@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Violet2726/ai-conference-papers/blob/main/schema/paper.schema.json",
+  "title": "Conference paper record",
+  "description": "One line of data/papers/<venue>/<year>.jsonl. Field order is fixed; absent values are null, never empty strings.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "venue", "year", "title", "authors", "abstract", "track", "topic", "presentation", "url", "pdf_url", "doi", "openreview_id"],
+  "properties": {
+    "id": {
+      "description": "Stable unique id: <venue>-<year>-<source id>. The source id is the OpenReview forum id (ICLR/ICML/NeurIPS), the ACL Anthology volume.paper (long.12), the AAAI OJS article id, or the conference-site event id when nothing better exists.",
+      "type": "string",
+      "pattern": "^(acl|aaai|icml|neurips|iclr)-[0-9]{4}-[A-Za-z0-9_-][A-Za-z0-9._-]*$",
+      "examples": ["acl-2024-long.1", "aaai-2025-33519", "iclr-2025-pqOjj90Vwp", "icml-2024-34602"]
+    },
+    "venue": {"enum": ["ACL", "AAAI", "ICML", "NeurIPS", "ICLR"]},
+    "year": {"type": "integer", "minimum": 2000, "maximum": 2100},
+    "title": {"type": "string", "minLength": 1},
+    "authors": {
+      "description": "Author display names in byline order.",
+      "type": "array",
+      "items": {"type": "string", "minLength": 1}
+    },
+    "abstract": {"type": ["string", "null"], "minLength": 1},
+    "track": {
+      "description": "Proceedings track. Allowed values depend on the venue (see allOf).",
+      "enum": ["Long", "Short", "Main", "AI Alignment", "AI for Social Impact", "Safe and Robust AI", "Safe, Robust and Responsible AI", "Datasets and Benchmarks", "Evaluations and Datasets", "Position"]
+    },
+    "topic": {
+      "description": "Research area assigned by the venue, e.g. 'Deep Learning->Large Language Models' (ICLR/ICML/NeurIPS) or 'Computer Vision' (AAAI technical track). Null when the source has none (ACL, ICML 2023).",
+      "type": ["string", "null"],
+      "minLength": 1
+    },
+    "presentation": {
+      "description": "Highest presentation format at the conference (ICLR/ICML/NeurIPS only).",
+      "enum": ["Oral", "Spotlight", "Poster", null]
+    },
+    "url": {"description": "Canonical landing page (proceedings, OpenReview, ACL Anthology or AAAI OJS).", "type": "string", "pattern": "^https://"},
+    "pdf_url": {"type": ["string", "null"], "pattern": "^https://"},
+    "doi": {"type": ["string", "null"], "pattern": "^10\\.[0-9]{4,9}/\\S+$"},
+    "openreview_id": {"type": ["string", "null"], "pattern": "^[A-Za-z0-9_-]{8,14}$"}
+  },
+  "allOf": [
+    {"if": {"properties": {"venue": {"const": "ACL"}}}, "then": {"properties": {"track": {"enum": ["Long", "Short"]}}}},
+    {"if": {"properties": {"venue": {"const": "AAAI"}}}, "then": {"properties": {"track": {"enum": ["Main", "AI Alignment", "AI for Social Impact", "Safe and Robust AI", "Safe, Robust and Responsible AI"]}}}},
+    {"if": {"properties": {"venue": {"const": "ICML"}}}, "then": {"properties": {"track": {"enum": ["Main", "Position"]}}}},
+    {"if": {"properties": {"venue": {"const": "NeurIPS"}}}, "then": {"properties": {"track": {"enum": ["Main", "Datasets and Benchmarks", "Evaluations and Datasets", "Position"]}}}},
+    {"if": {"properties": {"venue": {"const": "ICLR"}}}, "then": {"properties": {"track": {"enum": ["Main"]}}}}
+  ]
+}

@@ -1,0 +1,129 @@
+"""Output formats for search results: text, jsonl, json, csv, md (Markdown) and bib (BibTeX)."""
+from __future__ import annotations
+
+import csv
+import json
+import re
+import unicodedata
+from typing import Iterable, TextIO
+
+from .dataset import FIELDS
+
+FORMATS = ("text", "jsonl", "json", "csv", "md", "bib")
+
+BOOKTITLES = {
+    "ACL": "Proceedings of the Annual Meeting of the Association for Computational Linguistics (ACL)",
+    "AAAI": "Proceedings of the AAAI Conference on Artificial Intelligence",
+    "ICML": "Proceedings of the International Conference on Machine Learning (ICML)",
+    "NeurIPS": "Advances in Neural Information Processing Systems (NeurIPS)",
+    "ICLR": "International Conference on Learning Representations (ICLR)",
+}
+
+_STOPWORDS = {"a", "an", "the", "on", "of", "for", "to", "in", "and", "with", "via", "is", "are", "towards", "toward", "from", "by", "at", "do", "does", "can", "how", "what", "when", "why"}
+
+
+def _authors_short(authors: list[str], limit: int = 3) -> str:
+    if not authors:
+        return "(authors unavailable)"
+    shown = ", ".join(authors[:limit])
+    return shown + (f", et al. ({len(authors)} authors)" if len(authors) > limit else "")
+
+
+def _label(record: dict) -> str:
+    parts = [f"{record['venue']} {record['year']}", record["track"]]
+    if record.get("presentation"):
+        parts.append(record["presentation"])
+    if record.get("topic"):
+        parts.append(record["topic"])
+    return " | ".join(parts)
+
+
+def write_text(records: Iterable[dict], out: TextIO) -> None:
+    for number, record in enumerate(records, 1):
+        out.write(f"[{number}] {record['title']}\n")
+        out.write(f"    {_label(record)}\n")
+        out.write(f"    {_authors_short(record['authors'])}\n")
+        out.write(f"    {record['url']}  ({record['id']})\n\n")
+
+
+def write_jsonl(records: Iterable[dict], out: TextIO) -> None:
+    for record in records:
+        out.write(json.dumps(record, ensure_ascii=False) + "\n")
+
+
+def write_json(records: Iterable[dict], out: TextIO) -> None:
+    json.dump(list(records), out, ensure_ascii=False, indent=2)
+    out.write("\n")
+
+
+def write_csv(records: Iterable[dict], out: TextIO) -> None:
+    records = list(records)
+    columns = list(FIELDS) + (["score"] if records and "score" in records[0] else [])
+    writer = csv.writer(out, lineterminator="\n")
+    writer.writerow(columns)
+    for record in records:
+        writer.writerow(["; ".join(record[c]) if c == "authors" else ("" if record.get(c) is None else record[c]) for c in columns])
+
+
+def write_markdown(records: Iterable[dict], out: TextIO) -> None:
+    for record in records:
+        title = record["title"].replace("[", "\\[").replace("]", "\\]")
+        extra = f", {record['presentation']}" if record.get("presentation") else ""
+        out.write(f"- [{title}]({record['url']}) — {_authors_short(record['authors'])}. *{record['venue']} {record['year']}* ({record['track']}{extra})\n")
+
+
+def _ascii(text: str) -> str:
+    return unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode()
+
+
+def bibtex_key(record: dict) -> str:
+    """``<first author surname><year><first title word>``, e.g. ``vaswani2017attention``."""
+    surname = ""
+    if record["authors"]:
+        surname = re.sub(r"[^a-z]", "", _ascii(record["authors"][0].split()[-1]).lower())
+    words = [re.sub(r"[^a-z0-9]", "", w) for w in _ascii(record["title"]).lower().split()]
+    word = next((w for w in words if w and w not in _STOPWORDS), "paper")
+    return f"{surname or 'anon'}{record['year']}{word}"
+
+
+def _bib_escape(text: str) -> str:
+    return re.sub(r"(?<!\\)([&%#])", r"\\\1", text)
+
+
+def write_bibtex(records: Iterable[dict], out: TextIO) -> None:
+    used: dict[str, int] = {}
+    for record in records:
+        key = bibtex_key(record)
+        count = used.get(key, 0)
+        used[key] = count + 1
+        if count:
+            key += chr(ord("a") + count - 1) if count <= 26 else str(count)
+        fields = [
+            ("title", "{" + _bib_escape(record["title"]) + "}"),
+            ("author", " and ".join(_bib_escape(a) for a in record["authors"])),
+            ("booktitle", BOOKTITLES.get(record["venue"], record["venue"])),
+            ("year", str(record["year"])),
+            ("url", record["url"]),
+        ]
+        if record.get("doi"):
+            fields.append(("doi", record["doi"]))
+        if record.get("pdf_url"):
+            fields.append(("pdf", record["pdf_url"]))
+        body = ",\n".join(f"  {name} = {{{value}}}" for name, value in fields if value)
+        out.write(f"@inproceedings{{{key},\n{body}\n}}\n\n")
+
+
+WRITERS = {
+    "text": write_text,
+    "jsonl": write_jsonl,
+    "json": write_json,
+    "csv": write_csv,
+    "md": write_markdown,
+    "bib": write_bibtex,
+}
+
+
+def write(records: Iterable[dict], fmt: str, out: TextIO) -> None:
+    if fmt not in WRITERS:
+        raise ValueError(f"unknown format {fmt!r}; choose from {', '.join(FORMATS)}")
+    WRITERS[fmt](records, out)

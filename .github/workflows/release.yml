@@ -1,0 +1,31 @@
+name: Release
+
+# Push a tag such as v2026.10 to publish a data snapshot with ready-made assets:
+# papers.jsonl.gz, papers.csv.gz, papers.sqlite (FTS5 index) and manifest.json.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Validate
+        run: python -m confpapers validate
+      - name: Build release assets
+        run: python -m confpapers bundle dist
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          gh release create "$GITHUB_REF_NAME" dist/*
+          --verify-tag
+          --title "Data snapshot $GITHUB_REF_NAME"
+          --notes "Main-conference papers of ACL, AAAI, ICML, NeurIPS and ICLR. Counts and checksums: manifest.json. Changes: CHANGELOG.md."

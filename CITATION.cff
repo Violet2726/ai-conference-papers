@@ -1,0 +1,23 @@
+cff-version: 1.2.0
+message: "If you use this dataset, please cite it as below, and cite the individual papers you rely on."
+type: dataset
+title: "AI Conference Papers: Main-conference papers of ACL, AAAI, ICML, NeurIPS and ICLR"
+abstract: >-
+  Metadata (title, authors, abstract, track, topic, presentation type, links,
+  DOI and OpenReview id) of CCF-A main-conference papers published at ACL,
+  AAAI, ICML, NeurIPS and ICLR from 2023 to 2026, collected from the official
+  proceedings and conference programmes, with a zero-dependency search tool.
+authors:
+  - name: "Violet2726"
+repository-code: "https://github.com/Violet2726/ai-conference-papers"
+license: MIT
+version: "2026.10.0"
+date-released: "2026-10-30"
+keywords:
+  - dataset
+  - literature search
+  - ACL
+  - AAAI
+  - ICML
+  - NeurIPS
+  - ICLR

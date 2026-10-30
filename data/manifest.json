@@ -1,0 +1,623 @@
+{
+  "name": "confpapers",
+  "description": "Main-conference papers of ACL, AAAI, ICML, NeurIPS and ICLR (CCF-A), one JSON record per line; see schema/paper.schema.json.",
+  "schema": "schema/paper.schema.json",
+  "updated": "2026-10-30",
+  "venues": [
+    "ACL",
+    "AAAI",
+    "ICML",
+    "NeurIPS",
+    "ICLR"
+  ],
+  "years": [
+    2023,
+    2026
+  ],
+  "totals": {
+    "papers": 65044,
+    "coverage": {
+      "abstract": 62853,
+      "topic": 49105,
+      "presentation": 47198,
+      "pdf_url": 65040,
+      "doi": 17842,
+      "openreview_id": 42301
+    },
+    "bytes": 117878865
+  },
+  "files": [
+    {
+      "path": "papers/acl/2023.jsonl",
+      "venue": "ACL",
+      "year": 2023,
+      "papers": 1075,
+      "tracks": {
+        "Long": 911,
+        "Short": 164
+      },
+      "coverage": {
+        "abstract": 1075,
+        "topic": 0,
+        "presentation": 0,
+        "pdf_url": 1075,
+        "doi": 1074,
+        "openreview_id": 0
+      },
+      "bytes": 1749268,
+      "sha256": "c74b9d0fbde90622d7e77c140ab16671a1b32218f017b0c87228c6a67636d238",
+      "retrieved": "2026-10-29",
+      "sources": [
+        "https://raw.githubusercontent.com/acl-org/acl-anthology/master/data/xml/2023.acl.xml"
+      ]
+    },
+    {
+      "path": "papers/acl/2024.jsonl",
+      "venue": "ACL",
+      "year": 2024,
+      "papers": 940,
+      "tracks": {
+        "Long": 864,
+        "Short": 76
+      },
+      "coverage": {
+        "abstract": 939,
+        "topic": 0,
+        "presentation": 0,
+        "pdf_url": 940,
+        "doi": 940,
+        "openreview_id": 0
+      },
+      "bytes": 1577717,
+      "sha256": "842d118c9ef6adebb37756494555ee3048cded0017a606bba1c1e6dbb073c273",
+      "retrieved": "2026-10-29",
+      "sources": [
+        "https://raw.githubusercontent.com/acl-org/acl-anthology/master/data/xml/2024.acl.xml"
+      ]
+    },
+    {
+      "path": "papers/acl/2025.jsonl",
+      "venue": "ACL",
+      "year": 2025,
+      "papers": 1699,
+      "tracks": {
+        "Long": 1602,
+        "Short": 97
+      },
+      "coverage": {
+        "abstract": 1699,
+        "topic": 0,
+        "presentation": 0,
+        "pdf_url": 1699,
+        "doi": 1699,
+        "openreview_id": 0
+      },
+      "bytes": 2919477,
+      "sha256": "d3055d735ca6336dc71fd42383b916834d4961907bfb60ab8664b27dc0e8f753",
+      "retrieved": "2026-10-29",
+      "sources": [
+        "https://raw.githubusercontent.com/acl-org/acl-anthology/master/data/xml/2025.acl.xml"
+      ]
+    },
+    {
+      "path": "papers/acl/2026.jsonl",
+      "venue": "ACL",
+      "year": 2026,
+      "papers": 2296,
+      "tracks": {
+        "Long": 2222,
+        "Short": 74
+      },
+      "coverage": {
+        "abstract": 2295,
+        "topic": 0,
+        "presentation": 0,
+        "pdf_url": 2296,
+        "doi": 2293,
+        "openreview_id": 0
+      },
+      "bytes": 4074692,
+      "sha256": "98ab2ebdcbd2391df69fcc9fb21acfc98f0874c2e22ae6e4f0bf2c862c49e1bd",
+      "retrieved": "2026-10-29",
+      "sources": [
+        "https://raw.githubusercontent.com/acl-org/acl-anthology/master/data/xml/2026.acl.xml"
+      ]
+    },
+    {
+      "path": "papers/aaai/2023.jsonl",
+      "venue": "AAAI",
+      "year": 2023,
+      "papers": 1720,
+      "tracks": {
+        "Main": 1578,
+        "Safe and Robust AI": 76,
+        "AI for Social Impact": 66
+      },
+      "coverage": {
+        "abstract": 1720,
+        "topic": 1578,
+        "presentation": 0,
+        "pdf_url": 1720,
+        "doi": 1720,
+        "openreview_id": 0
+      },
+      "bytes": 3130603,
+      "sha256": "670c8a11cc9e0da3bb9226959dfa8c2849c425666cc4583b3cf843c557963b82",
+      "retrieved": "2026-10-29",
+      "sources": [
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/548",
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/549",
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/550",
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/551",
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/552",
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/553",
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/554",
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/555",
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/556",
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/557",
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/558",
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/559",
+        "https://ojs.aaai.org/index.php/AAAI/oai?verb=ListRecords&metadataPrefix=oai_dc&from=2023-01-01"
+      ]
+    },
+    {
+      "path": "papers/aaai/2024.jsonl",
+      "venue": "AAAI",
+      "year": 2024,
+      "papers": 2517,
+      "tracks": {
+        "Main": 2331,
+        "Safe, Robust and Responsible AI": 109,
+        "AI for Social Impact": 77
+      },
+      "coverage": {
+        "abstract": 2517,
+        "topic": 2331,
+        "presentation": 0,
+        "pdf_url": 2517,
+        "doi": 2517,
+        "openreview_id": 0
+      },
+      "bytes": 4723413,
+      "sha256": "b5ed2cbd78a2329c91249d5f9a70bc5d311cd9c4435f27320194d280732c8aee",
+      "retrieved": "2026-10-29",
+      "sources": [
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/576",
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/577",
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/578",
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/579",
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/580",
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/581",
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/582",
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/583",
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/584",
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/585",
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/586",
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/587",
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/588",
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/589",
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/590",
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/591",
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/592",
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/593",
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/594",
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/595",
+        "https://ojs.aaai.org/index.php/AAAI/oai?verb=ListRecords&metadataPrefix=oai_dc&from=2023-01-01"
+      ]
+    },
+    {
+      "path": "papers/aaai/2025.jsonl",
+      "venue": "AAAI",
+      "year": 2025,
+      "papers": 3182,
+      "tracks": {
+        "Main": 3028,
+        "AI for Social Impact": 88,
+        "AI Alignment": 66
+      },
+      "coverage": {
+        "abstract": 3182,
+        "topic": 3028,
+        "presentation": 0,
+        "pdf_url": 3182,
+        "doi": 3182,
+        "openreview_id": 0
+      },
+      "bytes": 5998856,
+      "sha256": "0cf48c5a20a78c05524499ba0f4e994db17c3ab887ee775759e17d6dd6ff7287",
+      "retrieved": "2026-10-29",
+      "sources": [
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/624",
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/625",
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/626",
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/627",
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/628",
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/629",
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/630",
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/631",
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/632",
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/633",
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/634",
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/635",
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/636",
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/637",
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/638",
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/639",
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/640",
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/641",
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/642",
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/644",
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/645",
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/646",
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/647",
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/648",
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/649",
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/650",
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/652",
+        "https://ojs.aaai.org/index.php/AAAI/oai?verb=ListRecords&metadataPrefix=oai_dc&from=2023-01-01"
+      ]
+    },
+    {
+      "path": "papers/aaai/2026.jsonl",
+      "venue": "AAAI",
+      "year": 2026,
+      "papers": 4417,
+      "tracks": {
+        "Main": 4149,
+        "AI for Social Impact": 162,
+        "AI Alignment": 106
+      },
+      "coverage": {
+        "abstract": 4417,
+        "topic": 4149,
+        "presentation": 0,
+        "pdf_url": 4417,
+        "doi": 4417,
+        "openreview_id": 0
+      },
+      "bytes": 8541055,
+      "sha256": "d4b72b6be6c721219d21e4a550d2985c4e0e28cd8005d6213e6d22184e893ef1",
+      "retrieved": "2026-10-29",
+      "sources": [
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/683",
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/684",
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/685",
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/686",
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/687",
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/688",
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/689",
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/690",
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/691",
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/692",
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/693",
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/694",
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/695",
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/696",
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/697",
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/698",
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/699",
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/700",
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/701",
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/702",
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/703",
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/704",
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/705",
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/707",
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/708",
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/709",
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/710",
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/711",
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/712",
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/713",
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/714",
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/715",
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/716",
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/717",
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/718",
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/719",
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/720",
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/721",
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/722",
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/723",
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/724",
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/725",
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/726",
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/727",
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/728",
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/733",
+        "https://ojs.aaai.org/index.php/AAAI/oai?verb=ListRecords&metadataPrefix=oai_dc&from=2023-01-01"
+      ]
+    },
+    {
+      "path": "papers/icml/2023.jsonl",
+      "venue": "ICML",
+      "year": 2023,
+      "papers": 1828,
+      "tracks": {
+        "Main": 1828
+      },
+      "coverage": {
+        "abstract": 1828,
+        "topic": 0,
+        "presentation": 1828,
+        "pdf_url": 1828,
+        "doi": 0,
+        "openreview_id": 0
+      },
+      "bytes": 2953508,
+      "sha256": "78b5069e94a2f2d1bf2cc685359e84ff4f3609beb1546a702993c8dcd623c82d",
+      "retrieved": "2026-10-30",
+      "sources": [
+        "https://icml.cc/static/virtual/data/icml-2023-orals-posters.json",
+        "https://proceedings.mlr.press/v202/assets/bib/bibliography.bib"
+      ]
+    },
+    {
+      "path": "papers/icml/2024.jsonl",
+      "venue": "ICML",
+      "year": 2024,
+      "papers": 2610,
+      "tracks": {
+        "Main": 2610
+      },
+      "coverage": {
+        "abstract": 2610,
+        "topic": 2381,
+        "presentation": 2610,
+        "pdf_url": 2606,
+        "doi": 0,
+        "openreview_id": 0
+      },
+      "bytes": 4422162,
+      "sha256": "c24f6f01a55663a57441f69f867d5296ba37dd945e10ed0f3c40f639fe8423ff",
+      "retrieved": "2026-10-30",
+      "sources": [
+        "https://icml.cc/static/virtual/data/icml-2024-orals-posters.json",
+        "https://proceedings.mlr.press/v235/assets/bib/bibliography.bib"
+      ]
+    },
+    {
+      "path": "papers/icml/2025.jsonl",
+      "venue": "ICML",
+      "year": 2025,
+      "papers": 3331,
+      "tracks": {
+        "Main": 3258,
+        "Position": 73
+      },
+      "coverage": {
+        "abstract": 3331,
+        "topic": 3331,
+        "presentation": 3331,
+        "pdf_url": 3331,
+        "doi": 0,
+        "openreview_id": 3331
+      },
+      "bytes": 5866321,
+      "sha256": "7ceecd50ef5ff76b44a51a33216c7ed1fb37eaa79430052dae61fc9c632c0479",
+      "retrieved": "2026-10-30",
+      "sources": [
+        "https://icml.cc/static/virtual/data/icml-2025-orals-posters.json",
+        "https://proceedings.mlr.press/v267/assets/bib/bibliography.bib"
+      ]
+    },
+    {
+      "path": "papers/icml/2026.jsonl",
+      "venue": "ICML",
+      "year": 2026,
+      "papers": 6554,
+      "tracks": {
+        "Main": 6341,
+        "Position": 213
+      },
+      "coverage": {
+        "abstract": 6554,
+        "topic": 5999,
+        "presentation": 6554,
+        "pdf_url": 6554,
+        "doi": 0,
+        "openreview_id": 6554
+      },
+      "bytes": 11846041,
+      "sha256": "aabd19f442f732ad1a53a382cb81da2b1c9711d3fbae4b70933f3a1804c3c6df",
+      "retrieved": "2026-10-30",
+      "sources": [
+        "https://icml.cc/static/virtual/data/icml-2026-orals-posters.json",
+        "https://icml.cc/static/virtual/data/icml-2026-abstracts.json",
+        "https://proceedings.mlr.press/v306/assets/bib/bibliography.bib"
+      ]
+    },
+    {
+      "path": "papers/neurips/2023.jsonl",
+      "venue": "NeurIPS",
+      "year": 2023,
+      "papers": 3540,
+      "tracks": {
+        "Main": 3218,
+        "Datasets and Benchmarks": 322
+      },
+      "coverage": {
+        "abstract": 3540,
+        "topic": 3375,
+        "presentation": 3540,
+        "pdf_url": 3540,
+        "doi": 0,
+        "openreview_id": 3540
+      },
+      "bytes": 6962570,
+      "sha256": "0f9749bb06d28c5e58ea6d85149ca6ab8251f79996a6a70406c5cf8e3e9e3ab4",
+      "retrieved": "2026-10-29",
+      "sources": [
+        "https://neurips.cc/static/virtual/data/neurips-2023-orals-posters.json"
+      ]
+    },
+    {
+      "path": "papers/neurips/2024.jsonl",
+      "venue": "NeurIPS",
+      "year": 2024,
+      "papers": 4494,
+      "tracks": {
+        "Main": 4035,
+        "Datasets and Benchmarks": 459
+      },
+      "coverage": {
+        "abstract": 4494,
+        "topic": 4053,
+        "presentation": 4494,
+        "pdf_url": 4494,
+        "doi": 0,
+        "openreview_id": 4035
+      },
+      "bytes": 8975086,
+      "sha256": "34112e29c11de68ce62e23acae6349217a6b5db8e2923749d0b4b6af41b9981e",
+      "retrieved": "2026-10-29",
+      "sources": [
+        "https://neurips.cc/static/virtual/data/neurips-2024-orals-posters.json"
+      ]
+    },
+    {
+      "path": "papers/neurips/2025.jsonl",
+      "venue": "NeurIPS",
+      "year": 2025,
+      "papers": 5824,
+      "tracks": {
+        "Main": 5287,
+        "Datasets and Benchmarks": 497,
+        "Position": 40
+      },
+      "coverage": {
+        "abstract": 5824,
+        "topic": 5474,
+        "presentation": 5824,
+        "pdf_url": 5824,
+        "doi": 0,
+        "openreview_id": 5824
+      },
+      "bytes": 11063761,
+      "sha256": "03a5482cf4c989e45acd12dd047928bc5522a46b6a957a53d2910e540b74f8d1",
+      "retrieved": "2026-10-29",
+      "sources": [
+        "https://neurips.cc/static/virtual/data/neurips-2025-orals-posters.json"
+      ]
+    },
+    {
+      "path": "papers/neurips/2026.jsonl",
+      "venue": "NeurIPS",
+      "year": 2026,
+      "papers": 6125,
+      "tracks": {
+        "Main": 5362,
+        "Evaluations and Datasets": 659,
+        "Position": 104
+      },
+      "coverage": {
+        "abstract": 3936,
+        "topic": 1969,
+        "presentation": 6125,
+        "pdf_url": 6125,
+        "doi": 0,
+        "openreview_id": 6125
+      },
+      "bytes": 8702020,
+      "sha256": "9e400dd31efc9ccb5cd03a70dce1040e2fbbc2ba4b75b0c526ca0df713840f2a",
+      "retrieved": "2026-10-30",
+      "sources": [
+        "https://neurips.cc/static/virtual/data/neurips-2026-orals-posters.json",
+        "https://neurips.cc/static/virtual/data/neurips-2026-abstracts.json"
+      ]
+    },
+    {
+      "path": "papers/iclr/2023.jsonl",
+      "venue": "ICLR",
+      "year": 2023,
+      "papers": 1574,
+      "tracks": {
+        "Main": 1574
+      },
+      "coverage": {
+        "abstract": 1574,
+        "topic": 1561,
+        "presentation": 1574,
+        "pdf_url": 1574,
+        "doi": 0,
+        "openreview_id": 1574
+      },
+      "bytes": 2813597,
+      "sha256": "e87048bd7c6f80e0b2a2663553d3dd873814a13a7338766720cc684d80588476",
+      "retrieved": "2026-10-29",
+      "sources": [
+        "https://iclr.cc/static/virtual/data/iclr-2023-orals-posters.json"
+      ]
+    },
+    {
+      "path": "papers/iclr/2024.jsonl",
+      "venue": "ICLR",
+      "year": 2024,
+      "papers": 2260,
+      "tracks": {
+        "Main": 2260
+      },
+      "coverage": {
+        "abstract": 2260,
+        "topic": 1983,
+        "presentation": 2260,
+        "pdf_url": 2260,
+        "doi": 0,
+        "openreview_id": 2260
+      },
+      "bytes": 4160982,
+      "sha256": "636c5a53a36ea396be0d7edf7df6cd027f7ed02a8ef0dc3a4098af946efcf154",
+      "retrieved": "2026-10-29",
+      "sources": [
+        "https://iclr.cc/static/virtual/data/iclr-2024-orals-posters.json"
+      ]
+    },
+    {
+      "path": "papers/iclr/2025.jsonl",
+      "venue": "ICLR",
+      "year": 2025,
+      "papers": 3705,
+      "tracks": {
+        "Main": 3705
+      },
+      "coverage": {
+        "abstract": 3705,
+        "topic": 3287,
+        "presentation": 3705,
+        "pdf_url": 3705,
+        "doi": 0,
+        "openreview_id": 3705
+      },
+      "bytes": 7036713,
+      "sha256": "f736775afe6e6780cc123acc5435969a62e1301bf6175368277fd956351d9467",
+      "retrieved": "2026-10-29",
+      "sources": [
+        "https://iclr.cc/static/virtual/data/iclr-2025-orals-posters.json"
+      ]
+    },
+    {
+      "path": "papers/iclr/2026.jsonl",
+      "venue": "ICLR",
+      "year": 2026,
+      "papers": 5353,
+      "tracks": {
+        "Main": 5353
+      },
+      "coverage": {
+        "abstract": 5353,
+        "topic": 4606,
+        "presentation": 5353,
+        "pdf_url": 5353,
+        "doi": 0,
+        "openreview_id": 5353
+      },
+      "bytes": 10361023,
+      "sha256": "dfb89dab8bbf159019e30c761698cbc7ac08e94cddf11b01388ec5b90520275d",
+      "retrieved": "2026-10-29",
+      "sources": [
+        "https://iclr.cc/static/virtual/data/iclr-2026-orals-posters.json",
+        "https://iclr.cc/static/virtual/data/iclr-2026-abstracts.json"
+      ]
+    }
+  ]
+}

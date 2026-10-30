@@ -1,0 +1,18 @@
+# Download cache and search index (rebuilt automatically from data/).
+.cache/
+/dist/
+
+# Local environments, scratch space and Python artefacts.
+.venv/
+venv/
+/work/
+__pycache__/
+*.py[cod]
+*.egg-info/
+/build/
+*.part
+*.tmp
+.pytest_cache/
+.coverage
+.DS_Store
+Thumbs.db

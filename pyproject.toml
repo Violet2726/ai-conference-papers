@@ -1,0 +1,34 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "confpapers"
+version = "2026.10.0"
+description = "Main-conference papers of ACL, AAAI, ICML, NeurIPS and ICLR (2023-2026) with a zero-dependency loader and full-text search."
+readme = "README.en.md"
+license = {text = "MIT"}
+requires-python = ">=3.10"
+dependencies = []
+keywords = ["dataset", "papers", "literature search", "ACL", "AAAI", "ICML", "NeurIPS", "ICLR"]
+classifiers = [
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Intended Audience :: Science/Research",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=7", "jsonschema>=4"]
+
+[project.scripts]
+confpapers = "confpapers.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/Violet2726/ai-conference-papers"
+
+[tool.setuptools.packages.find]
+include = ["confpapers*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
