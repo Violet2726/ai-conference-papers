@@ -21,11 +21,11 @@
 | ACL | 1,075 | 940 | 1,699 | 2,296 | **6,010** | 100% |
 | AAAI | 1,720 | 2,517 | 3,182 | 4,417 | **11,836** | 100% |
 | ICML | 1,828 | 2,610 | 3,331 | 6,554 | **14,323** | 100% |
-| NeurIPS | 3,540 | 4,494 | 5,824 | 6,125 | **19,983** | 89% |
+| NeurIPS | 3,540 | 4,494 | 5,824 | 9,002 | **22,860** | 100% |
 | ICLR | 1,574 | 2,260 | 3,705 | 5,353 | **12,892** | 100% |
-| **合计** | **9,737** | **12,821** | **17,741** | **24,745** | **65,044** | 97% |
+| **合计** | **9,737** | **12,821** | **17,741** | **27,622** | **67,921** | 100% |
 
-数据更新日期：2026-10-30
+数据更新日期：2026-11-19
 <!-- stats:end -->
 
 只收录 CCF-A **主会**论文：ACL 不含 Findings、Demo、Workshop；AAAI 不含期刊轨道、学生摘要、Demo 等；ICML / NeurIPS / ICLR 不含 Workshop 和期刊论文报告。详见[收录范围](#收录范围)。
@@ -168,16 +168,15 @@ schema/paper.schema.json # 单条记录的 JSON Schema
 | ACL | 主会 Long、Short | ACL Anthology 元数据 |
 | AAAI | 全部技术轨道，及 AI for Social Impact、Safe and Robust AI、AI Alignment 等专题轨道 | AAAI OJS 论文集 + OAI-PMH |
 | ICML | 主会、Position Paper Track | icml.cc 官方日程 + PMLR 论文集 |
-| NeurIPS | 主会、Datasets and Benchmarks（2026 年为 Evaluations and Datasets）、Position Paper Track | neurips.cc 官方日程 |
+| NeurIPS | 主会、Datasets and Benchmarks（2026 年为 Evaluations and Datasets）、Position Paper Track | neurips.cc 官方日程 + Crossref DOI 元数据 |
 | ICLR | 主会 | iclr.cc 官方日程 |
 
 不收录的类别、去重与字段映射规则见 [docs/sources.md](docs/sources.md)。
 
 ## 已知局限
 
-- NeurIPS 2026 将于 2026 年 12 月召开，数据来自官网仍在更新的已录用论文日程：约 36% 的论文暂缺摘要，论文集出版后链接可能变化，届时重建即可更新。
+- NeurIPS 2026 来自官网已录用论文日程，部分论文缺少研究方向，Crossref 暂无该卷 DOI。
 - ACL 与 ICML 2023 没有研究方向（`topic`）；各会议、各年份的方向分类体系不同。
-- ICML 2023–2024 官网日程没有 OpenReview 链接，这两年的 `openreview_id` 为空。
 - 本数据适合检索和筛选；正式引用或统计前，请到论文页核对书目信息与录用类别。
 
 ## 更新数据

@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import json
 import re
+from collections import Counter
 from typing import Optional
+from urllib.parse import urlencode
 
 from .http import FetchError, Fetcher
 from .text import clean, clean_or_none, paper_record, title_key
@@ -17,10 +19,11 @@ from .text import clean, clean_or_none, paper_record, title_key
 SITES = {"iclr": ("ICLR", "https://iclr.cc"), "icml": ("ICML", "https://icml.cc"), "neurips": ("NeurIPS", "https://neurips.cc")}
 PROGRAM = "{site}/static/virtual/data/{slug}-{year}-orals-posters.json"
 ABSTRACTS = "{site}/static/virtual/data/{slug}-{year}-abstracts.json"
+CROSSREF_WORKS = "https://api.crossref.org/works"
 
 # PMLR volume of each ICML; unknown years are looked up on the PMLR index page.
 PMLR_VOLUMES = {2023: "v202", 2024: "v235", 2025: "v267", 2026: "v306"}
-PMLR_BIB = "https://proceedings.mlr.press/{volume}/assets/bib/bibliography.bib"
+PMLR_INDEX = "https://proceedings.mlr.press/{volume}/"
 
 # Track is decided by the OpenReview group the event was imported from. Anything else
 # (journal-track presentations, blog posts, workshops, reproducibility challenge,
@@ -41,6 +44,10 @@ ICLR_AREAS = {
 }
 _OPENREVIEW = re.compile(r"openreview\.net/(?:forum|pdf)\?id=([A-Za-z0-9_-]+)")
 _PMLR = re.compile(r"proceedings\.mlr\.press/(v\d+)/([A-Za-z0-9_-]+?)(?:/|\.html|\.pdf)")
+_PMLR_ENTRY = re.compile(
+    r'<div class="paper">\s*<p class="title">(.*?)</p>(.*?)</div>', re.S,
+)
+_HREF = re.compile(r'<a\b[^>]*?\shref="([^"]+)"')
 _RANK = {"Poster": 1, "Spotlight": 2, "Oral": 3}
 
 
@@ -76,57 +83,39 @@ def topic_of(event: dict) -> Optional[str]:
     return None
 
 
-def openreview_id(event: dict) -> Optional[str]:
-    """OpenReview forum id from the paper link or event media.
+def paper_links(event: dict) -> list[str]:
+    links = [event.get("paper_url"), event.get("paper_pdf_url")]
+    links.extend(m.get("uri") for m in event.get("eventmedia") or [] if isinstance(m, dict))
+    return [link for link in links if isinstance(link, str)]
 
-    Oral events of ICLR 2025/2026 and NeurIPS 2025 carry placeholder links such as
-    ``forum?id=2025-Oral--7534-a5745671``; real ids are 8-14 characters long.
-    """
-    links = [event.get("paper_url")] + [m.get("uri") for m in event.get("eventmedia") or [] if isinstance(m, dict)]
+
+def openreview_id(links: list[str]) -> Optional[str]:
+    """Read a forum ID, skipping longer presentation placeholders in the programme."""
     for link in links:
-        match = _OPENREVIEW.search(str(link or ""))
+        match = _OPENREVIEW.search(link)
         if match and 8 <= len(match.group(1)) <= 14:
             return match.group(1)
     return None
 
 
-def pmlr_link(event: dict) -> Optional[tuple[str, str]]:
-    links = [event.get("paper_url")] + [m.get("uri") for m in event.get("eventmedia") or [] if isinstance(m, dict)]
+def pmlr_link(links: list[str]) -> Optional[tuple[str, str]]:
     for link in links:
-        match = _PMLR.search(str(link or ""))
+        match = _PMLR.search(link)
         if match:
             return match.group(1), match.group(2)
     return None
 
 
-def _bib_field(entry: str, name: str) -> Optional[str]:
-    match = re.search(rf"\b{name}\s*=\s*\{{", entry)
-    if not match:
-        return None
-    depth, start = 1, match.end()
-    for position in range(start, len(entry)):
-        char = entry[position]
-        if char == "{":
-            depth += 1
-        elif char == "}":
-            depth -= 1
-            if depth == 0:
-                return entry[start:position]
-    return None
-
-
-def parse_pmlr_bib(text: str) -> dict[str, tuple[str, str]]:
-    """Map normalised titles to ``(volume, key)`` for one PMLR volume."""
-    index: dict[str, Optional[tuple[str, str]]] = {}
-    for entry in re.split(r"\n@InProceedings\{", text, flags=re.I)[1:]:
-        title = _bib_field(entry, "title")
-        url = _bib_field(entry, "url") or ""
-        match = _PMLR.search(url)
-        if not title or not match:
-            continue
-        key = title_key(title)
-        index[key] = None if key in index else (match.group(1), match.group(2))  # ambiguous titles -> None
-    return {k: v for k, v in index.items() if v}
+def parse_pmlr_index(html: str) -> dict[tuple[str, str], tuple[str, Optional[str], Optional[str]]]:
+    """Return each proceedings reference with its title, OpenReview ID and PDF URL."""
+    papers = {}
+    for title, entry in _PMLR_ENTRY.findall(html):
+        links = _HREF.findall(entry)
+        ref = pmlr_link(links)
+        if ref:
+            pdf = next((link for link in links if link.startswith("https://") and link.endswith(".pdf")), None)
+            papers[ref] = clean(title), openreview_id(links), pdf
+    return papers
 
 
 def pmlr_volume(fetcher: Fetcher, year: int) -> Optional[str]:
@@ -138,6 +127,33 @@ def pmlr_volume(fetcher: Fetcher, year: int) -> Optional[str]:
         return None
     match = re.search(rf'href="(v\d+)"[^<]*<b>Volume \d+</b></a>\s*Proceedings of ICML {year}\b', html)
     return match.group(1) if match else None
+
+
+def neurips_dois(year: int, fetcher: Fetcher) -> tuple[dict[str, str], str]:
+    volume = year - 1987
+    query = {
+        "filter": f"prefix:10.52202,container-title:Advances in Neural Information Processing Systems {volume}",
+        "select": "DOI,title", "rows": 1000, "cursor": "*",
+    }
+    source = f"{CROSSREF_WORKS}?{urlencode(query)}"
+    url = source
+    dois: dict[str, Optional[str]] = {}
+    seen = set()
+    for page in range(1, 100):
+        response = json.loads(fetcher.fetch(url, f"neurips/doi-{volume}-{page}.json", "json"))["message"]
+        for work in response["items"]:
+            doi = work["DOI"]
+            titles = work.get("title") or []
+            if titles and (key := title_key(clean(titles[0]))) and doi not in seen:
+                dois[key] = None if key in dois else doi
+            seen.add(doi)
+        if len(seen) >= response["total-results"]:
+            return {key: doi for key, doi in dois.items() if doi}, source
+        if len(response["items"]) < query["rows"]:
+            break
+        query["cursor"] = response["next-cursor"]
+        url = f"{CROSSREF_WORKS}?{urlencode(query)}"
+    raise FetchError(f"incomplete Crossref results for NeurIPS {year}")
 
 
 def _primary(events: list[dict]) -> dict:
@@ -156,7 +172,7 @@ def group_events(events: list[dict]) -> list[list[dict]]:
     by_id: dict[str, list[dict]] = {}
     without: list[dict] = []
     for event in events:
-        oid = openreview_id(event)
+        oid = openreview_id(paper_links(event))
         (by_id.setdefault(oid, []) if oid else without).append(event)
     groups = list(by_id.values())
     by_event: dict[object, list[dict]] = {}
@@ -180,9 +196,16 @@ def group_events(events: list[dict]) -> list[list[dict]]:
 
 def build_records(slug: str, year: int, program: dict, abstracts: dict, pmlr: dict, log=print) -> list[dict]:
     venue, site = SITES[slug]
+    pmlr_titles = {}
+    pmlr_forums = {}
+    for ref, (title, forum, _) in pmlr.items():
+        key = title_key(title)
+        pmlr_titles[key] = None if key in pmlr_titles else ref
+        if forum:
+            pmlr_forums[forum] = None if forum in pmlr_forums else ref
     events = []
     skipped = 0
-    for event in program.get("results", program if isinstance(program, list) else []):
+    for event in program.get("results", []) if isinstance(program, dict) else program:
         if not isinstance(event, dict) or not clean(event.get("name")):
             continue
         kind = str(event.get("eventtype") or event.get("event_type") or "").lower()
@@ -201,26 +224,34 @@ def build_records(slug: str, year: int, program: dict, abstracts: dict, pmlr: di
     for group in group_events(events):
         main = _primary(group)
         ordered = [main] + [e for e in group if e is not main]
-        oid = next((openreview_id(e) for e in ordered if openreview_id(e)), None)
+        links = [link for e in ordered for link in paper_links(e)]
+        oid = openreview_id(links)
         abstract = next((clean(e.get("abstract") or abstracts.get(str(e.get("id")))) for e in ordered
                          if clean(e.get("abstract") or abstracts.get(str(e.get("id"))))), None)
         topic = next((topic_of(e) for e in ordered if topic_of(e)), None)
         best = max((presentation(e) for e in group), key=_RANK.__getitem__)
         authors = [clean(a.get("fullname") if isinstance(a, dict) else a) for a in main.get("authors") or []]
         authors = [a for a in authors if a]
-        # Oral and poster events occasionally carry different titles (renamed papers); the
-        # one found in the PMLR proceedings is the published title.
-        titles = [clean(e.get("name")) for e in ordered]
-        title = next((t for t in titles if title_key(t) in pmlr), titles[0])
+        titles = [clean(event.get("name")) for event in ordered]
+        title = titles[0]
+        pmlr_ref = pmlr_forums.get(oid) or pmlr_link(links)
+        if pmlr and pmlr_ref not in pmlr:
+            pmlr_ref = next((ref for candidate in titles if (ref := pmlr_titles.get(title_key(candidate)))), None)
+        published_title, published_oid, published_pdf = pmlr.get(pmlr_ref, (None, None, None))
+        track = main["_track"]
+        if published_title:
+            published_key = title_key(published_title)
+            title = next((candidate for candidate in titles if title_key(candidate) == published_key), title)
+            if slug == "icml" and year == 2024 and published_title.startswith("Position:"):
+                track = "Position"
 
         url = pdf = None
-        pmlr_ref = next((pmlr_link(e) for e in ordered if pmlr_link(e)), None) or pmlr.get(title_key(title))
         proceedings = next((str(e.get("paper_url")) for e in ordered
                             if "proceedings.neurips.cc" in str(e.get("paper_url") or "")), None)
         if pmlr_ref:
             volume, key = pmlr_ref
             url = f"https://proceedings.mlr.press/{volume}/{key}.html"
-            pdf = f"https://proceedings.mlr.press/{volume}/{key}/{key}.pdf"
+            pdf = published_pdf
             pmlr_hits += 1
         elif proceedings:
             url = proceedings
@@ -231,8 +262,8 @@ def build_records(slug: str, year: int, program: dict, abstracts: dict, pmlr: di
             pdf = f"https://openreview.net/pdf?id={oid}"
         else:
             # Valid OpenReview links were handled above; any left are placeholders.
-            links = (str(e.get("paper_url") or "") for e in ordered)
-            url = next((u for u in links if u.startswith("https://") and "openreview.net" not in u), None)
+            urls = (str(e.get("paper_url") or "") for e in ordered)
+            url = next((u for u in urls if u.startswith("https://") and "openreview.net" not in u), None)
             url = url or site + str(main.get("virtualsite_url") or f"/virtual/{year}/poster/{main.get('id')}")
         records.append(paper_record(
             id=f"{slug}-{year}-{oid or main.get('id')}",
@@ -241,12 +272,12 @@ def build_records(slug: str, year: int, program: dict, abstracts: dict, pmlr: di
             title=title,
             authors=authors,
             abstract=clean_or_none(abstract),
-            track=main["_track"],
+            track=track,
             topic=topic,
             presentation=best,
             url=url.replace("http://", "https://", 1),
             pdf_url=pdf,
-            openreview_id=oid,
+            openreview_id=oid or published_oid,
         ))
     extra = f", {pmlr_hits} linked to PMLR" if pmlr else ""
     log(f"{venue} {year}: {len(records)} papers from {len(events)} events ({skipped} non-main-track events dropped{extra})")
@@ -273,12 +304,21 @@ def collect(slug: str, years: list[int], fetcher: Fetcher, log=print) -> dict[in
         if slug == "icml":
             volume = pmlr_volume(fetcher, year)
             if volume:
-                bib_url = PMLR_BIB.format(volume=volume)
-                try:
-                    text = fetcher.fetch(bib_url, f"pmlr/{volume}.bib", "bib").decode("utf-8", "replace")
-                    pmlr = parse_pmlr_bib(text)
-                    sources.append(bib_url)
-                except FetchError as error:
-                    log(f"  PMLR {volume} unavailable: {error}")
-        results[year] = (build_records(slug, year, program, abstracts, pmlr, log), sources)
+                index_url = PMLR_INDEX.format(volume=volume)
+                html = fetcher.fetch(index_url, f"pmlr/{volume}.html", "html").decode("utf-8", "replace")
+                pmlr = parse_pmlr_index(html)
+                if not pmlr:
+                    raise FetchError(f"{index_url}: proceedings index has no paper entries")
+                sources.append(index_url)
+        records = build_records(slug, year, program, abstracts, pmlr, log)
+        if slug == "neurips":
+            dois, doi_source = neurips_dois(year, fetcher)
+            if dois:
+                titles = Counter(title_key(record["title"]) for record in records)
+                for record in records:
+                    key = title_key(record["title"])
+                    if titles[key] == 1:
+                        record["doi"] = dois.get(key)
+                sources.append(doi_source)
+        results[year] = records, sources
     return results

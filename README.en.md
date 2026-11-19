@@ -21,11 +21,11 @@ The bundled `confpapers` tool uses only the Python standard library: clone and s
 | ACL | 1,075 | 940 | 1,699 | 2,296 | **6,010** | 100% |
 | AAAI | 1,720 | 2,517 | 3,182 | 4,417 | **11,836** | 100% |
 | ICML | 1,828 | 2,610 | 3,331 | 6,554 | **14,323** | 100% |
-| NeurIPS | 3,540 | 4,494 | 5,824 | 6,125 | **19,983** | 89% |
+| NeurIPS | 3,540 | 4,494 | 5,824 | 9,002 | **22,860** | 100% |
 | ICLR | 1,574 | 2,260 | 3,705 | 5,353 | **12,892** | 100% |
-| **Total** | **9,737** | **12,821** | **17,741** | **24,745** | **65,044** | 97% |
+| **Total** | **9,737** | **12,821** | **17,741** | **27,622** | **67,921** | 100% |
 
-Data updated: 2026-10-30
+Data updated: 2026-11-19
 <!-- stats:end -->
 
 Only CCF-A **main-conference** papers are included: no ACL Findings, demos or workshops; no AAAI journal track, student abstracts or demos; no ICML / NeurIPS / ICLR workshops or journal-track presentations. See [docs/sources.md](docs/sources.md) (Chinese) for the exact rules.
@@ -112,7 +112,7 @@ Machine-readable schema: [schema/paper.schema.json](schema/paper.schema.json). P
 
 ## Sources
 
-ACL Anthology metadata (ACL); AAAI OJS proceedings and its OAI-PMH feed (AAAI); the official `<venue>.cc` conference programmes (ICLR, ICML, NeurIPS) plus PMLR proceedings (ICML). NeurIPS 2026 takes place in December 2026, so its records come from the accepted-paper programme, which is still being updated; about 36% of those papers have no abstract yet. Rebuild after the conference to fill the gaps.
+The dataset uses ACL Anthology metadata for ACL, the OJS proceedings and OAI-PMH feed for AAAI, and the official conference programmes for ICLR, ICML and NeurIPS. ICML also uses the PMLR proceedings index. NeurIPS uses Crossref for registered DOIs. Some NeurIPS 2026 records lack a research area, and Crossref has no DOI entries for that volume.
 
 ## Maintenance
 

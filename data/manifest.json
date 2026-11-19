@@ -2,7 +2,7 @@
   "name": "confpapers",
   "description": "Main-conference papers of ACL, AAAI, ICML, NeurIPS and ICLR (CCF-A), one JSON record per line; see schema/paper.schema.json.",
   "schema": "schema/paper.schema.json",
-  "updated": "2026-10-30",
+  "updated": "2026-11-19",
   "venues": [
     "ACL",
     "AAAI",
@@ -15,16 +15,16 @@
     2026
   ],
   "totals": {
-    "papers": 65044,
+    "papers": 67921,
     "coverage": {
-      "abstract": 62853,
-      "topic": 49105,
-      "presentation": 47198,
-      "pdf_url": 65040,
-      "doi": 17842,
-      "openreview_id": 42301
+      "abstract": 67919,
+      "topic": 55466,
+      "presentation": 50075,
+      "pdf_url": 67921,
+      "doi": 31655,
+      "openreview_id": 49616
     },
-    "bytes": 117878865
+    "bytes": 127458548
   },
   "files": [
     {
@@ -113,12 +113,12 @@
         "topic": 0,
         "presentation": 0,
         "pdf_url": 2296,
-        "doi": 2293,
+        "doi": 2296,
         "openreview_id": 0
       },
-      "bytes": 4074692,
-      "sha256": "98ab2ebdcbd2391df69fcc9fb21acfc98f0874c2e22ae6e4f0bf2c862c49e1bd",
-      "retrieved": "2026-10-29",
+      "bytes": 4074707,
+      "sha256": "b9e81d58acffcbbf6f2b292abdad5a7aaa999d070ab947aec4adafc956d07875",
+      "retrieved": "2026-11-19",
       "sources": [
         "https://raw.githubusercontent.com/acl-org/acl-anthology/master/data/xml/2026.acl.xml"
       ]
@@ -342,14 +342,14 @@
         "presentation": 1828,
         "pdf_url": 1828,
         "doi": 0,
-        "openreview_id": 0
+        "openreview_id": 1828
       },
-      "bytes": 2953508,
-      "sha256": "78b5069e94a2f2d1bf2cc685359e84ff4f3609beb1546a702993c8dcd623c82d",
-      "retrieved": "2026-10-30",
+      "bytes": 2968276,
+      "sha256": "f74c11fdcbdf7262498817c66fe9a2ff526d7393d6148093b4499cf6cc0c13fb",
+      "retrieved": "2026-11-19",
       "sources": [
         "https://icml.cc/static/virtual/data/icml-2023-orals-posters.json",
-        "https://proceedings.mlr.press/v202/assets/bib/bibliography.bib"
+        "https://proceedings.mlr.press/v202/"
       ]
     },
     {
@@ -358,22 +358,23 @@
       "year": 2024,
       "papers": 2610,
       "tracks": {
-        "Main": 2610
+        "Main": 2535,
+        "Position": 75
       },
       "coverage": {
         "abstract": 2610,
         "topic": 2381,
         "presentation": 2610,
-        "pdf_url": 2606,
+        "pdf_url": 2610,
         "doi": 0,
-        "openreview_id": 0
+        "openreview_id": 2610
       },
-      "bytes": 4422162,
-      "sha256": "c24f6f01a55663a57441f69f867d5296ba37dd945e10ed0f3c40f639fe8423ff",
-      "retrieved": "2026-10-30",
+      "bytes": 4514071,
+      "sha256": "0ace85aad1dabe8fe995134613255003e52bfe8dc2cfa03fc9492a0ff2fae083",
+      "retrieved": "2026-11-19",
       "sources": [
         "https://icml.cc/static/virtual/data/icml-2024-orals-posters.json",
-        "https://proceedings.mlr.press/v235/assets/bib/bibliography.bib"
+        "https://proceedings.mlr.press/v235/"
       ]
     },
     {
@@ -393,12 +394,12 @@
         "doi": 0,
         "openreview_id": 3331
       },
-      "bytes": 5866321,
-      "sha256": "7ceecd50ef5ff76b44a51a33216c7ed1fb37eaa79430052dae61fc9c632c0479",
-      "retrieved": "2026-10-30",
+      "bytes": 5956459,
+      "sha256": "375c3dd4eafceab694ca9e5b32fb557e00db2a2b657c27546b6bec2520f19d96",
+      "retrieved": "2026-11-19",
       "sources": [
         "https://icml.cc/static/virtual/data/icml-2025-orals-posters.json",
-        "https://proceedings.mlr.press/v267/assets/bib/bibliography.bib"
+        "https://proceedings.mlr.press/v267/"
       ]
     },
     {
@@ -418,13 +419,13 @@
         "doi": 0,
         "openreview_id": 6554
       },
-      "bytes": 11846041,
-      "sha256": "aabd19f442f732ad1a53a382cb81da2b1c9711d3fbae4b70933f3a1804c3c6df",
-      "retrieved": "2026-10-30",
+      "bytes": 12026681,
+      "sha256": "83d33e37f782d8d3a614c0f060425286fdad6967cb50b1f9cf7ef4f047491e4d",
+      "retrieved": "2026-11-19",
       "sources": [
         "https://icml.cc/static/virtual/data/icml-2026-orals-posters.json",
         "https://icml.cc/static/virtual/data/icml-2026-abstracts.json",
-        "https://proceedings.mlr.press/v306/assets/bib/bibliography.bib"
+        "https://proceedings.mlr.press/v306/"
       ]
     },
     {
@@ -441,14 +442,15 @@
         "topic": 3375,
         "presentation": 3540,
         "pdf_url": 3540,
-        "doi": 0,
+        "doi": 3540,
         "openreview_id": 3540
       },
-      "bytes": 6962570,
-      "sha256": "0f9749bb06d28c5e58ea6d85149ca6ab8251f79996a6a70406c5cf8e3e9e3ab4",
-      "retrieved": "2026-10-29",
+      "bytes": 7026290,
+      "sha256": "28226143e1b83b1e49990bcee15329737205a9d1a01e7e9a7d40087487273cb5",
+      "retrieved": "2026-11-19",
       "sources": [
-        "https://neurips.cc/static/virtual/data/neurips-2023-orals-posters.json"
+        "https://neurips.cc/static/virtual/data/neurips-2023-orals-posters.json",
+        "https://api.crossref.org/works?filter=prefix%3A10.52202%2Ccontainer-title%3AAdvances+in+Neural+Information+Processing+Systems+36&select=DOI%2Ctitle&rows=1000&cursor=%2A"
       ]
     },
     {
@@ -465,14 +467,15 @@
         "topic": 4053,
         "presentation": 4494,
         "pdf_url": 4494,
-        "doi": 0,
+        "doi": 4494,
         "openreview_id": 4035
       },
-      "bytes": 8975086,
-      "sha256": "34112e29c11de68ce62e23acae6349217a6b5db8e2923749d0b4b6af41b9981e",
-      "retrieved": "2026-10-29",
+      "bytes": 9055978,
+      "sha256": "ae8fdc696c42a0b214c9fbcf24f177254aec8a698f2d50fe62e504d41ea275a3",
+      "retrieved": "2026-11-19",
       "sources": [
-        "https://neurips.cc/static/virtual/data/neurips-2024-orals-posters.json"
+        "https://neurips.cc/static/virtual/data/neurips-2024-orals-posters.json",
+        "https://api.crossref.org/works?filter=prefix%3A10.52202%2Ccontainer-title%3AAdvances+in+Neural+Information+Processing+Systems+37&select=DOI%2Ctitle&rows=1000&cursor=%2A"
       ]
     },
     {
@@ -490,37 +493,38 @@
         "topic": 5474,
         "presentation": 5824,
         "pdf_url": 5824,
-        "doi": 0,
+        "doi": 5776,
         "openreview_id": 5824
       },
-      "bytes": 11063761,
-      "sha256": "03a5482cf4c989e45acd12dd047928bc5522a46b6a957a53d2910e540b74f8d1",
-      "retrieved": "2026-10-29",
+      "bytes": 11167729,
+      "sha256": "84387c404a0aa49076512e5cb8998bf66c5d77fb32d70a49af2ec59d53817fb9",
+      "retrieved": "2026-11-19",
       "sources": [
-        "https://neurips.cc/static/virtual/data/neurips-2025-orals-posters.json"
+        "https://neurips.cc/static/virtual/data/neurips-2025-orals-posters.json",
+        "https://api.crossref.org/works?filter=prefix%3A10.52202%2Ccontainer-title%3AAdvances+in+Neural+Information+Processing+Systems+38&select=DOI%2Ctitle&rows=1000&cursor=%2A"
       ]
     },
     {
       "path": "papers/neurips/2026.jsonl",
       "venue": "NeurIPS",
       "year": 2026,
-      "papers": 6125,
+      "papers": 9002,
       "tracks": {
-        "Main": 5362,
-        "Evaluations and Datasets": 659,
-        "Position": 104
+        "Main": 7896,
+        "Evaluations and Datasets": 970,
+        "Position": 136
       },
       "coverage": {
-        "abstract": 3936,
-        "topic": 1969,
-        "presentation": 6125,
-        "pdf_url": 6125,
+        "abstract": 9002,
+        "topic": 8330,
+        "presentation": 9002,
+        "pdf_url": 9002,
         "doi": 0,
-        "openreview_id": 6125
+        "openreview_id": 9002
       },
-      "bytes": 8702020,
-      "sha256": "9e400dd31efc9ccb5cd03a70dce1040e2fbbc2ba4b75b0c526ca0df713840f2a",
-      "retrieved": "2026-10-30",
+      "bytes": 17655653,
+      "sha256": "5ef70f138bfe0b350f48344ff1505cdf9d023ad5c6f25063638d0c89ba533a30",
+      "retrieved": "2026-11-19",
       "sources": [
         "https://neurips.cc/static/virtual/data/neurips-2026-orals-posters.json",
         "https://neurips.cc/static/virtual/data/neurips-2026-abstracts.json"

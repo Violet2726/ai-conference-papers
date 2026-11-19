@@ -32,8 +32,6 @@ def looks_complete(data: bytes, kind: str) -> bool:
             ET.fromstring(data)
         elif kind == "html":
             return b"</html>" in data[-4096:].lower()
-        elif kind == "bib":
-            return data.rstrip().endswith(b"}")
         return bool(data)
     except (ValueError, ET.ParseError):
         return False

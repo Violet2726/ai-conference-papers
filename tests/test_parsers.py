@@ -194,25 +194,58 @@ def test_virtual_program_merging_and_filtering():
 
 
 def test_icml_pmlr_links_and_published_title():
-    bib = """
-@InProceedings{pmlr-v235-turing24a,
-  title = 	 {Revenue {G}uarantees of No-Swap-Regret Dynamics},
-  author =       {Turing, Alan},
-  url = 	 {https://proceedings.mlr.press/v235/turing24a.html},
-}
+    index = """
+<div class="paper">
+  <p class="title">Revenue Guarantees of No-Swap-Regret Dynamics</p>
+  <p class="links">[<a href="https://proceedings.mlr.press/v235/turing24a.html">abs</a>]
+     [<a href="https://raw.githubusercontent.com/mlresearch/v235/main/assets/turing24a/turing24a.pdf">Download PDF</a>]
+     [<a href="https://openreview.net/forum?id=AbCdEfGhIj">OpenReview</a>]</p>
+</div>
+<div class="paper">
+  <p class="title">Position: A $φ$-Divergence Benchmark</p>
+  <p class="links">[<a href="https://proceedings.mlr.press/v235/lovelace24a.html">abs</a>]
+     [<a href="https://openreview.net/forum?id=-k7Lvk0GpB">OpenReview</a>]</p>
+</div>
 """
-    pmlr = virtual.parse_pmlr_bib(bib)
-    assert pmlr == {title_key("Revenue Guarantees of No-Swap-Regret Dynamics"): ("v235", "turing24a")}
+    pmlr = virtual.parse_pmlr_index(index)
+    pdf = "https://raw.githubusercontent.com/mlresearch/v235/main/assets/turing24a/turing24a.pdf"
+    assert pmlr[("v235", "turing24a")] == ("Revenue Guarantees of No-Swap-Regret Dynamics", "AbCdEfGhIj", pdf)
     program = {"results": [
-        {**_event(7, "Revenue Efficiency of Correlated Equilibria"), "sourceurl": "https://openreview.net/group?id=ICML.cc/2024/Conference"},
-        {**_event(9, "Revenue Guarantees of No-Swap-Regret Dynamics", kind="Oral", decision="Accept (Oral)"),
-         "sourceurl": "https://openreview.net/group?id=ICML.cc/2024/Conference"},
+        _event(7, "Revenue Efficiency of Correlated Equilibria",
+               paper_pdf_url="https://proceedings.mlr.press/v235/turing24a.html"),
+        _event(8, "Revenue Guarantees of No-Swap-Regret Dynamics", kind="Oral", related_events_ids=[7]),
+        _event(9, r"Position: A $\phi$-Divergence Benchmark",
+               paper_pdf_url="https://proceedings.mlr.press/v235/lovelace24a.html"),
     ]}
-    # Different titles, no OpenReview id: they stay separate unless the titles match.
+    for event in program["results"]:
+        event["sourceurl"] = "https://openreview.net/group?id=ICML.cc/2024/Conference"
     records = virtual.build_records("icml", 2024, program, {}, pmlr, log=lambda *_: None)
-    linked = [r for r in records if r["url"].startswith("https://proceedings.mlr.press/")]
-    assert len(linked) == 1
-    assert linked[0]["pdf_url"] == "https://proceedings.mlr.press/v235/turing24a/turing24a.pdf"
+    by_id = {r["id"]: r for r in records}
+    assert by_id["icml-2024-7"]["title"] == "Revenue Guarantees of No-Swap-Regret Dynamics"
+    assert by_id["icml-2024-7"]["pdf_url"] == pdf
+    assert by_id["icml-2024-7"]["openreview_id"] == "AbCdEfGhIj"
+    assert by_id["icml-2024-9"]["openreview_id"] == "-k7Lvk0GpB"
+    assert by_id["icml-2024-9"]["track"] == "Position"
+
+
+def test_neurips_dois_page_past_ambiguous_titles():
+    import json
+    from urllib.parse import parse_qs, urlparse
+
+    works = [{"DOI": f"10.52202/test-{i}", "title": [f"Paper {i}"]} for i in range(1000)]
+    last = {"DOI": "10.52202/test-1000", "title": ["Paper-0"]}
+
+    class FakeFetcher:
+        def fetch(self, url, name, kind):
+            cursor = parse_qs(urlparse(url).query)["cursor"][0]
+            assert cursor in {"*", "one+page"}
+            items = works if cursor == "*" else [last]
+            return json.dumps({"message": {"items": items, "total-results": 1001, "next-cursor": "one+page"}})
+
+    dois, _ = virtual.neurips_dois(2024, FakeFetcher())
+    assert len(dois) == 999
+    assert title_key("Paper 0") not in dois
+    assert dois[title_key("Paper 999")] == "10.52202/test-999"
 
 
 def test_text_helpers():

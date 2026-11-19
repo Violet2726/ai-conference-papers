@@ -50,8 +50,7 @@
 |---|---|---|
 | ACL | ACL Anthology 编号中卷与序号部分 | `acl-2025-long.1019`（对应 `2025.acl-long.1019`） |
 | AAAI | AAAI OJS 文章编号 | `aaai-2025-33519` |
-| ICLR、NeurIPS、ICML 2025 起 | OpenReview forum ID（可能以 `-` 或 `_` 开头） | `iclr-2025-zCxGCdzreM`、`iclr-2023--vKlt84fHs` |
-| ICML 2023–2024 等没有 OpenReview ID 的论文 | 会议官网日程中的海报编号 | `icml-2024-35005` |
+| ICLR、NeurIPS、ICML | 会议官网日程中的 OpenReview forum ID（可能以 `-` 或 `_` 开头），日程无此 ID 时用海报编号 | `iclr-2025-zCxGCdzreM`、`icml-2024-35005` |
 
 ### `track`
 
@@ -59,7 +58,7 @@
 |---|---|
 | ACL | `Long`、`Short` |
 | AAAI | `Main`（各技术轨道），专题轨道 `AI for Social Impact`、`Safe and Robust AI`（2023）、`Safe, Robust and Responsible AI`（2024）、`AI Alignment`（2025–2026） |
-| ICML | `Main`、`Position`（Position Paper Track，2025 起单列；2024 年的立场论文在官网日程中归入主会，记为 `Main`） |
+| ICML | `Main`、`Position`（Position Paper Track） |
 | NeurIPS | `Main`、`Datasets and Benchmarks`（2023–2025）、`Evaluations and Datasets`（2026 年该轨道的新名称）、`Position`（2025 起） |
 | ICLR | `Main` |
 
