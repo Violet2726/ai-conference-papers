@@ -105,6 +105,23 @@ def test_aaai_issue_and_oai_parsing():
     assert records["33519"]["doi"] == "10.1609/aaai.v39i13.33519"
 
 
+def test_aaai_discovers_technical_and_special_issues_from_the_official_volume():
+    class FakeFetcher:
+        def fetch(self, url, name, kind):
+            assert url == "https://aaai.org/proceeding/aaai-40-2026/" and kind == "html"
+            return b"""
+<a href="https://ojs.aaai.org/index.php/AAAI/issue/view/683">AAAI-26 Technical Tracks 1</a>
+<a href="https://ojs.aaai.org/index.php/AAAI/issue/view/729">AAAI-26 Journal Track and IAAI</a>
+<a href="https://ojs.aaai.org/index.php/AAAI/issue/view/733">AAAI-26 Special Track on AI for Social Impact</a>
+"""
+
+    _, issues = aaai.discover_issues(FakeFetcher(), 2026)
+    assert issues == {
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/683": "AAAI-26 Technical Tracks 1",
+        "https://ojs.aaai.org/index.php/AAAI/issue/view/733": "AAAI-26 Special Track on AI for Social Impact",
+    }
+
+
 def test_aaai_oai_windows_isolate_a_broken_record(tmp_path):
     import datetime as dt
     from urllib.parse import parse_qs, urlparse
@@ -177,7 +194,7 @@ def test_virtual_program_merging_and_filtering():
         _event(4, "Journal Paper", source="Journal_Track"),
         _event(5, "A Workshop Talk", kind="Talk"),
     ]}
-    records = virtual.build_records("neurips", 2025, program, {"3": "Benchmark abstract."}, {}, log=lambda *_: None)
+    records = virtual.build_records("neurips", 2025, program, {"3": "Benchmark abstract."}, log=lambda *_: None)
     by_title = {r["title"]: r for r in records}
     assert set(by_title) == {"Agents That Plan", "A Benchmark"}
     agents = by_title["Agents That Plan"]
@@ -206,26 +223,62 @@ def test_icml_pmlr_links_and_published_title():
   <p class="links">[<a href="https://proceedings.mlr.press/v235/lovelace24a.html">abs</a>]
      [<a href="https://openreview.net/forum?id=-k7Lvk0GpB">OpenReview</a>]</p>
 </div>
+<div class="paper">
+  <p class="title">Proceedings-Only Paper</p>
+  <span class="authors">Ada Lovelace,&nbsp;Alan Turing</span>
+  <a href="https://proceedings.mlr.press/v235/published24.html">abs</a>
+</div>
 """
-    pmlr = virtual.parse_pmlr_index(index)
+    pmlr = virtual.parse_pmlr_index(index, 2024)
     pdf = "https://raw.githubusercontent.com/mlresearch/v235/main/assets/turing24a/turing24a.pdf"
-    assert pmlr[("v235", "turing24a")] == ("Revenue Guarantees of No-Swap-Regret Dynamics", "AbCdEfGhIj", pdf)
+    assert pmlr["https://proceedings.mlr.press/v235/turing24a.html"]["pdf_url"] == pdf
     program = {"results": [
         _event(7, "Revenue Efficiency of Correlated Equilibria",
                paper_pdf_url="https://proceedings.mlr.press/v235/turing24a.html"),
         _event(8, "Revenue Guarantees of No-Swap-Regret Dynamics", kind="Oral", related_events_ids=[7]),
         _event(9, r"Position: A $\phi$-Divergence Benchmark",
                paper_pdf_url="https://proceedings.mlr.press/v235/lovelace24a.html"),
+        _event(10, "Only in the Programme"),
     ]}
     for event in program["results"]:
         event["sourceurl"] = "https://openreview.net/group?id=ICML.cc/2024/Conference"
-    records = virtual.build_records("icml", 2024, program, {}, pmlr, log=lambda *_: None)
+    programme = virtual.build_records("icml", 2024, program, {}, log=lambda *_: None)
+    records = virtual.reconcile_proceedings("icml", 2024, programme, pmlr, log=lambda *_: None)
     by_id = {r["id"]: r for r in records}
     assert by_id["icml-2024-7"]["title"] == "Revenue Guarantees of No-Swap-Regret Dynamics"
     assert by_id["icml-2024-7"]["pdf_url"] == pdf
     assert by_id["icml-2024-7"]["openreview_id"] == "AbCdEfGhIj"
     assert by_id["icml-2024-9"]["openreview_id"] == "-k7Lvk0GpB"
     assert by_id["icml-2024-9"]["track"] == "Position"
+    assert by_id["icml-2024-published24"]["authors"] == ["Ada Lovelace", "Alan Turing"]
+    assert by_id["icml-2024-published24"]["presentation"] is None
+    assert "icml-2024-10" not in by_id
+
+
+def test_neurips_proceedings_track_and_pdf():
+    html = """
+<li class="db" data-track="datasets_and_benchmarks">
+  <div class="paper-content">
+    <a title="paper title" href="/paper_files/paper/2023/hash/abc-Abstract-Datasets_and_Benchmarks.html">
+        A Benchmark
+    </a>
+    <span class="paper-authors">Ada Lovelace, Alan Turing</span>
+  </div>
+</li>
+<li class="ai" data-track="creative_ai_track">
+  <div class="paper-content">
+    <a title="paper title" href="/paper_files/paper/2023/hash/xyz-Abstract-Creative_AI_Track.html">Creative Art</a>
+    <span class="paper-authors">Alan Turing</span>
+  </div>
+</li>
+"""
+    papers = virtual.parse_neurips_index(html, virtual.NEURIPS_INDEX.format(year=2023))
+    assert len(papers) == 1
+    record = next(iter(papers.values()))
+    assert record["track"] == "Datasets and Benchmarks"
+    assert record["pdf_url"] == (
+        "https://proceedings.neurips.cc/paper_files/paper/2023/file/abc-Paper-Datasets_and_Benchmarks.pdf"
+    )
 
 
 def test_neurips_dois_page_past_ambiguous_titles():

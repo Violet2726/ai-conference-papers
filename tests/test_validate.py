@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 
 from confpapers import schema, stats
-from confpapers.dataset import FIELDS
+from confpapers.dataset import FIELDS, VENUES
 from confpapers.validate import validate
 
 from conftest import SAMPLE, make_record, write_dataset
@@ -41,7 +41,8 @@ def test_stale_manifest_is_reported(data_root):
     path = data_root / "papers" / "acl" / "2024.jsonl"
     path.write_text(path.read_text(encoding="utf-8") + json.dumps(make_record(
         id="acl-2024-long.8", venue="ACL", year=2024, title="Zebra", track="Long", presentation=None,
-        topic=None, openreview_id=None)) + "\n", encoding="utf-8", newline="\n")
+        topic=None, openreview_id=None, url="https://aclanthology.org/2024.acl-long.8/")) + "\n",
+        encoding="utf-8", newline="\n")
     report = validate(data_root)
     assert any("manifest is stale" in error for error in report.errors)
     stats.write_manifest(data_root, stats.compute_manifest(data_root, stats.load_manifest(data_root)))
@@ -51,11 +52,34 @@ def test_stale_manifest_is_reported(data_root):
 def test_json_schema_matches_python_rules():
     spec = json.loads(SCHEMA_FILE.read_text(encoding="utf-8"))
     assert spec["required"] == list(FIELDS) and list(spec["properties"]) == list(FIELDS)
+    assert spec["properties"]["venue"]["enum"] == list(VENUES.values())
     allowed = {track for tracks in schema.TRACKS.values() for track in tracks}
     assert set(spec["properties"]["track"]["enum"]) == allowed
     per_venue = {rule["if"]["properties"]["venue"]["const"]: set(rule["then"]["properties"]["track"]["enum"])
                  for rule in spec["allOf"]}
     assert per_venue == {venue: set(tracks) for venue, tracks in schema.TRACKS.items()}
+
+
+def test_complete_snapshot_requires_scheduled_editions(data_root):
+    report = validate(data_root, complete=True)
+    assert "missing scheduled edition: ICCV 2025" in report.errors
+    assert "missing scheduled edition: ACM MM 2026" in report.errors
+    assert not any("ICCV 2024" in error or "ICCV 2026" in error for error in report.errors)
+
+
+def test_validator_rejects_off_cycle_files_and_invalid_utf8(tmp_path):
+    root = write_dataset(tmp_path / "data", [make_record(id="iccv-2024-1", venue="ICCV", year=2024)])
+    path = root / "papers" / "iccv" / "2024.jsonl"
+    path.write_bytes(b"\xff\n")
+    errors = validate(root).errors
+    assert any("has no 2024 edition" in error for error in errors)
+    assert any("utf-8" in error for error in errors)
+
+
+def test_validator_checks_doi_duplicates(data_root):
+    path = data_root / "papers" / "iclr" / "2025.jsonl"
+    _rewrite(path, lambda records: [dict(r, doi="10.1111/" + suffix) for r, suffix in zip(records, ("AbC", "abc"))])
+    assert any("duplicate doi" in error for error in validate(data_root).errors)
 
 
 def test_json_schema_accepts_sample_and_rejects_bad_records():

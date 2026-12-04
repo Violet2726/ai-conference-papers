@@ -6,6 +6,7 @@ import datetime as dt
 import hashlib
 import json
 import re
+import tempfile
 from pathlib import Path
 from typing import Optional
 
@@ -13,16 +14,13 @@ from .dataset import REPO_DIR, VENUES
 
 COVERAGE_FIELDS = ("abstract", "topic", "presentation", "pdf_url", "doi", "openreview_id")
 MANIFEST_NAME = "manifest.json"
-DESCRIPTION = (
-    "Main-conference papers of ACL, AAAI, ICML, NeurIPS and ICLR (CCF-A), "
-    "one JSON record per line; see schema/paper.schema.json."
-)
+DESCRIPTION = f"Main-conference papers at {', '.join(VENUES.values())} (CCF-A), one paper per JSONL line."
 
 
 def file_stats(path: Path) -> dict:
     """Counts and checksum of one data file."""
     data = path.read_bytes()
-    records = [json.loads(line) for line in data.decode("utf-8").splitlines() if line.strip()]
+    records = [json.loads(line) for line in data.decode("utf-8").split("\n") if line.strip()]
     tracks = collections.Counter(r["track"] for r in records)
     return {
         "path": f"papers/{path.parent.name}/{path.name}",
@@ -83,7 +81,17 @@ def load_manifest(data_root: Path) -> Optional[dict]:
 
 def write_manifest(data_root: Path, manifest: dict) -> Path:
     path = data_root / MANIFEST_NAME
-    path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
+    with tempfile.NamedTemporaryFile(
+        mode="w", encoding="utf-8", newline="\n", dir=data_root, suffix=".tmp", delete=False
+    ) as out:
+        temp = Path(out.name)
+        try:
+            json.dump(manifest, out, ensure_ascii=False, indent=2)
+            out.write("\n")
+            out.close()
+            temp.replace(path)
+        finally:
+            temp.unlink(missing_ok=True)
     return path
 
 
@@ -113,11 +121,11 @@ def render_table(manifest: dict, lang: str = "zh") -> str:
     for venue in manifest["venues"]:
         cells = [f"{counts[(venue, y)]:,}" if (venue, y) in counts else "—" for y in years]
         share = abstracts[venue] / totals[venue] if totals[venue] else 0
-        lines.append(f"| {venue} | " + " | ".join(cells) + f" | **{totals[venue]:,}** | {share:.0%} |")
+        lines.append(f"| {venue} | " + " | ".join(cells) + f" | **{totals[venue]:,}** | {share:.2%} |")
     year_totals = [f"**{sum(counts.get((v, y), 0) for v in manifest['venues']):,}**" for y in years]
     grand = manifest["totals"]["papers"]
     share = manifest["totals"]["coverage"]["abstract"] / grand if grand else 0
-    lines.append(f"| **{labels['total']}** | " + " | ".join(year_totals) + f" | **{grand:,}** | {share:.0%} |")
+    lines.append(f"| **{labels['total']}** | " + " | ".join(year_totals) + f" | **{grand:,}** | {share:.2%} |")
     lines.append("")
     lines.append(f"{labels['updated']}{manifest['updated']}")
     return "\n".join(lines) + "\n"

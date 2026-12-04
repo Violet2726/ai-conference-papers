@@ -17,11 +17,10 @@ from typing import Iterable, Optional, Sequence, Union
 
 from . import dataset
 
-INDEX_VERSION = "2"
+INDEX_VERSION = "3"
 # Relative BM25 weights of the indexed text columns.
 WEIGHTS = {"title": 6.0, "abstract": 1.0, "topic": 2.0}
 SORTS = ("relevance", "year", "title")
-PRESENTATIONS = ("Oral", "Spotlight", "Poster")
 
 _COLUMNS = ", ".join(f"{name} {'INTEGER' if name == 'year' else 'TEXT'}" for name in dataset.FIELDS)
 _SCHEMA = f"""
@@ -53,7 +52,7 @@ def _fingerprint(files: Sequence[Path]) -> str:
     digest = hashlib.sha256(INDEX_VERSION.encode())
     for path in files:
         stat = path.stat()
-        digest.update(f"{path.parent.name}/{path.name}|{stat.st_size}|{stat.st_mtime_ns}\n".encode())
+        digest.update(f"{path.resolve()}|{stat.st_size}|{stat.st_mtime_ns}\n".encode())
     return digest.hexdigest()
 
 
@@ -221,11 +220,11 @@ def search(
             if where:
                 sql += " WHERE " + " AND ".join(where)
         if sort == "relevance" and query:
-            sql += " ORDER BY score DESC, p.year DESC, p.title COLLATE NOCASE"
+            sql += " ORDER BY score DESC, p.year DESC, p.title COLLATE NOCASE, p.id"
         elif sort == "title":
             sql += " ORDER BY p.title COLLATE NOCASE, p.id"
         else:
-            sql += " ORDER BY p.year DESC, p.venue, p.title COLLATE NOCASE"
+            sql += " ORDER BY p.year DESC, p.venue, p.title COLLATE NOCASE, p.id"
         sql += " LIMIT ?"
         params.append(limit if limit and limit > 0 else -1)
         try:

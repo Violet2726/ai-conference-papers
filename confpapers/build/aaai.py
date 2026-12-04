@@ -18,7 +18,7 @@ from .http import FetchError, Fetcher
 from .text import clean, clean_or_none, paper_record, strip_tags
 
 BASE = "https://ojs.aaai.org/index.php/AAAI"
-ARCHIVE = BASE + "/issue/archive"
+PROCEEDINGS = "https://aaai.org/proceeding/aaai-{volume}-{year}/"
 OAI = BASE + "/oai"
 
 EXCLUDED_SECTIONS = re.compile(
@@ -70,25 +70,18 @@ def classify_section(name: str) -> Optional[tuple[str, Optional[str]]]:
     return "Main", area
 
 
-def discover_issues(fetcher: Fetcher, years: list[int], log=print) -> dict[int, list[tuple[str, str]]]:
-    """Technical-track issue URLs per year, read from the paginated issue archive."""
-    found: dict[int, dict[str, str]] = {}
-    for page in range(1, 30):
-        url = ARCHIVE if page == 1 else f"{ARCHIVE}/{page}"
-        html = fetcher.fetch(url, f"aaai/archive_{page}.html", "html").decode("utf-8", "replace")
-        labels = [(m.group("url"), strip_tags(m.group("label"))) for m in _ISSUE_LINK.finditer(html)]
-        issue_years = []
-        for issue_url, label in labels:
-            match = re.search(r"\bAAAI-(\d{2})\b", label)
-            if not match:
-                continue
-            year = 2000 + int(match.group(1))
-            issue_years.append(year)
-            if year in years and re.search(r"technical tracks?|special tracks?", label, re.I):
-                found.setdefault(year, {})[issue_url] = label
-        if not labels or (issue_years and max(issue_years) < min(years)):
-            break
-    return {year: sorted(issues.items(), key=lambda kv: int(kv[0].rsplit("/", 1)[1])) for year, issues in found.items()}
+def discover_issues(fetcher: Fetcher, year: int) -> tuple[str, dict[str, str]]:
+    """Read the technical and special track issues from the publisher's annual index."""
+    url = PROCEEDINGS.format(volume=year - 1986, year=year)
+    html = fetcher.fetch(url, f"aaai/proceedings-{year}.html", "html").decode("utf-8")
+    issues = {}
+    for match in _ISSUE_LINK.finditer(html):
+        label = strip_tags(match.group("label"))
+        if re.search(r"technical tracks?|special tracks?", label, re.I):
+            issues[match.group("url")] = label
+    if not issues:
+        raise FetchError(f"{url}: no AAAI technical-track issues")
+    return url, issues
 
 
 def parse_issue(html: str) -> list[dict]:
@@ -220,6 +213,8 @@ def _harvest_window(fetcher: Fetcher, start: dt.datetime, end: dt.datetime, log)
     except _NotCached:
         raise
     except FetchError as error:
+        if not str(error).endswith("HTTP 500"):
+            raise
         shutil.rmtree(root, ignore_errors=True)
         root.mkdir(parents=True, exist_ok=True)
         if end - start <= MIN_WINDOW:
@@ -267,25 +262,27 @@ def fetch_record(fetcher: Fetcher, article_id: str) -> Optional[dict]:
 
 
 def collect(years: list[int], fetcher: Fetcher, log=print) -> dict[int, tuple[list[dict], list[str]]]:
-    issues = discover_issues(fetcher, years, log)
-    missing = [year for year in years if year not in issues]
-    if missing:
-        raise FetchError(f"no AAAI technical-track issues found for {missing}")
-    oai, oai_url = harvest(fetcher, dt.date(min(years), 1, 1), log)
-    log(f"AAAI OAI-PMH: {len(oai):,} records")
-
+    sources: dict[int, list[str]] = {}
     selected: dict[int, list[tuple[dict, str, Optional[str]]]] = {}
     dropped: dict[int, int] = {}
     for year in years:
+        index_url, issues = discover_issues(fetcher, year)
+        sources[year] = [index_url, *issues]
         selected[year], dropped[year] = [], 0
-        for issue_url, label in issues[year]:
+        for issue_url, label in issues.items():
             html = fetcher.fetch(issue_url, f"aaai/issue_{issue_url.rsplit('/', 1)[1]}.html", "html", delay=0.3)
-            for article in parse_issue(html.decode("utf-8", "replace")):
+            articles = parse_issue(html.decode("utf-8", "replace"))
+            if not articles:
+                raise FetchError(f"{issue_url}: no article entries")
+            for article in articles:
                 placement = classify_section(article["section"] or label)
-                if placement is None:
+                if placement is None or article["title"].casefold().startswith(("retracted:", "retraction note to:")):
                     dropped[year] += 1
                 else:
                     selected[year].append((article, *placement))
+
+    oai, oai_url = harvest(fetcher, dt.date(min(years), 1, 1), log)
+    log(f"AAAI OAI-PMH: {len(oai):,} records")
     missing = [a["id"] for items in selected.values() for a, _, _ in items if a["id"] not in oai]
     if missing:
         log(f"  fetching {len(missing)} articles missing from the OAI-PMH windows one by one")
@@ -319,7 +316,7 @@ def collect(years: list[int], fetcher: Fetcher, log=print) -> dict[int, tuple[li
             )
         papers = list(records.values())
         with_abstract = sum(1 for r in papers if r["abstract"])
-        log(f"AAAI {year}: {len(papers)} papers from {len(issues[year])} issues "
+        log(f"AAAI {year}: {len(papers)} papers from {len(sources[year]) - 1} issues "
             f"({dropped[year]} non-main-track items dropped, {with_abstract} with abstract)")
-        results[year] = (papers, [url for url, _ in issues[year]] + [oai_url])
+        results[year] = (papers, sources[year] + [oai_url])
     return results

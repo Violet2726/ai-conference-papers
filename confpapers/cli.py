@@ -10,10 +10,11 @@ import sys
 from pathlib import Path
 from typing import Optional
 
-from . import dataset, formats, index, stats
+from . import dataset, formats, index, schema, stats
 
 EPILOG = """examples:
   python -m confpapers search "retrieval augmented generation" -v ACL -y 2024-2026
+  python -m confpapers search retrieval -v "ACM MM,WWW,SIGIR" -y 2023-2026
   python -m confpapers search agent memory --any -n 50 -f md -o reading-list.md
   python -m confpapers search diffusion --topic "Computer Vision" --presentation oral -f bib
   python -m confpapers search -v NeurIPS -y 2025 --track "Datasets" -n 0 -f csv -o dnb.csv
@@ -38,7 +39,7 @@ def _years(value: str) -> list[int]:
 
 def _add_filters(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("-v", "--venue", type=_venues, action="append", metavar="VENUE",
-                        help="ACL, AAAI, ICML, NeurIPS or ICLR (repeat or comma-separate)")
+                        help=f"{', '.join(dataset.VENUES.values())} (repeat or comma-separate)")
     parser.add_argument("-y", "--year", type=_years, action="append", metavar="YEARS",
                         help="2025, 2024-2026 or 2023,2025")
 
@@ -104,8 +105,9 @@ def cmd_stats(args) -> int:
             return 1
         manifest = stats.compute_manifest(root, stats.load_manifest(root))
         stats.write_manifest(root, manifest)
-        for path in stats.update_readmes(manifest):
-            print(f"updated {path.name}", file=sys.stderr)
+        if root.resolve() == (dataset.REPO_DIR / "data").resolve():
+            for path in stats.update_readmes(manifest):
+                print(f"updated {path.name}", file=sys.stderr)
     else:
         manifest = dataset.manifest()
     if args.format == "json":
@@ -125,7 +127,7 @@ def cmd_topics(args) -> int:
 def cmd_validate(args) -> int:
     from .validate import main
 
-    return main(Path(args.data) if args.data else None)
+    return main(Path(args.data) if args.data else None, complete=args.complete)
 
 
 def cmd_index(args) -> int:
@@ -142,11 +144,10 @@ def cmd_bundle(args) -> int:
     """Release assets: one gzipped JSONL, one gzipped CSV and the SQLite FTS index."""
     out = Path(args.directory)
     out.mkdir(parents=True, exist_ok=True)
-    records = list(dataset.iter_papers())
     with gzip.open(out / "papers.jsonl.gz", "wt", encoding="utf-8", newline="\n") as fh:
-        formats.write_jsonl(records, fh)
+        formats.write_jsonl(dataset.iter_papers(), fh)
     with gzip.open(out / "papers.csv.gz", "wt", encoding="utf-8", newline="") as fh:
-        formats.write_csv(records, fh)
+        formats.write_csv(dataset.iter_papers(), fh)
     index.build_index(out / "papers.sqlite", dataset.data_files())
     root = dataset.local_data_dir()
     if root is not None:
@@ -170,7 +171,7 @@ def cmd_build(args) -> int:
 def make_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="confpapers",
-        description="Search and maintain the ACL/AAAI/ICML/NeurIPS/ICLR main-conference paper dataset.",
+        description="Search and maintain the CCF-A main-conference paper dataset.",
         epilog=EPILOG,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -183,7 +184,7 @@ def make_parser() -> argparse.ArgumentParser:
     p.add_argument("--track", help="substring of the track, e.g. Main, Long, Datasets, Social Impact")
     p.add_argument("--topic", help="substring of the topic, e.g. 'Large Language Models' (see `topics`)")
     p.add_argument("--author", help="substring of an author name")
-    p.add_argument("--presentation", choices=["oral", "spotlight", "poster"], type=str.lower)
+    p.add_argument("--presentation", choices=[value.lower() for value in schema.PRESENTATIONS], type=str.lower)
     p.add_argument("--any", action="store_true", help="match any term instead of all terms")
     p.add_argument("--raw", action="store_true", help="pass the terms to SQLite FTS5 unchanged (NEAR, NOT, ...)")
     p.add_argument("--sort", choices=index.SORTS, default="relevance")
@@ -210,6 +211,7 @@ def make_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("validate", help="check data files, schema and manifest")
     p.add_argument("--data", help="data directory (default: the checkout's data/)")
+    p.add_argument("--complete", action="store_true", help="require all scheduled 2023–2026 editions and source provenance")
     p.set_defaults(func=cmd_validate)
 
     p = sub.add_parser("index", help="build the local search index")
@@ -223,8 +225,9 @@ def make_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("build", help="(maintainers) rebuild data/ from the official sources")
     _add_filters(p)
-    p.add_argument("--refresh", action="store_true", help="ignore the download cache")
-    p.add_argument("--offline", action="store_true", help="use cached sources only")
+    cache = p.add_mutually_exclusive_group()
+    cache.add_argument("--refresh", action="store_true", help="ignore the download cache")
+    cache.add_argument("--offline", action="store_true", help="use cached sources only")
     p.set_defaults(func=cmd_build)
     return parser
 

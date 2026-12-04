@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import tempfile
 import time
 import urllib.request
 from pathlib import Path
@@ -18,7 +19,12 @@ from typing import Iterable, Iterator, Optional, Union
 REPOSITORY = "Violet2726/ai-conference-papers"
 
 # Directory slug -> display name. The order is the canonical venue order.
-VENUES = {"acl": "ACL", "aaai": "AAAI", "icml": "ICML", "neurips": "NeurIPS", "iclr": "ICLR"}
+VENUES = {
+    "neurips": "NeurIPS", "icml": "ICML", "iclr": "ICLR", "cvpr": "CVPR",
+    "iccv": "ICCV", "acl": "ACL", "aaai": "AAAI", "kdd": "KDD",
+    "acmmm": "ACM MM", "www": "WWW", "sigir": "SIGIR",
+}
+DEFAULT_YEARS = (2023, 2024, 2025, 2026)
 
 # Field order of every record in the JSONL files.
 FIELDS = (
@@ -34,11 +40,16 @@ YearArg = Union[int, str, Iterable[Union[int, str]], None]
 
 
 def venue_slug(name: str) -> str:
-    """Map ``"NeurIPS"``, ``"neurips"`` or ``"NEURIPS"`` to the directory slug."""
-    slug = str(name).strip().lower()
+    """Map a case-insensitive venue name (including "ACM MM") to its directory slug."""
+    slug = "".join(str(name).casefold().split())
     if slug not in VENUES:
         raise ValueError(f"unknown venue {name!r}; choose from {', '.join(VENUES.values())}")
     return slug
+
+
+def has_edition(slug: str, year: int) -> bool:
+    """ICCV takes place in odd-numbered years. The other venues are annual."""
+    return slug != "iccv" or year % 2 == 1
 
 
 def parse_venues(value: VenueArg) -> Optional[list[str]]:
@@ -101,14 +112,20 @@ def remote_base() -> str:
     return f"https://raw.githubusercontent.com/{REPOSITORY}/{ref}/data"
 
 
-def _download(url: str, target: Path) -> None:
+def _download(url: str, target: Path, sha256: Optional[str] = None) -> None:
     target.parent.mkdir(parents=True, exist_ok=True)
     request = urllib.request.Request(url, headers={"User-Agent": "confpapers"})
-    with urllib.request.urlopen(request, timeout=120) as response:
-        data = response.read()
-    temp = target.with_name(target.name + ".part")
-    temp.write_bytes(data)
-    temp.replace(target)
+    with tempfile.NamedTemporaryFile(dir=target.parent, suffix=".part", delete=False) as out:
+        temp = Path(out.name)
+    try:
+        with urllib.request.urlopen(request, timeout=120) as response, temp.open("wb") as out:
+            for chunk in iter(lambda: response.read(1 << 20), b""):
+                out.write(chunk)
+        if sha256 is not None and _sha256(temp) != sha256:
+            raise ValueError(f"SHA-256 mismatch for {url}")
+        temp.replace(target)
+    finally:
+        temp.unlink(missing_ok=True)
 
 
 def _sha256(path: Path) -> str:
@@ -142,7 +159,9 @@ def data_files(venue: VenueArg = None, year: YearArg = None) -> list[Path]:
     order = list(VENUES)
 
     def wanted(slug: str, yr: int) -> bool:
-        return slug in VENUES and (venues is None or slug in venues) and (years is None or yr in years)
+        return slug in VENUES and has_edition(slug, yr) and (
+            venues is None or slug in venues
+        ) and (years is None or yr in years)
 
     local = local_data_dir()
     if local is not None:
@@ -159,8 +178,9 @@ def data_files(venue: VenueArg = None, year: YearArg = None) -> list[Path]:
         if not wanted(slug, int(Path(name).stem)):
             continue
         path = root / entry["path"]
-        if not path.is_file() or _sha256(path) != entry.get("sha256"):
-            _download(f"{remote_base()}/{entry['path']}", path)
+        checksum = entry["sha256"]
+        if not path.is_file() or _sha256(path) != checksum:
+            _download(f"{remote_base()}/{entry['path']}", path, checksum)
         selected.append((order.index(slug), int(Path(name).stem), path))
     return [path for _, _, path in sorted(selected)]
 
@@ -175,7 +195,7 @@ def iter_papers(venue: VenueArg = None, year: YearArg = None) -> Iterator[dict]:
 
 
 def load(venue: VenueArg = None, year: YearArg = None) -> list[dict]:
-    """Load paper records into a list, e.g. ``load("ICLR", 2025)`` or ``load(["ACL", "ICML"], "2024-2026")``."""
+    """Load paper records into a list, e.g. ``load(["ACM MM", "CVPR"], "2024-2026")``."""
     return list(iter_papers(venue, year))
 
 

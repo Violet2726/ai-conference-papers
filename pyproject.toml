@@ -4,13 +4,13 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "confpapers"
-version = "2026.10.0"
-description = "Main-conference papers of ACL, AAAI, ICML, NeurIPS and ICLR (2023-2026) with a zero-dependency loader and full-text search."
+version = "2026.12.0"
+description = "Main-conference papers from 11 CCF-A AI venues (2023–2026) with a zero-dependency loader and full-text search."
 readme = "README.en.md"
 license = {text = "MIT"}
 requires-python = ">=3.10"
 dependencies = []
-keywords = ["dataset", "papers", "literature search", "ACL", "AAAI", "ICML", "NeurIPS", "ICLR"]
+keywords = ["dataset", "papers", "literature search", "NeurIPS", "ICML", "ICLR", "CVPR", "ICCV", "ACL", "AAAI", "KDD", "ACM MM", "WWW", "SIGIR"]
 classifiers = [
     "License :: OSI Approved :: MIT License",
     "Programming Language :: Python :: 3",

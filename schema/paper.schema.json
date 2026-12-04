@@ -8,43 +8,51 @@
   "required": ["id", "venue", "year", "title", "authors", "abstract", "track", "topic", "presentation", "url", "pdf_url", "doi", "openreview_id"],
   "properties": {
     "id": {
-      "description": "Stable unique id: <venue>-<year>-<source id>. The source id is the OpenReview forum id (ICLR/ICML/NeurIPS), the ACL Anthology volume.paper (long.12), the AAAI OJS article id, or the conference-site event id when nothing better exists.",
+      "description": "Stable unique ID: <venue slug>-<conference year>-<source ID>. See docs/schema.md for source identifiers.",
       "type": "string",
-      "pattern": "^(acl|aaai|icml|neurips|iclr)-[0-9]{4}-[A-Za-z0-9_-][A-Za-z0-9._-]*$",
+      "pattern": "^(neurips|icml|iclr|cvpr|iccv|acl|aaai|kdd|acmmm|www|sigir)-[0-9]{4}-[A-Za-z0-9_-][A-Za-z0-9._-]*$",
       "examples": ["acl-2024-long.1", "aaai-2025-33519", "iclr-2025-pqOjj90Vwp", "icml-2024-34602"]
     },
-    "venue": {"enum": ["ACL", "AAAI", "ICML", "NeurIPS", "ICLR"]},
+    "venue": {"enum": ["NeurIPS", "ICML", "ICLR", "CVPR", "ICCV", "ACL", "AAAI", "KDD", "ACM MM", "WWW", "SIGIR"]},
     "year": {"type": "integer", "minimum": 2000, "maximum": 2100},
-    "title": {"type": "string", "minLength": 1},
+    "title": {"$ref": "#/$defs/text"},
     "authors": {
       "description": "Author display names in byline order.",
       "type": "array",
-      "items": {"type": "string", "minLength": 1}
+      "items": {"$ref": "#/$defs/text"}
     },
-    "abstract": {"type": ["string", "null"], "minLength": 1},
+    "abstract": {"anyOf": [{"$ref": "#/$defs/text"}, {"type": "null"}]},
     "track": {
       "description": "Proceedings track. Allowed values depend on the venue (see allOf).",
-      "enum": ["Long", "Short", "Main", "AI Alignment", "AI for Social Impact", "Safe and Robust AI", "Safe, Robust and Responsible AI", "Datasets and Benchmarks", "Evaluations and Datasets", "Position"]
+      "enum": ["Long", "Short", "Main", "AI Alignment", "AI for Social Impact", "Safe and Robust AI", "Safe, Robust and Responsible AI", "Datasets and Benchmarks", "Evaluations and Datasets", "Position", "Applied Data Science", "AI for Sciences", "Blue Sky Ideas", "Datasets", "Reproducibility", "Brave New Ideas", "Industry", "Web4Good", "Resources", "Perspectives", "Low Resource Environments"]
     },
     "topic": {
-      "description": "Research area assigned by the venue, e.g. 'Deep Learning->Large Language Models' (ICLR/ICML/NeurIPS) or 'Computer Vision' (AAAI technical track). Null when the source has none (ACL, ICML 2023).",
-      "type": ["string", "null"],
-      "minLength": 1
+      "description": "Published research area or session label, if supplied and matched to the paper.",
+      "anyOf": [{"$ref": "#/$defs/text"}, {"type": "null"}]
     },
     "presentation": {
-      "description": "Highest presentation format at the conference (ICLR/ICML/NeurIPS only).",
+      "description": "Highest presentation format explicitly indicated by the venue.",
       "enum": ["Oral", "Spotlight", "Poster", null]
     },
-    "url": {"description": "Canonical landing page (proceedings, OpenReview, ACL Anthology or AAAI OJS).", "type": "string", "pattern": "^https://"},
-    "pdf_url": {"type": ["string", "null"], "pattern": "^https://"},
+    "url": {"description": "Canonical landing page, preferably in the proceedings.", "type": "string", "pattern": "^https://[^/\\s?#]+(?:[/?#][^\\s]*)?$"},
+    "pdf_url": {"type": ["string", "null"], "pattern": "^https://[^/\\s?#]+(?:[/?#][^\\s]*)?$"},
     "doi": {"type": ["string", "null"], "pattern": "^10\\.[0-9]{4,9}/\\S+$"},
     "openreview_id": {"type": ["string", "null"], "pattern": "^[A-Za-z0-9_-]{8,14}$"}
   },
   "allOf": [
-    {"if": {"properties": {"venue": {"const": "ACL"}}}, "then": {"properties": {"track": {"enum": ["Long", "Short"]}}}},
-    {"if": {"properties": {"venue": {"const": "AAAI"}}}, "then": {"properties": {"track": {"enum": ["Main", "AI Alignment", "AI for Social Impact", "Safe and Robust AI", "Safe, Robust and Responsible AI"]}}}},
-    {"if": {"properties": {"venue": {"const": "ICML"}}}, "then": {"properties": {"track": {"enum": ["Main", "Position"]}}}},
-    {"if": {"properties": {"venue": {"const": "NeurIPS"}}}, "then": {"properties": {"track": {"enum": ["Main", "Datasets and Benchmarks", "Evaluations and Datasets", "Position"]}}}},
-    {"if": {"properties": {"venue": {"const": "ICLR"}}}, "then": {"properties": {"track": {"enum": ["Main"]}}}}
-  ]
+    {"if": {"properties": {"venue": {"const": "NeurIPS"}}}, "then": {"properties": {"id": {"pattern": "^neurips-"}, "track": {"enum": ["Main", "Datasets and Benchmarks", "Evaluations and Datasets", "Position"]}}}},
+    {"if": {"properties": {"venue": {"const": "ICML"}}}, "then": {"properties": {"id": {"pattern": "^icml-"}, "track": {"enum": ["Main", "Position"]}}}},
+    {"if": {"properties": {"venue": {"const": "ICLR"}}}, "then": {"properties": {"id": {"pattern": "^iclr-"}, "track": {"enum": ["Main"]}}}},
+    {"if": {"properties": {"venue": {"const": "CVPR"}}}, "then": {"properties": {"id": {"pattern": "^cvpr-"}, "track": {"enum": ["Main"]}}}},
+    {"if": {"properties": {"venue": {"const": "ICCV"}}}, "then": {"properties": {"id": {"pattern": "^iccv-"}, "track": {"enum": ["Main"]}}}},
+    {"if": {"properties": {"venue": {"const": "ACL"}}}, "then": {"properties": {"id": {"pattern": "^acl-"}, "track": {"enum": ["Long", "Short"]}}}},
+    {"if": {"properties": {"venue": {"const": "AAAI"}}}, "then": {"properties": {"id": {"pattern": "^aaai-"}, "track": {"enum": ["Main", "AI Alignment", "AI for Social Impact", "Safe and Robust AI", "Safe, Robust and Responsible AI"]}}}},
+    {"if": {"properties": {"venue": {"const": "KDD"}}}, "then": {"properties": {"id": {"pattern": "^kdd-"}, "track": {"enum": ["Main", "Applied Data Science", "Datasets and Benchmarks", "AI for Sciences", "Blue Sky Ideas"]}}}},
+    {"if": {"properties": {"venue": {"const": "ACM MM"}}}, "then": {"properties": {"id": {"pattern": "^acmmm-"}, "track": {"enum": ["Main", "Datasets", "Reproducibility", "Brave New Ideas"]}}}},
+    {"if": {"properties": {"venue": {"const": "WWW"}}}, "then": {"properties": {"id": {"pattern": "^www-"}, "track": {"enum": ["Main", "Short", "Industry", "Web4Good"]}}}},
+    {"if": {"properties": {"venue": {"const": "SIGIR"}}}, "then": {"properties": {"id": {"pattern": "^sigir-"}, "track": {"enum": ["Main", "Short", "Resources", "Reproducibility", "Perspectives", "Low Resource Environments", "Industry"]}}}}
+  ],
+  "$defs": {
+    "text": {"type": "string", "minLength": 1, "pattern": "^\\S(?:[^\\r\\n]*\\S)?$"}
+  }
 }

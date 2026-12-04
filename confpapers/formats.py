@@ -5,6 +5,7 @@ import csv
 import json
 import re
 import unicodedata
+from itertools import chain
 from typing import Iterable, TextIO
 
 from .dataset import FIELDS
@@ -17,6 +18,12 @@ BOOKTITLES = {
     "ICML": "Proceedings of the International Conference on Machine Learning (ICML)",
     "NeurIPS": "Advances in Neural Information Processing Systems (NeurIPS)",
     "ICLR": "International Conference on Learning Representations (ICLR)",
+    "CVPR": "Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition",
+    "ICCV": "Proceedings of the IEEE/CVF International Conference on Computer Vision",
+    "KDD": "Proceedings of the ACM SIGKDD Conference on Knowledge Discovery and Data Mining",
+    "ACM MM": "Proceedings of the ACM International Conference on Multimedia",
+    "WWW": "Proceedings of the ACM Web Conference",
+    "SIGIR": "Proceedings of the International ACM SIGIR Conference on Research and Development in Information Retrieval",
 }
 
 _STOPWORDS = {"a", "an", "the", "on", "of", "for", "to", "in", "and", "with", "via", "is", "are", "towards", "toward", "from", "by", "at", "do", "does", "can", "how", "what", "when", "why"}
@@ -57,11 +64,12 @@ def write_json(records: Iterable[dict], out: TextIO) -> None:
 
 
 def write_csv(records: Iterable[dict], out: TextIO) -> None:
-    records = list(records)
-    columns = list(FIELDS) + (["score"] if records and "score" in records[0] else [])
+    remaining = iter(records)
+    first = next(remaining, None)
+    columns = list(FIELDS) + (["score"] if first is not None and "score" in first else [])
     writer = csv.writer(out, lineterminator="\n")
     writer.writerow(columns)
-    for record in records:
+    for record in chain(() if first is None else (first,), remaining):
         writer.writerow(["; ".join(record[c]) if c == "authors" else ("" if record.get(c) is None else record[c]) for c in columns])
 
 

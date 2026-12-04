@@ -4,8 +4,10 @@ import json
 import pytest
 
 import confpapers
-from confpapers import formats, index
+from confpapers import dataset, formats, index
 from confpapers.cli import main
+
+from conftest import make_record, write_dataset
 
 
 def titles(results):
@@ -83,4 +85,29 @@ def test_cli_search_jsonl(data_root, capsys):
 
 def test_cli_rejects_unknown_venue(data_root):
     with pytest.raises(SystemExit):
-        main(["search", "x", "-v", "CVPR"])
+        main(["search", "x", "-v", "ECCV"])
+
+
+def test_new_venue_filters_and_ids(data_root, capsys):
+    records = [
+        make_record(id="acmmm-2025-1", venue="ACM MM", title="Multimedia Retrieval", openreview_id=None),
+        make_record(id="cvpr-2025-1", venue="CVPR", title="Image Retrieval", openreview_id=None),
+    ]
+    write_dataset(data_root, records)
+    assert confpapers.load("acm mm,cvpr", 2025) == records[::-1]
+    assert confpapers.get("acmmm-2025-1") == records[0]
+    assert confpapers.load("ICCV", "2024,2026") == []
+    assert confpapers.facets("track", venue=["ACM MM", "CVPR"]) == [("Main", 2)]
+    assert main(["search", "retrieval", "-v", "ACM MM", "-f", "bib"]) == 0
+    assert "Proceedings of the ACM International Conference on Multimedia" in capsys.readouterr().out
+
+
+def test_remote_shard_must_match_manifest_checksum(tmp_path, monkeypatch):
+    from io import BytesIO
+
+    monkeypatch.setattr(dataset.urllib.request, "urlopen", lambda *_args, **_kwargs: BytesIO(b"incomplete"))
+    target = tmp_path / "acmmm" / "2025.jsonl"
+    with pytest.raises(ValueError, match="SHA-256 mismatch"):
+        dataset._download("https://example.org/acmmm/2025.jsonl", target, "0" * 64)
+    assert not target.exists()
+    assert not list(target.parent.iterdir())

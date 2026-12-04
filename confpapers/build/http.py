@@ -57,7 +57,7 @@ class Fetcher:
         return self.root / name
 
     def fetch(self, url: str, name: str, kind: str, *, delay: float = 0.0, cache: bool = True,
-              retries: Optional[int] = None) -> bytes:
+              retries: Optional[int] = None, quiet: bool = False) -> bytes:
         """Return the payload of ``url``, cached at ``<cache_root>/<name>``."""
         path = self.path(name)
         if cache and path.is_file() and not self.refresh:
@@ -86,7 +86,8 @@ class Fetcher:
                 temp.write_bytes(data)
                 temp.replace(path)
                 self.used[url] = path
-                self.log(f"  downloaded {url} ({len(data):,} bytes)")
+                if not quiet:
+                    self.log(f"  downloaded {url} ({len(data):,} bytes)")
                 return data
             last = f"payload is not complete {kind} ({len(data):,} bytes)"
             self.log(f"  retrying {url}: {last}")

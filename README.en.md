@@ -1,11 +1,11 @@
-# AI Conference Papers: ACL · AAAI · ICML · NeurIPS · ICLR
+# AI Conference Papers
 
 [![CI](https://github.com/Violet2726/ai-conference-papers/actions/workflows/ci.yml/badge.svg)](https://github.com/Violet2726/ai-conference-papers/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/code-MIT-blue.svg)](LICENSE)
 
 [中文](README.md) | English
 
-Structured metadata for the **main-conference papers** of ACL, AAAI, ICML, NeurIPS and ICLR (all CCF-A) from 2023 to 2026: title, authors, abstract, research topic, track, presentation type (Oral / Spotlight / Poster), landing page and PDF links, DOI and OpenReview id. The data is stored as JSONL in this repository so other research projects can
+Structured metadata for **main-conference papers** from eleven CCF-A venues in 2023–2026: NeurIPS, ICML, ICLR, CVPR, ICCV, ACL, AAAI, KDD, ACM MM, WWW and SIGIR. JSONL records contain titles, authors, abstracts, topics, tracks, presentation types, landing pages, PDF links, DOIs and OpenReview IDs. Research projects can use them to
 
 - find related work in a field and build reading lists,
 - use it as a corpus for bibliometrics, paper recommendation or retrieval experiments,
@@ -18,17 +18,23 @@ The bundled `confpapers` tool uses only the Python standard library: clone and s
 <!-- stats:begin -->
 | Venue | 2023 | 2024 | 2025 | 2026 | Total | With abstract |
 |:---|---:|---:|---:|---:|---:|---:|
-| ACL | 1,075 | 940 | 1,699 | 2,296 | **6,010** | 100% |
-| AAAI | 1,720 | 2,517 | 3,182 | 4,417 | **11,836** | 100% |
-| ICML | 1,828 | 2,610 | 3,331 | 6,554 | **14,323** | 100% |
-| NeurIPS | 3,540 | 4,494 | 5,824 | 9,002 | **22,860** | 100% |
-| ICLR | 1,574 | 2,260 | 3,705 | 5,353 | **12,892** | 100% |
-| **Total** | **9,737** | **12,821** | **17,741** | **27,622** | **67,921** | 100% |
+| NeurIPS | 3,540 | 4,493 | 5,823 | 9,002 | **22,858** | 100.00% |
+| ICML | 1,828 | 2,610 | 3,330 | 6,552 | **14,320** | 100.00% |
+| ICLR | 1,574 | 2,260 | 3,705 | 5,353 | **12,892** | 100.00% |
+| CVPR | 2,353 | 2,716 | 2,871 | 4,042 | **11,982** | 100.00% |
+| ICCV | 2,156 | — | 2,701 | — | **4,857** | 100.00% |
+| ACL | 1,075 | 940 | 1,699 | 2,296 | **6,010** | 99.97% |
+| AAAI | 1,719 | 2,517 | 3,181 | 4,417 | **11,834** | 100.00% |
+| KDD | 496 | 562 | 771 | 1,407 | **3,236** | 97.16% |
+| ACM MM | 909 | 1,157 | 1,420 | 1,724 | **5,210** | 98.23% |
+| WWW | 402 | 428 | 442 | 950 | **2,222** | 88.39% |
+| SIGIR | 372 | 301 | 435 | 626 | **1,734** | 99.94% |
+| **Total** | **16,424** | **17,984** | **26,378** | **36,369** | **97,155** | 99.54% |
 
-Data updated: 2026-11-19
+Data updated: 2026-12-04
 <!-- stats:end -->
 
-Only CCF-A **main-conference** papers are included: no ACL Findings, demos or workshops; no AAAI journal track, student abstracts or demos; no ICML / NeurIPS / ICLR workshops or journal-track presentations. See [docs/sources.md](docs/sources.md) (Chinese) for the exact rules.
+The dash denotes an off-cycle ICCV year. The NeurIPS 2026 data comes from the official public accepted-paper programme, ahead of the proceedings. See the [sources and inclusion rules](#sources-and-scope).
 
 ## Quick start
 
@@ -42,7 +48,7 @@ cd ai-conference-papers
 python -m confpapers search "retrieval augmented generation" -v ACL -y 2024-2026
 ```
 
-The first search builds an index under `.cache/` in a few seconds; it is rebuilt automatically when the data changes.
+The first search builds an index under `.cache/`. The index is rebuilt automatically when the data changes.
 
 ```bash
 # all terms must match by default; --any for OR; agent* is a prefix; quoted text is a phrase
@@ -50,6 +56,7 @@ python -m confpapers search multi-agent debate -y 2025-2026 -n 50
 # filters
 python -m confpapers search diffusion --topic "Computer Vision" --presentation oral
 python -m confpapers search --author "Yoshua Bengio" -n 0
+python -m confpapers search "image retrieval" -v "CVPR,ACM MM,SIGIR" -y 2023-2026
 # exports
 python -m confpapers search "tool use" agent -v ACL,ICLR -f bib -o refs.bib
 python -m confpapers search "in-context learning" -n 100 -f md -o reading-list.md
@@ -67,18 +74,18 @@ python -m confpapers stats
 ```python
 import confpapers
 
-papers = confpapers.load("ICLR", 2025)                   # list of dicts
-subset = confpapers.load(["ACL", "AAAI"], "2024-2026")
+papers = confpapers.load("ACM MM", 2025)
+subset = confpapers.load(["CVPR", "SIGIR"], "2024-2026")
 hits = confpapers.search("long context", venue=["ICML", "NeurIPS"], year=2026, limit=20)
 ```
 
-Use it from another project either as a git submodule / clone plus `pip install -e <path>`, or with `pip install git+https://github.com/Violet2726/ai-conference-papers.git`; in the latter case the data files are downloaded from GitHub on first use and cached in `~/.cache/confpapers` (pin a tag with `CONFPAPERS_REF`).
+Use it from another project as a git submodule or clone with `pip install -e <path>`. With `pip install git+https://github.com/Violet2726/ai-conference-papers.git`, files are downloaded from GitHub on demand and cached in `~/.cache/confpapers`. The manifest cache lasts one day, and each shard is checked against its SHA-256. Pin a tag with `CONFPAPERS_REF`.
 
 ### Raw files
 
 ```text
 https://raw.githubusercontent.com/Violet2726/ai-conference-papers/main/data/papers/<venue>/<year>.jsonl
-<venue> ∈ acl, aaai, icml, neurips, iclr
+<venue> ∈ neurips, icml, iclr, cvpr, iccv, acl, aaai, kdd, acmmm, www, sigir
 ```
 
 ```python
@@ -100,26 +107,38 @@ One JSON object per line, fixed field order, `null` for missing values:
 | Field | Description |
 |---|---|
 | `id` | Stable unique id `<venue>-<year>-<source id>`, e.g. `acl-2025-long.1019`, `aaai-2025-33519`, `iclr-2025-zCxGCdzreM` |
-| `venue`, `year` | `ACL`, `AAAI`, `ICML`, `NeurIPS` or `ICLR`; conference year |
+| `venue`, `year` | Venue display name, such as `NeurIPS` or `ACM MM`, and conference year |
 | `title`, `authors`, `abstract` | Title, author names in byline order, abstract |
 | `track` | ACL `Long` / `Short`; AAAI `Main` or a special track; otherwise `Main`, `Datasets and Benchmarks`, `Evaluations and Datasets`, `Position` |
-| `topic` | Venue-assigned research area, e.g. `Deep Learning->Large Language Models` (ICLR/ICML/NeurIPS) or `Computer Vision` (AAAI); none for ACL |
-| `presentation` | `Oral` / `Spotlight` / `Poster` (ICLR/ICML/NeurIPS) |
+| `topic` | Research area or session label supplied by the venue |
+| `presentation` | `Oral` / `Spotlight` / `Poster` when supported by the source |
 | `url`, `pdf_url` | Landing page (official proceedings first) and PDF |
-| `doi`, `openreview_id` | DOI (ACL, AAAI); OpenReview forum id |
+| `doi`, `openreview_id` | Verified DOI and OpenReview forum ID, when available |
 
 Machine-readable schema: [schema/paper.schema.json](schema/paper.schema.json). Per-file counts, field coverage, checksums and source URLs: [data/manifest.json](data/manifest.json).
 
-## Sources
+## Sources and scope
 
-The dataset uses ACL Anthology metadata for ACL, the OJS proceedings and OAI-PMH feed for AAAI, and the official conference programmes for ICLR, ICML and NeurIPS. ICML also uses the PMLR proceedings index. NeurIPS uses Crossref for registered DOIs. Some NeurIPS 2026 records lack a research area, and Crossref has no DOI entries for that volume.
+| Venue | Main-conference coverage | Source |
+|---|---|---|
+| NeurIPS | Main, dataset/evaluation track, position papers | Official proceedings, conference programme and Crossref |
+| ICML | Main and position papers | PMLR proceedings and conference programme |
+| ICLR | Main | Official accepted-paper programme |
+| CVPR, ICCV | Main | CVF Open Access main-conference indexes |
+| ACL | Main long and short papers | ACL Anthology |
+| AAAI | Technical and special technical tracks | AAAI OJS proceedings and OAI-PMH |
+| KDD, ACM MM, WWW, SIGIR | Main research papers | ACM proceedings and public bibliographic metadata |
+
+Each shard's manifest entry lists the source URLs, retrieval date and field coverage. Some sources provide a subset of abstracts, PDF links, DOIs, topics or presentation types. The [source and mapping reference](docs/sources.md) gives the detailed inclusion rules in Chinese.
+
+The ACM MM 2026 snapshot contains 1,648 verifiable published regular papers and 76 papers from other technical tracks. The organizers report 1,703 regular-paper acceptances. OpenAlex supplies some abstracts missing from the ACM sources when the DOI and normalized title both match. AAAI retains previously collected OJS metadata audited against the publisher's proceedings lists and DOI registrations.
 
 ## Maintenance
 
 ```bash
 python -m confpapers build                                # rebuild everything from the sources (cached)
 python -m confpapers build -v NeurIPS -y 2026 --refresh   # re-fetch one venue-year
-python -m confpapers validate                             # check data files and manifest
+python -m confpapers validate --complete                  # check the data, manifest and edition coverage
 ```
 
 See [docs/maintenance.md](docs/maintenance.md) (Chinese) and [CHANGELOG.md](CHANGELOG.md).
