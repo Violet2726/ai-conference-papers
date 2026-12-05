@@ -62,11 +62,189 @@ const LATEX_SYM = { alpha: "α", beta: "β", gamma: "γ", delta: "δ", epsilon: 
 const LATEX_SUP = { "0": "⁰", "1": "¹", "2": "²", "3": "³", "4": "⁴", "5": "⁵", "6": "⁶", "7": "⁷", "8": "⁸", "9": "⁹", "-": "⁻", n: "ⁿ" };
 const LATEX_SUB = { "0": "₀", "1": "₁", "2": "₂", "3": "₃", "4": "₄", "5": "₅", "6": "₆", "7": "₇", "8": "₈", "9": "₉", n: "ₙ" };
 const LATEX_ESC = { "$": "", "%": "", "&": "", _: "", "{": "", "}": "", "#": "" };
+/* ---- Rich LaTeX display (vendored KaTeX, offline-safe) ----
+   Titles/abstracts carry real LaTeX (\texttt{FEROM}, $\ell_2$, \mathcal{A}^3, \begin{aligned}...).
+   splitLatex() cuts text into plain runs and math fragments; math fragments render with KaTeX
+   (throwOnError, so an unsupported fragment never shows KaTeX's red error — it falls back to
+   cleanLatex plain text). When KaTeX failed to load, everything falls back to cleanLatex. */
+const KATEX_BRACE = new Set("texttt textbf textit emph text mathrm mathbf mathcal mathbb mathit textrm textsf textsc underline operatorname boldsymbol mathscr mathfrak mathtt mathsf tilde acute grave breve bar hat check dot ddot vec sqrt frac tfrac dfrac binom dbinom log ln sin cos tan sec csc cot sinh cosh tanh coth lim limsup liminf sup inf max min arg deg det dim exp gcd hom ker Pr arcsin arccos arctan lg rm bf it sf tt cal Bbb widetilde widehat overline overleftarrow overrightarrow underbrace overbrace".split(" "));
+const KATEX_BARE = new Set([...Object.keys(LATEX_SYM), "log", "ln", "sin", "cos", "tan", "sec", "csc", "cot", "sinh", "cosh", "tanh", "coth", "lim", "limsup", "liminf", "sup", "inf", "max", "min", "arg", "deg", "det", "dim", "exp", "gcd", "hom", "ker", "Pr", "arcsin", "arccos", "arctan", "lg", "oslash", "natural", "exists", "circ", "sharp", "star", "not", "textdegree", "L", "notin", "sim", "to", "sum", "top", "ge", "le", "ll", "ast", "mid", "uparrow", "downarrow", "Leftrightarrow", "iff", "ni", "propto", "equiv", "cong", "simeq", "perp", "parallel", "angle", "forall", "neg", "land", "lor", "oplus", "otimes", "odot", "div", "subseteq", "supset", "supseteq", "emptyset", "varnothing", "aleph", "hbar", "Re", "Im", "prime", "dagger", "ddagger", "prod", "int", "oint", "bigcup", "bigcap", "vdots", "ddots", "ne", "Leftarrow", "leftrightarrow", "mapsto", "hookrightarrow", "updownarrow", "nearrow", "searrow", "swarrow", "nwarrow", "triangle", "bot", "vdash", "models", "smile", "frown", "wr", "diamondsuit", "heartsuit", "clubsuit", "spadesuit", "surd", "amalg", "bullet", "cdots", "flat", "maltese", "S", "P", "copyright", "pounds", "dag", "ddag"]);
+const KATEX_UNARY = new Set("tilde acute grave breve bar hat check dot ddot vec sqrt mathcal mathbb mathfrak mathscr mathrm mathbf mathit mathsf mathtt textrm textit textbf textsf texttt textsc rm bf it sf tt cal Bbb widetilde widehat overline overleftarrow overrightarrow".split(" "));
+const TEXT_CMD_WRAP = { emph: "em", textit: "em", textbf: "strong", texttt: "code", underline: "u" };
+function splitLatex(s) {
+  // The data double-escapes LaTeX in 184 abstracts + 2 titles (\\mathcal instead of \mathcal):
+  // collapse a doubled backslash back to one when it introduces a known command, so the
+  // $...$ capture below does not hand KaTeX a line break (\\) followed by math variables.
+  s = s.replace(/\\\\([a-zA-Z]+)/g, (m, word) => {
+    for (let k = word.length; k > 0; k--) {
+      const pre = word.slice(0, k);
+      if (KATEX_BRACE.has(pre) || KATEX_BARE.has(pre)) return "\\" + word;
+    }
+    return m;
+  });
+  const out = [];
+  let buf = "";
+  const flush = () => { if (buf) { out.push({ t: "text", s: buf }); buf = ""; } };
+  const pushMath = (m) => { flush(); if (m) out.push({ t: "math", s: m }); };
+  const n = s.length;
+  let i = 0;
+  const readBalanced = (j) => {
+    if (s[j] !== "{") return null;
+    let depth = 0;
+    for (let k = j; k < n; k++) {
+      if (s[k] === "{") depth++;
+      else if (s[k] === "}") { depth--; if (depth === 0) return [s.slice(j, k + 1), k + 1]; }
+    }
+    return null;
+  };
+  const readScripts = (j) => {
+    let end = j;
+    while (end < n && (s[end] === "^" || s[end] === "_")) {
+      if (s[end + 1] === "{") { const r = readBalanced(end + 1); if (!r) break; end = r[1]; }
+      else if (end + 1 < n && /[A-Za-z0-9]/.test(s[end + 1])) end += 2;
+      else break;
+    }
+    return end;
+  };
+  const resolveCmd = (word) => {
+    for (let k = word.length; k > 0; k--) {
+      const pre = word.slice(0, k);
+      if (KATEX_BRACE.has(pre) || KATEX_BARE.has(pre)) return [pre, k];
+    }
+    return [null, 0];
+  };
+  while (i < n) {
+    const ch = s[i];
+    if (ch === "$") {
+      if (s[i + 1] === "$") {
+        const close = s.indexOf("$$", i + 2);
+        if (close > 0) { pushMath(s.slice(i + 2, close)); i = close + 2; continue; }
+        buf += "$$"; i += 2; continue;
+      }
+      const close = s.indexOf("$", i + 1);
+      if (close > 0) { pushMath(s.slice(i + 1, close)); i = close + 1; continue; }
+      buf += "$"; i++; continue;
+    }
+    if (ch === "\\") {
+      const nx = s[i + 1];
+      if (nx && /[a-zA-Z]/.test(nx)) {
+        let j = i + 1; while (j < n && /[a-zA-Z]/.test(s[j])) j++;
+        const word = s.slice(i + 1, j);
+        const [cmd, klen] = resolveCmd(word);
+        if (!cmd) {
+          // \href{url}{text} -> a real link; \url{url} -> a link showing the URL.
+          if (word === "href" || word === "url") {
+            let end = j;
+            const r1 = s[end] === "{" ? readBalanced(end) : null;
+            if (r1) {
+              end = r1[1];
+              const url = r1[0].slice(1, -1);
+              if (word === "url") { flush(); out.push({ t: "link", href: url, s: url }); i = end; continue; }
+              const r2 = s[end] === "{" ? readBalanced(end) : null;
+              if (r2) { flush(); out.push({ t: "link", href: url, s: r2[0].slice(1, -1) }); i = r2[1]; continue; }
+            }
+          }
+          let end = j;
+          if (s[end] === "{") { const r = readBalanced(end); if (r) end = r[1]; }
+          buf += cleanLatex(s.slice(i, end)); i = end; continue;
+        }
+        const cmdEnd = i + 1 + klen;
+        if (cmd === "begin") {
+          const r = readBalanced(cmdEnd);
+          if (r) {
+            const endTag = "\\end{" + r[0].slice(1, -1) + "}";
+            const close = s.indexOf(endTag, r[1]);
+            if (close >= 0) { pushMath(s.slice(i, close + endTag.length)); i = close + endTag.length; continue; }
+          }
+          buf += cleanLatex(s.slice(i, cmdEnd)); i = cmdEnd; continue;
+        }
+        if (KATEX_BRACE.has(cmd)) {
+          // Text-mode commands (\emph, \textbf, \texttt, ...) wrap prose that may itself hold
+          // math or \href — render their content recursively instead of feeding it to KaTeX.
+          if (TEXT_CMD_WRAP[cmd] !== undefined || cmd === "text" || cmd === "textrm" || cmd === "textsf" || cmd === "textsc") {
+            const r = readBalanced(cmdEnd);
+            if (r) { flush(); out.push({ t: "rich", s: r[0].slice(1, -1), wrap: TEXT_CMD_WRAP[cmd] || "" }); i = r[1]; continue; }
+          }
+          let end = cmdEnd, frag = s.slice(i, cmdEnd);
+          if (cmd === "frac" || cmd === "tfrac" || cmd === "dfrac" || cmd === "binom" || cmd === "dbinom") {
+            for (let g = 0; g < 2; g++) { if (s[end] === "{") { const r = readBalanced(end); if (!r) break; frag += r[0]; end = r[1]; } else break; }
+          } else if (cmd === "sqrt") {
+            if (s[end] === "[") { const c = s.indexOf("]", end); if (c > 0) { frag += s.slice(end, c + 1); end = c + 1; } }
+            if (s[end] === "{") { const r = readBalanced(end); if (r) { frag += r[0]; end = r[1]; } }
+            else if (end < n && /[A-Za-z0-9]/.test(s[end])) { frag += s[end]; end++; }
+          } else if (s[end] === "{") {
+            const r = readBalanced(end); if (r) { frag += r[0]; end = r[1]; }
+          } else if (KATEX_UNARY.has(cmd) && end < n && /[A-Za-z0-9]/.test(s[end])) {
+            frag += s[end]; end++;
+          }
+          const se = readScripts(end);
+          frag += s.slice(end, se); end = se;
+          pushMath(frag); i = end; continue;
+        }
+        let frag = s.slice(i, cmdEnd), end = cmdEnd;
+        if (cmd === "not" && s[end] === "\\") {
+          let j2 = end + 1; while (j2 < n && /[a-zA-Z]/.test(s[j2])) j2++;
+          const [cmd2, k2] = resolveCmd(s.slice(end + 1, j2));
+          if (cmd2 && KATEX_BARE.has(cmd2)) { frag += s.slice(end, end + 1 + k2); end = end + 1 + k2; }
+        }
+        const se = readScripts(end);
+        frag += s.slice(end, se); end = se;
+        pushMath(frag); i = end; continue;
+      }
+      if (nx && "$%&#_{}".includes(nx)) { buf += nx; i += 2; continue; }
+      if (nx === " ") { buf += " "; i += 2; continue; }
+      i++; continue;
+    }
+    if (ch === "^" || ch === "_") {
+      const last = out[out.length - 1];
+      if (last && last.t === "math" && !buf && !last.s.includes("$")) {
+        let end = i;
+        if (s[i + 1] === "{") { const r = readBalanced(i + 1); if (r) end = r[1]; }
+        else if (i + 1 < n && /[A-Za-z0-9]/.test(s[i + 1])) end = i + 2;
+        if (end > i) { last.s += s.slice(i, end); i = end; continue; }
+      }
+      if (s[i + 1] === "{") { const r = readBalanced(i + 1); if (r) { buf += cleanLatex(s.slice(i, r[1])); i = r[1]; continue; } }
+      if (i + 1 < n && /[A-Za-z0-9]/.test(s[i + 1])) { buf += cleanLatex(s.slice(i, i + 2)); i += 2; continue; }
+      buf += ch; i++; continue;
+    }
+    if (ch === "~") { buf += " "; i++; continue; } // LaTeX ~ is a non-breaking space
+    buf += ch; i++;
+  }
+  flush();
+  return out;
+}
+function renderRichText(text, q) {
+  return splitLatex(text || "").map((seg) => {
+    if (seg.t === "text") return highlight(seg.s, q);
+    if (seg.t === "rich") {
+      const inner = renderRichText(seg.s, q);
+      return seg.wrap ? `<${seg.wrap}>${inner}</${seg.wrap}>` : inner;
+    }
+    if (seg.t === "link") {
+      return `<a href="${esc(seg.href)}" target="_blank" rel="noopener">${renderRichText(seg.s, q)}</a>`;
+    }
+    if (typeof katex !== "undefined") {
+      try {
+        const html = katex.renderToString(seg.s, { displayMode: false, throwOnError: true, strict: false });
+        // KaTeX renders some unsupported input (e.g. \url without trust) as red error text
+        // instead of throwing — never show that; fall back to plain text.
+        if (!html.includes("katex-error") && !html.includes('mathcolor="#cc0000"')) return html;
+      } catch { /* fall through to plain text */ }
+    }
+    return highlight(cleanLatex(seg.s), q);
+  }).join("");
+}
 function cleanLatex(s) {
   if (!s) return s;
   let out = String(s);
+  out = out.replace(/\\(?:cite[a-z]*|footnote)\{[^{}]*\}/g, "");
+  out = out.replace(/\\href\{[^{}]*\}\{([^{}]*)\}/g, "$1");
+  out = out.replace(/\\url\{([^{}]*)\}/g, "$1");
   out = out.replace(/\\(?:texttt|textbf|textit|emph|text|mathrm|mathbf|mathcal|mathbb|mathit|textrm|textsc|textsf|underline|operatorname|boldsymbol)\{([^{}]*)\}/g, "$1");
   out = out.replace(/\\([a-zA-Z]+)/g, (m, name) => {
+    if (name === "eg") return "e.g.";
+    if (name === "ie") return "i.e.";
+    if (name === "etal") return "et al.";
     for (let i = name.length; i > 0; i--) {
       const pre = name.slice(0, i);
       if (LATEX_SYM[pre]) return LATEX_SYM[pre] + name.slice(i);
@@ -524,10 +702,10 @@ function paperCard(p, index) {
     p.openreview_id ? `<a class="linkbtn" href="https://openreview.net/forum?id=${esc(p.openreview_id)}" target="_blank" rel="noopener">OpenReview ↗</a>` : "",
   ].filter(Boolean).join("");
   el.innerHTML = `
-    <h4><a href="#paper=${encodeURIComponent(p.id)}" data-detail="${esc(p.id)}">${highlight(cleanLatex(p.title), lastQuery)}</a></h4>
+    <h4><a href="#paper=${encodeURIComponent(p.id)}" data-detail="${esc(p.id)}">${renderRichText(p.title, lastQuery)}</a></h4>
     <div class="meta"><span class="mono">${esc(p.venue)} · ${p.year}</span><span>${esc(p.track || "")}</span>${pres}<span>${esc(p.topic || "")}</span>${p.score ? `<span>相关度 ${p.score}</span>` : ""}</div>
     <div class="meta authors"></div>
-    <p class="abs">${highlight(cleanLatex(p.abstract || "（无摘要）"), lastQuery)}</p>
+    <p class="abs">${renderRichText(p.abstract || "（无摘要）", lastQuery)}</p>
     <button class="abs-toggle" type="button">▽ 展开摘要</button>
     <div class="card-actions">${links}
       <button class="btn small" data-detail="${esc(p.id)}">详情</button>
@@ -589,7 +767,7 @@ function relatedPapers(p) {
 }
 function relatedSection(title, list) {
   if (!list.length) return "";
-  return `<div class="related"><h4>${title}</h4><ul>${list.map((q) => `<li><a href="#paper=${encodeURIComponent(q.id)}" data-related="${esc(q.id)}">${esc(cleanLatex(q.title))}</a><span class="rmeta">${esc(q.venue)} ${q.year}</span></li>`).join("")}</ul></div>`;
+  return `<div class="related"><h4>${title}</h4><ul>${list.map((q) => `<li><a href="#paper=${encodeURIComponent(q.id)}" data-related="${esc(q.id)}">${renderRichText(q.title)}</a><span class="rmeta">${esc(q.venue)} ${q.year}</span></li>`).join("")}</ul></div>`;
 }
 let detailId = null;
 function openDetail(id) {
@@ -606,7 +784,7 @@ function openDetail(id) {
   detailId = id;
   const idx = lastResults.findIndex((x) => x.id === id);
   const rel = relatedPapers(p);  body.innerHTML = `
-    <h3>${esc(cleanLatex(p.title))}</h3>
+    <h3>${renderRichText(p.title)}</h3>
     <div class="meta"><span class="mono">${esc(p.venue)} · ${p.year}</span><span>${esc(p.track || "")}</span><span>${esc(p.presentation || "")}</span><span>${esc(p.topic || "")}</span></div>
     <dl class="kv">
       <dt>作者</dt><dd class="detail-authors"></dd>
@@ -614,7 +792,7 @@ function openDetail(id) {
       ${p.doi ? `<dt>DOI</dt><dd><a href="https://doi.org/${esc(p.doi)}" target="_blank" rel="noopener">${esc(p.doi)}</a></dd>` : ""}
       ${p.openreview_id ? `<dt>OpenReview</dt><dd><a href="https://openreview.net/forum?id=${esc(p.openreview_id)}" target="_blank" rel="noopener">${esc(p.openreview_id)}</a></dd>` : ""}
     </dl>
-    <h4>摘要</h4><p class="full-abs">${esc(cleanLatex(p.abstract || "（无摘要）"))}</p>
+    <h4>摘要</h4><p class="full-abs">${renderRichText(p.abstract || "（无摘要）")}</p>
     <div class="card-actions" style="margin:12px 0">
       ${p.url ? `<a class="linkbtn" href="${esc(p.url)}" target="_blank" rel="noopener">论文页 ↗</a>` : ""}
       ${p.pdf_url ? `<a class="linkbtn" href="${esc(p.pdf_url)}" target="_blank" rel="noopener">PDF ↗</a>` : ""}
@@ -671,7 +849,7 @@ $("#compare-open-btn").onclick = () => {
     ["作者", (p) => p.authors.join(", ")], ["摘要首句", (p) => (p.abstract || "（无摘要）").split(/(?<=[.!?])\s/)[0]],
   ];
   $("#compare-body").innerHTML = `<h3>比较 ${list.length} 篇论文</h3>
-    <table class="compare-table"><tr><th></th>${list.map((p) => `<th>${esc(cleanLatex(p.title))}</th>`).join("")}</tr>
+    <table class="compare-table"><tr><th></th>${list.map((p) => `<th>${renderRichText(p.title)}</th>`).join("")}</tr>
     ${rows.map(([label, fn]) => `<tr><td>${label}</td>${list.map((p) => `<td>${esc(String(fn(p)))}</td>`).join("")}</tr>`).join("")}
     <tr><td>链接</td>${list.map((p) => `<td>${p.pdf_url ? `<a href="${esc(p.pdf_url)}" target="_blank" rel="noopener">PDF ↗</a>` : ""} ${p.url ? `<a href="${esc(p.url)}" target="_blank" rel="noopener">论文页 ↗</a>` : ""}</td>`).join("")}</tr></table>
     <div class="card-actions" style="margin-top:14px"><button class="btn small" id="compare-export">导出对照表 CSV</button></div>`;
