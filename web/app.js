@@ -1,7 +1,10 @@
 /* AI Conference Papers — final logic only.
    Data: same-origin assets/data/<slug>/<year>.json.gz, one compact
-   JSON array per shard. No other data source. */
+   JSON array per shard. No other data source.
+   UX model: sticky search on top, faceted sidebar, paginated results,
+   URL-synced state (?q=&venue=&year=&track=&topic=&presentation=&author=&sort=&page=&per=). */
 const $ = (s) => document.querySelector(s);
+const $$ = (s) => [...document.querySelectorAll(s)];
 const TOTAL = 97155, SHARDS = 42;
 const VENUES = ["NeurIPS", "ICML", "ICLR", "CVPR", "ICCV", "ACL", "AAAI", "KDD", "ACM MM", "WWW", "SIGIR"];
 const SLUG = { "NeurIPS": "neurips", "ICML": "icml", "ICLR": "iclr", "CVPR": "cvpr", "ICCV": "iccv", "ACL": "acl", "AAAI": "aaai", "KDD": "kdd", "ACM MM": "acmmm", "WWW": "www", "SIGIR": "sigir" };
@@ -10,11 +13,22 @@ const SLUG = { "NeurIPS": "neurips", "ICML": "icml", "ICLR": "iclr", "CVPR": "cv
 const fmt = (n) => Number(n).toLocaleString("en-US");
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const yieldUI = () => new Promise((r) => setTimeout(r, 0));
+const debounce = (fn, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
 
 const papers = new Map();          // id -> paper object
 const loaded = new Set();          // "slug/year"
-let loadingAll = false, paused = false, loading = false;
-let lastResults = [], shown = 0, lastMs = 0, lastQuery = "";
+let manifest = null;
+let loadingAll = false, paused = false, loading = false, lastFailed = null;
+let lastResults = [], lastMs = 0, lastQuery = "";
+let kbIndex = -1;
+const compare = new Set();
+
+/* ---- state (single source of truth, mirrored to the URL) ---- */
+const state = {
+  q: "", venue: "", year: "", track: "", topic: "", presentation: "", author: "",
+  any: false, sort: "relevance", page: 1, per: 20,
+};
+const activeFilterCount = () => ["venue", "year", "track", "topic", "presentation", "author"].filter((k) => state[k]).length;
 
 function toPaper(a) {
   return { id: a[0], venue: a[1], year: a[2], title: a[3], authors: a[4] || [], abstract: a[5], track: a[6], topic: a[7], presentation: a[8], url: a[9], pdf_url: a[10], doi: a[11], openreview_id: a[12] };
@@ -45,6 +59,15 @@ function bibtex(p) {
   lines.push("}");
   return lines.join("\n");
 }
+function ris(p) {
+  const lines = ["TY  - CONF", `TI  - ${p.title}`];
+  for (const a of p.authors) lines.push(`AU  - ${a}`);
+  lines.push(`PY  - ${p.year}`, `T2  - Proceedings of ${p.venue} ${p.year}`);
+  if (p.doi) lines.push(`DO  - ${p.doi}`);
+  if (p.url) lines.push(`UR  - ${p.url}`);
+  lines.push(`ID  - ${p.id}`, "ER  - ");
+  return lines.join("\n");
+}
 function download(name, text, type = "text/plain") {
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; a.click();
@@ -53,18 +76,20 @@ function download(name, text, type = "text/plain") {
 const csvCell = (v) => '"' + String(v ?? "").replace(/"/g, '""') + '"';
 function exportPapers(list, kind, name) {
   if (!list.length) { alert("没有可导出的论文"); return; }
-  if (kind === "bib") download(name, list.map(bibtex).join("\n\n"));
-  else if (kind === "md") download(name, list.map((p) => `## ${p.title}\n\n- ${p.venue} ${p.year} · ${p.track || ""} · ${p.presentation || ""}\n- 作者：${p.authors.join(", ")}\n- 链接：${p.url || ""}${p.pdf_url ? " · PDF：" + p.pdf_url : ""}\n\n${p.abstract || ""}\n`).join("\n"));
-  else if (kind === "csv") download(name, ["id,venue,year,title,authors,track,topic,presentation,url,pdf_url,doi", ...list.map((p) => [p.id, p.venue, p.year, p.title, p.authors.join("; "), p.track, p.topic, p.presentation, p.url, p.pdf_url, p.doi].map(csvCell).join(","))].join("\n"), "text/csv");
-  else download(name, JSON.stringify(list, null, 2), "application/json");
+  const capped = list.slice(0, 5000);
+  if (kind === "bib") download(name, capped.map(bibtex).join("\n\n"));
+  else if (kind === "ris") download(name, capped.map(ris).join("\n"));
+  else if (kind === "md") download(name, capped.map((p) => `## ${p.title}\n\n- ${p.venue} ${p.year} · ${p.track || ""} · ${p.presentation || ""}\n- 作者：${p.authors.join(", ")}\n- 链接：${p.url || ""}${p.pdf_url ? " · PDF：" + p.pdf_url : ""}\n\n${p.abstract || ""}\n`).join("\n"));
+  else if (kind === "csv") download(name, ["id,venue,year,title,authors,track,topic,presentation,url,pdf_url,doi", ...capped.map((p) => [p.id, p.venue, p.year, p.title, p.authors.join("; "), p.track, p.topic, p.presentation, p.url, p.pdf_url, p.doi].map(csvCell).join(","))].join("\n"), "text/csv");
+  else download(name, JSON.stringify(capped, null, 2), "application/json");
+  if (list.length > 5000) alert(`结果共 ${fmt(list.length)} 篇，本次导出了前 5000 篇。`);
 }
 
 /* ---- scope / dashboard (manifest only) ---- */
-let manifest = null;
 function updateScope() {
   $("#scope").textContent = `已加载 ${fmt(papers.size)} / ${fmt(TOTAL)} 篇 · ${loaded.size} / ${SHARDS} 分片`;
-  $("#search-scope").textContent = `当前检索范围：已加载 ${fmt(papers.size)} 篇（${loaded.size} / ${SHARDS} 分片）`;
   $("#progress-fill").style.width = (loaded.size / SHARDS * 100).toFixed(1) + "%";
+  $("#filter-count").textContent = activeFilterCount();
 }
 async function loadManifest() {
   const r = await fetch("assets/manifest.json");
@@ -89,11 +114,9 @@ async function loadManifest() {
     col.innerHTML = `<span class="v">${fmt(byYear[y])}</span><div class="year-bar" style="height:${Math.max(8, (byYear[y] || 0) / ymax * 72)}px"></div><span class="y">${y}</span>`;
     yc.appendChild(col);
   }
-  for (const sel of ["#load-venue", "#f-venue"]) {
-    const el = $(sel);
-    for (const v of VENUES) { const o = document.createElement("option"); o.value = v; o.textContent = v; el.appendChild(o); }
-  }
+  for (const v of VENUES) { const o = document.createElement("option"); o.value = v; o.textContent = v; $("#load-venue").appendChild(o); }
   refreshLoadYears();
+  renderVenueYearFacets(totals, byYear);
 }
 function renderMatrix(matrix) {
   const box = $("#matrix"); box.innerHTML = "";
@@ -108,11 +131,13 @@ function renderMatrix(matrix) {
       c.textContent = n == null ? "—" : fmt(n);
       c.title = n == null ? `${v} ${y} 未举办` : `${v} ${y}：${fmt(n)} 篇`;
       if (n != null) c.onclick = async () => {
+        closeDrawer();
         $("#load-venue").value = v; refreshLoadYears(); $("#load-year").value = String(y);
+        showSkeletons();
         await loadShard(SLUG[v], y);
-        $("#f-venue").value = v; $("#f-year").value = String(y);
-        doSearch();
-        $("#search-panel").scrollIntoView({ behavior: "smooth" });
+        state.venue = v; state.year = String(y); syncFacetUI();
+        doSearch({ push: true });
+        $("#results-col").scrollIntoView({ behavior: "smooth" });
       };
       box.appendChild(c);
     }
@@ -125,6 +150,11 @@ function refreshLoadYears() {
 }
 
 /* ---- loading: same-origin gz shards only ---- */
+function showSkeletons() {
+  const box = $("#results");
+  box.innerHTML = Array.from({ length: 3 }, () => '<div class="skel" aria-hidden="true"><i></i><i></i><i></i></div>').join("");
+  $("#pager-top").innerHTML = ""; $("#pager-bottom").innerHTML = "";
+}
 async function loadShard(slug, year) {
   const key = `${slug}/${year}`;
   if (loaded.has(key)) { $("#load-status").textContent = `${key} 已加载`; return true; }
@@ -151,11 +181,15 @@ async function loadShard(slug, year) {
       updateScope(); await yieldUI();
     }
     loaded.add(key);
+    lastFailed = null;
     updateScope(); refreshFacets();
     $("#load-status").textContent = `${key} 已加载：${fmt(added)} 篇`;
     return true;
   } catch (e) {
-    err.hidden = false; err.textContent = `加载 ${key} 失败：${e.message}`;
+    lastFailed = key;
+    err.hidden = false;
+    err.innerHTML = `加载 ${key} 失败：${esc(e.message)} <button class="btn small" id="retry-load-btn">重试</button>`;
+    $("#retry-load-btn").onclick = async () => { showSkeletons(); await loadShard(slug, year); doSearch({}); };
     $("#load-status").textContent = `加载 ${key} 失败`;
     return false;
   }
@@ -165,6 +199,7 @@ async function loadAll() {
   loadingAll = true; paused = false;
   $("#pause-btn").hidden = false; $("#pause-btn").textContent = "暂停";
   $("#load-all-btn").disabled = true;
+  showSkeletons();
   let ok = 0, fail = 0;
   for (const f of manifest.files) {
     if (paused) break;
@@ -175,33 +210,112 @@ async function loadAll() {
   loadingAll = false;
   $("#pause-btn").hidden = true; $("#load-all-btn").disabled = false;
   $("#load-status").textContent = paused ? `已暂停：已加载 ${ok} 个分片，失败 ${fail} 个` : `加载全部结束：成功 ${ok} 个分片，失败 ${fail} 个`;
-  doSearch();
+  doSearch({});
 }
 $("#pause-btn").onclick = () => { paused = true; $("#pause-btn").textContent = "已暂停"; };
 $("#load-one-btn").onclick = async () => {
   if (loading) return; loading = true;
+  showSkeletons();
   await loadShard(SLUG[$("#load-venue").value], $("#load-year").value);
-  loading = false; doSearch();
+  loading = false; doSearch({});
 };
 $("#load-all-btn").onclick = loadAll;
 $("#load-venue").addEventListener("change", refreshLoadYears);
 
-/* ---- facets (from loaded papers only) ---- */
+/* ---- facets (sidebar, with counts) ---- */
+function facetButton(value, count, active, onClick) {
+  const b = document.createElement("button");
+  b.className = "facet-opt"; b.type = "button";
+  b.setAttribute("aria-pressed", active ? "true" : "false");
+  b.innerHTML = `<span>${esc(value)}</span>${count != null ? `<span class="n">${fmt(count)}</span>` : ""}`;
+  b.onclick = onClick;
+  return b;
+}
+function renderVenueYearFacets(venueTotals, yearTotals) {
+  const vb = $("#facet-venue"), yb = $("#facet-year");
+  for (const v of VENUES) vb.appendChild(facetButton(v, venueTotals[v] || 0, false, () => toggleFacet("venue", v)));
+  for (const y of [2023, 2024, 2025, 2026]) yb.appendChild(facetButton(String(y), yearTotals[y] || 0, false, () => toggleFacet("year", String(y))));
+}
+function renderFacetList(el, entries, key, limit = 12) {
+  const cur = state[key];
+  el.innerHTML = "";
+  if (!entries.length) { el.innerHTML = '<div class="facet-empty">加载分片后显示</div>'; return; }
+  const sorted = [...entries].sort((a, b) => b[1] - a[1]);
+  const shown = sorted.slice(0, limit);
+  for (const [v, n] of shown) el.appendChild(facetButton(v, n, cur === v, () => toggleFacet(key, v)));
+  if (sorted.length > limit) {
+    const more = document.createElement("button");
+    more.className = "facet-opt"; more.type = "button";
+    more.innerHTML = `<span>显示全部 ${sorted.length} 项</span>`;
+    more.onclick = () => renderFacetList(el, entries, key, sorted.length);
+    el.appendChild(more);
+  }
+}
 function refreshFacets() {
-  const tracks = new Map(), topics = new Map();
+  const tracks = new Map(), topics = new Map(), pres = new Map();
   for (const p of papers.values()) {
     if (p.track) tracks.set(p.track, (tracks.get(p.track) || 0) + 1);
     if (p.topic) topics.set(p.topic, (topics.get(p.topic) || 0) + 1);
+    if (p.presentation) pres.set(p.presentation, (pres.get(p.presentation) || 0) + 1);
   }
-  for (const [map, sel, label] of [[tracks, "#f-track", "轨道"], [topics, "#f-topic", "方向"]]) {
-    const el = $(sel), cur = el.value;
-    el.innerHTML = `<option value="">全部${label}</option>`;
-    for (const [v, n] of [...map.entries()].sort((a, b) => b[1] - a[1]).slice(0, 120)) {
-      const o = document.createElement("option"); o.value = v; o.textContent = `${v} (${fmt(n)})`; el.appendChild(o);
-    }
-    el.value = [...map.keys()].includes(cur) ? cur : "";
+  renderFacetList($("#facet-track"), [...tracks.entries()], "track");
+  renderFacetList($("#facet-topic"), [...topics.entries()], "topic");
+  const presOrder = ["Oral", "Spotlight", "Poster"];
+  renderFacetList($("#facet-presentation"), [...pres.entries()].sort((a, b) => presOrder.indexOf(a[0]) - presOrder.indexOf(b[0])), "presentation", 10);
+  syncFacetUI();
+}
+function toggleFacet(key, value) {
+  state[key] = state[key] === value ? "" : value;
+  if (key === "year" && state.year && !["2023", "2024", "2025", "2026"].includes(state.year)) state.year = "";
+  syncFacetUI();
+  closeDrawer();
+  doSearch({ push: true });
+}
+function syncFacetUI() {
+  for (const [sel, key] of [["#facet-venue", "venue"], ["#facet-year", "year"], ["#facet-track", "track"], ["#facet-topic", "topic"], ["#facet-presentation", "presentation"]]) {
+    $$(sel + " .facet-opt").forEach((b) => {
+      const label = b.querySelector("span").textContent;
+      b.setAttribute("aria-pressed", state[key] && state[key] === label ? "true" : "false");
+    });
+  }
+  $("#f-author").value = state.author;
+  $("#f-any").checked = state.any;
+  $("#f-sort").value = state.sort;
+  $("#f-per").value = String(state.per);
+  renderActiveChips();
+  updateScope();
+}
+function renderActiveChips() {
+  const box = $("#active-chips"); box.innerHTML = "";
+  const labels = { venue: "会议", year: "年份", track: "轨道", topic: "方向", presentation: "报告形式", author: "作者" };
+  for (const k of ["venue", "year", "track", "topic", "presentation", "author"]) {
+    if (!state[k]) continue;
+    const c = document.createElement("span");
+    c.className = "fchip";
+    c.innerHTML = `${labels[k]}：${esc(state[k])} <button aria-label="移除该过滤">×</button>`;
+    c.querySelector("button").onclick = () => { state[k] = ""; syncFacetUI(); doSearch({ push: true }); };
+    box.appendChild(c);
+  }
+  if (state.q) {
+    const c = document.createElement("span");
+    c.className = "fchip";
+    c.innerHTML = `关键词：${esc(state.q)} <button aria-label="清除关键词">×</button>`;
+    c.querySelector("button").onclick = () => { state.q = ""; $("#top-search").value = ""; doSearch({ push: true }); };
+    box.appendChild(c);
   }
 }
+$("#clear-filters-btn").onclick = () => {
+  for (const k of ["venue", "year", "track", "topic", "presentation", "author"]) state[k] = "";
+  state.any = false;
+  syncFacetUI(); doSearch({ push: true });
+};
+$("#f-author").addEventListener("change", () => { state.author = $("#f-author").value.trim(); doSearch({ push: true }); });
+$("#f-any").addEventListener("change", () => { state.any = $("#f-any").checked; doSearch({ push: true }); });
+$$(".facet-title").forEach((t) => t.addEventListener("click", () => {
+  const list = t.nextElementSibling, open = t.getAttribute("aria-expanded") !== "false";
+  t.setAttribute("aria-expanded", String(!open));
+  list.classList.toggle("collapsed", open);
+}));
 
 /* ---- search (loaded papers only) ---- */
 function parseQuery(q) {
@@ -212,8 +326,6 @@ function parseQuery(q) {
 }
 function matchPaper(p, { phrases, terms }, any) {
   const title = (p.title || "").toLowerCase(), abs = (p.abstract || "").toLowerCase(), top = (p.topic || "").toLowerCase(), auth = p.authors.join(" ").toLowerCase();
-  const hay = { title, abs, top, auth };
-  let score = 0;
   const checkPhrase = (ph) => {
     let s = 0;
     if (title.includes(ph)) s += 6; if (top.includes(ph)) s += 2; if (abs.includes(ph)) s += 1; if (auth.includes(ph)) s += 2;
@@ -230,43 +342,164 @@ function matchPaper(p, { phrases, terms }, any) {
   };
   const parts = [...phrases.map(checkPhrase), ...terms.map(checkTerm)];
   if (!parts.length) return 0;
-  if (any) { score = Math.max(...parts); return score > 0 ? score : -1; }
+  if (any) { const s = Math.max(...parts); return s > 0 ? s : -1; }
   if (parts.some((s) => s === 0)) return -1;
   return parts.reduce((a, b) => a + b, 0);
 }
-function doSearch() {
+function doSearch({ resetPage = true, push = false, saveRecent = false } = {}) {
   const t0 = performance.now();
-  const q = $("#search-input").value.trim(), any = $("#f-any").checked;
-  const venue = $("#f-venue").value, year = $("#f-year").value, track = $("#f-track").value, topic = $("#f-topic").value, pres = $("#f-presentation").value, author = $("#f-author").value.trim().toLowerCase();
-  const parsed = parseQuery(q);
+  const q = state.q.trim(), parsed = parseQuery(q);
   const out = [];
   for (const p of papers.values()) {
-    if (venue && p.venue !== venue) continue;
-    if (year && String(p.year) !== year) continue;
-    if (track && p.track !== track) continue;
-    if (topic && p.topic !== topic) continue;
-    if (pres && p.presentation !== pres) continue;
-    if (author && !p.authors.join(" ").toLowerCase().includes(author)) continue;
-    const score = q ? matchPaper(p, parsed, any) : 0;
+    if (state.venue && p.venue !== state.venue) continue;
+    if (state.year && String(p.year) !== state.year) continue;
+    if (state.track && p.track !== state.track) continue;
+    if (state.topic && p.topic !== state.topic) continue;
+    if (state.presentation && p.presentation !== state.presentation) continue;
+    if (state.author && !p.authors.join(" ").toLowerCase().includes(state.author.toLowerCase())) continue;
+    const score = q ? matchPaper(p, parsed, state.any) : 0;
     if (q && score < 0) continue;
     out.push({ ...p, score });
   }
-  const sort = $("#f-sort").value;
-  out.sort((a, b) => sort === "title" ? a.title.localeCompare(b.title) : sort === "year" ? b.year - a.year || a.title.localeCompare(b.title) : (b.score - a.score) || b.year - a.year || a.title.localeCompare(b.title));
-  lastResults = out; shown = 0; lastQuery = q; lastMs = Math.round(performance.now() - t0);
-  $("#result-count").textContent = `共 ${fmt(out.length)} 篇（在已加载的 ${fmt(papers.size)} 篇中）`;
-  $("#result-ms").textContent = `用时 ${lastMs} ms`;
+  out.sort((a, b) => state.sort === "title" ? a.title.localeCompare(b.title) : state.sort === "year-desc" ? b.year - a.year || a.title.localeCompare(b.title) : state.sort === "year-asc" ? a.year - b.year || a.title.localeCompare(b.title) : (b.score - a.score) || b.year - a.year || a.title.localeCompare(b.title));
+  lastResults = out; lastMs = Math.round(performance.now() - t0); lastQuery = q;
+  const totalPages = Math.max(1, Math.ceil(out.length / state.per));
+  if (resetPage) state.page = 1;
+  state.page = Math.min(state.page, totalPages);
+  kbIndex = -1;
+  syncUrl(push);
   renderResults();
+  renderActiveChips();
+  updateScope();
+  if (saveRecent && q) addRecent();
 }
 function renderResults() {
-  const box = $("#results"); box.innerHTML = "";
-  if (!lastResults.length) { box.innerHTML = '<p class="muted">没有找到符合条件的论文。先加载更多分片，或换个关键词、放宽筛选试试。</p>'; $("#more-btn").hidden = true; return; }
-  shown = Math.min(shown + 100, lastResults.length);
-  for (const p of lastResults.slice(0, shown)) box.appendChild(paperCard(p));
-  $("#more-btn").hidden = shown >= lastResults.length;
-  $("#more-btn").textContent = `显示更多（已显示 ${fmt(shown)} / ${fmt(lastResults.length)} 篇）`;
+  const box = $("#results");
+  const total = lastResults.length;
+  const totalPages = Math.max(1, Math.ceil(total / state.per));
+  const start = (state.page - 1) * state.per, end = Math.min(start + state.per, total);
+  const scopeText = `已加载 ${fmt(papers.size)} 篇（${loaded.size} / ${SHARDS} 分片）`;
+  $("#result-count").textContent = total
+    ? `Showing ${fmt(start + 1)}–${fmt(end)} of ${fmt(total)} results${lastQuery ? ` for “${lastQuery}”` : ""} · ${scopeText}`
+    : `共 0 篇 · ${scopeText}`;
+  $("#result-ms").textContent = total ? `用时 ${lastMs} ms` : "";
+  renderPagers(totalPages);
+  if (loadingAll || loading) { /* skeletons already shown by the loader */ return; }
+  if (!loaded.size) { renderEmpty("not-loaded"); return; }
+  if (!total) { renderEmpty("no-results"); return; }
+  box.innerHTML = "";
+  lastResults.slice(start, end).forEach((p, i) => box.appendChild(paperCard(p, i)));
 }
-$("#more-btn").onclick = renderResults;
+function renderPagers(totalPages) {
+  for (const id of ["#pager-top", "#pager-bottom"]) {
+    const el = $(id); el.innerHTML = "";
+    if (totalPages <= 1) continue;
+    const mk = (label, page, opts = {}) => {
+      const b = document.createElement("button");
+      b.textContent = label; b.disabled = !!opts.disabled;
+      if (opts.current) b.setAttribute("aria-current", "page");
+      if (!opts.disabled && !opts.current) b.onclick = () => { state.page = page; doSearch({ resetPage: false, push: true }); $("#results-col").scrollIntoView({ behavior: "smooth" }); };
+      el.appendChild(b);
+    };
+    mk("‹ 上一页", state.page - 1, { disabled: state.page <= 1 });
+    const pages = totalPages <= 7 ? [...Array(totalPages)].map((_, i) => i + 1)
+      : [1, ...([state.page - 1, state.page, state.page + 1].filter((p) => p > 1 && p < totalPages)), totalPages];
+    let prev = 0;
+    for (const p of [...new Set(pages)].sort((a, b) => a - b)) {
+      if (p - prev > 1) { const s = document.createElement("span"); s.className = "ellipsis"; s.textContent = "…"; el.appendChild(s); }
+      mk(String(p), p, { current: p === state.page });
+      prev = p;
+    }
+    mk("下一页 ›", state.page + 1, { disabled: state.page >= totalPages });
+  }
+}
+function renderEmpty(kind) {
+  const box = $("#results");
+  if (kind === "not-loaded") {
+    box.innerHTML = `<div class="empty"><h3>还没有加载任何分片</h3><p>数据按会议 + 年份分片存放，先加载再检索。已加载的论文才能搜到。</p><div class="row"><button class="btn primary" id="empty-load-all">加载全部 42 个分片</button><button class="btn" id="empty-load-one">加载 NeurIPS 2026</button></div></div>`;
+    $("#empty-load-all").onclick = loadAll;
+    $("#empty-load-one").onclick = async () => { showSkeletons(); await loadShard("neurips", 2026); doSearch({}); };
+    return;
+  }
+  const blocking = [];
+  if (state.venue) blocking.push(`会议 ${state.venue}`);
+  if (state.year) blocking.push(`年份 ${state.year}`);
+  if (state.track) blocking.push(`轨道 ${state.track}`);
+  if (state.topic) blocking.push(`方向 ${state.topic}`);
+  if (state.presentation) blocking.push(`报告形式 ${state.presentation}`);
+  if (state.author) blocking.push(`作者 ${state.author}`);
+  const missing = [];
+  if (state.venue && state.year && !loaded.has(`${SLUG[state.venue]}/${state.year}`)) missing.push(`${state.venue} ${state.year}`);
+  else if (state.venue && ![2023, 2024, 2025, 2026].some((y) => loaded.has(`${SLUG[state.venue]}/${y}`))) missing.push(`${state.venue} 全部年份`);
+  box.innerHTML = `<div class="empty"><h3>没有找到匹配${lastQuery ? ` “${esc(lastQuery)}” ` : ""}的论文</h3><p>${blocking.length ? `当前过滤：${esc(blocking.join(" · "))}。` : "当前没有过滤条件。"}检索范围：已加载 ${fmt(papers.size)} 篇（${loaded.size} / ${SHARDS} 分片）${missing.length ? `，${esc(missing.join("、"))} 分片尚未加载` : ""}。</p><div class="row">${missing.length ? `<button class="btn primary" id="empty-load-missing">加载 ${esc(missing.join("、"))}</button>` : ""}<button class="btn" id="empty-clear">清除全部过滤</button><button class="btn" id="empty-short">只搜关键词</button></div><p class="muted small" style="margin-top:14px">也可以试试热门主题：</p><div class="row">${["diffusion", "multi-agent debate", "retrieval augmented generation"].map((t) => `<button class="chip" data-q="${t}">${t}</button>`).join("")}</div></div>`;
+  if (missing.length) $("#empty-load-missing").onclick = async () => {
+    showSkeletons();
+    if (state.venue && state.year) await loadShard(SLUG[state.venue], state.year);
+    else if (state.venue) for (const y of [2023, 2024, 2025, 2026]) { if (state.venue === "ICCV" && ![2023, 2025].includes(y)) continue; await loadShard(SLUG[state.venue], y); }
+    doSearch({});
+  };
+  $("#empty-clear").onclick = () => { for (const k of ["venue", "year", "track", "topic", "presentation", "author"]) state[k] = ""; syncFacetUI(); doSearch({ push: true }); };
+  $("#empty-short").onclick = () => { for (const k of ["venue", "year", "track", "topic", "presentation", "author"]) state[k] = ""; syncFacetUI(); doSearch({ push: true }); };
+  box.querySelectorAll(".chip").forEach((c) => c.addEventListener("click", () => { state.q = c.dataset.q; $("#top-search").value = state.q; doSearch({ push: true, saveRecent: true }); }));
+}
+
+/* ---- result cards ---- */
+function authorButtons(p) {
+  const shown = p.authors.slice(0, 5);
+  const wrap = document.createElement("span");
+  shown.forEach((a, i) => {
+    const b = document.createElement("button");
+    b.className = "linklike"; b.type = "button"; b.textContent = a;
+    b.onclick = () => { state.author = a; syncFacetUI(); doSearch({ push: true }); };
+    wrap.appendChild(b);
+    if (i < shown.length - 1) wrap.appendChild(document.createTextNode(", "));
+  });
+  if (p.authors.length > 5) wrap.appendChild(document.createTextNode(` 等 ${p.authors.length} 位作者`));
+  return wrap;
+}
+function paperCard(p, index) {
+  const el = document.createElement("article"); el.className = "card";
+  if (index === kbIndex) el.classList.add("kb-focus");
+  const pres = p.presentation ? `<span class="badge">${esc(p.presentation)}</span>` : "";
+  const links = [
+    p.url ? `<a class="linkbtn" href="${esc(p.url)}" target="_blank" rel="noopener">论文页 ↗</a>` : "",
+    p.pdf_url ? `<a class="linkbtn" href="${esc(p.pdf_url)}" target="_blank" rel="noopener">PDF ↗</a>` : "",
+    p.doi ? `<a class="linkbtn" href="https://doi.org/${esc(p.doi)}" target="_blank" rel="noopener">DOI ↗</a>` : "",
+    p.openreview_id ? `<a class="linkbtn" href="https://openreview.net/forum?id=${esc(p.openreview_id)}" target="_blank" rel="noopener">OpenReview ↗</a>` : "",
+  ].filter(Boolean).join("");
+  el.innerHTML = `
+    <h4><a href="#paper=${encodeURIComponent(p.id)}" data-detail="${esc(p.id)}">${highlight(p.title, lastQuery)}</a></h4>
+    <div class="meta"><span class="mono">${esc(p.venue)} · ${p.year}</span><span>${esc(p.track || "")}</span>${pres}<span>${esc(p.topic || "")}</span>${p.score ? `<span>相关度 ${p.score}</span>` : ""}</div>
+    <div class="meta authors"></div>
+    <p class="abs">${highlight(p.abstract || "（无摘要）", lastQuery)}</p>
+    <button class="abs-toggle" type="button">▽ 展开摘要</button>
+    <div class="card-actions">${links}
+      <button class="btn small" data-detail="${esc(p.id)}">详情</button>
+      <button class="btn small" data-list="${esc(p.id)}">${inList(p.id) ? "✓ 已在清单" : "＋ 加入清单"}</button>
+      <button class="btn small" data-bib="${esc(p.id)}">复制 BibTeX</button>
+      <label class="compare-check"><input type="checkbox" data-compare="${esc(p.id)}" ${compare.has(p.id) ? "checked" : ""}> 比较</label>
+    </div>`;
+  el.querySelector(".authors").appendChild(authorButtons(p));
+  el.querySelector(".abs-toggle").onclick = (e) => {
+    const abs = el.querySelector(".abs"), btn = e.currentTarget;
+    const open = abs.classList.toggle("expanded");
+    btn.textContent = open ? "△ 收起摘要" : "▽ 展开摘要";
+  };
+  el.querySelectorAll("[data-detail]").forEach((b) => b.addEventListener("click", (e) => { e.preventDefault(); openDetail(p.id); }));
+  el.querySelectorAll("[data-list]").forEach((b) => b.addEventListener("click", () => toggleList(p)));
+  el.querySelectorAll("[data-bib]").forEach((b) => b.addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText(bibtex(p)); b.textContent = "已复制 ✓"; setTimeout(() => { b.textContent = "复制 BibTeX"; }, 1200); }
+    catch { alert(bibtex(p)); }
+  }));
+  el.querySelector("[data-compare]").addEventListener("change", (e) => {
+    if (e.target.checked) {
+      if (compare.size >= 5) { e.target.checked = false; alert("比较最多选 5 篇"); return; }
+      compare.add(p.id);
+    } else compare.delete(p.id);
+    updateCompareTray();
+  });
+  return el;
+}
 
 /* ---- cards / detail / reading list ---- */
 const LIST_KEY = "acp-reading-list-v1";
@@ -281,46 +514,45 @@ function toggleList(p) {
 function updateListUI() {
   const l = getList();
   $("#list-count").textContent = l.length;
+  $$(".export-count").forEach((s) => { s.textContent = l.length; });
   const box = $("#reading-list");
   box.innerHTML = l.length ? "" : '<p class="muted">清单还是空的。在结果里点「＋ 加入清单」收藏论文。</p>';
-  for (const p of l) box.appendChild(paperCard(p));
+  for (const p of l) box.appendChild(paperCard(p, -1));
 }
-function paperCard(p) {
-  const el = document.createElement("article"); el.className = "card";
-  const pres = p.presentation ? `<span class="badge">${esc(p.presentation)}</span>` : "";
-  const links = [
-    p.url ? `<a class="linkbtn" href="${esc(p.url)}" target="_blank" rel="noopener">论文页 ↗</a>` : "",
-    p.pdf_url ? `<a class="linkbtn" href="${esc(p.pdf_url)}" target="_blank" rel="noopener">PDF ↗</a>` : "",
-    p.doi ? `<a class="linkbtn" href="https://doi.org/${esc(p.doi)}" target="_blank" rel="noopener">DOI ↗</a>` : "",
-    p.openreview_id ? `<a class="linkbtn" href="https://openreview.net/forum?id=${esc(p.openreview_id)}" target="_blank" rel="noopener">OpenReview ↗</a>` : "",
-  ].filter(Boolean).join("");
-  el.innerHTML = `
-    <h4><a href="#" data-detail="${esc(p.id)}">${highlight(p.title, lastQuery)}</a></h4>
-    <div class="meta"><span><strong>${esc(p.venue)}</strong> ${p.year}</span><span>${esc(p.track || "")}</span>${pres}<span>${esc(p.topic || "")}</span>${p.score ? `<span>相关度 ${p.score}</span>` : ""}</div>
-    <div class="meta">${esc(p.authors.join(", "))}</div>
-    <p class="abs">${highlight(p.abstract || "（无摘要）", lastQuery)}</p>
-    <div class="card-actions">${links}
-      <button class="btn small" data-detail="${esc(p.id)}">详情</button>
-      <button class="btn small" data-list="${esc(p.id)}">${inList(p.id) ? "✓ 已在清单" : "＋ 加入清单"}</button>
-      <button class="btn small" data-bib="${esc(p.id)}">复制 BibTeX</button>
-    </div>`;
-  el.querySelectorAll("[data-detail]").forEach((b) => b.addEventListener("click", (e) => { e.preventDefault(); openDetail(p.id); }));
-  el.querySelectorAll("[data-list]").forEach((b) => b.addEventListener("click", () => toggleList(p)));
-  el.querySelectorAll("[data-bib]").forEach((b) => b.addEventListener("click", async () => {
-    try { await navigator.clipboard.writeText(bibtex(p)); b.textContent = "已复制 ✓"; setTimeout(() => { b.textContent = "复制 BibTeX"; }, 1200); }
-    catch { alert(bibtex(p)); }
-  }));
-  return el;
+function relatedPapers(p) {
+  const out = { venueTrack: [], author: [], topic: [] };
+  const authors = new Set(p.authors);
+  for (const q of papers.values()) {
+    if (q.id === p.id) continue;
+    if (out.venueTrack.length < 5 && q.venue === p.venue && q.track && q.track === p.track) out.venueTrack.push(q);
+    if (out.author.length < 5 && q.authors.some((a) => authors.has(a))) out.author.push(q);
+    if (out.topic.length < 5 && q.topic && q.topic === p.topic) out.topic.push(q);
+    if (out.venueTrack.length >= 5 && out.author.length >= 5 && out.topic.length >= 5) break;
+  }
+  return out;
 }
+function relatedSection(title, list) {
+  if (!list.length) return "";
+  return `<div class="related"><h4>${title}</h4><ul>${list.map((q) => `<li><a href="#paper=${encodeURIComponent(q.id)}" data-related="${esc(q.id)}">${esc(q.title)}</a><span class="rmeta">${esc(q.venue)} ${q.year}</span></li>`).join("")}</ul></div>`;
+}
+let detailId = null;
 function openDetail(id) {
   const p = papers.get(id) || getList().find((x) => x.id === id);
-  if (!p) return;
   const body = $("#modal-body");
+  if (!p) {
+    body.innerHTML = `<h3>这篇论文所在分片尚未加载</h3><p class="muted">详情需要先加载它所在的分片。点下面按钮加载全部 42 个分片，然后再打开它。</p><div class="row" style="display:flex;gap:10px;margin-top:12px"><button class="btn primary" id="modal-load-all">加载全部并打开</button></div>`;
+    $("#modal").hidden = false; detailId = id;
+    $("#modal-load-all").onclick = async () => { $("#modal").hidden = true; showSkeletons(); await loadAll(); openDetail(id); };
+    return;
+  }
+  detailId = id;
+  const idx = lastResults.findIndex((x) => x.id === id);
+  const rel = relatedPapers(p);
   body.innerHTML = `
     <h3>${esc(p.title)}</h3>
-    <div class="meta"><span><strong>${esc(p.venue)}</strong> ${p.year}</span><span>${esc(p.track || "")}</span><span>${esc(p.presentation || "")}</span><span>${esc(p.topic || "")}</span></div>
+    <div class="meta"><span class="mono">${esc(p.venue)} · ${p.year}</span><span>${esc(p.track || "")}</span><span>${esc(p.presentation || "")}</span><span>${esc(p.topic || "")}</span></div>
     <dl class="kv">
-      <dt>作者</dt><dd>${esc(p.authors.join(", "))}</dd>
+      <dt>作者</dt><dd class="detail-authors"></dd>
       <dt>论文 ID</dt><dd><code>${esc(p.id)}</code></dd>
       ${p.doi ? `<dt>DOI</dt><dd><a href="https://doi.org/${esc(p.doi)}" target="_blank" rel="noopener">${esc(p.doi)}</a></dd>` : ""}
       ${p.openreview_id ? `<dt>OpenReview</dt><dd><a href="https://openreview.net/forum?id=${esc(p.openreview_id)}" target="_blank" rel="noopener">${esc(p.openreview_id)}</a></dd>` : ""}
@@ -330,35 +562,245 @@ function openDetail(id) {
       ${p.url ? `<a class="linkbtn" href="${esc(p.url)}" target="_blank" rel="noopener">论文页 ↗</a>` : ""}
       ${p.pdf_url ? `<a class="linkbtn" href="${esc(p.pdf_url)}" target="_blank" rel="noopener">PDF ↗</a>` : ""}
       <button class="btn small" id="modal-list">${inList(p.id) ? "✓ 已在清单" : "＋ 加入清单"}</button>
+      <button class="btn small" id="modal-copy-bib">复制 BibTeX</button>
+      <button class="btn small" id="modal-copy-ris">复制 RIS</button>
+      ${idx > 0 ? `<button class="btn small" id="modal-prev">← 上一篇</button>` : ""}
+      ${idx >= 0 && idx < lastResults.length - 1 ? `<button class="btn small" id="modal-next">下一篇 →</button>` : ""}
     </div>
     <h4>BibTeX</h4><pre>${esc(bibtex(p))}</pre>
-    <button class="btn small" id="modal-copy-bib">复制 BibTeX</button>`;
-  $("#modal").hidden = false;
+    ${relatedSection("同会议 · 同轨道", rel.venueTrack)}
+    ${relatedSection("同作者", rel.author)}
+    ${relatedSection("同研究方向", rel.topic)}`;
+  const ad = body.querySelector(".detail-authors");
+  p.authors.forEach((a, i) => {
+    const b = document.createElement("button");
+    b.className = "linklike"; b.type = "button"; b.textContent = a;
+    b.onclick = () => { closeModal(); state.author = a; syncFacetUI(); doSearch({ push: true }); $("#results-col").scrollIntoView({ behavior: "smooth" }); };
+    ad.appendChild(b);
+    if (i < p.authors.length - 1) ad.appendChild(document.createTextNode(", "));
+  });
+  body.querySelectorAll("[data-related]").forEach((a) => a.addEventListener("click", (e) => { e.preventDefault(); openDetail(a.dataset.related); }));
   $("#modal-list").onclick = () => { toggleList(p); $("#modal-list").textContent = inList(p.id) ? "✓ 已在清单" : "＋ 加入清单"; };
-  $("#modal-copy-bib").onclick = async () => { try { await navigator.clipboard.writeText(bibtex(p)); } catch { alert(bibtex(p)); } };
+  $("#modal-copy-bib").onclick = async () => { try { await navigator.clipboard.writeText(bibtex(p)); $("#modal-copy-bib").textContent = "已复制 ✓"; } catch { alert(bibtex(p)); } };
+  $("#modal-copy-ris").onclick = async () => { try { await navigator.clipboard.writeText(ris(p)); $("#modal-copy-ris").textContent = "已复制 ✓"; } catch { alert(ris(p)); } };
+  const prev = $("#modal-prev"), next = $("#modal-next");
+  if (prev) prev.onclick = () => openDetail(lastResults[idx - 1].id);
+  if (next) next.onclick = () => openDetail(lastResults[idx + 1].id);
+  $("#modal").hidden = false;
+  try { history.replaceState(null, "", `#paper=${encodeURIComponent(id)}`); } catch { /* ignore */ }
 }
+function closeModal() {
+  $("#modal").hidden = true; detailId = null;
+  try { history.replaceState(null, "", location.pathname + location.search); } catch { /* ignore */ }
+}
+$("#modal-close").onclick = closeModal;
+$("#modal").addEventListener("click", (e) => { if (e.target.id === "modal") closeModal(); });
 
-/* ---- wiring ---- */
-$("#search-btn").onclick = doSearch;
-$("#search-input").addEventListener("keydown", (e) => { if (e.key === "Enter") doSearch(); });
-$("#clear-btn").onclick = () => {
-  for (const id of ["search-input", "f-author"]) $("#" + id).value = "";
-  for (const id of ["f-venue", "f-year", "f-track", "f-topic", "f-presentation"]) $("#" + id).value = "";
-  $("#f-any").checked = false; $("#f-sort").value = "relevance";
-  doSearch();
+/* ---- compare view ---- */
+function updateCompareTray() {
+  const t = $("#compare-tray");
+  t.hidden = compare.size === 0;
+  $("#compare-count").textContent = compare.size;
+  $("#compare-open-btn").disabled = compare.size < 2;
+}
+$("#compare-clear-btn").onclick = () => { compare.clear(); updateCompareTray(); renderResults(); };
+$("#compare-open-btn").onclick = () => {
+  const list = [...compare].map((id) => papers.get(id) || getList().find((x) => x.id === id)).filter(Boolean);
+  const rows = [
+    ["会议", (p) => p.venue], ["年份", (p) => p.year], ["轨道", (p) => p.track || "—"],
+    ["报告形式", (p) => p.presentation || "—"], ["研究方向", (p) => p.topic || "—"],
+    ["作者", (p) => p.authors.join(", ")], ["摘要首句", (p) => (p.abstract || "（无摘要）").split(/(?<=[.!?])\s/)[0]],
+  ];
+  $("#compare-body").innerHTML = `<h3>比较 ${list.length} 篇论文</h3>
+    <table class="compare-table"><tr><th></th>${list.map((p) => `<th>${esc(p.title)}</th>`).join("")}</tr>
+    ${rows.map(([label, fn]) => `<tr><td>${label}</td>${list.map((p) => `<td>${esc(String(fn(p)))}</td>`).join("")}</tr>`).join("")}
+    <tr><td>链接</td>${list.map((p) => `<td>${p.pdf_url ? `<a href="${esc(p.pdf_url)}" target="_blank" rel="noopener">PDF ↗</a>` : ""} ${p.url ? `<a href="${esc(p.url)}" target="_blank" rel="noopener">论文页 ↗</a>` : ""}</td>`).join("")}</tr></table>
+    <div class="card-actions" style="margin-top:14px"><button class="btn small" id="compare-export">导出对照表 CSV</button></div>`;
+  $("#compare-modal").hidden = false;
+  $("#compare-export").onclick = () => {
+    const head = ["属性", ...list.map((p) => p.title)];
+    const lines = [head.map(csvCell).join(",")];
+    for (const [label, fn] of rows) lines.push([label, ...list.map((p) => String(fn(p)))].map(csvCell).join(","));
+    download("compare.csv", lines.join("\n"), "text/csv");
+  };
 };
-for (const id of ["f-venue", "f-year", "f-track", "f-topic", "f-presentation", "f-sort"]) document.getElementById(id).addEventListener("change", doSearch);
-$("#f-author").addEventListener("change", doSearch);
-$("#f-any").addEventListener("change", doSearch);
-document.querySelectorAll(".chip").forEach((c) => c.addEventListener("click", () => { $("#search-input").value = c.dataset.q; doSearch(); $("#search-panel").scrollIntoView({ behavior: "smooth" }); }));
-$("#reading-list-btn").onclick = () => { const p = $("#reading-list-panel"); p.hidden = !p.hidden; if (!p.hidden) p.scrollIntoView({ behavior: "smooth" }); };
-$("#clear-list-btn").onclick = () => { if (confirm("清空阅读清单？")) setList([]); };
-document.querySelectorAll("[data-export]").forEach((b) => b.addEventListener("click", () => exportPapers(getList(), b.dataset.export, `reading-list.${b.dataset.export === "bib" ? "bib" : b.dataset.export}`)));
-$("#export-results-btn").onclick = () => exportPapers(lastResults.slice(0, shown), $("#export-kind").value, `results.${$("#export-kind").value === "bib" ? "bib" : $("#export-kind").value}`);
-$("#modal-close").onclick = () => { $("#modal").hidden = true; };
-$("#modal").addEventListener("click", (e) => { if (e.target.id === "modal") $("#modal").hidden = true; });
-document.addEventListener("keydown", (e) => { if (e.key === "Escape") $("#modal").hidden = true; });
+$("#compare-close").onclick = () => { $("#compare-modal").hidden = true; };
+$("#compare-modal").addEventListener("click", (e) => { if (e.target.id === "compare-modal") $("#compare-modal").hidden = true; });
 
+/* ---- recent + saved searches ---- */
+const RECENT_KEY = "acp-recent-v1", SAVED_KEY = "acp-saved-v1";
+const readJSON = (k) => { try { return JSON.parse(localStorage.getItem(k) || "[]"); } catch { return []; } };
+const writeJSON = (k, v) => localStorage.setItem(k, JSON.stringify(v));
+const stateSnapshot = () => ({ q: state.q, venue: state.venue, year: state.year, track: state.track, topic: state.topic, presentation: state.presentation, author: state.author, sort: state.sort });
+function addRecent() {
+  const snap = stateSnapshot();
+  const list = readJSON(RECENT_KEY).filter((s) => JSON.stringify(s) !== JSON.stringify(snap));
+  list.unshift(snap);
+  writeJSON(RECENT_KEY, list.slice(0, 7));
+}
+function describeState(s) {
+  return [s.q ? `“${s.q}”` : "", s.venue, s.year, s.track, s.topic, s.presentation, s.author ? `作者 ${s.author}` : ""].filter(Boolean).join(" · ") || "全部论文";
+}
+function renderDropdown() {
+  const dd = $("#search-dropdown");
+  const recent = readJSON(RECENT_KEY), saved = readJSON(SAVED_KEY);
+  if (!recent.length && !saved.length) { dd.hidden = true; return; }
+  const item = (s, i, kind) => `<li data-kind="${kind}" data-i="${i}"><span class="q">${esc(describeState(s))}</span><button class="x" aria-label="删除">×</button></li>`;
+  dd.innerHTML = `${saved.length ? `<h4>已保存的搜索</h4><ul>${saved.map((s, i) => item(s.state, i, "saved")).join("")}</ul>` : ""}
+    ${recent.length ? `<h4>最近搜索</h4><ul>${recent.map((s, i) => item(s, i, "recent")).join("")}</ul>` : ""}
+    ${recent.length ? `<div class="dd-foot"><button id="clear-recent">清除最近搜索</button></div>` : ""}`;
+  dd.hidden = false;
+  dd.querySelectorAll("li").forEach((li) => {
+    li.addEventListener("click", (e) => {
+      if (e.target.classList.contains("x")) {
+        const kind = li.dataset.kind, i = +li.dataset.i;
+        const key = kind === "saved" ? SAVED_KEY : RECENT_KEY;
+        const list = readJSON(key); list.splice(i, 1); writeJSON(key, list);
+        renderDropdown(); return;
+      }
+      const s = kindOf(li) === "saved" ? readJSON(SAVED_KEY)[+li.dataset.i].state : readJSON(RECENT_KEY)[+li.dataset.i];
+      applyState(s); dd.hidden = true;
+    });
+  });
+  const cr = $("#clear-recent");
+  if (cr) cr.onclick = () => { writeJSON(RECENT_KEY, []); renderDropdown(); };
+  function kindOf(li) { return li.dataset.kind; }
+}
+function applyState(s) {
+  Object.assign(state, { q: s.q || "", venue: s.venue || "", year: s.year || "", track: s.track || "", topic: s.topic || "", presentation: s.presentation || "", author: s.author || "", sort: s.sort || "relevance" });
+  $("#top-search").value = state.q;
+  syncFacetUI();
+  maybeLoadForState().then(() => doSearch({ push: true }));
+}
+async function maybeLoadForState() {
+  if (!manifest) return;
+  if (state.venue && state.year) await loadShard(SLUG[state.venue], state.year);
+  else if (state.venue) for (const y of [2023, 2024, 2025, 2026]) { if (state.venue === "ICCV" && ![2023, 2025].includes(y)) continue; await loadShard(SLUG[state.venue], y); }
+}
+$("#save-search-btn").onclick = () => {
+  const snap = stateSnapshot();
+  const saved = readJSON(SAVED_KEY);
+  if (saved.some((s) => JSON.stringify(s.state) === JSON.stringify(snap))) { $("#save-search-btn").textContent = "已保存 ✓"; setTimeout(() => { $("#save-search-btn").textContent = "☆ 保存搜索"; }, 1200); return; }
+  saved.unshift({ name: describeState(snap), state: snap });
+  writeJSON(SAVED_KEY, saved);
+  $("#save-search-btn").textContent = "已保存 ✓";
+  setTimeout(() => { $("#save-search-btn").textContent = "☆ 保存搜索"; }, 1200);
+};
+
+/* ---- drawer (mobile filters) ---- */
+function openDrawer() { document.body.classList.add("drawer-open"); $("#scrim").hidden = false; }
+function closeDrawer() { document.body.classList.remove("drawer-open"); $("#scrim").hidden = true; }
+$("#filter-fab").onclick = openDrawer;
+$("#drawer-close").onclick = closeDrawer;
+$("#scrim").onclick = closeDrawer;
+
+/* ---- URL sync ---- */
+function buildParams() {
+  const p = new URLSearchParams();
+  if (state.q) p.set("q", state.q);
+  for (const k of ["venue", "year", "track", "topic", "presentation", "author"]) if (state[k]) p.set(k, state[k]);
+  if (state.any) p.set("any", "1");
+  if (state.sort !== "relevance") p.set("sort", state.sort);
+  if (state.page > 1) p.set("page", String(state.page));
+  if (state.per !== 20) p.set("per", String(state.per));
+  return p;
+}
+function syncUrl(push) {
+  const qs = buildParams().toString();
+  const url = location.pathname + (qs ? "?" + qs : "") + location.hash;
+  try { if (push) history.pushState(null, "", url); else history.replaceState(null, "", url); } catch { /* ignore */ }
+}
+function parseUrl() {
+  const p = new URLSearchParams(location.search);
+  state.q = p.get("q") || "";
+  for (const k of ["venue", "year", "track", "topic", "presentation", "author"]) state[k] = p.get(k) || "";
+  state.any = p.get("any") === "1";
+  state.sort = p.get("sort") || "relevance";
+  state.page = Math.max(1, parseInt(p.get("page") || "1", 10) || 1);
+  const perRaw = parseInt(p.get("per") || "20", 10);
+  state.per = [20, 50].includes(perRaw) ? perRaw : 20;
+  $("#top-search").value = state.q;
+  syncFacetUI();
+}
+window.addEventListener("popstate", () => { parseUrl(); maybeLoadForState().then(() => doSearch({ resetPage: false })); });
+window.addEventListener("hashchange", () => {
+  const m = location.hash.match(/^#paper=(.+)$/);
+  if (m && m[1] !== detailId) openDetail(decodeURIComponent(m[1]));
+  else if (!m && detailId) { $("#modal").hidden = true; detailId = null; }
+});
+
+/* ---- search wiring ---- */
+const doDebounced = debounce(() => { state.q = $("#top-search").value.trim(); doSearch({}); }, 250);
+$("#top-search").addEventListener("input", () => { $("#search-dropdown").hidden = true; doDebounced(); });
+$("#top-search").addEventListener("focus", () => { if (!$("#top-search").value.trim()) renderDropdown(); });
+$("#top-search").addEventListener("keydown", (e) => {
+  if (e.key === "Enter") { state.q = $("#top-search").value.trim(); $("#search-dropdown").hidden = true; doSearch({ push: true, saveRecent: true }); }
+  if (e.key === "Escape") { $("#search-dropdown").hidden = true; $("#top-search").blur(); }
+});
+$("#top-search-btn").onclick = () => { state.q = $("#top-search").value.trim(); $("#search-dropdown").hidden = true; doSearch({ push: true, saveRecent: true }); };
+document.addEventListener("click", (e) => { if (!e.target.closest(".top-search-wrap")) $("#search-dropdown").hidden = true; });
+$$(".chip").forEach((c) => c.addEventListener("click", () => { state.q = c.dataset.q; $("#top-search").value = state.q; doSearch({ push: true, saveRecent: true }); }));
+$("#f-sort").addEventListener("change", () => { state.sort = $("#f-sort").value; doSearch({ push: true }); });
+$("#f-per").addEventListener("change", () => { state.per = parseInt($("#f-per").value, 10); doSearch({ push: true }); });
+$("#export-results-btn").onclick = () => exportPapers(lastResults, $("#export-kind").value, `results.${$("#export-kind").value === "bib" ? "bib" : $("#export-kind").value}`);
+$("#list-btn").onclick = () => { const p = $("#reading-list-panel"); p.hidden = !p.hidden; if (!p.hidden) { updateListUI(); p.scrollIntoView({ behavior: "smooth" }); } };
+$("#clear-list-btn").onclick = () => { if (confirm("清空阅读清单？")) setList([]); };
+$$("[data-export]").forEach((b) => b.addEventListener("click", () => exportPapers(getList(), b.dataset.export, `reading-list.${b.dataset.export === "bib" ? "bib" : b.dataset.export}`)));
+
+/* ---- keyboard ---- */
+$("#help-close").onclick = () => { $("#help-modal").hidden = true; };
+$("#help-modal").addEventListener("click", (e) => { if (e.target.id === "help-modal") $("#help-modal").hidden = true; });
+document.addEventListener("keydown", (e) => {
+  const t = e.target, typing = t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT");
+  if (e.key === "Escape") {
+    if (!$("#help-modal").hidden) { $("#help-modal").hidden = true; return; }
+    if (!$("#compare-modal").hidden) { $("#compare-modal").hidden = true; return; }
+    if (detailId) { closeModal(); return; }
+    if (!$("#search-dropdown").hidden) { $("#search-dropdown").hidden = true; return; }
+    if (document.body.classList.contains("drawer-open")) { closeDrawer(); return; }
+    if (typing) t.blur();
+    return;
+  }
+  if (typing) return;
+  if (e.key === "/" || ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k")) { e.preventDefault(); $("#top-search").focus(); $("#top-search").select(); return; }
+  if (e.key === "?") { $("#help-modal").hidden = false; return; }
+  if (detailId) {
+    const idx = lastResults.findIndex((x) => x.id === detailId);
+    if (e.key === "ArrowLeft" && idx > 0) openDetail(lastResults[idx - 1].id);
+    if (e.key === "ArrowRight" && idx >= 0 && idx < lastResults.length - 1) openDetail(lastResults[idx + 1].id);
+    return;
+  }
+  if (e.key === "j" || e.key === "k") {
+    const pageItems = lastResults.slice((state.page - 1) * state.per, state.page * state.per);
+    if (!pageItems.length) return;
+    kbIndex = e.key === "j" ? Math.min(kbIndex + 1, pageItems.length - 1) : Math.max(kbIndex - 1, 0);
+    $$("#results .card").forEach((c, i) => c.classList.toggle("kb-focus", i === kbIndex));
+    const card = $$("#results .card")[kbIndex];
+    if (card) card.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    return;
+  }
+  if (e.key === "Enter" && kbIndex >= 0) {
+    const pageItems = lastResults.slice((state.page - 1) * state.per, state.page * state.per);
+    if (pageItems[kbIndex]) openDetail(pageItems[kbIndex].id);
+    return;
+  }
+  if ((e.key === "s" || e.key === "S") && kbIndex >= 0) {
+    const pageItems = lastResults.slice((state.page - 1) * state.per, state.page * state.per);
+    if (pageItems[kbIndex]) { toggleList(pageItems[kbIndex]); }
+  }
+});
+
+/* ---- init ---- */
+if (window.innerWidth > 860) $("#browse-details").open = true;
 updateScope();
-loadManifest().catch((e) => { $("#load-error").hidden = false; $("#load-error").textContent = "统计加载失败：" + e.message; });
+parseUrl();
+loadManifest()
+  .then(async () => {
+    await maybeLoadForState();
+    doSearch({ resetPage: false });
+    const m = location.hash.match(/^#paper=(.+)$/);
+    if (m) openDetail(decodeURIComponent(m[1]));
+  })
+  .catch((e) => { $("#load-error").hidden = false; $("#load-error").textContent = "统计加载失败：" + e.message; });
 updateListUI();
+updateCompareTray();
