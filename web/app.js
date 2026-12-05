@@ -19,6 +19,19 @@ const papers = new Map();          // id -> paper object
 const loaded = new Set();          // "slug/year"
 let manifest = null;
 let loadingAll = false, paused = false, loading = false, lastFailed = null;
+/* Remembered loaded shards (localStorage): a refresh re-loads them
+   automatically instead of asking the user to load again. */
+const LOADED_KEY = "acp-loaded-shards-v1";
+const readLoadedShards = () => { try { const v = JSON.parse(localStorage.getItem(LOADED_KEY) || "[]"); return Array.isArray(v) ? v.filter((k) => typeof k === "string") : []; } catch { return []; } };
+const writeLoadedShards = (list) => { try { localStorage.setItem(LOADED_KEY, JSON.stringify(list)); } catch { /* storage unavailable: restore simply won't happen */ } };
+const saveLoadedShards = () => writeLoadedShards([...loaded]);
+function updateRestoreNote() {
+  const el = $("#restore-note");
+  if (!el) return;
+  const n = readLoadedShards().length;
+  el.hidden = n === 0;
+  if (n) el.querySelector("span").textContent = `已记住 ${n} 个分片，下次打开自动恢复`;
+}
 let lastResults = [], lastMs = 0, lastQuery = "";
 let kbIndex = -1;
 const compare = new Set();
@@ -399,6 +412,8 @@ async function loadShard(slug, year) {
     }
     loaded.add(key);
     lastFailed = null;
+    saveLoadedShards();
+    updateRestoreNote();
     // keep the load panel in sync with the shard that was just loaded, so the
     // venue/year selects never disagree with what is actually loaded
     const venueName = Object.keys(SLUG).find((k) => SLUG[k] === slug);
@@ -415,6 +430,25 @@ async function loadShard(slug, year) {
     $("#load-status").textContent = `加载 ${key} 失败`;
     return false;
   }
+}
+/* Restore the shards that were loaded in a previous visit, so a refresh
+   does not ask the user to load them again. The shard files are cached by
+   the browser (immutable, 1 year), so this re-fetches nothing over the
+   network — it only decompresses and parses them again. */
+async function restoreLoadedShards() {
+  const saved = readLoadedShards().filter((k) => !loaded.has(k));
+  if (!saved.length) return;
+  loading = true;
+  showSkeletons();
+  $("#load-status").textContent = `正在恢复上次加载的 ${saved.length} 个分片…`;
+  const failed = [];
+  for (const key of saved) {
+    const [slug, y] = key.split("/");
+    if (!(await loadShard(slug, y))) failed.push(key);
+  }
+  loading = false;
+  if (failed.length) writeLoadedShards(readLoadedShards().filter((k) => !failed.includes(k)));
+  updateRestoreNote();
 }
 async function loadAll() {
   if (loadingAll) return;
@@ -442,6 +476,7 @@ $("#load-one-btn").onclick = async () => {
   loading = false; doSearch({});
 };
 $("#load-all-btn").onclick = loadAll;
+$("#restore-clear").onclick = () => { writeLoadedShards([]); updateRestoreNote(); };
 $("#load-venue").addEventListener("change", refreshLoadYears);
 
 /* ---- facets (sidebar, with counts) ---- */
@@ -1148,6 +1183,7 @@ updateScope();
 parseUrl();
 loadManifest()
   .then(async () => {
+    await restoreLoadedShards();
     await maybeLoadForState();
     doSearch({ resetPage: false });
     const m = location.hash.match(/^#paper=(.+)$/);
@@ -1156,3 +1192,4 @@ loadManifest()
   .catch((e) => { $("#load-error").hidden = false; $("#load-error").textContent = "统计加载失败：" + e.message; });
 updateListUI();
 updateCompareTray();
+updateRestoreNote();

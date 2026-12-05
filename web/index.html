@@ -47,7 +47,8 @@
       <section class="side-card" id="load-card">
         <div class="side-head"><h3>加载数据</h3><span class="muted" id="load-status">未加载任何分片</span></div>
         <div class="progress"><div id="progress-fill"></div></div>
-        <p class="muted small" id="load-note">数据在页面自己的文件里，按分片加载，加载后保留在本页内存中。</p>
+        <p class="muted small" id="load-note">数据在页面自己的文件里，按分片加载；已加载的分片会被记住，刷新后自动恢复。</p>
+        <p class="muted small" id="restore-note" hidden><span></span> · <button class="linklike" id="restore-clear" type="button">不再恢复</button></p>
         <div class="load-row">
           <label>会议 <select id="load-venue" aria-label="加载哪个会议"></select></label>
           <label>年份 <select id="load-year" aria-label="加载哪一年份"></select></label>
