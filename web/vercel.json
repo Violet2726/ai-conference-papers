@@ -23,5 +23,6 @@
       "source": "/assets/manifest.json"
     }
   ],
-  "buildCommand": "python3 tools/update_data.py"
+  "buildCommand": "python3 tools/update_data.py",
+  "outputDirectory": "."
 }

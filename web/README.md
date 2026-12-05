@@ -26,7 +26,7 @@
 
 ## 部署到 Vercel
 
-在 Vercel 导入仓库 `Violet2726/ai-conference-papers`，选分支 `frontend`，Framework Preset 选 Other（静态站），Root Directory 填 `web`，Build Command 为 `python3 tools/update_data.py`（已写在 `web/vercel.json` 里），Output Directory 留空。部署后即为静态站。
+在 Vercel 导入仓库 `Violet2726/ai-conference-papers`，选分支 `frontend`，Framework Preset 选 Other（静态站），Root Directory 填 `web`，Build Command 为 `python3 tools/update_data.py`（已写在 `web/vercel.json` 里），Output Directory 填 `.`（静态站根目录就是输出目录，留空会构建失败）。部署后即为静态站。
 
 ## 分支关系
 
