@@ -3,7 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
 <title>AI Conference Papers · 顶会论文检索</title>
+<script>
+/* Apply the saved appearance before first paint: 跟随系统 by default. */
+(function(){try{var m=localStorage.getItem("acp-theme-v1")||"auto";var d=m==="dark"||(m==="auto"&&window.matchMedia("(prefers-color-scheme: dark)").matches);document.documentElement.dataset.theme=d?"dark":"light";}catch(e){document.documentElement.dataset.theme="light";}})();
+</script>
 <link rel="stylesheet" href="style.css">
 <link rel="stylesheet" href="vendor/katex/katex.min.css">
 </head>
@@ -22,6 +27,7 @@
   </div>
   <div class="top-right">
     <span class="scope" id="scope">已加载 0 / 97,155 篇 · 0 / 42 分片</span>
+    <button id="theme-btn" class="theme-btn" type="button" aria-label="外观：跟随系统" title="外观：跟随系统，点击切换为浅色"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18Z" fill="currentColor" stroke="none"/></svg></button>
     <button id="list-btn" class="btn ghost">阅读清单 (<span id="list-count">0</span>)</button>
   </div>
 </header>

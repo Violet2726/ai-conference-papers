@@ -32,6 +32,33 @@ function updateRestoreNote() {
   el.hidden = n === 0;
   if (n) el.querySelector("span").textContent = `已记住 ${n} 个分片，下次打开自动恢复`;
 }
+
+/* ---- appearance: light / dark / auto (system), remembered in localStorage.
+   apple.com itself ships no in-app toggle, but developer.apple.com does
+   (Light / Dark / Auto); this site follows that pattern because the toggle
+   was explicitly asked for. ---- */
+const THEME_KEY = "acp-theme-v1";
+const THEME_ORDER = ["auto", "light", "dark"];
+const THEME_LABELS = { auto: "跟随系统", light: "浅色", dark: "深色" };
+const THEME_ICONS = {
+  auto: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18Z" fill="currentColor" stroke="none"/></svg>',
+  light: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>',
+  dark: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3 7 7 0 0 0 21 12.8Z"/></svg>',
+};
+const readTheme = () => { let v = null; try { v = localStorage.getItem(THEME_KEY); } catch { /* no storage */ } return THEME_ORDER.includes(v) ? v : "auto"; };
+const resolveTheme = (mode) => (mode === "dark" || (mode === "auto" && window.matchMedia("(prefers-color-scheme: dark)").matches) ? "dark" : "light");
+function applyTheme(mode) {
+  document.documentElement.dataset.theme = resolveTheme(mode);
+  const b = $("#theme-btn");
+  if (b) {
+    b.innerHTML = THEME_ICONS[mode];
+    const next = THEME_ORDER[(THEME_ORDER.indexOf(mode) + 1) % THEME_ORDER.length];
+    b.setAttribute("aria-label", `外观：${THEME_LABELS[mode]}（点击切换为${THEME_LABELS[next]}）`);
+    b.title = `外观：${THEME_LABELS[mode]}，点击切换为${THEME_LABELS[next]}`;
+  }
+}
+function setTheme(mode) { try { localStorage.setItem(THEME_KEY, mode); } catch { /* storage unavailable: theme applies for this visit only */ } applyTheme(mode); }
+window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { if (readTheme() === "auto") applyTheme("auto"); });
 let lastResults = [], lastMs = 0, lastQuery = "";
 let kbIndex = -1;
 const compare = new Set();
@@ -476,6 +503,7 @@ $("#load-one-btn").onclick = async () => {
   loading = false; doSearch({});
 };
 $("#load-all-btn").onclick = loadAll;
+$("#theme-btn").onclick = () => setTheme(THEME_ORDER[(THEME_ORDER.indexOf(readTheme()) + 1) % THEME_ORDER.length]);
 $("#restore-clear").onclick = () => { writeLoadedShards([]); updateRestoreNote(); };
 $("#load-venue").addEventListener("change", refreshLoadYears);
 
@@ -752,12 +780,12 @@ function paperCard(p, index) {
     <p class="abs">${renderRichText(p.abstract || "（无摘要）", lastQuery)}</p>
     <div class="card-actions">
       <div class="group"><button class="abs-toggle" type="button">▽ 展开摘要</button>${links}
-        <button class="btn small" data-detail="${esc(p.id)}">详情</button>
-        <button class="btn small bib-btn" data-bib="${esc(p.id)}">复制 BibTeX</button>
+        <button class="quiet" data-detail="${esc(p.id)}">详情</button>
+        <button class="quiet bib-btn" data-bib="${esc(p.id)}">复制 BibTeX</button>
       </div>
       <div class="group">
-        <button class="btn small list-btn" data-list="${esc(p.id)}">${inList(p.id) ? "★ 已在清单" : "☆ 加入清单"}</button>
-        <button class="btn small" data-compare="${esc(p.id)}" aria-pressed="${compare.has(p.id)}">${compare.has(p.id) ? "✓ 比较中" : "比较"}</button>
+        <button class="quiet list-btn${inList(p.id) ? " on" : ""}" data-list="${esc(p.id)}">${inList(p.id) ? "★ 已在清单" : "☆ 加入清单"}</button>
+        <button class="quiet" data-compare="${esc(p.id)}" aria-pressed="${compare.has(p.id)}">${compare.has(p.id) ? "✓ 比较中" : "比较"}</button>
       </div>
     </div>`;
   el.querySelector(".authors").appendChild(authorButtons(p));
@@ -848,11 +876,11 @@ function openDetail(id) {
       <div class="group">
         ${p.url ? `<a class="ext-link" href="${esc(p.url)}" target="_blank" rel="noopener">论文页 ↗</a>` : ""}
         ${p.pdf_url ? `<a class="ext-link" href="${esc(p.pdf_url)}" target="_blank" rel="noopener">PDF ↗</a>` : ""}
-        <button class="btn small bib-btn" id="modal-copy-bib">复制 BibTeX</button>
-        <button class="btn small bib-btn" id="modal-copy-ris">复制 RIS</button>
+        <button class="quiet bib-btn" id="modal-copy-bib">复制 BibTeX</button>
+        <button class="quiet bib-btn" id="modal-copy-ris">复制 RIS</button>
       </div>
       <div class="group">
-        <button class="btn small list-btn" id="modal-list">${inList(p.id) ? "★ 已在清单" : "☆ 加入清单"}</button>
+        <button class="quiet list-btn${inList(p.id) ? " on" : ""}" id="modal-list">${inList(p.id) ? "★ 已在清单" : "☆ 加入清单"}</button>
         ${idx > 0 ? `<button class="btn small" id="modal-prev">← 上一篇</button>` : ""}
         ${idx >= 0 && idx < lastResults.length - 1 ? `<button class="btn small" id="modal-next">下一篇 →</button>` : ""}
       </div>
@@ -870,7 +898,7 @@ function openDetail(id) {
     if (i < p.authors.length - 1) ad.appendChild(document.createTextNode(", "));
   });
   body.querySelectorAll("[data-related]").forEach((a) => a.addEventListener("click", (e) => { e.preventDefault(); openDetail(a.dataset.related); }));
-  $("#modal-list").onclick = () => { toggleList(p); $("#modal-list").textContent = inList(p.id) ? "★ 已在清单" : "☆ 加入清单"; };
+  $("#modal-list").onclick = () => { toggleList(p); const b = $("#modal-list"); b.textContent = inList(p.id) ? "★ 已在清单" : "☆ 加入清单"; b.classList.toggle("on", inList(p.id)); };
   $("#modal-copy-bib").onclick = async () => { try { await navigator.clipboard.writeText(bibtex(p)); $("#modal-copy-bib").textContent = "已复制 ✓"; } catch { alert(bibtex(p)); } };
   $("#modal-copy-ris").onclick = async () => { try { await navigator.clipboard.writeText(ris(p)); $("#modal-copy-ris").textContent = "已复制 ✓"; } catch { alert(ris(p)); } };
   const prev = $("#modal-prev"), next = $("#modal-next");
@@ -921,7 +949,7 @@ $("#compare-open-btn").onclick = () => {
     ${shown.map(([label, vals]) => `<tr><td>${label}</td>${vals.map((v) => `<td>${esc(v)}</td>`).join("")}</tr>`).join("")}
     <tr><td>链接</td>${list.map((p) => `<td>${p.pdf_url ? `<a href="${esc(p.pdf_url)}" target="_blank" rel="noopener">PDF ↗</a>` : ""} ${p.url ? `<a href="${esc(p.url)}" target="_blank" rel="noopener">论文页 ↗</a>` : ""}</td>`).join("")}</tr></table>
     ${hiddenLabels.length ? `<p class="muted small" style="margin-top:10px">相同项已隐藏：${esc(hiddenLabels.join("、"))}</p>` : ""}
-    <div class="card-actions" style="margin-top:14px"><button class="btn small" id="compare-export">导出对照表 CSV</button></div>`;
+    <div class="card-actions" style="margin-top:14px"><button class="btn primary small" id="compare-export">导出对照表 CSV</button></div>`;
   $("#compare-modal").hidden = false;
   $("#compare-export").onclick = () => {
     const head = ["属性", ...list.map((p) => p.title)];
@@ -1193,3 +1221,4 @@ loadManifest()
 updateListUI();
 updateCompareTray();
 updateRestoreNote();
+applyTheme(readTheme());
