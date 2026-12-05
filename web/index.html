@@ -2,11 +2,12 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>AI Conference Papers · 顶会论文检索</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
+<a class="skip-link" href="#results-col">跳到结果</a>
 <header class="topbar">
   <a class="brand" href="./" aria-label="AI Conference Papers 首页"><span class="mark">◈</span><span class="brand-name">AI Conference Papers</span></a>
   <div class="top-search-wrap">
@@ -39,6 +40,7 @@
 
   <div class="layout">
     <aside class="sidebar" id="sidebar" aria-label="筛选与加载">
+      <div class="drawer-handle" id="drawer-handle" role="button" tabindex="0" aria-label="拖动调整抽屉高度，点按切换全屏"></div>
       <button id="drawer-close" class="drawer-close" aria-label="关闭筛选">×</button>
 
       <section class="side-card" id="load-card">
@@ -91,6 +93,11 @@
           <h4>逐年总量</h4><div id="year-chart" class="year-chart"></div>
         </div>
       </details>
+
+      <div class="drawer-bar" id="drawer-bar">
+        <button id="drawer-clear" class="btn ghost">清除</button>
+        <button id="drawer-apply" class="btn primary">查看结果</button>
+      </div>
     </aside>
 
     <section class="results-col" id="results-col">
