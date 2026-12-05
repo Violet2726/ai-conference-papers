@@ -124,9 +124,15 @@ def main(argv=None):
         if n != entry["papers"]:
             raise SystemExit(f"count mismatch: {entry['path']}: got {n}, manifest {entry['papers']}")
         total += n
+        # Version the served shard by the hash of the generated .gz bytes:
+        # the files are served with an immutable 1-year cache, so a data
+        # fix at the same URL would never reach a browser that already
+        # downloaded the shard. The loader appends ?v=<hash>, so new data
+        # is a new URL and old URLs stay validly cached.
+        gz_hash = sha256(dest)[:12]
         stripped_files.append({
             "path": entry["path"], "venue": entry["venue"], "year": entry["year"],
-            "papers": entry["papers"], "bytes": entry["bytes"],
+            "papers": entry["papers"], "bytes": entry["bytes"], "hash": gz_hash,
         })
         print(f"{slug}/{year}: {n} papers -> {dest.relative_to(root)} ({dest.stat().st_size} bytes)")
     if total != manifest["totals"]["papers"]:

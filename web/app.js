@@ -345,7 +345,10 @@ function updateScope() {
   $("#filter-count").textContent = activeFilterCount();
 }
 async function loadManifest() {
-  const r = await fetch("assets/manifest.json");
+  // Revalidate every visit: the manifest carries the per-shard hashes the
+  // loader versions its fetches with, so a stale manifest would pin the
+  // loader to stale shard URLs. It is a few KB; a 304 is cheap.
+  const r = await fetch("assets/manifest.json", { cache: "no-cache" });
   if (!r.ok) throw new Error("manifest 加载失败");
   manifest = await r.json();
   $("#stat-total").textContent = fmt(manifest.totals.papers);
@@ -419,7 +422,13 @@ async function loadShard(slug, year) {
   $("#load-status").classList.remove("ok");
   $("#load-status").textContent = `正在加载 ${key} 分片（${loaded.size + 1}/42）…`;
   try {
-    const r = await fetch(`assets/data/${slug}/${year}.json.gz`);
+    // Shards are served immutable for a year: version the URL with the
+    // manifest's per-shard hash, so a data fix is a new URL and reaches
+    // browsers that already cached the old bytes. Falls back to the plain
+    // URL when the manifest has no hash for the shard.
+    const entry = manifest && manifest.files ? manifest.files.find((f) => f.path === `papers/${slug}/${year}.jsonl`) : null;
+    const url = `assets/data/${slug}/${year}.json.gz` + (entry && entry.hash ? `?v=${entry.hash}` : "");
+    const r = await fetch(url);
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
     const buf = await r.arrayBuffer();
     let text;
