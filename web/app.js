@@ -263,7 +263,9 @@ function cleanLatex(s) {
 }
 function bibtex(p) {
   const first = (p.authors[0] || "Unknown").trim().split(/\s+/).pop().replace(/[^A-Za-z]/g, "") || "unknown";
-  const word = (p.title || "paper").split(/[^A-Za-z0-9]+/).filter(Boolean)[0] || "paper";
+  // the key uses the cleaned title: the raw title may start with a LaTeX command
+  // (e.g. \texttt{FEROM}) whose command name would otherwise leak into the key
+  const word = (cleanLatex(p.title || "paper")).split(/[^A-Za-z0-9]+/).filter(Boolean)[0] || "paper";
   const lines = [`@inproceedings{${(first + p.year + word).toLowerCase()},`, `  title = {${p.title}},`, `  author = {${p.authors.join(" and ")}},`, `  booktitle = {Proceedings of ${p.venue} ${p.year}},`, `  year = {${p.year}},`];
   if (p.url) lines.push(`  url = {${p.url}},`);
   if (p.doi) lines.push(`  doi = {${p.doi}},`);
@@ -397,6 +399,10 @@ async function loadShard(slug, year) {
     }
     loaded.add(key);
     lastFailed = null;
+    // keep the load panel in sync with the shard that was just loaded, so the
+    // venue/year selects never disagree with what is actually loaded
+    const venueName = Object.keys(SLUG).find((k) => SLUG[k] === slug);
+    if (venueName) { $("#load-venue").value = venueName; refreshLoadYears(); $("#load-year").value = String(year); }
     updateScope(); refreshFacets();
     $("#load-status").textContent = `${key} 已加载：${fmt(added)} 篇`;
     $("#load-status").classList.add("ok");
@@ -709,9 +715,8 @@ function paperCard(p, index) {
     <div class="meta"><span>${esc(p.track || "")}</span>${pres}<span>${esc(p.topic || "")}</span>${p.score ? `<span>相关度 ${p.score}</span>` : ""}</div>
     <div class="meta authors"></div>
     <p class="abs">${renderRichText(p.abstract || "（无摘要）", lastQuery)}</p>
-    <button class="abs-toggle" type="button">▽ 展开摘要</button>
     <div class="card-actions">
-      <div class="group">${links}
+      <div class="group"><button class="abs-toggle" type="button">▽ 展开摘要</button>${links}
         <button class="btn small" data-detail="${esc(p.id)}">详情</button>
         <button class="btn small bib-btn" data-bib="${esc(p.id)}">复制 BibTeX</button>
       </div>
@@ -732,16 +737,15 @@ function paperCard(p, index) {
     try { await navigator.clipboard.writeText(bibtex(p)); b.textContent = "已复制 ✓"; setTimeout(() => { b.textContent = "复制 BibTeX"; }, 1200); }
     catch { alert(bibtex(p)); }
   }));
-  el.querySelector("[data-compare]").addEventListener("click", (e) => {
-    const b = e.currentTarget;
-    if (compare.has(p.id)) {
-      compare.delete(p.id);
-      b.setAttribute("aria-pressed", "false"); b.textContent = "比较";
-    } else {
+  el.querySelector("[data-compare]").addEventListener("click", () => {
+    if (compare.has(p.id)) compare.delete(p.id);
+    else {
       if (compare.size >= 5) { alert("比较最多选 5 篇"); return; }
       compare.add(p.id);
-      b.setAttribute("aria-pressed", "true"); b.textContent = "✓ 比较中";
     }
+    // the same paper can appear twice on the page (results + reading list):
+    // update every copy, not just the one that was clicked
+    syncCompareButtons(p.id);
     updateCompareTray();
   });
   return el;
@@ -850,13 +854,21 @@ $("#modal-close").onclick = closeModal;
 $("#modal").addEventListener("click", (e) => { if (e.target.id === "modal") closeModal(); });
 
 /* ---- compare view ---- */
+function syncCompareButtons(id) {
+  $$(`[data-compare="${id}"]`).forEach((b) => {
+    b.setAttribute("aria-pressed", String(compare.has(id)));
+    b.textContent = compare.has(id) ? "✓ 比较中" : "比较";
+  });
+}
 function updateCompareTray() {
   const t = $("#compare-tray");
   t.hidden = compare.size === 0;
   $("#compare-count").textContent = compare.size;
   $("#compare-open-btn").disabled = compare.size < 2;
+  // keep the fixed tray from covering the footer text at the bottom of the page
+  document.body.classList.toggle("has-compare-tray", compare.size > 0);
 }
-$("#compare-clear-btn").onclick = () => { compare.clear(); updateCompareTray(); renderResults(); };
+$("#compare-clear-btn").onclick = () => { compare.clear(); updateCompareTray(); renderResults(); updateListUI(); };
 $("#compare-open-btn").onclick = () => {
   const list = [...compare].map((id) => papers.get(id) || getList().find((x) => x.id === id)).filter(Boolean);
   const rows = [
@@ -864,10 +876,16 @@ $("#compare-open-btn").onclick = () => {
     ["报告形式", (p) => p.presentation || "—"], ["研究方向", (p) => p.topic || "—"],
     ["作者", (p) => p.authors.join(", ")], ["摘要首句", (p) => (p.abstract || "（无摘要）").split(/(?<=[.!?])\s/)[0]],
   ];
+  // hide rows where every paper has the same value — they dilute the comparison;
+  // the CSV export below still keeps all rows
+  const rowVals = rows.map(([label, fn]) => [label, list.map((p) => String(fn(p)))]);
+  const shown = rowVals.filter(([, vals]) => new Set(vals).size > 1);
+  const hiddenLabels = rowVals.filter(([, vals]) => new Set(vals).size === 1).map(([label]) => label);
   $("#compare-body").innerHTML = `<h3>比较 ${list.length} 篇论文</h3>
     <table class="compare-table"><tr><th></th>${list.map((p) => `<th>${renderRichText(p.title)}</th>`).join("")}</tr>
-    ${rows.map(([label, fn]) => `<tr><td>${label}</td>${list.map((p) => `<td>${esc(String(fn(p)))}</td>`).join("")}</tr>`).join("")}
+    ${shown.map(([label, vals]) => `<tr><td>${label}</td>${vals.map((v) => `<td>${esc(v)}</td>`).join("")}</tr>`).join("")}
     <tr><td>链接</td>${list.map((p) => `<td>${p.pdf_url ? `<a href="${esc(p.pdf_url)}" target="_blank" rel="noopener">PDF ↗</a>` : ""} ${p.url ? `<a href="${esc(p.url)}" target="_blank" rel="noopener">论文页 ↗</a>` : ""}</td>`).join("")}</tr></table>
+    ${hiddenLabels.length ? `<p class="muted small" style="margin-top:10px">相同项已隐藏：${esc(hiddenLabels.join("、"))}</p>` : ""}
     <div class="card-actions" style="margin-top:14px"><button class="btn small" id="compare-export">导出对照表 CSV</button></div>`;
   $("#compare-modal").hidden = false;
   $("#compare-export").onclick = () => {

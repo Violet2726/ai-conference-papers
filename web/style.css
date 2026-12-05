@@ -192,7 +192,7 @@ body.drawer-open .drawer-bar{display:flex}
 .badge{display:inline-block;border:1px solid var(--border2);border-radius:999px;padding:0 8px;font-size:11.5px;color:var(--text2)}
 .abs{color:var(--text2);font-size:15px;line-height:1.55;margin:6px 0 10px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .abs.expanded{display:block;-webkit-line-clamp:unset}
-.abs-toggle{background:none;border:none;color:var(--accent);cursor:pointer;font-size:13px;padding:0;margin:-4px 0 8px}
+.abs-toggle{background:none;border:none;color:var(--accent);cursor:pointer;font-size:13px;padding:6px 2px;margin:0;min-height:32px;display:inline-flex;align-items:center;white-space:nowrap}
 /* card actions: two groups — links + quiet actions on the left, toggles on the right.
    External links are borderless text links (they are links, not buttons); only real
    actions (详情/复制/清单/比较) are bordered, all 32px tall on desktop so the row
@@ -227,6 +227,8 @@ footer{text-align:center;color:var(--muted);font-size:12px;padding:28px 0 max(20
 /* compare tray */
 .compare-tray{position:fixed;left:50%;transform:translateX(-50%);bottom:max(16px,env(safe-area-inset-bottom));z-index:46;display:flex;gap:12px;align-items:center;background:var(--s3);border:1px solid var(--border2);border-radius:999px;padding:8px 8px 8px 18px;box-shadow:0 12px 32px rgba(0,0,0,.55);font-size:14px}
 .compare-tray[hidden]{display:none}
+/* while the fixed tray is up, keep it from covering the footer text */
+body.has-compare-tray footer{padding-bottom:96px}
 
 /* modals */
 .modal{position:fixed;inset:0;background:rgba(2,6,23,.78);display:grid;place-items:center;z-index:50;padding:20px}
@@ -235,7 +237,7 @@ footer{text-align:center;color:var(--muted);font-size:12px;padding:28px 0 max(20
 @keyframes fade-in{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
 .modal-card.wide{max-width:1080px}
 .modal-card.narrow{max-width:520px}
-.modal-close{position:absolute;top:10px;right:14px;font-size:26px;background:none;border:none;color:var(--muted);cursor:pointer;min-width:44px;min-height:44px}
+.modal-close{position:sticky;top:10px;float:right;z-index:2;font-size:26px;background:var(--s3);border:1px solid var(--border2);border-radius:999px;color:var(--muted);cursor:pointer;min-width:44px;min-height:44px}
 .modal-close:hover{color:var(--text)}
 .modal-card h3{margin:0 0 10px;font-size:21px;line-height:1.4;letter-spacing:-.01em;padding-right:36px}
 .modal-card .full-abs{white-space:pre-wrap;color:#dbe7f3;font-size:14.5px}
@@ -245,9 +247,10 @@ footer{text-align:center;color:var(--muted);font-size:12px;padding:28px 0 max(20
 .related{margin-top:20px;border-top:1px solid var(--border);padding-top:14px}
 .related h4{margin:0 0 8px;font-size:14px}
 .related ul{list-style:none;margin:0 0 12px;padding:0;display:grid;gap:6px}
-.related li a{color:var(--text);text-decoration:none;font-size:13.5px}
+.related li{display:flex;gap:4px 10px;justify-content:space-between;align-items:baseline}
+.related li a{color:var(--text);text-decoration:none;font-size:13.5px;flex:1;min-width:0}
 .related li a:hover{color:var(--accent)}
-.related li .rmeta{color:var(--muted);font:11.5px var(--mono);margin-left:8px}
+.related li .rmeta{color:var(--muted);font:11.5px var(--mono);flex:none}
 .compare-table{width:100%;border-collapse:collapse;font-size:13.5px;margin-top:12px}
 .compare-table th,.compare-table td{border:1px solid var(--border);padding:8px 10px;text-align:left;vertical-align:top}
 .compare-table th{background:var(--s2);font-size:12px;color:var(--muted)}
