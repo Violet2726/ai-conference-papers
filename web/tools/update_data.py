@@ -1,0 +1,111 @@
+#!/usr/bin/env python3
+"""Regenerate the site's data from main.
+
+Usage:  python3 tools/update_data.py
+
+Fetches data/manifest.json and every data/papers/<slug>/<year>.jsonl
+from main, verifies each shard's SHA-256 and paper count against the
+manifest, and writes assets/data/<slug>/<year>.json.gz plus a stripped
+assets/manifest.json (totals and per-shard counts only).
+
+Data format (the site's only format): each .json.gz is a gzip-compressed
+JSON array; each entry is a compact array, one record, in this order:
+  id, venue, year, title, authors, abstract, track, topic,
+  presentation, url, pdf_url, doi, openreview_id
+Missing values are null. authors is a list of strings.
+Standard library only.
+"""
+import argparse
+import gzip
+import hashlib
+import json
+import shutil
+import sys
+import urllib.request
+from pathlib import Path
+
+REPO = "Violet2726/ai-conference-papers"
+BASE = f"https://raw.githubusercontent.com/{REPO}/main/data"
+FIELDS = (
+    "id", "venue", "year", "title", "authors", "abstract", "track",
+    "topic", "presentation", "url", "pdf_url", "doi", "openreview_id",
+)
+
+
+def sha256(path):
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def fetch(url, dest):
+    req = urllib.request.Request(url, headers={"User-Agent": "confpapers-frontend"})
+    with urllib.request.urlopen(req, timeout=120) as resp, dest.open("wb") as out:
+        for chunk in iter(lambda: resp.read(1 << 20), b""):
+            out.write(chunk)
+
+
+def to_compact(record):
+    return [record[f] for f in FIELDS]
+
+
+def convert_jsonl(src, dest):
+    records = []
+    with src.open(encoding="utf-8") as fh:
+        for line in fh:
+            if line.strip():
+                records.append(to_compact(json.loads(line)))
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    data = json.dumps(records, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    dest.write_bytes(gzip.compress(data, compresslevel=9, mtime=0))
+    return len(records)
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.parse_args(argv)
+    root = Path(__file__).resolve().parent.parent
+    data_dir = root / "assets" / "data"
+    tmp = root / ".update-tmp"
+    tmp.mkdir(exist_ok=True)
+
+    manifest_path = tmp / "manifest.json"
+    fetch(f"{BASE}/manifest.json", manifest_path)
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    files = manifest["files"]
+    total = 0
+    stripped_files = []
+    for entry in files:
+        slug, name = entry["path"].split("/")[-2:]
+        year = Path(name).stem
+        dest = data_dir / slug / f"{year}.json.gz"
+        src = tmp / f"{slug}_{year}.jsonl"
+        fetch(f"{BASE}/{entry['path']}", src)
+        if sha256(src) != entry["sha256"]:
+            raise SystemExit(f"SHA-256 mismatch: {entry['path']}")
+        n = convert_jsonl(src, dest)
+        if n != entry["papers"]:
+            raise SystemExit(f"count mismatch: {entry['path']}: got {n}, manifest {entry['papers']}")
+        total += n
+        stripped_files.append({
+            "path": entry["path"], "venue": entry["venue"], "year": entry["year"],
+            "papers": entry["papers"], "bytes": entry["bytes"],
+        })
+        print(f"{slug}/{year}: {n} papers -> {dest.relative_to(root)} ({dest.stat().st_size} bytes)")
+    if total != manifest["totals"]["papers"]:
+        raise SystemExit(f"total mismatch: got {total}, manifest {manifest['totals']['papers']}")
+    stripped = {
+        "updated": manifest["updated"], "venues": manifest["venues"],
+        "totals": manifest["totals"], "files": stripped_files,
+    }
+    (root / "assets" / "manifest.json").write_text(
+        json.dumps(stripped, ensure_ascii=False, indent=2), encoding="utf-8")
+    shutil.rmtree(tmp, ignore_errors=True)
+    print(f"total: {total} papers, {len(files)} shards")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

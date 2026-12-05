@@ -1,0 +1,43 @@
+name: sync-from-main
+
+# main 加数据后前端自动同步：每天检查一次 main 的 manifest，
+# 变了才提交一个 data-version.json 的更新，触发 Vercel 重新部署，
+# 部署时构建脚本从 main 拉最新数据。main 不需要为这个分支改任何东西。
+on:
+  schedule:
+    - cron: "0 18 * * *"  # 每天 02:00 CST
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: frontend
+      - name: check main manifest
+        id: check
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/Violet2726/ai-conference-papers/main/data/manifest.json -o /tmp/main-manifest.json
+          python3 - <<'PY'
+          import json
+          main = json.load(open('/tmp/main-manifest.json'))
+          cur = json.load(open('web/data-version.json'))
+          changed = (main['updated'] != cur['updated'] or main['totals']['papers'] != cur['papers'])
+          print(f"main updated={main['updated']} papers={main['totals']['papers']} changed={changed}")
+          open('/tmp/changed.txt', 'w').write('true' if changed else 'false')
+          if changed:
+              json.dump({"updated": main['updated'], "papers": main['totals']['papers']}, open('web/data-version.json', 'w'), indent=2)
+          PY
+          echo "changed=$(cat /tmp/changed.txt)" >> "$GITHUB_OUTPUT"
+      - name: commit sync stamp
+        if: steps.check.outputs.changed == 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add web/data-version.json
+          git commit -m "sync: main data updated"
+          git push

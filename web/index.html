@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI Conference Papers · 顶会论文检索</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand"><div class="mark">◈</div><div><h1>AI Conference Papers</h1><p class="sub">11 个 CCF-A 会议 · 2023–2026 · 主会论文</p></div></div>
+  <div class="scope" id="scope">已加载 0 / 97,155 篇 · 0 / 42 分片</div>
+</header>
+<main>
+  <section class="hero">
+    <div>
+      <h2>在顶会论文里<br>找你要的那一篇。</h2>
+      <p>先加载数据，再检索。点矩阵或下方按钮加载分片，已加载的论文才能搜到。</p>
+      <div class="quick">
+        <button class="chip" data-q="multi-agent debate">multi-agent debate</button>
+        <button class="chip" data-q="retrieval augmented generation">retrieval augmented generation</button>
+        <button class="chip" data-q="diffusion">diffusion</button>
+        <button class="chip" data-q="long context">long context</button>
+      </div>
+    </div>
+    <div class="stats">
+      <div class="stat"><span class="num" id="stat-total">97,155</span><span class="lbl">全库总数（篇）</span></div>
+      <div class="stat"><span class="num">11</span><span class="lbl">会议</span></div>
+      <div class="stat"><span class="num">2023–2026</span><span class="lbl">年份</span></div>
+      <div class="stat"><span class="num" id="stat-abstract">—</span><span class="lbl">全库含摘要（篇）</span></div>
+    </div>
+  </section>
+
+  <section class="panel">
+    <div class="panel-head"><h3>总览</h3><span class="muted">点矩阵任意格：加载该会议 + 年份的分片并筛选</span></div>
+    <div class="dash-grid">
+      <div><h4>会议 × 年份矩阵</h4><div id="matrix" class="matrix"></div></div>
+      <div><h4>各会议总量</h4><div id="venue-bars" class="bars"></div><h4 class="mt">逐年总量</h4><div id="year-chart" class="year-chart"></div></div>
+    </div>
+  </section>
+
+  <section class="panel" id="load-panel">
+    <div class="panel-head"><h3>加载数据</h3><span class="muted" id="load-status">未加载任何分片</span></div>
+    <div class="load-row">
+      <label>会议 <select id="load-venue"></select></label>
+      <label>年份 <select id="load-year"></select></label>
+      <button id="load-one-btn" class="btn primary">加载该分片</button>
+      <button id="load-all-btn" class="btn">加载全部 42 个分片</button>
+      <button id="pause-btn" class="btn" hidden>暂停</button>
+    </div>
+    <div class="progress"><div id="progress-fill"></div></div>
+    <p class="muted" id="load-note">数据在页面自己的文件里，按分片加载，加载后保留在本页内存中。</p>
+    <div id="load-error" class="error" hidden></div>
+  </section>
+
+  <section class="panel" id="search-panel">
+    <div class="panel-head"><h3>论文检索</h3><span class="muted" id="search-scope">当前检索范围：已加载 0 篇</span></div>
+    <div class="search-row">
+      <input id="search-input" type="search" placeholder="标题 / 作者 / 摘要 / 方向，如 multi-agent debate" autocomplete="off" aria-label="搜索论文">
+      <button id="search-btn" class="btn primary">搜索</button>
+      <button id="clear-btn" class="btn">清空</button>
+    </div>
+    <p class="hint">多个词默认同时出现；<code>agent*</code> 是前缀匹配；<code>"in-context learning"</code> 带引号按短语匹配；勾选“任一词”改为 OR。</p>
+    <div class="filters">
+      <label>会议 <select id="f-venue"><option value="">全部会议</option></select></label>
+      <label>年份 <select id="f-year"><option value="">全部年份</option><option>2023</option><option>2024</option><option>2025</option><option>2026</option></select></label>
+      <label>报告形式 <select id="f-presentation"><option value="">全部</option><option>Oral</option><option>Spotlight</option><option>Poster</option></select></label>
+      <label>轨道 <select id="f-track"><option value="">全部轨道</option></select></label>
+      <label>研究方向 <select id="f-topic"><option value="">全部方向</option></select></label>
+      <label>作者 <input id="f-author" type="text" placeholder="如 Yoshua Bengio"></label>
+      <label class="check"><input id="f-any" type="checkbox"> 任一词（OR）</label>
+      <label>排序 <select id="f-sort"><option value="relevance">相关度</option><option value="year">年份 ↓</option><option value="title">标题 A–Z</option></select></label>
+    </div>
+    <div class="result-meta">
+      <span id="result-count">先加载分片，再点「搜索」。</span>
+      <span id="result-ms" class="muted"></span><span class="spacer"></span>
+      <label>导出结果 <select id="export-kind"><option value="bib">BibTeX</option><option value="md">Markdown</option><option value="csv">CSV</option><option value="json">JSON</option></select></label>
+      <button id="export-results-btn" class="btn small">导出当前结果</button>
+      <button id="reading-list-btn" class="btn small">阅读清单 (<span id="list-count">0</span>)</button>
+    </div>
+    <div id="results" class="results"></div>
+    <div class="pager"><button id="more-btn" class="btn" hidden>显示更多</button></div>
+  </section>
+
+  <section class="panel" id="reading-list-panel" hidden>
+    <div class="panel-head"><h3>阅读清单</h3><span class="muted">只保存在本机浏览器，不会上传</span></div>
+    <div class="export-row">
+      <button class="btn small" data-export="bib">导出 BibTeX</button>
+      <button class="btn small" data-export="md">导出 Markdown</button>
+      <button class="btn small" data-export="csv">导出 CSV</button>
+      <button class="btn small" data-export="json">导出 JSON</button>
+      <button class="btn small danger" id="clear-list-btn">清空清单</button>
+    </div>
+    <div id="reading-list" class="results"></div>
+  </section>
+</main>
+<footer>数据来自各会议公开论文集，权利归原作者与出版方所有，仅供学术检索与研究使用</footer>
+<div id="modal" class="modal" hidden><div class="modal-card" role="dialog" aria-modal="true"><button id="modal-close" class="modal-close" aria-label="关闭">×</button><div id="modal-body"></div></div></div>
+<script src="app.js"></script>
+</body>
+</html>
