@@ -230,6 +230,10 @@ body.drawer-open .drawer-bar{display:flex}
 .meta .mono{font-family:var(--mono);font-size:12px}
 .meta button.linklike{background:none;border:none;padding:0;color:var(--muted);cursor:pointer;font-size:12.5px;text-decoration:underline;text-underline-offset:2px}
 .meta button.linklike:hover{color:var(--accent)}
+/* modal authors use the same link buttons as card authors: muted there too,
+   so the modal does not re-introduce the blue the cards just removed */
+.detail-authors button.linklike{background:none;border:none;padding:0;color:var(--muted);cursor:pointer;font-size:14px;text-decoration:underline;text-underline-offset:2px}
+.detail-authors button.linklike:hover{color:var(--accent)}
 .badge{display:inline-block;border:1px solid var(--border2);border-radius:999px;padding:0 8px;font-size:11.5px;color:var(--text2)}
 .abs{color:var(--text2);font-size:15px;line-height:1.55;margin:6px 0 10px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .abs.expanded{display:block;-webkit-line-clamp:unset}

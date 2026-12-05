@@ -881,8 +881,8 @@ function openDetail(id) {
       </div>
       <div class="group">
         <button class="quiet list-btn${inList(p.id) ? " on" : ""}" id="modal-list">${inList(p.id) ? "★ 已在清单" : "☆ 加入清单"}</button>
-        ${idx > 0 ? `<button class="btn small" id="modal-prev">← 上一篇</button>` : ""}
-        ${idx >= 0 && idx < lastResults.length - 1 ? `<button class="btn small" id="modal-next">下一篇 →</button>` : ""}
+        ${idx > 0 ? `<button class="quiet" id="modal-prev">← 上一篇</button>` : ""}
+        ${idx >= 0 && idx < lastResults.length - 1 ? `<button class="quiet" id="modal-next">下一篇 →</button>` : ""}
       </div>
     </div>
     <h4>BibTeX</h4><pre>${esc(bibtex(p))}</pre>
