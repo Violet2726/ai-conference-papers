@@ -696,10 +696,10 @@ function paperCard(p, index) {
   if (index === kbIndex) el.classList.add("kb-focus");
   const pres = p.presentation ? `<span class="badge">${esc(p.presentation)}</span>` : "";
   const links = [
-    p.url ? `<a class="linkbtn" href="${esc(p.url)}" target="_blank" rel="noopener">论文页 ↗</a>` : "",
-    p.pdf_url ? `<a class="linkbtn" href="${esc(p.pdf_url)}" target="_blank" rel="noopener">PDF ↗</a>` : "",
-    p.doi ? `<a class="linkbtn" href="https://doi.org/${esc(p.doi)}" target="_blank" rel="noopener">DOI ↗</a>` : "",
-    p.openreview_id ? `<a class="linkbtn" href="https://openreview.net/forum?id=${esc(p.openreview_id)}" target="_blank" rel="noopener">OpenReview ↗</a>` : "",
+    p.url ? `<a class="ext-link" href="${esc(p.url)}" target="_blank" rel="noopener">论文页 ↗</a>` : "",
+    p.pdf_url ? `<a class="ext-link" href="${esc(p.pdf_url)}" target="_blank" rel="noopener">PDF ↗</a>` : "",
+    p.doi ? `<a class="ext-link" href="https://doi.org/${esc(p.doi)}" target="_blank" rel="noopener">DOI ↗</a>` : "",
+    p.openreview_id ? `<a class="ext-link" href="https://openreview.net/forum?id=${esc(p.openreview_id)}" target="_blank" rel="noopener">OpenReview ↗</a>` : "",
   ].filter(Boolean).join("");
   el.innerHTML = `
     <h4><a href="#paper=${encodeURIComponent(p.id)}" data-detail="${esc(p.id)}">${renderRichText(p.title, lastQuery)}</a></h4>
@@ -707,11 +707,15 @@ function paperCard(p, index) {
     <div class="meta authors"></div>
     <p class="abs">${renderRichText(p.abstract || "（无摘要）", lastQuery)}</p>
     <button class="abs-toggle" type="button">▽ 展开摘要</button>
-    <div class="card-actions">${links}
-      <button class="btn small" data-detail="${esc(p.id)}">详情</button>
-      <button class="btn small" data-list="${esc(p.id)}">${inList(p.id) ? "✓ 已在清单" : "＋ 加入清单"}</button>
-      <button class="btn small" data-bib="${esc(p.id)}">复制 BibTeX</button>
-      <label class="compare-check"><input type="checkbox" data-compare="${esc(p.id)}" ${compare.has(p.id) ? "checked" : ""}> 比较</label>
+    <div class="card-actions">
+      <div class="group">${links}
+        <button class="btn small" data-detail="${esc(p.id)}">详情</button>
+        <button class="btn small bib-btn" data-bib="${esc(p.id)}">复制 BibTeX</button>
+      </div>
+      <div class="group">
+        <button class="btn small list-btn" data-list="${esc(p.id)}">${inList(p.id) ? "★ 已在清单" : "☆ 加入清单"}</button>
+        <button class="btn small" data-compare="${esc(p.id)}" aria-pressed="${compare.has(p.id)}">${compare.has(p.id) ? "✓ 比较中" : "比较"}</button>
+      </div>
     </div>`;
   el.querySelector(".authors").appendChild(authorButtons(p));
   el.querySelector(".abs-toggle").onclick = (e) => {
@@ -725,11 +729,16 @@ function paperCard(p, index) {
     try { await navigator.clipboard.writeText(bibtex(p)); b.textContent = "已复制 ✓"; setTimeout(() => { b.textContent = "复制 BibTeX"; }, 1200); }
     catch { alert(bibtex(p)); }
   }));
-  el.querySelector("[data-compare]").addEventListener("change", (e) => {
-    if (e.target.checked) {
-      if (compare.size >= 5) { e.target.checked = false; alert("比较最多选 5 篇"); return; }
+  el.querySelector("[data-compare]").addEventListener("click", (e) => {
+    const b = e.currentTarget;
+    if (compare.has(p.id)) {
+      compare.delete(p.id);
+      b.setAttribute("aria-pressed", "false"); b.textContent = "比较";
+    } else {
+      if (compare.size >= 5) { alert("比较最多选 5 篇"); return; }
       compare.add(p.id);
-    } else compare.delete(p.id);
+      b.setAttribute("aria-pressed", "true"); b.textContent = "✓ 比较中";
+    }
     updateCompareTray();
   });
   return el;
@@ -750,7 +759,7 @@ function updateListUI() {
   $("#list-count").textContent = l.length;
   $$(".export-count").forEach((s) => { s.textContent = l.length; });
   const box = $("#reading-list");
-  box.innerHTML = l.length ? "" : '<p class="muted">清单还是空的。在结果里点「＋ 加入清单」收藏论文。</p>';
+  box.innerHTML = l.length ? "" : '<p class="muted">清单还是空的。在结果里点「☆ 加入清单」收藏论文。</p>';
   for (const p of l) box.appendChild(paperCard(p, -1));
 }
 function relatedPapers(p) {
@@ -794,13 +803,17 @@ function openDetail(id) {
     </dl>
     <h4>摘要</h4><p class="full-abs">${renderRichText(p.abstract || "（无摘要）")}</p>
     <div class="card-actions" style="margin:12px 0">
-      ${p.url ? `<a class="linkbtn" href="${esc(p.url)}" target="_blank" rel="noopener">论文页 ↗</a>` : ""}
-      ${p.pdf_url ? `<a class="linkbtn" href="${esc(p.pdf_url)}" target="_blank" rel="noopener">PDF ↗</a>` : ""}
-      <button class="btn small" id="modal-list">${inList(p.id) ? "✓ 已在清单" : "＋ 加入清单"}</button>
-      <button class="btn small" id="modal-copy-bib">复制 BibTeX</button>
-      <button class="btn small" id="modal-copy-ris">复制 RIS</button>
-      ${idx > 0 ? `<button class="btn small" id="modal-prev">← 上一篇</button>` : ""}
-      ${idx >= 0 && idx < lastResults.length - 1 ? `<button class="btn small" id="modal-next">下一篇 →</button>` : ""}
+      <div class="group">
+        ${p.url ? `<a class="ext-link" href="${esc(p.url)}" target="_blank" rel="noopener">论文页 ↗</a>` : ""}
+        ${p.pdf_url ? `<a class="ext-link" href="${esc(p.pdf_url)}" target="_blank" rel="noopener">PDF ↗</a>` : ""}
+        <button class="btn small bib-btn" id="modal-copy-bib">复制 BibTeX</button>
+        <button class="btn small bib-btn" id="modal-copy-ris">复制 RIS</button>
+      </div>
+      <div class="group">
+        <button class="btn small list-btn" id="modal-list">${inList(p.id) ? "★ 已在清单" : "☆ 加入清单"}</button>
+        ${idx > 0 ? `<button class="btn small" id="modal-prev">← 上一篇</button>` : ""}
+        ${idx >= 0 && idx < lastResults.length - 1 ? `<button class="btn small" id="modal-next">下一篇 →</button>` : ""}
+      </div>
     </div>
     <h4>BibTeX</h4><pre>${esc(bibtex(p))}</pre>
     ${relatedSection("同会议 · 同轨道", rel.venueTrack)}
@@ -815,7 +828,7 @@ function openDetail(id) {
     if (i < p.authors.length - 1) ad.appendChild(document.createTextNode(", "));
   });
   body.querySelectorAll("[data-related]").forEach((a) => a.addEventListener("click", (e) => { e.preventDefault(); openDetail(a.dataset.related); }));
-  $("#modal-list").onclick = () => { toggleList(p); $("#modal-list").textContent = inList(p.id) ? "✓ 已在清单" : "＋ 加入清单"; };
+  $("#modal-list").onclick = () => { toggleList(p); $("#modal-list").textContent = inList(p.id) ? "★ 已在清单" : "☆ 加入清单"; };
   $("#modal-copy-bib").onclick = async () => { try { await navigator.clipboard.writeText(bibtex(p)); $("#modal-copy-bib").textContent = "已复制 ✓"; } catch { alert(bibtex(p)); } };
   $("#modal-copy-ris").onclick = async () => { try { await navigator.clipboard.writeText(ris(p)); $("#modal-copy-ris").textContent = "已复制 ✓"; } catch { alert(ris(p)); } };
   const prev = $("#modal-prev"), next = $("#modal-next");

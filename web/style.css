@@ -62,16 +62,19 @@ input,select{font:inherit;color:var(--text)}
 .dropdown .dd-foot button{background:none;border:none;color:var(--accent);cursor:pointer;padding:0;font-size:12px}
 
 /* ---- buttons ---- */
-.btn{border:1px solid var(--border2);background:var(--s2);color:var(--text);border-radius:6px;padding:9px 14px;cursor:pointer;font-size:14px;min-height:44px;transition:background var(--dur-fast) var(--ease-standard),border-color var(--dur-fast) var(--ease-standard),filter var(--dur-fast) var(--ease-standard)}
+.btn{border:1px solid var(--border2);background:var(--s2);color:var(--text);border-radius:8px;padding:9px 14px;cursor:pointer;font-size:14px;min-height:44px;transition:background var(--dur-fast) var(--ease-standard),border-color var(--dur-fast) var(--ease-standard),filter var(--dur-fast) var(--ease-standard)}
 .btn:active{transform:scale(.98)}
-.btn.small{padding:6px 12px;font-size:13px;min-height:44px}
+.btn.small{padding:5px 11px;font-size:13px;line-height:1.25;min-height:32px;border-radius:8px}
 .btn:hover{border-color:var(--border3)}
 .btn.primary{background:var(--accent);border-color:transparent;color:var(--accent-ink);font-weight:700}
 .btn.primary:hover{filter:brightness(1.08)}
 .btn.ghost{background:transparent}
 .btn.danger{color:var(--err);border-color:rgba(229,83,75,.4)}
 .btn:disabled{opacity:.4;cursor:default}
-.btn[aria-pressed="true"]{border-color:var(--accent);color:var(--accent)}
+.btn[aria-pressed="true"]{border-color:var(--accent);color:var(--accent);background:var(--accent-dim)}
+/* fixed-width toggles so the label change (加入/已在) never reflows the row */
+.list-btn{min-width:106px;justify-content:center}
+.bib-btn{min-width:96px;justify-content:center}
 
 /* ---- hero (slim) ---- */
 main{max-width:1520px;margin:0 auto;padding:0 20px 40px}
@@ -161,7 +164,7 @@ body.drawer-open .drawer-bar{display:flex}
 .spacer{flex:1}
 .pager{display:flex;gap:6px;align-items:center;justify-content:center;flex-wrap:wrap;margin:14px 0}
 .pager:empty{display:none}
-.pager button{min-width:44px;min-height:44px;padding:6px 10px;border:1px solid var(--border2);background:var(--s1);border-radius:6px;cursor:pointer;font-size:13.5px;font-variant-numeric:tabular-nums;transition:background var(--dur-fast) var(--ease-standard),border-color var(--dur-fast) var(--ease-standard)}
+.pager button{min-width:44px;min-height:44px;padding:6px 10px;border:1px solid var(--border2);background:var(--s1);border-radius:8px;cursor:pointer;font-size:13.5px;font-variant-numeric:tabular-nums;transition:background var(--dur-fast) var(--ease-standard),border-color var(--dur-fast) var(--ease-standard)}
 .pager button:hover{border-color:var(--muted)}
 .pager button[aria-current="page"]{background:var(--accent);border-color:transparent;color:var(--accent-ink);font-weight:700}
 .pager button:disabled{opacity:.35;cursor:default}
@@ -184,11 +187,14 @@ body.drawer-open .drawer-bar{display:flex}
 .abs{color:var(--text2);font-size:15px;line-height:1.55;margin:6px 0 10px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .abs.expanded{display:block;-webkit-line-clamp:unset}
 .abs-toggle{background:none;border:none;color:var(--accent);cursor:pointer;font-size:13px;padding:0;margin:-4px 0 8px}
-.card-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
-.linkbtn{font-size:13px;color:var(--accent);text-decoration:none;border:1px solid var(--border2);border-radius:6px;padding:5px 10px;display:inline-flex;align-items:center;min-height:44px;transition:border-color var(--dur-fast) var(--ease-standard)}
-.linkbtn:hover{border-color:var(--accent)}
-.compare-check{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--muted);cursor:pointer;margin-left:auto}
-.compare-check input{width:16px;height:16px;accent-color:var(--accent)}
+/* card actions: two groups — links + quiet actions on the left, toggles on the right.
+   External links are borderless text links (they are links, not buttons); only real
+   actions (详情/复制/清单/比较) are bordered, all 32px tall on desktop so the row
+   reads as one line instead of six identical tall pills. */
+.card-actions{display:flex;justify-content:space-between;gap:8px 16px;flex-wrap:wrap;align-items:center}
+.card-actions .group{display:flex;gap:4px 10px;align-items:center;flex-wrap:wrap;min-width:0}
+.ext-link{font-size:13px;color:var(--accent);text-decoration:none;display:inline-flex;align-items:center;min-height:32px;padding:6px 2px}
+.ext-link:hover{text-decoration:underline;text-underline-offset:3px}
 mark{background:rgba(125,211,252,.28);color:#e0f2fe;border-radius:3px;padding:0 2px}
 
 /* skeleton + empty states */
@@ -256,6 +262,8 @@ footer{text-align:center;color:var(--muted);font-size:12px;padding:28px 0 max(20
   .filter-fab{display:block}
   .result-meta{position:static}
   .browse summary h3{font-size:14px}
+  .btn.small{min-height:40px}
+  .ext-link{min-height:40px}
   .compare-tray{bottom:calc(max(16px,env(safe-area-inset-bottom)) + 60px)}
   .modal-card{padding:20px}
   .kv{grid-template-columns:96px 1fr}
