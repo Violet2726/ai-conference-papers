@@ -1072,7 +1072,18 @@ $("#f-sort").addEventListener("change", () => { state.sort = $("#f-sort").value;
 $("#f-per").addEventListener("change", () => { state.per = parseInt($("#f-per").value, 10); doSearch({ push: true }); });
 $("#export-results-btn").onclick = () => exportPapers(lastResults, $("#export-kind").value, `results.${$("#export-kind").value === "bib" ? "bib" : $("#export-kind").value}`);
 $("#list-btn").onclick = () => { const p = $("#reading-list-panel"); p.hidden = !p.hidden; if (!p.hidden) { updateListUI(); p.scrollIntoView({ behavior: "smooth" }); } };
-$("#clear-list-btn").onclick = () => { if (confirm("清空阅读清单？")) setList([]); };
+$("#clear-list-btn").onclick = () => {
+  const b = $("#clear-list-btn");
+  if (!b.classList.contains("armed")) {
+    // first click arms it; second click within 3s clears
+    b.classList.add("armed"); b.textContent = "确认清空？";
+    clearTimeout(b._armTimer);
+    b._armTimer = setTimeout(() => { b.classList.remove("armed"); b.textContent = "清空清单"; }, 3000);
+    return;
+  }
+  clearTimeout(b._armTimer); b.classList.remove("armed"); b.textContent = "清空清单";
+  setList([]); renderResults(); // re-render results too, so their ★ buttons reset
+};
 $$("[data-export]").forEach((b) => b.addEventListener("click", () => exportPapers(getList(), b.dataset.export, `reading-list.${b.dataset.export === "bib" ? "bib" : b.dataset.export}`)));
 
 /* ---- keyboard ---- */

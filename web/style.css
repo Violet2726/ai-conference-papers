@@ -70,6 +70,9 @@ input,select{font:inherit;color:var(--text)}
 .btn.primary:hover{filter:brightness(1.08)}
 .btn.ghost{background:transparent}
 .btn.danger{color:var(--err);border-color:rgba(229,83,75,.4)}
+/* two-step inline confirm for clearing the reading list (replaces the native
+   confirm() dialog, which automated browsers dismiss and users can miss) */
+.btn.small.danger.armed{border-color:var(--err);background:rgba(229,83,75,.18)}
 .btn:disabled{opacity:.4;cursor:default}
 .btn[aria-pressed="true"]{border-color:var(--accent);color:var(--accent);background:var(--accent-dim)}
 /* fixed-width toggles so the label change (加入/已在) never reflows the row */
