@@ -55,6 +55,34 @@ function highlight(text, q) {
   for (const t of new Set(terms)) out = out.replace(new RegExp("(" + t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + ")", "gi"), "<mark>$1</mark>");
   return out;
 }
+/* Display-only LaTeX cleanup. Titles/abstracts arrive with raw LaTeX (\texttt{FEROM}, \$OneMillion,
+   \mathcal{A}^3, $\alpha$): 305 titles and 14,494 abstracts contain backslashes, and the commands were
+   showing literally. Strip them to plain text for display only; BibTeX/RIS/CSV exports keep the raw title. */
+const LATEX_SYM = { alpha: "α", beta: "β", gamma: "γ", delta: "δ", epsilon: "ε", varepsilon: "ε", zeta: "ζ", eta: "η", theta: "θ", vartheta: "θ", iota: "ι", kappa: "κ", lambda: "λ", mu: "μ", nu: "ν", xi: "ξ", pi: "π", rho: "ρ", sigma: "σ", varsigma: "ς", tau: "τ", upsilon: "υ", phi: "φ", varphi: "φ", chi: "χ", psi: "ψ", omega: "ω", Gamma: "Γ", Delta: "Δ", Theta: "Θ", Lambda: "Λ", Xi: "Ξ", Pi: "Π", Sigma: "Σ", Upsilon: "Υ", Phi: "Φ", Psi: "Ψ", Omega: "Ω", infty: "∞", ell: "ℓ", times: "×", pm: "±", mp: "∓", leq: "≤", geq: "≥", neq: "≠", approx: "≈", cdot: "·", ldots: "…", rightarrow: "→", leftarrow: "←", Rightarrow: "⇒", in: "∈", subset: "⊂", cup: "∪", cap: "∩", partial: "∂", nabla: "∇" };
+const LATEX_SUP = { "0": "⁰", "1": "¹", "2": "²", "3": "³", "4": "⁴", "5": "⁵", "6": "⁶", "7": "⁷", "8": "⁸", "9": "⁹", "-": "⁻", n: "ⁿ" };
+const LATEX_SUB = { "0": "₀", "1": "₁", "2": "₂", "3": "₃", "4": "₄", "5": "₅", "6": "₆", "7": "₇", "8": "₈", "9": "₉", n: "ₙ" };
+const LATEX_ESC = { "$": "", "%": "", "&": "", _: "", "{": "", "}": "", "#": "" };
+function cleanLatex(s) {
+  if (!s) return s;
+  let out = String(s);
+  out = out.replace(/\\(?:texttt|textbf|textit|emph|text|mathrm|mathbf|mathcal|mathbb|mathit|textrm|textsc|textsf|underline|operatorname|boldsymbol)\{([^{}]*)\}/g, "$1");
+  out = out.replace(/\\([a-zA-Z]+)/g, (m, name) => {
+    for (let i = name.length; i > 0; i--) {
+      const pre = name.slice(0, i);
+      if (LATEX_SYM[pre]) return LATEX_SYM[pre] + name.slice(i);
+    }
+    return "";
+  });
+  out = out.replace(/\\([%$&#_{}])/g, (_, c) => LATEX_ESC[c]);
+  out = out.replace(/\$/g, "");
+  out = out.replace(/\^\{([^{}]*)\}/g, (_, c) => [...c].map((ch) => LATEX_SUP[ch] ?? ch).join(""));
+  out = out.replace(/\^([0-9n-])/g, (_, c) => LATEX_SUP[c] ?? c);
+  out = out.replace(/_\{([^{}]*)\}/g, (_, c) => [...c].map((ch) => LATEX_SUB[ch] ?? ch).join(""));
+  out = out.replace(/_([0-9n])/g, (_, c) => LATEX_SUB[c] ?? c);
+  out = out.replace(/[{}]/g, "").replace(/\\/g, "").replace(/~/g, " ");
+  for (const [c, ph] of Object.entries(LATEX_ESC)) out = out.split(ph).join(c);
+  return out.replace(/\s+/g, " ").trim();
+}
 function bibtex(p) {
   const first = (p.authors[0] || "Unknown").trim().split(/\s+/).pop().replace(/[^A-Za-z]/g, "") || "unknown";
   const word = (p.title || "paper").split(/[^A-Za-z0-9]+/).filter(Boolean)[0] || "paper";
@@ -496,10 +524,10 @@ function paperCard(p, index) {
     p.openreview_id ? `<a class="linkbtn" href="https://openreview.net/forum?id=${esc(p.openreview_id)}" target="_blank" rel="noopener">OpenReview ↗</a>` : "",
   ].filter(Boolean).join("");
   el.innerHTML = `
-    <h4><a href="#paper=${encodeURIComponent(p.id)}" data-detail="${esc(p.id)}">${highlight(p.title, lastQuery)}</a></h4>
+    <h4><a href="#paper=${encodeURIComponent(p.id)}" data-detail="${esc(p.id)}">${highlight(cleanLatex(p.title), lastQuery)}</a></h4>
     <div class="meta"><span class="mono">${esc(p.venue)} · ${p.year}</span><span>${esc(p.track || "")}</span>${pres}<span>${esc(p.topic || "")}</span>${p.score ? `<span>相关度 ${p.score}</span>` : ""}</div>
     <div class="meta authors"></div>
-    <p class="abs">${highlight(p.abstract || "（无摘要）", lastQuery)}</p>
+    <p class="abs">${highlight(cleanLatex(p.abstract || "（无摘要）"), lastQuery)}</p>
     <button class="abs-toggle" type="button">▽ 展开摘要</button>
     <div class="card-actions">${links}
       <button class="btn small" data-detail="${esc(p.id)}">详情</button>
@@ -561,7 +589,7 @@ function relatedPapers(p) {
 }
 function relatedSection(title, list) {
   if (!list.length) return "";
-  return `<div class="related"><h4>${title}</h4><ul>${list.map((q) => `<li><a href="#paper=${encodeURIComponent(q.id)}" data-related="${esc(q.id)}">${esc(q.title)}</a><span class="rmeta">${esc(q.venue)} ${q.year}</span></li>`).join("")}</ul></div>`;
+  return `<div class="related"><h4>${title}</h4><ul>${list.map((q) => `<li><a href="#paper=${encodeURIComponent(q.id)}" data-related="${esc(q.id)}">${esc(cleanLatex(q.title))}</a><span class="rmeta">${esc(q.venue)} ${q.year}</span></li>`).join("")}</ul></div>`;
 }
 let detailId = null;
 function openDetail(id) {
@@ -578,7 +606,7 @@ function openDetail(id) {
   detailId = id;
   const idx = lastResults.findIndex((x) => x.id === id);
   const rel = relatedPapers(p);  body.innerHTML = `
-    <h3>${esc(p.title)}</h3>
+    <h3>${esc(cleanLatex(p.title))}</h3>
     <div class="meta"><span class="mono">${esc(p.venue)} · ${p.year}</span><span>${esc(p.track || "")}</span><span>${esc(p.presentation || "")}</span><span>${esc(p.topic || "")}</span></div>
     <dl class="kv">
       <dt>作者</dt><dd class="detail-authors"></dd>
@@ -586,7 +614,7 @@ function openDetail(id) {
       ${p.doi ? `<dt>DOI</dt><dd><a href="https://doi.org/${esc(p.doi)}" target="_blank" rel="noopener">${esc(p.doi)}</a></dd>` : ""}
       ${p.openreview_id ? `<dt>OpenReview</dt><dd><a href="https://openreview.net/forum?id=${esc(p.openreview_id)}" target="_blank" rel="noopener">${esc(p.openreview_id)}</a></dd>` : ""}
     </dl>
-    <h4>摘要</h4><p class="full-abs">${esc(p.abstract || "（无摘要）")}</p>
+    <h4>摘要</h4><p class="full-abs">${esc(cleanLatex(p.abstract || "（无摘要）"))}</p>
     <div class="card-actions" style="margin:12px 0">
       ${p.url ? `<a class="linkbtn" href="${esc(p.url)}" target="_blank" rel="noopener">论文页 ↗</a>` : ""}
       ${p.pdf_url ? `<a class="linkbtn" href="${esc(p.pdf_url)}" target="_blank" rel="noopener">PDF ↗</a>` : ""}
@@ -643,7 +671,7 @@ $("#compare-open-btn").onclick = () => {
     ["作者", (p) => p.authors.join(", ")], ["摘要首句", (p) => (p.abstract || "（无摘要）").split(/(?<=[.!?])\s/)[0]],
   ];
   $("#compare-body").innerHTML = `<h3>比较 ${list.length} 篇论文</h3>
-    <table class="compare-table"><tr><th></th>${list.map((p) => `<th>${esc(p.title)}</th>`).join("")}</tr>
+    <table class="compare-table"><tr><th></th>${list.map((p) => `<th>${esc(cleanLatex(p.title))}</th>`).join("")}</tr>
     ${rows.map(([label, fn]) => `<tr><td>${label}</td>${list.map((p) => `<td>${esc(String(fn(p)))}</td>`).join("")}</tr>`).join("")}
     <tr><td>链接</td>${list.map((p) => `<td>${p.pdf_url ? `<a href="${esc(p.pdf_url)}" target="_blank" rel="noopener">PDF ↗</a>` : ""} ${p.url ? `<a href="${esc(p.url)}" target="_blank" rel="noopener">论文页 ↗</a>` : ""}</td>`).join("")}</tr></table>
     <div class="card-actions" style="margin-top:14px"><button class="btn small" id="compare-export">导出对照表 CSV</button></div>`;

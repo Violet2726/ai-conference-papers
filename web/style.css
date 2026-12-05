@@ -74,7 +74,7 @@ input,select{font:inherit;color:var(--text)}
 .btn[aria-pressed="true"]{border-color:var(--accent);color:var(--accent)}
 
 /* ---- hero (slim) ---- */
-main{max-width:1280px;margin:0 auto;padding:0 20px 40px}
+main{max-width:1520px;margin:0 auto;padding:0 20px 40px}
 .hero{padding:36px 0 20px;max-width:860px}
 .hero h2{font-size:31px;line-height:1.2;margin:0 0 10px;letter-spacing:-.02em;font-weight:750}
 .hero-sub{color:var(--text2);font-size:15px;margin:0 0 14px}
@@ -95,8 +95,8 @@ body.drawer-open .drawer-bar{display:flex}
 .sidebar>*{min-width:0}
 .layout>*{min-width:0}
 .side-card{background:var(--s1);border:1px solid var(--border);border-radius:var(--r);padding:16px}
-.side-head{display:flex;justify-content:space-between;align-items:baseline;gap:10px;margin-bottom:10px}
-.side-head h3,.browse summary h3{margin:0;font-size:15px;letter-spacing:-.01em}
+.side-head{display:flex;justify-content:space-between;align-items:baseline;gap:4px 10px;margin-bottom:10px;flex-wrap:wrap}
+.side-head h3,.browse summary h3{margin:0;font-size:15px;letter-spacing:-.01em;white-space:nowrap}
 .muted{color:var(--muted);font-size:13px}
 .small{font-size:12px}
 .progress{height:6px;background:var(--s3);border-radius:999px;overflow:hidden;margin:8px 0}
@@ -278,6 +278,8 @@ footer{text-align:center;color:var(--muted);font-size:12px;padding:28px 0 max(20
 @media (min-width:1600px){
   main{padding:0 32px}
   .layout{gap:32px}
+  .results{grid-template-columns:1fr 1fr}
+  .results>.empty{grid-column:1/-1}
 }
 /* landscape phone: height is scarce — hide the hero, compact the bar, full-screen sheet */
 @media (max-height:500px) and (orientation:landscape){
