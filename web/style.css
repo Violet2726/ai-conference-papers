@@ -77,7 +77,7 @@ input,select{font:inherit;color:var(--text)}
 .bib-btn{min-width:96px;justify-content:center}
 
 /* ---- hero (slim) ---- */
-main{max-width:1520px;margin:0 auto;padding:0 20px 40px}
+main{max-width:1760px;margin:0 auto;padding:0 24px 40px}
 .hero{padding:36px 0 20px;max-width:860px}
 .hero h2{font-size:31px;line-height:1.2;margin:0 0 10px;letter-spacing:-.02em;font-weight:750}
 .hero-sub{color:var(--text2);font-size:15px;margin:0 0 14px}
@@ -172,12 +172,18 @@ body.drawer-open .drawer-bar{display:flex}
 
 /* result cards */
 .results{display:grid;gap:12px}
-.card{background:var(--s1);border:1px solid var(--border);border-radius:var(--r);padding:16px 18px}
+/* result cards: header row = title + venue/year tag on the right; meta line below
+   carries track / presentation / topic only. Cards are flex columns so the action
+   row pins to the bottom — in a grid row, all cards' actions share one baseline
+   instead of floating at different heights. */
+.card{background:var(--s1);border:1px solid var(--border);border-radius:var(--r);padding:18px 20px;display:flex;flex-direction:column}
 .card:hover{border-color:var(--border2)}
 .card.kb-focus{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent-dim)}
-.card h4{margin:0 0 6px;font-size:17px;line-height:1.35;font-weight:600;letter-spacing:-.01em}
+.card-head{display:flex;gap:12px;align-items:baseline;justify-content:space-between;margin-bottom:6px}
+.card-head h4{flex:1;min-width:0;margin:0;font-size:17px;line-height:1.35;font-weight:600;letter-spacing:-.01em}
 .card h4 a{color:var(--text);text-decoration:none}
 .card h4 a:hover{color:var(--accent)}
+.venue-tag{flex:none;font:12px var(--mono);color:var(--text2);border:1px solid var(--border2);border-radius:999px;padding:3px 9px;white-space:nowrap;font-variant-numeric:tabular-nums}
 .meta{color:var(--muted);font-size:12.5px;display:flex;flex-wrap:wrap;gap:4px 12px;margin-bottom:6px;font-variant-numeric:tabular-nums}
 .meta.authors{font-size:14px}
 .meta .mono{font-family:var(--mono);font-size:12px}
@@ -191,14 +197,14 @@ body.drawer-open .drawer-bar{display:flex}
    External links are borderless text links (they are links, not buttons); only real
    actions (详情/复制/清单/比较) are bordered, all 32px tall on desktop so the row
    reads as one line instead of six identical tall pills. */
-.card-actions{display:flex;justify-content:space-between;gap:8px 16px;flex-wrap:wrap;align-items:center}
+.card-actions{display:flex;justify-content:space-between;gap:8px 16px;flex-wrap:wrap;align-items:center;margin-top:auto}
 .card-actions .group{display:flex;gap:4px 10px;align-items:center;flex-wrap:wrap;min-width:0}
 .ext-link{font-size:13px;color:var(--accent);text-decoration:none;display:inline-flex;align-items:center;min-height:32px;padding:6px 2px}
 .ext-link:hover{text-decoration:underline;text-underline-offset:3px}
 mark{background:rgba(125,211,252,.28);color:#e0f2fe;border-radius:3px;padding:0 2px}
 
 /* skeleton + empty states */
-.skel{border-radius:var(--r);border:1px solid var(--border);background:var(--s1);padding:16px 18px;display:grid;gap:10px}
+.skel{border-radius:var(--r);border:1px solid var(--border);background:var(--s1);padding:18px 20px;display:grid;gap:10px}
 .skel i{display:block;height:14px;border-radius:6px;background:linear-gradient(90deg,var(--s2),var(--s3),var(--s2));background-size:200% 100%;animation:shimmer 1.6s infinite linear}
 .skel i:nth-child(1){width:62%}.skel i:nth-child(2){width:38%}.skel i:nth-child(3){width:92%;height:34px}
 @keyframes shimmer{to{background-position:-200% 0}}
@@ -282,9 +288,8 @@ footer{text-align:center;color:var(--muted);font-size:12px;padding:28px 0 max(20
   .hero{padding:24px 0 14px}
   .hero h2{font-size:26px}
 }
-/* ≥1600px: cap width, widen gaps only — no third column */
+/* ≥1600px: two-column results (cards get wider as the content cap grew) */
 @media (min-width:1600px){
-  main{padding:0 32px}
   .layout{gap:32px}
   .results{grid-template-columns:1fr 1fr}
   .results>.empty{grid-column:1/-1}

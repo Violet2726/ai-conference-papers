@@ -702,8 +702,11 @@ function paperCard(p, index) {
     p.openreview_id ? `<a class="ext-link" href="https://openreview.net/forum?id=${esc(p.openreview_id)}" target="_blank" rel="noopener">OpenReview ↗</a>` : "",
   ].filter(Boolean).join("");
   el.innerHTML = `
-    <h4><a href="#paper=${encodeURIComponent(p.id)}" data-detail="${esc(p.id)}">${renderRichText(p.title, lastQuery)}</a></h4>
-    <div class="meta"><span class="mono">${esc(p.venue)} · ${p.year}</span><span>${esc(p.track || "")}</span>${pres}<span>${esc(p.topic || "")}</span>${p.score ? `<span>相关度 ${p.score}</span>` : ""}</div>
+    <div class="card-head">
+      <h4><a href="#paper=${encodeURIComponent(p.id)}" data-detail="${esc(p.id)}">${renderRichText(p.title, lastQuery)}</a></h4>
+      <span class="venue-tag">${esc(p.venue)} · ${p.year}</span>
+    </div>
+    <div class="meta"><span>${esc(p.track || "")}</span>${pres}<span>${esc(p.topic || "")}</span>${p.score ? `<span>相关度 ${p.score}</span>` : ""}</div>
     <div class="meta authors"></div>
     <p class="abs">${renderRichText(p.abstract || "（无摘要）", lastQuery)}</p>
     <button class="abs-toggle" type="button">▽ 展开摘要</button>
