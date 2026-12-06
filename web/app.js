@@ -1519,6 +1519,9 @@ function validStoredPaper(paper) {
     paperOptional.every((field) => paper[field] == null || typeof paper[field] === "string");
 }
 let readingList = new Map(readArray(keys.list, validStoredPaper).map((paper) => [paper.id, paper]));
+// Keep per-ID intent until another tab confirms it in a storage event.
+const pendingReadingListChanges = new Map();
+let pendingReadingListClear = false;
 const compare = new Map();
 const expandedAbstracts = new Set();
 let rowNumber = 0;
@@ -1535,11 +1538,24 @@ async function refreshReadingListForShard(key) {
     try { return await corpus("paper", { id }); }
     catch { return null; }
   }));
-  const updates = current.filter(Boolean);
+  const updates = current.filter((paper) => paper && JSON.stringify(readingList.get(paper.id)) !== JSON.stringify(paper));
   if (!updates.length) return;
-  await updateReadingList(() => {
-    for (const paper of updates) if (readingList.has(paper.id)) readingList.set(paper.id, paper);
+  const saved = await updateReadingList(() => {
+    for (const paper of updates) if (readingList.has(paper.id)) {
+      pendingReadingListChanges.set(paper.id, paper);
+      readingList.set(paper.id, paper);
+    }
   });
+  if (!saved) for (const paper of updates) {
+    if (pendingReadingListChanges.get(paper.id) === paper) pendingReadingListChanges.delete(paper.id);
+  }
+}
+function applyPendingReadingListChanges() {
+  if (pendingReadingListClear) readingList.clear();
+  for (const [id, paper] of pendingReadingListChanges) {
+    if (paper === null) readingList.delete(id);
+    else readingList.set(id, paper);
+  }
 }
 async function updateReadingList(change) {
   const update = async () => {
@@ -1551,6 +1567,7 @@ async function updateReadingList(change) {
       readingList = new Map(readArray(keys.list, validStoredPaper).map((paper) => [paper.id, paper]));
     }
     change();
+    applyPendingReadingListChanges();
     return saveReadingList();
   };
   if (navigator.locks) {
@@ -1567,10 +1584,14 @@ async function toggleList(paper) {
   const active = document.activeElement;
   const fromList = $("#reading-list").contains(active);
   const near = active?.closest(".card")?.nextElementSibling || active?.closest(".card")?.previousElementSibling;
-  if (await updateReadingList(() => {
+  const mutation = selected ? null : paper;
+  pendingReadingListChanges.set(paper.id, mutation);
+  const saved = await updateReadingList(() => {
     if (selected) readingList.delete(paper.id);
     else readingList.set(paper.id, paper);
-  })) announce(selected ? "已从阅读清单移除" : "已加入阅读清单");
+  });
+  if (!saved && pendingReadingListChanges.get(paper.id) === mutation) pendingReadingListChanges.delete(paper.id);
+  if (saved) announce(selected ? "已从阅读清单移除" : "已加入阅读清单");
   if (fromList && !active.isConnected) {
     const target = near && $$("#reading-list .card").find((card) => card.dataset.id === near.dataset.id);
     (target?.querySelector("[data-list]") || $("#list-title")).focus({ preventScroll: true });
@@ -1612,7 +1633,12 @@ $("#clear-list-btn").onclick = (event) => {
 };
 $("#confirm-clear-list").onclick = async () => {
   $("#clear-list-dialog").close();
-  if (await updateReadingList(() => readingList.clear())) announce("阅读清单已清空");
+  const saved = await updateReadingList(() => {
+    pendingReadingListClear = true;
+    pendingReadingListChanges.clear();
+    readingList.clear();
+  });
+  if (saved) announce("阅读清单已清空");
 };
 window.addEventListener("storage", (event) => {
   if (event.key && !Object.values(keys).includes(event.key)) return;
@@ -1622,9 +1648,32 @@ window.addEventListener("storage", (event) => {
   if (event.key) unreadableArrays.delete(event.key);
   else unreadableArrays.clear();
   if (!event.key || event.key === keys.list) {
-    readingList = new Map(readArray(keys.list, validStoredPaper).map((paper) => [paper.id, paper]));
+    if (event.key === keys.list) {
+      memory.set(keys.list, event.newValue);
+      unreadableArrays.delete(keys.list);
+    }
+    const incoming = new Map(readArray(keys.list, validStoredPaper).map((paper) => [paper.id, paper]));
+    let repair = false;
+    if (pendingReadingListClear) {
+      if (!incoming.size) pendingReadingListClear = false;
+      else { incoming.clear(); repair = true; }
+    }
+    for (const [id, paper] of pendingReadingListChanges) {
+      const current = incoming.get(id);
+      if (paper === null) {
+        if (!current) pendingReadingListChanges.delete(id);
+        else { incoming.delete(id); repair = true; }
+      } else if (current && JSON.stringify(current) === JSON.stringify(paper)) {
+        pendingReadingListChanges.delete(id);
+      } else {
+        incoming.set(id, paper);
+        repair = true;
+      }
+    }
+    readingList = incoming;
     syncPaperActions();
     renderReadingList();
+    if (repair) updateReadingList(() => {});
   }
   applyAppearance();
   if ($("#settings-dialog").open) settingsStatus();

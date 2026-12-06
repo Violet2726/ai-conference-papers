@@ -228,7 +228,8 @@ def check_unavailable_scope(browser, url):
       }});""")
     page = context.new_page()
     page.goto(url + "?q=Retrieval&scope=acl%2F2024%2Cneurips%2F2099")
-    page.wait_for_function("() => !batch && successfulSearch?.filters.q === 'Retrieval' && lastPage.total === 1")
+    page.wait_for_function("() => document.querySelector('#results .card')?.dataset.id === 'acl-2024-fixture'")
+    assert page.evaluate("successfulSearch?.filters.q === 'Retrieval' && lastPage.total === 1")
     expect(page.locator("#result-count")).to_contain_text("已检索 1/2 届 · 1 篇结果 · 1 届未收录")
     assert page.locator("#export-results-btn").is_disabled()
     expect(page.locator("#result-scope")).to_contain_text("NeurIPS 2099")
@@ -341,7 +342,9 @@ def check_stale_snapshot_recovery(browser, url):
     page.wait_for_function("() => document.querySelector('#modal-body .notice')?.textContent.includes('目录可能已更新')")
     version["name"] = "new"
     page.locator("#modal-body [data-refresh-corpus]").click()
-    page.wait_for_function("() => !batch && successfulSearch?.scopeKeys.join(',') === 'neurips/2026,icml/2025' && lastPage.total === 2", timeout=20_000)
+    page.wait_for_load_state("load")
+    page.wait_for_function("() => document.querySelectorAll('#results .card').length === 2 && document.querySelector('#results')?.getAttribute('aria-busy') !== 'true'", timeout=20_000)
+    assert page.evaluate("successfulSearch?.scopeKeys.join(',') === 'neurips/2026,icml/2025' && lastPage.total === 2")
     page.wait_for_function("() => document.querySelector('#paper-title')?.textContent.includes('Release Sentinel Current NeurIPS Title')", timeout=20_000)
     assert "#paper=" + ROWS[0][0] in page.url
     assert page.evaluate("[...loaded].sort().join(',') === 'icml/2025,neurips/2026'")
