@@ -20,8 +20,10 @@ def row(index, title):
             ("Resource: https://github.com/ielab/FeB4RAG." if index == 0 else ""), "Main", None, None,
             "https://example.com/paper", None, None, None]
 ROWS = [row(i, title) for i, title in enumerate(TITLES)]
+ROWS[0][3] += " scope-sentinel"
 OTHER = [["icml-2025-fixture", "ICML", 2025, "Multi-Agent Debate in Another Venue",
           ["Author"], "Abstract", "Main", None, None, "https://example.com", None, None, None]]
+OTHER[0][3] += " scope-sentinel"
 ACL_ROW = [["acl-2024-fixture", "ACL", 2024, "Retrieval Augmented Generation for Search",
            ["Ada Lovelace"], "A retrieval augmented generation study.", "Long", None, None,
            "https://example.com/acl", None, None, None]]
@@ -297,6 +299,368 @@ def check_failed_worker_restart(browser, url):
     exported = json.loads(result.value.path().read_text(encoding="utf-8"))
     assert len(exported) == 25
     context.close()
+
+
+def check_incremental_scope(browser, url):
+    scope_url = url + "?q=scope-sentinel&scope=neurips%2F2026%2Cicml%2F2025"
+
+    def controlled_context(mode):
+        context = browser.new_context(viewport={"width": 390, "height": 844}, has_touch=True)
+        route_fixture(context)
+        context.add_init_script("""(() => {
+          const NativeWorker = window.Worker;
+          window.__scopeMode = MODE;
+          window.__bLoads = 0;
+          window.__heldShard = null;
+          window.__snapshotStarted = [];
+          window.__snapshotEnded = [];
+          window.__holdExportBatch = false;
+          window.__failExportBatchOnce = false;
+          Object.defineProperty(navigator, 'clipboard', {configurable:true, value:{
+            writeText:async value=>{window.__clipboardText=value},
+            readText:async()=>window.__clipboardText || ''
+          }});
+          class ControlledWorker extends NativeWorker {
+            constructor(...args) {
+              super(...args);
+              this.requests = new Map();
+              this.addEventListener('message', event => {
+                const request = this.requests.get(event.data.id);
+                if (!request) return;
+                if (request.action === 'export-start' && event.data.value) window.__snapshotStarted.push(event.data.value.id);
+                if (request.action === 'export-end') window.__snapshotEnded.push(request.payload.id);
+                this.requests.delete(event.data.id);
+              });
+            }
+            respond(request, fail=false) {
+              if (fail) this.dispatchEvent(new MessageEvent('message', {data:{id:request.id, error:'fixture shard failure'}}));
+              else NativeWorker.prototype.postMessage.call(this, request);
+            }
+            postMessage(request) {
+              this.requests.set(request.id, request);
+              if (request.action === 'load' && request.payload.key === 'icml/2025') {
+                window.__bLoads++;
+                const shouldHold = window.__bLoads === 1 && ['success','failure'].includes(window.__scopeMode);
+                if (shouldHold) {
+                  window.__heldShard = {key:request.payload.key, id:request.id};
+                  window.__releaseShard = fail => this.respond(request, fail);
+                  return;
+                }
+              }
+              if (request.action === 'export-batch' && window.__holdExportBatch) {
+                window.__heldExportBatch = request.id;
+                window.__releaseExportBatch = () => this.respond(request);
+                return;
+              }
+              if (request.action === 'export-batch' && window.__failExportBatchOnce) {
+                window.__failExportBatchOnce = false;
+                setTimeout(() => this.respond(request, true), 0);
+                return;
+              }
+              NativeWorker.prototype.postMessage.call(this, request);
+            }
+          }
+          window.Worker = ControlledWorker;
+        })();""".replace("MODE", json.dumps(mode)))
+        return context
+
+    successful = controlled_context("success")
+    page = successful.new_page()
+    page.goto(scope_url)
+    page.wait_for_function("() => window.__heldShard && successfulSearch?.keys.length === 1 && lastPage.total === 1")
+    assert page.evaluate("successfulSearch.keys[0] === 'neurips/2026' && successfulSearch.scopeKeys.join(',') === 'neurips/2026,icml/2025'")
+    assert page.locator("#results .card").get_attribute("data-id") == "neurips-2026-fixture0"
+    expect(page.locator("#result-count")).to_have_text("已检索 1/2 届 · 1 篇结果")
+    assert page.locator("#export-results-btn").is_disabled()
+
+    page.locator("#results [data-detail]").first.click()
+    expect(page.locator("#paper-title")).to_contain_text("Multi-Agent Debate")
+    assert page.evaluate("readerSearch.keys.join(',') === 'neurips/2026'")
+    page.keyboard.press("Escape")
+    expect(page.locator("#modal")).to_be_hidden()
+
+    page.locator("#results-menu summary").click()
+    page.locator("#share-search-btn").click()
+    copied = page.evaluate("window.__clipboardText")
+    copied_scope = parse_qs(urlparse(copied).query)["scope"][0].split(",")
+    assert copied_scope == ["neurips/2026", "icml/2025"], copied
+    assert parse_qs(urlparse(copied).query)["q"] == ["scope-sentinel"]
+
+    reopened = browser.new_context(viewport={"width":390,"height":844})
+    route_fixture(reopened)
+    target = reopened.new_page()
+    target.goto(copied)
+    target.wait_for_function("() => !batch && successfulSearch?.keys.length === 2 && lastPage.total === 2")
+    assert target.evaluate("lastPage.papers.map(paper=>paper.id)") == ["neurips-2026-fixture0", "icml-2025-fixture"]
+    assert target.evaluate("[...sharedKeys].join(',')") == "neurips/2026,icml/2025"
+    reopened.close()
+
+    page.evaluate("window.__releaseShard(false)")
+    page.wait_for_function("() => !batch && successfulSearch?.keys.length === 2 && lastPage.total === 2 && searchScopeComplete(successfulSearch)")
+    assert page.locator("#results .card").evaluate_all("rows=>rows.map(row=>row.dataset.id)") == ["neurips-2026-fixture0", "icml-2025-fixture"]
+    assert page.locator("#export-results-btn").is_enabled()
+    page.locator("#top-search").fill("no-such-scope-term")
+    page.locator("#top-search").press("Enter")
+    page.wait_for_function("() => successfulSearch?.filters.q === 'no-such-scope-term' && lastPage.total === 0 && searchScopeComplete(successfulSearch)")
+    expect(page.locator("#result-count")).to_have_text("0 篇结果")
+    assert page.locator("#export-results-btn").is_disabled()
+    page.locator("#top-search").fill("scope-sentinel")
+    page.locator("#top-search").press("Enter")
+    page.wait_for_function("() => successfulSearch?.filters.q === 'scope-sentinel' && lastPage.total === 2 && searchScopeComplete(successfulSearch)")
+
+    page.locator("#result-scope").click()
+    expect(page.locator("#scope-dialog")).to_be_visible()
+    expect(page.locator("#loaded-entries li")).to_have_count(3)
+    page.keyboard.press("Escape")
+    page.wait_for_function("() => document.activeElement.matches('button.result-scope')")
+
+    # Cancellation and a failed batch both release the Worker snapshot. A new
+    # export window can be opened after cancellation and uses a fresh snapshot.
+    page.locator("#results-menu summary").click()
+    page.locator("#export-results-btn").click()
+    page.locator("#export-kind").select_option("json")
+    page.evaluate("window.__holdExportBatch=true")
+    page.locator("#export-download").click()
+    page.wait_for_function("() => window.__heldExportBatch && window.__snapshotStarted.length === 1")
+    page.keyboard.press("Escape")
+    expect(page.locator("#export-dialog")).to_be_hidden()
+    page.evaluate("window.__releaseExportBatch()")
+    page.wait_for_function("() => window.__snapshotEnded.length === 1")
+    page.evaluate("window.__holdExportBatch=false")
+
+    page.locator("#results-menu summary").click()
+    page.locator("#export-results-btn").click()
+    page.evaluate("window.__failExportBatchOnce=true")
+    page.locator("#export-download").click()
+    expect(page.locator("#toast")).to_contain_text("fixture shard failure")
+    page.wait_for_function("() => window.__snapshotEnded.length === 2")
+    page.keyboard.press("Escape")
+
+    # Freeze A+B and relevance order in the dialog, then move the page to B
+    # alone before submitting. The file must still match the frozen dialog.
+    page.locator("#results-menu summary").click()
+    page.locator("#export-results-btn").click()
+    expect(page.locator("#export-description")).to_contain_text("导出 2 篇论文")
+    expect(page.locator("#export-description")).to_contain_text("NeurIPS 2026、ICML 2025")
+    expect(page.locator("#export-description")).to_contain_text("排序：相关度")
+    page.evaluate("sharedKeys=new Set(['icml/2025']); updateScope(); requestSearch({reset:false,url:'replace'})")
+    page.wait_for_function("() => successfulSearch?.scopeKeys.join(',') === 'icml/2025' && lastPage.total === 1")
+    assert page.locator("#export-description").inner_text().startswith("导出 2 篇论文。检索范围：NeurIPS 2026、ICML 2025。排序：相关度")
+    page.locator("#export-kind").select_option("json")
+    with page.expect_download() as result:
+        page.locator("#export-download").click()
+    exported = json.loads(result.value.path().read_text(encoding="utf-8"))
+    assert [paper["id"] for paper in exported] == ["neurips-2026-fixture0", "icml-2025-fixture"]
+    page.wait_for_function("() => window.__snapshotEnded.length === 3")
+    assert page.evaluate("window.__snapshotStarted.slice().sort().join(',') === window.__snapshotEnded.slice().sort().join(',')")
+    successful.close()
+
+    failed = controlled_context("failure")
+    page = failed.new_page()
+    page.goto(scope_url)
+    page.wait_for_function("() => window.__heldShard && successfulSearch?.keys.length === 1 && lastPage.total === 1")
+    expect(page.locator("#result-count")).to_have_text("已检索 1/2 届 · 1 篇结果")
+    assert page.locator("#export-results-btn").is_disabled()
+    page.evaluate("window.__releaseShard(true)")
+    page.wait_for_function("() => !batch && successfulSearch?.keys.length === 1 && failedLoads.has('icml/2025')")
+    expect(page.locator("#result-count")).to_contain_text("1 届加载失败")
+    assert page.locator("#results .card").get_attribute("data-id") == "neurips-2026-fixture0"
+    assert page.locator("#export-results-btn").is_disabled()
+    page.locator("#result-scope").click()
+    expect(page.locator("#retry-load-btn")).to_be_visible()
+    page.locator("#retry-load-btn").click()
+    page.wait_for_function("() => !batch && !failedLoads.size && searchScopeComplete(successfulSearch) && lastPage.total === 2")
+    assert page.locator("#export-results-btn").is_enabled()
+    failed.close()
+
+    print("PASS cold-start dual-scope search, share, retry and export snapshot")
+
+
+def check_mobile_compare_and_shortcuts(browser, url):
+    context = browser.new_context(viewport={"width":390,"height":844}, has_touch=True)
+    route_fixture(context)
+    page = context.new_page()
+    page.goto(url)
+    page.locator("#start-load").click()
+    page.wait_for_function("() => !batch && loaded.has('neurips/2026')")
+    page.locator("#top-search").fill("multi")
+    page.locator("#top-search").press("Enter")
+    page.wait_for_function("() => successfulSearch && lastPage.total >= 3")
+    selected = page.locator("#results .card").evaluate_all("rows=>rows.slice(0,3).map(row=>({id:row.dataset.id,title:row.querySelector('.paper-title').innerText}))")
+    for index in range(3): page.locator("#results .card [data-compare]").nth(index).click()
+    page.locator("#compare-open-btn").click()
+    expect(page.locator("#compare-modal")).to_be_visible()
+    expect(page.locator(".compare-shared")).to_contain_text("NeurIPS")
+    expect(page.locator(".compare-shared")).to_contain_text("2026")
+    assert page.locator(".compare-mobile-field h3").evaluate_all("nodes=>nodes.map(node=>node.textContent)").count("会议") == 0
+    assert page.locator(".compare-mobile-field h3").evaluate_all("nodes=>nodes.map(node=>node.textContent)").count("年份") == 0
+    page.locator("#show-identical").check()
+    expect(page.locator(".compare-mobile-field").filter(has_text="会议")).to_be_visible()
+    expect(page.locator(".compare-mobile-field").filter(has_text="年份")).to_be_visible()
+    page.locator("#show-identical").uncheck()
+    page.keyboard.press("Tab")
+    assert page.evaluate("document.querySelector('#compare-modal').contains(document.activeElement)")
+    page.keyboard.press("Shift+Tab")
+    assert page.evaluate("document.querySelector('#compare-modal').contains(document.activeElement)")
+    page.keyboard.press("Escape")
+    expect(page.locator("#compare-modal")).to_be_hidden()
+    page.wait_for_function("() => document.activeElement.id === 'compare-open-btn'")
+    assert page.evaluate("document.activeElement.id") == "compare-open-btn"
+
+    page.locator("#compare-open-btn").click()
+    middle = page.locator(".compare-mobile [data-drop]").nth(1)
+    removed_id = selected[1]["id"]
+    middle.press("Enter")
+    page.wait_for_function("(id) => compare.size === 2 && document.activeElement.dataset.drop === id", arg=selected[2]["id"])
+    active = page.evaluate("() => ({id:document.activeElement.dataset.drop,name:document.activeElement.getAttribute('aria-label'),visible:!!document.activeElement.getClientRects().length})")
+    assert active == {"id":selected[2]["id"],"name":"移出比较："+selected[2]["title"],"visible":True}, active
+    page.keyboard.press("Enter")
+    page.wait_for_function("(id) => compare.size === 1 && !document.querySelector('#compare-modal').open && document.activeElement.dataset.compare === id", arg=selected[2]["id"])
+    assert page.evaluate("document.activeElement.dataset.compare") == selected[2]["id"]
+    assert page.evaluate("document.activeElement.getAttribute('aria-pressed') === 'false'")
+    page.locator(f"#results .card[data-id='{selected[0]['id']}'] [data-compare]").click()
+    assert page.evaluate("compare.size === 0")
+
+    context.close()
+    context = browser.new_context(viewport={"width":390,"height":844}, has_touch=True)
+    route_fixture(context)
+    page = context.new_page()
+    page.goto(url+"?q=scope-sentinel&scope=neurips%2F2026%2Cicml%2F2025")
+    page.wait_for_function("() => !batch && lastPage.total === 2")
+    cross = page.locator("#results .card").evaluate_all("rows=>rows.map(row=>row.dataset.id)")
+    for index in range(2): page.locator("#results .card [data-compare]").nth(index).click()
+    page.locator("#compare-open-btn").click()
+    assert page.locator(".compare-shared").count() == 0
+    expect(page.locator(".compare-mobile-field").filter(has_text="会议")).to_be_visible()
+    expect(page.locator(".compare-mobile-field").filter(has_text="年份")).to_be_visible()
+    expect(page.locator("#compare-same-note")).to_contain_text("相同项已收起")
+    with page.expect_download() as compare_download:
+        page.locator("#compare-export").click()
+    csv = compare_download.value.path().read_text(encoding="utf-8")
+    assert "论文 ID" in csv and all(paper_id in csv for paper_id in cross)
+    assert "论文主页" in csv and "DOI" in csv and "PDF" in csv and "OpenReview ID" in csv
+
+    page.locator("#compare-modal [data-close]").click()
+    expect(page.locator("#compare-modal")).to_be_hidden()
+    page.wait_for_function("() => dialogOrigins.size === 0")
+    page.locator("#help-btn").focus()
+    page.keyboard.press("/")
+    assert page.evaluate("document.activeElement.id") == "help-btn"
+    page.evaluate("document.querySelector('#help-btn').dispatchEvent(new KeyboardEvent('keydown',{bubbles:true,cancelable:true,key:'?',shiftKey:true}))")
+    assert page.evaluate("!document.querySelector('#help-modal').open")
+    page.locator("#main").focus()
+    page.keyboard.press("Shift+/")
+    assert page.evaluate("!document.querySelector('#help-modal').open")
+    page.evaluate("document.querySelector('#main').dispatchEvent(new KeyboardEvent('keydown',{bubbles:true,cancelable:true,key:'?',shiftKey:true}))")
+    expect(page.locator("#help-modal")).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(page.locator("#help-modal")).to_be_hidden()
+    page.wait_for_function("() => dialogOrigins.size === 0")
+    slash = page.evaluate("""() => {
+      const main=document.querySelector('#main'); main.focus();
+      const event=new KeyboardEvent('keydown',{bubbles:true,cancelable:true,key:'/'});
+      const uncanceled=main.dispatchEvent(event);
+      return {active:document.activeElement.id, uncanceled, composing, dialogOrigins:dialogOrigins.size};
+    }""")
+    assert slash["active"] == "top-search", slash
+    page.locator("#top-search").focus()
+    page.locator("#top-search").fill("multi-agent")
+    page.keyboard.press("Shift+ArrowLeft")
+    assert page.evaluate("() => {const input=document.querySelector('#top-search'); return input.value.slice(input.selectionStart,input.selectionEnd)}") == "t"
+    page.locator("#top-search").fill("")
+    page.keyboard.press("/")
+    assert page.locator("#top-search").input_value() == "/"
+    page.locator("#help-btn").focus()
+    page.keyboard.press("Control+k")
+    assert page.evaluate("document.activeElement.id") == "top-search"
+    page.locator("#top-search").fill("scope-sentinel")
+    page.locator("#top-search").press("Enter")
+    page.wait_for_function("() => successfulSearch?.filters.q === 'scope-sentinel' && lastPage.total === 2")
+    page.locator("#help-btn").focus()
+    page.keyboard.press("j")
+    assert page.evaluate("document.activeElement.id") == "help-btn"
+    page.locator("#results .paper-title a").first.focus()
+    page.keyboard.press("j")
+    assert page.evaluate("document.activeElement.closest('#results .card')?.dataset.id") == cross[1]
+
+    label = page.locator(".workspace-nav [data-view='list'] span:nth-child(2)")
+    badge = page.locator("#list-count")
+    for width in (320,390):
+        page.set_viewport_size({"width":width,"height":844})
+        for count in ("0","2","12"):
+            badge.evaluate("(element,value)=>element.textContent=value", count)
+            dimensions = page.evaluate("""() => {
+              const link=document.querySelector('.workspace-nav [data-view="list"]');
+              const label=link.querySelector('span:nth-child(2)');
+              const badge=link.querySelector('#list-count');
+              return {page:document.documentElement.scrollWidth<=innerWidth,root:document.documentElement.scrollWidth,body:document.body.scrollWidth,
+                link:link.scrollWidth<=link.clientWidth,label:label.scrollWidth<=label.clientWidth,badge:badge.scrollWidth<=badge.clientWidth,
+                overflow:[...document.body.querySelectorAll('*')].map(el=>({id:el.id,className:typeof el.className==='string'?el.className:'',right:Math.round(el.getBoundingClientRect().right),width:Math.round(el.getBoundingClientRect().width)})).filter(x=>x.right>innerWidth+1).slice(0,5)};
+            }""")
+            assert all(dimensions[key] for key in ("page","link","label","badge")), {"width":width,"count":count,"dimensions":dimensions}
+    page.evaluate("document.documentElement.style.fontSize='125%'")
+    page.set_viewport_size({"width":320,"height":844})
+    badge.evaluate("(element)=>element.textContent='12'")
+    enlarged = page.evaluate("""() => {
+      const link=document.querySelector('.workspace-nav [data-view=list]');
+      return {page:document.documentElement.scrollWidth<=innerWidth,root:document.documentElement.scrollWidth,link:link.scrollWidth<=link.clientWidth,
+        linkWidth:link.clientWidth,linkScroll:link.scrollWidth,label:[...link.children].map(el=>({tag:el.tagName,text:el.textContent,client:el.clientWidth,scroll:el.scrollWidth})),
+        overflow:[...document.body.querySelectorAll('*')].map(el=>({id:el.id,className:typeof el.className==='string'?el.className:'',right:Math.round(el.getBoundingClientRect().right),width:Math.round(el.getBoundingClientRect().width)})).filter(x=>x.right>innerWidth+1).slice(0,5)};
+    }""")
+    assert enlarged["page"] and enlarged["link"], enlarged
+    page.evaluate("document.documentElement.style.fontSize=''")
+    page.wait_for_function("() => document.documentElement.style.fontSize === ''")
+    context.close()
+    print("PASS mobile compare focus, common fields and keyboard scope")
+
+
+def check_saved_paper_refresh(browser, url):
+    context = browser.new_context(viewport={"width":390,"height":844})
+    route_fixture(context)
+    context.add_init_script("""(() => {
+      const saved = {id:'neurips-2026-fixture0',venue:'NeurIPS',year:2026,title:'Saved snapshot title',authors:['Old Author'],abstract:'Saved snapshot abstract',track:'Main',topic:null,presentation:null,url:'https://example.com/old',pdf_url:null,doi:null,openreview_id:null};
+      const second = {id:'neurips-2026-list-second',venue:'NeurIPS',year:2026,title:'Keep second paper',authors:['Author'],abstract:'Second snapshot',track:'Main',topic:null,presentation:null,url:null,pdf_url:null,doi:null,openreview_id:null};
+      localStorage.setItem('acp-reading-list-v1', JSON.stringify([saved, second]));
+      const NativeWorker = window.Worker;
+      window.__releaseListShard = null;
+      window.Worker = class extends NativeWorker {
+        postMessage(request) {
+          if (request.action === 'load' && request.payload.key === 'neurips/2026' && !window.__releaseListShard) {
+            window.__releaseListShard = () => NativeWorker.prototype.postMessage.call(this, request);
+            return;
+          }
+          NativeWorker.prototype.postMessage.call(this, request);
+        }
+      };
+    })();""")
+    page = context.new_page()
+    page.goto(url+"?view=list&scope=neurips%2F2026")
+    page.wait_for_function("() => window.__releaseListShard && readingList.size === 2")
+    expect(page.locator("#reading-list")).to_contain_text("Saved snapshot title")
+    expect(page.locator("#reading-list")).to_contain_text("Keep second paper")
+    page.locator("#reading-list [data-detail]").last.click()
+    expect(page.locator("#paper-title")).to_have_text("Saved snapshot title")
+    expect(page.locator(".full-abstract")).to_contain_text("Saved snapshot abstract")
+    page.evaluate("window.__releaseListShard()")
+    page.wait_for_function("() => !batch && loaded.has('neurips/2026') && readingList.get('neurips-2026-fixture0')?.title.includes('Multi-Agent Debate') && document.querySelector('#paper-title')?.textContent.includes('Multi-Agent Debate')")
+    expect(page.locator(".full-abstract")).to_contain_text("https://github.com/ielab/FeB4RAG")
+    page.keyboard.press("Escape")
+    expect(page.locator("#reading-list")).to_contain_text("Multi-Agent Debate for Researchers")
+    page.locator("#reading-list [data-detail]").last.click()
+    expect(page.locator("#paper-title")).to_contain_text("Multi-Agent Debate for Researchers")
+    expect(page.locator(".full-abstract")).to_contain_text("https://github.com/ielab/FeB4RAG")
+    page.keyboard.press("Escape")
+    assert page.evaluate("JSON.parse(localStorage.getItem('acp-reading-list-v1')).map(p=>p.id)") == ["neurips-2026-fixture0", "neurips-2026-list-second"]
+    page.locator("#export-list-btn").click()
+    page.locator("#export-kind").select_option("json")
+    with page.expect_download() as result:
+        page.locator("#export-download").click()
+    exported = json.loads(result.value.path().read_text(encoding="utf-8"))
+    assert [paper["id"] for paper in exported] == ["neurips-2026-fixture0", "neurips-2026-list-second"]
+    assert exported[0]["title"] == "Multi-Agent Debate for Researchers scope-sentinel"
+    assert "Saved snapshot abstract" not in exported[0]["abstract"]
+    context.close()
+    print("PASS saved paper snapshot refresh preserves list order")
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--url", default=URL)
@@ -308,6 +672,9 @@ def main():
         check_initial_query(browser, args.url)
         check_navigation_state(browser, args.url)
         check_mobile_filter_focus(browser, args.url)
+        check_incremental_scope(browser, args.url)
+        check_mobile_compare_and_shortcuts(browser, args.url)
+        check_saved_paper_refresh(browser, args.url)
         context = browser.new_context(viewport={"width": 390, "height": 844}, has_touch=True)
         context.route("**/assets/manifest.json", lambda route: route.fulfill(json=MANIFEST))
         context.route("**/assets/data/**", shard)

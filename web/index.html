@@ -203,7 +203,7 @@ try {
       </div>
     </section>
     <details class="scope-details">
-      <summary>数据详情</summary>
+      <summary>会议年份目录</summary>
       <p class="muted" id="scope-data-details"></p>
       <ul id="loaded-entries" class="loaded-entries"></ul>
     </details>
@@ -263,12 +263,12 @@ try {
   <div class="dialog-bar"><h2 id="help-title">快捷键与检索语法</h2><button class="icon-btn" type="button" data-close aria-label="关闭快捷键帮助"><svg class="icon" aria-hidden="true"><use href="icons.svg#close"/></svg></button></div>
   <div class="dialog-content">
     <dl class="kv">
-      <dt><kbd>/</kbd> 或 <kbd id="help-key">Ctrl K</kbd></dt><dd>聚焦搜索</dd>
+      <dt><kbd>/</kbd> 或 <kbd id="help-key">Ctrl K</kbd></dt><dd>在页面正文聚焦搜索；输入框、按钮和链接中保留原有按键行为</dd>
       <dt><kbd>Esc</kbd></dt><dd>关闭浮层</dd>
-      <dt><kbd>J</kbd> / <kbd>K</kbd></dt><dd>移动到下一条或上一条结果</dd>
-      <dt><kbd>Enter</kbd></dt><dd>打开选中的论文</dd>
-      <dt><kbd>S</kbd></dt><dd>收藏或移除选中的论文</dd>
-      <dt><kbd>←</kbd> / <kbd>→</kbd></dt><dd>阅读上一篇或下一篇</dd>
+      <dt><kbd>J</kbd> / <kbd>K</kbd></dt><dd>焦点位于结果行时移动到下一条或上一条结果</dd>
+      <dt><kbd>Enter</kbd></dt><dd>打开当前聚焦的论文标题</dd>
+      <dt><kbd>S</kbd></dt><dd>焦点位于结果行时收藏或移除该论文</dd>
+      <dt><kbd>←</kbd> / <kbd>→</kbd></dt><dd>阅读器正文获得焦点时切换上一篇或下一篇；带 Shift 或聚焦控件时保留浏览器行为</dd>
     </dl>
     <p>默认匹配所有词。<code>agent*</code> 匹配以该词开头的词项，<code>"in-context learning"</code> 匹配完整短语。可在筛选中启用「匹配任一词」。</p>
   </div>

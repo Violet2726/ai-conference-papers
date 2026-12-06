@@ -2,3 +2,4 @@ assets/data/
 assets/manifest.json
 assets/.update-*/
 assets/.update.lock
+assets/.sync.lock

@@ -174,9 +174,9 @@ def workbench(browser, url, supports_clipboard):
     name, content = download(page, page.locator("#export-download"))
     assert name == "results.csv" and content.startswith("id,venue,year")
 
-    page.locator("#search-title").focus()
+    page.locator("#results .paper-title a").first.focus()
     page.keyboard.press("j")
-    title = rows.first.locator("[data-detail]")
+    title = rows.nth(1).locator("[data-detail]")
     expect(title).to_be_focused()
     page.keyboard.press("s")
     expect(page.locator("#list-count")).to_have_text("1")
@@ -372,9 +372,19 @@ def export_and_tabs(browser, url):
       navigator.locks.request('acp-reading-list-v1', () => new Promise(resolve => { window.releaseListLock = resolve; }));
     }""")
     first.wait_for_function("() => !!window.releaseListLock")
+    for page in (first, second):
+        page.evaluate("""() => {
+          const request = navigator.locks.request.bind(navigator.locks);
+          window.__listUpdateRequests = 0;
+          navigator.locks.request = (name, ...args) => {
+            if (name === 'acp-reading-list-v1') window.__listUpdateRequests++;
+            return request(name, ...args);
+          };
+        }""")
     first.locator("#results [data-list]").first.click()
     second.locator(f'#results [data-list="{ids[1]}"]').click()
-    first.wait_for_function("() => navigator.locks.query().then(({pending}) => pending.filter(lock => lock.name === 'acp-reading-list-v1').length >= 2)")
+    first.wait_for_function("() => window.__listUpdateRequests === 1")
+    second.wait_for_function("() => window.__listUpdateRequests === 1")
     first.evaluate("releaseListLock()")
     try:
         first.wait_for_function("(ids) => ids.every(id => JSON.parse(localStorage.getItem('acp-reading-list-v1') || '[]').some(p => p.id === id))", arg=ids)
@@ -394,6 +404,61 @@ def export_and_tabs(browser, url):
         else:
             marker = {"bib": "@inproceedings{", "ris": "TY  - CONF", "md": "## "}[kind]
             assert content.count(marker) == SHARD_COUNT
+    context.close()
+
+
+def corrected_data_records(browser, url):
+    paper_id = "sigir-2024-3626772.3657853"
+    doi = "https://doi.org/10.1145/3626772.3657853"
+    pdf = "https://dl.acm.org/doi/pdf/10.1145/3626772.3657853"
+    context = browser.new_context()
+    page = context.new_page()
+    page.goto(url + "?q=FeB4RAG&scope=sigir%2F2024")
+    page.wait_for_function("() => !batch && successfulSearch?.filters.q === 'FeB4RAG' && lastPage.total === 1", timeout=20_000)
+    assert page.locator("#results .card").get_attribute("data-id") == paper_id
+    page.locator("#results [data-detail]").click()
+    expect(page.locator("#paper-title")).to_contain_text("FeB4RAG")
+    abstract = page.locator(".full-abstract").inner_text()
+    assert abstract.rstrip().endswith("https://github.com/ielab/FeB4RAG.")
+    assert "<a " not in abstract and "urldefense" not in abstract
+    links = page.locator(".source-links a").evaluate_all("nodes=>nodes.map(a=>({label:a.innerText.trim(),href:a.href}))")
+    assert {link["label"] for link in links} == {"DOI", "PDF"}, links
+    assert next(link["href"] for link in links if link["label"] == "DOI") == doi
+    assert next(link["href"] for link in links if link["label"] == "PDF") == pdf
+    assert page.locator(".reader-actions a").first.get_attribute("href") == doi
+    page.keyboard.press("Escape")
+    page.locator("#results-menu summary").click()
+    page.locator("#export-results-btn").click()
+    page.locator("#export-kind").select_option("json")
+    _, payload = download(page, page.locator("#export-download"))
+    item = next(paper for paper in json.loads(payload) if paper["id"] == paper_id)
+    assert item["abstract"].rstrip().endswith("https://github.com/ielab/FeB4RAG.")
+    assert item["url"] == doi and item["pdf_url"] == pdf and item["doi"] == "10.1145/3626772.3657853"
+    page.locator("#results-menu summary").click()
+    page.locator("#export-results-btn").click()
+    page.locator("#export-kind").select_option("csv")
+    _, payload = download(page, page.locator("#export-download"))
+    row = next(row for row in csv.DictReader(io.StringIO(payload)) if row["id"] == paper_id)
+    assert row["abstract"].rstrip().endswith("https://github.com/ielab/FeB4RAG.")
+    assert row["url"] == doi and row["pdf_url"] == pdf and row["doi"] == "10.1145/3626772.3657853"
+    context.close()
+
+    context = browser.new_context()
+    page = context.new_page()
+    page.goto(url + "?scope=iclr%2F2023")
+    page.wait_for_function("() => !batch && loaded.has('iclr/2023')", timeout=20_000)
+    submit(page, '"high-dimensional spheres"')
+    page.wait_for_function("() => successfulSearch?.filters.q.includes('high-dimensional') && lastPage.total > 0")
+    assert page.locator("#results .card[data-id='iclr-2023-r90KYcuB7JS']").count() == 1
+    page.locator("#results .card[data-id='iclr-2023-r90KYcuB7JS'] [data-detail]").click()
+    expect(page.locator(".full-abstract .katex").first).to_be_visible()
+    page.keyboard.press("Escape")
+    page.locator("#results-menu summary").click()
+    page.locator("#export-results-btn").click()
+    page.locator("#export-kind").select_option("json")
+    _, payload = download(page, page.locator("#export-download"))
+    formula = next(paper for paper in json.loads(payload) if paper["id"] == "iclr-2023-r90KYcuB7JS")
+    assert "r>0" in formula["abstract"] and "mathcal" in formula["abstract"]
     context.close()
 
 
@@ -518,6 +583,8 @@ def main():
             print("PASS pause, resume, complete corpus, deduplication and range reset", flush=True)
             export_and_tabs(browser, url)
             print(f"PASS complete {SHARD_COUNT:,}-paper exports and concurrent reading-list updates", flush=True)
+            corrected_data_records(browser, url)
+            print("PASS corrected SIGIR source record, exports and mathematical abstract", flush=True)
             boundary_records(browser, url)
             print("PASS long fields, missing data, duplicate records and unsafe-link handling", flush=True)
             storage_and_math_fallback(browser, url)

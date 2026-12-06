@@ -44,6 +44,7 @@ from pathlib import Path
 
 REPO = "Violet2726/ai-conference-papers"
 BASE = f"https://raw.githubusercontent.com/{REPO}"
+API = "https://api.github.com/repos/" + REPO
 FIELDS = (
     "id", "venue", "year", "title", "authors", "abstract", "track",
     "topic", "presentation", "url", "pdf_url", "doi", "openreview_id",
@@ -59,10 +60,62 @@ def sha256(path):
 
 
 def fetch(url, dest):
-    req = urllib.request.Request(url, headers={"User-Agent": "confpapers-frontend"})
+    headers = {"User-Agent": "confpapers-frontend"}
+    if os.environ.get("GH_TOKEN"):
+        headers["Authorization"] = "Bearer " + os.environ["GH_TOKEN"]
+    req = urllib.request.Request(url, headers=headers)
     with urllib.request.urlopen(req, timeout=120) as resp, dest.open("wb") as out:
         for chunk in iter(lambda: resp.read(1 << 20), b""):
             out.write(chunk)
+
+
+def fetch_bytes(url):
+    headers = {"User-Agent": "confpapers-frontend"}
+    if os.environ.get("GH_TOKEN"):
+        headers["Authorization"] = "Bearer " + os.environ["GH_TOKEN"]
+    with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=120) as response:
+        return response.read()
+
+
+def latest_main_snapshot():
+    commit = json.loads(fetch_bytes(API + "/commits/main"))
+    revision = commit.get("sha", "")
+    if not re.fullmatch(r"[0-9a-f]{40}", revision):
+        raise ValueError("unable to resolve an immutable main commit")
+    manifest = fetch_bytes(f"{BASE}/{revision}/data/manifest.json")
+    return revision, hashlib.sha256(manifest).hexdigest()
+
+
+def write_data_version(root, revision, manifest_digest):
+    path = Path(root) / "data-version.json"
+    payload = {"revision": revision, "manifest_sha256": manifest_digest}
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, prefix=".data-version-", delete=False) as output:
+        temporary = Path(output.name)
+        json.dump(payload, output, indent=2)
+        output.write("\n")
+    try:
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def sync_revision(root, revision, manifest_digest):
+    """Validate one immutable upstream snapshot before changing its pin."""
+    root = Path(root)
+    if not re.fullmatch(r"[0-9a-f]{40}", revision) or not re.fullmatch(r"[0-9a-f]{64}", manifest_digest):
+        raise ValueError("invalid upstream snapshot identity")
+    with snapshot_lock(root / "assets" / ".sync.lock"):
+        stamp = json.loads((root / "data-version.json").read_text(encoding="utf-8"))
+        if stamp.get("manifest_sha256") == manifest_digest:
+            return False
+        build_snapshot(root, revision, manifest_digest)
+        write_data_version(root, revision, manifest_digest)
+        return True
+
+
+def sync_latest_main(root):
+    revision, digest = latest_main_snapshot()
+    return sync_revision(root, revision, digest), revision, digest
 
 
 def to_compact(record):
@@ -199,8 +252,17 @@ def _build_snapshot(root, revision, manifest_digest):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--revision", help="immutable upstream commit SHA")
+    parser.add_argument("--sync-main", action="store_true", help="pin the latest main commit after a complete verified build")
     args = parser.parse_args(argv)
     root = Path(__file__).resolve().parent.parent
+    if args.sync_main:
+        changed, revision, digest = sync_latest_main(root)
+        print(("updated" if changed else "unchanged") + f" main snapshot {revision} ({digest})")
+        output = os.environ.get("GITHUB_OUTPUT")
+        if output:
+            with open(output, "a", encoding="utf-8") as stream:
+                stream.write(f"changed={str(changed).lower()}\n")
+        return 0
     stamp = json.loads((root / "data-version.json").read_text(encoding="utf-8"))
     build_snapshot(root, args.revision or stamp["revision"], None if args.revision else stamp["manifest_sha256"])
     return 0

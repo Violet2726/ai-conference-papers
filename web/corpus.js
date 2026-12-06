@@ -240,6 +240,7 @@ function createCorpus() {
         return { page: current, total: rows.length, papers: rows.slice(start, start + per).map((row) => row.paper) };
       }
       case "count": return collect(payload.filters, payload.keys).length;
+      case "paper": return papers.get(payload.id)?.paper || null;
       case "detail": return detail(payload.id, payload.filters, payload.keys, payload.adjacent, payload.savedPaper);
       case "export-start":
       {

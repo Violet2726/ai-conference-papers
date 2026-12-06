@@ -128,12 +128,12 @@ $$("dialog").forEach((dialog) => {
       document.body.append(toast);
     }
     const focus = document.activeElement;
-    const nativeFallback = focus === $("#main");
+    const nativeFallback = focus === $("#main") || focus === dialog || focus?.matches(":disabled");
     if (focus && focus !== document.body && !nativeFallback && focus !== origin && !dialog.contains(focus)) return;
     requestAnimationFrame(() => {
       if (dialogOrigins.size) return;
       const current = document.activeElement;
-      if (current && current !== document.body && current !== $("#main") && current !== origin && !dialog.contains(current)) return;
+      if (current && current !== document.body && current !== $("#main") && current !== origin && !current.matches?.(":disabled") && !dialog.contains(current)) return;
       if (origin?.isConnected && origin.getClientRects().length && !origin.disabled) origin.focus({ preventScroll: true });
       else $(`#${view}-title`)?.focus({ preventScroll: true });
     });
@@ -229,6 +229,34 @@ let stats = { total: 0, facets: {}, counts: {} };
 let batch = null, running = false, loadMessage = "";
 let corpusInstanceFailed = false;
 const searchKeys = () => sharedKeys ? [...sharedKeys] : null;
+function searchScopeKeys() {
+  if (sharedKeys) return [...sharedKeys];
+  if (batch) {
+    const target = new Set([...loaded, ...batch.keys]);
+    if (target.size === manifestEntries.length) return manifestEntries.map((entry) => entry.key);
+  }
+  return [...loaded];
+}
+function searchScopeComplete(search) {
+  return !!search && search.keys.length === search.scopeKeys.length &&
+    search.keys.every((key) => loaded.has(key) && !failedLoads.has(key));
+}
+function searchProgress(search) {
+  if (!search?.scopeKeys?.length) return null;
+  const searched = search.keys.filter((key) => search.scopeKeys.includes(key)).length;
+  const failed = search.scopeKeys.filter((key) => failedLoads.has(key)).length;
+  return { searched, total: search.scopeKeys.length, failed };
+}
+function resultCountText(total, page, per, search = successfulSearch) {
+  const progress = searchProgress(search);
+  if (progress && (progress.searched < progress.total || progress.failed)) {
+    return `已检索 ${progress.searched}/${progress.total} 届 · ${fmt(total)} 篇结果${progress.failed ? ` · ${progress.failed} 届加载失败` : ""}`;
+  }
+  const start = (page - 1) * per;
+  return total
+    ? `${fmt(total)} 篇结果 · 显示 ${fmt(start + 1)}–${fmt(Math.min(start + per, total))}`
+    : "0 篇结果";
+}
 function scopedCount() {
   return sharedKeys ? [...sharedKeys].reduce((total, key) => total + (stats.counts[key] || 0), 0) : stats.total;
 }
@@ -393,6 +421,7 @@ async function runBatch() {
     try {
       stats = await corpus("load", entry);
       loaded.add(key);
+      await refreshReadingListForShard(key);
       persistRange();
       updateScope();
       if (pendingRecent && pendingRecent === state.q && scopedCount()) {
@@ -416,6 +445,11 @@ async function runBatch() {
   if (batch.completed === batch.keys.length) {
     const finished = batch;
     batch = null;
+    const finishedScope = new Set([...loaded, ...finished.keys]);
+    if (finished.failed && finishedScope.size === manifestEntries.length) {
+      sharedKeys = new Set(manifestEntries.map((entry) => entry.key));
+      syncUrl("replace");
+    }
     loadMessage = finished.failed ? `完成 ${finished.completed - finished.failed} 个，失败 ${finished.failed} 个会议年份。` :
       `已加载 ${fmt(stats.total)} 篇论文。`;
     if ($("#scope-dialog").open && !finished.failed && finished.label === "加载所选范围" && view === "search") $("#scope-dialog").close();
@@ -435,7 +469,7 @@ function scheduleCorpusRefresh() {
   }, 450);
 }
 $("#load-all-btn").onclick = () => {
-  if (sharedKeys) sharedKeys = null;
+  sharedKeys = null;
   syncUrl("replace");
   startBatch(manifestEntries.map((entry) => entry.key), "加载全库");
   updateScope();
@@ -496,10 +530,13 @@ function renderLoadState() {
   if ($("#scope-dialog").open) renderLoadedEntries();
 }
 function renderLoadedEntries() {
-  $("#loaded-entries").innerHTML = [...loaded].map((key) => {
-    const entry = manifestByKey.get(key);
-    return `<li><span>${esc(shardLabel(entry))}</span><span>${fmt(stats.counts[key] ?? entry.count)} 篇</span></li>`;
+  const markup = manifestEntries.map((entry) => {
+    const status = loaded.has(entry.key) ? "已加载" : failedLoads.has(entry.key) ? "加载失败" : batch?.current?.key === entry.key ? "正在加载" : "待加载";
+    const count = stats.counts[entry.key] ?? entry.count;
+    return `<li><span>${esc(shardLabel(entry))}</span><span>${status} · ${fmt(count)} 篇</span></li>`;
   }).join("");
+  const list = $("#loaded-entries");
+  if (list.innerHTML !== markup) list.innerHTML = markup;
 }
 function updateScope() {
   const total = scopedCount();
@@ -518,8 +555,9 @@ function updateScope() {
       JSON.stringify([queryState(), lastPage.page, state.per]);
     const expands = successfulSearch.keys.length < pendingKeys.size && successfulSearch.keys.every((key) => pendingKeys.has(key));
     if (sameView && expands) {
-      staleSearch = { filters: successfulSearch.filters, keys: successfulSearch.keys, page: successfulSearch.page, per: successfulSearch.per };
-      $("#result-stale").textContent = `当前列表仍属于 ${staleSearch.keys.map((key) => shardLabel(manifestByKey.get(key))).join("、")}；正在加载更大范围。`;
+      staleSearch = { filters: successfulSearch.filters, keys: successfulSearch.keys, scopeKeys: successfulSearch.scopeKeys, page: successfulSearch.page, per: successfulSearch.per };
+      const pendingCount = [...pendingKeys].filter((key) => !loaded.has(key)).length;
+      $("#result-stale").textContent = `当前显示 ${staleSearch.keys.map((key) => shardLabel(manifestByKey.get(key))).join("、")} 的 ${fmt(lastPage.total)} 篇结果；正在加载其余 ${pendingCount} 届。`;
       $("#result-stale").hidden = false;
       $("#export-results-btn").disabled = true;
       $$("#pager-top button, #pager-bottom button").forEach((button) => { button.disabled = true; });
@@ -935,18 +973,19 @@ async function requestSearch({ reset = true, url = null, preserveFocus = true } 
     $("#search-skeleton").hidden = true;
     return;
   }
-  const capture = { filters: queryState(), keys: searchKeys() || [...loaded], page: state.page, per: state.per };
-  const changed = !successfulSearch || JSON.stringify([capture.filters, capture.keys, capture.page, capture.per]) !== JSON.stringify([successfulSearch.filters, successfulSearch.keys, successfulSearch.page, successfulSearch.per]);
+  const scopeKeys = searchScopeKeys();
+  const capture = { filters: queryState(), keys: scopeKeys.filter((key) => loaded.has(key)), scopeKeys, page: state.page, per: state.per };
+  const changed = !successfulSearch || JSON.stringify([capture.filters, capture.keys, capture.scopeKeys, capture.page, capture.per]) !== JSON.stringify([successfulSearch.filters, successfulSearch.keys, successfulSearch.scopeKeys, successfulSearch.page, successfulSearch.per]);
   if (changed) {
     const prior = staleSearch || successfulSearch;
     const sameView = prior && JSON.stringify([capture.filters, capture.page, capture.per]) === JSON.stringify([prior.filters, prior.page, prior.per]);
     const expandedRange = sameView && prior.keys.length < capture.keys.length && prior.keys.every((key) => capture.keys.includes(key));
-    if (expandedRange) staleSearch = { filters: prior.filters, keys: prior.keys, page: prior.page, per: prior.per };
+    if (expandedRange) staleSearch = { filters: prior.filters, keys: prior.keys, scopeKeys: prior.scopeKeys, page: prior.page, per: prior.per };
     else staleSearch = null;
     successfulSearch = null;
     if (staleSearch) {
       $("#result-count").textContent = "正在扩大检索范围…";
-      $("#result-stale").textContent = `仍显示此前在 ${staleSearch.keys.map((key) => shardLabel(manifestByKey.get(key))).join("、")} 检索到的 ${fmt(lastPage.total)} 篇结果。`;
+      $("#result-stale").textContent = `仍显示 ${staleSearch.keys.map((key) => shardLabel(manifestByKey.get(key))).join("、")} 的 ${fmt(lastPage.total)} 篇结果；其余届次正在加载。`;
       $("#result-stale").hidden = false;
       $$("#pager-top button, #pager-bottom button").forEach((button) => { button.disabled = true; });
     } else {
@@ -979,6 +1018,7 @@ async function requestSearch({ reset = true, url = null, preserveFocus = true } 
     staleSearch = null;
     $("#result-stale").hidden = true;
     $("#result-count").textContent = "";
+    updateScope();
     renderResults(capture.per);
     if (preserveFocus && previousResult && !previousResult.isConnected &&
         (document.activeElement === document.body || document.activeElement === $("#main")) && view === "search") {
@@ -991,7 +1031,7 @@ async function requestSearch({ reset = true, url = null, preserveFocus = true } 
       successfulSearch = null;
       if (staleSearch) {
         $("#result-count").textContent = "扩大范围检索失败。";
-        $("#result-stale").textContent += " 扩大范围检索失败，当前结果仍属于上述范围。";
+        $("#result-stale").textContent += " 仍可阅读当前结果。";
       } else {
         lastPage = { page: 1, total: 0, papers: [], q: capture.filters.q };
         lastRendered = "";
@@ -1009,7 +1049,7 @@ async function requestSearch({ reset = true, url = null, preserveFocus = true } 
       $("#results").removeAttribute("aria-busy");
       $("#result-pending").hidden = true;
       $("#search-skeleton").hidden = true;
-      $("#export-results-btn").disabled = !successfulSearch || !lastPage.total;
+      $("#export-results-btn").disabled = !successfulSearch || !searchScopeComplete(successfulSearch) || staleSearch !== null || !lastPage.total;
     }
   }
 }
@@ -1032,10 +1072,7 @@ $("#search-all-loaded").onclick = () => {
 };
 function renderResults(per) {
   const { total, page, q, papers } = lastPage;
-  const start = (page - 1) * per;
-  $("#result-count").textContent = total
-    ? `${fmt(total)} 篇结果 · 显示 ${fmt(start + 1)}–${fmt(Math.min(start + per, total))}`
-    : "0 篇结果";
+  $("#result-count").textContent = resultCountText(total, page, per);
   const signature = JSON.stringify([page, per, total, q, papers.map((paper) => paper.id)]);
   renderPager($("#pager-top"), per);
   renderPager($("#pager-bottom"), per);
@@ -1297,6 +1334,19 @@ function saveReadingList() {
   renderReadingList();
   return persisted;
 }
+async function refreshReadingListForShard(key) {
+  const ids = [...readingList.keys()].filter((id) => shardForId(id)?.key === key);
+  if (!ids.length) return;
+  const current = await Promise.all(ids.map(async (id) => {
+    try { return await corpus("paper", { id }); }
+    catch { return null; }
+  }));
+  const updates = current.filter(Boolean);
+  if (!updates.length) return;
+  await updateReadingList(() => {
+    for (const paper of updates) if (readingList.has(paper.id)) readingList.set(paper.id, paper);
+  });
+}
 async function updateReadingList(change) {
   const update = async () => {
     // Allow queued storage events from the previous lock holder to arrive.
@@ -1392,12 +1442,17 @@ function safeHref(value) {
   } catch { return ""; }
 }
 function sourceLinks(paper) {
-  return [
-    ["论文主页", safeHref(paper.url)],
-    ["PDF", safeHref(paper.pdf_url)],
-    ["DOI", /^10\.\d{4,9}\/\S+$/.test(paper.doi || "") ? safeHref("https://doi.org/" + paper.doi.replace(/#/g, "%23").replace(/\?/g, "%3F")) : ""],
-    ["OpenReview", /^[A-Za-z0-9_-]{8,14}$/.test(paper.openreview_id || "") ? "https://openreview.net/forum?id=" + encodeURIComponent(paper.openreview_id) : ""],
-  ].filter(([, href]) => href);
+  const homepage = safeHref(paper.url);
+  const doi = /^10\.\d{4,9}\/\S+$/.test(paper.doi || "")
+    ? safeHref("https://doi.org/" + paper.doi.replace(/#/g, "%23").replace(/\?/g, "%3F")) : "";
+  const links = [];
+  if (homepage && homepage !== doi) links.push(["论文主页", homepage]);
+  else if (doi) links.push(["DOI", doi]);
+  const pdf = safeHref(paper.pdf_url);
+  if (pdf) links.push(["PDF", pdf]);
+  if (doi && homepage !== doi) links.push(["DOI", doi]);
+  if (/^[A-Za-z0-9_-]{8,14}$/.test(paper.openreview_id || "")) links.push(["OpenReview", "https://openreview.net/forum?id=" + encodeURIComponent(paper.openreview_id)]);
+  return links;
 }
 function externalLink(label, href) {
   return `<a class="ext-link" href="${esc(href)}" target="_blank" rel="noopener noreferrer">${esc(label)}${icon("external", true)}</a>`;
@@ -1672,9 +1727,12 @@ function renderComparison() {
   const sameFields = compareFields.filter(([, field]) => new Set(list.map((paper) => compareValues(paper, field))).size === 1);
   const showIdentical = $("#show-identical").checked;
   $("#show-identical").disabled = sameFields.length === 0;
-  $("#compare-same-note").textContent = sameFields.length ? (showIdentical ? "相同项已显示。" : "相同项可展开。") : "所选论文的元数据存在差异。";
+  $("#compare-same-note").textContent = sameFields.length ? (showIdentical ? "相同项已显示。" : "相同项已收起。") : "所选论文的元数据存在差异。";
+  const sharedFields = sameFields.filter(([, field]) => field === "venue" || field === "year");
+  const sharedContext = !showIdentical && sharedFields.length
+    ? `<p class="compare-shared">共同信息：${sharedFields.map(([label, field]) => `${label} ${esc(compareValues(list[0], field))}`).join(" · ")}</p>` : "";
   const renderCells = (label, cells, same = false) => `<tr${same ? ' class="same-attribute"' : ""}><th scope="row">${label}</th>${cells.map((value) => `<td>${value || '<span class="muted">未提供</span>'}</td>`).join("")}</tr>`;
-  tableRegion.innerHTML = `<table class="compare-table" style="--columns:${list.length}">
+  tableRegion.innerHTML = `${sharedContext}<table class="compare-table" style="--columns:${list.length}">
     <thead><tr><th scope="col">论文</th>${list.map((paper) => `<th scope="col"><span tabindex="0">${renderRichText(paper.title, "", false)}</span><button class="text-btn" type="button" data-drop="${esc(paper.id)}" aria-label="移出比较：${esc(paper.title)}">移出比较</button></th>`).join("")}</tr></thead>
     <tbody>${compareFields.map(([label, field]) => {
       const same = sameFields.some(([, key]) => key === field);
@@ -1683,10 +1741,10 @@ function renderComparison() {
     <tbody>${renderCells("摘要", list.map((paper) => paper.abstract ? renderRichText(paper.abstract) : ""))}</tbody>
     <tbody>${renderCells("原文链接", list.map((paper) => sourceLinks(paper).map(([label, href]) => externalLink(label, href)).join("")))}</tbody></table>
     <div class="compare-mobile">
-      <div class="compare-mobile-papers">${list.map((paper, index) => `<section><h3>论文 ${index + 1}</h3><p>${renderRichText(paper.title, "", false)}</p><button class="text-btn" type="button" data-drop="${esc(paper.id)}">移出论文 ${index + 1}</button></section>`).join("")}</div>
+      <div class="compare-mobile-papers">${list.map((paper, index) => `<section><h3>论文 ${index + 1}</h3><p>${renderRichText(paper.title, "", false)}</p><button class="text-btn" type="button" data-drop="${esc(paper.id)}" aria-label="移出比较：${esc(paper.title)}">移出论文 ${index + 1}</button></section>`).join("")}</div>
       ${compareFields.map(([label, field]) => {
         const same = sameFields.some(([, key]) => key === field);
-        if (same && !showIdentical && field !== "venue" && field !== "year") return "";
+        if (same && !showIdentical) return "";
         return `<section class="compare-mobile-field"><h3>${label}</h3>${list.map((paper, index) => `<div><strong>论文 ${index + 1}</strong><p>${esc(compareValues(paper, field)) || "未提供"}</p></div>`).join("")}</section>`;
       }).join("")}
       <section class="compare-mobile-field"><h3>摘要</h3>${list.map((paper, index) => `<details><summary>论文 ${index + 1} · 查看摘要</summary><p>${paper.abstract ? renderRichText(paper.abstract) : "未提供"}</p></details>`).join("")}</section>
@@ -1695,14 +1753,23 @@ function renderComparison() {
   tableRegion.scrollTo(oldScroll[0], oldScroll[1]);
   if ($("#compare-modal").open) enableLocalScroll(tableRegion);
   for (const button of $$("[data-drop]", tableRegion)) button.onclick = () => {
-    compare.delete(button.dataset.drop);
+    const removedId = button.dataset.drop;
+    const oldIndex = list.findIndex((paper) => paper.id === removedId);
+    compare.delete(removedId);
     syncPaperActions();
     renderCompareTray();
-    if (compare.size < 2) $("#compare-modal").close();
-    else {
-      renderComparison();
-      $("[data-drop]", tableRegion)?.focus({ preventScroll: true });
+    if (compare.size < 2) {
+      const trigger = $$(`[data-compare]`).find((item) => item.dataset.compare === removedId && item.getClientRects().length && !item.disabled)
+        || $("#compare-clear-btn");
+      dialogOrigins.set($("#compare-modal"), trigger);
+      $("#compare-modal").close();
+      return;
     }
+    const remaining = [...compare.values()];
+    const nextId = remaining[Math.min(oldIndex, remaining.length - 1)].id;
+    renderComparison();
+    const nextButton = $$(`[data-drop]`, tableRegion).find((item) => item.dataset.drop === nextId && item.getClientRects().length);
+    nextButton?.focus({ preventScroll: true });
   };
 }
 $("#compare-open-btn").onclick = (event) => {
@@ -1791,19 +1858,34 @@ $("#save-search-btn").onclick = () => {
 };
 $("#share-search-btn").onclick = () => {
   closeResultsMenu();
-  const scope = new Set(sharedKeys ? [...sharedKeys].filter((key) => loaded.has(key)) : loaded);
+  const scope = new Set(searchScopeKeys());
   copyText(new URL(stateUrl("search", scope, ""), location.href).href, "已复制检索链接");
 };
 
 let exportSelection;
 function openExport(isList) {
-  const count = isList ? readingList.size : lastPage.total;
-  if (!count) { announce("当前没有可导出的论文。"); return; }
-  if (!isList && (!successfulSearch || staleSearch)) { announce("请先完成当前范围的检索。"); return; }
-  exportSelection = { isList, filters: successfulSearch?.filters, keys: successfulSearch?.keys || [...loaded] };
+  const papers = isList ? [...readingList.values()] : null;
+  const search = successfulSearch;
+  const count = isList ? papers.length : lastPage.total;
+  if (!isList && (!search || !searchScopeComplete(search) || staleSearch)) {
+    const progress = searchProgress(search);
+    announce(progress
+      ? `检索范围尚未完成：已检索 ${progress.searched}/${progress.total} 届${progress.failed ? `，${progress.failed} 届加载失败` : ""}。`
+      : "请先完成当前范围的检索。", "error");
+    return;
+  }
+  if (!count) { announce("当前范围没有匹配结果，无法导出。"); return; }
+  const scopeKeys = isList ? [] : [...search.scopeKeys];
+  const scopeLabel = isList ? "" : `检索范围：${scopeKeys.map((key) => manifestByKey.get(key)).filter(Boolean).map(shardLabel).join("、")}。`;
+  const sortLabel = { relevance: "相关度", "year-desc": "最新优先", "year-asc": "最旧优先", title: "标题 A–Z" }[isList ? "" : search.filters.sort] || "清单顺序";
+  exportSelection = {
+    isList, papers, count, scopeLabel, sortLabel,
+    filters: search ? { ...search.filters } : null,
+    keys: search ? [...search.keys] : [],
+    scopeKeys,
+  };
   $("#export-title").textContent = isList ? "导出阅读清单" : "导出匹配结果";
-  const scopeLabel = isList ? "" : `检索范围：${(successfulSearch?.keys || []).map((key) => manifestByKey.get(key)).filter(Boolean).map(shardLabel).join("、")}。`;
-  $("#export-description").textContent = `导出 ${fmt(count)} 篇论文。${scopeLabel}`;
+  $("#export-description").textContent = `导出 ${fmt(count)} 篇论文。${scopeLabel}排序：${sortLabel}。`;
   openDialog($("#export-dialog"));
 }
 $("#export-results-btn").onclick = () => { closeResultsMenu(); openExport(false); };
@@ -1811,18 +1893,20 @@ $("#export-list-btn").onclick = () => openExport(true);
 $("#export-form").onsubmit = async (event) => {
   event.preventDefault();
   const selection = exportSelection;
+  if (!selection) return;
   const button = $("#export-download");
   const kind = $("#export-kind").value;
   let snapshotOpen = false;
   let snapshotId = null;
   button.disabled = true;
   try {
-    const list = selection.isList ? [...readingList.values()] : null;
+    const list = selection.isList ? selection.papers : null;
     const snapshot = list ? null : await corpus("export-start", selection);
     const count = list ? list.length : snapshot.count;
     snapshotId = snapshot?.id ?? null;
     snapshotOpen = !list;
     if (!count) { announce("当前没有可导出的论文。"); return; }
+    if (count !== selection.count) throw new Error("导出快照与窗口显示的篇数不一致，请重新打开导出窗口。");
     const parts = [];
     if (kind === "json") parts.push("[\n");
     if (kind === "csv") parts.push("id,venue,year,title,authors,track,topic,presentation,url,pdf_url,doi,openreview_id,abstract\n");
@@ -1841,15 +1925,18 @@ $("#export-form").onsubmit = async (event) => {
     const type = { csv: "text/csv;charset=utf-8", json: "application/json", md: "text/markdown;charset=utf-8" }[kind];
     download(`${selection.isList ? "reading-list" : "results"}.${kind}`, parts, type);
   } catch (error) {
-    announce(error.message || "导出失败，请重试。", "error");
+    if (selection === exportSelection && $("#export-dialog").open) announce(error.message || "导出失败，请重试。", "error");
   } finally {
     if (snapshotOpen) await corpus("export-end", { id: snapshotId }).catch(() => {});
-    button.disabled = false;
+    if (selection === exportSelection) button.disabled = false;
   }
 };
 
 function editing(target) {
   return !!target.closest("input, select, textarea, [contenteditable]");
+}
+function pageShortcutTarget(target) {
+  return !editing(target) && !target.closest("button, a, summary, [role='button'], [role='link']");
 }
 document.addEventListener("keydown", (event) => {
   if (event.defaultPrevented || event.isComposing || composing || event.keyCode === 229) return;
@@ -1866,26 +1953,30 @@ document.addEventListener("keydown", (event) => {
     return;
   }
   if (dialogOrigins.size) {
-    if ($("#modal").open && dialogOrigins.size === 1 && !editing(target)) {
-      if (event.key === "ArrowLeft" && !target.closest(".katex, pre, code")) $("#modal-prev").click();
-      if (event.key === "ArrowRight" && !target.closest(".katex, pre, code")) $("#modal-next").click();
+    const readerText = $("#modal").open && !!target.closest(".reader-content") &&
+      !target.closest("a, button, input, select, textarea, summary, pre, code, .katex, [contenteditable]");
+    const unmodified = !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey;
+    if (readerText && dialogOrigins.size === 1 && unmodified) {
+      const button = event.key === "ArrowLeft" ? $("#modal-prev") : event.key === "ArrowRight" ? $("#modal-next") : null;
+      if (button && !button.disabled) { event.preventDefault(); button.click(); }
     }
     return;
   }
   const searchShortcut = key === "k" && (event.ctrlKey || event.metaKey) && !event.altKey;
-  if (searchShortcut || (key === "/" && !editing(target) && !event.ctrlKey && !event.metaKey && !event.altKey)) {
+  const unmodifiedPageKey = pageShortcutTarget(target) && !event.ctrlKey && !event.metaKey && !event.altKey;
+  if (searchShortcut || (key === "/" && unmodifiedPageKey && !event.shiftKey)) {
     event.preventDefault();
     queryField.focus();
     queryField.select();
     return;
   }
   if (editing(target) || event.ctrlKey || event.metaKey || event.altKey) return;
-  if (key === "?") {
+  if (key === "?" && unmodifiedPageKey) {
     event.preventDefault();
     openDialog($("#help-modal"));
     return;
   }
-  if (view !== "search") return;
+  if (view !== "search" || !target.closest("#results .card")) return;
   if (key === "j" || key === "k") {
     if (!lastPage.papers.length) return;
     event.preventDefault();

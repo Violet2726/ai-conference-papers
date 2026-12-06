@@ -69,3 +69,49 @@ def test_snapshot_atomic_failure_and_overlapping_runs(tmp_path):
         with ThreadPoolExecutor(max_workers=2) as pool:
             list(pool.map(lambda revision: updater.build_snapshot(tmp_path, revision), [first, second]))
         assert inspect() in ("Original", "Corrected")
+
+
+def test_sync_skips_same_manifest_digest(tmp_path):
+    root = tmp_path / "web"
+    root.mkdir()
+    revision, digest = "a" * 40, "c" * 64
+    updater.write_data_version(root, revision, digest)
+    before = (root / "data-version.json").read_bytes()
+    with patch.object(updater, "build_snapshot") as build:
+        assert updater.sync_revision(root, "b" * 40, digest) is False
+    build.assert_not_called()
+    assert (root / "data-version.json").read_bytes() == before
+
+
+def test_sync_uses_manifest_digest_even_when_paper_count_is_unchanged(tmp_path):
+    root = tmp_path / "web"
+    root.mkdir()
+    original = json.dumps({"totals":{"papers":1},"record":"before"}, separators=(",", ":")).encode()
+    corrected = json.dumps({"totals":{"papers":1},"record":"after"}, separators=(",", ":")).encode()
+    old_digest = hashlib.sha256(original).hexdigest()
+    new_digest = hashlib.sha256(corrected).hexdigest()
+    updater.write_data_version(root, "a" * 40, old_digest)
+    with patch.object(updater, "build_snapshot") as build:
+        assert updater.sync_revision(root, "b" * 40, new_digest) is True
+    build.assert_called_once_with(root, "b" * 40, new_digest)
+    assert json.loads((root / "data-version.json").read_text()) == {
+        "revision": "b" * 40, "manifest_sha256": new_digest
+    }
+
+
+def test_sync_failure_preserves_previous_pin_and_manifest(tmp_path):
+    root = tmp_path / "web"
+    root.mkdir()
+    old_digest = "c" * 64
+    updater.write_data_version(root, "a" * 40, old_digest)
+    assets = root / "assets"
+    assets.mkdir()
+    previous_manifest = b'{"totals":{"papers":1},"complete":true}'
+    (assets / "manifest.json").write_bytes(previous_manifest)
+    with patch.object(updater, "build_snapshot", side_effect=OSError("interrupted shard download")):
+        with pytest.raises(OSError):
+            updater.sync_revision(root, "b" * 40, "d" * 64)
+    assert json.loads((root / "data-version.json").read_text()) == {
+        "revision": "a" * 40, "manifest_sha256": old_digest
+    }
+    assert (assets / "manifest.json").read_bytes() == previous_manifest
