@@ -19,6 +19,7 @@ MANIFEST = json.loads((ROOT / "assets/manifest.json").read_text(encoding="utf-8"
 ENTRY = max((item for item in MANIFEST["files"] if item["venue"] == MANIFEST["venues"][0]), key=lambda item: item["year"])
 KEY = ENTRY["path"][7:-6]
 SHARD_COUNT = ENTRY["papers"]
+EDITION_COUNT = len(MANIFEST["files"])
 ROWS = json.loads(gzip.decompress((ROOT / "assets/data" / (KEY + "." + ENTRY["hash"] + ".json.gz")).read_bytes()))
 
 def validate_corpus():
@@ -215,7 +216,7 @@ def workbench(browser, url, supports_clipboard):
         assert name == "reading-list." + kind and snippet in content
     page.reload()
     expect(page.locator("#reading-list .card")).to_have_count(1)
-    expect(page.locator("#scope")).to_contain_text(f"{SHARD_COUNT:,}")
+    expect(page.locator("#scope")).to_have_text(f"已载入 1/{EDITION_COUNT} 届")
     page.locator("#clear-list-btn").click()
     page.locator("#clear-list-dialog [data-close]").last.click()
     expect(page.locator("#reading-list .card")).to_have_count(1)
@@ -286,7 +287,7 @@ def failure_cases(browser, url):
         page.keyboard.press("Escape")
     page.locator("#start-panel [data-open-scope]").click()
     page.locator("#retry-load-btn").click()
-    expect(page.locator("#scope")).to_contain_text(f"{SHARD_COUNT:,}")
+    expect(page.locator("#scope")).to_have_text(f"已载入 1/{EDITION_COUNT} 届")
     context.close()
 
     context = browser.new_context()
@@ -373,8 +374,14 @@ def export_and_tabs(browser, url):
     first.wait_for_function("() => !!window.releaseListLock")
     first.locator("#results [data-list]").first.click()
     second.locator(f'#results [data-list="{ids[1]}"]').click()
+    first.wait_for_function("() => navigator.locks.query().then(({pending}) => pending.filter(lock => lock.name === 'acp-reading-list-v1').length >= 2)")
     first.evaluate("releaseListLock()")
-    first.wait_for_function("(ids) => ids.every(id => JSON.parse(localStorage.getItem('acp-reading-list-v1') || '[]').some(p => p.id === id))", arg=ids)
+    try:
+        first.wait_for_function("(ids) => ids.every(id => JSON.parse(localStorage.getItem('acp-reading-list-v1') || '[]').some(p => p.id === id))", arg=ids)
+    except Exception:
+        print("Cross-tab list state", first.evaluate("() => ({ids:[...readingList.keys()],raw:localStorage.getItem('acp-reading-list-v1')})"),
+              second.evaluate("() => ({ids:[...readingList.keys()],raw:localStorage.getItem('acp-reading-list-v1')})"), ids, flush=True)
+        raise
     for kind in ("json", "csv", "bib", "ris", "md"):
         first.locator("#results-menu summary").click()
         first.locator("#export-results-btn").click()
@@ -452,7 +459,7 @@ def storage_and_math_fallback(browser, url):
     expect(page.locator("#modal-body .citation pre").first).to_contain_text(saved["title"])
     page.keyboard.press("Escape")
     expect(page.locator("#reading-summary")).to_contain_text("部分本机数据格式异常")
-    expect(page.locator("#scope")).to_contain_text(f"{SHARD_COUNT:,}")
+    expect(page.locator("#scope")).to_have_text(f"已载入 1/{EDITION_COUNT} 届")
     page.locator("#search-history").click()
     expect(page.locator("#search-dropdown")).to_contain_text("diffusion")
     expect(page.locator("#search-dropdown")).to_contain_text("agent*")

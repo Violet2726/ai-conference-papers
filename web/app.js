@@ -128,9 +128,12 @@ $$("dialog").forEach((dialog) => {
       document.body.append(toast);
     }
     const focus = document.activeElement;
-    if (focus && focus !== document.body && focus !== origin && !dialog.contains(focus)) return;
+    const nativeFallback = focus === $("#main");
+    if (focus && focus !== document.body && !nativeFallback && focus !== origin && !dialog.contains(focus)) return;
     requestAnimationFrame(() => {
       if (dialogOrigins.size) return;
+      const current = document.activeElement;
+      if (current && current !== document.body && current !== $("#main") && current !== origin && !dialog.contains(current)) return;
       if (origin?.isConnected && origin.getClientRects().length && !origin.disabled) origin.focus({ preventScroll: true });
       else $(`#${view}-title`)?.focus({ preventScroll: true });
     });
@@ -157,6 +160,7 @@ function connectCorpus() {
   worker.addEventListener("error", (event) => {
     event.preventDefault();
     failed = true;
+    if (ready) corpusInstanceFailed = true;
     worker.terminate();
     for (const request of pending.values()) {
       if (!ready) fallback(request.action, request.payload).then(request.resolve, request.reject);
@@ -223,6 +227,7 @@ const loaded = new Set();
 const failedLoads = new Map();
 let stats = { total: 0, facets: {}, counts: {} };
 let batch = null, running = false, loadMessage = "";
+let corpusInstanceFailed = false;
 const searchKeys = () => sharedKeys ? [...sharedKeys] : null;
 function scopedCount() {
   return sharedKeys ? [...sharedKeys].reduce((total, key) => total + (stats.counts[key] || 0), 0) : stats.total;
@@ -319,21 +324,34 @@ for (const container of $$(".range-fields")) {
 }
 function activateRange(entry, start = false, browse = false) {
   const loadedEntry = loaded.has(entry.key);
+  if (start && queryField.value !== state.q) {
+    state.q = queryField.value;
+    selectQuery(state.q);
+  }
+  if (start && state.q.trim()) pendingRecent = state.q;
+  const firstSelection = !scopedCount() && loaded.size === 0 && !sharedKeys;
   if (browse || loadedEntry) {
     state.venue = entry.venue;
     state.year = String(entry.year);
     state.page = 1;
     syncFilterControls();
+  } else if (start || firstSelection) {
+    state.page = 1;
   }
-  const expandedScope = sharedKeys && !sharedKeys.has(entry.key);
+  const replacesScope = start || browse || firstSelection;
+  const expandedScope = !replacesScope && sharedKeys && !sharedKeys.has(entry.key);
+  if (replacesScope) sharedKeys = new Set([entry.key]);
   if (expandedScope) sharedKeys.add(entry.key);
-  if (start || browse || loadedEntry) setView("search", { push: browse || loadedEntry || expandedScope, focus: browse || loadedEntry });
+  if (start || browse || loadedEntry || firstSelection) {
+    setView("search", { push: replacesScope || loadedEntry || expandedScope, focus: browse || loadedEntry });
+  }
   else if (expandedScope) syncUrl("push");
   if (!loadedEntry) startBatch([entry.key], "加载所选范围");
   else {
     if ($("#scope-dialog").open) $("#scope-dialog").close();
     requestSearch({ reset: false });
   }
+  if (expandedScope) updateScope();
 }
 function rangePrompt(event) {
   const dialog = $("#scope-dialog");
@@ -420,6 +438,7 @@ $("#load-all-btn").onclick = () => {
   if (sharedKeys) sharedKeys = null;
   syncUrl("replace");
   startBatch(manifestEntries.map((entry) => entry.key), "加载全库");
+  updateScope();
 };
 $("#pause-btn").onclick = () => {
   if (!batch) return;
@@ -485,10 +504,27 @@ function renderLoadedEntries() {
 function updateScope() {
   const total = scopedCount();
   const focusStart = total > 0 && $("#start-panel").contains(document.activeElement);
-  $("#scope").textContent = stats.total ? `已加载 ${fmt(stats.total)} 篇` : "尚未加载论文";
+  $("#scope").textContent = !manifest || !loaded.size ? "尚未加载论文" : loaded.size === manifestEntries.length
+    ? `全库 ${manifestEntries.length} 届` : `已载入 ${loaded.size}/${manifestEntries.length} 届`;
   $("#rail-scope-note").textContent = manifest ? `全库 ${fmt(manifest.totals.papers)} 篇 · ${loaded.size}/${manifestEntries.length} 个会议年份` : "按会议和年份加载";
   const names = sharedKeys ? [...sharedKeys].map((key) => manifestByKey.get(key)).filter(Boolean).map(shardLabel) : [];
-  $("#result-scope").textContent = sharedKeys ? `当前检索范围 · ${names.length <= 2 ? names.join("、") : names.length + " 个会议年份"} · ${fmt(total)} 篇` : `当前检索范围 · 全部已加载 · ${fmt(total)} 篇`;
+  const rangeName = sharedKeys ? names.length <= 2 ? names.join("、") : `${names.length} 个会议年份` : "全部已加载";
+  const rangeLong = `当前检索范围 · ${rangeName} · ${fmt(total)} 篇`;
+  $("#result-scope").textContent = narrow.matches ? `范围 · ${rangeName} · ${fmt(total)} 篇` : rangeLong;
+  $("#result-scope").parentElement.setAttribute("aria-label", rangeLong);
+  if (batch && successfulSearch && lastPage.total) {
+    const pendingKeys = new Set(sharedKeys || [...loaded, ...batch.keys]);
+    const sameView = JSON.stringify([successfulSearch.filters, successfulSearch.page, successfulSearch.per]) ===
+      JSON.stringify([queryState(), lastPage.page, state.per]);
+    const expands = successfulSearch.keys.length < pendingKeys.size && successfulSearch.keys.every((key) => pendingKeys.has(key));
+    if (sameView && expands) {
+      staleSearch = { filters: successfulSearch.filters, keys: successfulSearch.keys, page: successfulSearch.page, per: successfulSearch.per };
+      $("#result-stale").textContent = `当前列表仍属于 ${staleSearch.keys.map((key) => shardLabel(manifestByKey.get(key))).join("、")}；正在加载更大范围。`;
+      $("#result-stale").hidden = false;
+      $("#export-results-btn").disabled = true;
+      $$("#pager-top button, #pager-bottom button").forEach((button) => { button.disabled = true; });
+    }
+  }
   $("#search-all-loaded").hidden = !sharedKeys;
   $("#welcome").classList.toggle("compact", total > 0);
   $("#start-panel").hidden = total > 0;
@@ -701,10 +737,26 @@ $("#filter-dialog").addEventListener("close", () => {
   drawerVersion++;
   syncFilterControls();
   updateFiltersVisibility();
-  requestAnimationFrame(() => $("#filter-btn").focus({ preventScroll: true }));
 });
 narrow.addEventListener("change", placeFilters);
 placeFilters();
+function placePerPageControl() {
+  const field = $("#per-page-field");
+  const menu = $("#results-menu .popover");
+  if (narrow.matches) menu.prepend(field);
+  else $(".result-controls").insertBefore(field, $("#results-menu"));
+}
+function placeRangeAction() {
+  const action = $("#search-all-loaded");
+  const menu = $("#results-menu .popover");
+  if (narrow.matches) menu.append(action);
+  else $(".result-summary").insertBefore(action, $("#retry-search"));
+}
+narrow.addEventListener("change", placePerPageControl);
+narrow.addEventListener("change", placeRangeAction);
+narrow.addEventListener("change", updateScope);
+placePerPageControl();
+placeRangeAction();
 if (window.visualViewport) {
   const updateViewport = () => document.documentElement.style.setProperty("--viewport-height", `${visualViewport.height}px`);
   window.visualViewport.addEventListener("resize", updateViewport);
@@ -747,8 +799,22 @@ function stateUrl(nextView = view, scope = sharedKeys, hash = location.hash) {
   const search = params.toString();
   return location.pathname + (search ? "?" + search : "") + hash;
 }
+function syncViewLinks() {
+  for (const link of $$("[data-view]")) link.href = stateUrl(link.dataset.view, sharedKeys, "");
+}
+function syncDocumentTitle() {
+  const appName = "AI Conference Papers";
+  if (readerId !== null) {
+    const paper = readerSeed || readingList.get(readerId) || lastPage.papers.find((item) => item.id === readerId);
+    document.title = `${paper?.title || "打开论文"} · ${appName}`;
+  } else {
+    const label = view === "browse" ? "会议浏览" : view === "list" ? "阅读清单" : "论文检索";
+    document.title = `${label} · ${appName}`;
+  }
+}
 function syncUrl(mode) {
   const url = stateUrl();
+  syncViewLinks();
   if (url === location.pathname + location.search + location.hash) return;
   history[mode === "push" ? "pushState" : "replaceState"](mode === "push" ? null : history.state, "", url);
 }
@@ -759,8 +825,8 @@ function setView(next, { push = false, focus = false } = {}) {
   for (const link of $$("[data-view]")) {
     if (link.closest("nav") && link.dataset.view === next) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
-    link.href = stateUrl(link.dataset.view, sharedKeys, "");
   }
+  syncViewLinks();
   if (push) {
     previewEntry = false;
     syncUrl("push");
@@ -768,6 +834,7 @@ function setView(next, { push = false, focus = false } = {}) {
   updateFiltersVisibility();
   if (next === "list") renderReadingList();
   if (next === "search") enableLocalScroll($("#results"));
+  syncDocumentTitle();
   if (focus && changed) {
     $(`#${next}-title`)?.focus({ preventScroll: true });
     window.scrollTo({ top: 0, behavior: "instant" });
@@ -859,6 +926,8 @@ async function requestSearch({ reset = true, url = null, preserveFocus = true } 
     successfulSearch = null;
     lastPage = { page: 1, total: 0, papers: [], q: state.q };
     lastRendered = "";
+    staleSearch = null;
+    $("#result-stale").hidden = true;
     $("#results").replaceChildren();
     $("#results").removeAttribute("aria-busy");
     $("#result-pending").hidden = true;
@@ -869,12 +938,25 @@ async function requestSearch({ reset = true, url = null, preserveFocus = true } 
   const capture = { filters: queryState(), keys: searchKeys() || [...loaded], page: state.page, per: state.per };
   const changed = !successfulSearch || JSON.stringify([capture.filters, capture.keys, capture.page, capture.per]) !== JSON.stringify([successfulSearch.filters, successfulSearch.keys, successfulSearch.page, successfulSearch.per]);
   if (changed) {
+    const prior = staleSearch || successfulSearch;
+    const sameView = prior && JSON.stringify([capture.filters, capture.page, capture.per]) === JSON.stringify([prior.filters, prior.page, prior.per]);
+    const expandedRange = sameView && prior.keys.length < capture.keys.length && prior.keys.every((key) => capture.keys.includes(key));
+    if (expandedRange) staleSearch = { filters: prior.filters, keys: prior.keys, page: prior.page, per: prior.per };
+    else staleSearch = null;
     successfulSearch = null;
-    lastPage = { page: 1, total: 0, papers: [], q: capture.filters.q };
-    lastRendered = "";
-    $("#results").replaceChildren();
-    $("#pager-top").hidden = $("#pager-bottom").hidden = true;
-    $("#result-count").textContent = "正在检索…";
+    if (staleSearch) {
+      $("#result-count").textContent = "正在扩大检索范围…";
+      $("#result-stale").textContent = `仍显示此前在 ${staleSearch.keys.map((key) => shardLabel(manifestByKey.get(key))).join("、")} 检索到的 ${fmt(lastPage.total)} 篇结果。`;
+      $("#result-stale").hidden = false;
+      $$("#pager-top button, #pager-bottom button").forEach((button) => { button.disabled = true; });
+    } else {
+      lastPage = { page: 1, total: 0, papers: [], q: capture.filters.q };
+      lastRendered = "";
+      $("#results").replaceChildren();
+      $("#pager-top").hidden = $("#pager-bottom").hidden = true;
+      $("#result-count").textContent = "正在检索…";
+      $("#result-stale").hidden = true;
+    }
   }
   $("#retry-search").hidden = true;
   $("#results").setAttribute("aria-busy", "true");
@@ -893,20 +975,32 @@ async function requestSearch({ reset = true, url = null, preserveFocus = true } 
     }
     lastPage = { ...result, q: capture.filters.q };
     successfulSearch = { ...capture, page: result.page };
+    failedSearchCapture = null;
+    staleSearch = null;
+    $("#result-stale").hidden = true;
+    $("#result-count").textContent = "";
     renderResults(capture.per);
-    if (preserveFocus && previousResult && !previousResult.isConnected && document.activeElement === document.body && view === "search") {
+    if (preserveFocus && previousResult && !previousResult.isConnected &&
+        (document.activeElement === document.body || document.activeElement === $("#main")) && view === "search") {
       const row = $$("#results .card").find((card) => card.dataset.id === previousResult.dataset.id);
       (row?.querySelector("[data-detail]") || $("#search-title")).focus({ preventScroll: true });
     }
   } catch (error) {
     if (version === searchVersion) {
+      failedSearchCapture = capture;
       successfulSearch = null;
-      lastPage = { page: 1, total: 0, papers: [], q: capture.filters.q };
-      lastRendered = "";
-      $("#results").replaceChildren();
-      $("#pager-top").hidden = $("#pager-bottom").hidden = true;
-      $("#result-count").textContent = "检索失败，请重试。";
+      if (staleSearch) {
+        $("#result-count").textContent = "扩大范围检索失败。";
+        $("#result-stale").textContent += " 扩大范围检索失败，当前结果仍属于上述范围。";
+      } else {
+        lastPage = { page: 1, total: 0, papers: [], q: capture.filters.q };
+        lastRendered = "";
+        $("#results").replaceChildren();
+        $("#pager-top").hidden = $("#pager-bottom").hidden = true;
+        $("#result-count").textContent = "检索失败，请重试。";
+      }
       $("#retry-search").hidden = false;
+      $("#retry-search").textContent = corpusInstanceFailed ? "重新加载并恢复检索" : "重试检索";
       announce("检索失败，请重试。", "error");
     }
   } finally {
@@ -919,8 +1013,19 @@ async function requestSearch({ reset = true, url = null, preserveFocus = true } 
     }
   }
 }
-$("#retry-search").onclick = () => requestSearch({ reset: false });
+let staleSearch = null, failedSearchCapture = null;
+$("#retry-search").onclick = () => {
+  if (corpusInstanceFailed && failedSearchCapture) {
+    const url = stateUrl("search", new Set(failedSearchCapture.keys), "");
+    history.replaceState(null, "", url);
+    announce("检索进程已退出，正在重新加载并恢复此范围。", "error");
+    location.reload();
+    return;
+  }
+  requestSearch({ reset: false });
+};
 $("#search-all-loaded").onclick = () => {
+  closeResultsMenu();
   sharedKeys = null;
   updateScope();
   requestSearch({ url: "push" });
@@ -932,11 +1037,11 @@ function renderResults(per) {
     ? `${fmt(total)} 篇结果 · 显示 ${fmt(start + 1)}–${fmt(Math.min(start + per, total))}`
     : "0 篇结果";
   const signature = JSON.stringify([page, per, total, q, papers.map((paper) => paper.id)]);
+  renderPager($("#pager-top"), per);
+  renderPager($("#pager-bottom"), per);
   if (signature === lastRendered && total) return;
   lastRendered = signature;
   keyboardIndex = -1;
-  renderPager($("#pager-top"), per);
-  renderPager($("#pager-bottom"), per);
   if (total) {
     $("#results").replaceChildren(...papers.map((paper) => paperCard(paper, q)));
     enableLocalScroll($("#results"));
@@ -952,8 +1057,9 @@ function renderPager(element, per) {
     state.page = value;
     previewEntry = false;
     requestSearch({ reset: false, url: "push", preserveFocus: false }).then(() => {
-      $("#pager-top").querySelector("[aria-current=page]")?.focus({ preventScroll: true });
-      scrollToView($("#result-toolbar"));
+      const pager = narrow.matches ? $("#pager-bottom") : $("#pager-top");
+      pager.querySelector("[aria-current=page]")?.focus({ preventScroll: true });
+      scrollToView(narrow.matches ? $("#results") : $("#result-toolbar"));
     });
   }
   const prev = makeButton("上一页", () => switchPage(page - 1));
@@ -1104,10 +1210,12 @@ function previewQuery() {
   if (composing) return;
   queryTimer = setTimeout(() => {
     const next = queryField.value;
-    if (view !== "search" || (!scopedCount() && !batch) || next === state.q) return;
+    if (view !== "search" || next === state.q) return;
     state.q = next;
     if (pendingRecent !== next) pendingRecent = "";
-    requestSearch({ url: previewEntry ? "replace" : "push" });
+    const url = previewEntry ? "replace" : "push";
+    if (!scopedCount() && !batch) syncUrl(url);
+    else requestSearch({ url });
     previewEntry = true;
   }, 250);
 }
@@ -1125,7 +1233,11 @@ function submitQuery(value) {
   if (state.q.trim()) addRecent();
   if (state.q.trim() && !scopedCount() && !batch) rangePrompt();
 }
-$("#search-form").onsubmit = (event) => { event.preventDefault(); submitQuery(queryField.value); };
+$("#search-form").onsubmit = (event) => {
+  if (composing || event.isComposing) { event.preventDefault(); return; }
+  event.preventDefault();
+  submitQuery(queryField.value);
+};
 queryField.addEventListener("compositionstart", () => { composing = true; clearTimeout(queryTimer); closeHistory(); });
 queryField.addEventListener("compositionend", () => { composing = false; previewQuery(); });
 queryField.addEventListener("input", (event) => {
@@ -1398,13 +1510,14 @@ function syncReaderFromHash() {
 }
 function openReader(id, { from = readerFrom, seed = null, sync = true, origin } = {}) {
   const dialog = $("#modal");
-  if (!dialog.open) readerSearch = successfulSearch;
+  if (!dialog.open) readerSearch = successfulSearch || staleSearch;
   if (sync) history[dialog.open ? "replaceState" : "pushState"](
     { acpReader: true }, "", stateUrl(view, sharedKeys, "#paper=" + encodeURIComponent(id))
   );
   readerFrom = from;
   readerId = id;
   readerSeed = seed;
+  syncDocumentTitle();
   readerNeighbors = {};
   $("#modal-prev").disabled = true;
   $("#modal-next").disabled = true;
@@ -1421,6 +1534,7 @@ $("#modal").addEventListener("close", () => {
   readerSeed = null;
   readerSearch = null;
   readerNeighbors = {};
+  syncDocumentTitle();
   if (paperHash() === null) return;
   if (history.state?.acpReader) {
     pendingReaderClose = stateUrl(view, sharedKeys, "");
@@ -1472,6 +1586,7 @@ function showMissingReader(id, engineError = "") {
 }
 function renderReader({ paper, position, length, previous, next, related }) {
   readerNeighbors = { previous, next };
+  document.title = `${paper.title} · AI Conference Papers`;
   $("#modal-prev").disabled = !previous;
   $("#modal-next").disabled = !next;
   $("#reader-context").textContent = position >= 0 ? `第 ${fmt(position + 1)} / ${fmt(length)} 篇` : "论文详情";
@@ -1684,10 +1799,11 @@ let exportSelection;
 function openExport(isList) {
   const count = isList ? readingList.size : lastPage.total;
   if (!count) { announce("当前没有可导出的论文。"); return; }
-  if (!isList && !successfulSearch) { announce("请先完成检索。"); return; }
+  if (!isList && (!successfulSearch || staleSearch)) { announce("请先完成当前范围的检索。"); return; }
   exportSelection = { isList, filters: successfulSearch?.filters, keys: successfulSearch?.keys || [...loaded] };
   $("#export-title").textContent = isList ? "导出阅读清单" : "导出匹配结果";
-  $("#export-description").textContent = `导出 ${fmt(count)} 篇论文。`;
+  const scopeLabel = isList ? "" : `检索范围：${(successfulSearch?.keys || []).map((key) => manifestByKey.get(key)).filter(Boolean).map(shardLabel).join("、")}。`;
+  $("#export-description").textContent = `导出 ${fmt(count)} 篇论文。${scopeLabel}`;
   openDialog($("#export-dialog"));
 }
 $("#export-results-btn").onclick = () => { closeResultsMenu(); openExport(false); };

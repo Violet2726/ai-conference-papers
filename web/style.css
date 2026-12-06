@@ -227,6 +227,8 @@ summary::-webkit-details-marker { display: none; }
 .menu-panel { position: absolute; inset-inline-end: 0; inset-block-start: calc(100% + .25rem); min-width: 10rem; padding: var(--s1); }
 .menu-panel :is(button, a) { display: flex; justify-content: flex-start; align-items: center; border: 0; border-radius: var(--r-xs); min-height: 2.5rem; padding: var(--s2); background: none; color: var(--text); font: inherit; font-size: var(--sm); width: 100%; text-align: start; white-space: nowrap; }
 .menu-panel :is(button, a):hover { background: var(--hover); }
+.menu-panel .inline-field { justify-content: space-between; min-height: 2.75rem; padding: 0 var(--s2); color: var(--muted); }
+.menu-panel .inline-field select { color: var(--text); }
 .result-navigation { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0 var(--s3); }
 .active-chips { display: flex; flex-wrap: wrap; gap: var(--s2); padding-block: var(--s3); min-width: 0; }
 .result-navigation .pager { margin-inline-start: auto; }
@@ -437,6 +439,13 @@ summary::-webkit-details-marker { display: none; }
   .result-controls label { gap: var(--s1); }
   .result-controls select { max-width: 6rem; padding-inline: .3rem; }
   .result-controls > .action-menu { margin-inline-start: auto; }
+  .result-navigation #pager-top { display: none; }
+  .result-toolbar { gap: var(--s1) var(--s2); padding-block: var(--s2); }
+  .result-summary { display: grid; grid-template-columns: max-content minmax(0, 1fr); align-items: center; gap: 0 var(--s2); }
+  #result-count { white-space: nowrap; }
+  .result-scope { justify-self: end; max-width: 100%; white-space: nowrap; }
+  #result-stale, #retry-search { grid-column: 1 / -1; }
+  .menu-panel { max-width: calc(100vw - 2 * var(--page-pad)); }
   .paper-abstract:not(.expanded) { -webkit-line-clamp: 3; }
   .paper-tools { margin-inline-start: 0; }
   .paper-tools .icon-btn { width: 2.75rem; }
@@ -458,6 +467,8 @@ summary::-webkit-details-marker { display: none; }
   .workspace-nav .icon { width: 1rem; }
   .brand { gap: var(--s1); font-size: var(--xs); }
   .top-tools .icon-btn { width: 2.5rem; }
+  .result-summary { grid-template-columns: minmax(0, 1fr); }
+  .result-scope { justify-self: start; white-space: normal; }
   .inline-field { font-size: var(--xs); }
   .result-controls :is(.btn, select, .icon-btn) { font-size: var(--xs); }
   .pager .btn { padding-inline: var(--s1); }
