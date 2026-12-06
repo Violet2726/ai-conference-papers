@@ -2,13 +2,29 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, frontend]
   pull_request:
 
 permissions:
   contents: read
 
 jobs:
+  frontend:
+    if: github.ref == 'refs/heads/frontend' || (github.event_name == 'pull_request' && github.base_ref == 'frontend')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: python -m pip install pytest playwright==1.65.3 bibtexparser==2.1.0
+      - run: python -m playwright install --with-deps chromium
+      - run: python -m pytest -q tests/test_web_update.py
+      - name: Run frontend fixture checks
+        run: |
+          python -m http.server 8765 --bind 127.0.0.1 --directory web &
+          for attempt in $(seq 1 30); do curl -fsS http://127.0.0.1:8765/ >/dev/null && break; sleep 1; done
+          python web/tools/check_fixture.py
   check:
     runs-on: ubuntu-latest
     strategy:

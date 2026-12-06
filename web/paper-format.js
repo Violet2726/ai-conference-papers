@@ -164,17 +164,18 @@ function highlight(text, query) {
     highlightParts = parseSearchQuery(query);
   }
   const ranges = [];
-  for (const { phrase, text: part } of highlightParts) {
-    if (!phrase) continue;
-    const expression = new RegExp(part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi");
-    for (const match of text.matchAll(expression)) ranges.push([match.index, match.index + match[0].length]);
-  }
-  const terms = highlightParts.filter((part) => !part.phrase && part.text);
-  if (terms.length) {
-    for (const token of text.matchAll(/[a-z0-9]+/gi)) {
-      const stem = stemSearchWord(token[0].toLowerCase());
-      if (terms.some((part) => part.prefix ? stem.startsWith(part.text) : stem === part.text)) {
-        ranges.push([token.index, token.index + token[0].length]);
+  const tokens = searchTokens(text, true);
+  const words = tokens.map((token) => token.text);
+  for (const part of highlightParts) {
+    if (part.phrase) {
+      for (let i = 0; i < tokens.length; i++) {
+        if (part.words.every((word, offset) => words[i + offset] === word)) {
+          ranges.push([tokens[i].start, tokens[i + part.words.length - 1].end]);
+        }
+      }
+    } else {
+      for (const token of tokens) {
+        if (matchTokenPart([token.text], part)) ranges.push([token.start, token.end]);
       }
     }
   }
@@ -247,12 +248,29 @@ function cleanLatex(s) {
   for (const [c, ph] of Object.entries(LATEX_ESC)) out = out.split(ph).join(c);
   return out.replace(/\s+/g, " ").trim();
 }
+function bibtexText(value) {
+  const text = String(value);
+  let output = "", slashes = 0, math = false, environments = 0, index = 0;
+  for (const character of text) {
+    const escaped = slashes % 2 === 1;
+    if (character === "\\" && !escaped) {
+      const environment = /^\\(begin|end)\{(?:aligned|align|equation|gather|multline|matrix|pmatrix|bmatrix|cases)\*?\}/.exec(text.slice(index));
+      if (environment) environments = Math.max(0, environments + (environment[1] === "begin" ? 1 : -1));
+    }
+    if (character === "$" && !escaped) math = !math;
+    if (escaped && (character === "(" || character === "[")) math = true;
+    if (escaped && (character === ")" || character === "]")) math = false;
+    if (!escaped && ("%#".includes(character) || (!math && !environments && "&_".includes(character)))) output += "\\";
+    output += character;
+    slashes = character === "\\" ? slashes + 1 : 0;
+    index += character.length;
+  }
+  return output;
+}
 function bibtex(p) {
-  const first = (p.authors[0] || "Unknown").trim().split(/\s+/).pop().replace(/[^A-Za-z]/g, "") || "unknown";
-  // the key uses the cleaned title: the raw title may start with a LaTeX command
-  // (e.g. \texttt{FEROM}) whose command name would otherwise leak into the key
-  const word = (cleanLatex(p.title || "paper")).split(/[^A-Za-z0-9]+/).filter(Boolean)[0] || "paper";
-  const lines = [`@inproceedings{${(first + p.year + word).toLowerCase()},`, `  title = {${p.title}},`, `  author = {${p.authors.join(" and ")}},`, `  booktitle = {Proceedings of ${p.venue} ${p.year}},`, `  year = {${p.year}},`];
+  // UTF-8 bytes encoded as lowercase hex retain every byte and case distinction.
+  const key = "p" + [...new TextEncoder().encode(p.id)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  const lines = [`@inproceedings{${key},`, `  title = {${bibtexText(p.title)}},`, `  author = {${p.authors.map(bibtexText).join(" and ")}},`, `  booktitle = {Proceedings of ${bibtexText(p.venue)} ${p.year}},`, `  year = {${p.year}},`];
   if (p.url) lines.push(`  url = {${p.url}},`);
   if (p.doi) lines.push(`  doi = {${p.doi}},`);
   lines.push("}");

@@ -1,15 +1,16 @@
 name: sync-from-main
 
-# main 加数据后前端自动同步：每天检查一次 main 的 manifest，
-# 变了才提交一个 data-version.json 的更新，触发 Vercel 重新部署，
-# 部署时构建脚本从 main 拉最新数据。main 不需要为这个分支改任何东西。
 on:
   schedule:
-    - cron: "0 18 * * *"  # 每天 02:00 CST
+    - cron: "0 18 * * *"
   workflow_dispatch:
 
 permissions:
   contents: write
+
+concurrency:
+  group: sync-frontend-data
+  cancel-in-progress: false
 
 jobs:
   check:
@@ -18,22 +19,36 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: frontend
-      - name: check main manifest
+      - name: Compare the upstream manifest
         id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          curl -fsSL https://raw.githubusercontent.com/Violet2726/ai-conference-papers/main/data/manifest.json -o /tmp/main-manifest.json
           python3 - <<'PY'
+          import hashlib
           import json
-          main = json.load(open('/tmp/main-manifest.json'))
-          cur = json.load(open('web/data-version.json'))
-          changed = (main['updated'] != cur['updated'] or main['totals']['papers'] != cur['papers'])
-          print(f"main updated={main['updated']} papers={main['totals']['papers']} changed={changed}")
-          open('/tmp/changed.txt', 'w').write('true' if changed else 'false')
+          import os
+          import urllib.request
+
+          headers = {"User-Agent": "confpapers-frontend", "Authorization": "Bearer " + os.environ["GH_TOKEN"]}
+          def get(url):
+              with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=120) as response:
+                  return response.read()
+
+          revision = json.loads(get("https://api.github.com/repos/Violet2726/ai-conference-papers/commits/main"))["sha"]
+          manifest = get(f"https://raw.githubusercontent.com/Violet2726/ai-conference-papers/{revision}/data/manifest.json")
+          digest = hashlib.sha256(manifest).hexdigest()
+          with open("web/data-version.json", encoding="utf-8") as source:
+              previous = json.load(source)
+          changed = previous["manifest_sha256"] != digest
           if changed:
-              json.dump({"updated": main['updated'], "papers": main['totals']['papers']}, open('web/data-version.json', 'w'), indent=2)
+              with open("web/data-version.json", "w", encoding="utf-8") as output:
+                  json.dump({"revision": revision, "manifest_sha256": digest}, output, indent=2)
+                  output.write("\n")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              output.write(f"changed={str(changed).lower()}\n")
           PY
-          echo "changed=$(cat /tmp/changed.txt)" >> "$GITHUB_OUTPUT"
-      - name: commit sync stamp
+      - name: Commit sync stamp
         if: steps.check.outputs.changed == 'true'
         run: |
           git config user.name "github-actions[bot]"

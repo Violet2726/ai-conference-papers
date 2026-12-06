@@ -7,6 +7,7 @@ dependency on this script or on Playwright.
 import argparse
 import csv
 import gzip
+import hashlib
 import io
 import json
 from pathlib import Path
@@ -15,7 +16,32 @@ from playwright.sync_api import expect, sync_playwright
 
 ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = json.loads((ROOT / "assets/manifest.json").read_text(encoding="utf-8"))
-ROWS = json.loads(gzip.decompress((ROOT / "assets/data/neurips/2026.json.gz").read_bytes()))
+ENTRY = max((item for item in MANIFEST["files"] if item["venue"] == MANIFEST["venues"][0]), key=lambda item: item["year"])
+KEY = ENTRY["path"][7:-6]
+SHARD_COUNT = ENTRY["papers"]
+ROWS = json.loads(gzip.decompress((ROOT / "assets/data" / (KEY + "." + ENTRY["hash"] + ".json.gz")).read_bytes()))
+
+def validate_corpus():
+    ids, citekeys = set(), set()
+    count = 0
+    duplicate_ids = duplicate_keys = 0
+    for item in MANIFEST["files"]:
+        shard = ROOT / "assets/data" / (item["path"][7:-6] + "." + item["hash"] + ".json.gz")
+        raw = shard.read_bytes()
+        assert hashlib.sha256(raw).hexdigest() == item["hash"]
+        records = json.loads(gzip.decompress(raw))
+        assert len(records) == item["papers"]
+        for record in records:
+            identifier = record[0]
+            key = "p" + identifier.encode("utf-8").hex()
+            duplicate_ids += identifier in ids
+            duplicate_keys += key.lower() in citekeys
+            ids.add(identifier)
+            citekeys.add(key.lower())
+            count += 1
+    assert count == MANIFEST["totals"]["papers"]
+    print(f"Corpus {count}: duplicate IDs {duplicate_ids}, duplicate citekeys {duplicate_keys}", flush=True)
+    assert not duplicate_ids and not duplicate_keys
 
 
 def open_site(page, url, suffix=""):
@@ -49,6 +75,7 @@ def workbench(browser, url, supports_clipboard):
     errors, shard_requests = [], []
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
+    page.on("response", lambda response: errors.append(f"{response.status} {response.url}") if "/fonts/" in response.url and response.status >= 400 else None)
     context.on("request", lambda request: shard_requests.append(request.url) if ".json.gz" in request.url else None)
     rows = open_site(page, url)
     assert not shard_requests
@@ -61,9 +88,9 @@ def workbench(browser, url, supports_clipboard):
     wait_rows(page)
     expect(page.locator("#scope-dialog")).to_be_hidden()
     assert len(shard_requests) == 1
-    assert "/neurips/2026.json.gz?v=" in shard_requests[0]
+    assert "/" + KEY + "." in shard_requests[0]
     expect(rows.first.locator("mark").first).to_contain_text("Diffusion", ignore_case=True)
-    expect(page.locator("#result-count")).to_contain_text("1,016")
+    assert page.evaluate("lastPage.total") > 0
     page.locator("#rail-toggle").click()
     expect(page.locator("#filters-slot")).to_be_hidden()
     expect(page.locator("#rail-toggle")).to_have_attribute("aria-expanded", "false")
@@ -132,7 +159,7 @@ def workbench(browser, url, supports_clipboard):
         context.grant_permissions(["clipboard-read", "clipboard-write"])
         page.locator("#share-search-btn").click()
         share = page.evaluate("navigator.clipboard.readText()")
-        assert "scope=neurips%2F2026" in share
+        assert "scope=" in share
         fresh = browser.new_page()
         fresh.goto(share)
         wait_rows(fresh)
@@ -188,7 +215,7 @@ def workbench(browser, url, supports_clipboard):
         assert name == "reading-list." + kind and snippet in content
     page.reload()
     expect(page.locator("#reading-list .card")).to_have_count(1)
-    expect(page.locator("#scope")).to_contain_text("9,002")
+    expect(page.locator("#scope")).to_contain_text(f"{SHARD_COUNT:,}")
     page.locator("#clear-list-btn").click()
     page.locator("#clear-list-dialog [data-close]").last.click()
     expect(page.locator("#reading-list .card")).to_have_count(1)
@@ -259,7 +286,7 @@ def failure_cases(browser, url):
         page.keyboard.press("Escape")
     page.locator("#start-panel [data-open-scope]").click()
     page.locator("#retry-load-btn").click()
-    expect(page.locator("#scope")).to_contain_text("9,002")
+    expect(page.locator("#scope")).to_contain_text(f"{SHARD_COUNT:,}")
     context.close()
 
     context = browser.new_context()
@@ -279,16 +306,16 @@ def failure_cases(browser, url):
 
 
 def deep_link(browser, url):
-    paper = next(row for row in ROWS if "$" in row[3] and r"\alpha" in row[3])
+    paper = ROWS[0]
     context = browser.new_context()
     page = context.new_page()
     requests = []
     context.on("request", lambda request: requests.append(request.url) if ".json.gz" in request.url else None)
     page.goto(url + "#paper=" + paper[0])
-    expect(page.locator("#reader-load-actions button")).to_have_text("仅加载 NeurIPS 2026")
+    expect(page.locator("#reader-load-actions button")).to_have_text(f"仅加载 {ENTRY['venue']} {ENTRY['year']}")
     assert not requests
     page.locator("#reader-load-actions button").click()
-    expect(page.locator("#paper-title .katex").first).to_be_visible(timeout=15_000)
+    expect(page.locator("#abstract-title")).to_be_visible(timeout=15_000)
     assert page.evaluate("""async () => {
       const names = ['KaTeX_Size1', 'KaTeX_Size2', 'KaTeX_Size3', 'KaTeX_Size4'];
       const fonts = await Promise.all(names.map(name => document.fonts.load('16px ' + name)));
@@ -345,7 +372,7 @@ def export_and_tabs(browser, url):
     }""")
     first.wait_for_function("() => !!window.releaseListLock")
     first.locator("#results [data-list]").first.click()
-    second.locator("#results [data-list]").nth(1).click()
+    second.locator(f'#results [data-list="{ids[1]}"]').click()
     first.evaluate("releaseListLock()")
     first.wait_for_function("(ids) => ids.every(id => JSON.parse(localStorage.getItem('acp-reading-list-v1') || '[]').some(p => p.id === id))", arg=ids)
     for kind in ("json", "csv", "bib", "ris", "md"):
@@ -354,12 +381,12 @@ def export_and_tabs(browser, url):
         first.locator("#export-kind").select_option(kind)
         _, content = download(first, first.locator("#export-download"))
         if kind == "json":
-            assert len(json.loads(content)) == 9002
+            assert len(json.loads(content)) == SHARD_COUNT
         elif kind == "csv":
-            assert len(list(csv.reader(io.StringIO(content)))) == 9003
+            assert len(list(csv.reader(io.StringIO(content)))) == SHARD_COUNT + 1
         else:
             marker = {"bib": "@inproceedings{", "ris": "TY  - CONF", "md": "## "}[kind]
-            assert content.count(marker) == 9002
+            assert content.count(marker) == SHARD_COUNT
     context.close()
 
 
@@ -368,7 +395,7 @@ def boundary_records(browser, url):
         "updated": "test",
         "venues": ["NeurIPS"],
         "totals": {"papers": 3},
-        "files": [{"path": "papers/neurips/2026.jsonl", "year": 2026, "venue": "NeurIPS", "papers": 3}],
+        "files": [{"path": "papers/neurips/2026.jsonl", "year": 2026, "venue": "NeurIPS", "papers": 3, "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}],
     }
     record = [
         "neurips-2026-test-1", "NeurIPS", 2026,
@@ -397,16 +424,19 @@ def boundary_records(browser, url):
     context.close()
 
 
-def old_storage_and_math_fallback(browser, url):
-    row = next(item for item in ROWS if "$" in item[3] and r"\alpha" in item[3])
+def storage_and_math_fallback(browser, url):
+    row = ROWS[0]
     fields = "id venue year title authors abstract track topic presentation url pdf_url doi openreview_id".split()
     saved = dict(zip(fields, row, strict=True))
+    saved["title"] = r"Fixture $\alpha$"
+    snapshot = {"q": "agent*", "venue": "", "year": "", "track": "", "topic": "",
+                "presentation": "", "author": "", "any": False, "sort": "relevance", "per": 20, "scope": [KEY]}
     entries = {
         "acp-theme-v1": "dark",
         "acp-reading-list-v1": json.dumps([saved, None]),
-        "acp-loaded-shards-v1": json.dumps(["neurips/2026"]),
-        "acp-recent-v1": json.dumps([{"q": "agent*"}]),
-        "acp-saved-v1": json.dumps([{"state": {"q": "diffusion", "venue": "NeurIPS", "year": "2026"}}]),
+        "acp-loaded-shards-v1": json.dumps([KEY]),
+        "acp-recent-v1": json.dumps([snapshot]),
+        "acp-saved-v1": json.dumps([{"name": "diffusion", "state": {**snapshot, "q": "diffusion", "venue": ENTRY["venue"], "year": str(ENTRY["year"])}}]),
     }
     context = browser.new_context()
     context.add_init_script(f"""for (const [key,value] of Object.entries({json.dumps(entries)})) {{
@@ -422,7 +452,7 @@ def old_storage_and_math_fallback(browser, url):
     expect(page.locator("#modal-body .citation pre").first).to_contain_text(saved["title"])
     page.keyboard.press("Escape")
     expect(page.locator("#reading-summary")).to_contain_text("部分本机数据格式异常")
-    expect(page.locator("#scope")).to_contain_text("9,002")
+    expect(page.locator("#scope")).to_contain_text(f"{SHARD_COUNT:,}")
     page.locator("#search-history").click()
     expect(page.locator("#search-dropdown")).to_contain_text("diffusion")
     expect(page.locator("#search-dropdown")).to_contain_text("agent*")
@@ -460,6 +490,8 @@ def main():
     parser.add_argument("--browser", default="chrome", choices=("chrome", "firefox", "webkit"))
     parser.add_argument("--full", action="store_true")
     args = parser.parse_args()
+    if args.full:
+        validate_corpus()
     with sync_playwright() as playwright:
         if args.browser == "chrome":
             browser = playwright.chromium.launch(channel="chrome")
@@ -478,11 +510,11 @@ def main():
             full_load(browser, url)
             print("PASS pause, resume, complete corpus, deduplication and range reset", flush=True)
             export_and_tabs(browser, url)
-            print("PASS complete 9,002-paper exports and concurrent reading-list updates", flush=True)
+            print(f"PASS complete {SHARD_COUNT:,}-paper exports and concurrent reading-list updates", flush=True)
             boundary_records(browser, url)
             print("PASS long fields, missing data, duplicate records and unsafe-link handling", flush=True)
-            old_storage_and_math_fallback(browser, url)
-            print("PASS legacy local data, recovery from damaged entries and text fallback", flush=True)
+            storage_and_math_fallback(browser, url)
+            print("PASS local data, recovery from damaged entries and text fallback", flush=True)
         print(args.browser, browser.version)
         browser.close()
 

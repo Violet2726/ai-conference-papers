@@ -3,10 +3,9 @@
 
 Usage:  python3 tools/update_data.py
 
-Fetches data/manifest.json and every data/papers/<slug>/<year>.jsonl
-from main, verifies each shard's SHA-256 and paper count against the
-manifest, and writes assets/data/<slug>/<year>.json.gz plus a stripped
-assets/manifest.json (totals and per-shard counts only).
+Fetches a pinned commit's manifest and JSONL files, verifies their hashes
+and counts, then publishes content-addressed gzip shards before replacing
+the manifest.
 
 Title corrections: tools/title-fixes.json maps paper id -> correct title
 and is applied while converting, because some upstream sources already
@@ -32,16 +31,19 @@ Missing values are null. authors is a list of strings.
 Standard library only.
 """
 import argparse
+from contextlib import contextmanager
 import gzip
 import hashlib
 import json
-import shutil
+import os
+import re
+import tempfile
 import sys
 import urllib.request
 from pathlib import Path
 
 REPO = "Violet2726/ai-conference-papers"
-BASE = f"https://raw.githubusercontent.com/{REPO}/main/data"
+BASE = f"https://raw.githubusercontent.com/{REPO}"
 FIELDS = (
     "id", "venue", "year", "title", "authors", "abstract", "track",
     "topic", "presentation", "url", "pdf_url", "doi", "openreview_id",
@@ -96,60 +98,111 @@ def convert_jsonl(src, dest, fixes, applied):
     return len(records)
 
 
-def main(argv=None):
-    ap = argparse.ArgumentParser(description=__doc__)
-    ap.parse_args(argv)
-    root = Path(__file__).resolve().parent.parent
-    data_dir = root / "assets" / "data"
-    tmp = root / ".update-tmp"
-    tmp.mkdir(exist_ok=True)
+@contextmanager
+def snapshot_lock(path):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a+b") as lockfile:
+        if os.name == "nt":
+            import msvcrt
+            lockfile.seek(0, os.SEEK_END)
+            if lockfile.tell() == 0:
+                lockfile.write(b"\0")
+                lockfile.flush()
+            lockfile.seek(0)
+            msvcrt.locking(lockfile.fileno(), msvcrt.LK_LOCK, 1)
+            unlock = lambda: msvcrt.locking(lockfile.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(lockfile.fileno(), fcntl.LOCK_EX)
+            unlock = lambda: fcntl.flock(lockfile.fileno(), fcntl.LOCK_UN)
+        try:
+            yield
+        finally:
+            unlock()
 
-    manifest_path = tmp / "manifest.json"
-    fetch(f"{BASE}/manifest.json", manifest_path)
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    fixes = load_title_fixes(root)
-    applied = set()
-    files = manifest["files"]
-    total = 0
-    stripped_files = []
-    for entry in files:
-        slug, name = entry["path"].split("/")[-2:]
-        year = Path(name).stem
-        dest = data_dir / slug / f"{year}.json.gz"
-        src = tmp / f"{slug}_{year}.jsonl"
-        fetch(f"{BASE}/{entry['path']}", src)
-        if sha256(src) != entry["sha256"]:
-            raise SystemExit(f"SHA-256 mismatch: {entry['path']}")
-        n = convert_jsonl(src, dest, fixes, applied)
-        if n != entry["papers"]:
-            raise SystemExit(f"count mismatch: {entry['path']}: got {n}, manifest {entry['papers']}")
-        total += n
-        # Version the served shard by the hash of the generated .gz bytes:
-        # the files are served with an immutable 1-year cache, so a data
-        # fix at the same URL would never reach a browser that already
-        # downloaded the shard. The loader appends ?v=<hash>, so new data
-        # is a new URL and old URLs stay validly cached.
-        gz_hash = sha256(dest)[:12]
-        stripped_files.append({
-            "path": entry["path"], "venue": entry["venue"], "year": entry["year"],
-            "papers": entry["papers"], "bytes": entry["bytes"], "hash": gz_hash,
-        })
-        print(f"{slug}/{year}: {n} papers -> {dest.relative_to(root)} ({dest.stat().st_size} bytes)")
-    if total != manifest["totals"]["papers"]:
-        raise SystemExit(f"total mismatch: got {total}, manifest {manifest['totals']['papers']}")
-    missing = sorted(set(fixes) - applied)
-    if missing:
-        raise SystemExit(f"title fixes did not match any paper: {', '.join(missing)}")
-    if applied:
-        print(f"title fixes applied: {', '.join(sorted(applied))}")
-    stripped = {
-        "updated": manifest["updated"], "venues": manifest["venues"],
-        "totals": manifest["totals"], "files": stripped_files,
-    }
-    (root / "assets" / "manifest.json").write_text(
-        json.dumps(stripped, ensure_ascii=False, indent=2), encoding="utf-8")
-    shutil.rmtree(tmp, ignore_errors=True)
-    print(f"total: {total} papers, {len(files)} shards")
+
+def build_snapshot(root, revision, manifest_digest=None):
+    root = Path(root)
+    with snapshot_lock(root / "assets" / ".update.lock"):
+        _build_snapshot(root, revision, manifest_digest)
+
+
+def _build_snapshot(root, revision, manifest_digest):
+    if not re.fullmatch(r"[0-9a-f]{40}", revision):
+        raise ValueError("invalid upstream revision")
+    assets = root / "assets"
+    assets.mkdir(parents=True, exist_ok=True)
+    base = f"{BASE}/{revision}/data"
+    with tempfile.TemporaryDirectory(prefix=".update-", dir=assets) as temporary:
+        staging = Path(temporary)
+        manifest_path = staging / "upstream.json"
+        fetch(f"{base}/manifest.json", manifest_path)
+        if manifest_digest and sha256(manifest_path) != manifest_digest:
+            raise ValueError("upstream manifest SHA-256 mismatch")
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        fixes = load_title_fixes(root)
+        applied = set()
+        total = 0
+        files = []
+        staged_files = []
+        for entry in manifest["files"]:
+            match = re.fullmatch(r"papers/([a-z0-9]+)/(\d{4})\.jsonl", entry["path"])
+            if not match:
+                raise ValueError(f"invalid data path: {entry['path']}")
+            slug, year = match.groups()
+            src = staging / f"{slug}_{year}.jsonl"
+            gz = staging / f"{slug}_{year}.json.gz"
+            fetch(f"{base}/{entry['path']}", src)
+            if sha256(src) != entry["sha256"]:
+                raise ValueError(f"SHA-256 mismatch: {entry['path']}")
+            count = convert_jsonl(src, gz, fixes, applied)
+            if count != entry["papers"]:
+                raise ValueError(f"count mismatch: {entry['path']}")
+            total += count
+            digest = sha256(gz)
+            dest = assets / "data" / slug / f"{year}.{digest}.json.gz"
+            files.append({
+                "path": entry["path"], "venue": entry["venue"], "year": entry["year"],
+                "papers": count, "bytes": entry["bytes"], "hash": digest,
+            })
+            staged_files.append((gz, dest))
+        if total != manifest["totals"]["papers"]:
+            raise ValueError("total mismatch")
+        missing = sorted(set(fixes) - applied)
+        if missing:
+            raise ValueError(f"title fixes did not match any paper: {', '.join(missing)}")
+        stripped = {
+            "updated": manifest["updated"], "revision": revision, "venues": manifest["venues"],
+            "totals": manifest["totals"], "files": files,
+        }
+        result = staging / "manifest.json"
+        result.write_text(json.dumps(stripped, ensure_ascii=False, indent=2), encoding="utf-8")
+        # Immutable content-named shards are installed first. The manifest is
+        # switched last, so failed or overlapping runs never expose mixed data.
+        for src, dest in staged_files:
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            os.replace(src, dest)
+        os.replace(result, assets / "manifest.json")
+        current = {dest for _, dest in staged_files}
+        for entry in files:
+            slug, filename = entry["path"].split("/")[-2:]
+            year = Path(filename).stem
+            directory = assets / "data" / slug
+            for candidate in directory.glob(year + "*.json.gz"):
+                if candidate not in current and re.fullmatch(
+                    year + r"(?:\.[a-f0-9]{64})?\.json\.gz", candidate.name
+                ):
+                    candidate.unlink()
+        print(f"revision {revision}: {total} papers, {len(files)} shards")
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--revision", help="immutable upstream commit SHA")
+    args = parser.parse_args(argv)
+    root = Path(__file__).resolve().parent.parent
+    stamp = json.loads((root / "data-version.json").read_text(encoding="utf-8"))
+    build_snapshot(root, args.revision or stamp["revision"], None if args.revision else stamp["manifest_sha256"])
     return 0
 
 

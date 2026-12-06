@@ -127,8 +127,13 @@ $$("dialog").forEach((dialog) => {
       toast.textContent = "";
       document.body.append(toast);
     }
-    if (origin?.isConnected && origin.getClientRects().length && !origin.disabled) origin.focus({ preventScroll: true });
-    else if (dialogOrigins.size === 0) $(`#${view}-title`)?.focus({ preventScroll: true });
+    const focus = document.activeElement;
+    if (focus && focus !== document.body && focus !== origin && !dialog.contains(focus)) return;
+    requestAnimationFrame(() => {
+      if (dialogOrigins.size) return;
+      if (origin?.isConnected && origin.getClientRects().length && !origin.disabled) origin.focus({ preventScroll: true });
+      else $(`#${view}-title`)?.focus({ preventScroll: true });
+    });
   });
 });
 
@@ -235,7 +240,7 @@ function validateManifest(data) {
   const entries = data.files.map((file) => {
     const match = /^papers\/([a-z0-9]+)\/(\d{4})\.jsonl$/.exec(file?.path);
     if (!match || +match[2] !== file.year || typeof file.venue !== "string" || !file.venue ||
-        !Number.isSafeInteger(file.papers) || file.papers < 0) throw new Error("目录中的会议年份格式异常");
+        !Number.isSafeInteger(file.papers) || file.papers < 0 || !/^[a-f0-9]{64}$/.test(file.hash || "")) throw new Error("目录中的会议年份格式异常");
     return { key: match[1] + "/" + match[2], venue: file.venue, year: file.year, count: file.papers, hash: file.hash };
   });
   if (new Set(entries.map((entry) => entry.key)).size !== entries.length ||
@@ -482,7 +487,9 @@ function updateScope() {
   const focusStart = total > 0 && $("#start-panel").contains(document.activeElement);
   $("#scope").textContent = stats.total ? `已加载 ${fmt(stats.total)} 篇` : "尚未加载论文";
   $("#rail-scope-note").textContent = manifest ? `全库 ${fmt(manifest.totals.papers)} 篇 · ${loaded.size}/${manifestEntries.length} 个会议年份` : "按会议和年份加载";
-  $("#result-scope").textContent = sharedKeys ? `链接范围 · ${fmt(total)} 篇已加载` : `${fmt(total)} 篇已加载`;
+  const names = sharedKeys ? [...sharedKeys].map((key) => manifestByKey.get(key)).filter(Boolean).map(shardLabel) : [];
+  $("#result-scope").textContent = sharedKeys ? `当前检索范围 · ${names.length <= 2 ? names.join("、") : names.length + " 个会议年份"} · ${fmt(total)} 篇` : `当前检索范围 · 全部已加载 · ${fmt(total)} 篇`;
+  $("#search-all-loaded").hidden = !sharedKeys;
   $("#welcome").classList.toggle("compact", total > 0);
   $("#start-panel").hidden = total > 0;
   $("#topics").hidden = total > 0;
@@ -694,6 +701,7 @@ $("#filter-dialog").addEventListener("close", () => {
   drawerVersion++;
   syncFilterControls();
   updateFiltersVisibility();
+  requestAnimationFrame(() => $("#filter-btn").focus({ preventScroll: true }));
 });
 narrow.addEventListener("change", placeFilters);
 placeFilters();
@@ -773,7 +781,16 @@ for (const link of $$("[data-view]")) link.addEventListener("click", (event) => 
   if (view === "search") requestSearch({ reset: false });
 });
 function plainClick(event) { return event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey; }
+let pendingReaderClose = null;
 window.addEventListener("popstate", () => {
+  if (pendingReaderClose !== null) {
+    const changed = stateUrl(view, sharedKeys, "") !== pendingReaderClose;
+    pendingReaderClose = null;
+    if (changed) {
+      history.replaceState(null, "", stateUrl(view, sharedKeys, ""));
+      return;
+    }
+  }
   clearTimeout(queryTimer);
   previewEntry = false;
   initialState();
@@ -787,6 +804,7 @@ window.addEventListener("hashchange", syncReaderFromHash);
 
 let searchVersion = 0, keyboardIndex = -1;
 let lastPage = { page: 1, total: 0, papers: [], q: "" };
+let successfulSearch = null;
 let lastRendered = "";
 let pendingPage, requestingPage = false;
 function queueSearch(capture) {
@@ -838,6 +856,7 @@ async function requestSearch({ reset = true, url = null, preserveFocus = true } 
   renderFilterTokens();
   if (!scopedCount()) {
     renderLoadState();
+    successfulSearch = null;
     lastPage = { page: 1, total: 0, papers: [], q: state.q };
     lastRendered = "";
     $("#results").replaceChildren();
@@ -847,7 +866,17 @@ async function requestSearch({ reset = true, url = null, preserveFocus = true } 
     $("#search-skeleton").hidden = true;
     return;
   }
-  const capture = { filters: queryState(), keys: searchKeys(), page: state.page, per: state.per };
+  const capture = { filters: queryState(), keys: searchKeys() || [...loaded], page: state.page, per: state.per };
+  const changed = !successfulSearch || JSON.stringify([capture.filters, capture.keys, capture.page, capture.per]) !== JSON.stringify([successfulSearch.filters, successfulSearch.keys, successfulSearch.page, successfulSearch.per]);
+  if (changed) {
+    successfulSearch = null;
+    lastPage = { page: 1, total: 0, papers: [], q: capture.filters.q };
+    lastRendered = "";
+    $("#results").replaceChildren();
+    $("#pager-top").hidden = $("#pager-bottom").hidden = true;
+    $("#result-count").textContent = "正在检索…";
+  }
+  $("#retry-search").hidden = true;
   $("#results").setAttribute("aria-busy", "true");
   $("#export-results-btn").disabled = true;
   const waiting = setTimeout(() => {
@@ -863,23 +892,39 @@ async function requestSearch({ reset = true, url = null, preserveFocus = true } 
       syncUrl("replace");
     }
     lastPage = { ...result, q: capture.filters.q };
+    successfulSearch = { ...capture, page: result.page };
     renderResults(capture.per);
     if (preserveFocus && previousResult && !previousResult.isConnected && document.activeElement === document.body && view === "search") {
       const row = $$("#results .card").find((card) => card.dataset.id === previousResult.dataset.id);
       (row?.querySelector("[data-detail]") || $("#search-title")).focus({ preventScroll: true });
     }
   } catch (error) {
-    if (version === searchVersion) announce(error.message, "error");
+    if (version === searchVersion) {
+      successfulSearch = null;
+      lastPage = { page: 1, total: 0, papers: [], q: capture.filters.q };
+      lastRendered = "";
+      $("#results").replaceChildren();
+      $("#pager-top").hidden = $("#pager-bottom").hidden = true;
+      $("#result-count").textContent = "检索失败，请重试。";
+      $("#retry-search").hidden = false;
+      announce("检索失败，请重试。", "error");
+    }
   } finally {
     clearTimeout(waiting);
     if (version === searchVersion) {
       $("#results").removeAttribute("aria-busy");
       $("#result-pending").hidden = true;
       $("#search-skeleton").hidden = true;
-      $("#export-results-btn").disabled = !lastPage.total;
+      $("#export-results-btn").disabled = !successfulSearch || !lastPage.total;
     }
   }
 }
+$("#retry-search").onclick = () => requestSearch({ reset: false });
+$("#search-all-loaded").onclick = () => {
+  sharedKeys = null;
+  updateScope();
+  requestSearch({ url: "push" });
+};
 function renderResults(per) {
   const { total, page, q, papers } = lastPage;
   const start = (page - 1) * per;
@@ -1058,7 +1103,7 @@ function previewQuery() {
   clearTimeout(queryTimer);
   if (composing) return;
   queryTimer = setTimeout(() => {
-    const next = queryField.value.trim();
+    const next = queryField.value;
     if (view !== "search" || (!scopedCount() && !batch) || next === state.q) return;
     state.q = next;
     if (pendingRecent !== next) pendingRecent = "";
@@ -1071,14 +1116,14 @@ function submitQuery(value) {
   if (composing) return;
   const url = previewEntry ? "replace" : "push";
   previewEntry = false;
-  state.q = value.trim();
-  pendingRecent = scopedCount() ? "" : state.q;
+  state.q = value;
+  pendingRecent = !scopedCount() && state.q.trim() ? state.q : "";
   selectQuery(state.q);
   closeHistory();
   setView("search", { focus: view !== "search" });
   requestSearch({ url });
-  if (state.q) addRecent();
-  if (state.q && !scopedCount() && !batch) rangePrompt();
+  if (state.q.trim()) addRecent();
+  if (state.q.trim() && !scopedCount() && !batch) rangePrompt();
 }
 $("#search-form").onsubmit = (event) => { event.preventDefault(); submitQuery(queryField.value); };
 queryField.addEventListener("compositionstart", () => { composing = true; clearTimeout(queryTimer); closeHistory(); });
@@ -1141,7 +1186,9 @@ function saveReadingList() {
   return persisted;
 }
 async function updateReadingList(change) {
-  const update = () => {
+  const update = async () => {
+    // Allow queued storage events from the previous lock holder to arrive.
+    await new Promise((resolve) => setTimeout(resolve, 0));
     if (!temporaryArrays.has(keys.list)) {
       memory.delete(keys.list);
       unreadableArrays.delete(keys.list);
@@ -1334,7 +1381,7 @@ function paperCard(paper, q) {
   return card;
 }
 
-let readerId = null, readerFrom = "search", readerSeed = null, readerVersion = 0, readerNeighbors = {};
+let readerId = null, readerFrom = "search", readerSeed = null, readerVersion = 0, readerNeighbors = {}, readerSearch = null;
 function paperHash() {
   const match = /^#paper=(.*)$/.exec(location.hash);
   if (!match) return null;
@@ -1351,6 +1398,7 @@ function syncReaderFromHash() {
 }
 function openReader(id, { from = readerFrom, seed = null, sync = true, origin } = {}) {
   const dialog = $("#modal");
+  if (!dialog.open) readerSearch = successfulSearch;
   if (sync) history[dialog.open ? "replaceState" : "pushState"](
     { acpReader: true }, "", stateUrl(view, sharedKeys, "#paper=" + encodeURIComponent(id))
   );
@@ -1371,9 +1419,13 @@ $("#modal").addEventListener("close", () => {
   readerVersion++;
   readerId = null;
   readerSeed = null;
+  readerSearch = null;
   readerNeighbors = {};
   if (paperHash() === null) return;
-  if (history.state?.acpReader) history.back();
+  if (history.state?.acpReader) {
+    pendingReaderClose = stateUrl(view, sharedKeys, "");
+    history.back();
+  }
   else history.replaceState(null, "", stateUrl(view, sharedKeys, ""));
 });
 async function refreshReader() {
@@ -1383,7 +1435,7 @@ async function refreshReader() {
   let result;
   try {
     const adjacent = readerFrom === "list" ? [...readingList.keys()].reverse() : null;
-    result = await corpus("detail", { id, filters: queryState(), keys: searchKeys(), adjacent, savedPaper: readerSeed || readingList.get(id) });
+    result = await corpus("detail", { id, filters: readerSearch?.filters || queryState(), keys: readerSearch?.keys || searchKeys(), adjacent, savedPaper: readerSeed || readingList.get(id) });
   } catch (error) {
     if (version !== readerVersion) return;
     showMissingReader(id, error.message);
@@ -1429,7 +1481,7 @@ function renderReader({ paper, position, length, previous, next, related }) {
   body.innerHTML = `<header class="reader-heading">
     <h2 id="paper-title" tabindex="-1">${renderRichText(paper.title, "", false)}</h2>
     <div class="paper-meta">${metadata(paper)}</div>
-    <div class="row reader-actions"><button class="btn" type="button" data-list="${esc(paper.id)}"></button><button class="btn" type="button" data-compare="${esc(paper.id)}"></button></div>
+    <div class="row reader-actions">${links[0] ? externalLink("查看原文", links[0][1]) : ""}<button class="btn" type="button" data-copy-cite="bib">复制 BibTeX</button><button class="btn" type="button" data-list="${esc(paper.id)}"></button><button class="btn" type="button" data-compare="${esc(paper.id)}"></button></div>
   </header>
   <section class="reader-section" aria-labelledby="abstract-title"><h3 id="abstract-title">摘要</h3>
     <div class="full-abstract">${paper.abstract ? renderRichText(paper.abstract) : '<p class="muted">数据源未提供摘要。</p>'}</div>
@@ -1439,7 +1491,7 @@ function renderReader({ paper, position, length, previous, next, related }) {
     ${links.length ? `<div class="row source-links">${links.map(([label, href]) => externalLink(label, href)).join("")}</div>` : '<p class="muted">数据源未提供原文链接。</p>'}
   </section>
   <section class="reader-section" aria-labelledby="citations-title"><h3 id="citations-title">引用</h3>
-    <details class="citation" open><summary>BibTeX</summary><button class="btn" type="button" data-copy-cite="bib">复制 BibTeX</button><pre tabindex="0" aria-label="BibTeX 引用文本">${esc(bibtex(paper))}</pre></details>
+    <details class="citation" open><summary>BibTeX</summary><pre tabindex="0" aria-label="BibTeX 引用文本">${esc(bibtex(paper))}</pre></details>
     <details class="citation"><summary>RIS</summary><button class="btn" type="button" data-copy-cite="ris">复制 RIS</button><pre tabindex="0" aria-label="RIS 引用文本">${esc(ris(paper))}</pre></details>
   </section>
   ${relatedLists.some(([, list]) => list.length) ? `<section class="reader-section" aria-labelledby="related-title"><h3 id="related-title">相关论文</h3><p class="muted">来自已加载论文</p>
@@ -1452,7 +1504,15 @@ function renderReader({ paper, position, length, previous, next, related }) {
   paintToggle(compareButton, compare.has(paper.id), "compare");
   list.onclick = () => toggleList(paper);
   compareButton.onclick = () => toggleCompare(paper);
-  $("[data-copy-cite=bib]", body).onclick = () => copyText(bibtex(paper), "BibTeX 已复制");
+  $("[data-copy-cite=bib]", body).onclick = async (event) => {
+    const button = event.currentTarget;
+    try {
+      await navigator.clipboard.writeText(bibtex(paper));
+      button.textContent = "已复制";
+      setTimeout(() => { if (button.isConnected) button.textContent = "复制 BibTeX"; }, 2000);
+      announce("BibTeX 已复制");
+    } catch { copyText(bibtex(paper), "BibTeX 已复制"); }
+  };
   $("[data-copy-cite=ris]", body).onclick = () => copyText(ris(paper), "RIS 已复制");
   for (const link of $$("[data-detail]", body)) link.onclick = (event) => {
     if (!plainClick(event)) return;
@@ -1497,7 +1557,7 @@ function renderComparison() {
   const sameFields = compareFields.filter(([, field]) => new Set(list.map((paper) => compareValues(paper, field))).size === 1);
   const showIdentical = $("#show-identical").checked;
   $("#show-identical").disabled = sameFields.length === 0;
-  $("#compare-same-note").textContent = sameFields.length ? `${sameFields.length} 个相同项${showIdentical ? "已显示" : "已折叠"}。` : "所选论文的元数据存在差异。";
+  $("#compare-same-note").textContent = sameFields.length ? (showIdentical ? "相同项已显示。" : "相同项可展开。") : "所选论文的元数据存在差异。";
   const renderCells = (label, cells, same = false) => `<tr${same ? ' class="same-attribute"' : ""}><th scope="row">${label}</th>${cells.map((value) => `<td>${value || '<span class="muted">未提供</span>'}</td>`).join("")}</tr>`;
   tableRegion.innerHTML = `<table class="compare-table" style="--columns:${list.length}">
     <thead><tr><th scope="col">论文</th>${list.map((paper) => `<th scope="col"><span tabindex="0">${renderRichText(paper.title, "", false)}</span><button class="text-btn" type="button" data-drop="${esc(paper.id)}" aria-label="移出比较：${esc(paper.title)}">移出比较</button></th>`).join("")}</tr></thead>
@@ -1506,7 +1566,17 @@ function renderComparison() {
       return same && !showIdentical ? "" : renderCells(label, list.map((paper) => esc(compareValues(paper, field))), same);
     }).join("")}</tbody>
     <tbody>${renderCells("摘要", list.map((paper) => paper.abstract ? renderRichText(paper.abstract) : ""))}</tbody>
-    <tbody>${renderCells("原文链接", list.map((paper) => sourceLinks(paper).map(([label, href]) => externalLink(label, href)).join("")))}</tbody></table>`;
+    <tbody>${renderCells("原文链接", list.map((paper) => sourceLinks(paper).map(([label, href]) => externalLink(label, href)).join("")))}</tbody></table>
+    <div class="compare-mobile">
+      <div class="compare-mobile-papers">${list.map((paper, index) => `<section><h3>论文 ${index + 1}</h3><p>${renderRichText(paper.title, "", false)}</p><button class="text-btn" type="button" data-drop="${esc(paper.id)}">移出论文 ${index + 1}</button></section>`).join("")}</div>
+      ${compareFields.map(([label, field]) => {
+        const same = sameFields.some(([, key]) => key === field);
+        if (same && !showIdentical && field !== "venue" && field !== "year") return "";
+        return `<section class="compare-mobile-field"><h3>${label}</h3>${list.map((paper, index) => `<div><strong>论文 ${index + 1}</strong><p>${esc(compareValues(paper, field)) || "未提供"}</p></div>`).join("")}</section>`;
+      }).join("")}
+      <section class="compare-mobile-field"><h3>摘要</h3>${list.map((paper, index) => `<details><summary>论文 ${index + 1} · 查看摘要</summary><p>${paper.abstract ? renderRichText(paper.abstract) : "未提供"}</p></details>`).join("")}</section>
+      <section class="compare-mobile-field"><h3>原文链接</h3>${list.map((paper, index) => `<div><strong>论文 ${index + 1}</strong><p>${sourceLinks(paper).map(([label, href]) => externalLink(label, href)).join("") || "未提供"}</p></div>`).join("")}</section>
+    </div>`;
   tableRegion.scrollTo(oldScroll[0], oldScroll[1]);
   if ($("#compare-modal").open) enableLocalScroll(tableRegion);
   for (const button of $$("[data-drop]", tableRegion)) button.onclick = () => {
@@ -1614,7 +1684,8 @@ let exportSelection;
 function openExport(isList) {
   const count = isList ? readingList.size : lastPage.total;
   if (!count) { announce("当前没有可导出的论文。"); return; }
-  exportSelection = { isList, filters: queryState(), keys: searchKeys() || [...loaded] };
+  if (!isList && !successfulSearch) { announce("请先完成检索。"); return; }
+  exportSelection = { isList, filters: successfulSearch?.filters, keys: successfulSearch?.keys || [...loaded] };
   $("#export-title").textContent = isList ? "导出阅读清单" : "导出匹配结果";
   $("#export-description").textContent = `导出 ${fmt(count)} 篇论文。`;
   openDialog($("#export-dialog"));
@@ -1627,10 +1698,13 @@ $("#export-form").onsubmit = async (event) => {
   const button = $("#export-download");
   const kind = $("#export-kind").value;
   let snapshotOpen = false;
+  let snapshotId = null;
   button.disabled = true;
   try {
     const list = selection.isList ? [...readingList.values()] : null;
-    const count = list ? list.length : await corpus("export-start", selection);
+    const snapshot = list ? null : await corpus("export-start", selection);
+    const count = list ? list.length : snapshot.count;
+    snapshotId = snapshot?.id ?? null;
     snapshotOpen = !list;
     if (!count) { announce("当前没有可导出的论文。"); return; }
     const parts = [];
@@ -1639,7 +1713,7 @@ $("#export-form").onsubmit = async (event) => {
     const separator = kind === "json" ? ",\n" : kind === "bib" ? "\n\n" : "\n";
     for (let offset = 0; offset < count; offset += 500) {
       if (!$("#export-dialog").open || selection !== exportSelection) return;
-      const papers = list ? list.slice(offset, offset + 500) : await corpus("export-batch", { offset, size: 500 });
+      const papers = list ? list.slice(offset, offset + 500) : await corpus("export-batch", { id: snapshotId, offset, size: 500 });
       if (offset) parts.push(separator);
       parts.push(formatPapers(papers, kind));
       $("#export-description").textContent = `正在准备 ${fmt(Math.min(offset + papers.length, count))} / ${fmt(count)} 篇论文…`;
@@ -1653,7 +1727,7 @@ $("#export-form").onsubmit = async (event) => {
   } catch (error) {
     announce(error.message || "导出失败，请重试。", "error");
   } finally {
-    if (snapshotOpen) await corpus("export-end", {}).catch(() => {});
+    if (snapshotOpen) await corpus("export-end", { id: snapshotId }).catch(() => {});
     button.disabled = false;
   }
 };

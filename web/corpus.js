@@ -7,17 +7,53 @@ function stemSearchWord(word) {
   return word;
 }
 
+// NFKC and Unicode letter/number boundaries are shared by search and highlighting.
+function searchTokens(text, withPositions = false) {
+  const original = String(text || "");
+  const normalized = original.normalize("NFKC");
+  let positions;
+  if (withPositions && normalized !== original) {
+    positions = [];
+    const segments = new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(original);
+    for (const part of segments) {
+      const length = part.segment.normalize("NFKC").length;
+      for (let i = 0; i < length; i++) positions.push([part.index, part.index + part.segment.length]);
+    }
+  }
+  return [...normalized.matchAll(/[\p{L}\p{M}\p{N}]+/gu)].map((match) => ({
+    text: match[0].toLowerCase(),
+    start: positions ? positions[match.index][0] : match.index,
+    end: positions ? positions[match.index + match[0].length - 1][1] : match.index + match[0].length,
+  }));
+}
 function parseSearchQuery(query) {
   const parts = [];
-  const remainder = query.replace(/"([^"]+)"/g, (_, phrase) => {
-    parts.push({ phrase: true, text: phrase.toLowerCase() });
-    return " ";
-  });
-  for (const term of remainder.split(/\s+/).filter(Boolean)) {
-    const text = stemSearchWord(term.replace(/\*+$/, "").toLowerCase());
-    parts.push({ text, prefix: term.endsWith("*"), ies: text.endsWith("y") ? text.slice(0, -1) + "ies" : "" });
+  for (const item of query.matchAll(/"([^"]+)"|([^\s"]+)/g)) {
+    const phrase = item[1] !== undefined;
+    const raw = phrase ? item[1] : item[2];
+    const words = searchTokens(raw).map((token) => token.text);
+    if (!words.length) continue;
+    if (phrase) parts.push({ phrase: true, words });
+    else words.forEach((word, index) => parts.push({
+      phrase: false, text: stemSearchWord(word),
+      prefix: raw.endsWith("*") && index === words.length - 1,
+    }));
   }
   return parts;
+}
+function matchTokenPart(tokens, part) {
+  if (part.phrase) {
+    return tokens.some((_, i) => part.words.every((word, offset) => tokens[i + offset] === word));
+  }
+  return tokens.some((word) => {
+    const stem = stemSearchWord(word);
+    return part.prefix ? stem.startsWith(part.text) : stem === part.text;
+  });
+}
+function matchStem(stems, part) {
+  if (!part.prefix) return stems.has(part.text);
+  for (const word of stems) if (word.startsWith(part.text)) return true;
+  return false;
 }
 
 /* Search and loading run in a worker. The same engine can run in-page if a
@@ -32,29 +68,18 @@ function createCorpus() {
   const collator = new Intl.Collator();
   let revision = 0;
   let cached;
-  let exportSnapshot = null;
+  const exportSnapshots = new Map();
+  let exportSequence = 0;
 
   function scorePaper(paper, parts, any) {
     const scores = new Array(parts.length).fill(0);
     const fields = paper.fields;
-    if (!any && parts.length > 1 && parts.some(({ text, ies }) =>
-      !text || !fields.some((value) => value.includes(text) || (ies && value.includes(ies))))) return -1;
     for (let field = 0; field < fields.length; field++) {
-      const value = fields[field];
-      let tokens;
+      const fieldTokens = fields[field];
       for (let i = 0; i < parts.length; i++) {
-        const { phrase, text, prefix, ies } = parts[i];
-        if (!text) continue;
-        const includes = value.includes(text);
-        if (phrase) {
-          if (includes) scores[i] += weights[field];
-          continue;
-        }
-        // All suffix rules preserve the stem as a prefix of the source token
-        // except "ies" => "y". Skip tokenization when neither form occurs.
-        if (!includes && !(ies && value.includes(ies))) continue;
-        tokens ??= (value.match(/[a-z0-9]+/g) || []).map(stemSearchWord);
-        if (prefix ? tokens.some((word) => word.startsWith(text)) : tokens.includes(text)) scores[i] += weights[field];
+        const part = parts[i];
+        const matches = part.phrase ? matchTokenPart(fieldTokens, part) : matchStem(paper.stems[field], part);
+        if (matches) scores[i] += weights[field];
       }
     }
     if (any) {
@@ -66,7 +91,7 @@ function createCorpus() {
 
   function collect(filters, keys) {
     const parts = parseSearchQuery(filters.q);
-    const author = filters.author.toLowerCase();
+    const author = filters.author.normalize("NFKC").toLowerCase();
     const scope = keys ? new Set(keys) : null;
     const rows = [];
     for (const record of papers.values()) {
@@ -77,7 +102,7 @@ function createCorpus() {
       if (filters.track && filters.track !== paper.track) continue;
       if (filters.topic && filters.topic !== paper.topic) continue;
       if (filters.presentation && filters.presentation !== paper.presentation) continue;
-      if (author && !fields[3].includes(author)) continue;
+      if (author && !paper.authors.join(" ").normalize("NFKC").toLowerCase().includes(author)) continue;
       const score = parts.length ? scorePaper(record, parts, filters.any) : 0;
       if (score >= 0) rows.push({ paper, score });
     }
@@ -102,9 +127,8 @@ function createCorpus() {
 
   async function load({ key, hash, count, venue, year }) {
     if (shards.has(key)) return getStats();
-    const version = hash ? "?v=" + encodeURIComponent(hash) : "";
     let response;
-    try { response = await fetch("assets/data/" + key + ".json.gz" + version, { cache: "default" }); }
+    try { response = await fetch("assets/data/" + key + "." + hash + ".json.gz", { cache: "default" }); }
     catch { throw new Error("网络连接中断，论文下载失败"); }
     if (!response.ok) throw new Error("下载失败（HTTP " + response.status + "）");
     let buffer;
@@ -138,7 +162,8 @@ function createCorpus() {
         throw new Error("论文记录与目录不一致");
       }
       const paper = { id, venue, year, title, authors, abstract, track, topic, presentation, url, pdf_url, doi, openreview_id };
-      records.push({ key, paper, fields: [title, abstract || "", topic || "", authors.join(" ")].map((value) => value.toLowerCase()) });
+      const fields = [title, abstract || "", topic || "", authors.join(" ")].map((value) => searchTokens(value).map((token) => token.text));
+      records.push({ key, paper, fields, stems: fields.map((field) => new Set(field.map(stemSearchWord))) });
     }
     if (shards.has(key)) return getStats();
     const shardFacets = Object.fromEntries(Object.keys(facets).map((field) => [field, new Map()]));
@@ -217,13 +242,20 @@ function createCorpus() {
       case "count": return collect(payload.filters, payload.keys).length;
       case "detail": return detail(payload.id, payload.filters, payload.keys, payload.adjacent, payload.savedPaper);
       case "export-start":
-        exportSnapshot = findResults(payload.filters, payload.keys).map((row) => row.paper);
-        return exportSnapshot.length;
+      {
+        const id = ++exportSequence;
+        const papers = findResults(payload.filters, payload.keys).map((row) => row.paper);
+        exportSnapshots.set(id, papers);
+        return { id, count: papers.length };
+      }
       case "export-batch":
-        if (!exportSnapshot) throw new Error("导出已取消，请重新开始");
-        return exportSnapshot.slice(payload.offset, payload.offset + payload.size);
+      {
+        const papers = exportSnapshots.get(payload.id);
+        if (!papers) throw new Error("导出已取消，请重新开始");
+        return papers.slice(payload.offset, payload.offset + payload.size);
+      }
       case "export-end":
-        exportSnapshot = null;
+        exportSnapshots.delete(payload.id);
         return null;
       default: throw new Error("无法完成论文请求");
     }

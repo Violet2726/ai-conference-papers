@@ -1,3 +1,4 @@
 assets/data/
 assets/manifest.json
-.update-tmp/
+assets/.update-*/
+assets/.update.lock
