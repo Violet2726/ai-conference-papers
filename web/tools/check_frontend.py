@@ -376,8 +376,25 @@ def export_and_tabs(browser, url):
         page.evaluate("""() => {
           const request = navigator.locks.request.bind(navigator.locks);
           window.__listUpdateRequests = 0;
+          window.__listLockTrace = [];
+          const nativeSet = Storage.prototype.setItem;
+          Storage.prototype.setItem = function (name, value) {
+            if (name === 'acp-reading-list-v1') window.__listLockTrace.push({phase:'write', ids:JSON.parse(value).map(p=>p.id)});
+            return nativeSet.call(this, name, value);
+          };
+          window.addEventListener('storage', event => {
+            if (event.key === 'acp-reading-list-v1') window.__listLockTrace.push({phase:'storage', ids:JSON.parse(event.newValue || '[]').map(p=>p.id)});
+          });
           navigator.locks.request = (name, ...args) => {
-            if (name === 'acp-reading-list-v1') window.__listUpdateRequests++;
+            if (name === 'acp-reading-list-v1') {
+              window.__listUpdateRequests++;
+              const callback = args[0];
+              args[0] = async (...values) => {
+                window.__listLockTrace.push({phase:'acquired', ids:JSON.parse(localStorage.getItem(name) || '[]').map(p=>p.id)});
+                try { return await callback(...values); }
+                finally { window.__listLockTrace.push({phase:'released', ids:JSON.parse(localStorage.getItem(name) || '[]').map(p=>p.id)}); }
+              };
+            }
             return request(name, ...args);
           };
         }""")
@@ -391,6 +408,7 @@ def export_and_tabs(browser, url):
     except Exception:
         print("Cross-tab list state", first.evaluate("() => ({ids:[...readingList.keys()],raw:localStorage.getItem('acp-reading-list-v1')})"),
               second.evaluate("() => ({ids:[...readingList.keys()],raw:localStorage.getItem('acp-reading-list-v1')})"), ids, flush=True)
+        print("Cross-tab lock trace", first.evaluate("() => __listLockTrace"), second.evaluate("() => __listLockTrace"), flush=True)
         raise
     for kind in ("json", "csv", "bib", "ris", "md"):
         first.locator("#results-menu summary").click()
@@ -441,6 +459,45 @@ def corrected_data_records(browser, url):
     row = next(row for row in csv.DictReader(io.StringIO(payload)) if row["id"] == paper_id)
     assert row["abstract"].rstrip().endswith("https://github.com/ielab/FeB4RAG.")
     assert row["url"] == doi and row["pdf_url"] == pdf and row["doi"] == "10.1145/3626772.3657853"
+    context.close()
+
+    context = browser.new_context()
+    page = context.new_page()
+    page.goto(url + "?q=Kinetix&scope=iclr%2F2025")
+    page.wait_for_function("() => !batch && successfulSearch?.filters.q === 'Kinetix' && lastPage.total === 1", timeout=20_000)
+    page.locator("#results [data-detail]").click()
+    sources = page.locator(".source-links a").evaluate_all("nodes=>nodes.map(a=>({label:a.innerText.trim(),href:a.href}))")
+    assert {link["label"] for link in sources} == {"OpenReview", "PDF"}, sources
+    assert next(link["href"] for link in sources if link["label"] == "OpenReview") == "https://openreview.net/forum?id=zCxGCdzreM"
+    assert next(link["href"] for link in sources if link["label"] == "PDF") == "https://openreview.net/pdf?id=zCxGCdzreM"
+    context.close()
+
+    context = browser.new_context()
+    page = context.new_page()
+    sog_query = '"One LLM Token for Explicit Graph Structural Understanding"'
+    page.goto(url + "?q=%22One+LLM+Token+for+Explicit+Graph+Structural+Understanding%22&scope=iclr%2F2026")
+    page.wait_for_function("q => !batch && successfulSearch?.filters.q === q && lastPage.total === 1", arg=sog_query, timeout=20_000)
+    assert page.locator("#results .card").get_attribute("data-id") == "iclr-2026-eXidGkRUFt"
+    page.locator("#results-menu summary").click()
+    page.locator("#export-results-btn").click()
+    page.locator("#export-kind").select_option("json")
+    _, payload = download(page, page.locator("#export-download"))
+    title_record = json.loads(payload)[0]
+    assert title_record["title"] == "$<SOG_k>$: One LLM Token for Explicit Graph Structural Understanding"
+    context.close()
+
+    context = browser.new_context()
+    page = context.new_page()
+    page.goto(url + "?view=browse")
+    expect(page.locator("#browse-coverage")).to_contain_text("96,710 / 97,155 篇含摘要")
+    page.locator(".workspace-nav [data-view='search']").click()
+    page.locator(".rail-scope [data-open-scope]").click()
+    page.locator(".scope-details > summary").click()
+    edition = page.locator(".edition-detail").filter(has_text="NeurIPS 2026")
+    expect(edition).to_contain_text("摘要 9,002/9,002")
+    expect(edition).to_contain_text("来源数据采集于 2026-12-04")
+    expect(edition).to_contain_text("当前来源为会议录用日程，目录未列正式论文集来源")
+    expect(edition.locator("a").first).to_have_attribute("href", "https://neurips.cc/static/virtual/data/neurips-2026-orals-posters.json")
     context.close()
 
     context = browser.new_context()

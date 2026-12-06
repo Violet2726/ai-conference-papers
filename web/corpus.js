@@ -41,6 +41,9 @@ function parseSearchQuery(query) {
   }
   return parts;
 }
+function queryHasNoSearchTerms(query) {
+  return String(query || "").trim().length > 0 && parseSearchQuery(query).length === 0;
+}
 function matchTokenPart(tokens, part) {
   if (part.phrase) {
     return tokens.some((_, i) => part.words.every((word, offset) => tokens[i + offset] === word));
@@ -91,6 +94,7 @@ function createCorpus() {
 
   function collect(filters, keys) {
     const parts = parseSearchQuery(filters.q);
+    if (queryHasNoSearchTerms(filters.q)) return [];
     const author = filters.author.normalize("NFKC").toLowerCase();
     const scope = keys ? new Set(keys) : null;
     const rows = [];

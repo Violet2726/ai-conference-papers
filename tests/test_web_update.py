@@ -23,7 +23,9 @@ def source(revision, title):
     manifest = {"updated": "same", "venues": ["NeurIPS"], "totals": {"papers": 1},
                 "files": [{"path": "papers/neurips/2026.jsonl", "venue": "NeurIPS",
                            "year": 2026, "papers": 1, "bytes": len(shard),
-                           "sha256": hashlib.sha256(shard).hexdigest()}]}
+                           "sha256": hashlib.sha256(shard).hexdigest(), "tracks": {"Main": 1},
+                           "coverage": {"abstract": 0, "topic": 0}, "retrieved": "2026-12-04",
+                           "sources": ["https://example.com/source"]}]}
     return {f"/{revision}/data/manifest.json": json.dumps(manifest).encode(),
             f"/{revision}/data/papers/neurips/2026.jsonl": shard}
 
@@ -39,12 +41,22 @@ def test_snapshot_atomic_failure_and_overlapping_runs(tmp_path):
         shard = tmp_path / "assets/data/neurips" / f"2026.{entry['hash']}.json.gz"
         assert updater.sha256(shard) == entry["hash"]
         return json.loads(gzip.decompress(shard.read_bytes()))[0][3]
+
+    def inspect_provenance():
+        manifest = json.loads((tmp_path / "assets/manifest.json").read_text())
+        return manifest["files"][0]
     stale = tmp_path / "assets/data/neurips/2026.json.gz"
     stale.parent.mkdir(parents=True)
     stale.write_bytes(b"previous format")
     with patch.object(updater, "fetch", fetch):
         updater.build_snapshot(tmp_path, first)
         initial = (tmp_path / "assets/manifest.json").read_bytes()
+        provenance = inspect_provenance()
+        assert provenance["tracks"] == {"Main": 1}
+        assert provenance["coverage"] == {"abstract": 0, "topic": 0}
+        assert provenance["sha256"] == hashlib.sha256(data[f"/{first}/data/papers/neurips/2026.jsonl"]).hexdigest()
+        assert provenance["retrieved"] == "2026-12-04"
+        assert provenance["sources"] == ["https://example.com/source"]
         assert not stale.exists()
         updater.build_snapshot(tmp_path, first)
         assert (tmp_path / "assets/manifest.json").read_bytes() == initial

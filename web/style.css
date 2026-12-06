@@ -330,7 +330,13 @@ summary::-webkit-details-marker { display: none; }
 .data-status h3, .settings-section h3 { font-size: 1rem; }
 .data-status progress { width: 100%; height: .8rem; }
 .loaded-entries { padding: 0; margin: var(--s3) 0 0; list-style: none; max-height: 12rem; overflow: auto; }
-.loaded-entries li { display: flex; gap: var(--s2); justify-content: space-between; padding: var(--s1) 0; border-top: 1px solid var(--line); }
+.loaded-entries > li { padding: var(--s1) 0; border-top: 1px solid var(--line); }
+.edition-detail > summary, .missing-edition { display: flex; gap: var(--s2); justify-content: space-between; }
+.edition-detail > summary > :last-child, .missing-edition > :last-child { color: var(--muted); text-align: end; }
+.edition-provenance { padding: var(--s2) 0 var(--s1); color: var(--muted); font-size: var(--sm); overflow-wrap: anywhere; }
+.edition-provenance p, .edition-provenance ul { margin: var(--s1) 0; }
+.edition-provenance ul { padding-inline-start: var(--s4); }
+.edition-provenance a { overflow-wrap: anywhere; }
 .appearance { margin: 0; padding: 0; border: 0; min-width: 0; }
 .appearance legend { padding: 0; margin-bottom: var(--s2); font-weight: 650; }
 .segmented { display: inline-flex; flex-wrap: wrap; gap: .1rem; padding: .2rem; background: var(--field); border: 1px solid var(--line); border-radius: var(--r-sm); }
@@ -443,8 +449,8 @@ summary::-webkit-details-marker { display: none; }
   .result-controls > .action-menu { margin-inline-start: auto; }
   .result-navigation #pager-top { display: none; }
   .result-toolbar { gap: var(--s1) var(--s2); padding-block: var(--s2); }
-  .result-summary { display: grid; grid-template-columns: max-content minmax(0, 1fr); align-items: center; gap: 0 var(--s2); }
-  #result-count { white-space: nowrap; }
+  .result-summary { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0 var(--s2); }
+  #result-count { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
   .result-scope { justify-self: end; max-width: 100%; min-width: 0; flex-wrap: wrap; white-space: normal; }
   .result-scope > span { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
   #result-stale, #retry-search { grid-column: 1 / -1; }

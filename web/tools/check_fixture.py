@@ -1,5 +1,7 @@
 """Deterministic browser checks for the research workflow."""
 import argparse
+import csv
+import io
 import json
 import bibtexparser
 from urllib.parse import parse_qs, urlparse
@@ -167,6 +169,194 @@ def check_navigation_state(browser, url):
     assert target.evaluate("lastPage.papers.map(paper => paper.id)") == expected
     assert target.evaluate("sharedKeys.size === 1 && sharedKeys.has('acl/2024')")
     context.close()
+
+
+def check_invalid_queries_and_history(browser, url):
+    context = browser.new_context(viewport={"width": 390, "height": 844})
+    route_fixture(context)
+    page = context.new_page()
+    page.goto(url)
+    page.locator("#start-load").click()
+    page.wait_for_function("() => !batch && successfulSearch?.keys.length === 1")
+
+    for query in ("---", "?", "🧪", '""', "—–"):
+        page.locator("#top-search").fill(query)
+        page.locator("#top-search").press("Enter")
+        expect(page.locator("#result-count")).to_have_text("请输入可检索的文字或数字。")
+        assert page.locator("#top-search").input_value() == query
+        assert page.evaluate("successfulSearch === null && lastPage.total === 0 && lastPage.q === state.q")
+        assert page.locator("#results .card").count() == 0
+        assert page.locator("#export-results-btn").is_disabled()
+        assert parse_qs(urlparse(page.url).query).get("q") == [query]
+
+    page.locator("#top-search").fill("   ")
+    page.locator("#top-search").press("Enter")
+    page.wait_for_function("() => successfulSearch && lastPage.total === 6")
+    assert page.evaluate("lastPage.q === '   '")
+    page.locator("#top-search").fill("Müller")
+    page.locator("#top-search").press("Enter")
+    page.wait_for_function("() => successfulSearch?.filters.q === 'Müller' && lastPage.total === 6")
+    context.close()
+
+    seed = [
+        {"q": "diffusion", "scope": ["neurips/2026"], "sort": "relevance", "per": 20},
+        {"q": "diffusion", "scope": ["icml/2025"], "sort": "title", "per": 50},
+    ]
+    context = browser.new_context(viewport={"width": 390, "height": 844})
+    route_fixture(context)
+    context.add_init_script("localStorage.setItem('acp-recent-v1', " + json.dumps(json.dumps(seed)) + ");")
+    page = context.new_page()
+    page.goto(url + "?scope=neurips%2F2026")
+    page.wait_for_function("() => !batch && loaded.has('neurips/2026')")
+    page.locator("#search-history").click()
+    labels = page.locator(".history-item").all_text_contents()
+    assert len(labels) == 2 and "NeurIPS 2026" in labels[0] and "ICML 2025" in labels[1], labels
+    assert "标题 A–Z" in labels[1] and "每页 50 篇" in labels[1]
+    page.locator(".history-item").nth(1).click()
+    page.wait_for_function("() => !batch && sharedKeys.has('icml/2025') && state.sort === 'title' && state.per === 50")
+    assert page.evaluate("new URL(location.href).searchParams.get('scope') === 'icml/2025'")
+    context.close()
+    print("PASS invalid search input, blank browse and range-specific history labels")
+
+
+def check_unavailable_scope(browser, url):
+    context = browser.new_context(viewport={"width": 390, "height": 844})
+    route_fixture(context)
+    context.add_init_script("""window.__clipboardText='';
+      Object.defineProperty(navigator,'clipboard',{configurable:true,value:{
+        writeText:async value=>{window.__clipboardText=value},readText:async()=>window.__clipboardText
+      }});""")
+    page = context.new_page()
+    page.goto(url + "?q=Retrieval&scope=acl%2F2024%2Cneurips%2F2099")
+    page.wait_for_function("() => !batch && successfulSearch?.filters.q === 'Retrieval' && lastPage.total === 1")
+    expect(page.locator("#result-count")).to_contain_text("已检索 1/2 届 · 1 篇结果 · 1 届未收录")
+    assert page.locator("#export-results-btn").is_disabled()
+    expect(page.locator("#result-scope")).to_contain_text("NeurIPS 2099")
+
+    page.locator("#results-menu summary").click()
+    page.locator("#share-search-btn").click()
+    page.wait_for_function("() => !!window.__clipboardText")
+    shared = page.evaluate("window.__clipboardText")
+    query = parse_qs(urlparse(shared).query)
+    assert query["scope"] == ["acl/2024,neurips/2099"] and query["q"] == ["Retrieval"]
+    target_context = browser.new_context()
+    route_fixture(target_context)
+    target = target_context.new_page()
+    target.goto(shared)
+    target.wait_for_function("() => !batch && successfulSearch?.filters.q === 'Retrieval' && lastPage.total === 1")
+    assert target.evaluate("[...sharedKeys].join(',')") == "acl/2024,neurips/2099"
+    target_context.close()
+
+    page.locator("#result-scope").click()
+    expect(page.locator("#scope-dialog")).to_be_visible()
+    expect(page.locator("#scope-intent")).to_contain_text("NeurIPS 2099 未收录")
+    page.locator("#scope-intent").get_by_role("button", name="移除未收录项，继续使用 ACL 2024").click()
+    page.wait_for_function("() => successfulSearch?.scopeKeys.join(',') === 'acl/2024' && lastPage.total === 1")
+    assert page.evaluate("new URL(location.href).searchParams.get('scope') === 'acl/2024'")
+    assert page.locator("#export-results-btn").is_enabled()
+    page.locator("#results-menu summary").click()
+    page.locator("#export-results-btn").click()
+    page.locator("#export-kind").select_option("json")
+    with page.expect_download() as result:
+        page.locator("#export-download").click()
+    assert [paper["id"] for paper in json.loads(result.value.path().read_text(encoding="utf-8"))] == ["acl-2024-fixture"]
+    context.close()
+
+    context = browser.new_context(viewport={"width": 390, "height": 844})
+    route_fixture(context)
+    page = context.new_page()
+    page.goto(url + "?q=GPT&scope=neurips%2F2099")
+    expect(page.locator("#result-count")).to_contain_text("NeurIPS 2099 未收录")
+    assert page.locator("#export-results-btn").is_disabled()
+    page.locator("#result-scope").click()
+    expect(page.locator("#scope-intent")).to_contain_text("改用 NeurIPS 2026")
+    page.locator("#scope-intent").get_by_role("button", name="改用 NeurIPS 2026").click()
+    page.wait_for_function("() => !batch && successfulSearch?.scopeKeys.join(',') === 'neurips/2026' && lastPage.total === 1")
+    assert page.evaluate("state.q === 'GPT' && new URL(location.href).searchParams.get('scope') === 'neurips/2026'")
+    context.close()
+
+    context = browser.new_context()
+    route_fixture(context)
+    page = context.new_page()
+    page.goto(url + "?q=GPT&venue=NeurIPS&year=2099")
+    expect(page.locator("#result-count")).to_contain_text("NeurIPS 2099 未收录")
+    assert page.locator("#export-results-btn").is_disabled()
+    page.locator("#result-scope").click()
+    page.locator("#scope-intent").get_by_role("button", name="改用 NeurIPS 2026").click()
+    page.wait_for_function("() => !batch && successfulSearch?.scopeKeys.join(',') === 'neurips/2026' && state.year === '2026' && lastPage.total === 1")
+    assert page.evaluate("state.q === 'GPT' && state.venue === 'NeurIPS'")
+    context.close()
+    print("PASS unavailable linked editions stay explicit until a valid range is confirmed")
+
+
+def check_stale_snapshot_recovery(browser, url):
+    old_manifest = json.loads(json.dumps(MANIFEST))
+    new_manifest = json.loads(json.dumps(MANIFEST))
+    old_manifest["revision"] = "a" * 40
+    new_manifest["revision"] = "b" * 40
+    for index, entry in enumerate(new_manifest["files"]):
+        entry["hash"] = chr(ord("d") + index) * 64
+
+    old_neurips = json.loads(json.dumps(ROWS))
+    old_neurips[0][3] = "Release Sentinel Old NeurIPS Title"
+    old_neurips[0][5] = "Old directory abstract"
+    new_neurips = json.loads(json.dumps(ROWS))
+    new_neurips[0][3] = "Release Sentinel Current NeurIPS Title"
+    new_neurips[0][5] = "Current directory abstract"
+    old_icml = json.loads(json.dumps(OTHER))
+    old_icml[0][3] = "Release Sentinel Old ICML Title"
+    new_icml = json.loads(json.dumps(OTHER))
+    new_icml[0][3] = "Release Sentinel Current ICML Title"
+    version = {"name": "old"}
+
+    def manifest_route(route):
+        route.fulfill(json=old_manifest if version["name"] == "old" else new_manifest)
+
+    def data_route(route):
+        path = route.request.url
+        if "/icml/" in path and version["name"] == "old":
+            route.fulfill(status=404, body="old shard removed after publication")
+        elif "/neurips/" in path:
+            route.fulfill(json=old_neurips if version["name"] == "old" else new_neurips)
+        elif "/icml/" in path:
+            route.fulfill(json=new_icml)
+        else:
+            route.fulfill(json=ACL_ROW)
+
+    context = browser.new_context(viewport={"width": 390, "height": 844})
+    context.route("**/assets/manifest.json", manifest_route)
+    context.route("**/assets/data/**", data_route)
+    saved = {"id": ROWS[0][0], "venue": "NeurIPS", "year": 2026, "title": "Saved old directory title",
+             "authors": ["Müller", "Li"], "abstract": "Saved snapshot", "track": "Main", "topic": None,
+             "presentation": None, "url": "https://example.com/old", "pdf_url": None, "doi": None, "openreview_id": None}
+    context.add_init_script("localStorage.setItem('acp-reading-list-v1', " + json.dumps(json.dumps([saved])) + ");")
+    page = context.new_page()
+    page.goto(url + "?q=release+sentinel&scope=neurips%2F2026%2Cicml%2F2025")
+    page.wait_for_function("() => !batch && successfulSearch?.keys.join(',') === 'neurips/2026' && lastPage.total === 1")
+    assert page.locator("#results .card").get_attribute("data-id") == ROWS[0][0]
+    expect(page.locator("#result-count")).to_contain_text("1 届加载失败")
+    expect(page.locator("#retry-load-btn")).to_have_text("更新目录并恢复")
+    page.locator("#results [data-detail]").first.click()
+    expect(page.locator("#paper-title")).to_contain_text("Release Sentinel Old NeurIPS Title")
+    page.wait_for_function("() => document.querySelector('#modal-body .notice')?.textContent.includes('目录可能已更新')")
+    version["name"] = "new"
+    page.locator("#modal-body [data-refresh-corpus]").click()
+    page.wait_for_function("() => !batch && successfulSearch?.scopeKeys.join(',') === 'neurips/2026,icml/2025' && lastPage.total === 2", timeout=20_000)
+    page.wait_for_function("() => document.querySelector('#paper-title')?.textContent.includes('Release Sentinel Current NeurIPS Title')", timeout=20_000)
+    assert "#paper=" + ROWS[0][0] in page.url
+    assert page.evaluate("[...loaded].sort().join(',') === 'icml/2025,neurips/2026'")
+    assert page.evaluate("readingList.get('neurips-2026-fixture0')?.title === 'Release Sentinel Current NeurIPS Title'")
+    page.keyboard.press("Escape")
+    page.locator("#results-menu summary").click()
+    page.locator("#export-results-btn").click()
+    page.locator("#export-kind").select_option("json")
+    with page.expect_download() as result:
+        page.locator("#export-download").click()
+    exported = json.loads(result.value.path().read_text(encoding="utf-8"))
+    assert {paper["id"] for paper in exported} == {ROWS[0][0], OTHER[0][0]}
+    assert {paper["title"] for paper in exported} == {"Release Sentinel Current NeurIPS Title", "Release Sentinel Current ICML Title"}
+    context.close()
+    print("PASS changed data revision reloads one consistent corpus and restores query, list and paper")
 
 
 def check_mobile_filter_focus(browser, url):
@@ -646,6 +836,7 @@ def check_saved_paper_refresh(browser, url):
     expect(page.locator(".full-abstract")).to_contain_text("https://github.com/ielab/FeB4RAG")
     page.keyboard.press("Escape")
     expect(page.locator("#reading-list")).to_contain_text("Multi-Agent Debate for Researchers")
+    assert page.locator("#reading-list .card").evaluate_all("rows=>rows.map(row=>row.dataset.id)") == ["neurips-2026-list-second", "neurips-2026-fixture0"]
     page.locator("#reading-list [data-detail]").last.click()
     expect(page.locator("#paper-title")).to_contain_text("Multi-Agent Debate for Researchers")
     expect(page.locator(".full-abstract")).to_contain_text("https://github.com/ielab/FeB4RAG")
@@ -656,11 +847,80 @@ def check_saved_paper_refresh(browser, url):
     with page.expect_download() as result:
         page.locator("#export-download").click()
     exported = json.loads(result.value.path().read_text(encoding="utf-8"))
-    assert [paper["id"] for paper in exported] == ["neurips-2026-fixture0", "neurips-2026-list-second"]
-    assert exported[0]["title"] == "Multi-Agent Debate for Researchers scope-sentinel"
-    assert "Saved snapshot abstract" not in exported[0]["abstract"]
+    assert [paper["id"] for paper in exported] == ["neurips-2026-list-second", "neurips-2026-fixture0"]
+    assert exported[1]["title"] == "Multi-Agent Debate for Researchers scope-sentinel"
+    assert "Saved snapshot abstract" not in exported[1]["abstract"]
     context.close()
     print("PASS saved paper snapshot refresh preserves list order")
+
+
+def check_reading_list_order(browser, url):
+    context = browser.new_context(viewport={"width": 390, "height": 844})
+    route_fixture(context)
+    page = context.new_page()
+    page.goto(url)
+    page.locator("#start-load").click()
+    page.wait_for_function("() => !batch && successfulSearch?.keys.length === 1")
+    page.locator("#top-search").fill("multi")
+    page.locator("#top-search").press("Enter")
+    page.wait_for_function("() => successfulSearch?.filters.q === 'multi' && lastPage.total === 3")
+
+    ids = ["neurips-2026-fixture0", "neurips-2026-fixture1", "neurips-2026-fixture5"]
+    for identifier in ids:
+        button = page.locator(f"#results [data-list='{identifier}']")
+        button.click()
+        expect(button).to_have_attribute("aria-pressed", "true")
+    reordered = [ids[0], ids[2], ids[1]]
+    for _ in range(2):
+        button = page.locator(f"#results [data-list='{ids[1]}']")
+        button.click()
+        expect(button).to_have_attribute("aria-pressed", "false" if _ == 0 else "true")
+    assert page.evaluate("JSON.parse(localStorage.getItem('acp-reading-list-v1')).map(p=>p.id)") == reordered
+
+    page.locator(".workspace-nav [data-view='list']").click()
+    visible_order = [ids[1], ids[2], ids[0]]
+    assert page.locator("#reading-list .card").evaluate_all("rows=>rows.map(row=>row.dataset.id)") == visible_order
+    page.locator("#reading-list [data-detail]").first.click()
+    expect(page.locator("#reader-context")).to_have_text("第 1 / 3 篇")
+    page.locator("#modal-next").click()
+    expect(page.locator("#paper-title")).to_contain_text(TITLES[5])
+    expect(page.locator("#reader-context")).to_have_text("第 2 / 3 篇")
+    page.keyboard.press("Escape")
+
+    for kind in ("json", "csv", "bib", "ris", "md"):
+        page.locator("#export-list-btn").click()
+        expect(page.locator("#export-description")).to_contain_text("清单顺序")
+        page.locator("#export-kind").select_option(kind)
+        with page.expect_download() as result:
+            page.locator("#export-download").click()
+        payload = result.value.path().read_text(encoding="utf-8")
+        if kind == "json":
+            order = [paper["id"] for paper in json.loads(payload)]
+        elif kind == "csv":
+            order = [paper["id"] for paper in csv.DictReader(io.StringIO(payload))]
+        elif kind == "bib":
+            order = [entry.fields_dict["title"].value for entry in bibtexparser.parse_string(payload).entries]
+            titles = [next(row[3] for row in ROWS if row[0] == identifier) for identifier in visible_order]
+            assert order == titles, order
+            continue
+        elif kind == "ris":
+            order = [block.splitlines()[0].removeprefix("TI  - ") for block in payload.split("TY  - CONF\n")[1:]]
+            titles = [next(row[3] for row in ROWS if row[0] == identifier) for identifier in visible_order]
+            assert order == titles, order
+            continue
+        else:
+            order = [line.removeprefix("## ") for line in payload.splitlines() if line.startswith("## ")]
+            titles = [next(row[3] for row in ROWS if row[0] == identifier) for identifier in visible_order]
+            assert order == titles, order
+            continue
+        assert order == visible_order, (kind, order)
+    page.reload()
+    expect(page.locator("#reading-list .card")).to_have_count(3)
+    assert page.locator("#reading-list .card").evaluate_all("rows=>rows.map(row=>row.dataset.id)") == visible_order
+    context.close()
+    print("PASS reading-list display, navigation and all export formats share one order")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--url", default=URL)
@@ -671,10 +931,14 @@ def main():
         browser = getattr(playwright, args.browser).launch(channel=args.channel)
         check_initial_query(browser, args.url)
         check_navigation_state(browser, args.url)
+        check_invalid_queries_and_history(browser, args.url)
+        check_unavailable_scope(browser, args.url)
+        check_stale_snapshot_recovery(browser, args.url)
         check_mobile_filter_focus(browser, args.url)
         check_incremental_scope(browser, args.url)
         check_mobile_compare_and_shortcuts(browser, args.url)
         check_saved_paper_refresh(browser, args.url)
+        check_reading_list_order(browser, args.url)
         context = browser.new_context(viewport={"width": 390, "height": 844}, has_touch=True)
         context.route("**/assets/manifest.json", lambda route: route.fulfill(json=MANIFEST))
         context.route("**/assets/data/**", shard)

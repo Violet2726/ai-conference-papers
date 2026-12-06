@@ -245,12 +245,13 @@ function searchProgress(search) {
   if (!search?.scopeKeys?.length) return null;
   const searched = search.keys.filter((key) => search.scopeKeys.includes(key)).length;
   const failed = search.scopeKeys.filter((key) => failedLoads.has(key)).length;
-  return { searched, total: search.scopeKeys.length, failed };
+  const missing = search.scopeKeys.filter((key) => !manifestByKey.has(key)).length;
+  return { searched, total: search.scopeKeys.length, failed, missing };
 }
 function resultCountText(total, page, per, search = successfulSearch) {
   const progress = searchProgress(search);
-  if (progress && (progress.searched < progress.total || progress.failed)) {
-    return `已检索 ${progress.searched}/${progress.total} 届 · ${fmt(total)} 篇结果${progress.failed ? ` · ${progress.failed} 届加载失败` : ""}`;
+  if (progress && (progress.searched < progress.total || progress.failed || progress.missing)) {
+    return `已检索 ${progress.searched}/${progress.total} 届 · ${fmt(total)} 篇结果${progress.missing ? ` · ${progress.missing} 届未收录` : ""}${progress.failed ? ` · ${progress.failed} 届加载失败` : ""}`;
   }
   const start = (page - 1) * per;
   return total
@@ -268,13 +269,44 @@ function persistRange() {
 function shardLabel(entry) {
   return `${entry.venue} ${entry.year}`;
 }
+function rangeKeyLabel(key) {
+  const entry = manifestByKey.get(key);
+  if (entry) return shardLabel(entry);
+  const [slug, year] = key.split("/");
+  const venue = manifestEntries.find((candidate) => candidate.key.startsWith(slug + "/"))?.venue || slug.toUpperCase();
+  return `${venue} ${year}`;
+}
+function unavailableScopeKeys() {
+  return sharedKeys ? [...sharedKeys].filter((key) => !manifestByKey.has(key)) : [];
+}
+function unavailableRangeFilter() {
+  if (state.venue && !manifestVenues.includes(state.venue)) return { key: null, label: state.venue };
+  if (!state.venue || !state.year) return null;
+  const venueEntry = manifestEntries.find((entry) => entry.venue === state.venue);
+  if (!venueEntry) return { key: null, label: `${state.venue} ${state.year}` };
+  const key = `${venueEntry.key.split("/")[0]}/${state.year}`;
+  return manifestByKey.has(key) ? null : { key, label: `${state.venue} ${state.year}` };
+}
+function suggestedEdition(key) {
+  const [slug, year] = key.split("/");
+  return manifestEntries.filter((entry) => entry.key.startsWith(slug + "/"))
+    .sort((a, b) => Math.abs(a.year - Number(year)) - Math.abs(b.year - Number(year)) || b.year - a.year)[0] || null;
+}
 function validateManifest(data) {
   if (!Array.isArray(data?.files) || !data.files.length || !Number.isSafeInteger(data?.totals?.papers)) throw new Error("目录格式异常");
   const entries = data.files.map((file) => {
     const match = /^papers\/([a-z0-9]+)\/(\d{4})\.jsonl$/.exec(file?.path);
     if (!match || +match[2] !== file.year || typeof file.venue !== "string" || !file.venue ||
         !Number.isSafeInteger(file.papers) || file.papers < 0 || !/^[a-f0-9]{64}$/.test(file.hash || "")) throw new Error("目录中的会议年份格式异常");
-    return { key: match[1] + "/" + match[2], venue: file.venue, year: file.year, count: file.papers, hash: file.hash };
+    return {
+      key: match[1] + "/" + match[2], venue: file.venue, year: file.year, count: file.papers, hash: file.hash,
+      tracks: file.tracks && typeof file.tracks === "object" ? file.tracks : {},
+      coverage: file.coverage && typeof file.coverage === "object" ? file.coverage : {},
+      bytes: Number.isSafeInteger(file.bytes) ? file.bytes : null,
+      sha256: typeof file.sha256 === "string" ? file.sha256 : "",
+      retrieved: typeof file.retrieved === "string" ? file.retrieved : "",
+      sources: Array.isArray(file.sources) ? file.sources.filter((source) => typeof source === "string") : [],
+    };
   });
   if (new Set(entries.map((entry) => entry.key)).size !== entries.length ||
       entries.reduce((total, entry) => total + entry.count, 0) !== data.totals.papers) throw new Error("目录中的篇数不一致");
@@ -319,6 +351,7 @@ async function loadManifest() {
     renderLoadState();
     updateScope();
     if (readerId !== null) refreshReader();
+    if (manifest && !batch && (queryHasNoSearchTerms(state.q) || unavailableRangeFilter() || unavailableScopeKeys().length)) requestSearch({ reset: false });
   }
 }
 function setOptions(select, options) {
@@ -352,12 +385,18 @@ for (const container of $$(".range-fields")) {
 }
 function activateRange(entry, start = false, browse = false) {
   const loadedEntry = loaded.has(entry.key);
+  const unknownFilter = unavailableRangeFilter();
   if (start && queryField.value !== state.q) {
     state.q = queryField.value;
     selectQuery(state.q);
   }
   if (start && state.q.trim()) pendingRecent = state.q;
   const firstSelection = !scopedCount() && loaded.size === 0 && !sharedKeys;
+  if (unknownFilter) {
+    state.venue = entry.venue;
+    state.year = String(entry.year);
+    syncFilterControls();
+  }
   if (browse || loadedEntry) {
     state.venue = entry.venue;
     state.year = String(entry.year);
@@ -366,7 +405,8 @@ function activateRange(entry, start = false, browse = false) {
   } else if (start || firstSelection) {
     state.page = 1;
   }
-  const replacesScope = start || browse || firstSelection;
+  const replacesScope = start || browse || firstSelection || !!unknownFilter || unavailableScopeKeys().length > 0 ||
+    (!!sharedKeys && ![...sharedKeys].some((key) => manifestByKey.has(key)));
   const expandedScope = !replacesScope && sharedKeys && !sharedKeys.has(entry.key);
   if (replacesScope) sharedKeys = new Set([entry.key]);
   if (expandedScope) sharedKeys.add(entry.key);
@@ -383,15 +423,64 @@ function activateRange(entry, start = false, browse = false) {
 }
 function rangePrompt(event) {
   const dialog = $("#scope-dialog");
-  const intent = $("#scope-intent");
-  intent.hidden = view !== "search" || !!scopedCount() || !state.q;
-  intent.textContent = `选择要检索的会议和年份。加载后会搜索“${state.q}”。`;
-  if (manifest && state.venue) {
+  const missing = unavailableScopeKeys();
+  const filterKey = unavailableRangeFilter()?.key;
+  const suggested = missing.map(suggestedEdition).find(Boolean) || (filterKey ? suggestedEdition(filterKey) : null);
+  if (suggested) {
+    $("#load-venue").value = suggested.venue;
+    selectRange($(".range-fields", dialog), suggested.year);
+  } else if (manifest && state.venue) {
     $("#load-venue").value = manifestVenues.includes(state.venue) ? state.venue : manifestVenues[0];
     selectRange($(".range-fields", dialog), state.year);
   }
+  renderScopeIntent();
   openDialog(dialog, event?.currentTarget || document.activeElement);
   renderLoadState();
+}
+function continueWithAvailableRange(suggested) {
+  const missingFilter = unavailableRangeFilter();
+  const availableKeys = sharedKeys ? [...sharedKeys].filter((key) => manifestByKey.has(key)) : [];
+  const chosen = suggested || (availableKeys.length ? manifestByKey.get(availableKeys[0]) : null);
+  const next = new Set(availableKeys);
+  if (!next.size && chosen) next.add(chosen.key);
+  if (!next.size) return;
+  if (missingFilter && chosen) {
+    state.venue = chosen.venue;
+    state.year = String(chosen.year);
+    syncFilterControls();
+  }
+  sharedKeys = next;
+  state.page = 1;
+  syncUrl("replace");
+  updateScope();
+  $("#scope-dialog").close();
+  requestSearch({ reset: false });
+  const pending = [...sharedKeys].filter((key) => !loaded.has(key));
+  if (pending.length) startBatch(pending, "加载已确认的会议年份");
+}
+function renderScopeIntent() {
+  const intent = $("#scope-intent");
+  const missing = unavailableScopeKeys();
+  const invalidFilter = unavailableRangeFilter();
+  if (missing.length || invalidFilter) {
+    intent.hidden = false;
+    intent.replaceChildren();
+    const labels = [...new Set([...missing.map(rangeKeyLabel), invalidFilter?.label].filter(Boolean))];
+    const firstKey = missing[0] || invalidFilter?.key;
+    const suggested = firstKey ? suggestedEdition(firstKey) : null;
+    const validLabels = sharedKeys ? [...sharedKeys].filter((key) => manifestByKey.has(key)).map(rangeKeyLabel) : [];
+    intent.append(document.createTextNode(`${labels.join("、")} 未收录于当前目录。`));
+    const label = suggested && !validLabels.length ? `改用 ${shardLabel(suggested)}`
+      : validLabels.length ? `移除未收录项，继续使用 ${validLabels.join("、")}` : "选择可用会议年份";
+    const button = makeButton(label, () => {
+      if (suggested || validLabels.length) continueWithAvailableRange(validLabels.length ? null : suggested);
+      else $("#load-venue").focus();
+    }, "text-btn");
+    intent.append(" ", button);
+    return;
+  }
+  intent.hidden = view !== "search" || !!scopedCount() || !state.q;
+  intent.textContent = `选择要检索的会议和年份。加载后会搜索“${state.q}”。`;
 }
 for (const button of $$("[data-open-scope]")) button.onclick = rangePrompt;
 $("#manifest-retry").onclick = loadManifest;
@@ -432,7 +521,7 @@ async function runBatch() {
     } catch (error) {
       failedLoads.set(key, error.message);
       batch.failed++;
-      if (readerId !== null && shardForId(readerId)?.key === key) refreshReader();
+      if (readerId !== null) refreshReader();
     }
     batch.completed++;
     batch.current = null;
@@ -480,7 +569,50 @@ $("#pause-btn").onclick = () => {
   renderLoadState();
   if (!batch.paused) runBatch();
 };
-$("#retry-load-btn").onclick = () => startBatch([...failedLoads.keys()], "重试失败项");
+$("#retry-load-btn").onclick = retryFailedLoads;
+
+let recoveryReloadRevision = "";
+async function retryFailedLoads() {
+  const missingShard = [...failedLoads.values()].some((message) => /HTTP 404/.test(message));
+  if (!missingShard) {
+    startBatch([...failedLoads.keys()], "重试失败项");
+    return;
+  }
+  if ($("#export-dialog").open && $("#export-download").disabled) {
+    announce("请先取消当前导出，再更新论文目录。", "error");
+    return;
+  }
+  const button = $("#retry-load-btn");
+  button.disabled = true;
+  try {
+    const response = await fetch("assets/manifest.json", { cache: "no-cache" });
+    if (!response.ok) throw new Error(`读取失败（HTTP ${response.status}）`);
+    const data = await response.json();
+    const entries = validateManifest(data);
+    if (data.revision && data.revision !== manifest?.revision) {
+      let previous = "";
+      try { previous = sessionStorage.getItem("acp-data-recovery-revision") || ""; }
+      catch { throw new Error("无法保存恢复状态，请检查浏览器存储后重试。"); }
+      if (previous === data.revision || recoveryReloadRevision === data.revision) {
+        throw new Error("当前数据版本的分片仍不可读取。请检查网络后重试。");
+      }
+      try { sessionStorage.setItem("acp-data-recovery-revision", data.revision); }
+      catch { throw new Error("无法保存恢复状态，请检查浏览器存储后重试。"); }
+      recoveryReloadRevision = data.revision;
+      let target = new Set(searchScopeKeys());
+      if (!target.size) target = new Set([...loaded, ...failedLoads.keys()]);
+      history.replaceState(history.state, "", stateUrl(view, target, location.hash));
+      announce("发现新版论文目录，正在重新加载并恢复当前范围。");
+      location.reload();
+      return;
+    }
+    if (!entries.length) throw new Error("当前论文目录没有可用会议年份。");
+    startBatch([...failedLoads.keys()], "重试失败项");
+  } catch (error) {
+    announce(`无法恢复论文数据：${error.message}`, "error");
+    button.disabled = false;
+  }
+}
 
 function renderLoadState() {
   const available = !!manifest;
@@ -508,6 +640,8 @@ function renderLoadState() {
   $("#load-all-btn").textContent = available ? `加载全库（${manifestEntries.length} 个分片）` : "加载全库";
   $("#manifest-retry").hidden = !manifestError;
   $("#retry-load-btn").hidden = failedLoads.size === 0;
+  $("#retry-load-btn").textContent = [...failedLoads.values()].some((message) => /HTTP 404/.test(message))
+    ? "更新目录并恢复" : "重试失败项";
   $("#retry-load-btn").disabled = !!batch;
   const error = $("#load-error");
   const messages = [...failedLoads].slice(0, 3).map(([key, message]) => `${shardLabel(manifestByKey.get(key))}：${message}`);
@@ -525,26 +659,41 @@ function renderLoadState() {
       : state.q ? `加载后将检索“${state.q}”。` : "选择一个会议年份，加载其中的论文。";
   $("#start-load").setAttribute("aria-busy", String(!!batch));
   $("#scope-data-details").textContent = available
-    ? `目录更新于 ${manifest.updated || "未知日期"}。全库 ${fmt(manifest.totals.papers)} 篇，分为 ${manifestEntries.length} 个会议年份。当前已加载 ${loaded.size} 个分片。`
+    ? `目录更新于 ${manifest.updated || "未知日期"}。全库 ${fmt(manifest.totals.papers)} 篇，分为 ${manifestEntries.length} 个会议年份；当前已加载 ${loaded.size} 届。`
     : "目录就绪后可查看各会议年份的数据。";
+  if ($("#scope-dialog").open) renderScopeIntent();
   if ($("#scope-dialog").open) renderLoadedEntries();
 }
 function renderLoadedEntries() {
   const markup = manifestEntries.map((entry) => {
     const status = loaded.has(entry.key) ? "已加载" : failedLoads.has(entry.key) ? "加载失败" : batch?.current?.key === entry.key ? "正在加载" : "待加载";
     const count = stats.counts[entry.key] ?? entry.count;
-    return `<li><span>${esc(shardLabel(entry))}</span><span>${status} · ${fmt(count)} 篇</span></li>`;
+    const coverageLabels = { abstract: "摘要", topic: "方向", presentation: "报告形式", pdf_url: "PDF", doi: "DOI", openreview_id: "OpenReview" };
+    const coverage = Object.entries(coverageLabels).filter(([field]) => Number.isSafeInteger(entry.coverage[field]))
+      .map(([field, label]) => `${label} ${fmt(entry.coverage[field])}/${fmt(entry.count)}`).join(" · ");
+    const sources = entry.sources.map((source) => safeHref(source)).filter(Boolean);
+    const programmeOnly = entry.sources.some((source) => /\/static\/virtual\/data\//.test(source)) &&
+      !entry.sources.some((source) => /proceedings|aclanthology|dl\.acm\.org|doi\.org|proceedings\.mlr/i.test(source));
+    const sourceNote = programmeOnly ? "当前来源为会议录用日程，目录未列正式论文集来源。" : "数据来源";
+    return `<li><details class="edition-detail"><summary><span>${esc(shardLabel(entry))}</span><span>${status} · ${fmt(count)} 篇</span></summary><div class="edition-provenance"><p>来源数据采集于 ${esc(entry.retrieved || "未知日期")} · ${coverage || `${fmt(count)} 篇`}</p><p>${sourceNote}</p>${sources.length ? `<ul>${sources.map((source) => {
+      const parsed = new URL(source);
+      return `<li><a href="${esc(source)}" target="_blank" rel="noopener noreferrer">${esc(parsed.hostname + parsed.pathname)}</a></li>`;
+    }).join("")}</ul>` : "<p>来源 URL 未记录。</p>"}</div></details></li>`;
   }).join("");
   const list = $("#loaded-entries");
-  if (list.innerHTML !== markup) list.innerHTML = markup;
+  const missing = [...new Set([...unavailableScopeKeys(), unavailableRangeFilter()?.key].filter(Boolean))];
+  const missingMarkup = missing.map((key) => `<li class="missing-edition"><span>${esc(rangeKeyLabel(key))}</span><span>此目录未收录</span></li>`).join("");
+  const combined = missingMarkup + markup;
+  if (list.innerHTML !== combined) list.innerHTML = combined;
 }
 function updateScope() {
   const total = scopedCount();
+  const rangeUnavailable = !!manifest && (unavailableScopeKeys().length > 0 || !!unavailableRangeFilter());
   const focusStart = total > 0 && $("#start-panel").contains(document.activeElement);
   $("#scope").textContent = !manifest || !loaded.size ? "尚未加载论文" : loaded.size === manifestEntries.length
     ? `全库 ${manifestEntries.length} 届` : `已载入 ${loaded.size}/${manifestEntries.length} 届`;
   $("#rail-scope-note").textContent = manifest ? `全库 ${fmt(manifest.totals.papers)} 篇 · ${loaded.size}/${manifestEntries.length} 个会议年份` : "按会议和年份加载";
-  const names = sharedKeys ? [...sharedKeys].map((key) => manifestByKey.get(key)).filter(Boolean).map(shardLabel) : [];
+  const names = sharedKeys ? [...sharedKeys].map(rangeKeyLabel) : [];
   const rangeName = sharedKeys ? names.length <= 2 ? names.join("、") : `${names.length} 个会议年份` : "全部已加载";
   const rangeLong = `当前检索范围 · ${rangeName} · ${fmt(total)} 篇`;
   $("#result-scope").textContent = narrow.matches ? `范围 · ${rangeName} · ${fmt(total)} 篇` : rangeLong;
@@ -565,9 +714,9 @@ function updateScope() {
   }
   $("#search-all-loaded").hidden = !sharedKeys;
   $("#welcome").classList.toggle("compact", total > 0);
-  $("#start-panel").hidden = total > 0;
-  $("#topics").hidden = total > 0;
-  $("#query-workspace").hidden = total === 0;
+  $("#start-panel").hidden = total > 0 || rangeUnavailable;
+  $("#topics").hidden = total > 0 || rangeUnavailable;
+  $("#query-workspace").hidden = total === 0 && !rangeUnavailable;
   if (focusStart) $("#search-title").focus({ preventScroll: true });
   $("#browse-content").hidden = !manifest;
   updateFiltersVisibility();
@@ -600,7 +749,9 @@ function renderBrowse() {
     $(output).innerHTML = values.map(([label, count]) => `<div class="bar-row"><span>${esc(label)}</span><span class="bar-track" aria-hidden="true"><span style="--value:${count / highest * 100}%"></span></span><span>${fmt(count)}</span></div>`).join("");
   }
   const abstractCount = manifest.totals.coverage?.abstract;
-  $("#browse-coverage").textContent = Number.isSafeInteger(abstractCount) ? `${fmt(abstractCount)} 篇提供摘要。` : "";
+  $("#browse-coverage").textContent = Number.isSafeInteger(abstractCount)
+    ? `${fmt(abstractCount)} / ${fmt(manifest.totals.papers)} 篇含摘要 · ${fmt(manifest.totals.papers - abstractCount)} 篇未提供摘要。目录更新于 ${manifest.updated || "未知日期"}。`
+    : "";
 }
 $("#matrix").onclick = (event) => {
   const key = event.target.closest("button[data-key]")?.dataset.key;
@@ -952,6 +1103,22 @@ $("#active-chips").onclick = (event) => {
   $("#active-chips").querySelector("button")?.focus({ preventScroll: true });
   if ($("#active-chips").hidden) queryField.focus({ preventScroll: true });
 };
+function clearSearchSnapshot(message) {
+  successfulSearch = null;
+  failedSearchCapture = null;
+  staleSearch = null;
+  lastPage = { page: 1, total: 0, papers: [], q: state.q };
+  lastRendered = "";
+  $("#results").replaceChildren();
+  $("#results").removeAttribute("aria-busy");
+  $("#result-count").textContent = message;
+  $("#result-pending").hidden = true;
+  $("#result-stale").hidden = true;
+  $("#retry-search").hidden = true;
+  $("#search-skeleton").hidden = true;
+  $("#pager-top").hidden = $("#pager-bottom").hidden = true;
+  $("#export-results-btn").disabled = true;
+}
 async function requestSearch({ reset = true, url = null, preserveFocus = true } = {}) {
   const version = ++searchVersion;
   const previousResult = document.activeElement?.closest("#results .card");
@@ -959,6 +1126,15 @@ async function requestSearch({ reset = true, url = null, preserveFocus = true } 
   if (url === "push") previewEntry = false;
   if (url) syncUrl(url);
   renderFilterTokens();
+  if (queryHasNoSearchTerms(state.q)) {
+    clearSearchSnapshot("请输入可检索的文字或数字。");
+    return;
+  }
+  const invalidFilter = manifest ? unavailableRangeFilter() : null;
+  if (invalidFilter) {
+    clearSearchSnapshot(`${invalidFilter.label} 未收录于当前目录。请在检索范围中选择可用会议年份。`);
+    return;
+  }
   if (!scopedCount()) {
     renderLoadState();
     successfulSearch = null;
@@ -971,6 +1147,10 @@ async function requestSearch({ reset = true, url = null, preserveFocus = true } 
     $("#result-pending").hidden = true;
     $("#export-results-btn").disabled = true;
     $("#search-skeleton").hidden = true;
+    const missing = unavailableScopeKeys();
+    if (missing.length) {
+      $("#result-count").textContent = `${missing.map(rangeKeyLabel).join("、")} 未收录于当前目录。请在检索范围中选择可用会议年份。`;
+    }
     return;
   }
   const scopeKeys = searchScopeKeys();
@@ -1174,7 +1354,21 @@ function addRecent() {
   writeArray(keys.recent, [entry, ...distinct].slice(0, 7));
 }
 function describeSearch(item) {
-  return [item.q ? `“${item.q}”` : "", ...filterKeys.map((key) => item[key]), item.any ? "任一词" : ""].filter(Boolean).join(" · ") || "全部论文";
+  const range = item.scope.length ? [...new Set(item.scope.map((key) => {
+    const entry = manifestByKey.get(key);
+    if (entry) return shardLabel(entry);
+    const [slug, year] = key.split("/");
+    return `${manifestEntries.find((candidate) => candidate.key.startsWith(slug + "/"))?.venue || slug.toUpperCase()} ${year}`;
+  }))] : [];
+  const sort = { "year-desc": "最新优先", "year-asc": "最旧优先", title: "标题 A–Z" }[item.sort];
+  return [
+    item.q ? `“${item.q}”` : "",
+    ...filterKeys.map((key) => item[key]),
+    item.any ? "任一词" : "",
+    range.length ? (range.length <= 3 ? range.join("、") : `${range.length} 个会议年份`) : "全部已载入",
+    sort,
+    item.per === 50 ? "每页 50 篇" : "",
+  ].filter(Boolean).join(" · ");
 }
 function applySnapshot(item) {
   clearTimeout(queryTimer);
@@ -1251,7 +1445,7 @@ function previewQuery() {
     state.q = next;
     if (pendingRecent !== next) pendingRecent = "";
     const url = previewEntry ? "replace" : "push";
-    if (!scopedCount() && !batch) syncUrl(url);
+    if (!scopedCount() && !batch && !queryHasNoSearchTerms(state.q)) syncUrl(url);
     else requestSearch({ url });
     previewEntry = true;
   }, 250);
@@ -1262,13 +1456,13 @@ function submitQuery(value) {
   const url = previewEntry ? "replace" : "push";
   previewEntry = false;
   state.q = value;
-  pendingRecent = !scopedCount() && state.q.trim() ? state.q : "";
+  pendingRecent = !scopedCount() && state.q.trim() && !queryHasNoSearchTerms(state.q) ? state.q : "";
   selectQuery(state.q);
   closeHistory();
   setView("search", { focus: view !== "search" });
   requestSearch({ url });
-  if (state.q.trim()) addRecent();
-  if (state.q.trim() && !scopedCount() && !batch) rangePrompt();
+  if (state.q.trim() && !queryHasNoSearchTerms(state.q)) addRecent();
+  if (state.q.trim() && !queryHasNoSearchTerms(state.q) && !scopedCount() && !batch) rangePrompt();
 }
 $("#search-form").onsubmit = (event) => {
   if (composing || event.isComposing) { event.preventDefault(); return; }
@@ -1394,6 +1588,9 @@ function paintToggle(button, pressed, type) {
   button.innerHTML = icon(type === "list" ? (pressed ? "bookmarked" : "bookmark") : "compare") + label;
   if (button.dataset.paperTitle) button.setAttribute("aria-label", label + "：" + button.dataset.paperTitle);
 }
+function readingListPapers() {
+  return [...readingList.values()].reverse();
+}
 function renderReadingList() {
   $("#list-count").textContent = readingList.size;
   $("#reading-summary").textContent = `${fmt(readingList.size)} 篇论文 · 保存在当前浏览器${storageProblem ? "。"+storageProblem : ""}`;
@@ -1402,7 +1599,7 @@ function renderReadingList() {
   if (view !== "list") return;
   const output = $("#reading-list");
   if (readingList.size) {
-    output.replaceChildren(...[...readingList.values()].reverse().map((paper) => paperCard(paper, "")));
+    output.replaceChildren(...readingListPapers().map((paper) => paperCard(paper, "")));
     enableLocalScroll(output);
     return;
   }
@@ -1445,13 +1642,21 @@ function sourceLinks(paper) {
   const homepage = safeHref(paper.url);
   const doi = /^10\.\d{4,9}\/\S+$/.test(paper.doi || "")
     ? safeHref("https://doi.org/" + paper.doi.replace(/#/g, "%23").replace(/\?/g, "%3F")) : "";
-  const links = [];
-  if (homepage && homepage !== doi) links.push(["论文主页", homepage]);
-  else if (doi) links.push(["DOI", doi]);
   const pdf = safeHref(paper.pdf_url);
-  if (pdf) links.push(["PDF", pdf]);
-  if (doi && homepage !== doi) links.push(["DOI", doi]);
-  if (/^[A-Za-z0-9_-]{8,14}$/.test(paper.openreview_id || "")) links.push(["OpenReview", "https://openreview.net/forum?id=" + encodeURIComponent(paper.openreview_id)]);
+  const candidates = [];
+  if (homepage) candidates.push(["论文主页", homepage]);
+  if (pdf) candidates.push(["PDF", pdf]);
+  if (doi) candidates.push(["DOI", doi]);
+  if (/^[A-Za-z0-9_-]{8,14}$/.test(paper.openreview_id || "")) {
+    candidates.push(["OpenReview", safeHref("https://openreview.net/forum?id=" + encodeURIComponent(paper.openreview_id))]);
+  }
+  const priority = { "论文主页": 0, PDF: 1, OpenReview: 2, DOI: 3 };
+  const links = [];
+  for (const candidate of candidates) {
+    const existing = links.findIndex(([, href]) => href === candidate[1]);
+    if (existing < 0) links.push(candidate);
+    else if (priority[candidate[0]] > priority[links[existing][0]]) links[existing] = candidate;
+  }
   return links;
 }
 function externalLink(label, href) {
@@ -1603,7 +1808,7 @@ async function refreshReader() {
   const id = readerId;
   let result;
   try {
-    const adjacent = readerFrom === "list" ? [...readingList.keys()].reverse() : null;
+    const adjacent = readerFrom === "list" ? readingListPapers().map((paper) => paper.id) : null;
     result = await corpus("detail", { id, filters: readerSearch?.filters || queryState(), keys: readerSearch?.keys || searchKeys(), adjacent, savedPaper: readerSeed || readingList.get(id) });
   } catch (error) {
     if (version !== readerVersion) return;
@@ -1647,6 +1852,7 @@ function renderReader({ paper, position, length, previous, next, related }) {
   $("#reader-context").textContent = position >= 0 ? `第 ${fmt(position + 1)} / ${fmt(length)} 篇` : "论文详情";
   const body = $("#modal-body");
   const links = sourceLinks(paper);
+  const directoryMayBeStale = [...failedLoads.values()].some((message) => /HTTP 404/.test(message));
   const relatedLists = [["同会议与轨道", related.venueTrack], ["同作者", related.author], ["同研究方向", related.topic]];
   body.innerHTML = `<header class="reader-heading">
     <h2 id="paper-title" tabindex="-1">${renderRichText(paper.title, "", false)}</h2>
@@ -1667,6 +1873,16 @@ function renderReader({ paper, position, length, previous, next, related }) {
   ${relatedLists.some(([, list]) => list.length) ? `<section class="reader-section" aria-labelledby="related-title"><h3 id="related-title">相关论文</h3><p class="muted">来自已加载论文</p>
     ${relatedLists.filter(([, list]) => list.length).map(([title, list]) => `<details class="related"><summary>${title} · ${list.length} 篇</summary><ul>${list.map((item) => `<li>${localPaperLink(item)}<span>${esc(item.venue)} · ${item.year}</span></li>`).join("")}</ul></details>`).join("")}
   </section>` : ""}`;
+  if (directoryMayBeStale) {
+    const notice = document.createElement("p");
+    notice.className = "notice";
+    notice.setAttribute("role", "status");
+    notice.append("有论文数据无法读取，目录可能已更新。 ");
+    const refreshButton = makeButton("更新目录并恢复此论文", retryFailedLoads, "text-btn");
+    refreshButton.dataset.refreshCorpus = "";
+    notice.append(refreshButton);
+    $(".reader-heading", body).append(notice);
+  }
   if (paper.authors.length) $("#paper-title").after(authorLine(paper, Infinity));
   enableLocalScroll(body);
   const list = $("[data-list]", body), compareButton = $("[data-compare]", body);
@@ -1864,7 +2080,7 @@ $("#share-search-btn").onclick = () => {
 
 let exportSelection;
 function openExport(isList) {
-  const papers = isList ? [...readingList.values()] : null;
+  const papers = isList ? readingListPapers() : null;
   const search = successfulSearch;
   const count = isList ? papers.length : lastPage.total;
   if (!isList && (!search || !searchScopeComplete(search) || staleSearch)) {

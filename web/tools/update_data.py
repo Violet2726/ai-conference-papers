@@ -7,22 +7,6 @@ Fetches a pinned commit's manifest and JSONL files, verifies their hashes
 and counts, then publishes content-addressed gzip shards before replacing
 the manifest.
 
-Title corrections: tools/title-fixes.json maps paper id -> correct title
-and is applied while converting, because some upstream sources already
-ship a broken title and the site cannot render content that is not
-there. Each entry must match a real paper id or the build fails, so a
-stale fix can never linger silently. Provenance of each entry (keep
-this list current):
-- iclr-2026-eXidGkRUFt: ICLR's own virtual-programme JSON
-  (iclr.cc/static/virtual/data/iclr-2026-orals-posters.json) already
-  carries the title as "': One LLM Token ..." -- the "<SOG_k>" prefix
-  was lost when OpenReview data was imported into the programme, and
-  the repo copies that field verbatim. The true title, per arXiv
-  ("<SOG_k>: One LLM Token ...") and the OpenReview page (which
-  renders it as math), is "$<SOG_k>$: One LLM Token for Explicit
-  Graph Structural Understanding"; with the $...$ the site's KaTeX
-  renders it exactly as OpenReview shows it.
-
 Data format (the site's only format): each .json.gz is a gzip-compressed
 JSON array; each entry is a compact array, one record, in this order:
   id, venue, year, title, authors, abstract, track, topic,
@@ -122,28 +106,12 @@ def to_compact(record):
     return [record[f] for f in FIELDS]
 
 
-def load_title_fixes(root):
-    path = root / "tools" / "title-fixes.json"
-    if not path.exists():
-        return {}
-    fixes = json.loads(path.read_text(encoding="utf-8"))
-    if not isinstance(fixes, dict):
-        raise SystemExit("title-fixes.json must be an object of id -> title")
-    for pid, title in fixes.items():
-        if not isinstance(title, str) or not title.strip():
-            raise SystemExit(f"title fix for {pid} is empty")
-    return fixes
-
-
-def convert_jsonl(src, dest, fixes, applied):
+def convert_jsonl(src, dest):
     records = []
     with src.open(encoding="utf-8") as fh:
         for line in fh:
             if line.strip():
                 record = json.loads(line)
-                if record["id"] in fixes:
-                    record["title"] = fixes[record["id"]]
-                    applied.add(record["id"])
                 records.append(to_compact(record))
     dest.parent.mkdir(parents=True, exist_ok=True)
     data = json.dumps(records, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
@@ -193,8 +161,6 @@ def _build_snapshot(root, revision, manifest_digest):
         if manifest_digest and sha256(manifest_path) != manifest_digest:
             raise ValueError("upstream manifest SHA-256 mismatch")
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-        fixes = load_title_fixes(root)
-        applied = set()
         total = 0
         files = []
         staged_files = []
@@ -208,7 +174,7 @@ def _build_snapshot(root, revision, manifest_digest):
             fetch(f"{base}/{entry['path']}", src)
             if sha256(src) != entry["sha256"]:
                 raise ValueError(f"SHA-256 mismatch: {entry['path']}")
-            count = convert_jsonl(src, gz, fixes, applied)
+            count = convert_jsonl(src, gz)
             if count != entry["papers"]:
                 raise ValueError(f"count mismatch: {entry['path']}")
             total += count
@@ -217,13 +183,13 @@ def _build_snapshot(root, revision, manifest_digest):
             files.append({
                 "path": entry["path"], "venue": entry["venue"], "year": entry["year"],
                 "papers": count, "bytes": entry["bytes"], "hash": digest,
+                "tracks": entry.get("tracks", {}), "coverage": entry.get("coverage", {}),
+                "sha256": entry["sha256"], "retrieved": entry.get("retrieved"),
+                "sources": entry.get("sources", []),
             })
             staged_files.append((gz, dest))
         if total != manifest["totals"]["papers"]:
             raise ValueError("total mismatch")
-        missing = sorted(set(fixes) - applied)
-        if missing:
-            raise ValueError(f"title fixes did not match any paper: {', '.join(missing)}")
         stripped = {
             "updated": manifest["updated"], "revision": revision, "venues": manifest["venues"],
             "totals": manifest["totals"], "files": files,
