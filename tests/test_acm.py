@@ -11,7 +11,7 @@ def test_acm_toc_uses_published_volume_and_tracks():
     <h2>SESSION: Short Papers</h2>
     <h3><a class="DLtitleLink" href="https://dl.acm.org/doi/10.1145/3774904.101">Paper &amp; Data</a></h3>
     <ul class="DLauthors"><li>Ada Lovelace</li><li>Grace Hopper</li></ul>
-    <div class="DLabstract"><div><p>First.</p><p>Second.</p></div></div>
+    <div class="DLabstract"><div><p>First.</p><p>Second, <a href="https://tracker.example/redirect">plain link text</a>, <a href="https://urldefense.example/long-token">https://github.com/ielab/FeB4RAG</a>.</p></div></div>
     <h3><a class="DLtitleLink" href="https://dl.acm.org/doi/10.1145/3774905.101">Different book</a></h3>
     """
     records = acm.parse_toc(html, "www", 2026, "3774904")
@@ -20,7 +20,7 @@ def test_acm_toc_uses_published_volume_and_tracks():
     assert paper["id"] == "www-2026-3774904.101"
     assert paper["title"] == "Paper & Data"
     assert paper["authors"] == ["Ada Lovelace", "Grace Hopper"]
-    assert paper["abstract"] == "First. Second."
+    assert paper["abstract"] == "First. Second, plain link text, https://github.com/ielab/FeB4RAG."
     assert paper["track"] == "Short"
     assert check_record(paper, "www", 2026) == []
 

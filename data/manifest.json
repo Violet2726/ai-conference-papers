@@ -2,7 +2,7 @@
   "name": "confpapers",
   "description": "Main-conference papers at NeurIPS, ICML, ICLR, CVPR, ICCV, ACL, AAAI, KDD, ACM MM, WWW, SIGIR (CCF-A), one paper per JSONL line.",
   "schema": "schema/paper.schema.json",
-  "updated": "2026-12-04",
+  "updated": "2026-12-06",
   "venues": [
     "NeurIPS",
     "ICML",
@@ -30,7 +30,7 @@
       "doi": 56797,
       "openreview_id": 49590
     },
-    "bytes": 188269805
+    "bytes": 188255424
   },
   "files": [
     {
@@ -1345,8 +1345,8 @@
         "doi": 301,
         "openreview_id": 0
       },
-      "bytes": 597667,
-      "sha256": "876e44609d5b9c7adf8d50f360303b40c076df1fe3dae27bd74788a861a6b62d",
+      "bytes": 583286,
+      "sha256": "5bc5c50237d588323794e9ebee2a08e6f8912cd071e5984a3cb27058f1b3f563",
       "retrieved": "2026-12-04",
       "sources": [
         "https://dl.acm.org/doi/proceedings/10.1145/3626772",

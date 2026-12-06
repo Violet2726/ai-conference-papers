@@ -304,4 +304,8 @@ def test_neurips_dois_page_past_ambiguous_titles():
 def test_text_helpers():
     assert clean("A &amp; B <em>bold</em>\n  claim") == "A & B bold claim"
     assert clean("keeps $a<b$ and $c>d$") == "keeps $a<b$ and $c>d$"
+    source = ('A <a href="https://tracker.example/redirect?to=x">plain text</a>, '
+              '<a href="https://urldefense.example/long-token">'
+              'https://github.com/ielab/FeB4RAG</a>. &#38; $a<b$ and $c>d$.')
+    assert clean(source) == "A plain text, https://github.com/ielab/FeB4RAG. & $a<b$ and $c>d$."
     assert title_key("Richt\\'{a}rik's {L}ipschitz") == title_key("Richtárik's Lipschitz")

@@ -31,7 +31,7 @@ The bundled `confpapers` tool uses only the Python standard library: clone and s
 | SIGIR | 372 | 301 | 435 | 626 | **1,734** | 99.94% |
 | **Total** | **16,424** | **17,984** | **26,378** | **36,369** | **97,155** | 99.54% |
 
-Data updated: 2026-12-04
+Data updated: 2026-12-06
 <!-- stats:end -->
 
 The dash denotes an off-cycle ICCV year. The NeurIPS 2026 data comes from the official public accepted-paper programme, ahead of the proceedings. See the [sources and inclusion rules](#sources-and-scope).

@@ -8,6 +8,9 @@ from typing import Optional
 from xml.etree.ElementTree import Element
 
 _WHITESPACE = re.compile(r"\s+")
+# ACM abstracts may contain HTML links. Keep the visible label while dropping
+# the href, which can be a tracking redirect and is not paper text.
+_ANCHOR_TAGS = re.compile(r"</?a\b[^>]*>", re.I)
 # Only well-known formatting tags are removed, so text such as "$a<b$" is left alone.
 _INLINE_TAGS = re.compile(r"</?(?:em|i|b|strong|sup|sub|span|u|tt|code|small|font)(?:\s[^<>]*)?/?>", re.I)
 _BLOCK_TAGS = re.compile(r"</?(?:p|br|div|li|ul|ol)(?:\s[^<>]*)?/?>", re.I)
@@ -22,6 +25,7 @@ def clean(value: object) -> str:
     if "&" in text:
         text = html.unescape(text)
     if "<" in text:
+        text = _ANCHOR_TAGS.sub("", text)
         text = _BLOCK_TAGS.sub(" ", _INLINE_TAGS.sub("", text))
     return _WHITESPACE.sub(" ", text).strip()
 
