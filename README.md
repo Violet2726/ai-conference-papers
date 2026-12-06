@@ -81,6 +81,8 @@ python -m confpapers show iclr-2025-zCxGCdzreM
 python -m confpapers stats
 ```
 
+BibTeX 引用键在 CLI 与网页中一致：`p` 加论文 ID 的 UTF-8 小写十六进制编码。它只依赖稳定 ID，不受作者、标题、结果顺序或导出批次影响。
+
 `--raw` 可直接使用 [SQLite FTS5 查询语法](https://www.sqlite.org/fts5.html#full_text_query_syntax)，例如 `"agent* NOT survey"`、`NEAR(memory agent, 5)`、`title: benchmark`。`python -m confpapers search -h` 查看全部选项。
 
 ### 2. 在 Python 中使用

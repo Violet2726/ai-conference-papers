@@ -49,7 +49,7 @@ AAAI 的 OAI-PMH 按月抓取并缓存。CVPR、ICCV 的摘要来自单篇论文
 confpapers/
 ├── dataset.py      # 数据文件定位、加载；不在仓库内使用时从 GitHub 下载并缓存
 ├── index.py        # SQLite FTS5 索引与检索（BM25，Porter 词干）
-├── formats.py      # 输出：text / jsonl / json / csv / md / bib
+├── formats.py      # 输出：text / jsonl / json / csv / md / bib；引用键由稳定 ID 决定
 ├── schema.py       # 字段与取值规则（与 schema/paper.schema.json 对应）
 ├── stats.py        # manifest 与 README 统计表
 ├── validate.py     # 数据校验

@@ -210,6 +210,21 @@ def test_virtual_program_merging_and_filtering():
     assert all(check_record(r, "neurips", 2025) == [] for r in records)
 
 
+def test_iclr_program_keeps_author_title_prefix_missing_from_export():
+    event = _event(
+        4711,
+        ": One LLM Token for Explicit Graph Structural Understanding",
+        paper_url="https://openreview.net/forum?id=eXidGkRUFt",
+        source="Conference",
+    )
+    event["sourceurl"] = "https://openreview.net/group?id=ICLR.cc/2026/Conference"
+    records = virtual.build_records("iclr", 2026, {"results": [event]}, {}, log=lambda *_: None)
+    assert len(records) == 1
+    assert records[0]["id"] == "iclr-2026-eXidGkRUFt"
+    assert records[0]["title"] == "$<SOG_k>$: One LLM Token for Explicit Graph Structural Understanding"
+    assert check_record(records[0], "iclr", 2026) == []
+
+
 def test_icml_pmlr_links_and_published_title():
     index = """
 <div class="paper">

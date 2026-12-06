@@ -1,5 +1,6 @@
 import io
 import json
+import re
 
 import pytest
 
@@ -66,7 +67,8 @@ def test_output_formats(data_root):
     records = confpapers.search("agents", venue="ACL")
     out = io.StringIO()
     formats.write(records, "bib", out)
-    assert "@inproceedings{hopper2024tool," in out.getvalue()
+    assert f"@inproceedings{{{formats.bibtex_key(records[0])}," in out.getvalue()
+    assert formats.bibtex_key(records[0]) == "p" + records[0]["id"].encode("utf-8").hex()
     assert "doi = {10.18653/v1/2024.acl-long.7}" in out.getvalue()
     out = io.StringIO()
     formats.write(records, "csv", out)
@@ -75,6 +77,26 @@ def test_output_formats(data_root):
     out = io.StringIO()
     formats.write(records, "md", out)
     assert out.getvalue().startswith("- [Tool Use Agents for Question Answering](https://aclanthology.org/")
+
+
+def test_bibtex_keys_are_stable_across_subsets_and_order():
+    first = make_record(id="neurips-2026-FEc497vZlM", venue="NeurIPS", year=2026,
+                        title="Same title", authors=["Liu, Ada"])
+    second = make_record(id="neurips-2026-wkb5E1ietO", venue="NeurIPS", year=2026,
+                         title="Same title", authors=["Liu, Ada"])
+    def keys(records):
+        output = io.StringIO()
+        formats.write(records, "bib", output)
+        return re.findall(r"@inproceedings\{([^,]+),", output.getvalue())
+    first_keys = dict(zip([first["id"], second["id"]], keys([first, second])))
+    reverse_keys = dict(zip([second["id"], first["id"]], keys([second, first])))
+    assert first_keys == reverse_keys
+    assert first_keys == {record["id"]: "p" + record["id"].encode("utf-8").hex() for record in [first, second]}
+
+
+def test_bibtex_escapes_prose_but_preserves_latex_math():
+    assert formats._bib_escape(r"R&D_50% #1 $x_1$ \(y_2\) \begin{aligned}a&b\end{aligned}") == \
+        r"R\&D\_50\% \#1 $x_1$ \(y_2\) \begin{aligned}a&b\end{aligned}"
 
 
 def test_cli_search_jsonl(data_root, capsys):

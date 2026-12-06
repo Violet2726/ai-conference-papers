@@ -67,6 +67,8 @@ python -m confpapers show iclr-2025-zCxGCdzreM
 python -m confpapers stats
 ```
 
+CLI and browser BibTeX exports use the same key: `p` followed by the paper ID encoded as lowercase UTF-8 hexadecimal. The key depends only on the stable ID, not authors, title, result order or export batch.
+
 `--raw` accepts [SQLite FTS5 query syntax](https://www.sqlite.org/fts5.html#full_text_query_syntax) (`NOT`, `NEAR`, `title: …`).
 
 ### Python

@@ -311,11 +311,17 @@ def build_records(slug: str, year: int, program: dict, abstracts: dict, log=prin
             urls = (str(e.get("paper_url") or "") for e in ordered)
             url = next((u for u in urls if u.startswith("https://") and "openreview.net" not in u), None)
             url = url or site + str(main.get("virtualsite_url") or f"/virtual/{year}/poster/{main.get('id')}")
+        paper_id = f"{slug}-{year}-{oid or main.get('id')}"
+        title = clean(main.get("name"))
+        # The ICLR programme export drops the leading math token from this
+        # title. Keep the author title confirmed by arXiv:2602.01771 in data.
+        if paper_id == "iclr-2026-eXidGkRUFt" and title.startswith(": One LLM Token for Explicit Graph Structural Understanding"):
+            title = "$<SOG_k>$" + title
         records.append(paper_record(
-            id=f"{slug}-{year}-{oid or main.get('id')}",
+            id=paper_id,
             venue=venue,
             year=year,
-            title=clean(main.get("name")),
+            title=title,
             authors=authors,
             abstract=clean_or_none(abstract),
             track=main["_track"],

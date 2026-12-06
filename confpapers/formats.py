@@ -4,7 +4,6 @@ from __future__ import annotations
 import csv
 import json
 import re
-import unicodedata
 from itertools import chain
 from typing import Iterable, TextIO
 
@@ -25,9 +24,6 @@ BOOKTITLES = {
     "WWW": "Proceedings of the ACM Web Conference",
     "SIGIR": "Proceedings of the International ACM SIGIR Conference on Research and Development in Information Retrieval",
 }
-
-_STOPWORDS = {"a", "an", "the", "on", "of", "for", "to", "in", "and", "with", "via", "is", "are", "towards", "toward", "from", "by", "at", "do", "does", "can", "how", "what", "when", "why"}
-
 
 def _authors_short(authors: list[str], limit: int = 3) -> str:
     if not authors:
@@ -80,32 +76,45 @@ def write_markdown(records: Iterable[dict], out: TextIO) -> None:
         out.write(f"- [{title}]({record['url']}) — {_authors_short(record['authors'])}. *{record['venue']} {record['year']}* ({record['track']}{extra})\n")
 
 
-def _ascii(text: str) -> str:
-    return unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode()
-
-
 def bibtex_key(record: dict) -> str:
-    """``<first author surname><year><first title word>``, e.g. ``vaswani2017attention``."""
-    surname = ""
-    if record["authors"]:
-        surname = re.sub(r"[^a-z]", "", _ascii(record["authors"][0].split()[-1]).lower())
-    words = [re.sub(r"[^a-z0-9]", "", w) for w in _ascii(record["title"]).lower().split()]
-    word = next((w for w in words if w and w not in _STOPWORDS), "paper")
-    return f"{surname or 'anon'}{record['year']}{word}"
+    """Use the same stable, BibTeX-safe UTF-8 ID encoding as the browser."""
+    identifier = record.get("id")
+    if not isinstance(identifier, str) or not identifier:
+        raise ValueError("BibTeX export requires a stable paper ID")
+    return "p" + identifier.encode("utf-8").hex()
 
 
 def _bib_escape(text: str) -> str:
-    return re.sub(r"(?<!\\)([&%#])", r"\\\1", text)
+    text = str(text)
+    output = []
+    slashes = 0
+    math = False
+    environments = 0
+    for index, character in enumerate(text):
+        escaped = slashes % 2 == 1
+        if character == "\\" and not escaped:
+            environment = re.match(
+                r"\\(begin|end)\{(?:aligned|align|equation|gather|multline|matrix|pmatrix|bmatrix|cases)\*?\}",
+                text[index:],
+            )
+            if environment:
+                environments = max(0, environments + (1 if environment.group(1) == "begin" else -1))
+        if character == "$" and not escaped:
+            math = not math
+        if escaped and character in "([":
+            math = True
+        if escaped and character in ")]":
+            math = False
+        if not escaped and (character in "%#" or (not math and not environments and character in "&_")):
+            output.append("\\")
+        output.append(character)
+        slashes = slashes + 1 if character == "\\" else 0
+    return "".join(output)
 
 
 def write_bibtex(records: Iterable[dict], out: TextIO) -> None:
-    used: dict[str, int] = {}
     for record in records:
         key = bibtex_key(record)
-        count = used.get(key, 0)
-        used[key] = count + 1
-        if count:
-            key += chr(ord("a") + count - 1) if count <= 26 else str(count)
         fields = [
             ("title", "{" + _bib_escape(record["title"]) + "}"),
             ("author", " and ".join(_bib_escape(a) for a in record["authors"])),
