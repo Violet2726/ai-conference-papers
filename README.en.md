@@ -81,7 +81,7 @@ subset = confpapers.load(["CVPR", "SIGIR"], "2024-2026")
 hits = confpapers.search("long context", venue=["ICML", "NeurIPS"], year=2026, limit=20)
 ```
 
-Use it from another project as a git submodule or clone with `pip install -e <path>`. With `pip install git+https://github.com/Violet2726/ai-conference-papers.git`, files are downloaded from GitHub on demand and cached in `~/.cache/confpapers`. The manifest cache lasts one day, and each shard is checked against its SHA-256. Pin a tag with `CONFPAPERS_REF`.
+Use it from another project as a git submodule or clone with `pip install -e <path>`. With `pip install git+https://github.com/Violet2726/ai-conference-papers.git`, files are downloaded from GitHub on demand and cached in `~/.cache/confpapers`. The manifest cache lasts one day, and each shard is checked against its SHA-256. On a mutable branch, a mismatch refreshes the manifest once and reselects all requested shards; a second mismatch fails clearly. Concurrent reads in one process use a single complete cache snapshot. A 40-character commit SHA in `CONFPAPERS_REF` keeps reads pinned to that immutable revision. Valid cached shards remain available offline.
 
 ### Raw files
 

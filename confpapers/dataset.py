@@ -11,6 +11,7 @@ import hashlib
 import json
 import os
 import tempfile
+import threading
 import time
 import urllib.request
 from pathlib import Path
@@ -31,6 +32,9 @@ FIELDS = (
     "id", "venue", "year", "title", "authors", "abstract", "track", "topic",
     "presentation", "url", "pdf_url", "doi", "openreview_id",
 )
+
+# Keep manifest selection and shard publication on one cache snapshot per process.
+_REMOTE_READ_LOCK = threading.RLock()
 
 PACKAGE_DIR = Path(__file__).resolve().parent
 REPO_DIR = PACKAGE_DIR.parent
@@ -140,16 +144,45 @@ def _remote_dir() -> Path:
     return cache_dir() / "remote" / hashlib.sha256(remote_base().encode()).hexdigest()[:12]
 
 
-def manifest() -> dict:
-    """Return ``data/manifest.json`` (downloaded and cached for a day when no checkout exists)."""
+def _valid_remote_manifest(value: object) -> bool:
+    return isinstance(value, dict) and isinstance(value.get("files"), list) and all(
+        isinstance(entry, dict) and isinstance(entry.get("path"), str) and isinstance(entry.get("sha256"), str)
+        for entry in value["files"]
+    )
+
+
+def _immutable_remote_ref() -> bool:
+    ref = os.environ.get("CONFPAPERS_REF", "main")
+    return len(ref) == 40 and all(character in "0123456789abcdefABCDEF" for character in ref)
+
+
+def manifest(refresh: bool = False) -> dict:
+    """Return the local or cached remote data manifest."""
     local = local_data_dir()
     if local is not None:
         path = local / "manifest.json"
         return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {"files": []}
     path = _remote_dir() / "manifest.json"
-    if not path.is_file() or time.time() - path.stat().st_mtime > 86400:
-        _download(f"{remote_base()}/manifest.json", path)
-    return json.loads(path.read_text(encoding="utf-8"))
+    with _REMOTE_READ_LOCK:
+        if refresh and _immutable_remote_ref():
+            refresh = False
+        if refresh or not path.is_file() or time.time() - path.stat().st_mtime > 86400:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with tempfile.NamedTemporaryFile(dir=path.parent, prefix=path.name + ".", suffix=".stage", delete=False) as handle:
+                staged = Path(handle.name)
+            staged.unlink()
+            _download(f"{remote_base()}/manifest.json", staged)
+            try:
+                value = json.loads(staged.read_text(encoding="utf-8"))
+                if not _valid_remote_manifest(value):
+                    raise ValueError("remote data manifest is incomplete")
+                staged.replace(path)
+            finally:
+                staged.unlink(missing_ok=True)
+        value = json.loads(path.read_text(encoding="utf-8"))
+        if not _valid_remote_manifest(value):
+            raise ValueError("cached data manifest is incomplete")
+        return value
 
 
 def data_files(venue: VenueArg = None, year: YearArg = None) -> list[Path]:
@@ -171,18 +204,30 @@ def data_files(venue: VenueArg = None, year: YearArg = None) -> list[Path]:
                 found.append((order.index(path.parent.name), int(path.stem), path))
         return [path for _, _, path in sorted(found)]
 
-    root = _remote_dir()
-    selected = []
-    for entry in manifest().get("files", []):
-        slug, name = entry["path"].split("/")[-2:]
-        if not wanted(slug, int(Path(name).stem)):
-            continue
-        path = root / entry["path"]
-        checksum = entry["sha256"]
-        if not path.is_file() or _sha256(path) != checksum:
-            _download(f"{remote_base()}/{entry['path']}", path, checksum)
-        selected.append((order.index(slug), int(Path(name).stem), path))
-    return [path for _, _, path in sorted(selected)]
+    with _REMOTE_READ_LOCK:
+        root = _remote_dir()
+        attempts = 1 if _immutable_remote_ref() else 2
+        for attempt in range(attempts):
+            snapshot = manifest(refresh=attempt > 0)
+            selected = []
+            try:
+                for entry in snapshot["files"]:
+                    slug, name = entry["path"].split("/")[-2:]
+                    if not wanted(slug, int(Path(name).stem)):
+                        continue
+                    path = root / entry["path"]
+                    checksum = entry["sha256"]
+                    if not path.is_file() or _sha256(path) != checksum:
+                        _download(f"{remote_base()}/{entry['path']}", path, checksum)
+                    selected.append((order.index(slug), int(Path(name).stem), path))
+            except ValueError as error:
+                if attempt + 1 < attempts and "SHA-256 mismatch" in str(error):
+                    continue
+                if "SHA-256 mismatch" in str(error):
+                    raise ValueError("upstream data changed while reading; refresh the manifest and retry") from error
+                raise
+            return [path for _, _, path in sorted(selected)]
+        raise ValueError("upstream data changed while reading; refresh the manifest and retry")
 
 
 def iter_papers(venue: VenueArg = None, year: YearArg = None) -> Iterator[dict]:

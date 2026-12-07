@@ -1,3 +1,6 @@
+from concurrent.futures import ThreadPoolExecutor
+
+import hashlib
 import io
 import json
 import re
@@ -133,3 +136,108 @@ def test_remote_shard_must_match_manifest_checksum(tmp_path, monkeypatch):
         dataset._download("https://example.org/acmmm/2025.jsonl", target, "0" * 64)
     assert not target.exists()
     assert not list(target.parent.iterdir())
+
+
+def test_mutable_remote_refreshes_manifest_after_same_count_correction(tmp_path, monkeypatch):
+    from io import BytesIO
+
+    old_shards = {
+        "papers/icml/2025.jsonl": (json.dumps({"title": "old ICML record"}) + "\n").encode(),
+        "papers/acl/2024.jsonl": (json.dumps({"title": "old ACL record"}) + "\n").encode(),
+    }
+    new_shards = {
+        "papers/icml/2025.jsonl": (json.dumps({"title": "corrected ICML record"}) + "\n").encode(),
+        "papers/acl/2024.jsonl": (json.dumps({"title": "corrected ACL record"}) + "\n").encode(),
+    }
+
+    def document(shards):
+        return json.dumps({"files": [
+            {"path": path, "sha256": hashlib.sha256(shard).hexdigest(), "papers": 1}
+            for path, shard in shards.items()
+        ]}).encode()
+
+    old_manifest, new_manifest = document(old_shards), document(new_shards)
+    responses = [old_manifest, new_shards["papers/icml/2025.jsonl"], new_manifest,
+                 new_shards["papers/icml/2025.jsonl"], new_shards["papers/acl/2024.jsonl"]]
+    urls = []
+
+    def urlopen(request, **_kwargs):
+        urls.append(request.full_url)
+        return BytesIO(responses.pop(0))
+
+    monkeypatch.setattr(dataset, "local_data_dir", lambda: None)
+    monkeypatch.setattr(dataset, "cache_dir", lambda: tmp_path)
+    monkeypatch.setattr(dataset, "remote_base", lambda: "https://example.test/data")
+    monkeypatch.setattr(dataset.urllib.request, "urlopen", urlopen)
+    monkeypatch.setenv("CONFPAPERS_REF", "main")
+
+    records = dataset.load()
+    assert [record["title"] for record in records] == ["corrected ICML record", "corrected ACL record"]
+    assert len(urls) == 5 and urls[0].endswith("manifest.json") and urls[2].endswith("manifest.json")
+    assert not responses
+
+
+def test_fixed_remote_revision_does_not_follow_mismatching_mutable_bytes(tmp_path, monkeypatch):
+    from io import BytesIO
+
+    shard = b'{"id":"acl-2024-old"}\n'
+    manifest_bytes = json.dumps({"files": [{
+        "path": "papers/acl/2024.jsonl",
+        "sha256": hashlib.sha256(b"different bytes").hexdigest(),
+        "papers": 1,
+    }]}).encode()
+    responses = [manifest_bytes, shard]
+
+    def urlopen(_request, **_kwargs):
+        return BytesIO(responses.pop(0))
+
+    monkeypatch.setattr(dataset, "local_data_dir", lambda: None)
+    monkeypatch.setattr(dataset, "cache_dir", lambda: tmp_path)
+    monkeypatch.setattr(dataset, "remote_base", lambda: "https://example.test/data")
+    monkeypatch.setattr(dataset.urllib.request, "urlopen", urlopen)
+    monkeypatch.setenv("CONFPAPERS_REF", "0123456789abcdef0123456789abcdef01234567")
+
+    with pytest.raises(ValueError, match="upstream data changed"):
+        dataset.data_files("ACL", 2024)
+    assert not responses
+
+
+def test_cached_remote_snapshot_is_available_offline(tmp_path, monkeypatch):
+    monkeypatch.setattr(dataset, "local_data_dir", lambda: None)
+    monkeypatch.setattr(dataset, "cache_dir", lambda: tmp_path)
+    monkeypatch.setattr(dataset, "remote_base", lambda: "https://example.test/data")
+    monkeypatch.setenv("CONFPAPERS_REF", "main")
+    remote = dataset._remote_dir()
+    content = b'{"id":"acl-2024-cached","title":"cached"}\n'
+    entry_path = "papers/acl/2024.jsonl"
+    target = remote / entry_path
+    target.parent.mkdir(parents=True)
+    target.write_bytes(content)
+    (remote / "manifest.json").write_text(json.dumps({"files": [{
+        "path": entry_path, "sha256": hashlib.sha256(content).hexdigest(), "papers": 1,
+    }]}), encoding="utf-8")
+    monkeypatch.setattr(dataset.urllib.request, "urlopen", lambda *_args, **_kwargs: pytest.fail("unexpected network request"))
+    assert dataset.load("ACL", 2024)[0]["title"] == "cached"
+
+
+def test_concurrent_remote_reads_publish_complete_shards(tmp_path, monkeypatch):
+    from io import BytesIO
+
+    content = b'{"id":"acl-2024-concurrent","title":"complete"}\n'
+    manifest_bytes = json.dumps({"files": [{
+        "path": "papers/acl/2024.jsonl", "sha256": hashlib.sha256(content).hexdigest(), "papers": 1,
+    }]}).encode()
+    monkeypatch.setattr(dataset, "local_data_dir", lambda: None)
+    monkeypatch.setattr(dataset, "cache_dir", lambda: tmp_path)
+    monkeypatch.setattr(dataset, "remote_base", lambda: "https://example.test/data")
+    monkeypatch.setenv("CONFPAPERS_REF", "main")
+
+    def urlopen(request, **_kwargs):
+        return BytesIO(manifest_bytes if request.full_url.endswith("manifest.json") else content)
+
+    monkeypatch.setattr(dataset.urllib.request, "urlopen", urlopen)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(lambda _: dataset.data_files("ACL", 2024), range(2)))
+    assert results[0] == results[1]
+    assert results[0][0].read_bytes() == content
+    assert dataset._sha256(results[0][0]) == hashlib.sha256(content).hexdigest()
