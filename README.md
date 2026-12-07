@@ -102,7 +102,7 @@ for p in hits:
 在其他项目里引用本数据集，可以任选：
 
 - 作为 git submodule 或直接克隆，然后 `pip install -e <本仓库路径>`；
-- 用 `pip install git+https://github.com/Violet2726/ai-conference-papers.git` 安装时，数据从 GitHub 按需下载并缓存到 `~/.cache/confpapers`。清单缓存有效期为一天，分片按清单的 SHA-256 校验。读取可变分支时若校验失败，会刷新清单一次并按新快照重新选择全部分片；再次不符会明确失败，不会反复请求同一坏版本。同一进程中的并发读取共享一个完整的缓存快照。把 `CONFPAPERS_REF` 固定为 40 位提交 SHA 时，版本不可变且不会切换快照。已缓存且校验通过的分片可离线读取。
+- 用 `pip install git+https://github.com/Violet2726/ai-conference-papers.git` 安装时，数据从 GitHub 按需下载并缓存到 `~/.cache/confpapers`。清单缓存有效期为一天，分片按清单的 SHA-256 校验。每次读取都把文件放在以完整 manifest 内容标识的不可变快照目录中；一次遍历不会混用清单更新前后的分片。可变分支校验失败时刷新清单一次，并按新快照重新选择全部分片；再次不符会明确失败。清单过期但网络不可用时，若已有完整且校验正确的缓存，可继续读取并使用该最近已知快照。固定 40 位提交 SHA 不会切换到其他版本。已缓存且校验通过的分片可离线读取。
 
 ### 3. 直接读取数据文件
 

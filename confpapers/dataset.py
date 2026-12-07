@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import shutil
 import tempfile
 import threading
 import time
@@ -140,6 +141,26 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _manifest_snapshot_id(value: dict) -> str:
+    content = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(content).hexdigest()
+
+
+def _copy_verified(source: Path, target: Path, sha256: str) -> None:
+    """Publish an existing verified cache entry under its immutable snapshot path."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=target.parent, suffix=".part", delete=False) as handle:
+        temp = Path(handle.name)
+    try:
+        with source.open("rb") as src, temp.open("wb") as dst:
+            shutil.copyfileobj(src, dst)
+        if _sha256(temp) != sha256:
+            raise ValueError(f"SHA-256 mismatch for cached {source}")
+        temp.replace(target)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
 def _remote_dir() -> Path:
     return cache_dir() / "remote" / hashlib.sha256(remote_base().encode()).hexdigest()[:12]
 
@@ -171,12 +192,22 @@ def manifest(refresh: bool = False) -> dict:
             with tempfile.NamedTemporaryFile(dir=path.parent, prefix=path.name + ".", suffix=".stage", delete=False) as handle:
                 staged = Path(handle.name)
             staged.unlink()
-            _download(f"{remote_base()}/manifest.json", staged)
             try:
-                value = json.loads(staged.read_text(encoding="utf-8"))
-                if not _valid_remote_manifest(value):
-                    raise ValueError("remote data manifest is incomplete")
-                staged.replace(path)
+                try:
+                    _download(f"{remote_base()}/manifest.json", staged)
+                    value = json.loads(staged.read_text(encoding="utf-8"))
+                    if not _valid_remote_manifest(value):
+                        raise ValueError("remote data manifest is incomplete")
+                    staged.replace(path)
+                except Exception:
+                    # A failed refresh must not hide a previously verified,
+                    # complete snapshot that can still satisfy an offline read.
+                    if not path.is_file():
+                        raise
+                    value = json.loads(path.read_text(encoding="utf-8"))
+                    if not _valid_remote_manifest(value):
+                        raise ValueError("cached data manifest is incomplete")
+                    return value
             finally:
                 staged.unlink(missing_ok=True)
         value = json.loads(path.read_text(encoding="utf-8"))
@@ -206,19 +237,25 @@ def data_files(venue: VenueArg = None, year: YearArg = None) -> list[Path]:
 
     with _REMOTE_READ_LOCK:
         root = _remote_dir()
+        legacy_root = root
         attempts = 1 if _immutable_remote_ref() else 2
         for attempt in range(attempts):
             snapshot = manifest(refresh=attempt > 0)
+            snapshot_root = root / "snapshots" / _manifest_snapshot_id(snapshot)
             selected = []
             try:
                 for entry in snapshot["files"]:
                     slug, name = entry["path"].split("/")[-2:]
                     if not wanted(slug, int(Path(name).stem)):
                         continue
-                    path = root / entry["path"]
                     checksum = entry["sha256"]
+                    path = snapshot_root / entry["path"]
                     if not path.is_file() or _sha256(path) != checksum:
-                        _download(f"{remote_base()}/{entry['path']}", path, checksum)
+                        legacy_path = legacy_root / entry["path"]
+                        if legacy_path.is_file() and _sha256(legacy_path) == checksum:
+                            _copy_verified(legacy_path, path, checksum)
+                        else:
+                            _download(f"{remote_base()}/{entry['path']}", path, checksum)
                     selected.append((order.index(slug), int(Path(name).stem), path))
             except ValueError as error:
                 if attempt + 1 < attempts and "SHA-256 mismatch" in str(error):

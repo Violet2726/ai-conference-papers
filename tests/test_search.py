@@ -3,7 +3,9 @@ from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import io
 import json
+import os
 import re
+import time
 
 import pytest
 
@@ -71,6 +73,7 @@ def test_output_formats(data_root):
     out = io.StringIO()
     formats.write(records, "bib", out)
     assert f"@inproceedings{{{formats.bibtex_key(records[0])}," in out.getvalue()
+    assert "  title = {Tool Use Agents for Question Answering}," in out.getvalue()
     assert formats.bibtex_key(records[0]) == "p" + records[0]["id"].encode("utf-8").hex()
     assert "doi = {10.18653/v1/2024.acl-long.7}" in out.getvalue()
     out = io.StringIO()
@@ -100,6 +103,15 @@ def test_bibtex_keys_are_stable_across_subsets_and_order():
 def test_bibtex_escapes_prose_but_preserves_latex_math():
     assert formats._bib_escape(r"R&D_50% #1 $x_1$ \(y_2\) \begin{aligned}a&b\end{aligned}") == \
         r"R\&D\_50\% \#1 $x_1$ \(y_2\) \begin{aligned}a&b\end{aligned}"
+
+
+def test_bibtex_writer_wraps_fields_once_and_keeps_math():
+    title = "R&D_50% $x_1$ \\begin{aligned}a&b\\end{aligned}"
+    record = make_record(id="sigir-2024-bibtest", venue="SIGIR", year=2024, title=title, authors=["Ada R&D"])
+    out = io.StringIO()
+    formats.write([record], "bib", out)
+    assert "  title = {R\\&D\\_50\\% $x_1$ \\begin{aligned}a&b\\end{aligned}}," in out.getvalue()
+    assert "  author = {Ada R\\&D}," in out.getvalue()
 
 
 def test_cli_search_jsonl(data_root, capsys):
@@ -213,11 +225,54 @@ def test_cached_remote_snapshot_is_available_offline(tmp_path, monkeypatch):
     target = remote / entry_path
     target.parent.mkdir(parents=True)
     target.write_bytes(content)
-    (remote / "manifest.json").write_text(json.dumps({"files": [{
+    manifest_path = remote / "manifest.json"
+    manifest_path.write_text(json.dumps({"files": [{
         "path": entry_path, "sha256": hashlib.sha256(content).hexdigest(), "papers": 1,
     }]}), encoding="utf-8")
-    monkeypatch.setattr(dataset.urllib.request, "urlopen", lambda *_args, **_kwargs: pytest.fail("unexpected network request"))
+    old = time.time() - 2 * 86400
+    os.utime(manifest_path, (old, old))
+    def offline(*_args, **_kwargs):
+        raise OSError("offline")
+
+    monkeypatch.setattr(dataset.urllib.request, "urlopen", offline)
     assert dataset.load("ACL", 2024)[0]["title"] == "cached"
+
+
+def test_slow_reader_stays_on_one_remote_manifest_snapshot(tmp_path, monkeypatch):
+    from io import BytesIO
+
+    old_shards = {
+        "papers/icml/2025.jsonl": b'{"id":"icml-2025-old","title":"old ICML"}\n',
+        "papers/acl/2024.jsonl": b'{"id":"acl-2024-old","title":"old ACL"}\n',
+    }
+    new_shards = {
+        "papers/icml/2025.jsonl": b'{"id":"icml-2025-new","title":"new ICML"}\n',
+        "papers/acl/2024.jsonl": b'{"id":"acl-2024-new","title":"new ACL"}\n',
+    }
+
+    def document(shards):
+        return json.dumps({"files": [
+            {"path": path, "sha256": hashlib.sha256(content).hexdigest(), "papers": 1}
+            for path, content in shards.items()
+        ]}).encode()
+
+    responses = [document(old_shards), *old_shards.values(), document(new_shards), *new_shards.values()]
+
+    def urlopen(_request, **_kwargs):
+        return BytesIO(responses.pop(0))
+
+    monkeypatch.setattr(dataset, "local_data_dir", lambda: None)
+    monkeypatch.setattr(dataset, "cache_dir", lambda: tmp_path)
+    monkeypatch.setattr(dataset, "remote_base", lambda: "https://example.test/data")
+    monkeypatch.setattr(dataset.urllib.request, "urlopen", urlopen)
+    monkeypatch.setenv("CONFPAPERS_REF", "main")
+
+    slow_reader = dataset.iter_papers()
+    assert next(slow_reader)["title"] == "old ICML"
+    assert dataset.manifest(refresh=True)["files"]
+    assert [paper["title"] for paper in dataset.load()] == ["new ICML", "new ACL"]
+    assert [paper["title"] for paper in slow_reader] == ["old ACL"]
+    assert not responses
 
 
 def test_concurrent_remote_reads_publish_complete_shards(tmp_path, monkeypatch):

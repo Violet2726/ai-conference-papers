@@ -116,7 +116,7 @@ def write_bibtex(records: Iterable[dict], out: TextIO) -> None:
     for record in records:
         key = bibtex_key(record)
         fields = [
-            ("title", "{" + _bib_escape(record["title"]) + "}"),
+            ("title", _bib_escape(record["title"])),
             ("author", " and ".join(_bib_escape(a) for a in record["authors"])),
             ("booktitle", BOOKTITLES.get(record["venue"], record["venue"])),
             ("year", str(record["year"])),
