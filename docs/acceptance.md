@@ -63,4 +63,4 @@ The frontend revision `f5fbfbe3daa08740befdc80bea181b82a9ece580` and services sn
 
 ## Remote CI
 
-Pending the current branch push. The remote Compose workflow runs the non-root/read-only container, readiness check, client-token creation, and upload → Worker → BabelDOC → downloads → delete flow. Its deterministic reference phrases prove protocol and document processing, not actual model semantics.
+Commit `a4de930fbba266bcd9605837ec13434524e6ace6` passed the remote `services CI` workflow on 2026-12-08 at 11:48:36 UTC ([run 48052732314](https://github.com/Violet2726/ai-conference-papers/actions/runs/48052732314)). The workflow built the image, started the non-root/read-only Compose service, checked readiness, created a client token, and completed upload → Worker → BabelDOC → download → delete. Its deterministic reference phrases prove protocol and document processing, not actual model semantics.
