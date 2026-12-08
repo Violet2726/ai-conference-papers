@@ -28,9 +28,11 @@ Set `CORS_ORIGINS` to exact browser origins. `allow_credentials` is disabled; cl
 
 ## Paper snapshot maintenance
 
-The current service fetches paper metadata from main commit `a54803bba32eff0c5230cb953b3340271b71ea9a` and verifies the raw manifest SHA-256 `907c30c2c61aa3df3a669b078ce9e3e7c10ab637587926e617172dab97ab4d8f`, plus each shard hash. The current frontend data revision is `f5fbfbe3daa08740befdc80bea181b82a9ece580`; its manifest digest matches, and the complete `data/` trees are identical. Paper submissions carry the manifest digest, so the API accepts equivalent commit revisions only when they identify the exact same dataset manifest.
+The current service fetches paper metadata from main commit `a54803bba32eff0c5230cb953b3340271b71ea9a` and verifies the raw manifest SHA-256 `907c30c2c61aa3df3a669b078ce9e3e7c10ab637587926e617172dab97ab4d8f`, plus each shard hash. The current frontend data revision is `a54803bba32eff0c5230cb953b3340271b71ea9a`; its manifest digest matches, and the complete `data/` trees are identical. Paper submissions carry the manifest digest, so the API accepts equivalent commit revisions only when they identify the exact same dataset manifest.
 
-When updating, select one immutable main commit, compute SHA-256 over its exact `data/manifest.json`, confirm the frontend snapshot uses that digest, then update both `PAPER_SNAPSHOT_REF` and `PAPER_MANIFEST_SHA256`. Re-run the real-source test. The service rejects a request whose manifest SHA differs; paper IDs are never silently resolved against a changed snapshot.
+The main-branch `sync-from-main` workflow is the single update path for both consumers. It resolves one immutable main commit and exact manifest SHA, advances frontend's `data-version.json` and this branch's `Settings` defaults only when the manifest digest changes, validates both consumers, then pushes their independent commits. The default Actions token does not trigger the consumers' normal push workflows, so the main workflow runs their checks before either push. The service rejects a request whose manifest SHA differs; paper IDs are never silently resolved against a changed snapshot.
+
+For a manual recovery, run `python scripts/update_snapshot_pin.py --revision <main-commit> --manifest-sha256 <manifest-digest>`, then run the deterministic API/PDF suite and the source-snapshot test. The script updates the two service defaults only when the manifest changes; it does not copy main's data into this repository.
 
 ## Queues, restarts, and cleanup
 

@@ -70,7 +70,7 @@ const uploadResponse = await fetch(`${servicesUrl}/v1/uploads`, {
 const upload = await uploadResponse.json();
 ```
 
-For a paper-library source, pass both the revision and manifest digest shown in the frontend's `web/data-version.json`:
+For a paper-library source, pass both the revision and manifest digest shown in the frontend's `data-version.json`:
 
 ```javascript
 const source = {
@@ -83,7 +83,7 @@ const source = {
 
 `max_requests_per_minute` and `max_parallel_requests` are client-supplied ceilings for the chosen provider; defaults are 60 RPM and one in-flight request. Set them to the actual model account limits. `max_tokens_per_minute` is an optional conservative gate that reserves the estimated prompt size plus the request's `max_tokens` cap. A request that cannot fit that bound is rejected before it is sent. The Worker uses one shared request gateway for term extraction, batches, repairs, and fallback callbacks. Task metrics report per-kind call counts, provider-reported tokens, latency, queue wait, and unreported failures under `metrics.model_request_profile`.
 
-The service resolves the paper against its own immutable main commit and accepts it only when the manifest SHA-256 matches. At this review, frontend revision `f5fbfbe3daa08740befdc80bea181b82a9ece580` and services revision `a54803bba32eff0c5230cb953b3340271b71ea9a` have the same `data/manifest.json` digest (`907c30c2c61aa3df3a669b078ce9e3e7c10ab637587926e617172dab97ab4d8f`) and identical `data/` trees. A manifest change returns `PAPER_SNAPSHOT_MISMATCH` (409) instead of silently resolving the same ID against different metadata.
+The service resolves the paper against its own immutable main commit and accepts it only when the manifest SHA-256 matches. At this review, frontend revision `a54803bba32eff0c5230cb953b3340271b71ea9a` and services revision `a54803bba32eff0c5230cb953b3340271b71ea9a` have the same `data/manifest.json` digest (`907c30c2c61aa3df3a669b078ce9e3e7c10ab637587926e617172dab97ab4d8f`) and identical `data/` trees. A manifest change returns `PAPER_SNAPSHOT_MISMATCH` (409) instead of silently resolving the same ID against different metadata.
 
 Submit either source through the same route:
 

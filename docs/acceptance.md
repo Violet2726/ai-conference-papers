@@ -59,7 +59,7 @@ Not completed. No authorized external model or available local model was present
 
 The main manifest contains 42 shards totaling 188,255,433 bytes and 97,155 records. Each shard's SHA-256 was checked against the immutable manifest. The audit found 57 valid IDs whose OpenReview suffix starts with `-` or `_`, plus long CVPR/ICCV title slugs; the maximum observed ID length is 152 characters and the maximum suffix is 142. The broadened schema matched all 97,155 records with no other character or structure exceptions. `PaperCatalog` caches hash-verified raw shards and ID offsets in a bounded 64 MiB LRU keyed by snapshot and shard digest, caps each cached ID index at 100,000 rows, and a regression verifies two IDs in one shard trigger one shard download.
 
-The frontend revision `f5fbfbe3daa08740befdc80bea181b82a9ece580` and services snapshot `a54803bba32eff0c5230cb953b3340271b71ea9a` still share manifest digest `907c30c2c61aa3df3a669b078ce9e3e7c10ab637587926e617172dab97ab4d8f` and identical data trees.
+The frontend revision `a54803bba32eff0c5230cb953b3340271b71ea9a` and services snapshot `a54803bba32eff0c5230cb953b3340271b71ea9a` still share manifest digest `907c30c2c61aa3df3a669b078ce9e3e7c10ab637587926e617172dab97ab4d8f` and identical data trees.
 
 ## Remote CI
 
