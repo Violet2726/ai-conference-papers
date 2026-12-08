@@ -32,7 +32,7 @@ const check = await fetch(`${servicesUrl}/v1/providers/check`, {
 });
 ```
 
-The provider check makes one real short Chat Completions request in JSON mode. It rejects invalid JSON, empty/refused/truncated output, lost markers, source-language echo, and output that loses the test's negation, causality, or uncertainty. Endpoints must support `response_format: {"type":"json_object"}` for full-paper term extraction. The check confirms this request worked; it does not certify full-paper quality. `max_cost_usd` is optional and requires caller-supplied input and output prices. Cost is estimated from those prices; it is not a provider invoice.
+The provider check and title/abstract endpoint make JSON-object requests. BabelDOC term extraction and paragraph batches expect top-level JSON arrays; the service parses and validates those arrays without sending the incompatible `response_format: {"type":"json_object"}` option. The provider check rejects invalid JSON, empty/refused/truncated output, lost markers, source-language echo, and output that loses the test's negation, causality, or uncertainty. It confirms the tested request worked; it does not certify full-paper quality. `max_cost_usd` is optional and requires caller-supplied input and output prices. Cost is estimated from those prices; it is not a provider invoice.
 
 Keep the model key in memory only. Do not persist it in browser storage or attach it to paper metadata. The service also does not save it. `usage.status` is `complete`, `partial`, or `unknown`; show unknown consumption honestly when a provider times out without returning usage.
 
@@ -100,7 +100,7 @@ const taskResponse = await fetch(`${servicesUrl}/v1/translations`, {
 });
 ```
 
-For network retries, reuse the same `idempotency_key`. A successfully admitted upload is consumed as its task source. If admission or source validation fails, the upload remains available to retry. The service will not fetch an arbitrary browser-supplied URL, sign in, or bypass a paper access restriction.
+For network retries, reuse the same `idempotency_key`. A task gets a private working copy of an uploaded PDF; the upload remains reusable until its 24-hour expiry or explicit deletion. A page-range preview can therefore be followed by a full task without uploading the same file again. The client must submit the provider configuration again for each task; the service never persists its API key. A paper-library selection resolves and downloads from the pinned snapshot for each task. The preview skips automatic glossary extraction to limit trial requests; a full task translates the selected pages again and reports its own usage. There is no cross-task translation cache.
 
 ## Poll, download, cancel, and delete
 
@@ -120,11 +120,11 @@ if (task.status === "succeeded") {
 }
 ```
 
-Task states are `queued`, `running`, `succeeded`, `failed`, `cancelled`, and `expired`. `pdf_validation_status: "passed"` means requested output files are readable PDFs with the expected page counts; `quality_status` remains `not_semantically_verified` and should be shown as requiring human review. `quality_flags` identifies possible pages without detectable Chinese text.
+Task states are `queued`, `running`, `succeeded`, `failed`, `cancelled`, and `expired`. `pdf_validation_status: "passed"` means requested output files are readable PDFs with the expected page counts. `metrics.translation_coverage_status: "passed"` means BabelDOC tracking covered every requested page and each translatable paragraph passed deterministic checks. `quality_status` remains `not_semantically_verified` and should be shown as requiring human review; these deterministic checks do not establish semantic equivalence. `quality_flags` identifies recovered engine fallback and any possible untranslated pages.
 
-Closing the page does not cancel work. Offer a clear cancel action via `POST /v1/translations/{id}/cancel`; queued cancellation removes the queue entry, and running cancellation terminates the isolated Worker process tree. Delete task files with `DELETE /v1/translations/{id}`. Delete an unused upload with `DELETE /v1/uploads/{id}`.
+Closing the page does not cancel work. Offer a clear cancel action via `POST /v1/translations/{id}/cancel`; queued cancellation removes the queue entry, and running cancellation terminates the isolated Worker process tree. Delete task files with `DELETE /v1/translations/{id}`. Delete a retained upload source with `DELETE /v1/uploads/{id}`.
 
-Errors use `{ "error": { "code": "...", "message": "..." } }`. Common recoverable codes include `PAPER_SNAPSHOT_MISMATCH`, `PAPER_SOURCE_UNAVAILABLE`, `QUEUE_FULL`, `CLIENT_JOB_LIMIT`, `INPUT_STORAGE_LIMIT`, `PROVIDER_RATE_LIMITED`, `PROVIDER_TIMEOUT`, `MODEL_BUDGET_EXCEEDED`, and `TASK_TIMEOUT`. Do not render raw model responses or secrets in error UI.
+Errors use `{ "error": { "code": "...", "message": "..." } }`. Common recoverable codes include `PAPER_SNAPSHOT_MISMATCH`, `PAPER_SOURCE_UNAVAILABLE`, `QUEUE_FULL`, `CLIENT_JOB_LIMIT`, `INPUT_STORAGE_LIMIT`, `PROVIDER_RATE_LIMITED`, `PROVIDER_TIMEOUT`, `MODEL_BUDGET_EXCEEDED`, `TRANSLATION_COVERAGE_FAILED`, `TRANSLATION_TRACKING_MISSING`, `TRANSLATION_TRACKING_INCOMPLETE`, and `TASK_TIMEOUT`. Do not render raw model responses or secrets in error UI.
 
 ## Browser and deployment boundary
 

@@ -35,7 +35,7 @@ The Compose service runs as a non-root user with a read-only root filesystem, ex
 - `GET /v1/translations/{id}` reports state, progress, usage completeness, structural validation, and semantic-review status.
 - `GET /v1/translations/{id}/artifacts/{kind}` downloads the bilingual or monolingual PDF.
 - `POST /v1/translations/{id}/cancel` cancels queued or running work.
-- `DELETE /v1/translations/{id}` removes the task and files; `DELETE /v1/uploads/{id}` removes an unconsumed upload.
+- `DELETE /v1/translations/{id}` removes the task and files; `DELETE /v1/uploads/{id}` removes a retained upload source.
 
 The running service publishes its OpenAPI schema at `/openapi.json`. See the [frontend contract](docs/frontend-integration.md) for complete requests, error handling, snapshot checks, and browser-network requirements.
 
@@ -43,7 +43,9 @@ The running service publishes its OpenAPI schema at `/openapi.json`. See the [fr
 
 FastAPI, SQLite, private files, one database-backed admission path, one supervised task runner, and one fresh BabelDOC subprocess per PDF. The service owns auth, source selection, BYOK handling, task state, budgets, progress, and cleanup. BabelDOC 0.8.1 owns document layout and PDF reconstruction. The custom translator preserves formula, numeric, unit, identifier, citation, and rich-text placeholders; it disables the shared translation cache and unbounded provider retries.
 
-The caller supplies request, prompt, completion, and optional estimated-cost budgets. A started request that times out without provider usage is reported as unreported; the service never invents zero usage. Every successful task has passed PDF validity and requested-page-count checks, but `quality_status` remains `not_semantically_verified`. Users still need to check technical meaning, omitted passages, and terminology.
+The process entry point in `worker.py` handles preflight, progress, cancellation boundaries, and artifact checks. `babeldoc_adapter.py` isolates the pinned upstream prompt/paragraph/tracking contract; `translation_quality.py` holds the deterministic content checks shared with provider text translation. `jobs.py` remains the single task, admission, storage, and cleanup owner.
+
+The caller supplies request, prompt, completion, and optional estimated-cost budgets. A started request that times out without provider usage is reported as unreported; the service never invents zero usage. Every successful task has passed PDF validity, requested-page-count, and tracked paragraph-coverage checks. `quality_status` remains `not_semantically_verified`; users still need to check technical meaning and terminology.
 
 Paper selection requires a stable `paper_id` plus the frontend's snapshot revision and `manifest_sha256`. The service verifies the manifest digest and each data-shard hash before resolving the paper, then restricts PDF downloads to approved HTTPS publisher hosts and revalidates redirects. Uploads and paper downloads enter the same queue after resource admission.
 

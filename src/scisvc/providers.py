@@ -2,7 +2,6 @@ import json
 import re
 import secrets
 import threading
-import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass
 
@@ -11,6 +10,13 @@ from openai import OpenAI
 
 from scisvc.errors import ServiceError, classify_provider_error
 from scisvc.models import ProviderInput, Usage
+from scisvc.translation_quality import (
+    _check_translation_content,
+    _is_refusal,
+    _validate_translation_field,
+    protect,
+    restore,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,9 +49,13 @@ class RequestBudget:
         self.request_limit = min(
             request_limit or provider.max_model_requests, provider.max_model_requests
         )
+        requested_output_limit = (
+            provider.max_output_tokens_per_request if output_limit is None else output_limit
+        )
         self.output_limit = min(
-            output_limit or provider.max_output_tokens_per_request,
+            requested_output_limit,
             provider.max_output_tokens_per_request,
+            provider.max_completion_tokens,
         )
         self.on_update = on_update
         self._lock = threading.Lock()
@@ -63,7 +73,7 @@ class RequestBudget:
         prompt_estimate = sum(
             len(str(message.get("content", "")).encode("utf-8")) + 32 for message in messages
         )
-        output_cap = min(self.output_limit, self.provider.max_completion_tokens)
+        output_cap = self.output_limit
         input_rate = self.provider.input_usd_per_million_tokens
         output_rate = self.provider.output_usd_per_million_tokens
         cost_reservation = (
@@ -349,7 +359,7 @@ def check_provider(provider: ProviderInput, base_url: str) -> tuple[CompletionUs
         or set(parsed) != {"translation"}
         or output.count(marker) != 1
         or not _check_translation_content(output)
-        or _is_refusal(output)
+        or _is_refusal(output, source)
     ):
         raise ServiceError(
             "MODEL_CAPABILITY_CHECK_FAILED",
@@ -358,171 +368,6 @@ def check_provider(provider: ProviderInput, base_url: str) -> tuple[CompletionUs
             422,
         )
     return usage, output
-
-
-_FORMULA = re.compile(
-    r"\$\$[\s\S]*?\$\$|\\\[[\s\S]*?\\\]|\\\([\s\S]*?\\\)|"
-    r"\\begin\{(?:equation|align|gather|multline|split|cases|array)\*?\}[\s\S]*?"
-    r"\\end\{(?:equation|align|gather|multline|split|cases|array)\*?\}|"
-    r"(?<!\\)\$(?!\s)[^$\n]+?\$"
-)
-_LATEX_REF = re.compile(
-    r"\\(?:cite[a-zA-Z*]*|ref|eqref|autoref|label)\*?(?:\[[^\]]*\]){0,2}\{[^{}]*\}"
-)
-_NUMERIC_CITATION = re.compile(r"\[(?:\d+)(?:\s*[,;–-]\s*\d+)*\]")
-_IDENTIFIER_WITH_DIGIT = re.compile(
-    r"(?<![\w])(?:[A-Za-z][A-Za-z0-9_./:+-]*\d[A-Za-z0-9_./:+-]*)(?!\w)"
-)
-_NUMBER = re.compile(
-    r"(?<![\w])[-+]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?:[eE][-+]?\d+)?(?:%|‰)?(?!\w)"
-)
-_UNIT = re.compile(
-    r"(?<!\w)(?:°[CF]|μs|ns|ms|s|min|h|Hz|kHz|MHz|GHz|Pa|kPa|MPa|eV|keV|MeV|GeV|"
-    r"mW|kW|W|mJ|kJ|J|mm|cm|km|m|kg|mg|μg|g|mL|L|MB|GB|KB|dB)(?!\w)",
-    re.IGNORECASE,
-)
-
-
-def _protected_spans(text: str) -> list[tuple[int, int]]:
-    spans = [
-        match.span()
-        for pattern in (
-            _FORMULA,
-            _LATEX_REF,
-            _NUMERIC_CITATION,
-            _IDENTIFIER_WITH_DIGIT,
-            _NUMBER,
-            _UNIT,
-        )
-        for match in pattern.finditer(text)
-    ]
-    spans.sort()
-    merged: list[tuple[int, int]] = []
-    for start, end in spans:
-        if merged and start < merged[-1][1]:
-            merged[-1] = (merged[-1][0], max(end, merged[-1][1]))
-        else:
-            merged.append((start, end))
-    return merged
-
-
-def protect(text: str, marker_seed: str) -> tuple[str, dict[str, str]]:
-    spans = _protected_spans(text)
-    tokens: dict[str, str] = {}
-    parts: list[str] = []
-    cursor = 0
-    for index, (start, end) in enumerate(spans):
-        token = f"⟪SVC{marker_seed}-{index:04d}⟫"
-        parts.extend((text[cursor:start], token))
-        tokens[token] = text[start:end]
-        cursor = end
-    parts.append(text[cursor:])
-    return "".join(parts), tokens
-
-
-def restore(text: str, tokens: dict[str, str]) -> str:
-    for token, original in tokens.items():
-        if text.count(token) != 1:
-            raise ServiceError(
-                "PROTECTED_CONTENT_MISMATCH",
-                "The model changed a protected formula, number, or citation marker.",
-                422,
-            )
-        text = text.replace(token, original)
-    if re.search(r"⟪SVC(?:[0-9a-f]+-\d{4}|[a-z]{12})⟫", text):
-        raise ServiceError(
-            "PROTECTED_CONTENT_MISMATCH",
-            "The model returned an unexpected protected-content marker.",
-            422,
-        )
-    return text
-
-
-def _has_han(text: str) -> bool:
-    return any("CJK UNIFIED IDEOGRAPH" in unicodedata.name(char, "") for char in text)
-
-
-def source_was_echoed(source: str, translated: str) -> bool:
-    protected, _ = protect(source, secrets.token_hex(8))
-    plain_source = re.sub(r"⟪SVC(?:[0-9a-f]+-\d{4}|[a-z]{12})⟫", " ", protected)
-    source_words = re.findall(r"[A-Za-z]{3,}", plain_source.casefold())
-    if len(source_words) < 8:
-        return False
-    source_set = set(source_words)
-    output_words = re.findall(r"[A-Za-z]{3,}", translated.casefold())
-    overlap = sum(word in source_set for word in output_words) / len(source_set)
-    han_count = sum("CJK UNIFIED IDEOGRAPH" in unicodedata.name(char, "") for char in translated)
-    return overlap >= 0.7 and han_count < max(10, len(source_words) * 0.25)
-
-
-def _is_refusal(text: str) -> bool:
-    folded = text.casefold()
-    return any(
-        phrase in folded
-        for phrase in (
-            "i cannot help",
-            "i can't help",
-            "i am unable to",
-            "i'm unable to",
-            "as an ai",
-            "i cannot translate",
-            "i can't translate",
-            "无法帮助",
-            "无法协助",
-            "无法翻译",
-            "不能提供",
-            "违反使用政策",
-        )
-    )
-
-
-def _check_translation_content(text: str) -> bool:
-    folded = text.casefold()
-    negated_causal_claim = bool(
-        re.search(
-            r"(?:不|未|无|没|非|不能|无法|尚未).{0,8}因果|因果.{0,8}(?:不|未|无|没|非)",
-            folded,
-        )
-    )
-    uncertainty = any(
-        term in folded
-        for term in (
-            "不确定",
-            "不明确",
-            "不清楚",
-            "尚未确定",
-            "未能确定",
-            "证据不足",
-            "尚无定论",
-        )
-    )
-    return _has_han(text) and negated_causal_claim and uncertainty
-
-
-def _validate_translation_field(source: str, translated: str, field: str) -> None:
-    if not source:
-        if translated:
-            raise ServiceError(
-                "MODEL_OUTPUT_INVALID", f"The model added content to the empty {field} field.", 422
-            )
-        return
-    if not translated or _is_refusal(translated):
-        raise ServiceError("MODEL_REFUSED", f"The model did not translate the {field} field.", 422)
-    if len(translated) > max(80000, len(source) * 8):
-        raise ServiceError("MODEL_OUTPUT_TOO_LARGE", f"The translated {field} is too long.", 422)
-    if len(source) >= 80 and len(translated) < len(source) * 0.2:
-        raise ServiceError(
-            "MODEL_OUTPUT_INCOMPLETE", f"The translated {field} appears incomplete.", 422
-        )
-    if source_was_echoed(source, translated):
-        raise ServiceError(
-            "MODEL_LANGUAGE_MISMATCH", f"The model returned the {field} mostly unchanged.", 422
-        )
-    unprotected, _ = protect(source, secrets.token_hex(6))
-    if re.search(r"[A-Za-z]{3,}", unprotected) and not _has_han(translated):
-        raise ServiceError(
-            "MODEL_LANGUAGE_MISMATCH", f"The {field} is not in Simplified Chinese.", 422
-        )
 
 
 def _json_object(text: str) -> dict:

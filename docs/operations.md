@@ -36,7 +36,7 @@ When updating, select one immutable main commit, compute SHA-256 over its exact 
 
 There is one PDF worker at a time; `MAX_ACTIVE_JOBS` bounds queued plus running work. Each client may hold one active PDF job. Admission reservations are taken before paper metadata/PDF network requests and before task files are created. Cancellation removes a queued ID or terminates the running process group and its descendants. The queue is an in-memory view of database `queued` state; only the process owning the data directory may start it.
 
-Graceful shutdown marks queued/running tasks `WORKER_SHUTDOWN`. Abrupt restart marks them `WORKER_RESTARTED` and deletes their private sources; API keys are not recoverable from disk. The caller submits a new task with a new idempotency key. Successful outputs and unused uploads expire after 24 hours by default; terminal task metadata expires after 30 days. Clients can delete tasks sooner.
+Graceful shutdown marks queued/running tasks `WORKER_SHUTDOWN`. Abrupt restart marks them `WORKER_RESTARTED` and deletes their private task copies; API keys are not recoverable from disk. The caller submits a new task with a new idempotency key. Successful outputs and reusable uploads expire after 24 hours by default; terminal task metadata expires after 30 days. Clients can delete tasks sooner.
 
 Cleanup removes expired uploads, outputs, and stale intake directories without touching active downloads or in-progress uploads. A cleanup failure marks readiness false and prevents new PDF admissions until a later cleanup succeeds. Logs include operation and exception type only, not source text, API keys, or raw provider bodies.
 

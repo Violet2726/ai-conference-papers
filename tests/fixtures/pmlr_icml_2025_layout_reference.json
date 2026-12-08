@@ -1,0 +1,14 @@
+{
+  "paper_id": "icml-2025-x5RQnF7Vw9",
+  "source_sha256": "1534e26ef8f2c9b04313976971c1a208be792252891868792204b724af99f04a",
+  "citation": "Gábor Pituk, Vik Shirvaikar, and Tom Rainforth. Do Bayesian Neural Networks Actually Behave Like Bayesian Models? Proceedings of the 42nd International Conference on Machine Learning, PMLR 267:49420-49458, 2025.",
+  "paper_url": "https://proceedings.mlr.press/v267/pituk25a.html",
+  "license": "CC BY 4.0",
+  "license_url": "https://creativecommons.org/licenses/by/4.0/",
+  "scope": "Typography specimen only: pages 1-2. The title, abstract heading, and complete abstract have human-authored Simplified Chinese references; all other passages remain verbatim English to inspect the source layout, citations, and equations. This is not a complete translation or semantic-model evaluation.",
+  "title": "贝叶斯神经网络真的表现得像贝叶斯模型吗？",
+  "title_prefix_fragment": "贝叶斯",
+  "title_suffix_fragment": "神经网络真的表现得像贝叶斯模型吗？",
+  "abstract_heading": "摘要",
+  "abstract": "本文通过实证研究考察常见的贝叶斯神经网络（BNN）近似推断算法在多大程度上符合贝叶斯信念更新的理论性质。我们在合成回归和真实世界图像分类任务中发现有力证据，表明变分推断、拉普拉斯近似、SWAG 和 SGLD 等常用 BNN 算法未能保持一致更新；在序贯更新过程中，它们会遗忘旧数据，并违背贝叶斯方法理应具备的预测相干性。这些现象表明，将 BNN 视为真正的贝叶斯模型时应保持谨慎，尤其是在静态预测之外将其用于主动学习、持续学习或迁移学习等场景。"
+}

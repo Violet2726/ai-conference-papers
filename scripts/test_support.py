@@ -129,25 +129,33 @@ class LocalOpenAIModel:
                 },
                 ensure_ascii=False,
             )
-        if request.get("response_format"):
-            if '"src"' in user and '"tgt"' in user:
-                return "[]"
-            if "Return a JSON array of the same length" in user:
-                source = json.loads(user.rsplit("## Here is the input:", 1)[1])
-                return json.dumps(
-                    [
-                        {
-                            "id": item["id"],
-                            "output": (
-                                "简体中文译文：" + item["input"]
-                                if self.echo_source
-                                else self._fixture_translation(item["input"])
-                            ),
-                        }
-                        for item in source
-                    ],
-                    ensure_ascii=False,
-                )
+        if "previous candidate failed" in system.casefold():
+            repair = json.loads(user)
+            return json.dumps({"translation": repair["candidate"]}, ensure_ascii=False)
+        if "Repair protected markers only" in system:
+            repair = json.loads(user)
+            candidate = repair["candidate"]
+            if isinstance(candidate, dict):
+                return json.dumps(candidate, ensure_ascii=False)
+            return json.dumps({"output": candidate}, ensure_ascii=False)
+        if "Return ONLY a valid JSON array." in user and "Input Text:" in user:
+            return "[]"
+        if "## Here is the input:" in user:
+            source = json.loads(user.rsplit("## Here is the input:", 1)[1])
+            return json.dumps(
+                [
+                    {
+                        "id": item["id"],
+                        "output": (
+                            "简体中文译文：" + item["input"]
+                            if self.echo_source
+                            else self._fixture_translation(item["input"])
+                        ),
+                    }
+                    for item in source
+                ],
+                ensure_ascii=False,
+            )
         if "Now translate the following text:\n\n" in user:
             source = user.rsplit("Now translate the following text:\n\n", 1)[1]
             if self.echo_source:

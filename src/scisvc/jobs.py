@@ -463,7 +463,13 @@ class TaskManager:
                             "Client artifact storage is full; delete old tasks or wait for expiry.",
                             507,
                         )
-                    reservation_bytes = self.settings.max_pdf_bytes if paper_download else 0
+                    reservation_bytes = (
+                        source_size
+                        if source_size is not None
+                        else self.settings.max_pdf_bytes
+                        if paper_download
+                        else 0
+                    )
                     intake_reserved = sum(
                         item.source_reservation_bytes for item in self.admissions.values()
                     )
@@ -680,8 +686,12 @@ class TaskManager:
             if os.name != "nt":
                 task_dir.chmod(0o700)
             task_source = task_dir / "source.pdf"
+            reusable_upload = source_info.get("type") == "upload"
             try:
-                self._move_file(source_resolved, task_source)
+                if reusable_upload:
+                    self._copy_file(source_resolved, task_source)
+                else:
+                    self._move_file(source_resolved, task_source)
                 created = datetime.now(UTC)
                 values = {
                     "id": job_id,
@@ -708,12 +718,15 @@ class TaskManager:
                 }
                 task = self.database.insert_job(values)
             except sqlite3.IntegrityError:
-                if not self._restore_source(task_source, source_resolved):
+                if reusable_upload:
+                    recovered = self._remove_tree(task_dir)
+                else:
+                    recovered = self._restore_source(task_source, source_resolved)
+                if not recovered:
                     self._cleanup_healthy = False
                     raise ServiceError(
                         "SOURCE_RECOVERY_FAILED", SAFE_ERRORS["SOURCE_RECOVERY_FAILED"][0], 500
                     ) from None
-                self._remove_tree(task_dir)
                 existing = self.database.get_job_by_idempotency(
                     client_id, admission.idempotency_hash
                 )
@@ -725,9 +738,11 @@ class TaskManager:
                     409,
                 ) from None
             except BaseException:
-                if self._restore_source(task_source, source_resolved):
-                    self._remove_tree(task_dir)
+                if reusable_upload:
+                    recovered = self._remove_tree(task_dir)
                 else:
+                    recovered = self._restore_source(task_source, source_resolved)
+                if not recovered:
                     self._cleanup_healthy = False
                     logger.error("Source recovery failed after task admission")
                 raise
@@ -748,6 +763,15 @@ class TaskManager:
                 source.unlink()
             finally:
                 temporary.unlink(missing_ok=True)
+
+    @staticmethod
+    def _copy_file(source: Path, destination: Path) -> None:
+        temporary = destination.with_name(f".{destination.name}.{uuid4().hex}.copying")
+        try:
+            shutil.copyfile(source, temporary)
+            os.replace(temporary, destination)
+        finally:
+            temporary.unlink(missing_ok=True)
 
     @staticmethod
     def _restore_source(task_source: Path, original_source: Path) -> bool:

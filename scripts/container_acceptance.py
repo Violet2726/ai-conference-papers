@@ -65,6 +65,8 @@ def main() -> None:
                 raise RuntimeError(f"Container PDF task failed: {task.get('error')}")
             if task["pdf_validation_status"] != "passed":
                 raise RuntimeError("The container did not validate its PDF outputs.")
+            if task["metrics"].get("translation_coverage_status") != "passed":
+                raise RuntimeError("The container did not validate paragraph coverage.")
             if task["quality_status"] != "not_semantically_verified":
                 raise RuntimeError("The task reported an unexpected semantic-quality status.")
             if task["usage"]["status"] != "complete":
@@ -92,6 +94,13 @@ def main() -> None:
                 != 204
             ):
                 raise RuntimeError("The container did not delete the task and PDFs.")
+            if (
+                client.delete(
+                    f"{base}/v1/uploads/{uploaded.json()['upload_id']}", headers=headers
+                ).status_code
+                != 204
+            ):
+                raise RuntimeError("The container did not delete the retained upload.")
         print(
             "PASS container API → upload → Worker → BabelDOC → two PDFs → download → delete; "
             f"model_requests={task['usage']['model_requests']}; artifact_bytes={artifact_bytes}. "

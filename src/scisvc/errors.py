@@ -57,8 +57,16 @@ SAFE_ERRORS = {
         "The engine reported a translation or placeholder failure.",
         502,
     ),
+    "TRANSLATION_COVERAGE_FAILED": (
+        "One or more readable paper paragraphs were not translated completely.",
+        502,
+    ),
     "TRANSLATION_TRACKING_MISSING": (
         "The engine did not return the expected paragraph-validation record.",
+        502,
+    ),
+    "TRANSLATION_TRACKING_INCOMPLETE": (
+        "The engine did not return paragraph-validation records for every requested page.",
         502,
     ),
     "TRANSLATION_TRACKING_INVALID": (
