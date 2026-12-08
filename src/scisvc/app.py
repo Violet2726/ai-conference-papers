@@ -1,0 +1,581 @@
+import asyncio
+import hashlib
+import importlib.metadata
+import re
+import shutil
+import time
+from collections import deque
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime, timedelta
+from typing import Annotated
+from urllib.parse import unquote
+from uuid import UUID, uuid4
+
+from fastapi import Depends, FastAPI, Request, Response
+from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from starlette.exceptions import HTTPException as StarletteHTTPException
+
+from scisvc.catalog import PaperCatalog
+from scisvc.config import Settings, get_settings
+from scisvc.database import Database
+from scisvc.errors import ServiceError
+from scisvc.jobs import TaskManager
+from scisvc.models import (
+    CapabilitiesResponse,
+    ErrorBody,
+    ProviderCheckRequest,
+    ProviderCheckResponse,
+    TaskError,
+    TaskProgress,
+    TaskResponse,
+    TextTranslationRequest,
+    TextTranslationResponse,
+    TranslationRequest,
+    UploadResponse,
+    UploadSource,
+    Usage,
+)
+from scisvc.providers import check_provider, public_usage, translate_title_abstract
+from scisvc.security import validate_provider_url
+
+
+class RequestLimiter:
+    def __init__(self, limit: int):
+        self.limit = limit
+        self.requests: dict[str, deque[float]] = {}
+        self.lock = asyncio.Lock()
+
+    async def take(self, client_id: str) -> None:
+        now = time.monotonic()
+        async with self.lock:
+            cutoff = now - 60
+            queue = self.requests.setdefault(client_id, deque())
+            while queue and queue[0] <= cutoff:
+                queue.popleft()
+            if len(queue) >= self.limit:
+                raise ServiceError(
+                    "RATE_LIMITED", "The client exceeded the text-translation request limit.", 429
+                )
+            queue.append(now)
+            if len(self.requests) > 10000:
+                for key in list(self.requests):
+                    if not self.requests[key] or self.requests[key][-1] <= cutoff:
+                        self.requests.pop(key, None)
+
+
+def _task_response(row: dict) -> TaskResponse:
+    error = None
+    if row.get("error_code"):
+        error = TaskError(
+            code=row["error_code"], message=row.get("error_message") or "The task failed."
+        )
+    usage = Usage.model_validate(row["usage"]) if row.get("usage") else None
+    page_range = None
+    if row.get("start_page") is not None:
+        page_range = {"start": int(row["start_page"]), "end": int(row["end_page"])}
+    return TaskResponse(
+        id=UUID(row["id"]),
+        status=row["status"],
+        created_at=row["created_at"],
+        updated_at=row["updated_at"],
+        expires_at=row["expires_at"],
+        source_sha256=row["source_sha256"],
+        source_pages=row.get("source_pages"),
+        source=row.get("source_info") or {"type": row["source_type"], "id": row["source_ref"]},
+        provider={"model": row["provider_model"], "host": row["provider_host"]},
+        target_language=row["target_language"],
+        requested_page_range=page_range,
+        outputs=row["outputs"],
+        progress=TaskProgress(
+            stage=row.get("progress_stage"),
+            percent=float(row.get("progress_percent") or 0),
+            page_count=row.get("source_pages"),
+        ),
+        usage=usage,
+        metrics=row.get("metrics"),
+        error=error,
+    )
+
+
+def _sanitize_filename(value: str | None) -> str:
+    raw = unquote(value or "paper.pdf").replace("\\", "/").split("/")[-1]
+    raw = "".join(char for char in raw if char.isprintable() and ord(char) >= 32).strip()
+    raw = re.sub(r"[^\w.() -]+", "_", raw, flags=re.UNICODE).strip(" .")
+    if not raw:
+        raw = "paper.pdf"
+    return raw[:120]
+
+
+API_ERROR_RESPONSES = {
+    status: {"model": ErrorBody, "description": description}
+    for status, description in {
+        400: "Malformed request metadata.",
+        401: "Client bearer token is missing or invalid.",
+        403: "The requested network endpoint is blocked by policy.",
+        404: "The owned task, upload, or paper was not found.",
+        409: "The idempotency key or task state conflicts with the request.",
+        410: "The requested artifact has expired.",
+        413: "The PDF or generated output exceeds its size limit.",
+        415: "The upload media type is unsupported.",
+        422: "Request validation, PDF, model, or protected-content checks failed.",
+        429: "The caller exceeded a rate or upload quota.",
+        500: "Unexpected service error; details are not returned.",
+        502: "An upstream paper source or model provider failed.",
+        503: "A service, queue, or storage limit is unavailable.",
+        504: "The upstream request or PDF task timed out.",
+        507: "Artifact storage quota exceeded.",
+    }.items()
+}
+
+
+def create_app(settings: Settings | None = None) -> FastAPI:
+    config = settings or get_settings()
+    database = Database(config.database_path)
+    catalog = PaperCatalog(config)
+    manager = TaskManager(config, database)
+    limiter = RequestLimiter(config.max_text_requests_per_minute)
+    provider_semaphore = asyncio.Semaphore(4)
+    upload_semaphore = asyncio.Semaphore(4)
+    upload_lock_guard = asyncio.Lock()
+    upload_reservation_guard = asyncio.Lock()
+    upload_locks: dict[str, asyncio.Lock] = {}
+    upload_reserved_bytes = 0
+    bearer = HTTPBearer(auto_error=False)
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        database.initialize()
+        await manager.cleanup_once()
+        manager.start()
+        yield
+        await manager.stop()
+
+    app = FastAPI(
+        title="AI Conference Papers Research Services",
+        version="1.0.0",
+        description="Private BYOK academic translation APIs. Provider keys are request-scoped.",
+        lifespan=lifespan,
+        responses=API_ERROR_RESPONSES,
+    )
+    app.state.settings = config
+    app.state.database = database
+    app.state.manager = manager
+    app.state.catalog = catalog
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=config.cors_origin_list,
+        allow_credentials=False,
+        allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
+        allow_headers=["Authorization", "Content-Type", "X-Filename"],
+        max_age=600,
+    )
+
+    @app.exception_handler(ServiceError)
+    async def service_error_handler(_request: Request, exc: ServiceError):
+        return JSONResponse(
+            status_code=exc.status_code,
+            content=ErrorBody(error=TaskError(code=exc.code, message=exc.message)).model_dump(
+                mode="json"
+            ),
+        )
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_error_handler(_request: Request, _exc: RequestValidationError):
+        # Do not echo invalid request values: they can contain caller API keys.
+        body = ErrorBody(
+            error=TaskError(
+                code="INVALID_REQUEST", message="The request did not match the API schema."
+            )
+        )
+        return JSONResponse(status_code=422, content=body.model_dump(mode="json"))
+
+    @app.exception_handler(StarletteHTTPException)
+    async def http_error_handler(_request: Request, exc: StarletteHTTPException):
+        body = ErrorBody(
+            error=TaskError(
+                code=f"HTTP_{exc.status_code}", message="The request could not be completed."
+            )
+        )
+        return JSONResponse(
+            status_code=exc.status_code, content=body.model_dump(mode="json"), headers=exc.headers
+        )
+
+    @app.exception_handler(Exception)
+    async def unexpected_error_handler(_request: Request, _exc: Exception):
+        body = ErrorBody(
+            error=TaskError(
+                code="INTERNAL_ERROR", message="The service could not complete the request."
+            )
+        )
+        return JSONResponse(status_code=500, content=body.model_dump(mode="json"))
+
+    async def client_identity(
+        credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
+    ) -> dict[str, str]:
+        if credentials is None or credentials.scheme.lower() != "bearer":
+            raise ServiceError(
+                "AUTHENTICATION_REQUIRED",
+                "Send a client bearer token in the Authorization header.",
+                401,
+            )
+        token_hash = hashlib.sha256(credentials.credentials.encode()).hexdigest()
+        client = database.get_client_by_token(token_hash)
+        if client is None:
+            raise ServiceError("INVALID_CLIENT_TOKEN", "The client token is not valid.", 401)
+        return client
+
+    ClientDependency = Annotated[dict[str, str], Depends(client_identity)]
+
+    @app.get("/healthz", tags=["health"])
+    async def health() -> dict[str, str]:
+        return {"status": "ok"}
+
+    @app.get("/v1/capabilities", response_model=CapabilitiesResponse, tags=["service"])
+    async def capabilities():
+        try:
+            engine_version = importlib.metadata.version("BabelDOC")
+            installed = True
+        except importlib.metadata.PackageNotFoundError:
+            engine_version = "unavailable"
+            installed = False
+        return CapabilitiesResponse(
+            api_version="1",
+            source_code_url=config.source_code_url,
+            translations={
+                "title_abstract": True,
+                "full_pdf": installed,
+                "target_languages": ["zh-CN"],
+                "source_languages": ["en"],
+                "outputs": ["bilingual", "monolingual"],
+                "page_range_preview": True,
+                "progress_transport": "polling",
+                "semantic_review_required": True,
+            },
+            source_options={
+                "upload_pdf": True,
+                "paper_library": catalog.enabled,
+                "snapshot_ref": config.paper_snapshot_ref,
+            },
+            limits={
+                "max_pdf_bytes": config.max_pdf_bytes,
+                "max_pdf_pages": config.max_pdf_pages,
+                "max_pending_uploads_per_client": config.max_pending_uploads_per_client,
+                "max_pending_upload_bytes_per_client": config.max_pending_upload_bytes_per_client,
+                "max_pending_upload_bytes_total": config.max_pending_upload_bytes_total,
+                "max_task_output_bytes": config.max_task_output_bytes,
+                "max_client_artifact_bytes": config.max_client_artifact_bytes,
+                "max_total_artifact_bytes": config.max_total_artifact_bytes,
+                "max_task_seconds": config.max_task_seconds,
+                "artifact_retention_hours": config.artifact_retention_hours,
+                "max_active_jobs": config.max_active_jobs,
+            },
+            limitations=[
+                "Only English to Simplified Chinese is enabled.",
+                "Image-only scanned PDFs may be rejected by the engine's scan gate.",
+                "Table-cell text translation is disabled (the upstream option is experimental).",
+                "Semantic faithfulness still requires human review.",
+            ],
+            engine={"name": "BabelDOC", "version": engine_version, "isolated_per_task": True},
+        )
+
+    @app.post(
+        "/v1/providers/check",
+        response_model=ProviderCheckResponse,
+        tags=["models"],
+        summary="Send a real low-cost translation request to the selected model",
+    )
+    async def provider_check(body: ProviderCheckRequest, client: ClientDependency):
+        await limiter.take(client["id"])
+        base_url = await validate_provider_url(body.provider.base_url, config)
+        started = time.perf_counter()
+        async with provider_semaphore:
+            usage, _translated = await asyncio.to_thread(check_provider, body.provider, base_url)
+        return ProviderCheckResponse(
+            ok=True,
+            protocol=body.provider.protocol,
+            model=body.provider.model,
+            target_language=body.target_language,
+            usage=public_usage(body.provider, usage),
+            elapsed_ms=int((time.perf_counter() - started) * 1000),
+        )
+
+    @app.post(
+        "/v1/translations/text", response_model=TextTranslationResponse, tags=["translations"]
+    )
+    async def translate_text(body: TextTranslationRequest, client: ClientDependency):
+        await limiter.take(client["id"])
+        base_url = await validate_provider_url(body.provider.base_url, config)
+        async with provider_semaphore:
+            title, abstract, usage = await asyncio.to_thread(
+                translate_title_abstract, body.provider, base_url, body.title, body.abstract
+            )
+        return TextTranslationResponse(
+            title=title,
+            abstract=abstract,
+            source_language="en",
+            target_language=body.target_language,
+            usage=public_usage(body.provider, usage),
+            quality_checks=[
+                "formula_number_and_citation_markers_verified",
+                "model_response_structure_verified",
+            ],
+        )
+
+    async def store_upload(request: Request, client_id: str, byte_limit: int) -> UploadResponse:
+        content_length = request.headers.get("content-length")
+        if content_length:
+            try:
+                length = int(content_length)
+            except ValueError:
+                raise ServiceError(
+                    "INVALID_CONTENT_LENGTH", "The Content-Length header is invalid.", 400
+                ) from None
+            if length > config.max_pdf_bytes:
+                raise ServiceError(
+                    "PDF_TOO_LARGE", "The PDF exceeds the configured upload limit.", 413
+                )
+            if length > byte_limit:
+                raise ServiceError(
+                    "UPLOAD_QUOTA_EXCEEDED", "The client's pending upload quota is full.", 429
+                )
+
+        upload_id = str(uuid4())
+        upload_dir = config.upload_root / upload_id
+        upload_dir.mkdir(parents=True, exist_ok=False)
+        destination = upload_dir / "source.pdf"
+        digest = hashlib.sha256()
+        size = 0
+        prefix = bytearray()
+        try:
+            with destination.open("wb") as output:
+                async for chunk in request.stream():
+                    if not chunk:
+                        continue
+                    size += len(chunk)
+                    if size > config.max_pdf_bytes:
+                        raise ServiceError(
+                            "PDF_TOO_LARGE", "The PDF exceeds the configured upload limit.", 413
+                        )
+                    if size > byte_limit:
+                        raise ServiceError(
+                            "UPLOAD_QUOTA_EXCEEDED",
+                            "The client's pending upload quota is full.",
+                            429,
+                        )
+                    if len(prefix) < 8:
+                        prefix.extend(chunk[: 8 - len(prefix)])
+                    digest.update(chunk)
+                    output.write(chunk)
+            if size < 8 or not bytes(prefix).startswith(b"%PDF-"):
+                raise ServiceError(
+                    "INVALID_PDF", "The uploaded file does not have a PDF header.", 422
+                )
+            file_name = _sanitize_filename(request.headers.get("x-filename"))
+            now = datetime.now(UTC)
+            expires = (now + timedelta(hours=config.upload_retention_hours)).isoformat(
+                timespec="seconds"
+            )
+            database.add_upload(upload_id, client_id, file_name, digest.hexdigest(), size, expires)
+        except BaseException:
+            shutil.rmtree(upload_dir, ignore_errors=True)
+            raise
+        return UploadResponse(
+            upload_id=UUID(upload_id),
+            file_name=file_name,
+            sha256=digest.hexdigest(),
+            bytes=size,
+            expires_at=expires,
+        )
+
+    @app.post(
+        "/v1/uploads",
+        response_model=UploadResponse,
+        tags=["sources"],
+        openapi_extra={
+            "requestBody": {
+                "required": True,
+                "content": {"application/pdf": {"schema": {"type": "string", "format": "binary"}}},
+            }
+        },
+    )
+    async def upload_pdf(request: Request, client: ClientDependency):
+        if (
+            request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+            != "application/pdf"
+        ):
+            raise ServiceError(
+                "UNSUPPORTED_MEDIA_TYPE", "Upload the source as application/pdf.", 415
+            )
+        nonlocal upload_reserved_bytes
+        async with upload_semaphore:
+            async with upload_lock_guard:
+                client_lock = upload_locks.setdefault(client["id"], asyncio.Lock())
+            async with client_lock:
+                count, client_bytes = database.upload_usage(client["id"])
+                if count >= config.max_pending_uploads_per_client:
+                    raise ServiceError(
+                        "UPLOAD_QUOTA_EXCEEDED", "The client has too many pending uploads.", 429
+                    )
+                remaining_client_bytes = config.max_pending_upload_bytes_per_client - client_bytes
+                byte_limit = min(config.max_pdf_bytes, remaining_client_bytes)
+                if byte_limit < 8:
+                    raise ServiceError(
+                        "UPLOAD_QUOTA_EXCEEDED", "The client's pending upload quota is full.", 429
+                    )
+                async with upload_reservation_guard:
+                    _count, total_pending_bytes = database.upload_usage()
+                    remaining_global_bytes = (
+                        config.max_pending_upload_bytes_total
+                        - total_pending_bytes
+                        - upload_reserved_bytes
+                    )
+                    byte_limit = min(byte_limit, remaining_global_bytes)
+                    if byte_limit < 8:
+                        raise ServiceError(
+                            "UPLOAD_QUOTA_EXCEEDED",
+                            "The service's pending upload quota is full.",
+                            503,
+                        )
+                    upload_reserved_bytes += byte_limit
+                try:
+                    return await store_upload(request, client["id"], byte_limit)
+                finally:
+                    async with upload_reservation_guard:
+                        upload_reserved_bytes -= byte_limit
+
+    @app.delete("/v1/uploads/{upload_id}", status_code=204, tags=["sources"])
+    async def delete_upload(upload_id: UUID, client: ClientDependency):
+        row = database.get_upload(client["id"], str(upload_id))
+        if row is None:
+            raise ServiceError("UPLOAD_NOT_FOUND", "The upload does not exist.", 404)
+        database.delete_upload(client["id"], str(upload_id))
+        shutil.rmtree(config.upload_root / str(upload_id), ignore_errors=True)
+        return Response(status_code=204)
+
+    @app.post(
+        "/v1/translations", response_model=TaskResponse, status_code=202, tags=["translations"]
+    )
+    async def submit_translation(body: TranslationRequest, client: ClientDependency):
+        base_url = await validate_provider_url(body.provider.base_url, config)
+        body = body.model_copy(
+            update={"provider": body.provider.model_copy(update={"base_url": base_url})}
+        )
+        is_upload = isinstance(body.source, UploadSource)
+        if is_upload:
+            source_identity = f"upload:{body.source.upload_id}"
+        else:
+            source_identity = (
+                f"paper:{config.paper_snapshot_ref or 'disabled'}:{body.source.paper_id}"
+            )
+        existing = manager.check_idempotent(client["id"], body, source_identity)
+        if existing:
+            return _task_response(existing)
+
+        staging_dir = None
+        source_meta: dict[str, str | int | None]
+        if is_upload:
+            upload_id = str(body.source.upload_id)
+            upload = database.get_upload(client["id"], upload_id)
+            if upload is None:
+                raise ServiceError(
+                    "UPLOAD_NOT_FOUND", "The upload does not exist or has expired.", 404
+                )
+            source_path = config.upload_root / upload_id / "source.pdf"
+            if datetime.fromisoformat(upload["expires_at"]) <= datetime.now(UTC):
+                database.delete_upload(client["id"], upload_id)
+                shutil.rmtree(config.upload_root / upload_id, ignore_errors=True)
+                raise ServiceError(
+                    "UPLOAD_NOT_FOUND", "The upload does not exist or has expired.", 404
+                )
+            if not source_path.is_file():
+                raise ServiceError("UPLOAD_NOT_FOUND", "The uploaded PDF has expired.", 404)
+            source_sha = upload["sha256"]
+            source_meta = {
+                "type": "upload",
+                "upload_id": upload_id,
+                "file_name": upload["file_name"],
+            }
+        else:
+            paper = await catalog.resolve(body.source.paper_id)
+            staging_dir = config.task_root / ("staging-" + str(uuid4()))
+            staging_dir.mkdir(parents=True, exist_ok=False)
+            source_path = staging_dir / "source.pdf"
+            try:
+                source_sha, _size = await catalog.download(paper, source_path)
+            except BaseException:
+                shutil.rmtree(staging_dir, ignore_errors=True)
+                raise
+            source_meta = {
+                "type": "paper",
+                "paper_id": paper["paper_id"],
+                "title": str(paper.get("title") or ""),
+                "venue": str(paper.get("venue") or ""),
+                "year": int(paper.get("year") or 0),
+                "snapshot_ref": str(paper.get("snapshot_ref") or ""),
+                "landing_page": str(paper.get("landing_page") or ""),
+            }
+
+        try:
+            task = await manager.submit(
+                client=client,
+                request=body,
+                source_path=source_path,
+                source_sha256=source_sha,
+                source_info=source_meta,
+                source_identity=source_identity,
+            )
+        except BaseException:
+            raise
+        finally:
+            if staging_dir:
+                shutil.rmtree(staging_dir, ignore_errors=True)
+        if is_upload:
+            database.delete_upload(client["id"], str(body.source.upload_id))
+            shutil.rmtree(config.upload_root / str(body.source.upload_id), ignore_errors=True)
+        return _task_response(task)
+
+    @app.get("/v1/translations/{job_id}", response_model=TaskResponse, tags=["translations"])
+    async def get_translation(job_id: UUID, client: ClientDependency):
+        task = await manager.get(client["id"], str(job_id))
+        if task is None:
+            raise ServiceError("TASK_NOT_FOUND", "The translation task does not exist.", 404)
+        return _task_response(task)
+
+    @app.post(
+        "/v1/translations/{job_id}/cancel", response_model=TaskResponse, tags=["translations"]
+    )
+    async def cancel_translation(job_id: UUID, client: ClientDependency):
+        task = await manager.cancel(client["id"], str(job_id))
+        return _task_response(task)
+
+    @app.delete("/v1/translations/{job_id}", status_code=204, tags=["translations"])
+    async def delete_translation(job_id: UUID, client: ClientDependency):
+        await manager.delete(client["id"], str(job_id))
+        return Response(status_code=204)
+
+    @app.get("/v1/translations/{job_id}/artifacts/{kind}", tags=["artifacts"])
+    async def download_artifact(job_id: UUID, kind: str, client: ClientDependency):
+        if kind not in {"bilingual", "monolingual"}:
+            raise ServiceError(
+                "ARTIFACT_NOT_FOUND", "The requested PDF artifact does not exist.", 404
+            )
+        task, path = manager.artifact(client["id"], str(job_id), kind)
+        file_name = f"translation_{str(job_id)[:8]}_{kind}.pdf"
+        return FileResponse(
+            path,
+            media_type="application/pdf",
+            filename=file_name,
+            headers={
+                "Cache-Control": "private, no-store",
+                "X-Content-Type-Options": "nosniff",
+                "X-Source-SHA256": task["source_sha256"],
+            },
+        )
+
+    return app
+
+
+app = create_app()

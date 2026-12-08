@@ -1,0 +1,167 @@
+from typing import Annotated, Literal
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
+
+
+class ApiModel(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class ProviderInput(ApiModel):
+    protocol: Literal["openai-chat-completions"] = "openai-chat-completions"
+    base_url: str = Field(min_length=8, max_length=512)
+    api_key: SecretStr = Field(max_length=8192, json_schema_extra={"writeOnly": True})
+    model: str = Field(min_length=1, max_length=200)
+    timeout_seconds: int = Field(default=90, ge=5, le=300)
+    input_usd_per_million_tokens: float | None = Field(default=None, ge=0, le=100000)
+    output_usd_per_million_tokens: float | None = Field(default=None, ge=0, le=100000)
+
+    @field_validator("base_url", "model")
+    @classmethod
+    def strip_nonempty(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("value cannot be blank")
+        return value
+
+
+class ProviderCheckRequest(ApiModel):
+    provider: ProviderInput
+    target_language: Literal["zh-CN"] = "zh-CN"
+
+
+class TextTranslationRequest(ApiModel):
+    provider: ProviderInput
+    title: str = Field(min_length=1, max_length=1200)
+    abstract: str = Field(default="", max_length=24000)
+    target_language: Literal["zh-CN"] = "zh-CN"
+    rights_confirmed: Literal[True]
+
+    @field_validator("title", "abstract")
+    @classmethod
+    def strip_text(cls, value: str) -> str:
+        return value.strip()
+
+
+class UploadSource(ApiModel):
+    type: Literal["upload"]
+    upload_id: UUID
+
+
+class PaperSource(ApiModel):
+    type: Literal["paper"]
+    paper_id: str = Field(
+        pattern=r"^(neurips|icml|iclr|cvpr|iccv|acl|aaai|kdd|acmmm|www|sigir)-[0-9]{4}-[A-Za-z0-9][A-Za-z0-9._-]*$",
+        max_length=160,
+    )
+
+
+TranslationSource = Annotated[UploadSource | PaperSource, Field(discriminator="type")]
+
+
+class TranslationRequest(ApiModel):
+    source: TranslationSource
+    provider: ProviderInput
+    idempotency_key: UUID
+    source_language: Literal["en"] = "en"
+    target_language: Literal["zh-CN"] = "zh-CN"
+    start_page: int | None = Field(default=None, ge=1, le=500)
+    end_page: int | None = Field(default=None, ge=1, le=500)
+    outputs: set[Literal["bilingual", "monolingual"]] = {"bilingual", "monolingual"}
+    rights_confirmed: Literal[True]
+
+    @model_validator(mode="after")
+    def validate_range_and_outputs(self):
+        if (self.start_page is None) != (self.end_page is None):
+            raise ValueError("start_page and end_page must be provided together")
+        if (
+            self.start_page is not None
+            and self.end_page is not None
+            and self.end_page < self.start_page
+        ):
+            raise ValueError("end_page must be greater than or equal to start_page")
+        if not self.outputs:
+            raise ValueError("at least one PDF output is required")
+        return self
+
+
+class UploadResponse(ApiModel):
+    upload_id: UUID
+    file_name: str
+    sha256: str
+    bytes: int
+    expires_at: str
+
+
+class Usage(ApiModel):
+    prompt_tokens: int | None = None
+    completion_tokens: int | None = None
+    total_tokens: int | None = None
+    estimated_cost_usd: float | None = None
+    cost_estimate_source: Literal["caller_supplied_rates"] | None = None
+
+
+class ProviderCheckResponse(ApiModel):
+    ok: Literal[True]
+    protocol: str
+    model: str
+    target_language: str
+    usage: Usage
+    elapsed_ms: int
+
+
+class TextTranslationResponse(ApiModel):
+    title: str
+    abstract: str
+    source_language: str
+    target_language: str
+    usage: Usage
+    quality_checks: list[str]
+
+
+class TaskProgress(ApiModel):
+    stage: str | None = None
+    percent: float = Field(ge=0, le=100)
+    page: int | None = None
+    page_count: int | None = None
+
+
+class TaskError(ApiModel):
+    code: str
+    message: str
+
+
+class TaskResponse(ApiModel):
+    id: UUID
+    status: Literal["queued", "running", "succeeded", "failed", "cancelled", "expired"]
+    quality_status: Literal["not_semantically_verified"] = "not_semantically_verified"
+    created_at: str
+    updated_at: str
+    expires_at: str
+    source_sha256: str
+    source_pages: int | None = None
+    source: dict[str, str | int | None]
+    provider: dict[str, str]
+    target_language: str
+    requested_page_range: dict[str, int] | None = None
+    outputs: list[Literal["bilingual", "monolingual"]]
+    progress: TaskProgress
+    usage: Usage | None = None
+    metrics: dict[str, float | int] | None = None
+    error: TaskError | None = None
+
+
+class CapabilitiesResponse(ApiModel):
+    api_version: str
+    source_code_url: str | None = None
+    authentication_required: Literal[True] = True
+    translations: dict[str, object]
+    source_options: dict[str, object]
+    limits: dict[str, int]
+    limitations: list[str]
+    engine: dict[str, str | bool]
+
+
+class ErrorBody(ApiModel):
+    error: TaskError

@@ -1,0 +1,352 @@
+import json
+import sqlite3
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+SCHEMA = """
+PRAGMA foreign_keys = ON;
+CREATE TABLE IF NOT EXISTS clients (
+    id TEXT PRIMARY KEY,
+    label TEXT NOT NULL,
+    token_hash TEXT NOT NULL UNIQUE,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS uploads (
+    id TEXT PRIMARY KEY,
+    client_id TEXT NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+    file_name TEXT NOT NULL,
+    sha256 TEXT NOT NULL,
+    bytes INTEGER NOT NULL,
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS jobs (
+    id TEXT PRIMARY KEY,
+    client_id TEXT NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+    status TEXT NOT NULL CHECK (status IN (
+        'queued', 'running', 'succeeded', 'failed', 'cancelled', 'expired'
+    )),
+    idempotency_hash TEXT NOT NULL,
+    request_hash TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    source_type TEXT NOT NULL,
+    source_ref TEXT NOT NULL,
+    source_sha256 TEXT NOT NULL,
+    source_pages INTEGER,
+    source_info_json TEXT NOT NULL,
+    provider_model TEXT NOT NULL,
+    provider_host TEXT NOT NULL,
+    target_language TEXT NOT NULL,
+    start_page INTEGER,
+    end_page INTEGER,
+    outputs_json TEXT NOT NULL,
+    progress_stage TEXT,
+    progress_percent REAL NOT NULL DEFAULT 0,
+    usage_json TEXT,
+    metrics_json TEXT,
+    error_code TEXT,
+    error_message TEXT,
+    artifacts_json TEXT,
+    UNIQUE(client_id, idempotency_hash)
+);
+CREATE INDEX IF NOT EXISTS jobs_owner_status ON jobs(client_id, status);
+CREATE INDEX IF NOT EXISTS jobs_expiry ON jobs(expires_at);
+CREATE INDEX IF NOT EXISTS uploads_expiry ON uploads(expires_at);
+"""
+
+
+def now_iso() -> str:
+    return datetime.now(UTC).isoformat(timespec="seconds")
+
+
+def _row(row: sqlite3.Row | None) -> dict[str, Any] | None:
+    if row is None:
+        return None
+    data = dict(row)
+    for key in ("outputs_json", "source_info_json", "usage_json", "metrics_json", "artifacts_json"):
+        raw = data.pop(key, None)
+        data[key.removesuffix("_json")] = json.loads(raw) if raw else None
+    return data
+
+
+class Database:
+    def __init__(self, path: Path):
+        self.path = path
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+
+    def connect(self) -> sqlite3.Connection:
+        conn = sqlite3.connect(self.path, timeout=10, isolation_level="IMMEDIATE")
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA foreign_keys=ON")
+        conn.execute("PRAGMA busy_timeout=10000")
+        return conn
+
+    def initialize(self) -> None:
+        with self.connect() as conn:
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.executescript(SCHEMA)
+
+    def create_client(self, client_id: str, label: str, token_hash: str) -> None:
+        with self.connect() as conn:
+            conn.execute(
+                "INSERT INTO clients(id,label,token_hash,created_at) VALUES(?,?,?,?)",
+                (client_id, label, token_hash, now_iso()),
+            )
+
+    def get_client_by_token(self, token_hash: str) -> dict[str, str] | None:
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT id,label FROM clients WHERE token_hash=?", (token_hash,)
+            ).fetchone()
+        return dict(row) if row else None
+
+    def add_upload(
+        self,
+        upload_id: str,
+        client_id: str,
+        file_name: str,
+        sha256: str,
+        size: int,
+        expires_at: str,
+    ) -> None:
+        with self.connect() as conn:
+            conn.execute(
+                """INSERT INTO uploads(
+                    id,client_id,file_name,sha256,bytes,created_at,expires_at
+                ) VALUES(?,?,?,?,?,?,?)""",
+                (upload_id, client_id, file_name, sha256, size, now_iso(), expires_at),
+            )
+
+    def get_upload(self, client_id: str, upload_id: str) -> dict[str, Any] | None:
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM uploads WHERE client_id=? AND id=?", (client_id, upload_id)
+            ).fetchone()
+        return dict(row) if row else None
+
+    def delete_upload(self, client_id: str, upload_id: str) -> bool:
+        with self.connect() as conn:
+            result = conn.execute(
+                "DELETE FROM uploads WHERE client_id=? AND id=?", (client_id, upload_id)
+            )
+        return result.rowcount == 1
+
+    def upload_usage(self, client_id: str | None = None) -> tuple[int, int]:
+        with self.connect() as conn:
+            if client_id is None:
+                row = conn.execute(
+                    "SELECT count(*) AS n,COALESCE(sum(bytes),0) AS size FROM uploads"
+                ).fetchone()
+            else:
+                row = conn.execute(
+                    "SELECT count(*) AS n,COALESCE(sum(bytes),0) AS size "
+                    "FROM uploads WHERE client_id=?",
+                    (client_id,),
+                ).fetchone()
+        return int(row["n"]), int(row["size"])
+
+    def succeeded_jobs(self, client_id: str | None = None) -> list[dict[str, Any]]:
+        with self.connect() as conn:
+            if client_id is None:
+                rows = conn.execute("SELECT * FROM jobs WHERE status='succeeded'").fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM jobs WHERE status='succeeded' AND client_id=?",
+                    (client_id,),
+                ).fetchall()
+        return [_row(row) for row in rows if row]
+
+    def expired_uploads(self, now: str) -> list[dict[str, Any]]:
+        with self.connect() as conn:
+            rows = conn.execute("SELECT * FROM uploads WHERE expires_at<=?", (now,)).fetchall()
+        return [dict(row) for row in rows]
+
+    def insert_job(self, values: dict[str, Any]) -> dict[str, Any]:
+        with self.connect() as conn:
+            conn.execute(
+                """INSERT INTO jobs(
+                    id,client_id,status,idempotency_hash,request_hash,created_at,updated_at,expires_at,
+                    source_type,source_ref,source_sha256,source_pages,source_info_json,provider_model,provider_host,
+                    target_language,start_page,end_page,outputs_json
+                ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (
+                    values["id"],
+                    values["client_id"],
+                    "queued",
+                    values["idempotency_hash"],
+                    values["request_hash"],
+                    values["created_at"],
+                    values["updated_at"],
+                    values["expires_at"],
+                    values["source_type"],
+                    values["source_ref"],
+                    values["source_sha256"],
+                    values.get("source_pages"),
+                    json.dumps(values["source_info"]),
+                    values["provider_model"],
+                    values["provider_host"],
+                    values["target_language"],
+                    values.get("start_page"),
+                    values.get("end_page"),
+                    json.dumps(values["outputs"]),
+                ),
+            )
+        return self.get_job(values["client_id"], values["id"])
+
+    def get_job(self, client_id: str, job_id: str) -> dict[str, Any] | None:
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM jobs WHERE client_id=? AND id=?", (client_id, job_id)
+            ).fetchone()
+        return _row(row)
+
+    def get_job_by_idempotency(
+        self, client_id: str, idempotency_hash: str
+    ) -> dict[str, Any] | None:
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM jobs WHERE client_id=? AND idempotency_hash=?",
+                (client_id, idempotency_hash),
+            ).fetchone()
+        return _row(row)
+
+    def active_jobs_for_client(self, client_id: str) -> int:
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT count(*) AS n FROM jobs WHERE client_id=? "
+                "AND status IN ('queued','running')",
+                (client_id,),
+            ).fetchone()
+        return int(row["n"])
+
+    def active_jobs(self) -> int:
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT count(*) AS n FROM jobs WHERE status IN ('queued','running')"
+            ).fetchone()
+        return int(row["n"])
+
+    def job_storage_rows(self) -> list[dict[str, str]]:
+        with self.connect() as conn:
+            rows = conn.execute("SELECT id,status FROM jobs").fetchall()
+        return [{"id": str(row["id"]), "status": str(row["status"])} for row in rows]
+
+    def upload_ids(self) -> set[str]:
+        with self.connect() as conn:
+            rows = conn.execute("SELECT id FROM uploads").fetchall()
+        return {str(row["id"]) for row in rows}
+
+    def queued_jobs(self) -> list[dict[str, Any]]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM jobs WHERE status IN ('queued','running')"
+            ).fetchall()
+        return [_row(row) for row in rows if row]
+
+    def set_running(self, job_id: str) -> None:
+        with self.connect() as conn:
+            conn.execute(
+                """UPDATE jobs SET status='running', updated_at=?, progress_stage='Starting',
+                   progress_percent=0 WHERE id=? AND status='queued'""",
+                (now_iso(), job_id),
+            )
+
+    def set_progress(
+        self, job_id: str, stage: str, percent: float, page_count: int | None = None
+    ) -> None:
+        with self.connect() as conn:
+            conn.execute(
+                """UPDATE jobs SET updated_at=?,progress_stage=?,progress_percent=?,
+                   source_pages=COALESCE(?,source_pages) WHERE id=? AND status='running'""",
+                (now_iso(), stage[:100], min(99.9, max(0, percent)), page_count, job_id),
+            )
+
+    def set_succeeded(
+        self,
+        job_id: str,
+        usage: dict[str, Any],
+        metrics: dict[str, Any],
+        artifacts: dict[str, str],
+        source_pages: int,
+        expires_at: str,
+    ) -> None:
+        with self.connect() as conn:
+            conn.execute(
+                """UPDATE jobs SET status='succeeded', updated_at=?, expires_at=?,
+                   progress_stage='Complete', progress_percent=100, source_pages=?,
+                   usage_json=?, metrics_json=?, artifacts_json=?, error_code=NULL,
+                   error_message=NULL WHERE id=? AND status='running'""",
+                (
+                    now_iso(),
+                    expires_at,
+                    source_pages,
+                    json.dumps(usage),
+                    json.dumps(metrics),
+                    json.dumps(artifacts),
+                    job_id,
+                ),
+            )
+
+    def set_terminal(self, job_id: str, status: str, code: str, message: str) -> None:
+        if status not in {"failed", "cancelled"}:
+            raise ValueError("invalid terminal status")
+        with self.connect() as conn:
+            conn.execute(
+                """UPDATE jobs SET status=?, updated_at=?, error_code=?, error_message=?
+                   WHERE id=? AND status IN ('queued','running')""",
+                (status, now_iso(), code, message, job_id),
+            )
+
+    def recover_interrupted(self) -> list[str]:
+        now = now_iso()
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT id FROM jobs WHERE status IN ('queued','running')"
+            ).fetchall()
+            conn.execute(
+                """UPDATE jobs SET status='failed', updated_at=?, error_code='WORKER_RESTARTED',
+                   error_message=? WHERE status IN ('queued','running')""",
+                (now, "The service restarted before the task completed; submit it again."),
+            )
+        return [str(row["id"]) for row in rows]
+
+    def mark_artifact_missing(self, job_id: str) -> None:
+        with self.connect() as conn:
+            conn.execute(
+                """UPDATE jobs SET status='expired', updated_at=?,
+                   progress_stage='Artifact missing',
+                   artifacts_json=NULL, error_code='ARTIFACT_MISSING',
+                   error_message='The stored output file is missing.'
+                   WHERE id=? AND status='succeeded'""",
+                (now_iso(), job_id),
+            )
+
+    def expired_jobs(self, now: str) -> list[str]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT id FROM jobs WHERE status='succeeded' AND expires_at<=?", (now,)
+            ).fetchall()
+            conn.execute(
+                """UPDATE jobs SET status='expired', updated_at=?, progress_stage='Expired',
+                   artifacts_json=NULL WHERE status='succeeded' AND expires_at<=?""",
+                (now, now),
+            )
+        return [str(row["id"]) for row in rows]
+
+    def delete_job(self, client_id: str, job_id: str) -> bool:
+        with self.connect() as conn:
+            result = conn.execute(
+                "DELETE FROM jobs WHERE client_id=? AND id=?", (client_id, job_id)
+            )
+        return result.rowcount == 1
+
+    def delete_old_job_rows(self, cutoff: str) -> None:
+        with self.connect() as conn:
+            conn.execute(
+                "DELETE FROM jobs WHERE status IN ('failed','cancelled','expired') "
+                "AND updated_at<=?",
+                (cutoff,),
+            )
