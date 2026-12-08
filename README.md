@@ -5,6 +5,15 @@
 
 中文 | [English](README.en.md)
 
+## 项目分支
+
+仓库默认分支 `main` 是论文数据、采集校验、发布、Schema 与 Python SDK 的唯一权威来源。正式产品由两个独立分支组成：
+
+- [`frontend`](https://github.com/Violet2726/ai-conference-papers/tree/frontend)：浏览器端检索、阅读、比较、阅读清单与导出；消费 main 发布的不可变数据快照。
+- [`services`](https://github.com/Violet2726/ai-conference-papers/tree/services)：独立部署的可选科研服务，目前是 BYOK 论文翻译；通过稳定 API 与前端协作。
+
+三个分支独立提交历史、依赖、测试、CI 与部署。它们只通过 main 的数据快照和 services 的 HTTP API 协作；不要常规合并其他分支或复制其业务代码。数据同步由 main 的 [sync-from-main 工作流](.github/workflows/sync-from-main.yml)固定一个快照，验证受影响的消费者后再分别更新 frontend 与 services。
+
 本仓库收录 2023–2026 年 11 个 CCF-A 类会议的**主会论文**：NeurIPS、ICML、ICLR、CVPR、ICCV、ACL、AAAI、KDD、ACM MM、WWW 和 SIGIR。JSONL 记录包含标题、作者、摘要、研究方向、轨道、报告形式、论文页、PDF 链接、DOI 和 OpenReview ID，可用于：
 
 - 检索某个方向的相关工作，整理 Related Work 和阅读清单；

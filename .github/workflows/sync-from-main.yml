@@ -1,6 +1,8 @@
 name: sync-from-main
 
 on:
+  push:
+    branches: [main]
   schedule:
     - cron: "0 18 * * *"
   workflow_dispatch:
@@ -9,30 +11,161 @@ permissions:
   contents: write
 
 concurrency:
-  group: sync-frontend-data
+  group: sync-main-consumers
   cancel-in-progress: false
 
 jobs:
   sync:
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Validate the authoritative main snapshot
+        run: python -m confpapers validate --complete
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: frontend
           path: frontend
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: services
+          path: services
 
-      - name: Verify one pinned main snapshot
-        id: snapshot
-        working-directory: frontend/web
+      - name: Pin and build one immutable main snapshot for frontend
+        id: frontend_snapshot
+        working-directory: frontend
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 tools/update_data.py --sync-main
+          MAIN_REVISION: ${{ github.sha }}
+        run: python3 tools/update_data.py --sync-main --revision "$MAIN_REVISION"
 
-      - name: Commit the verified data version to frontend
-        if: steps.snapshot.outputs.changed == 'true'
+      - name: Update the services snapshot to the same manifest
+        id: services_snapshot
+        working-directory: services
+        run: >-
+          python3 scripts/update_snapshot_pin.py
+          --revision "${{ steps.frontend_snapshot.outputs.revision }}"
+          --manifest-sha256 "${{ steps.frontend_snapshot.outputs.manifest_sha256 }}"
+
+      - name: Verify the frontend and services data contract
+        env:
+          EXPECTED_MANIFEST_SHA256: ${{ steps.frontend_snapshot.outputs.manifest_sha256 }}
         run: |
-          git -C frontend config user.name "github-actions[bot]"
-          git -C frontend config user.email "github-actions[bot]@users.noreply.github.com"
-          git -C frontend add web/data-version.json
-          git -C frontend commit -m "sync: main data updated"
-          git -C frontend push origin HEAD:frontend
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          from pathlib import Path
+
+          frontend = json.loads(Path("frontend/data-version.json").read_text())
+          service_config = Path("services/src/scisvc/config.py").read_text()
+          service_digest = re.search(
+              r'paper_manifest_sha256: str \| None = \(\s*"([0-9a-f]{64})"',
+              service_config,
+          )
+          expected = os.environ["EXPECTED_MANIFEST_SHA256"]
+          assert frontend["manifest_sha256"] == expected, frontend
+          assert service_digest and service_digest.group(1) == expected
+          print(f"frontend and services use manifest {expected}")
+          PY
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.frontend_snapshot.outputs.changed == 'true'
+        with:
+          node-version: "24"
+      - name: Install frontend test tools
+        if: steps.frontend_snapshot.outputs.changed == 'true'
+        working-directory: frontend
+        run: python3 -m pip install -r requirements-dev.txt
+      - name: Run frontend Python and JavaScript tests
+        if: steps.frontend_snapshot.outputs.changed == 'true'
+        working-directory: frontend
+        run: |
+          python3 -m pytest -q
+          node --test tests/*.test.mjs
+      - name: Install Chromium
+        if: steps.frontend_snapshot.outputs.changed == 'true'
+        working-directory: frontend
+        run: python3 -m playwright install --with-deps chromium
+      - name: Revalidate frontend against the pinned snapshot
+        if: steps.frontend_snapshot.outputs.changed == 'true'
+        working-directory: frontend
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m http.server 8765 --bind 127.0.0.1 --directory . > "$RUNNER_TEMP/frontend-http.log" 2>&1 &
+          for attempt in {1..30}; do
+            if curl --fail --silent http://127.0.0.1:8765/ >/dev/null; then break; fi
+            sleep 1
+          done
+          curl --fail --silent http://127.0.0.1:8765/ >/dev/null
+          python3 -m tests.check_fixture --browser chromium
+          python3 -m tests.check_frontend --browser chrome --full
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        if: steps.services_snapshot.outputs.changed == 'true'
+        with:
+          version: 0.9.28
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        if: steps.services_snapshot.outputs.changed == 'true'
+        with:
+          python-version: "3.12"
+      - name: Run deterministic services checks
+        if: steps.services_snapshot.outputs.changed == 'true'
+        working-directory: services
+        run: |
+          uv sync --locked --group dev
+          uv run ruff check .
+          uv run ruff format --check .
+          uv run pytest -q -m "not real_source"
+          uv run python -m build
+      - name: Build and exercise the self-hosted services container
+        if: steps.services_snapshot.outputs.changed == 'true'
+        working-directory: services
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp .env.example .env
+          trap 'docker compose down --volumes >/dev/null 2>&1 || true; rm -f .env' EXIT
+          docker compose build
+          docker compose up --detach
+          for attempt in {1..180}; do
+            if curl --fail --silent http://127.0.0.1:8000/readyz >/dev/null; then break; fi
+            sleep 2
+          done
+          if ! curl --fail --silent http://127.0.0.1:8000/readyz >/dev/null; then
+            docker compose logs
+            exit 1
+          fi
+          service_uid="$(docker compose exec -T services id -u | tr -d '\r')"
+          test "$service_uid" = "10001"
+          client_output="$(docker compose exec -T services scisvc create-client --label "CI local model")"
+          client_token="$(printf '%s\n' "$client_output" | sed -n 's/^client_token (shown once): //p')"
+          test -n "$client_token"
+          SCISVC_URL=http://127.0.0.1:8000 \
+          SCISVC_CLIENT_TOKEN="$client_token" \
+          SCISVC_MODEL_BIND_HOST=0.0.0.0 \
+          SCISVC_MODEL_ADVERTISED_HOST=host.docker.internal \
+            uv run python scripts/container_acceptance.py
+
+      - name: Commit the tested frontend data pin
+        if: steps.frontend_snapshot.outputs.changed == 'true'
+        working-directory: frontend
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add data-version.json
+          git commit -m "sync: main data snapshot"
+          git push origin HEAD:frontend
+      - name: Commit the tested services snapshot pin
+        if: steps.services_snapshot.outputs.changed == 'true'
+        working-directory: services
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add src/scisvc/config.py
+          git commit -m "sync: main data snapshot"
+          git push origin HEAD:services

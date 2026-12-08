@@ -39,6 +39,10 @@ AAAI 的 OAI-PMH 按月抓取并缓存。CVPR、ICCV 的摘要来自单篇论文
 
 本地生成同样的文件：`python -m confpapers bundle dist`。
 
+## 更新独立消费者
+
+`.github/workflows/sync-from-main.yml` 是跨分支数据同步的唯一入口，在 main push、每日定时任务或手动触发时运行。它解析一个不可变 main commit，计算原始 manifest SHA-256；digest 不变时不重建、不提交。digest 变化时，先完整构建并测试 frontend，再更新 frontend 的 `data-version.json`；同一 revision/digest 传给 services 的 pin 更新工具，并运行确定性 API/PDF 测试、可复现构建和 Compose 验收。两者通过非强制 push 分别更新，不合并或复制业务代码。GitHub Actions 的默认 token 不会触发普通后续 push workflow，因此消费者检查在这条同步工作流内完成后才提交。
+
 ## 持续集成
 
 `.github/workflows/ci.yml` 对主分支推送和 Pull Request 使用 Python 3.10 与 3.13 运行 `validate --complete`、测试、跨会议检索及仓库外安装测试。

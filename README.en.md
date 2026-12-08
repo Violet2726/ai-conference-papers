@@ -5,6 +5,15 @@
 
 [中文](README.md) | English
 
+## Project branches
+
+The default `main` branch is the sole authority for paper metadata, harvesting, validation, releases, the schema and the Python SDK. The two independent product branches are:
+
+- [`frontend`](https://github.com/Violet2726/ai-conference-papers/tree/frontend): browser-based search, reading, comparison, reading lists and exports; consumes immutable snapshots published by main.
+- [`services`](https://github.com/Violet2726/ai-conference-papers/tree/services): independently deployed, optional research services, currently BYOK paper translation; integrates with the frontend through a stable HTTP API.
+
+All three branches have independent commit histories, dependencies, tests, CI and deployments. They collaborate only through main's data snapshots and the services HTTP API; do not routinely merge branches or copy their business code. The [sync-from-main workflow](.github/workflows/sync-from-main.yml) pins one main snapshot, validates each affected consumer, then updates frontend and services independently.
+
 Structured metadata for **main-conference papers** from eleven CCF-A venues in 2023–2026: NeurIPS, ICML, ICLR, CVPR, ICCV, ACL, AAAI, KDD, ACM MM, WWW and SIGIR. JSONL records contain titles, authors, abstracts, topics, tracks, presentation types, landing pages, PDF links, DOIs and OpenReview IDs. Research projects can use them to
 
 - find related work in a field and build reading lists,
