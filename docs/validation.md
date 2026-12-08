@@ -26,7 +26,6 @@ Chrome 159.0.8154.6，42 个分片、97,155 篇：首届结果可读 963ms，全
 
 交互 CLS 门禁统计搜索与阅读器操作，样本为 0。程序化替换 0/1/200/500 条清单的合成压力场景布局偏移为 0.092，单独记录且不冒充用户交互 CLS。此为本机单次自动化基线，没有真实用户 p75、异机前后对照或速度提升结论。缓存查询预算为 1,000ms；报告中的 300ms 目标仍未达成。
 
-## 未完成项
+## Vercel 部署配置
 
-- Vercel CLI 当前无本机凭据。现有 Vercel 项目的 Root Directory 仍需在控制台从 `web` 改为仓库根目录；生产分支保持 `frontend`。保存后需要实际部署并检查线上产品。
-- Vercel 控制台 Root Directory 和线上部署尚未更新/验收，详见 README。
+Vercel 项目已核验关联到本仓库，生产分支为 `frontend`，Root Directory 为仓库根目录，构建命令为 `python3 tools/update_data.py`、输出目录为 `.`。Root Directory 变更由下一次 GitHub 自动部署应用；CLI 部署日志和真实线上页面需作为每轮验收的一部分检查。
