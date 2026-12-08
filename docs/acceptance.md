@@ -45,8 +45,8 @@ Run `scripts/real_translation_acceptance.py` in a controlled environment with an
 ## Remaining deployment evidence
 
 - Docker Compose was not runnable on the local Windows host because Docker CLI is absent.
-- The prior remote `services` CI run [#19 for commit `01b1c44`](https://github.com/Violet2726/ai-conference-papers/actions/runs/48004575334) passed on 2026-12-08 in 2m45s. Its Compose step built and started the service, waited for `/readyz`, verified UID 10001, created a client token, and ran `scripts/container_acceptance.py` through upload, Worker, BabelDOC, both PDF downloads, and deletion. A post-change run is pending the current branch push and will be recorded after it completes.
-- This verifies the current Docker/Compose startup path, first-use BabelDOC assets, non-root/read-only deployment, and a deterministic local-protocol-model PDF flow. It does not certify semantic translation quality; that remains unverified until an authorized real model is exercised.
+- Remote `services` CI run [#22 for commit `ed730f2`](https://github.com/Violet2726/ai-conference-papers/actions/runs/48026881444) passed on 2026-12-08 in 2m33s. Ruff, formatting, deterministic API/lifecycle/real-PDF-engine tests, package builds, and the locked Compose service step all passed. Compose started the worker, waited for `/readyz`, verified UID 10001, created a client token, and ran `scripts/container_acceptance.py` through upload, BabelDOC processing, both PDF downloads, and deletion.
+- This verifies the Docker/Compose startup path, first-use BabelDOC assets, non-root/read-only deployment, and a deterministic local-protocol-model PDF flow. It does not certify semantic translation quality; that remains unverified until an authorized real model is exercised.
 
 ## Snapshot consistency
 
