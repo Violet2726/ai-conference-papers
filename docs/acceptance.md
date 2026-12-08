@@ -1,53 +1,66 @@
-# Acceptance record
+# Acceptance and performance record
 
-Recorded 2026-12-08. Four evidence levels are kept separate: deterministic service/API behavior, the real PDF engine and page coverage, a manually authored reference-layout specimen, and semantic translation by an actual provider.
+Recorded 2026-12-08. Evidence is separated into deterministic service behavior, real PDF engine behavior, manual reference translation through the production adapter, and actual-model semantic translation.
 
-## Environment
+## Environment and deterministic checks
 
-- Windows 11 x64, Python 3.12.3, uv 0.9.28, BabelDOC 0.8.1.
-- The pinned BabelDOC engine previously completed a 39-page parse-only run in this environment.
-- No model API credentials were present and no local Ollama/LM Studio endpoint was listening. The local endpoint used below is a deterministic protocol fixture; its content is not a translation.
-- The local machine has no Docker CLI. Compose must be validated by the remote `services` CI run.
+- Windows 11 x64, Python 3.12, BabelDOC 0.8.1, 16 logical CPUs.
+- Poppler (`pdftoppm`, `pdfinfo`) and PyMuPDF are available. Chrome/Edge/Firefox are not exposed by the current computer-use/browser environment, and `pdfjs-dist` is not installed in this checkout.
+- Local deterministic suite: **52 passed, 1 deselected**. The deselected check downloads a source from the pinned main snapshot and is run separately below.
+- Ruff check/format, `uv lock --check`, `git diff --check`, and wheel/sdist build passed.
+- Docker CLI is unavailable on this Windows host; the branch's Compose workflow is checked remotely after the final push.
 
-## Deterministic service and PDF engine
+The local OpenAI-compatible endpoint now returns only manually reviewed reference strings. An unknown passage is an error; no repeated or generated placeholder text can pass the formal coverage path. It is a controlled protocol/reference endpoint, not a genuine model.
 
-Last local checks:
+## Production adapter and reference translation
 
-- `uv lock --check`: passed, 91 resolved packages.
-- `uv run ruff check .`: passed.
-- `uv run pytest -q -m "not real_source"`: 36 passed.
-- `uv run python -m build`: sdist and wheel built successfully.
-- `scripts/container_acceptance.py` against a local `uvicorn` process: upload → Worker → BabelDOC → both PDF downloads → delete passed; 2 fixture model calls and 610,979 output bytes. This validates the acceptance client, not the Docker runtime.
-- The deterministic end-to-end suite exercises API auth, provider check, title/abstract JSON, uploads, paper selection, idempotency, task polling, real BabelDOC translation/typesetting, both PDFs, download, expiry, delete, damaged PDF, and resource admission. The paper fixture uses a pinned manifest shape and OpenReview URL with query parameters through the actual catalog/downloader code.
-- The page-preview-to-full regression reuses the same retained upload ID without another upload. The preview skips automatic glossary extraction, the full task rebuilds its glossary and translates its requested pages again, and the client resubmits its ephemeral BYOK provider configuration. The full task reports its own usage; no cross-task text cache is used.
-- A separate real-source run downloads the ICML 2025 paper `icml-2025-x5RQnF7Vw9` from the actual pinned main snapshot, then submits pages 1–2 through the API and Worker. The source PDF SHA-256 is `1534e26ef8f2c9b04313976971c1a208be792252891868792204b724af99f04a`; the original has 39 pages. The task produced structurally valid two-page bilingual and monolingual PDFs.
+`uv run python scripts/reference_api_acceptance.py --output-dir <empty-directory>` uploads one-page excerpt specimens for two appropriately licensed papers and runs the real authenticated API, `ModelGateway`, `BoundedOpenAITranslator`, Worker subprocess, BabelDOC parser/typesetter, and both PDF outputs. The excerpt PDFs are reconstructed from public bibliographic metadata and abstracts; they are not the publisher's original page layouts or full translations. Each visible PDF retains the citation, license notice, and a clickable source link.
 
-The real-source page-preview run used a **local controlled protocol fixture** that returns deterministic Chinese placeholder text while preserving protected markers. It exercises the request, placeholder, budget, parser, PDF-layout, output, and download paths without paid API calls. It is not a semantic translation. The latest two-page preview took 14.016 seconds, peaked at 1,195,413,504 bytes (about 1.11 GiB), used 14 local protocol requests, and produced 1,639,653 output bytes. It tracked both requested pages and reported `translation_coverage_status: passed`; automatic glossary extraction was skipped for the page-range preview, and four recovered BabelDOC per-paragraph fallbacks remain visible in `quality_flags`/metrics. Fixture token counts are local synthetic counts, not provider usage or a cost estimate.
+| Manual reference excerpt | Worker processing | Calls / reference profile | Peak RSS | Coverage |
+|---|---:|---:|---:|---:|
+| ICML 2025, PMLR 267, `icml-2025-x5RQnF7Vw9` | 7.53 s | 2: glossary + one paragraph batch | 1.02 GiB | 1/1 page |
+| ACL 2024 Findings, `2024.findings-acl.488` | 8.28 s | 3: glossary + two paragraph batches | 1.04 GiB | 1/1 page |
 
-A second real-source run translated all 39 pages of the same paper through two BabelDOC split parts. It passed 39/39 page tracking and paragraph coverage with 275 local protocol requests, 137.781 seconds processing time, 1,320,009,728 bytes peak Worker RSS (about 1.23 GiB), and 21,540,662 output bytes. Fifty upstream per-paragraph fallbacks were recovered and surfaced as a quality flag. The repeated-placeholder PDF is not a usable translation and was not used to assess layout. This run verifies the long-document split/merge and tracking path only; its locally reported token counts are synthetic. The first full-document run failed on page 14 because an echo detector counted HTML style/id tags as source words; the detector now strips presentation tags and code before comparing English text, and the 39-page rerun passes.
+Both passed paragraph coverage with zero provider failures, zero translated-paragraph fallback calls, no visible translation label, searchable text, and the source URL clickable in both PDFs. The local fixture sets a high RPM ceiling to isolate adapter/engine work; production defaults remain 60 RPM. Each had two BabelDOC passthrough flags for preserved author/copyright rows, with no additional provider request. The local endpoint reported synthetic token counts, and no cost estimate is claimed. The acceptance output was opened and rendered with both PyMuPDF and Poppler.
 
-Both protocol-fixture output PDFs were opened and visually inspected. Their text is visibly not a usable translation: the mono output contains repeated placeholder phrases and English passages. This is test-protocol output and is not used to judge layout or translation quality. It is not included in Git.
+The original-page sample remains available with `uv run python scripts/reference_layout_acceptance.py --output-dir <empty-directory>`. It renders pages 1–2 of the real PMLR ICML paper using a manual title/abstract reference translator and verifies the original dual-column body, equations, citations, author block, copyright statement, CJK fonts, selection/search, and page numbering. That direct translator bypasses the production adapter; the excerpt API tests above cover that separate boundary.
 
-`scisvc engine-smoke` now succeeds on the same 39-page PDF in parse-only mode: 39 output pages, 10.922 seconds, and 790,806,528 bytes peak memory. A regression test also runs parse-only on an English-only PDF, proving that translation coverage is not checked in parse-only mode. Poppler did not paint the original title on the parse-only output, while PyMuPDF rendered it and both readers extracted the title text; the actual translated reference specimen below renders its Chinese title with Poppler. Keep this renderer difference under review.
+Sources and license terms: [PMLR paper](https://proceedings.mlr.press/v267/pituk25a.html), [PMLR publication agreement](https://proceedings.mlr.press/pmlr-license-agreement.html), [ACL Anthology paper](https://aclanthology.org/2024.findings-acl.488/), [ACL copyright/license policy](https://aclanthology.org/faq/copyright/).
 
-## Manual reference layout specimen
+## Real main-snapshot PDF performance
 
-The repeatable command is `uv run python scripts/reference_layout_acceptance.py --output-dir <empty-directory>`. It downloads the CC BY 4.0 ICML 2025 PMLR paper `icml-2025-x5RQnF7Vw9` (source SHA-256 above), uses manually authored reference translations for the title, abstract heading, and complete abstract, and runs BabelDOC 0.8.1 without any provider call. The fixture includes the required paper citation and source link; PMLR's publication agreement grants CC BY 4.0 and requires attribution to the proceedings and a PMLR link ([paper](https://proceedings.mlr.press/v267/pituk25a.html), [license agreement](https://proceedings.mlr.press/pmlr-license-agreement.html)).
+`uv run python scripts/performance_acceptance.py --output-dir <empty-directory>` profiles the pinned 39-page ICML PDF from main. The script verifies the manifest/shard hashes, measures cold and same-shard warm metadata lookup, downloads the PDF, and runs parse-only reconstruction in a separate Worker. It makes no model calls and does not evaluate translation.
 
-The two-page mono and bilingual PDFs were rendered and visually inspected. The latest run took 12.532 seconds and BabelDOC reported 1,157.96 MiB peak memory with zero provider calls. The Chinese title and abstract use embedded CJK fonts, wrap legibly in the source columns, and have no added translation label or watermark. Author names, affiliation, original copyright statement, body layout, inline references, page numbering, and page 2 equations remain visible. The reference text is selectable/searchable. The selected pages contain no hyperlinks, so link preservation was not measured. This is a typography specimen only: all body passages outside the manually translated title/abstract scope remain unchanged English; it is not a full translation. The PDFs and PNG previews are generated outside Git.
+Latest run: 5.91 MB input, 39 output pages, 6.89 MB output, **13.58 s Worker wall**, **14.70 s process-tree CPU**, and **862 MB peak process-tree RSS**. The ONNX layout model initialized in 0.46 s. BabelDOC reported 9.29 s engine wall; its stages included 1.39 s parse/IR and 2.46 s drawing-instruction generation. A second parse-only pass with OpenCV capped at one thread took 13.75 s, 15.13 CPU seconds, and similar memory. There is no measured benefit to changing the default 16-thread setting. The upstream CPU path remains in place; no local Rust/PyO3 replacement or unverified GPU backend was introduced.
 
-## Real provider and semantic quality
+In the same run, resolving the first paper required 3.03 s for the pinned manifest and shard; a second paper in that shard resolved from the 64 MiB hash-keyed cache in 0.34 s. Downloading the PDF took 4.59 s. These network measurements vary by run and publisher latency.
 
-Not completed. No authorized real model endpoint or local model was available. The reference specimen's title and abstract are manually authored and do not verify an LLM. There is no evidence yet for real-model provider compatibility, full-paper faithful prose, term consistency, real provider token counts/cost, or semantic repair effectiveness. No fake score or translation-quality pass is claimed.
+A controlled gateway scheduler probe with a 150 ms local endpoint compared four requests: max parallelism 1 took 0.70 s; max parallelism 2 took 0.36 s and observed two in-flight requests. A separate 60 RPM probe took 1.15 s for two requests, including 0.86 s rate wait. This isolates the gate and does not predict a paid provider's network or generation latency.
 
-Run `scripts/real_translation_acceptance.py` in a controlled environment with an authorized endpoint and client token. It checks a live provider request, submits a real main-snapshot paper, polls the task, and downloads both outputs. Review the resulting pages for negation, uncertainty, formulas, units, references, tables, figures, captions, reading order, and terminology. The script records provider-reported usage only; requests with no response remain unreported.
+## What happened to the old 275-call / 50-fallback run
 
-## Remaining deployment evidence
+The earlier 39-page “full translation” was run against repeated Chinese placeholder output, not an authorized model. It produced 275 requests in 137.78 s and 50 fallback records; those counts are not a real model performance or error rate. The saved report has only the set of fallback categories, not per-category counts, so its exact historical split cannot be reconstructed. Source inspection showed two concrete causes: the placeholder fixture's short synthetic outputs can trigger the Rust batcher's length-ratio fallback, and BabelDOC 0.8.1's Python bridge calls `interpret_response(..., false)`, so identical author/legal passthrough text is still marked as an upstream fallback. The latter caused two passthrough flags in each manual reference excerpt; the service now recognizes them and returns the source directly in the fallback callback, so they make **zero extra model requests**. Current metrics separate `preserved_source_fallbacks`, translated-paragraph fallbacks, and model calls by kind.
 
-- Docker Compose was not runnable on the local Windows host because Docker CLI is absent.
-- Remote `services` CI run [#22 for commit `ed730f2`](https://github.com/Violet2726/ai-conference-papers/actions/runs/48026881444) passed on 2026-12-08 in 2m33s. Ruff, formatting, deterministic API/lifecycle/real-PDF-engine tests, package builds, and the locked Compose service step all passed. Compose started the worker, waited for `/readyz`, verified UID 10001, created a client token, and ran `scripts/container_acceptance.py` through upload, BabelDOC processing, both PDF downloads, and deletion.
-- This verifies the Docker/Compose startup path, first-use BabelDOC assets, non-root/read-only deployment, and a deterministic local-protocol-model PDF flow. It does not certify semantic translation quality; that remains unverified until an authorized real model is exercised.
+The `qps=1` setting was not a real service limit: BabelDOC's CLI sets its process-global limiter, but `async_translate(config)` does not. The service used the limiter's default instead. A single `ModelGateway` now applies caller-supplied RPM, optional conservative TPM, parallelism, budget reservation, usage, error classification, and latency across term extraction, paragraph batches, repairs, and fallbacks. Defaults are 60 RPM and one concurrent request. The unused `disable_same_text_fallback` setting has been removed. See [upstream translator](https://github.com/funstory-ai/BabelDOC/blob/v0.8.1/babeldoc/translator/translator.py), [upstream CLI](https://github.com/funstory-ai/BabelDOC/blob/v0.8.1/babeldoc/main.py), and [Rust bridge](https://github.com/funstory-ai/BabelDOC/blob/v0.8.1/rust/py_bridge/src/translation/llm_only.rs).
 
-## Snapshot consistency
+The batcher's 0.8.1 limits remain fixed at 200 source tokens or five paragraphs. They were not increased without an actual model and provider limits to prove cost and quality effects.
 
-The current service fetches the immutable main commit `a54803bba32eff0c5230cb953b3340271b71ea9a` with manifest digest `907c30c2c61aa3df3a669b078ce9e3e7c10ab637587926e617172dab97ab4d8f`. The frontend branch advertises revision `f5fbfbe3daa08740befdc80bea181b82a9ece580`; its manifest digest is identical and its complete `data/` tree matches current main. The API compares the digest, not commit-string equality, so it rejects a changed dataset but accepts these two exact-equivalent revisions.
+## PDF links, renderers, and current limitation
+
+For the 39-page PMLR PDF, PyMuPDF found 458 source link annotations: four HTTP(S) links and 454 internal named cross-references. The service restores visible external HTTP(S) links; it reports internal destinations as `internal_links_not_restored` and adds `pdf_links_not_fully_preserved`. An experiment to locate and reinsert every internal annotation in Python raised artifact-validation time from about 1.7 s to 46.6 s, so that implementation was removed. Visible citation text and numbering remain in the PDF, but internal click targets do not.
+
+The earlier Poppler title omission did not reproduce: the latest real-source parse-only output displays the title in both PyMuPDF and Poppler, and both extract searchable text. Chrome/PDF.js were unavailable for this run. The generated manual-reference output PDFs and PNGs are outside Git; the command above regenerates them.
+
+## Genuine model quality
+
+Not completed. No authorized external model or available local model was present. The hand-authored references verify only their exact excerpts and typography; they do not establish full-paper fidelity, terminology consistency, repair efficacy, or provider-reported cost. Full-paper semantic acceptance remains pending an authorized model credential.
+
+## Data contract audit
+
+The main manifest contains 42 shards totaling 188,255,433 bytes and 97,155 records. Each shard's SHA-256 was checked against the immutable manifest. The audit found 57 valid IDs whose OpenReview suffix starts with `-` or `_`, plus long CVPR/ICCV title slugs; the maximum observed ID length is 152 characters and the maximum suffix is 142. The broadened schema matched all 97,155 records with no other character or structure exceptions. `PaperCatalog` caches hash-verified raw shards and ID offsets in a bounded 64 MiB LRU keyed by snapshot and shard digest, caps each cached ID index at 100,000 rows, and a regression verifies two IDs in one shard trigger one shard download.
+
+The frontend revision `f5fbfbe3daa08740befdc80bea181b82a9ece580` and services snapshot `a54803bba32eff0c5230cb953b3340271b71ea9a` still share manifest digest `907c30c2c61aa3df3a669b078ce9e3e7c10ab637587926e617172dab97ab4d8f` and identical data trees.
+
+## Remote CI
+
+Pending the current branch push. The remote Compose workflow runs the non-root/read-only container, readiness check, client-token creation, and upload → Worker → BabelDOC → downloads → delete flow. Its deterministic reference phrases prove protocol and document processing, not actual model semantics.

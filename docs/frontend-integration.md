@@ -20,6 +20,9 @@ const provider = {
   model: modelId,
   timeout_seconds: 90,
   max_model_requests: 1200,
+  max_requests_per_minute: 60,
+  max_tokens_per_minute: null,
+  max_parallel_requests: 1,
   max_prompt_tokens: 500000,
   max_completion_tokens: 100000,
   max_output_tokens_per_request: 4096
@@ -78,6 +81,8 @@ const source = {
 };
 ```
 
+`max_requests_per_minute` and `max_parallel_requests` are client-supplied ceilings for the chosen provider; defaults are 60 RPM and one in-flight request. Set them to the actual model account limits. `max_tokens_per_minute` is an optional conservative gate that reserves the estimated prompt size plus the request's `max_tokens` cap. A request that cannot fit that bound is rejected before it is sent. The Worker uses one shared request gateway for term extraction, batches, repairs, and fallback callbacks. Task metrics report per-kind call counts, provider-reported tokens, latency, queue wait, and unreported failures under `metrics.model_request_profile`.
+
 The service resolves the paper against its own immutable main commit and accepts it only when the manifest SHA-256 matches. At this review, frontend revision `f5fbfbe3daa08740befdc80bea181b82a9ece580` and services revision `a54803bba32eff0c5230cb953b3340271b71ea9a` have the same `data/manifest.json` digest (`907c30c2c61aa3df3a669b078ce9e3e7c10ab637587926e617172dab97ab4d8f`) and identical `data/` trees. A manifest change returns `PAPER_SNAPSHOT_MISMATCH` (409) instead of silently resolving the same ID against different metadata.
 
 Submit either source through the same route:
@@ -120,7 +125,7 @@ if (task.status === "succeeded") {
 }
 ```
 
-Task states are `queued`, `running`, `succeeded`, `failed`, `cancelled`, and `expired`. `pdf_validation_status: "passed"` means requested output files are readable PDFs with the expected page counts. `metrics.translation_coverage_status: "passed"` means BabelDOC tracking covered every requested page and each translatable paragraph passed deterministic checks. `quality_status` remains `not_semantically_verified` and should be shown as requiring human review; these deterministic checks do not establish semantic equivalence. `quality_flags` identifies recovered engine fallback and any possible untranslated pages.
+Task states are `queued`, `running`, `succeeded`, `failed`, `cancelled`, and `expired`. `pdf_validation_status: "passed"` means requested output files are readable PDFs with the expected page counts. `metrics.translation_coverage_status: "passed"` means BabelDOC tracking covered every requested page and each translatable paragraph passed deterministic checks. `quality_status` remains `not_semantically_verified` and should be shown as requiring human review; these deterministic checks do not establish semantic equivalence. `metrics.model_request_profile` separates calls, reported tokens, rate wait, and latency by request kind. `quality_flags` can report translated fallback use, untranslated-page suspicion, or `pdf_links_not_fully_preserved`; source link metrics distinguish restored external links from unpreserved internal cross-reference links.
 
 Closing the page does not cancel work. Offer a clear cancel action via `POST /v1/translations/{id}/cancel`; queued cancellation removes the queue entry, and running cancellation terminates the isolated Worker process tree. Delete task files with `DELETE /v1/translations/{id}`. Delete a retained upload source with `DELETE /v1/uploads/{id}`.
 

@@ -4,6 +4,7 @@ import re
 import secrets
 import unicodedata
 from collections import Counter
+from math import ceil
 
 from scisvc.errors import ServiceError
 
@@ -16,16 +17,28 @@ _FORMULA = re.compile(
 _LATEX_REF = re.compile(
     r"\\(?:cite[a-zA-Z*]*|ref|eqref|autoref|label)\*?(?:\[[^\]]*\]){0,2}\{[^{}]*\}"
 )
+_AUTHOR_YEAR_CITATION = re.compile(
+    r"\((?:[A-Z][\w'’.-]+(?:\s+(?:et al\.|(?:&|and)\s+[A-Z][\w'’.-]+))*"
+    r"(?:\s+[A-Z][\w'’.-]+)?)"
+    r"\s*,\s*(?:19|20)\d{2}[a-z]?\)"
+)
 _NUMERIC_CITATION = re.compile(r"\[(?:\d+)(?:\s*[,;–-]\s*\d+)*\]")
+_RICH_TAG = re.compile(
+    r"</?(?:b|i|u|em|strong|span|a|sup|sub|style)\d*(?:\s+id\s*=\s*['\"]\s*\d+\s*['\"])?\s*>",
+    re.IGNORECASE,
+)
+_PAIRED_TAG = re.compile(r"</?(b|i|u|em|strong|span|a|sup|sub|style)\d*\b[^>]*>", re.IGNORECASE)
+_CODE = re.compile(r"`[^`\n]+`|<code\b[^>]*>[\s\S]*?</code\s*>", re.IGNORECASE)
+_URL = re.compile(r"(?:https?://|doi:\s*10\.)[^\s<>\]\[()]+", re.IGNORECASE)
 _IDENTIFIER_WITH_DIGIT = re.compile(
-    r"(?<![\w])(?:[A-Za-z][A-Za-z0-9_./:+-]*\d[A-Za-z0-9_./:+-]*)(?!\w)"
+    r"(?<![A-Za-z0-9_])(?:[A-Za-z][A-Za-z0-9_./:+-]*\d[A-Za-z0-9_./:+-]*)(?![A-Za-z0-9_])"
 )
 _NUMBER = re.compile(
-    r"(?<![\w])[-+]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?:[eE][-+]?\d+)?(?:%|‰)?(?!\w)"
+    r"(?<![A-Za-z0-9_])[-+]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?:[eE][-+]?\d+)?(?:%|‰)?(?![A-Za-z0-9_])"
 )
 _UNIT = re.compile(
-    r"(?<!\w)(?:°[CF]|μs|ns|ms|s|min|h|Hz|kHz|MHz|GHz|Pa|kPa|MPa|eV|keV|MeV|GeV|"
-    r"mW|kW|W|mJ|kJ|J|mm|cm|km|m|kg|mg|μg|g|mL|L|MB|GB|KB|dB)(?!\w)",
+    r"(?<![A-Za-z_])(?:°[CF]|μs|ns|ms|s|min|h|Hz|kHz|MHz|GHz|Pa|kPa|MPa|eV|keV|MeV|GeV|"
+    r"mW|kW|W|mJ|kJ|J|mm|cm|km|m|kg|mg|μg|g|mL|L|MB|GB|KB|dB)(?![A-Za-z_])",
     re.IGNORECASE,
 )
 _SOURCE_REFUSAL = re.compile(
@@ -45,6 +58,25 @@ _UNWANTED_TRANSLATION_PREFIX = re.compile(
     re.IGNORECASE,
 )
 MARKER_PATTERN = re.compile(r"⟪SVC(?:[0-9a-f]+-\d{4}|[a-z]{12})⟫")
+COMMON_HEADINGS = frozenset(
+    {
+        "abstract",
+        "introduction",
+        "background",
+        "related work",
+        "method",
+        "methods",
+        "approach",
+        "experiments",
+        "results",
+        "discussion",
+        "conclusion",
+        "limitations",
+        "acknowledgements",
+        "references",
+        "appendix",
+    }
+)
 
 
 def _protected_spans(text: str) -> list[tuple[int, int]]:
@@ -53,7 +85,11 @@ def _protected_spans(text: str) -> list[tuple[int, int]]:
         for pattern in (
             _FORMULA,
             _LATEX_REF,
+            _AUTHOR_YEAR_CITATION,
             _NUMERIC_CITATION,
+            _RICH_TAG,
+            _CODE,
+            _URL,
             _IDENTIFIER_WITH_DIGIT,
             _NUMBER,
             _UNIT,
@@ -84,7 +120,15 @@ def protect(text: str, marker_seed: str) -> tuple[str, dict[str, str]]:
     return "".join(parts), tokens
 
 
-def restore(text: str, tokens: dict[str, str]) -> str:
+def restore(text: str, tokens: dict[str, str], source_protected: str | None = None) -> str:
+    if source_protected is not None:
+        expected_order = MARKER_PATTERN.findall(source_protected)
+        if MARKER_PATTERN.findall(text) != expected_order:
+            raise ServiceError(
+                "PROTECTED_CONTENT_MISMATCH",
+                "The model moved protected content within the paragraph.",
+                422,
+            )
     for token, original in tokens.items():
         if text.count(token) != 1:
             raise ServiceError(
@@ -102,6 +146,53 @@ def restore(text: str, tokens: dict[str, str]) -> str:
     return text
 
 
+def _validate_preserved_numbers(source: str, translated: str) -> None:
+    if Counter(_NUMBER.findall(source)) != Counter(_NUMBER.findall(translated)):
+        raise ServiceError(
+            "PROTECTED_CONTENT_MISMATCH",
+            "The translation changed or added a numeric value.",
+            422,
+        )
+    if Counter(_IDENTIFIER_WITH_DIGIT.findall(source)) != Counter(
+        _IDENTIFIER_WITH_DIGIT.findall(translated)
+    ):
+        raise ServiceError(
+            "PROTECTED_CONTENT_MISMATCH",
+            "The translation changed or added a numbered scientific identifier.",
+            422,
+        )
+    if Counter(_URL.findall(source)) != Counter(_URL.findall(translated)):
+        raise ServiceError(
+            "PROTECTED_CONTENT_MISMATCH",
+            "The translation changed or added a URL or DOI.",
+            422,
+        )
+
+
+def _rich_tags_balanced(text: str) -> bool:
+    stack: list[str] = []
+    for match in _PAIRED_TAG.finditer(text):
+        token = match.group(0)
+        name = match.group(1).casefold()
+        if token.startswith("</"):
+            if not stack or stack.pop() != name:
+                return False
+        elif not token.endswith("/>"):
+            stack.append(name)
+    return not stack
+
+
+def _validate_rich_tags(source: str, translated: str) -> None:
+    if _RICH_TAG.search(source) and (
+        not _rich_tags_balanced(source) or not _rich_tags_balanced(translated)
+    ):
+        raise ServiceError(
+            "PROTECTED_CONTENT_MISMATCH",
+            "The translation damaged paired rich-text tags.",
+            422,
+        )
+
+
 def _han_count(text: str) -> int:
     return sum("CJK UNIFIED IDEOGRAPH" in unicodedata.name(char, "") for char in text)
 
@@ -110,15 +201,18 @@ def _has_han(text: str) -> bool:
     return _han_count(text) > 0
 
 
-def is_author_line(text: str) -> bool:
+def is_author_line(text: str, *, allow_single: bool = False) -> bool:
     plain = re.sub(r"<[^>]*>", " ", text)
     plain = MARKER_PATTERN.sub(" ", plain)
-    if any(char in plain for char in "!?;:@"):
+    if any(char in plain for char in "!?"):
         return False
+    plain = re.sub(r"\b[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}\b", " ", plain)
+    plain = re.sub(r"https?://\S+", " ", plain)
+    plain = plain.replace("\ufffd", " ")
     plain = re.sub(r"\b([A-Z])\.", r"\1", plain)
     groups = [
         group.strip()
-        for group in re.split(r"\d+|[,;]|\band\b|&", plain, flags=re.IGNORECASE)
+        for group in re.split(r"\d+|[,;|]|\band\b|&", plain, flags=re.IGNORECASE)
         if group.strip()
     ]
     name_groups = []
@@ -134,12 +228,78 @@ def is_author_line(text: str) -> bool:
     if len(valid_groups) >= 2 and len(valid_groups) == len(name_groups):
         return True
     words = [word for group in name_groups for word in group]
+    if (
+        len(name_groups) >= 3
+        and all(2 <= len(group) <= 4 for group in name_groups)
+        and sum(word.istitle() or word.isupper() for word in words) >= len(words) - 1
+    ):
+        return True
     affiliation_markers = sum(char.isdigit() or char in "¹²³⁴⁵⁶⁷⁸⁹" for char in text)
+    if (
+        len(name_groups) == 1
+        and 2 <= len(words) <= 4
+        and affiliation_markers >= 1
+        and all(word.istitle() or word.isupper() for word in words)
+    ):
+        return True
+    if (
+        allow_single
+        and len(name_groups) == 1
+        and 2 <= len(words) <= 4
+        and all(word.istitle() or word.isupper() for word in words)
+    ):
+        return True
     return (
         len(words) >= 6
         and affiliation_markers >= 2
         and all(word.istitle() or word.isupper() for word in words)
     )
+
+
+def is_affiliation_line(text: str) -> bool:
+    plain = MARKER_PATTERN.sub(" ", re.sub(r"<[^>]*>", " ", text))
+    if re.search(r"[.!?;:]|@|https?://", plain):
+        return False
+    words = re.findall(r"[^\W\d_]+", plain, flags=re.UNICODE)
+    organizations = {
+        "university",
+        "institute",
+        "department",
+        "school",
+        "laboratory",
+        "lab",
+        "center",
+        "centre",
+        "college",
+        "faculty",
+    }
+    connectors = {"of", "the", "and", "for", "at", "in", "de", "von"}
+    return bool(
+        2 <= len(words) <= 18
+        and any(word.casefold() in organizations for word in words)
+        and all(word.istitle() or word.isupper() or word.casefold() in connectors for word in words)
+    )
+
+
+def has_readable_prose(text: str) -> bool:
+    protected, _ = protect(text, secrets.token_hex(8))
+    plain = MARKER_PATTERN.sub(" ", protected)
+    plain = _CODE.sub(" ", plain)
+    plain = re.sub(r"<[^>]*>|\{\s*v\s*\d+\s*\}", " ", plain)
+    return bool(re.search(r"[A-Za-z]{2,}|[\u3400-\u9fff]{2,}", plain))
+
+
+def is_code_fragment(text: str) -> bool:
+    if _CODE.search(text):
+        return True
+    plain = MARKER_PATTERN.sub(" ", text).strip()
+    if not plain or re.search(r"[.!?]", plain):
+        return False
+    code_terms = re.compile(
+        r"\b(?:def|class|return|import|from|for|while|if|else|const|var|function|public|private)\b"
+    )
+    punctuation = sum(not char.isalnum() and not char.isspace() for char in plain)
+    return bool(code_terms.search(plain) and punctuation / max(1, len(plain)) >= 0.04)
 
 
 def source_was_echoed(source: str, translated: str) -> bool:
@@ -159,6 +319,48 @@ def source_was_echoed(source: str, translated: str) -> bool:
     output_words = re.findall(r"[A-Za-z]{3,}", plain_translated.casefold())
     overlap = sum((Counter(source_words) & Counter(output_words)).values())
     return overlap / len(source_words) >= 0.7
+
+
+def _repeated_segments(text: str) -> tuple[int, set[str]]:
+    clean = MARKER_PATTERN.sub(" ", text)
+    clean = re.sub(r"<[^>]*>|\{\s*v\s*\d+\s*\}", " ", clean)
+    segments = [
+        re.sub(r"[^\w\u3400-\u9fff]+", "", part).casefold()
+        for part in re.split(r"[。！？!?;；\n]+", clean)
+    ]
+    segments = [part for part in segments if len(part) >= 6]
+    counts = Counter(segments)
+    repeated = {part for part, count in counts.items() if count >= 2}
+    return sum(len(part) * count for part, count in counts.items() if part in repeated), repeated
+
+
+def _looks_like_repeated_placeholder(source: str, translated: str) -> bool:
+    repeated_chars, repeated = _repeated_segments(translated)
+    if not repeated:
+        return False
+    _source_repeated_chars, source_repeated = _repeated_segments(source)
+    visible_chars = max(1, len(MARKER_PATTERN.sub("", translated)))
+    return repeated_chars / visible_chars >= 0.35 and not repeated.issubset(source_repeated)
+
+
+def required_han_count(source: str, *, field: str = "paragraph", layout_label: str = "") -> int:
+    plain, _ = protect(source, secrets.token_hex(8))
+    plain = MARKER_PATTERN.sub(" ", plain)
+    plain = re.sub(r"<[^>]*>|\{\s*v\s*\d+\s*\}", " ", plain)
+    plain = _CODE.sub(" ", plain)
+    heading = re.sub(r"^[\s\d.()]+|[\s\d.()]+$", "", plain).casefold()
+    if heading in COMMON_HEADINGS:
+        return 1
+    letters = sum(char.isascii() and char.isalpha() for char in plain)
+    if letters == 0:
+        return 0
+    if field == "title" or layout_label == "title":
+        if letters <= 2 and plain.strip().isupper():
+            return 0
+        return max(1, ceil(letters * 0.3))
+    if letters < 20:
+        return 1
+    return max(4, ceil(letters * 0.25))
 
 
 def _is_refusal(text: str, source: str = "") -> bool:
@@ -209,6 +411,14 @@ def _validate_translation_field(source: str, translated: str, field: str) -> Non
         )
     if not translated or _is_refusal(translated, source):
         raise ServiceError("MODEL_REFUSED", f"The model did not translate the {field} field.", 422)
+    _validate_preserved_numbers(source, translated)
+    _validate_rich_tags(source, translated)
+    if _looks_like_repeated_placeholder(source, translated):
+        raise ServiceError(
+            "MODEL_OUTPUT_INCOMPLETE",
+            f"The model repeated a short phrase instead of translating the {field}.",
+            422,
+        )
     if len(translated) > max(80000, len(source) * 8):
         raise ServiceError("MODEL_OUTPUT_TOO_LARGE", f"The translated {field} is too long.", 422)
     if len(source) >= 80 and len(translated) < len(source) * 0.2:
@@ -225,5 +435,8 @@ def _validate_translation_field(source: str, translated: str, field: str) -> Non
         raise ServiceError(
             "MODEL_LANGUAGE_MISMATCH", f"The {field} is not in Simplified Chinese.", 422
         )
-    if field == "title" and len(source_words) >= 3 and _han_count(translated) < 2:
-        raise ServiceError("MODEL_OUTPUT_INCOMPLETE", "The translated title is incomplete.", 422)
+    minimum_han = required_han_count(source, field=field)
+    if _han_count(translated) < minimum_han:
+        raise ServiceError(
+            "MODEL_OUTPUT_INCOMPLETE", f"The translated {field} appears incomplete.", 422
+        )

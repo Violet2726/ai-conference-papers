@@ -17,6 +17,9 @@ class ProviderInput(ApiModel):
     input_usd_per_million_tokens: float | None = Field(default=None, ge=0, le=100000)
     output_usd_per_million_tokens: float | None = Field(default=None, ge=0, le=100000)
     max_model_requests: int = Field(default=1200, ge=1, le=10000)
+    max_requests_per_minute: int = Field(default=60, ge=1, le=6000)
+    max_tokens_per_minute: int | None = Field(default=None, ge=128, le=10000000)
+    max_parallel_requests: int = Field(default=1, ge=1, le=8)
     max_prompt_tokens: int = Field(default=500000, ge=128, le=5000000)
     max_completion_tokens: int = Field(default=100000, ge=128, le=1000000)
     max_output_tokens_per_request: int = Field(default=4096, ge=128, le=16384)
@@ -65,7 +68,7 @@ class UploadSource(ApiModel):
 class PaperSource(ApiModel):
     type: Literal["paper"]
     paper_id: str = Field(
-        pattern=r"^(neurips|icml|iclr|cvpr|iccv|acl|aaai|kdd|acmmm|www|sigir)-[0-9]{4}-[A-Za-z0-9][A-Za-z0-9._-]*$",
+        pattern=r"^(neurips|icml|iclr|cvpr|iccv|acl|aaai|kdd|acmmm|www|sigir)-[0-9]{4}-[A-Za-z0-9._-]{1,150}$",
         max_length=160,
     )
     snapshot_ref: str = Field(pattern=r"^[0-9a-f]{40}$")

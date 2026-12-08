@@ -41,15 +41,15 @@ The running service publishes its OpenAPI schema at `/openapi.json`. See the [fr
 
 ## Current architecture and limits
 
-FastAPI, SQLite, private files, one database-backed admission path, one supervised task runner, and one fresh BabelDOC subprocess per PDF. The service owns auth, source selection, BYOK handling, task state, budgets, progress, and cleanup. BabelDOC 0.8.1 owns document layout and PDF reconstruction. The custom translator preserves formula, numeric, unit, identifier, citation, and rich-text placeholders; it disables the shared translation cache and unbounded provider retries.
+FastAPI, SQLite, private files, one database-backed admission path, one supervised task runner, and one fresh BabelDOC subprocess per PDF. The service owns auth, source selection, BYOK handling, task state, budgets, progress, and cleanup. BabelDOC 0.8.1 owns document layout and PDF reconstruction. One `ModelGateway` owns all provider requests, including term extraction, batches, targeted repairs, and fallbacks; caller-selected RPM, optional TPM, concurrency, request, token, and cost limits apply at that boundary. Metrics split request counts, token usage, latency, rate wait, and failures by call kind. The custom translator protects formula, numeric, unit, identifier, citation, URL, code, and rich-text spans and disables shared translation-text caching and SDK retries.
 
 The process entry point in `worker.py` handles preflight, progress, cancellation boundaries, and artifact checks. `babeldoc_adapter.py` isolates the pinned upstream prompt/paragraph/tracking contract; `translation_quality.py` holds the deterministic content checks shared with provider text translation. `jobs.py` remains the single task, admission, storage, and cleanup owner.
 
-The caller supplies request, prompt, completion, and optional estimated-cost budgets. A started request that times out without provider usage is reported as unreported; the service never invents zero usage. Every successful task has passed PDF validity, requested-page-count, and tracked paragraph-coverage checks. `quality_status` remains `not_semantically_verified`; users still need to check technical meaning and terminology.
+The caller supplies request, rate, prompt, completion, and optional estimated-cost budgets. A started request that times out without provider usage is reported as unreported; the service never invents zero usage. Every successful task has passed PDF validity, requested-page-count, and tracked paragraph-coverage checks. `quality_status` remains `not_semantically_verified`; users still need to check technical meaning and terminology. External HTTP(S) links with visible matching text are restored after reconstruction. Internal PDF cross-reference annotations remain a known limitation and appear in `quality_flags`.
 
 Paper selection requires a stable `paper_id` plus the frontend's snapshot revision and `manifest_sha256`. The service verifies the manifest digest and each data-shard hash before resolving the paper, then restricts PDF downloads to approved HTTPS publisher hosts and revalidates redirects. Uploads and paper downloads enter the same queue after resource admission.
 
-See [research and upstream constraints](docs/research.md), [security boundaries](docs/security.md), [operations](docs/operations.md), [third-party notices](docs/third-party-notices.md), and the [acceptance record](docs/acceptance.md).
+See [research and upstream constraints](docs/research.md), [security boundaries](docs/security.md), [operations](docs/operations.md), [third-party notices](docs/third-party-notices.md), and the [acceptance and performance record](docs/acceptance.md).
 
 ## Checks
 
@@ -60,7 +60,9 @@ uv run pytest -q -m "not real_source"
 uv run python -m build
 ```
 
-The deterministic suite uses a local controllable OpenAI-compatible endpoint and the real BabelDOC engine. `uv run pytest -q -m real_source` additionally fetches a licensed paper from the actual pinned main snapshot. Neither path proves real-model semantic quality; that requires an authorized model endpoint and the separate acceptance script.
+The deterministic suite uses a local endpoint with manually reviewed references and the real BabelDOC engine. `uv run pytest -q -m real_source` fetches a licensed paper from the pinned main snapshot and verifies that echoed source is rejected. `scripts/reference_api_acceptance.py` covers two manually translated paper excerpts through the production adapter; `scripts/performance_acceptance.py` profiles the real 39-page parse-only path. None of these is a genuine-model semantic result; that requires an authorized model endpoint and `scripts/real_translation_acceptance.py`.
+
+`uv run python scripts/reference_api_acceptance.py --output-dir <empty-directory>` runs two manually translated CC BY 4.0 paper excerpts through the authenticated API, production adapter, Worker, and PDF engine. `uv run python scripts/performance_acceptance.py --output-dir <empty-directory>` profiles the real 39-page main-snapshot PDF through catalog lookup/download and parse-only reconstruction; neither script calls an external model.
 
 ## License
 

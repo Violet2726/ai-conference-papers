@@ -2,6 +2,8 @@ import json
 import re
 import secrets
 import threading
+import time
+from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass
 
@@ -67,12 +69,17 @@ class RequestBudget:
         self._prompt_budget_used = 0
         self._completion_budget_used = 0
         self._cost_budget_used = 0.0
-        self._tickets: dict[int, tuple[int, int, float]] = {}
+        self._tickets: dict[int, tuple[int, int, float, str]] = {}
+        self._request_profile: dict[str, dict[str, float | int]] = {}
 
-    def begin(self, messages: list[dict[str, str]]) -> int:
-        prompt_estimate = sum(
+    @staticmethod
+    def estimate_prompt_tokens(messages: list[dict[str, str]]) -> int:
+        return sum(
             len(str(message.get("content", "")).encode("utf-8")) + 32 for message in messages
         )
+
+    def begin(self, messages: list[dict[str, str]], request_kind: str = "translation") -> int:
+        prompt_estimate = self.estimate_prompt_tokens(messages)
         output_cap = self.output_limit
         input_rate = self.provider.input_usd_per_million_tokens
         output_rate = self.provider.output_usd_per_million_tokens
@@ -115,20 +122,38 @@ class RequestBudget:
             self._prompt_budget_used += prompt_estimate
             self._completion_budget_used += output_cap
             self._cost_budget_used += cost_reservation
-            self._tickets[ticket] = prompt_estimate, output_cap, cost_reservation
+            self._tickets[ticket] = prompt_estimate, output_cap, cost_reservation, request_kind
+            profile = self._request_profile.setdefault(request_kind, _empty_request_profile())
+            profile["requests"] += 1
+            profile["estimated_prompt_tokens"] += prompt_estimate
+            profile["reserved_completion_tokens"] += output_cap
         self._notify()
         return ticket
 
-    def complete(self, ticket: int, usage: CompletionUsage) -> None:
+    def complete(
+        self,
+        ticket: int,
+        usage: CompletionUsage,
+        *,
+        elapsed_seconds: float = 0,
+        rate_wait_seconds: float = 0,
+    ) -> None:
         with self._lock:
             reservation = self._tickets.pop(ticket, None)
             if reservation is None:
                 return
-            prompt_estimate, output_cap, cost_reservation = reservation
+            prompt_estimate, output_cap, cost_reservation, request_kind = reservation
+            profile = self._request_profile[request_kind]
+            profile["responses"] += 1
+            profile["latency_seconds"] += elapsed_seconds
+            profile["rate_wait_seconds"] += rate_wait_seconds
             if usage.prompt_tokens is not None and usage.completion_tokens is not None:
                 self._reported += 1
                 self._prompt_tokens += usage.prompt_tokens
                 self._completion_tokens += usage.completion_tokens
+                profile["reported_requests"] += 1
+                profile["prompt_tokens"] += usage.prompt_tokens
+                profile["completion_tokens"] += usage.completion_tokens
                 self._prompt_budget_used += usage.prompt_tokens - prompt_estimate
                 self._completion_budget_used += usage.completion_tokens - output_cap
                 input_rate = self.provider.input_usd_per_million_tokens
@@ -154,14 +179,30 @@ class RequestBudget:
                 )
         self._notify()
 
-    def unresolved(self, ticket: int) -> None:
+    def unresolved(
+        self,
+        ticket: int,
+        *,
+        elapsed_seconds: float = 0,
+        rate_wait_seconds: float = 0,
+    ) -> None:
         # Keep the worst-case reservation: the provider may have received the request.
         with self._lock:
-            if ticket not in self._tickets:
+            reservation = self._tickets.pop(ticket, None)
+            if reservation is None:
                 return
+            request_kind = reservation[3]
+            profile = self._request_profile[request_kind]
+            profile["failed_requests"] += 1
+            profile["latency_seconds"] += elapsed_seconds
+            profile["rate_wait_seconds"] += rate_wait_seconds
             usage = self._usage_locked()
         if self.on_update:
             self.on_update(usage)
+
+    def request_profile(self) -> dict[str, dict[str, float | int]]:
+        with self._lock:
+            return {kind: values.copy() for kind, values in self._request_profile.items()}
 
     def usage(self) -> CompletionUsage:
         with self._lock:
@@ -197,11 +238,29 @@ class RequestBudget:
             callback(self.usage())
 
 
+def _empty_request_profile() -> dict[str, float | int]:
+    return {
+        "requests": 0,
+        "responses": 0,
+        "failed_requests": 0,
+        "reported_requests": 0,
+        "estimated_prompt_tokens": 0,
+        "reserved_completion_tokens": 0,
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "latency_seconds": 0.0,
+        "rate_wait_seconds": 0.0,
+    }
+
+
 def make_client(provider: ProviderInput, base_url: str | None = None) -> OpenAI:
     timeout = httpx.Timeout(provider.timeout_seconds, connect=min(provider.timeout_seconds, 10))
     transport = httpx.Client(
         timeout=timeout,
-        limits=httpx.Limits(max_connections=4, max_keepalive_connections=2),
+        limits=httpx.Limits(
+            max_connections=provider.max_parallel_requests,
+            max_keepalive_connections=provider.max_parallel_requests,
+        ),
         follow_redirects=False,
         trust_env=False,
     )
@@ -212,6 +271,169 @@ def make_client(provider: ProviderInput, base_url: str | None = None) -> OpenAI:
         timeout=provider.timeout_seconds,
         http_client=transport,
     )
+
+
+@dataclass(eq=False, slots=True)
+class _RateReservation:
+    started_at: float
+    tokens: int
+
+
+class _ModelRequestGate:
+    """One per-job RPM, optional TPM, and in-flight limit for every model call."""
+
+    def __init__(self, provider: ProviderInput):
+        self.max_requests_per_minute = provider.max_requests_per_minute
+        self.max_tokens_per_minute = provider.max_tokens_per_minute
+        self._interval = 60 / provider.max_requests_per_minute
+        self._semaphore = threading.BoundedSemaphore(provider.max_parallel_requests)
+        self._condition = threading.Condition()
+        self._reservations: deque[_RateReservation] = deque()
+        self._next_request_at = 0.0
+
+    def acquire(self, reserved_tokens: int) -> tuple[_RateReservation, float]:
+        self._semaphore.acquire()
+        queued_at = time.monotonic()
+        try:
+            token_limit = self.max_tokens_per_minute
+            if token_limit is not None and reserved_tokens > token_limit:
+                raise ServiceError(
+                    "MODEL_BUDGET_EXCEEDED",
+                    "One bounded model request exceeds the configured tokens-per-minute limit.",
+                    422,
+                )
+            with self._condition:
+                while True:
+                    now = time.monotonic()
+                    while self._reservations and self._reservations[0].started_at <= now - 60:
+                        self._reservations.popleft()
+
+                    delay = max(0.0, self._next_request_at - now)
+                    if token_limit is not None:
+                        active_tokens = sum(item.tokens for item in self._reservations)
+                        excess = active_tokens + reserved_tokens - token_limit
+                        if excess > 0:
+                            released = 0
+                            for item in self._reservations:
+                                released += item.tokens
+                                if released >= excess:
+                                    delay = max(delay, item.started_at + 60 - now)
+                                    break
+                    if delay <= 0:
+                        started_at = time.monotonic()
+                        reservation = _RateReservation(started_at, reserved_tokens)
+                        self._reservations.append(reservation)
+                        self._next_request_at = (
+                            max(self._next_request_at, started_at) + self._interval
+                        )
+                        return reservation, started_at - queued_at
+                    self._condition.wait(delay)
+        except BaseException:
+            self._semaphore.release()
+            raise
+
+    def observe(self, reservation: _RateReservation, actual_tokens: int) -> None:
+        with self._condition:
+            if reservation in self._reservations:
+                reservation.tokens = actual_tokens
+                self._condition.notify_all()
+
+    def release(self) -> None:
+        self._semaphore.release()
+
+
+class ModelGateway:
+    """The single OpenAI-compatible request path used by checks and PDF translation."""
+
+    def __init__(
+        self,
+        provider: ProviderInput,
+        budget: RequestBudget | None = None,
+        base_url: str | None = None,
+    ):
+        self.provider = provider
+        self.budget = budget or RequestBudget(provider)
+        self.client = make_client(provider, base_url)
+        self._gate = _ModelRequestGate(provider)
+
+    def complete(
+        self,
+        messages: list[dict[str, str]],
+        *,
+        request_kind: str,
+        json_mode: bool = False,
+    ) -> tuple[str, CompletionUsage]:
+        prompt_estimate = self.budget.estimate_prompt_tokens(messages)
+        reserved_tokens = (
+            prompt_estimate + self.budget.output_limit
+            if self.provider.max_tokens_per_minute is not None
+            else 0
+        )
+        reservation, wait_seconds = self._gate.acquire(reserved_tokens)
+        ticket: int | None = None
+        started_at = time.perf_counter()
+        try:
+            ticket = self.budget.begin(messages, request_kind)
+            options = {
+                "model": self.provider.model,
+                "messages": messages,
+                "max_tokens": self.budget.output_limit,
+            }
+            if json_mode:
+                options["response_format"] = {"type": "json_object"}
+            response = self.client.chat.completions.create(**options)
+            usage = _usage(response)
+            actual_tokens = usage.total_tokens
+            if actual_tokens is not None:
+                self._gate.observe(reservation, actual_tokens)
+            self.budget.complete(
+                ticket,
+                usage,
+                elapsed_seconds=time.perf_counter() - started_at,
+                rate_wait_seconds=wait_seconds,
+            )
+            if not response.choices or not isinstance(response.choices[0].message.content, str):
+                raise ServiceError("MODEL_OUTPUT_INVALID", "The model returned no text.", 502)
+            choice = response.choices[0]
+            if choice.finish_reason == "length":
+                raise ServiceError(
+                    "MODEL_OUTPUT_TRUNCATED", "The model response was truncated.", 422
+                )
+            if getattr(choice.message, "refusal", None):
+                raise ServiceError("MODEL_REFUSED", "The model refused this request.", 422)
+            content = choice.message.content.strip()
+            if not content:
+                raise ServiceError(
+                    "MODEL_OUTPUT_INVALID", "The model returned an empty response.", 502
+                )
+            if "<think>" in content.casefold() or "</think>" in content.casefold():
+                raise ServiceError(
+                    "MODEL_OUTPUT_INVALID",
+                    "The model returned reasoning text instead of the result.",
+                    422,
+                )
+            return content, self.budget.usage()
+        except BaseException as exc:
+            if ticket is not None:
+                self.budget.unresolved(
+                    ticket,
+                    elapsed_seconds=time.perf_counter() - started_at,
+                    rate_wait_seconds=wait_seconds,
+                )
+            if isinstance(exc, (ServiceError, KeyboardInterrupt, SystemExit)):
+                raise
+            raise classify_provider_error(exc) from None
+        finally:
+            self._gate.release()
+
+    def close(self) -> None:
+        self.client.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc) -> None:
+        self.close()
 
 
 def _usage(response) -> CompletionUsage:
@@ -254,80 +476,6 @@ def public_usage(provider: ProviderInput, usage: CompletionUsage) -> Usage:
     )
 
 
-def _request(
-    client: OpenAI,
-    provider: ProviderInput,
-    messages: list[dict[str, str]],
-    max_output_tokens: int,
-    *,
-    json_mode: bool = False,
-):
-    options = {
-        "model": provider.model,
-        "messages": messages,
-        "max_tokens": max_output_tokens,
-    }
-    if json_mode:
-        options["response_format"] = {"type": "json_object"}
-    return client.chat.completions.create(
-        **options,
-    )
-
-
-def _call(
-    provider: ProviderInput,
-    base_url: str | None,
-    messages: list[dict[str, str]],
-    budget: RequestBudget | None = None,
-    *,
-    json_mode: bool = False,
-) -> tuple[str, CompletionUsage]:
-    request_budget = budget or RequestBudget(provider)
-    try:
-        client = make_client(provider, base_url)
-    except Exception as exc:
-        raise classify_provider_error(exc) from None
-    ticket = None
-    try:
-        ticket = request_budget.begin(messages)
-        response = _request(
-            client,
-            provider,
-            messages,
-            request_budget.output_limit,
-            json_mode=json_mode,
-        )
-        response_usage = _usage(response)
-        request_budget.complete(ticket, response_usage)
-        if not response.choices or not isinstance(response.choices[0].message.content, str):
-            raise ServiceError("MODEL_OUTPUT_INVALID", "The model returned no text.", 502)
-        choice = response.choices[0]
-        if choice.finish_reason == "length":
-            raise ServiceError("MODEL_OUTPUT_TRUNCATED", "The model response was truncated.", 422)
-        if getattr(choice.message, "refusal", None):
-            raise ServiceError("MODEL_REFUSED", "The model refused to translate this text.", 422)
-        content = choice.message.content.strip()
-        if not content:
-            raise ServiceError("MODEL_OUTPUT_INVALID", "The model returned an empty response.", 502)
-        if "<think>" in content.casefold() or "</think>" in content.casefold():
-            raise ServiceError(
-                "MODEL_OUTPUT_INVALID",
-                "The model returned reasoning text instead of a translation.",
-                422,
-            )
-        return content, request_budget.usage()
-    except ServiceError:
-        if ticket is not None:
-            request_budget.unresolved(ticket)
-        raise
-    except Exception as exc:
-        if ticket is not None:
-            request_budget.unresolved(ticket)
-        raise classify_provider_error(exc) from None
-    finally:
-        client.close()
-
-
 def check_provider(provider: ProviderInput, base_url: str) -> tuple[CompletionUsage, str]:
     source = "The result does not prove causality, and the evidence remains uncertain."
     marker = "SERVICE-CHECK-UNCERTAINTY"
@@ -342,13 +490,9 @@ def check_provider(provider: ProviderInput, base_url: str) -> tuple[CompletionUs
         },
         {"role": "user", "content": json.dumps({"source": source, "marker": marker})},
     ]
-    response, usage = _call(
-        provider,
-        base_url,
-        messages,
-        RequestBudget(provider, request_limit=1, output_limit=256),
-        json_mode=True,
-    )
+    budget = RequestBudget(provider, request_limit=1, output_limit=256)
+    with ModelGateway(provider, budget, base_url) as gateway:
+        response, usage = gateway.complete(messages, request_kind="provider_check", json_mode=True)
     try:
         parsed = json.loads(response)
     except json.JSONDecodeError:
@@ -401,6 +545,14 @@ def _json_object(text: str) -> dict:
 def translate_title_abstract(
     provider: ProviderInput, base_url: str, title: str, abstract: str
 ) -> tuple[str, str, CompletionUsage]:
+    budget = RequestBudget(provider, request_limit=3)
+    with ModelGateway(provider, budget, base_url) as gateway:
+        return _translate_title_abstract_with_gateway(gateway, title, abstract)
+
+
+def _translate_title_abstract_with_gateway(
+    gateway: ModelGateway, title: str, abstract: str
+) -> tuple[str, str, CompletionUsage]:
     seed = secrets.token_hex(6)
     protected_title, title_tokens = protect(title, seed + "a")
     protected_abstract, abstract_tokens = protect(abstract, seed + "b")
@@ -420,8 +572,7 @@ def translate_title_abstract(
         },
         {"role": "user", "content": payload},
     ]
-    budget = RequestBudget(provider, request_limit=3)
-    response, usage = _call(provider, base_url, messages, budget)
+    response, usage = gateway.complete(messages, request_kind="title_abstract")
     if len(response) > max(80000, (len(title) + len(abstract)) * 8):
         raise ServiceError(
             "MODEL_OUTPUT_TOO_LARGE",
@@ -430,8 +581,10 @@ def translate_title_abstract(
         )
     parsed = _json_object(response)
     try:
-        translated_title = restore(parsed["title"].strip(), title_tokens)
-        translated_abstract = restore(parsed["abstract"].strip(), abstract_tokens)
+        translated_title = restore(parsed["title"].strip(), title_tokens, protected_title)
+        translated_abstract = restore(
+            parsed["abstract"].strip(), abstract_tokens, protected_abstract
+        )
     except ServiceError:
         expected = ", ".join(all_tokens)
         repair_messages = [
@@ -455,10 +608,14 @@ def translate_title_abstract(
                 ),
             },
         ]
-        repaired, repair_usage = _call(provider, base_url, repair_messages, budget)
+        repaired, repair_usage = gateway.complete(
+            repair_messages, request_kind="marker_repair", json_mode=True
+        )
         parsed = _json_object(repaired)
-        translated_title = restore(parsed["title"].strip(), title_tokens)
-        translated_abstract = restore(parsed["abstract"].strip(), abstract_tokens)
+        translated_title = restore(parsed["title"].strip(), title_tokens, protected_title)
+        translated_abstract = restore(
+            parsed["abstract"].strip(), abstract_tokens, protected_abstract
+        )
         usage = repair_usage
     fields = [
         ("title", title, protected_title, translated_title, title_tokens),
@@ -493,8 +650,10 @@ def translate_title_abstract(
                     ),
                 },
             ]
-            repaired, repair_usage = _call(provider, base_url, repair_messages, budget)
-            repaired = restore(repaired.strip(), markers)
+            repaired, repair_usage = gateway.complete(
+                repair_messages, request_kind="title_abstract_repair"
+            )
+            repaired = restore(repaired.strip(), markers, protected_source)
             _validate_translation_field(source, repaired, field)
             repaired_values[field] = repaired
             usage = repair_usage

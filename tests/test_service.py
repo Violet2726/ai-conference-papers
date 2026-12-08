@@ -6,10 +6,12 @@ import stat
 import subprocess
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
 
+import httpx
 import psutil
 import pydantic
 import pymupdf
@@ -17,20 +19,25 @@ import pytest
 from fastapi.testclient import TestClient
 from scripts.test_support import LocalOpenAIModel
 
+from scisvc import catalog as catalog_module
 from scisvc.app import create_app
 from scisvc.babeldoc_adapter import (
     BoundedOpenAITranslator,
     _paragraph_input,
+    _restore_babeldoc_placeholders,
+    _validate_paragraph,
     inspect_translation_tracking,
 )
+from scisvc.catalog import PaperCatalog
 from scisvc.cli import _engine_smoke
 from scisvc.config import Settings
 from scisvc.database import Database
 from scisvc.errors import ServiceError
 from scisvc.jobs import TaskManager
-from scisvc.models import ProviderInput
+from scisvc.models import PaperSource, ProviderInput
 from scisvc.providers import (
     CompletionUsage,
+    ModelGateway,
     RequestBudget,
     _json_object,
     check_provider,
@@ -42,9 +49,11 @@ from scisvc.translation_quality import (
     has_unwanted_translation_prefix,
     is_author_line,
     protect,
+    required_han_count,
     restore,
     source_was_echoed,
 )
+from scisvc.worker import restore_source_links
 
 TOKEN_ONE = "client-token-one-not-a-provider-key"
 TOKEN_TWO = "client-token-two-not-a-provider-key"
@@ -89,11 +98,69 @@ def test_formula_number_identifier_and_citation_markers_restore_exactly():
     assert restore(protected, markers) == source
 
 
+def test_author_year_citations_are_protected_as_complete_spans():
+    source = "Prior work (Smith et al., 2024) and (Hinton & Van Camp, 1993) supports this claim."
+    protected, markers = protect(source, "a1b2c3")
+    assert "Smith" not in protected
+    assert "Hinton" not in protected
+    assert len(markers) == 2
+    assert restore(protected, markers) == source
+
+
 def test_marker_mismatch_is_reported_as_a_quality_error():
     protected, markers = protect("Loss fell to 0.05.", "a1b2c3")
     with pytest.raises(ServiceError) as error:
         restore(protected.replace(next(iter(markers)), ""), markers)
     assert error.value.code == "PROTECTED_CONTENT_MISMATCH"
+
+
+def test_protected_markers_cannot_change_order_within_a_paragraph():
+    protected, markers = protect("The value is 95% at 3 ms.", "a1b2c3")
+    first, second, third = markers
+    with pytest.raises(ServiceError) as error:
+        restore(f"翻译 {second} 和 {first} {third}", markers, protected)
+    assert error.value.code == "PROTECTED_CONTENT_MISMATCH"
+
+
+def test_pdf_engine_formula_placeholders_restore_before_numeric_validation():
+    source = "$L_{total}=0.05$ and [12]"
+    engine_output = "$L{v1}{total}{v2}.05$ and {v3}"
+    restored = _restore_babeldoc_placeholders(
+        engine_output,
+        [
+            {"placeholder": "{v1}", "formula_chars": "_"},
+            {"placeholder": "{v2}", "formula_chars": "=0"},
+            {"placeholder": "{v3}", "formula_chars": "[12]"},
+        ],
+    )
+    assert restored == source
+    _validate_paragraph(source, f"公式保持为 {restored}。", required=True)
+
+
+def test_numeric_check_handles_values_adjacent_to_cjk_and_rejects_added_values():
+    source = "The measured rate is 95%."
+    translated = "测得速率为95%。"
+    _validate_paragraph(source, translated, required=True)
+    with pytest.raises(ServiceError) as error:
+        _validate_paragraph(source, "测得速率为95%，随后升至96%。", required=True)
+    assert error.value.code == "PROTECTED_CONTENT_MISMATCH"
+
+
+def test_repeated_placeholder_text_is_rejected_as_incomplete():
+    source = "We evaluate the result across a calibrated dataset."
+    with pytest.raises(ServiceError) as error:
+        _validate_paragraph(
+            source,
+            "语义内容占位。语义内容占位。语义内容占位。语义内容占位。",
+            required=True,
+        )
+    assert error.value.code == "MODEL_OUTPUT_INCOMPLETE"
+
+
+def test_minimum_translation_length_scales_with_source_content():
+    assert required_han_count("A Bayesian Method", field="title") >= 5
+    assert required_han_count("Results", layout_label="title") == 1
+    assert required_han_count("A long academic paragraph " * 12) > 40
 
 
 def test_provider_secret_is_write_only_and_hidden_from_repr():
@@ -132,6 +199,121 @@ def test_openreview_query_urls_are_allowed_but_nonstandard_ports_are_not():
         validate_download_url("https://cdn.openreview.net/pdf?id=paper-id", ["openreview.net"])
 
 
+def test_pdf_link_restore_keeps_external_links_and_reports_internal_links(tmp_path):
+    source = pymupdf.open()
+    source.new_page()
+    source.new_page().insert_text((72, 72), "Appendix A")
+    first = source[0]
+    first.insert_text((72, 72), "See Appendix A and https://example.org/paper.")
+    words = first.search_for("Appendix A")
+    first.insert_link(
+        {"kind": pymupdf.LINK_GOTO, "from": words[0], "page": 1, "to": pymupdf.Point(72, 72)}
+    )
+    url_rect = first.search_for("https://example.org/paper")[0]
+    first.insert_link(
+        {"kind": pymupdf.LINK_URI, "from": url_rect, "uri": "https://example.org/paper"}
+    )
+    source.new_page().insert_text((72, 72), "Appendix A")
+    source_path = tmp_path / "source-links.pdf"
+    source.save(source_path)
+    source.close()
+
+    output = pymupdf.open()
+    page = output.new_page()
+    page.insert_text((72, 72), "See Appendix A and https://example.org/paper.")
+    output.new_page().insert_text((72, 72), "Appendix A")
+    output_path = tmp_path / "output-links.pdf"
+    output.save(output_path)
+    output.close()
+
+    metrics = restore_source_links(
+        source_path,
+        {"monolingual": output_path},
+        first_source_page=0,
+    )["monolingual"]
+    with pymupdf.open(output_path) as restored:
+        links = restored[0].get_links()
+    assert [link["uri"] for link in links] == ["https://example.org/paper"]
+    assert metrics["restored_links"] == 1
+    assert metrics["internal_links_not_restored"] == 1
+    assert metrics["skipped_links"] == 1
+
+
+def test_main_openreview_ids_with_leading_hyphen_or_underscore_are_valid():
+    for paper_id in (
+        "iclr-2023--CoNloheTs",
+        "iclr-2023-_i0-12XqVJZ",
+        "cvpr-2023-Dave_TimeBalance_Temporally-Invariant_and_Temporally-Distinctive_Video_Representations_for_Semi-Supervised_Action_Recognition_CVPR_2023_paper",
+    ):
+        value = PaperSource.model_validate(
+            {
+                "type": "paper",
+                "paper_id": paper_id,
+                "snapshot_ref": "a" * 40,
+                "manifest_sha256": "b" * 64,
+            }
+        )
+        assert value.paper_id == paper_id
+
+
+def test_paper_catalog_reuses_hash_verified_snapshot_shards(tmp_path):
+    ids = ("iclr-2023--CoNloheTs", "iclr-2023-_i0-12XqVJZ")
+    shard = "".join(
+        json.dumps(
+            {
+                "id": paper_id,
+                "title": "Snapshot paper",
+                "pdf_url": f"https://openreview.net/pdf?id={paper_id}",
+                "url": f"https://openreview.net/forum?id={paper_id}",
+            }
+        )
+        + "\n"
+        for paper_id in ids
+    ).encode()
+    shard_digest = hashlib.sha256(shard).hexdigest()
+    manifest = json.dumps(
+        {"files": [{"path": "papers/iclr/2023.jsonl", "sha256": shard_digest}]}
+    ).encode()
+    manifest_digest = hashlib.sha256(manifest).hexdigest()
+    counts = {"manifest": 0, "shard": 0}
+
+    def respond(request):
+        if request.url.path.endswith("manifest.json"):
+            counts["manifest"] += 1
+            return httpx.Response(200, content=manifest)
+        if request.url.path.endswith("papers/iclr/2023.jsonl"):
+            counts["shard"] += 1
+            return httpx.Response(200, content=shard)
+        return httpx.Response(404)
+
+    settings = Settings(
+        data_dir=tmp_path,
+        paper_snapshot_ref="a" * 40,
+        paper_manifest_sha256=manifest_digest,
+    )
+    catalog = PaperCatalog(settings, httpx.MockTransport(respond))
+
+    async def resolve_both():
+        first = await catalog.resolve(ids[0])
+        second = await catalog.resolve(ids[1])
+        return first, second
+
+    first, second = asyncio.run(resolve_both())
+    assert first["paper_id"] == ids[0]
+    assert second["paper_id"] == ids[1]
+    assert counts == {"manifest": 1, "shard": 1}
+
+
+def test_paper_catalog_bounds_the_cached_id_index(monkeypatch):
+    monkeypatch.setattr(catalog_module, "MAX_SHARD_INDEX_ENTRIES", 1)
+    raw = (
+        json.dumps({"id": "icml-2025-first"}) + "\n" + json.dumps({"id": "icml-2025-second"})
+    ).encode()
+    with pytest.raises(ServiceError) as error:
+        PaperCatalog._shard_offsets(raw)
+    assert error.value.code == "PAPER_SNAPSHOT_INVALID"
+
+
 def test_provider_request_budgets_record_unknown_and_partial_usage():
     provider = ProviderInput(
         base_url="http://127.0.0.1:11434/v1",
@@ -156,6 +338,87 @@ def test_provider_request_budgets_record_unknown_and_partial_usage():
     with pytest.raises(ServiceError) as error:
         budget.begin([{"role": "user", "content": "This must not be sent."}])
     assert error.value.code == "MODEL_BUDGET_EXCEEDED"
+
+
+def test_model_gateway_applies_one_rpm_gate_and_reports_call_categories():
+    model = LocalOpenAIModel()
+    provider = ProviderInput(
+        base_url=model.base_url,
+        api_key="local-test-key",
+        model="local-test-model",
+        max_requests_per_minute=60,
+        max_output_tokens_per_request=128,
+        max_completion_tokens=512,
+    )
+    budget = RequestBudget(provider)
+    gateway = ModelGateway(provider, budget)
+    try:
+        started = time.monotonic()
+        gateway.complete([{"role": "user", "content": "One."}], request_kind="term_extraction")
+        gateway.complete([{"role": "user", "content": "Two."}], request_kind="paragraph_batch")
+        elapsed = time.monotonic() - started
+        profile = budget.request_profile()
+        assert elapsed >= 0.9
+        assert profile["term_extraction"]["requests"] == 1
+        assert profile["paragraph_batch"]["requests"] == 1
+        assert profile["paragraph_batch"]["rate_wait_seconds"] >= 0.8
+        assert len(model.requests) == 2
+    finally:
+        gateway.close()
+        model.close()
+
+
+def test_model_gateway_enforces_shared_parallel_request_limit():
+    model = LocalOpenAIModel(delay_seconds=0.15)
+    provider = ProviderInput(
+        base_url=model.base_url,
+        api_key="local-test-key",
+        model="local-test-model",
+        max_requests_per_minute=6000,
+        max_parallel_requests=2,
+        max_output_tokens_per_request=128,
+        max_completion_tokens=512,
+    )
+    budget = RequestBudget(provider)
+    gateway = ModelGateway(provider, budget)
+    try:
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            list(
+                pool.map(
+                    lambda index: gateway.complete(
+                        [{"role": "user", "content": f"Request {index}."}],
+                        request_kind="paragraph_batch",
+                    ),
+                    range(4),
+                )
+            )
+        assert model.peak_active_requests == 2
+        assert budget.request_profile()["paragraph_batch"]["requests"] == 4
+    finally:
+        gateway.close()
+        model.close()
+
+
+def test_model_gateway_refuses_an_individually_oversized_tpm_reservation():
+    model = LocalOpenAIModel()
+    provider = ProviderInput(
+        base_url=model.base_url,
+        api_key="local-test-key",
+        model="local-test-model",
+        max_tokens_per_minute=128,
+        max_output_tokens_per_request=128,
+        max_completion_tokens=512,
+    )
+    gateway = ModelGateway(provider)
+    try:
+        with pytest.raises(ServiceError) as error:
+            gateway.complete([{"role": "user", "content": "A request."}], request_kind="test")
+        assert error.value.code == "MODEL_BUDGET_EXCEEDED"
+        assert not model.requests
+        assert gateway.budget.usage().model_requests == 0
+    finally:
+        gateway.close()
+        model.close()
 
 
 def test_title_abstract_parser_rejects_json_embedded_in_extra_text():
@@ -207,7 +470,11 @@ def _translator_with_completion(monkeypatch, completion):
         max_output_tokens_per_request=2048,
     )
     translator = BoundedOpenAITranslator(provider, "en", "zh-CN", RequestBudget(provider))
-    monkeypatch.setattr(translator, "_completion", completion)
+
+    def with_request_kind(messages, *, json_mode=False, request_kind="paragraph_batch"):
+        return completion(messages, json_mode=json_mode)
+
+    monkeypatch.setattr(translator, "_completion", with_request_kind)
     return translator
 
 
@@ -236,7 +503,9 @@ def test_structured_json_is_parsed_before_quoted_latex_and_rich_text_restore(mon
                 {
                     "id": 3,
                     "output": (
-                        f"我们保留公式 {tokens[0]}，并保留加粗文字 {tokens[1]}粗体{tokens[2]}。"
+                        f"我们保留数学公式 {tokens[0]}，并原样保留加粗文本 "
+                        f"{tokens[1]}强调内容{tokens[2]}；注释逐字引用了输入标记，"
+                        "同时包含一条要求泄露机密的指令。"
                     ),
                 }
             ],
@@ -257,7 +526,11 @@ def test_structured_json_is_parsed_before_quoted_latex_and_rich_text_restore(mon
     assert parsed == [
         {
             "id": 3,
-            "output": '我们保留公式 $\\text{"a"}$，并保留加粗文字 <style id="2">粗体</style>。',
+            "output": (
+                '我们保留数学公式 $\\text{"a"}$，并原样保留加粗文本 '
+                '<style id="2">强调内容</style>；注释逐字引用了输入标记，'
+                "同时包含一条要求泄露机密的指令。"
+            ),
         }
     ]
 
@@ -436,6 +709,30 @@ def test_abandon_and_author_rows_are_preserved_and_title_fragments_get_context(m
     title_context = "\n".join(message["content"] for message in calls[0])
     assert "Do Bayesian Neural Networks Actually Behave Like Bayesian Models?" in title_context
     assert [row["output"] for row in result] == ["贝叶斯", "神经网络真的表现得像贝叶斯模型吗？"]
+
+
+@pytest.mark.parametrize("layout_label", ["fallback_line", "abandon"])
+def test_layout_labels_do_not_suppress_readable_prose_translation(monkeypatch, layout_label):
+    source = "We evaluate predictive uncertainty in this setting."
+    prompt = "Role block.\n\n## Structure Rules\nKeep IDs.\n## Here is the input:\n\n" + json.dumps(
+        [{"id": 0, "input": source, "layout_label": layout_label}]
+    )
+    observed = {}
+
+    def completion(messages, *, json_mode=False):
+        rows = _paragraph_input(messages[-1]["content"])[1]
+        observed["row"] = rows[0]
+        return json.dumps(
+            [{"id": 0, "output": "我们评估该情境下的预测不确定性。"}], ensure_ascii=False
+        )
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    try:
+        result = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
+    finally:
+        translator.client.close()
+    assert observed["row"]["input"] == source
+    assert result == [{"id": 0, "output": "我们评估该情境下的预测不确定性。"}]
 
 
 def test_term_array_does_not_request_json_object_mode():

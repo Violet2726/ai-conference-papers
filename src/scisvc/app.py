@@ -334,6 +334,9 @@ def create_app(
                 "max_total_artifact_bytes": config.max_total_artifact_bytes,
                 "max_task_seconds": config.max_task_seconds,
                 "max_model_requests_per_task": 10000,
+                "max_model_requests_per_minute": 6000,
+                "max_model_tokens_per_minute": 10000000,
+                "max_parallel_model_requests": 8,
                 "max_prompt_tokens_per_task": 5000000,
                 "max_completion_tokens_per_task": 1000000,
                 "max_output_tokens_per_model_request": 16384,
@@ -344,6 +347,7 @@ def create_app(
                 "Only English to Simplified Chinese is enabled.",
                 "Image-only scanned PDFs may be rejected by the engine's scan gate.",
                 "Table-cell text translation is disabled (the upstream option is experimental).",
+                "Visible citations remain; some internal PDF links are not preserved.",
                 "Semantic faithfulness still requires human review.",
             ],
             engine={"name": "BabelDOC", "version": engine_version, "isolated_per_task": True},
@@ -503,9 +507,12 @@ def create_app(
                     - total_pending_bytes
                     - manager.reserved_upload_bytes
                 )
+                used_storage_bytes = await asyncio.to_thread(
+                    manager.storage_bytes, config.max_total_storage_bytes
+                )
                 remaining_storage = (
                     config.max_total_storage_bytes
-                    - manager.storage_bytes(config.max_total_storage_bytes)
+                    - used_storage_bytes
                     - manager.reserved_upload_bytes
                 )
                 byte_limit = min(byte_limit, remaining_global_bytes, remaining_storage)

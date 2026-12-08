@@ -85,9 +85,9 @@ def main() -> None:
                         raise RuntimeError("The container produced an incorrect page count.")
                     if kind == "monolingual":
                         text = "\n".join(page.get_text("text") for page in document)
-                        if "确定性测试译文" not in text:
+                        if "一种用于稳健分类的贝叶斯方法" not in text:
                             raise RuntimeError(
-                                "The controlled endpoint text is missing from the PDF."
+                                "The manually reviewed reference text is missing from the PDF."
                             )
             if (
                 client.delete(f"{base}/v1/translations/{task_id}", headers=headers).status_code
@@ -104,7 +104,8 @@ def main() -> None:
         print(
             "PASS container API → upload → Worker → BabelDOC → two PDFs → download → delete; "
             f"model_requests={task['usage']['model_requests']}; artifact_bytes={artifact_bytes}. "
-            "This is protocol and PDF-structure acceptance, not translation-quality acceptance."
+            "The reference phrases validate the production adapter path; they do not certify "
+            "general model semantic quality."
         )
     finally:
         model.close()

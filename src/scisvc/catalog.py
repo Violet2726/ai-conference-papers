@@ -1,5 +1,7 @@
+import asyncio
 import hashlib
 import json
+from collections import OrderedDict
 from pathlib import Path
 from urllib.parse import urljoin
 
@@ -12,6 +14,8 @@ from scisvc.security import validate_download_destination, validate_download_url
 VENUES = {"neurips", "icml", "iclr", "cvpr", "iccv", "acl", "aaai", "kdd", "acmmm", "www", "sigir"}
 MAX_MANIFEST_BYTES = 10 * 1024 * 1024
 MAX_SHARD_BYTES = 40 * 1024 * 1024
+MAX_METADATA_CACHE_BYTES = 64 * 1024 * 1024
+MAX_SHARD_INDEX_ENTRIES = 100_000
 
 
 class PaperCatalog:
@@ -20,6 +24,12 @@ class PaperCatalog:
         self.transport = transport
         self._manifest: dict | None = None
         self._records: dict[str, dict] = {}
+        self._manifest_lock = asyncio.Lock()
+        self._shard_locks: dict[tuple[str, str], asyncio.Lock] = {}
+        self._shards: OrderedDict[tuple[str, str], tuple[bytes, dict[str, tuple[int, int]]]] = (
+            OrderedDict()
+        )
+        self._shard_cache_bytes = 0
 
     @property
     def enabled(self) -> bool:
@@ -69,29 +79,97 @@ class PaperCatalog:
     async def _load_manifest(self, client: httpx.AsyncClient) -> dict:
         if self._manifest is not None:
             return self._manifest
-        raw = await self._get_bytes(
-            client, urljoin(self.snapshot_base(), "manifest.json"), MAX_MANIFEST_BYTES
-        )
-        if hashlib.sha256(raw).hexdigest() != self.settings.paper_manifest_sha256:
-            raise ServiceError(
-                "PAPER_SNAPSHOT_CHECKSUM_FAILED",
-                "The pinned paper snapshot manifest failed its SHA-256 check.",
-                502,
+        async with self._manifest_lock:
+            if self._manifest is not None:
+                return self._manifest
+            raw = await self._get_bytes(
+                client, urljoin(self.snapshot_base(), "manifest.json"), MAX_MANIFEST_BYTES
             )
-        try:
-            manifest = json.loads(raw)
-        except json.JSONDecodeError:
-            raise ServiceError(
-                "PAPER_SNAPSHOT_INVALID", "The pinned paper snapshot manifest is invalid.", 502
-            ) from None
-        if not isinstance(manifest, dict) or not isinstance(manifest.get("files"), list):
-            raise ServiceError(
-                "PAPER_SNAPSHOT_INVALID",
-                "The pinned paper snapshot manifest has an unsupported structure.",
-                502,
+            if hashlib.sha256(raw).hexdigest() != self.settings.paper_manifest_sha256:
+                raise ServiceError(
+                    "PAPER_SNAPSHOT_CHECKSUM_FAILED",
+                    "The pinned paper snapshot manifest failed its SHA-256 check.",
+                    502,
+                )
+            try:
+                manifest = json.loads(raw)
+            except json.JSONDecodeError:
+                raise ServiceError(
+                    "PAPER_SNAPSHOT_INVALID", "The pinned paper snapshot manifest is invalid.", 502
+                ) from None
+            if not isinstance(manifest, dict) or not isinstance(manifest.get("files"), list):
+                raise ServiceError(
+                    "PAPER_SNAPSHOT_INVALID",
+                    "The pinned paper snapshot manifest has an unsupported structure.",
+                    502,
+                )
+            self._manifest = manifest
+            return manifest
+
+    @staticmethod
+    def _shard_offsets(raw: bytes) -> dict[str, tuple[int, int]]:
+        offsets = {}
+        start = 0
+        for line in raw.splitlines(keepends=True):
+            end = start + len(line)
+            try:
+                record = json.loads(line)
+            except (json.JSONDecodeError, UnicodeDecodeError):
+                record = None
+            if isinstance(record, dict) and isinstance(record.get("id"), str):
+                if record["id"] in offsets:
+                    raise ServiceError(
+                        "PAPER_SNAPSHOT_INVALID",
+                        "A paper snapshot shard contains duplicate paper IDs.",
+                        502,
+                    )
+                if len(offsets) >= MAX_SHARD_INDEX_ENTRIES:
+                    raise ServiceError(
+                        "PAPER_SNAPSHOT_INVALID",
+                        "A paper snapshot shard exceeds the metadata index limit.",
+                        502,
+                    )
+                offsets[record["id"]] = (start, end)
+            start = end
+        return offsets
+
+    async def _load_shard(
+        self,
+        client: httpx.AsyncClient,
+        path: str,
+        expected_sha256: str,
+    ) -> tuple[bytes, dict[str, tuple[int, int]]]:
+        key = self.settings.paper_snapshot_ref or "", expected_sha256
+        cached = self._shards.get(key)
+        if cached is not None:
+            self._shards.move_to_end(key)
+            return cached
+
+        lock = self._shard_locks.setdefault(key, asyncio.Lock())
+        async with lock:
+            cached = self._shards.get(key)
+            if cached is not None:
+                self._shards.move_to_end(key)
+                return cached
+            raw = await self._get_bytes(
+                client, urljoin(self.snapshot_base(), path), MAX_SHARD_BYTES
             )
-        self._manifest = manifest
-        return manifest
+            if hashlib.sha256(raw).hexdigest() != expected_sha256:
+                raise ServiceError(
+                    "PAPER_SNAPSHOT_CHECKSUM_FAILED",
+                    "The paper snapshot shard failed its SHA-256 check.",
+                    502,
+                )
+            offsets = self._shard_offsets(raw)
+            if len(raw) <= MAX_METADATA_CACHE_BYTES:
+                while (
+                    self._shards and self._shard_cache_bytes + len(raw) > MAX_METADATA_CACHE_BYTES
+                ):
+                    _old_key, (old_raw, _old_offsets) = self._shards.popitem(last=False)
+                    self._shard_cache_bytes -= len(old_raw)
+                self._shards[key] = raw, offsets
+                self._shard_cache_bytes += len(raw)
+            return raw, offsets
 
     async def resolve(self, paper_id: str) -> dict:
         parts = paper_id.split("-", 2)
@@ -121,38 +199,27 @@ class PaperCatalog:
                 raise ServiceError(
                     "PAPER_NOT_FOUND", "The paper does not exist in the pinned main snapshot.", 404
                 )
-            raw = await self._get_bytes(
-                client, urljoin(self.snapshot_base(), expected_path), MAX_SHARD_BYTES
-            )
-            if hashlib.sha256(raw).hexdigest() != entry["sha256"]:
-                raise ServiceError(
-                    "PAPER_SNAPSHOT_CHECKSUM_FAILED",
-                    "The paper snapshot shard failed its SHA-256 check.",
-                    502,
-                )
-            for line in raw.splitlines():
-                try:
-                    record = json.loads(line)
-                except json.JSONDecodeError:
-                    continue
-                if record.get("id") == paper_id:
-                    if not record.get("pdf_url"):
-                        raise ServiceError(
-                            "PDF_NOT_AVAILABLE",
-                            "No PDF is listed in the snapshot; upload a legally obtained PDF.",
-                            422,
-                        )
-                    result = {
-                        "paper_id": paper_id,
-                        "snapshot_ref": self.settings.paper_snapshot_ref or "",
-                        "title": record.get("title"),
-                        "pdf_url": record["pdf_url"],
-                        "landing_page": record.get("url"),
-                        "venue": record.get("venue"),
-                        "year": record.get("year"),
-                    }
-                    self._records[paper_id] = result
-                    return result
+            raw, offsets = await self._load_shard(client, expected_path, entry["sha256"])
+            record_offset = offsets.get(paper_id)
+            if record_offset is not None:
+                record = json.loads(raw[slice(*record_offset)])
+                if not record.get("pdf_url"):
+                    raise ServiceError(
+                        "PDF_NOT_AVAILABLE",
+                        "No PDF is listed in the snapshot; upload a legally obtained PDF.",
+                        422,
+                    )
+                result = {
+                    "paper_id": paper_id,
+                    "snapshot_ref": self.settings.paper_snapshot_ref or "",
+                    "title": record.get("title"),
+                    "pdf_url": record["pdf_url"],
+                    "landing_page": record.get("url"),
+                    "venue": record.get("venue"),
+                    "year": record.get("year"),
+                }
+                self._records[paper_id] = result
+                return result
         raise ServiceError(
             "PAPER_NOT_FOUND", "The paper does not exist in the pinned main snapshot.", 404
         )

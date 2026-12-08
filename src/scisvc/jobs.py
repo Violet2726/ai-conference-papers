@@ -9,6 +9,7 @@ import sqlite3
 import subprocess
 import sys
 import threading
+import time
 from collections import deque
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -80,6 +81,7 @@ class TaskManager:
         self.active_intake: set[str] = set()
         self.artifact_downloads: dict[str, int] = {}
         self.resource_failures: dict[str, str] = {}
+        self.resource_metrics: dict[str, dict[str, int | float]] = {}
         self.runner: asyncio.Task | None = None
         self.cleanup_runner: asyncio.Task | None = None
         self.asset_runner: asyncio.Task | None = None
@@ -349,6 +351,9 @@ class TaskManager:
                 "input_usd_per_million_tokens": provider.input_usd_per_million_tokens,
                 "output_usd_per_million_tokens": provider.output_usd_per_million_tokens,
                 "max_model_requests": provider.max_model_requests,
+                "max_requests_per_minute": provider.max_requests_per_minute,
+                "max_tokens_per_minute": provider.max_tokens_per_minute,
+                "max_parallel_requests": provider.max_parallel_requests,
                 "max_prompt_tokens": provider.max_prompt_tokens,
                 "max_completion_tokens": provider.max_completion_tokens,
                 "max_output_tokens_per_request": provider.max_output_tokens_per_request,
@@ -443,8 +448,23 @@ class TaskManager:
                         raise ServiceError("QUEUE_FULL", "The PDF translation queue is full.", 503)
                     active_total = self.database.active_jobs()
                     reserved_outputs = active_total + in_admission + 1
+                    (
+                        retained_total_bytes,
+                        retained_client_bytes,
+                        storage_used_bytes,
+                        active_source_bytes,
+                        active_client_source_bytes,
+                    ) = await asyncio.gather(
+                        asyncio.to_thread(self._retained_artifact_bytes),
+                        asyncio.to_thread(self._retained_artifact_bytes, client_id),
+                        asyncio.to_thread(
+                            self.storage_bytes, self.settings.max_total_storage_bytes
+                        ),
+                        asyncio.to_thread(self._active_source_bytes),
+                        asyncio.to_thread(self._active_source_bytes, client_id),
+                    )
                     if (
-                        self._retained_artifact_bytes()
+                        retained_total_bytes
                         + reserved_outputs * self.settings.max_task_output_bytes
                         > self.settings.max_total_artifact_bytes
                     ):
@@ -454,8 +474,7 @@ class TaskManager:
                             507,
                         )
                     if (
-                        self._retained_artifact_bytes(client_id)
-                        + self.settings.max_task_output_bytes
+                        retained_client_bytes + self.settings.max_task_output_bytes
                         > self.settings.max_client_artifact_bytes
                     ):
                         raise ServiceError(
@@ -481,7 +500,7 @@ class TaskManager:
                         + self.reserved_upload_bytes
                     )
                     if (
-                        self.storage_bytes(self.settings.max_total_storage_bytes) + reserved_storage
+                        storage_used_bytes + reserved_storage
                         > self.settings.max_total_storage_bytes
                     ):
                         raise ServiceError(
@@ -501,10 +520,7 @@ class TaskManager:
                         if item.client_id == client_id
                     ) + self.upload_reservations.get(client_id, 0)
                     if (
-                        total_uploads
-                        + self._active_source_bytes()
-                        + total_reserved
-                        + reservation_bytes
+                        total_uploads + active_source_bytes + total_reserved + reservation_bytes
                         > self.settings.max_pending_upload_bytes_total
                     ):
                         raise ServiceError(
@@ -512,7 +528,7 @@ class TaskManager:
                         )
                     if (
                         client_uploads
-                        + self._active_source_bytes(client_id)
+                        + active_client_source_bytes
                         + client_reserved
                         + reservation_bytes
                         > self.settings.max_pending_upload_bytes_per_client
@@ -578,16 +594,25 @@ class TaskManager:
             pending = len(self.admissions)
             existing_reserved = self.reserved_upload_bytes
             client_reserved = self.upload_reservations.get(client_id, 0)
+            (
+                active_source_bytes,
+                active_client_source_bytes,
+                storage_used_bytes,
+            ) = await asyncio.gather(
+                asyncio.to_thread(self._active_source_bytes),
+                asyncio.to_thread(self._active_source_bytes, client_id),
+                asyncio.to_thread(self.storage_bytes, self.settings.max_total_storage_bytes),
+            )
             global_input = (
                 self.database.upload_usage()[1]
-                + self._active_source_bytes()
+                + active_source_bytes
                 + sum(item.source_reservation_bytes for item in self.admissions.values())
                 + existing_reserved
                 + size
             )
             client_input = (
                 self.database.upload_usage(client_id)[1]
-                + self._active_source_bytes(client_id)
+                + active_client_source_bytes
                 + sum(
                     item.source_reservation_bytes
                     for item in self.admissions.values()
@@ -611,10 +636,7 @@ class TaskManager:
                 + existing_reserved
                 + size
             )
-            if (
-                self.storage_bytes(self.settings.max_total_storage_bytes) + storage_reserved
-                > self.settings.max_total_storage_bytes
-            ):
+            if storage_used_bytes + storage_reserved > self.settings.max_total_storage_bytes:
                 raise ServiceError(
                     "TOTAL_STORAGE_LIMIT", "The service storage budget is full.", 507
                 )
@@ -665,17 +687,10 @@ class TaskManager:
                 ) from None
             if source_path.is_symlink():
                 raise ServiceError("INVALID_JOB_PATH", SAFE_ERRORS["INVALID_JOB_PATH"][0], 500)
-            digest = hashlib.sha256()
-            size = 0
-            with source_resolved.open("rb") as source:
-                while chunk := source.read(1024 * 1024):
-                    size += len(chunk)
-                    if size > self.settings.max_pdf_bytes:
-                        raise ServiceError(
-                            "PDF_TOO_LARGE", "The source PDF exceeds the configured limit.", 413
-                        )
-                    digest.update(chunk)
-            if digest.hexdigest() != source_sha256:
+            actual_sha256, size = await asyncio.to_thread(
+                self._hash_source, source_resolved, self.settings.max_pdf_bytes
+            )
+            if actual_sha256 != source_sha256:
                 raise ServiceError(
                     "SOURCE_CHECKSUM_MISMATCH", "The source PDF changed after intake.", 422
                 )
@@ -689,9 +704,9 @@ class TaskManager:
             reusable_upload = source_info.get("type") == "upload"
             try:
                 if reusable_upload:
-                    self._copy_file(source_resolved, task_source)
+                    await asyncio.to_thread(self._copy_file, source_resolved, task_source)
                 else:
-                    self._move_file(source_resolved, task_source)
+                    await asyncio.to_thread(self._move_file, source_resolved, task_source)
                 created = datetime.now(UTC)
                 values = {
                     "id": job_id,
@@ -750,6 +765,20 @@ class TaskManager:
             self.pending.append(job_id)
             self.wakeup.set()
             return task
+
+    @staticmethod
+    def _hash_source(path: Path, max_bytes: int) -> tuple[str, int]:
+        digest = hashlib.sha256()
+        size = 0
+        with path.open("rb") as source:
+            while chunk := source.read(1024 * 1024):
+                size += len(chunk)
+                if size > max_bytes:
+                    raise ServiceError(
+                        "PDF_TOO_LARGE", "The source PDF exceeds the configured limit.", 413
+                    )
+                digest.update(chunk)
+        return digest.hexdigest(), size
 
     @staticmethod
     def _move_file(source: Path, destination: Path) -> None:
@@ -1062,6 +1091,9 @@ class TaskManager:
                 "input_usd_per_million_tokens": provider.input_usd_per_million_tokens,
                 "output_usd_per_million_tokens": provider.output_usd_per_million_tokens,
                 "max_model_requests": provider.max_model_requests,
+                "max_requests_per_minute": provider.max_requests_per_minute,
+                "max_tokens_per_minute": provider.max_tokens_per_minute,
+                "max_parallel_requests": provider.max_parallel_requests,
                 "max_prompt_tokens": provider.max_prompt_tokens,
                 "max_completion_tokens": provider.max_completion_tokens,
                 "max_output_tokens_per_request": provider.max_output_tokens_per_request,
@@ -1096,16 +1128,26 @@ class TaskManager:
                 **process_kwargs,
             )
             self.processes[job_id] = process
+            self.resource_metrics[job_id] = {
+                "worker_tree_cpu_seconds": 0.0,
+                "worker_tree_peak_memory_bytes": 0,
+                "workspace_peak_bytes": 0,
+                "total_storage_peak_bytes": 0,
+            }
         assert process.stdin and process.stdout and process.stderr
         stderr_task = asyncio.create_task(self._drain(process.stderr))
         monitor_task = asyncio.create_task(self._monitor_process(job_id, process, job_dir))
         result: dict | None = None
+        sampled_resources: dict[str, int | float] = {}
         try:
             process.stdin.write(json.dumps(payload, ensure_ascii=False).encode("utf-8") + b"\n")
             await process.stdin.drain()
             process.stdin.close()
             payload["provider"]["api_key"] = ""
             del payload
+            last_progress_stage: str | None = None
+            last_progress_percent = -1.0
+            last_progress_write = 0.0
             while line := await process.stdout.readline():
                 if len(line) > 65536:
                     continue
@@ -1118,11 +1160,21 @@ class TaskManager:
                         job_id, "Inspecting PDF", 1, int(event.get("source_pages", 0)) or None
                     )
                 elif event.get("type") == "progress":
-                    self.database.set_progress(
-                        job_id,
-                        str(event.get("stage") or "Processing"),
-                        float(event.get("percent", 0)),
-                    )
+                    stage = str(event.get("stage") or "Processing")
+                    try:
+                        percent = min(99.9, max(0.0, float(event.get("percent", 0))))
+                    except (TypeError, ValueError):
+                        percent = 0.0
+                    now = time.monotonic()
+                    if (
+                        stage != last_progress_stage
+                        or percent - last_progress_percent >= 1.0
+                        or now - last_progress_write >= 1.0
+                    ):
+                        self.database.set_progress(job_id, stage, percent)
+                        last_progress_stage = stage
+                        last_progress_percent = percent
+                        last_progress_write = now
                 elif event.get("type") == "usage":
                     self.database.set_usage(
                         job_id, _usage_with_price(provider, event.get("usage") or {})
@@ -1135,6 +1187,7 @@ class TaskManager:
             if process.returncode is None:
                 await self._terminate(process)
             self.processes.pop(job_id, None)
+            sampled_resources = self.resource_metrics.pop(job_id, {})
             monitor_task.cancel()
             try:
                 await monitor_task
@@ -1147,11 +1200,17 @@ class TaskManager:
                 pass
         resource_failure = self.resource_failures.pop(job_id, None)
         if resource_failure:
-            return {"type": "failed", "code": "WORKER_RESOURCE_LIMIT"}
+            return {
+                "type": "failed",
+                "code": "WORKER_RESOURCE_LIMIT",
+                "metrics": sampled_resources,
+            }
         if process.returncode != 0 and not result:
-            return {"type": "failed", "code": "ENGINE_WORKER_FAILED"}
+            return {"type": "failed", "code": "ENGINE_WORKER_FAILED", "metrics": sampled_resources}
         if result is None:
-            return {"type": "failed", "code": "ENGINE_WORKER_FAILED"}
+            return {"type": "failed", "code": "ENGINE_WORKER_FAILED", "metrics": sampled_resources}
+        if sampled_resources:
+            result.setdefault("metrics", {}).update(sampled_resources)
         if result.get("type") == "complete":
             total_output_bytes = 0
             for relative in result.get("artifacts", {}).values():
@@ -1159,12 +1218,20 @@ class TaskManager:
                 try:
                     path.relative_to(job_dir)
                 except ValueError:
-                    return {"type": "failed", "code": "OUTPUT_INVALID"}
+                    return {
+                        "type": "failed",
+                        "code": "OUTPUT_INVALID",
+                        "metrics": sampled_resources,
+                    }
                 if not path.is_file() or path.suffix.lower() != ".pdf" or path.stat().st_size < 8:
-                    return {"type": "failed", "code": "OUTPUT_INVALID"}
+                    return {
+                        "type": "failed",
+                        "code": "OUTPUT_INVALID",
+                        "metrics": sampled_resources,
+                    }
                 total_output_bytes += path.stat().st_size
             if total_output_bytes > self.settings.max_task_output_bytes:
-                return {"type": "failed", "code": "OUTPUT_TOO_LARGE"}
+                return {"type": "failed", "code": "OUTPUT_TOO_LARGE", "metrics": sampled_resources}
         return result
 
     async def _monitor_process(
@@ -1172,6 +1239,10 @@ class TaskManager:
     ) -> None:
         import psutil
 
+        workspace_bytes = 0
+        total_storage_bytes = 0
+        last_workspace_scan = 0.0
+        last_storage_scan = 0.0
         while process.returncode is None:
             await asyncio.sleep(0.5)
             if process.returncode is not None:
@@ -1179,31 +1250,65 @@ class TaskManager:
             try:
                 processes = [psutil.Process(process.pid)]
                 processes.extend(processes[0].children(recursive=True))
-                memory = sum(
-                    child.memory_info().rss
+                live_processes = [
+                    child
                     for child in processes
                     if child.is_running() and child.status() != psutil.STATUS_ZOMBIE
+                ]
+                memory = sum(child.memory_info().rss for child in live_processes)
+                cpu_seconds = sum(
+                    child.cpu_times().user + child.cpu_times().system for child in live_processes
                 )
             except (psutil.Error, OSError):
                 memory = 0
-            workspace = 0
-            try:
-                for path in job_dir.rglob("*"):
-                    if path.is_file() and not path.is_symlink():
-                        workspace += path.stat().st_size
-                        if workspace > self.settings.max_task_workspace_bytes:
-                            break
-            except OSError:
-                workspace = self.settings.max_task_workspace_bytes + 1
-            total_storage = self.storage_bytes(self.settings.max_total_storage_bytes)
+                cpu_seconds = 0.0
+            metrics = self.resource_metrics.setdefault(job_id, {})
+            metrics["worker_tree_cpu_seconds"] = max(
+                float(metrics.get("worker_tree_cpu_seconds", 0)), cpu_seconds
+            )
+            metrics["worker_tree_peak_memory_bytes"] = max(
+                int(metrics.get("worker_tree_peak_memory_bytes", 0)), memory
+            )
+            now = time.monotonic()
+            if now - last_workspace_scan >= 1:
+                workspace_bytes = await asyncio.to_thread(
+                    self._directory_bytes,
+                    job_dir,
+                    self.settings.max_task_workspace_bytes,
+                )
+                last_workspace_scan = now
+                metrics["workspace_peak_bytes"] = max(
+                    int(metrics.get("workspace_peak_bytes", 0)), workspace_bytes
+                )
+            if now - last_storage_scan >= 10:
+                total_storage_bytes = await asyncio.to_thread(
+                    self.storage_bytes, self.settings.max_total_storage_bytes
+                )
+                last_storage_scan = now
+                metrics["total_storage_peak_bytes"] = max(
+                    int(metrics.get("total_storage_peak_bytes", 0)), total_storage_bytes
+                )
             if (
                 memory > self.settings.max_worker_memory_bytes
-                or workspace > self.settings.max_task_workspace_bytes
-                or total_storage > self.settings.max_total_storage_bytes
+                or workspace_bytes > self.settings.max_task_workspace_bytes
+                or total_storage_bytes > self.settings.max_total_storage_bytes
             ):
                 self.resource_failures[job_id] = "WORKER_RESOURCE_LIMIT"
                 await self._terminate(process)
                 return
+
+    @staticmethod
+    def _directory_bytes(root: Path, stop_after: int) -> int:
+        total = 0
+        try:
+            for path in root.rglob("*"):
+                if path.is_file() and not path.is_symlink():
+                    total += path.stat().st_size
+                    if total > stop_after:
+                        return total
+        except OSError:
+            return stop_after + 1
+        return total
 
     def _get_job_any_owner(self, job_id: str) -> dict | None:
         return self.database.get_job_any_owner(job_id)

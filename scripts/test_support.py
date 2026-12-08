@@ -1,16 +1,15 @@
-"""Local-only fixtures for deterministic service and container acceptance tests.
-
-The model returns Chinese-prefixed source text to verify API protocol, budgeting,
-placeholder round-trips, and PDF generation. It does not evaluate translation quality.
-"""
+"""Local-only protocol server and manually reviewed PDF reference specimens."""
 
 import json
 import re
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
 import pymupdf
+
+from scisvc.translation_quality import protect
 
 
 def paper_pdf() -> bytes:
@@ -34,21 +33,116 @@ def paper_pdf() -> bytes:
     return payload
 
 
+def reference_papers() -> list[dict]:
+    fixture = Path(__file__).resolve().parents[1] / "tests" / "fixtures" / "reference_papers.json"
+    return json.loads(fixture.read_text(encoding="utf-8"))["papers"]
+
+
+def reference_paper_pdf(paper: dict) -> bytes:
+    document = pymupdf.open()
+    page = document.new_page(width=612, height=792)
+    page.insert_textbox(
+        (42, 34, 570, 102), paper["title"], fontsize=18, align=pymupdf.TEXT_ALIGN_CENTER
+    )
+    page.insert_textbox(
+        (42, 108, 570, 132),
+        ", ".join(paper["authors"]),
+        fontsize=10,
+        align=pymupdf.TEXT_ALIGN_CENTER,
+    )
+    page.insert_textbox((42, 150, 570, 174), "Abstract", fontsize=12, fontname="hebo")
+    page.insert_textbox((42, 180, 570, 652), paper["abstract"], fontsize=10)
+    footer = pymupdf.Rect(42, 680, 570, 758)
+    page.insert_textbox(
+        footer,
+        f"{paper['publication_line']} Source: {paper['source_url']}",
+        fontsize=7,
+    )
+    page.insert_link({"kind": pymupdf.LINK_URI, "from": footer, "uri": paper["source_url"]})
+    payload = document.tobytes()
+    document.close()
+    return payload
+
+
 class LocalOpenAIModel:
-    """Deterministic protocol fixture; it is deliberately not a translator."""
+    """Local protocol endpoint containing only manually reviewed reference translations."""
 
     _MARKER = re.compile(r"⟪SVC(?:[0-9a-f]+-\d{4}|[a-z]{12})⟫")
+    _REFERENCE_TRANSLATIONS = {
+        "A Bayesian Method for Robust Classification": "一种用于稳健分类的贝叶斯方法",
+        "A Bayesian method": "一种贝叶斯方法",
+        "Abstract": "摘要",
+        (
+            "We study uncertainty in classification and show that it does not establish "
+            "causality in the observed experiment."
+        ): "我们研究分类任务中的不确定性，并表明在所观察的实验中，结果并未确立因果关系。",
+        (
+            "We study uncertainty in image classification and test a two-column layout. "
+            "The method does not establish causality. The observed rate is ⟪M0⟫ at ⟪M1⟫ "
+            "⟪M2⟫. The objective is ⟪M3⟫ and the cited baseline is⟪M4⟫."
+        ): (
+            "我们研究图像分类中的不确定性，并测试双栏排版。该方法并不能证明因果关系。"
+            "观测到的速率为⟪M0⟫，对应时间为⟪M1⟫ ⟪M2⟫。目标函数为⟪M3⟫，"
+            "所比较的基线方法见引文⟪M4⟫。"
+        ),
+        (
+            "Our experiments report ⟪M0⟫ ⟪M1⟫ per sample and ⟪M2⟫observations. The conclusion "
+            "remains uncertain and does not imply a causal effect. We compare the result with "
+            "a calibrated neural network and dataset benchmark."
+        ): (
+            "我们的实验报告每个样本的能量消耗为⟪M0⟫ ⟪M1⟫，并基于⟪M2⟫次观测进行评估。"
+            "结论仍存在不确定性，且这些结果并不意味着存在因果效应。我们将该结果与经过"
+            "校准的神经网络以及数据集基准进行了比较。"
+        ),
+    }
 
     @classmethod
-    def _fixture_translation(cls, source: str) -> str:
-        markers = cls._MARKER.findall(source)
-        suffix = " " + " ".join(markers) if markers else ""
-        plain_length = len(cls._MARKER.sub("", source))
-        target_length = max(8, int(plain_length * 0.25))
-        text = "确定性测试译文。"
-        while len(text) < target_length:
-            text += "语义内容占位。"
-        return text + suffix
+    def _canonical_text(cls, source: str) -> str:
+        index = 0
+
+        def replace_marker(_match):
+            nonlocal index
+            marker = f"⟪M{index}⟫"
+            index += 1
+            return marker
+
+        value = cls._MARKER.sub(replace_marker, source)
+        value = re.sub(r"(?<=\w)-\s*\n\s*(?=\w)", "", value)
+        return re.sub(r"\s+", " ", value).strip()
+
+    def _reference_translation(self, source: str) -> str:
+        if self._MARKER.fullmatch(source.strip()):
+            return source.strip()
+        key = self._canonical_text(source)
+        try:
+            translated = self.reference_translations[key]
+        except KeyError:
+            from scisvc.babeldoc_adapter import _is_legal_notice
+            from scisvc.translation_quality import (
+                has_readable_prose,
+                is_affiliation_line,
+                is_author_line,
+                is_code_fragment,
+            )
+
+            if (
+                is_author_line(source)
+                or is_affiliation_line(source)
+                or is_code_fragment(source)
+                or _is_legal_notice(source)
+                or not has_readable_prose(source)
+            ):
+                return source
+            with self.lock:
+                self.unmatched_sources.append(key)
+            raise ValueError(
+                "No human reference translation is registered for this passage"
+            ) from None
+        for index, marker in enumerate(self._MARKER.findall(source)):
+            translated = translated.replace(f"⟪M{index}⟫", marker)
+        if re.search(r"⟪M\d+⟫", translated):
+            raise ValueError("The human reference map has an unmatched protected marker")
+        return translated
 
     def __init__(
         self,
@@ -56,12 +150,21 @@ class LocalOpenAIModel:
         bind_host: str = "127.0.0.1",
         advertised_host: str | None = None,
         echo_source: bool = False,
+        reference_papers: list[dict] | None = None,
     ):
         self.requests: list[dict] = []
         self.responses: list[str] = []
         self.lock = threading.Lock()
+        self.unmatched_sources: list[str] = []
         self.delay_seconds = delay_seconds
         self.echo_source = echo_source
+        self.reference_translations = dict(self._REFERENCE_TRANSLATIONS)
+        for paper in reference_papers or []:
+            self._register_reference(paper["title"], paper["title_zh"])
+            self._register_reference("Abstract", "摘要")
+            self._register_reference(paper["abstract"], paper["abstract_zh"])
+        self.active_requests = 0
+        self.peak_active_requests = 0
         owner = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -69,35 +172,45 @@ class LocalOpenAIModel:
                 request = json.loads(self.rfile.read(int(self.headers["content-length"])))
                 with owner.lock:
                     owner.requests.append(request)
-                if owner.delay_seconds:
-                    time.sleep(owner.delay_seconds)
-                answer = owner.answer(request)
-                with owner.lock:
-                    owner.responses.append(answer)
-                response = {
-                    "id": f"local-{len(owner.requests)}",
-                    "object": "chat.completion",
-                    "created": 1,
-                    "model": request["model"],
-                    "choices": [
-                        {
-                            "index": 0,
-                            "message": {"role": "assistant", "content": answer},
-                            "finish_reason": "stop",
-                        }
-                    ],
-                    "usage": {
-                        "prompt_tokens": max(1, len(json.dumps(request)) // 4),
-                        "completion_tokens": max(1, len(answer) // 3),
-                        "total_tokens": max(2, len(json.dumps(request)) // 4 + len(answer) // 3),
-                    },
-                }
-                data = json.dumps(response, ensure_ascii=False).encode()
-                self.send_response(200)
-                self.send_header("Content-Type", "application/json")
-                self.send_header("Content-Length", str(len(data)))
-                self.end_headers()
-                self.wfile.write(data)
+                    owner.active_requests += 1
+                    owner.peak_active_requests = max(
+                        owner.peak_active_requests, owner.active_requests
+                    )
+                try:
+                    if owner.delay_seconds:
+                        time.sleep(owner.delay_seconds)
+                    answer = owner.answer(request)
+                    with owner.lock:
+                        owner.responses.append(answer)
+                    response = {
+                        "id": f"local-{len(owner.requests)}",
+                        "object": "chat.completion",
+                        "created": 1,
+                        "model": request["model"],
+                        "choices": [
+                            {
+                                "index": 0,
+                                "message": {"role": "assistant", "content": answer},
+                                "finish_reason": "stop",
+                            }
+                        ],
+                        "usage": {
+                            "prompt_tokens": max(1, len(json.dumps(request)) // 4),
+                            "completion_tokens": max(1, len(answer) // 3),
+                            "total_tokens": max(
+                                2, len(json.dumps(request)) // 4 + len(answer) // 3
+                            ),
+                        },
+                    }
+                    data = json.dumps(response, ensure_ascii=False).encode()
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(data)))
+                    self.end_headers()
+                    self.wfile.write(data)
+                finally:
+                    with owner.lock:
+                        owner.active_requests -= 1
 
             def log_message(self, _format, *_args):
                 return
@@ -108,6 +221,15 @@ class LocalOpenAIModel:
         host = advertised_host or bind_host
         self.base_url = f"http://{host}:{self.server.server_port}/v1"
 
+    def _register_reference(self, source: str, translated: str) -> None:
+        protected, spans = protect(source, "a1b2c3d4e5f60718")
+        template = translated
+        for index, original in enumerate(spans.values()):
+            if original not in template:
+                raise ValueError("A manual reference changed a protected source span")
+            template = template.replace(original, f"⟪M{index}⟫", 1)
+        self.reference_translations[self._canonical_text(protected)] = template
+
     def answer(self, request: dict) -> str:
         messages = request["messages"]
         system = next((m["content"] for m in messages if m["role"] == "system"), "")
@@ -116,8 +238,8 @@ class LocalOpenAIModel:
             source = json.loads(user)
             return json.dumps(
                 {
-                    "title": LocalOpenAIModel._fixture_translation(source["title"]),
-                    "abstract": LocalOpenAIModel._fixture_translation(source["abstract"]),
+                    "title": self._reference_translation(source["title"]),
+                    "abstract": self._reference_translation(source["abstract"]),
                 },
                 ensure_ascii=False,
             )
@@ -141,7 +263,7 @@ class LocalOpenAIModel:
         if "Return ONLY a valid JSON array." in user and "Input Text:" in user:
             return "[]"
         if "## Here is the input:" in user:
-            source = json.loads(user.rsplit("## Here is the input:", 1)[1])
+            source = self._trailing_rows(user)
             return json.dumps(
                 [
                     {
@@ -149,7 +271,7 @@ class LocalOpenAIModel:
                         "output": (
                             "简体中文译文：" + item["input"]
                             if self.echo_source
-                            else self._fixture_translation(item["input"])
+                            else self._reference_translation(item["input"])
                         ),
                     }
                     for item in source
@@ -160,8 +282,23 @@ class LocalOpenAIModel:
             source = user.rsplit("Now translate the following text:\n\n", 1)[1]
             if self.echo_source:
                 return "简体中文译文：" + source
-            return LocalOpenAIModel._fixture_translation(source)
-        return "确定性测试译文。"
+            return self._reference_translation(source)
+        return "受控协议检查响应。"
+
+    @staticmethod
+    def _trailing_rows(prompt: str) -> list[dict]:
+        delimiter = "## Here is the input:"
+        for start in reversed(
+            [match.start() for match in re.finditer(re.escape(delimiter), prompt)]
+        ):
+            candidate = prompt[start + len(delimiter) :].lstrip()
+            try:
+                rows, consumed = json.JSONDecoder().raw_decode(candidate)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(rows, list) and candidate[consumed:].strip() == "":
+                return rows
+        raise ValueError("The request did not end in a paragraph array")
 
     def close(self) -> None:
         self.server.shutdown()

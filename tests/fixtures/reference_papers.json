@@ -1,0 +1,29 @@
+{
+    "notice": "Human-authored reference translations for CC BY 4.0 paper excerpts. Each PDF is a one-page excerpt specimen rebuilt from the cited paper metadata and abstract; it is not an original-page layout or a complete-paper translation.",
+    "papers": [
+        {
+            "paper_id": "icml-2025-x5RQnF7Vw9",
+            "title": "Do Bayesian Neural Networks Actually Behave Like Bayesian Models?",
+            "authors": ["Gábor Pituk", "Vik Shirvaikar", "Tom Rainforth"],
+            "abstract": "We empirically investigate how well popular approximate inference algorithms for Bayesian Neural Networks (BNNs) respect the theoretical properties of Bayesian belief updating. We find strong evidence on synthetic regression and real-world image classification tasks that common BNN algorithms such as variational inference, Laplace approximation, SWAG, and SGLD fail to update in a consistent manner, forget about old data under sequential updates, and violate the predictive coherence properties that would be expected of Bayesian methods. These observed behaviors imply that care should be taken when treating BNNs as true Bayesian models, particularly when using them beyond static prediction settings, such as for active, continual, or transfer learning.",
+            "title_zh": "贝叶斯神经网络真的表现得像贝叶斯模型吗？",
+            "abstract_zh": "本文通过实证研究考察常见的贝叶斯神经网络（BNN）近似推断算法在多大程度上符合贝叶斯信念更新的理论性质。我们在合成回归和真实世界图像分类任务中发现有力证据，表明变分推断、拉普拉斯近似、SWAG 和 SGLD 等常用 BNN 算法未能保持一致更新；在序贯更新过程中，它们会遗忘旧数据，并违背贝叶斯方法理应具备的预测相干性。这些现象表明，将 BNN 视为真正的贝叶斯模型时应保持谨慎，尤其是在静态预测之外将其用于主动学习、持续学习或迁移学习等场景。",
+            "publication_line": "Proceedings of the 42nd International Conference on Machine Learning, PMLR 267, 2025. Copyright 2025 by the author(s). License: CC BY 4.0.",
+            "source_url": "https://proceedings.mlr.press/v267/pituk25a.html",
+            "license": "CC BY 4.0",
+            "license_url": "https://proceedings.mlr.press/pmlr-license-agreement.html"
+        },
+        {
+            "paper_id": "2024.findings-acl.488",
+            "title": "LLMs Beyond English: Scaling the Multilingual Capability of LLMs with Cross-Lingual Feedback",
+            "authors": ["Wen Lai", "Mohsen Mesgar", "Alexander Fraser"],
+            "abstract": "To democratize large language models (LLMs) to most natural languages, it is imperative to make these models capable of understanding and generating texts in many languages, in particular low-resource ones. While recent multilingual LLMs demonstrate remarkable performance in such capabilities, these LLMs still support a limited number of human languages due to the lack of training data for low resource languages. Moreover, these LLMs are not yet aligned with human preference for downstream tasks, which is crucial for the success of LLMs in English. In this paper, we introduce xLLaMA-100 and xBLOOM-100 (collectively xLLMs-100), which scale the multilingual capabilities of LLaMA and BLOOM to 100 languages. To do so, we construct two datasets: a multilingual instruction dataset including 100 languages, which represents the largest language coverage to date, and a cross-lingual human feedback dataset encompassing 30 languages. We perform multilingual instruction tuning on the constructed instruction data and further align the LLMs with human feedback using the DPO algorithm on our cross-lingual human feedback dataset. We evaluate the multilingual understanding and generating capabilities of xLLMs-100 on five multilingual benchmarks. Experimental results show that xLLMs-100 consistently outperforms its peers across the benchmarks by considerable margins, defining a new state-of-the-art multilingual LLM that supports 100 languages.",
+            "title_zh": "跨越英语：基于跨语言反馈拓展大语言模型的多语言能力",
+            "abstract_zh": "为使大型语言模型（LLM）惠及大多数自然语言，让模型能够理解并生成多种语言的文本（尤其是低资源语言）至关重要。尽管近期多语言 LLM 在这些能力上取得了显著进展，但由于低资源语言训练数据不足，它们仍只支持有限种人类语言。此外，这些模型尚未与下游任务中的人类偏好对齐，而这种对齐对 LLM 在英语任务中的成功至关重要。本文提出 xLLaMA-100 和 xBLOOM-100（统称 xLLMs-100），将 LLaMA 和 BLOOM 的多语言能力扩展到 100 种语言。为此，我们构建了两个数据集：涵盖 100 种语言的多语言指令数据集（覆盖语言数量为当时之最），以及涵盖 30 种语言的跨语言人类反馈数据集。我们在构建的指令数据上进行多语言指令微调，并利用跨语言人类反馈数据集上的 DPO 算法进一步对齐模型。我们在五个多语言基准上评估 xLLMs-100 的多语言理解与生成能力。实验结果表明，xLLMs-100 在各项基准上均持续显著优于同类模型，确立了支持 100 种语言的多语言 LLM 的新水平。",
+            "publication_line": "Findings of the Association for Computational Linguistics: ACL 2024. Copyright © 2024 Association for Computational Linguistics. License: CC BY 4.0.",
+            "source_url": "https://aclanthology.org/2024.findings-acl.488/",
+            "license": "CC BY 4.0",
+            "license_url": "https://aclanthology.org/faq/copyright/"
+        }
+    ]
+}

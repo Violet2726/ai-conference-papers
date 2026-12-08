@@ -127,14 +127,12 @@ async def _render(output_dir: Path) -> dict:
         working_dir=work,
         no_dual=False,
         no_mono=False,
-        qps=1,
         use_rich_pbar=False,
         auto_extract_glossary=False,
         save_auto_extracted_glossary=False,
         only_include_translated_page=True,
         pool_max_workers=1,
         term_pool_max_workers=1,
-        disable_same_text_fallback=True,
         custom_system_prompt=ACADEMIC_TRANSLATION_PROMPT,
     )
     started = time.monotonic()
