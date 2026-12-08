@@ -1,0 +1,476 @@
+export function stemSearchWord(word) {
+  if (word.length > 4 && word.endsWith("ies")) return word.slice(0, -3) + "y";
+  if (word.length > 5 && word.endsWith("ing")) return word.slice(0, -3);
+  if (word.length > 4 && word.endsWith("ed")) return word.slice(0, -2);
+  if (word.length > 4 && word.endsWith("es")) return word.slice(0, -2);
+  if (word.length > 3 && word.endsWith("s")) return word.slice(0, -1);
+  return word;
+}
+
+// NFKC and Unicode letter/number boundaries are shared by search and highlighting.
+export function searchTokens(text, withPositions = false) {
+  const original = String(text || "");
+  const normalized = original.normalize("NFKC");
+  let positions;
+  if (withPositions && normalized !== original) {
+    positions = [];
+    const segments = new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(original);
+    for (const part of segments) {
+      const length = part.segment.normalize("NFKC").length;
+      for (let i = 0; i < length; i++) positions.push([part.index, part.index + part.segment.length]);
+    }
+  }
+  return [...normalized.matchAll(/[\p{L}\p{M}\p{N}]+/gu)].map((match) => ({
+    text: match[0].toLowerCase(),
+    start: positions ? positions[match.index][0] : match.index,
+    end: positions ? positions[match.index + match[0].length - 1][1] : match.index + match[0].length,
+  }));
+}
+export function parseSearchQuery(query) {
+  const parts = [];
+  for (const item of query.matchAll(/"([^"]+)"|([^\s"]+)/g)) {
+    const phrase = item[1] !== undefined;
+    const raw = phrase ? item[1] : item[2];
+    const words = searchTokens(raw).map((token) => token.text);
+    if (!words.length) continue;
+    if (phrase) parts.push({ phrase: true, words, stems: words.map(stemSearchWord) });
+    else words.forEach((word, index) => {
+      const prefix = raw.endsWith("*") && index === words.length - 1;
+      parts.push({ phrase: false, text: prefix ? word : stemSearchWord(word), prefix });
+    });
+  }
+  return parts;
+}
+export function queryHasNoSearchTerms(query) {
+  return String(query || "").trim().length > 0 && parseSearchQuery(query).length === 0;
+}
+// The corpus is English-only, so a query containing CJK characters can never
+// match a title or abstract token-for-token; the empty state explains that
+// instead of leaving the user at a bare zero.
+export function queryHasCjk(query) {
+  return /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(String(query || ""));
+}
+// Translate a Chinese query into an English one using only the known topic
+// labels (home page chips: Chinese label -> English query). The query is
+// split with Intl.Segmenter at word granularity; a label may span several
+// Segmenter words ("扩散模型" segments as "扩散" + "模型"), so adjacent CJK
+// words are tried longest-match first. Non-CJK words (English, years) pass
+// through as typed, whitespace and punctuation are dropped. Returns the
+// composed English query, or null when any CJK word has no known
+// translation — inventing one would send the user to results for words they
+// never asked about. Lives here (not search.js) so the node regression test
+// can import it without a DOM, like queryHasCjk.
+export function translateCjkQuery(query, translations) {
+  const text = String(query || "");
+  if (!queryHasCjk(text)) return null;
+  const segments = [...new Intl.Segmenter(undefined, { granularity: "word" }).segment(text)];
+  const out = [];
+  let i = 0;
+  while (i < segments.length) {
+    const segment = segments[i].segment;
+    if (!queryHasCjk(segment)) {
+      if (/[\p{L}\p{N}]/u.test(segment)) out.push(segment);
+      i++;
+      continue;
+    }
+    let matched = null;
+    let end = i;
+    for (let j = i; j < segments.length && queryHasCjk(segments[j].segment); j++) {
+      const joined = segments.slice(i, j + 1).map((part) => part.segment).join("");
+      const hit = translations.get(joined);
+      if (hit) { matched = hit; end = j; }
+    }
+    if (!matched) return null;
+    out.push(matched);
+    i = end + 1;
+  }
+  return out.length ? out.join(" ") : null;
+}
+// A failed shard is only a stale-directory problem when the fresh directory
+// no longer lists it, or lists it under a different content hash. When the
+// fresh directory is identical for the failed editions, the file is simply
+// missing from the current deployment, and re-fetching the same
+// content-addressed URL cannot help. Lives here (not catalog.js) so the node
+// regression test can import it without a DOM, like queryHasCjk.
+export function failedEntriesChanged(freshEntries, currentByKey, failedKeys) {
+  const freshByKey = new Map(freshEntries.map((entry) => [entry.key, entry]));
+  return failedKeys.some((key) => {
+    const fresh = freshByKey.get(key);
+    const current = currentByKey.get(key);
+    return !fresh || !current || fresh.hash !== current.hash;
+  });
+}
+// A fresh directory differs from the current one when an edition was added
+// or removed, or when any edition's content hash moved. The revision alone
+// does not catch a rebuild that kept it, and a revision bump with identical
+// entries needs no reload. Lives here (not catalog.js) so the node
+// regression test can import it without a DOM, like failedEntriesChanged.
+export function manifestEntriesChanged(freshEntries, currentByKey) {
+  const freshByKey = new Map(freshEntries.map((entry) => [entry.key, entry]));
+  if (freshByKey.size !== currentByKey.size) return true;
+  for (const [key, fresh] of freshByKey) {
+    const current = currentByKey.get(key);
+    if (!current || fresh.hash !== current.hash) return true;
+  }
+  return false;
+}
+// Which already-loaded editions does a fresh directory invalidate: an
+// edition whose entry vanished, or whose content hash moved. Unchanged
+// editions keep their in-memory papers; only these must be evicted before
+// any new load, or results would mix two index revisions under one
+// freshness line and one export stamp. Lives here (not catalog.js) so the
+// node regression test can import it without a DOM, like
+// manifestEntriesChanged.
+export function staleLoadedKeys(loadedKeys, freshEntries, currentByKey) {
+  const freshByKey = new Map(freshEntries.map((entry) => [entry.key, entry]));
+  return [...loadedKeys].filter((key) => {
+    const fresh = freshByKey.get(key);
+    const current = currentByKey.get(key);
+    return !fresh || !current || fresh.hash !== current.hash;
+  });
+}
+function matchTokenPart(tokens, stems, part) {
+  if (part.phrase) {
+    // A phrase can only match a field containing every phrase word, and
+    // the stem set answers that in O(words): the positional scan below
+    // runs only for records that can actually match. The scan stays
+    // authoritative — stemming is lossy, so a stem hit never proves a
+    // phrase match (e.g. singular "sphere" stems like plural "spheres").
+    // Without this, a quoted phrase scanned every token of all 97k
+    // records (~1.4 s in Firefox) while ordinary terms are Set lookups.
+    if (!part.stems.every((word) => stems.has(word))) return false;
+    return tokens.some((_, i) => part.words.every((word, offset) => tokens[i + offset] === word));
+  }
+  return part.prefix && tokens.some((word) => word.startsWith(part.text));
+}
+function matchStem(stems, part) {
+  return stems.has(part.text);
+}
+// Query matching and cold-start range inference share this ID grammar.
+// The venue slug is lowercase by construction (manifest paths are
+// [a-z0-9]+), so only it is case-folded: a pasted "NEURIPS-2026-..." is the
+// same paper. The trailing segment keeps its case — OpenReview-style
+// suffixes are case-sensitive, so lowercasing it would merge distinct IDs.
+export function parsePaperId(value) {
+  const match = /^([a-z0-9]+)-(\d{4})-([A-Za-z0-9_-][A-Za-z0-9._-]*)$/i.exec(String(value || "").trim());
+  if (!match) return null;
+  const slug = match[1].toLowerCase();
+  return { slug, year: match[2], id: slug + "-" + match[2] + "-" + match[3] };
+}
+function exactIdentifier(query, records) {
+  const value = String(query || "").trim();
+  if (!value) return null;
+  const parsed = parsePaperId(value);
+  if (parsed) return { kind: "id", value: parsed.id };
+  const doi = value.match(/^(?:https?:\/\/doi\.org\/)?(10\.\d{4,9}\/\S+)$/i);
+  if (doi) {
+    try { return { kind: "doi", value: decodeURIComponent(doi[1]).toLowerCase() }; }
+    catch { return { kind: "doi", value: doi[1].toLowerCase() }; }
+  }
+  try {
+    const url = new URL(value);
+    if (url.hostname.toLowerCase() === "doi.org") return { kind: "doi", value: decodeURIComponent(url.pathname.slice(1)).toLowerCase() };
+    if (url.hostname.toLowerCase() === "openreview.net" &&
+        ["/forum", "/pdf"].some((path) => url.pathname.startsWith(path))) {
+      const id = url.searchParams.get("id");
+      if (id) return { kind: "openreview", value: id };
+    }
+  } catch { /* plain search terms are parsed below */ }
+  for (const { paper } of records) if (paper.openreview_id === value) return { kind: "openreview", value };
+  return null;
+}
+function matchesIdentifier(paper, identity) {
+  if (!identity) return false;
+  if (identity.kind === "id") return paper.id === identity.value;
+  if (identity.kind === "doi") return String(paper.doi || "").toLowerCase() === identity.value;
+  return paper.openreview_id === identity.value;
+}
+
+// Relevance weights: how much one query-term match in each field is worth.
+// A title match outweighs a topic match, which outweighs an abstract match;
+// an author match counts as much as a topic match. load() builds each
+// record's `fields` array from SEARCH_FIELDS in this order, so the two stay
+// in step — no positional array of bare numbers. Lives here (not inside
+// createCorpus) so the node regression test can import it without a DOM,
+// like queryHasCjk.
+export const SEARCH_FIELDS = ["title", "abstract", "topic"];
+export const FIELD_WEIGHTS = { title: 6, abstract: 1, topic: 2 };
+export const AUTHOR_WEIGHT = 2;
+
+// Scores one record against the parsed query parts: each part contributes
+// its field weight (or the author weight) once per field it matches in,
+// however often the term occurs there. In "any" mode a record matching at
+// least one part scores by how many parts matched first, then by weight;
+// otherwise every part must match, or the record scores -1 (no match).
+export function scorePaper(record, parts, any) {
+  const scores = new Array(parts.length).fill(0);
+  const fields = record.fields;
+  for (let field = 0; field < SEARCH_FIELDS.length; field++) {
+    const fieldTokens = fields[field];
+    for (let i = 0; i < parts.length; i++) {
+      const part = parts[i];
+      const matches = part.phrase || part.prefix ? matchTokenPart(fieldTokens, record.stems[field], part) : matchStem(record.stems[field], part);
+      if (matches) scores[i] += FIELD_WEIGHTS[SEARCH_FIELDS[field]];
+    }
+  }
+  const authorMatches = (part) => part.phrase || part.prefix
+    ? record.authorTokens.some((tokens) => matchTokenPart(tokens, record.authorStems, part))
+    : record.authorStems.has(part.text);
+  for (let i = 0; i < parts.length; i++) if (authorMatches(parts[i])) scores[i] += AUTHOR_WEIGHT;
+  if (any) {
+    const matched = scores.filter((score) => score > 0);
+    return matched.length ? matched.length * 1000 + matched.reduce((total, score) => total + score, 0) : -1;
+  }
+  return scores.includes(0) ? -1 : scores.reduce((total, score) => total + score, 0);
+}
+
+/* Search and loading run in a worker. The same engine can run in-page if a
+   browser or embedding policy disables workers. */
+export function createCorpus() {
+  const papers = new Map();
+  const shards = new Set();
+  const facets = Object.fromEntries(["venue", "year", "presentation", "track", "topic"].map((key) => [key, new Map()]));
+  const counts = {};
+  const byShard = {};
+  const collator = new Intl.Collator();
+  let revision = 0;
+  let cached;
+  const exportSnapshots = new Map();
+  let exportSequence = 0;
+
+  function collect(filters, keys) {
+    const identity = exactIdentifier(filters.q, papers.values());
+    const parts = identity ? [] : parseSearchQuery(filters.q);
+    if (!identity && queryHasNoSearchTerms(filters.q)) return [];
+    const author = filters.author.normalize("NFKC").toLowerCase();
+    const scope = keys ? new Set(keys) : null;
+    const rows = [];
+    for (const record of papers.values()) {
+      const { paper, fields, key } = record;
+      if (scope && !scope.has(key)) continue;
+      if (filters.venue && filters.venue !== paper.venue) continue;
+      if (filters.year && filters.year !== String(paper.year)) continue;
+      if (filters.track && filters.track !== paper.track) continue;
+      if (filters.topic && filters.topic !== paper.topic) continue;
+      if (filters.presentation && filters.presentation !== paper.presentation) continue;
+      if (author && !paper.authors.some((name) => name.normalize("NFKC").toLowerCase().includes(author))) continue;
+      if (identity && !matchesIdentifier(paper, identity)) continue;
+      const score = identity ? 1000000 : parts.length ? scorePaper(record, parts, filters.any) : 0;
+      if (score >= 0) rows.push({ paper, score });
+    }
+    return rows;
+  }
+
+  function findResults(filters, keys) {
+    const key = JSON.stringify([revision, keys, filters]);
+    if (cached?.key === key) return cached.rows;
+    const rows = collect(filters, keys);
+    const title = (a, b) => collator.compare(a.paper.title, b.paper.title) ||
+      (a.paper.id < b.paper.id ? -1 : a.paper.id > b.paper.id ? 1 : 0);
+    const newest = (a, b) => b.paper.year - a.paper.year || title(a, b);
+    switch (filters.sort) {
+      case "title": rows.sort(title); break;
+      case "year-desc": rows.sort(newest); break;
+      case "year-asc": rows.sort((a, b) => a.paper.year - b.paper.year || title(a, b)); break;
+      default: rows.sort((a, b) => b.score - a.score || newest(a, b));
+    }
+    cached = { key, rows };
+    return rows;
+  }
+
+  async function load({ key, hash, count, venue, year }) {
+    if (shards.has(key)) return getStats();
+    let response;
+    try { response = await fetch(new URL("../assets/data/" + key + "." + hash + ".json.gz", import.meta.url), { cache: "default" }); }
+    catch { throw new Error("网络连接中断，论文下载失败"); }
+    if (!response.ok) {
+      // Carry the HTTP status on the error so callers can tell a removed
+      // shard (404) from any other failure without guessing from the wording.
+      const error = new Error("下载失败（HTTP " + response.status + "）");
+      error.status = response.status;
+      throw error;
+    }
+    let buffer;
+    try { buffer = await response.arrayBuffer(); }
+    catch { throw new Error("下载中断，未收到完整论文数据"); }
+    const bytes = new Uint8Array(buffer);
+    let text;
+    if (bytes[0] === 0x1f && bytes[1] === 0x8b) {
+      if (typeof DecompressionStream === "undefined") throw new Error("当前浏览器无法解压 gzip，请更新浏览器后重试");
+      try {
+        text = await new Response(new Blob([buffer]).stream().pipeThrough(new DecompressionStream("gzip"))).text();
+      } catch {
+        throw new Error("论文数据解压失败");
+      }
+    } else {
+      text = new TextDecoder().decode(bytes);
+    }
+    let rows;
+    try { rows = JSON.parse(text); } catch { throw new Error("无法解析论文数据"); }
+    if (!Array.isArray(rows) || rows.length !== count) throw new Error("论文篇数与目录不一致");
+    const records = [];
+    for (let i = 0; i < rows.length; i++) {
+      if (i && i % 1000 === 0 && typeof document !== "undefined") await new Promise((resolve) => setTimeout(resolve, 0));
+      const row = rows[i];
+      if (!Array.isArray(row) || row.length !== 13) throw new Error("论文记录格式不完整");
+      const [id, rowVenue, rowYear, title, authors, abstract, track, topic, presentation, url, pdf_url, doi, openreview_id] = row;
+      const idPrefix = key.replace("/", "-") + "-";
+      if (typeof id !== "string" || !id.startsWith(idPrefix) || rowVenue !== venue || rowYear !== year ||
+          typeof title !== "string" || !title.trim() || !Array.isArray(authors) || authors.some((name) => typeof name !== "string") ||
+          row.slice(5).some((value) => value !== null && typeof value !== "string")) {
+        throw new Error("论文记录与目录不一致");
+      }
+      const paper = { id, venue, year, title, authors, abstract, track, topic, presentation, url, pdf_url, doi, openreview_id };
+      // Keep author phrase boundaries while sharing one ordinary-term stem
+      // set, so matching stays bounded by fields rather than author count.
+      const fields = SEARCH_FIELDS.map((field) => searchTokens(paper[field] || "").map((token) => token.text));
+      const authorTokens = authors.map((author) => searchTokens(author).map((token) => token.text));
+      const authorStems = new Set(authorTokens.flat().map(stemSearchWord));
+      records.push({ key, paper, fields, stems: fields.map((field) => new Set(field.map(stemSearchWord))), authorTokens, authorStems });
+    }
+    if (shards.has(key)) return getStats();
+    const ids = new Set();
+    for (const record of records) {
+      if (ids.has(record.paper.id) || papers.has(record.paper.id)) {
+        throw new Error("论文 ID 重复，未载入该届数据");
+      }
+      ids.add(record.paper.id);
+    }
+    const shardFacets = Object.fromEntries(Object.keys(facets).map((field) => [field, new Map()]));
+    counts[key] = 0;
+    for (const record of records) {
+      const paper = record.paper;
+      if (papers.has(paper.id)) continue;
+      papers.set(paper.id, record);
+      counts[key]++;
+      for (const [field, counts] of Object.entries(facets)) {
+        if (!paper[field]) continue;
+        const value = String(paper[field]);
+        counts.set(value, (counts.get(value) || 0) + 1);
+        const local = shardFacets[field];
+        local.set(value, (local.get(value) || 0) + 1);
+      }
+    }
+    byShard[key] = facetValues(shardFacets);
+    shards.add(key);
+    revision++;
+    cached = null;
+    return getStats();
+  }
+
+  // Drop one loaded edition: its papers, facet counts and per-shard stats
+  // all go, and the search cache is invalidated. Loading the same key again
+  // afterwards fetches the current content-addressed file, so this is the
+  // only way to move a loaded edition to a new directory revision — load()
+  // is a no-op for a key already in shards. A key that is not loaded is a
+  // no-op, not an error.
+  function unload(key) {
+    if (!shards.has(key)) return getStats();
+    for (const [id, record] of papers) {
+      if (record.key !== key) continue;
+      papers.delete(id);
+      for (const [field, facetCounts] of Object.entries(facets)) {
+        const value = record.paper[field];
+        if (!value) continue;
+        const text = String(value);
+        const next = (facetCounts.get(text) || 0) - 1;
+        if (next <= 0) facetCounts.delete(text);
+        else facetCounts.set(text, next);
+      }
+    }
+    delete counts[key];
+    delete byShard[key];
+    shards.delete(key);
+    revision++;
+    cached = null;
+    return getStats();
+  }
+
+  function getStats() {
+    return { total: papers.size, facets: facetValues(facets), counts, byShard };
+  }
+  function facetValues(source) {
+    return Object.fromEntries(Object.entries(source).map(([key, values]) => [key, [...values]]));
+  }
+
+  function detail(id, filters, keys, adjacent, savedPaper) {
+    // A deep link or pasted ID may carry an uppercase venue slug; the
+    // canonical form is what the corpus keys on, so fold it here and every
+    // caller — reader, hash sync, fixture bridge — gets the same paper.
+    id = parsePaperId(id)?.id || id;
+    const paper = papers.get(id)?.paper || savedPaper;
+    if (!paper) return {};
+    let position = -1;
+    let length = 0;
+    let previous, next;
+    if (adjacent) {
+      position = adjacent.indexOf(id);
+      length = adjacent.length;
+      if (position >= 0) {
+        previous = adjacent[position - 1];
+        next = adjacent[position + 1];
+      }
+    } else {
+      const rows = findResults(filters, keys);
+      position = rows.findIndex((row) => row.paper.id === id);
+      length = rows.length;
+      if (position >= 0) {
+        previous = rows[position - 1]?.paper.id;
+        next = rows[position + 1]?.paper.id;
+      }
+    }
+    const related = { venueTrack: [], author: [], topic: [] };
+    const authors = new Set(paper.authors);
+    for (const { paper: candidate } of papers.values()) {
+      if (candidate.id === id) continue;
+      if (related.venueTrack.length < 5 && candidate.venue === paper.venue && candidate.track && candidate.track === paper.track) related.venueTrack.push(candidate);
+      if (related.author.length < 5 && candidate.authors.some((author) => authors.has(author))) related.author.push(candidate);
+      if (related.topic.length < 5 && candidate.topic && candidate.topic === paper.topic) related.topic.push(candidate);
+      if (Object.values(related).every((list) => list.length >= 5)) break;
+    }
+    return { paper, position, length, previous, next, related };
+  }
+
+  return async function run(action, payload) {
+    switch (action) {
+      case "load": return load(payload);
+      case "unload": return unload(payload.key);
+      case "search": {
+        const { filters, keys, page, per } = payload;
+        const rows = findResults(filters, keys);
+        const current = Math.max(1, Math.min(page, Math.ceil(rows.length / per)));
+        const start = (current - 1) * per;
+        return { page: current, total: rows.length, papers: rows.slice(start, start + per).map((row) => row.paper) };
+      }
+      case "count": return collect(payload.filters, payload.keys).length;
+      case "paper": return papers.get(parsePaperId(payload.id)?.id || payload.id)?.paper || null;
+      case "detail": return detail(payload.id, payload.filters, payload.keys, payload.adjacent, payload.savedPaper);
+      case "export-start":
+      {
+        const id = ++exportSequence;
+        const papers = findResults(payload.filters, payload.keys).map((row) => row.paper);
+        exportSnapshots.set(id, papers);
+        return { id, count: papers.length };
+      }
+      case "export-batch":
+      {
+        const papers = exportSnapshots.get(payload.id);
+        if (!papers) throw new Error("导出已取消，请重新开始");
+        return papers.slice(payload.offset, payload.offset + payload.size);
+      }
+      case "export-end":
+        exportSnapshots.delete(payload.id);
+        return null;
+      default: throw new Error("无法完成论文请求");
+    }
+  };
+}
+
+if (typeof WorkerGlobalScope !== "undefined" && self instanceof WorkerGlobalScope) {
+  const run = createCorpus();
+  self.addEventListener("message", async ({ data: { id, action, payload } }) => {
+    try { self.postMessage({ id, value: await run(action, payload) }); }
+    catch (error) { self.postMessage({ id, error: { message: error.message, status: error.status ?? null } }); }
+  });
+  self.postMessage({ ready: true });
+}

@@ -1,0 +1,121 @@
+export const $ = (selector, root = document) => root.querySelector(selector);
+export const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
+export const fmt = (number) => Number(number).toLocaleString("en-US");
+// Download sizes are the gzip-compressed shard bytes the browser actually
+// fetches, not the uncompressed JSON size. One decimal, trailing ".0" trimmed.
+export const formatBytes = (bytes) => {
+  if (!Number.isSafeInteger(bytes) || bytes < 0) return "";
+  if (bytes < 1024) return `${bytes} B`;
+  const units = ["KB", "MB", "GB", "TB"];
+  let value = bytes;
+  let unit = -1;
+  do { value /= 1024; unit++; } while (value >= 1024 && unit < units.length - 1);
+  return `${value.toFixed(1).replace(/\.0$/, "")} ${units[unit]}`;
+};
+export const icon = (name, small = false) => `<svg class="icon${small ? " icon-sm" : ""}" aria-hidden="true"><use href="assets/icons.svg#${name}"/></svg>`;
+export const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+export const narrow = matchMedia("(max-width: 58rem)");
+export const plainClick = (event) => event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
+
+export function makeButton(text, callback, className = "btn") {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = className;
+  button.textContent = text;
+  button.onclick = callback;
+  return button;
+}
+
+export const dialogOrigins = new Map();
+let toastTimer;
+
+// Short correlation id shown in small muted text when a search fails, so a
+// user reporting the failure can name it. Time plus randomness: two failures
+// in the same millisecond still differ.
+export function newRequestId() {
+  return `ACP-${Date.now().toString(36).toUpperCase()}${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
+}
+
+export function announce(message, kind = "") {
+  const toast = $("#toast");
+  const open = [...dialogOrigins.keys()].findLast((dialog) => dialog.open);
+  (open || document.body).append(toast);
+  clearTimeout(toastTimer);
+  toast.className = kind ? "toast " + kind : "toast";
+  toast.textContent = message;
+  toastTimer = setTimeout(() => { toast.textContent = ""; }, 3800);
+}
+
+export function openDialog(dialog, origin = document.activeElement) {
+  if (dialog.open) return;
+  dialogOrigins.set(dialog, origin);
+  dialog.showModal();
+  document.body.classList.add("dialog-open");
+}
+
+// Return focus to the element that opened the dialog, unless the user has
+// already moved focus somewhere deliberate in the meantime (a focus that
+// is not the body, the main landmark, the dialog itself or a disabled
+// control counts as deliberate). Two frames let history traversal and
+// browser fragment-focus behavior settle before applying the fallback.
+export function restoreDialogFocus(dialog, origin, getView) {
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    if (dialogOrigins.size) return;
+    const current = document.activeElement;
+    if (current && current !== document.body && current !== $("#main") && current !== origin && !current.matches?.(":disabled") && !dialog.contains(current)) return;
+    if (origin?.isConnected && origin.getClientRects().length && !origin.disabled) origin.focus({ preventScroll: true });
+    else $(`#${getView()}-title`)?.focus({ preventScroll: true });
+  }));
+}
+
+export function installDialogControls(getView) {
+  $$("dialog").forEach((dialog) => {
+    let outside = false;
+    dialog.addEventListener("pointerdown", (event) => {
+      outside = event.target === dialog && !event.composedPath().some((element) => element.parentNode === dialog);
+      if (outside) {
+        const rect = dialog.getBoundingClientRect();
+        outside = event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom;
+      }
+    });
+    dialog.addEventListener("click", (event) => {
+      if (event.target.closest("[data-close]")?.closest("dialog") === dialog || (event.target === dialog && outside)) dialog.close();
+      outside = false;
+    });
+    dialog.addEventListener("close", () => {
+      if (dialog.open) return;
+      const origin = dialogOrigins.get(dialog);
+      dialogOrigins.delete(dialog);
+      document.body.classList.toggle("dialog-open", dialogOrigins.size > 0);
+      const toast = $("#toast");
+      if (toast.parentElement === dialog) {
+        toast.textContent = "";
+        document.body.append(toast);
+      }
+      const focus = document.activeElement;
+      const nativeFallback = focus === $("#main") || focus === dialog || focus?.matches(":disabled");
+      if (dialog.dataset.deferFocusRestore === "true") return;
+      if (focus && focus !== document.body && !nativeFallback && focus !== origin && !dialog.contains(focus)) return;
+      restoreDialogFocus(dialog, origin, getView);
+    });
+  });
+}
+
+export function scrollToView(element) {
+  element.scrollIntoView({ block: "start", behavior: reducedMotion.matches ? "instant" : "smooth" });
+}
+
+export function enableLocalScroll(root) {
+  for (const formula of $$(".katex", root)) {
+    // A formula is a Tab stop only when it can actually be scrolled with
+    // the keyboard: its own overflow-x must allow scrolling (expanded
+    // abstract, reader, compare table) and its content must overflow.
+    // A formula in a collapsed abstract is clipped by the abstract and
+    // cannot be scrolled, so giving it a Tab stop only strands focus.
+    const overflowX = getComputedStyle(formula).overflowX;
+    const scrollable = (overflowX === "auto" || overflowX === "scroll") &&
+      formula.clientWidth && formula.scrollWidth > formula.clientWidth + 1;
+    if (!formula.closest("a") && scrollable) formula.tabIndex = 0;
+    else formula.removeAttribute("tabindex");
+  }
+}

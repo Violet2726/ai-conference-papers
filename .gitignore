@@ -1,0 +1,16 @@
+assets/data/
+assets/manifest.json
+assets/.update-*/
+assets/.update.lock
+assets/.sync.lock
+# Local developer and Python test files.
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+.DS_Store
+Thumbs.db
+# Review screenshots written by `check_frontend --full`; never committed.
+docs/screenshots/

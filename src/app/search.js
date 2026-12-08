@@ -1,0 +1,617 @@
+import { queryHasCjk, queryHasNoSearchTerms, translateCjkQuery } from "../corpus.js";
+import { escapeHTML as esc, indexFreshnessText } from "../paper-format.js";
+import { displayCategoryValue } from "./paper-sources.js";
+import { $, $$, announce, enableLocalScroll, fmt, icon, makeButton, narrow, newRequestId, scrollToView } from "./ui.js";
+
+export const state = { q: "", venue: "", year: "", track: "", topic: "", presentation: "", author: "", any: false, sort: "relevance", page: 1, per: 20 };
+export const sortOptions = Object.freeze(["relevance", "year-desc", "year-asc", "title"]);
+
+export function createSearch({
+  catalog, corpus, filters, filterKeys, sortOptions, queryField,
+  getView, setView, getPreview, setPreview, stateUrl, syncUrl, takeFilters,
+  syncFilterControls, updateFilter, clearFilters, store, renderCard, isCorpusInstanceFailed,
+  closeResultsMenu, renderLoadState, updateCatalogView,
+}) {
+  const { keys, readArray, writeArray } = store;
+  let pendingRecent = "";
+  function queryState() { return { q: state.q, ...takeFilters(), sort: state.sort }; }
+let searchVersion = 0, keyboardIndex = -1;
+let lastPage = { page: 1, total: 0, papers: [], q: "" };
+let successfulSearch = null;
+let lastRendered = "";
+let pendingPage, requestingPage = false;
+function queueSearch(capture) {
+  return new Promise((resolve, reject) => {
+    pendingPage?.resolve(null);
+    pendingPage = { capture, resolve, reject };
+    runLatestSearch();
+  });
+}
+async function runLatestSearch() {
+  if (requestingPage) return;
+  requestingPage = true;
+  while (pendingPage) {
+    const { capture, resolve, reject } = pendingPage;
+    pendingPage = null;
+    try { resolve(await corpus("search", capture)); }
+    catch (error) { reject(error); }
+  }
+  requestingPage = false;
+}
+function renderFilterTokens() {
+  const root = $("#active-chips");
+  const queryChip = queryField.value === state.q ? "" : state.q;
+  const conditions = [["q", queryChip, "关键词"], ...filterKeys.map((key) => [key, state[key], filters[key]]), ["any", state.any ? "任一词" : "", "匹配"]];
+  const active = conditions.filter(([, value]) => value);
+  $("#filter-count").textContent = active.filter(([key]) => key !== "q").length;
+  $("#filter-count").hidden = !Number($("#filter-count").textContent);
+  root.hidden = !active.length;
+  root.innerHTML = active.map(([key, value, label]) => `<button class="filter-token" type="button" data-remove-filter="${key}" aria-label="移除${label}：${esc(displayCategoryValue(value))}"><span>${label} · ${esc(displayCategoryValue(value))}</span>${icon("close", true)}</button>`).join("");
+}
+$("#active-chips").onclick = (event) => {
+  const button = event.target.closest("[data-remove-filter]");
+  if (!button) return;
+  const key = button.dataset.removeFilter;
+  if (key === "q") {
+    selectQuery("");
+    submitQuery("");
+  } else {
+    updateFilter(key, key === "any" ? false : "");
+  }
+  $("#active-chips").querySelector("button")?.focus({ preventScroll: true });
+  if ($("#active-chips").hidden) queryField.focus({ preventScroll: true });
+};
+function clearSearchSnapshot(message) {
+  successfulSearch = null;
+  failedSearchCapture = null;
+  staleSearch = null;
+  lastPage = { page: 1, total: 0, papers: [], q: state.q };
+  lastRendered = "";
+  $("#results").replaceChildren();
+  $("#results").removeAttribute("aria-busy");
+  $("#result-count").textContent = message;
+  $("#result-count").removeAttribute("aria-label");
+  $("#result-stale").hidden = true;
+  $("#result-freshness").hidden = true;
+  $("#result-request-id").hidden = true;
+  $("#retry-search").hidden = true;
+  $("#search-skeleton").hidden = true;
+  $("#pager-top").hidden = $("#pager-bottom").hidden = true;
+  $("#export-results-btn").disabled = true;
+}
+// Each phase of a search request owns one helper, so requestSearch itself
+// only sequences them: guards -> capture -> pending -> result/failure -> finish.
+function passesSearchGuards() {
+  if (queryHasNoSearchTerms(state.q)) {
+    clearSearchSnapshot("请输入可检索的文字或数字。");
+    if (!catalog.scopedCount()) $("#start-description").textContent = "请输入可检索的文字或数字。";
+    return false;
+  }
+  const invalidFilter = catalog.manifest ? catalog.unavailableRangeFilter() : null;
+  if (invalidFilter) {
+    clearSearchSnapshot(`${invalidFilter.label} 未收录于当前目录。请在检索范围中选择可用会议年份。`);
+    return false;
+  }
+  if (!catalog.scopedCount()) {
+    renderLoadState();
+    successfulSearch = null;
+    lastPage = { page: 1, total: 0, papers: [], q: state.q };
+    lastRendered = "";
+    staleSearch = null;
+    $("#result-stale").hidden = true;
+    $("#result-freshness").hidden = true;
+    $("#result-request-id").hidden = true;
+    $("#results").replaceChildren();
+    $("#results").removeAttribute("aria-busy");
+    $("#export-results-btn").disabled = true;
+    $("#search-skeleton").hidden = true;
+    $("#result-count").removeAttribute("aria-label");
+    const missing = catalog.unavailableScopeKeys();
+    if (missing.length) {
+      $("#result-count").textContent = `${missing.map(catalog.rangeKeyLabel).join("、")} 未收录于当前目录。请在检索范围中选择可用会议年份。`;
+    }
+    return false;
+  }
+  return true;
+}
+function prepareSearchCapture() {
+  const scopeKeys = catalog.searchScopeKeys();
+  const capture = { filters: queryState(), keys: scopeKeys.filter((key) => catalog.loaded.has(key)), scopeKeys, page: state.page, per: state.per };
+  const changed = !successfulSearch || JSON.stringify([capture.filters, capture.keys, capture.scopeKeys, capture.page, capture.per]) !== JSON.stringify([successfulSearch.filters, successfulSearch.keys, successfulSearch.scopeKeys, successfulSearch.page, successfulSearch.per]);
+  if (changed) {
+    const prior = staleSearch || successfulSearch;
+    const sameView = prior && JSON.stringify([capture.filters, capture.page, capture.per]) === JSON.stringify([prior.filters, prior.page, prior.per]);
+    const expandedRange = sameView && prior.keys.length < capture.keys.length && prior.keys.every((key) => capture.keys.includes(key));
+    if (expandedRange) staleSearch = { filters: prior.filters, keys: prior.keys, scopeKeys: prior.scopeKeys, page: prior.page, per: prior.per };
+    else staleSearch = null;
+    successfulSearch = null;
+    if (staleSearch) {
+      $("#result-count").textContent = "正在扩大检索范围…";
+      $("#result-count").removeAttribute("aria-label");
+      $("#result-stale").textContent = `仍显示 ${staleSearch.keys.map((key) => catalog.shardLabel(catalog.byKey.get(key))).join("、")} 的 ${fmt(lastPage.total)} 篇结果；其余届次正在加载。`;
+      $("#result-stale").hidden = false;
+      $$("#pager-top button, #pager-bottom button").forEach((button) => { button.disabled = true; });
+    } else {
+      lastPage = { page: 1, total: 0, papers: [], q: capture.filters.q };
+      lastRendered = "";
+      $("#results").replaceChildren();
+      $("#pager-top").hidden = $("#pager-bottom").hidden = true;
+      $("#result-count").textContent = "正在检索…";
+      $("#result-count").removeAttribute("aria-label");
+      $("#result-stale").hidden = true;
+    }
+  }
+  return capture;
+}
+function showSearchPending(version) {
+  // The freshness line is index metadata, known as soon as the manifest
+  // loads — render it when the search starts, not when it succeeds.
+  // Otherwise it appears with the results and wraps .result-controls onto
+  // a second line, shifting the skeleton rows down by one control row.
+  renderFreshness();
+  $("#retry-search").hidden = true;
+  $("#result-request-id").hidden = true;
+  $("#results").setAttribute("aria-busy", "true");
+  $("#export-results-btn").disabled = true;
+  return setTimeout(() => {
+    if (version !== searchVersion) return;
+    $("#search-skeleton").hidden = !!lastPage.papers.length || !!$("#results").childElementCount;
+  }, 220);
+}
+function renderFreshness() {
+  const element = $("#result-freshness");
+  element.textContent = indexFreshnessText(catalog.manifest?.updated, catalog.manifest?.revision);
+  element.hidden = !element.textContent;
+}
+function applySearchResult(result, capture, version, previousResult, preserveFocus) {
+  if (!result || version !== searchVersion) return false;
+  if (!catalog.batch && result.page !== state.page) {
+    state.page = result.page;
+    syncUrl("replace");
+  }
+  lastPage = { ...result, q: capture.filters.q };
+  successfulSearch = { ...capture, page: result.page };
+  failedSearchCapture = null;
+  staleSearch = null;
+  $("#result-stale").hidden = true;
+  $("#result-request-id").hidden = true;
+  $("#result-count").textContent = "";
+  $("#result-count").removeAttribute("aria-label");
+  updateCatalogView();
+  renderResults(capture.per);
+  renderFreshness();
+  if (preserveFocus && previousResult && !previousResult.isConnected &&
+      (document.activeElement === document.body || document.activeElement === $("#main")) && getView() === "search") {
+    const row = $$("#results .card").find((card) => card.dataset.id === previousResult.dataset.id);
+    (row?.querySelector("[data-detail]") || $("#search-title")).focus({ preventScroll: true });
+  }
+  return true;
+}
+function showSearchFailure(error, capture, version) {
+  if (version !== searchVersion) return;
+  // Keep the reason, not just the fact that the search failed: the user
+  // needs to know whether the network dropped, a shard is gone, or the
+  // search process died — and the retry path needs it to pick recovery.
+  const reason = error?.message || "未知错误";
+  failedSearchCapture = { ...capture, error: reason };
+  successfulSearch = null;
+  if (staleSearch) {
+    $("#result-count").textContent = `扩大范围检索失败：${reason}。`;
+    $("#result-count").removeAttribute("aria-label");
+    $("#result-stale").textContent += " 仍可阅读当前结果。";
+  } else {
+    lastPage = { page: 1, total: 0, papers: [], q: capture.filters.q };
+    lastRendered = "";
+    $("#results").replaceChildren();
+    $("#pager-top").hidden = $("#pager-bottom").hidden = true;
+    $("#result-count").textContent = `检索失败：${reason}。`;
+    $("#result-count").removeAttribute("aria-label");
+    $("#result-freshness").hidden = true;
+  }
+  $("#result-request-id").textContent = `请求编号 ${newRequestId()}`;
+  $("#result-request-id").hidden = false;
+  $("#retry-search").hidden = false;
+  $("#retry-search").textContent = isCorpusInstanceFailed() ? "重新加载并恢复检索" : "重试检索";
+  announce(`检索失败：${reason}。`, "error");
+}
+function finishSearchRequest(version, waiting) {
+  clearTimeout(waiting);
+  if (version === searchVersion) {
+    $("#results").removeAttribute("aria-busy");
+    $("#search-skeleton").hidden = true;
+    $("#export-results-btn").disabled = !successfulSearch || !catalog.searchScopeComplete(successfulSearch) || staleSearch !== null || !lastPage.total;
+  }
+}
+async function requestSearch({ reset = true, url = null, preserveFocus = true } = {}) {
+  const version = ++searchVersion;
+  const previousResult = document.activeElement?.closest("#results .card");
+  if (reset) state.page = 1;
+  if (url === "push") setPreview(false);
+  if (url) syncUrl(url);
+  renderFilterTokens();
+  if (!passesSearchGuards()) return;
+  const capture = prepareSearchCapture();
+  const waiting = showSearchPending(version);
+  try {
+    const result = await queueSearch(capture);
+    if (!applySearchResult(result, capture, version, previousResult, preserveFocus)) return;
+  } catch (error) {
+    showSearchFailure(error, capture, version);
+  } finally {
+    finishSearchRequest(version, waiting);
+  }
+}
+let staleSearch = null, failedSearchCapture = null;
+$("#retry-search").onclick = () => {
+  if (isCorpusInstanceFailed() && failedSearchCapture) {
+    const url = stateUrl("search", new Set(failedSearchCapture.scopeKeys), "");
+    history.replaceState(null, "", url);
+    announce("检索进程已退出，正在重新加载并恢复此范围。", "error");
+    location.reload();
+    return;
+  }
+  requestSearch({ reset: false });
+};
+$("#search-all-loaded").onclick = () => {
+  closeResultsMenu();
+  catalog.setScope(null);
+  updateCatalogView();
+  requestSearch({ url: "push" });
+};
+function renderResults(per) {
+  const { total, page, q, papers } = lastPage;
+  const resultCount = $("#result-count");
+  resultCount.textContent = catalog.resultCountText(total, page, per);
+  if (narrow.matches && total) {
+    const start = (page - 1) * per + 1;
+    resultCount.setAttribute("aria-label", `${resultCount.textContent}；当前页显示 ${fmt(start)}–${fmt(Math.min(start + per - 1, total))} 篇`);
+  } else resultCount.removeAttribute("aria-label");
+  const signature = JSON.stringify([page, per, total, q, papers.map((paper) => paper.id)]);
+  renderPager($("#pager-top"), per);
+  renderPager($("#pager-bottom"), per);
+  if (signature === lastRendered && total) return;
+  lastRendered = signature;
+  keyboardIndex = -1;
+  if (total) {
+    $("#results").replaceChildren(...papers.map((paper) => renderCard(paper, q)));
+    enableLocalScroll($("#results"));
+  }
+  else renderEmptyResults();
+}
+function renderPager(element, per) {
+  const page = lastPage.page;
+  const pages = Math.ceil(lastPage.total / per);
+  element.hidden = pages < 2;
+  if (element.hidden) { element.replaceChildren(); return; }
+  function switchPage(value) {
+    state.page = value;
+    setPreview(false);
+    requestSearch({ reset: false, url: "push", preserveFocus: false }).then(() => {
+      if (!successfulSearch || lastPage.page !== value) return;
+      const title = $("#results .paper-title a");
+      if (title) {
+        title.focus({ preventScroll: true });
+        title.scrollIntoView({ block: "nearest", behavior: "auto" });
+      } else $("#search-title").focus({ preventScroll: true });
+    });
+  }
+  const prev = makeButton("上一页", () => switchPage(page - 1));
+  prev.disabled = page <= 1;
+  const next = makeButton("下一页", () => switchPage(page + 1));
+  next.disabled = page >= pages;
+  const numbers = [...new Set([1, ...(pages <= 5 ? Array.from({ length: pages }, (_, i) => i + 1) : [page - 1, page, page + 1]), pages])].filter((n) => n > 0 && n <= pages).sort((a, b) => a - b);
+  const middle = [];
+  let last = 0;
+  for (const number of numbers) {
+    if (number - last > 1) {
+      const dots = document.createElement("span");
+      dots.className = "pager-ellipsis";
+      dots.textContent = "…";
+      dots.setAttribute("aria-hidden", "true");
+      middle.push(dots);
+    }
+    const button = makeButton(String(number), () => switchPage(number), "btn page-number");
+    button.setAttribute("aria-label", `第 ${number} 页`);
+    if (number === page) button.setAttribute("aria-current", "page");
+    middle.push(button);
+    last = number;
+  }
+  element.replaceChildren(prev, ...middle, next);
+}
+function renderEmptyResults() {
+  const missing = catalog.entries.filter((entry) => {
+    if (catalog.loaded.has(entry.key) || (catalog.scope && !catalog.scope.has(entry.key))) return false;
+    return (state.venue || state.year) && (!state.venue || entry.venue === state.venue) && (!state.year || entry.year === +state.year);
+  });
+  const hasFilters = filterKeys.some((key) => state[key]) || state.any;
+  // A Chinese query can never match the English-only corpus. Explain that,
+  // and when every Chinese word in it maps to a known topic label (with any
+  // English words or years passing through), offer the composed English
+  // query in one click instead of making the user retype it. A query with
+  // an unmapped Chinese word gets only the generic guidance — no invented
+  // translation.
+  const cjk = queryHasCjk(lastPage.q);
+  const english = cjk ? translateCjkQuery(lastPage.q, new Map($$("#topics [data-q]").map((chip) => [chip.textContent.trim(), chip.dataset.q]))) : null;
+  const hint = cjk ? `<p>本站收录的论文均为英文，中文关键词无法匹配英文标题与摘要。${english ? "" : "请尝试用英文关键词检索。"}</p>` : "";
+  $("#results").innerHTML = `<div class="empty-state"><span class="feature-icon">${icon("search")}</span><h2>未找到匹配的论文</h2><p>${lastPage.q ? `“${esc(lastPage.q)}”在已加载范围内没有符合当前条件的结果。` : "已加载范围内没有符合当前条件的结果。"}</p>${hint}<div class="row"><button class="btn" type="button" data-empty-scope>${missing.length ? `加载符合条件的 ${missing.length} 个会议年份` : "调整检索范围"}</button>${hasFilters ? '<button class="btn" type="button" data-empty-clear>清除筛选</button>' : ''}${english ? `<button class="btn primary" type="button" data-empty-english>用英文检索“${esc(english)}”</button>` : ""}</div></div>`;
+  if (english) $("[data-empty-english]").onclick = () => submitQuery(english);
+  $("[data-empty-scope]").onclick = () => {
+    if (!missing.length) { catalog.rangePrompt(); return; }
+    catalog.startBatch(missing.map((entry) => entry.key), "加载符合筛选的范围");
+    catalog.rangePrompt();
+  };
+  if (hasFilters) $("[data-empty-clear]").onclick = clearFilters;
+}
+$("#f-sort").onchange = (event) => { state.sort = event.target.value; requestSearch({ url: "push" }); };
+$("#f-per").onchange = (event) => { state.per = Number(event.target.value); requestSearch({ url: "push" }); };
+
+let queryTimer, composing = false;
+const dropdown = $("#search-dropdown");
+let historyOrigin;
+function selectQuery(query) {
+  queryField.value = query;
+  $("#search-clear").hidden = !query;
+}
+function closeHistory(restoreFocus = false) {
+  dropdown.hidden = true;
+  $("#search-history").setAttribute("aria-expanded", "false");
+  if (restoreFocus) historyOrigin?.focus({ preventScroll: true });
+}
+function cleanSnapshot(source) {
+  const clean = { q: typeof source?.q === "string" ? source.q : "" };
+  for (const key of filterKeys) clean[key] = typeof source?.[key] === "string" ? source[key] : "";
+  clean.any = source?.any === true;
+  clean.sort = sortOptions.includes(source?.sort) ? source.sort : "relevance";
+  clean.per = source?.per === 50 ? 50 : 20;
+  clean.scope = Array.isArray(source?.scope) ? source.scope.filter((key) => typeof key === "string" && /^[a-z0-9]+\/\d{4}$/.test(key)) : [];
+  return clean;
+}
+const recentSearches = () => readArray(keys.recent, (entry) => entry && typeof entry === "object").map(cleanSnapshot);
+const savedSearches = () => readArray(keys.saved, (entry) => entry?.state && typeof entry.state === "object").map(({ name, state: saved }) => ({ name, state: cleanSnapshot(saved) }));
+function snapshot() {
+  // The record is of the search as shown. When the current query already
+  // has a successful search — or a stale one shown while its range expands —
+  // the recorded scope is the range actually searched, not the editions
+  // still loading: a saved search or shared link must reproduce what was on
+  // screen, not silently adopt a bigger range (and its downloads) on
+  // restore. Editions the scope already names as a problem — missing from
+  // the directory, or failed to load — stay in the record, so the recipient
+  // sees the same scope state and can act on it instead of silently losing
+  // it. Only when nothing has been searched yet for this query is the whole
+  // intended scope the record.
+  const shown = successfulSearch || staleSearch;
+  const intended = catalog.searchScopeKeys();
+  if (!shown || JSON.stringify(shown.filters) !== JSON.stringify(queryState())) {
+    return cleanSnapshot({ ...state, scope: intended });
+  }
+  const searched = new Set(shown.keys);
+  const scope = intended.filter((key) => searched.has(key) || !catalog.byKey.has(key) || catalog.failedLoads.has(key));
+  for (const key of shown.keys) if (!scope.includes(key)) scope.push(key);
+  return cleanSnapshot({ ...state, scope });
+}
+function addRecent() {
+  const entry = snapshot();
+  const distinct = recentSearches().filter((item) => {
+    if (!item.scope.length) return JSON.stringify(item) !== JSON.stringify({ ...entry, scope: [] });
+    return JSON.stringify(item) !== JSON.stringify(entry);
+  });
+  writeArray(keys.recent, [entry, ...distinct].slice(0, 7));
+}
+function describeSearch(item) {
+  const range = item.scope.length ? [...new Set(item.scope.map((key) => {
+    const entry = catalog.byKey.get(key);
+    if (entry) return catalog.shardLabel(entry);
+    const [slug, year] = key.split("/");
+    return `${catalog.entries.find((candidate) => candidate.key.startsWith(slug + "/"))?.venue || slug.toUpperCase()} ${year}`;
+  }))] : [];
+  const sort = { "year-desc": "最新优先", "year-asc": "最旧优先", title: "标题 A–Z" }[item.sort];
+  return [
+    item.q ? `“${item.q}”` : "",
+    ...filterKeys.map((key) => item[key]),
+    item.any ? "任一词" : "",
+    range.length ? (range.length <= 3 ? range.join("、") : `${range.length} 个会议年份`) : "全部已载入",
+    sort,
+    item.per === 50 ? "每页 50 篇" : "",
+  ].filter(Boolean).join(" · ");
+}
+function applySnapshot(item) {
+  clearTimeout(queryTimer);
+  setPreview(false);
+  pendingRecent = "";
+  const { scope, ...options } = cleanSnapshot(item);
+  Object.assign(state, options);
+  catalog.setScope(scope.length ? new Set(scope) : null);
+  selectQuery(state.q);
+  closeHistory();
+  setView("search");
+  syncFilterControls();
+  updateCatalogView();
+  requestSearch({ url: "push" });
+  if (catalog.scope || state.venue) catalog.startBatch(catalog.urlRange(), "恢复搜索范围");
+  else if (state.q && !catalog.scopedCount()) catalog.rangePrompt();
+  if (!$("#scope-dialog").open) queryField.focus({ preventScroll: true });
+}
+function renderHistory(origin = historyOrigin || queryField) {
+  historyOrigin = origin;
+  const saved = savedSearches(), recent = recentSearches();
+  const groups = [[keys.saved, "已保存的搜索", saved], [keys.recent, "最近搜索", recent]];
+  dropdown.replaceChildren();
+  for (const [key, heading, items] of groups) {
+    const group = document.createElement("section");
+    const title = document.createElement("h2");
+    title.textContent = heading;
+    group.append(title);
+    if (!items.length) {
+      const empty = document.createElement("p");
+      empty.textContent = "暂无记录";
+      group.append(empty);
+    }
+    for (const [index, item] of items.entries()) {
+      const condition = item.state || item;
+      const label = describeSearch(condition);
+      const row = document.createElement("div");
+      row.className = "history-row";
+      const restore = makeButton(label, () => applySnapshot(condition), "history-item");
+      restore.title = label;
+      const remove = makeButton("", () => {
+        items.splice(index, 1);
+        writeArray(key, items);
+        renderHistory(origin);
+        ($$(".history-item", dropdown)[index] || $(".history-item", dropdown) || $("#search-history")).focus();
+      }, "icon-btn");
+      remove.innerHTML = icon("close", true);
+      remove.setAttribute("aria-label", `删除${heading} ${label}`);
+      row.append(restore, remove);
+      group.append(row);
+    }
+    dropdown.append(group);
+  }
+  if (recent.length) dropdown.append(makeButton("清除最近搜索", () => {
+    writeArray(keys.recent, []);
+    renderHistory(origin);
+    ($(".history-item", dropdown) || $("#search-history")).focus();
+  }, "text-btn history-clear"));
+  dropdown.hidden = false;
+  $("#search-history").setAttribute("aria-expanded", "true");
+}
+$("#search-history").onclick = () => {
+  if (dropdown.hidden) {
+    renderHistory($("#search-history"));
+    $(".history-item", dropdown)?.focus();
+  } else closeHistory(true);
+};
+function previewQuery() {
+  clearTimeout(queryTimer);
+  if (composing) return;
+  queryTimer = setTimeout(() => {
+    const next = queryField.value;
+    if (getView() !== "search" || next === state.q) return;
+    state.q = next;
+    if (pendingRecent !== next) pendingRecent = "";
+    const url = getPreview() ? "replace" : "push";
+    if (!catalog.scopedCount() && !catalog.batch && !queryHasNoSearchTerms(state.q)) syncUrl(url);
+    else requestSearch({ url });
+    setPreview(true);
+  }, 250);
+}
+function submitQuery(value) {
+  clearTimeout(queryTimer);
+  if (composing) return;
+  const url = getPreview() ? "replace" : "push";
+  setPreview(false);
+  state.q = value;
+  pendingRecent = !catalog.scopedCount() && state.q.trim() && !queryHasNoSearchTerms(state.q) ? state.q : "";
+  selectQuery(state.q);
+  closeHistory();
+  setView("search", { focus: getView() !== "search" });
+  if (!catalog.loaded.size && !catalog.batch) {
+    const entry = catalog.selectRange($("#start-range"));
+    if (queryHasNoSearchTerms(state.q)) $("#start-description").textContent = "请输入可检索的文字或数字。";
+    else if (entry && state.q) $("#start-description").textContent = `将检索“${state.q}” · ${catalog.shardLabel(entry)} · ${fmt(entry.count)} 篇。`;
+  }
+  requestSearch({ url });
+  if (state.q.trim() && !queryHasNoSearchTerms(state.q)) addRecent();
+  if (state.q.trim() && !queryHasNoSearchTerms(state.q) && !catalog.scopedCount() && !catalog.batch) catalog.rangePrompt();
+}
+$("#search-form").onsubmit = (event) => {
+  if (composing || event.isComposing) { event.preventDefault(); return; }
+  event.preventDefault();
+  submitQuery(queryField.value);
+};
+queryField.addEventListener("compositionstart", () => { composing = true; clearTimeout(queryTimer); closeHistory(); });
+queryField.addEventListener("compositionend", () => { composing = false; previewQuery(); });
+queryField.addEventListener("input", (event) => {
+  $("#search-clear").hidden = !queryField.value;
+  closeHistory();
+  renderFilterTokens();
+  if (!event.isComposing) previewQuery();
+});
+queryField.addEventListener("focus", () => {
+  if (!queryField.value && (recentSearches().length || savedSearches().length)) renderHistory(queryField);
+});
+$("#search-clear").onclick = () => { selectQuery(""); submitQuery(""); queryField.focus(); };
+$("#topics").onclick = (event) => {
+  const button = event.target.closest("[data-q]");
+  if (button) submitQuery(button.dataset.q);
+};
+function historyKeys(event) {
+  if (event.isComposing || composing || event.keyCode === 229) return;
+  if (event.key === "Escape" && !dropdown.hidden) {
+    event.preventDefault();
+    event.stopPropagation();
+    closeHistory(event.target !== queryField);
+  }
+  if (!["ArrowDown", "ArrowUp"].includes(event.key)) return;
+  if (dropdown.hidden && event.key === "ArrowDown" && event.target === queryField) renderHistory(queryField);
+  if (dropdown.hidden) return;
+  const items = $$(".history-item", dropdown);
+  if (!items.length) return;
+  event.preventDefault();
+  const rowButton = event.target.closest(".history-row")?.querySelector(".history-item") || event.target;
+  const position = items.indexOf(rowButton);
+  if (event.key === "ArrowUp" && position <= 0) queryField.focus();
+  else items[Math.min(items.length - 1, position + (event.key === "ArrowUp" ? -1 : 1))].focus();
+}
+$(".top-search-wrap").addEventListener("keydown", historyKeys);
+document.addEventListener("focusin", (event) => {
+  if (!event.target.closest(".top-search-wrap, #search-history")) closeHistory();
+});
+document.addEventListener("pointerdown", (event) => {
+  if (!event.target.closest(".top-search-wrap, #search-history")) closeHistory();
+  for (const menu of $$("details.action-menu[open]")) if (!menu.contains(event.target)) menu.open = false;
+});
+
+
+
+  return Object.freeze({
+    queryState,
+    requestSearch,
+    renderResults,
+    renderPager,
+    renderEmptyResults,
+    renderFilterTokens,
+    clearSearchSnapshot,
+    selectQuery,
+    closeHistory,
+    cleanSnapshot,
+    recentSearches,
+    savedSearches,
+    snapshot,
+    addRecent,
+    describeSearch,
+    applySnapshot,
+    renderHistory,
+    previewQuery,
+    submitQuery,
+    historyKeys,
+    queueSearch,
+    runLatestSearch,
+    clearPendingQuery: () => clearTimeout(queryTimer),
+    get composing() { return composing; },
+    set composing(value) { composing = value; },
+    get dropdown() { return dropdown; },
+    get pendingRecent() { return pendingRecent; },
+    set pendingRecent(value) { pendingRecent = value; },
+    get lastPage() { return lastPage; },
+    get successfulSearch() { return successfulSearch; },
+    get staleSearch() { return staleSearch; },
+    set staleSearch(value) { staleSearch = value; },
+    get failedSearchCapture() { return failedSearchCapture; },
+    get searchVersion() { return searchVersion; },
+    get keyboardIndex() { return keyboardIndex; },
+    set keyboardIndex(value) { keyboardIndex = value; },
+    fixture: Object.freeze({
+      get pendingRecent() { return pendingRecent; }, set pendingRecent(value) { pendingRecent = value; },
+      get searchVersion() { return searchVersion; }, set searchVersion(value) { searchVersion = value; },
+      get keyboardIndex() { return keyboardIndex; }, set keyboardIndex(value) { keyboardIndex = value; },
+      get lastPage() { return lastPage; }, set lastPage(value) { lastPage = value; },
+      get successfulSearch() { return successfulSearch; }, set successfulSearch(value) { successfulSearch = value; },
+      get lastRendered() { return lastRendered; }, set lastRendered(value) { lastRendered = value; },
+      get staleSearch() { return staleSearch; }, set staleSearch(value) { staleSearch = value; },
+      get failedSearchCapture() { return failedSearchCapture; }, set failedSearchCapture(value) { failedSearchCapture = value; },
+      get composing() { return composing; }, set composing(value) { composing = value; },
+      get dropdown() { return dropdown; },
+      get queryTimer() { return queryTimer; }, set queryTimer(value) { queryTimer = value; },
+    }),
+  });
+}

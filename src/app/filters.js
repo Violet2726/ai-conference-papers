@@ -1,0 +1,219 @@
+import { escapeHTML as esc } from "../paper-format.js";
+import { displayCategoryValue } from "./paper-sources.js";
+import { $, $$, fmt, icon, makeButton, narrow, openDialog } from "./ui.js";
+
+export const filters = Object.freeze({ venue: "会议", year: "年份", presentation: "报告形式", track: "轨道", topic: "研究方向", author: "作者" });
+export const filterKeys = Object.freeze(Object.keys(filters));
+
+export function createFilters({ state, catalog, queryField, getView, getSearch, corpus, updateCatalogView }) {
+document.querySelector("#filters-slot").append($("#filters-template").content.cloneNode(true));
+const facetSection = $("#filters");
+const facetSets = Object.fromEntries(filterKeys.filter((key) => key !== "author").map((key) => [key, new Map()]));
+for (const key of Object.keys(facetSets)) {
+  const details = document.createElement("details");
+  details.className = "facet-group";
+  details.open = key === "venue" || key === "year";
+  details.innerHTML = `<summary>${filters[key]}${icon("down", true)}</summary><div class="facet-list" id="facet-${key}"></div>`;
+  $("#facet-groups").append(details);
+}
+let staged = null, sidebarCollapsed = false, drawerVersion = 0, drawerTimer;
+const emptyFilters = () => Object.fromEntries([...filterKeys.map((key) => [key, ""]), ["any", false]]);
+const takeFilters = () => Object.fromEntries([...filterKeys, "any"].map((key) => [key, state[key]]));
+const effectiveFilters = () => staged || state;
+function facetEntries(key) {
+  if (!catalog.scope) return catalog.stats.facets[key] || [];
+  const counts = new Map();
+  for (const shard of catalog.scope) {
+    for (const [value, count] of catalog.stats.byShard?.[shard]?.[key] || []) counts.set(value, (counts.get(value) || 0) + count);
+  }
+  return [...counts];
+}
+function syncFacetGroups() {
+  for (const [key, prior] of Object.entries(facetSets)) {
+    const box = $(`#facet-${key}`);
+    const selected = effectiveFilters()[key];
+    const counts = new Map(facetEntries(key));
+    if (selected && !counts.has(selected)) counts.set(selected, 0);
+    const ordered = [...counts].sort(([a, countA], [b, countB]) => key === "year" ? Number(b) - Number(a) : countB - countA || a.localeCompare(b));
+    const showingAll = box.dataset.all === "true";
+    const limit = key === "venue" ? 7 : 8;
+    const visible = showingAll ? ordered : ordered.slice(0, limit);
+    if (selected && !visible.some(([value]) => value === selected)) visible.push([selected, counts.get(selected)]);
+    const signature = JSON.stringify([visible, ordered.length > limit, showingAll]);
+    if (box.dataset.signature !== signature) {
+      const focusLabel = document.activeElement?.dataset.facetValue;
+      const hadFocus = box.contains(document.activeElement);
+      box.dataset.signature = signature;
+      prior.clear();
+      const fragment = document.createDocumentFragment();
+      if (!visible.length) {
+        const message = document.createElement("p");
+        message.className = "facet-note";
+        message.textContent = catalog.scopedCount() ? "当前范围无可用项" : "加载论文后可筛选";
+        fragment.append(message);
+      }
+      for (const [value, count] of visible) {
+        const button = makeButton("", () => updateFilter(key, effectiveFilters()[key] === value ? "" : value), "facet-opt");
+        button.dataset.facetValue = value;
+        button.innerHTML = `<span>${esc(displayCategoryValue(value))}</span><span class="facet-count">${fmt(count)}</span>`;
+        prior.set(value, button);
+        fragment.append(button);
+      }
+      if (ordered.length > limit) {
+        const more = makeButton(showingAll ? "收起" : `查看全部 ${ordered.length} 项`, () => {
+          box.dataset.all = String(!showingAll);
+          syncFacetGroups();
+          box.querySelector(".facet-more")?.focus({ preventScroll: true });
+        }, "text-btn facet-more");
+        more.setAttribute("aria-expanded", String(showingAll));
+        fragment.append(more);
+      }
+      box.replaceChildren(fragment);
+      if (hadFocus) (prior.get(focusLabel) || $(".facet-more", box) || box.previousElementSibling).focus({ preventScroll: true });
+    }
+    for (const [value, button] of prior) button.setAttribute("aria-pressed", String(selected === value));
+  }
+}
+function updateFiltersVisibility() {
+  const visible = getView() === "search" && catalog.scopedCount() > 0;
+  $("#filters-slot").hidden = !visible || narrow.matches || sidebarCollapsed;
+  $("#filter-btn").setAttribute("aria-expanded", String(narrow.matches ? $("#filter-dialog").open : !sidebarCollapsed));
+  document.documentElement.classList.toggle("rail-collapsed", !narrow.matches && sidebarCollapsed);
+  const switcher = $("#rail-toggle");
+  const label = sidebarCollapsed ? "展开侧栏" : "收起侧栏";
+  switcher.setAttribute("aria-expanded", String(!sidebarCollapsed));
+  switcher.setAttribute("aria-label", label);
+  switcher.title = label;
+}
+function toggleRail() {
+  sidebarCollapsed = !sidebarCollapsed;
+  updateFiltersVisibility();
+}
+$("#rail-toggle").onclick = toggleRail;
+function syncFilterControls() {
+  const current = effectiveFilters();
+  if (document.activeElement !== $("#f-author")) $("#f-author").value = current.author;
+  $("#f-any").checked = current.any;
+  $("#f-sort").value = state.sort;
+  $("#f-per").value = state.per;
+  syncFacetGroups();
+}
+function updateFilter(key, value) {
+  effectiveFilters()[key] = value;
+  syncFilterControls();
+  if (staged) scheduleDrawerCount();
+  else getSearch().requestSearch({ url: "push" });
+}
+function clearFilters() {
+  Object.assign(effectiveFilters(), emptyFilters());
+  $("#f-author").value = "";
+  syncFilterControls();
+  if (staged) scheduleDrawerCount();
+  else getSearch().requestSearch({ url: "push" });
+}
+$("#f-author").addEventListener("change", (event) => updateFilter("author", event.target.value.trim()));
+$("#f-author").addEventListener("input", (event) => {
+  if (!staged || event.isComposing) return;
+  staged.author = event.target.value.trim();
+  scheduleDrawerCount();
+});
+$("#f-author").addEventListener("compositionend", (event) => {
+  if (staged) updateFilter("author", event.target.value.trim());
+});
+$("#f-any").onchange = (event) => updateFilter("any", event.target.checked);
+$("#clear-filters-btn").onclick = clearFilters;
+$("#drawer-clear").onclick = clearFilters;
+
+function placeFilters() {
+  if (!narrow.matches && $("#filter-dialog").open) $("#filter-dialog").close();
+  $(narrow.matches ? "#drawer-slot" : "#filters-slot").append(facetSection);
+  updateFiltersVisibility();
+}
+function scheduleDrawerCount() {
+  clearTimeout(drawerTimer);
+  const version = ++drawerVersion;
+  $("#drawer-apply").textContent = "查看结果";
+  drawerTimer = setTimeout(async () => {
+    try {
+      const count = await corpus("count", { filters: { ...getSearch().queryState(), ...staged }, keys: catalog.searchKeys() });
+      if (version === drawerVersion && staged) $("#drawer-apply").textContent = `查看 ${fmt(count)} 篇结果`;
+    } catch { /* Applying filters remains available if the count fails. */ }
+  }, 180);
+}
+$("#filter-btn").onclick = (event) => {
+  if (!narrow.matches) {
+    toggleRail();
+    return;
+  }
+  staged = takeFilters();
+  syncFilterControls();
+  openDialog($("#filter-dialog"), event.currentTarget);
+  updateFiltersVisibility();
+  scheduleDrawerCount();
+};
+$("#drawer-apply").onclick = () => {
+  if (!staged) return;
+  staged.author = $("#f-author").value.trim();
+  Object.assign(state, staged);
+  $("#filter-dialog").close();
+  getSearch().requestSearch({ url: "push" });
+};
+$("#filter-dialog").addEventListener("close", () => {
+  if ($("#filter-dialog").open) return;
+  staged = null;
+  clearTimeout(drawerTimer);
+  drawerVersion++;
+  syncFilterControls();
+  updateFiltersVisibility();
+});
+narrow.addEventListener("change", placeFilters);
+placeFilters();
+function placePerPageControl() {
+  const field = $("#per-page-field");
+  const menu = $("#results-menu .popover");
+  if (narrow.matches) menu.prepend(field);
+  else $(".result-controls").insertBefore(field, $("#results-menu"));
+}
+function placeRangeAction() {
+  const action = $("#search-all-loaded");
+  const menu = $("#results-menu .popover");
+  if (narrow.matches) menu.append(action);
+  else $(".result-navigation").insertBefore(action, $("#pager-top"));
+}
+narrow.addEventListener("change", placePerPageControl);
+narrow.addEventListener("change", placeRangeAction);
+narrow.addEventListener("change", updateCatalogView);
+placePerPageControl();
+placeRangeAction();
+if (window.visualViewport) {
+  const updateViewport = () => document.documentElement.style.setProperty("--viewport-height", `${visualViewport.height}px`);
+  window.visualViewport.addEventListener("resize", updateViewport);
+  updateViewport();
+}
+
+
+  return Object.freeze({
+    emptyFilters,
+    takeFilters,
+    effectiveFilters,
+    facetEntries,
+    syncFacetGroups,
+    updateFiltersVisibility,
+    toggleRail,
+    syncFilterControls,
+    updateFilter,
+    clearFilters,
+    placeFilters,
+    scheduleDrawerCount,
+    placePerPageControl,
+    placeRangeAction,
+    get staged() { return staged; },
+    set staged(value) { staged = value; },
+    fixture: Object.freeze({
+      get staged() { return staged; }, set staged(value) { staged = value; },
+      get sidebarCollapsed() { return sidebarCollapsed; }, set sidebarCollapsed(value) { sidebarCollapsed = value; },
+      get drawerVersion() { return drawerVersion; }, set drawerVersion(value) { drawerVersion = value; },
+      get drawerTimer() { return drawerTimer; }, set drawerTimer(value) { drawerTimer = value; },
+    }),
+  });
+}

@@ -1,0 +1,325 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://vercel.live 'sha256-0ITbRBfgZ6WlpCcW5BIK1gU2JBxmOwn/dBI/cBmtspA='; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self'; connect-src 'self' https://vercel.live; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-src 'self' https://vercel.live">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta name="referrer" content="no-referrer">
+<title>AI Conference Papers · 论文检索</title>
+<script>
+try {
+  const saved = localStorage.getItem("acp-theme-v1");
+  if (saved === "light" || saved === "dark") document.documentElement.dataset.theme = saved;
+  if (localStorage.getItem("acp-density-v1") === "compact") document.documentElement.dataset.density = "compact";
+  const textSize = localStorage.getItem("acp-text-size-v1");
+  if (textSize === "small" || textSize === "large" || textSize === "xlarge") document.documentElement.dataset.textSize = textSize;
+  const readerLeading = localStorage.getItem("acp-reader-leading-v1");
+  if (readerLeading === "compact" || readerLeading === "relaxed") document.documentElement.dataset.readerLeading = readerLeading;
+  const readerFont = localStorage.getItem("acp-reader-font-v1");
+  if (readerFont === "serif") document.documentElement.dataset.readerFont = "serif";
+} catch {}
+</script>
+<link rel="icon" href="assets/icons.svg#brand" type="image/svg+xml">
+<link rel="stylesheet" href="src/style.css">
+<link rel="stylesheet" href="vendor/katex/katex.min.css">
+<script defer src="vendor/katex/katex.min.js"></script>
+<script type="module" src="src/app.js"></script>
+</head>
+<body>
+<a class="skip-link" href="#main">跳到主要内容</a>
+<header class="topbar">
+  <div class="topbar-inner">
+    <a class="brand" href="./" aria-label="AI Conference Papers 首页">
+      <span class="brand-mark"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#brand"/></svg></span>
+      <span>AI Conference Papers</span>
+    </a>
+    <div class="top-search-wrap">
+      <form class="top-search" id="search-form" role="search">
+        <svg class="icon search-icon" aria-hidden="true"><use href="assets/icons.svg#search"/></svg>
+        <input id="top-search" type="search" placeholder="搜索标题、作者、摘要或研究方向" autocomplete="off" aria-label="搜索论文">
+        <button class="icon-btn" id="search-clear" type="button" aria-label="清除关键词" title="清除关键词" hidden><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#close"/></svg></button>
+        <kbd id="kbd-hint" aria-hidden="true">Ctrl K</kbd>
+        <button class="btn primary search-btn" type="submit">搜索</button>
+      </form>
+      <div id="search-dropdown" class="popover search-dropdown" role="region" aria-label="搜索建议和历史" hidden></div>
+    </div>
+    <div class="top-tools">
+      <button id="rail-toggle" class="icon-btn" type="button" aria-label="收起侧栏" title="收起侧栏" aria-controls="workspace-rail" aria-expanded="true"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#sidebar"/></svg></button>
+      <button id="search-history" class="icon-btn" type="button" aria-label="搜索历史" aria-expanded="false" aria-controls="search-dropdown" title="搜索历史"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#history"/></svg></button>
+      <button id="help-btn" class="icon-btn" type="button" aria-label="快捷键与检索语法" title="快捷键与检索语法"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#help"/></svg></button>
+      <button id="settings-btn" class="icon-btn" type="button" aria-label="设置" title="设置"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#settings"/></svg></button>
+    </div>
+  </div>
+<div id="compare-tray" class="compare-tray" hidden>
+  <span><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#compare"/></svg>已选 <strong id="compare-count">0</strong> / 5 篇</span>
+  <button id="compare-clear-btn" class="btn quiet" type="button">清空</button>
+  <button id="compare-open-btn" class="btn primary" type="button" disabled>比较论文</button>
+</div>
+</header>
+
+<div class="workspace">
+  <aside class="rail" id="workspace-rail" aria-label="工作区侧栏">
+    <nav class="workspace-nav" aria-label="工作区">
+      <p class="rail-label">工作区</p>
+      <a href="./" data-view="search" aria-current="page" title="论文检索"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#search"/></svg><span>论文检索</span></a>
+      <a href="?view=browse" data-view="browse" title="会议浏览"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#grid"/></svg><span>会议浏览</span></a>
+      <a href="?view=list" data-view="list" title="阅读清单"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#bookmark"/></svg><span>阅读清单</span><span id="list-count" class="nav-count">0</span></a>
+    </nav>
+    <section class="rail-scope" aria-labelledby="rail-scope-title">
+      <div class="rail-label" id="rail-scope-title">检索范围</div>
+      <button class="scope-button" type="button" data-open-scope title="检索范围">
+        <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#layers"/></svg>
+        <span id="scope">尚未加载论文</span>
+        <svg class="icon icon-sm" aria-hidden="true"><use href="assets/icons.svg#right"/></svg>
+      </button>
+      <p class="rail-note" id="rail-scope-note">按会议和年份加载</p>
+    </section>
+    <aside id="filters-slot" aria-label="筛选" hidden></aside>
+  </aside>
+
+  <main id="main" tabindex="-1">
+    <section id="search-view" aria-labelledby="search-title">
+      <header id="welcome" class="welcome">
+        <h1 id="search-title" tabindex="-1">检索 AI 顶会论文</h1>
+        <p id="welcome-summary">查找论文、阅读摘要，整理你的研究资料。</p>
+        <div id="catalog-stats" class="catalog-stats" hidden>
+          <span><strong id="stat-total"></strong> 篇论文</span>
+          <span><strong id="stat-venues"></strong> 个会议</span>
+          <span id="stat-years"></span>
+        </div>
+      </header>
+
+      <section id="start-panel" class="start-panel" aria-labelledby="start-title">
+        <div class="start-heading">
+          <span class="feature-icon"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#layers"/></svg></span>
+          <div><h2 id="start-title">选择检索范围</h2><p id="start-description" role="status" aria-live="polite">先加载一个会议年份，即可检索其中的论文。</p></div>
+        </div>
+        <div id="start-range" class="range-fields">
+          <label>会议<select id="start-venue" data-range-venue disabled></select></label>
+          <label>年份<select id="start-year" data-range-year disabled></select></label>
+          <button id="start-load" class="btn primary" type="button" data-load-selected disabled>加载论文 <svg class="icon icon-sm" aria-hidden="true"><use href="assets/icons.svg#right"/></svg></button>
+        </div>
+        <div class="start-footer">
+          <a class="text-btn" href="?view=browse" data-view="browse">查看会议与年份 <svg class="icon icon-sm" aria-hidden="true"><use href="assets/icons.svg#right"/></svg></a>
+          <button class="text-btn" type="button" data-open-scope>管理数据</button>
+        </div>
+      </section>
+
+      <section id="topics" class="discover" aria-labelledby="topic-title">
+        <h2 id="topic-title">按研究主题开始</h2>
+        <div class="quick">
+          <button class="chip" data-q="diffusion" type="button">扩散模型</button>
+          <button class="chip" data-q="retrieval augmented generation" type="button">检索增强生成</button>
+          <button class="chip" data-q="multi-agent debate" type="button">多智能体辩论</button>
+          <button class="chip" data-q="long context" type="button">长上下文</button>
+        </div>
+      </section>
+
+      <div id="query-workspace" hidden>
+        <div id="result-toolbar" class="result-toolbar">
+          <div class="result-summary">
+            <p id="result-count" role="status"></p>
+            <span id="result-stale" class="muted" role="status" hidden></span>
+            <span id="result-freshness" class="muted" hidden></span>
+            <button class="text-btn result-scope" type="button" data-open-scope><svg class="icon icon-sm" aria-hidden="true"><use href="assets/icons.svg#layers"/></svg><span id="result-scope"></span></button>
+            <button id="retry-search" class="text-btn" type="button" hidden>重试检索</button>
+            <span id="result-request-id" class="muted" hidden></span>
+          </div>
+          <div class="result-controls">
+            <button id="filter-btn" class="btn" type="button" aria-controls="filters" aria-expanded="true"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#filter"/></svg>筛选<span id="filter-count" class="count" hidden></span></button>
+            <label class="inline-field">排序<select id="f-sort"><option value="relevance">相关度</option><option value="year-desc">最新优先</option><option value="year-asc">最旧优先</option><option value="title">标题 A–Z</option></select></label>
+            <details class="action-menu" id="results-menu">
+              <summary class="icon-btn bordered" aria-label="更多检索操作" title="更多检索操作"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#more"/></svg></summary>
+              <div class="popover menu-panel">
+                <label id="per-page-field" class="inline-field">每页<select id="f-per"><option value="20">20</option><option value="50">50</option></select></label>
+                <button id="save-search-btn" type="button">保存当前搜索</button>
+                <button id="share-search-btn" type="button">复制检索链接</button>
+                <button id="export-results-btn" type="button">导出匹配结果</button>
+              </div>
+            </details>
+          </div>
+        </div>
+        <div class="result-navigation">
+          <div id="active-chips" class="active-chips" aria-label="已应用条件" hidden></div>
+          <button id="search-all-loaded" class="text-btn scope-action" type="button" hidden>在全部已加载论文中检索</button>
+          <nav id="pager-top" class="pager" aria-label="结果分页（顶部）" hidden></nav>
+        </div>
+        <div id="search-skeleton" class="search-skeleton" aria-hidden="true" hidden><div class="card skeleton-row"><span class="skeleton-title"></span><span class="skeleton-authors"></span><span class="skeleton-meta"></span><span class="skeleton-abstract"></span><span class="skeleton-abstract"></span><div class="skeleton-actions"><span></span><span></span></div></div><div class="card skeleton-row"><span class="skeleton-title"></span><span class="skeleton-authors"></span><span class="skeleton-meta"></span><span class="skeleton-abstract"></span><span class="skeleton-abstract"></span><div class="skeleton-actions"><span></span><span></span></div></div><div class="card skeleton-row"><span class="skeleton-title"></span><span class="skeleton-authors"></span><span class="skeleton-meta"></span><span class="skeleton-abstract"></span><span class="skeleton-abstract"></span><div class="skeleton-actions"><span></span><span></span></div></div><div class="card skeleton-row"><span class="skeleton-title"></span><span class="skeleton-authors"></span><span class="skeleton-meta"></span><span class="skeleton-abstract"></span><span class="skeleton-abstract"></span><div class="skeleton-actions"><span></span><span></span></div></div><div class="card skeleton-row"><span class="skeleton-title"></span><span class="skeleton-authors"></span><span class="skeleton-meta"></span><span class="skeleton-abstract"></span><span class="skeleton-abstract"></span><div class="skeleton-actions"><span></span><span></span></div></div></div>
+        <div id="results" class="paper-list"></div>
+        <nav id="pager-bottom" class="pager pager-bottom" aria-label="结果分页（底部）" hidden></nav>
+      </div>
+    </section>
+
+    <section id="browse-view" aria-labelledby="browse-title" hidden>
+      <header class="page-heading">
+        <div><h1 id="browse-title" tabindex="-1">会议浏览</h1><p>按会议和年份查阅收录论文。</p></div>
+        <button class="btn" type="button" data-open-scope><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#layers"/></svg>管理数据</button>
+      </header>
+      <p id="browse-status" class="inline-status" hidden></p>
+      <div id="browse-content" hidden>
+        <div class="matrix-heading"><h2>会议与年份</h2><span class="muted" id="matrix-note">格内数字为该届收录篇数</span></div>
+        <div class="table-scroll matrix-scroll" role="region" aria-label="会议年份表" tabindex="0" id="matrix"></div>
+        <details class="browse-stats">
+          <summary>语料统计</summary>
+          <div class="stats-grid">
+            <section><h3>各会议收录量</h3><div id="venue-bars" class="bars"></div></section>
+            <section><h3>各年份收录量</h3><div id="year-bars" class="bars"></div><p id="browse-coverage" class="muted"></p></section>
+          </div>
+        </details>
+      </div>
+    </section>
+
+    <section id="reading-list-panel" aria-labelledby="list-title" hidden>
+      <header class="page-heading">
+        <div><h1 id="list-title" tabindex="-1">阅读清单</h1><p id="reading-summary">保存在当前浏览器。</p></div>
+        <div class="row">
+          <button class="btn" type="button" id="export-list-btn"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#download"/></svg>导出清单</button>
+          <button class="btn danger" type="button" id="clear-list-btn">清空清单</button>
+        </div>
+      </header>
+      <div id="reading-list" class="paper-list"></div>
+    </section>
+
+    <footer class="footer">
+      <span>论文数据汇总自会议论文集、会议日程及公开元数据来源。</span>
+      <button class="text-btn" id="privacy-btn" type="button">本机数据与隐私</button>
+    </footer>
+  </main>
+</div>
+
+<dialog id="scope-dialog" class="dialog" aria-labelledby="scope-title">
+  <div class="dialog-bar"><h2 id="scope-title">检索范围</h2><button type="button" class="icon-btn" data-close aria-label="关闭检索范围"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#close"/></svg></button></div>
+  <div class="dialog-content">
+    <p id="scope-intent" class="notice" role="status" hidden></p>
+    <div class="range-fields">
+      <label>会议<select id="load-venue" data-range-venue disabled></select></label>
+      <label>年份<select id="load-year" data-range-year disabled></select></label>
+      <button id="load-one-btn" class="btn primary" type="button" data-load-selected disabled>加载论文</button>
+    </div>
+    <section class="data-status" aria-labelledby="data-status-title">
+      <h3 id="data-status-title">加载状态</h3>
+      <p id="load-status" role="status">正在读取论文目录…</p>
+      <progress id="load-progress" aria-label="当前批次已完成的分片" hidden></progress>
+      <p id="load-error" class="notice error" role="alert" hidden></p>
+      <div class="row">
+        <button id="manifest-retry" class="btn" type="button" hidden>重试读取目录</button>
+        <button id="load-all-btn" class="btn" type="button" disabled>加载全库</button>
+        <button id="pause-btn" class="btn" type="button" hidden>暂停</button>
+        <button id="retry-load-btn" class="btn" type="button" hidden>重试失败项</button>
+      </div>
+    </section>
+    <details class="scope-details">
+      <summary>会议年份目录</summary>
+      <p class="muted" id="scope-data-details"></p>
+      <ul id="loaded-entries" class="loaded-entries"></ul>
+    </details>
+  </div>
+</dialog>
+
+<dialog id="filter-dialog" class="dialog filter-dialog" aria-labelledby="filter-dialog-title">
+  <div class="dialog-bar"><h2 id="filter-dialog-title">筛选论文</h2><button class="icon-btn" data-close type="button" aria-label="取消筛选"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#close"/></svg></button></div>
+  <div id="drawer-slot" class="dialog-content"></div>
+  <div class="dialog-actions"><button id="drawer-clear" class="btn" type="button">清除</button><button class="btn" data-close type="button">取消</button><button id="drawer-apply" class="btn primary" type="button">查看结果</button></div>
+</dialog>
+
+<template id="filters-template">
+  <section id="filters" class="filters" aria-labelledby="facets-title">
+    <div class="facet-head"><h2 id="facets-title">筛选</h2><button id="clear-filters-btn" class="text-btn" type="button">清除</button></div>
+    <p class="facet-note">计数为已加载范围内的篇数。</p>
+    <div id="facet-groups"></div>
+    <label class="stack-field">作者<input id="f-author" type="text" placeholder="输入作者姓名" autocomplete="off"></label>
+    <label class="checkbox"><input id="f-any" type="checkbox"> 匹配任一词（OR）</label>
+  </section>
+</template>
+
+<dialog id="modal" class="dialog reader" aria-labelledby="paper-title">
+  <div class="dialog-bar reader-bar">
+    <div class="row"><button id="modal-close" class="icon-btn" data-close type="button" aria-label="返回列表" title="返回列表"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#close"/></svg></button><span class="muted" id="reader-context">论文详情</span></div>
+    <div class="row"><button id="modal-focus" class="icon-btn" type="button" aria-label="专注阅读" title="专注阅读" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#eye"/></svg></button><button id="modal-prev" class="icon-btn" type="button" aria-label="上一篇" title="上一篇" disabled><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#left"/></svg></button><button id="modal-next" class="icon-btn" type="button" aria-label="下一篇" title="下一篇" disabled><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#right"/></svg></button></div>
+  </div>
+  <article id="modal-body" class="dialog-content reader-content"></article>
+</dialog>
+
+<dialog id="compare-modal" class="dialog compare-dialog" aria-labelledby="compare-title">
+  <div class="dialog-bar"><h2 id="compare-title">论文比较</h2><button class="icon-btn" type="button" data-close aria-label="关闭论文比较"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#close"/></svg></button></div>
+  <div class="compare-controls"><label class="checkbox"><input type="checkbox" id="show-identical"> 显示相同项</label><button id="compare-export" class="btn" type="button">导出 CSV</button></div>
+  <p id="compare-same-note" class="muted"></p>
+  <div id="compare-body" class="table-scroll comparison-scroll" role="region" aria-label="论文对照表" tabindex="0"></div>
+</dialog>
+
+<dialog id="settings-dialog" class="dialog" aria-labelledby="settings-title">
+  <div class="dialog-bar"><h2 id="settings-title">设置</h2><button class="icon-btn" type="button" data-close aria-label="关闭设置"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#close"/></svg></button></div>
+  <div class="dialog-content">
+    <fieldset class="appearance"><legend>外观</legend><div class="segmented">
+      <label><input type="radio" name="theme" value="auto">跟随系统</label>
+      <label><input type="radio" name="theme" value="light">浅色</label>
+      <label><input type="radio" name="theme" value="dark">深色</label>
+    </div></fieldset>
+    <fieldset class="appearance"><legend>界面密度</legend><div class="segmented">
+      <label><input type="radio" name="density" value="comfortable">舒适</label>
+      <label><input type="radio" name="density" value="compact">紧凑</label>
+    </div></fieldset>
+    <fieldset class="appearance"><legend>文字大小</legend><div class="segmented">
+      <label><input type="radio" name="text-size" value="small">小</label>
+      <label><input type="radio" name="text-size" value="default">默认</label>
+      <label><input type="radio" name="text-size" value="large">大</label>
+      <label><input type="radio" name="text-size" value="xlarge">特大</label>
+    </div></fieldset>
+    <fieldset class="appearance"><legend>摘要行距</legend><div class="segmented">
+      <label><input type="radio" name="reader-leading" value="compact">紧凑</label>
+      <label><input type="radio" name="reader-leading" value="standard">标准</label>
+      <label><input type="radio" name="reader-leading" value="relaxed">宽松</label>
+    </div></fieldset>
+    <fieldset class="appearance"><legend>阅读字体</legend><div class="segmented">
+      <label><input type="radio" name="reader-font" value="sans">无衬线</label>
+      <label><input type="radio" name="reader-font" value="serif">衬线</label>
+    </div></fieldset>
+    <label class="stack-field reader-size">摘要字号<select id="reader-size"><option value="normal">标准</option><option value="large">大字</option></select></label>
+    <section class="settings-section"><h3>本机数据与隐私</h3>
+      <p>检索在浏览器中完成。阅读清单、最近和已保存的搜索、外观与上次加载范围保存在当前浏览器。打开原文会前往论文来源网站。</p>
+      <label class="checkbox"><input type="checkbox" id="remember-range"> 打开时恢复上次加载范围</label>
+      <p id="restore-note" class="muted"></p>
+      <div class="row"><button id="restore-clear" class="btn" type="button">忘记上次范围</button><button id="settings-clear-recent" class="btn" type="button">清除最近搜索</button></div>
+    </section>
+  </div>
+</dialog>
+
+<dialog id="help-modal" class="dialog" aria-labelledby="help-title">
+  <div class="dialog-bar"><h2 id="help-title">快捷键与检索语法</h2><button class="icon-btn" type="button" data-close aria-label="关闭快捷键帮助"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#close"/></svg></button></div>
+  <div class="dialog-content">
+    <dl class="kv">
+      <dt><kbd>/</kbd> 或 <kbd id="help-key">Ctrl K</kbd></dt><dd>在未选择正文文字时聚焦搜索；输入框、按钮和链接中保留原有按键行为</dd>
+      <dt><kbd>Esc</kbd></dt><dd>关闭浮层</dd>
+      <dt><kbd>J</kbd> / <kbd>K</kbd> 或 <kbd>↑</kbd> / <kbd>↓</kbd></dt><dd>焦点位于论文卡片内时移动到下一张或上一张卡片</dd>
+      <dt><kbd>Home</kbd> / <kbd>End</kbd></dt><dd>焦点位于论文卡片内时跳到第一张或最后一张卡片</dd>
+      <dt><kbd>Enter</kbd></dt><dd>打开当前聚焦的论文标题</dd>
+      <dt><kbd>S</kbd></dt><dd>焦点位于论文卡片内时收藏或移除该论文</dd>
+      <dt><kbd>←</kbd> / <kbd>→</kbd></dt><dd>焦点位于论文卡片内时在卡片内移动（标题、作者、摘要开关、链接、收藏、比较、更多操作）；阅读器正文获得焦点且未选择文字时切换上一篇或下一篇；带 Shift 或聚焦控件时保留浏览器行为</dd>
+    </dl>
+    <p>默认匹配所有词。<code>agent*</code> 匹配以该词开头的词项，<code>"in-context learning"</code> 匹配完整短语。可在筛选中启用「匹配任一词」。</p>
+  </div>
+</dialog>
+
+<dialog id="export-dialog" class="dialog" aria-labelledby="export-title">
+  <div class="dialog-bar"><h2 id="export-title">导出论文</h2><button class="icon-btn" type="button" data-close aria-label="关闭导出"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#close"/></svg></button></div>
+  <form id="export-form" class="dialog-content">
+    <p id="export-description" role="status" aria-live="polite"></p>
+    <label class="stack-field">文件格式<select id="export-kind"><option value="bib">BibTeX</option><option value="ris">RIS</option><option value="md">Markdown</option><option value="csv">CSV</option><option value="json">JSON</option></select></label>
+    <button class="btn primary" id="export-download" type="submit">下载</button>
+  </form>
+</dialog>
+
+<dialog id="clear-list-dialog" class="dialog" aria-labelledby="clear-list-title">
+  <div class="dialog-bar"><h2 id="clear-list-title">清空阅读清单？</h2><button class="icon-btn" type="button" data-close aria-label="取消清空"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#close"/></svg></button></div>
+  <div class="dialog-content"><p id="clear-list-description"></p><div class="row"><button data-close class="btn" type="button" autofocus>取消</button><button id="confirm-clear-list" class="btn danger" type="button">清空清单</button></div></div>
+</dialog>
+
+<dialog id="copy-dialog" class="dialog" aria-labelledby="copy-title">
+  <div class="dialog-bar"><h2 id="copy-title">手动复制</h2><button class="icon-btn" type="button" data-close aria-label="关闭复制"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#close"/></svg></button></div>
+  <div class="dialog-content"><label class="stack-field">无法访问剪贴板，请复制以下内容。<textarea id="copy-value" rows="7" readonly></textarea></label></div>
+</dialog>
+<div id="toast" class="toast" role="status"></div>
+<noscript><p class="noscript">请启用 JavaScript 以加载和检索论文。</p></noscript>
+</body>
+</html>

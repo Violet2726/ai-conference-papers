@@ -1,0 +1,539 @@
+"""Search browser acceptance scenarios."""
+from .fixture_support import *
+
+def check_initial_query(browser, url):
+    snapshots = []
+    for entry in ("load-button", "submit-query"):
+        context = fixture_context(browser, viewport={"width": 390, "height": 844})
+        route_fixture(context)
+        page = context.new_page()
+        page.goto(url)
+        expect(page.locator("#start-load")).to_be_enabled()
+        page.locator("#top-search").fill("multi-agent debate")
+        if entry == "load-button":
+            page.wait_for_function("() => state.q === 'multi-agent debate'")
+            page.locator("#start-load").click()
+        else:
+            page.locator("#top-search").press("Enter")
+            expect(page.locator("#scope-dialog")).to_be_hidden()
+            expect(page.locator("#start-load")).to_be_focused()
+            expect(page.locator("#start-description")).to_contain_text("multi-agent debate")
+            expect(page.locator("#start-description")).to_contain_text("NeurIPS 2026")
+            page.locator("#start-load").click()
+        page.wait_for_function("() => !batch && lastPage.q === 'multi-agent debate' && lastPage.total === 3")
+        expect(page.locator("#result-count")).to_have_attribute("aria-label", "3 篇 · 1–3；当前页显示 1–3 篇")
+        snapshots.append(page.evaluate("""() => ({
+          q: state.q, filters: queryState(), scope: [...(sharedKeys || [])],
+          url: location.search, ids: lastPage.papers.map(paper => paper.id),
+          title: document.title
+        })"""))
+        context.close()
+    assert snapshots[0] == snapshots[1], snapshots
+    assert snapshots[0]["scope"] == ["neurips/2026"]
+    assert snapshots[0]["filters"]["venue"] == "" and snapshots[0]["filters"]["year"] == ""
+    assert "scope=neurips%2F2026" in snapshots[0]["url"]
+
+    context = fixture_context(browser, )
+    route_fixture(context)
+    page = context.new_page()
+    page.goto(url)
+    page.wait_for_function("() => typeof window.manifest !== \"undefined\" && !window.manifestLoading")
+    result = page.evaluate("""() => {
+      const input = document.querySelector('#top-search');
+      input.value = '多智能体';
+      input.dispatchEvent(new CompositionEvent('compositionstart', {bubbles:true}));
+      input.dispatchEvent(new InputEvent('input', {bubbles:true, data:'多智能体', isComposing:true}));
+      input.dispatchEvent(new KeyboardEvent('keydown', {bubbles:true, key:'Enter', keyCode:13, isComposing:true}));
+      const submit = new Event('submit', {bubbles:true, cancelable:true});
+      document.querySelector('#search-form').dispatchEvent(submit);
+      return {prevented:submit.defaultPrevented, q:state.q, url:location.search, prompt:document.querySelector('#scope-dialog').open};
+    }""")
+    assert result == {"prevented": True, "q": "", "url": "", "prompt": False}, result
+    context.close()
+
+    context = fixture_context(browser, )
+    route_fixture(context)
+    page = context.new_page()
+    page.goto(url)
+    page.wait_for_function("() => typeof window.manifest !== \"undefined\" && !window.manifestLoading")
+    page = context.pages[0]
+    page.locator("#top-search").fill("!!!")
+    page.locator("#top-search").press("Enter")
+    expect(page.locator("#start-description")).to_be_visible()
+    expect(page.locator("#start-description")).to_have_text("请输入可检索的文字或数字。")
+    assert page.evaluate("state.q === '!!!' && loaded.size === 0 && batch === null && failedLoads.size === 0")
+    assert page.locator("#query-workspace").is_hidden()
+    context.close()
+
+    context = fixture_context(browser, viewport={"width": 1440, "height": 900})
+    route_fixture(context)
+    requests = []
+    context.on("request", lambda request: requests.append(request.url) if ".json.gz" in request.url else None)
+    page = context.new_page()
+    page.goto(url)
+    page.wait_for_function("() => typeof window.manifest !== \"undefined\" && !window.manifestLoading")
+    for selector in ("#start-panel [data-open-scope]", ".rail-scope [data-open-scope]"):
+        trigger = page.locator(selector)
+        trigger.click()
+        expect(page.locator("#scope-dialog")).to_be_visible()
+        expect(page.locator("#start-load")).not_to_be_focused()
+        page.keyboard.press("Escape")
+        expect(page.locator("#scope-dialog")).to_be_hidden()
+        expect(trigger).to_be_focused()
+    page.locator(".workspace-nav [data-view='browse']").click()
+    expect(page.locator("#browse-view")).to_be_visible()
+    trigger = page.locator("#browse-view [data-open-scope]")
+    trigger.click()
+    expect(page.locator("#scope-dialog")).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(trigger).to_be_focused()
+    assert not requests, requests
+    context.close()
+
+def check_invalid_queries_and_history(browser, url):
+    context = fixture_context(browser, viewport={"width": 390, "height": 844})
+    route_fixture(context)
+    page = context.new_page()
+    page.goto(url)
+    page.locator("#start-load").click()
+    page.wait_for_function("() => !batch && successfulSearch?.keys.length === 1")
+
+    for query in ("---", "?", "🧪", '""', "—–"):
+        page.locator("#top-search").fill(query)
+        page.locator("#top-search").press("Enter")
+        expect(page.locator("#result-count")).to_have_text("请输入可检索的文字或数字。")
+        assert page.locator("#top-search").input_value() == query
+        assert page.evaluate("successfulSearch === null && lastPage.total === 0 && lastPage.q === state.q")
+        assert page.locator("#results .card").count() == 0
+        assert page.locator("#export-results-btn").is_disabled()
+        assert parse_qs(urlparse(page.url).query).get("q") == [query]
+
+    page.locator("#top-search").fill("   ")
+    page.locator("#top-search").press("Enter")
+    page.wait_for_function("() => successfulSearch && lastPage.total === 6")
+    assert page.evaluate("lastPage.q === '   '")
+    page.locator("#top-search").fill("Müller")
+    page.locator("#top-search").press("Enter")
+    page.wait_for_function("() => successfulSearch?.filters.q === 'Müller' && lastPage.total === 6")
+    context.close()
+
+    seed = [
+        {"q": "diffusion", "scope": ["neurips/2026"], "sort": "relevance", "per": 20},
+        {"q": "diffusion", "scope": ["icml/2025"], "sort": "title", "per": 50},
+    ]
+    context = fixture_context(browser, viewport={"width": 390, "height": 844})
+    route_fixture(context)
+    context.add_init_script("localStorage.setItem('acp-recent-v1', " + json.dumps(json.dumps(seed)) + ");")
+    page = context.new_page()
+    page.goto(url + "?scope=neurips%2F2026")
+    page.wait_for_function("() => !batch && loaded.has('neurips/2026')")
+    page.locator("#search-history").click()
+    labels = page.locator(".history-item").all_text_contents()
+    assert len(labels) == 2 and "NeurIPS 2026" in labels[0] and "ICML 2025" in labels[1], labels
+    assert "标题 A–Z" in labels[1] and "每页 50 篇" in labels[1]
+    page.locator(".history-item").nth(1).click()
+    page.wait_for_function("() => !batch && sharedKeys.has('icml/2025') && state.sort === 'title' && state.per === 50")
+    assert page.evaluate("new URL(location.href).searchParams.get('scope') === 'icml/2025'")
+    context.close()
+    print("PASS invalid search input, blank browse and range-specific history labels")
+
+def check_chinese_zero_result_guidance(browser, url):
+    context = fixture_context(browser, viewport={"width": 390, "height": 844})
+    route_fixture(context)
+    page = context.new_page()
+    page.goto(url)
+    page.locator("#start-load").click()
+    page.wait_for_function("() => !batch && successfulSearch?.keys.length === 1")
+
+    page.locator("#top-search").fill("多智能体辩论")
+    page.locator("#top-search").press("Enter")
+    page.wait_for_function("() => lastPage.q === '多智能体辩论' && lastPage.total === 0")
+    expect(page.locator(".empty-state")).to_contain_text("本站收录的论文均为英文，中文关键词无法匹配英文标题与摘要。")
+    english = page.locator("[data-empty-english]")
+    expect(english).to_have_text("用英文检索“multi-agent debate”")
+    english.click()
+    page.wait_for_function("() => lastPage.q === 'multi-agent debate' && lastPage.total === 3")
+    assert page.locator("#results .card").count() == 3
+
+    page.locator("#top-search").fill("大语言模型")
+    page.locator("#top-search").press("Enter")
+    page.wait_for_function("() => lastPage.q === '大语言模型' && lastPage.total === 0")
+    expect(page.locator(".empty-state")).to_contain_text("请尝试用英文关键词检索。")
+    assert page.locator("[data-empty-english]").count() == 0
+
+    page.locator("#top-search").fill("nonexistentterm")
+    page.locator("#top-search").press("Enter")
+    page.wait_for_function("() => lastPage.q === 'nonexistentterm' && lastPage.total === 0")
+    assert "本站收录的论文均为英文" not in page.locator(".empty-state").inner_text()
+    context.close()
+    print("PASS Chinese zero-result guidance with one-click English retry")
+
+def check_chinese_segmented_translation(browser, url):
+    context = fixture_context(browser, viewport={"width": 390, "height": 844})
+    route_fixture(context)
+    page = context.new_page()
+    page.goto(url)
+    page.locator("#start-load").click()
+    page.wait_for_function("() => !batch && successfulSearch?.keys.length === 1")
+
+    # A label plus an English word composes: the button carries the composed
+    # query and clicking it runs that query, not the Chinese one.
+    page.locator("#top-search").fill("多智能体辩论 debate")
+    page.locator("#top-search").press("Enter")
+    page.wait_for_function("() => lastPage.q === '多智能体辩论 debate' && lastPage.total === 0")
+    english = page.locator("[data-empty-english]")
+    expect(english).to_have_text("用英文检索“multi-agent debate debate”")
+    english.click()
+    page.wait_for_function("() => lastPage.q === 'multi-agent debate debate' && lastPage.total === 3")
+    assert page.locator("#results .card").count() == 3
+
+    # A label that composes to an English query with a fixture match: the
+    # click submits the composed query and shows its results (fixture row 5
+    # carries "Long" in the title and "context" in the shared abstract).
+    page.locator("#top-search").fill("长上下文")
+    page.locator("#top-search").press("Enter")
+    page.wait_for_function("() => lastPage.q === '长上下文' && lastPage.total === 0")
+    expect(page.locator("[data-empty-english]")).to_have_text("用英文检索“long context”")
+    page.locator("[data-empty-english]").click()
+    page.wait_for_function("() => lastPage.q === 'long context' && lastPage.total === 1")
+    assert page.locator("#results .card").count() == 1
+
+    # One unmapped Chinese word blocks the whole translation: no button,
+    # only the generic guidance.
+    page.locator("#top-search").fill("大语言模型 debate")
+    page.locator("#top-search").press("Enter")
+    page.wait_for_function("() => lastPage.q === '大语言模型 debate' && lastPage.total === 0")
+    expect(page.locator(".empty-state")).to_contain_text("请尝试用英文关键词检索。")
+    assert page.locator("[data-empty-english]").count() == 0
+    context.close()
+    print("PASS Chinese segmented translation with composed English retry")
+
+def check_identifier_cold_start(browser, url):
+    paper_id = "iclr-2023-_i0-12XqVJZ"
+    record = [paper_id, "ICLR", 2023, "Cold start identifier fixture", ["Ada Lovelace"],
+              "A unique identity result.", "Main", None, None,
+              "https://openreview.net/forum?id=_i0-12XqVJZ", None, None, "_i0-12XqVJZ"]
+    manifest = {"updated": "fixture", "venues": ["ICLR"], "totals": {"papers": 1},
+                "files": [{"path": "papers/iclr/2023.jsonl", "venue": "ICLR", "year": 2023,
+                           "papers": 1, "hash": "e" * 64}]}
+    snapshots = []
+    for submit in (True, False):
+        context = fixture_context(browser, viewport={"width": 390, "height": 844})
+        context.route("**/assets/manifest.json", lambda route: route.fulfill(json=manifest))
+        context.route("**/assets/data/**", lambda route: route.fulfill(json=[record]))
+        page = context.new_page()
+        page.goto(url)
+        expect(page.locator("#start-load")).to_be_enabled()
+        page.locator("#top-search").fill(paper_id)
+        if submit:
+            page.locator("#top-search").press("Enter")
+        page.wait_for_function("() => state.q === 'iclr-2023-_i0-12XqVJZ'")
+        expect(page.locator("#start-venue")).to_have_value("ICLR")
+        expect(page.locator("#start-year")).to_have_value("2023")
+        page.locator("#start-load").click()
+        page.wait_for_function("() => !batch && lastPage.q === 'iclr-2023-_i0-12XqVJZ' && lastPage.total === 1")
+        snapshots.append(page.evaluate("() => ({q: state.q, scope: [...sharedKeys], ids: lastPage.papers.map(p => p.id), url: location.search})"))
+        context.close()
+    assert snapshots[0] == snapshots[1], snapshots
+    print("PASS typed ID infers the same edition through Enter and direct load")
+
+def check_scope_snapshot_matches_share(browser, url):
+    # P1-6: a saved search and a shared link are records of the search as
+    # shown — the range actually searched — not the editions still loading.
+    # Saving/sharing mid-expansion must not silently adopt the bigger range
+    # (and its downloads) on restore: the reopened link reproduces exactly
+    # the one searched edition, while the live page keeps showing its
+    # in-flight expansion honestly ("已检索 1/2 届", export disabled).
+    manifest = {"updated": "fixture", "venues": ["NeurIPS", "ICML"],
+                "totals": {"papers": len(ROWS) + len(OTHER)}, "files": MANIFEST["files"][:2]}
+
+    def route_dual(context):
+        context.route("**/assets/manifest.json", lambda route: route.fulfill(json=manifest))
+        context.route("**/assets/data/**", lambda route: route.fulfill(
+            json=ROWS if "/neurips/" in route.request.url else OTHER))
+
+    context = fixture_context(browser, viewport={"width": 1440, "height": 900})
+    route_dual(context)
+    context.add_init_script("""(() => {
+      window.__clipboardText = '';
+      Object.defineProperty(navigator, 'clipboard', {configurable:true, value:{
+        writeText:async value => {window.__clipboardText=value},
+        readText:async () => window.__clipboardText
+      }});
+      const NativeWorker = window.Worker;
+      window.Worker = class extends NativeWorker {
+        postMessage(request) {
+          if (request.action === 'load' && request.payload.key === 'icml/2025') {
+            window.__heldEdition = request;
+            window.__releaseEdition = () => NativeWorker.prototype.postMessage.call(this, request);
+            return;
+          }
+          NativeWorker.prototype.postMessage.call(this, request);
+        }
+      };
+    })();""")
+    page = context.new_page()
+    page.goto(url + "?q=scope-sentinel&scope=neurips%2F2026")
+    page.wait_for_function("() => !batch && successfulSearch?.keys.length === 1 && lastPage.total === 1")
+    page.locator("#result-scope").click()
+    page.locator("#load-all-btn").click()
+    page.keyboard.press("Escape")
+    page.wait_for_function("() => window.__heldEdition && searchScopeKeys().join(',') === 'neurips/2026,icml/2025'")
+    page.locator("#results-menu summary").click()
+    page.locator("#save-search-btn").click()
+    saved_scope = page.evaluate("savedSearches()[0].state.scope")
+    assert saved_scope == ["neurips/2026"], saved_scope
+    page.locator("#search-history").click()
+    page.locator("#search-dropdown section").first.locator(".history-item").click()
+    # Restoring the saved search reproduces exactly the recorded range: the
+    # held edition never enters the scope, so the search is complete.
+    page.wait_for_function("() => sharedKeys?.size === 1 && successfulSearch?.scopeKeys.join(',') === 'neurips/2026' && successfulSearch.keys.length === 1 && staleSearch === null && !document.querySelector('#export-results-btn').disabled")
+    expect(page.locator("#result-count")).to_contain_text("1 篇结果")
+    assert "已检索" not in page.locator("#result-count").inner_text()
+    assert page.locator("#export-results-btn").is_enabled()
+    page.locator("#results-menu summary").click()
+    page.locator("#share-search-btn").click()
+    page.wait_for_function("() => !!window.__clipboardText")
+    shared = page.evaluate("window.__clipboardText")
+    shared_scope = parse_qs(urlparse(shared).query)["scope"][0].split(",")
+    assert shared_scope == saved_scope, {"saved": saved_scope, "shared": shared_scope}
+
+    reopened = fixture_context(browser, )
+    route_dual(reopened)
+    target = reopened.new_page()
+    target.goto(shared)
+    target.wait_for_function("() => !batch && successfulSearch?.keys.length === 1 && lastPage.total === 1 && !document.querySelector('#export-results-btn').disabled")
+    assert target.locator("#results .card").evaluate_all("rows => rows.map(row => row.dataset.id)") == [
+        "neurips-2026-fixture0"]
+    assert "已检索" not in target.locator("#result-count").inner_text()
+    assert target.locator("#export-results-btn").is_enabled()
+    reopened.close()
+    context.close()
+    print("PASS saved search and shared link record the searched range, not the in-flight expansion")
+
+def check_paper_id_case(browser, url):
+    # P1-7: the venue slug of a paper ID is lowercase by construction, so an
+    # uppercase slug ("ICLR-2023-...") must resolve to the same paper — in
+    # cold-start edition inference, in exact search, and in a #paper= deep
+    # link (whose URL is canonicalised to the lowercase-slug form). The
+    # trailing segment stays case-sensitive: lowercasing it must not match.
+    paper_id = "iclr-2023-_i0-12XqVJZ"
+    record = [paper_id, "ICLR", 2023, "Cold start identifier fixture", ["Ada Lovelace"],
+              "A unique identity result.", "Main", None, None,
+              "https://openreview.net/forum?id=_i0-12XqVJZ", None, None, "_i0-12XqVJZ"]
+    dummy = ["neurips-2026-dummy0", "NeurIPS", 2026, "Dummy paper", ["Bob"],
+             "Abstract.", "Main", None, None, "https://example.com", None, None, None]
+    manifest = {"updated": "fixture", "venues": ["NeurIPS", "ICLR"], "totals": {"papers": 2},
+                "files": [{"path": "papers/neurips/2026.jsonl", "venue": "NeurIPS", "year": 2026,
+                           "papers": 1, "hash": "e" * 64},
+                          {"path": "papers/iclr/2023.jsonl", "venue": "ICLR", "year": 2023,
+                           "papers": 1, "hash": "f" * 64}]}
+
+    def route_dual(context):
+        context.route("**/assets/manifest.json", lambda route: route.fulfill(json=manifest))
+        context.route("**/assets/data/**", lambda route: route.fulfill(
+            json=[dummy] if "/neurips/" in route.request.url else [record]))
+
+    context = fixture_context(browser, viewport={"width": 390, "height": 844})
+    route_dual(context)
+    page = context.new_page()
+    page.goto(url)
+    expect(page.locator("#start-load")).to_be_enabled()
+    page.locator("#top-search").fill("ICLR-2023-_i0-12XqVJZ")
+    page.locator("#top-search").press("Enter")
+    page.wait_for_function("() => state.q === 'ICLR-2023-_i0-12XqVJZ'")
+    expect(page.locator("#start-venue")).to_have_value("ICLR")
+    expect(page.locator("#start-year")).to_have_value("2023")
+    page.locator("#start-load").click()
+    page.wait_for_function("() => !batch && lastPage.q === 'ICLR-2023-_i0-12XqVJZ' && lastPage.total === 1")
+    assert page.locator("#results .card").count() == 1
+    assert page.locator("#results .card").first.get_attribute("data-id") == paper_id
+
+    page.locator("#top-search").fill("iclr-2023-_i0-12xqvlz")
+    page.locator("#top-search").press("Enter")
+    page.wait_for_function("() => lastPage.q === 'iclr-2023-_i0-12xqvlz' && lastPage.total === 0")
+    context.close()
+
+    context = fixture_context(browser, viewport={"width": 390, "height": 844})
+    route_dual(context)
+    page = context.new_page()
+    page.goto(url + "#paper=ICLR-2023-_i0-12XqVJZ")
+    expect(page.locator("#modal")).to_be_visible()
+    page.wait_for_function("() => typeof window.manifest !== \"undefined\" && !window.manifestLoading")
+    load_button = page.locator("#reader-load-actions button")
+    expect(load_button).to_be_visible()
+    load_button.click()
+    page.wait_for_function("() => !batch && loaded.has('iclr/2023')")
+    expect(page.locator("#paper-title")).to_contain_text("Cold start identifier fixture")
+    # The reader resolved the canonical ID even though the link carried an
+    # uppercase slug; loading the page does not rewrite the user's URL.
+    assert page.evaluate("readerId") == paper_id
+    context.close()
+    print("PASS paper ID slug is case-insensitive; suffix case still matters")
+
+def check_search_field_weights(browser, url):
+    # P1-14: one query term scores 6 in a title, 2 in a topic, 2 for an
+    # author, 1 in an abstract. The term "quokka" sits in a different field
+    # of each of four papers, so the result order must be title, then the
+    # author/topic tie (same title, so the paper ID breaks it), then abstract.
+    rows = [
+        ["neurips-2026-weight-title", "NeurIPS", 2026, "Quokka Methods for Research",
+         ["Ada Lovelace"], "A plain abstract about nothing in particular.",
+         "Main", None, None, "https://example.com", None, None, None],
+        ["neurips-2026-weight-author", "NeurIPS", 2026, "Plain Methods for Research",
+         ["Quokka Researcher"], "A plain abstract about nothing in particular.",
+         "Main", None, None, "https://example.com", None, None, None],
+        ["neurips-2026-weight-topic", "NeurIPS", 2026, "Plain Methods for Research",
+         ["Ada Lovelace"], "A plain abstract about nothing in particular.",
+         "Main", "quokka", None, "https://example.com", None, None, None],
+        ["neurips-2026-weight-abstract", "NeurIPS", 2026, "Plain Methods for Research",
+         ["Ada Lovelace"], "A quokka study with measurements.",
+         "Main", None, None, "https://example.com", None, None, None],
+    ]
+    manifest = {"updated": "fixture", "venues": ["NeurIPS"], "totals": {"papers": 4},
+                "files": [{"path": "papers/neurips/2026.jsonl", "venue": "NeurIPS", "year": 2026,
+                           "papers": 4, "hash": "d" * 64}]}
+    context = fixture_context(browser)
+    route_fixture(context, manifest=manifest, rows=rows)
+    page = context.new_page()
+    page.goto(url)
+    page.locator("#top-search").fill("quokka")
+    page.wait_for_function("() => state.q === 'quokka'")
+    page.locator("#start-load").click()
+    page.wait_for_function("() => !batch && lastPage.q === 'quokka' && lastPage.total === 4")
+    ids = page.evaluate("() => lastPage.papers.map(paper => paper.id)")
+    assert ids == ["neurips-2026-weight-title", "neurips-2026-weight-author",
+                   "neurips-2026-weight-topic", "neurips-2026-weight-abstract"], ids
+    context.close()
+    print("PASS field weights order results: title 6, author/topic 2, abstract 1")
+
+def check_fixture_search_and_paper_flow(browser, url):
+    context = fixture_context(browser, viewport={"width": 390, "height": 844}, has_touch=True)
+    context.route("**/assets/manifest.json", lambda route: route.fulfill(json=MANIFEST))
+    context.route("**/assets/data/**", shard)
+    page = context.new_page()
+    page.goto(url)
+    expect(page.locator("#start-load")).to_be_enabled()
+    page.locator('[data-q="multi-agent debate"]').click()
+    expect(page.locator("#scope-dialog")).to_be_hidden()
+    page.locator("#start-load").click()
+    page.wait_for_function("() => lastPage.total === 3 && !batch")
+    citations = page.evaluate("""() => ['neurips-2026-FEc497vZlM','neurips-2026-wkb5E1ietO'].map(id =>
+      bibtex({id, venue:'NeurIPS', year:2026, title:'A $\\\\alpha$ Study', authors:['Müller','Li'],
+        url:'https://example.com/paper', doi:'10.5555/example', pdf_url:'https://example.com/paper.pdf'}))""")
+    assert all(citation.rstrip().endswith("}") and not citation.rstrip().endswith(",}") for citation in citations)
+    library = bibtexparser.parse_string("\n\n".join(citations))
+    assert len(library.entries) == 2
+    assert len({entry.key.lower() for entry in library.entries}) == 2
+    assert all(entry.fields_dict["title"].value == r"A $\alpha$ Study" for entry in library.entries)
+    assert all(entry.fields_dict["author"].value == "Müller and Li" for entry in library.entries)
+    assert all(entry.fields_dict["booktitle"].value == "Advances in Neural Information Processing Systems (NeurIPS)" for entry in library.entries)
+    assert all(entry.fields_dict["pdf"].value == "https://example.com/paper.pdf" for entry in library.entries)
+    special = page.evaluate("(title) => bibtex({id:'test-2026-A', venue:'Test', year:2026, title, authors:['A']})", r"99% and \% with #1")
+    assert bibtexparser.parse_string(special).entries[0].fields_dict["title"].value == r"99\% and \% with \#1"
+    special = page.evaluate("(title) => bibtex({id:'test-2026-A', venue:'Test', year:2026, title, authors:['A']})", r"A & B_model $x_1$ \(y_2\)")
+    assert bibtexparser.parse_string(special).entries[0].fields_dict["title"].value == r"A \& B\_model $x_1$ \(y_2\)"
+    special = page.evaluate("(title) => bibtex({id:'test-2026-A', venue:'Test', year:2026, title, authors:['A']})", r"\begin{aligned}x_1&y_2\end{aligned}")
+    assert bibtexparser.parse_string(special).entries[0].fields_dict["title"].value == r"\begin{aligned}x_1&y_2\end{aligned}"
+    def search(query, count):
+        page.locator("#top-search").fill(query)
+        page.locator("#top-search").press("Enter")
+        try:
+            page.wait_for_function("(arg) => lastPage.q === arg.q && lastPage.total === arg.n", arg={"q": query, "n": count}, timeout=10000)
+        except Exception:
+            print("Search state", page.evaluate("() => ({url: location.href, state, lastPage, pendingReaderClose})"), flush=True)
+            raise
+        return page.locator("#results .card").evaluate_all("(rows) => rows.map(row => row.dataset.id)")
+    a = search("multi-agent debate", 3)
+    paper_id = "neurips-2026-fixture0"
+    first = page.locator(f"#results .card[data-id='{paper_id}']")
+    first.locator(".abstract-toggle").click()
+    expect(first.locator(".paper-abstract")).to_contain_text("https://github.com/ielab/FeB4RAG")
+    first.locator("[data-detail]").click()
+    expect(page.locator(".full-abstract")).to_contain_text("https://github.com/ielab/FeB4RAG")
+    expect(page.locator("#paper-title")).to_contain_text("Multi-Agent Debate")
+    assert "Multi-Agent Debate" in page.title()
+    page.keyboard.press("Escape")
+    expect(page.locator("#modal")).to_be_hidden()
+    page.wait_for_function("() => !location.hash")
+    assert page.title() == "论文检索 · AI Conference Papers"
+    page.locator("#results-menu summary").click()
+    page.locator("#export-results-btn").click()
+    page.locator("#export-kind").select_option("json")
+    with page.expect_download() as export_result:
+        page.locator("#export-download").click()
+    exported = json.loads(export_result.value.path().read_text(encoding="utf-8"))
+    item = next(paper for paper in exported if paper["id"] == paper_id)
+    assert "https://github.com/ielab/FeB4RAG" in item["abstract"]
+    assert "<a " not in item["abstract"] and "urldefense" not in item["abstract"]
+    assert search("multi agent debate", 3) == a
+    assert search("  multi agent debate  ", 3) == a
+    assert page.evaluate("new URL(location.href).searchParams.get('q')") == "  multi agent debate  "
+    assert search("multi—agent debate", 3) == a
+    assert len(search('"multi-agent debate"', 2)) == 2
+    assert len(search('"debate agent multi"', 0)) == 0
+    assert len(search("gpt-4", 1)) == 1
+    assert len(search("fi", 1)) == 1
+    assert page.locator("#results .paper-title mark").first.inner_text() == "ﬁ"
+    assert len(search("mu\u0308ller", 6)) == 6
+    assert page.locator("#results .paper-title mark").first.inner_text() == "Müller"
+    assert len(search("muller", 0)) == 0
+    assert len(search("多智能体 debate", 1)) == 1
+    page.locator("#results [data-detail]").first.click()
+    expect(page.locator("#paper-title .katex")).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(page.locator("#modal")).to_be_hidden()
+    page.wait_for_function("() => !location.hash")
+    assert len(search("multi* debate", 4)) == 4
+    assert len(search('"multi-agent" debate', 2)) == 2
+    page.locator("#filter-btn").click()
+    page.locator("#f-any").check()
+    page.locator("#drawer-apply").click()
+    assert len(search("gpt nonexistent", 1)) == 1
+    page.locator("#filter-btn").click()
+    page.locator("#f-any").uncheck()
+    page.locator("#drawer-apply").click()
+    search("multi agent debate", 3)
+    page.locator("#results [data-compare]").nth(0).click()
+    page.locator("#results [data-compare]").nth(1).click()
+    page.locator("#compare-open-btn").click()
+    expect(page.locator(".compare-mobile")).to_be_visible()
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    expect(page.locator(".compare-mobile-field").filter(has_text="摘要")).to_be_visible()
+    page.set_viewport_size({"width": 320, "height": 800})
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    expect(page.locator(".compare-mobile")).to_be_visible()
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.keyboard.press("Escape")
+    page.locator("#results-menu summary").click()
+    page.locator("#save-search-btn").click()
+    page.locator("#result-scope").click()
+    page.locator("#load-all-btn").click()
+    page.wait_for_function("() => !batch && loaded.size === 3")
+    page.keyboard.press("Escape")
+    expect(page.locator("#scope-dialog")).to_be_hidden()
+    search("gpt-4", 1)
+    page.locator("#search-history").click()
+    page.locator("#search-dropdown .history-item").first.click()
+    page.wait_for_function("() => lastPage.q === 'multi agent debate' && lastPage.total === 3")
+    expect(page.locator("#result-scope")).to_contain_text("NeurIPS 2026")
+    page.locator("#results-menu summary").click()
+    page.locator("#search-all-loaded").click()
+    page.wait_for_function("() => lastPage.q === 'multi agent debate' && lastPage.total === 4")
+    for width in (320, 390, 768, 1440):
+        page.set_viewport_size({"width": width, "height": 844})
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), width
+    page.emulate_media(reduced_motion="reduce", color_scheme="dark")
+    assert page.locator("#toast").evaluate("el => getComputedStyle(el).animationDuration") == "0s"
+    page.emulate_media(reduced_motion="no-preference", color_scheme="light")
+    snapshots = page.evaluate("""async () => {
+      const filters = {...queryState(), q: 'multi', any: false};
+      const first = await corpus('export-start', {filters, keys:['neurips/2026']});
+      const second = await corpus('export-start', {filters, keys:['icml/2025']});
+      const firstRows = await corpus('export-batch', {id:first.id, offset:0, size:20});
+      const secondRows = await corpus('export-batch', {id:second.id, offset:0, size:20});
+      await Promise.all([corpus('export-end',{id:first.id}),corpus('export-end',{id:second.id})]);
+      return [firstRows.map(p=>p.id),secondRows.map(p=>p.id)];
+    }""")
+    assert snapshots[0] and snapshots[1] == ["icml-2025-fixture"]
+    context.close()

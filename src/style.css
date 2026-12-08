@@ -1,0 +1,811 @@
+/* Semantic colors, surfaces and sizing shared by every workspace view.
+   The :root block below is the single source of truth for design tokens:
+   every color, control height, spacing, radius, motion and z value the
+   product uses is defined here (or in a theme-variant override below),
+   and components reference tokens, never raw values. A node test
+   (web/tests/design_tokens.test.mjs) enforces that: no hex/rgb literal
+   outside :root and the prefers-contrast override, no dead token, and
+   WCAG contrast on every text pair in light, dark and increased-contrast.
+   Token layers, in order: surfaces, text, accent & interaction, state,
+   shadows & materials, type, spacing, radius, motion, layers, layout,
+   control sizing. */
+:root {
+  color-scheme: light dark;
+  /* Surfaces: page is the base; content is a card/panel on it; nav is the
+     rail; field is a sunken input surface; overlay is the elevated surface
+     for dialogs, popovers and menus (lighter than content in dark mode,
+     so elevation reads as lightening, not as a shadow that vanishes). */
+  --page: light-dark(#fbfcfe, #141a23);
+  --content: light-dark(#ffffff, #1a222e);
+  --nav: light-dark(#f2f5f9, #171f2a);
+  --overlay: light-dark(#ffffff, #202a39);
+  --field: light-dark(#f4f6fa, #1c2634);
+  /* Text ladder: primary, secondary, muted. There is no tertiary text
+     token on purpose: a tertiary label fails 4.5:1 by design (HIG), so
+     --muted is the lowest rung allowed for any text, including counts. */
+  --text: light-dark(#182335, #edf2fa);
+  --secondary: light-dark(#414f65, #c5d0e1);
+  --muted: light-dark(#536279, #a9b8ce);
+  /* Accent & interaction: one blue per appearance. --accent is links and
+     inline emphasis, --action is the filled primary control, --focus is
+     the keyboard ring; the three roles share a single value in every
+     variant (light, dark, increased-contrast), following Apple's one
+     system blue for links, primary action and focus. The tokens keep
+     separate role names so components never change; only the values are
+     converged. --action-hover stays a darker/lighter shade of the same
+     blue: a hover state is a different role, not a fourth blue. */
+  --accent: light-dark(#2358a5, #9fc4ff);
+  --action: light-dark(#2358a5, #9fc4ff);
+  --action-hover: light-dark(#1d4d96, #b9d3ff);
+  --on-action: light-dark(#ffffff, #101e38);
+  --selected: light-dark(#e7effc, #253c5e);
+  --highlight: light-dark(#dceaff, #34578a);
+  --hover: light-dark(#eef2f8, #253246);
+  --pressed: light-dark(#e3e9f3, #32445e);
+  --line: light-dark(#dce3ed, #3b495d);
+  --control: light-dark(#7b8ba2, #778ba5);
+  --focus: light-dark(#2358a5, #9fc4ff);
+  /* State: only error has a token pair; success/warning were removed
+     (zero references) rather than kept speculatively. */
+  --disabled: light-dark(#edf0f5, #25303f);
+  --error: light-dark(#9a2d38, #ffc0ca);
+  --error-bg: light-dark(#fcecf0, #462b37);
+  /* Shadows & materials: --glass is the topbar only, with a solid
+     fallback; --backdrop dims the page behind dialogs. */
+  --glass: light-dark(rgb(251 252 254 / 94%), rgb(20 26 35 / 94%));
+  --backdrop: light-dark(rgb(21 33 53 / 47%), rgb(5 9 17 / 68%));
+  --heat-1: light-dark(#edf3fd, #233249);
+  --heat-2: light-dark(#e1ecfb, #2a3e5d);
+  --heat-3: light-dark(#cddff8, #304c73);
+  --heat-4: light-dark(#becff0, #375985);
+  --shadow-float: 0 12px 34px rgb(14 26 46 / 18%);
+  --shadow-dialog: 0 22px 64px rgb(7 15 28 / 30%);
+  /* Type: one ramp, smallest to largest. Every font-size in the product
+     references one of these tokens; no literal size appears in a component
+     rule (enforced by web/tests/design_tokens.test.mjs). The fixed steps
+     are body-adjacent sizes; the four clamp tokens are the fluid display
+     sizes, one per heading role. --reader-size is the reading body
+     (abstracts), raised to 1.25rem by the reader-size preference;
+     --code-size is relative (.88em) so inline code scales with its
+     surrounding text. Values are the shipped sizes, not a redesign: body
+     stays 15px, between the macOS 13pt chrome scale and the iOS 17pt
+     reading scale and above the 14px CJK minimum. --font names the CJK
+     sans explicitly, per platform in order (PingFang SC macOS/iOS,
+     Hiragino Sans GB older macOS, Microsoft YaHei Windows, Noto Sans SC
+     / Noto Sans CJK SC Linux and Android): without it Chinese falls back
+     to a serif or a Japanese variant. "Noto Sans CJK SC" is the family
+     name installed on Linux; "Noto Sans SC" is the webfont/distro name —
+     both are listed so either resolves. --text-scale is the global text
+     size preference (Small 13px / Default 15px / Large 16px /
+     Extra-large 18px body): every size token except --code-size
+     multiplies by it, so text grows without touching layout spacing,
+     control heights or breakpoints; the reader-size preference still
+     stacks on top of it. */
+  --font: -apple-system, BlinkMacSystemFont, system-ui, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", "Noto Sans CJK SC", sans-serif;
+  /* --font-serif is the reader's serif alternative (Apple Books Themes &
+     Settings offers a font choice; Georgia is one of its named reading
+     fonts and ships on macOS/Windows, Times New Roman is the other
+     system serif). CJK serif names follow the same per-platform order as
+     the sans stack: Songti SC / STSong on macOS, Noto Serif SC / Noto
+     Serif CJK SC on Linux and Android (both names listed, same dual-name
+     reason as the sans stack). The generic serif last so Chinese never
+     falls back to a Latin-only serif. --reader-font is the token
+     .full-abstract reads; the serif preference only overrides it, so
+     the default rendering stays on the sans stack. */
+  --font-serif: Georgia, "Times New Roman", "Songti SC", "STSong", "Noto Serif SC", "Noto Serif CJK SC", serif;
+  --reader-font: var(--font);
+  --mono: ui-monospace, "Cascadia Mono", Menlo, Consolas, monospace;
+  --text-scale: 1;
+  --xxs: calc(.7rem * var(--text-scale)); --xs: calc(.8125rem * var(--text-scale)); --sm: calc(.875rem * var(--text-scale)); --base: calc(.9375rem * var(--text-scale)); --md: calc(1rem * var(--text-scale));
+  --reader-size: calc(1.0625rem * var(--text-scale)); --title: calc(1.1875rem * var(--text-scale));
+  --code-size: .88em;
+  --card-title: clamp(calc(1.08rem * var(--text-scale)), calc(1.65vw * var(--text-scale)), calc(1.29rem * var(--text-scale)));
+  --page-h1: clamp(calc(1.65rem * var(--text-scale)), calc(3.45vw * var(--text-scale)), calc(2.45rem * var(--text-scale)));
+  --reader-h1: clamp(calc(1.65rem * var(--text-scale)), calc(4vw * var(--text-scale)), calc(2.65rem * var(--text-scale)));
+  --display: clamp(calc(2.35rem * var(--text-scale)), calc(5vw * var(--text-scale)), calc(4rem * var(--text-scale)));
+  /* Text scale: 1 is the shipped 15px body. The three overrides are the
+     body-size ratios 13/15, 16/15 and 18/15, so the computed body is
+     exactly 13px / 16px / 18px. */
+  /* Leading: one token per role, same governance as the type ramp
+     (rule 6 in web/tests/design_tokens.test.mjs): no literal line-height
+     outside :root. Values are the shipped ones, except
+     --leading-display: the welcome heading is Chinese ("检索 AI 顶会论文")
+     and 1.08 is tighter than the ~1.4 CJK heading guidance; 1.3 gives
+     wrapped lines room when they occur (below 320px, or under zoom /
+     larger text). Body stays 1.55, inside the 1.5–1.8 CJK body range
+     (deep-dive report §3.7). */
+  --leading-display: 1.3; --leading-heading: 1.24; --leading-title: 1.32;
+  --leading-reader: 1.19; --leading-body: 1.55; --leading-abstract: 1.75;
+  --leading-label: 1.45;
+  /* Spacing: 4px base, 8 steps only. */
+  --s1: .25rem; --s2: .5rem; --s3: .75rem; --s4: 1rem; --s5: 1.25rem; --s6: 1.5rem; --s8: 2rem; --s10: 2.5rem;
+  /* Radius. */
+  --r-xs: .375rem; --r-sm: .55rem; --r: .8rem; --r-lg: 1rem;
+  /* Motion: only the two durations the product actually uses. */
+  --fast: 120ms; --normal: 200ms; --ease: cubic-bezier(.2, .7, .3, 1);
+  /* Layers. */
+  --z-sticky: 5; --z-header: 10; --z-popover: 20; --z-feedback: 30;
+  /* Layout. */
+  --rail: 15rem;
+  --header-height: 4.25rem;
+  --viewport-height: 100dvh;
+  --shell: 107rem;
+  --line-length: 78ch;
+  --page-pad: clamp(1.25rem, 4vw, 4rem);
+  /* Control sizing: the default control (40px), the large start-panel
+     form control (44px, deliberately larger than default), and the touch
+     target (44px, used by coarse-pointer and small-screen rules). The
+     dense row heights below are the comfortable values; the compact
+     density override (after the prefers-contrast block) tightens them.
+     Only row heights and control heights vary with density: font sizes
+     never change, and the touch token is never overridden, so a compact
+     choice can never shrink a touch target. */
+  --control-height: 2.5rem;
+  --control-height-lg: 2.75rem;
+  --control-height-touch: 2.75rem;
+  --nav-row: 2.55rem;
+  --summary-row: 2.25rem;
+  --search-control: 2.25rem;
+  --facet-row: 1.95rem;
+  --card-action: 2.15rem;
+  /* One pager row: the top pager only appears for multi-page results, so
+     without a reserve the first result card jumps down a row when it
+     appears. The reserve is the pager height itself — the taller of the
+     button min-height and the button content height (.btn sets
+     font-size: var(--sm); its vertical padding is .42rem each side plus
+     1px borders, at the body line-height), plus the pager's vertical
+     padding — so it tracks density, coarse pointers (see the override
+     below) and the text-size preference instead of a fixed pixel value. */
+  --pager-row: calc(max(var(--control-height), calc(var(--sm) * var(--leading-body) + .84rem + 2px)) + var(--s2) + var(--s3));
+}
+:root[data-theme="dark"] { color-scheme: dark; }
+:root[data-theme="light"] { color-scheme: light; }
+/* Increased contrast: stronger text, boundaries and focus in both
+   appearances; the translucent topbar goes solid so text never sits on
+   blurred content. Values stay inside light-dark() so they compose with
+   the explicit light/dark theme choice, not only with the system. */
+
+[data-reader-size="large"] { --reader-size: calc(1.25rem * var(--text-scale)); }
+/* Global text size: the attribute is only present for non-default sizes,
+   so Default is the bare :root value above. */
+[data-text-size="small"] { --text-scale: calc(13 / 15); }
+[data-text-size="large"] { --text-scale: calc(16 / 15); }
+[data-text-size="xlarge"] { --text-scale: calc(18 / 15); }
+/* Reader line spacing: the attribute is only present for non-standard
+   sizes, so Standard is the bare :root value above (1.75). Compact is
+   the low end of the 1.5-1.8 CJK body range; Relaxed is above it on
+   purpose -- an explicit user choice for long-form reading, the same
+   loosest spacing Apple Books offers, not a new default. Only the
+   reader abstract reads --leading-abstract, so card abstracts keep
+   --leading-body. */
+[data-reader-leading="compact"] { --leading-abstract: 1.5; }
+[data-reader-leading="relaxed"] { --leading-abstract: 2; }
+/* Reader font: the attribute is only present for serif, so Sans is the
+   bare :root value above. One serif, not Apple Books' whole named list
+   (Original/Palatino/Georgia/...): there is no font-download
+   infrastructure here, and the reading-relevant choice is serif versus
+   sans, not which serif. Only the reader abstract reads --reader-font,
+   so card abstracts, titles and UI text stay sans. */
+[data-reader-font="serif"] { --reader-font: var(--font-serif); }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html { scroll-padding-top: calc(var(--header-height) + 1rem); }
+body { margin: 0; color: var(--text); background: var(--page); font: var(--base)/var(--leading-body) var(--font); }
+body.dialog-open { overflow: hidden; }
+h1, h2, h3, p { margin: 0; }
+h1, h2, h3 { line-height: var(--leading-heading); font-weight: 700; overflow-wrap: anywhere; }
+a { color: var(--accent); text-underline-offset: .18em; }
+button, input, select, textarea, summary { font: inherit; color: inherit; }
+button, summary, select { cursor: pointer; }
+button:disabled, select:disabled { cursor: default; }
+input, select, textarea { min-width: 0; max-width: 100%; border: 1px solid var(--control); border-radius: var(--r-sm); background: var(--field); }
+input[type="text"], select, textarea { padding: .48rem .65rem; min-height: var(--control-height); }
+input:is([type="checkbox"], [type="radio"]), progress { accent-color: var(--accent); }
+input::placeholder { color: var(--muted); opacity: 1; }
+textarea { resize: vertical; }
+code, kbd, pre { font-family: var(--mono); }
+code, kbd { font-size: var(--code-size); border: 1px solid var(--line); border-radius: var(--r-xs); background: var(--field); padding: 0 .25em; }
+kbd { padding: .15rem .35rem; white-space: nowrap; }
+mark { color: inherit; background: var(--highlight); border-radius: .15em; }
+::selection { color: var(--text); background: var(--highlight); }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+@media (prefers-contrast: more) {
+  :root {
+    --text: light-dark(#000000, #ffffff);
+    --secondary: light-dark(#1c2942, #d7e0ee);
+    --muted: light-dark(#2e3d55, #bccadd);
+    --accent: light-dark(#1a4d8f, #c2d8ff);
+    --action: light-dark(#1a4d8f, #c2d8ff);
+    --action-hover: light-dark(#143d72, #d5e5ff);
+    --focus: light-dark(#1a4d8f, #c2d8ff);
+    --line: light-dark(#7c8aa0, #5d6f88);
+    --control: light-dark(#66748a, #93a5bd);
+    --selected: light-dark(#d6e4fb, #2e4d7d);
+    --highlight: light-dark(#c0d9f9, #3f6396);
+    --error: light-dark(#7c1d28, #ffb3bd);
+    --glass: light-dark(#fbfcfe, #141a23);
+  }
+  :focus-visible { outline-width: 3px; }
+}
+/* Compact density: opt-in from Settings, default is comfortable. Only
+   applies on fine pointers: on touch devices the coarse-pointer rules
+   below keep 44px targets, so this block can never shrink a touch
+   target. Heights and card spacing tighten; font sizes do not change. */
+@media (pointer: fine) {
+  [data-density="compact"] {
+    --control-height: 2.25rem;
+    --control-height-lg: 2.5rem;
+    --nav-row: 2.25rem;
+    --summary-row: 2rem;
+    --search-control: 2rem;
+    --facet-row: 1.75rem;
+    --card-action: 1.95rem;
+  }
+  [data-density="compact"] .card { padding: var(--s4) 0 var(--s2); }
+  [data-density="compact"] main { gap: var(--s8); }
+}
+h1:focus, h2[tabindex="-1"]:focus, main:focus { outline: none; }
+.skip-link { position: fixed; inset: var(--s2) auto auto var(--s2); z-index: var(--z-feedback); padding: var(--s3) var(--s4); background: var(--action); color: var(--on-action); border-radius: var(--r-sm); transform: translateY(-200%); }
+.skip-link:focus { transform: none; }
+.muted { color: var(--muted); }
+.row { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s2); min-width: 0; }
+.icon { width: 1.2rem; height: 1.2rem; flex: none; display: inline-block; vertical-align: middle; }
+.icon-sm { width: 1rem; height: 1rem; }
+.btn, .icon-btn, .text-btn, .chip, .ext-link {
+  display: inline-flex; align-items: center; justify-content: center; gap: .35rem;
+  min-height: var(--control-height); padding: .42rem .75rem; border: 1px solid var(--control);
+  border-radius: var(--r-sm); color: var(--text); background: var(--content);
+  font-weight: 600; font-size: var(--sm); text-decoration: none;
+  transition: background-color var(--fast) var(--ease), color var(--fast) var(--ease), opacity var(--fast) var(--ease);
+}
+:is(.btn, .icon-btn, .text-btn, .chip, .ext-link):hover { background: var(--hover); }
+:is(.btn, .icon-btn, .text-btn, .chip, .scope-button, .workspace-nav a):active { background: var(--pressed); opacity: .7; }
+.btn.primary { border-color: transparent; background: var(--action); color: var(--on-action); padding-inline: var(--s4); }
+.btn.primary:hover { background: var(--action-hover); }
+.btn:disabled, .btn.primary:disabled { color: var(--muted); background: var(--disabled); border-color: var(--line); }
+.btn.danger { color: var(--error); }
+.btn.danger:hover { background: var(--error-bg); }
+.btn.quiet, .icon-btn, .text-btn, .ext-link { border-color: transparent; background: transparent; }
+.btn.quiet { font-weight: 600; }
+.icon-btn { width: var(--control-height); padding: 0; flex: none; text-align: center; color: var(--secondary); }
+.icon-btn.bordered { border-color: var(--control); }
+.text-btn, .ext-link { color: var(--accent); }
+button[aria-pressed="true"] { background: var(--selected); color: var(--accent); }
+.ext-link:hover, .author-link:hover { text-decoration: underline; }
+.feature-icon { display: inline-grid; place-items: center; width: 2.75rem; height: 2.75rem; flex: none; border-radius: var(--r); color: var(--accent); background: var(--selected); }
+.feature-icon .icon { width: 1.45rem; height: 1.45rem; }
+.notice { padding: var(--s3) var(--s4); border-radius: var(--r-sm); background: var(--selected); color: var(--text); overflow-wrap: anywhere; }
+.notice.error, .toast.error { color: var(--error); background: var(--error-bg); }
+.topbar { position: sticky; top: 0; z-index: var(--z-header); background: var(--page); border-bottom: 1px solid var(--line); }
+@supports (backdrop-filter: blur(10px)) {
+  .topbar { background: var(--glass); backdrop-filter: blur(10px); }
+}
+.topbar-inner {
+  max-width: var(--shell); margin: auto; min-height: 4.25rem;
+  padding: max(.65rem, env(safe-area-inset-top)) max(1.25rem, env(safe-area-inset-right)) .65rem max(1.25rem, env(safe-area-inset-left));
+  display: grid; grid-template-columns: max(13rem, calc(var(--rail) + var(--page-pad) - 2.25rem)) minmax(0, 42rem) 1fr; align-items: center; gap: var(--s4);
+}
+.brand { display: inline-flex; align-items: center; gap: .65rem; width: fit-content; color: var(--text); text-decoration: none; font-size: var(--md); font-weight: 700; letter-spacing: -.017em; }
+.brand-mark { width: 2rem; height: 2rem; display: grid; place-items: center; color: var(--on-action); background: var(--action); border-radius: var(--r-sm); flex: none; }
+.brand-mark .icon { width: 1.3rem; height: 1.3rem; }
+.top-search-wrap { position: relative; min-width: 0; }
+.top-search { display: flex; gap: .35rem; align-items: center; border: 1px solid var(--control); border-radius: var(--r); background: var(--field); padding: .2rem .23rem .2rem .65rem; }
+.top-search:focus-within { border-color: var(--focus); outline: 2px solid var(--focus); outline-offset: 1px; }
+.search-icon, #kbd-hint { color: var(--muted); }
+#top-search { background: transparent; border: 0; flex: 1; min-height: 2rem; padding: .2rem .15rem; font-size: var(--md); outline: 0; }
+#top-search::-webkit-search-cancel-button { appearance: none; }
+#search-clear { min-height: var(--search-control); width: var(--search-control); }
+#kbd-hint { font-size: var(--xs); margin-inline: var(--s1); }
+.search-btn { min-height: var(--search-control); }
+.top-tools { display: flex; align-items: center; justify-content: flex-end; gap: var(--s1); }
+.popover { z-index: var(--z-popover); background: var(--overlay); border: 1px solid var(--line); border-radius: var(--r); box-shadow: var(--shadow-float); animation: appear var(--fast) var(--ease); }
+.search-dropdown { position: absolute; top: calc(100% + .55rem); inset-inline: 0; max-height: min(60vh, calc(var(--viewport-height) - var(--header-height))); overflow: auto; padding: var(--s2); }
+.search-dropdown section + section { border-top: 1px solid var(--line); margin-top: var(--s2); }
+.search-dropdown h2 { color: var(--muted); font-size: var(--xs); margin: var(--s2) var(--s2) var(--s1); }
+.search-dropdown p { padding: var(--s2); color: var(--muted); }
+.history-row { display: flex; align-items: center; gap: var(--s1); }
+.history-item { flex: 1; min-width: 0; border: 0; padding: var(--s2); min-height: var(--control-height); border-radius: var(--r-sm); background: transparent; text-align: start; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.history-item:hover { background: var(--hover); }
+.history-clear { margin-top: var(--s1); }
+.workspace { max-width: var(--shell); margin: auto; display: grid; grid-template-columns: var(--rail) minmax(0, 1fr); min-height: calc(100dvh - var(--header-height)); }
+.rail { min-width: 0; position: sticky; top: var(--header-height); align-self: start; height: calc(100dvh - var(--header-height)); overflow: auto; overscroll-behavior: contain; background: var(--nav); border-inline-end: 1px solid var(--line); padding: var(--s6) var(--s3) var(--s6) max(var(--s3), env(safe-area-inset-left)); scrollbar-width: thin; }
+.workspace-nav { display: grid; gap: .15rem; }
+.rail-label { margin: 0 var(--s2) var(--s1); font-weight: 600; color: var(--muted); font-size: var(--xs); }
+.workspace-nav a, .scope-button {
+  width: 100%; min-width: 0; min-height: var(--nav-row); display: flex; align-items: center; gap: var(--s2);
+  color: var(--secondary); background: none; border: 0; border-radius: var(--r-sm);
+  padding: var(--s2); text-align: start; text-decoration: none; font-weight: 600;
+  transition: opacity var(--fast) var(--ease);
+}
+.workspace-nav a span:nth-child(2), .scope-button span { flex: 1; min-width: 0; white-space: nowrap; overflow-wrap: normal; }
+.workspace-nav .nav-count { flex: none; white-space: nowrap; }
+.workspace-nav a:hover, .scope-button:hover { background: var(--hover); }
+.workspace-nav a[aria-current="page"] { color: var(--accent); background: var(--selected); box-shadow: inset 3px 0 var(--accent); }
+.nav-count, .count { color: var(--muted); font-size: var(--xs); font-variant-numeric: tabular-nums; }
+.rail-scope, #filters-slot { margin-top: var(--s5); padding-top: var(--s4); border-top: 1px solid var(--line); }
+.rail-note { margin: .1rem var(--s2) 0; color: var(--muted); font-size: var(--xs); }
+.rail-collapsed { --rail: 4rem; }
+.rail-collapsed .rail { padding-inline: var(--s2); }
+.rail-collapsed .workspace-nav a, .rail-collapsed .scope-button { justify-content: center; }
+.rail-collapsed .rail :is(.rail-label, .rail-note, .scope-button .icon-sm) { display: none; }
+.rail-collapsed .rail :is(.workspace-nav a span, .scope-button span) { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+main { display: flex; flex-direction: column; gap: var(--s10); min-width: 0; min-height: 100%; padding: 0 max(var(--page-pad), env(safe-area-inset-right)) 0 var(--page-pad); }
+main > section { width: 100%; max-width: 69rem; margin: 0 auto; }
+.welcome, .page-heading { padding-top: clamp(2.2rem, 6vw, 5rem); }
+/* The welcome and page headings are Chinese text ("检索 AI 顶会论文",
+   "会议浏览", "阅读清单"): no negative tracking — it squeezes CJK
+   glyphs — and the display heading keeps --leading-display (1.3, not the
+   1.08 Latin display leading) so wrapped lines stay readable when they
+   occur. English headings (.brand, .paper-title, .reader-heading h2)
+   keep their tight Latin tracking below. */
+.welcome h1 { font-size: var(--display); line-height: var(--leading-display); }
+/* Results lead with content, not the brand statement: once a scope is
+   loaded the welcome header is a first-visit device whose every element
+   is already on screen (brand in the top bar, query in the search box,
+   counts in the result summary and the rail), so it leaves the visual
+   flow. The h1 stays in the DOM, clip-hidden like the collapsed-rail
+   labels above, so aria-labelledby, the #search-title focus fallbacks
+   and scrollToView keep working. There is no compact intermediate state. */
+#search-view.has-results #welcome { position: absolute; width: 1px; height: 1px; padding: 0; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.welcome p, .page-heading p { margin-top: var(--s3); color: var(--secondary); font-size: var(--md); }
+.page-heading { padding-top: clamp(1.55rem, 3vw, 2.55rem); }
+.page-heading h1 { font-size: var(--page-h1); }
+.catalog-stats { display: flex; flex-wrap: wrap; gap: var(--s2) var(--s5); margin-top: var(--s4); color: var(--muted); font-size: var(--sm); }
+.catalog-stats span + span { padding-inline-start: var(--s5); border-inline-start: 1px solid var(--line); }
+.catalog-stats strong, .catalog-stats span:last-child { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+.start-panel { max-width: 49rem; margin-top: var(--s8); padding: var(--s6); background: var(--content); border: 1px solid var(--line); border-radius: var(--r-lg); }
+.start-heading { display: flex; align-items: flex-start; gap: var(--s3); margin-bottom: var(--s5); }
+.start-heading h2 { font-size: var(--title); }
+.start-heading p { margin-top: .3rem; color: var(--muted); overflow-wrap: anywhere; }
+.range-fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, .68fr) auto; align-items: end; gap: var(--s3); }
+.range-fields label, .stack-field { display: grid; gap: var(--s1); min-width: 0; font-weight: 600; font-size: var(--sm); }
+.range-fields select { width: 100%; min-height: var(--control-height-lg); }
+.range-fields .btn { min-height: var(--control-height-lg); }
+.start-footer { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--s1); margin-top: var(--s5); border-top: 1px solid var(--line); padding-top: var(--s2); }
+.start-footer .text-btn { margin-inline: -.4rem; }
+.discover { margin-top: var(--s8); }
+.discover h2 { font-size: var(--md); }
+.quick { display: flex; flex-wrap: wrap; gap: var(--s2); margin-top: var(--s3); }
+.chip { border-color: var(--line); background: var(--content); font-weight: 600; }
+.footer { width: 100%; max-width: 69rem; margin: auto auto 0; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0 var(--s4); color: var(--muted); font-size: var(--xs); border-top: 1px solid var(--line); padding: var(--s2) 0 max(var(--s2), env(safe-area-inset-bottom)); }
+.footer .text-btn { font-size: inherit; padding-inline: .4rem; }
+
+
+.filters { display: grid; align-content: start; gap: var(--s1); }
+.facet-head { display: flex; justify-content: space-between; align-items: center; padding-inline-start: var(--s2); }
+.facet-head h2 { font-size: var(--md); }
+.facet-head .text-btn { min-height: 2rem; }
+.facet-note { font-size: var(--xs); color: var(--muted); margin-inline: var(--s2); margin-bottom: var(--s1); }
+.facet-group { border-bottom: 1px solid var(--line); }
+.facet-group summary { display: flex; justify-content: space-between; align-items: center; gap: var(--s2); min-height: var(--summary-row); padding: var(--s1) var(--s2); border-radius: var(--r-xs); font-weight: 600; font-size: var(--sm); }
+summary::-webkit-details-marker { display: none; }
+.facet-group summary:hover { background: var(--hover); }
+.facet-group[open] summary .icon { transform: rotate(180deg); }
+.facet-list { display: grid; gap: .12rem; padding-bottom: var(--s2); max-height: min(18rem, 40vh); overflow: auto; scrollbar-width: thin; }
+.facet-opt {
+  min-height: var(--facet-row); min-width: 0; padding: .2rem var(--s2); display: grid; grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center; gap: var(--s2); border: 0; background: none; border-radius: var(--r-xs); text-align: start;
+  font-size: var(--sm); overflow-wrap: anywhere;
+}
+.facet-opt:hover { background: var(--hover); }
+.facet-opt[aria-pressed="true"] { font-weight: 700; box-shadow: inset 2px 0 var(--accent); }
+.facet-count { color: var(--muted); font-size: var(--xs); font-variant-numeric: tabular-nums; }
+.facet-more { justify-self: start; min-height: 2rem; padding: var(--s1) var(--s2); font-size: var(--xs); }
+.filters .stack-field { margin: var(--s2); }
+.checkbox { display: flex; align-items: center; gap: var(--s2); min-height: var(--control-height); font-size: var(--sm); }
+.checkbox input { width: 1.14rem; height: 1.14rem; margin: 0; flex: none; cursor: pointer; }
+.filters .checkbox { margin-inline: var(--s2); }
+
+.result-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s2) var(--s4); padding: var(--s2) 0 var(--s3); border-bottom: 1px solid var(--line); margin-top: var(--s3); }
+.result-summary { min-width: 0; display: flex; gap: 0 var(--s2); align-items: center; flex-wrap: wrap; }
+#result-count { font-weight: 600; font-variant-numeric: tabular-nums; min-width: calc(14.5rem * var(--text-scale)); }
+/* The count's text grows between phases — "正在检索…" (72.5px) to the
+   longest stable result count, "已检索 1/42 届 · 97,155 篇结果" (207.5px,
+   249px at the largest text size) — so a plain flex summary wraps its
+   last item in the result phase only whenever the line lands in that
+   ~94px band: before the scope action moved to the navigation row,
+   Firefox 1280px shifted +37.1px (the #search-all-loaded button dropping
+   to a second line); with the action moved out, the same band would tip
+   the scope button instead. The 14.5rem floor (232px, 278px at the
+   largest text size) reserves the result-phase width in both phases, so
+   the wrap decision depends only on the container width, never on the
+   phase. Narrow widths override it (7.5rem at ≤58rem, 0 at ≤36rem) where
+   the grid places every item explicitly. The progress text with missing/
+   failed-edition suffixes can still exceed the floor during multi-batch
+   incremental loading; that transient is a known limitation. */
+.result-scope { color: var(--muted); min-height: 2rem; font-weight: 600; padding-inline: .35rem; }
+/* #search-all-loaded shares the scope button's height: a plain .text-btn
+   is min-height var(--control-height) (40px), 2.875px taller than the
+   scope button's content height. The two buttons sit in adjacent rows
+   now (summary vs navigation), so this is visual consistency only — the
+   navigation row's height is set by the reserved pager row. A class
+   selector (not the id) keeps the coarse-pointer 44px rule winning on
+   touch, exactly like .result-scope. */
+.scope-action { min-height: 2rem; }
+.result-controls { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s2); }
+.inline-field { display: inline-flex; align-items: center; gap: .35rem; color: var(--muted); font-size: var(--sm); }
+.inline-field select { color: var(--text); }
+#filter-btn[aria-expanded="true"] { background: var(--selected); color: var(--accent); }
+.action-menu { position: relative; }
+.action-menu summary { list-style: none; }
+.action-menu[open] > summary { background: var(--selected); }
+.menu-panel { position: absolute; inset-inline-end: 0; inset-block-start: calc(100% + .25rem); min-width: 10rem; padding: var(--s1); }
+.menu-panel :is(button, a) { display: flex; justify-content: flex-start; align-items: center; border: 0; border-radius: var(--r-xs); min-height: var(--control-height); padding: var(--s2); background: none; color: var(--text); font: inherit; font-size: var(--sm); width: 100%; text-align: start; white-space: nowrap; }
+.menu-panel :is(button, a):hover { background: var(--hover); }
+.menu-panel .inline-field { justify-content: space-between; min-height: var(--control-height-touch); padding: 0 var(--s2); color: var(--muted); }
+.menu-panel .inline-field select { color: var(--text); }
+.result-navigation { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0 var(--s3); min-height: var(--pager-row); }
+/* #search-all-loaded lives in this row, not in .result-summary: its
+   presence must not change the summary's height. In the summary it made
+   the scoped state two rows and the all-loaded state one row, so clearing
+   the scope moved the first card up 37px. This row already reserves one
+   pager row (60px), so the 37px button fits inside the reserved height
+   whether it is shown or hidden, and the pager keeps its end position. */
+.active-chips { display: flex; flex-wrap: wrap; gap: var(--s2); padding-block: var(--s3); min-width: 0; }
+.result-navigation .pager { margin-inline-start: auto; }
+.filter-token { display: inline-flex; align-items: center; gap: var(--s2); min-width: 0; max-width: 100%; min-height: 2.1rem; border: 1px solid transparent; background: var(--selected); color: var(--accent); border-radius: var(--r-sm); padding: .25rem .5rem; font-weight: 600; font-size: var(--sm); }
+.filter-token span { overflow-wrap: anywhere; text-align: start; }
+.filter-token:hover { border-color: var(--accent); }
+.pager { display: flex; justify-content: flex-end; flex-wrap: wrap; align-items: center; gap: var(--s1); padding: var(--s2) 0 var(--s3); }
+.pager .btn { border-color: transparent; background: transparent; padding-inline: .55rem; font-variant-numeric: tabular-nums; }
+.pager .btn:hover { background: var(--hover); }
+.pager .btn:disabled { color: var(--muted); opacity: .66; }
+.pager .page-number { min-width: 2.2rem; }
+.pager .btn[aria-current="page"] { color: var(--accent); background: var(--selected); }
+.pager-ellipsis { color: var(--muted); }
+.pager-bottom { padding-top: var(--s4); }
+/* Skeleton rows reuse .card for geometry (padding, separators), so the
+   placeholder occupies exactly the space a real result card will take and
+   results replacing it do not shift the page. Each row mirrors one card
+   segment for segment: title, authors, metadata, two abstract lines, and
+   the actions row (two button bars). Five rows fill the first viewport;
+   line heights are the same token products as the real card, so the
+   text-size preference scales the skeleton with the content. The authors
+   line is 1.5rem because .author-link sets that min-height. The actions
+   bars are the .btn content height — text line plus .42rem vertical padding
+   each side plus 1px borders — because that is taller than min-height
+   var(--card-action) in both densities, so the real buttons are
+   content-height driven and the skeleton matches them in both. */
+.search-skeleton { display: grid; }
+.skeleton-row { display: grid; }
+.search-skeleton span { display: block; border-radius: var(--r-xs); background: var(--disabled); }
+.skeleton-title { height: calc(var(--card-title) * var(--leading-title)); max-width: 58ch; }
+.skeleton-row:nth-child(2) .skeleton-title { max-width: 44ch; }
+.skeleton-row:nth-child(3) .skeleton-title { max-width: 66ch; }
+.skeleton-row:nth-child(4) .skeleton-title { max-width: 52ch; }
+.skeleton-row:nth-child(5) .skeleton-title { max-width: 40ch; }
+.skeleton-authors { height: 1.5rem; max-width: 46ch; margin-top: var(--s1); }
+.skeleton-meta { height: calc(var(--sm) * var(--leading-body)); max-width: 34ch; margin-top: var(--s2); }
+.skeleton-abstract { height: calc(var(--base) * var(--leading-body)); max-width: 62ch; margin-top: var(--s3); }
+.skeleton-abstract + .skeleton-abstract { max-width: 49ch; margin-top: 0; }
+.skeleton-actions { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 0 var(--s3); margin-top: var(--s2); }
+.skeleton-actions span { height: calc(var(--sm) * var(--leading-body) + .84rem + 2px); }
+.skeleton-actions span:first-child { width: 9rem; }
+.skeleton-actions span:last-child { width: 13rem; }
+
+.paper-list { min-width: 0; }
+.card { padding: var(--s5) 0 var(--s3); border-bottom: 1px solid var(--line); }
+.card:first-child { border-top: 1px solid var(--line); }
+.paper-title { font-size: var(--card-title); letter-spacing: -.018em; line-height: var(--leading-title); scroll-margin-block-start: calc(var(--header-height) + var(--s4)); }
+.paper-title a { display: inline; color: var(--text); text-decoration: none; overflow-wrap: anywhere; }
+.paper-title a:hover { color: var(--accent); text-decoration: underline; }
+.card:focus-within .paper-title a:focus-visible { color: var(--accent); }
+.paper-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1) var(--s3); color: var(--muted); font-size: var(--sm); margin-top: var(--s2); overflow-wrap: anywhere; }
+.venue-tag { font-weight: 700; color: var(--secondary); font-variant-numeric: tabular-nums; }
+.authors { color: var(--secondary); margin-top: .25rem; max-width: 92ch; overflow-wrap: anywhere; }
+.author-link { border: 0; background: transparent; padding: 0; color: inherit; min-height: 1.5rem; max-width: 100%; overflow-wrap: anywhere; text-align: start; }
+.author-link:hover { color: var(--accent); }
+.paper-abstract { color: var(--secondary); max-width: 88ch; overflow-wrap: anywhere; margin-top: var(--s3); }
+.paper-abstract:not(.expanded), .compare-abstract:not(.expanded) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.full-abstract, .paper-abstract.expanded, .compare-abstract.expanded { overflow-x: auto; }
+.paper-abstract .katex, .reader-content .katex, .compare-table .katex, .paper-title .katex { max-width: 100%; display: inline-block; vertical-align: baseline; }
+.paper-abstract.expanded .katex, .reader-content .katex, .compare-table .katex, .paper-title .katex { overflow-x: auto; overflow-y: hidden; }
+.paper-title .katex, .reader-heading .katex { vertical-align: -0.18em; }
+.card-actions { display: flex; justify-content: space-between; flex-wrap: wrap; align-items: center; gap: 0 var(--s3); margin-top: var(--s2); }
+.card-actions :is(.text-btn, .ext-link, .btn.quiet) { min-height: var(--card-action); padding-inline: .4rem; }
+.card-actions .icon-btn { min-height: var(--card-action); width: var(--card-action); }
+.card-actions .row:first-child { margin-inline-start: -.35rem; }
+.abstract-toggle .icon, .compare-abstract-toggle .icon { transition: transform var(--normal) var(--ease); }
+.abstract-toggle[aria-expanded="true"] .icon, .compare-abstract-toggle[aria-expanded="true"] .icon { transform: rotate(180deg); }
+.paper-tools { margin-inline-start: auto; }
+.paper-tools [data-list] { min-width: 5.1rem; }
+.paper-tools [data-compare] { min-width: 6.1rem; }
+.empty-state { padding: clamp(1.5rem, 4vw, 3.25rem) var(--s6); display: grid; justify-items: start; gap: var(--s3); background: var(--content); border: 1px solid var(--line); border-radius: var(--r); margin-top: var(--s4); max-width: 48rem; }
+.empty-state h2 { font-size: var(--title); }
+.empty-state p { color: var(--secondary); overflow-wrap: anywhere; }
+.page-heading { display: flex; justify-content: space-between; align-items: flex-end; gap: var(--s4); flex-wrap: wrap; padding-bottom: var(--s5); }
+.inline-status, .matrix-heading { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); margin-bottom: var(--s3); }
+.matrix-heading { justify-content: space-between; }
+.matrix-heading h2, .stats-grid h3 { font-size: var(--title); }
+.table-scroll { max-width: 100%; overflow: auto; overscroll-behavior-inline: contain; }
+.matrix-scroll { border: 1px solid var(--line); border-radius: var(--r); background: var(--content); }
+.matrix-table { width: 100%; min-width: 33rem; border-spacing: 0; text-align: end; font-variant-numeric: tabular-nums; }
+.matrix-table :is(th, td) { padding: .25rem .4rem; }
+.matrix-table th:first-child { position: sticky; inset-inline-start: 0; background: var(--content); padding-inline: var(--s4); text-align: start; z-index: 1; }
+.matrix-table thead { background: var(--field); color: var(--secondary); }
+.matrix-table thead th { padding-block: var(--s3); }
+.matrix-table thead th:first-child { background: var(--field); }
+.matrix-table tbody tr + tr > * { border-top: 1px solid var(--line); }
+.matrix-total { font-weight: 600; }
+.matrix-cell { width: 100%; min-width: 4.5rem; min-height: var(--control-height); text-align: end; border: 1px solid transparent; border-radius: var(--r-xs); padding: .3rem .4rem; font-variant-numeric: tabular-nums; font-weight: 600; }
+.matrix-cell:hover { border-color: var(--accent); }
+.matrix-cell .icon { visibility: hidden; margin-inline-start: .2rem; }
+.matrix-cell.is-loaded .icon { visibility: visible; color: var(--accent); }
+.matrix-cell.is-selected { border-color: var(--accent); background: var(--selected); color: var(--accent); }
+.heat-1 { background: var(--heat-1); }
+.heat-2 { background: var(--heat-2); }
+.heat-3 { background: var(--heat-3); }
+.heat-4 { background: var(--heat-4); }
+.browse-stats { margin-top: var(--s6); border-top: 1px solid var(--line); padding-top: var(--s3); }
+.browse-stats summary, .scope-details summary { padding: var(--s2) 0; min-height: var(--control-height); font-weight: 700; }
+.stats-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); gap: var(--s8); margin-top: var(--s3); }
+.bars { display: grid; gap: var(--s2); margin-top: var(--s3); }
+.bar-row { display: grid; grid-template-columns: 5rem 1fr 4rem; align-items: center; gap: var(--s2); color: var(--secondary); font-variant-numeric: tabular-nums; }
+.bar-row > :last-child { text-align: end; }
+.bar-track { height: .45rem; border-radius: var(--r-xs); background: var(--selected); }
+.bar-track span { display: block; height: 100%; width: var(--value); border-radius: inherit; background: var(--accent); }
+#browse-coverage { margin-top: var(--s3); }
+
+
+.dialog {
+  --dialog-width: 36rem;
+  width: min(calc(100% - 2rem), var(--dialog-width)); max-width: none; max-height: min(calc(var(--viewport-height) - 2rem), 90dvh);
+  padding: 0; border: 1px solid var(--line); border-radius: var(--r-lg);
+  background: var(--overlay); color: var(--text); box-shadow: var(--shadow-dialog);
+  overflow: auto; overscroll-behavior: contain; scroll-padding-top: 4.25rem;
+}
+.dialog[open] { animation: settle var(--normal) var(--ease); }
+.dialog::backdrop { background: var(--backdrop); }
+.dialog-bar { position: sticky; top: 0; z-index: var(--z-sticky); display: flex; justify-content: space-between; align-items: center; gap: var(--s2); min-height: 3.75rem; padding: var(--s2) var(--s5); border-bottom: 1px solid var(--line); background: var(--overlay); }
+.dialog-bar h2 { font-size: var(--title); }
+.dialog-content { padding: var(--s5); display: grid; gap: var(--s4); min-width: 0; overflow-wrap: anywhere; }
+.dialog-actions { position: sticky; bottom: 0; z-index: var(--z-sticky); padding: var(--s3) var(--s5) max(var(--s3), env(safe-area-inset-bottom)); background: var(--overlay); border-top: 1px solid var(--line); display: flex; justify-content: flex-end; flex-wrap: wrap; gap: var(--s2); }
+.data-status, .settings-section { display: grid; gap: var(--s2); padding-top: var(--s4); border-top: 1px solid var(--line); }
+.data-status h3, .settings-section h3 { font-size: var(--md); }
+.data-status progress { width: 100%; height: .8rem; }
+.loaded-entries { padding: 0; margin: var(--s3) 0 0; list-style: none; max-height: 12rem; overflow: auto; }
+.loaded-entries > li { padding: var(--s1) 0; border-top: 1px solid var(--line); }
+.venue-editions { padding: 0; margin: 0; list-style: none; }
+.venue-editions > li { padding: var(--s1) 0 var(--s1) var(--s2); border-top: 1px solid var(--line); }
+.edition-detail > summary, .venue-group > summary, .missing-edition { display: flex; gap: var(--s2); justify-content: space-between; }
+.edition-detail > summary > :last-child, .venue-group > summary > :last-child, .missing-edition > :last-child { color: var(--muted); text-align: end; }
+.venue-group > summary > :first-child { font-weight: 600; }
+.edition-provenance { padding: var(--s2) 0 var(--s1); color: var(--muted); font-size: var(--sm); overflow-wrap: anywhere; }
+.edition-provenance p, .edition-provenance ul { margin: var(--s1) 0; }
+.edition-provenance ul { padding-inline-start: var(--s4); }
+.edition-provenance a { overflow-wrap: anywhere; }
+.source-group { margin-block: var(--s2); }
+.source-group > summary { min-height: var(--summary-row); padding: var(--s1) var(--s2); border-radius: var(--r-xs); color: var(--secondary); cursor: pointer; }
+.source-group > summary:hover { background: var(--hover); }
+.source-group ul { margin-block: var(--s1); }
+.appearance { margin: 0; padding: 0; border: 0; min-width: 0; }
+.appearance legend { padding: 0; margin-bottom: var(--s2); font-weight: 600; }
+.segmented { display: inline-flex; flex-wrap: wrap; gap: .1rem; padding: .2rem; background: var(--field); border: 1px solid var(--line); border-radius: var(--r-sm); }
+.segmented label { display: flex; align-items: center; gap: var(--s1); padding: var(--s1) var(--s2); min-height: var(--control-height); border-radius: var(--r-xs); font-size: var(--sm); cursor: pointer; }
+.segmented label:has(input:checked) { color: var(--accent); background: var(--selected); font-weight: 600; }
+.segmented input { margin: 0; }
+.reader-size select, #export-kind, #export-download { justify-self: start; }
+.kv { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--s3); margin: 0; }
+.kv dd { margin: 0; }
+.filter-dialog { margin: auto auto 0; border-radius: var(--r-lg) var(--r-lg) 0 0; max-height: min(82dvh, calc(var(--viewport-height) - .5rem)); }
+.filter-dialog .facet-head { display: none; }
+
+.reader { --dialog-width: 62rem; }
+.reader-bar { padding-inline: clamp(.7rem, 3vw, 1.5rem); }
+.reader-bar .row { gap: var(--s1); }
+.reader-bar .icon-btn:disabled { color: var(--muted); opacity: .55; background: transparent; }
+.reader-content { display: block; max-width: 54rem; margin: auto; padding: clamp(1.25rem, 5vmin, 3rem) clamp(1rem, 6vw, 3.5rem) var(--s8); }
+.reader-heading h2 { font-size: var(--reader-h1); line-height: var(--leading-reader); letter-spacing: -.026em; }
+.reader-heading .authors { margin-top: var(--s3); }
+.reader-actions { margin-top: var(--s4); }
+.reader-section { margin-top: var(--s6); border-top: 1px solid var(--line); padding-top: var(--s5); }
+.reader-section > h3 { font-size: var(--title); margin-bottom: var(--s3); }
+.full-abstract { color: var(--text); font-family: var(--reader-font); font-size: var(--reader-size); line-height: var(--leading-abstract); max-width: var(--line-length); white-space: pre-line; }
+.reader-content > :not(.reader-heading, .reader-section) { margin-top: var(--s3); }
+.reader-content pre { overflow: auto; margin: var(--s2) 0 0; padding: var(--s3); border-radius: var(--r-sm); background: var(--field); border: 1px solid var(--line); font-size: var(--xs); }
+.reader-content .citation + .citation, .reader-content .related + .related { border-top: 1px solid var(--line); }
+.reader-content :is(.citation, .related) summary { min-height: var(--control-height); padding: var(--s2) 0; font-weight: 600; }
+.reader-content .citation[open] { padding-bottom: var(--s3); }
+.reader-content .related ul { margin: 0 0 var(--s3); padding: 0; list-style: none; }
+.reader-content .related li { padding: var(--s1) 0; display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 var(--s3); }
+.reader-content .related a { flex: 1 1 18rem; }
+.reader-content .related li span { color: var(--muted); font-size: var(--sm); }
+/* Reader focus mode: only the title, authors and abstract remain. The
+   dialog bar keeps Close and the focus toggle; prev/next and the position
+   label leave with the rest of the chrome. The abstract is always the
+   first .reader-section, so the sibling selector hides the rest. The
+   recovery notice (inside .reader-heading) stays: unreadable data is a
+   status, not chrome. */
+#modal[data-focus="true"] #modal-prev,
+#modal[data-focus="true"] #modal-next,
+#modal[data-focus="true"] #reader-context,
+#modal[data-focus="true"] .reader-heading .paper-meta,
+#modal[data-focus="true"] .reader-heading .reader-actions,
+#modal[data-focus="true"] .reader-section ~ .reader-section { display: none; }
+.paper-id { margin-bottom: var(--s2); }
+.source-links .ext-link { border: 1px solid var(--control); }
+
+.compare-tray { max-width: var(--shell); min-height: 3rem; margin: 0 auto; padding: var(--s1) max(1.25rem, env(safe-area-inset-right)) var(--s2); display: flex; align-items: center; justify-content: flex-end; gap: var(--s2); color: var(--secondary); font-size: var(--sm); }
+.compare-tray > span { display: inline-flex; align-items: center; gap: var(--s1); }
+.compare-tray > span .icon { margin-inline-end: var(--s1); }
+.compare-dialog { --dialog-width: 84rem; }
+.compare-controls { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: var(--s2); margin: var(--s3) var(--s5) var(--s1); }
+#compare-same-note { margin: 0 var(--s5) var(--s2); font-size: var(--sm); }
+.compare-shared { margin: 0 var(--s5) var(--s2); padding: var(--s2) var(--s3); border-radius: var(--r-sm); background: var(--field); color: var(--secondary); font-size: var(--sm); }
+.comparison-scroll { max-height: min(65dvh, calc(var(--viewport-height) - 11rem)); padding-bottom: var(--s2); }
+.compare-table { --attr: 7rem; --paper-col: clamp(15rem, 28vw, 23rem); min-width: calc(var(--attr) + var(--columns) * var(--paper-col)); width: 100%; table-layout: fixed; border-spacing: 0; }
+.compare-table :is(th, td) { padding: var(--s3); text-align: start; border-block-end: 1px solid var(--line); vertical-align: top; overflow-wrap: anywhere; }
+.compare-table tr > * + * { border-inline-start: 1px solid var(--line); }
+.compare-table thead th { position: sticky; top: 0; z-index: 2; background: var(--overlay); box-shadow: 0 1px var(--line); }
+.compare-table thead th > span { display: block; max-height: 7rem; overflow: auto; font-size: var(--md); }
+.compare-table thead .text-btn { display: flex; margin-inline-start: -.4rem; min-height: 2rem; padding-inline: .4rem; }
+.compare-table tr > :first-child { width: var(--attr); position: sticky; inset-inline-start: 0; z-index: 1; background: var(--field); }
+.compare-table thead tr > :first-child { z-index: 3; }
+.compare-table td { background: var(--content); color: var(--secondary); }
+.compare-abstract { overflow-wrap: anywhere; }
+.compare-abstract-toggle { margin-top: var(--s2); }
+.compare-table .same-attribute td { background: var(--field); }
+.compare-table .ext-link { display: flex; justify-content: flex-start; }
+.compare-mobile { display: none; }
+.toast { position: fixed; z-index: var(--z-feedback); right: max(var(--s4), env(safe-area-inset-right)); bottom: max(var(--s4), env(safe-area-inset-bottom)); max-width: min(28rem, calc(100% - 2rem)); padding: var(--s3) var(--s4); border: 1px solid var(--line); border-radius: var(--r); background: var(--overlay); box-shadow: var(--shadow-float); overflow-wrap: anywhere; pointer-events: none; }
+.toast:not(:empty) { animation: appear var(--fast) var(--ease); }
+.toast:empty { padding: 0; border: 0; box-shadow: none; }
+.noscript { position: fixed; inset: auto var(--s4) var(--s4); background: var(--overlay); padding: var(--s4); border: 1px solid var(--control); }
+@keyframes appear { from { opacity: 0; } to { opacity: 1; } }
+@keyframes settle { from { transform: translateY(.3rem); } to { transform: none; } }
+
+@media (max-width: 58rem) {
+  :root { --page-pad: clamp(1rem, 4vw, 1.75rem); }
+  .topbar-inner { grid-template-columns: minmax(0, 1fr) auto; gap: .4rem var(--s2); padding-inline: max(var(--page-pad), env(safe-area-inset-left)); }
+  .top-search-wrap { grid-column: 1 / -1; grid-row: 2; }
+  .top-tools { grid-column: 2; grid-row: 1; }
+  #rail-toggle { display: none; }
+  .workspace { display: block; }
+  .rail { position: static; height: auto; padding: var(--s2) max(var(--page-pad), env(safe-area-inset-right)) var(--s2) max(var(--page-pad), env(safe-area-inset-left)); border-inline-end: 0; border-bottom: 1px solid var(--line); }
+  .rail-scope, .rail-label { display: none; }
+  .workspace-nav { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s1); }
+  .workspace-nav a { justify-content: center; min-height: var(--control-height-touch); padding: .35rem; gap: var(--s1); }
+  .workspace-nav a span:nth-child(2) { flex: 0 0 auto; }
+  .compare-tray { flex-wrap: wrap; }
+  .compare-tray > span { flex: 1 1 8rem; min-width: 0; }
+  .workspace-nav a[aria-current="page"] { box-shadow: inset 0 -2px var(--accent); }
+  main { min-height: calc(100dvh - var(--header-height) - 3.8rem); }
+  .pager { justify-content: center; }
+  .result-navigation .pager { margin-inline: auto; }
+  .filter-dialog .facet-list { max-height: 15rem; }
+  .filter-dialog .facet-opt { min-height: var(--control-height-touch); }
+  /* Narrow screens pin the summary to an explicit grid instead of a
+     wrapping flex row: the count and the scope button share row 1, the
+     freshness line owns row 2, and the stale / retry / request-id lines
+     own rows 3-5. A wrapping flex row cannot hold this geometry: the
+     count text changes length between the pending ("正在检索…") and
+     result ("1,016 篇 · 1–20") phases, so which item wraps depends on
+     the phase — at 390px the scope button fell into a 42px-wide column
+     and grew into a 232px tower, and near 768px the wrap tipped the
+     other way. Explicit rows make the header identical in both phases.
+     The single-column rule below (36rem) overrides the columns and the
+     row numbers for the narrowest screens; it must stay later in the
+     file than this block. */
+  .result-summary { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0 var(--s2); flex-shrink: 0; }
+  /* The count gets a minimum width so the summary is exactly as wide in
+     the pending phase as in the result phase: without it the summary
+     grows by the count text ("正在检索…" to "1,016 篇 · 1–20", +30px)
+     and the toolbar wraps .result-controls onto a second line in the
+     result phase only, near a 690-715px viewport (+52px). The floor
+     scales with the text-size preference, like the count text itself,
+     and covers the longest standard count ("97,155 篇 · 1–20"); the
+     longer partial-progress text is transient and not covered. The
+     summary must not shrink below this width either, or the count would
+     overflow its track — the 36rem rule below restores shrinking for
+     the single-column layout, where the count is full-width. */
+  #result-count { grid-column: 1; grid-row: 1; min-width: calc(7.5rem * var(--text-scale)); white-space: normal; overflow-wrap: anywhere; }
+  #result-freshness { grid-column: 1 / -1; grid-row: 2; }
+  .result-scope { grid-column: 2; grid-row: 1; justify-self: end; }
+  #result-stale { grid-column: 1 / -1; grid-row: 3; }
+  #retry-search { grid-column: 1 / -1; grid-row: 4; }
+  #result-request-id { grid-column: 1 / -1; grid-row: 5; }
+}
+@media (max-width: 36rem) {
+  .compare-table { display: none; }
+  .compare-mobile { display: block; padding: 0 var(--s4) var(--s4); }
+  .compare-mobile-papers, .compare-mobile-field { border-top: 1px solid var(--line); padding: var(--s3) 0; }
+  .compare-mobile-papers section, .compare-mobile-field > div, .compare-mobile-field details { padding: var(--s2) 0; overflow-wrap: anywhere; }
+  .compare-mobile-field strong, .compare-mobile-papers h3 { font-size: var(--sm); color: var(--secondary); }
+  .compare-mobile-field h3 { font-size: var(--md); }
+  .compare-mobile-field summary { min-height: var(--control-height-touch); padding: var(--s2) 0; }
+  .compare-mobile-field .ext-link { justify-content: flex-start; }
+  #kbd-hint { display: none; }
+  .top-tools { gap: 0; }
+  .top-tools .icon-btn { width: var(--control-height-touch); min-height: var(--control-height-touch); }
+  .brand { font-size: var(--sm); }
+  .search-btn, #search-clear { min-height: var(--control-height-touch); }
+  #search-clear { width: var(--control-height-touch); }
+  /* Small screens shrink the display size by overriding the token,
+     not the rule: the .welcome h1 rule above keeps working unchanged. */
+  :root { --display: clamp(calc(2rem * var(--text-scale)), calc(8vw * var(--text-scale)), calc(2.7rem * var(--text-scale))); }
+  .welcome { padding-top: var(--s8); }
+  .catalog-stats { gap: var(--s2) var(--s3); }
+  .catalog-stats span + span { padding-inline-start: var(--s3); }
+  .start-panel { margin-top: var(--s5); padding: var(--s4); }
+  .start-heading { margin-bottom: var(--s4); }
+  .start-footer, .discover { margin-top: var(--s4); }
+  .range-fields { grid-template-columns: 1fr .7fr; gap: var(--s2); }
+  .range-fields .btn { grid-column: 1 / -1; justify-self: stretch; }
+  .result-controls { gap: var(--s1); width: 100%; }
+  .result-controls label { gap: var(--s1); }
+  .result-controls select { max-width: 6rem; padding-inline: .3rem; }
+  .result-controls > .action-menu { margin-inline-start: auto; }
+  .result-navigation #pager-top { display: none; }
+  /* The top pager never shows on small screens, so no row is reserved. */
+  .result-navigation { min-height: 0; }
+  .result-toolbar { gap: var(--s1) var(--s2); padding-block: var(--s2); }
+  /* The narrowest screens use one column, not two: with two columns the
+     count track shrinks below the result-count text ("1,016 篇 · 1–20")
+     at 390px, so the count wraps to two lines in the result phase only
+     and the header still moves 2.5px. One column gives every item the
+     full width, so each row's height depends only on its own content
+     and is identical in the pending and result phases. Rows are
+     re-numbered here because the scope button moves from row 1 (the
+     two-column layout above) to row 3. */
+  .result-summary { display: grid; grid-template-columns: minmax(0, 1fr); align-items: center; gap: 0 var(--s2); flex-shrink: 1; }
+  #result-count { grid-column: 1; grid-row: 1; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+  #result-freshness { grid-column: 1; grid-row: 2; }
+  .result-scope { grid-column: 1; grid-row: 3; justify-self: start; max-width: 100%; min-width: 0; flex-wrap: wrap; white-space: normal; }
+  .result-scope > span { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+  #result-stale { grid-column: 1; grid-row: 4; }
+  #retry-search { grid-column: 1; grid-row: 5; }
+  #result-request-id { grid-column: 1; grid-row: 6; }
+  .menu-panel { max-width: calc(100vw - 2 * var(--page-pad)); }
+  .paper-abstract:not(.expanded) { -webkit-line-clamp: 3; }
+  .paper-tools { margin-inline-start: 0; }
+  .paper-tools .icon-btn { width: var(--control-height-touch); }
+  .compare-tray { justify-content: space-between; padding-inline: var(--page-pad); }
+  .compare-tray > span { margin-inline-end: auto; }
+  .reader { width: 100%; max-height: var(--viewport-height); height: var(--viewport-height); margin: 0; border: 0; border-radius: 0; }
+  .reader-bar { padding-top: max(var(--s2), env(safe-area-inset-top)); padding-inline: max(var(--s3), env(safe-area-inset-left)) max(var(--s3), env(safe-area-inset-right)); }
+  .reader-content { padding-bottom: max(var(--s8), env(safe-area-inset-bottom)); }
+  .reader-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s1); }
+  .reader-actions > :is(.btn, .ext-link) { width: 100%; min-width: 0; min-height: var(--control-height-touch); justify-content: flex-start; text-align: start; white-space: normal; }
+  .compare-mobile-field strong { display: block; max-width: 100%; overflow-wrap: anywhere; line-height: var(--leading-label); }
+  .filter-dialog { width: 100%; }
+  .dialog-content, .dialog-bar { padding-inline: var(--s4); }
+  .matrix-table { min-width: 28rem; }
+  .matrix-table th:first-child { padding-inline: var(--s2); }
+}
+@media (max-width: 24rem) {
+  .workspace-nav { gap: .15rem; }
+  .workspace-nav a { font-size: var(--xs); gap: .2rem; padding-inline: .15rem; }
+  .workspace-nav a span:nth-child(2) { flex: 1 1 auto; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+  .workspace-nav .icon { display: none; }
+  .workspace-nav .nav-count { font-size: var(--xxs); }
+  .brand { gap: var(--s1); font-size: var(--xs); }
+  .top-tools .icon-btn { width: var(--control-height); }
+  .inline-field { font-size: var(--xs); }
+  .result-controls :is(.btn, select, .icon-btn) { font-size: var(--xs); }
+  .pager .btn { padding-inline: var(--s1); }
+}
+@media (pointer: coarse) {
+  /* The pager buttons grow to the touch target here, so the reserved row
+     grows with them; without this the reserve would be 4px short. */
+  :root { --pager-row: calc(max(var(--control-height-touch), calc(var(--sm) * var(--leading-body) + .84rem + 2px)) + var(--s2) + var(--s3)); }
+  :is(.btn, .text-btn, .icon-btn, .chip, .ext-link, .search-btn, .filter-token, .history-item, .matrix-cell, .facet-group summary),
+  .card-actions :is(.btn, .text-btn, .ext-link, .icon-btn), .menu-panel :is(a, button) { min-height: var(--control-height-touch); }
+  .icon-btn, #search-clear { min-width: var(--control-height-touch); }
+}
+@media (max-height: 30rem) and (orientation: landscape) {
+  .topbar { position: relative; }
+  html { scroll-padding-top: 1rem; }
+  .welcome { padding-top: var(--s6); }
+  .comparison-scroll { max-height: max(9rem, calc(var(--viewport-height) - 11rem)); }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
+}
+@media (forced-colors: active) {
+  .topbar { background: Canvas; backdrop-filter: none; }
+  :focus-visible, .top-search:focus-within { outline: 2px solid Highlight; }
+  :is(button[aria-pressed="true"], .workspace-nav a[aria-current="page"], .pager [aria-current], .matrix-cell.is-loaded) { outline: 1px solid Highlight; outline-offset: -3px; }
+  .filter-token, .chip, .btn.primary { border: 1px solid ButtonText; }
+  .brand-mark { color: CanvasText; border: 1px solid CanvasText; }
+  mark { background: Highlight; color: HighlightText; }
+}

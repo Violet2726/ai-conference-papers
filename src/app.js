@@ -1,0 +1,465 @@
+import { parsePaperId, queryHasNoSearchTerms } from "./corpus.js";
+import { escapeHTML as esc, safeHref } from "./paper-format.js";
+import { connectCorpus } from "./app/corpus-client.js";
+import { createLocalStore, parseReaderPositions, updateReaderPositions } from "./app/storage.js";
+import { createExporter } from "./app/export.js";
+import { createComparison } from "./app/comparison.js";
+import { createReadingList } from "./app/reading-list.js";
+import { createPaperViews } from "./app/paper-view.js";
+import { createCatalog } from "./app/catalog.js";
+import { createCatalogView } from "./app/catalog-view.js";
+import { createSearch, sortOptions, state } from "./app/search.js";
+import { createNavigation } from "./app/navigation.js";
+import { createFilters, filters, filterKeys } from "./app/filters.js";
+import { displayCategoryValue } from "./app/paper-sources.js";
+import { $, $$, announce, dialogOrigins, enableLocalScroll, fmt, icon, installDialogControls, makeButton, narrow, openDialog, plainClick, scrollToView } from "./app/ui.js";
+
+/* Static page composition root. Feature modules own their workflow state; the
+   corpus worker owns loaded paper records. */
+const isApple = /Mac|iPhone|iPad/.test(navigator.platform);
+const shortcut = isApple ? "⌘ K" : "Ctrl K";
+const queryField = $("#top-search");
+const views = { search: $("#search-view"), browse: $("#browse-view"), list: $("#reading-list-panel") };
+
+let navigation, filtersUI, previewEntry = false;
+let corpusInstanceFailed = false;
+let catalog, catalogView, search, library, paperViews;
+
+const localStore = createLocalStore((message, kind) => announce(message, kind));
+const { keys } = localStore;
+const getLocal = localStore.get;
+const setLocal = localStore.set;
+const readArray = localStore.readArray;
+const writeArray = localStore.writeArray;
+const readRange = localStore.readRange;
+const rememberRange = localStore.rememberRange;
+const corpus = connectCorpus({
+  onWorkerFailure: () => { corpusInstanceFailed = true; },
+  // The worker never started: the session runs on the in-page engine. The
+  // user is told once instead of silently running the slower path.
+  onWorkerFallback: () => announce("浏览器无法启动检索进程，已改用页面内检索。"),
+  // A crash after loading is healed in place (worker restarted, shards
+  // replayed); the toast explains the pause, no reload is needed.
+  onWorkerRecovered: () => announce("检索进程意外中断，已自动恢复。"),
+});
+
+catalog = createCatalog({
+  state,
+  filters,
+  filterKeys,
+  getView: () => navigation.view,
+  setView: (...args) => navigation.setView(...args),
+  queryField,
+  getPendingRecent: () => search.pendingRecent,
+  setPendingRecent: (value) => { search.pendingRecent = value; },
+  getSuccessfulSearch: () => search?.successfulSearch ?? null,
+  getLastPage: () => search?.lastPage || { page: 1, total: 0, papers: [], q: state.q },
+  getStaleSearch: () => search?.staleSearch ?? null,
+  setStaleSearch: (value) => { search.staleSearch = value; },
+  requestSearch: (...args) => search.requestSearch(...args),
+  queryState: () => search.queryState(),
+  selectQuery: (...args) => search.selectQuery(...args),
+  addRecent: (...args) => search.addRecent(...args),
+  syncUrl: (...args) => navigation.syncUrl(...args),
+  stateUrl: (...args) => navigation.stateUrl(...args),
+  getReaderId: () => paperViews?.id ?? null,
+  getReaderShard: () => paperViews?.id ? paperViews.shardForId(paperViews.id) : null,
+  refreshReader: () => paperViews?.refresh(),
+  refreshReadingListForShard: (key) => library?.refreshForShard(key),
+  syncFacetGroups: () => filtersUI?.syncFacetGroups(),
+  syncFilterControls: () => filtersUI?.syncFilterControls(),
+  updateFiltersVisibility: () => filtersUI?.updateFiltersVisibility(),
+  renderLoadState: () => catalogView?.renderLoadState(),
+  renderBrowse: () => catalogView?.renderBrowse(),
+  updateScope: () => catalogView?.updateScope(),
+  store: localStore,
+  corpus,
+  isCorpusInstanceFailed: () => corpusInstanceFailed,
+});
+
+navigation = createNavigation({
+  state,
+  filterKeys,
+  catalog,
+  queryField,
+  views,
+  setPreview: (value) => { previewEntry = value; },
+  updateFiltersVisibility: () => filtersUI?.updateFiltersVisibility(),
+  getLibrary: () => library,
+  getPaperViews: () => paperViews,
+});
+filtersUI = createFilters({
+  state,
+  catalog,
+  queryField,
+  getView: () => navigation.view,
+  getSearch: () => search,
+  corpus,
+  updateCatalogView: () => catalogView?.updateScope(),
+});
+catalogView = createCatalogView({
+  catalog,
+  state,
+  getSearch: () => search,
+  filtersUI,
+});
+
+function applyAppearance() {
+  const theme = getLocal(keys.theme);
+  if (theme === "dark" || theme === "light") document.documentElement.dataset.theme = theme;
+  else delete document.documentElement.dataset.theme;
+  for (const input of $$("[name=theme]")) input.checked = input.value === (["dark", "light"].includes(theme) ? theme : "auto");
+  const size = getLocal(keys.size) === "large" ? "large" : "normal";
+  document.documentElement.dataset.readerSize = size;
+  $("#reader-size").value = size;
+  const density = getLocal(keys.density) === "compact" ? "compact" : "comfortable";
+  if (density === "compact") document.documentElement.dataset.density = "compact";
+  else delete document.documentElement.dataset.density;
+  for (const input of $$("[name=density]")) input.checked = input.value === density;
+  const textSize = getLocal(keys.textSize);
+  const textSizeValue = ["small", "large", "xlarge"].includes(textSize) ? textSize : "default";
+  if (textSizeValue === "default") delete document.documentElement.dataset.textSize;
+  else document.documentElement.dataset.textSize = textSizeValue;
+  for (const input of $$("[name=text-size]")) input.checked = input.value === textSizeValue;
+  const readerLeading = getLocal(keys.readerLeading);
+  const readerLeadingValue = ["compact", "relaxed"].includes(readerLeading) ? readerLeading : "standard";
+  if (readerLeadingValue === "standard") delete document.documentElement.dataset.readerLeading;
+  else document.documentElement.dataset.readerLeading = readerLeadingValue;
+  for (const input of $$("[name=reader-leading]")) input.checked = input.value === readerLeadingValue;
+  const readerFont = getLocal(keys.readerFont);
+  const readerFontValue = readerFont === "serif" ? "serif" : "sans";
+  if (readerFontValue === "sans") delete document.documentElement.dataset.readerFont;
+  else document.documentElement.dataset.readerFont = readerFontValue;
+  for (const input of $$("[name=reader-font]")) input.checked = input.value === readerFontValue;
+}
+for (const input of $$("[name=theme]")) input.onchange = () => { setLocal(keys.theme, input.value); applyAppearance(); };
+for (const input of $$("[name=density]")) input.onchange = () => { setLocal(keys.density, input.value); applyAppearance(); };
+for (const input of $$("[name=text-size]")) input.onchange = () => { setLocal(keys.textSize, input.value); applyAppearance(); };
+for (const input of $$("[name=reader-leading]")) input.onchange = () => { setLocal(keys.readerLeading, input.value); applyAppearance(); };
+for (const input of $$("[name=reader-font]")) input.onchange = () => { setLocal(keys.readerFont, input.value); applyAppearance(); };
+$("#reader-size").onchange = (event) => { setLocal(keys.size, event.target.value); applyAppearance(); };
+$("#remember-range").onchange = (event) => {
+  setLocal(keys.remember, event.target.checked ? "on" : "off");
+  if (event.target.checked) catalog.persistRange();
+  settingsStatus();
+};
+$("#restore-clear").onclick = () => {
+  if (writeArray(keys.range, [])) announce("已忘记上次加载的范围");
+  settingsStatus();
+};
+$("#settings-clear-recent").onclick = () => {
+  if (writeArray(keys.recent, [])) announce("已清除最近搜索");
+  settingsStatus();
+};
+function settingsStatus() {
+  const count = readRange().length;
+  $("#remember-range").checked = rememberRange();
+  $("#restore-clear").disabled = count === 0;
+  $("#settings-clear-recent").disabled = search.recentSearches().length === 0;
+  $("#restore-note").textContent = [count ? `已记住 ${fmt(count)} 个会议年份。` : "尚未记住任何会议年份。", localStore.problem].filter(Boolean).join(" ");
+}
+function showSettings(event) {
+  settingsStatus();
+  openDialog($("#settings-dialog"), event.currentTarget);
+}
+$("#settings-btn").onclick = showSettings;
+$("#privacy-btn").onclick = showSettings;
+$("#help-btn").onclick = (event) => openDialog($("#help-modal"), event.currentTarget);
+$("#kbd-hint").textContent = shortcut;
+$("#help-key").textContent = shortcut;
+
+function initialState() {
+  const params = new URLSearchParams(location.search);
+  state.q = params.get("q") || "";
+  search.pendingRecent = "";
+  for (const key of filterKeys) state[key] = params.get(key) || "";
+  state.any = params.get("any") === "1";
+  state.sort = sortOptions.includes(params.get("sort")) ? params.get("sort") : "relevance";
+  state.page = Math.max(1, Number.parseInt(params.get("page"), 10) || 1);
+  state.per = params.get("per") === "50" ? 50 : 20;
+  catalog.setScope(params.has("scope") ? new Set((params.get("scope") || "").split(",").filter((key) => /^[a-z0-9]+\/\d{4}$/.test(key))) : null);
+  if (!catalog.scope?.size) catalog.setScope(null);
+  search.selectQuery(state.q);
+  navigation.setView(Object.hasOwn(views, params.get("view")) ? params.get("view") : "search");
+  filtersUI.syncFilterControls();
+}
+for (const link of $$("[data-view]")) link.addEventListener("click", (event) => {
+  if (!plainClick(event)) return;
+  event.preventDefault();
+  search.clearPendingQuery();
+  navigation.setView(link.dataset.view, { push: true, focus: true });
+  if (navigation.view === "search") search.requestSearch({ reset: false });
+});
+let pendingReaderClose = null;
+window.addEventListener("popstate", () => {
+  if (pendingReaderClose !== null) {
+    const changed = navigation.stateUrl(navigation.view, catalog.scope, "") !== pendingReaderClose;
+    pendingReaderClose = null;
+    if (changed) {
+      history.replaceState(null, "", navigation.stateUrl(navigation.view, catalog.scope, ""));
+      return;
+    }
+  }
+  search.clearPendingQuery();
+  previewEntry = false;
+  initialState();
+  search.closeHistory();
+  catalogView.updateScope();
+  catalog.startBatch(catalog.urlRange().filter((key) => !catalog.failedLoads.has(key)), "加载链接指定的范围");
+  search.requestSearch({ reset: false });
+  paperViews.syncFromHash();
+});
+
+function syncPaperActions() {
+  for (const button of $$("[data-list]")) paintToggle(button, library.has(button.dataset.list), "list");
+  for (const button of $$("[data-compare]")) paintToggle(button, comparison.has(button.dataset.compare), "compare");
+}
+function paintToggle(button, pressed, type) {
+  const current = String(pressed);
+  if (button.getAttribute("aria-pressed") === current) return;
+  button.setAttribute("aria-pressed", current);
+  const label = type === "list" ? (pressed ? "已收藏" : "收藏") : (pressed ? "已选中" : "加入比较");
+  button.innerHTML = icon(type === "list" ? (pressed ? "bookmarked" : "bookmark") : "compare") + label;
+  if (button.dataset.paperTitle) button.setAttribute("aria-label", label + "：" + button.dataset.paperTitle);
+}
+$("#save-search-btn").onclick = () => {
+  exporter.closeMenu();
+  const saved = search.savedSearches(), entry = search.snapshot();
+  if (saved.some((item) => JSON.stringify(item.state) === JSON.stringify(entry))) {
+    announce("此搜索已保存");
+    return;
+  }
+  if (writeArray(keys.saved, [{ name: search.describeSearch(entry), state: entry }, ...saved])) announce("已保存当前搜索");
+};
+$("#share-search-btn").onclick = () => {
+  exporter.closeMenu();
+  // The link reproduces the search as shown: snapshot() records the range
+  // actually searched, not the editions still loading (see P1-6).
+  const scope = new Set(search.snapshot().scope);
+  exporter.copyText(new URL(navigation.stateUrl("search", scope, ""), location.href).href, "已复制检索链接");
+};
+
+function editing(target) {
+  return !!target.closest("input, select, textarea, [contenteditable]");
+}
+function pageShortcutTarget(target) {
+  return !editing(target) && !target.closest("button, a, summary, [role='button'], [role='link']");
+}
+function hasSelectedText() {
+  return !!window.getSelection?.() && !window.getSelection().isCollapsed;
+}
+document.addEventListener("keydown", (event) => {
+  if (event.defaultPrevented || event.isComposing || search.composing || event.keyCode === 229) return;
+  const target = event.target;
+  const key = event.key.toLowerCase();
+  if (key === "escape") {
+    if (!search.dropdown.hidden) { search.closeHistory(true); return; }
+    const menu = target.closest("details.action-menu[open]");
+    if (menu) {
+      event.preventDefault();
+      menu.open = false;
+      $("summary", menu).focus();
+    }
+    return;
+  }
+  if (dialogOrigins.size) {
+    const readerText = $("#modal").open && !!target.closest(".reader-content") &&
+      !target.closest("a, button, input, select, textarea, summary, pre, code, .katex, [contenteditable]");
+    const unmodified = !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey;
+    if (readerText && dialogOrigins.size === 1 && unmodified && !hasSelectedText()) {
+      const button = event.key === "ArrowLeft" ? $("#modal-prev") : event.key === "ArrowRight" ? $("#modal-next") : null;
+      if (button && !button.disabled) { event.preventDefault(); button.click(); }
+    }
+    return;
+  }
+  const searchShortcut = key === "k" && (event.ctrlKey || event.metaKey) && !event.altKey;
+  const unmodifiedPageKey = pageShortcutTarget(target) && !event.ctrlKey && !event.metaKey && !event.altKey;
+  if (searchShortcut || (key === "/" && unmodifiedPageKey && !event.shiftKey && !hasSelectedText())) {
+    event.preventDefault();
+    queryField.focus();
+    queryField.select();
+    return;
+  }
+  if (editing(target) || event.ctrlKey || event.metaKey || event.altKey) return;
+  if (key === "/" && event.shiftKey && unmodifiedPageKey) {
+    // Shift+/ that does not produce "?" (some layouts, scripted keys) would
+    // otherwise start the browser's type-ahead find in Firefox, leaving a
+    // selection that then blocks the "?" shortcut below. Swallow it here;
+    // the key has no text destination on a page shortcut target.
+    event.preventDefault();
+    return;
+  }
+  if (key === "?" && unmodifiedPageKey && !hasSelectedText()) {
+    event.preventDefault();
+    openDialog($("#help-modal"));
+    return;
+  }
+  // A result card is one focus group: Tab stops once per card, on its
+  // title link, and the arrow keys move within the group (Up/Down between
+  // cards, Left/Right between the card's controls). The reading list renders
+  // the same cards, so it shares the same keys.
+  const row = target.closest("#results .card, #reading-list .card");
+  if (!row || hasSelectedText()) return;
+  if (navigation.view !== "search" && navigation.view !== "list") return;
+  // The open "more actions" menu keeps native Tab/Enter behaviour; card
+  // keys must not steal focus from its copy buttons.
+  if (target.closest("details.action-menu[open]") && !target.closest("summary")) return;
+  const list = row.closest("#results, #reading-list");
+  const cards = $$(".card", list);
+  const links = $$(".paper-title a", list);
+  const focused = cards.indexOf(row);
+  // Arrow keys move within the result list like j/k (HIG: arrows move
+  // within a group); Home/End jump to the first/last result on the page.
+  const move = key === "j" || key === "arrowdown" ? 1 : key === "k" || key === "arrowup" ? -1 : 0;
+  if (move || key === "home" || key === "end") {
+    if (!cards.length) return;
+    event.preventDefault();
+    const next = key === "home" ? 0
+      : key === "end" ? cards.length - 1
+      : Math.max(0, Math.min(cards.length - 1, focused + move));
+    if (list.id === "results") search.keyboardIndex = next;
+    const link = links[next];
+    link.focus({ preventScroll: true });
+    link.scrollIntoView({ block: "nearest", behavior: "auto" });
+  } else if (key === "arrowleft" || key === "arrowright") {
+    const controls = paperViews.cardControls(row);
+    const at = controls.indexOf(target);
+    const next = at + (key === "arrowright" ? 1 : -1);
+    if (at < 0 || next < 0 || next >= controls.length) return;
+    event.preventDefault();
+    controls[next].focus({ preventScroll: true });
+  } else if (key === "s") {
+    const id = row.dataset.id;
+    const paper = row.listPaper || search.lastPage.papers.find((item) => item.id === id);
+    if (paper) { event.preventDefault(); library.toggle(paper); }
+  }
+});
+
+// Keep native dialog focus and keyboard behavior while offering the same
+// navigation affordances across a sticky sidebar and the mobile filter sheet.
+search = createSearch({
+  catalog,
+  corpus,
+  filters,
+  filterKeys,
+  sortOptions,
+  queryField,
+  getView: () => navigation.view,
+  setView: navigation.setView,
+  getPreview: () => previewEntry,
+  setPreview: (value) => { previewEntry = value; },
+  stateUrl: navigation.stateUrl,
+  syncUrl: navigation.syncUrl,
+  takeFilters: filtersUI.takeFilters,
+  syncFilterControls: filtersUI.syncFilterControls,
+  updateFilter: filtersUI.updateFilter,
+  clearFilters: filtersUI.clearFilters,
+  store: localStore,
+  renderCard: (paper, query) => paperViews.paperCard(paper, query),
+  isCorpusInstanceFailed: () => corpusInstanceFailed,
+  closeResultsMenu: () => exporter.closeMenu(),
+  renderLoadState: () => catalogView.renderLoadState(),
+  updateCatalogView: () => catalogView.updateScope(),
+});
+const exporter = createExporter({
+  corpus,
+  getReadingList: () => library.papers(),
+  getSuccessfulSearch: () => search.successfulSearch,
+  getLastPage: () => search.lastPage,
+  getStaleSearch: () => search.staleSearch,
+  searchScopeComplete: catalog.searchScopeComplete,
+  searchProgress: catalog.searchProgress,
+  getManifestByKey: () => catalog.byKey,
+  getManifest: () => catalog.manifest,
+  isManifestRefreshing: () => catalog.refreshInFlight,
+  shardLabel: catalog.shardLabel,
+});
+const comparison = createComparison({
+  getView: () => navigation.view,
+  onChange: syncPaperActions,
+});
+paperViews = createPaperViews({
+  corpus,
+  state,
+  getView: () => navigation.view,
+  getScope: () => catalog.scope,
+  queryState: search.queryState,
+  searchKeys: catalog.searchKeys,
+  stateUrl: navigation.stateUrl,
+  requestSearch: (...args) => search.requestSearch(...args),
+  syncFilterControls: filtersUI.syncFilterControls,
+  syncDocumentTitle: navigation.syncDocumentTitle,
+  setView: navigation.setView,
+  getLastPage: () => search.lastPage,
+  getSuccessfulSearch: () => search.successfulSearch,
+  getStaleSearch: () => search.staleSearch,
+  getManifest: () => catalog.manifest,
+  getManifestLoading: () => catalog.loading,
+  getManifestError: () => catalog.error,
+  getLoaded: () => catalog.loaded,
+  getBatch: () => catalog.batch,
+  getFailedLoads: () => catalog.failedLoads,
+  setPendingReaderClose: (value) => { pendingReaderClose = value; },
+  getLibrary: () => library,
+  comparison,
+  exporter,
+  paintToggle,
+  retryFailedLoads: catalog.retryFailedLoads,
+  startBatch: catalog.startBatch,
+  loadManifest: catalog.loadManifest,
+  shardLabel: catalog.shardLabel,
+  shardForId: catalog.shardForId,
+  getReaderFocus: () => getLocal(keys.focus) === "on",
+  setReaderFocus: (on) => setLocal(keys.focus, on ? "on" : "off"),
+  getReaderPosition: (id) => parseReaderPositions(getLocal(keys.positions))[id] ?? null,
+  setReaderPosition: (id, scrollTop) => setLocal(keys.positions, updateReaderPositions(getLocal(keys.positions), id, scrollTop)),
+});
+// Register generic close handling after the reader's history-aware handler
+// so it can defer focus restoration until history.back() completes.
+installDialogControls(() => navigation?.view || "search");
+library = createReadingList({
+  store: localStore,
+  corpus,
+  comparison,
+  shardForId: paperViews.shardForId,
+  syncPaperActions,
+  paintToggle,
+  paperCard: paperViews.paperCard,
+  getView: () => navigation.view,
+  setView: navigation.setView,
+  requestSearch: (...args) => search.requestSearch(...args),
+  openReader: paperViews.open,
+  applyAppearance,
+  settingsStatus,
+  dropdown: search.dropdown,
+  closeHistory: search.closeHistory,
+});
+if (window.__ACP_FIXTURE__ === true) {
+  const { installFixtureBridge } = await import("../tests/fixture_bridge.js");
+  installFixtureBridge({
+    app: {
+      state, filters, filterKeys, sortOptions, queryField, views,
+      get previewEntry() { return previewEntry; }, setPreview: (value) => { previewEntry = value; },
+      get pendingReaderClose() { return pendingReaderClose; }, setPendingReaderClose: (value) => { pendingReaderClose = value; },
+      get corpusInstanceFailed() { return corpusInstanceFailed; }, setCorpusInstanceFailed: (value) => { corpusInstanceFailed = value; },
+      initialState, syncPaperActions, paintToggle, editing, pageShortcutTarget, hasSelectedText,
+    },
+    modules: {
+      catalog, catalogView, search, navigation, filters: filtersUI, library,
+      paperViews, comparison, exporter, corpus, localStore,
+    },
+    ui: { $, $$, fmt, makeButton, plainClick, dialogOrigins },
+    format: { escapeHTML: esc, safeHref, parsePaperId, queryHasNoSearchTerms },
+  });
+}
+applyAppearance();
+if (typeof ResizeObserver !== "undefined") {
+  new ResizeObserver(([entry]) => document.documentElement.style.setProperty("--header-height", entry.target.offsetHeight + "px")).observe($(".topbar"));
+}
+initialState();
+library.render();
+catalogView.updateScope();
+search.renderFilterTokens();
+comparison.renderTray();
+paperViews.syncFromHash();
+catalog.loadManifest();

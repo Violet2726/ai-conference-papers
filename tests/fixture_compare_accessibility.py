@@ -1,0 +1,1021 @@
+"""Compare Accessibility browser acceptance scenarios."""
+from .fixture_support import *
+
+def check_mobile_filter_focus(browser, url):
+    context = fixture_context(browser, viewport={"width": 390, "height": 844}, has_touch=True)
+    route_fixture(context)
+    page = context.new_page()
+    page_errors = []
+    page.on("pageerror", lambda error: page_errors.append(str(error)))
+    page.goto(url)
+    page.locator("#start-load").click()
+    page.wait_for_function("() => lastPage.total === 6 && !batch")
+    page.locator("#top-search").fill("multi agent debate")
+    page.locator("#top-search").press("Enter")
+    try:
+        page.wait_for_function("() => lastPage.q === 'multi agent debate' && successfulSearch", timeout=5000)
+    except Exception:
+        print("Filter setup state", page.evaluate("() => JSON.stringify({state,lastPage,successfulSearch,searchVersion,batch,dialog:document.querySelector('#filter-dialog').open,focus:document.activeElement.id})"), page_errors, flush=True)
+        raise
+    page.evaluate("""() => {
+      window.__filterTrace = [];
+      for (const type of ['keydown','click','focusin','close']) document.addEventListener(type, event => {
+        const target = event.target.closest?.('#filter-btn,#filter-dialog,#drawer-apply,#results [data-compare]');
+        if (target) window.__filterTrace.push({type, target:target.id || target.getAttribute('data-compare'), key:event.key || '',
+          open:document.querySelector('#filter-dialog').open, active:document.activeElement.id});
+      }, true);
+    }""")
+    for cycle in range(4):
+        page.locator("#filter-btn").click() if cycle == 0 else page.locator("#filter-btn").press("Enter")
+        next_any = not page.evaluate("state.any")
+        page.locator("#f-any").check() if next_any else page.locator("#f-any").uncheck()
+        version = page.evaluate("searchVersion")
+        page.locator("#drawer-apply").press("Enter")
+        page.wait_for_function("(value) => !document.querySelector('#filter-dialog').open && successfulSearch?.filters.any === value", arg=next_any)
+        assert page.evaluate("searchVersion") == version + 1
+        if cycle == 0:
+            # A real pointer action immediately after Apply used to be blocked by the sheet.
+            page.locator("#results [data-compare]").first.click()
+            assert page.evaluate("!document.querySelector('#filter-dialog').open")
+            assert page.locator("#results [data-compare]").first.get_attribute("aria-pressed") == "true"
+        else:
+            page.wait_for_function("() => document.activeElement.id === 'filter-btn'")
+
+        page.locator("#filter-btn").click() if cycle == 0 else page.locator("#filter-btn").press("Enter")
+        cancel_any = not next_any
+        page.locator("#f-any").check() if cancel_any else page.locator("#f-any").uncheck()
+        page.keyboard.press("Escape")
+        page.wait_for_function("() => !document.querySelector('#filter-dialog').open && !staged && state.any === document.querySelector('#f-any').checked")
+        try:
+            page.wait_for_function("() => document.activeElement.id === 'filter-btn'", timeout=5000)
+        except Exception:
+            print("Filter cancel focus", cycle, page.evaluate("() => JSON.stringify({active:document.activeElement.id,open:document.querySelector('#filter-dialog').open,any:state.any,checked:document.querySelector('#f-any').checked,origin:dialogOrigins.size})"), flush=True)
+            raise
+        assert page.evaluate("state.any === document.querySelector('#f-any').checked")
+
+    # Simulate an intentional focus move during the native close event. The
+    # pending restore frame must leave that newer focus alone.
+    page.locator("#filter-btn").press("Enter")
+    page.locator("#filter-dialog").evaluate("dialog => dialog.addEventListener('close', () => document.querySelector('#top-search').focus(), {once:true})")
+    page.locator("#drawer-apply").press("Enter")
+    page.wait_for_function("() => !document.querySelector('#filter-dialog').open && document.activeElement.id === 'top-search'")
+    after_frame = page.evaluate("() => new Promise(resolve => requestAnimationFrame(() => resolve(document.activeElement.id)))")
+    assert after_frame == "top-search"
+    trace = page.evaluate("__filterTrace")
+    assert any(event["type"] == "keydown" and event["target"] == "drawer-apply" and event["key"] == "Enter" for event in trace), trace
+    assert any(event["type"] == "close" and event["target"] == "filter-dialog" for event in trace), trace
+    applied = next(i for i, event in enumerate(trace) if event["type"] == "keydown" and event["target"] == "drawer-apply" and event["key"] == "Enter")
+    closed = next(i for i, event in enumerate(trace[applied + 1:], applied + 1) if event["type"] == "close" and event["target"] == "filter-dialog")
+    reopened = next(i for i, event in enumerate(trace[closed + 1:], closed + 1) if event["type"] == "keydown" and event["target"] == "filter-btn" and event["key"] == "Enter")
+    assert applied < closed < reopened, trace
+    context.close()
+
+def check_result_arrow_keys_and_reader_focus(browser, url):
+    context = fixture_context(browser, viewport={"width": 1280, "height": 900})
+    route_fixture(context)
+    page = context.new_page()
+    page.goto(url)
+    page.locator("#start-load").click()
+    page.wait_for_function("() => !batch && loaded.has('neurips/2026')")
+    page.locator("#top-search").fill("multi")
+    page.locator("#top-search").press("Enter")
+    page.wait_for_function("() => successfulSearch && lastPage.total >= 3")
+    ids = page.locator("#results .card").evaluate_all("rows=>rows.map(row=>row.dataset.id)")
+    assert len(ids) >= 3, ids
+
+    def focused_id():
+        return page.evaluate("() => document.activeElement?.closest('#results .card')?.dataset.id")
+
+    page.locator("#results .paper-title a").first.focus()
+    assert focused_id() == ids[0]
+    page.keyboard.press("ArrowDown")
+    assert focused_id() == ids[1], focused_id()
+    page.keyboard.press("ArrowDown")
+    assert focused_id() == ids[2], focused_id()
+    page.keyboard.press("ArrowUp")
+    assert focused_id() == ids[1], focused_id()
+    page.keyboard.press("End")
+    assert focused_id() == ids[-1], focused_id()
+    page.keyboard.press("Home")
+    assert focused_id() == ids[0], focused_id()
+    page.keyboard.press("j")
+    assert focused_id() == ids[1], focused_id()
+    page.keyboard.press("k")
+    assert focused_id() == ids[0], focused_id()
+    # Arrow keys work from any card control, not only the title link: from
+    # a card action button they move to the neighbouring card's title.
+    page.locator("#results .card [data-list]").first.focus()
+    page.keyboard.press("ArrowDown")
+    assert page.evaluate("() => document.activeElement.dataset.detail") == ids[1]
+    page.keyboard.press("ArrowUp")
+    assert page.evaluate("() => document.activeElement.dataset.detail") == ids[0]
+    # Help lists the arrow keys next to j/k.
+    help = page.locator("#help-modal .kv").inner_text()
+    assert "↑" in help and "↓" in help and "Home" in help and "End" in help, help
+
+    # Reader close after a skip-link jump: the history entry below the
+    # reader carries the #main fragment, and the browser moves focus to
+    # it on history.back(). Focus must still return to the paper that
+    # opened the reader. (The skip link is off-screen until focused, so
+    # focus it directly; the Enter keypress below is the real user
+    # action that creates the #main history entry.)
+    page.evaluate("document.querySelector('.skip-link').focus()")
+    assert page.evaluate("() => document.activeElement.className") == "skip-link"
+    page.keyboard.press("Enter")
+    assert page.evaluate("() => location.hash") == "#main"
+    assert page.evaluate("() => document.activeElement.id") == "main"
+    page.locator("#results .paper-title a").first.focus()
+    page.keyboard.press("Enter")
+    page.wait_for_function("() => document.querySelector('#modal').open")
+    page.keyboard.press("Escape")
+    page.wait_for_function("() => !document.querySelector('#modal').open")
+    page.wait_for_function("(id) => location.hash === '#main' && document.activeElement?.dataset?.detail === id", arg=ids[0])
+    assert page.evaluate("() => document.activeElement.dataset.detail") == ids[0]
+    # Closing the reader with the browser Back button returns focus the
+    # same way.
+    page.locator("#results .paper-title a").first.focus()
+    page.keyboard.press("Enter")
+    page.wait_for_function("() => document.querySelector('#modal').open")
+    page.go_back()
+    page.wait_for_function("() => !document.querySelector('#modal').open")
+    page.wait_for_function("(id) => location.hash === '#main' && document.activeElement?.dataset?.detail === id", arg=ids[0])
+    assert page.evaluate("() => document.activeElement.dataset.detail") == ids[0]
+    context.close()
+    print("PASS result arrow keys and reader focus return")
+
+def check_result_card_roving_tab(browser, url):
+    # One Tab stop per result card: the title link. The card's other
+    # controls (authors, abstract toggle, links, save, compare, more
+    # actions) sit at tabindex=-1 and are reached with Left/Right inside
+    # the card; Up/Down move between cards from any card control. The
+    # reading list renders the same cards and shares the keys.
+    context = fixture_context(browser, viewport={"width": 1280, "height": 900})
+    route_fixture(context)
+    page = context.new_page()
+    page_errors = []
+    page.on("pageerror", lambda error: page_errors.append(str(error)))
+    page.goto(url)
+    page.locator("#start-load").click()
+    page.wait_for_function("() => !batch && loaded.has('neurips/2026')")
+    page.locator("#top-search").fill("multi")
+    page.locator("#top-search").press("Enter")
+    page.wait_for_function("() => successfulSearch && lastPage.total >= 3")
+    ids = page.locator("#results .card").evaluate_all("rows=>rows.map(row=>row.dataset.id)")
+    assert len(ids) >= 3, ids
+
+    def focused_card():
+        return page.evaluate("() => document.activeElement?.closest('#results .card, #reading-list .card')?.dataset.id")
+
+    def focused_kind():
+        return page.evaluate("""() => {
+          const el = document.activeElement;
+          if (el.matches('.paper-title a')) return 'title';
+          if (el.matches('.author-link')) return 'author:' + el.textContent;
+          if (el.matches('.abstract-toggle')) return 'abstract-toggle';
+          if (el.matches('.card-actions a')) return 'link:' + el.textContent.trim();
+          if (el.matches('[data-list]')) return 'save';
+          if (el.matches('[data-compare]')) return 'compare';
+          if (el.matches('.action-menu > summary')) return 'more';
+          return el.tagName + '.' + el.className;
+        }""")
+
+    # Only the title link is a Tab stop; every other rendered card control
+    # is -1. (The copy buttons inside the closed "more actions" menu still
+    # report layout boxes in Chromium, so visibility is probed with
+    # checkVisibility(), which correctly reports them hidden; they are not
+    # focusable while the menu is closed.)
+    tabindex = page.evaluate("""() => [...document.querySelectorAll('#results .card')].map(card =>
+      [...card.querySelectorAll('a, button, summary')].filter(el => el.checkVisibility())
+        .map(el => [el.matches('.paper-title a') ? 'title' : el.className || el.tagName, el.tabIndex]))""")
+    for card in tabindex:
+        assert card[0][1] == 0, card
+        assert all(value == -1 for _, value in card[1:]), card
+    assert page.locator("#results .paper-title a").evaluate_all("links => links.every(link => link.getAttribute('tabindex') === '0')")
+
+    # Tab moves title to title; Shift+Tab returns.
+    page.locator("#results .paper-title a").first.focus()
+    assert focused_card() == ids[0]
+    page.keyboard.press("Tab")
+    assert focused_card() == ids[1] and focused_kind() == "title", (focused_card(), focused_kind())
+    page.keyboard.press("Shift+Tab")
+    assert focused_card() == ids[0]
+
+    # Right walks the first card's controls in DOM order; Left walks back.
+    # Fixture card: title, Müller, Li, abstract toggle, save, compare,
+    # more-actions summary. (The fixture row has no PDF link, and its
+    # homepage link lives inside the closed "more actions" menu, so it is
+    # not a card control.)
+    expected = ["author:Müller", "author:Li", "abstract-toggle", "save", "compare", "more"]
+    for kind in expected:
+        page.keyboard.press("ArrowRight")
+        assert focused_kind() == kind and focused_card() == ids[0], (focused_kind(), focused_card())
+    page.keyboard.press("ArrowRight")
+    assert focused_kind() == "more", focused_kind()
+    # Left walks back: focus is already on "more", so the first Left lands
+    # on "compare", and the walk ends on the title link.
+    for kind in list(reversed(expected[:-1])) + ["title"]:
+        page.keyboard.press("ArrowLeft")
+        assert focused_kind() == kind and focused_card() == ids[0], (focused_kind(), focused_card())
+    page.keyboard.press("ArrowLeft")
+    assert focused_kind() == "title", focused_kind()
+
+    # Up/Down from a non-title control move to the neighbouring card's title.
+    page.locator("#results .card [data-list]").first.focus()
+    page.keyboard.press("ArrowDown")
+    assert focused_card() == ids[1] and focused_kind() == "title"
+    page.keyboard.press("ArrowUp")
+    assert focused_card() == ids[0] and focused_kind() == "title"
+
+    # S toggles save from any card control. toggleList is async (storage
+    # lock), so wait for the size to settle instead of asserting at once.
+    page.locator("#results .card [data-compare]").first.focus()
+    assert page.evaluate("() => readingList.size") == 0
+    page.keyboard.press("s")
+    page.wait_for_function("() => readingList.size === 1")
+    assert page.locator("#results .card [data-list]").first.get_attribute("aria-pressed") == "true"
+    page.keyboard.press("s")
+    page.wait_for_function("() => readingList.size === 0")
+
+    # The reading list shares the same keys.
+    page.locator("#results .card [data-list]").nth(0).click()
+    page.locator("#results .card [data-list]").nth(1).click()
+    page.wait_for_function("() => readingList.size === 2")
+    page.locator(".workspace-nav [data-view='list']").click()
+    page.wait_for_function("() => document.querySelectorAll('#reading-list .card').length === 2")
+    list_ids = page.locator("#reading-list .card").evaluate_all("rows=>rows.map(row=>row.dataset.id)")
+    assert set(list_ids) == set(ids[:2]), list_ids
+    page.locator("#reading-list .paper-title a").first.focus()
+    assert focused_card() == list_ids[0]
+    page.keyboard.press("Tab")
+    assert focused_card() == list_ids[1] and focused_kind() == "title"
+    page.keyboard.press("ArrowRight")
+    assert focused_card() == list_ids[1] and focused_kind().startswith("author:")
+    page.keyboard.press("ArrowUp")
+    assert focused_card() == list_ids[0] and focused_kind() == "title"
+
+    # Help documents the card keys.
+    help = page.locator("#help-modal .kv").inner_text()
+    assert "←" in help and "→" in help and "卡片内" in help, help
+    assert not page_errors, page_errors
+    context.close()
+    print("PASS result card roving tab")
+
+def check_mobile_compare_latex_labels(browser, url):
+    # The mobile compare view rewrites each field value's label from the
+    # paper title (shortLabels). The raw title still carries LaTeX, so a
+    # plain textContent label used to leak e.g. $\texttt{FEROM}$ verbatim.
+    # Fixture row 4 is "多智能体 debate with $\\alpha$".
+    context = fixture_context(browser, viewport={"width": 390, "height": 844}, has_touch=True)
+    route_fixture(context)
+    page = context.new_page()
+    page.goto(url)
+    page.locator("#start-load").click()
+    page.wait_for_function("() => !batch && loaded.has('neurips/2026')")
+    page.locator("#top-search").fill("debate")
+    page.locator("#top-search").press("Enter")
+    page.wait_for_function("() => successfulSearch && lastPage.total >= 2")
+    page.locator("#results .card[data-id='neurips-2026-fixture4'] [data-compare]").click()
+    page.locator("#results .card[data-id='neurips-2026-fixture0'] [data-compare]").click()
+    page.locator("#compare-open-btn").click()
+    expect(page.locator("#compare-modal")).to_be_visible()
+    labels = page.locator(".compare-mobile-field strong").evaluate_all("nodes=>nodes.map(n=>n.textContent)")
+    assert labels, labels
+    assert all("\\" not in text and "$" not in text for text in labels), labels
+    assert any("α" in text for text in labels), labels
+    aria = page.locator(".compare-mobile-field strong").evaluate_all("nodes=>nodes.map(n=>n.getAttribute('aria-label'))")
+    assert all(a and "\\" not in a and "$" not in a for a in aria), aria
+    assert any("α" in a for a in aria), aria
+    drop = page.locator("#compare-body [data-drop]").evaluate_all("nodes=>nodes.map(n=>n.getAttribute('aria-label'))")
+    assert drop and all("\\" not in a and "$" not in a for a in drop), drop
+    assert any("α" in a for a in drop), drop
+    context.close()
+    print("PASS mobile compare latex labels")
+
+def check_compare_abstract_collapsed(browser, url):
+    # The desktop compare table used to render each abstract in full: with
+    # two papers the 摘要 row alone was ~500px tall and pushed 原文链接
+    # below the dialog fold, defeating side-by-side scanning. The row now
+    # reuses the result card's progressive disclosure (two lines plus a
+    # per-cell toggle) and the same expandedAbstracts store, so one paper's
+    # abstract has one expanded state everywhere.
+    context = fixture_context(browser, viewport={"width": 1280, "height": 900})
+    route_fixture(context)
+    page = context.new_page()
+    page_errors = []
+    page.on("pageerror", lambda error: page_errors.append(str(error)))
+    page.goto(url)
+    page.locator("#start-load").click()
+    page.wait_for_function("() => !batch && loaded.has('neurips/2026')")
+    page.locator("#top-search").fill("debate")
+    page.locator("#top-search").press("Enter")
+    page.wait_for_function("() => successfulSearch && lastPage.total >= 2")
+    page.locator("#results .card[data-id='neurips-2026-fixture4'] [data-compare]").click()
+    page.locator("#results .card[data-id='neurips-2026-fixture0'] [data-compare]").click()
+    page.locator("#compare-open-btn").click()
+    expect(page.locator("#compare-modal")).to_be_visible()
+
+    def abstract_state():
+        return page.evaluate("""() => {
+          const row = [...document.querySelectorAll('#compare-body .compare-table tbody tr')]
+            .find(r => r.querySelector('th')?.textContent === '摘要');
+          const body = document.querySelector('#compare-body');
+          const links = [...document.querySelectorAll('#compare-body .compare-table tbody tr')]
+            .find(r => r.querySelector('th')?.textContent === '原文链接');
+          return {
+            rowH: Math.round(row.getBoundingClientRect().height),
+            cells: [...row.querySelectorAll('.compare-abstract')].map(c => ({
+              clipped: c.scrollHeight > c.clientHeight + 1,
+              expanded: c.classList.contains('expanded'),
+            })),
+            toggles: [...row.querySelectorAll('.compare-abstract-toggle')].map(b => ({
+              text: b.textContent.trim(), expanded: b.getAttribute('aria-expanded'),
+            })),
+            linksVisible: links.getBoundingClientRect().bottom <= body.getBoundingClientRect().bottom + 1,
+            bodyScrollable: body.scrollHeight > body.clientHeight + 1,
+          };
+        }""")
+    collapsed = abstract_state()
+    assert collapsed["rowH"] < 200, collapsed
+    assert all(c["clipped"] and not c["expanded"] for c in collapsed["cells"]), collapsed
+    assert collapsed["toggles"] == [
+        {"text": "展开全文", "expanded": "false"},
+        {"text": "展开全文", "expanded": "false"},
+    ], collapsed
+    assert collapsed["linksVisible"] and not collapsed["bodyScrollable"], collapsed
+
+    # Expand the first cell in place: focus and scroll position survive.
+    first_toggle = page.locator(".compare-abstract-toggle").first
+    first_toggle.focus()
+    first_toggle.press("Enter")
+    page.wait_for_function("() => document.querySelector('.compare-abstract-toggle').getAttribute('aria-expanded') === 'true'")
+    expanded = abstract_state()
+    assert expanded["cells"][0]["expanded"] and not expanded["cells"][0]["clipped"], expanded
+    assert expanded["cells"][1]["clipped"] and not expanded["cells"][1]["expanded"], expanded
+    assert expanded["toggles"][0] == {"text": "收起", "expanded": "true"}, expanded
+    assert expanded["rowH"] > 400, expanded
+    assert page.evaluate("document.activeElement.classList.contains('compare-abstract-toggle')")
+
+    # The expanded state survives close/reopen (shared store, read at render).
+    page.keyboard.press("Escape")
+    expect(page.locator("#compare-modal")).to_be_hidden()
+    page.locator("#compare-open-btn").click()
+    expect(page.locator("#compare-modal")).to_be_visible()
+    reopened = abstract_state()
+    assert reopened["cells"][0]["expanded"] and reopened["toggles"][0]["expanded"] == "true", reopened
+    assert reopened["cells"][1]["clipped"], reopened
+
+    # The same store drives the result card: after a fresh render the card
+    # shows the abstract expanded too. A same-query resubmit is deduped
+    # and does not re-render, so go through another query and back.
+    page.keyboard.press("Escape")
+    page.locator("#top-search").fill("multi")
+    page.locator("#top-search").press("Enter")
+    page.wait_for_function("() => successfulSearch && lastPage.q === 'multi'")
+    page.locator("#top-search").fill("debate")
+    page.locator("#top-search").press("Enter")
+    page.wait_for_function("() => successfulSearch && lastPage.q === 'debate'")
+    card = page.locator("#results .card[data-id='neurips-2026-fixture4'] .paper-abstract")
+    assert "expanded" in (card.get_attribute("class") or "")
+    assert page.locator("#results .card[data-id='neurips-2026-fixture4'] .abstract-toggle").inner_text().startswith("收起摘要")
+    assert not page_errors, page_errors
+    context.close()
+    print("PASS compare abstract collapsed")
+
+def check_document_title_clean_latex(browser, url):
+    # document.title is announced by screen readers on navigation, so it
+    # must never carry raw LaTeX ($...$ / \commands). Both title writers
+    # (paper-view updateReaderNavigation and navigation syncDocumentTitle)
+    # clean the title first. Fixture row 4 is "多智能体 debate with $\\alpha$".
+    context = fixture_context(browser)
+    route_fixture(context)
+    page = context.new_page()
+    page_errors = []
+    page.on("pageerror", lambda error: page_errors.append(str(error)))
+    page.goto(url)
+    page.locator("#start-load").click()
+    page.wait_for_function("() => !batch && loaded.has('neurips/2026')")
+    page.locator("#top-search").fill("debate")
+    page.locator("#top-search").press("Enter")
+    page.wait_for_function("() => successfulSearch && lastPage.total >= 2")
+    page.locator("#results .card[data-id='neurips-2026-fixture4'] .paper-title a").focus()
+    page.keyboard.press("Enter")
+    page.wait_for_function("() => document.querySelector('#modal').open")
+    page.wait_for_function("() => readerId === 'neurips-2026-fixture4'")
+    # readerId updates before the browser's document title in the open path.
+    page.wait_for_function("() => document.title.includes('debate with \\u03b1') && document.title.endsWith(' · AI Conference Papers')")
+    title = page.title()
+    assert "\\" not in title and "$" not in title, title
+    assert title == "多智能体 debate with α · AI Conference Papers", title
+    # Closing the reader restores the plain view title via syncDocumentTitle.
+    page.keyboard.press("Escape")
+    page.wait_for_function("() => !document.querySelector('#modal').open")
+    page.wait_for_function("() => document.title === '论文检索 · AI Conference Papers'")
+    assert page.title() == "论文检索 · AI Conference Papers", page.title()
+    assert not page_errors, page_errors
+    context.close()
+    print("PASS document title clean latex")
+
+def check_reader_reopen_same_paper_renders(browser, url):
+    # Reopening the paper the reader already shows must render it again,
+    # not strand the reader on its "正在打开论文…" placeholder. openReader
+    # replaces the body with the placeholder, and refreshReader used to
+    # short-circuit when readerRenderedPaper still matched the same paper
+    # (the close listener clears it, but the close event can land after
+    # the next open) — the placeholder then stayed forever. Fixture row 4
+    # is "多智能体 debate with $\\alpha$": its title renders KaTeX.
+    context = fixture_context(browser)
+    route_fixture(context)
+    page = context.new_page()
+    page_errors = []
+    page.on("pageerror", lambda error: page_errors.append(str(error)))
+    page.goto(url)
+    page.locator("#start-load").click()
+    page.wait_for_function("() => !batch && loaded.has('neurips/2026')")
+    page.locator("#top-search").fill("debate")
+    page.locator("#top-search").press("Enter")
+    page.wait_for_function("() => successfulSearch && lastPage.total >= 2")
+    page.locator("#results .card[data-id='neurips-2026-fixture4'] .paper-title a").focus()
+    page.keyboard.press("Enter")
+    page.wait_for_function("() => document.querySelector('#modal').open")
+    expect(page.locator("#paper-title .katex").first).to_be_visible(timeout=15_000)
+    assert "正在打开" not in page.locator("#paper-title").inner_text()
+    # Reopen the same paper while the reader is still open on it: the
+    # exact path that used to short-circuit onto the placeholder.
+    page.evaluate("openReader('neurips-2026-fixture4',{from:'search',sync:false})")
+    expect(page.locator("#paper-title .katex").first).to_be_visible(timeout=15_000)
+    assert "正在打开" not in page.locator("#paper-title").inner_text()
+    assert "α" in page.locator("#paper-title").inner_text()
+    assert not page_errors, page_errors
+    context.close()
+    print("PASS reader reopen same paper renders")
+
+def check_reader_focus_mode(browser, url):
+    # Focus mode is the reader's reading state (adapted from anthropic.com's
+    # article "Enter focus mode": chrome leaves, only the text remains).
+    # The toggle hides the metadata line, the action row, every section
+    # after the abstract, and the prev/next navigation; the dialog bar
+    # keeps Close and the toggle. Title, authors and abstract stay. The
+    # preference persists and is re-applied on the next open.
+    context = fixture_context(browser)
+    route_fixture(context)
+    page = context.new_page()
+    page_errors = []
+    page.on("pageerror", lambda error: page_errors.append(str(error)))
+    page.goto(url)
+    page.locator("#start-load").click()
+    page.wait_for_function("() => !batch && loaded.has('neurips/2026')")
+    page.locator("#top-search").fill("debate")
+    page.locator("#top-search").press("Enter")
+    page.wait_for_function("() => successfulSearch && lastPage.total >= 2")
+    page.locator("#results .card[data-id='neurips-2026-fixture4'] .paper-title a").focus()
+    page.keyboard.press("Enter")
+    page.wait_for_function("() => document.querySelector('#modal').open")
+    page.wait_for_function("() => readerId === 'neurips-2026-fixture4'")
+    # Baseline: full chrome visible.
+    expect(page.locator("#modal-focus")).to_be_visible()
+    assert page.locator("#modal-focus").get_attribute("aria-pressed") == "false"
+    assert page.locator("#modal").get_attribute("data-focus") is None
+    expect(page.locator(".reader-heading .paper-meta")).to_be_visible()
+    expect(page.locator(".reader-heading .reader-actions")).to_be_visible()
+    expect(page.locator("#modal-next")).to_be_visible()
+    expect(page.locator("#reader-context")).to_be_visible()
+    sections = page.locator("#modal-body .reader-section")
+    assert sections.count() >= 3, sections.count()
+    expect(sections.nth(1)).to_be_visible()
+    # Toggle on: chrome leaves, reading text stays.
+    page.locator("#modal-focus").click()
+    page.wait_for_function("() => document.querySelector('#modal').dataset.focus === 'true'")
+    assert page.locator("#modal-focus").get_attribute("aria-pressed") == "true"
+    assert page.locator("#modal-focus").get_attribute("aria-label") == "退出专注阅读"
+    expect(page.locator("#paper-title")).to_be_visible()
+    expect(page.locator(".reader-heading .authors")).to_be_visible()
+    expect(sections.nth(0)).to_be_visible()
+    expect(page.locator(".full-abstract")).to_be_visible()
+    expect(page.locator(".reader-heading .paper-meta")).to_be_hidden()
+    expect(page.locator(".reader-heading .reader-actions")).to_be_hidden()
+    for index in range(1, sections.count()):
+        expect(sections.nth(index)).to_be_hidden()
+    expect(page.locator("#modal-next")).to_be_hidden()
+    expect(page.locator("#modal-prev")).to_be_hidden()
+    expect(page.locator("#reader-context")).to_be_hidden()
+    expect(page.locator("#modal-close")).to_be_visible()
+    expect(page.locator("#modal-focus")).to_be_visible()
+    # The preference survives close and reopen.
+    page.keyboard.press("Escape")
+    page.wait_for_function("() => !document.querySelector('#modal').open && !location.hash.includes('#paper=')")
+    page.locator("#results .card[data-id='neurips-2026-fixture4'] .paper-title a").focus()
+    page.keyboard.press("Enter")
+    page.wait_for_function("() => document.querySelector('#modal').open")
+    page.wait_for_function("() => document.querySelector('#modal').dataset.focus === 'true'")
+    assert page.locator("#modal-focus").get_attribute("aria-pressed") == "true"
+    expect(sections.nth(1)).to_be_hidden()
+    # Toggle off: the full reader returns.
+    page.locator("#modal-focus").click()
+    page.wait_for_function("() => !document.querySelector('#modal').dataset.focus")
+    assert page.locator("#modal-focus").get_attribute("aria-pressed") == "false"
+    assert page.locator("#modal-focus").get_attribute("aria-label") == "专注阅读"
+    expect(page.locator(".reader-heading .paper-meta")).to_be_visible()
+    expect(page.locator(".reader-heading .reader-actions")).to_be_visible()
+    expect(sections.nth(1)).to_be_visible()
+    expect(page.locator("#modal-next")).to_be_visible()
+    assert not page_errors, page_errors
+    context.close()
+    print("PASS reader focus mode")
+
+
+def check_reader_line_spacing(browser, url):
+    # Reader line spacing (Apple Books Themes & Settings: line spacing).
+    # Three levels -- Compact 1.5 / Standard 1.75 / Relaxed 2.0 -- with
+    # Standard the shipped value, so the default rendering does not
+    # change. The preference overrides only the --leading-abstract token,
+    # which only .full-abstract reads, so card abstracts keep
+    # --leading-body and their two-line clamp geometry. It persists
+    # across reload (pre-paint script) and is re-applied when the
+    # settings radio changes. Numeric comparison: the three heights are
+    # exact in app units (25.5/29.75/34px), but Firefox may serialize
+    # 0.0067px low, as the type-scale fixture already records.
+    context = fixture_context(browser, viewport={"width": 1280, "height": 800})
+    route_fixture(context)
+    page = context.new_page()
+    page_errors = []
+    page.on("pageerror", lambda error: page_errors.append(str(error)))
+    page.goto(url)
+    page.locator("#start-load").click()
+    page.wait_for_function("() => !batch && loaded.has('neurips/2026')")
+    page.locator("#top-search").fill("debate")
+    page.locator("#top-search").press("Enter")
+    page.wait_for_function("() => successfulSearch && lastPage.total >= 2")
+
+    def abstract_leading():
+        return float(page.evaluate(
+            "() => parseFloat(getComputedStyle(document.querySelector('.full-abstract')).lineHeight)"))
+
+    def card_leading():
+        return float(page.evaluate(
+            "() => parseFloat(getComputedStyle(document.querySelector('.paper-abstract')).lineHeight)"))
+
+    def open_reader():
+        page.locator("#results .card[data-id='neurips-2026-fixture4'] .paper-title a").focus()
+        page.keyboard.press("Enter")
+        page.wait_for_function("() => document.querySelector('#modal').open")
+        page.wait_for_function("() => readerId === 'neurips-2026-fixture4'")
+        expect(page.locator(".full-abstract")).to_be_visible()
+
+    def close_reader():
+        page.keyboard.press("Escape")
+        page.wait_for_function("() => !document.querySelector('#modal').open && !location.hash.includes('#paper=')")
+
+    def pick(value):
+        page.locator("#settings-btn").click()
+        expect(page.locator("#settings-dialog")).to_be_visible()
+        page.locator(f'input[name="reader-leading"][value="{value}"]').check()
+        if value == "standard":
+            page.wait_for_function("() => !document.documentElement.dataset.readerLeading")
+        else:
+            page.wait_for_function(f"() => document.documentElement.dataset.readerLeading === '{value}'")
+        page.keyboard.press("Escape")
+        page.wait_for_function("() => !document.querySelector('#settings-dialog').open")
+
+    # Standard is the default: 17px x 1.75 = 29.75px.
+    open_reader()
+    assert abs(abstract_leading() - 29.75) < 0.05, abstract_leading()
+    close_reader()
+    # Card abstracts stay on --leading-body (15px x 1.55 = 23.25px).
+    assert abs(card_leading() - 23.25) < 0.05, card_leading()
+    pick("relaxed")
+    open_reader()
+    assert abs(abstract_leading() - 34) < 0.05, abstract_leading()
+    close_reader()
+    pick("compact")
+    open_reader()
+    assert abs(abstract_leading() - 25.5) < 0.05, abstract_leading()
+    close_reader()
+    assert abs(card_leading() - 23.25) < 0.05, card_leading()
+    assert page.evaluate("() => localStorage.getItem('acp-reader-leading-v1')") == "compact"
+    # Persistence: reload re-applies compact before first paint. The
+    # saved range auto-restores (remember-range), so the start panel --
+    # and #start-load -- is already hidden; wait for the restored range
+    # instead of clicking it.
+    page.reload()
+    page.wait_for_function("() => document.documentElement.dataset.readerLeading === 'compact'")
+    page.wait_for_function("() => !batch && loaded.has('neurips/2026')")
+    page.locator("#top-search").fill("debate")
+    page.locator("#top-search").press("Enter")
+    page.wait_for_function("() => successfulSearch && lastPage.total >= 2")
+    open_reader()
+    assert abs(abstract_leading() - 25.5) < 0.05, abstract_leading()
+    close_reader()
+    pick("standard")
+    assert page.evaluate("() => localStorage.getItem('acp-reader-leading-v1')") == "standard"
+    assert not page_errors, page_errors
+    context.close()
+    print("PASS reader line spacing")
+
+
+def check_reader_font(browser, url):
+    # Reader font (Apple Books Themes & Settings: font -- Original /
+    # Palatino / Georgia). Two levels -- Sans (the shipped value) /
+    # Serif -- with Sans the default, so the default rendering does not
+    # change. One serif, not Apple Books' whole named list: there is no
+    # font-download infrastructure here, and the reading-relevant choice
+    # is serif versus sans, not which serif. The preference overrides
+    # only the --reader-font token, which only .full-abstract reads, so
+    # card abstracts, titles and UI text stay sans. It persists across
+    # reload (pre-paint script) and is re-applied when the settings
+    # radio changes. The canvas width check proves the serif stack
+    # actually renders a different font, not just a different token
+    # string: the same sample measures differently under the two stacks.
+    context = fixture_context(browser, viewport={"width": 1280, "height": 800})
+    route_fixture(context)
+    page = context.new_page()
+    page_errors = []
+    page.on("pageerror", lambda error: page_errors.append(str(error)))
+    page.goto(url)
+    page.locator("#start-load").click()
+    page.wait_for_function("() => !batch && loaded.has('neurips/2026')")
+    page.locator("#top-search").fill("debate")
+    page.locator("#top-search").press("Enter")
+    page.wait_for_function("() => successfulSearch && lastPage.total >= 2")
+
+    def abstract_family():
+        return page.evaluate(
+            "() => getComputedStyle(document.querySelector('.full-abstract')).fontFamily")
+
+    def card_family():
+        return page.evaluate(
+            "() => getComputedStyle(document.querySelector('.paper-abstract')).fontFamily")
+
+    def canvas_widths():
+        return page.evaluate(
+            """() => {
+              const c = document.createElement('canvas').getContext('2d');
+              const sample = 'Diffusion models learn to reverse a noise process';
+              const abstract = getComputedStyle(document.querySelector('.full-abstract')).fontFamily;
+              c.font = '17px ' + abstract;
+              const wAbstract = c.measureText(sample).width;
+              c.font = '17px -apple-system, BlinkMacSystemFont, system-ui, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", "Noto Sans CJK SC", sans-serif';
+              const wSans = c.measureText(sample).width;
+              return { wAbstract, wSans };
+            }""")
+
+    def open_reader(paper_id):
+        page.locator(f"#results .card[data-id='{paper_id}'] .paper-title a").focus()
+        page.keyboard.press("Enter")
+        page.wait_for_function("() => document.querySelector('#modal').open")
+        page.wait_for_function(f"() => readerId === '{paper_id}'")
+        expect(page.locator(".full-abstract")).to_be_visible()
+
+    def close_reader():
+        page.keyboard.press("Escape")
+        page.wait_for_function("() => !document.querySelector('#modal').open && !location.hash.includes('#paper=')")
+
+    def pick(value):
+        page.locator("#settings-btn").click()
+        expect(page.locator("#settings-dialog")).to_be_visible()
+        page.locator(f'input[name="reader-font"][value="{value}"]').check()
+        if value == "sans":
+            page.wait_for_function("() => !document.documentElement.dataset.readerFont")
+        else:
+            page.wait_for_function(f"() => document.documentElement.dataset.readerFont === '{value}'")
+        page.keyboard.press("Escape")
+        page.wait_for_function("() => !document.querySelector('#settings-dialog').open")
+
+    # Sans is the default: the abstract inherits the body sans stack.
+    open_reader("neurips-2026-fixture4")
+    assert "system-ui" in abstract_family(), abstract_family()
+    assert "Georgia" not in abstract_family(), abstract_family()
+    close_reader()
+    # Card abstracts stay sans whatever the reader preference is.
+    assert "system-ui" in card_family(), card_family()
+    pick("serif")
+    open_reader("neurips-2026-fixture4")
+    assert abstract_family().startswith("Georgia"), abstract_family()
+    assert "system-ui" in card_family(), card_family()
+    # Confirm the browser can measure both stacks. Their exact widths vary
+    # with platform font availability and are not a stable product contract.
+    widths = canvas_widths()
+    assert widths["wAbstract"] > 0 and widths["wSans"] > 0, widths
+    # The serif does not break title rendering: fixture4's title has
+    # $\alpha$, shown cleaned as α (no raw $ or backslash).
+    expect(page.locator("#paper-title")).to_contain_text("α")
+    assert "$" not in page.locator("#paper-title").inner_text()
+    close_reader()
+    assert page.evaluate("() => localStorage.getItem('acp-reader-font-v1')") == "serif"
+    # Persistence: reload re-applies serif before first paint. The saved
+    # range auto-restores (remember-range), so the start panel -- and
+    # #start-load -- is already hidden; wait for the restored range
+    # instead of clicking it.
+    page.reload()
+    page.wait_for_function("() => document.documentElement.dataset.readerFont === 'serif'")
+    page.wait_for_function("() => !batch && loaded.has('neurips/2026')")
+    page.locator("#top-search").fill("debate")
+    page.locator("#top-search").press("Enter")
+    page.wait_for_function("() => successfulSearch && lastPage.total >= 2")
+    open_reader("neurips-2026-fixture4")
+    assert abstract_family().startswith("Georgia"), abstract_family()
+    close_reader()
+    pick("sans")
+    assert page.evaluate("() => localStorage.getItem('acp-reader-font-v1')") == "sans"
+    assert not page_errors, page_errors
+    context.close()
+    print("PASS reader font")
+
+
+def check_reader_position_saved(browser, url):
+    # Reading place, per paper (Apple Books: "place saved automatically").
+    # Scrolling a paper, closing it and reopening returns to the saved
+    # place; prev/next keeps each paper's own place; the place survives
+    # a page reload (localStorage). A short viewport makes even the
+    # fixture papers' reader scroll.
+    context = fixture_context(browser, viewport={"width": 1280, "height": 400})
+    route_fixture(context)
+    page = context.new_page()
+    page_errors = []
+    page.on("pageerror", lambda error: page_errors.append(str(error)))
+    page.goto(url)
+    page.locator("#start-load").click()
+    page.wait_for_function("() => !batch && loaded.has('neurips/2026')")
+    page.locator("#top-search").fill("debate")
+    page.locator("#top-search").press("Enter")
+    page.wait_for_function("() => successfulSearch && lastPage.total >= 2")
+
+    def dialog_metrics():
+        return page.evaluate("""() => {
+          const dlg = document.querySelector('#modal');
+          return { top: dlg.scrollTop, max: dlg.scrollHeight - dlg.clientHeight };
+        }""")
+
+    def stored_positions():
+        return page.evaluate("() => JSON.parse(localStorage.getItem('acp-reader-positions-v1') || '{}')")
+
+    def close_reader():
+        page.keyboard.press("Escape")
+        page.wait_for_function("() => !document.querySelector('#modal').open && !location.hash.includes('#paper=')")
+
+    def open_first_card():
+        page.locator("#results .card .paper-title a").first.focus()
+        page.keyboard.press("Enter")
+        page.wait_for_function("() => document.querySelector('#modal').open")
+        page.wait_for_function("() => readerId !== null")
+        # readerId is set synchronously in openReader; the render (and the
+        # position restore inside it) lands after the async detail call.
+        page.wait_for_function("() => document.querySelector('.full-abstract')")
+        return page.evaluate("() => readerId")
+
+    first_id = open_first_card()
+    page.wait_for_timeout(250)  # finish the opening animation before scrolling
+    first = dialog_metrics()
+    assert first["max"] >= 100, first
+    target = min(200, first["max"])
+    page.evaluate(f"() => {{ document.querySelector('#modal').scrollTop = {target}; }}")
+    page.wait_for_timeout(400)  # past the 250ms debounced write
+    positions = stored_positions()
+    assert positions.get(first_id) == target, positions
+    # Close and reopen: the saved place returns.
+    close_reader()
+    assert open_first_card() == first_id
+    page.wait_for_timeout(250)  # finish the dialog's open animation
+    page.wait_for_function(f"() => document.querySelector('#modal').scrollTop === {target}")
+    assert dialog_metrics()["top"] == target, dialog_metrics()
+    # Next paper: its own place, first paper's place untouched. The first
+    # card of a >= 2 result list always has a next paper.
+    # NOTE: use a JS click, not a Playwright locator click: the locator
+    # click scrolls the sticky dialog bar into view first (dialog jumps
+    # to 192), a real mouse click does not (verified in
+    # reader_position_diag.py: stored place stays 600).
+    page.wait_for_function("() => !document.querySelector('#modal-next').disabled")
+    page.evaluate("() => document.querySelector('#modal-next').click()")
+    page.wait_for_function(f"() => readerId !== '{first_id}'")
+    page.wait_for_function("() => document.querySelector('.full-abstract')")
+    other_id = page.evaluate("() => readerId")
+    second = dialog_metrics()
+    assert second["max"] >= 100, second
+    target2 = min(150, second["max"])
+    page.evaluate(f"() => {{ document.querySelector('#modal').scrollTop = {target2}; }}")
+    page.wait_for_timeout(400)
+    positions = stored_positions()
+    assert positions.get(first_id) == target, positions
+    assert positions.get(other_id) == target2, positions
+    # Back to the first paper: its place is still there.
+    page.evaluate("() => document.querySelector('#modal-prev').click()")
+    page.wait_for_function(f"() => readerId === '{first_id}'")
+    page.wait_for_function("() => document.querySelector('.full-abstract')")
+    page.wait_for_function(f"() => document.querySelector('#modal').scrollTop === {target}")
+    assert dialog_metrics()["top"] == target, dialog_metrics()
+    # The place survives a reload (localStorage, same context).
+    close_reader()
+    page.reload()
+    page.wait_for_function("() => successfulSearch && lastPage.total >= 2")
+    assert open_first_card() == first_id
+    page.wait_for_timeout(250)
+    page.wait_for_function(f"() => document.querySelector('#modal').scrollTop === {target}")
+    assert dialog_metrics()["top"] == target, dialog_metrics()
+    assert not page_errors, page_errors
+    context.close()
+    print("PASS reader position saved")
+
+def check_mobile_compare_and_shortcuts(browser, url):
+    context = fixture_context(browser, viewport={"width":390,"height":844}, has_touch=True)
+    route_fixture(context)
+    page = context.new_page()
+    page.goto(url)
+    page.locator("#start-load").click()
+    page.wait_for_function("() => !batch && loaded.has('neurips/2026')")
+    page.locator("#top-search").fill("multi")
+    page.locator("#top-search").press("Enter")
+    page.wait_for_function("() => successfulSearch && lastPage.total >= 3")
+    selected = page.locator("#results .card").evaluate_all("rows=>rows.slice(0,3).map(row=>({id:row.dataset.id,title:row.querySelector('.paper-title').innerText}))")
+    for index in range(3): page.locator("#results .card [data-compare]").nth(index).click()
+    page.locator("#compare-open-btn").click()
+    expect(page.locator("#compare-modal")).to_be_visible()
+    expect(page.locator(".compare-shared")).to_contain_text("NeurIPS")
+    expect(page.locator(".compare-shared")).to_contain_text("2026")
+    assert page.locator(".compare-mobile-field h3").evaluate_all("nodes=>nodes.map(node=>node.textContent)").count("会议") == 0
+    assert page.locator(".compare-mobile-field h3").evaluate_all("nodes=>nodes.map(node=>node.textContent)").count("年份") == 0
+    abstract_id = selected[0]["id"]
+    abstract_details = page.locator(".compare-mobile-field").filter(has_text="摘要").locator("details").first
+    abstract_details.locator("summary").click()
+    assert abstract_details.get_attribute("open") is not None
+    page.locator("#show-identical").check()
+    assert page.locator(".compare-mobile details[open]").count() == 1
+    authors = page.locator(".compare-mobile-field").filter(has_text="作者")
+    expect(authors.locator("strong").first).to_contain_text("Multi-Agent Debate")
+    assert "Multi-Agent Debate" in authors.locator("strong").first.get_attribute("aria-label")
+    expect(page.locator(".compare-mobile-field").filter(has_text="会议")).to_be_visible()
+    expect(page.locator(".compare-mobile-field").filter(has_text="年份")).to_be_visible()
+    page.locator("#show-identical").uncheck()
+    page.keyboard.press("Tab")
+    assert page.evaluate("document.querySelector('#compare-modal').contains(document.activeElement)")
+    page.keyboard.press("Shift+Tab")
+    assert page.evaluate("document.querySelector('#compare-modal').contains(document.activeElement)")
+    page.keyboard.press("Escape")
+    expect(page.locator("#compare-modal")).to_be_hidden()
+    page.wait_for_function("() => document.activeElement.id === 'compare-open-btn'")
+    assert page.evaluate("document.activeElement.id") == "compare-open-btn"
+
+    page.locator("#compare-open-btn").click()
+    middle = page.locator(".compare-mobile [data-drop]").nth(1)
+    removed_id = selected[1]["id"]
+    middle.press("Enter")
+    page.wait_for_function("(id) => compare.size === 2 && document.activeElement.dataset.drop === id", arg=selected[2]["id"])
+    assert page.locator(f".compare-mobile details[data-paper-id='{abstract_id}'][open]").count() == 1
+    active = page.evaluate("() => ({id:document.activeElement.dataset.drop,name:document.activeElement.getAttribute('aria-label'),visible:!!document.activeElement.getClientRects().length})")
+    assert active == {"id":selected[2]["id"],"name":"移出比较："+selected[2]["title"],"visible":True}, active
+    page.keyboard.press("Enter")
+    page.wait_for_function("(id) => compare.size === 1 && !document.querySelector('#compare-modal').open && document.activeElement.dataset.compare === id", arg=selected[2]["id"])
+    assert page.evaluate("document.activeElement.dataset.compare") == selected[2]["id"]
+    assert page.evaluate("document.activeElement.getAttribute('aria-pressed') === 'false'")
+    page.locator(f"#results .card[data-id='{selected[0]['id']}'] [data-compare]").click()
+    assert page.evaluate("compare.size === 0")
+    page.locator("#results [data-detail]").first.click()
+    action_layout = page.locator(".reader-actions").evaluate("""row => {
+      const items=[...row.children].map(node=>({top:Math.round(node.getBoundingClientRect().top),width:node.getBoundingClientRect().width}));
+      return {rows:new Set(items.map(item=>item.top)).size,items,width:row.clientWidth,scroll:row.scrollWidth};
+    }""")
+    assert action_layout["rows"] <= 2 and action_layout["scroll"] <= action_layout["width"], action_layout
+    reader_id = page.evaluate("readerId")
+    page.evaluate("""() => {
+      const content=document.querySelector('#modal-body .full-abstract');
+      const range=document.createRange(); range.selectNodeContents(content);
+      const selection=getSelection(); selection.removeAllRanges(); selection.addRange(range);
+    }""")
+    page.keyboard.press("ArrowRight")
+    assert page.evaluate("id => readerId === id && !!getSelection().toString()", reader_id)
+    page.evaluate("getSelection().removeAllRanges()")
+    page.locator("#paper-title").focus()
+    next_reader_id = page.evaluate("readerNeighbors.next")
+    assert next_reader_id
+    page.keyboard.press("ArrowRight")
+    page.wait_for_function("(id) => readerId === id", arg=next_reader_id)
+    page.keyboard.press("Shift+ArrowLeft")
+    assert page.evaluate("readerId") == next_reader_id
+    page.keyboard.press("Escape")
+    page.wait_for_function("() => !document.querySelector('#modal').open")
+
+    context.close()
+    context = fixture_context(browser, viewport={"width":390,"height":844}, has_touch=True)
+    route_fixture(context)
+    page = context.new_page()
+    page.goto(url+"?q=scope-sentinel&scope=neurips%2F2026%2Cicml%2F2025")
+    page.wait_for_function("() => !batch && lastPage.total === 2")
+    cross = page.locator("#results .card").evaluate_all("rows=>rows.map(row=>row.dataset.id)")
+    for index in range(2): page.locator("#results .card [data-compare]").nth(index).click()
+    page.locator("#compare-open-btn").click()
+    assert page.locator(".compare-shared").count() == 0
+    expect(page.locator(".compare-mobile-field").filter(has_text="会议")).to_be_visible()
+    expect(page.locator(".compare-mobile-field").filter(has_text="年份")).to_be_visible()
+    expect(page.locator("#compare-same-note")).to_contain_text("相同项已收起")
+    with page.expect_download() as compare_download:
+        page.locator("#compare-export").click()
+    csv = compare_download.value.path().read_text(encoding="utf-8")
+    assert "论文 ID" in csv and all(paper_id in csv for paper_id in cross)
+    assert "论文主页" in csv and "DOI" in csv and "PDF" in csv and "OpenReview ID" in csv
+
+    page.locator("#compare-modal [data-close]").click()
+    expect(page.locator("#compare-modal")).to_be_hidden()
+    page.wait_for_function("() => dialogOrigins.size === 0")
+    page.locator("#help-btn").focus()
+    page.keyboard.press("/")
+    assert page.evaluate("document.activeElement.id") == "help-btn"
+    page.evaluate("document.querySelector('#help-btn').dispatchEvent(new KeyboardEvent('keydown',{bubbles:true,cancelable:true,key:'?',shiftKey:true}))")
+    assert page.evaluate("!document.querySelector('#help-modal').open")
+    page.locator("#main").focus()
+    page.keyboard.press("Shift+/")
+    assert page.evaluate("!document.querySelector('#help-modal').open")
+    page.evaluate("document.querySelector('#main').dispatchEvent(new KeyboardEvent('keydown',{bubbles:true,cancelable:true,key:'?',shiftKey:true}))")
+    expect(page.locator("#help-modal")).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(page.locator("#help-modal")).to_be_hidden()
+    page.wait_for_function("() => dialogOrigins.size === 0")
+    slash = page.evaluate("""() => {
+      const main=document.querySelector('#main'); main.focus();
+      const event=new KeyboardEvent('keydown',{bubbles:true,cancelable:true,key:'/'});
+      const uncanceled=main.dispatchEvent(event);
+      return {active:document.activeElement.id, uncanceled, composing, dialogOrigins:dialogOrigins.size};
+    }""")
+    assert slash["active"] == "top-search", slash
+    page.locator("#top-search").focus()
+    page.locator("#top-search").fill("multi-agent")
+    page.keyboard.press("Shift+ArrowLeft")
+    assert page.evaluate("() => {const input=document.querySelector('#top-search'); return input.value.slice(input.selectionStart,input.selectionEnd)}") == "t"
+    page.locator("#top-search").fill("")
+    page.keyboard.press("/")
+    assert page.locator("#top-search").input_value() == "/"
+    page.locator("#help-btn").focus()
+    page.keyboard.press("Control+k")
+    assert page.evaluate("document.activeElement.id") == "top-search"
+    page.locator("#top-search").fill("scope-sentinel")
+    page.locator("#top-search").press("Enter")
+    page.wait_for_function("() => successfulSearch?.filters.q === 'scope-sentinel' && lastPage.total === 2")
+    page.locator("#help-btn").focus()
+    page.keyboard.press("j")
+    assert page.evaluate("document.activeElement.id") == "help-btn"
+    page.locator("#results .paper-title a").first.focus()
+    page.keyboard.press("j")
+    assert page.evaluate("document.activeElement.closest('#results .card')?.dataset.id") == cross[1]
+    row_action = page.locator("#results .card [data-list]").first
+    row_action.focus()
+    # j/k and s work from any card control now, not only the title link:
+    # j moves to the next card's title, and s toggles that card's save.
+    page.keyboard.press("j")
+    assert page.evaluate("document.activeElement.dataset.detail") == cross[1]
+    second_action = page.locator("#results .card [data-list]").nth(1)
+    prior_pressed = second_action.get_attribute("aria-pressed")
+    flipped = "false" if prior_pressed == "true" else "true"
+    page.keyboard.press("s")
+    # toggleList is async (storage lock); expect() waits for the repaint.
+    expect(second_action).to_have_attribute("aria-pressed", flipped)
+    page.keyboard.press("s")
+    expect(second_action).to_have_attribute("aria-pressed", prior_pressed)
+    selection_result = page.evaluate("""() => {
+      const main=document.querySelector('#main'); main.focus();
+      const range=document.createRange(); range.selectNodeContents(document.querySelector('#results .paper-title'));
+      const selection=getSelection(); selection.removeAllRanges(); selection.addRange(range);
+      const slash=new KeyboardEvent('keydown',{bubbles:true,cancelable:true,key:'/'});
+      const question=new KeyboardEvent('keydown',{bubbles:true,cancelable:true,key:'?',shiftKey:true});
+      main.dispatchEvent(slash); main.dispatchEvent(question);
+      return {slash:slash.defaultPrevented,question:question.defaultPrevented,active:document.activeElement.id,help:document.querySelector('#help-modal').open};
+    }""")
+    assert selection_result == {"slash":False,"question":False,"active":"main","help":False}, selection_result
+    page.evaluate("getSelection().removeAllRanges()")
+
+    label = page.locator(".workspace-nav [data-view='list'] span:nth-child(2)")
+    badge = page.locator("#list-count")
+    for width in (320,390):
+        page.set_viewport_size({"width":width,"height":844})
+        for count in ("0","2","12"):
+            badge.evaluate("(element,value)=>element.textContent=value", count)
+            dimensions = page.evaluate("""() => {
+              const link=document.querySelector('.workspace-nav [data-view="list"]');
+              const label=link.querySelector('span:nth-child(2)');
+              const badge=link.querySelector('#list-count');
+              return {page:document.documentElement.scrollWidth<=innerWidth,root:document.documentElement.scrollWidth,body:document.body.scrollWidth,
+                link:link.scrollWidth<=link.clientWidth,label:label.scrollWidth<=label.clientWidth,badge:badge.scrollWidth<=badge.clientWidth,
+                overflow:[...document.body.querySelectorAll('*')].map(el=>({id:el.id,className:typeof el.className==='string'?el.className:'',right:Math.round(el.getBoundingClientRect().right),width:Math.round(el.getBoundingClientRect().width)})).filter(x=>x.right>innerWidth+1).slice(0,5)};
+            }""")
+            assert all(dimensions[key] for key in ("page","link","label","badge")), {"width":width,"count":count,"dimensions":dimensions}
+    page.evaluate("document.documentElement.style.fontSize='125%'")
+    page.set_viewport_size({"width":320,"height":844})
+    badge.evaluate("(element)=>element.textContent='12'")
+    enlarged = page.evaluate("""() => {
+      const link=document.querySelector('.workspace-nav [data-view=list]');
+      return {page:document.documentElement.scrollWidth<=innerWidth,root:document.documentElement.scrollWidth,link:link.scrollWidth<=link.clientWidth,
+        linkWidth:link.clientWidth,linkScroll:link.scrollWidth,label:[...link.children].map(el=>({tag:el.tagName,text:el.textContent,client:el.clientWidth,scroll:el.scrollWidth})),
+        overflow:[...document.body.querySelectorAll('*')].map(el=>({id:el.id,className:typeof el.className==='string'?el.className:'',right:Math.round(el.getBoundingClientRect().right),width:Math.round(el.getBoundingClientRect().width)})).filter(x=>x.right>innerWidth+1).slice(0,5)};
+    }""")
+    assert enlarged["page"] and enlarged["link"], enlarged
+    page.evaluate("document.documentElement.style.fontSize='200%'")
+    page.set_viewport_size({"width":320,"height":844})
+    large_text = page.evaluate("""() => {
+      const link=document.querySelector('.workspace-nav [data-view="list"]');
+      const label=link.querySelector('span:nth-child(2)');
+      return {page:document.documentElement.scrollWidth<=innerWidth,link:link.scrollWidth<=link.clientWidth,
+        label:label.scrollWidth<=label.clientWidth,scrollWidth:document.documentElement.scrollWidth,
+        clientWidth:innerWidth,height:link.getBoundingClientRect().height,
+        overflow:[...document.body.querySelectorAll('*')].map(el=>({id:el.id,tag:el.tagName,right:Math.round(el.getBoundingClientRect().right),width:Math.round(el.getBoundingClientRect().width)})).filter(x=>x.right>innerWidth+1).slice(0,8)};
+    }""")
+    assert large_text["page"] and large_text["link"] and large_text["label"], large_text
+    page.evaluate("document.documentElement.style.fontSize=''")
+    page.wait_for_function("() => document.documentElement.style.fontSize === ''")
+    context.close()
+    print("PASS mobile compare focus, common fields and keyboard scope")

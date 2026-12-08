@@ -1,0 +1,12 @@
+README.md
+docs/
+tests/
+.github/
+requirements-dev.txt
+.gitattributes
+.gitignore
+.vercelignore
+assets/.update.lock
+assets/.update-*/
+__pycache__/
+*.py[cod]

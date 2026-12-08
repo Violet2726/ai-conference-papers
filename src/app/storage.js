@@ -1,0 +1,128 @@
+const KEYS = Object.freeze({
+  theme: "acp-theme-v1",
+  list: "acp-reading-list-v1",
+  range: "acp-loaded-shards-v1",
+  recent: "acp-recent-v1",
+  saved: "acp-saved-v1",
+  remember: "acp-remember-range-v1",
+  manifest: "acp-manifest-v1",
+  size: "acp-reader-size-v1",
+  density: "acp-density-v1",
+  textSize: "acp-text-size-v1",
+  focus: "acp-reader-focus-v1",
+  readerLeading: "acp-reader-leading-v1",
+  readerFont: "acp-reader-font-v1",
+  positions: "acp-reader-positions-v1",
+});
+
+// Reader scroll positions, one entry per paper id. The stored value is a
+// JSON object of paper id -> dialog scrollTop in pixels. Entries at the
+// top (0) are not stored: reopening at the top is the default anyway.
+// Bounded so a long reading history cannot grow the key without limit;
+// the least recently read paper is evicted first.
+export const READER_POSITIONS_LIMIT = 100;
+
+export function parseReaderPositions(text) {
+  if (typeof text !== "string" || !text) return {};
+  let value;
+  try { value = JSON.parse(text); } catch { return {}; }
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return {};
+  const positions = {};
+  for (const [id, scrollTop] of Object.entries(value)) {
+    if (typeof id === "string" && id && Number.isFinite(scrollTop) && scrollTop > 0) positions[id] = scrollTop;
+  }
+  return positions;
+}
+
+export function updateReaderPositions(text, id, scrollTop) {
+  const positions = parseReaderPositions(text);
+  delete positions[id];
+  if (Number.isFinite(scrollTop) && scrollTop > 0) positions[id] = scrollTop;
+  const ids = Object.keys(positions);
+  for (const stale of ids.slice(0, Math.max(0, ids.length - READER_POSITIONS_LIMIT))) delete positions[stale];
+  return JSON.stringify(positions);
+}
+
+export function createLocalStore(announce) {
+  const memory = new Map();
+  const unreadableArrays = new Map();
+  const temporaryArrays = new Set();
+  let problem = "";
+
+  function get(key) {
+    if (memory.has(key)) return memory.get(key);
+    let value = null;
+    try { value = localStorage.getItem(key); }
+    catch { problem = "无法访问浏览器存储，本次更改只保留到页面关闭。"; }
+    memory.set(key, value);
+    return value;
+  }
+
+  function set(key, value) {
+    memory.set(key, value);
+    try { localStorage.setItem(key, value); temporaryArrays.delete(key); return true; }
+    catch {
+      temporaryArrays.add(key);
+      problem = "无法写入浏览器存储，本次更改只保留到页面关闭。";
+      announce(problem, "error");
+      return false;
+    }
+  }
+
+  function readArray(key, accept) {
+    const text = get(key);
+    if (text === null) return [];
+    try {
+      const value = JSON.parse(text);
+      if (Array.isArray(value)) {
+        const valid = value.filter(accept);
+        const invalid = value.filter((item) => !accept(item));
+        if (unreadableArrays.get(key) !== null) unreadableArrays.set(key, invalid);
+        if (!invalid.length) return valid;
+        problem = "部分本机数据格式异常，已读取可用记录并保留异常数据。";
+        return valid;
+      }
+    } catch { /* preserve malformed browser data */ }
+    unreadableArrays.set(key, null);
+    problem = "部分本机数据格式异常，无法读取该记录，原始数据已保留。";
+    return [];
+  }
+
+  function writeArray(key, value) {
+    const unreadable = unreadableArrays.get(key);
+    if (unreadable === null) {
+      memory.set(key, JSON.stringify(value));
+      temporaryArrays.add(key);
+      problem = "原有本机数据无法解析，已保留原始数据，本次更改只保留到页面关闭。";
+      announce(problem, "error");
+      return false;
+    }
+    return set(key, JSON.stringify([...value, ...(unreadable || [])]));
+  }
+
+  function forget(key) {
+    if (!temporaryArrays.has(key)) memory.delete(key);
+    unreadableArrays.delete(key);
+  }
+
+  function forgetAll() {
+    for (const key of memory.keys()) if (!temporaryArrays.has(key)) memory.delete(key);
+    unreadableArrays.clear();
+  }
+
+  return Object.freeze({
+    keys: KEYS,
+    get,
+    set,
+    readArray,
+    writeArray,
+    readRange: () => readArray(KEYS.range, (entry) => typeof entry === "string" && /^[a-z0-9]+\/\d{4}$/.test(entry)),
+    rememberRange: () => get(KEYS.remember) !== "off",
+    forget,
+    forgetAll,
+    isTemporary: (key) => temporaryArrays.has(key),
+    get problem() { return problem; },
+    // Browser acceptance uses these stores to create deterministic corruption and write races.
+    fixture: Object.freeze({ memory, unreadableArrays, temporaryArrays }),
+  });
+}

@@ -1,0 +1,344 @@
+import { $, $$, announce, enableLocalScroll, fmt, icon, openDialog, scrollToView } from "./ui.js";
+
+// P1-16: the reading list stores full paper snapshots in localStorage, so it
+// is capped. Measured on real shards, one snapshot averages ~1,980 bytes of
+// JSON, so 500 papers are ~0.97 MB — leaving room for the 334 KB manifest
+// cache and the other keys under the usual ~5 MB localStorage quota.
+export const READING_LIST_LIMIT = 500;
+export function canAddToReadingList(size) {
+  return size < READING_LIST_LIMIT;
+}
+
+export function createReadingList({
+  store, corpus, comparison, shardForId, syncPaperActions, paintToggle,
+  paperCard, getView, setView, requestSearch, openReader,
+  applyAppearance, settingsStatus, dropdown, closeHistory,
+}) {
+  const { keys, readArray, writeArray } = store;
+const paperOptional = ["abstract", "track", "topic", "presentation", "url", "pdf_url", "doi", "openreview_id"];
+function validStoredPaper(paper) {
+  return paper && typeof paper.id === "string" && typeof paper.title === "string" && typeof paper.venue === "string" &&
+    Number.isFinite(Number(paper.year)) && Array.isArray(paper.authors) && paper.authors.every((name) => typeof name === "string") &&
+    paperOptional.every((field) => paper[field] == null || typeof paper[field] === "string");
+}
+function samePaperSnapshot(a, b) {
+  return !!a && !!b && a.id === b.id && a.year === b.year &&
+    ["venue", "title", ...paperOptional].every((field) => a[field] === b[field]) &&
+    a.authors.length === b.authors.length && a.authors.every((author, index) => author === b.authors[index]);
+}
+function currentStoredReadingList() {
+  return new Map(readArray(keys.list, validStoredPaper).map((paper) => {
+    const current = readingList.get(paper.id);
+    return [paper.id, samePaperSnapshot(current, paper) ? current : paper];
+  }));
+}
+let readingList = new Map(readArray(keys.list, validStoredPaper).map((paper) => [paper.id, paper]));
+// The fallback intent overlay exists only when Web Locks are unavailable.
+const pendingReadingListChanges = new Map();
+let pendingReadingListClear = false;
+function saveReadingList() {
+  const persisted = writeArray(keys.list, [...readingList.values()]);
+  syncPaperActions();
+  renderReadingList();
+  return persisted;
+}
+async function refreshReadingListForShard(key) {
+  const ids = [...new Set([...readingList.keys(), ...comparison.ids()])].filter((id) => shardForId(id)?.key === key);
+  if (!ids.length) return;
+  const current = await Promise.all(ids.map(async (id) => {
+    try { return await corpus("paper", { id }); }
+    catch { return null; }
+  }));
+  const updates = current.filter((paper) => paper &&
+    ((readingList.has(paper.id) && JSON.stringify(readingList.get(paper.id)) !== JSON.stringify(paper)) ||
+      (comparison.has(paper.id) && JSON.stringify(comparison.get(paper.id)) !== JSON.stringify(paper))));
+  if (!updates.length) return;
+  const listUpdates = updates.filter((paper) => readingList.has(paper.id));
+  const compareUpdates = updates.filter((paper) => comparison.has(paper.id));
+  let saved = true;
+  if (listUpdates.length) saved = await updateReadingList(() => {
+    // The Worker read is asynchronous; apply metadata only to current members.
+    for (const paper of listUpdates) {
+      if (!readingList.has(paper.id)) continue;
+      if (!navigator.locks) pendingReadingListChanges.set(paper.id, paper);
+      readingList.set(paper.id, paper);
+    }
+  });
+  comparison.refresh(compareUpdates);
+  if (compareUpdates.length) {
+    syncPaperActions();
+    comparison.renderTray();
+    if ($("#compare-modal").open) comparison.render();
+  }
+  if (!saved) for (const paper of listUpdates) {
+    if (pendingReadingListChanges.get(paper.id) === paper) pendingReadingListChanges.delete(paper.id);
+  }
+}
+function reapplyPendingAdd(target, id, paper) {
+  // A pending add re-applied after another tab filled the list must be
+  // dropped, not pushed over the cap: the add was already announced as
+  // saved when it was recorded, so dropping it silently would lose a
+  // paper the user believes is saved.
+  if (target.has(id)) { target.set(id, paper); return true; }
+  if (!canAddToReadingList(target.size)) {
+    pendingReadingListChanges.delete(id);
+    announce(`阅读清单已满（${fmt(READING_LIST_LIMIT)} 篇），一篇收藏未能保存，请先移除一些论文再收藏。`, "error");
+    return false;
+  }
+  target.set(id, paper);
+  return true;
+}
+function applyPendingReadingListChanges() {
+  if (pendingReadingListClear) readingList.clear();
+  for (const [id, paper] of pendingReadingListChanges) {
+    if (paper === null) readingList.delete(id);
+    else reapplyPendingAdd(readingList, id, paper);
+  }
+}
+async function updateReadingList(change) {
+  const update = async () => {
+    // Allow queued storage events from the previous lock holder to arrive.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    if (!store.isTemporary(keys.list)) {
+      store.forget(keys.list);
+      readingList = currentStoredReadingList();
+    }
+    change();
+    if (!navigator.locks) applyPendingReadingListChanges();
+    const saved = saveReadingList();
+    if (saved && navigator.locks) {
+      pendingReadingListChanges.clear();
+      pendingReadingListClear = false;
+    } else if (saved) {
+      const committed = new Map(readingList);
+      for (const [id, paper] of pendingReadingListChanges) {
+        if ((paper === null && !committed.has(id)) ||
+            (paper && JSON.stringify(committed.get(id)) === JSON.stringify(paper))) pendingReadingListChanges.delete(id);
+      }
+      if (!committed.size) pendingReadingListClear = false;
+    }
+    return saved;
+  };
+  if (navigator.locks) {
+    try { return await navigator.locks.request(keys.list, update); }
+    catch {
+      announce("无法更新阅读清单，请重试。", "error");
+      return false;
+    }
+  }
+  return update();
+}
+async function toggleList(paper) {
+  const active = document.activeElement;
+  const fromList = $("#reading-list").contains(active);
+  const near = active?.closest(".card")?.nextElementSibling || active?.closest(".card")?.previousElementSibling;
+  const add = !readingList.has(paper.id);
+  let refused = false;
+  const saved = await updateReadingList(() => {
+    // The cap is checked here, under the lock and after re-reading storage,
+    // so two concurrent adds at 499 cannot both pass: the second sees 500
+    // and is refused. Checking before the lock let both through (501).
+    if (add && !canAddToReadingList(readingList.size)) { refused = true; return; }
+    if (add) readingList.set(paper.id, paper);
+    else readingList.delete(paper.id);
+    if (!navigator.locks) pendingReadingListChanges.set(paper.id, add ? paper : null);
+  });
+  if (refused) {
+    // Refuse rather than evict: silently dropping a saved paper would
+    // destroy user data. Removing a paper or letting the list drop below
+    // the cap re-enables adding; a list already over the cap (saved before
+    // the cap existed) stays readable and removable.
+    announce(`阅读清单已满（${fmt(READING_LIST_LIMIT)} 篇），请先移除一些论文再收藏。`, "error");
+    return;
+  }
+  if (saved) announce(add ? "已加入阅读清单" : "已从阅读清单移除");
+  if (fromList && !active.isConnected) {
+    const target = near && $$("#reading-list .card").find((card) => card.dataset.id === near.dataset.id);
+    (target?.querySelector("[data-list]") || $("#list-title")).focus({ preventScroll: true });
+  }
+}
+
+function readingListPapers() {
+  // This is the single newest-added-first order for list, navigation and exports.
+  return [...readingList.values()].reverse();
+}
+function renderReadingList() {
+  $("#list-count").textContent = readingList.size;
+  $("#reading-summary").textContent = `${fmt(readingList.size)} 篇论文 · 保存在当前浏览器${readingList.size >= READING_LIST_LIMIT ? " · 已满" : ""}${store.problem ? "。"+store.problem : ""}`;
+  $("#export-list-btn").disabled = readingList.size === 0;
+  $("#clear-list-btn").disabled = readingList.size === 0;
+  const output = $("#reading-list");
+  if (getView() !== "list") return;
+  const renderVersion = String((Number(output.dataset.renderVersion) || 0) + 1);
+  output.dataset.renderVersion = renderVersion;
+  if (readingList.size) {
+    const papers = readingListPapers();
+    const desired = new Set(papers.map((paper) => paper.id));
+    const existing = new Map($$(":scope > .card", output).map((card) => [card.dataset.id, card]));
+    for (const [id, card] of existing) if (!desired.has(id)) card.remove();
+    for (const paper of papers) {
+      const card = existing.get(paper.id);
+      if (card && card.listPaper !== paper) {
+        card.remove();
+        existing.delete(paper.id);
+      }
+    }
+    for (const child of [...output.children]) if (!child.classList.contains("card")) child.remove();
+    const rendered = $$(":scope > .card", output);
+    if (rendered.length === papers.length && papers.every((paper, index) =>
+      rendered[index].dataset.id === paper.id && rendered[index].listPaper === paper)) {
+      output.removeAttribute("aria-busy");
+      return;
+    }
+    output.setAttribute("aria-busy", "true");
+    let index = 0;
+    // Carry the insertion cursor across frames so later chunks append in order.
+    let before = output.firstElementChild;
+    const renderChunk = () => {
+      if (output.dataset.renderVersion !== renderVersion || getView() !== "list") return;
+      const end = Math.min(index + 40, papers.length);
+      for (; index < end; index++) {
+        const paper = papers[index];
+        let card = existing.get(paper.id);
+        if (!card) {
+          card = paperCard(paper, "");
+          card.listPaper = paper;
+          existing.set(paper.id, card);
+          enableLocalScroll(card);
+        }
+        if (card !== before) output.insertBefore(card, before);
+        before = card.nextElementSibling;
+      }
+      if (index < papers.length) requestAnimationFrame(renderChunk);
+      else output.removeAttribute("aria-busy");
+    };
+    renderChunk();
+    return;
+  }
+  output.removeAttribute("aria-busy");
+  output.innerHTML = `<div class="empty-state"><span class="feature-icon">${icon("bookmark")}</span><h2>阅读清单是空的</h2><p>在检索结果或论文详情中选择「收藏」，即可留待稍后阅读。</p><button class="btn primary" type="button" id="go-search">检索论文</button></div>`;
+  $("#go-search").onclick = () => { setView("search", { push: true, focus: true }); requestSearch({ reset: false }); };
+}
+$("#clear-list-btn").onclick = (event) => {
+  $("#clear-list-description").textContent = `将移除清单中的 ${fmt(readingList.size)} 篇论文。`;
+  openDialog($("#clear-list-dialog"), event.currentTarget);
+};
+$("#confirm-clear-list").onclick = async () => {
+  $("#clear-list-dialog").close();
+  const saved = await updateReadingList(() => {
+    if (!navigator.locks) {
+      pendingReadingListClear = true;
+      pendingReadingListChanges.clear();
+    }
+    readingList.clear();
+  });
+  if (saved) announce("阅读清单已清空");
+};
+function computeStorageChanges(event) {
+  // Which list entries the other tab changed, by diffing the event's own
+  // old/new values. Empty when the event is not a list write, the values
+  // are identical, or either side is malformed.
+  const storageChanges = new Map();
+  let changedRemotely = new Set();
+  if (event.key === keys.list && event.oldValue !== event.newValue) {
+    try {
+      const before = new Map(JSON.parse(event.oldValue || "[]").filter(validStoredPaper).map((paper) => [paper.id, paper]));
+      const after = new Map(JSON.parse(event.newValue || "[]").filter(validStoredPaper).map((paper) => [paper.id, paper]));
+      changedRemotely = new Set([...before.keys(), ...after.keys()].filter((id) =>
+        JSON.stringify(before.get(id) ?? null) !== JSON.stringify(after.get(id) ?? null)));
+      for (const id of changedRemotely) storageChanges.set(id, after.get(id) ?? null);
+    } catch { /* malformed external values remain subject to the storage validator */ }
+  }
+  return { changedRemotely, storageChanges };
+}
+function applyStorageChanges(incoming, storageChanges) {
+  let repair = false;
+  for (const [id, paper] of storageChanges) {
+    if (paper === null) {
+      if (incoming.delete(id)) repair = true;
+    } else if (JSON.stringify(incoming.get(id) ?? null) !== JSON.stringify(paper)) {
+      incoming.set(id, paper);
+      repair = true;
+    }
+  }
+  return repair;
+}
+function mergePendingChanges(incoming, changedRemotely) {
+  // A storage event supersedes a pending clear: drop it either way.
+  pendingReadingListClear = false;
+  let repair = false;
+  for (const [id, paper] of [...pendingReadingListChanges]) {
+    const current = incoming.get(id);
+    if (changedRemotely.has(id)) {
+      pendingReadingListChanges.delete(id);
+      continue;
+    }
+    if (paper === null) {
+      if (!current) pendingReadingListChanges.delete(id);
+      else { incoming.delete(id); repair = true; }
+    } else if (current && JSON.stringify(current) === JSON.stringify(paper)) {
+      pendingReadingListChanges.delete(id);
+    } else {
+      // The last storage write wins for a same-ID conflict. Keep a local
+      // pending operation only when another tab's snapshot omitted it.
+      if (!current) { if (reapplyPendingAdd(incoming, id, paper)) repair = true; }
+      else pendingReadingListChanges.delete(id);
+    }
+  }
+  return repair;
+}
+function reconcileReadingListFromStorage(event) {
+  // A queued storage event can carry an older newValue than the current
+  // storage area. Always reconcile against the last committed value.
+  store.forget(keys.list);
+  const incoming = currentStoredReadingList();
+  const { changedRemotely, storageChanges } = computeStorageChanges(event);
+  const repairFromStorage = applyStorageChanges(incoming, storageChanges);
+  const repairFromPending = mergePendingChanges(incoming, changedRemotely);
+  readingList = incoming;
+  syncPaperActions();
+  renderReadingList();
+  if (repairFromStorage || repairFromPending) updateReadingList(() => {
+    for (const [id, paper] of storageChanges) {
+      if (paper === null) readingList.delete(id);
+      else readingList.set(id, paper);
+    }
+  });
+}
+window.addEventListener("storage", (event) => {
+  if (event.key && !Object.values(keys).includes(event.key)) return;
+  if (event.key && store.isTemporary(event.key)) return;
+  if (event.key) store.forget(event.key);
+  else store.forgetAll();
+  if (!event.key || event.key === keys.list) reconcileReadingListFromStorage(event);
+  applyAppearance();
+  if ($("#settings-dialog").open) settingsStatus();
+  if (!dropdown.hidden) closeHistory(true);
+});
+
+
+  return Object.freeze({
+    has: (id) => readingList.has(id),
+    get: (id) => readingList.get(id),
+    size: () => readingList.size,
+    values: () => [...readingList.values()],
+    papers: readingListPapers,
+    render: renderReadingList,
+    toggle: toggleList,
+    save: saveReadingList,
+    refreshForShard: refreshReadingListForShard,
+    update: updateReadingList,
+    applyPending: applyPendingReadingListChanges,
+    validStoredPaper,
+    samePaperSnapshot,
+    currentStoredReadingList,
+    fixture: Object.freeze({
+      get selected() { return readingList; },
+      set selected(value) { readingList = value; },
+      get pendingChanges() { return pendingReadingListChanges; },
+      set pendingChanges(value) { pendingReadingListChanges = value; },
+      get pendingClear() { return pendingReadingListClear; },
+      set pendingClear(value) { pendingReadingListClear = value; },
+    }),
+  });
+}
