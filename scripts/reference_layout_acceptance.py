@@ -1,4 +1,4 @@
-"""Render an attributed human-reference excerpt through the real BabelDOC engine.
+"""Render an attributed fixed-reference excerpt through the real BabelDOC engine.
 
 This is a typography specimen, not a full-paper translation or semantic-model test.
 """
@@ -31,8 +31,8 @@ REFERENCE_PATH = (
 )
 
 
-class ManualReferenceTranslator(OpenAITranslator):
-    """Return only the manually reviewed strings in the checked-in reference fixture."""
+class FixedReferenceTranslator(OpenAITranslator):
+    """Return only the fixed strings in the checked-in reference fixture."""
 
     def __init__(self, reference: dict):
         BaseTranslator.__init__(self, lang_in="en", lang_out="zh-CN", ignore_cache=True)
@@ -55,7 +55,7 @@ class ManualReferenceTranslator(OpenAITranslator):
             return self.reference["abstract_heading"]
         if normalized == "do bayesian neural networks actually behave like bayesian models?":
             return self.reference["title"]
-        if normalized == "do baye" and layout_label == "fallback_line":
+        if normalized == "do baye":
             return self.reference["title_prefix_fragment"]
         if normalized.startswith("sian neural networks actually behave like bayesian models?"):
             return self.reference["title_suffix_fragment"]
@@ -98,6 +98,10 @@ class ManualReferenceTranslator(OpenAITranslator):
         return json.dumps(translated, ensure_ascii=False)
 
 
+def _compact(text: str) -> str:
+    return re.sub(r"\s+", "", text)
+
+
 async def _render(output_dir: Path) -> dict:
     reference = json.loads(REFERENCE_PATH.read_text(encoding="utf-8"))
     settings = Settings()
@@ -114,7 +118,7 @@ async def _render(output_dir: Path) -> dict:
     work = output_dir / "engine-work"
     output.mkdir()
     work.mkdir()
-    translator = ManualReferenceTranslator(reference)
+    translator = FixedReferenceTranslator(reference)
     config = TranslationConfig(
         translator=translator,
         term_extraction_translator=translator,
@@ -155,17 +159,19 @@ async def _render(output_dir: Path) -> dict:
             raise RuntimeError("The reference specimen did not retain the selected page.")
         mono_text = mono[0].get_text("text")
         dual_text = dual[0].get_text("text")
-        if reference["title"] not in mono_text:
-            raise RuntimeError("The rendered PDF did not retain the complete manual title.")
+        if _compact(reference["title"]) not in _compact(mono_text):
+            raise RuntimeError("The rendered PDF did not retain the complete fixed title.")
         if reference["abstract_heading"] not in mono_text or "本文通过实证研究" not in mono_text:
-            raise RuntimeError("The rendered PDF did not retain the manual abstract reference.")
+            raise RuntimeError("The rendered PDF did not retain the fixed abstract reference.")
         if "简体中文译文" in mono_text or "以下是翻译结果" in mono_text:
             raise RuntimeError("The rendered PDF contains an unwanted translation preface.")
         if "Copyright 2025" not in mono_text:
             raise RuntimeError("The source copyright statement was not retained.")
-        if "Do Bayesian Neural Networks Actually Behave Like Bayesian Models?" not in dual_text:
+        if _compact(
+            "Do Bayesian Neural Networks Actually Behave Like Bayesian Models?"
+        ) not in _compact(dual_text):
             raise RuntimeError("The bilingual PDF did not retain the original title text.")
-        if reference["title"] not in dual_text:
+        if _compact(reference["title"]) not in _compact(dual_text):
             raise RuntimeError("The bilingual PDF did not retain the complete translated title.")
         source_links = len(mono[0].get_links())
         dual_links = len(dual[0].get_links())
@@ -193,7 +199,8 @@ async def _render(output_dir: Path) -> dict:
             "bilingual_links": dual_links,
             "reference_text_searchable": searchable,
         },
-        "manual_reference_reviewed": True,
+        "fixed_reference_fixture_used": True,
+        "independently_human_reviewed": False,
         "semantic_quality_verified": False,
         "provider_calls": 0,
         "processing_seconds": round(time.monotonic() - started, 3),

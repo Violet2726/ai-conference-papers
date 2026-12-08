@@ -362,11 +362,11 @@ def test_page_preview_can_continue_as_full_task_without_reupload(tmp_path):
         model.close()
 
 
-def test_manual_reference_papers_run_through_the_production_api_and_pdf_engine(tmp_path):
+def test_fixed_reference_papers_run_through_the_production_api_and_pdf_engine(tmp_path):
     report = run_reference_api_acceptance(tmp_path / "reference-artifacts")
     assert (
         report["evidence_level"]
-        == "manual_reference_translation_via_production_adapter_and_pdf_engine"
+        == "fixed_reference_translation_via_production_adapter_and_pdf_engine"
     )
     assert [item["paper_id"] for item in report["results"]] == [
         "icml-2025-x5RQnF7Vw9",

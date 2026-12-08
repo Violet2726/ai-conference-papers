@@ -86,9 +86,7 @@ def main() -> None:
                     if kind == "monolingual":
                         text = "\n".join(page.get_text("text") for page in document)
                         if "一种用于稳健分类的贝叶斯方法" not in text:
-                            raise RuntimeError(
-                                "The manually reviewed reference text is missing from the PDF."
-                            )
+                            raise RuntimeError("The fixed reference text is missing from the PDF.")
             if (
                 client.delete(f"{base}/v1/translations/{task_id}", headers=headers).status_code
                 != 204

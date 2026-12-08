@@ -1,4 +1,4 @@
-"""Local-only protocol server and manually reviewed PDF reference specimens."""
+"""Local-only protocol server and fixed PDF reference specimens."""
 
 import json
 import re
@@ -65,7 +65,7 @@ def reference_paper_pdf(paper: dict) -> bytes:
 
 
 class LocalOpenAIModel:
-    """Local protocol endpoint containing only manually reviewed reference translations."""
+    """Local protocol endpoint containing only fixed reference translations."""
 
     _MARKER = re.compile(r"⟪SVC(?:[0-9a-f]+-\d{4}|[a-z]{12})⟫")
     _REFERENCE_TRANSLATIONS = {
@@ -136,12 +136,12 @@ class LocalOpenAIModel:
             with self.lock:
                 self.unmatched_sources.append(key)
             raise ValueError(
-                "No human reference translation is registered for this passage"
+                "No fixed reference translation is registered for this passage"
             ) from None
         for index, marker in enumerate(self._MARKER.findall(source)):
             translated = translated.replace(f"⟪M{index}⟫", marker)
         if re.search(r"⟪M\d+⟫", translated):
-            raise ValueError("The human reference map has an unmatched protected marker")
+            raise ValueError("The fixed reference map has an unmatched protected marker")
         return translated
 
     def __init__(

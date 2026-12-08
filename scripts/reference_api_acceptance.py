@@ -1,4 +1,4 @@
-"""Run human reference excerpts through the authenticated production API and PDF Worker."""
+"""Run fixed reference excerpts through the authenticated production API and PDF Worker."""
 
 import argparse
 import hashlib
@@ -139,7 +139,7 @@ def run(output_dir: Path) -> dict:
                             or expected_abstract not in normalized_text
                         ):
                             raise RuntimeError(
-                                f"Human reference text is missing in {artifact_path}"
+                                f"Fixed reference text is missing in {artifact_path}"
                             )
                         if (
                             _normalize_pdf_text(paper["authors"][0]) not in normalized_text
@@ -181,7 +181,7 @@ def run(output_dir: Path) -> dict:
                     }
                 )
         return {
-            "evidence_level": "manual_reference_translation_via_production_adapter_and_pdf_engine",
+            "evidence_level": "fixed_reference_translation_via_production_adapter_and_pdf_engine",
             "provider": "local controlled reference endpoint; no external model API calls",
             "service_readiness_seconds": readiness_seconds,
             "results": reports,

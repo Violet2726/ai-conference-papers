@@ -1,6 +1,6 @@
 # Acceptance and performance record
 
-Recorded 2026-12-08. Evidence is separated into deterministic service behavior, real PDF engine behavior, manual reference translation through the production adapter, and actual-model semantic translation.
+Recorded 2026-12-08. Evidence is separated into deterministic service behavior, real PDF engine behavior, fixed-reference translation through the production adapter, and actual-model semantic translation. The checked-in reference text is deterministic test data and has not been independently reviewed by a human translator.
 
 ## Environment and deterministic checks
 
@@ -10,20 +10,20 @@ Recorded 2026-12-08. Evidence is separated into deterministic service behavior, 
 - Ruff check/format, `uv lock --check`, `git diff --check`, and wheel/sdist build passed.
 - Docker CLI is unavailable on this Windows host; the branch's Compose workflow is checked remotely after the final push.
 
-The local OpenAI-compatible endpoint now returns only manually reviewed reference strings. An unknown passage is an error; no repeated or generated placeholder text can pass the formal coverage path. It is a controlled protocol/reference endpoint, not a genuine model.
+The local OpenAI-compatible endpoint returns only fixed reference strings. An unknown passage is an error; no repeated or generated placeholder text can pass the formal coverage path. It is a controlled protocol/reference endpoint, not a genuine model or a human-reviewed translation source.
 
-## Production adapter and reference translation
+## Production adapter and fixed reference excerpts
 
-`uv run python scripts/reference_api_acceptance.py --output-dir <empty-directory>` uploads one-page excerpt specimens for two appropriately licensed papers and runs the real authenticated API, `ModelGateway`, `BoundedOpenAITranslator`, Worker subprocess, BabelDOC parser/typesetter, and both PDF outputs. The excerpt PDFs are reconstructed from public bibliographic metadata and abstracts; they are not the publisher's original page layouts or full translations. Each visible PDF retains the citation, license notice, and a clickable source link.
+`uv run python scripts/reference_api_acceptance.py --output-dir <empty-directory>` uploads one-page excerpt specimens for two appropriately licensed papers and runs the real authenticated API, `ModelGateway`, `BoundedOpenAITranslator`, Worker subprocess, BabelDOC parser/typesetter, and both PDF outputs. The excerpt PDFs are reconstructed from public bibliographic metadata and abstracts; they are not the publisher's original page layouts or full translations. The fixed Chinese strings are not independently human-reviewed, so this run verifies service integration and rendering mechanics only. Each visible PDF retains the citation, license notice, and a clickable source link.
 
-| Manual reference excerpt | Worker processing | Calls / reference profile | Peak RSS | Coverage |
+| Fixed reference excerpt | Worker processing | Calls / reference profile | Worker-tree peak RSS | Coverage |
 |---|---:|---:|---:|---:|
-| ICML 2025, PMLR 267, `icml-2025-x5RQnF7Vw9` | 7.53 s | 2: glossary + one paragraph batch | 1.02 GiB | 1/1 page |
-| ACL 2024 Findings, `2024.findings-acl.488` | 8.28 s | 3: glossary + two paragraph batches | 1.04 GiB | 1/1 page |
+| ICML 2025, PMLR 267, `icml-2025-x5RQnF7Vw9` | 8.70 s | 2: glossary + one paragraph batch | 1.00 GB | 1/1 page |
+| ACL 2024 Findings, `2024.findings-acl.488` | 8.58 s | 3: glossary + two paragraph batches | 1.01 GB | 1/1 page |
 
-Both passed paragraph coverage with zero provider failures, zero translated-paragraph fallback calls, no visible translation label, searchable text, and the source URL clickable in both PDFs. The local fixture sets a high RPM ceiling to isolate adapter/engine work; production defaults remain 60 RPM. Each had two BabelDOC passthrough flags for preserved author/copyright rows, with no additional provider request. The local endpoint reported synthetic token counts, and no cost estimate is claimed. The acceptance output was opened and rendered with both PyMuPDF and Poppler.
+Both passed paragraph coverage with zero provider failures, zero translated-paragraph fallback calls, no visible translation label, searchable text, and the source URL clickable in both PDFs. The local fixture sets a high RPM ceiling to isolate adapter/engine work; production defaults remain 60 RPM. Each had two BabelDOC passthrough flags for preserved author/copyright rows, with no additional provider request. The local endpoint reported synthetic token counts, and no cost estimate is claimed. The acceptance output was opened and rendered with both PyMuPDF and Poppler. These fixed references are not an independent human translation review or a general semantic quality result.
 
-The original-page sample remains available with `uv run python scripts/reference_layout_acceptance.py --output-dir <empty-directory>`. It renders pages 1–2 of the real PMLR ICML paper using a manual title/abstract reference translator and verifies the original dual-column body, equations, citations, author block, copyright statement, CJK fonts, selection/search, and page numbering. That direct translator bypasses the production adapter; the excerpt API tests above cover that separate boundary.
+The original-page sample remains available with `uv run python scripts/reference_layout_acceptance.py --output-dir <empty-directory>`. It rendered pages 1–2 of the real PMLR ICML paper in 16.27 s with 1,164 MiB reported peak memory. The fixed title/abstract strings are not independently human-reviewed; the check confirms the original dual-column body, equations, citations, author block, copyright statement, CJK fonts, selection/search, and page numbering remain visible. That direct translator bypasses the production adapter; the excerpt API tests above cover that separate boundary.
 
 Sources and license terms: [PMLR paper](https://proceedings.mlr.press/v267/pituk25a.html), [PMLR publication agreement](https://proceedings.mlr.press/pmlr-license-agreement.html), [ACL Anthology paper](https://aclanthology.org/2024.findings-acl.488/), [ACL copyright/license policy](https://aclanthology.org/faq/copyright/).
 
@@ -39,7 +39,7 @@ A controlled gateway scheduler probe with a 150 ms local endpoint compared four 
 
 ## What happened to the old 275-call / 50-fallback run
 
-The earlier 39-page “full translation” was run against repeated Chinese placeholder output, not an authorized model. It produced 275 requests in 137.78 s and 50 fallback records; those counts are not a real model performance or error rate. The saved report has only the set of fallback categories, not per-category counts, so its exact historical split cannot be reconstructed. Source inspection showed two concrete causes: the placeholder fixture's short synthetic outputs can trigger the Rust batcher's length-ratio fallback, and BabelDOC 0.8.1's Python bridge calls `interpret_response(..., false)`, so identical author/legal passthrough text is still marked as an upstream fallback. The latter caused two passthrough flags in each manual reference excerpt; the service now recognizes them and returns the source directly in the fallback callback, so they make **zero extra model requests**. Current metrics separate `preserved_source_fallbacks`, translated-paragraph fallbacks, and model calls by kind.
+The earlier 39-page “full translation” was run against repeated Chinese placeholder output, not an authorized model. It produced 275 requests in 137.78 s and 50 fallback records; those counts are not a real model performance or error rate. The saved report has only the set of fallback categories, not per-category counts, so its exact historical split cannot be reconstructed. Source inspection showed two concrete causes: the placeholder fixture's short synthetic outputs can trigger the Rust batcher's length-ratio fallback, and BabelDOC 0.8.1's Python bridge calls `interpret_response(..., false)`, so identical author/legal passthrough text is still marked as an upstream fallback. The latter caused two passthrough flags in each fixed-reference excerpt; the service now recognizes them and returns the source directly in the fallback callback, so they make **zero extra model requests**. Current metrics separate `preserved_source_fallbacks`, translated-paragraph fallbacks, and model calls by kind.
 
 The `qps=1` setting was not a real service limit: BabelDOC's CLI sets its process-global limiter, but `async_translate(config)` does not. The service used the limiter's default instead. A single `ModelGateway` now applies caller-supplied RPM, optional conservative TPM, parallelism, budget reservation, usage, error classification, and latency across term extraction, paragraph batches, repairs, and fallbacks. Defaults are 60 RPM and one concurrent request. The unused `disable_same_text_fallback` setting has been removed. See [upstream translator](https://github.com/funstory-ai/BabelDOC/blob/v0.8.1/babeldoc/translator/translator.py), [upstream CLI](https://github.com/funstory-ai/BabelDOC/blob/v0.8.1/babeldoc/main.py), and [Rust bridge](https://github.com/funstory-ai/BabelDOC/blob/v0.8.1/rust/py_bridge/src/translation/llm_only.rs).
 
@@ -49,11 +49,11 @@ The batcher's 0.8.1 limits remain fixed at 200 source tokens or five paragraphs.
 
 For the 39-page PMLR PDF, PyMuPDF found 458 source link annotations: four HTTP(S) links and 454 internal named cross-references. The service restores visible external HTTP(S) links; it reports internal destinations as `internal_links_not_restored` and adds `pdf_links_not_fully_preserved`. An experiment to locate and reinsert every internal annotation in Python raised artifact-validation time from about 1.7 s to 46.6 s, so that implementation was removed. Visible citation text and numbering remain in the PDF, but internal click targets do not.
 
-The earlier Poppler title omission did not reproduce: the latest real-source parse-only output displays the title in both PyMuPDF and Poppler, and both extract searchable text. Chrome/PDF.js were unavailable for this run. The generated manual-reference output PDFs and PNGs are outside Git; the command above regenerates them.
+The earlier Poppler title omission did not reproduce: the latest real-source parse-only output displays the title in both PyMuPDF and Poppler, and both extract searchable text. Chrome/PDF.js were unavailable for this run. The generated fixed-reference output PDFs and PNGs are outside Git; the command above regenerates them.
 
 ## Genuine model quality
 
-Not completed. No authorized external model or available local model was present. The hand-authored references verify only their exact excerpts and typography; they do not establish full-paper fidelity, terminology consistency, repair efficacy, or provider-reported cost. Full-paper semantic acceptance remains pending an authorized model credential.
+Not completed. No authorized external model or available local model was present. The checked-in fixed references are not independently human-reviewed; they verify exact strings, protocol handling, and typography mechanics only. They do not establish full-paper fidelity, terminology consistency, repair efficacy, or provider-reported cost. Full-paper semantic acceptance remains pending both independent human review and an authorized model credential.
 
 ## Data contract audit
 

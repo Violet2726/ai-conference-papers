@@ -60,9 +60,9 @@ uv run pytest -q -m "not real_source"
 uv run python -m build
 ```
 
-The deterministic suite uses a local endpoint with manually reviewed references and the real BabelDOC engine. `uv run pytest -q -m real_source` fetches a licensed paper from the pinned main snapshot and verifies that echoed source is rejected. `scripts/reference_api_acceptance.py` covers two manually translated paper excerpts through the production adapter; `scripts/performance_acceptance.py` profiles the real 39-page parse-only path. None of these is a genuine-model semantic result; that requires an authorized model endpoint and `scripts/real_translation_acceptance.py`.
+The deterministic suite uses a local endpoint with fixed reference strings and the real BabelDOC engine. The references are not independently reviewed by a human translator and are not semantic-quality evidence. `uv run pytest -q -m real_source` fetches a licensed paper from the pinned main snapshot and verifies that echoed source is rejected. `scripts/reference_api_acceptance.py` covers two fixed-reference paper excerpts through the production adapter; `scripts/performance_acceptance.py` profiles the real 39-page parse-only path. None of these is a genuine-model semantic result; that requires an authorized model endpoint and `scripts/real_translation_acceptance.py`.
 
-`uv run python scripts/reference_api_acceptance.py --output-dir <empty-directory>` runs two manually translated CC BY 4.0 paper excerpts through the authenticated API, production adapter, Worker, and PDF engine. `uv run python scripts/performance_acceptance.py --output-dir <empty-directory>` profiles the real 39-page main-snapshot PDF through catalog lookup/download and parse-only reconstruction; neither script calls an external model.
+`uv run python scripts/reference_api_acceptance.py --output-dir <empty-directory>` runs two fixed CC BY 4.0 paper-excerpt references through the authenticated API, production adapter, Worker, and PDF engine. They are not independently human-reviewed. `uv run python scripts/performance_acceptance.py --output-dir <empty-directory>` profiles the real 39-page main-snapshot PDF through catalog lookup/download and parse-only reconstruction; neither script calls an external model.
 
 ## License
 
