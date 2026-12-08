@@ -14,7 +14,11 @@
 | 固定语料跨浏览器 | `python -m tests.check_fixture --browser webkit` | 全部 fixture 通过 |
 | 真实数据产品验收 | `python -m tests.check_frontend --browser chrome --full` | 97,155 条数据校验、工作台、检索、阅读、导出、恢复和性能预算通过；重复 ID、citekey、格式异常 ID 均为 0，406 个来源全部分类 |
 
-Windows 本机 Playwright Firefox 无法启动（`spawn UNKNOWN`）。本轮根目录 CI 的 Firefox fixture 结果待推送后核验；此前旧目录版本的 GitHub Firefox/WebKit 矩阵通过。没有实体 iPhone/iPad、macOS Safari、VoiceOver/NVDA 或真实输入法设备，浏览器模拟不能替代这些设备验收。
+## 远程 CI
+
+frontend 根目录提交 `1836501` 的 [CI](https://github.com/Violet2726/ai-conference-papers/actions/runs/48088060313) 通过 Chromium 全数据验收与 Firefox/WebKit fixture。main 的 [CI](https://github.com/Violet2726/ai-conference-papers/actions/runs/48087272710) 和 [main → 消费者同步检查](https://github.com/Violet2726/ai-conference-papers/actions/runs/48087272859)通过；该次 manifest digest 未变，因此没有消费者提交。services 提交 `31ac36d` 的 [CI](https://github.com/Violet2726/ai-conference-papers/actions/runs/48084518703)通过 deterministic tests、构建和 Docker Compose 端到端验收。
+
+Windows 本机 Playwright Firefox 无法启动（`spawn UNKNOWN`），因此 Firefox 由远程 Linux runner 验收。没有实体 iPhone/iPad、macOS Safari、VoiceOver/NVDA 或真实输入法设备，浏览器模拟不能替代这些设备验收。
 
 ## 本机性能基线
 
@@ -25,4 +29,4 @@ Chrome 159.0.8154.6，42 个分片、97,155 篇：首届结果可读 963ms，全
 ## 未完成项
 
 - Vercel CLI 当前无本机凭据。现有 Vercel 项目的 Root Directory 仍需在控制台从 `web` 改为仓库根目录；生产分支保持 `frontend`。保存后需要实际部署并检查线上产品。
-- 根目录历史重建后的 GitHub CI 尚未运行；推送后需检查 Chromium 全数据、Firefox/WebKit fixture 和最终结论。
+- Vercel 控制台 Root Directory 和线上部署尚未更新/验收，详见 README。
