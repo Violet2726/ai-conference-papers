@@ -1,4 +1,5 @@
 import json
+import os
 import sqlite3
 from datetime import UTC, datetime
 from pathlib import Path
@@ -76,6 +77,8 @@ class Database:
     def __init__(self, path: Path):
         self.path = path
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        if os.name != "nt":
+            self.path.parent.chmod(0o700)
 
     def connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self.path, timeout=10, isolation_level="IMMEDIATE")
@@ -194,13 +197,22 @@ class Database:
                     json.dumps(values["outputs"]),
                 ),
             )
-        return self.get_job(values["client_id"], values["id"])
+            row = conn.execute(
+                "SELECT * FROM jobs WHERE client_id=? AND id=?",
+                (values["client_id"], values["id"]),
+            ).fetchone()
+        return _row(row)
 
     def get_job(self, client_id: str, job_id: str) -> dict[str, Any] | None:
         with self.connect() as conn:
             row = conn.execute(
                 "SELECT * FROM jobs WHERE client_id=? AND id=?", (client_id, job_id)
             ).fetchone()
+        return _row(row)
+
+    def get_job_any_owner(self, job_id: str) -> dict[str, Any] | None:
+        with self.connect() as conn:
+            row = conn.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone()
         return _row(row)
 
     def get_job_by_idempotency(
@@ -229,6 +241,13 @@ class Database:
             ).fetchone()
         return int(row["n"])
 
+    def active_job_rows(self) -> list[dict[str, Any]]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM jobs WHERE status IN ('queued','running') ORDER BY created_at"
+            ).fetchall()
+        return [_row(row) for row in rows if row]
+
     def job_storage_rows(self) -> list[dict[str, str]]:
         with self.connect() as conn:
             rows = conn.execute("SELECT id,status FROM jobs").fetchall()
@@ -238,13 +257,6 @@ class Database:
         with self.connect() as conn:
             rows = conn.execute("SELECT id FROM uploads").fetchall()
         return {str(row["id"]) for row in rows}
-
-    def queued_jobs(self) -> list[dict[str, Any]]:
-        with self.connect() as conn:
-            rows = conn.execute(
-                "SELECT * FROM jobs WHERE status IN ('queued','running')"
-            ).fetchall()
-        return [_row(row) for row in rows if row]
 
     def set_running(self, job_id: str) -> None:
         with self.connect() as conn:
@@ -262,6 +274,13 @@ class Database:
                 """UPDATE jobs SET updated_at=?,progress_stage=?,progress_percent=?,
                    source_pages=COALESCE(?,source_pages) WHERE id=? AND status='running'""",
                 (now_iso(), stage[:100], min(99.9, max(0, percent)), page_count, job_id),
+            )
+
+    def set_usage(self, job_id: str, usage: dict[str, Any]) -> None:
+        with self.connect() as conn:
+            conn.execute(
+                "UPDATE jobs SET usage_json=?,updated_at=? WHERE id=? AND status='running'",
+                (json.dumps(usage), now_iso(), job_id),
             )
 
     def set_succeeded(
@@ -290,14 +309,31 @@ class Database:
                 ),
             )
 
-    def set_terminal(self, job_id: str, status: str, code: str, message: str) -> None:
+    def set_terminal(
+        self,
+        job_id: str,
+        status: str,
+        code: str,
+        message: str,
+        usage: dict[str, Any] | None = None,
+        metrics: dict[str, Any] | None = None,
+    ) -> None:
         if status not in {"failed", "cancelled"}:
             raise ValueError("invalid terminal status")
         with self.connect() as conn:
             conn.execute(
-                """UPDATE jobs SET status=?, updated_at=?, error_code=?, error_message=?
+                """UPDATE jobs SET status=?, updated_at=?, error_code=?, error_message=?,
+                   usage_json=COALESCE(?,usage_json),metrics_json=COALESCE(?,metrics_json)
                    WHERE id=? AND status IN ('queued','running')""",
-                (status, now_iso(), code, message, job_id),
+                (
+                    status,
+                    now_iso(),
+                    code,
+                    message,
+                    json.dumps(usage) if usage is not None else None,
+                    json.dumps(metrics) if metrics is not None else None,
+                    job_id,
+                ),
             )
 
     def recover_interrupted(self) -> list[str]:

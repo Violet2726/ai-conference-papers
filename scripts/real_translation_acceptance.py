@@ -94,8 +94,17 @@ def main() -> int:
     now = datetime.now(UTC).isoformat(timespec="seconds")
     started = time.monotonic()
     with httpx.Client(timeout=40, follow_redirects=False, trust_env=False) as client:
+        ready_deadline = time.monotonic() + int(os.environ.get("READY_TIMEOUT_SECONDS", "360"))
+        while time.monotonic() < ready_deadline:
+            readiness = client.get(f"{service_url}/readyz")
+            if readiness.status_code == 200:
+                break
+            time.sleep(2)
+        else:
+            raise RuntimeError("The translation service did not become ready before the timeout.")
         capabilities = request_json(client, "GET", f"{service_url}/v1/capabilities", {})
         snapshot_ref = capabilities["source_options"].get("snapshot_ref")
+        manifest_sha256 = capabilities["source_options"].get("manifest_sha256")
         if not capabilities["source_options"].get("paper_library"):
             raise RuntimeError(
                 "The service has no pinned paper snapshot; enable paper_library before this run."
@@ -114,7 +123,12 @@ def main() -> int:
         )
 
         body = {
-            "source": {"type": "paper", "paper_id": paper_id},
+            "source": {
+                "type": "paper",
+                "paper_id": paper_id,
+                "snapshot_ref": snapshot_ref,
+                "manifest_sha256": manifest_sha256,
+            },
             "provider": provider,
             "idempotency_key": str(uuid4()),
             "source_language": "en",
@@ -166,6 +180,7 @@ def main() -> int:
             "paper_url": PAPER_URL if paper_id == PAPER_ID else None,
             "paper_license": "CC BY 4.0 sample; confirm source rights for other papers.",
             "snapshot_ref": snapshot_ref,
+            "manifest_sha256": manifest_sha256,
             "source_sha256": task["source_sha256"],
             "target_language": task["target_language"],
             "model": model_id,

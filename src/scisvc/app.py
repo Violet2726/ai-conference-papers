@@ -1,21 +1,24 @@
 import asyncio
 import hashlib
 import importlib.metadata
+import importlib.util
 import re
-import shutil
 import time
 from collections import deque
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Annotated
 from urllib.parse import unquote
 from uuid import UUID, uuid4
 
+import httpx
 from fastapi import Depends, FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from starlette.background import BackgroundTask
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from scisvc.catalog import PaperCatalog
@@ -76,9 +79,22 @@ def _task_response(row: dict) -> TaskResponse:
     page_range = None
     if row.get("start_page") is not None:
         page_range = {"start": int(row["start_page"]), "end": int(row["end_page"])}
+    metrics = row.get("metrics") or {}
+    if row["status"] == "succeeded":
+        pdf_validation_status = "passed"
+    elif row["status"] in {"failed", "cancelled", "expired"}:
+        pdf_validation_status = (
+            "failed"
+            if (row.get("error_code") or "").startswith(("OUTPUT", "INVALID_PDF"))
+            else "not_run"
+        )
+    else:
+        pdf_validation_status = "pending"
     return TaskResponse(
         id=UUID(row["id"]),
         status=row["status"],
+        pdf_validation_status=pdf_validation_status,
+        quality_flags=metrics.get("quality_flags", []),
         created_at=row["created_at"],
         updated_at=row["updated_at"],
         expires_at=row["expires_at"],
@@ -95,7 +111,7 @@ def _task_response(row: dict) -> TaskResponse:
             page_count=row.get("source_pages"),
         ),
         usage=usage,
-        metrics=row.get("metrics"),
+        metrics=metrics or None,
         error=error,
     )
 
@@ -131,25 +147,25 @@ API_ERROR_RESPONSES = {
 }
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
+def create_app(
+    settings: Settings | None = None,
+    *,
+    paper_transport: httpx.AsyncBaseTransport | None = None,
+) -> FastAPI:
     config = settings or get_settings()
     database = Database(config.database_path)
-    catalog = PaperCatalog(config)
+    catalog = PaperCatalog(config, transport=paper_transport)
     manager = TaskManager(config, database)
     limiter = RequestLimiter(config.max_text_requests_per_minute)
     provider_semaphore = asyncio.Semaphore(4)
     upload_semaphore = asyncio.Semaphore(4)
     upload_lock_guard = asyncio.Lock()
-    upload_reservation_guard = asyncio.Lock()
     upload_locks: dict[str, asyncio.Lock] = {}
-    upload_reserved_bytes = 0
     bearer = HTTPBearer(auto_error=False)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
-        database.initialize()
-        await manager.cleanup_once()
-        manager.start()
+        await manager.start()
         yield
         await manager.stop()
 
@@ -229,9 +245,47 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     ClientDependency = Annotated[dict[str, str], Depends(client_identity)]
 
+    def readiness_state() -> dict[str, bool | str]:
+        try:
+            database.active_jobs()
+            database_ready = True
+        except Exception:
+            database_ready = False
+        try:
+            engine_ready = bool(
+                importlib.metadata.version("BabelDOC")
+                and importlib.util.find_spec("babeldoc._rust_il")
+                and importlib.util.find_spec("babeldoc.docvision.doclayout")
+            )
+        except Exception:
+            engine_ready = False
+        worker_ready = manager.task_system_ready
+        return {
+            "ready": database_ready and engine_ready and worker_ready and manager.assets_ready,
+            "database": database_ready,
+            "engine": engine_ready,
+            "worker": worker_ready,
+            "assets": manager.assets_ready,
+            "asset_state": manager.asset_state,
+            "asset_error_type": manager.asset_error_type or "",
+        }
+
     @app.get("/healthz", tags=["health"])
     async def health() -> dict[str, str]:
-        return {"status": "ok"}
+        return {"status": "alive"}
+
+    @app.get("/readyz", tags=["health"])
+    async def readiness():
+        state = readiness_state()
+        if not state["ready"]:
+            return JSONResponse(
+                status_code=503,
+                content={
+                    "status": "not_ready",
+                    **state,
+                },
+            )
+        return {"status": "ready", **state}
 
     @app.get("/v1/capabilities", response_model=CapabilitiesResponse, tags=["service"])
     async def capabilities():
@@ -243,7 +297,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             installed = False
         return CapabilitiesResponse(
             api_version="1",
-            source_code_url=config.source_code_url,
+            service={
+                **readiness_state(),
+                "readiness_path": "/readyz",
+                "public_hosting_supported": False,
+            },
             translations={
                 "title_abstract": True,
                 "full_pdf": installed,
@@ -253,11 +311,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "page_range_preview": True,
                 "progress_transport": "polling",
                 "semantic_review_required": True,
+                "pdf_validation": "requested_page_count_and_pdf_structure",
             },
             source_options={
                 "upload_pdf": True,
                 "paper_library": catalog.enabled,
                 "snapshot_ref": config.paper_snapshot_ref,
+                "manifest_sha256": config.paper_manifest_sha256,
+                "manifest_sha256_required_in_request": True,
             },
             limits={
                 "max_pdf_bytes": config.max_pdf_bytes,
@@ -265,10 +326,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "max_pending_uploads_per_client": config.max_pending_uploads_per_client,
                 "max_pending_upload_bytes_per_client": config.max_pending_upload_bytes_per_client,
                 "max_pending_upload_bytes_total": config.max_pending_upload_bytes_total,
+                "max_total_storage_bytes": config.max_total_storage_bytes,
                 "max_task_output_bytes": config.max_task_output_bytes,
+                "max_task_workspace_bytes": config.max_task_workspace_bytes,
+                "max_worker_memory_bytes": config.max_worker_memory_bytes,
                 "max_client_artifact_bytes": config.max_client_artifact_bytes,
                 "max_total_artifact_bytes": config.max_total_artifact_bytes,
                 "max_task_seconds": config.max_task_seconds,
+                "max_model_requests_per_task": 10000,
+                "max_prompt_tokens_per_task": 5000000,
+                "max_completion_tokens_per_task": 1000000,
+                "max_output_tokens_per_model_request": 16384,
                 "artifact_retention_hours": config.artifact_retention_hours,
                 "max_active_jobs": config.max_active_jobs,
             },
@@ -319,8 +387,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             target_language=body.target_language,
             usage=public_usage(body.provider, usage),
             quality_checks=[
-                "formula_number_and_citation_markers_verified",
-                "model_response_structure_verified",
+                "protected_markers_verified",
+                "strict_json_fields_verified",
+                "target_language_detected",
+                "field_completeness_checked",
             ],
         )
 
@@ -343,13 +413,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 )
 
         upload_id = str(uuid4())
+        manager.add_upload_staging(upload_id)
         upload_dir = config.upload_root / upload_id
-        upload_dir.mkdir(parents=True, exist_ok=False)
         destination = upload_dir / "source.pdf"
         digest = hashlib.sha256()
         size = 0
         prefix = bytearray()
         try:
+            manager.ensure_private_directory(upload_dir, exist_ok=False)
             with destination.open("wb") as output:
                 async for chunk in request.stream():
                     if not chunk:
@@ -380,8 +451,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             )
             database.add_upload(upload_id, client_id, file_name, digest.hexdigest(), size, expires)
         except BaseException:
-            shutil.rmtree(upload_dir, ignore_errors=True)
+            manager._remove_tree(upload_dir)
             raise
+        finally:
+            manager.remove_upload_staging(upload_id)
         return UploadResponse(
             upload_id=UUID(upload_id),
             file_name=file_name,
@@ -409,7 +482,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise ServiceError(
                 "UNSUPPORTED_MEDIA_TYPE", "Upload the source as application/pdf.", 415
             )
-        nonlocal upload_reserved_bytes
         async with upload_semaphore:
             async with upload_lock_guard:
                 client_lock = upload_locks.setdefault(client["id"], asyncio.Lock())
@@ -425,34 +497,37 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     raise ServiceError(
                         "UPLOAD_QUOTA_EXCEEDED", "The client's pending upload quota is full.", 429
                     )
-                async with upload_reservation_guard:
-                    _count, total_pending_bytes = database.upload_usage()
-                    remaining_global_bytes = (
-                        config.max_pending_upload_bytes_total
-                        - total_pending_bytes
-                        - upload_reserved_bytes
+                _count, total_pending_bytes = database.upload_usage()
+                remaining_global_bytes = (
+                    config.max_pending_upload_bytes_total
+                    - total_pending_bytes
+                    - manager.reserved_upload_bytes
+                )
+                remaining_storage = (
+                    config.max_total_storage_bytes
+                    - manager.storage_bytes(config.max_total_storage_bytes)
+                    - manager.reserved_upload_bytes
+                )
+                byte_limit = min(byte_limit, remaining_global_bytes, remaining_storage)
+                if byte_limit < 8:
+                    raise ServiceError(
+                        "UPLOAD_QUOTA_EXCEEDED",
+                        "The service input or storage quota is full.",
+                        507,
                     )
-                    byte_limit = min(byte_limit, remaining_global_bytes)
-                    if byte_limit < 8:
-                        raise ServiceError(
-                            "UPLOAD_QUOTA_EXCEEDED",
-                            "The service's pending upload quota is full.",
-                            503,
-                        )
-                    upload_reserved_bytes += byte_limit
+                await manager.reserve_upload_bytes(client["id"], byte_limit)
                 try:
                     return await store_upload(request, client["id"], byte_limit)
                 finally:
-                    async with upload_reservation_guard:
-                        upload_reserved_bytes -= byte_limit
+                    await manager.release_upload_bytes(client["id"], byte_limit)
 
     @app.delete("/v1/uploads/{upload_id}", status_code=204, tags=["sources"])
     async def delete_upload(upload_id: UUID, client: ClientDependency):
         row = database.get_upload(client["id"], str(upload_id))
         if row is None:
             raise ServiceError("UPLOAD_NOT_FOUND", "The upload does not exist.", 404)
-        database.delete_upload(client["id"], str(upload_id))
-        shutil.rmtree(config.upload_root / str(upload_id), ignore_errors=True)
+        if not await manager.delete_upload(client["id"], str(upload_id)):
+            raise ServiceError("UPLOAD_NOT_FOUND", "The upload does not exist.", 404)
         return Response(status_code=204)
 
     @app.post(
@@ -467,15 +542,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if is_upload:
             source_identity = f"upload:{body.source.upload_id}"
         else:
-            source_identity = (
-                f"paper:{config.paper_snapshot_ref or 'disabled'}:{body.source.paper_id}"
-            )
+            if not catalog.enabled:
+                raise ServiceError(
+                    "PAPER_LIBRARY_DISABLED", "Paper-library lookup is not configured.", 503
+                )
+            if body.source.manifest_sha256 != config.paper_manifest_sha256:
+                raise ServiceError(
+                    "PAPER_SNAPSHOT_MISMATCH",
+                    "The paper-data manifest does not match this service's pinned dataset.",
+                    409,
+                )
+            source_identity = f"paper:{body.source.manifest_sha256}:{body.source.paper_id}"
         existing = manager.check_idempotent(client["id"], body, source_identity)
         if existing:
             return _task_response(existing)
 
-        staging_dir = None
-        source_meta: dict[str, str | int | None]
+        upload = None
+        source_size = None
         if is_upload:
             upload_id = str(body.source.upload_id)
             upload = database.get_upload(client["id"], upload_id)
@@ -483,43 +566,63 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 raise ServiceError(
                     "UPLOAD_NOT_FOUND", "The upload does not exist or has expired.", 404
                 )
-            source_path = config.upload_root / upload_id / "source.pdf"
-            if datetime.fromisoformat(upload["expires_at"]) <= datetime.now(UTC):
-                database.delete_upload(client["id"], upload_id)
-                shutil.rmtree(config.upload_root / upload_id, ignore_errors=True)
-                raise ServiceError(
-                    "UPLOAD_NOT_FOUND", "The upload does not exist or has expired.", 404
-                )
-            if not source_path.is_file():
-                raise ServiceError("UPLOAD_NOT_FOUND", "The uploaded PDF has expired.", 404)
-            source_sha = upload["sha256"]
-            source_meta = {
-                "type": "upload",
-                "upload_id": upload_id,
-                "file_name": upload["file_name"],
-            }
-        else:
-            paper = await catalog.resolve(body.source.paper_id)
-            staging_dir = config.task_root / ("staging-" + str(uuid4()))
-            staging_dir.mkdir(parents=True, exist_ok=False)
-            source_path = staging_dir / "source.pdf"
-            try:
-                source_sha, _size = await catalog.download(paper, source_path)
-            except BaseException:
-                shutil.rmtree(staging_dir, ignore_errors=True)
-                raise
-            source_meta = {
-                "type": "paper",
-                "paper_id": paper["paper_id"],
-                "title": str(paper.get("title") or ""),
-                "venue": str(paper.get("venue") or ""),
-                "year": int(paper.get("year") or 0),
-                "snapshot_ref": str(paper.get("snapshot_ref") or ""),
-                "landing_page": str(paper.get("landing_page") or ""),
-            }
+            source_size = int(upload["bytes"])
 
+        existing, admission = await manager.reserve_submission(
+            client_id=client["id"],
+            request=body,
+            source_identity=source_identity,
+            source_size=source_size,
+            paper_download=not is_upload,
+            upload_id=str(body.source.upload_id) if is_upload else None,
+        )
+        if existing:
+            return _task_response(existing)
+        assert admission is not None
+        intake_dir = None
+        task = None
+        source_path: Path | None = None
+        source_meta: dict[str, str | int | None]
         try:
-            task = await manager.submit(
+            if is_upload:
+                upload_id = str(body.source.upload_id)
+                upload = database.get_upload(client["id"], upload_id)
+                if upload is None or datetime.fromisoformat(upload["expires_at"]) <= datetime.now(
+                    UTC
+                ):
+                    raise ServiceError(
+                        "UPLOAD_NOT_FOUND", "The upload does not exist or has expired.", 404
+                    )
+                source_path = config.upload_root / upload_id / "source.pdf"
+                if not source_path.is_file():
+                    raise ServiceError("UPLOAD_NOT_FOUND", "The uploaded PDF has expired.", 404)
+                source_sha = upload["sha256"]
+                source_meta = {
+                    "type": "upload",
+                    "upload_id": upload_id,
+                    "file_name": upload["file_name"],
+                }
+            else:
+                paper = await catalog.resolve(body.source.paper_id)
+                intake_dir = config.intake_root / str(uuid4())
+                manager.ensure_private_directory(intake_dir, exist_ok=False)
+                manager.add_intake(intake_dir.name)
+                source_path = intake_dir / "source.pdf"
+                source_sha, _size = await catalog.download(paper, source_path)
+                source_meta = {
+                    "type": "paper",
+                    "paper_id": paper["paper_id"],
+                    "title": str(paper.get("title") or ""),
+                    "venue": str(paper.get("venue") or ""),
+                    "year": int(paper.get("year") or 0),
+                    "snapshot_ref": str(paper.get("snapshot_ref") or ""),
+                    "client_snapshot_ref": body.source.snapshot_ref,
+                    "manifest_sha256": body.source.manifest_sha256,
+                    "landing_page": str(paper.get("landing_page") or ""),
+                }
+
+            task = await manager.submit_reserved(
+                admission=admission,
                 client=client,
                 request=body,
                 source_path=source_path,
@@ -527,14 +630,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 source_info=source_meta,
                 source_identity=source_identity,
             )
-        except BaseException:
-            raise
         finally:
-            if staging_dir:
-                shutil.rmtree(staging_dir, ignore_errors=True)
-        if is_upload:
-            database.delete_upload(client["id"], str(body.source.upload_id))
-            shutil.rmtree(config.upload_root / str(body.source.upload_id), ignore_errors=True)
+            if intake_dir:
+                manager._remove_tree(intake_dir)
+                manager.remove_intake(intake_dir.name)
+            if (
+                is_upload
+                and task is not None
+                and source_path is not None
+                and not source_path.exists()
+            ):
+                database.delete_upload(client["id"], str(body.source.upload_id))
+                manager._remove_tree(config.upload_root / str(body.source.upload_id))
+            await manager.release_admission(admission)
         return _task_response(task)
 
     @app.get("/v1/translations/{job_id}", response_model=TaskResponse, tags=["translations"])
@@ -562,7 +670,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise ServiceError(
                 "ARTIFACT_NOT_FOUND", "The requested PDF artifact does not exist.", 404
             )
-        task, path = manager.artifact(client["id"], str(job_id), kind)
+        task, path = await manager.acquire_artifact(client["id"], str(job_id), kind)
         file_name = f"translation_{str(job_id)[:8]}_{kind}.pdf"
         return FileResponse(
             path,
@@ -573,6 +681,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "X-Content-Type-Options": "nosniff",
                 "X-Source-SHA256": task["source_sha256"],
             },
+            background=BackgroundTask(manager.release_artifact, str(job_id)),
         )
 
     return app

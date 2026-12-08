@@ -1,40 +1,49 @@
-# Frontend 接入契约
+# Frontend integration contract
 
-完整 OpenAPI schema 由运行中的服务提供：`GET /openapi.json`；交互调试文档：`/docs`。能力发现的 `source_code_url` 在配置后指向运行版本的源码。`GET /healthz` 和 `/v1/capabilities` 不需要认证，其余调用需要 `Authorization: Bearer <client-token>`。不得把公共/实验室共享 token 写进静态构建的 frontend bundle；公共产品应由受认证的后端代理调用本服务，或按用户签发独立 client token。
+The running service publishes the full schema at `GET /openapi.json` and an interactive view at `/docs`.
 
-## 初始化与模型检查
+`GET /healthz` means the process is alive. Use `GET /readyz` before offering translation; it also checks the database, runner, cleanup loop, and installed PDF engine. `GET /v1/capabilities` is public and lists source modes, the pinned paper manifest SHA-256, target language, outputs, limits, and current service readiness. All other routes require `Authorization: Bearer <client-token>`.
+
+The service is for a personal or trusted lab deployment. Do not embed a shared lab token or model API key in a public static bundle. Public-hosted multi-tenant service is not supported. When a public frontend talks to a user-hosted instance, require an authenticated backend/proxy or a separately managed user token, HTTPS, exact CORS origins, firewall rules, and the browser's local-network permission where applicable.
+
+## Configure a model and verify it
 
 ```javascript
 const headers = { Authorization: `Bearer ${clientToken}` };
 const capabilities = await fetch(`${servicesUrl}/v1/capabilities`).then(r => r.json());
+if (!capabilities.service?.ready) throw new Error("Translation service is not ready");
+
+const provider = {
+  protocol: "openai-chat-completions",
+  base_url: providerBaseUrl,
+  api_key: providerKey,
+  model: modelId,
+  timeout_seconds: 90,
+  max_model_requests: 1200,
+  max_prompt_tokens: 500000,
+  max_completion_tokens: 100000,
+  max_output_tokens_per_request: 4096
+};
 
 const check = await fetch(`${servicesUrl}/v1/providers/check`, {
   method: "POST",
   headers: { ...headers, "Content-Type": "application/json" },
-  body: JSON.stringify({
-    provider: {
-      protocol: "openai-chat-completions",
-      base_url: providerBaseUrl,
-      api_key: providerKey,
-      model: modelId,
-      timeout_seconds: 90
-    },
-    target_language: "zh-CN"
-  })
+  body: JSON.stringify({ provider, target_language: "zh-CN" })
 });
 ```
 
-`/providers/check` 会进行一次小型真实翻译请求；成功表示本次配置/模型完成了该请求，不表示全文 PDF 质量已验收。Key 仅放在请求体内存，不写入浏览器永久存储；服务端不保存此配置。
+The provider check makes one real short Chat Completions request in JSON mode. It rejects invalid JSON, empty/refused/truncated output, lost markers, source-language echo, and output that loses the test's negation, causality, or uncertainty. Endpoints must support `response_format: {"type":"json_object"}` for full-paper term extraction. The check confirms this request worked; it does not certify full-paper quality. `max_cost_usd` is optional and requires caller-supplied input and output prices. Cost is estimated from those prices; it is not a provider invoice.
 
-## 标题与摘要
+Keep the model key in memory only. Do not persist it in browser storage or attach it to paper metadata. The service also does not save it. `usage.status` is `complete`, `partial`, or `unknown`; show unknown consumption honestly when a provider times out without returning usage.
+
+## Translate title and abstract
 
 ```javascript
-const textResult = await fetch(`${servicesUrl}/v1/translations/text`, {
+const textResponse = await fetch(`${servicesUrl}/v1/translations/text`, {
   method: "POST",
   headers: { ...headers, "Content-Type": "application/json" },
   body: JSON.stringify({
-    provider: { protocol: "openai-chat-completions", base_url: providerBaseUrl,
-      api_key: providerKey, model: modelId },
+    provider,
     title: paper.title,
     abstract: paper.abstract ?? "",
     target_language: "zh-CN",
@@ -43,30 +52,43 @@ const textResult = await fetch(`${servicesUrl}/v1/translations/text`, {
 });
 ```
 
-返回原文输入对应的 `title`、`abstract`、可获得的 token 用量和基于调用方费率的可选估价。确定性标记校验覆盖公式、数字、标识和引文；语义是否忠实仍需人工检查。
+The response contains translated `title` and `abstract`, usage, and deterministic checks. It does not claim semantic verification. The title/abstract path is a text request and does not parse a PDF.
 
-## 上传 PDF 和试译
+## Upload or select a paper
 
-上传采用原始 PDF 请求体，不用 multipart：
+Upload a PDF as a raw body, not multipart:
 
 ```javascript
-const upload = await fetch(`${servicesUrl}/v1/uploads`, {
+const uploadResponse = await fetch(`${servicesUrl}/v1/uploads`, {
   method: "POST",
   headers: { ...headers, "Content-Type": "application/pdf", "X-Filename": file.name },
   body: file
-}).then(r => r.json());
+});
+const upload = await uploadResponse.json();
 ```
 
-上传或选库论文后都进入同一翻译 API：
+For a paper-library source, pass both the revision and manifest digest shown in the frontend's `web/data-version.json`:
 
 ```javascript
-const task = await fetch(`${servicesUrl}/v1/translations`, {
+const source = {
+  type: "paper",
+  paper_id: paper.id,
+  snapshot_ref: frontendDataVersion.revision,
+  manifest_sha256: frontendDataVersion.manifest_sha256
+};
+```
+
+The service resolves the paper against its own immutable main commit and accepts it only when the manifest SHA-256 matches. At this review, frontend revision `f5fbfbe3daa08740befdc80bea181b82a9ece580` and services revision `a54803bba32eff0c5230cb953b3340271b71ea9a` have the same `data/manifest.json` digest (`907c30c2c61aa3df3a669b078ce9e3e7c10ab637587926e617172dab97ab4d8f`) and identical `data/` trees. A manifest change returns `PAPER_SNAPSHOT_MISMATCH` (409) instead of silently resolving the same ID against different metadata.
+
+Submit either source through the same route:
+
+```javascript
+const taskResponse = await fetch(`${servicesUrl}/v1/translations`, {
   method: "POST",
   headers: { ...headers, "Content-Type": "application/json" },
   body: JSON.stringify({
-    source: { type: "upload", upload_id: upload.upload_id },
-    provider: { protocol: "openai-chat-completions", base_url: providerBaseUrl,
-      api_key: providerKey, model: modelId },
+    source, // { type: "upload", upload_id } or the paper object above
+    provider,
     idempotency_key: crypto.randomUUID(),
     source_language: "en",
     target_language: "zh-CN",
@@ -75,35 +97,37 @@ const task = await fetch(`${servicesUrl}/v1/translations`, {
     outputs: ["bilingual", "monolingual"],
     rights_confirmed: true
   })
-}).then(r => r.json());
+});
 ```
 
-库内论文来源形态是 `source: { type: "paper", paper_id: "icml-2025-x5RQnF7Vw9" }`，使用服务端固定的 `PAPER_SNAPSHOT_REF`。若能力发现显示 `paper_library=false`，继续提供上传入口即可。服务不会尝试登录、绕过付费墙或下载任意客户端 URL。
+For network retries, reuse the same `idempotency_key`. A successfully admitted upload is consumed as its task source. If admission or source validation fails, the upload remains available to retry. The service will not fetch an arbitrary browser-supplied URL, sign in, or bypass a paper access restriction.
 
-`idempotency_key` 对同一 client 和同一翻译配置防止重复点击/网络重放触发第二次计费；重试时复用同一个 key。该 Key 不记录模型 API Key。上传 ID 在任务成功排入队列后会被消费；若任务失败需重新上传。
-
-## 进度、下载、取消与删除
+## Poll, download, cancel, and delete
 
 ```javascript
-let current = task;
-while (["queued", "running"].includes(current.status)) {
-  await new Promise(resolve => setTimeout(resolve, 2000));
-  current = await fetch(`${servicesUrl}/v1/translations/${task.id}`, { headers })
+let task = await taskResponse.json();
+while (["queued", "running"].includes(task.status)) {
+  await new Promise(resolve => setTimeout(resolve, 1500));
+  task = await fetch(`${servicesUrl}/v1/translations/${task.id}`, { headers })
     .then(r => r.json());
 }
-if (current.status === "succeeded") {
-  const response = await fetch(
+
+if (task.status === "succeeded") {
+  const file = await fetch(
     `${servicesUrl}/v1/translations/${task.id}/artifacts/bilingual`, { headers }
   );
-  const pdf = await response.blob();
-  // Use a user-initiated download; revoke the object URL after use.
+  const pdf = await file.blob();
 }
 ```
 
-阶段名称和百分比来自 PDF 引擎事件；状态为 `queued`, `running`, `succeeded`, `failed`, `cancelled`, `expired`。所有全文结果还返回 `quality_status: "not_semantically_verified"`；`succeeded` 表示产物文件生成并通过结构检查，不替代人工科研校对。用户离开页面不会自动取消任务；页面提供明确“取消”操作调用 `POST /v1/translations/{id}/cancel`。删除任务和产物用 `DELETE /v1/translations/{id}`；单独未提交上传用 `DELETE /v1/uploads/{id}`。错误响应统一为 `{ "error": { "code": "...", "message": "..." } }`；按 `code` 显示可恢复状态，不显示模型原始异常或请求体。
+Task states are `queued`, `running`, `succeeded`, `failed`, `cancelled`, and `expired`. `pdf_validation_status: "passed"` means requested output files are readable PDFs with the expected page counts; `quality_status` remains `not_semantically_verified` and should be shown as requiring human review. `quality_flags` identifies possible pages without detectable Chinese text.
 
-## HTTPS、CORS 和本机服务
+Closing the page does not cancel work. Offer a clear cancel action via `POST /v1/translations/{id}/cancel`; queued cancellation removes the queue entry, and running cancellation terminates the isolated Worker process tree. Delete task files with `DELETE /v1/translations/{id}`. Delete an unused upload with `DELETE /v1/uploads/{id}`.
 
-部署端点需在 HTTPS 站点和反向代理后，`CORS_ORIGINS` 精确包含 frontend origin。公网网页直连用户 `localhost` 或 LAN 自部署服务时，浏览器还可能显示 Local Network Access 权限提示；Chrome 将这类访问限制在 HTTPS 安全上下文并按目标地址空间授权。[Chrome 本地网络访问指南](https://developer.chrome.com/docs/modern-web-guidance/guides/security/local-network-access?hl=en)
+Errors use `{ "error": { "code": "...", "message": "..." } }`. Common recoverable codes include `PAPER_SNAPSHOT_MISMATCH`, `PAPER_SOURCE_UNAVAILABLE`, `QUEUE_FULL`, `CLIENT_JOB_LIMIT`, `INPUT_STORAGE_LIMIT`, `PROVIDER_RATE_LIMITED`, `PROVIDER_TIMEOUT`, `MODEL_BUDGET_EXCEEDED`, and `TASK_TIMEOUT`. Do not render raw model responses or secrets in error UI.
 
-避免把“本机 `http://localhost` 可访问”等同于公网前端一定能连接。公网前端无法访问用户设备的 `localhost`；LAN 服务需有效 HTTPS 证书、明确防火墙/路由、服务端 CORS 和用户同意。若这些要求不适合用户流程，使用前端受认证后端代理。翻译服务不可用、未配置或被关闭时，frontend 应继续提供已有论文列表、元数据、检索和阅读体验，不将翻译设为依赖项。
+## Browser and deployment boundary
+
+Compose binds to `127.0.0.1:8000` by default. If a remote frontend connects directly to a user-hosted service, use HTTPS and exact `CORS_ORIGINS`; browsers may also require explicit Local Network Access permission. Chrome restricts these requests to secure contexts and permission prompts: [Local Network Access guidance](https://developer.chrome.com/docs/modern-web-guidance/guides/security/local-network-access?hl=en).
+
+The public frontend cannot reach the user's `localhost`. A LAN service also needs an HTTPS certificate, explicit firewall/routing, and user consent. If that is not suitable for the product flow, use an authenticated backend proxy. Translation availability must not block the existing paper list, search, metadata, or reading experience.

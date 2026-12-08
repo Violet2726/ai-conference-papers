@@ -7,7 +7,7 @@ import httpx
 
 from scisvc.config import Settings
 from scisvc.errors import ServiceError
-from scisvc.security import validate_download_url
+from scisvc.security import validate_download_destination, validate_download_url
 
 VENUES = {"neurips", "icml", "iclr", "cvpr", "iccv", "acl", "aaai", "kdd", "acmmm", "www", "sigir"}
 MAX_MANIFEST_BYTES = 10 * 1024 * 1024
@@ -15,17 +15,18 @@ MAX_SHARD_BYTES = 40 * 1024 * 1024
 
 
 class PaperCatalog:
-    def __init__(self, settings: Settings):
+    def __init__(self, settings: Settings, transport: httpx.AsyncBaseTransport | None = None):
         self.settings = settings
+        self.transport = transport
         self._manifest: dict | None = None
         self._records: dict[str, dict] = {}
 
     @property
     def enabled(self) -> bool:
-        return bool(self.settings.paper_snapshot_ref)
+        return bool(self.settings.paper_snapshot_ref and self.settings.paper_manifest_sha256)
 
     def snapshot_base(self) -> str:
-        if not self.settings.paper_snapshot_ref:
+        if not self.enabled:
             raise ServiceError(
                 "PAPER_LIBRARY_DISABLED",
                 "Paper-library lookup is not configured on this service.",
@@ -35,6 +36,8 @@ class PaperCatalog:
 
     async def _get_bytes(self, client: httpx.AsyncClient, url: str, limit: int) -> bytes:
         try:
+            if self.transport is None:
+                await validate_download_destination(url)
             async with client.stream("GET", url) as response:
                 if response.status_code != 200:
                     raise ServiceError(
@@ -69,6 +72,12 @@ class PaperCatalog:
         raw = await self._get_bytes(
             client, urljoin(self.snapshot_base(), "manifest.json"), MAX_MANIFEST_BYTES
         )
+        if hashlib.sha256(raw).hexdigest() != self.settings.paper_manifest_sha256:
+            raise ServiceError(
+                "PAPER_SNAPSHOT_CHECKSUM_FAILED",
+                "The pinned paper snapshot manifest failed its SHA-256 check.",
+                502,
+            )
         try:
             manifest = json.loads(raw)
         except json.JSONDecodeError:
@@ -97,7 +106,7 @@ class PaperCatalog:
 
         timeout = httpx.Timeout(45, connect=20)
         async with httpx.AsyncClient(
-            timeout=timeout, follow_redirects=False, trust_env=False
+            timeout=timeout, follow_redirects=False, trust_env=False, transport=self.transport
         ) as client:
             manifest = await self._load_manifest(client)
             entry = next(
@@ -157,9 +166,11 @@ class PaperCatalog:
         digest = hashlib.sha256()
         try:
             async with httpx.AsyncClient(
-                timeout=timeout, follow_redirects=False, trust_env=False
+                timeout=timeout, follow_redirects=False, trust_env=False, transport=self.transport
             ) as client:
                 for _ in range(4):
+                    if self.transport is None:
+                        await validate_download_destination(url)
                     async with client.stream("GET", url) as response:
                         if response.status_code in {301, 302, 303, 307, 308}:
                             location = response.headers.get("location")
@@ -177,6 +188,21 @@ class PaperCatalog:
                                 "The paper publisher did not provide the requested PDF.",
                                 502,
                             )
+                        content_length = response.headers.get("content-length")
+                        if content_length:
+                            try:
+                                if int(content_length) > self.settings.max_pdf_bytes:
+                                    raise ServiceError(
+                                        "PDF_TOO_LARGE",
+                                        "The paper PDF exceeds the configured upload limit.",
+                                        413,
+                                    )
+                            except ValueError:
+                                raise ServiceError(
+                                    "PAPER_SOURCE_UNAVAILABLE",
+                                    "The paper source returned an invalid size.",
+                                    502,
+                                ) from None
                         with destination.open("wb") as output:
                             async for chunk in response.aiter_bytes():
                                 size += len(chunk)
@@ -198,7 +224,9 @@ class PaperCatalog:
         except BaseException:
             destination.unlink(missing_ok=True)
             raise
-        if size < 8 or destination.read_bytes()[:5] != b"%PDF-":
+        with destination.open("rb") as source:
+            prefix = source.read(8)
+        if size < 8 or not prefix.startswith(b"%PDF-"):
             destination.unlink(missing_ok=True)
             raise ServiceError(
                 "INVALID_PDF", "The publisher response was not a valid PDF file.", 422

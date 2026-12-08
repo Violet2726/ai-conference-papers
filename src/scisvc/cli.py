@@ -134,8 +134,8 @@ def main() -> None:
         )
 
     database = Database(settings.database_path)
-    database.initialize()
     if args.command == "create-client":
+        database.initialize()
         token = secrets.token_urlsafe(32)
         client_id = str(uuid4())
         label = " ".join(args.label.split())[:80]
@@ -146,50 +146,44 @@ def main() -> None:
         print(f"client_token (shown once): {token}")
         return
     if args.command == "revoke-client":
-        with database.connect() as conn:
-            row = conn.execute("SELECT id FROM clients WHERE id=?", (args.client_id,)).fetchone()
-            if row is None:
-                raise SystemExit("Client not found.")
-            active = conn.execute(
-                "SELECT count(*) FROM jobs WHERE client_id=? AND status IN ('queued','running')",
-                (args.client_id,),
-            ).fetchone()[0]
-            if active:
-                raise SystemExit(
-                    "Cancel active tasks or stop the service before revoking this client."
-                )
-            task_ids = [
-                item["id"]
-                for item in conn.execute(
+        manager = TaskManager(settings, database)
+        try:
+            manager._acquire_process_lock()
+        except RuntimeError:
+            raise SystemExit("Stop the service before revoking a client.") from None
+        try:
+            database.initialize()
+            with database.connect() as conn:
+                row = conn.execute(
+                    "SELECT id FROM clients WHERE id=?", (args.client_id,)
+                ).fetchone()
+                if row is None:
+                    raise SystemExit("Client not found.")
+                active = conn.execute(
+                    "SELECT count(*) FROM jobs WHERE client_id=? "
+                    "AND status IN ('queued','running')",
+                    (args.client_id,),
+                ).fetchone()[0]
+                if active:
+                    raise SystemExit("Client has active tasks; retry after they stop.")
+                task_rows = conn.execute(
                     "SELECT id FROM jobs WHERE client_id=?", (args.client_id,)
                 ).fetchall()
-            ]
-            upload_ids = [
-                item["id"]
-                for item in conn.execute(
+                upload_rows = conn.execute(
                     "SELECT id FROM uploads WHERE client_id=?", (args.client_id,)
                 ).fetchall()
-            ]
-            conn.execute("DELETE FROM clients WHERE id=?", (args.client_id,))
-        for task_id in task_ids:
-            shutil.rmtree(settings.task_root / task_id, ignore_errors=True)
-        for upload_id in upload_ids:
-            shutil.rmtree(settings.upload_root / upload_id, ignore_errors=True)
-        print("Client revoked.")
+            for row in task_rows:
+                manager._remove_tree(settings.task_root / row["id"])
+            for row in upload_rows:
+                manager._remove_tree(settings.upload_root / row["id"])
+            if not manager._cleanup_healthy:
+                raise SystemExit("Client files could not be removed; client remains active.")
+            with database.connect() as conn:
+                conn.execute("DELETE FROM clients WHERE id=?", (args.client_id,))
+            print("Client revoked.")
+        finally:
+            manager._release_process_lock()
         return
-    if args.command == "engine-smoke":
-        out = args.output_dir or settings.data_dir / "smoke" / str(uuid4())
-        raise SystemExit(
-            asyncio.run(
-                _engine_smoke(
-                    args.pdf,
-                    out,
-                    settings.max_pdf_bytes,
-                    settings.max_pdf_pages,
-                    settings.max_task_output_bytes,
-                )
-            )
-        )
 
 
 if __name__ == "__main__":

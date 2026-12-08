@@ -10,5 +10,5 @@ ENV PATH="/app/.venv/bin:$PATH" DATA_DIR=/var/lib/scisvc
 RUN useradd --system --uid 10001 --create-home scisvc && mkdir -p /var/lib/scisvc/.cache /home/scisvc && ln -s /var/lib/scisvc/.cache /home/scisvc/.cache && chown -R scisvc:scisvc /var/lib/scisvc
 USER 10001:10001
 EXPOSE 8000
-HEALTHCHECK --interval=30s --timeout=5s --start-period=90s --retries=3 CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=3)"]
+HEALTHCHECK --interval=30s --timeout=5s --start-period=300s --retries=3 CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/readyz', timeout=3)"]
 CMD ["uvicorn", "scisvc.app:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]

@@ -1,10 +1,15 @@
 import asyncio
 import hashlib
 import json
+import stat
+import subprocess
+import sys
+import time
 from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
 
+import psutil
 import pydantic
 import pymupdf
 import pytest
@@ -16,8 +21,16 @@ from scisvc.database import Database
 from scisvc.errors import ServiceError
 from scisvc.jobs import TaskManager
 from scisvc.models import ProviderInput
-from scisvc.providers import check_provider, protect, restore
-from scisvc.security import validate_provider_url
+from scisvc.providers import (
+    CompletionUsage,
+    RequestBudget,
+    _json_object,
+    check_provider,
+    protect,
+    restore,
+    source_was_echoed,
+)
+from scisvc.security import validate_download_url, validate_provider_url
 
 TOKEN_ONE = "client-token-one-not-a-provider-key"
 TOKEN_TWO = "client-token-two-not-a-provider-key"
@@ -34,7 +47,7 @@ def _pdf_bytes() -> bytes:
 
 @pytest.fixture
 def settings(tmp_path):
-    return Settings(data_dir=tmp_path / "private", deployment_mode="self_hosted")
+    return Settings(data_dir=tmp_path / "private")
 
 
 @pytest.fixture
@@ -51,12 +64,14 @@ def clients(settings):
 
 
 def test_formula_number_identifier_and_citation_markers_restore_exactly():
-    source = "GPT-4 improves $x_1$ by 95% at 1e-5 [12, 14]."
+    source = "GPT-4 improves $x_1$ by 95% at 1e-5 and 3 ms, 1.25 J [12, 14]."
     protected, markers = protect(source, "a1b2c3")
     assert markers
     assert "$x_1$" not in protected
     assert "95%" not in protected
     assert "[12, 14]" not in protected
+    assert "3 ms" not in protected
+    assert "1.25 J" not in protected
     assert restore(protected, markers) == source
 
 
@@ -80,19 +95,70 @@ def test_provider_secret_is_write_only_and_hidden_from_repr():
 
 
 @pytest.mark.asyncio
-async def test_private_model_url_is_only_allowed_in_self_hosted_mode(settings):
+async def test_private_model_urls_can_be_disabled(settings):
     url = await validate_provider_url("http://127.0.0.1:11434/v1", settings)
     assert url == "http://127.0.0.1:11434/v1"
-    hosted = settings.model_copy(
-        update={
-            "deployment_mode": "hosted",
-            "allow_private_provider_urls": False,
-            "provider_host_allowlist": "",
-        }
-    )
+    restricted = settings.model_copy(update={"allow_private_provider_urls": False})
     with pytest.raises(ServiceError) as error:
-        await validate_provider_url("https://api.example.test/v1", hosted)
+        await validate_provider_url("https://127.0.0.1/v1", restricted)
     assert error.value.code == "PROVIDER_URL_NOT_ALLOWED"
+
+
+def test_openreview_query_urls_are_allowed_but_nonstandard_ports_are_not():
+    url = "https://openreview.net/pdf?id=paper-id&download=1"
+    assert validate_download_url(url, ["openreview.net"]) == url
+    with pytest.raises(ServiceError) as error:
+        validate_download_url("https://openreview.net:8443/pdf?id=paper-id", ["openreview.net"])
+    assert error.value.code == "PAPER_SOURCE_UNAVAILABLE"
+    with pytest.raises(ServiceError):
+        validate_download_url(
+            "https://openreview.net.attacker.test/pdf?id=paper-id", ["openreview.net"]
+        )
+    with pytest.raises(ServiceError):
+        validate_download_url("https://cdn.openreview.net/pdf?id=paper-id", ["openreview.net"])
+
+
+def test_provider_request_budgets_record_unknown_and_partial_usage():
+    provider = ProviderInput(
+        base_url="http://127.0.0.1:11434/v1",
+        api_key="local-model",
+        model="lab-model",
+        max_model_requests=2,
+        max_prompt_tokens=4000,
+        max_completion_tokens=512,
+        max_output_tokens_per_request=128,
+    )
+    budget = RequestBudget(provider)
+    first = budget.begin([{"role": "user", "content": "Translate this sentence."}])
+    budget.complete(first, CompletionUsage(11, 7))
+    second = budget.begin([{"role": "user", "content": "A request that may time out."}])
+    budget.unresolved(second)
+    usage = budget.usage()
+    assert usage.status == "partial"
+    assert usage.model_requests == 2
+    assert usage.unreported_requests == 1
+    assert usage.prompt_tokens == 11
+    assert usage.completion_tokens == 7
+    with pytest.raises(ServiceError) as error:
+        budget.begin([{"role": "user", "content": "This must not be sent."}])
+    assert error.value.code == "MODEL_BUDGET_EXCEEDED"
+
+
+def test_title_abstract_parser_rejects_json_embedded_in_extra_text():
+    with pytest.raises(ServiceError) as error:
+        _json_object('Result: {"title":"译文","abstract":"译文"}')
+    assert error.value.code == "MODEL_OUTPUT_INVALID"
+
+
+def test_source_echo_detector_rejects_chinese_prefix_plus_unchanged_academic_text():
+    source = (
+        "We study uncertainty in image classification and compare a calibrated neural network "
+        "with a standard Bayesian model across multiple datasets."
+    )
+    assert source_was_echoed(source, "简体中文译文：" + source)
+    assert not source_was_echoed(
+        source, "我们研究图像分类中的不确定性，并比较多个数据集上的校准神经网络。"
+    )
 
 
 def test_capabilities_are_public_and_auth_is_required_for_private_operations(settings, clients):
@@ -243,28 +309,143 @@ def test_queued_task_can_be_cancelled_and_its_private_files_removed(settings, cl
     task_dir.mkdir(parents=True)
     (task_dir / "source.pdf").write_bytes(b"private source")
     manager = TaskManager(settings, clients)
+    manager.pending.append(job_id)
     cancelled = asyncio.run(manager.cancel("researcher-one", job_id))
     assert cancelled["status"] == "cancelled"
+    assert job_id not in manager.pending
     assert not task_dir.exists()
 
 
-def test_hosted_mode_requires_source_offer_and_explicit_cors(tmp_path):
-    with pytest.raises(pydantic.ValidationError):
-        Settings(data_dir=tmp_path / "hosted", deployment_mode="hosted")
-    with pytest.raises(pydantic.ValidationError):
-        Settings(
-            data_dir=tmp_path / "hosted",
-            deployment_mode="hosted",
-            source_code_url="https://example.org/source/commit",
-            cors_origins="*",
-        )
-    hosted = Settings(
-        data_dir=tmp_path / "hosted",
-        deployment_mode="hosted",
-        source_code_url="https://example.org/source/commit",
-        cors_origins="https://papers.example.org",
+@pytest.mark.asyncio
+async def test_cancel_terminates_the_worker_process_tree(settings, clients):
+    now = datetime.now(UTC)
+    job_id = "7f899d2b-c90c-48a9-885b-93b2a0f64078"
+    clients.insert_job(
+        {
+            "id": job_id,
+            "client_id": "researcher-one",
+            "idempotency_hash": "process-tree-idempotency",
+            "request_hash": "process-tree-request",
+            "created_at": now.isoformat(),
+            "updated_at": now.isoformat(),
+            "expires_at": (now + timedelta(hours=24)).isoformat(),
+            "source_type": "upload",
+            "source_ref": "process-tree-upload",
+            "source_sha256": "c" * 64,
+            "source_info": {"type": "upload", "label": "Process tree"},
+            "provider_model": "model-id",
+            "provider_host": "127.0.0.1",
+            "target_language": "zh-CN",
+            "start_page": None,
+            "end_page": None,
+            "outputs": ["bilingual"],
+        }
     )
-    assert hosted.source_code_url == "https://example.org/source/commit"
+    clients.set_running(job_id)
+    child_script = "import time; time.sleep(60)"
+    launch_script = (
+        "import subprocess,sys,time; "
+        f"child=subprocess.Popen([sys.executable,'-c',{child_script!r}]); "
+        "print(child.pid, flush=True); time.sleep(60)"
+    )
+    process_options = (
+        {"start_new_session": True}
+        if sys.platform != "win32"
+        else {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
+    )
+    process = await asyncio.create_subprocess_exec(
+        sys.executable,
+        "-c",
+        launch_script,
+        stdout=asyncio.subprocess.PIPE,
+        **process_options,
+    )
+    assert process.stdout
+    child_pid = int(await process.stdout.readline())
+    manager = TaskManager(settings, clients)
+    manager.processes[job_id] = process
+    cancelled = await manager.cancel("researcher-one", job_id)
+    assert cancelled["status"] == "cancelled"
+    assert process.returncode is not None
+    for _ in range(30):
+        if not psutil.pid_exists(child_pid):
+            break
+        try:
+            if psutil.Process(child_pid).status() == psutil.STATUS_ZOMBIE:
+                break
+        except psutil.NoSuchProcess:
+            break
+        await asyncio.sleep(0.1)
+    assert (
+        not psutil.pid_exists(child_pid)
+        or psutil.Process(child_pid).status() == psutil.STATUS_ZOMBIE
+    )
+
+
+def test_startup_marks_interrupted_tasks_failed(settings, clients):
+    now = datetime.now(UTC)
+    job_id = "db418c26-4473-47de-ae68-21eb8a8cba88"
+    clients.insert_job(
+        {
+            "id": job_id,
+            "client_id": "researcher-one",
+            "idempotency_hash": "restart-idempotency",
+            "request_hash": "restart-request",
+            "created_at": now.isoformat(),
+            "updated_at": now.isoformat(),
+            "expires_at": (now + timedelta(hours=24)).isoformat(),
+            "source_type": "upload",
+            "source_ref": "restart-upload",
+            "source_sha256": "d" * 64,
+            "source_info": {"type": "upload", "label": "Interrupted task"},
+            "provider_model": "model-id",
+            "provider_host": "127.0.0.1",
+            "target_language": "zh-CN",
+            "start_page": None,
+            "end_page": None,
+            "outputs": ["bilingual"],
+        }
+    )
+    clients.set_running(job_id)
+    task_dir = settings.task_root / job_id
+    task_dir.mkdir(parents=True)
+    (task_dir / "source.pdf").write_bytes(b"interrupted source")
+    manager = TaskManager(settings, clients)
+
+    async def startup_and_shutdown():
+        await manager.start()
+        deadline = time.monotonic() + 60
+        while not manager.ready and time.monotonic() < deadline:
+            await asyncio.sleep(0.1)
+        assert manager.ready
+        await manager.stop()
+
+    asyncio.run(startup_and_shutdown())
+    task = clients.get_job("researcher-one", job_id)
+    assert task["status"] == "failed"
+    assert task["error_code"] == "WORKER_RESTARTED"
+    assert not task_dir.exists()
+    if sys.platform != "win32":
+        assert stat.S_IMODE(settings.data_dir.stat().st_mode) == 0o700
+        assert stat.S_IMODE(settings.task_root.stat().st_mode) == 0o700
+        assert stat.S_IMODE(settings.upload_root.stat().st_mode) == 0o700
+
+
+@pytest.mark.asyncio
+async def test_only_one_service_process_can_own_a_data_directory(settings, clients):
+    first = TaskManager(settings, clients)
+    second = TaskManager(settings, clients)
+    await first.start()
+    try:
+        with pytest.raises(RuntimeError, match="already owns this data directory"):
+            await second.start()
+    finally:
+        await first.stop()
+
+
+def test_cors_requires_explicit_origins(tmp_path):
+    with pytest.raises(pydantic.ValidationError):
+        Settings(data_dir=tmp_path / "shared", cors_origins="*")
 
 
 def test_openai_compatible_provider_wire_contract_over_real_http():
@@ -285,7 +466,13 @@ def test_openai_compatible_provider_wire_contract_over_real_http():
                         "index": 0,
                         "message": {
                             "role": "assistant",
-                            "content": "模型保留了观察到的不确定性。",
+                            "content": json.dumps(
+                                {
+                                    "translation": "该结果没有证明因果关系，证据仍存在不确定性。 "
+                                    "SERVICE-CHECK-UNCERTAINTY"
+                                },
+                                ensure_ascii=False,
+                            ),
                         },
                         "finish_reason": "stop",
                     }
@@ -317,7 +504,8 @@ def test_openai_compatible_provider_wire_contract_over_real_http():
         server.shutdown()
         thread.join(timeout=2)
         server.server_close()
-    assert translated == "模型保留了观察到的不确定性。"
+    assert translated.startswith("该结果没有证明因果关系")
+    assert translated.endswith("SERVICE-CHECK-UNCERTAINTY")
     assert usage.prompt_tokens == 11
     assert usage.completion_tokens == 8
     assert len(seen) == 1
@@ -325,3 +513,57 @@ def test_openai_compatible_provider_wire_contract_over_real_http():
     assert seen[0][1] == f"Bearer {provider_key}"
     assert seen[0][2]["model"] == "lab-model"
     assert seen[0][2]["messages"][0]["role"] == "system"
+
+
+def test_provider_check_rejects_an_english_echo_even_when_http_succeeds():
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            request = json.loads(self.rfile.read(int(self.headers["content-length"])))
+            response = {
+                "id": "echo-check",
+                "object": "chat.completion",
+                "created": 1,
+                "model": request["model"],
+                "choices": [
+                    {
+                        "index": 0,
+                        "message": {
+                            "role": "assistant",
+                            "content": json.dumps(
+                                {
+                                    "translation": "The result does not prove causality; "
+                                    "the evidence remains uncertain. SERVICE-CHECK-UNCERTAINTY"
+                                }
+                            ),
+                        },
+                        "finish_reason": "stop",
+                    }
+                ],
+                "usage": {"prompt_tokens": 20, "completion_tokens": 8, "total_tokens": 28},
+            }
+            payload = json.dumps(response).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+        def log_message(self, _format, *_args):
+            return
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    provider = ProviderInput(
+        base_url=f"http://127.0.0.1:{server.server_port}/v1",
+        api_key="temporary-test-key",
+        model="echo-model",
+    )
+    try:
+        with pytest.raises(ServiceError) as error:
+            check_provider(provider, provider.base_url)
+        assert error.value.code == "MODEL_CAPABILITY_CHECK_FAILED"
+    finally:
+        server.shutdown()
+        thread.join(timeout=2)
+        server.server_close()

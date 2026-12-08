@@ -3,6 +3,7 @@
 .env.*
 !.env.example
 var/
+.services.lock
 .cache/
 *.sqlite3
 *.sqlite3-shm

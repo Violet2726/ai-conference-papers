@@ -16,6 +16,11 @@ class ProviderInput(ApiModel):
     timeout_seconds: int = Field(default=90, ge=5, le=300)
     input_usd_per_million_tokens: float | None = Field(default=None, ge=0, le=100000)
     output_usd_per_million_tokens: float | None = Field(default=None, ge=0, le=100000)
+    max_model_requests: int = Field(default=1200, ge=1, le=10000)
+    max_prompt_tokens: int = Field(default=500000, ge=128, le=5000000)
+    max_completion_tokens: int = Field(default=100000, ge=128, le=1000000)
+    max_output_tokens_per_request: int = Field(default=4096, ge=128, le=16384)
+    max_cost_usd: float | None = Field(default=None, gt=0, le=10000)
 
     @field_validator("base_url", "model")
     @classmethod
@@ -24,6 +29,14 @@ class ProviderInput(ApiModel):
         if not value:
             raise ValueError("value cannot be blank")
         return value
+
+    @model_validator(mode="after")
+    def validate_cost_budget(self):
+        if self.max_cost_usd is not None and (
+            self.input_usd_per_million_tokens is None or self.output_usd_per_million_tokens is None
+        ):
+            raise ValueError("A cost budget requires both caller-supplied token prices")
+        return self
 
 
 class ProviderCheckRequest(ApiModel):
@@ -55,6 +68,8 @@ class PaperSource(ApiModel):
         pattern=r"^(neurips|icml|iclr|cvpr|iccv|acl|aaai|kdd|acmmm|www|sigir)-[0-9]{4}-[A-Za-z0-9][A-Za-z0-9._-]*$",
         max_length=160,
     )
+    snapshot_ref: str = Field(pattern=r"^[0-9a-f]{40}$")
+    manifest_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
 
 
 TranslationSource = Annotated[UploadSource | PaperSource, Field(discriminator="type")]
@@ -98,6 +113,9 @@ class Usage(ApiModel):
     prompt_tokens: int | None = None
     completion_tokens: int | None = None
     total_tokens: int | None = None
+    status: Literal["complete", "partial", "unknown"] = "unknown"
+    model_requests: int = Field(default=0, ge=0)
+    unreported_requests: int = Field(default=0, ge=0)
     estimated_cost_usd: float | None = None
     cost_estimate_source: Literal["caller_supplied_rates"] | None = None
 
@@ -136,6 +154,8 @@ class TaskResponse(ApiModel):
     id: UUID
     status: Literal["queued", "running", "succeeded", "failed", "cancelled", "expired"]
     quality_status: Literal["not_semantically_verified"] = "not_semantically_verified"
+    pdf_validation_status: Literal["pending", "passed", "failed", "not_run"]
+    quality_flags: list[str] = []
     created_at: str
     updated_at: str
     expires_at: str
@@ -148,14 +168,14 @@ class TaskResponse(ApiModel):
     outputs: list[Literal["bilingual", "monolingual"]]
     progress: TaskProgress
     usage: Usage | None = None
-    metrics: dict[str, float | int] | None = None
+    metrics: dict[str, object] | None = None
     error: TaskError | None = None
 
 
 class CapabilitiesResponse(ApiModel):
     api_version: str
-    source_code_url: str | None = None
     authentication_required: Literal[True] = True
+    service: dict[str, str | bool]
     translations: dict[str, object]
     source_options: dict[str, object]
     limits: dict[str, int]

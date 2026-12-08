@@ -20,26 +20,35 @@ jobs:
       - run: uv sync --locked --group dev
       - run: uv run ruff check .
       - run: uv run ruff format --check .
-      - run: uv run pytest -q
-      - run: uv run python -m build
-      - run: docker build --tag ai-conference-services:ci .
-      - name: Start container and check health endpoint
+      - name: Deterministic API, lifecycle, and real PDF engine tests
+        run: uv run pytest -q -m "not real_source"
+      - name: Build the installable distributions
+        run: uv run python -m build
+      - name: Build and start the locked-down Compose service
         shell: bash
         run: |
           set -euo pipefail
-          docker run --detach --name services-ci \
-            --publish 127.0.0.1:8000:8000 \
-            --read-only --tmpfs /tmp:rw,noexec,nosuid,size=1g \
-            --memory 6g --cpus 2 --pids-limit 128 \
-            --security-opt no-new-privileges --cap-drop ALL \
-            --env DATA_DIR=/tmp/scisvc \
-            ai-conference-services:ci
-          trap 'docker stop --time 1 services-ci >/dev/null 2>&1 || true' EXIT
-          for attempt in {1..45}; do
-            if curl --fail --silent http://127.0.0.1:8000/healthz; then
-              exit 0
+          cp .env.example .env
+          trap 'docker compose down --volumes >/dev/null 2>&1 || true; rm -f .env' EXIT
+          docker compose build
+          docker compose up --detach
+          for attempt in {1..180}; do
+            if curl --fail --silent http://127.0.0.1:8000/readyz >/dev/null; then
+              break
             fi
             sleep 2
           done
-          docker logs services-ci
-          exit 1
+          if ! curl --fail --silent http://127.0.0.1:8000/readyz >/dev/null; then
+            docker compose logs
+            exit 1
+          fi
+          service_uid="$(docker compose exec -T services id -u | tr -d '\r')"
+          test "$service_uid" = "10001"
+          client_output="$(docker compose exec -T services scisvc create-client --label "CI local model")"
+          client_token="$(printf '%s\n' "$client_output" | sed -n 's/^client_token (shown once): //p')"
+          test -n "$client_token"
+          SCISVC_URL=http://127.0.0.1:8000 \
+          SCISVC_CLIENT_TOKEN="$client_token" \
+          SCISVC_MODEL_BIND_HOST=0.0.0.0 \
+          SCISVC_MODEL_ADVERTISED_HOST=host.docker.internal \
+            uv run python scripts/container_acceptance.py
