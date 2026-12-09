@@ -297,7 +297,7 @@ def test_upload_and_paper_catalog_requests_run_through_real_pdf_worker(tmp_path)
                 ]
                 assert array_requests
                 assert all("response_format" not in request for request in array_requests)
-                assert all(request["max_tokens"] <= 1024 for request in model.requests)
+                assert all(request["max_completion_tokens"] <= 1024 for request in model.requests)
                 with database.connect() as connection:
                     connection.execute(
                         "UPDATE jobs SET expires_at=? WHERE id=?",

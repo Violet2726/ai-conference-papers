@@ -1152,7 +1152,7 @@ def test_wire_output_limit_matches_reserved_total_completion_budget():
     try:
         translator._completion([{"role": "user", "content": "A bounded request."}])
         assert budget.output_limit == 128
-        assert model.requests[0]["max_tokens"] == 128
+        assert model.requests[0]["max_completion_tokens"] == 128
     finally:
         translator.client.close()
         model.close()

@@ -528,7 +528,7 @@ class ModelGateway:
             options = {
                 "model": self.provider.model,
                 "messages": messages,
-                "max_tokens": self.budget.output_limit,
+                "max_completion_tokens": self.budget.output_limit,
             }
             if json_mode:
                 options["response_format"] = {"type": "json_object"}
