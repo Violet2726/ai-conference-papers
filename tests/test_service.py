@@ -110,6 +110,27 @@ def test_formula_number_identifier_and_citation_markers_restore_exactly():
     assert restore(protected, markers) == source
 
 
+def test_single_character_units_are_protected_only_after_a_measurement():
+    source = "For example, e.g. BNNs outperform the baseline; the batch weighs 5 g."
+    protected, markers = protect(source, "a1b2c3")
+
+    assert "e.g." in protected
+    assert list(markers.values()).count("g") == 1
+    assert restore(protected, markers) == source
+
+
+def test_single_character_variables_stay_protected_inside_formula_with_engine_markers():
+    engine_marker = "⟪SVCa1b2c3d4-0000⟫"
+    source = f"$L{engine_marker}_{{total}}=0.05$"
+    protected, markers = protect(source, "a1b2c3")
+    markers[engine_marker] = "{v0}"
+
+    assert "L" not in protected
+    assert engine_marker in protected
+    assert "L" in markers.values()
+    assert restore(protected, markers) == "$L{v0}_{total}=0.05$"
+
+
 def test_acronyms_and_split_hyphenated_acronyms_are_preserved():
     source = "IMDB uses BNN and CIFAR-10 results with SGLD."
     protected, markers = protect(source, "a1b2c3")

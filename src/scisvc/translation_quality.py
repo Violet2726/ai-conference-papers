@@ -97,6 +97,8 @@ COMMON_HEADINGS = frozenset(
 
 def _protected_spans(text: str) -> list[tuple[int, int]]:
     existing_markers = [match.span() for match in MARKER_PATTERN.finditer(text)]
+    # Single-letter units can also be prose or variables in a markerized formula.
+    formula_spans = [match.span() for match in _FORMULA.finditer(text)]
     visible_chars = []
     visible_offsets = []
     cursor = 0
@@ -126,6 +128,17 @@ def _protected_spans(text: str) -> list[tuple[int, int]]:
             _UNIT,
         )
         for match in pattern.finditer(text)
+        if not (
+            pattern is _UNIT
+            and len(match.group()) == 1
+            and not (
+                re.search(r"\d\s*$", text[: match.start()])
+                or any(
+                    formula_start <= match.start() and match.end() <= formula_end
+                    for formula_start, formula_end in formula_spans
+                )
+            )
+        )
         if not any(
             match.start() < marker_end and match.end() > marker_start
             for marker_start, marker_end in existing_markers
