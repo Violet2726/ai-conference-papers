@@ -1,6 +1,6 @@
 # AI Conference Papers services
 
-An independent, orphan-history branch for private research enhancement services. The first service translates papers on demand with a caller-owned model endpoint and API key. There are no platform model credits, public translation cache, or shared translation database.
+An optional, self-hosted research service for on-demand paper translation through a caller-owned model endpoint and API key. It provides no platform model credits, public translation cache, or shared translation database.
 
 ## Local start
 
@@ -49,7 +49,7 @@ The caller supplies request, rate, prompt, completion, and optional estimated-co
 
 Paper selection requires a stable `paper_id` plus the frontend's snapshot revision and `manifest_sha256`. The service verifies the manifest digest and each data-shard hash before resolving the paper, then restricts PDF downloads to approved HTTPS publisher hosts and revalidates redirects. Uploads and paper downloads enter the same queue after resource admission.
 
-See [research and upstream constraints](docs/research.md), [security boundaries](docs/security.md), [operations](docs/operations.md), [third-party notices](docs/third-party-notices.md), and the [acceptance and performance record](docs/acceptance.md).
+See the [frontend integration contract](docs/frontend-integration.md), [security boundaries](docs/security.md), [operations](docs/operations.md), and [third-party notices](docs/third-party-notices.md).
 
 ## Checks
 
@@ -60,9 +60,7 @@ uv run pytest -q -m "not real_source"
 uv run python -m build
 ```
 
-The deterministic suite uses a local endpoint with fixed reference strings and the real BabelDOC engine. The references are not independently reviewed by a human translator and are not semantic-quality evidence. `uv run pytest -q -m real_source` fetches a licensed paper from the pinned main snapshot and verifies that echoed source is rejected. `scripts/reference_api_acceptance.py` covers two fixed-reference paper excerpts through the production adapter; `scripts/performance_acceptance.py` profiles the real 39-page parse-only path. None of these is a genuine-model semantic result; that requires an authorized model endpoint and `scripts/real_translation_acceptance.py`.
-
-`uv run python scripts/reference_api_acceptance.py --output-dir <empty-directory>` runs two fixed CC BY 4.0 paper-excerpt references through the authenticated API, production adapter, Worker, and PDF engine. They are not independently human-reviewed. `uv run python scripts/performance_acceptance.py --output-dir <empty-directory>` profiles the real 39-page main-snapshot PDF through catalog lookup/download and parse-only reconstruction; neither script calls an external model.
+The deterministic suite uses fixed reference strings and the real BabelDOC engine. These checks establish protocol, PDF-engine, and structural behavior only; they do not establish semantic translation quality. The `real_source` marker fetches a licensed paper from the pinned main snapshot and verifies source resolution and PDF processing. Use `uv run python scripts/real_translation_acceptance.py --help` for staged calls to an authorized provider; actual model quality requires a separately reviewed translation.
 
 ## License
 
