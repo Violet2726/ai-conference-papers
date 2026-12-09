@@ -1151,6 +1151,39 @@ def _translator_with_completion(monkeypatch, completion):
     return translator
 
 
+def test_batched_translation_reorders_protected_values_without_repair(monkeypatch):
+    source = "We measure 95% accuracy for method A and 30% for method B."
+    prompt = "Role block.\n\n## Structure Rules\nKeep IDs.\n## Here is the input:\n\n" + json.dumps(
+        [{"id": 0, "input": source, "layout_label": "plain text"}]
+    )
+    calls = []
+
+    def completion(messages, *, json_mode=False):
+        calls.append(json_mode)
+        assert json_mode is False
+        rows = _paragraph_input(messages[-1]["content"])[1]
+        markers = re.findall(r"⟪SVC[^⟫]+⟫", rows[0]["input"])
+        assert len(markers) == 2
+        return json.dumps(
+            [
+                {
+                    "id": 0,
+                    "output": f"方法 B 的准确率为 {markers[1]}，方法 A 为 {markers[0]}。",
+                }
+            ],
+            ensure_ascii=False,
+        )
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    try:
+        translated = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
+    finally:
+        translator.client.close()
+
+    assert translated == [{"id": 0, "output": "方法 B 的准确率为 30%，方法 A 为 95%。"}]
+    assert calls == [False]
+
+
 def test_marker_repair_restores_missing_marker_without_rewriting_translation(monkeypatch):
     source_request, markers = protect("The values are 95% and 30%.", "a1b2c3")
     first, second = markers
