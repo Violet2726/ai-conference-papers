@@ -1,10 +1,12 @@
 # Frontend integration contract
 
-The running service publishes the full schema at `GET /openapi.json` and an interactive view at `/docs`.
+The running service publishes the full schema at `GET /openapi.json` and an interactive view at `/docs`. `GET /v1/session` verifies a client token and returns its local client label. `GET /v1/translations?limit=20` lists the authenticated client's recent tasks so a browser can restore progress after a reload.
 
 `GET /healthz` means the process is alive. Use `GET /readyz` before offering translation; it also checks the database, runner, cleanup loop, and installed PDF engine. `GET /v1/capabilities` is public and lists source modes, the pinned paper manifest SHA-256, target language, outputs, limits, and current service readiness. All other routes require `Authorization: Bearer <client-token>`.
 
-The service is for a personal or trusted lab deployment. Do not embed a shared lab token or model API key in a public static bundle. Public-hosted multi-tenant service is not supported. When a public frontend talks to a user-hosted instance, require an authenticated backend/proxy or a separately managed user token, HTTPS, exact CORS origins, firewall rules, and the browser's local-network permission where applicable.
+The service is for a personal or trusted lab deployment. Public-hosted multi-tenant service is not supported. The static Vercel frontend can call a user's HTTPS Services endpoint or the user's own loopback `localhost:8000` / `127.0.0.1:8000` endpoint. Loopback HTTP is allowed only for those two exact hosts and the Compose port. The PNA preflight succeeds only when the browser origin, method, and headers pass the explicit CORS allowlist; Chrome may still require the researcher to grant Local Network Access permission. For HTTPS Services, use a browser-trusted certificate. The default `CORS_ORIGINS` includes the production Vercel origin; add other exact frontend origins when needed. Never use `*`.
+
+The frontend keeps the Services client token and model API key in tab memory only. It sends the client token in the `Authorization` header and sends model configuration only in authenticated model requests. The frontend does not send these credentials to Vercel, include them in URLs, or save them to browser storage. Each configured endpoint is selected by the researcher; do not connect to an endpoint you do not trust.
 
 ## Configure a model and verify it
 
@@ -64,11 +66,18 @@ Upload a PDF as a raw body, not multipart:
 ```javascript
 const uploadResponse = await fetch(`${servicesUrl}/v1/uploads`, {
   method: "POST",
-  headers: { ...headers, "Content-Type": "application/pdf", "X-Filename": file.name },
+  headers: {
+    ...headers,
+    "Content-Type": "application/pdf",
+    "X-Filename": file.name,
+    "X-Upload-Idempotency-Key": uploadKey
+  },
   body: file
 });
 const upload = await uploadResponse.json();
 ```
+
+Create `uploadKey` once for the selected file and reuse it if the upload request times out. The server derives the upload ID from the authenticated client and key, verifies repeated bodies against the stored SHA-256, and rejects a reused key with different PDF bytes. Keep the key in memory with the pending upload.
 
 For a paper-library source, pass both the revision and manifest digest shown in the frontend's `data-version.json`:
 
@@ -81,9 +90,9 @@ const source = {
 };
 ```
 
-`max_requests_per_minute` and `max_parallel_requests` are client-supplied ceilings for the chosen provider; defaults are 60 RPM and one in-flight request. Set them to the actual model account limits. `max_tokens_per_minute` is an optional conservative gate that reserves the estimated prompt size plus the request's `max_tokens` cap. A request that cannot fit that bound is rejected before it is sent. The Worker uses one shared request gateway for term extraction, batches, repairs, and fallback callbacks. Task metrics report per-kind call counts, provider-reported tokens, latency, queue wait, and unreported failures under `metrics.model_request_profile`.
+`max_requests_per_minute`, `max_tokens_per_minute`, and `max_parallel_requests` are caller-supplied ceilings for the selected provider account. The default is 60 RPM and one in-flight request. Set them to the account's actual limits. Services shares a SQLite reservation gate across provider checks, title/abstract requests, and all PDF Worker processes. Reservations use a one-way account fingerprint; the raw model key is not stored. Per-task request, token, and caller-priced cost reservations remain in one `RequestBudget` ledger. `max_tokens_per_minute` reserves the estimated prompt size plus the request's `max_tokens` cap and rejects an oversized request before it is sent. Task metrics report per-kind calls, reported tokens, latency, queue wait, and unreported failures under `metrics.model_request_profile`.
 
-The service resolves the paper against its own immutable main commit and accepts it only when the manifest SHA-256 matches. At this review, frontend revision `a54803bba32eff0c5230cb953b3340271b71ea9a` and services revision `a54803bba32eff0c5230cb953b3340271b71ea9a` have the same `data/manifest.json` digest (`907c30c2c61aa3df3a669b078ce9e3e7c10ab637587926e617172dab97ab4d8f`) and identical `data/` trees. A manifest change returns `PAPER_SNAPSHOT_MISMATCH` (409) instead of silently resolving the same ID against different metadata.
+The frontend and Services identify paper data by the exact `data/manifest.json` SHA-256. Each keeps its own immutable source revision as a retrieval address. Equal manifest digests mean the consumers use the same data content even if their revisions differ. The paper request carries both values; Services rejects a mismatched digest with `PAPER_SNAPSHOT_MISMATCH` (409) instead of silently resolving an ID against different metadata. Override `PAPER_SNAPSHOT_REF` and `PAPER_MANIFEST_SHA256` together; a partial override is rejected at startup. With neither set, the service uses its `data-version.json` pin.
 
 Submit either source through the same route:
 
@@ -125,14 +134,14 @@ if (task.status === "succeeded") {
 }
 ```
 
-Task states are `queued`, `running`, `succeeded`, `failed`, `cancelled`, and `expired`. `pdf_validation_status: "passed"` means requested output files are readable PDFs with the expected page counts. `metrics.translation_coverage_status: "passed"` means BabelDOC tracking covered every requested page and each translatable paragraph passed deterministic checks. `quality_status` remains `not_semantically_verified` and should be shown as requiring human review; these deterministic checks do not establish semantic equivalence. `metrics.model_request_profile` separates calls, reported tokens, rate wait, and latency by request kind. `quality_flags` can report translated fallback use, untranslated-page suspicion, or `pdf_links_not_fully_preserved`; source link metrics distinguish restored external links from unpreserved internal cross-reference links.
+Task states are `queued`, `running`, `succeeded`, `failed`, `cancelled`, and `expired`. `pdf_validation_status: "passed"` means the requested PDFs open, have the expected page mapping and layout, preserve the bilingual original region, contain final translated text, embed a CJK font, and expose searchable text. `metrics.translation_coverage_status: "passed"` means BabelDOC tracking covered every requested page, each translatable paragraph passed deterministic checks, and final PDF Han bigram coverage against the tracked translation met its threshold. `quality_status` remains `not_semantically_verified` and requires human review; these checks do not establish semantic equivalence. `metrics.model_request_profile` separates calls, reported tokens, rate wait, and latency by request kind. `quality_flags` can report translated fallback use, untranslated-page suspicion, or `pdf_links_not_fully_preserved`; source-link metrics distinguish restored external links from ambiguous or unpreserved links.
 
 Closing the page does not cancel work. Offer a clear cancel action via `POST /v1/translations/{id}/cancel`; queued cancellation removes the queue entry, and running cancellation terminates the isolated Worker process tree. Delete task files with `DELETE /v1/translations/{id}`. Delete a retained upload source with `DELETE /v1/uploads/{id}`.
 
-Errors use `{ "error": { "code": "...", "message": "..." } }`. Common recoverable codes include `PAPER_SNAPSHOT_MISMATCH`, `PAPER_SOURCE_UNAVAILABLE`, `QUEUE_FULL`, `CLIENT_JOB_LIMIT`, `INPUT_STORAGE_LIMIT`, `PROVIDER_RATE_LIMITED`, `PROVIDER_TIMEOUT`, `MODEL_BUDGET_EXCEEDED`, `TRANSLATION_COVERAGE_FAILED`, `TRANSLATION_TRACKING_MISSING`, `TRANSLATION_TRACKING_INCOMPLETE`, and `TASK_TIMEOUT`. Do not render raw model responses or secrets in error UI.
+Errors use `{ "error": { "code": "...", "message": "..." } }`. Common recoverable codes include `PAPER_SNAPSHOT_MISMATCH`, `PAPER_SOURCE_UNAVAILABLE`, `UPLOAD_IN_PROGRESS`, `UPLOAD_IDEMPOTENCY_MISMATCH`, `QUEUE_FULL`, `CLIENT_JOB_LIMIT`, `INPUT_STORAGE_LIMIT`, `PROVIDER_RATE_LIMITED`, `PROVIDER_TIMEOUT`, `MODEL_BUDGET_EXCEEDED`, `TRANSLATION_COVERAGE_FAILED`, `TRANSLATION_TRACKING_MISSING`, `TRANSLATION_TRACKING_INCOMPLETE`, and `TASK_TIMEOUT`. Do not render raw model responses or secrets in error UI.
 
 ## Browser and deployment boundary
 
-Compose binds to `127.0.0.1:8000` by default. If a remote frontend connects directly to a user-hosted service, use HTTPS and exact `CORS_ORIGINS`; browsers may also require explicit Local Network Access permission. Chrome restricts these requests to secure contexts and permission prompts: [Local Network Access guidance](https://developer.chrome.com/docs/modern-web-guidance/guides/security/local-network-access?hl=en).
+Compose binds to `127.0.0.1:8000` by default. If a remote frontend connects directly to a user-hosted service, use HTTPS and exact `CORS_ORIGINS`; browsers may also require explicit Local Network Access permission. Services handles Private Network Access preflight requests, but only an allowlisted origin receives `Access-Control-Allow-Origin`; that server response still does not grant browser permission. See [Local Network Access guidance](https://developer.chrome.com/docs/modern-web-guidance/guides/security/local-network-access?hl=en).
 
-The public frontend cannot reach the user's `localhost`. A LAN service also needs an HTTPS certificate, explicit firewall/routing, and user consent. If that is not suitable for the product flow, use an authenticated backend proxy. Translation availability must not block the existing paper list, search, metadata, or reading experience.
+The Services address is resolved by the user's browser. For `localhost`, that means the user's own computer, not Vercel's server. The browser enforces secure-context, CORS, CSP, certificate-trust, and Local Network Access rules independently. The frontend's CSP permits HTTPS Services endpoints and only the exact loopback HTTP origins above; Services CORS remains an explicit origin list. Translation availability must not block paper search, metadata, or reading.

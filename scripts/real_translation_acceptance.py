@@ -1,8 +1,13 @@
-"""Run a real BYOK paper translation acceptance against a configured services API."""
+"""Run one explicitly budgeted stage against the authenticated production API."""
 
+from __future__ import annotations
+
+import argparse
 import hashlib
 import json
 import os
+import re
+import shutil
 import sys
 import time
 from datetime import UTC, datetime
@@ -14,7 +19,6 @@ import httpx
 import pymupdf
 
 PAPER_ID = "icml-2025-x5RQnF7Vw9"
-PAPER_URL = "https://proceedings.mlr.press/v267/pituk25a.html"
 
 
 def required(name: str) -> str:
@@ -24,6 +28,103 @@ def required(name: str) -> str:
             f"Set {name} in the process environment; the script never reads keys from files."
         )
     return value
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--mode", required=True, choices=("provider-check", "text", "pdf"))
+    parser.add_argument("--output-dir", type=Path, default=Path("acceptance-output"))
+    parser.add_argument("--paper-id")
+    parser.add_argument(
+        "--source-pdf", type=Path, help="publisher-original PDF to upload and retain locally"
+    )
+    parser.add_argument("--title", help="source title for --mode text")
+    parser.add_argument("--abstract-file", type=Path, help="UTF-8 source abstract for --mode text")
+    parser.add_argument("--start-page", type=int)
+    parser.add_argument("--end-page", type=int)
+    parser.add_argument(
+        "--outputs",
+        nargs="+",
+        choices=("bilingual", "monolingual"),
+        default=("bilingual", "monolingual"),
+    )
+    parser.add_argument("--rpm", type=int, default=30)
+    parser.add_argument("--tpm", type=int)
+    parser.add_argument("--parallel", type=int, default=1)
+    parser.add_argument("--max-requests", type=int, default=24)
+    parser.add_argument("--max-prompt-tokens", type=int, default=50000)
+    parser.add_argument("--max-completion-tokens", type=int, default=8000)
+    parser.add_argument("--max-output-tokens", type=int, default=1024)
+    parser.add_argument(
+        "--input-price",
+        type=float,
+        required=True,
+        help="USD per million input tokens; use 0 for a free local model",
+    )
+    parser.add_argument(
+        "--output-price",
+        type=float,
+        required=True,
+        help="USD per million output tokens; use 0 for a free local model",
+    )
+    parser.add_argument(
+        "--max-cost-usd",
+        type=float,
+        required=True,
+        help="hard estimated-cost cap for this single stage",
+    )
+    parser.add_argument("--timeout-seconds", type=int, default=90)
+    parser.add_argument("--ready-timeout-seconds", type=int, default=360)
+    parser.add_argument("--task-timeout-seconds", type=int, default=2100)
+    parser.add_argument(
+        "--render-page",
+        type=int,
+        action="append",
+        help="PDF page to render for review; repeat for complex pages (default: page 1)",
+    )
+    parser.add_argument(
+        "--confirm-rights",
+        action="store_true",
+        help="confirm rights to submit text/PDF to the configured service and model",
+    )
+    parser.add_argument(
+        "--idempotency-key", help="reuse this key after an uncertain network result"
+    )
+    args = parser.parse_args()
+
+    if args.max_cost_usd <= 0:
+        parser.error("--max-cost-usd must be greater than zero")
+    if args.input_price < 0 or args.output_price < 0:
+        parser.error("token prices cannot be negative")
+    if (args.start_page is None) != (args.end_page is None):
+        parser.error("--start-page and --end-page must be supplied together")
+    if args.start_page is not None and (
+        args.start_page < 1 or args.end_page < args.start_page or args.end_page > 500
+    ):
+        parser.error("page range must satisfy 1 <= start page <= end page")
+    if args.mode in {"text", "pdf"} and not args.confirm_rights:
+        parser.error("--confirm-rights is required for source text or PDF translation")
+    if args.mode == "text" and (not args.title or not args.abstract_file):
+        parser.error("--mode text requires --title and --abstract-file")
+    if args.mode != "pdf" and (args.start_page is not None or args.source_pdf is not None):
+        parser.error("page ranges and --source-pdf apply only to --mode pdf")
+    if not 1 <= args.rpm <= 6000 or (args.tpm is not None and not 128 <= args.tpm <= 10000000):
+        parser.error("RPM or TPM is outside the Services API limits")
+    if not 1 <= args.parallel <= 8 or not 1 <= args.max_requests <= 10000:
+        parser.error("parallelism or request count is outside the Services API limits")
+    if args.timeout_seconds < 5 or args.timeout_seconds > 300:
+        parser.error("--timeout-seconds must be between 5 and 300")
+    if args.ready_timeout_seconds < 5 or args.task_timeout_seconds < 30:
+        parser.error("readiness and task timeouts must be positive and allow a real model call")
+    if args.render_page and any(page < 1 for page in args.render_page):
+        parser.error("--render-page values must be positive page numbers")
+    if not 128 <= args.max_prompt_tokens <= 5000000:
+        parser.error("--max-prompt-tokens is outside the Services API limits")
+    if not 128 <= args.max_completion_tokens <= 1000000:
+        parser.error("--max-completion-tokens is outside the Services API limits")
+    if not 128 <= args.max_output_tokens <= 16384:
+        parser.error("--max-output-tokens is outside the Services API limits")
+    return args
 
 
 def request_json(client: httpx.Client, method: str, url: str, headers: dict, **kwargs) -> dict:
@@ -54,150 +155,355 @@ def save_pdf(client: httpx.Client, url: str, headers: dict, path: Path) -> dict:
                     output.write(chunk)
                     digest.update(chunk)
         with pymupdf.open(partial) as document:
-            if not document.is_pdf or document.page_count < 1:
+            if not document.is_pdf or document.is_encrypted or document.page_count < 1:
                 raise RuntimeError("The downloaded artifact is not a readable PDF.")
             page_count = document.page_count
         partial.replace(path)
-        return {"bytes": size, "sha256": digest.hexdigest(), "pages": page_count}
+        return {"path": path.name, "bytes": size, "sha256": digest.hexdigest(), "pages": page_count}
     except BaseException:
         partial.unlink(missing_ok=True)
         raise
 
 
-def main() -> int:
-    service_url = required("SCISVC_URL").rstrip("/")
-    client_token = required("SCISVC_CLIENT_TOKEN")
-    provider_base_url = required("MODEL_BASE_URL")
-    provider_api_key = required("MODEL_API_KEY")
-    model_id = required("MODEL_ID")
-    timeout_seconds = int(os.environ.get("MODEL_TIMEOUT_SECONDS", "90"))
-    max_wait_seconds = int(os.environ.get("ACCEPTANCE_TIMEOUT_SECONDS", "2100"))
-    paper_id = os.environ.get("ACCEPTANCE_PAPER_ID", PAPER_ID).strip()
-    output_dir = Path(sys.argv[1] if len(sys.argv) > 1 else "acceptance-output").resolve()
-    output_dir.mkdir(parents=True, exist_ok=True)
+def render_pdf(path: Path, pages: list[int], output_dir: Path) -> list[dict]:
+    rendered = []
+    with pymupdf.open(path) as document:
+        for page_number in sorted(set(pages)):
+            if page_number < 1 or page_number > document.page_count:
+                raise RuntimeError(
+                    f"Requested review page {page_number} is outside "
+                    f"{path.name}'s {document.page_count} pages."
+                )
+            image_path = output_dir / f"{path.stem}_page-{page_number:03}.png"
+            pixmap = document[page_number - 1].get_pixmap(
+                matrix=pymupdf.Matrix(1.5, 1.5), alpha=False
+            )
+            pixmap.save(image_path)
+            rendered.append(
+                {
+                    "path": image_path.name,
+                    "bytes": image_path.stat().st_size,
+                    "sha256": hashlib.sha256(image_path.read_bytes()).hexdigest(),
+                }
+            )
+    return rendered
 
+
+def _provider(args: argparse.Namespace) -> dict:
     provider = {
         "protocol": "openai-chat-completions",
-        "base_url": provider_base_url,
-        "api_key": provider_api_key,
-        "model": model_id,
-        "timeout_seconds": timeout_seconds,
+        "base_url": required("MODEL_BASE_URL"),
+        "api_key": required("MODEL_API_KEY"),
+        "model": required("MODEL_ID"),
+        "timeout_seconds": args.timeout_seconds,
+        "max_model_requests": args.max_requests,
+        "max_requests_per_minute": args.rpm,
+        "max_tokens_per_minute": args.tpm,
+        "max_parallel_requests": args.parallel,
+        "max_prompt_tokens": args.max_prompt_tokens,
+        "max_completion_tokens": args.max_completion_tokens,
+        "max_output_tokens_per_request": args.max_output_tokens,
+        "input_usd_per_million_tokens": args.input_price,
+        "output_usd_per_million_tokens": args.output_price,
+        "max_cost_usd": args.max_cost_usd,
     }
-    for env_name, field in (
-        ("MODEL_INPUT_USD_PER_MILLION_TOKENS", "input_usd_per_million_tokens"),
-        ("MODEL_OUTPUT_USD_PER_MILLION_TOKENS", "output_usd_per_million_tokens"),
-    ):
-        if os.environ.get(env_name):
-            provider[field] = float(os.environ[env_name])
+    return provider
 
-    auth = {"Authorization": f"Bearer {client_token}"}
-    now = datetime.now(UTC).isoformat(timespec="seconds")
-    started = time.monotonic()
-    with httpx.Client(timeout=40, follow_redirects=False, trust_env=False) as client:
-        ready_deadline = time.monotonic() + int(os.environ.get("READY_TIMEOUT_SECONDS", "360"))
-        while time.monotonic() < ready_deadline:
-            readiness = client.get(f"{service_url}/readyz")
-            if readiness.status_code == 200:
-                break
-            time.sleep(2)
-        else:
-            raise RuntimeError("The translation service did not become ready before the timeout.")
-        capabilities = request_json(client, "GET", f"{service_url}/v1/capabilities", {})
-        snapshot_ref = capabilities["source_options"].get("snapshot_ref")
-        manifest_sha256 = capabilities["source_options"].get("manifest_sha256")
-        if not capabilities["source_options"].get("paper_library"):
-            raise RuntimeError(
-                "The service has no pinned paper snapshot; enable paper_library before this run."
-            )
 
-        print("Checking the real model connection and translation capability...")
-        check = request_json(
-            client,
-            "POST",
-            f"{service_url}/v1/providers/check",
-            auth,
-            json={"provider": provider, "target_language": "zh-CN"},
+def _write_report(path: Path, report: dict) -> None:
+    report["updated_at"] = datetime.now(UTC).isoformat(timespec="seconds")
+    path.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+
+def _render_pages(args: argparse.Namespace, pdf: Path, output_dir: Path) -> list[dict]:
+    return render_pdf(pdf, args.render_page or [1], output_dir)
+
+
+def main() -> int:
+    args = parse_args()
+    output_dir = args.output_dir.expanduser().resolve()
+    if output_dir.exists() and any(output_dir.iterdir()):
+        raise SystemExit(
+            "Use a new or empty --output-dir so the run evidence "
+            "cannot overwrite earlier artifacts."
         )
-        print(
-            f"Provider check passed for model {model_id} on {urlsplit(provider_base_url).hostname}."
-        )
+    output_dir.mkdir(parents=True, exist_ok=True)
+    report_path = output_dir / "acceptance-report.json"
+    service_url = required("SCISVC_URL").rstrip("/")
+    client_token = required("SCISVC_CLIENT_TOKEN")
+    provider = _provider(args)
+    paper_id = args.paper_id or (
+        PAPER_ID if args.mode == "pdf" and args.source_pdf is None else None
+    )
+    safe_paper_id = re.sub(r"[^A-Za-z0-9._-]+", "_", paper_id or "uploaded-source")
+    idempotency_key = args.idempotency_key or str(uuid4())
+    started_wall = time.monotonic()
+    report = {
+        "status": "running",
+        "started_at": datetime.now(UTC).isoformat(timespec="seconds"),
+        "mode": args.mode,
+        "paper_id": paper_id,
+        "model": provider["model"],
+        "provider_host": urlsplit(provider["base_url"]).hostname,
+        "budgets": {
+            "max_cost_usd": args.max_cost_usd,
+            "input_usd_per_million_tokens": args.input_price,
+            "output_usd_per_million_tokens": args.output_price,
+            "max_model_requests": args.max_requests,
+            "max_prompt_tokens": args.max_prompt_tokens,
+            "max_completion_tokens": args.max_completion_tokens,
+            "max_output_tokens_per_request": args.max_output_tokens,
+            "requests_per_minute": args.rpm,
+            "tokens_per_minute": args.tpm,
+            "parallel_requests": args.parallel,
+        },
+        "stop_conditions": [
+            "This invocation runs one acceptance stage only.",
+            "The Services API enforces request, token, and caller-priced cost caps.",
+            "A task timeout requests cancellation and stops the run.",
+            "A failed stage is not automatically resubmitted with a new idempotency key.",
+            "Unknown or partial provider usage is recorded and blocks "
+            "any later stage until reviewed.",
+        ],
+        "idempotency_key": idempotency_key,
+    }
+    exit_code = 1
+    try:
+        auth = {"Authorization": f"Bearer {client_token}"}
+        request_timeout = max(40, args.timeout_seconds + 10)
+        with httpx.Client(
+            timeout=request_timeout, follow_redirects=False, trust_env=False
+        ) as client:
+            ready_deadline = time.monotonic() + args.ready_timeout_seconds
+            while time.monotonic() < ready_deadline:
+                readiness = client.get(f"{service_url}/readyz")
+                if readiness.status_code == 200:
+                    break
+                time.sleep(2)
+            else:
+                raise RuntimeError(
+                    "The translation service did not become ready before the timeout."
+                )
+            capabilities = request_json(client, "GET", f"{service_url}/v1/capabilities", {})
+            report["service_capabilities"] = {
+                "api_version": capabilities.get("api_version"),
+                "engine": capabilities.get("engine"),
+                "translations": capabilities.get("translations"),
+                "source_options": capabilities.get("source_options"),
+            }
 
-        body = {
-            "source": {
-                "type": "paper",
-                "paper_id": paper_id,
-                "snapshot_ref": snapshot_ref,
-                "manifest_sha256": manifest_sha256,
-            },
-            "provider": provider,
-            "idempotency_key": str(uuid4()),
-            "source_language": "en",
-            "target_language": "zh-CN",
-            "outputs": ["bilingual", "monolingual"],
-            "rights_confirmed": True,
-        }
-        task = request_json(client, "POST", f"{service_url}/v1/translations", auth, json=body)
-        task_id = task["id"]
-        deadline = time.monotonic() + max_wait_seconds
-        last_progress = None
-        while task["status"] in {"queued", "running"}:
-            if time.monotonic() >= deadline:
-                try:
-                    request_json(
-                        client, "POST", f"{service_url}/v1/translations/{task_id}/cancel", auth
+            if args.mode == "provider-check":
+                check = request_json(
+                    client,
+                    "POST",
+                    f"{service_url}/v1/providers/check",
+                    auth,
+                    json={"provider": provider, "target_language": "zh-CN"},
+                )
+                report["provider_check"] = {
+                    "ok": check.get("ok"),
+                    "elapsed_ms": check.get("elapsed_ms"),
+                    "usage": check.get("usage"),
+                }
+            elif args.mode == "text":
+                abstract = args.abstract_file.read_text(encoding="utf-8")
+                result = request_json(
+                    client,
+                    "POST",
+                    f"{service_url}/v1/translations/text",
+                    auth,
+                    json={
+                        "provider": provider,
+                        "title": args.title,
+                        "abstract": abstract,
+                        "target_language": "zh-CN",
+                        "rights_confirmed": True,
+                    },
+                )
+                (output_dir / "translated-title-abstract.json").write_text(
+                    json.dumps(result, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+                )
+                report["text_result"] = {
+                    "path": "translated-title-abstract.json",
+                    "usage": result.get("usage"),
+                    "quality_checks": result.get("quality_checks"),
+                    "source_title_characters": len(args.title),
+                    "source_abstract_characters": len(abstract),
+                }
+            else:
+                snapshot_ref = capabilities["source_options"].get("snapshot_ref")
+                manifest_sha256 = capabilities["source_options"].get("manifest_sha256")
+                if args.source_pdf:
+                    source_path = args.source_pdf.expanduser().resolve()
+                    if not source_path.is_file():
+                        raise RuntimeError(
+                            "--source-pdf must name an existing publisher-original PDF."
+                        )
+                    with pymupdf.open(source_path) as source_document:
+                        if not source_document.is_pdf or source_document.is_encrypted:
+                            raise RuntimeError("--source-pdf is not a readable, unencrypted PDF.")
+                        source_pages = source_document.page_count
+                    if args.end_page is not None and args.end_page > source_pages:
+                        raise RuntimeError(
+                            "The requested page range exceeds the uploaded publisher PDF."
+                        )
+                    source_copy = output_dir / "source-original.pdf"
+                    shutil.copyfile(source_path, source_copy)
+                    digest = hashlib.sha256(source_copy.read_bytes()).hexdigest()
+                    report["source_pdf"] = {
+                        "path": source_copy.name,
+                        "bytes": source_copy.stat().st_size,
+                        "sha256": digest,
+                        "pages": source_pages,
+                        "provided_by_user": True,
+                    }
+                    with source_copy.open("rb") as stream:
+                        upload = request_json(
+                            client,
+                            "POST",
+                            f"{service_url}/v1/uploads",
+                            {
+                                **auth,
+                                "Content-Type": "application/pdf",
+                                "X-Filename": "acceptance-source.pdf",
+                                "X-Upload-Idempotency-Key": str(uuid4()),
+                            },
+                            content=stream,
+                        )
+                    source = {"type": "upload", "upload_id": upload["upload_id"]}
+                    report["source_pdf"]["upload_sha256"] = upload.get("sha256")
+                else:
+                    if not capabilities["source_options"].get("paper_library"):
+                        raise RuntimeError(
+                            "The service has no pinned paper snapshot; provide --source-pdf "
+                            "or update its data pin."
+                        )
+                    source = {
+                        "type": "paper",
+                        "paper_id": paper_id,
+                        "snapshot_ref": snapshot_ref,
+                        "manifest_sha256": manifest_sha256,
+                    }
+
+                body = {
+                    "source": source,
+                    "provider": provider,
+                    "idempotency_key": idempotency_key,
+                    "source_language": "en",
+                    "target_language": "zh-CN",
+                    "outputs": args.outputs,
+                    "rights_confirmed": True,
+                }
+                if args.start_page is not None:
+                    body["start_page"] = args.start_page
+                    body["end_page"] = args.end_page
+                task = request_json(
+                    client, "POST", f"{service_url}/v1/translations", auth, json=body
+                )
+                task_id = task["id"]
+                report["task_id"] = task_id
+                report["snapshot_ref"] = snapshot_ref
+                report["manifest_sha256"] = manifest_sha256
+                report["submitted_source"] = task.get("source")
+                deadline = time.monotonic() + args.task_timeout_seconds
+                last_progress = None
+                while task["status"] in {"queued", "running"}:
+                    if time.monotonic() >= deadline:
+                        try:
+                            request_json(
+                                client,
+                                "POST",
+                                f"{service_url}/v1/translations/{task_id}/cancel",
+                                auth,
+                            )
+                        except Exception:
+                            pass
+                        raise RuntimeError(
+                            "Acceptance task timed out; a cancellation request was sent."
+                        )
+                    time.sleep(2)
+                    task = request_json(
+                        client,
+                        "GET",
+                        f"{service_url}/v1/translations/{task_id}",
+                        auth,
                     )
-                except Exception:
-                    pass
-                raise RuntimeError("Acceptance task timed out and a cancellation request was sent.")
-            time.sleep(2)
-            task = request_json(client, "GET", f"{service_url}/v1/translations/{task_id}", auth)
-            progress = task.get("progress", {})
-            current = (task["status"], progress.get("stage"), progress.get("percent"))
-            if current != last_progress:
-                print(f"{current[0]}: {current[1] or 'queued'} ({current[2] or 0:.1f}%)")
-                last_progress = current
-        if task["status"] != "succeeded":
-            error = task.get("error") or {}
-            code = error.get("code", task["status"])
-            message = error.get("message", "")
-            raise RuntimeError(f"Translation failed: {code}: {message}")
+                    progress = task.get("progress", {})
+                    current = (task["status"], progress.get("stage"), progress.get("percent"))
+                    if current != last_progress:
+                        print(f"{current[0]}: {current[1] or 'queued'} ({current[2] or 0:.1f}%)")
+                        last_progress = current
+                report["task"] = {
+                    "status": task["status"],
+                    "error": task.get("error"),
+                    "usage": task.get("usage"),
+                    "quality_status": task.get("quality_status"),
+                    "pdf_validation_status": task.get("pdf_validation_status"),
+                    "metrics": task.get("metrics"),
+                    "quality_flags": task.get("quality_flags"),
+                }
+                if task["status"] != "succeeded":
+                    error = task.get("error") or {}
+                    raise RuntimeError(
+                        f"Translation failed: {error.get('code', task['status'])}: "
+                        f"{error.get('message', '')}"
+                    )
 
-        output_info = {}
-        for kind in ("bilingual", "monolingual"):
-            path = output_dir / f"{paper_id}_{kind}.pdf"
-            output_info[kind] = save_pdf(
-                client,
-                f"{service_url}/v1/translations/{task_id}/artifacts/{kind}",
-                auth,
-                path,
-            )
-            print(f"Saved {kind} PDF: {path} ({output_info[kind]['pages']} pages)")
+                rendered_pages = args.render_page or [1]
+                output_info = {}
+                for kind in args.outputs:
+                    path = output_dir / f"{safe_paper_id}_{kind}.pdf"
+                    output_info[kind] = save_pdf(
+                        client,
+                        f"{service_url}/v1/translations/{task_id}/artifacts/{kind}",
+                        auth,
+                        path,
+                    )
+                    output_info[kind]["rendered_pages"] = render_pdf(
+                        path, rendered_pages, output_dir
+                    )
+                    print(f"Saved {kind} PDF: {path.name} ({output_info[kind]['pages']} pages)")
+                if report.get("source_pdf"):
+                    report["source_pdf"]["rendered_pages"] = render_pdf(
+                        output_dir / report["source_pdf"]["path"], rendered_pages, output_dir
+                    )
+                report["outputs"] = output_info
 
-        report = {
-            "started_at": now,
-            "finished_at": datetime.now(UTC).isoformat(timespec="seconds"),
-            "paper_id": paper_id,
-            "paper_url": PAPER_URL if paper_id == PAPER_ID else None,
-            "paper_license": "CC BY 4.0 sample; confirm source rights for other papers.",
-            "snapshot_ref": snapshot_ref,
-            "manifest_sha256": manifest_sha256,
-            "source_sha256": task["source_sha256"],
-            "target_language": task["target_language"],
-            "model": model_id,
-            "provider_host": urlsplit(provider_base_url).hostname,
-            "provider_check_usage": check.get("usage"),
-            "translation_usage": task.get("usage"),
-            "metrics": task.get("metrics"),
-            "outputs": output_info,
-            "elapsed_wall_seconds": round(time.monotonic() - started, 2),
-            "quality_review": "PDF checked; visual and semantic review remains manual.",
-        }
-        report_path = output_dir / "acceptance-report.json"
-        report_path.write_text(
-            json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+                usage = task.get("usage") or {}
+                if usage.get("status") != "complete":
+                    report["usage_stop"] = (
+                        "Stop before the next stage. Provider usage is partial or unknown; "
+                        "check the provider account before any retry."
+                    )
+            stage_usages = []
+            if report.get("provider_check", {}).get("usage"):
+                stage_usages.append(report["provider_check"]["usage"])
+            if report.get("text_result", {}).get("usage"):
+                stage_usages.append(report["text_result"]["usage"])
+            if report.get("task", {}).get("usage"):
+                stage_usages.append(report["task"]["usage"])
+            if any(usage.get("status") != "complete" for usage in stage_usages):
+                report["usage_stop"] = (
+                    "Do not start the next stage. Provider usage is partial or unknown; "
+                    "check the provider account before any retry."
+                )
+            report["status"] = "completed"
+            exit_code = 0
+    except Exception as error:
+        message = (
+            str(error)
+            .replace(provider["api_key"], "[redacted]")
+            .replace(client_token, "[redacted]")
         )
-        print(f"Acceptance report: {report_path}")
-    return 0
+        report["status"] = "stopped"
+        report["stop_reason"] = f"{type(error).__name__}: {message}"
+        print(report["stop_reason"], file=sys.stderr)
+    finally:
+        report["elapsed_wall_seconds"] = round(time.monotonic() - started_wall, 2)
+        report["finished_at"] = datetime.now(UTC).isoformat(timespec="seconds")
+        _write_report(report_path, report)
+        print(f"Run evidence: {report_path}")
+    return exit_code
 
 
 if __name__ == "__main__":

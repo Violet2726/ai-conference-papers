@@ -114,6 +114,23 @@ def test_upload_and_paper_catalog_requests_run_through_real_pdf_worker(tmp_path)
             with TestClient(app) as http:
                 _wait_ready(http)
                 assert http.get("/healthz").json()["status"] == "alive"
+                session = http.get("/v1/session", headers=headers)
+                assert session.status_code == 200
+                assert session.json() == {"client_id": "e2e-client", "label": "Local E2E"}
+                assert http.get("/v1/translations", headers=headers).json() == []
+                assert http.get("/v1/session").status_code == 401
+                preflight = http.options(
+                    "/v1/session",
+                    headers={
+                        "Origin": "https://ai-conference-papers-web.vercel.app",
+                        "Access-Control-Request-Method": "GET",
+                        "Access-Control-Request-Headers": "authorization,x-upload-idempotency-key",
+                    },
+                )
+                assert preflight.status_code == 200
+                assert preflight.headers["access-control-allow-origin"] == (
+                    "https://ai-conference-papers-web.vercel.app"
+                )
                 assert http.get("/v1/capabilities").json()["source_options"][
                     "manifest_sha256_required_in_request"
                 ]
@@ -152,6 +169,7 @@ def test_upload_and_paper_catalog_requests_run_through_real_pdf_worker(tmp_path)
                             **headers,
                             "Content-Type": "application/pdf",
                             "X-Filename": "two-column-sample.pdf",
+                            "X-Upload-Idempotency-Key": str(uuid4()),
                         },
                         content=pdf,
                     )
@@ -213,8 +231,33 @@ def test_upload_and_paper_catalog_requests_run_through_real_pdf_worker(tmp_path)
                 assert task["quality_status"] == "not_semantically_verified"
                 assert task["metrics"]["translation_coverage_status"] == "passed"
                 assert task["metrics"]["tracked_pages"] == task["metrics"]["expected_pages"] == 1
+                assert task["metrics"]["term_extraction_status"] == "complete"
+                assert not task["metrics"]["term_extraction_incomplete"]
+                assert task["metrics"]["page_mapping"] == [{"output_page": 1, "source_page": 1}]
+                assert task["metrics"]["bilingual_original_region_token_coverage"][0] >= 0.9
+                assert 1.8 <= task["metrics"]["bilingual_page_width_ratio"][0] <= 2.2
+                final_coverage = task["metrics"]["final_pdf_translation_coverage"]
+                assert set(final_coverage) == {"bilingual", "monolingual"}
+                assert all(
+                    page["han_bigram_coverage"] >= 0.8
+                    for pages in final_coverage.values()
+                    for page in pages
+                )
+                assert all(
+                    task["metrics"]["embedded_cjk_fonts"].get(kind)
+                    for kind in ("bilingual", "monolingual")
+                )
+                assert task["metrics"]["searchable_text_pages"] == {
+                    "bilingual": 1,
+                    "monolingual": 1,
+                }
                 assert task["usage"]["status"] == "complete"
                 assert task["usage"]["model_requests"] >= 1
+                assert task["usage"]["unreported_requests"] == 0
+                assert task["usage"]["model_requests"] == sum(
+                    profile["requests"]
+                    for profile in task["metrics"]["model_request_profile"].values()
+                )
                 if source_kind == "paper":
                     assert task["source"]["snapshot_ref"] == PAPER_FIXTURE_REVISION
 
@@ -304,7 +347,11 @@ def test_page_preview_can_continue_as_full_task_without_reupload(tmp_path):
             _wait_ready(http)
             upload = http.post(
                 "/v1/uploads",
-                headers={**headers, "Content-Type": "application/pdf"},
+                headers={
+                    **headers,
+                    "Content-Type": "application/pdf",
+                    "X-Upload-Idempotency-Key": str(uuid4()),
+                },
                 content=paper_pdf(),
             )
             assert upload.status_code == 200, upload.text
@@ -444,7 +491,11 @@ def test_pdf_with_only_a_header_fails_inside_the_worker(tmp_path):
         _wait_ready(http)
         uploaded = http.post(
             "/v1/uploads",
-            headers={**headers, "Content-Type": "application/pdf"},
+            headers={
+                **headers,
+                "Content-Type": "application/pdf",
+                "X-Upload-Idempotency-Key": str(uuid4()),
+            },
             content=b"%PDF-1.7\nthis is not a PDF document",
         )
         assert uploaded.status_code == 200
@@ -496,7 +547,11 @@ def test_worker_does_not_accept_a_chinese_prefix_over_unchanged_source(tmp_path)
             _wait_ready(http)
             upload = http.post(
                 "/v1/uploads",
-                headers={**headers, "Content-Type": "application/pdf"},
+                headers={
+                    **headers,
+                    "Content-Type": "application/pdf",
+                    "X-Upload-Idempotency-Key": str(uuid4()),
+                },
                 content=paper_pdf(),
             )
             assert upload.status_code == 200

@@ -1,16 +1,22 @@
 # Acceptance and performance record
 
-Recorded 2026-12-08. Evidence is separated into deterministic service behavior, real PDF engine behavior, fixed-reference translation through the production adapter, and actual-model semantic translation. The checked-in reference text is deterministic test data and has not been independently reviewed by a human translator.
+Recorded 2026-12-09. Evidence is separated into deterministic service behavior, real PDF engine behavior, fixed-reference translation through the production adapter, and actual-model semantic translation. The checked-in reference text is deterministic test data and has not been independently reviewed by a human translator.
 
 ## Environment and deterministic checks
 
-- Windows 11 x64, Python 3.12, BabelDOC 0.8.1, 16 logical CPUs.
-- Poppler (`pdftoppm`, `pdfinfo`) and PyMuPDF are available. Chrome/Edge/Firefox are not exposed by the current computer-use/browser environment, and `pdfjs-dist` is not installed in this checkout.
-- Local deterministic suite: **52 passed, 1 deselected**. The deselected check downloads a source from the pinned main snapshot and is run separately below.
-- Ruff check/format, `uv lock --check`, `git diff --check`, and wheel/sdist build passed.
+- Windows 11 x64, Python 3.12, BabelDOC 0.8.1, 16 logical CPUs; Chrome 159 is available through Playwright.
+- Poppler (`pdftoppm`, `pdfinfo`) and PyMuPDF are available. `pdfjs-dist` is not installed in this checkout.
+- Local deterministic suite: **74 passed, 1 deselected**. The separate pinned-source run passed: **1 passed, 74 deselected**.
+- Ruff check/format and `git diff --check` passed after the current changes.
 - Docker CLI is unavailable on this Windows host; the branch's Compose workflow is checked remotely after the final push.
 
 The local OpenAI-compatible endpoint returns only fixed reference strings. An unknown passage is an error; no repeated or generated placeholder text can pass the formal coverage path. It is a controlled protocol/reference endpoint, not a genuine model or a human-reviewed translation source.
+
+## Latest product integration run
+
+The built frontend `dist/` contains 89 runtime files and was served directly for Chrome 159 acceptance. The full-corpus browser run used the pinned 97,155-paper catalog (42 shards): first readable results appeared in 1.01 s, all shards loaded in 10.49 s, median measured query response was 185 ms, the 500-item reading list completed in 1.14 s, maximum long task was 161 ms, and interaction layout shift was zero. Search, filters, reader, comparison, export, mobile layout, keyboard controls, recovery paths, and large-list behavior passed against the packaged artifact.
+
+The same `dist/` was exercised with a local Services API and a local fixed-reference OpenAI-compatible endpoint: reader paper selection, service authentication, provider check, title/abstract translation, idempotent PDF upload, the production Worker and BabelDOC engine, both PDF downloads, task recovery after reload, and credential clearing all passed in Chrome with no page errors. Advanced request and cost controls are collapsed until requested, and the title/abstract trial is hidden for upload-only sessions. The PNA preflight test confirms the production Vercel origin is allowed while an unlisted origin receives no `Access-Control-Allow-Origin`. This UI run used a generated one-page CC BY test excerpt and fixed reference strings; it does not establish publisher-original full-paper translation or model quality. The actual pinned publisher PDF is separately fetched by the `real_source` test, which confirms source resolution and rejects echoed source text. Browser Local Network Access permission remains browser-controlled; the test suite does not grant it.
 
 ## Production adapter and fixed reference excerpts
 
@@ -47,7 +53,7 @@ The batcher's 0.8.1 limits remain fixed at 200 source tokens or five paragraphs.
 
 ## PDF links, renderers, and current limitation
 
-For the 39-page PMLR PDF, PyMuPDF found 458 source link annotations: four HTTP(S) links and 454 internal named cross-references. The service restores visible external HTTP(S) links; it reports internal destinations as `internal_links_not_restored` and adds `pdf_links_not_fully_preserved`. An experiment to locate and reinsert every internal annotation in Python raised artifact-validation time from about 1.7 s to 46.6 s, so that implementation was removed. Visible citation text and numbering remain in the PDF, but internal click targets do not.
+For the 39-page PMLR PDF, PyMuPDF found 458 source link annotations: four HTTP(S) links and 454 internal named cross-references. External links are now associated one-to-one from source page positions and geometry to output anchors; duplicate anchor text cannot broadcast one URL to every match, and existing conflicting annotations are preserved rather than overwritten. Unmatched, ambiguous, conflicting, and internal destinations remain explicitly reported in `metrics.hyperlinks` and `pdf_links_not_fully_preserved`. The earlier per-link full-page text-search experiment raised artifact-validation time from about 1.7 s to 46.6 s and remains removed; the current path uses source geometry and does not repeat that scan. Visible citation text and numbering remain, but internal click targets are not restored.
 
 The earlier Poppler title omission did not reproduce: the latest real-source parse-only output displays the title in both PyMuPDF and Poppler, and both extract searchable text. Chrome/PDF.js were unavailable for this run. The generated fixed-reference output PDFs and PNGs are outside Git; the command above regenerates them.
 

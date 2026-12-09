@@ -29,6 +29,7 @@ def main() -> None:
                     **headers,
                     "Content-Type": "application/pdf",
                     "X-Filename": "ci-two-column.pdf",
+                    "X-Upload-Idempotency-Key": str(uuid4()),
                 },
                 content=paper_pdf(),
             )

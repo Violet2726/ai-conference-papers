@@ -56,7 +56,11 @@ def run(output_dir: Path) -> dict:
                 upload_started = time.perf_counter()
                 upload = http.post(
                     "/v1/uploads",
-                    headers={**headers, "Content-Type": "application/pdf"},
+                    headers={
+                        **headers,
+                        "Content-Type": "application/pdf",
+                        "X-Upload-Idempotency-Key": str(uuid4()),
+                    },
                     content=source_pdf,
                 )
                 upload.raise_for_status()

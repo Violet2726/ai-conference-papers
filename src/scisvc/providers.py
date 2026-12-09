@@ -1,15 +1,18 @@
+import hashlib
 import json
 import re
 import secrets
+import sqlite3
 import threading
 import time
-from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass
+from pathlib import Path
 
 import httpx
 from openai import OpenAI
 
+from scisvc.database import MODEL_RATE_SCHEMA
 from scisvc.errors import ServiceError, classify_provider_error
 from scisvc.models import ProviderInput, Usage
 from scisvc.translation_quality import (
@@ -46,6 +49,8 @@ class RequestBudget:
         request_limit: int | None = None,
         output_limit: int | None = None,
         on_update: Callable[[CompletionUsage], None] | None = None,
+        rate_limit_database: str | None = None,
+        rate_limit_owner: str | None = None,
     ):
         self.provider = provider
         self.request_limit = min(
@@ -60,10 +65,14 @@ class RequestBudget:
             provider.max_completion_tokens,
         )
         self.on_update = on_update
+        self.rate_limit_database = rate_limit_database
+        self.rate_limit_owner = rate_limit_owner or secrets.token_hex(16)
         self._lock = threading.Lock()
         self._next_id = 0
         self._requests = 0
         self._reported = 0
+        self._prompt_reported = 0
+        self._completion_reported = 0
         self._prompt_tokens = 0
         self._completion_tokens = 0
         self._prompt_budget_used = 0
@@ -147,15 +156,19 @@ class RequestBudget:
             profile["responses"] += 1
             profile["latency_seconds"] += elapsed_seconds
             profile["rate_wait_seconds"] += rate_wait_seconds
+            if usage.prompt_tokens is not None:
+                self._prompt_reported += 1
+                self._prompt_tokens += usage.prompt_tokens
+                profile["prompt_tokens"] += usage.prompt_tokens
+                self._prompt_budget_used += usage.prompt_tokens - prompt_estimate
+            if usage.completion_tokens is not None:
+                self._completion_reported += 1
+                self._completion_tokens += usage.completion_tokens
+                profile["completion_tokens"] += usage.completion_tokens
+                self._completion_budget_used += usage.completion_tokens - output_cap
             if usage.prompt_tokens is not None and usage.completion_tokens is not None:
                 self._reported += 1
-                self._prompt_tokens += usage.prompt_tokens
-                self._completion_tokens += usage.completion_tokens
                 profile["reported_requests"] += 1
-                profile["prompt_tokens"] += usage.prompt_tokens
-                profile["completion_tokens"] += usage.completion_tokens
-                self._prompt_budget_used += usage.prompt_tokens - prompt_estimate
-                self._completion_budget_used += usage.completion_tokens - output_cap
                 input_rate = self.provider.input_usd_per_million_tokens
                 output_rate = self.provider.output_usd_per_million_tokens
                 if input_rate is not None and output_rate is not None:
@@ -206,31 +219,30 @@ class RequestBudget:
 
     def usage(self) -> CompletionUsage:
         with self._lock:
-            unreported = self._requests - self._reported
-            if self._reported == 0:
-                return CompletionUsage(None, None, "unknown", self._requests, unreported)
-            status = "complete" if unreported == 0 else "partial"
-            return CompletionUsage(
-                self._prompt_tokens,
-                self._completion_tokens,
-                status,
-                self._requests,
-                unreported,
-            )
+            return self._usage_locked()
+
+    def _usage_locked(self) -> CompletionUsage:
+        unreported = self._requests - self._reported
+        has_reported_tokens = self._prompt_reported > 0 or self._completion_reported > 0
+        status = (
+            "complete"
+            if self._requests > 0 and unreported == 0
+            else "partial"
+            if has_reported_tokens
+            else "unknown"
+        )
+        return CompletionUsage(
+            self._prompt_tokens if self._prompt_reported else None,
+            self._completion_tokens if self._completion_reported else None,
+            status,
+            self._requests,
+            unreported,
+        )
 
     def _notify_locked(self) -> None:
         callback = self.on_update
         if callback:
             callback(self._usage_locked())
-
-    def _usage_locked(self) -> CompletionUsage:
-        unreported = self._requests - self._reported
-        if self._reported == 0:
-            return CompletionUsage(None, None, "unknown", self._requests, unreported)
-        status = "complete" if unreported == 0 else "partial"
-        return CompletionUsage(
-            self._prompt_tokens, self._completion_tokens, status, self._requests, unreported
-        )
 
     def _notify(self) -> None:
         callback = self.on_update
@@ -275,71 +287,208 @@ def make_client(provider: ProviderInput, base_url: str | None = None) -> OpenAI:
 
 @dataclass(eq=False, slots=True)
 class _RateReservation:
+    id: str
     started_at: float
     tokens: int
 
 
 class _ModelRequestGate:
-    """One per-job RPM, optional TPM, and in-flight limit for every model call."""
+    """Share provider-account RPM, TPM, and concurrency across service workers."""
 
-    def __init__(self, provider: ProviderInput):
-        self.max_requests_per_minute = provider.max_requests_per_minute
-        self.max_tokens_per_minute = provider.max_tokens_per_minute
-        self._interval = 60 / provider.max_requests_per_minute
-        self._semaphore = threading.BoundedSemaphore(provider.max_parallel_requests)
-        self._condition = threading.Condition()
-        self._reservations: deque[_RateReservation] = deque()
-        self._next_request_at = 0.0
+    def __init__(
+        self,
+        provider: ProviderInput,
+        base_url: str,
+        database_path: str | None,
+        owner_id: str,
+    ):
+        self.provider = provider
+        self.database_path = str(database_path or ":memory:")
+        self.owner_id = owner_id
+        self.lease_seconds = provider.timeout_seconds + 30
+        self.account_hash = hashlib.sha256(
+            "\0".join(
+                (
+                    base_url.rstrip("/").casefold(),
+                    provider.model.casefold(),
+                    provider.api_key.get_secret_value(),
+                )
+            ).encode("utf-8")
+        ).hexdigest()
+        self._lock = threading.Lock()
+        self._memory_connection: sqlite3.Connection | None = None
+        if self.database_path == ":memory:":
+            self._memory_connection = self._new_connection()
+            self._ensure_schema(self._memory_connection)
+        else:
+            path = Path(self.database_path)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            connection = self._new_connection()
+            try:
+                self._ensure_schema(connection)
+            finally:
+                connection.close()
+
+    def _new_connection(self) -> sqlite3.Connection:
+        connection = sqlite3.connect(
+            self.database_path, timeout=30, isolation_level=None, check_same_thread=False
+        )
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA busy_timeout=30000")
+        return connection
+
+    @staticmethod
+    def _ensure_schema(connection: sqlite3.Connection) -> None:
+        connection.executescript(MODEL_RATE_SCHEMA)
+
+    def _connection(self) -> tuple[sqlite3.Connection, bool]:
+        if self._memory_connection is not None:
+            return self._memory_connection, False
+        return self._new_connection(), True
 
     def acquire(self, reserved_tokens: int) -> tuple[_RateReservation, float]:
-        self._semaphore.acquire()
         queued_at = time.monotonic()
-        try:
-            token_limit = self.max_tokens_per_minute
-            if token_limit is not None and reserved_tokens > token_limit:
-                raise ServiceError(
-                    "MODEL_BUDGET_EXCEEDED",
-                    "One bounded model request exceeds the configured tokens-per-minute limit.",
-                    422,
-                )
-            with self._condition:
-                while True:
-                    now = time.monotonic()
-                    while self._reservations and self._reservations[0].started_at <= now - 60:
-                        self._reservations.popleft()
+        own_tpm = self.provider.max_tokens_per_minute
+        if own_tpm is not None and reserved_tokens > own_tpm:
+            raise ServiceError(
+                "MODEL_BUDGET_EXCEEDED",
+                "One bounded model request exceeds the configured tokens-per-minute limit.",
+                422,
+            )
 
-                    delay = max(0.0, self._next_request_at - now)
-                    if token_limit is not None:
-                        active_tokens = sum(item.tokens for item in self._reservations)
-                        excess = active_tokens + reserved_tokens - token_limit
-                        if excess > 0:
-                            released = 0
-                            for item in self._reservations:
-                                released += item.tokens
-                                if released >= excess:
-                                    delay = max(delay, item.started_at + 60 - now)
-                                    break
-                    if delay <= 0:
-                        started_at = time.monotonic()
-                        reservation = _RateReservation(started_at, reserved_tokens)
-                        self._reservations.append(reservation)
-                        self._next_request_at = (
-                            max(self._next_request_at, started_at) + self._interval
+        while True:
+            now = time.time()
+            connection, close_connection = self._connection()
+            delay = 0.0
+            reservation: _RateReservation | None = None
+            try:
+                with self._lock:
+                    connection.execute("BEGIN IMMEDIATE")
+                    connection.execute(
+                        "DELETE FROM model_rate_reservations "
+                        "WHERE started_at<=? AND (finished_at IS NOT NULL OR lease_until<=?)",
+                        (now - 60, now),
+                    )
+                    recent = connection.execute(
+                        "SELECT * FROM model_rate_reservations "
+                        "WHERE account_hash=? AND started_at>? ORDER BY started_at",
+                        (self.account_hash, now - 60),
+                    ).fetchall()
+                    active = connection.execute(
+                        "SELECT * FROM model_rate_reservations "
+                        "WHERE account_hash=? AND finished_at IS NULL AND lease_until>?",
+                        (self.account_hash, now),
+                    ).fetchall()
+
+                    rpm_limit = min(
+                        [self.provider.max_requests_per_minute]
+                        + [row["requests_per_minute"] for row in recent]
+                    )
+                    parallel_limit = min(
+                        [self.provider.max_parallel_requests]
+                        + [row["parallel_requests"] for row in recent]
+                        + [row["parallel_requests"] for row in active]
+                    )
+                    tpm_limits = [
+                        limit
+                        for limit in (
+                            self.provider.max_tokens_per_minute,
+                            *(row["tokens_per_minute"] for row in recent),
                         )
-                        return reservation, started_at - queued_at
-                    self._condition.wait(delay)
-        except BaseException:
-            self._semaphore.release()
-            raise
+                        if limit is not None
+                    ]
+                    tpm_limit = min(tpm_limits) if tpm_limits else None
 
-    def observe(self, reservation: _RateReservation, actual_tokens: int) -> None:
-        with self._condition:
-            if reservation in self._reservations:
-                reservation.tokens = actual_tokens
-                self._condition.notify_all()
+                    delays = []
+                    if len(recent) >= rpm_limit:
+                        delays.append(recent[0]["started_at"] + 60 - now)
+                    if recent:
+                        delays.append(recent[-1]["started_at"] + 60 / rpm_limit - now)
+                    if tpm_limit is not None:
+                        used_tokens = sum(
+                            row["actual_tokens"]
+                            if row["actual_tokens"] is not None
+                            else row["reserved_tokens"]
+                            for row in recent
+                        )
+                        excess = used_tokens + reserved_tokens - tpm_limit
+                        if excess > 0:
+                            released_tokens = 0
+                            for row in recent:
+                                released_tokens += (
+                                    row["actual_tokens"]
+                                    if row["actual_tokens"] is not None
+                                    else row["reserved_tokens"]
+                                )
+                                if released_tokens >= excess:
+                                    delays.append(row["started_at"] + 60 - now)
+                                    break
+                    if len(active) >= parallel_limit:
+                        delays.append(min(row["lease_until"] for row in active) - now)
 
-    def release(self) -> None:
-        self._semaphore.release()
+                    delay = max((0.0, *delays))
+                    if delay <= 0:
+                        request_id = secrets.token_hex(16)
+                        reservation = _RateReservation(request_id, now, reserved_tokens)
+                        connection.execute(
+                            """INSERT INTO model_rate_reservations (
+                                id, account_hash, owner_id, started_at, lease_until,
+                                reserved_tokens, actual_tokens, requests_per_minute,
+                                tokens_per_minute, parallel_requests, finished_at
+                            ) VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, NULL)""",
+                            (
+                                request_id,
+                                self.account_hash,
+                                self.owner_id,
+                                now,
+                                now + self.lease_seconds,
+                                reserved_tokens,
+                                self.provider.max_requests_per_minute,
+                                self.provider.max_tokens_per_minute,
+                                self.provider.max_parallel_requests,
+                            ),
+                        )
+                    connection.execute("COMMIT")
+            except BaseException:
+                if connection.in_transaction:
+                    connection.execute("ROLLBACK")
+                raise
+            finally:
+                if close_connection:
+                    connection.close()
+
+            if reservation is not None:
+                return reservation, time.monotonic() - queued_at
+            time.sleep(min(max(delay, 0.01), 0.25))
+
+    def finish(self, reservation: _RateReservation, actual_tokens: int | None) -> None:
+        connection, close_connection = self._connection()
+        try:
+            with self._lock, connection:
+                connection.execute(
+                    "UPDATE model_rate_reservations SET actual_tokens=?, finished_at=? WHERE id=?",
+                    (actual_tokens, time.time(), reservation.id),
+                )
+        finally:
+            if close_connection:
+                connection.close()
+
+    def cancel(self, reservation: _RateReservation) -> None:
+        connection, close_connection = self._connection()
+        try:
+            with self._lock, connection:
+                connection.execute(
+                    "DELETE FROM model_rate_reservations WHERE id=?", (reservation.id,)
+                )
+        finally:
+            if close_connection:
+                connection.close()
+
+    def close(self) -> None:
+        if self._memory_connection is not None:
+            with self._lock:
+                self._memory_connection.close()
+                self._memory_connection = None
 
 
 class ModelGateway:
@@ -354,7 +503,12 @@ class ModelGateway:
         self.provider = provider
         self.budget = budget or RequestBudget(provider)
         self.client = make_client(provider, base_url)
-        self._gate = _ModelRequestGate(provider)
+        self._gate = _ModelRequestGate(
+            provider,
+            base_url or provider.base_url,
+            self.budget.rate_limit_database,
+            self.budget.rate_limit_owner,
+        )
 
     def complete(
         self,
@@ -364,13 +518,10 @@ class ModelGateway:
         json_mode: bool = False,
     ) -> tuple[str, CompletionUsage]:
         prompt_estimate = self.budget.estimate_prompt_tokens(messages)
-        reserved_tokens = (
-            prompt_estimate + self.budget.output_limit
-            if self.provider.max_tokens_per_minute is not None
-            else 0
-        )
+        reserved_tokens = prompt_estimate + self.budget.output_limit
         reservation, wait_seconds = self._gate.acquire(reserved_tokens)
         ticket: int | None = None
+        gate_finished = False
         started_at = time.perf_counter()
         try:
             ticket = self.budget.begin(messages, request_kind)
@@ -382,13 +533,12 @@ class ModelGateway:
             if json_mode:
                 options["response_format"] = {"type": "json_object"}
             response = self.client.chat.completions.create(**options)
-            usage = _usage(response)
-            actual_tokens = usage.total_tokens
-            if actual_tokens is not None:
-                self._gate.observe(reservation, actual_tokens)
+            request_usage = _usage(response)
+            self._gate.finish(reservation, request_usage.total_tokens)
+            gate_finished = True
             self.budget.complete(
                 ticket,
-                usage,
+                request_usage,
                 elapsed_seconds=time.perf_counter() - started_at,
                 rate_wait_seconds=wait_seconds,
             )
@@ -412,7 +562,7 @@ class ModelGateway:
                     "The model returned reasoning text instead of the result.",
                     422,
                 )
-            return content, self.budget.usage()
+            return content, request_usage
         except BaseException as exc:
             if ticket is not None:
                 self.budget.unresolved(
@@ -420,14 +570,23 @@ class ModelGateway:
                     elapsed_seconds=time.perf_counter() - started_at,
                     rate_wait_seconds=wait_seconds,
                 )
+            if not gate_finished:
+                try:
+                    if ticket is None:
+                        self._gate.cancel(reservation)
+                    else:
+                        self._gate.finish(reservation, None)
+                except Exception:
+                    pass
             if isinstance(exc, (ServiceError, KeyboardInterrupt, SystemExit)):
                 raise
             raise classify_provider_error(exc) from None
-        finally:
-            self._gate.release()
 
     def close(self) -> None:
-        self.client.close()
+        try:
+            self.client.close()
+        finally:
+            self._gate.close()
 
     def __enter__(self):
         return self
@@ -439,9 +598,17 @@ class ModelGateway:
 def _usage(response) -> CompletionUsage:
     usage = getattr(response, "usage", None)
     if not usage:
-        return CompletionUsage(None, None)
+        return CompletionUsage(None, None, "unknown", 1, 1)
+    prompt_tokens = getattr(usage, "prompt_tokens", None)
+    completion_tokens = getattr(usage, "completion_tokens", None)
+    complete = prompt_tokens is not None and completion_tokens is not None
+    partial = prompt_tokens is not None or completion_tokens is not None
     return CompletionUsage(
-        getattr(usage, "prompt_tokens", None), getattr(usage, "completion_tokens", None)
+        prompt_tokens,
+        completion_tokens,
+        "complete" if complete else "partial" if partial else "unknown",
+        1,
+        0 if complete else 1,
     )
 
 
@@ -476,7 +643,12 @@ def public_usage(provider: ProviderInput, usage: CompletionUsage) -> Usage:
     )
 
 
-def check_provider(provider: ProviderInput, base_url: str) -> tuple[CompletionUsage, str]:
+def check_provider(
+    provider: ProviderInput,
+    base_url: str,
+    rate_limit_database: str | None = None,
+    rate_limit_owner: str | None = None,
+) -> tuple[CompletionUsage, str]:
     source = "The result does not prove causality, and the evidence remains uncertain."
     marker = "SERVICE-CHECK-UNCERTAINTY"
     messages = [
@@ -490,7 +662,13 @@ def check_provider(provider: ProviderInput, base_url: str) -> tuple[CompletionUs
         },
         {"role": "user", "content": json.dumps({"source": source, "marker": marker})},
     ]
-    budget = RequestBudget(provider, request_limit=1, output_limit=256)
+    budget = RequestBudget(
+        provider,
+        request_limit=1,
+        output_limit=256,
+        rate_limit_database=rate_limit_database,
+        rate_limit_owner=rate_limit_owner,
+    )
     with ModelGateway(provider, budget, base_url) as gateway:
         response, usage = gateway.complete(messages, request_kind="provider_check", json_mode=True)
     try:
@@ -543,9 +721,19 @@ def _json_object(text: str) -> dict:
 
 
 def translate_title_abstract(
-    provider: ProviderInput, base_url: str, title: str, abstract: str
+    provider: ProviderInput,
+    base_url: str,
+    title: str,
+    abstract: str,
+    rate_limit_database: str | None = None,
+    rate_limit_owner: str | None = None,
 ) -> tuple[str, str, CompletionUsage]:
-    budget = RequestBudget(provider, request_limit=3)
+    budget = RequestBudget(
+        provider,
+        request_limit=3,
+        rate_limit_database=rate_limit_database,
+        rate_limit_owner=rate_limit_owner,
+    )
     with ModelGateway(provider, budget, base_url) as gateway:
         return _translate_title_abstract_with_gateway(gateway, title, abstract)
 
@@ -572,7 +760,7 @@ def _translate_title_abstract_with_gateway(
         },
         {"role": "user", "content": payload},
     ]
-    response, usage = gateway.complete(messages, request_kind="title_abstract")
+    response, _request_usage = gateway.complete(messages, request_kind="title_abstract")
     if len(response) > max(80000, (len(title) + len(abstract)) * 8):
         raise ServiceError(
             "MODEL_OUTPUT_TOO_LARGE",
@@ -608,7 +796,7 @@ def _translate_title_abstract_with_gateway(
                 ),
             },
         ]
-        repaired, repair_usage = gateway.complete(
+        repaired, _repair_usage = gateway.complete(
             repair_messages, request_kind="marker_repair", json_mode=True
         )
         parsed = _json_object(repaired)
@@ -616,7 +804,6 @@ def _translate_title_abstract_with_gateway(
         translated_abstract = restore(
             parsed["abstract"].strip(), abstract_tokens, protected_abstract
         )
-        usage = repair_usage
     fields = [
         ("title", title, protected_title, translated_title, title_tokens),
         ("abstract", abstract, protected_abstract, translated_abstract, abstract_tokens),
@@ -650,14 +837,13 @@ def _translate_title_abstract_with_gateway(
                     ),
                 },
             ]
-            repaired, repair_usage = gateway.complete(
+            repaired, _repair_usage = gateway.complete(
                 repair_messages, request_kind="title_abstract_repair"
             )
             repaired = restore(repaired.strip(), markers, protected_source)
             _validate_translation_field(source, repaired, field)
             repaired_values[field] = repaired
-            usage = repair_usage
             repaired_field = True
     translated_title = repaired_values.get("title", translated_title)
     translated_abstract = repaired_values.get("abstract", translated_abstract)
-    return translated_title, translated_abstract, usage
+    return translated_title, translated_abstract, gateway.budget.usage()

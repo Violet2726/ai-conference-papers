@@ -2,6 +2,7 @@ import json
 import re
 import secrets
 import shutil
+import unicodedata
 from collections import Counter
 from pathlib import Path
 
@@ -169,6 +170,69 @@ def _restore_babeldoc_placeholders(output: str, placeholders: object) -> str:
     return output
 
 
+def _term_extraction_source(user_prompt: str) -> str:
+    marker = re.search(r"(?im)^\s*(?:Input Text|Source Text|Text to Analyze)\s*:\s*", user_prompt)
+    if marker is None:
+        return ""
+    remainder = user_prompt[marker.end() :]
+    opening = re.match(r"\s*`{3,4}[^\r\n]*\r?\n", remainder)
+    if opening:
+        content = remainder[opening.end() :]
+        closing = re.search(r"\r?\n\s*`{3,4}\s*(?:\r?\n|$)", content)
+        if closing:
+            return content[: closing.start()].strip()
+    ending = re.search(r"(?im)^\s*(?:Return JSON|Output Format)\b", remainder)
+    return remainder[: ending.start()].strip() if ending else remainder.strip()
+
+
+def _normalize_term_text(value: str) -> str:
+    return re.sub(r"\s+", " ", unicodedata.normalize("NFKC", value)).strip().casefold()
+
+
+def _term_occurs(source: str, term: str) -> bool:
+    normalized_source = _normalize_term_text(source)
+    normalized_term = _normalize_term_text(term)
+    if re.search(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]", normalized_term):
+        return normalized_term in normalized_source
+    return bool(
+        normalized_source
+        and normalized_term
+        and re.search(rf"(?<!\w){re.escape(normalized_term)}(?!\w)", normalized_source)
+    )
+
+
+def _supported_terms(candidates: list[dict], source: str) -> list[dict[str, str]]:
+    accepted: dict[str, dict[str, str]] = {}
+    conflicts: set[str] = set()
+    for candidate in candidates[:200]:
+        src = re.sub(r"\s+", " ", candidate["src"]).strip()
+        tgt = re.sub(r"\s+", " ", candidate["tgt"]).strip()
+        key = _normalize_term_text(src)
+        if (
+            not key
+            or len(src) > 160
+            or len(tgt) > 240
+            or not _term_occurs(source, src)
+            or _is_legal_notice(src)
+            or is_author_line(src)
+            or is_affiliation_line(src)
+            or is_code_fragment(src)
+            or _MARKER_PATTERN.search(src)
+            or _MARKER_PATTERN.search(tgt)
+            or has_unwanted_translation_prefix(tgt, src)
+            or _is_refusal(tgt, src)
+        ):
+            continue
+        previous = accepted.get(key)
+        if previous is not None and _normalize_term_text(previous["tgt"]) != _normalize_term_text(
+            tgt
+        ):
+            conflicts.add(key)
+            continue
+        accepted.setdefault(key, {"src": src, "tgt": tgt})
+    return [term for key, term in accepted.items() if key not in conflicts]
+
+
 def _is_legal_notice(text: str) -> bool:
     plain = re.sub(r"<[^>]*>|\{\s*v\s*\d+\s*\}", " ", text)
     plain = _MARKER_PATTERN.sub(" ", plain)
@@ -306,15 +370,44 @@ def _tracking_layout(paragraph: dict, trackers: list[dict]) -> tuple[str, bool]:
     return "", False
 
 
+def _han_sequence(text: str) -> str:
+    normalized = unicodedata.normalize("NFKC", text)
+    return "".join(re.findall(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]", normalized))
+
+
+def _han_bigram_coverage(expected: str, actual: str) -> float:
+    if not expected:
+        return 1.0
+    if len(expected) == 1:
+        return 1.0 if expected in actual else 0.0
+    expected_ngrams = Counter(expected[index : index + 2] for index in range(len(expected) - 1))
+    actual_ngrams = Counter(actual[index : index + 2] for index in range(len(actual) - 1))
+    matched = sum(min(count, actual_ngrams[gram]) for gram, count in expected_ngrams.items())
+    return matched / sum(expected_ngrams.values())
+
+
 def inspect_translation_tracking(
     work_dir: Path,
     *,
     required: bool,
     expected_pages: int | None = None,
     term_required: bool = True,
+    final_translation_pages: dict[str, list[str]] | None = None,
 ) -> tuple[dict[str, object], list[str], str | None]:
-    translation_files = list(work_dir.rglob("translate_tracking.json"))
-    term_files = list(work_dir.rglob("term_extractor_tracking.json"))
+    def tracking_order(path: Path) -> tuple:
+        values = []
+        for part in path.relative_to(work_dir).parts:
+            match = re.fullmatch(r"part-(\d+)", part)
+            if match:
+                values.append((0, int(match.group(1))))
+            elif part.isdecimal():
+                values.append((0, int(part)))
+            else:
+                values.append((1, part.casefold()))
+        return tuple(values)
+
+    translation_files = sorted(work_dir.rglob("translate_tracking.json"), key=tracking_order)
+    term_files = sorted(work_dir.rglob("term_extractor_tracking.json"), key=tracking_order)
     if not translation_files:
         if required:
             return {}, ["translation_tracking_unavailable"], "TRANSLATION_TRACKING_MISSING"
@@ -335,6 +428,57 @@ def inspect_translation_tracking(
         metrics = {"tracked_pages": tracked_pages, "expected_pages": expected_pages}
         return metrics, ["translation_tracking_incomplete"], "TRANSLATION_TRACKING_INCOMPLETE"
 
+    term_incomplete = term_required and not term_files
+    terms_by_source: dict[str, dict[str, str]] = {}
+    term_conflicts: set[str] = set()
+    if term_required:
+        for path in term_files:
+            try:
+                value = json.loads(path.read_text(encoding="utf-8"))
+                if not isinstance(value, dict) or not isinstance(value.get("page"), list):
+                    raise ValueError
+                for page in value["page"]:
+                    if not isinstance(page, dict) or not isinstance(page.get("paragraph"), list):
+                        raise ValueError
+                    for paragraph in page["paragraph"]:
+                        if not isinstance(paragraph, dict):
+                            raise ValueError
+                        raw_output = paragraph.get("output")
+                        if raw_output is None:
+                            if paragraph.get("input"):
+                                term_incomplete = True
+                            continue
+                        parsed_terms = (
+                            json.loads(raw_output) if isinstance(raw_output, str) else raw_output
+                        )
+                        if not isinstance(parsed_terms, list):
+                            term_incomplete = True
+                            continue
+                        for term in parsed_terms:
+                            if (
+                                not isinstance(term, dict)
+                                or set(term) != {"src", "tgt"}
+                                or not isinstance(term.get("src"), str)
+                                or not isinstance(term.get("tgt"), str)
+                                or not term["src"].strip()
+                                or not term["tgt"].strip()
+                            ):
+                                term_incomplete = True
+                                continue
+                            key = _normalize_term_text(term["src"])
+                            previous = terms_by_source.get(key)
+                            if previous and _normalize_term_text(
+                                previous["tgt"]
+                            ) != _normalize_term_text(term["tgt"]):
+                                term_conflicts.add(key)
+                                continue
+                            terms_by_source.setdefault(
+                                key,
+                                {"src": term["src"].strip(), "tgt": term["tgt"].strip()},
+                            )
+            except (OSError, UnicodeError, json.JSONDecodeError, ValueError):
+                term_incomplete = True
+
     translator_errors = 0
     error_categories: set[str] = set()
     error_counts: Counter[str] = Counter()
@@ -345,6 +489,10 @@ def inspect_translation_tracking(
     fallback_reason_counts: Counter[str] = Counter()
     warning_count = 0
     untranslated_pages: list[int] = []
+    translatable_pages: list[int] = []
+    translated_han_by_page: list[str] = []
+    term_application_errors = 0
+    term_application_error_pages: set[int] = set()
     absolute_page = 0
 
     for translation in translations:
@@ -358,6 +506,8 @@ def inspect_translation_tracking(
                 if section == "page":
                     absolute_page += 1
                     page_untranslated = False
+                    page_requires_translation = False
+                    page_translated_han = []
                 else:
                     page_untranslated = False
                 for paragraph_index, paragraph in enumerate(group["paragraph"]):
@@ -382,6 +532,9 @@ def inspect_translation_tracking(
                     )
                     needs_translation = forced_title_fragment or _should_translate(source, label)
                     if needs_translation:
+                        if section == "page":
+                            page_requires_translation = True
+                            page_translated_han.append(_han_sequence(checked_output))
                         try:
                             _validate_paragraph(
                                 source,
@@ -417,6 +570,18 @@ def inspect_translation_tracking(
                             )
                         if not _has_han(checked_output):
                             page_untranslated = True
+                        source_without_protected_spans, _protected = protect(
+                            source, secrets.token_hex(4)
+                        )
+                        source_without_protected_spans = _MARKER_PATTERN.sub(
+                            " ", source_without_protected_spans
+                        )
+                        for term in terms_by_source.values():
+                            if _term_occurs(source_without_protected_spans, term["src"]):
+                                if not _term_occurs(checked_output, term["tgt"]):
+                                    term_application_errors += 1
+                                    if section == "page":
+                                        term_application_error_pages.add(absolute_page)
 
                     for tracker in trackers:
                         if tracker.get("has_error") or tracker.get("error_message"):
@@ -444,8 +609,12 @@ def inspect_translation_tracking(
                             fallback_reason_counts[
                                 _tracker_error_category(message) if message else "unspecified"
                             ] += 1
-                if section == "page" and page_untranslated:
-                    untranslated_pages.append(absolute_page)
+                if section == "page":
+                    translated_han_by_page.append("".join(page_translated_han))
+                    if page_requires_translation:
+                        translatable_pages.append(absolute_page)
+                    if page_untranslated:
+                        untranslated_pages.append(absolute_page)
 
     if placeholder_errors:
         return (
@@ -458,23 +627,56 @@ def inspect_translation_tracking(
             "PROTECTED_CONTENT_MISMATCH",
         )
 
-    term_incomplete = term_required and not term_files
-    if term_required:
-        for path in term_files:
-            try:
-                terms = json.loads(path.read_text(encoding="utf-8"))
-                if not isinstance(terms, dict) or not isinstance(terms.get("page"), list):
-                    raise ValueError
-                for page in terms["page"]:
-                    if not isinstance(page, dict) or not isinstance(page.get("paragraph"), list):
-                        raise ValueError
-                    for paragraph in page["paragraph"]:
-                        if not isinstance(paragraph, dict):
-                            raise ValueError
-                        if paragraph.get("input") and paragraph.get("output") is None:
-                            term_incomplete = True
-            except (OSError, UnicodeError, json.JSONDecodeError, ValueError):
-                term_incomplete = True
+    if term_conflicts or term_application_errors:
+        return (
+            {
+                "tracked_pages": tracked_pages,
+                "expected_pages": expected_pages,
+                "term_extraction_conflicts": len(term_conflicts),
+                "term_application_errors": term_application_errors,
+                "term_application_error_pages": sorted(term_application_error_pages),
+            },
+            ["term_consistency_failed"],
+            "TRANSLATION_COVERAGE_FAILED",
+        )
+
+    final_pdf_translation_coverage = {}
+    if final_translation_pages is not None:
+        for kind, pages in final_translation_pages.items():
+            if len(pages) != tracked_pages:
+                return (
+                    {
+                        "tracked_pages": tracked_pages,
+                        "final_pdf_pages": len(pages),
+                        "expected_pages": expected_pages,
+                        "final_pdf_kind": kind,
+                    },
+                    ["translation_final_pdf_page_map_failed"],
+                    "OUTPUT_COVERAGE_FAILED",
+                )
+            page_coverage = []
+            for page_number in translatable_pages:
+                expected_han = translated_han_by_page[page_number - 1]
+                actual_han = _han_sequence(pages[page_number - 1])
+                coverage = _han_bigram_coverage(expected_han, actual_han)
+                page_coverage.append(
+                    {"page": page_number, "han_bigram_coverage": round(coverage, 4)}
+                )
+                if expected_han and coverage < 0.8:
+                    return (
+                        {
+                            "tracked_pages": tracked_pages,
+                            "expected_pages": expected_pages,
+                            "final_pdf_kind": kind,
+                            "failed_page": page_number,
+                            "expected_han_characters": len(expected_han),
+                            "final_han_characters": len(actual_han),
+                            "han_bigram_coverage": round(coverage, 4),
+                        },
+                        ["translation_final_pdf_content_incomplete"],
+                        "OUTPUT_TRANSLATION_MISSING",
+                    )
+            final_pdf_translation_coverage[kind] = page_coverage
 
     flags = []
     if untranslated_pages:
@@ -496,7 +698,12 @@ def inspect_translation_tracking(
             "translation_warnings": warning_count,
             "tracked_pages": tracked_pages,
             "expected_pages": expected_pages,
+            "translatable_pages": translatable_pages,
+            "translated_han_characters_by_page": [len(text) for text in translated_han_by_page],
+            "final_pdf_translation_coverage": final_pdf_translation_coverage,
             "term_extraction_incomplete": term_incomplete,
+            "accepted_glossary_terms": len(terms_by_source),
+            "term_application_errors": term_application_errors,
             "term_extraction_status": (
                 "skipped_for_page_range"
                 if not term_required
@@ -834,7 +1041,16 @@ class BoundedOpenAITranslator(OpenAITranslator):
                 raise ServiceError(
                     "MODEL_OUTPUT_INVALID", "The term extractor returned the wrong JSON array.", 422
                 )
-            return json.dumps(parsed, ensure_ascii=False, separators=(",", ":"))
+            source_text = _term_extraction_source(user_prompt)
+            if not source_text:
+                raise ServiceError(
+                    "MODEL_OUTPUT_INVALID",
+                    "BabelDOC's term request did not expose the source text for evidence checks.",
+                    422,
+                )
+            return json.dumps(
+                _supported_terms(parsed, source_text), ensure_ascii=False, separators=(",", ":")
+            )
 
         prompt_parts = _split_babeldoc_prompt(text)
         if prompt_parts is None:
@@ -890,7 +1106,7 @@ class TrackingTranslationConfig(TranslationConfig):
         part_dir = self._part_working_dirs.get(part_index)
         if part_dir and part_dir.exists():
             for name in ("translate_tracking.json", "term_extractor_tracking.json"):
-                for index, tracking_file in enumerate(part_dir.rglob(name)):
+                for index, tracking_file in enumerate(sorted(part_dir.rglob(name))):
                     destination = (
                         self._scisvc_tracking_root
                         / "scisvc-tracking"

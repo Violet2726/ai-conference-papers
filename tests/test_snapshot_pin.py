@@ -62,6 +62,18 @@ def test_settings_defaults_read_the_versioned_snapshot(monkeypatch):
     assert settings.paper_manifest_sha256 == snapshot["manifest_sha256"]
 
 
+def test_snapshot_environment_overrides_must_be_supplied_as_a_pair(monkeypatch):
+    monkeypatch.delenv("PAPER_MANIFEST_SHA256", raising=False)
+    monkeypatch.setenv("PAPER_SNAPSHOT_REF", "b" * 40)
+    with pytest.raises(ValueError, match="must be set together"):
+        Settings(_env_file=None)
+
+    monkeypatch.delenv("PAPER_SNAPSHOT_REF", raising=False)
+    monkeypatch.setenv("PAPER_MANIFEST_SHA256", "d" * 64)
+    with pytest.raises(ValueError, match="must be set together"):
+        Settings(_env_file=None)
+
+
 def test_main_snapshot_uses_one_commit_and_hashes_exact_manifest_bytes():
     revision = "b" * 40
     manifest = json.dumps(

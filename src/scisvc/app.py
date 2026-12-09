@@ -10,7 +10,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Annotated
 from urllib.parse import unquote
-from uuid import UUID, uuid4
+from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
 import httpx
 from fastapi import Depends, FastAPI, Request, Response
@@ -185,7 +185,13 @@ def create_app(
         allow_origins=config.cors_origin_list,
         allow_credentials=False,
         allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
-        allow_headers=["Authorization", "Content-Type", "X-Filename"],
+        allow_headers=[
+            "Authorization",
+            "Content-Type",
+            "X-Filename",
+            "X-Upload-Idempotency-Key",
+        ],
+        allow_private_network=True,
         max_age=600,
     )
 
@@ -353,6 +359,10 @@ def create_app(
             engine={"name": "BabelDOC", "version": engine_version, "isolated_per_task": True},
         )
 
+    @app.get("/v1/session", tags=["service"])
+    async def session(client: ClientDependency):
+        return {"client_id": client["id"], "label": client["label"]}
+
     @app.post(
         "/v1/providers/check",
         response_model=ProviderCheckResponse,
@@ -364,7 +374,9 @@ def create_app(
         base_url = await validate_provider_url(body.provider.base_url, config)
         started = time.perf_counter()
         async with provider_semaphore:
-            usage, _translated = await asyncio.to_thread(check_provider, body.provider, base_url)
+            usage, _translated = await asyncio.to_thread(
+                check_provider, body.provider, base_url, str(config.database_path)
+            )
         return ProviderCheckResponse(
             ok=True,
             protocol=body.provider.protocol,
@@ -382,7 +394,12 @@ def create_app(
         base_url = await validate_provider_url(body.provider.base_url, config)
         async with provider_semaphore:
             title, abstract, usage = await asyncio.to_thread(
-                translate_title_abstract, body.provider, base_url, body.title, body.abstract
+                translate_title_abstract,
+                body.provider,
+                base_url,
+                body.title,
+                body.abstract,
+                str(config.database_path),
             )
         return TextTranslationResponse(
             title=title,
@@ -398,7 +415,9 @@ def create_app(
             ],
         )
 
-    async def store_upload(request: Request, client_id: str, byte_limit: int) -> UploadResponse:
+    async def receive_pdf(
+        request: Request, destination: Path | None, byte_limit: int
+    ) -> tuple[str, int]:
         content_length = request.headers.get("content-length")
         if content_length:
             try:
@@ -416,44 +435,80 @@ def create_app(
                     "UPLOAD_QUOTA_EXCEEDED", "The client's pending upload quota is full.", 429
                 )
 
-        upload_id = str(uuid4())
-        manager.add_upload_staging(upload_id)
-        upload_dir = config.upload_root / upload_id
-        destination = upload_dir / "source.pdf"
         digest = hashlib.sha256()
         size = 0
         prefix = bytearray()
+        output = destination.open("wb") if destination is not None else None
+        try:
+            async for chunk in request.stream():
+                if not chunk:
+                    continue
+                size += len(chunk)
+                if size > config.max_pdf_bytes:
+                    raise ServiceError(
+                        "PDF_TOO_LARGE", "The PDF exceeds the configured upload limit.", 413
+                    )
+                if size > byte_limit:
+                    raise ServiceError(
+                        "UPLOAD_QUOTA_EXCEEDED",
+                        "The client's pending upload quota is full.",
+                        429,
+                    )
+                if len(prefix) < 8:
+                    prefix.extend(chunk[: 8 - len(prefix)])
+                digest.update(chunk)
+                if output is not None:
+                    output.write(chunk)
+        finally:
+            if output is not None:
+                output.close()
+        if size < 8 or not bytes(prefix).startswith(b"%PDF-"):
+            raise ServiceError("INVALID_PDF", "The uploaded file does not have a PDF header.", 422)
+        return digest.hexdigest(), size
+
+    async def verify_repeated_upload(
+        request: Request, upload_id: str, existing: dict
+    ) -> UploadResponse:
+        if existing["expires_at"] <= datetime.now(UTC).isoformat(timespec="seconds"):
+            raise ServiceError("UPLOAD_EXPIRED", "The retained upload has expired.", 410)
+        source_path = config.upload_root / upload_id / "source.pdf"
+        if not source_path.is_file():
+            raise ServiceError(
+                "UPLOAD_NOT_FOUND", "The retained upload source is unavailable.", 404
+            )
+        digest, size = await receive_pdf(request, None, config.max_pdf_bytes)
+        if digest != existing["sha256"] or size != existing["bytes"]:
+            raise ServiceError(
+                "UPLOAD_IDEMPOTENCY_MISMATCH",
+                "This upload retry key was already used for different PDF bytes.",
+                409,
+            )
+        return UploadResponse(
+            upload_id=UUID(upload_id),
+            file_name=existing["file_name"],
+            sha256=existing["sha256"],
+            bytes=existing["bytes"],
+            expires_at=existing["expires_at"],
+        )
+
+    async def store_upload(
+        request: Request, client_id: str, upload_id: str, byte_limit: int
+    ) -> UploadResponse:
+        if not manager.add_upload_staging(upload_id):
+            raise ServiceError(
+                "UPLOAD_IN_PROGRESS", "An upload with this retry key is already in progress.", 409
+            )
+        upload_dir = config.upload_root / upload_id
+        destination = upload_dir / "source.pdf"
         try:
             manager.ensure_private_directory(upload_dir, exist_ok=False)
-            with destination.open("wb") as output:
-                async for chunk in request.stream():
-                    if not chunk:
-                        continue
-                    size += len(chunk)
-                    if size > config.max_pdf_bytes:
-                        raise ServiceError(
-                            "PDF_TOO_LARGE", "The PDF exceeds the configured upload limit.", 413
-                        )
-                    if size > byte_limit:
-                        raise ServiceError(
-                            "UPLOAD_QUOTA_EXCEEDED",
-                            "The client's pending upload quota is full.",
-                            429,
-                        )
-                    if len(prefix) < 8:
-                        prefix.extend(chunk[: 8 - len(prefix)])
-                    digest.update(chunk)
-                    output.write(chunk)
-            if size < 8 or not bytes(prefix).startswith(b"%PDF-"):
-                raise ServiceError(
-                    "INVALID_PDF", "The uploaded file does not have a PDF header.", 422
-                )
+            digest, size = await receive_pdf(request, destination, byte_limit)
             file_name = _sanitize_filename(request.headers.get("x-filename"))
             now = datetime.now(UTC)
             expires = (now + timedelta(hours=config.upload_retention_hours)).isoformat(
                 timespec="seconds"
             )
-            database.add_upload(upload_id, client_id, file_name, digest.hexdigest(), size, expires)
+            database.add_upload(upload_id, client_id, file_name, digest, size, expires)
         except BaseException:
             manager._remove_tree(upload_dir)
             raise
@@ -462,7 +517,7 @@ def create_app(
         return UploadResponse(
             upload_id=UUID(upload_id),
             file_name=file_name,
-            sha256=digest.hexdigest(),
+            sha256=digest,
             bytes=size,
             expires_at=expires,
         )
@@ -472,10 +527,18 @@ def create_app(
         response_model=UploadResponse,
         tags=["sources"],
         openapi_extra={
+            "parameters": [
+                {
+                    "name": "X-Upload-Idempotency-Key",
+                    "in": "header",
+                    "required": True,
+                    "schema": {"type": "string", "format": "uuid"},
+                }
+            ],
             "requestBody": {
                 "required": True,
                 "content": {"application/pdf": {"schema": {"type": "string", "format": "binary"}}},
-            }
+            },
         },
     )
     async def upload_pdf(request: Request, client: ClientDependency):
@@ -486,10 +549,22 @@ def create_app(
             raise ServiceError(
                 "UNSUPPORTED_MEDIA_TYPE", "Upload the source as application/pdf.", 415
             )
+        try:
+            upload_key = UUID(request.headers.get("x-upload-idempotency-key", ""))
+        except (ValueError, TypeError):
+            raise ServiceError(
+                "INVALID_UPLOAD_IDEMPOTENCY_KEY",
+                "Send a UUID in X-Upload-Idempotency-Key and reuse it when retrying this upload.",
+                400,
+            ) from None
+        upload_id = str(uuid5(NAMESPACE_URL, f"{client['id']}:{upload_key}"))
         async with upload_semaphore:
             async with upload_lock_guard:
                 client_lock = upload_locks.setdefault(client["id"], asyncio.Lock())
             async with client_lock:
+                existing = database.get_upload(client["id"], upload_id)
+                if existing is not None:
+                    return await verify_repeated_upload(request, upload_id, existing)
                 count, client_bytes = database.upload_usage(client["id"])
                 if count >= config.max_pending_uploads_per_client:
                     raise ServiceError(
@@ -524,7 +599,7 @@ def create_app(
                     )
                 await manager.reserve_upload_bytes(client["id"], byte_limit)
                 try:
-                    return await store_upload(request, client["id"], byte_limit)
+                    return await store_upload(request, client["id"], upload_id, byte_limit)
                 finally:
                     await manager.release_upload_bytes(client["id"], byte_limit)
 
@@ -651,6 +726,10 @@ def create_app(
                 manager._remove_tree(config.upload_root / str(body.source.upload_id))
             await manager.release_admission(admission)
         return _task_response(task)
+
+    @app.get("/v1/translations", response_model=list[TaskResponse], tags=["translations"])
+    async def recent_translations(client: ClientDependency, limit: int = 20):
+        return [_task_response(task) for task in database.recent_jobs(client["id"], limit)]
 
     @app.get("/v1/translations/{job_id}", response_model=TaskResponse, tags=["translations"])
     async def get_translation(job_id: UUID, client: ClientDependency):

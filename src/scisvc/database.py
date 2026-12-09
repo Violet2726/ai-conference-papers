@@ -58,6 +58,26 @@ CREATE INDEX IF NOT EXISTS jobs_expiry ON jobs(expires_at);
 CREATE INDEX IF NOT EXISTS uploads_expiry ON uploads(expires_at);
 """
 
+MODEL_RATE_SCHEMA = """
+CREATE TABLE IF NOT EXISTS model_rate_reservations (
+    id TEXT PRIMARY KEY,
+    account_hash TEXT NOT NULL,
+    owner_id TEXT NOT NULL,
+    started_at REAL NOT NULL,
+    lease_until REAL NOT NULL,
+    reserved_tokens INTEGER NOT NULL,
+    actual_tokens INTEGER,
+    requests_per_minute INTEGER NOT NULL,
+    tokens_per_minute INTEGER,
+    parallel_requests INTEGER NOT NULL,
+    finished_at REAL
+);
+CREATE INDEX IF NOT EXISTS model_rate_account_start
+    ON model_rate_reservations(account_hash, started_at);
+CREATE INDEX IF NOT EXISTS model_rate_owner_active
+    ON model_rate_reservations(owner_id, finished_at);
+"""
+
 
 def now_iso() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
@@ -91,6 +111,24 @@ class Database:
         with self.connect() as conn:
             conn.execute("PRAGMA journal_mode=WAL")
             conn.executescript(SCHEMA)
+            conn.executescript(MODEL_RATE_SCHEMA)
+
+    def finish_abandoned_model_requests(self, owner_id: str) -> None:
+        with self.connect() as conn:
+            conn.execute(
+                "UPDATE model_rate_reservations SET finished_at=? "
+                "WHERE owner_id=? AND finished_at IS NULL",
+                (datetime.now(UTC).timestamp(), owner_id),
+            )
+
+    def prune_model_rate_reservations(self) -> None:
+        now = datetime.now(UTC).timestamp()
+        with self.connect() as conn:
+            conn.execute(
+                "DELETE FROM model_rate_reservations "
+                "WHERE started_at<=? AND (finished_at IS NOT NULL OR lease_until<=?)",
+                (now - 60, now),
+            )
 
     def create_client(self, client_id: str, label: str, token_hash: str) -> None:
         with self.connect() as conn:
@@ -209,6 +247,15 @@ class Database:
                 "SELECT * FROM jobs WHERE client_id=? AND id=?", (client_id, job_id)
             ).fetchone()
         return _row(row)
+
+    def recent_jobs(self, client_id: str, limit: int = 20) -> list[dict[str, Any]]:
+        safe_limit = max(1, min(int(limit), 50))
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM jobs WHERE client_id=? ORDER BY created_at DESC LIMIT ?",
+                (client_id, safe_limit),
+            ).fetchall()
+        return [_row(row) for row in rows if row is not None]
 
     def get_job_any_owner(self, job_id: str) -> dict[str, Any] | None:
         with self.connect() as conn:

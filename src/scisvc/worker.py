@@ -2,9 +2,12 @@ import asyncio
 import json
 import logging
 import os
+import re
 import sys
 import threading
 import time
+import unicodedata
+from collections import Counter
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -15,6 +18,7 @@ from scisvc.babeldoc_adapter import (
     ACADEMIC_TRANSLATION_PROMPT,
     BoundedOpenAITranslator,
     TrackingTranslationConfig,
+    _han_sequence,
     inspect_translation_tracking,
 )
 from scisvc.errors import classify_engine_error
@@ -72,13 +76,49 @@ def within(parent: Path, child: Path) -> bool:
         return False
 
 
+def _pdf_word_tokens(text: str) -> list[str]:
+    return [
+        unicodedata.normalize("NFKC", token).casefold()
+        for token in re.findall(r"[^\W_]+", text, flags=re.UNICODE)
+    ]
+
+
+def _token_coverage(expected: str, actual: str) -> float:
+    expected_tokens = Counter(_pdf_word_tokens(expected))
+    total = sum(expected_tokens.values())
+    if total == 0:
+        return 1.0
+    actual_tokens = Counter(_pdf_word_tokens(actual))
+    matched = sum(min(count, actual_tokens[token]) for token, count in expected_tokens.items())
+    return matched / total
+
+
+def _embedded_cjk_fonts(document) -> list[str]:
+    names = set()
+    inspected: set[int] = set()
+    cjk_font = re.compile(r"source.?han|noto.*(?:cjk|sc)|cjk|chinese|simsun|simhei|ming", re.I)
+    for page in document:
+        for font in page.get_fonts(full=True):
+            xref, extension, _kind, basefont = font[:4]
+            if xref in inspected or not cjk_font.search(str(basefont)):
+                continue
+            inspected.add(xref)
+            try:
+                _name, embedded_extension, _font_type, data = document.extract_font(xref)
+            except Exception:
+                continue
+            if data and embedded_extension.lower() in {"ttf", "otf", "cff"}:
+                names.add(str(basefont))
+    return sorted(names)
+
+
 def restore_source_links(
     source_path: Path,
     artifacts: dict[str, Path],
     *,
     first_source_page: int,
 ) -> dict[str, dict[str, int]]:
-    """Recreate HTTP(S) links over matching visible URL text after PDF reconstruction."""
+    """Restore external links only when a source anchor has one unambiguous target."""
     import pymupdf
 
     result = {}
@@ -89,6 +129,7 @@ def restore_source_links(
                 "restored_links": 0,
                 "internal_links_not_restored": 0,
                 "unmatched_links": 0,
+                "conflicting_links": 0,
                 "skipped_links": 0,
             }
             temporary = artifact_path.with_name(f".{artifact_path.name}.links.partial.pdf")
@@ -99,6 +140,13 @@ def restore_source_links(
                     if target_index < 0 or target_index >= translated.page_count:
                         continue
                     target_page = translated[target_index]
+                    target_rect = target_page.rect
+                    source_rect = source_page.rect
+                    scale_x = target_rect.width / max(1.0, source_rect.width)
+                    scale_y = target_rect.height / max(1.0, source_rect.height)
+                    search_cache: dict[str, list] = {}
+                    entries = []
+                    existing_links = target_page.get_links()
                     for link in source_page.get_links():
                         metrics["source_links"] += 1
                         uri = link.get("uri")
@@ -119,33 +167,96 @@ def restore_source_links(
                                 metrics["internal_links_not_restored"] += 1
                             metrics["skipped_links"] += 1
                             continue
-                        if any(existing.get("uri") == uri for existing in target_page.get_links()):
-                            metrics["restored_links"] += 1
-                            continue
                         try:
-                            source_visible = source_page.get_textbox(link["from"]).strip()
+                            source_link_rect = pymupdf.Rect(link["from"])
+                            source_visible = re.sub(
+                                r"\s+", " ", source_page.get_textbox(source_link_rect)
+                            ).strip()
                         except (KeyError, TypeError, ValueError):
+                            source_link_rect = pymupdf.Rect(0, 0, 0, 0)
                             source_visible = ""
-                        candidates = [
-                            uri,
-                            uri.removeprefix("https://").removeprefix("http://"),
-                            source_visible,
-                            source_visible.rstrip(".,;:)]}"),
+                        matches = [
+                            pymupdf.Rect(existing["from"])
+                            for existing in existing_links
+                            if existing.get("uri") == uri and existing.get("from") is not None
                         ]
-                        matches = []
-                        for candidate in dict.fromkeys(
-                            value.strip() for value in candidates if value
-                        ):
-                            matches = target_page.search_for(candidate)
-                            if matches:
-                                break
+                        if source_visible:
+                            for candidate in dict.fromkeys(
+                                (source_visible, source_visible.rstrip(".,;:)]}"))
+                            ):
+                                if not candidate:
+                                    continue
+                                if candidate not in search_cache:
+                                    search_cache[candidate] = target_page.search_for(candidate)
+                                matches.extend(search_cache[candidate])
+                                if matches:
+                                    break
+                        unique_matches = {}
+                        for match in matches:
+                            rect_key = tuple(round(value, 2) for value in match)
+                            unique_matches.setdefault(rect_key, pymupdf.Rect(rect_key))
+                        matches = list(unique_matches.values())
                         if not matches:
                             metrics["unmatched_links"] += 1
                             continue
-                        for rect in matches:
-                            target_page.insert_link(
-                                {"kind": pymupdf.LINK_URI, "from": rect, "uri": uri}
-                            )
+                        entries.append(
+                            {"uri": uri, "source_rect": source_link_rect, "matches": matches}
+                        )
+
+                    # Assign target occurrences one-to-one. This keeps equal
+                    # anchor text at separate source positions tied to the
+                    # closest corresponding occurrence in the reconstructed
+                    # layout, and leaves genuinely ambiguous links unlinked.
+                    candidates = []
+                    for entry_index, entry in enumerate(entries):
+                        rects = {
+                            tuple(round(value, 2) for value in match) for match in entry["matches"]
+                        }
+                        source_anchor = entry["source_rect"]
+                        source_x = (source_anchor.x0 + source_anchor.x1) * scale_x / 2
+                        source_y = (source_anchor.y0 + source_anchor.y1) * scale_y / 2
+                        for rect_key in rects:
+                            match = pymupdf.Rect(rect_key)
+                            target_x = (match.x0 + match.x1) / 2
+                            target_y = (match.y0 + match.y1) / 2
+                            distance = (source_x - target_x) ** 2 + (source_y - target_y) ** 2
+                            candidates.append((distance, entry_index, rect_key, match))
+                    assigned_entries: set[int] = set()
+                    assigned_rects: set[tuple[float, float, float, float]] = set()
+                    assignments = []
+                    for _distance, entry_index, rect_key, match in sorted(candidates):
+                        if entry_index in assigned_entries or rect_key in assigned_rects:
+                            continue
+                        assigned_entries.add(entry_index)
+                        assigned_rects.add(rect_key)
+                        assignments.append((entries[entry_index], match))
+                    metrics["unmatched_links"] += len(entries) - len(assigned_entries)
+
+                    for entry, match in assignments:
+                        match_area = max(1.0, match.width * match.height)
+                        overlapping = []
+                        for existing in existing_links:
+                            try:
+                                existing_rect = pymupdf.Rect(existing["from"])
+                                overlap = existing_rect & match
+                                overlap_area = max(0.0, overlap.width) * max(0.0, overlap.height)
+                                if overlap_area / match_area >= 0.5:
+                                    overlapping.append(existing)
+                            except (KeyError, TypeError, ValueError):
+                                continue
+                        if overlapping:
+                            if any(existing.get("uri") == entry["uri"] for existing in overlapping):
+                                metrics["restored_links"] += 1
+                            else:
+                                metrics["conflicting_links"] += 1
+                                metrics["skipped_links"] += 1
+                            continue
+                        target_page.insert_link(
+                            {"kind": pymupdf.LINK_URI, "from": match, "uri": entry["uri"]}
+                        )
+                        existing_links.append(
+                            {"kind": pymupdf.LINK_URI, "from": match, "uri": entry["uri"]}
+                        )
                         metrics["restored_links"] += 1
                         changed = True
                 if changed:
@@ -224,7 +335,12 @@ async def run(payload: dict) -> int:
                 }
             )
 
-        budget = RequestBudget(provider, on_update=report_usage)
+        budget = RequestBudget(
+            provider,
+            on_update=report_usage,
+            rate_limit_database=payload.get("rate_limit_database"),
+            rate_limit_owner=payload.get("rate_limit_owner"),
+        )
         translator = BoundedOpenAITranslator(provider, lang_in, lang_out, budget)
 
     import cv2
@@ -337,7 +453,9 @@ async def run(payload: dict) -> int:
         first_source_page=(int(payload["start_page"]) - 1 if payload.get("start_page") else 0),
     )
     links_incomplete = any(
-        values["unmatched_links"] or values["internal_links_not_restored"]
+        values["unmatched_links"]
+        or values["conflicting_links"]
+        or values["internal_links_not_restored"]
         for values in hyperlink_metrics.values()
     )
     artifacts: dict[str, str] = {}
@@ -348,6 +466,11 @@ async def run(payload: dict) -> int:
         else page_count
     )
     output_text_by_page: list[str] | None = None
+    bilingual_original_text_by_page: list[str] | None = None
+    bilingual_translation_text_by_page: list[str] | None = None
+    bilingual_page_widths: list[float] | None = None
+    embedded_cjk_font_names: dict[str, list[str]] = {}
+    searchable_pages_by_output: dict[str, int] = {}
     for kind in payload.get("outputs", []):
         raw_path = getattr(result, path_fields[kind], None)
         if raw_path is None:
@@ -363,6 +486,47 @@ async def run(payload: dict) -> int:
                     return failed("OUTPUT_COVERAGE_FAILED")
                 if kind == "monolingual":
                     output_text_by_page = [page.get_text("text") for page in translated]
+                elif kind == "bilingual":
+                    bilingual_page_widths = [page.rect.width for page in translated]
+                    bilingual_original_text_by_page = []
+                    bilingual_translation_text_by_page = []
+                    for page in translated:
+                        midpoint = page.rect.width / 2
+                        words = page.get_text("words")
+                        bilingual_original_text_by_page.append(
+                            " ".join(
+                                word[4] for word in words if (word[0] + word[2]) / 2 < midpoint
+                            )
+                        )
+                        bilingual_translation_text_by_page.append(
+                            " ".join(
+                                word[4] for word in words if (word[0] + word[2]) / 2 >= midpoint
+                            )
+                        )
+                page_texts = [page.get_text("text") for page in translated]
+                if not parse_only and any(_han_sequence(text) for text in page_texts):
+                    embedded_cjk_font_names[kind] = _embedded_cjk_fonts(translated)
+                    if not embedded_cjk_font_names[kind]:
+                        return failed(
+                            "OUTPUT_INVALID",
+                            metrics={"pdf_output": kind, "embedded_cjk_fonts": []},
+                        )
+                if not parse_only:
+                    searchable_pages = 0
+                    for page_text, page in zip(page_texts, translated, strict=True):
+                        han = _han_sequence(page_text)
+                        if han:
+                            searchable = any(
+                                page.search_for(han[index : index + 3])
+                                for index in range(max(1, min(8, len(han) - 2)))
+                            )
+                            if not searchable:
+                                return failed(
+                                    "OUTPUT_INVALID",
+                                    metrics={"pdf_output": kind, "pdf_text_searchable": False},
+                                )
+                            searchable_pages += 1
+                    searchable_pages_by_output[kind] = searchable_pages
         except Exception:
             return failed("OUTPUT_INVALID")
         total_output_bytes += path.stat().st_size
@@ -377,11 +541,17 @@ async def run(payload: dict) -> int:
     tracking_flags: list[str] = []
     if not parse_only:
         tracking_validation_started = time.perf_counter()
+        final_translation_pages = {}
+        if output_text_by_page is not None:
+            final_translation_pages["monolingual"] = output_text_by_page
+        if bilingual_translation_text_by_page is not None:
+            final_translation_pages["bilingual"] = bilingual_translation_text_by_page
         tracking_metrics, tracking_flags, tracking_error = inspect_translation_tracking(
             work_dir,
             required=True,
             expected_pages=expected_output_pages,
             term_required=term_extraction_enabled,
+            final_translation_pages=final_translation_pages,
         )
         phase_metrics["tracking_validation_seconds"] = round(
             time.perf_counter() - tracking_validation_started, 3
@@ -395,13 +565,57 @@ async def run(payload: dict) -> int:
             )
 
     source_text_by_page: list[str] = []
+    source_page_indexes = (
+        list(range(int(payload["start_page"]) - 1, int(payload["end_page"])))
+        if payload.get("start_page") is not None
+        else list(range(page_count))
+    )
+    source_page_widths: list[float] = []
     with pymupdf.open(source_path) as original:
-        indexes = (
-            range(int(payload["start_page"]) - 1, int(payload["end_page"]))
-            if payload.get("start_page") is not None
-            else range(page_count)
-        )
-        source_text_by_page = [original[index].get_text("text") for index in indexes]
+        source_text_by_page = [original[index].get_text("text") for index in source_page_indexes]
+        source_page_widths = [original[index].rect.width for index in source_page_indexes]
+
+    bilingual_original_coverage: list[float] = []
+    bilingual_page_width_ratios: list[float] = []
+    if bilingual_original_text_by_page is not None:
+        for local_index, (source_text, original_region) in enumerate(
+            zip(source_text_by_page, bilingual_original_text_by_page, strict=True), start=1
+        ):
+            width_ratio = bilingual_page_widths[local_index - 1] / max(
+                1.0, source_page_widths[local_index - 1]
+            )
+            bilingual_page_width_ratios.append(round(width_ratio, 4))
+            coverage = _token_coverage(source_text, original_region)
+            bilingual_original_coverage.append(round(coverage, 4))
+            if not 1.8 <= width_ratio <= 2.2:
+                return fail(
+                    "OUTPUT_COVERAGE_FAILED",
+                    budget=budget,
+                    started_at=started_at,
+                    metrics={
+                        "pdf_output": "bilingual",
+                        "failed_output_page": local_index,
+                        "source_page": source_page_indexes[local_index - 1] + 1,
+                        "dual_to_source_page_width_ratio": round(width_ratio, 4),
+                    },
+                )
+            if coverage < 0.9:
+                return fail(
+                    "OUTPUT_COVERAGE_FAILED",
+                    budget=budget,
+                    started_at=started_at,
+                    metrics={
+                        "pdf_output": "bilingual",
+                        "failed_output_page": local_index,
+                        "source_page": source_page_indexes[local_index - 1] + 1,
+                        "original_region_token_coverage": round(coverage, 4),
+                    },
+                )
+
+    page_mapping = [
+        {"output_page": index + 1, "source_page": source_index + 1}
+        for index, source_index in enumerate(source_page_indexes)
+    ]
     untranslated_pages: list[int] = []
     if not parse_only and output_text_by_page is not None:
         for index, (source_text, translated_text) in enumerate(
@@ -451,6 +665,11 @@ async def run(payload: dict) -> int:
         "source_text_characters": sum(len(text) for text in source_text_by_page),
         "mono_text_characters": sum(len(text) for text in (output_text_by_page or [])),
         "possible_untranslated_pages": untranslated_pages,
+        "page_mapping": page_mapping,
+        "bilingual_original_region_token_coverage": bilingual_original_coverage,
+        "bilingual_page_width_ratio": bilingual_page_width_ratios,
+        "embedded_cjk_fonts": embedded_cjk_font_names,
+        "searchable_text_pages": searchable_pages_by_output,
         "hyperlinks": hyperlink_metrics,
         "quality_flags": sorted(
             set(tracking_flags)

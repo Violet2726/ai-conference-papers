@@ -12,15 +12,17 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore", case_sensitive=False)
 
     data_dir: Path = Path("var")
-    cors_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
+    cors_origins: str = (
+        "http://localhost:3000,http://127.0.0.1:3000,https://ai-conference-papers-web.vercel.app"
+    )
     allow_private_provider_urls: bool = True
     paper_pdf_host_allowlist: str = (
         "proceedings.neurips.cc,openreview.net,openaccess.thecvf.com,"
         "aclanthology.org,proceedings.mlr.press,raw.githubusercontent.com,"
         "arxiv.org,ojs.aaai.org,dl.acm.org"
     )
-    paper_snapshot_ref: str | None = DATA_VERSION["revision"]
-    paper_manifest_sha256: str | None = DATA_VERSION["manifest_sha256"]
+    paper_snapshot_ref: str = DATA_VERSION["revision"]
+    paper_manifest_sha256: str = DATA_VERSION["manifest_sha256"]
     max_pdf_bytes: int = Field(default=50 * 1024 * 1024, ge=1024, le=200 * 1024 * 1024)
     max_pdf_pages: int = Field(default=120, ge=1, le=500)
     max_pending_uploads_per_client: int = Field(default=3, ge=1, le=20)
@@ -66,11 +68,17 @@ class Settings(BaseSettings):
             raise ValueError("Per-task output limit cannot exceed artifact storage quotas.")
         return self
 
+    @model_validator(mode="after")
+    def validate_snapshot_override_pair(self):
+        has_revision = "paper_snapshot_ref" in self.model_fields_set
+        has_digest = "paper_manifest_sha256" in self.model_fields_set
+        if has_revision != has_digest:
+            raise ValueError("PAPER_SNAPSHOT_REF and PAPER_MANIFEST_SHA256 must be set together")
+        return self
+
     @field_validator("paper_snapshot_ref", mode="before")
     @classmethod
-    def validate_snapshot_ref(cls, value: object) -> str | None:
-        if value in (None, ""):
-            return None
+    def validate_snapshot_ref(cls, value: object) -> str:
         ref = str(value).strip()
         if len(ref) != 40 or any(c not in "0123456789abcdefABCDEF" for c in ref):
             raise ValueError("PAPER_SNAPSHOT_REF must be an immutable 40-character Git commit SHA")
@@ -78,9 +86,7 @@ class Settings(BaseSettings):
 
     @field_validator("paper_manifest_sha256", mode="before")
     @classmethod
-    def validate_manifest_hash(cls, value: object) -> str | None:
-        if value in (None, ""):
-            return None
+    def validate_manifest_hash(cls, value: object) -> str:
         digest = str(value).strip().lower()
         if len(digest) != 64 or any(char not in "0123456789abcdef" for char in digest):
             raise ValueError("PAPER_MANIFEST_SHA256 must be a 64-character SHA-256 digest")

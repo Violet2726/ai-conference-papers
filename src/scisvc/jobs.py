@@ -832,8 +832,11 @@ class TaskManager:
             logger.error("Storage cleanup failed (%s)", type(exc).__name__)
             return False
 
-    def add_upload_staging(self, upload_id: str) -> None:
+    def add_upload_staging(self, upload_id: str) -> bool:
+        if upload_id in self.active_upload_staging:
+            return False
         self.active_upload_staging.add(upload_id)
+        return True
 
     def remove_upload_staging(self, upload_id: str) -> None:
         self.active_upload_staging.discard(upload_id)
@@ -1078,6 +1081,8 @@ class TaskManager:
             "max_workspace_bytes": self.settings.max_task_workspace_bytes,
             "max_memory_bytes": self.settings.max_worker_memory_bytes,
             "max_total_storage_bytes": self.settings.max_total_storage_bytes,
+            "rate_limit_database": str(self.settings.database_path),
+            "rate_limit_owner": job_id,
             "source_language": "en",
             "target_language": "zh-CN",
             "start_page": None,
@@ -1186,6 +1191,7 @@ class TaskManager:
         finally:
             if process.returncode is None:
                 await self._terminate(process)
+            self.database.finish_abandoned_model_requests(job_id)
             self.processes.pop(job_id, None)
             sampled_resources = self.resource_metrics.pop(job_id, {})
             monitor_task.cancel()
@@ -1372,6 +1378,7 @@ class TaskManager:
     async def cleanup_once(self) -> None:
         async with self.lock:
             self._cleanup_healthy = True
+            self.database.prune_model_rate_reservations()
             self.ensure_private_directory(self.settings.task_root)
             self.ensure_private_directory(self.settings.upload_root)
             self.ensure_private_directory(self.settings.intake_root)

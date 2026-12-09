@@ -290,10 +290,12 @@ def has_readable_prose(text: str) -> bool:
 
 
 def is_code_fragment(text: str) -> bool:
-    if _CODE.search(text):
+    source = MARKER_PATTERN.sub(" ", text).strip()
+    has_inline_code = bool(_CODE.search(source))
+    plain = _CODE.sub(" ", source).strip()
+    if has_inline_code and not plain:
         return True
-    plain = MARKER_PATTERN.sub(" ", text).strip()
-    if not plain or re.search(r"[.!?]", plain):
+    if not plain or re.search(r"[!?。！？](?:\s|$)|\.(?:\s|$)", plain):
         return False
     code_terms = re.compile(
         r"\b(?:def|class|return|import|from|for|while|if|else|const|var|function|public|private)\b"

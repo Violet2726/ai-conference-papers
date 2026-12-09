@@ -10,6 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
+from uuid import uuid4
 
 import httpx
 import psutil
@@ -24,7 +25,9 @@ from scisvc.app import create_app
 from scisvc.babeldoc_adapter import (
     BoundedOpenAITranslator,
     _paragraph_input,
+    _preserve_source_content,
     _restore_babeldoc_placeholders,
+    _should_translate,
     _validate_paragraph,
     inspect_translation_tracking,
 )
@@ -48,6 +51,7 @@ from scisvc.translation_quality import (
     _validate_translation_field,
     has_unwanted_translation_prefix,
     is_author_line,
+    is_code_fragment,
     protect,
     required_han_count,
     restore,
@@ -163,6 +167,25 @@ def test_minimum_translation_length_scales_with_source_content():
     assert required_han_count("A long academic paragraph " * 12) > 40
 
 
+@pytest.mark.parametrize(
+    "source",
+    (
+        "The model uses `torch.matmul` to compute attention scores.",
+        "Set `num_workers` to 4 before training the classifier.",
+        "We compare `AdamW` with `SGD` under the same learning schedule.",
+    ),
+)
+def test_inline_code_does_not_preserve_the_surrounding_research_paragraph(source):
+    assert not is_code_fragment(source)
+    assert not _preserve_source_content(source)
+    assert _should_translate(source)
+
+
+def test_a_paragraph_that_is_only_code_remains_protected():
+    assert is_code_fragment("<code>def score(x): return x.argmax()</code>")
+    assert is_code_fragment("def score(x): return x.argmax()")
+
+
 def test_provider_secret_is_write_only_and_hidden_from_repr():
     secret = "provider-secret-do-not-print"
     provider = ProviderInput(
@@ -199,30 +222,80 @@ def test_openreview_query_urls_are_allowed_but_nonstandard_ports_are_not():
         validate_download_url("https://cdn.openreview.net/pdf?id=paper-id", ["openreview.net"])
 
 
-def test_pdf_link_restore_keeps_external_links_and_reports_internal_links(tmp_path):
+def test_pdf_link_restore_maps_duplicate_anchor_text_to_source_positions(tmp_path):
     source = pymupdf.open()
     source.new_page()
-    source.new_page().insert_text((72, 72), "Appendix A")
+    source.new_page()
     first = source[0]
-    first.insert_text((72, 72), "See Appendix A and https://example.org/paper.")
-    words = first.search_for("Appendix A")
+    first.insert_text((72, 72), "See paper and paper.")
+    first.insert_text((72, 100), "Appendix A")
+    first_paper, second_paper = first.search_for("paper")
     first.insert_link(
-        {"kind": pymupdf.LINK_GOTO, "from": words[0], "page": 1, "to": pymupdf.Point(72, 72)}
+        {"kind": pymupdf.LINK_URI, "from": first_paper, "uri": "https://a.example/paper"}
     )
-    url_rect = first.search_for("https://example.org/paper")[0]
     first.insert_link(
-        {"kind": pymupdf.LINK_URI, "from": url_rect, "uri": "https://example.org/paper"}
+        {"kind": pymupdf.LINK_URI, "from": second_paper, "uri": "https://b.example/paper"}
     )
-    source.new_page().insert_text((72, 72), "Appendix A")
+    source[1].insert_text((72, 72), "Appendix A")
+    appendix = first.search_for("Appendix A")[0]
+    first.insert_link(
+        {"kind": pymupdf.LINK_GOTO, "from": appendix, "page": 1, "to": pymupdf.Point(72, 72)}
+    )
     source_path = tmp_path / "source-links.pdf"
     source.save(source_path)
     source.close()
 
     output = pymupdf.open()
     page = output.new_page()
-    page.insert_text((72, 72), "See Appendix A and https://example.org/paper.")
-    output.new_page().insert_text((72, 72), "Appendix A")
+    page.insert_text((72, 72), "See paper and paper.")
+    page.insert_text((72, 120), "查看论文并查看论文。")
+    page.insert_link(
+        {
+            "kind": pymupdf.LINK_URI,
+            "from": page.search_for("paper")[0],
+            "uri": "https://a.example/paper",
+        }
+    )
     output_path = tmp_path / "output-links.pdf"
+    output.save(output_path)
+    output.close()
+
+    metrics = restore_source_links(
+        source_path,
+        {"bilingual": output_path},
+        first_source_page=0,
+    )["bilingual"]
+    with pymupdf.open(output_path) as restored:
+        links = sorted(restored[0].get_links(), key=lambda link: link["from"].x0)
+    assert [link["uri"] for link in links] == [
+        "https://a.example/paper",
+        "https://b.example/paper",
+    ]
+    assert metrics["restored_links"] == 2
+    assert metrics["internal_links_not_restored"] == 1
+    assert metrics["skipped_links"] == 1
+    assert metrics["unmatched_links"] == 0
+
+
+def test_pdf_link_restore_does_not_spread_one_link_over_all_matching_text(tmp_path):
+    source = pymupdf.open()
+    source_page = source.new_page()
+    source_page.insert_text((72, 72), "See paper and paper.")
+    source_page.insert_link(
+        {
+            "kind": pymupdf.LINK_URI,
+            "from": source_page.search_for("paper")[0],
+            "uri": "https://example.org/paper",
+        }
+    )
+    source_path = tmp_path / "one-source-link.pdf"
+    source.save(source_path)
+    source.close()
+
+    output = pymupdf.open()
+    output_page = output.new_page()
+    output_page.insert_text((72, 72), "See paper and paper.")
+    output_path = tmp_path / "two-visible-anchors.pdf"
     output.save(output_path)
     output.close()
 
@@ -235,8 +308,7 @@ def test_pdf_link_restore_keeps_external_links_and_reports_internal_links(tmp_pa
         links = restored[0].get_links()
     assert [link["uri"] for link in links] == ["https://example.org/paper"]
     assert metrics["restored_links"] == 1
-    assert metrics["internal_links_not_restored"] == 1
-    assert metrics["skipped_links"] == 1
+    assert metrics["unmatched_links"] == 0
 
 
 def test_main_openreview_ids_with_leading_hyphen_or_underscore_are_valid():
@@ -340,6 +412,28 @@ def test_provider_request_budgets_record_unknown_and_partial_usage():
     assert error.value.code == "MODEL_BUDGET_EXCEEDED"
 
 
+def test_provider_request_budget_retains_partial_provider_token_counts():
+    provider = ProviderInput(
+        base_url="http://127.0.0.1:11434/v1",
+        api_key="local-model",
+        model="lab-model",
+        max_model_requests=1,
+        max_prompt_tokens=4000,
+        max_completion_tokens=512,
+        max_output_tokens_per_request=128,
+    )
+    budget = RequestBudget(provider)
+    ticket = budget.begin([{"role": "user", "content": "A partial usage response."}])
+    budget.complete(ticket, CompletionUsage(23, None, "partial", 1, 1))
+
+    usage = budget.usage()
+    assert usage.status == "partial"
+    assert usage.prompt_tokens == 23
+    assert usage.completion_tokens is None
+    assert usage.model_requests == 1
+    assert usage.unreported_requests == 1
+
+
 def test_model_gateway_applies_one_rpm_gate_and_reports_call_categories():
     model = LocalOpenAIModel()
     provider = ProviderInput(
@@ -366,6 +460,217 @@ def test_model_gateway_applies_one_rpm_gate_and_reports_call_categories():
     finally:
         gateway.close()
         model.close()
+
+
+def test_model_gateway_returns_per_request_usage_and_budget_keeps_task_total():
+    model = LocalOpenAIModel()
+    provider = ProviderInput(
+        base_url=model.base_url,
+        api_key="local-test-key",
+        model="local-test-model",
+        max_requests_per_minute=6000,
+        max_output_tokens_per_request=128,
+        max_completion_tokens=512,
+    )
+    budget = RequestBudget(provider)
+    gateway = ModelGateway(provider, budget)
+    try:
+        _, first = gateway.complete(
+            [{"role": "user", "content": "Translate the first sentence."}],
+            request_kind="paragraph_batch",
+        )
+        _, second = gateway.complete(
+            [{"role": "user", "content": "Translate the second sentence."}],
+            request_kind="paragraph_repair",
+        )
+        total = budget.usage()
+
+        assert first.status == second.status == "complete"
+        assert first.model_requests == second.model_requests == 1
+        assert first.unreported_requests == second.unreported_requests == 0
+        assert total.model_requests == 2
+        assert total.prompt_tokens == first.prompt_tokens + second.prompt_tokens
+        assert total.completion_tokens == first.completion_tokens + second.completion_tokens
+        assert total.status == "complete"
+    finally:
+        gateway.close()
+        model.close()
+
+
+def test_babeldoc_counters_add_each_request_once():
+    model = LocalOpenAIModel()
+    provider = ProviderInput(
+        base_url=model.base_url,
+        api_key="local-test-key",
+        model="local-test-model",
+        max_requests_per_minute=6000,
+        max_output_tokens_per_request=128,
+        max_completion_tokens=512,
+    )
+    budget = RequestBudget(provider)
+    translator = BoundedOpenAITranslator(provider, "en", "zh-CN", budget)
+    try:
+        translator._completion([{"role": "user", "content": "First paragraph."}])
+        translator._completion([{"role": "user", "content": "Second paragraph."}])
+        usage = budget.usage()
+
+        assert translator.prompt_token_count.value == usage.prompt_tokens
+        assert translator.completion_token_count.value == usage.completion_tokens
+        assert translator.token_count.value == usage.total_tokens
+    finally:
+        translator.gateway.close()
+        model.close()
+
+
+def test_model_request_gate_shares_rpm_across_gateway_instances(tmp_path):
+    model = LocalOpenAIModel(delay_seconds=0.05)
+    provider = ProviderInput(
+        base_url=model.base_url,
+        api_key="same-lab-account-key",
+        model="local-test-model",
+        max_requests_per_minute=60,
+        max_parallel_requests=2,
+        max_output_tokens_per_request=128,
+        max_completion_tokens=512,
+    )
+    rate_database = str(tmp_path / "service.sqlite3")
+    first = ModelGateway(provider, RequestBudget(provider, rate_limit_database=rate_database))
+    second = ModelGateway(provider, RequestBudget(provider, rate_limit_database=rate_database))
+    try:
+        started = time.monotonic()
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            calls = (
+                pool.submit(
+                    first.complete,
+                    [{"role": "user", "content": "Request from task one."}],
+                    request_kind="paragraph_batch",
+                ),
+                pool.submit(
+                    second.complete,
+                    [{"role": "user", "content": "Request from task two."}],
+                    request_kind="title_abstract",
+                ),
+            )
+            [call.result() for call in calls]
+        elapsed = time.monotonic() - started
+
+        assert elapsed >= 0.9
+        assert model.peak_active_requests == 1
+        assert len(model.requests) == 2
+    finally:
+        first.close()
+        second.close()
+        model.close()
+
+
+def test_model_request_gate_separates_distinct_provider_api_keys(tmp_path):
+    model = LocalOpenAIModel(delay_seconds=0.15)
+    base = {
+        "base_url": model.base_url,
+        "model": "local-test-model",
+        "max_requests_per_minute": 6000,
+        "max_parallel_requests": 1,
+        "max_output_tokens_per_request": 128,
+        "max_completion_tokens": 512,
+    }
+    rate_database = str(tmp_path / "service.sqlite3")
+    first_provider = ProviderInput(api_key="account-one", **base)
+    second_provider = ProviderInput(api_key="account-two", **base)
+    first = ModelGateway(
+        first_provider, RequestBudget(first_provider, rate_limit_database=rate_database)
+    )
+    second = ModelGateway(
+        second_provider, RequestBudget(second_provider, rate_limit_database=rate_database)
+    )
+    try:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            calls = (
+                pool.submit(
+                    first.complete,
+                    [{"role": "user", "content": "One account."}],
+                    request_kind="paragraph_batch",
+                ),
+                pool.submit(
+                    second.complete,
+                    [{"role": "user", "content": "Another account."}],
+                    request_kind="paragraph_batch",
+                ),
+            )
+            [call.result() for call in calls]
+        assert model.peak_active_requests == 2
+    finally:
+        first.close()
+        second.close()
+        model.close()
+
+
+def test_model_request_gate_shares_actual_tpm_reservations_across_gateways(tmp_path):
+    provider = ProviderInput(
+        base_url="https://api.example.test/v1",
+        api_key="same-lab-account-key",
+        model="lab-model",
+        max_requests_per_minute=6000,
+        max_tokens_per_minute=300,
+        max_parallel_requests=2,
+        max_output_tokens_per_request=128,
+    )
+    rate_database = str(tmp_path / "service.sqlite3")
+    first = ModelGateway(provider, RequestBudget(provider, rate_limit_database=rate_database))
+    second = ModelGateway(provider, RequestBudget(provider, rate_limit_database=rate_database))
+    try:
+        reservation, _wait = first._gate.acquire(200)
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            waiting = pool.submit(second._gate.acquire, 200)
+            time.sleep(0.3)
+            assert not waiting.done()
+            first._gate.finish(reservation, 100)
+            next_reservation, wait_seconds = waiting.result(timeout=2)
+            assert wait_seconds >= 0.25
+            second._gate.cancel(next_reservation)
+    finally:
+        first.close()
+        second.close()
+
+
+def test_finished_worker_releases_its_shared_provider_concurrency_slot(tmp_path):
+    provider = ProviderInput(
+        base_url="https://api.example.test/v1",
+        api_key="same-lab-account-key",
+        model="lab-model",
+        timeout_seconds=5,
+        max_requests_per_minute=6000,
+        max_parallel_requests=1,
+    )
+    database_path = tmp_path / "service.sqlite3"
+    first_budget = RequestBudget(
+        provider,
+        rate_limit_database=str(database_path),
+        rate_limit_owner="cancelled-worker",
+    )
+    first = ModelGateway(provider, first_budget)
+    try:
+        reservation, _wait = first._gate.acquire(0)
+        assert reservation.id
+
+        database = Database(database_path)
+        database.initialize()
+        database.finish_abandoned_model_requests("cancelled-worker")
+
+        second_budget = RequestBudget(
+            provider,
+            rate_limit_database=str(database_path),
+            rate_limit_owner="next-worker",
+        )
+        second = ModelGateway(provider, second_budget)
+        try:
+            next_reservation, wait_seconds = second._gate.acquire(0)
+            assert next_reservation.id
+            assert wait_seconds < 0.25
+            second._gate.cancel(next_reservation)
+        finally:
+            second.close()
+    finally:
+        first.close()
 
 
 def test_model_gateway_enforces_shared_parallel_request_limit():
@@ -648,6 +953,50 @@ def test_document_task_fails_if_tracking_is_missing(tmp_path):
     assert flags == ["translation_tracking_unavailable"]
 
 
+def test_tracking_rejects_a_glossary_term_that_was_not_applied_consistently(tmp_path):
+    work_dir = tmp_path / "term-consistency"
+    work_dir.mkdir()
+    source = "Bayesian inference estimates posterior uncertainty."
+    record = {
+        "page": [
+            {
+                "paragraph": [
+                    {
+                        "pdf_unicode": source,
+                        "output": "贝叶斯方法估计后验不确定性。",
+                        "llm_translate_trackers": [],
+                    }
+                ]
+            }
+        ]
+    }
+    terms = {
+        "page": [
+            {
+                "paragraph": [
+                    {
+                        "input": "Bayesian inference",
+                        "output": json.dumps(
+                            [{"src": "Bayesian inference", "tgt": "贝叶斯推理"}],
+                            ensure_ascii=False,
+                        ),
+                    }
+                ]
+            }
+        ]
+    }
+    (work_dir / "translate_tracking.json").write_text(json.dumps(record), encoding="utf-8")
+    (work_dir / "term_extractor_tracking.json").write_text(json.dumps(terms), encoding="utf-8")
+
+    metrics, flags, error = inspect_translation_tracking(
+        work_dir, required=True, expected_pages=1, term_required=True
+    )
+
+    assert error == "TRANSLATION_COVERAGE_FAILED"
+    assert flags == ["term_consistency_failed"]
+    assert metrics["term_application_errors"] == 1
+
+
 def test_abandon_and_author_rows_are_preserved_and_title_fragments_get_context(monkeypatch):
     author = "Gábor Pituk 1 Vik Shirvaikar 1 Tom Rainforth 1"
     notice = "Proceedings of the conference. Copyright 2025 by the author(s)."
@@ -760,6 +1109,35 @@ def test_term_array_does_not_request_json_object_mode():
         model.close()
 
 
+def test_term_extraction_requires_source_evidence_and_removes_conflicts(monkeypatch):
+    prompt = (
+        "Role block.\n\n### Extraction Rules\nExtract technical terms only.\n"
+        "### Output Format\nReturn a JSON array.\nInput Text:\n````\n"
+        "Bayesian neural networks estimate uncertainty for image classification. "
+        "We use AdamW for model optimization.\n```\nReturn JSON ONLY."
+    )
+    candidates = [
+        {"src": "Bayesian neural networks", "tgt": "贝叶斯神经网络"},
+        {"src": "hallucinated intervention", "tgt": "虚构干预"},
+        {"src": "AdamW", "tgt": "AdamW 优化器"},
+        {"src": "image classification", "tgt": "图像分类"},
+        {"src": "image classification", "tgt": "图像分组"},
+    ]
+    translator = _translator_with_completion(
+        monkeypatch,
+        lambda _messages, **_kwargs: json.dumps(candidates, ensure_ascii=False),
+    )
+    try:
+        response = translator.do_llm_translate(prompt, {"request_json_mode": True})
+    finally:
+        translator.client.close()
+
+    assert json.loads(response) == [
+        {"src": "Bayesian neural networks", "tgt": "贝叶斯神经网络"},
+        {"src": "AdamW", "tgt": "AdamW 优化器"},
+    ]
+
+
 def test_wire_output_limit_matches_reserved_total_completion_budget():
     model = LocalOpenAIModel()
     provider = ProviderInput(
@@ -794,6 +1172,11 @@ def test_parse_only_engine_smoke_skips_translation_coverage_check(tmp_path):
 def test_capabilities_are_public_and_auth_is_required_for_private_operations(settings, clients):
     app = create_app(settings)
     schema = app.openapi()
+    upload_parameters = schema["paths"]["/v1/uploads"]["post"]["parameters"]
+    assert any(
+        parameter.get("name") == "X-Upload-Idempotency-Key" and parameter.get("required")
+        for parameter in upload_parameters
+    )
     assert (
         schema["paths"]["/v1/uploads"]["post"]["responses"]["422"]["content"]["application/json"][
             "schema"
@@ -835,6 +1218,7 @@ def test_upload_stream_checks_pdf_header_and_owner_scope(settings, clients):
         "Authorization": f"Bearer {TOKEN_ONE}",
         "Content-Type": "application/pdf",
         "X-Filename": "../../private-paper.pdf",
+        "X-Upload-Idempotency-Key": str(uuid4()),
     }
     with TestClient(app) as http:
         bad = http.post("/v1/uploads", headers=headers, content=b"not a PDF file")
@@ -847,13 +1231,46 @@ def test_upload_stream_checks_pdf_header_and_owner_scope(settings, clients):
         assert record is not None
         assert record["file_name"] == "private-paper.pdf"
         assert clients.get_upload("researcher-two", upload_id) is None
-        over_quota = http.post("/v1/uploads", headers=headers, content=_pdf_bytes())
+        over_quota = http.post(
+            "/v1/uploads",
+            headers={**headers, "X-Upload-Idempotency-Key": str(uuid4())},
+            content=_pdf_bytes(),
+        )
         assert over_quota.status_code == 429
         deleted = http.delete(
             f"/v1/uploads/{upload_id}", headers={"Authorization": f"Bearer {TOKEN_ONE}"}
         )
         assert deleted.status_code == 204
         assert clients.get_upload("researcher-one", upload_id) is None
+
+
+def test_upload_retry_reuses_the_same_pdf_without_duplicate_storage(settings, clients):
+    app = create_app(settings)
+    upload_key = str(uuid4())
+    headers = {
+        "Authorization": f"Bearer {TOKEN_ONE}",
+        "Content-Type": "application/pdf",
+        "X-Upload-Idempotency-Key": upload_key,
+        "X-Filename": "research-source.pdf",
+    }
+    pdf = _pdf_bytes()
+    with TestClient(app) as http:
+        first = http.post("/v1/uploads", headers=headers, content=pdf)
+        repeated = http.post("/v1/uploads", headers=headers, content=pdf)
+
+        assert first.status_code == 200, first.text
+        assert repeated.status_code == 200, repeated.text
+        assert repeated.json()["upload_id"] == first.json()["upload_id"]
+        assert clients.upload_usage("researcher-one")[0] == 1
+
+        different = pymupdf.open()
+        different.new_page().insert_text((72, 72), "A different PDF body.")
+        different_bytes = different.tobytes()
+        different.close()
+        conflict = http.post("/v1/uploads", headers=headers, content=different_bytes)
+        assert conflict.status_code == 409
+        assert conflict.json()["error"]["code"] == "UPLOAD_IDEMPOTENCY_MISMATCH"
+        assert clients.upload_usage("researcher-one")[0] == 1
 
 
 def test_sqlite_job_lifecycle_is_owner_scoped_and_persists_no_provider_key(settings, clients):
@@ -1076,6 +1493,39 @@ async def test_only_one_service_process_can_own_a_data_directory(settings, clien
 def test_cors_requires_explicit_origins(tmp_path):
     with pytest.raises(pydantic.ValidationError):
         Settings(data_dir=tmp_path / "shared", cors_origins="*")
+
+
+def test_private_network_preflight_requires_an_explicit_cors_origin(tmp_path):
+    settings = Settings(
+        _env_file=None,
+        data_dir=tmp_path / "private-network-cors",
+        cors_origins="https://ai-conference-papers-web.vercel.app",
+    )
+    http = TestClient(create_app(settings))
+    allowed = http.options(
+        "/v1/session",
+        headers={
+            "Origin": "https://ai-conference-papers-web.vercel.app",
+            "Access-Control-Request-Method": "GET",
+            "Access-Control-Request-Private-Network": "true",
+        },
+    )
+    assert allowed.status_code == 200
+    assert allowed.headers["access-control-allow-origin"] == (
+        "https://ai-conference-papers-web.vercel.app"
+    )
+    assert allowed.headers["access-control-allow-private-network"] == "true"
+    denied = http.options(
+        "/v1/session",
+        headers={
+            "Origin": "https://untrusted.example",
+            "Access-Control-Request-Method": "GET",
+            "Access-Control-Request-Private-Network": "true",
+        },
+    )
+    assert denied.status_code == 400
+    assert "access-control-allow-origin" not in denied.headers
+    http.close()
 
 
 def test_openai_compatible_provider_wire_contract_over_real_http():
