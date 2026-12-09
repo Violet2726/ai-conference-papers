@@ -270,7 +270,7 @@ def edition_provenance(browser, url):
     print("PASS edition provenance categories (%d sources; no unknown groups) and metadata batches; screenshot at %s" % (source_counts["total"], screenshot_path))
 
 def capture_review_screenshots(browser, url):
-    directory = ROOT / "docs" / "screenshots"
+    directory = Path(tempfile.gettempdir()) / "acp-review-screenshots"
     directory.mkdir(parents=True, exist_ok=True)
     mobile = fixture_context(browser, viewport={"width":390,"height":844}, has_touch=True, is_mobile=True, color_scheme="light")
     page = mobile.new_page()
@@ -279,7 +279,7 @@ def capture_review_screenshots(browser, url):
     submit(page, "diffusion")
     page.wait_for_function("() => successfulSearch?.filters.q === 'diffusion' && lastPage.total > 0", timeout=30_000)
     expect(page.locator("#results .card").first).to_be_visible()
-    page.screenshot(path=str(directory / "2026-12-07-mobile-search.png"))
+    page.screenshot(path=str(directory / "mobile-search.png"))
     search_metrics = page.evaluate("""() => ({
       count:lastPage.total,
       firstTitleY:Math.round(document.querySelector('#results .paper-title').getBoundingClientRect().top),
@@ -302,29 +302,29 @@ def capture_review_screenshots(browser, url):
     abstract = page.locator(".compare-mobile details[data-paper-id='" + abstract_id + "'][open]")
     expect(abstract).to_have_count(1)
     abstract.scroll_into_view_if_needed()
-    page.screenshot(path=str(directory / "2026-12-07-mobile-compare.png"))
+    page.screenshot(path=str(directory / "mobile-compare.png"))
     author_field = page.locator(".compare-mobile-field").filter(has_text="作者")
     if not author_field.count():
         page.locator("#show-identical").check()
         author_field = page.locator(".compare-mobile-field").filter(has_text="作者")
     author_field.scroll_into_view_if_needed()
-    page.screenshot(path=str(directory / "2026-12-07-mobile-compare-authors.png"))
+    page.screenshot(path=str(directory / "mobile-compare-authors.png"))
     page.keyboard.press("Escape")
     page.locator("#results .card[data-id='" + candidates[0]["id"] + "'] [data-detail]").click()
     expect(page.locator(".full-abstract")).to_be_visible()
-    page.screenshot(path=str(directory / "2026-12-07-mobile-reader.png"))
+    page.screenshot(path=str(directory / "mobile-reader.png"))
     mobile.close()
 
     desktop = fixture_context(browser, viewport={"width":1440,"height":1000}, color_scheme="light")
     page = desktop.new_page()
     page.goto(url + "?view=browse")
     expect(page.locator("#matrix .matrix-table")).to_be_visible(timeout=20_000)
-    page.screenshot(path=str(directory / "2026-12-07-desktop-matrix.png"), full_page=True)
+    page.screenshot(path=str(directory / "desktop-matrix.png"), full_page=True)
     page.goto(url + "?q=%22high-dimensional+spheres%22&scope=iclr%2F2023")
     page.wait_for_function("() => !batch && successfulSearch?.scopeKeys.includes('iclr/2023') && lastPage.total > 0", timeout=30_000)
     page.locator("#results .card[data-id='iclr-2023-r90KYcuB7JS'] [data-detail]").click()
     expect(page.locator(".full-abstract")).to_be_visible()
-    page.screenshot(path=str(directory / "2026-12-07-desktop-reader.png"))
+    page.screenshot(path=str(directory / "desktop-reader.png"))
     desktop.close()
-    print("Screenshots: mobile search/compare/reader and desktop matrix saved under docs/screenshots", flush=True)
+    print(f"Review screenshots saved under {directory}", flush=True)
     print("Mobile ICLR 2025 diffusion viewport metrics:", search_metrics, flush=True)
