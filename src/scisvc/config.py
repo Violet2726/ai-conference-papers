@@ -5,9 +5,7 @@ from pathlib import Path
 from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-DATA_VERSION = json.loads(
-    Path(__file__).with_name("data-version.json").read_text(encoding="utf-8")
-)
+DATA_VERSION = json.loads(Path(__file__).with_name("data-version.json").read_text(encoding="utf-8"))
 
 
 class Settings(BaseSettings):
