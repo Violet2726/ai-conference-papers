@@ -27,6 +27,7 @@ from scisvc.babeldoc_adapter import (
     BoundedOpenAITranslator,
     _paragraph_input,
     _preserve_source_content,
+    _repeated_running_headers,
     _restore_babeldoc_placeholders,
     _should_translate,
     _validate_paragraph,
@@ -1442,6 +1443,82 @@ def test_tracking_fails_when_a_readable_paragraph_is_missing_or_untranslated(tmp
     assert error == "TRANSLATION_COVERAGE_FAILED"
 
 
+def test_cross_page_numbers_are_checked_against_final_pdf_text(tmp_path):
+    source = "We observe Yi | xi ~ N(0.5, 0.052) and compare the posterior."
+    body = "We study Bayesian models."
+    prompt = "Role block.\n\n## Structure Rules\nKeep IDs.\n## Here is the input:\n\n" + json.dumps(
+        [{"id": 0, "input": source, "layout_label": "plain text"}]
+    )
+    work_dir = tmp_path / "cross-page-number-tracking"
+    work_dir.mkdir()
+    record = {
+        "cross_page": [
+            {
+                "paragraph": [
+                    {
+                        "pdf_unicode": source,
+                        "output": "我们观测该分布并比较后验。",
+                        "multi_paragraph_index": 0,
+                        "llm_translate_trackers": [{"input": prompt}],
+                    }
+                ]
+            }
+        ],
+        "page": [
+            {
+                "paragraph": [
+                    {
+                        "pdf_unicode": body,
+                        "output": "我们研究贝叶斯模型。",
+                        "multi_paragraph_index": 0,
+                        "llm_translate_trackers": [
+                            {
+                                "input": (
+                                    "Role block.\n\n## Structure Rules\nKeep IDs.\n"
+                                    "## Here is the input:\n\n"
+                                    + json.dumps(
+                                        [{"id": 0, "input": body, "layout_label": "plain text"}]
+                                    )
+                                )
+                            }
+                        ],
+                    }
+                ]
+            }
+        ],
+    }
+    (work_dir / "translate_tracking.json").write_text(json.dumps(record), encoding="utf-8")
+    source_pages = [source.replace("N(0.5, 0.052)", "N(0.5) 0.052") + " " + body]
+    final_pages = {
+        "monolingual": ["我们观测该分布 0.5, 0.052。我们研究贝叶斯模型。"],
+        "bilingual": ["我们观测该分布 0.5, 0.052。我们研究贝叶斯模型。"],
+    }
+    metrics, flags, error = inspect_translation_tracking(
+        work_dir,
+        required=True,
+        expected_pages=1,
+        term_required=False,
+        final_translation_pages=final_pages,
+        source_pages=source_pages,
+    )
+    assert error is None
+    assert flags == []
+    assert metrics["tracking_numeric_checks_deferred_to_final_pdf"] == 1
+
+    missing_value_pages = {
+        kind: ["我们观测该分布 0.5。我们研究贝叶斯模型。"] for kind in final_pages
+    }
+    _metrics, _flags, error = inspect_translation_tracking(
+        work_dir,
+        required=True,
+        expected_pages=1,
+        term_required=False,
+        final_translation_pages=missing_value_pages,
+        source_pages=source_pages,
+    )
+    assert error == "TRANSLATION_COVERAGE_FAILED"
+
+
 def test_document_task_fails_if_tracking_is_missing(tmp_path):
     work_dir = tmp_path / "no-tracking"
     work_dir.mkdir()
@@ -1522,6 +1599,89 @@ def test_abandon_and_author_rows_are_preserved(monkeypatch):
     assert author not in json.dumps(observed["rows"], ensure_ascii=False)
     assert notice not in json.dumps(observed["rows"], ensure_ascii=False)
     assert [row["output"] for row in result] == [author, notice, "摘要"]
+
+
+def test_repeated_running_headers_are_preserved_and_excluded_from_translation_coverage(
+    monkeypatch, tmp_path
+):
+    header = "Do BNNs Actually Behave Like Bayesian Models?"
+    document = pymupdf.open()
+    for _ in range(4):
+        page = document.new_page()
+        page.insert_text((72, 28), header)
+        page.insert_text((72, 120), "We study Bayesian models.")
+    running_headers = _repeated_running_headers(document)
+    document.close()
+    assert "do bnns actually behave like bayesian models?" in running_headers
+
+    prompt = "Role block.\n\n## Structure Rules\nKeep IDs.\n## Here is the input:\n\n" + json.dumps(
+        [
+            {"id": 0, "input": header, "layout_label": "plain text"},
+            {"id": 1, "input": "We study Bayesian models.", "layout_label": "plain text"},
+        ]
+    )
+    observed_rows = []
+    completion_calls = 0
+
+    def completion(messages, *, json_mode=False):
+        nonlocal completion_calls
+        completion_calls += 1
+        rows = _paragraph_input(messages[-1]["content"])[1]
+        observed_rows.extend(rows)
+        return json.dumps([{"id": 1, "output": "我们研究贝叶斯模型。"}], ensure_ascii=False)
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    translator.repeated_running_headers = running_headers
+    try:
+        result = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
+        assert translator.do_translate(header) == header
+    finally:
+        translator.client.close()
+
+    assert completion_calls == 1
+    assert [row["input"] for row in observed_rows] == ["We study Bayesian models."]
+    assert result == [
+        {"id": 0, "output": header},
+        {"id": 1, "output": "我们研究贝叶斯模型。"},
+    ]
+
+    work_dir = tmp_path / "running-header-tracking"
+    work_dir.mkdir()
+    record = {
+        "page": [
+            {
+                "paragraph": [
+                    {
+                        "pdf_unicode": header,
+                        "output": header,
+                        "multi_paragraph_index": 0,
+                        "llm_translate_trackers": [{"input": prompt}],
+                    },
+                    {
+                        "pdf_unicode": "We study Bayesian models.",
+                        "output": "我们研究贝叶斯模型。",
+                        "multi_paragraph_index": 1,
+                        "llm_translate_trackers": [{"input": prompt}],
+                    },
+                ]
+            }
+        ]
+    }
+    (work_dir / "translate_tracking.json").write_text(json.dumps(record), encoding="utf-8")
+    metrics, flags, error = inspect_translation_tracking(
+        work_dir,
+        required=True,
+        expected_pages=1,
+        term_required=False,
+        final_translation_pages={
+            "monolingual": ["Do BNNs Actually Behave Like Bayesian Models? 我们研究贝叶斯模型。"],
+            "bilingual": ["Do BNNs Actually Behave Like Bayesian Models? 我们研究贝叶斯模型。"],
+        },
+        repeated_running_headers=running_headers,
+    )
+    assert error is None
+    assert flags == []
+    assert metrics["preserved_running_header_paragraphs"] == 1
 
 
 def test_split_title_is_translated_as_a_unit_and_distributed_by_fragment(monkeypatch):

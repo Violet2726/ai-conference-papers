@@ -15,12 +15,7 @@ from scisvc.errors import ServiceError
 from scisvc.models import ProviderInput
 from scisvc.providers import ModelGateway, RequestBudget
 from scisvc.translation_quality import (
-    COMMON_HEADINGS as _COMMON_HEADINGS,
-)
-from scisvc.translation_quality import (
-    MARKER_PATTERN as _MARKER_PATTERN,
-)
-from scisvc.translation_quality import (
+    _NUMBER,
     _han_count,
     _has_han,
     _is_refusal,
@@ -38,6 +33,12 @@ from scisvc.translation_quality import (
     required_han_count,
     restore,
     source_was_echoed,
+)
+from scisvc.translation_quality import (
+    COMMON_HEADINGS as _COMMON_HEADINGS,
+)
+from scisvc.translation_quality import (
+    MARKER_PATTERN as _MARKER_PATTERN,
 )
 
 ACADEMIC_TRANSLATION_PROMPT = (
@@ -192,6 +193,21 @@ def _term_extraction_source(user_prompt: str) -> str:
 
 def _normalize_term_text(value: str) -> str:
     return re.sub(r"\s+", " ", unicodedata.normalize("NFKC", value)).strip().casefold()
+
+
+def _repeated_running_headers(document) -> set[str]:
+    page_occurrences: dict[str, set[int]] = {}
+    for page_number, page in enumerate(document):
+        height = page.rect.height
+        for block in page.get_text("blocks"):
+            if len(block) < 5 or not (block[3] <= height * 0.08 or block[1] >= height * 0.92):
+                continue
+            text = str(block[4]).strip()
+            key = _normalize_term_text(text)
+            if len(key) < 8 or len(key) > 160 or not has_readable_prose(text):
+                continue
+            page_occurrences.setdefault(key, set()).add(page_number)
+    return {text for text, pages in page_occurrences.items() if len(pages) >= 2}
 
 
 def _term_occurs(source: str, term: str) -> bool:
@@ -377,6 +393,61 @@ def _tracking_layout(paragraph: dict, trackers: list[dict]) -> tuple[str, bool]:
     return "", False
 
 
+def _final_pdf_preserves_source_numbers(
+    source: str,
+    source_pages: list[str] | None,
+    final_translation_pages: dict[str, list[str]] | None,
+) -> bool:
+    if not source_pages or not final_translation_pages:
+        return False
+    source_text = _normalize_term_text(source)
+    normalized_pages = [_normalize_term_text(page) for page in source_pages]
+    page_window = next(
+        ([index] for index, page in enumerate(normalized_pages) if source_text in page),
+        None,
+    )
+    if page_window is None:
+        page_window = next(
+            (
+                [index, index + 1]
+                for index in range(len(normalized_pages) - 1)
+                if source_text
+                and source_text in normalized_pages[index] + " " + normalized_pages[index + 1]
+            ),
+            None,
+        )
+    if page_window is None:
+        source_words = Counter(re.findall(r"[^\W_]+", source_text, flags=re.UNICODE))
+        word_count = sum(source_words.values())
+        best_score = 0.0
+        best_window = None
+        for width in (1, 2):
+            for start in range(len(normalized_pages) - width + 1):
+                window = " ".join(normalized_pages[start : start + width])
+                page_words = Counter(re.findall(r"[^\W_]+", window, flags=re.UNICODE))
+                matched = sum(min(count, page_words[word]) for word, count in source_words.items())
+                score = matched / word_count if word_count else 0.0
+                if score > best_score:
+                    best_score = score
+                    best_window = list(range(start, start + width))
+        if best_score < 0.7:
+            return False
+        page_window = best_window
+    if not page_window:
+        return False
+
+    expected = Counter(_NUMBER.findall(source))
+    if not expected:
+        return False
+    for output_pages in final_translation_pages.values():
+        if len(output_pages) != len(source_pages):
+            return False
+        actual = Counter(_NUMBER.findall(" ".join(output_pages[index] for index in page_window)))
+        if any(actual[token] < count for token, count in expected.items()):
+            return False
+    return True
+
+
 def _han_sequence(text: str) -> str:
     normalized = unicodedata.normalize("NFKC", text)
     return "".join(re.findall(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]", normalized))
@@ -400,7 +471,11 @@ def inspect_translation_tracking(
     expected_pages: int | None = None,
     term_required: bool = True,
     final_translation_pages: dict[str, list[str]] | None = None,
+    repeated_running_headers: set[str] | None = None,
+    source_pages: list[str] | None = None,
 ) -> tuple[dict[str, object], list[str], str | None]:
+    repeated_running_headers = repeated_running_headers or set()
+
     def tracking_order(path: Path) -> tuple:
         values = []
         for part in path.relative_to(work_dir).parts:
@@ -500,6 +575,8 @@ def inspect_translation_tracking(
     translated_han_by_page: list[str] = []
     term_application_errors = 0
     term_application_error_pages: set[int] = set()
+    preserved_running_header_count = 0
+    numeric_checks_deferred_to_final_pdf = 0
     absolute_page = 0
 
     for translation in translations:
@@ -533,11 +610,18 @@ def inspect_translation_tracking(
                     ):
                         return {}, ["translation_tracking_invalid"], "TRANSLATION_TRACKING_INVALID"
                     label, forced_title_fragment = _tracking_layout(paragraph, trackers)
-                    preserved_source = (
-                        _preserve_source_content(source)
+                    preserved_running_header = (
+                        _normalize_term_text(source) in repeated_running_headers
                         and checked_output.strip() == source.strip()
                     )
-                    needs_translation = forced_title_fragment or _should_translate(source, label)
+                    preserved_source = (
+                        _preserve_source_content(source) or preserved_running_header
+                    ) and checked_output.strip() == source.strip()
+                    if preserved_running_header:
+                        preserved_running_header_count += 1
+                    needs_translation = not preserved_running_header and (
+                        forced_title_fragment or _should_translate(source, label)
+                    )
                     if needs_translation:
                         if section == "page":
                             page_requires_translation = True
@@ -550,42 +634,59 @@ def inspect_translation_tracking(
                                 required=True,
                             )
                         except ServiceError as error:
-                            warning_count += 1
-                            error_categories.add(error.code.casefold())
-                            return (
-                                {
-                                    "translation_errors": warning_count,
-                                    "translation_error_categories": sorted(error_categories),
-                                    "failed_section": section,
-                                    "failed_page": absolute_page if section == "page" else None,
-                                    "failed_paragraph_index": paragraph_index,
-                                    "failed_paragraph_group_id": paragraph.get(
-                                        "multi_paragraph_id"
-                                    ),
-                                    "failed_layout_label": label or "unknown",
-                                    "failed_error_code": error.code,
-                                    "failed_error_detail": str(error),
-                                    "failed_details": error.details,
-                                    "failed_source_excerpt": (
-                                        source[:240]
-                                        if label in _TITLE_LABELS or label == "fallback_line"
-                                        else None
-                                    ),
-                                    "failed_output_excerpt": (
-                                        checked_output[:240]
-                                        if label in _TITLE_LABELS or label == "fallback_line"
-                                        else None
-                                    ),
-                                    "failed_source_characters": len(source),
-                                    "failed_output_characters": (
-                                        len(output) if isinstance(output, str) else 0
-                                    ),
-                                    "tracked_pages": tracked_pages,
-                                    "expected_pages": expected_pages,
-                                },
-                                ["translation_coverage_failed"],
-                                "TRANSLATION_COVERAGE_FAILED",
+                            numeric_mismatch = (
+                                error.code == "PROTECTED_CONTENT_MISMATCH"
+                                and isinstance(error.details, dict)
+                                and (
+                                    "missing_numeric_tokens" in error.details
+                                    or "unexpected_numeric_tokens" in error.details
+                                )
                             )
+                            if (
+                                section == "cross_page"
+                                and numeric_mismatch
+                                and _final_pdf_preserves_source_numbers(
+                                    source, source_pages, final_translation_pages
+                                )
+                            ):
+                                numeric_checks_deferred_to_final_pdf += 1
+                            else:
+                                warning_count += 1
+                                error_categories.add(error.code.casefold())
+                                return (
+                                    {
+                                        "translation_errors": warning_count,
+                                        "translation_error_categories": sorted(error_categories),
+                                        "failed_section": section,
+                                        "failed_page": absolute_page if section == "page" else None,
+                                        "failed_paragraph_index": paragraph_index,
+                                        "failed_paragraph_group_id": paragraph.get(
+                                            "multi_paragraph_id"
+                                        ),
+                                        "failed_layout_label": label or "unknown",
+                                        "failed_error_code": error.code,
+                                        "failed_error_detail": str(error),
+                                        "failed_details": error.details,
+                                        "failed_source_excerpt": (
+                                            source[:240]
+                                            if label in _TITLE_LABELS or label == "fallback_line"
+                                            else None
+                                        ),
+                                        "failed_output_excerpt": (
+                                            checked_output[:240]
+                                            if label in _TITLE_LABELS or label == "fallback_line"
+                                            else None
+                                        ),
+                                        "failed_source_characters": len(source),
+                                        "failed_output_characters": (
+                                            len(output) if isinstance(output, str) else 0
+                                        ),
+                                        "tracked_pages": tracked_pages,
+                                        "expected_pages": expected_pages,
+                                    },
+                                    ["translation_coverage_failed"],
+                                    "TRANSLATION_COVERAGE_FAILED",
+                                )
                         if not _has_han(checked_output):
                             page_untranslated = True
                         source_without_protected_spans, _protected = protect(
@@ -711,9 +812,11 @@ def inspect_translation_tracking(
             "placeholder_errors": placeholder_errors,
             "upstream_fallbacks": total_fallback_count,
             "preserved_source_fallbacks": preserved_source_fallbacks,
+            "preserved_running_header_paragraphs": preserved_running_header_count,
             "translated_paragraph_fallbacks": fallback_count,
             "upstream_fallback_reason_counts": dict(sorted(fallback_reason_counts.items())),
             "translation_warnings": warning_count,
+            "tracking_numeric_checks_deferred_to_final_pdf": numeric_checks_deferred_to_final_pdf,
             "tracked_pages": tracked_pages,
             "expected_pages": expected_pages,
             "translatable_pages": translatable_pages,
@@ -819,6 +922,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
         self.client = self.gateway.client
         self.budget = budget
         self._title_fragment_cache: dict[str, str] = {}
+        self.repeated_running_headers: set[str] = set()
 
     def translate(self, text, ignore_cache=False, rate_limit_params=None):
         """Route BabelDOC's ordinary callbacks through the same request gate."""
@@ -860,6 +964,8 @@ class BoundedOpenAITranslator(OpenAITranslator):
     def do_translate(self, text, rate_limit_params=None):
         if text is None:
             return None
+        if _normalize_term_text(text) in self.repeated_running_headers:
+            return text
         title_translation = self._title_fragment_cache.get(_title_fragment_cache_key(text))
         if title_translation is not None:
             return title_translation
@@ -1168,6 +1274,9 @@ class BoundedOpenAITranslator(OpenAITranslator):
                 row_id = source_row["id"]
                 source = source_row["input"]
                 label = _layout_label(source_row)
+                if _normalize_term_text(source) in self.repeated_running_headers:
+                    preserved_rows.add(row_id)
+                    continue
                 if row_id in title_row_ids:
                     protected_inputs[row_id], marker_maps[row_id] = self._protect_engine_input(
                         source

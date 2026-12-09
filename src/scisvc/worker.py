@@ -20,6 +20,7 @@ from scisvc.babeldoc_adapter import (
     TrackingTranslationConfig,
     _han_sequence,
     _preserve_source_content,
+    _repeated_running_headers,
     inspect_translation_tracking,
 )
 from scisvc.errors import classify_engine_error
@@ -481,6 +482,7 @@ async def run(payload: dict) -> int:
         return failed("INVALID_PDF")
 
     preflight_started = time.perf_counter()
+    running_headers: set[str] = set()
     try:
         with pymupdf.open(source_path) as document:
             if not document.is_pdf or document.is_encrypted or document.page_count < 1:
@@ -491,6 +493,7 @@ async def run(payload: dict) -> int:
             start, end = payload.get("start_page"), payload.get("end_page")
             if start is not None and (start < 1 or end > page_count):
                 return failed("PAGE_RANGE_OUT_OF_BOUNDS")
+            running_headers = _repeated_running_headers(document)
     except Exception:
         return failed("INVALID_PDF")
     phase_metrics["pdf_preflight_seconds"] = round(time.perf_counter() - preflight_started, 3)
@@ -534,6 +537,7 @@ async def run(payload: dict) -> int:
             rate_limit_owner=payload.get("rate_limit_owner"),
         )
         translator = BoundedOpenAITranslator(provider, lang_in, lang_out, budget)
+        translator.repeated_running_headers = running_headers
 
     import cv2
 
@@ -757,6 +761,18 @@ async def run(payload: dict) -> int:
     if set(artifacts) != set(payload.get("outputs", [])):
         return failed("OUTPUT_MISSING")
 
+    source_text_by_page: list[str] = []
+    source_text_blocks_by_page: list[list[str]] = []
+    source_page_widths: list[float] = []
+    with pymupdf.open(source_path) as original:
+        for index in source_page_indexes:
+            source_page = original[index]
+            source_text_by_page.append(source_page.get_text("text"))
+            source_text_blocks_by_page.append(
+                [str(block[4]) for block in source_page.get_text("blocks")]
+            )
+            source_page_widths.append(source_page.rect.width)
+
     tracking_metrics: dict[str, object] = {}
     tracking_flags: list[str] = []
     if not parse_only:
@@ -772,6 +788,8 @@ async def run(payload: dict) -> int:
             expected_pages=expected_output_pages,
             term_required=term_extraction_enabled,
             final_translation_pages=final_translation_pages,
+            repeated_running_headers=translator.repeated_running_headers,
+            source_pages=source_text_by_page,
         )
         phase_metrics["tracking_validation_seconds"] = round(
             time.perf_counter() - tracking_validation_started, 3
@@ -784,18 +802,6 @@ async def run(payload: dict) -> int:
                 ],
             }
             return failed(tracking_error, metrics=tracking_metrics)
-
-    source_text_by_page: list[str] = []
-    source_text_blocks_by_page: list[list[str]] = []
-    source_page_widths: list[float] = []
-    with pymupdf.open(source_path) as original:
-        for index in source_page_indexes:
-            source_page = original[index]
-            source_text_by_page.append(source_page.get_text("text"))
-            source_text_blocks_by_page.append(
-                [str(block[4]) for block in source_page.get_text("blocks")]
-            )
-            source_page_widths.append(source_page.rect.width)
 
     bilingual_original_coverage: list[float] = []
     bilingual_page_width_ratios: list[float] = []
