@@ -57,19 +57,15 @@ jobs:
           python3 - <<'PY'
           import json
           import os
-          import re
           from pathlib import Path
 
           frontend = json.loads(Path("frontend/data-version.json").read_text())
-          service_config = Path("services/src/scisvc/config.py").read_text()
-          service_digest = re.search(
-              r'paper_manifest_sha256: str \| None = \(\s*"([0-9a-f]{64})"',
-              service_config,
-          )
+          services = json.loads(Path("services/src/scisvc/data-version.json").read_text())
           expected = os.environ["EXPECTED_MANIFEST_SHA256"]
           assert frontend["manifest_sha256"] == expected, frontend
-          assert service_digest and service_digest.group(1) == expected
-          print(f"frontend and services use manifest {expected}")
+          assert services["manifest_sha256"] == expected, services
+          assert frontend["revision"] == services["revision"], (frontend, services)
+          print(f"consumers use snapshot {frontend['revision']} with manifest {expected}")
           PY
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
