@@ -1,10 +1,11 @@
 import { $, announce, openDialog } from "./ui.js";
 
 class ApiError extends Error {
-  constructor(code, message, status) {
+  constructor(code, message, status, usage = null) {
     super(message);
     this.code = code;
     this.status = status;
+    this.usage = usage;
   }
 }
 
@@ -61,6 +62,7 @@ async function requestJSON(base, path, {
         value?.error?.code || `HTTP_${response.status}`,
         value?.error?.message || "服务未能完成请求。",
         response.status,
+        value?.usage,
       );
     }
     return value;
@@ -122,7 +124,7 @@ function providerSettings() {
     max_model_requests: number("#provider-max-requests", "单任务请求上限", { min: 1, max: 10000 }),
     max_requests_per_minute: number("#provider-rpm", "每分钟请求数", { min: 1, max: 6000 }),
     max_tokens_per_minute: number("#provider-tpm", "每分钟 Token 上限", { optional: true, min: 128, max: 10000000 }),
-    max_parallel_requests: number("#provider-parallel", "并发请求数", { min: 1, max: 8 }),
+    max_parallel_requests: number("#provider-parallel", "并发请求数", { min: 1, max: 16 }),
     max_prompt_tokens: number("#provider-max-prompt", "输入 Token 上限", { min: 128, max: 5000000 }),
     max_completion_tokens: number("#provider-max-completion", "输出 Token 上限", { min: 128, max: 1000000 }),
     max_output_tokens_per_request: number("#provider-max-output", "单次输出 Token 上限", { min: 128, max: 16384 }),
@@ -333,11 +335,16 @@ export function createTranslation() {
 
   function errorMessage(error) {
     if (error instanceof ApiError) {
-      if (error.code === "PAPER_SNAPSHOT_MISMATCH") return "论文数据版本不一致。更新 Services 的 data-version.json，或改用上传的 PDF。";
-      if (error.code === "PROVIDER_RATE_LIMITED") return "模型服务正在限流，请等待后重试。";
-      if (error.code === "QUEUE_FULL" || error.code === "CLIENT_JOB_LIMIT") return "服务队列已满，稍后再试。";
-      if (error.code === "PROVIDER_TIMEOUT") return "模型请求超时；服务商可能已处理请求。核对用量后再决定是否重试。";
-      return `${error.code}：${error.message}`;
+      const message = error.code === "PAPER_SNAPSHOT_MISMATCH"
+        ? "论文数据版本不一致。更新 Services 的 data-version.json，或改用上传的 PDF。"
+        : error.code === "PROVIDER_RATE_LIMITED"
+          ? "模型服务正在限流，请等待后重试。"
+          : error.code === "QUEUE_FULL" || error.code === "CLIENT_JOB_LIMIT"
+            ? "服务队列已满，稍后再试。"
+            : error.code === "PROVIDER_TIMEOUT"
+              ? "模型请求超时；服务商可能已处理请求。核对用量后再决定是否重试。"
+              : `${error.code}：${error.message}`;
+      return error.usage ? `${message} ${usageText(error.usage)}` : message;
     }
     return error?.message || "请求未能完成。请检查连接后重试。";
   }
@@ -810,7 +817,7 @@ export function createTranslation() {
       if (!response.ok) {
         let value = null;
         try { value = await response.json(); } catch {}
-        throw new ApiError(value?.error?.code || `HTTP_${response.status}`, value?.error?.message || "PDF 下载失败。", response.status);
+        throw new ApiError(value?.error?.code || `HTTP_${response.status}`, value?.error?.message || "PDF 下载失败。", response.status, value?.usage);
       }
       const objectURL = URL.createObjectURL(await response.blob());
       if (!isCurrentConnection(connection)) {
