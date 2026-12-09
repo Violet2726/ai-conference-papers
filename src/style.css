@@ -599,6 +599,7 @@ summary::-webkit-details-marker { display: none; }
 .reader-content { display: block; max-width: 54rem; margin: auto; padding: clamp(1.25rem, 5vmin, 3rem) clamp(1rem, 6vw, 3.5rem) var(--s8); }
 .reader-heading h2 { font-size: var(--reader-h1); line-height: var(--leading-reader); letter-spacing: -.026em; }
 .reader-heading .authors { margin-top: var(--s3); }
+.reader-translation { margin-top: var(--s3); }
 .reader-actions { margin-top: var(--s4); }
 .reader-section { margin-top: var(--s6); border-top: 1px solid var(--line); padding-top: var(--s5); }
 .reader-section > h3 { font-size: var(--title); margin-bottom: var(--s3); }
@@ -622,6 +623,7 @@ summary::-webkit-details-marker { display: none; }
 #modal[data-focus="true"] #modal-next,
 #modal[data-focus="true"] #reader-context,
 #modal[data-focus="true"] .reader-heading .paper-meta,
+#modal[data-focus="true"] .reader-heading .reader-translation,
 #modal[data-focus="true"] .reader-heading .reader-actions,
 #modal[data-focus="true"] .reader-section ~ .reader-section { display: none; }
 .paper-id { margin-bottom: var(--s2); }
@@ -685,6 +687,7 @@ summary::-webkit-details-marker { display: none; }
 @keyframes appear { from { opacity: 0; } to { opacity: 1; } }
 @keyframes settle { from { transform: translateY(.3rem); } to { transform: none; } }
 
+#translation-mobile-btn { display: none; }
 @media (max-width: 58rem) {
   :root { --page-pad: clamp(1rem, 4vw, 1.75rem); }
   .topbar-inner { grid-template-columns: minmax(0, 1fr) auto; gap: .4rem var(--s2); padding-inline: max(var(--page-pad), env(safe-area-inset-left)); }
@@ -697,7 +700,8 @@ summary::-webkit-details-marker { display: none; }
   .workspace-nav { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s1); }
   .workspace-nav a { justify-content: center; min-height: var(--control-height-touch); padding: .35rem; gap: var(--s1); }
   .workspace-nav a span:nth-child(2) { flex: 0 0 auto; }
-  .rail-translation-action { width: 100%; margin: var(--s2) 0; text-align: center; }
+  .rail-translation-action { display: none; }
+  #translation-mobile-btn { display: inline-flex; }
   .compare-tray { flex-wrap: wrap; }
   .compare-tray > span { flex: 1 1 8rem; min-width: 0; }
   .workspace-nav a[aria-current="page"] { box-shadow: inset 0 -2px var(--accent); }

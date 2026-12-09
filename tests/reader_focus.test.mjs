@@ -5,8 +5,8 @@
 // Contract: focus mode is the reader's reading state, adapted from
 // anthropic.com's article "Enter focus mode" (TOC and right metadata leave,
 // only the text remains). Here the abstract is the reading text, so the
-// mode hides the metadata line, the action row, every section after the
-// abstract, and the prev/next navigation; the dialog bar keeps Close and
+// mode hides the metadata line, translation and paper action rows, later
+// sections, and the prev/next navigation; the dialog bar keeps Close and
 // the focus toggle. Title, authors and abstract stay visible. The
 // preference persists in localStorage and is re-applied on every open.
 import { strict as assert } from "node:assert";
@@ -37,6 +37,7 @@ for (const selector of [
   '#modal[data-focus="true"] #modal-next',
   '#modal[data-focus="true"] #reader-context',
   '#modal[data-focus="true"] .reader-heading .paper-meta',
+  '#modal[data-focus="true"] .reader-heading .reader-translation',
   '#modal[data-focus="true"] .reader-heading .reader-actions',
   '#modal[data-focus="true"] .reader-section ~ .reader-section',
 ]) {

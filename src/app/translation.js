@@ -687,7 +687,9 @@ export function createTranslation() {
     $("#translation-upload-delete").hidden = true;
   });
   $("#services-connect").addEventListener("click", connect);
-  $("#translation-btn").addEventListener("click", (event) => open(null, event.currentTarget));
+  for (const button of [$("#translation-btn"), $("#translation-mobile-btn")]) {
+    button.addEventListener("click", (event) => open(null, event.currentTarget));
+  }
   $("#services-disconnect").addEventListener("click", disconnect);
   $("#provider-check").addEventListener("click", checkProvider);
   $("#translate-text").addEventListener("click", translateText);

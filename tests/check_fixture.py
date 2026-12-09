@@ -4,7 +4,7 @@ import os
 from playwright.sync_api import sync_playwright
 
 from .fixture_support import URL
-from .fixture_compare_accessibility import check_compare_abstract_collapsed, check_document_title_clean_latex, check_mobile_compare_and_shortcuts, check_mobile_compare_latex_labels, check_mobile_filter_focus, check_reader_focus_mode, check_reader_font, check_reader_line_spacing, check_reader_position_saved, check_reader_reopen_same_paper_renders, check_result_arrow_keys_and_reader_focus, check_result_card_roving_tab
+from .fixture_compare_accessibility import check_compare_abstract_collapsed, check_document_title_clean_latex, check_mobile_compare_and_shortcuts, check_mobile_compare_latex_labels, check_mobile_filter_focus, check_mobile_translation_upload_entry, check_reader_focus_mode, check_reader_font, check_reader_line_spacing, check_reader_position_saved, check_reader_reopen_same_paper_renders, check_result_arrow_keys_and_reader_focus, check_result_card_roving_tab
 from .fixture_corpus_semantics import (
     check_author_and_prefix_boundaries, check_exact_identifier_boundaries,
     check_known_source_groups, check_ranking_identifiers_and_duplicate_shards,
@@ -61,7 +61,7 @@ CHECKS = [
     check_manifest_revision_validation, check_index_freshness_and_request_id,
     check_first_search_header_no_shift, check_narrow_header_no_shift,
     check_mobile_filter_focus,
-    check_incremental_scope, check_mobile_compare_and_shortcuts, check_mobile_compare_latex_labels, check_compare_abstract_collapsed, check_document_title_clean_latex, check_reader_reopen_same_paper_renders, check_reader_focus_mode, check_reader_line_spacing, check_reader_font, check_reader_position_saved, check_saved_paper_refresh,
+    check_incremental_scope, check_mobile_compare_and_shortcuts, check_mobile_compare_latex_labels, check_mobile_translation_upload_entry, check_compare_abstract_collapsed, check_document_title_clean_latex, check_reader_reopen_same_paper_renders, check_reader_focus_mode, check_reader_line_spacing, check_reader_font, check_reader_position_saved, check_saved_paper_refresh,
     check_result_arrow_keys_and_reader_focus,
     check_result_card_roving_tab,
     check_reading_list_order, check_exact_identifier_boundaries, check_identifier_cold_start,

@@ -897,7 +897,9 @@ def check_mobile_compare_and_shortcuts(browser, url):
     route_fixture(context)
     page = context.new_page()
     page.goto(url+"?q=scope-sentinel&scope=neurips%2F2026%2Cicml%2F2025")
-    page.wait_for_function("() => !batch && lastPage.total === 2")
+    page.wait_for_function(
+        "() => typeof batch !== 'undefined' && typeof lastPage !== 'undefined' && !batch && lastPage.total === 2"
+    )
     cross = page.locator("#results .card").evaluate_all("rows=>rows.map(row=>row.dataset.id)")
     for index in range(2): page.locator("#results .card [data-compare]").nth(index).click()
     page.locator("#compare-open-btn").click()
@@ -1019,3 +1021,24 @@ def check_mobile_compare_and_shortcuts(browser, url):
     page.wait_for_function("() => document.documentElement.style.fontSize === ''")
     context.close()
     print("PASS mobile compare focus, common fields and keyboard scope")
+
+
+def check_mobile_translation_upload_entry(browser, url):
+    context = fixture_context(browser, viewport={"width": 390, "height": 844}, has_touch=True)
+    page = context.new_page()
+    page_errors = []
+    page.on("pageerror", lambda error: page_errors.append(str(error)))
+    page.goto(url)
+    expect(page.locator("#start-load")).to_be_enabled()
+    upload_entry = page.locator("#translation-mobile-btn")
+    expect(upload_entry).to_be_visible()
+    upload_entry.click()
+    expect(page.locator("#translation-dialog")).to_be_visible()
+    assert page.locator("#translation-text-section").evaluate("element => element.hidden")
+    assert not page.locator("#translation-source-upload").is_disabled()
+    page.keyboard.press("Escape")
+    expect(page.locator("#translation-dialog")).to_be_hidden()
+    expect(upload_entry).to_be_focused()
+    assert not page_errors, page_errors
+    context.close()
+    print("PASS mobile upload-only translation entry and dialog focus return")
