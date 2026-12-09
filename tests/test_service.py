@@ -209,22 +209,20 @@ def test_narrative_citation_protection_spans_rich_text_boundaries():
 
 def test_rich_text_author_year_markers_can_move_with_target_word_order():
     source = "Prior evidence (Bochkina, <style id='1'>2019</style>) supports the claim."
-    protected, markers = protect(source, "a1b2c3")
+    _protected, markers = protect(source, "a1b2c3")
     citation = next(marker for marker, value in markers.items() if "Bochkina" in value)
-    restored = restore(f"该结果获得了支持 {citation}。", markers, protected)
+    restored = restore(f"该结果获得了支持 {citation}。", markers)
     assert "Bochkina" in restored and "2019" in restored
 
 
 def test_balanced_rich_text_markers_can_move_with_translated_phrases():
     source = "We compare <style id='1'>bold text</style> and <style id='2'>italic text</style>."
-    protected, markers = protect(source, "a1b2c3")
+    _protected, markers = protect(source, "a1b2c3")
     open_one, close_one, open_two, close_two = [
         marker for marker, value in markers.items() if value.startswith("<")
     ]
     restored = restore(
-        f"{open_two}斜体文本{close_two}，再看{open_one}粗体文本{close_one}。",
-        markers,
-        protected,
+        f"{open_two}斜体文本{close_two}，再看{open_one}粗体文本{close_one}。", markers
     )
     _validate_rich_tags(source, restored)
 
@@ -236,28 +234,31 @@ def test_marker_mismatch_is_reported_as_a_quality_error():
     assert error.value.code == "PROTECTED_CONTENT_MISMATCH"
 
 
-def test_protected_markers_cannot_change_order_within_a_paragraph():
-    protected, markers = protect("The value is 95% at 3 ms.", "a1b2c3")
-    first, second, third = markers
-    with pytest.raises(ServiceError) as error:
-        restore(f"翻译 {second} 和 {first} {third}", markers, protected)
-    assert error.value.code == "PROTECTED_CONTENT_MISMATCH"
+def test_protected_values_follow_translated_word_order():
+    source = "Method A reaches 95% accuracy; method B reaches 30%."
+    _protected, markers = protect(source, "a1b2c3")
+    marker_95 = next(marker for marker, value in markers.items() if value == "95%")
+    marker_30 = next(marker for marker, value in markers.items() if value == "30%")
+
+    translated = restore(f"方法 B 的准确率为 {marker_30}，而方法 A 为 {marker_95}。", markers)
+
+    assert translated == "方法 B 的准确率为 30%，而方法 A 为 95%。"
 
 
 def test_acronyms_can_follow_target_language_word_order():
     source = "We use IMDB with BNN."
-    protected, markers = protect(source, "a1b2c3")
+    _protected, markers = protect(source, "a1b2c3")
     imdb, bnn = markers
-    restored = restore(f"{bnn} 结合 {imdb}", markers, protected)
+    restored = restore(f"{bnn} 结合 {imdb}", markers)
     assert restored == "BNN 结合 IMDB"
 
 
 def test_author_year_citations_can_follow_target_language_word_order():
     source = "Prior work by Smith (2020) and Jones (2021a) supports the result."
-    protected, markers = protect(source, "a1b2c3")
+    _protected, markers = protect(source, "a1b2c3")
     citations = [marker for marker, value in markers.items() if "(" in value]
     assert len(citations) == 2
-    restored = restore(f"{citations[1]} 与 {citations[0]} 支持该结果。", markers, protected)
+    restored = restore(f"{citations[1]} 与 {citations[0]} 支持该结果。", markers)
     assert restored == "Jones (2021a) 与 Smith (2020) 支持该结果。"
 
 
@@ -1150,18 +1151,18 @@ def _translator_with_completion(monkeypatch, completion):
     return translator
 
 
-def test_marker_repair_restores_source_order_without_changing_translation(monkeypatch):
+def test_marker_repair_restores_missing_marker_without_rewriting_translation(monkeypatch):
     source_request, markers = protect("The values are 95% and 30%.", "a1b2c3")
     first, second = markers
-    candidate = f"数值分别为{second}和{first}。"
-    repaired = f"数值分别为 {first} 和 {second}。"
+    candidate = f"数值分别为 {second}和。"
+    repaired = f"数值分别为 {second}和{first}。"
     calls = []
 
     def completion(messages, *, json_mode=False):
         calls.append((messages, json_mode))
         request = json.loads(messages[-1]["content"])
-        assert request["required_marker_order"] == [first, second]
-        assert "exact order" in messages[0]["content"]
+        assert request["expected_markers"] == [first, second]
+        assert "exact order" not in messages[0]["content"]
         return json.dumps({"output": repaired}, ensure_ascii=False)
 
     translator = _translator_with_completion(monkeypatch, completion)
@@ -1173,14 +1174,14 @@ def test_marker_repair_restores_source_order_without_changing_translation(monkey
         translator.client.close()
 
     assert len(calls) == 1 and calls[0][1] is True
-    assert translated == "数值分别为 95% 和 30%。"
+    assert translated == "数值分别为 30%和95%。"
     assert candidate_after_repair == repaired
 
 
 def test_marker_repair_cannot_rewrite_translated_prose(monkeypatch):
     source_request, markers = protect("The values are 95% and 30%.", "a1b2c3")
     first, second = markers
-    candidate = f"数值分别为 {second} 和 {first}。"
+    candidate = f"数值范围是 {second}。"
 
     def completion(_messages, *, json_mode=False):
         assert json_mode is True
@@ -1225,7 +1226,7 @@ def test_single_paragraph_fallback_uses_the_same_bounded_repair(monkeypatch):
             markers = re.findall(r"⟪SVC[^⟫]+⟫", content)
             assert len(markers) == 2
             request_kinds.append("paragraph_fallback")
-            return f"数值分别为{markers[1]}和{markers[0]}。"
+            return f"数值分别为{markers[0]}和。"
 
         if "source_request" in request:
             request_kinds.append("marker_repair")

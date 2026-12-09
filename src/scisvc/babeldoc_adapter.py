@@ -1005,7 +1005,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
 
         if not translated:
             repaired = self._repair_translation(protected_source, candidate, markers)
-            translated = restore(repaired, markers, protected_source).strip()
+            translated = restore(repaired, markers).strip()
             _validate_paragraph(source, translated, layout_label=layout_label)
         return translated
 
@@ -1030,7 +1030,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
         self, candidate: str, source_request: str, markers: dict[str, str]
     ) -> tuple[str, str]:
         try:
-            return restore(candidate, markers, source_request), candidate
+            return restore(candidate, markers), candidate
         except ServiceError:
             repaired = self._completion(
                 [
@@ -1038,9 +1038,9 @@ class BoundedOpenAITranslator(OpenAITranslator):
                         "role": "system",
                         "content": (
                             "Repair protected markers only. Return a JSON object with one string "
-                            "field named output. Include each expected marker exactly once, in "
-                            "the exact order shown by source_request. Keep every non-marker "
-                            "character from candidate unchanged. Do not translate or explain."
+                            "field named output. Include each expected marker exactly once. "
+                            "Keep every non-marker character from candidate unchanged. "
+                            "Do not translate or explain."
                         ),
                     },
                     {
@@ -1050,7 +1050,6 @@ class BoundedOpenAITranslator(OpenAITranslator):
                                 "source_request": source_request,
                                 "candidate": candidate,
                                 "expected_markers": list(markers),
-                                "required_marker_order": _MARKER_PATTERN.findall(source_request),
                             },
                             ensure_ascii=False,
                         ),
@@ -1101,27 +1100,24 @@ class BoundedOpenAITranslator(OpenAITranslator):
                     },
                 ) from None
             try:
-                restored = restore(parsed["output"], markers, source_request)
+                restored = restore(parsed["output"], markers)
             except ServiceError:
-                expected_order = _MARKER_PATTERN.findall(source_request)
-                actual_order = _MARKER_PATTERN.findall(parsed["output"])
-                expected = Counter(expected_order)
-                actual = Counter(actual_order)
+                actual_markers = _MARKER_PATTERN.findall(parsed["output"])
+                expected = Counter(markers.keys())
+                actual = Counter(actual_markers)
                 missing = expected - actual
                 unexpected = actual - expected
                 details = {
-                    "expected_marker_count": len(expected_order),
-                    "actual_marker_count": len(actual_order),
+                    "expected_marker_count": len(markers),
+                    "actual_marker_count": len(actual_markers),
                     "missing_marker_count": sum(missing.values()),
                     "unexpected_marker_count": sum(unexpected.values()),
-                    "sequence_mismatch": actual_order != expected_order,
                 }
                 raise ServiceError(
                     "PROTECTED_CONTENT_MISMATCH",
-                    "The marker repair did not restore the expected marker sequence "
+                    "The marker repair did not restore the expected markers "
                     f"({details['missing_marker_count']} missing, "
-                    f"{details['unexpected_marker_count']} unexpected, "
-                    f"sequence_mismatch={details['sequence_mismatch']}).",
+                    f"{details['unexpected_marker_count']} unexpected).",
                     422,
                     details=details,
                 ) from None
@@ -1212,11 +1208,11 @@ class BoundedOpenAITranslator(OpenAITranslator):
             )
 
         protected_translation = parsed["title"].strip()
-        full_translation = restore(protected_translation, combined_markers, protected_title).strip()
+        full_translation = restore(protected_translation, combined_markers).strip()
         _validate_translation_field(context["source_title"], full_translation, "title")
         parts = _split_title_translation(protected_translation, ids, source_rows_by_id, marker_maps)
         title_parts = {
-            row_id: restore(part, marker_maps[row_id], protected_inputs[row_id]).strip()
+            row_id: restore(part, marker_maps[row_id]).strip()
             for row_id, part in zip(ids, parts, strict=True)
         }
         if "".join(title_parts[row_id] for row_id in ids) != full_translation:
@@ -1458,7 +1454,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
             if error.code not in {"MODEL_LANGUAGE_MISMATCH", "MODEL_OUTPUT_INCOMPLETE"}:
                 raise
             repaired = self._repair_translation(protected_source, candidate, markers)
-            translated = restore(repaired, markers, protected_source).strip()
+            translated = restore(repaired, markers).strip()
             _validate_paragraph(source, translated)
         return translated
 

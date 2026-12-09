@@ -793,10 +793,8 @@ def _translate_title_abstract_with_gateway(
         )
     parsed = _json_object(response)
     try:
-        translated_title = restore(parsed["title"].strip(), title_tokens, protected_title)
-        translated_abstract = restore(
-            parsed["abstract"].strip(), abstract_tokens, protected_abstract
-        )
+        translated_title = restore(parsed["title"].strip(), title_tokens)
+        translated_abstract = restore(parsed["abstract"].strip(), abstract_tokens)
     except ServiceError:
         expected = ", ".join(all_tokens)
         repair_messages = [
@@ -824,10 +822,8 @@ def _translate_title_abstract_with_gateway(
             repair_messages, request_kind="marker_repair", json_mode=True
         )
         parsed = _json_object(repaired)
-        translated_title = restore(parsed["title"].strip(), title_tokens, protected_title)
-        translated_abstract = restore(
-            parsed["abstract"].strip(), abstract_tokens, protected_abstract
-        )
+        translated_title = restore(parsed["title"].strip(), title_tokens)
+        translated_abstract = restore(parsed["abstract"].strip(), abstract_tokens)
     fields = [
         ("title", title, protected_title, translated_title, title_tokens),
         ("abstract", abstract, protected_abstract, translated_abstract, abstract_tokens),
@@ -864,7 +860,7 @@ def _translate_title_abstract_with_gateway(
             repaired, _repair_usage = gateway.complete(
                 repair_messages, request_kind="title_abstract_repair"
             )
-            repaired = restore(repaired.strip(), markers, protected_source)
+            repaired = restore(repaired.strip(), markers)
             _validate_translation_field(source, repaired, field)
             repaired_values[field] = repaired
             repaired_field = True

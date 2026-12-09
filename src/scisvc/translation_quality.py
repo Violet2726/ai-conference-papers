@@ -28,17 +28,6 @@ _NUMERIC_CITATION = re.compile(r"\[(?:\d+)(?:\s*[,;–-]\s*\d+)*\]")
 _ACRONYM = re.compile(r"(?<![A-Za-z])[A-Z]{2,}(?:-[A-Z0-9]+)*(?:-)?(?![A-Za-z])")
 
 
-def _can_reorder_marker(value: str) -> bool:
-    if _RICH_TAG.fullmatch(value):
-        return True
-    plain = _RICH_TAG.sub("", value)
-    return bool(
-        _ACRONYM.fullmatch(plain)
-        or _AUTHOR_YEAR_CITATION.fullmatch(plain)
-        or _NARRATIVE_AUTHOR_YEAR_CITATION.fullmatch(plain)
-    )
-
-
 _RICH_TAG = re.compile(
     r"</?(?:b|i|u|em|strong|span|a|sup|sub|style)\d*(?:\s+id\s*=\s*['\"]\s*\d+\s*['\"])?\s*>",
     re.IGNORECASE,
@@ -177,24 +166,7 @@ def protect(text: str, marker_seed: str) -> tuple[str, dict[str, str]]:
     return "".join(parts), tokens
 
 
-def restore(text: str, tokens: dict[str, str], source_protected: str | None = None) -> str:
-    if source_protected is not None:
-        expected_order = [
-            marker
-            for marker in MARKER_PATTERN.findall(source_protected)
-            if not _can_reorder_marker(tokens.get(marker, ""))
-        ]
-        actual_order = [
-            marker
-            for marker in MARKER_PATTERN.findall(text)
-            if not _can_reorder_marker(tokens.get(marker, ""))
-        ]
-        if actual_order != expected_order:
-            raise ServiceError(
-                "PROTECTED_CONTENT_MISMATCH",
-                "The model moved protected content within the paragraph.",
-                422,
-            )
+def restore(text: str, tokens: dict[str, str]) -> str:
     for token, original in tokens.items():
         if text.count(token) != 1:
             raise ServiceError(
