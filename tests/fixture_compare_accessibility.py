@@ -766,15 +766,20 @@ def check_reader_position_saved(browser, url):
     page.wait_for_timeout(250)  # finish the opening animation before scrolling
     first = dialog_metrics()
     assert first["max"] >= 100, first
-    target = min(200, first["max"])
-    page.evaluate(f"() => {{ document.querySelector('#modal').scrollTop = {target}; }}")
-    page.wait_for_timeout(400)  # past the 250ms debounced write
+    page.locator("#modal").hover()
+    page.mouse.wheel(0, 200)
+    page.wait_for_function("() => document.querySelector('#modal').scrollTop > 0")
+    page.wait_for_function(
+        "(id) => Number(JSON.parse(localStorage.getItem('acp-reader-positions-v1') || '{}')[id]) > 0",
+        arg=first_id,
+    )
     positions = stored_positions()
-    assert positions.get(first_id) == target, positions
+    target = positions[first_id]
+    assert target > 0 and target <= first["max"], {"target": target, "positions": positions}
+    assert dialog_metrics()["top"] == target, dialog_metrics()
     # Close and reopen: the saved place returns.
     close_reader()
     assert open_first_card() == first_id
-    page.wait_for_timeout(250)  # finish the dialog's open animation
     page.wait_for_function(f"() => document.querySelector('#modal').scrollTop === {target}")
     assert dialog_metrics()["top"] == target, dialog_metrics()
     # Next paper: its own place, first paper's place untouched. The first
@@ -790,10 +795,17 @@ def check_reader_position_saved(browser, url):
     other_id = page.evaluate("() => readerId")
     second = dialog_metrics()
     assert second["max"] >= 100, second
-    target2 = min(150, second["max"])
-    page.evaluate(f"() => {{ document.querySelector('#modal').scrollTop = {target2}; }}")
-    page.wait_for_timeout(400)
+    page.locator("#modal").hover()
+    page.mouse.wheel(0, 150)
+    page.wait_for_function("() => document.querySelector('#modal').scrollTop > 0")
+    page.wait_for_function(
+        "(id) => Number(JSON.parse(localStorage.getItem('acp-reader-positions-v1') || '{}')[id]) > 0",
+        arg=other_id,
+    )
     positions = stored_positions()
+    target2 = positions[other_id]
+    assert target2 > 0 and target2 <= second["max"], {"target": target2, "positions": positions}
+    assert dialog_metrics()["top"] == target2, dialog_metrics()
     assert positions.get(first_id) == target, positions
     assert positions.get(other_id) == target2, positions
     # Back to the first paper: its place is still there.
@@ -807,7 +819,6 @@ def check_reader_position_saved(browser, url):
     page.reload()
     page.wait_for_function("() => successfulSearch && lastPage.total >= 2")
     assert open_first_card() == first_id
-    page.wait_for_timeout(250)
     page.wait_for_function(f"() => document.querySelector('#modal').scrollTop === {target}")
     assert dialog_metrics()["top"] == target, dialog_metrics()
     assert not page_errors, page_errors
