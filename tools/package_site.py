@@ -4,7 +4,7 @@ from pathlib import Path
 from shutil import copy2, copytree, ignore_patterns, rmtree
 
 ROOT = Path(__file__).resolve().parents[1]
-RUNTIME_FILES = ("index.html", "LICENSE")
+RUNTIME_FILES = ("index.html", "LICENSE", "data-version.json")
 RUNTIME_DIRS = ("assets", "src", "vendor")
 
 

@@ -8,6 +8,7 @@ def test_package_site_contains_only_runtime_files_and_replaces_stale_output(tmp_
     for name in (
         "index.html",
         "LICENSE",
+        "data-version.json",
         "README.md",
         "tools/update_data.py",
         "tests/test.py",
@@ -38,6 +39,7 @@ def test_package_site_contains_only_runtime_files_and_replaces_stale_output(tmp_
     assert output == root / "dist"
     assert (output / "index.html").is_file()
     assert (output / "LICENSE").is_file()
+    assert (output / "data-version.json").is_file()
     assert (output / "assets/data/shard.json.gz").is_file()
     assert (output / "src/app.js").is_file()
     assert (output / "vendor/katex/LICENSE").is_file()
