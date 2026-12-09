@@ -121,6 +121,8 @@ def check_translation_session_isolation(browser, url):
         page.locator("#services-token").fill("token-one")
         page.locator("#services-connect").click()
         expect(page.locator("#translation-workbench")).to_be_visible()
+        assert not page.locator("#services-connection-details").evaluate("element => element.open")
+        expect(page.locator("#translation-tasks-section")).to_be_hidden()
         page.locator("#provider-url").fill("https://model.example.test/v1")
         page.locator("#provider-model").fill("fixture-model")
         page.locator("#provider-key").fill("fixture-key-one")
@@ -137,6 +139,9 @@ def check_translation_session_isolation(browser, url):
         page.locator("#translate-text").click()
         expect(page.locator("#translation-text-output")).to_be_visible()
         expect(page.locator("#translation-text-title")).to_have_text("Translated: Paper B")
+        expect(page.locator("#translation-source-title")).to_have_text("Paper B")
+        expect(page.locator("#translation-source-abstract")).to_have_text("Abstract for Paper B")
+        assert not page.locator("#model-settings-details").evaluate("element => element.open")
 
         page.locator("#translation-source-upload").check()
         page.locator("#translation-file").set_input_files({

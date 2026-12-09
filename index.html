@@ -251,43 +251,53 @@ try {
   <div class="dialog-content translation-content">
     <section class="translation-section" aria-labelledby="translation-connection-title">
       <div class="translation-heading">
-        <div><h3 id="translation-connection-title">连接自部署服务</h3><p class="muted">客户端令牌和模型 API Key 只保存在当前标签页内存中。</p></div>
-        <p id="services-status" role="status" aria-live="polite"></p>
+        <div><h3 id="translation-connection-title">翻译服务</h3><p id="services-status" role="status" aria-live="polite"></p></div>
+        <button id="services-disconnect" class="btn" type="button" hidden>断开并清除凭据</button>
       </div>
-      <div class="translation-grid">
-        <label class="stack-field">服务地址<input id="services-url" type="url" value="http://localhost:8000" autocomplete="url" spellcheck="false"></label>
-        <label class="stack-field">客户端令牌<input id="services-token" type="password" autocomplete="off" spellcheck="false"></label>
-      </div>
-      <div class="row"><button id="services-connect" class="btn primary" type="button">连接服务</button><button id="services-disconnect" class="btn" type="button" hidden>断开并清除凭据</button></div>
-      <p id="services-help" class="muted">首次连接本机服务时，浏览器可能请求本地网络权限。远程服务必须使用有效 HTTPS 证书，并在 Services 中把此网站地址加入精确的 CORS_ORIGINS。</p>
+      <details id="services-connection-details" class="translation-advanced" open>
+        <summary id="services-connection-summary">连接自部署服务</summary>
+        <p class="muted">服务令牌和模型 API Key 只保存在当前标签页内存中。</p>
+        <div class="translation-grid">
+          <label class="stack-field">服务地址<input id="services-url" type="url" value="http://localhost:8000" autocomplete="url" spellcheck="false"></label>
+          <label class="stack-field">服务令牌<input id="services-token" type="password" autocomplete="off" spellcheck="false"></label>
+        </div>
+        <button id="services-connect" class="btn primary" type="button">连接服务</button>
+        <p id="services-help" class="muted">本机默认使用 localhost:8000。远程服务需要 HTTPS，并允许此网站访问。</p>
+      </details>
     </section>
 
     <div id="translation-workbench" hidden>
       <section class="translation-section" aria-labelledby="model-settings-title">
-        <div class="translation-heading"><div><h3 id="model-settings-title">模型连接</h3><p class="muted">每次任务都会重新发送模型配置；服务不会保存 API Key。</p></div></div>
-        <div class="translation-grid">
-          <label class="stack-field">OpenAI 兼容地址<input id="provider-url" type="url" placeholder="https://api.example.com/v1" autocomplete="url" spellcheck="false"></label>
-          <label class="stack-field">模型名称<input id="provider-model" type="text" placeholder="模型 ID" autocomplete="off"></label>
-          <label class="stack-field">模型 API Key<input id="provider-key" type="password" autocomplete="off" spellcheck="false"></label>
+        <div class="translation-heading">
+          <div><h3 id="model-settings-title">模型</h3><p class="muted">API Key 只在当前标签页内存中使用；Services 不会保存。</p></div>
+          <p id="provider-status" role="status" aria-live="polite"></p>
         </div>
-        <details class="translation-advanced">
-          <summary>请求限制与费用估算</summary>
-          <p class="muted">默认值为 60 RPM、1 个并发请求、每次最多输出 4,096 Token。请按模型账号限额调整。</p>
+        <details id="model-settings-details" class="translation-advanced" open>
+          <summary>模型设置</summary>
           <div class="translation-grid">
-          <label class="stack-field">每分钟请求数<input id="provider-rpm" type="number" min="1" max="6000" value="60" inputmode="numeric"></label>
-          <label class="stack-field">每分钟 Token 上限<input id="provider-tpm" type="number" min="128" max="10000000" placeholder="不设置" inputmode="numeric"></label>
-          <label class="stack-field">并发请求数<input id="provider-parallel" type="number" min="1" max="16" value="1" inputmode="numeric"></label>
-          <label class="stack-field">单任务请求上限<input id="provider-max-requests" type="number" min="1" max="10000" value="1200" inputmode="numeric"></label>
-          <label class="stack-field">单任务输出上限<input id="provider-max-output" type="number" min="128" max="16384" value="4096" inputmode="numeric"></label>
-            <label class="stack-field">输入 Token 上限<input id="provider-max-prompt" type="number" min="128" max="5000000" value="500000" inputmode="numeric"></label>
-            <label class="stack-field">输出 Token 上限<input id="provider-max-completion" type="number" min="128" max="1000000" value="100000" inputmode="numeric"></label>
-            <label class="stack-field">输入价格 / 百万 Token<input id="provider-input-price" type="number" min="0" step="any" placeholder="可选" inputmode="decimal"></label>
-            <label class="stack-field">输出价格 / 百万 Token<input id="provider-output-price" type="number" min="0" step="any" placeholder="可选" inputmode="decimal"></label>
-            <label class="stack-field">最高估算费用（USD）<input id="provider-max-cost" type="number" min="0.000001" step="any" placeholder="可选" inputmode="decimal"></label>
+            <label class="stack-field">模型服务地址<input id="provider-url" type="url" placeholder="https://api.example.com/v1" autocomplete="url" spellcheck="false"></label>
+            <label class="stack-field">模型名称<input id="provider-model" type="text" placeholder="模型 ID" autocomplete="off"></label>
+            <label class="stack-field">模型 API Key<input id="provider-key" type="password" autocomplete="off" spellcheck="false"></label>
           </div>
+          <details class="translation-advanced">
+            <summary>请求限制与费用估算</summary>
+            <p class="muted">默认值为 60 RPM、1 个并发请求、每次最多输出 4,096 Token。请按模型账号限额调整。</p>
+            <div class="translation-grid">
+              <label class="stack-field">每分钟请求数<input id="provider-rpm" type="number" min="1" max="6000" value="60" inputmode="numeric"></label>
+              <label class="stack-field">每分钟 Token 上限<input id="provider-tpm" type="number" min="128" max="10000000" placeholder="不设置" inputmode="numeric"></label>
+              <label class="stack-field">并发请求数<input id="provider-parallel" type="number" min="1" max="16" value="1" inputmode="numeric"></label>
+              <label class="stack-field">单任务请求上限<input id="provider-max-requests" type="number" min="1" max="10000" value="1200" inputmode="numeric"></label>
+              <label class="stack-field">单任务输出上限<input id="provider-max-output" type="number" min="128" max="16384" value="4096" inputmode="numeric"></label>
+              <label class="stack-field">输入 Token 上限<input id="provider-max-prompt" type="number" min="128" max="5000000" value="500000" inputmode="numeric"></label>
+              <label class="stack-field">输出 Token 上限<input id="provider-max-completion" type="number" min="128" max="1000000" value="100000" inputmode="numeric"></label>
+              <label class="stack-field">输入价格 / 百万 Token<input id="provider-input-price" type="number" min="0" step="any" placeholder="可选" inputmode="decimal"></label>
+              <label class="stack-field">输出价格 / 百万 Token<input id="provider-output-price" type="number" min="0" step="any" placeholder="可选" inputmode="decimal"></label>
+              <label class="stack-field">最高估算费用（USD）<input id="provider-max-cost" type="number" min="0.000001" step="any" placeholder="可选" inputmode="decimal"></label>
+            </div>
+          </details>
+          <p class="muted">验证模型连接会实际发送一条短请求，可能产生供应商费用。费用按你提供的单价估算，不代表供应商账单；未知用量会保持未知。</p>
+          <button id="provider-check" class="btn" type="button">验证模型连接</button>
         </details>
-        <p class="muted">验证模型连接会实际发送一条短请求，可能产生供应商费用。费用按你提供的单价估算，不代表供应商账单；未知用量会保持未知。</p>
-        <div class="row"><button id="provider-check" class="btn" type="button">验证模型连接</button><span id="provider-status" role="status" aria-live="polite"></span></div>
       </section>
 
       <section id="translation-text-section" class="translation-section" aria-labelledby="translate-text-title">
@@ -295,7 +305,18 @@ try {
         <label class="checkbox"><input id="translation-text-rights" type="checkbox"> 我有权将此论文标题和摘要提交翻译。</label>
         <button id="translate-text" class="btn primary" type="button">翻译标题与摘要</button>
         <div id="translation-text-output" class="translation-output" hidden>
-          <h4 id="translation-text-title"></h4><p id="translation-text-abstract"></p>
+          <div class="translation-pair">
+            <section aria-labelledby="translation-source-heading">
+              <h4 id="translation-source-heading">原文</h4>
+              <p id="translation-source-title" class="translation-pair-title"></p>
+              <p id="translation-source-abstract"></p>
+            </section>
+            <section aria-labelledby="translation-result-heading">
+              <h4 id="translation-result-heading">译文</h4>
+              <p id="translation-text-title" class="translation-pair-title"></p>
+              <p id="translation-text-abstract"></p>
+            </section>
+          </div>
           <p class="muted" id="translation-text-usage"></p>
         </div>
       </section>
@@ -329,7 +350,7 @@ try {
         <div class="row"><button id="translation-submit" class="btn primary" type="button">开始全文翻译</button><span id="translation-submit-status" role="status" aria-live="polite"></span></div>
       </section>
 
-      <section class="translation-section" aria-labelledby="translation-tasks-title">
+      <section id="translation-tasks-section" class="translation-section" aria-labelledby="translation-tasks-title" hidden>
         <div class="translation-heading"><div><h3 id="translation-tasks-title">翻译任务</h3><p class="muted">任务会在 Services 中继续运行；可在此恢复进度、取消或下载。</p></div></div>
         <div id="translation-tasks" class="translation-tasks" aria-live="polite"></div>
       </section>

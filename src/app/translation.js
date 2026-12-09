@@ -1,4 +1,5 @@
 import { $, announce, openDialog } from "./ui.js";
+import { renderRichText } from "../paper-format.js";
 
 class ApiError extends Error {
   constructor(code, message, status, usage = null) {
@@ -158,8 +159,12 @@ export function createTranslation() {
   const servicesStatus = $("#services-status");
   const connectButton = $("#services-connect");
   const disconnectButton = $("#services-disconnect");
+  const servicesDetails = $("#services-connection-details");
+  const servicesSummary = $("#services-connection-summary");
+  const modelSettings = $("#model-settings-details");
   const workbench = $("#translation-workbench");
   const taskList = $("#translation-tasks");
+  const taskSection = $("#translation-tasks-section");
   let activePaper = null;
   let paperGeneration = 0;
   let textRequestGeneration = 0;
@@ -252,8 +257,10 @@ export function createTranslation() {
     $("#translation-file").disabled = !$("#translation-source-upload").checked;
     $("#translate-text").disabled = !activePaper?.title || textBusy;
     $("#translation-text-output").hidden = true;
-    $("#translation-text-title").textContent = "";
-    $("#translation-text-abstract").textContent = "";
+    $("#translation-source-title").innerHTML = "";
+    $("#translation-source-abstract").innerHTML = "";
+    $("#translation-text-title").innerHTML = "";
+    $("#translation-text-abstract").innerHTML = "";
     $("#translation-text-usage").textContent = "";
     if (textBusy) status($("#provider-status"), "上一论文的摘要翻译仍在处理；完成后可继续。", "");
     $("#translation-task-error").hidden = true;
@@ -304,10 +311,11 @@ export function createTranslation() {
   }
 
   function renderTasks() {
-    taskList.innerHTML = [...tasks.values()]
+    const recent = [...tasks.values()]
       .sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at)))
-      .map(renderTask)
-      .join("") || '<p class="muted">还没有翻译任务。</p>';
+      .map(renderTask);
+    taskList.innerHTML = recent.join("");
+    taskSection.hidden = recent.length === 0;
   }
 
   function storeTask(task, connection) {
@@ -438,6 +446,8 @@ export function createTranslation() {
       tokenField.disabled = true;
       connectButton.hidden = true;
       disconnectButton.hidden = false;
+      servicesDetails.open = false;
+      servicesSummary.textContent = "更改服务连接";
       const sameData = currentVersion.manifest_sha256 === capabilities.source_options?.manifest_sha256;
       status(
         servicesStatus,
@@ -462,6 +472,8 @@ export function createTranslation() {
       controller.abort();
       if (connectionController === controller) connectionController = null;
       workbench.hidden = true;
+      servicesDetails.open = true;
+      servicesSummary.textContent = "连接自部署服务";
       status(servicesStatus, errorMessage(error), "error");
     } finally {
       if (generation === connectionGeneration) {
@@ -499,6 +511,7 @@ export function createTranslation() {
     $("#services-url").disabled = false;
     $("#provider-key").value = "";
     $("#provider-check").disabled = false;
+    modelSettings.open = true;
     $("#translation-file").value = "";
     $("#translation-file").disabled = true;
     $("#translation-submit").disabled = false;
@@ -508,6 +521,8 @@ export function createTranslation() {
     workbench.hidden = true;
     connectButton.hidden = false;
     disconnectButton.hidden = true;
+    servicesDetails.open = true;
+    servicesSummary.textContent = "连接自部署服务";
     tasks.clear();
     renderTasks();
     const note = hasPendingSubmission
@@ -533,9 +548,11 @@ export function createTranslation() {
       });
       if (!isCurrentConnection(connection)) return;
       status(indicator, `模型可用 · ${usageText(result.usage)}`, "success");
+      modelSettings.open = false;
     } catch (error) {
       if (!isCurrentConnection(connection)) return;
       status(indicator, modelRequestErrorMessage(error), "error");
+      modelSettings.open = true;
     } finally {
       if (isCurrentConnection(connection)) button.disabled = false;
     }
@@ -569,10 +586,13 @@ export function createTranslation() {
         timeout: null,
       });
       if (!isCurrentConnection(connection) || requestPaperGeneration !== paperGeneration) return;
-      $("#translation-text-title").textContent = result.title;
-      $("#translation-text-abstract").textContent = result.abstract;
+      $("#translation-source-title").innerHTML = renderRichText(paper.title, "", false);
+      $("#translation-source-abstract").innerHTML = renderRichText(paper.abstract || "", "", false);
+      $("#translation-text-title").innerHTML = renderRichText(result.title, "", false);
+      $("#translation-text-abstract").innerHTML = renderRichText(result.abstract, "", false);
       $("#translation-text-usage").textContent = `自动完整性检查通过；语义忠实度需人工核对。${usageText(result.usage)}`;
       $("#translation-text-output").hidden = false;
+      modelSettings.open = false;
       status(indicator, "标题与摘要已翻译。", "success");
     } catch (error) {
       if (!isCurrentConnection(connection) || requestPaperGeneration !== paperGeneration) return;
