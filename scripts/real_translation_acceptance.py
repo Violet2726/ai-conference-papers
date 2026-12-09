@@ -21,6 +21,14 @@ import pymupdf
 PAPER_ID = "icml-2025-x5RQnF7Vw9"
 
 
+class ApiRequestError(RuntimeError):
+    def __init__(self, code: str, message: str, status_code: int, usage: dict | None):
+        self.code = code
+        self.status_code = status_code
+        self.usage = usage
+        super().__init__(f"{code}: {message}")
+
+
 def required(name: str) -> str:
     value = os.environ.get(name, "").strip()
     if not value:
@@ -102,6 +110,10 @@ def parse_args() -> argparse.Namespace:
         args.start_page < 1 or args.end_page < args.start_page or args.end_page > 500
     ):
         parser.error("page range must satisfy 1 <= start page <= end page")
+    if args.start_page is not None and any(
+        page < args.start_page or page > args.end_page for page in args.render_page
+    ):
+        parser.error("--render-page must be within the requested source page range")
     if args.mode in {"text", "pdf"} and not args.confirm_rights:
         parser.error("--confirm-rights is required for source text or PDF translation")
     if args.mode == "text" and (not args.title or not args.abstract_file):
@@ -110,7 +122,7 @@ def parse_args() -> argparse.Namespace:
         parser.error("page ranges and --source-pdf apply only to --mode pdf")
     if not 1 <= args.rpm <= 6000 or (args.tpm is not None and not 128 <= args.tpm <= 10000000):
         parser.error("RPM or TPM is outside the Services API limits")
-    if not 1 <= args.parallel <= 8 or not 1 <= args.max_requests <= 10000:
+    if not 1 <= args.parallel <= 16 or not 1 <= args.max_requests <= 10000:
         parser.error("parallelism or request count is outside the Services API limits")
     if args.timeout_seconds < 5 or args.timeout_seconds > 300:
         parser.error("--timeout-seconds must be between 5 and 300")
@@ -137,7 +149,7 @@ def request_json(client: httpx.Client, method: str, url: str, headers: dict, **k
         error = body.get("error", {})
         code = error.get("code", f"HTTP_{response.status_code}")
         message = error.get("message", "The service request failed.")
-        raise RuntimeError(f"{code}: {message}")
+        raise ApiRequestError(code, message, response.status_code, body.get("usage"))
     return body
 
 
@@ -189,6 +201,10 @@ def render_pdf(path: Path, pages: list[int], output_dir: Path) -> list[dict]:
     return rendered
 
 
+def output_page_numbers(source_pages: list[int], start_page: int | None) -> list[int]:
+    return [page - start_page + 1 if start_page is not None else page for page in source_pages]
+
+
 def _provider(args: argparse.Namespace) -> dict:
     provider = {
         "protocol": "openai-chat-completions",
@@ -215,10 +231,6 @@ def _write_report(path: Path, report: dict) -> None:
     path.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
 
-def _render_pages(args: argparse.Namespace, pdf: Path, output_dir: Path) -> list[dict]:
-    return render_pdf(pdf, args.render_page or [1], output_dir)
-
-
 def main() -> int:
     args = parse_args()
     output_dir = args.output_dir.expanduser().resolve()
@@ -237,12 +249,16 @@ def main() -> int:
     )
     safe_paper_id = re.sub(r"[^A-Za-z0-9._-]+", "_", paper_id or "uploaded-source")
     idempotency_key = args.idempotency_key or str(uuid4())
+    reviewed_source_pages = args.render_page or [args.start_page or 1]
+    reviewed_output_pages = output_page_numbers(reviewed_source_pages, args.start_page)
     started_wall = time.monotonic()
     report = {
         "status": "running",
         "started_at": datetime.now(UTC).isoformat(timespec="seconds"),
         "mode": args.mode,
         "paper_id": paper_id,
+        "reviewed_source_pages": reviewed_source_pages if args.mode == "pdf" else [],
+        "reviewed_output_pages": reviewed_output_pages if args.mode == "pdf" else [],
         "model": provider["model"],
         "provider_host": urlsplit(provider["base_url"]).hostname,
         "budgets": {
@@ -449,7 +465,6 @@ def main() -> int:
                         f"{error.get('message', '')}"
                     )
 
-                rendered_pages = args.render_page or [1]
                 output_info = {}
                 for kind in args.outputs:
                     path = output_dir / f"{safe_paper_id}_{kind}.pdf"
@@ -460,12 +475,14 @@ def main() -> int:
                         path,
                     )
                     output_info[kind]["rendered_pages"] = render_pdf(
-                        path, rendered_pages, output_dir
+                        path, reviewed_output_pages, output_dir
                     )
                     print(f"Saved {kind} PDF: {path.name} ({output_info[kind]['pages']} pages)")
                 if report.get("source_pdf"):
                     report["source_pdf"]["rendered_pages"] = render_pdf(
-                        output_dir / report["source_pdf"]["path"], rendered_pages, output_dir
+                        output_dir / report["source_pdf"]["path"],
+                        reviewed_source_pages,
+                        output_dir,
                     )
                 report["outputs"] = output_info
 
@@ -495,6 +512,17 @@ def main() -> int:
             .replace(provider["api_key"], "[redacted]")
             .replace(client_token, "[redacted]")
         )
+        if isinstance(error, ApiRequestError):
+            report["failed_request"] = {
+                "code": error.code,
+                "http_status": error.status_code,
+                "usage": error.usage,
+            }
+            if error.usage and error.usage.get("status") != "complete":
+                report["usage_stop"] = (
+                    "Do not start the next stage. Provider usage is partial or unknown; "
+                    "check the provider account before any retry."
+                )
         report["status"] = "stopped"
         report["stop_reason"] = f"{type(error).__name__}: {message}"
         print(report["stop_reason"], file=sys.stderr)

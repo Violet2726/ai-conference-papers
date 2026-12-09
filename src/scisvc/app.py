@@ -198,9 +198,9 @@ def create_app(
     async def service_error_handler(_request: Request, exc: ServiceError):
         return JSONResponse(
             status_code=exc.status_code,
-            content=ErrorBody(error=TaskError(code=exc.code, message=exc.message)).model_dump(
-                mode="json"
-            ),
+            content=ErrorBody(
+                error=TaskError(code=exc.code, message=exc.message), usage=exc.usage
+            ).model_dump(mode="json", exclude_none=True),
         )
 
     @app.exception_handler(RequestValidationError)
@@ -341,7 +341,7 @@ def create_app(
                 "max_model_requests_per_task": 10000,
                 "max_model_requests_per_minute": 6000,
                 "max_model_tokens_per_minute": 10000000,
-                "max_parallel_model_requests": 8,
+                "max_parallel_model_requests": 16,
                 "max_prompt_tokens_per_task": 5000000,
                 "max_completion_tokens_per_task": 1000000,
                 "max_output_tokens_per_model_request": 16384,

@@ -113,6 +113,20 @@ class LocalOpenAIModel:
     def _reference_translation(self, source: str) -> str:
         if self._MARKER.fullmatch(source.strip()):
             return source.strip()
+        markers = self._MARKER.findall(source)
+        if (
+            len(markers) == 8
+            and "The observed rate is" in source
+            and "The objective is" in source
+            and "the cited baseline is" in source
+        ):
+            return (
+                "我们研究图像分类中的不确定性，并测试双栏排版。"
+                "该方法并未证明因果关系。观测到的速率为"
+                f"{markers[0]}，对应时间为{markers[1]} {markers[2]}。"
+                f"目标函数为${markers[3]}{markers[4]}{{total}}{markers[5]}.{markers[6]}$，"
+                f"所比较的基线方法见引文{markers[7]}。"
+            )
         key = self._canonical_text(source)
         try:
             translated = self.reference_translations[key]

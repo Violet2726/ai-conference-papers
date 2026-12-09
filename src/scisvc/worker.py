@@ -19,12 +19,13 @@ from scisvc.babeldoc_adapter import (
     BoundedOpenAITranslator,
     TrackingTranslationConfig,
     _han_sequence,
+    _preserve_source_content,
     inspect_translation_tracking,
 )
 from scisvc.errors import classify_engine_error
 from scisvc.models import ProviderInput
 from scisvc.providers import CompletionUsage, RequestBudget
-from scisvc.translation_quality import _has_han
+from scisvc.translation_quality import MARKER_PATTERN, _has_han, _protected_spans, protect
 
 _stdout_lock = threading.Lock()
 
@@ -91,6 +92,197 @@ def _token_coverage(expected: str, actual: str) -> float:
     actual_tokens = Counter(_pdf_word_tokens(actual))
     matched = sum(min(count, actual_tokens[token]) for token, count in expected_tokens.items())
     return matched / total
+
+
+def _english_words(block: str) -> list[str]:
+    if not block.strip() or _preserve_source_content(block):
+        return []
+    normalized = re.sub(r"(?<=[A-Za-z])[-\u00ad]\s+(?=[A-Za-z])", "", block)
+    protected, _markers = protect(normalized, "a1b2c3")
+    plain = MARKER_PATTERN.sub(" ", protected)
+    return [word.casefold() for word in re.findall(r"[A-Za-z]{3,}", plain)]
+
+
+def _unchanged_english_run(
+    source_blocks: list[str], output_blocks: list[str], *, minimum_words: int = 10
+) -> int:
+    source_windows = set()
+    for block in source_blocks:
+        words = _english_words(block)
+        source_windows.update(
+            tuple(words[index : index + minimum_words])
+            for index in range(max(0, len(words) - minimum_words + 1))
+        )
+    if not source_windows:
+        return 0
+    for block in output_blocks:
+        words = _english_words(block)
+        for index in range(max(0, len(words) - minimum_words + 1)):
+            if tuple(words[index : index + minimum_words]) in source_windows:
+                return minimum_words
+    return 0
+
+
+def _single_latin_counts(blocks: list[str]) -> Counter:
+    result = Counter()
+    for block in blocks:
+        if not block.strip() or _preserve_source_content(block):
+            continue
+        protected, markers = protect(block, "a1b2c3")
+        cursor = 0
+        for marker, original in markers.items():
+            if original not in {"g", "s"}:
+                continue
+            position = block.find(original, cursor)
+            if position < 0:
+                continue
+            cursor = position + len(original)
+            if not re.search(r"\d(?:[\d,]*(?:\.\d+)?)\s*$", block[:position]):
+                protected = protected.replace(marker, original, 1)
+        plain = MARKER_PATTERN.sub(" ", protected)
+        result.update(
+            char.casefold()
+            for char in re.findall(r"(?<![A-Za-z0-9_])[A-Za-z](?![A-Za-z0-9_])", plain)
+        )
+    return result
+
+
+def _unmatched_english_letters(
+    source_blocks: list[str], output_blocks: list[str]
+) -> dict[str, int]:
+    return dict(
+        sorted((_single_latin_counts(output_blocks) - _single_latin_counts(source_blocks)).items())
+    )
+
+
+def _remove_unmatched_latin_letters(
+    source_path: Path,
+    artifact_path: Path,
+    *,
+    output_kind: str,
+    source_page_indexes: list[int],
+) -> list[dict[str, object]]:
+    import pymupdf
+
+    removed_pages = []
+    temporary = artifact_path.with_name(f".{artifact_path.name}.latin-cleanup.partial.pdf")
+    try:
+        with pymupdf.open(source_path) as source, pymupdf.open(artifact_path) as output:
+            for output_index, source_index in enumerate(source_page_indexes):
+                if output_index >= output.page_count or source_index >= source.page_count:
+                    continue
+                source_page = source[source_index]
+                output_page = output[output_index]
+                source_blocks = [str(block[4]) for block in source_page.get_text("blocks")]
+                remaining = _single_latin_counts(source_blocks)
+                source_prose = " ".join(
+                    block for block in source_blocks if not _preserve_source_content(block)
+                )
+                output_blocks = [str(block[4]) for block in output_page.get_text("blocks")]
+                output_prose = " ".join(
+                    block for block in output_blocks if not _preserve_source_content(block)
+                )
+                source_normalized = re.sub(r"\s+", " ", source_prose)
+                output_normalized = re.sub(r"\s+", " ", output_prose)
+                missing_abbreviation_tails = Counter()
+                for abbreviation, letters in (("e.g.", "eg"), ("i.e.", "ie")):
+                    pattern = re.compile(rf"(?<![\w]){re.escape(abbreviation)}(?![\w])", re.I)
+                    source_occurrences = len(pattern.findall(source_normalized))
+                    output_occurrences = len(pattern.findall(output_normalized))
+                    missing = max(0, source_occurrences - output_occurrences)
+                    for _ in range(missing):
+                        for letter in letters:
+                            remaining[letter] = max(0, remaining[letter] - 1)
+                            missing_abbreviation_tails[letter] += 1
+                for match in re.finditer(r"(?<![\w])([A-Za-z]{2,})['’]s\b", source_normalized):
+                    possessive = match.group(0)
+                    if re.search(re.escape(possessive), output_normalized, re.I):
+                        continue
+                    remaining["s"] = max(0, remaining["s"] - 1)
+                right_region = output_page.rect.width / 2 if output_kind == "bilingual" else 0
+                removed = Counter()
+                for block in output_page.get_text("rawdict")["blocks"]:
+                    lines = block.get("lines")
+                    if not lines:
+                        continue
+                    block_text = "\n".join(
+                        "".join(
+                            char.get("c", "")
+                            for span in line.get("spans", [])
+                            for char in span.get("chars", [])
+                        )
+                        for line in lines
+                    )
+                    if _preserve_source_content(block_text):
+                        continue
+                    for line in lines:
+                        chars = [
+                            char for span in line.get("spans", []) for char in span.get("chars", [])
+                        ]
+                        line_text = "".join(str(char.get("c", "")) for char in chars)
+                        protected_positions = set()
+                        for start, end in _protected_spans(line_text):
+                            value = line_text[start:end].casefold()
+                            if value in {"g", "s"} and not re.search(
+                                r"\d(?:[\d,]*(?:\.\d+)?)\s*$", line_text[:start]
+                            ):
+                                continue
+                            protected_positions.update(range(start, end))
+                        for index, char in enumerate(chars):
+                            token = str(char.get("c", ""))
+                            if index in protected_positions or not re.fullmatch(r"[A-Za-z]", token):
+                                continue
+                            previous = str(chars[index - 1].get("c", "")) if index else ""
+                            following = (
+                                str(chars[index + 1].get("c", "")) if index + 1 < len(chars) else ""
+                            )
+                            next_letters = ""
+                            for next_char in chars[index + 1 :]:
+                                value = str(next_char.get("c", ""))
+                                if not re.fullmatch(r"[A-Za-z]", value):
+                                    break
+                                next_letters += value
+                            abbreviation_tail = bool(
+                                missing_abbreviation_tails[token.casefold()]
+                                and not re.fullmatch(r"[A-Za-z0-9_]", previous)
+                                and len(next_letters) >= 2
+                                and next_letters.isupper()
+                            )
+                            if (
+                                re.fullmatch(r"[A-Za-z0-9_]", previous)
+                                or re.fullmatch(r"[A-Za-z0-9_]", following)
+                            ) and not abbreviation_tail:
+                                continue
+                            bbox = char.get("bbox")
+                            if not bbox or (bbox[0] + bbox[2]) / 2 < right_region:
+                                continue
+                            letter = token.casefold()
+                            if remaining[letter]:
+                                remaining[letter] -= 1
+                                continue
+                            if abbreviation_tail:
+                                missing_abbreviation_tails[letter] -= 1
+                            output_page.add_redact_annot(
+                                pymupdf.Rect(bbox), fill=False, cross_out=False
+                            )
+                            removed[letter] += 1
+                if removed:
+                    output_page.apply_redactions(images=0, graphics=0, text=0)
+                    removed_pages.append(
+                        {
+                            "source_page": source_index + 1,
+                            "output_page": output_index + 1,
+                            "letters": dict(sorted(removed.items())),
+                        }
+                    )
+            if removed_pages:
+                output.save(temporary, garbage=0, deflate=False)
+        if removed_pages:
+            os.replace(temporary, artifact_path)
+        return removed_pages
+    except BaseException:
+        temporary.unlink(missing_ok=True)
+        raise
 
 
 def _embedded_cjk_fonts(document) -> list[str]:
@@ -275,9 +467,9 @@ async def run(payload: dict) -> int:
     budget: RequestBudget | None = None
     phase_metrics: dict[str, object] = {}
 
-    def failed(code: str, error_type: str | None = None) -> int:
+    def failed(code: str, error_type: str | None = None, metrics: dict | None = None) -> int:
         phase_metrics["worker_cpu_seconds"] = round(time.process_time() - worker_cpu_started, 3)
-        return fail(code, error_type, budget, started_at, phase_metrics)
+        return fail(code, error_type, budget, started_at, {**phase_metrics, **(metrics or {})})
 
     job_dir = Path(payload["job_dir"]).resolve()
     source_path = Path(payload["source_path"]).resolve()
@@ -434,6 +626,11 @@ async def run(payload: dict) -> int:
     if result is None:
         return failed("TRANSLATION_FAILED")
 
+    source_page_indexes = (
+        list(range(int(payload["start_page"]) - 1, int(payload["end_page"])))
+        if payload.get("start_page") is not None
+        else list(range(page_count))
+    )
     artifact_validation_started = time.perf_counter()
     path_fields = {
         "bilingual": "dual_pdf_path",
@@ -458,6 +655,16 @@ async def run(payload: dict) -> int:
         or values["internal_links_not_restored"]
         for values in hyperlink_metrics.values()
     )
+    stray_latin_letters_removed = {}
+    for kind, artifact_path in link_candidates.items():
+        removed = _remove_unmatched_latin_letters(
+            source_path,
+            artifact_path,
+            output_kind=kind,
+            source_page_indexes=source_page_indexes,
+        )
+        if removed:
+            stray_latin_letters_removed[kind] = removed
     artifacts: dict[str, str] = {}
     total_output_bytes = 0
     expected_output_pages = (
@@ -466,8 +673,10 @@ async def run(payload: dict) -> int:
         else page_count
     )
     output_text_by_page: list[str] | None = None
+    output_text_blocks_by_page: list[list[str]] | None = None
     bilingual_original_text_by_page: list[str] | None = None
     bilingual_translation_text_by_page: list[str] | None = None
+    bilingual_translation_blocks_by_page: list[list[str]] | None = None
     bilingual_page_widths: list[float] | None = None
     embedded_cjk_font_names: dict[str, list[str]] = {}
     searchable_pages_by_output: dict[str, int] = {}
@@ -486,10 +695,14 @@ async def run(payload: dict) -> int:
                     return failed("OUTPUT_COVERAGE_FAILED")
                 if kind == "monolingual":
                     output_text_by_page = [page.get_text("text") for page in translated]
+                    output_text_blocks_by_page = [
+                        [str(block[4]) for block in page.get_text("blocks")] for page in translated
+                    ]
                 elif kind == "bilingual":
                     bilingual_page_widths = [page.rect.width for page in translated]
                     bilingual_original_text_by_page = []
                     bilingual_translation_text_by_page = []
+                    bilingual_translation_blocks_by_page = []
                     for page in translated:
                         midpoint = page.rect.width / 2
                         words = page.get_text("words")
@@ -502,6 +715,13 @@ async def run(payload: dict) -> int:
                             " ".join(
                                 word[4] for word in words if (word[0] + word[2]) / 2 >= midpoint
                             )
+                        )
+                        bilingual_translation_blocks_by_page.append(
+                            [
+                                str(block[4])
+                                for block in page.get_text("blocks")
+                                if (block[0] + block[2]) / 2 >= midpoint
+                            ]
                         )
                 page_texts = [page.get_text("text") for page in translated]
                 if not parse_only and any(_han_sequence(text) for text in page_texts):
@@ -557,23 +777,25 @@ async def run(payload: dict) -> int:
             time.perf_counter() - tracking_validation_started, 3
         )
         if tracking_error:
-            return fail(
-                tracking_error,
-                budget=budget,
-                started_at=started_at,
-                metrics=tracking_metrics,
-            )
+            tracking_metrics["final_pdf_translation_text_excerpts"] = {
+                "monolingual": [text[:4000] for text in (output_text_by_page or [])],
+                "bilingual_translation_region": [
+                    text[:4000] for text in (bilingual_translation_text_by_page or [])
+                ],
+            }
+            return failed(tracking_error, metrics=tracking_metrics)
 
     source_text_by_page: list[str] = []
-    source_page_indexes = (
-        list(range(int(payload["start_page"]) - 1, int(payload["end_page"])))
-        if payload.get("start_page") is not None
-        else list(range(page_count))
-    )
+    source_text_blocks_by_page: list[list[str]] = []
     source_page_widths: list[float] = []
     with pymupdf.open(source_path) as original:
-        source_text_by_page = [original[index].get_text("text") for index in source_page_indexes]
-        source_page_widths = [original[index].rect.width for index in source_page_indexes]
+        for index in source_page_indexes:
+            source_page = original[index]
+            source_text_by_page.append(source_page.get_text("text"))
+            source_text_blocks_by_page.append(
+                [str(block[4]) for block in source_page.get_text("blocks")]
+            )
+            source_page_widths.append(source_page.rect.width)
 
     bilingual_original_coverage: list[float] = []
     bilingual_page_width_ratios: list[float] = []
@@ -611,6 +833,48 @@ async def run(payload: dict) -> int:
                         "original_region_token_coverage": round(coverage, 4),
                     },
                 )
+
+    final_text_blocks = {}
+    if output_text_blocks_by_page is not None:
+        final_text_blocks["monolingual"] = output_text_blocks_by_page
+    if bilingual_translation_blocks_by_page is not None:
+        final_text_blocks["bilingual"] = bilingual_translation_blocks_by_page
+    untranslated_english_runs = []
+    unmatched_english_letters = []
+    for kind, output_pages in final_text_blocks.items():
+        for local_index, output_blocks in enumerate(output_pages):
+            extras = _unmatched_english_letters(
+                source_text_blocks_by_page[local_index], output_blocks
+            )
+            if extras:
+                unmatched_english_letters.append(
+                    {
+                        "pdf_output": kind,
+                        "output_page": local_index + 1,
+                        "source_page": source_page_indexes[local_index] + 1,
+                        "unmatched_source_letters": extras,
+                    }
+                )
+            unchanged_words = _unchanged_english_run(
+                source_text_blocks_by_page[local_index], output_blocks
+            )
+            if unchanged_words:
+                untranslated_english_runs.append(
+                    {
+                        "pdf_output": kind,
+                        "output_page": local_index + 1,
+                        "source_page": source_page_indexes[local_index] + 1,
+                        "unchanged_source_words": unchanged_words,
+                    }
+                )
+    if untranslated_english_runs or unmatched_english_letters:
+        return failed(
+            "TRANSLATION_COVERAGE_FAILED",
+            metrics={
+                "final_pdf_untranslated_english_runs": untranslated_english_runs,
+                "final_pdf_unmatched_english_letters": unmatched_english_letters,
+            },
+        )
 
     page_mapping = [
         {"output_page": index + 1, "source_page": source_index + 1}
@@ -671,6 +935,7 @@ async def run(payload: dict) -> int:
         "embedded_cjk_fonts": embedded_cjk_font_names,
         "searchable_text_pages": searchable_pages_by_output,
         "hyperlinks": hyperlink_metrics,
+        "final_pdf_stray_latin_letters_removed": stray_latin_letters_removed,
         "quality_flags": sorted(
             set(tracking_flags)
             | ({"possible_untranslated_pages"} if untranslated_pages else set())

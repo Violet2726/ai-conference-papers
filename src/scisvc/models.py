@@ -19,7 +19,7 @@ class ProviderInput(ApiModel):
     max_model_requests: int = Field(default=1200, ge=1, le=10000)
     max_requests_per_minute: int = Field(default=60, ge=1, le=6000)
     max_tokens_per_minute: int | None = Field(default=None, ge=128, le=10000000)
-    max_parallel_requests: int = Field(default=1, ge=1, le=8)
+    max_parallel_requests: int = Field(default=1, ge=1, le=16)
     max_prompt_tokens: int = Field(default=500000, ge=128, le=5000000)
     max_completion_tokens: int = Field(default=100000, ge=128, le=1000000)
     max_output_tokens_per_request: int = Field(default=4096, ge=128, le=16384)
@@ -188,3 +188,4 @@ class CapabilitiesResponse(ApiModel):
 
 class ErrorBody(ApiModel):
     error: TaskError
+    usage: Usage | None = None

@@ -1,5 +1,7 @@
 from dataclasses import dataclass
 
+from scisvc.models import Usage
+
 SAFE_ERRORS = {
     "INVALID_JOB_PATH": ("The job input path was invalid.", 500),
     "SOURCE_RECOVERY_FAILED": (
@@ -94,6 +96,8 @@ class ServiceError(Exception):
     code: str
     message: str
     status_code: int = 400
+    usage: Usage | None = None
+    details: dict[str, object] | None = None
 
     def __str__(self) -> str:
         return self.message

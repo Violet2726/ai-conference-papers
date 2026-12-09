@@ -17,12 +17,28 @@ _FORMULA = re.compile(
 _LATEX_REF = re.compile(
     r"\\(?:cite[a-zA-Z*]*|ref|eqref|autoref|label)\*?(?:\[[^\]]*\]){0,2}\{[^{}]*\}"
 )
-_AUTHOR_YEAR_CITATION = re.compile(
-    r"\((?:[A-Z][\w'’.-]+(?:\s+(?:et al\.|(?:&|and)\s+[A-Z][\w'’.-]+))*"
-    r"(?:\s+[A-Z][\w'’.-]+)?)"
-    r"\s*,\s*(?:19|20)\d{2}[a-z]?\)"
+_AUTHOR = r"[A-Z][\w'’.-]+(?:\s+(?:et al\.|(?:&|and)\s+[A-Z][\w'’.-]+))*(?:\s+[A-Z][\w'’.-]+)?"
+_YEAR = r"(?:19|20)\d{2}[a-z]?"
+_AUTHOR_YEAR_ENTRY = rf"{_AUTHOR}\s*,\s*{_YEAR}"
+_AUTHOR_YEAR_CITATION = re.compile(rf"\({_AUTHOR_YEAR_ENTRY}(?:\s*;\s*{_AUTHOR_YEAR_ENTRY})*\)")
+_NARRATIVE_AUTHOR_YEAR_CITATION = re.compile(
+    rf"\b{_AUTHOR}\s+\({_YEAR}(?:\s*;\s*(?:[a-z]|{_YEAR}))*\)"
 )
 _NUMERIC_CITATION = re.compile(r"\[(?:\d+)(?:\s*[,;–-]\s*\d+)*\]")
+_ACRONYM = re.compile(r"(?<![A-Za-z])[A-Z]{2,}(?:-[A-Z0-9]+)*(?:-)?(?![A-Za-z])")
+
+
+def _can_reorder_marker(value: str) -> bool:
+    if _RICH_TAG.fullmatch(value):
+        return True
+    plain = _RICH_TAG.sub("", value)
+    return bool(
+        _ACRONYM.fullmatch(plain)
+        or _AUTHOR_YEAR_CITATION.fullmatch(plain)
+        or _NARRATIVE_AUTHOR_YEAR_CITATION.fullmatch(plain)
+    )
+
+
 _RICH_TAG = re.compile(
     r"</?(?:b|i|u|em|strong|span|a|sup|sub|style)\d*(?:\s+id\s*=\s*['\"]\s*\d+\s*['\"])?\s*>",
     re.IGNORECASE,
@@ -80,13 +96,28 @@ COMMON_HEADINGS = frozenset(
 
 
 def _protected_spans(text: str) -> list[tuple[int, int]]:
+    existing_markers = [match.span() for match in MARKER_PATTERN.finditer(text)]
+    visible_chars = []
+    visible_offsets = []
+    cursor = 0
+    for tag in _RICH_TAG.finditer(text):
+        for offset in range(cursor, tag.start()):
+            visible_chars.append(text[offset])
+            visible_offsets.append(offset)
+        cursor = tag.end()
+    for offset in range(cursor, len(text)):
+        visible_chars.append(text[offset])
+        visible_offsets.append(offset)
+    visible_text = "".join(visible_chars)
     spans = [
         match.span()
         for pattern in (
             _FORMULA,
             _LATEX_REF,
             _AUTHOR_YEAR_CITATION,
+            _NARRATIVE_AUTHOR_YEAR_CITATION,
             _NUMERIC_CITATION,
+            _ACRONYM,
             _RICH_TAG,
             _CODE,
             _URL,
@@ -95,7 +126,20 @@ def _protected_spans(text: str) -> list[tuple[int, int]]:
             _UNIT,
         )
         for match in pattern.finditer(text)
+        if not any(
+            match.start() < marker_end and match.end() > marker_start
+            for marker_start, marker_end in existing_markers
+        )
     ]
+    if visible_offsets:
+        for pattern in (_AUTHOR_YEAR_CITATION, _NARRATIVE_AUTHOR_YEAR_CITATION):
+            for match in pattern.finditer(visible_text):
+                spans.append(
+                    (
+                        visible_offsets[match.start()],
+                        visible_offsets[match.end() - 1] + 1,
+                    )
+                )
     spans.sort()
     merged: list[tuple[int, int]] = []
     for start, end in spans:
@@ -122,8 +166,17 @@ def protect(text: str, marker_seed: str) -> tuple[str, dict[str, str]]:
 
 def restore(text: str, tokens: dict[str, str], source_protected: str | None = None) -> str:
     if source_protected is not None:
-        expected_order = MARKER_PATTERN.findall(source_protected)
-        if MARKER_PATTERN.findall(text) != expected_order:
+        expected_order = [
+            marker
+            for marker in MARKER_PATTERN.findall(source_protected)
+            if not _can_reorder_marker(tokens.get(marker, ""))
+        ]
+        actual_order = [
+            marker
+            for marker in MARKER_PATTERN.findall(text)
+            if not _can_reorder_marker(tokens.get(marker, ""))
+        ]
+        if actual_order != expected_order:
             raise ServiceError(
                 "PROTECTED_CONTENT_MISMATCH",
                 "The model moved protected content within the paragraph.",
@@ -147,12 +200,21 @@ def restore(text: str, tokens: dict[str, str], source_protected: str | None = No
 
 
 def _validate_preserved_numbers(source: str, translated: str) -> None:
-    if Counter(_NUMBER.findall(source)) != Counter(_NUMBER.findall(translated)):
-        raise ServiceError(
+    source_numbers = Counter(_NUMBER.findall(_RICH_TAG.sub(" ", source)))
+    translated_numbers = Counter(_NUMBER.findall(_RICH_TAG.sub(" ", translated)))
+    if source_numbers != translated_numbers:
+        error = ServiceError(
             "PROTECTED_CONTENT_MISMATCH",
             "The translation changed or added a numeric value.",
             422,
         )
+        error.details = {
+            "missing_numeric_tokens": dict(sorted((source_numbers - translated_numbers).items())),
+            "unexpected_numeric_tokens": dict(
+                sorted((translated_numbers - source_numbers).items())
+            ),
+        }
+        raise error
     if Counter(_IDENTIFIER_WITH_DIGIT.findall(source)) != Counter(
         _IDENTIFIER_WITH_DIGIT.findall(translated)
     ):
@@ -202,6 +264,13 @@ def _has_han(text: str) -> bool:
 
 
 def is_author_line(text: str, *, allow_single: bool = False) -> bool:
+    if re.search(
+        r"\bcorrespondence\s+to\s*:\s*[^<>\r\n]{2,96}<"
+        r"[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}>",
+        text,
+        re.IGNORECASE,
+    ):
+        return True
     plain = re.sub(r"<[^>]*>", " ", text)
     plain = MARKER_PATTERN.sub(" ", plain)
     if any(char in plain for char in "!?"):
@@ -297,11 +366,33 @@ def is_code_fragment(text: str) -> bool:
         return True
     if not plain or re.search(r"[!?。！？](?:\s|$)|\.(?:\s|$)", plain):
         return False
-    code_terms = re.compile(
-        r"\b(?:def|class|return|import|from|for|while|if|else|const|var|function|public|private)\b"
+    return bool(
+        re.match(
+            r"^\s*(?:import\s+[\w.]+(?:\s+as\s+\w+)?|"
+            r"from\s+[\w.]+\s+import\s+[\w.*]+(?:\s+as\s+\w+)?|"
+            r"def\s+[A-Za-z_$][\w$]*(?:\([^)]*\))?\s*:.*|"
+            r"class\s+[A-Za-z_$][\w$]*(?:\([^)]*\))?\s*[:{].*|"
+            r"function\s+[A-Za-z_$][\w$]*\s*\([^)]*\)\s*\{?.*|"
+            r"(?:const|let|var)\s+[A-Za-z_$][\w$]*\s*=|"
+            r"(?:if|for|while)\s*\([^)]*\)\s*\{?.*|"
+            r"(?:for\s+\w+\s+in\s+[^:]+|(?:if|elif|while)\s+[^:]+)\s*:|"
+            r"[A-Za-z_$][\w.$]*\s*\([^()\n]*\)\s*;?|"
+            r"[A-Za-z_$][\w$]*\s*(?:=|:=|<-)\s*.+)$",
+            plain,
+        )
     )
-    punctuation = sum(not char.isalnum() and not char.isspace() for char in plain)
-    return bool(code_terms.search(plain) and punctuation / max(1, len(plain)) >= 0.04)
+
+
+def is_uppercase_heading(text: str) -> bool:
+    plain = re.sub(r"<[^>]*>", " ", text)
+    plain = re.sub(r"^\s*(?:[A-Z]\.)?\d+(?:\.\d+)*[.)]?\s*", "", plain).strip()
+    words = re.findall(r"[A-Za-z]{2,}", plain)
+    return bool(
+        len(words) >= 2
+        and all(word.isupper() for word in words)
+        and any(len(word) >= 4 for word in words)
+        and not re.search(r"\d", plain)
+    )
 
 
 def source_was_echoed(source: str, translated: str) -> bool:
@@ -356,13 +447,17 @@ def required_han_count(source: str, *, field: str = "paragraph", layout_label: s
     letters = sum(char.isascii() and char.isalpha() for char in plain)
     if letters == 0:
         return 0
-    if field == "title" or layout_label == "title":
+    if field == "title":
         if letters <= 2 and plain.strip().isupper():
             return 0
-        return max(1, ceil(letters * 0.3))
+        return max(5, ceil(letters * 0.2))
+    if layout_label in {"figure_caption", "fallback_line"}:
+        return 2 if letters <= 50 else max(4, ceil(letters * 0.2))
+    if layout_label == "title":
+        return 2 if letters <= 20 else max(2, ceil(letters * 0.2))
     if letters < 20:
         return 1
-    return max(4, ceil(letters * 0.25))
+    return max(4, ceil(letters * 0.2))
 
 
 def _is_refusal(text: str, source: str = "") -> bool:

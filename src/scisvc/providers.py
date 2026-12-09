@@ -530,6 +530,20 @@ class ModelGateway:
                 "messages": messages,
                 "max_completion_tokens": self.budget.output_limit,
             }
+            if self.provider.model.casefold() == "gpt-6-luna":
+                options["reasoning_effort"] = (
+                    "low"
+                    if request_kind
+                    in {
+                        "title_abstract",
+                        "title_fragment",
+                        "paragraph_batch",
+                        "paragraph_fallback",
+                        "paragraph_repair",
+                        "marker_repair",
+                    }
+                    else "none"
+                )
             if json_mode:
                 options["response_format"] = {"type": "json_object"}
             response = self.client.chat.completions.create(**options)
@@ -669,27 +683,33 @@ def check_provider(
         rate_limit_database=rate_limit_database,
         rate_limit_owner=rate_limit_owner,
     )
-    with ModelGateway(provider, budget, base_url) as gateway:
-        response, usage = gateway.complete(messages, request_kind="provider_check", json_mode=True)
     try:
-        parsed = json.loads(response)
-    except json.JSONDecodeError:
-        parsed = None
-    output = parsed.get("translation") if isinstance(parsed, dict) else None
-    if (
-        not isinstance(output, str)
-        or set(parsed) != {"translation"}
-        or output.count(marker) != 1
-        or not _check_translation_content(output)
-        or _is_refusal(output, source)
-    ):
-        raise ServiceError(
-            "MODEL_CAPABILITY_CHECK_FAILED",
-            "The model did not pass the structured translation, marker, negation, "
-            "and uncertainty check.",
-            422,
-        )
-    return usage, output
+        with ModelGateway(provider, budget, base_url) as gateway:
+            response, usage = gateway.complete(
+                messages, request_kind="provider_check", json_mode=True
+            )
+        try:
+            parsed = json.loads(response)
+        except json.JSONDecodeError:
+            parsed = None
+        output = parsed.get("translation") if isinstance(parsed, dict) else None
+        if (
+            not isinstance(output, str)
+            or set(parsed) != {"translation"}
+            or output.count(marker) != 1
+            or not _check_translation_content(output)
+            or _is_refusal(output, source)
+        ):
+            raise ServiceError(
+                "MODEL_CAPABILITY_CHECK_FAILED",
+                "The model did not pass the structured translation, marker, negation, "
+                "and uncertainty check.",
+                422,
+            )
+        return usage, output
+    except ServiceError as error:
+        error.usage = public_usage(provider, budget.usage())
+        raise
 
 
 def _json_object(text: str) -> dict:
@@ -734,8 +754,12 @@ def translate_title_abstract(
         rate_limit_database=rate_limit_database,
         rate_limit_owner=rate_limit_owner,
     )
-    with ModelGateway(provider, budget, base_url) as gateway:
-        return _translate_title_abstract_with_gateway(gateway, title, abstract)
+    try:
+        with ModelGateway(provider, budget, base_url) as gateway:
+            return _translate_title_abstract_with_gateway(gateway, title, abstract)
+    except ServiceError as error:
+        error.usage = public_usage(provider, budget.usage())
+        raise
 
 
 def _translate_title_abstract_with_gateway(

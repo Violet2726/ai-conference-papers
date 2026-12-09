@@ -18,6 +18,7 @@ import pydantic
 import pymupdf
 import pytest
 from fastapi.testclient import TestClient
+from scripts.real_translation_acceptance import output_page_numbers
 from scripts.test_support import LocalOpenAIModel
 
 from scisvc import catalog as catalog_module
@@ -37,7 +38,7 @@ from scisvc.config import Settings
 from scisvc.database import Database
 from scisvc.errors import ServiceError
 from scisvc.jobs import TaskManager
-from scisvc.models import PaperSource, ProviderInput
+from scisvc.models import PaperSource, ProviderInput, Usage
 from scisvc.providers import (
     CompletionUsage,
     ModelGateway,
@@ -47,17 +48,25 @@ from scisvc.providers import (
 )
 from scisvc.security import validate_download_url, validate_provider_url
 from scisvc.translation_quality import (
+    _han_count,
     _is_refusal,
+    _validate_rich_tags,
     _validate_translation_field,
     has_unwanted_translation_prefix,
     is_author_line,
     is_code_fragment,
+    is_uppercase_heading,
     protect,
     required_han_count,
     restore,
     source_was_echoed,
 )
-from scisvc.worker import restore_source_links
+from scisvc.worker import (
+    _remove_unmatched_latin_letters,
+    _unchanged_english_run,
+    _unmatched_english_letters,
+    restore_source_links,
+)
 
 TOKEN_ONE = "client-token-one-not-a-provider-key"
 TOKEN_TWO = "client-token-two-not-a-provider-key"
@@ -102,6 +111,44 @@ def test_formula_number_identifier_and_citation_markers_restore_exactly():
     assert restore(protected, markers) == source
 
 
+def test_acronyms_and_split_hyphenated_acronyms_are_preserved():
+    source = "IMDB uses BNN and CIFAR-10 results with SGLD."
+    protected, markers = protect(source, "a1b2c3")
+    assert "IMDB" not in protected
+    assert "BNN" not in protected
+    assert "CIFAR-" not in protected
+    assert "10" not in protected
+    assert "SGLD" not in protected
+    assert restore(protected, markers) == source
+
+
+def test_protect_does_not_nest_existing_service_markers():
+    existing = "⟪SVCabcdef12-0000⟫"
+    protected, markers = protect(f"{existing} and IMDB", "123abc")
+    assert protected.startswith(existing)
+    assert "⟪SVC123abc-0000⟫" in protected
+    assert list(markers.values()) == ["IMDB"]
+
+
+def test_local_reference_fixture_keeps_split_formula_markers_in_source_order():
+    model = LocalOpenAIModel()
+    markers = [f"⟪SVCabcdef12345678-{index:04d}⟫" for index in range(8)]
+    source = (
+        f"The observed rate is {markers[0]} at {markers[1]} {markers[2]}. "
+        f"The objective is ${markers[3]}{markers[4]}{{total}}{markers[5]}.{markers[6]}$ "
+        f"and the cited baseline is{markers[7]}."
+    )
+    try:
+        translated = model._reference_translation(source)
+    finally:
+        model.close()
+
+    assert all(marker in translated for marker in markers)
+    assert [translated.index(marker) for marker in markers] == sorted(
+        translated.index(marker) for marker in markers
+    )
+
+
 def test_author_year_citations_are_protected_as_complete_spans():
     source = "Prior work (Smith et al., 2024) and (Hinton & Van Camp, 1993) supports this claim."
     protected, markers = protect(source, "a1b2c3")
@@ -109,6 +156,57 @@ def test_author_year_citations_are_protected_as_complete_spans():
     assert "Hinton" not in protected
     assert len(markers) == 2
     assert restore(protected, markers) == source
+
+
+def test_semicolon_and_narrative_author_year_citations_are_protected():
+    source = (
+        "Prior work (Izmailov et al., 2021b; Sommer et al., 2024) supports the result; "
+        "Izmailov et al. (2021b) discuss the same behavior."
+    )
+    protected, markers = protect(source, "a1b2c3")
+    assert "2021b" not in protected
+    assert "2024" not in protected
+    assert any(
+        value == "(Izmailov et al., 2021b; Sommer et al., 2024)" for value in markers.values()
+    )
+    assert any(value == "Izmailov et al. (2021b)" for value in markers.values())
+    assert restore(protected, markers) == source
+
+
+def test_compact_narrative_year_suffixes_stay_as_citations():
+    source = "Izmailov et al. (2021a;b) report the result."
+    protected, markers = protect(source, "a1b2c3")
+    assert any(value == "Izmailov et al. (2021a;b)" for value in markers.values())
+    assert restore(protected, markers) == source
+
+
+def test_narrative_citation_protection_spans_rich_text_boundaries():
+    source = "Prior work by Izmailov et al. (2021a;<style id='1'>b</style>) supports this claim."
+    protected, markers = protect(source, "a1b2c3")
+    assert list(markers.values()) == ["Izmailov et al. (2021a;<style id='1'>b</style>)"]
+    assert restore(protected, markers) == source
+
+
+def test_rich_text_author_year_markers_can_move_with_target_word_order():
+    source = "Prior evidence (Bochkina, <style id='1'>2019</style>) supports the claim."
+    protected, markers = protect(source, "a1b2c3")
+    citation = next(marker for marker, value in markers.items() if "Bochkina" in value)
+    restored = restore(f"该结果获得了支持 {citation}。", markers, protected)
+    assert "Bochkina" in restored and "2019" in restored
+
+
+def test_balanced_rich_text_markers_can_move_with_translated_phrases():
+    source = "We compare <style id='1'>bold text</style> and <style id='2'>italic text</style>."
+    protected, markers = protect(source, "a1b2c3")
+    open_one, close_one, open_two, close_two = [
+        marker for marker, value in markers.items() if value.startswith("<")
+    ]
+    restored = restore(
+        f"{open_two}斜体文本{close_two}，再看{open_one}粗体文本{close_one}。",
+        markers,
+        protected,
+    )
+    _validate_rich_tags(source, restored)
 
 
 def test_marker_mismatch_is_reported_as_a_quality_error():
@@ -124,6 +222,23 @@ def test_protected_markers_cannot_change_order_within_a_paragraph():
     with pytest.raises(ServiceError) as error:
         restore(f"翻译 {second} 和 {first} {third}", markers, protected)
     assert error.value.code == "PROTECTED_CONTENT_MISMATCH"
+
+
+def test_acronyms_can_follow_target_language_word_order():
+    source = "We use IMDB with BNN."
+    protected, markers = protect(source, "a1b2c3")
+    imdb, bnn = markers
+    restored = restore(f"{bnn} 结合 {imdb}", markers, protected)
+    assert restored == "BNN 结合 IMDB"
+
+
+def test_author_year_citations_can_follow_target_language_word_order():
+    source = "Prior work by Smith (2020) and Jones (2021a) supports the result."
+    protected, markers = protect(source, "a1b2c3")
+    citations = [marker for marker, value in markers.items() if "(" in value]
+    assert len(citations) == 2
+    restored = restore(f"{citations[1]} 与 {citations[0]} 支持该结果。", markers, protected)
+    assert restored == "Jones (2021a) 与 Smith (2020) 支持该结果。"
 
 
 def test_pdf_engine_formula_placeholders_restore_before_numeric_validation():
@@ -148,6 +263,47 @@ def test_numeric_check_handles_values_adjacent_to_cjk_and_rejects_added_values()
     with pytest.raises(ServiceError) as error:
         _validate_paragraph(source, "测得速率为95%，随后升至96%。", required=True)
     assert error.value.code == "PROTECTED_CONTENT_MISMATCH"
+    assert error.value.details == {
+        "missing_numeric_tokens": {},
+        "unexpected_numeric_tokens": {"96%": 1},
+    }
+
+
+def test_translation_length_check_allows_natural_shorter_chinese_fragments():
+    source = (
+        "Benefits of BNNs. The Bayesian deep learning literature highlights "
+        "attractive theoretical properties of Bayesian inference."
+    )
+    translated = "贝叶斯神经网络的益处。贝叶斯深度学习文献强调了贝叶斯推断的理论性质。"
+    assert required_han_count(source) <= _han_count(translated)
+    _validate_paragraph(source, translated, required=True)
+
+
+def test_short_section_title_can_keep_acronym_and_heading_number():
+    source = "E.2. IMDB Experiment"
+    translated = "E.2. IMDB 实验"
+    assert required_han_count(source, layout_label="title") == 2
+    _validate_paragraph(source, translated, layout_label="title", required=True)
+
+
+def test_short_figure_and_page_break_fragments_can_translate_concisely():
+    caption = "(a) IMDB martingale posterior evaluation."
+    fallback = "In addition to the CIFAR-"
+    assert required_han_count(caption, layout_label="figure_caption") == 2
+    assert required_han_count(fallback, layout_label="fallback_line") == 2
+    _validate_paragraph(
+        caption,
+        "（a）IMDB 鞅后验评估。",
+        layout_label="figure_caption",
+        required=True,
+    )
+    _validate_paragraph(fallback, "此外，除了 CIFAR-", layout_label="fallback_line", required=True)
+
+
+def test_style_id_numbers_are_not_treated_as_paper_values():
+    source = "We evaluate the model output and report the result."
+    translated = "<style id='1'>我们评估模型输出</style><style id='3'>并报告结果。</style>"
+    _validate_paragraph(source, translated, required=True)
 
 
 def test_repeated_placeholder_text_is_rejected_as_incomplete():
@@ -167,6 +323,14 @@ def test_minimum_translation_length_scales_with_source_content():
     assert required_han_count("A long academic paragraph " * 12) > 40
 
 
+def test_title_completeness_allows_concise_chinese_without_accepting_fragments():
+    source = "Robust Scientific Paper Retrieval under Terminology Shift"
+    _validate_translation_field(source, "术语偏移下的稳健科学论文检索", "title")
+    with pytest.raises(ServiceError) as error:
+        _validate_translation_field(source, "检索", "title")
+    assert error.value.code == "MODEL_OUTPUT_INCOMPLETE"
+
+
 @pytest.mark.parametrize(
     "source",
     (
@@ -184,6 +348,119 @@ def test_inline_code_does_not_preserve_the_surrounding_research_paragraph(source
 def test_a_paragraph_that_is_only_code_remains_protected():
     assert is_code_fragment("<code>def score(x): return x.argmax()</code>")
     assert is_code_fragment("def score(x): return x.argmax()")
+    assert is_code_fragment("import numpy as np")
+    assert is_code_fragment("for (let i = 0; i < n; i++) { score(x[i]); }")
+
+
+def test_technical_prose_with_control_words_and_math_is_not_code():
+    source = (
+        "for ‘temperatures’ T < 1, and demonstrate that approximate tempered "
+        "posteriors outperform the Bayes posterior"
+    )
+    assert not is_code_fragment(source)
+    assert not _preserve_source_content(source)
+    assert _should_translate(source)
+
+
+def test_all_caps_section_and_table_headings_are_translated():
+    assert is_uppercase_heading("K.1.2. EXISTING EVIDENCE")
+    assert is_uppercase_heading("LAPLACE PRIOR")
+    assert not is_uppercase_heading("CIFAR-100 VI")
+    assert not is_uppercase_heading("MAP")
+    assert _should_translate("K.1.2. EXISTING EVIDENCE", "plain text")
+    assert _should_translate("LAPLACE PRIOR", "plain text")
+    assert not _should_translate("CIFAR-100 VI", "plain text")
+    assert not _should_translate("MAP", "plain text")
+
+
+def test_final_pdf_check_detects_long_unchanged_source_prose():
+    source = (
+        "for ‘temperatures’ T < 1, and demonstrate that approximate tempered "
+        "posteriors outperform the Bayes posterior"
+    )
+    assert _unchanged_english_run([source], [source]) == 10
+    assert (
+        _unchanged_english_run(
+            [source],
+            ["对于温度 T < 1，研究表明，近似幂后验优于贝叶斯后验。"],
+        )
+        == 0
+    )
+
+
+def test_final_pdf_check_detects_stray_single_latin_characters():
+    source = ["We evaluate CIFAR-10 using a Bayesian model."]
+    output = ["我们使用贝叶斯模型评估 CIFAR-10，n。"]
+    assert _unmatched_english_letters(source, output) == {"n": 1}
+
+
+def test_pdf_artifact_cleanup_removes_unmatched_single_latin_letters(tmp_path):
+    source_path = tmp_path / "source.pdf"
+    output_path = tmp_path / "output.pdf"
+    with pymupdf.open() as source:
+        source.new_page().insert_text((72, 72), "The classifier produced the expected result.")
+        source.save(source_path)
+    with pymupdf.open() as output:
+        output.new_page().insert_text((72, 72), "Translated phrase n")
+        output.save(output_path)
+
+    removed = _remove_unmatched_latin_letters(
+        source_path,
+        output_path,
+        output_kind="monolingual",
+        source_page_indexes=[0],
+    )
+
+    assert removed == [{"source_page": 1, "output_page": 1, "letters": {"n": 1}}]
+    with pymupdf.open(output_path) as cleaned:
+        assert not re.search(r"\bn\b", cleaned[0].get_text("text"))
+
+
+def test_pdf_artifact_cleanup_keeps_protected_heading_identifiers(tmp_path):
+    source_path = tmp_path / "source-section.pdf"
+    output_path = tmp_path / "output-section.pdf"
+    text = "K.2. Classical Misspecification Experiment"
+    for path in (source_path, output_path):
+        with pymupdf.open() as document:
+            document.new_page().insert_text((72, 72), text)
+            document.save(path)
+
+    removed = _remove_unmatched_latin_letters(
+        source_path,
+        output_path,
+        output_kind="monolingual",
+        source_page_indexes=[0],
+    )
+
+    assert removed == []
+    with pymupdf.open(output_path) as cleaned:
+        assert cleaned[0].get_text("text").startswith("K.2.")
+
+
+def test_pdf_artifact_cleanup_removes_abbreviation_and_possessive_tails(tmp_path):
+    source_path = tmp_path / "source-abbreviations.pdf"
+    output_path = tmp_path / "output-abbreviations.pdf"
+    with pymupdf.open() as source:
+        source.new_page().insert_text((72, 72), "For example, e.g. the model's score is in KL.")
+        source.save(source_path)
+    with pymupdf.open() as output:
+        output.new_page().insert_text((72, 72), "For example; the model s score is in gKL.")
+        output.save(output_path)
+
+    removed = _remove_unmatched_latin_letters(
+        source_path,
+        output_path,
+        output_kind="monolingual",
+        source_page_indexes=[0],
+    )
+
+    assert removed == [{"source_page": 1, "output_page": 1, "letters": {"g": 1, "s": 1}}]
+
+
+def test_acceptance_page_range_maps_source_pages_to_output_pages():
+    assert output_page_numbers([2], 2) == [1]
+    assert output_page_numbers([2, 3], 2) == [1, 2]
+    assert output_page_numbers([1, 2], None) == [1, 2]
 
 
 def test_provider_secret_is_write_only_and_hidden_from_repr():
@@ -492,6 +769,60 @@ def test_model_gateway_returns_per_request_usage_and_budget_keeps_task_total():
         assert total.prompt_tokens == first.prompt_tokens + second.prompt_tokens
         assert total.completion_tokens == first.completion_tokens + second.completion_tokens
         assert total.status == "complete"
+        assert all("reasoning_effort" not in request for request in model.requests)
+    finally:
+        gateway.close()
+        model.close()
+
+
+def test_gpt6_title_fragment_requests_use_low_reasoning_effort():
+    model = LocalOpenAIModel()
+    provider = ProviderInput(
+        base_url=model.base_url,
+        api_key="local-test-key",
+        model="gpt-6-luna",
+        max_output_tokens_per_request=256,
+        max_completion_tokens=512,
+    )
+    gateway = ModelGateway(provider)
+    try:
+        gateway.complete(
+            [{"role": "user", "content": "Translate the complete title."}],
+            request_kind="title_fragment",
+        )
+        assert model.requests[0]["reasoning_effort"] == "low"
+    finally:
+        gateway.close()
+        model.close()
+
+
+def test_gpt6_translation_repairs_use_low_reasoning_effort():
+    model = LocalOpenAIModel()
+    provider = ProviderInput(
+        base_url=model.base_url,
+        api_key="local-test-key",
+        model="gpt-6-luna",
+        max_output_tokens_per_request=256,
+        max_completion_tokens=512,
+    )
+    gateway = ModelGateway(provider)
+    try:
+        for request_kind in (
+            "paragraph_batch",
+            "paragraph_fallback",
+            "paragraph_repair",
+            "marker_repair",
+        ):
+            gateway.complete(
+                [{"role": "user", "content": "Repair the translation."}],
+                request_kind=request_kind,
+            )
+        assert [request["reasoning_effort"] for request in model.requests] == [
+            "low",
+            "low",
+            "low",
+            "low",
+        ]
     finally:
         gateway.close()
         model.close()
@@ -704,6 +1035,23 @@ def test_model_gateway_enforces_shared_parallel_request_limit():
         model.close()
 
 
+def test_provider_parallel_limit_accepts_sixteen_and_rejects_seventeen():
+    provider = ProviderInput(
+        base_url="https://api.openai.com/v1",
+        api_key="parallel-test-key",
+        model="gpt-6-luna",
+        max_parallel_requests=16,
+    )
+    assert provider.max_parallel_requests == 16
+    with pytest.raises(pydantic.ValidationError):
+        ProviderInput(
+            base_url=provider.base_url,
+            api_key="parallel-test-key",
+            model=provider.model,
+            max_parallel_requests=17,
+        )
+
+
 def test_model_gateway_refuses_an_individually_oversized_tpm_reservation():
     model = LocalOpenAIModel()
     provider = ProviderInput(
@@ -762,6 +1110,12 @@ def test_refusal_detection_is_source_aware_and_author_lines_are_preserved():
     )
     assert is_author_line("Gábor Pituk 1 Vik Shirvaikar 1 Tom Rainforth 1")
     assert is_author_line("J. R. Smith, G. T. Jones")
+    contact_line = (
+        "1Department of Statistics, University of Oxford, Oxford, UK.\n"
+        "Correspondence to: Gábor Pituk <pitukgabor@gmail.com>."
+    )
+    assert is_author_line(contact_line, allow_single=True)
+    assert _preserve_source_content(contact_line, "abandon")
 
 
 def _translator_with_completion(monkeypatch, completion):
@@ -781,6 +1135,106 @@ def _translator_with_completion(monkeypatch, completion):
 
     monkeypatch.setattr(translator, "_completion", with_request_kind)
     return translator
+
+
+def test_marker_repair_restores_source_order_without_changing_translation(monkeypatch):
+    source_request, markers = protect("The values are 95% and 30%.", "a1b2c3")
+    first, second = markers
+    candidate = f"数值分别为{second}和{first}。"
+    repaired = f"数值分别为 {first} 和 {second}。"
+    calls = []
+
+    def completion(messages, *, json_mode=False):
+        calls.append((messages, json_mode))
+        request = json.loads(messages[-1]["content"])
+        assert request["required_marker_order"] == [first, second]
+        assert "exact order" in messages[0]["content"]
+        return json.dumps({"output": repaired}, ensure_ascii=False)
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    try:
+        translated, candidate_after_repair = translator._restore_model_text(
+            candidate, source_request, markers
+        )
+    finally:
+        translator.client.close()
+
+    assert len(calls) == 1 and calls[0][1] is True
+    assert translated == "数值分别为 95% 和 30%。"
+    assert candidate_after_repair == repaired
+
+
+def test_marker_repair_cannot_rewrite_translated_prose(monkeypatch):
+    source_request, markers = protect("The values are 95% and 30%.", "a1b2c3")
+    first, second = markers
+    candidate = f"数值分别为 {second} 和 {first}。"
+
+    def completion(_messages, *, json_mode=False):
+        assert json_mode is True
+        return json.dumps({"output": f"数值范围是 {first} 到 {second}。"}, ensure_ascii=False)
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    try:
+        with pytest.raises(ServiceError) as error:
+            translator._restore_model_text(candidate, source_request, markers)
+    finally:
+        translator.client.close()
+
+    assert error.value.code == "MODEL_OUTPUT_INVALID"
+
+
+def test_marker_repair_accepts_original_protected_text_from_the_model(monkeypatch):
+    source_request, markers = protect("(a) IMDB improves this Bayesian method.", "a1b2c3")
+    marker = next(iter(markers))
+    candidate = "(a) IMDB 改进了这种贝叶斯方法."
+
+    def completion(_messages, *, json_mode=False):
+        assert json_mode is True
+        return json.dumps({"output": f"（a）{marker} 改进了这种贝叶斯方法。"}, ensure_ascii=False)
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    try:
+        translated, _candidate = translator._restore_model_text(candidate, source_request, markers)
+    finally:
+        translator.client.close()
+
+    assert translated == "（a）IMDB 改进了这种贝叶斯方法。"
+
+
+def test_single_paragraph_fallback_uses_the_same_bounded_repair(monkeypatch):
+    request_kinds = []
+
+    def completion(messages, *, json_mode=False):
+        content = messages[-1]["content"]
+        try:
+            request = json.loads(content)
+        except json.JSONDecodeError:
+            markers = re.findall(r"⟪SVC[^⟫]+⟫", content)
+            assert len(markers) == 2
+            request_kinds.append("paragraph_fallback")
+            return f"数值分别为{markers[1]}和{markers[0]}。"
+
+        if "source_request" in request:
+            request_kinds.append("marker_repair")
+            assert json_mode is True
+            return json.dumps({"output": request["candidate"]}, ensure_ascii=False)
+
+        request_kinds.append("paragraph_repair")
+        assert json_mode is True
+        markers = re.findall(r"⟪SVC[^⟫]+⟫", request["protected_source"])
+        return json.dumps(
+            {"translation": f"数值分别为{markers[0]}和{markers[1]}。"},
+            ensure_ascii=False,
+        )
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    try:
+        translated = translator.do_translate("The values are 95% and 30%.")
+    finally:
+        translator.client.close()
+
+    assert request_kinds == ["paragraph_fallback", "marker_repair", "paragraph_repair"]
+    assert translated == "数值分别为95%和30%。"
 
 
 def test_structured_json_is_parsed_before_quoted_latex_and_rich_text_restore(monkeypatch):
@@ -806,7 +1260,7 @@ def test_structured_json_is_parsed_before_quoted_latex_and_rich_text_restore(mon
         return json.dumps(
             [
                 {
-                    "id": 3,
+                    "id": rows[0]["id"],
                     "output": (
                         f"我们保留数学公式 {tokens[0]}，并原样保留加粗文本 "
                         f"{tokens[1]}强调内容{tokens[2]}；注释逐字引用了输入标记，"
@@ -840,7 +1294,7 @@ def test_structured_json_is_parsed_before_quoted_latex_and_rich_text_restore(mon
     ]
 
 
-def test_structured_placeholders_cannot_move_between_paragraphs(monkeypatch):
+def test_structured_placeholders_moved_between_rows_are_repaired_in_place(monkeypatch):
     prompt = "Role block.\n\n## Structure Rules\nKeep IDs.\n## Here is the input:\n\n" + json.dumps(
         [
             {"id": 0, "input": "We use $x$ here.", "layout_label": "plain text"},
@@ -850,25 +1304,35 @@ def test_structured_placeholders_cannot_move_between_paragraphs(monkeypatch):
 
     def completion(messages, *, json_mode=False):
         if json_mode:
-            return json.dumps({"output": "修复失败"}, ensure_ascii=False)
+            request = json.loads(messages[-1]["content"])
+            if "source_request" in request:
+                return json.dumps({"output": request["candidate"]}, ensure_ascii=False)
+            markers = re.findall(r"⟪SVC(?:[0-9a-f]+-\d{4}|[a-z]{12})⟫", request["protected_source"])
+            prefix = "第一段" if "We use" in request["protected_source"] else "第二段"
+            suffix = " 这里" if prefix == "第一段" else ""
+            return json.dumps(
+                {"translation": f"{prefix} {' '.join(markers)}{suffix}"}, ensure_ascii=False
+            )
         _prefix, rows, _space = _paragraph_input(messages[-1]["content"])
         first = re.findall(r"⟪SVC(?:[0-9a-f]+-\d{4}|[a-z]{12})⟫", rows[0]["input"])
         second = re.findall(r"⟪SVC(?:[0-9a-f]+-\d{4}|[a-z]{12})⟫", rows[1]["input"])
         return json.dumps(
             [
-                {"id": 0, "output": "第一段 " + " ".join(second)},
-                {"id": 1, "output": "第二段 " + " ".join(first)},
+                {"id": rows[0]["id"], "output": "第一段 " + " ".join(second)},
+                {"id": rows[1]["id"], "output": "第二段 " + " ".join(first)},
             ],
             ensure_ascii=False,
         )
 
     translator = _translator_with_completion(monkeypatch, completion)
     try:
-        with pytest.raises(ServiceError) as error:
-            translator.do_llm_translate(prompt, {"request_json_mode": True})
+        result = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
     finally:
         translator.client.close()
-    assert error.value.code == "PROTECTED_CONTENT_MISMATCH"
+    assert result == [
+        {"id": 0, "output": "第一段 $x$ 这里"},
+        {"id": 1, "output": "第二段 3 ms"},
+    ]
 
 
 def test_incomplete_paragraph_uses_one_targeted_repair(monkeypatch):
@@ -884,7 +1348,8 @@ def test_incomplete_paragraph_uses_one_targeted_repair(monkeypatch):
             return json.dumps(
                 {"translation": "我们研究不确定性，结果不能证明因果效应。"}, ensure_ascii=False
             )
-        return json.dumps([{"id": 0, "output": source}])
+        rows = _paragraph_input(messages[-1]["content"])[1]
+        return json.dumps([{"id": rows[0]["id"], "output": source}])
 
     translator = _translator_with_completion(monkeypatch, completion)
     try:
@@ -893,6 +1358,40 @@ def test_incomplete_paragraph_uses_one_targeted_repair(monkeypatch):
         translator.client.close()
     assert modes == [False, True]
     assert result == [{"id": 0, "output": "我们研究不确定性，结果不能证明因果效应。"}]
+
+
+def test_empty_batch_paragraph_is_repaired_from_the_complete_source(monkeypatch):
+    source = (
+        "We find strong evidence that the method does not establish causality "
+        "under sequential updates."
+    )
+    prompt = "Role block.\n\n## Structure Rules\nKeep IDs.\n## Here is the input:\n\n" + json.dumps(
+        [{"id": 0, "input": source, "layout_label": "plain text"}]
+    )
+    repairs = []
+
+    def completion(messages, *, json_mode=False):
+        if not json_mode:
+            rows = _paragraph_input(messages[-1]["content"])[1]
+            return json.dumps([{"id": rows[0]["id"], "output": ""}], ensure_ascii=False)
+        repair_prompt = messages[0]["content"]
+        repairs.append(repair_prompt)
+        return json.dumps(
+            {"translation": "我们发现有力证据表明，该方法在顺序更新中并不能确立因果关系。"},
+            ensure_ascii=False,
+        )
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    try:
+        result = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
+    finally:
+        translator.client.close()
+    assert len(repairs) == 1
+    assert "never return an empty translation for readable prose" in repairs[0]
+    assert "never return an empty string" in repairs[0]
+    assert result == [
+        {"id": 0, "output": "我们发现有力证据表明，该方法在顺序更新中并不能确立因果关系。"}
+    ]
 
 
 @pytest.mark.parametrize(
@@ -937,7 +1436,7 @@ def test_tracking_fails_when_a_readable_paragraph_is_missing_or_untranslated(tmp
         ]
     }
     (work_dir / "translate_tracking.json").write_text(json.dumps(record), encoding="utf-8")
-    _metrics, _flags, error = inspect_translation_tracking(
+    metrics, _flags, error = inspect_translation_tracking(
         work_dir, required=True, expected_pages=1, term_required=False
     )
     assert error == "TRANSLATION_COVERAGE_FAILED"
@@ -997,7 +1496,7 @@ def test_tracking_rejects_a_glossary_term_that_was_not_applied_consistently(tmp_
     assert metrics["term_application_errors"] == 1
 
 
-def test_abandon_and_author_rows_are_preserved_and_title_fragments_get_context(monkeypatch):
+def test_abandon_and_author_rows_are_preserved(monkeypatch):
     author = "Gábor Pituk 1 Vik Shirvaikar 1 Tom Rainforth 1"
     notice = "Proceedings of the conference. Copyright 2025 by the author(s)."
     prompt = "Role block.\n\n## Structure Rules\nKeep IDs.\n## Here is the input:\n\n" + json.dumps(
@@ -1024,6 +1523,9 @@ def test_abandon_and_author_rows_are_preserved_and_title_fragments_get_context(m
     assert notice not in json.dumps(observed["rows"], ensure_ascii=False)
     assert [row["output"] for row in result] == [author, notice, "摘要"]
 
+
+def test_split_title_is_translated_as_a_unit_and_distributed_by_fragment(monkeypatch):
+    title = "Do Bayesian Neural Networks Actually Behave Like Bayesian Models?"
     fragments = [
         {"id": 0, "input": "Do Baye", "layout_label": "fallback_line"},
         {
@@ -1031,33 +1533,53 @@ def test_abandon_and_author_rows_are_preserved_and_title_fragments_get_context(m
             "input": "sian Neural Networks Actually Behave Like Bayesian Models?",
             "layout_label": "title",
         },
+        {"id": 2, "input": "We compare the model with a baseline."},
     ]
-    fragment_prompt = (
-        "Role block.\n\n## Structure Rules\nKeep IDs.\n## Here is the input:\n\n"
-        + json.dumps(fragments)
+    prompt = "Role block.\n\n## Structure Rules\nKeep IDs.\n## Here is the input:\n\n" + json.dumps(
+        fragments
     )
     calls = []
 
-    def fragment_completion(messages, *, json_mode=False):
-        calls.append(messages)
-        return json.dumps(
-            [
-                {"id": 0, "output": "贝叶斯"},
-                {"id": 1, "output": "神经网络真的表现得像贝叶斯模型吗？"},
-            ],
-            ensure_ascii=False,
-        )
+    def completion(messages, *, json_mode=False):
+        try:
+            payload = json.loads(messages[-1]["content"])
+        except json.JSONDecodeError:
+            payload = None
+        if isinstance(payload, dict) and set(payload) == {"title", "abstract"}:
+            calls.append("title")
+            request = payload
+            assert request["title"] == title
+            assert request["abstract"] == ""
+            return json.dumps(
+                {
+                    "title": "贝叶斯神经网络的行为真的像贝叶斯模型吗？",
+                    "abstract": "",
+                },
+                ensure_ascii=False,
+            )
+        calls.append("paragraphs")
+        rows = _paragraph_input(messages[-1]["content"])[1]
+        assert [row["id"] for row in rows] == [2]
+        return json.dumps([{"id": 2, "output": "我们将模型与基线进行比较。"}], ensure_ascii=False)
 
-    translator = _translator_with_completion(monkeypatch, fragment_completion)
+    translator = _translator_with_completion(monkeypatch, completion)
     try:
-        result = json.loads(
-            translator.do_llm_translate(fragment_prompt, {"request_json_mode": True})
+        result = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
+        fallback_prompt = (
+            "Role block.\n\n## Structure Rules\nKeep text.\n"
+            "## Context / Hints\nFirst title in the full text: sian Neural Networks.\n"
+            "Now translate the following text:\n\nDo Baye"
         )
+        fallback = translator.do_llm_translate(fallback_prompt)
     finally:
         translator.client.close()
-    title_context = "\n".join(message["content"] for message in calls[0])
-    assert "Do Bayesian Neural Networks Actually Behave Like Bayesian Models?" in title_context
-    assert [row["output"] for row in result] == ["贝叶斯", "神经网络真的表现得像贝叶斯模型吗？"]
+    assert calls == ["title", "paragraphs"]
+    assert fallback == "贝叶斯"
+    assert [row["output"] for row in result] == [
+        "贝叶斯",
+        "神经网络的行为真的像贝叶斯模型吗？",
+        "我们将模型与基线进行比较。",
+    ]
 
 
 @pytest.mark.parametrize("layout_label", ["fallback_line", "abandon"])
@@ -1072,7 +1594,8 @@ def test_layout_labels_do_not_suppress_readable_prose_translation(monkeypatch, l
         rows = _paragraph_input(messages[-1]["content"])[1]
         observed["row"] = rows[0]
         return json.dumps(
-            [{"id": 0, "output": "我们评估该情境下的预测不确定性。"}], ensure_ascii=False
+            [{"id": rows[0]["id"], "output": "我们评估该情境下的预测不确定性。"}],
+            ensure_ascii=False,
         )
 
     translator = _translator_with_completion(monkeypatch, completion)
@@ -1187,6 +1710,7 @@ def test_capabilities_are_public_and_auth_is_required_for_private_operations(set
         capabilities = http.get("/v1/capabilities")
         assert capabilities.status_code == 200
         assert capabilities.json()["translations"]["full_pdf"] is True
+        assert capabilities.json()["limits"]["max_parallel_model_requests"] == 16
         assert http.get("/v1/translations/00000000-0000-0000-0000-000000000000").status_code == 401
         assert (
             http.get(
@@ -1209,6 +1733,45 @@ def test_invalid_model_configuration_does_not_echo_the_api_key(settings, clients
     assert response.status_code == 422
     assert secret not in response.text
     assert response.json()["error"]["code"] == "INVALID_REQUEST"
+
+
+def test_failed_text_translation_returns_known_model_usage(settings, clients, monkeypatch):
+    usage = Usage(
+        prompt_tokens=120,
+        completion_tokens=30,
+        total_tokens=150,
+        status="complete",
+        model_requests=1,
+        unreported_requests=0,
+        estimated_cost_usd=0.000027,
+        cost_estimate_source="caller_supplied_rates",
+    )
+
+    def fail_translation(*_args, **_kwargs):
+        raise ServiceError("MODEL_OUTPUT_INCOMPLETE", "The title was incomplete.", 422, usage)
+
+    monkeypatch.setattr("scisvc.app.translate_title_abstract", fail_translation)
+    app = create_app(settings)
+    with TestClient(app) as http:
+        response = http.post(
+            "/v1/translations/text",
+            headers={"Authorization": f"Bearer {TOKEN_ONE}"},
+            json={
+                "provider": {
+                    "base_url": "http://127.0.0.1:1/v1",
+                    "api_key": "temporary-provider-key",
+                    "model": "gpt-6-luna",
+                    "input_usd_per_million_tokens": 0.1,
+                    "output_usd_per_million_tokens": 0.5,
+                },
+                "title": "A scientific title",
+                "abstract": "A short scientific abstract.",
+                "rights_confirmed": True,
+            },
+        )
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "MODEL_OUTPUT_INCOMPLETE"
+    assert response.json()["usage"] == usage.model_dump(mode="json")
 
 
 def test_upload_stream_checks_pdf_header_and_owner_scope(settings, clients):
@@ -1575,7 +2138,7 @@ def test_openai_compatible_provider_wire_contract_over_real_http():
     provider = ProviderInput(
         base_url=f"http://127.0.0.1:{server.server_port}/v1",
         api_key=provider_key,
-        model="lab-model",
+        model="gpt-6-luna",
     )
     try:
         usage, translated = check_provider(provider, provider.base_url)
@@ -1590,7 +2153,8 @@ def test_openai_compatible_provider_wire_contract_over_real_http():
     assert len(seen) == 1
     assert seen[0][0] == "/v1/chat/completions"
     assert seen[0][1] == f"Bearer {provider_key}"
-    assert seen[0][2]["model"] == "lab-model"
+    assert seen[0][2]["model"] == "gpt-6-luna"
+    assert seen[0][2]["reasoning_effort"] == "none"
     assert seen[0][2]["messages"][0]["role"] == "system"
 
 

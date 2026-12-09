@@ -26,6 +26,7 @@ from scisvc.providers import CompletionUsage, public_usage
 logger = logging.getLogger(__name__)
 _PROCESS_LOCK_GUARD = threading.Lock()
 _PROCESS_LOCK_PATHS: set[str] = set()
+_MAX_WORKER_EVENT_BYTES = 1024 * 1024
 
 
 def _canonical_hash(value: dict) -> str:
@@ -981,7 +982,7 @@ class TaskManager:
                 except asyncio.CancelledError:
                     raise
                 except Exception as exc:
-                    logger.error("Translation worker failed (%s)", type(exc).__name__)
+                    logger.exception("Translation worker failed (%s)", type(exc).__name__)
                     self.database.set_terminal(
                         job_id,
                         "failed",
@@ -1128,6 +1129,7 @@ class TaskManager:
                 stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
+                limit=_MAX_WORKER_EVENT_BYTES,
                 cwd=Path(__file__).resolve().parents[2],
                 env=self.worker_environment(),
                 **process_kwargs,
@@ -1153,9 +1155,32 @@ class TaskManager:
             last_progress_stage: str | None = None
             last_progress_percent = -1.0
             last_progress_write = 0.0
-            while line := await process.stdout.readline():
+            while True:
+                try:
+                    line = await process.stdout.readline()
+                except ValueError:
+                    logger.error(
+                        "Worker emitted an event larger than the %d-byte limit.",
+                        _MAX_WORKER_EVENT_BYTES,
+                    )
+                    result = {
+                        "type": "failed",
+                        "code": "ENGINE_WORKER_FAILED",
+                        "metrics": {"worker_event_limit_bytes": _MAX_WORKER_EVENT_BYTES},
+                    }
+                    await self._terminate(process)
+                    break
+                if not line:
+                    break
                 if len(line) > 65536:
-                    continue
+                    if len(line) > _MAX_WORKER_EVENT_BYTES:
+                        result = {
+                            "type": "failed",
+                            "code": "ENGINE_WORKER_FAILED",
+                            "metrics": {"worker_event_limit_bytes": _MAX_WORKER_EVENT_BYTES},
+                        }
+                        await self._terminate(process)
+                        break
                 try:
                     event = json.loads(line)
                 except json.JSONDecodeError:

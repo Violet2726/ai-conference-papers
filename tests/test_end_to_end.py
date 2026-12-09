@@ -216,6 +216,7 @@ def test_upload_and_paper_catalog_requests_run_through_real_pdf_worker(tmp_path)
                     time.sleep(0.25)
                 assert task["status"] == "succeeded", {
                     "error_code": (task.get("error") or {}).get("code"),
+                    "unmatched_reference_inputs": model.unmatched_sources,
                     "tracked_errors": {
                         key: (task.get("metrics") or {}).get(key)
                         for key in (
