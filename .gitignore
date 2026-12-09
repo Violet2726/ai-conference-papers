@@ -14,3 +14,6 @@ __pycache__/
 Thumbs.db
 # Review screenshots written by `check_frontend --full`; never committed.
 docs/screenshots/
+
+.vercel
+.env*.local
