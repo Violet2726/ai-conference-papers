@@ -6,45 +6,60 @@ from unittest.mock import patch
 
 import pytest
 
+from scisvc.config import Settings
+
 SPEC = importlib.util.spec_from_file_location(
     "update_snapshot_pin", Path(__file__).resolve().parents[1] / "scripts/update_snapshot_pin.py"
 )
 updater = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(updater)
 
-CONFIG = """paper_snapshot_ref: str | None = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-paper_manifest_sha256: str | None = (
-    "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
-)
-"""
+INITIAL = {"revision": "a" * 40, "manifest_sha256": "c" * 64}
 
 
 def test_update_snapshot_pin_changes_both_values_atomically(tmp_path):
-    config = tmp_path / "config.py"
-    config.write_text(CONFIG, encoding="utf-8")
+    snapshot = tmp_path / "data-version.json"
+    snapshot.write_text(json.dumps(INITIAL, indent=2) + "\n", encoding="utf-8")
 
-    changed = updater.update_pin(config, "b" * 40, "d" * 64)
+    changed = updater.update_pin(snapshot, "b" * 40, "d" * 64)
 
     assert changed is True
-    result = config.read_text(encoding="utf-8")
-    assert 'paper_snapshot_ref: str | None = "' + "b" * 40 + '"' in result
-    assert '"' + "d" * 64 + '"' in result
+    assert json.loads(snapshot.read_text(encoding="utf-8")) == {
+        "revision": "b" * 40,
+        "manifest_sha256": "d" * 64,
+    }
 
 
 def test_update_snapshot_pin_skips_an_unchanged_manifest(tmp_path):
-    config = tmp_path / "config.py"
-    config.write_text(CONFIG, encoding="utf-8")
+    snapshot = tmp_path / "data-version.json"
+    original = json.dumps(INITIAL, indent=2) + "\n"
+    snapshot.write_text(original, encoding="utf-8")
 
-    assert updater.update_pin(config, "b" * 40, "c" * 64) is False
-    assert config.read_text(encoding="utf-8") == CONFIG
+    assert updater.update_pin(snapshot, "b" * 40, "c" * 64) is False
+    assert snapshot.read_text(encoding="utf-8") == original
 
 
 def test_update_snapshot_pin_rejects_mutable_or_malformed_identity(tmp_path):
-    config = tmp_path / "config.py"
-    config.write_text(CONFIG, encoding="utf-8")
+    snapshot = tmp_path / "data-version.json"
+    snapshot.write_text(json.dumps(INITIAL), encoding="utf-8")
 
     with pytest.raises(ValueError, match="lowercase SHA"):
-        updater.update_pin(config, "main", "d" * 64)
+        updater.update_pin(snapshot, "main", "d" * 64)
+
+
+def test_settings_defaults_read_the_versioned_snapshot(monkeypatch):
+    for name in ("PAPER_SNAPSHOT_REF", "PAPER_MANIFEST_SHA256"):
+        monkeypatch.delenv(name, raising=False)
+    snapshot = json.loads(
+        (Path(__file__).resolve().parents[1] / "src/scisvc/data-version.json").read_text(
+            encoding="utf-8"
+        )
+    )
+
+    settings = Settings(_env_file=None)
+
+    assert settings.paper_snapshot_ref == snapshot["revision"]
+    assert settings.paper_manifest_sha256 == snapshot["manifest_sha256"]
 
 
 def test_main_snapshot_uses_one_commit_and_hashes_exact_manifest_bytes():

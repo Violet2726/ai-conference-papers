@@ -19,9 +19,9 @@ from scisvc.database import Database
 CLIENT_TOKEN = "local-e2e-client-token"
 PROVIDER_KEY = "local-e2e-provider-key"
 OTHER_TOKEN = "local-e2e-other-client"
-SNAPSHOT_REF = "a54803bba32eff0c5230cb953b3340271b71ea9a"
-FRONTEND_SNAPSHOT_REF = "f5fbfbe3daa08740befdc80bea181b82a9ece580"
-SNAPSHOT_MANIFEST_SHA256 = "907c30c2c61aa3df3a669b078ce9e3e7c10ab637587926e617172dab97ab4d8f"
+PAPER_FIXTURE_REVISION = "a" * 40
+CLIENT_FIXTURE_REVISION = "f" * 40
+FIXTURE_MANIFEST_SHA256 = "c" * 64
 
 
 def _paper_transport(pdf: bytes) -> tuple[httpx.MockTransport, str]:
@@ -80,12 +80,12 @@ def test_upload_and_paper_catalog_requests_run_through_real_pdf_worker(tmp_path)
     for source_kind in ("upload", "paper"):
         model = LocalOpenAIModel()
         transport = None
-        manifest_hash = SNAPSHOT_MANIFEST_SHA256
+        manifest_hash = FIXTURE_MANIFEST_SHA256
         if source_kind == "paper":
             transport, manifest_hash = _paper_transport(pdf)
         settings = Settings(
             data_dir=tmp_path / source_kind,
-            paper_snapshot_ref=SNAPSHOT_REF,
+            paper_snapshot_ref=PAPER_FIXTURE_REVISION,
             paper_manifest_sha256=manifest_hash,
             paper_pdf_host_allowlist="openreview.net",
         )
@@ -161,7 +161,7 @@ def test_upload_and_paper_catalog_requests_run_through_real_pdf_worker(tmp_path)
                     source = {
                         "type": "paper",
                         "paper_id": "icml-2025-testPaper",
-                        "snapshot_ref": SNAPSHOT_REF,
+                        "snapshot_ref": PAPER_FIXTURE_REVISION,
                         "manifest_sha256": manifest_hash,
                     }
 
@@ -216,7 +216,7 @@ def test_upload_and_paper_catalog_requests_run_through_real_pdf_worker(tmp_path)
                 assert task["usage"]["status"] == "complete"
                 assert task["usage"]["model_requests"] >= 1
                 if source_kind == "paper":
-                    assert task["source"]["snapshot_ref"] == SNAPSHOT_REF
+                    assert task["source"]["snapshot_ref"] == PAPER_FIXTURE_REVISION
 
                 for kind in ("bilingual", "monolingual"):
                     downloaded = http.get(
@@ -388,6 +388,7 @@ def test_fixed_reference_papers_run_through_the_production_api_and_pdf_engine(tm
 def test_paper_download_is_rejected_before_network_when_input_budget_is_full(tmp_path):
     calls = []
     settings = Settings(
+        _env_file=None,
         data_dir=tmp_path / "limited",
         max_pending_upload_bytes_total=1024,
     )
@@ -409,8 +410,8 @@ def test_paper_download_is_rejected_before_network_when_input_budget_is_full(tmp
             "source": {
                 "type": "paper",
                 "paper_id": "icml-2025-testPaper",
-                "snapshot_ref": SNAPSHOT_REF,
-                "manifest_sha256": SNAPSHOT_MANIFEST_SHA256,
+                "snapshot_ref": PAPER_FIXTURE_REVISION,
+                "manifest_sha256": settings.paper_manifest_sha256,
             },
             "provider": {
                 "base_url": "http://127.0.0.1:11434/v1",
@@ -541,7 +542,7 @@ def test_worker_does_not_accept_a_chinese_prefix_over_unchanged_source(tmp_path)
 @pytest.mark.real_source
 def test_real_main_snapshot_rejects_echoed_translation_in_the_service_api(tmp_path):
     model = LocalOpenAIModel(echo_source=True)
-    settings = Settings(data_dir=tmp_path / "real-source-echo-rejection")
+    settings = Settings(_env_file=None, data_dir=tmp_path / "real-source-echo-rejection")
     database = Database(settings.database_path)
     database.initialize()
     database.create_client(
@@ -569,8 +570,8 @@ def test_real_main_snapshot_rejects_echoed_translation_in_the_service_api(tmp_pa
                 "source": {
                     "type": "paper",
                     "paper_id": "icml-2025-x5RQnF7Vw9",
-                    "snapshot_ref": FRONTEND_SNAPSHOT_REF,
-                    "manifest_sha256": SNAPSHOT_MANIFEST_SHA256,
+                    "snapshot_ref": CLIENT_FIXTURE_REVISION,
+                    "manifest_sha256": settings.paper_manifest_sha256,
                 },
                 "provider": provider,
                 "idempotency_key": str(uuid4()),
@@ -598,9 +599,9 @@ def test_real_main_snapshot_rejects_echoed_translation_in_the_service_api(tmp_pa
                 time.sleep(0.5)
             assert task["status"] == "failed", json.dumps(task, ensure_ascii=False, indent=2)
             assert task["error"]["code"] == "TRANSLATION_COVERAGE_FAILED"
-            assert task["source"]["snapshot_ref"] == SNAPSHOT_REF
-            assert task["source"]["client_snapshot_ref"] == FRONTEND_SNAPSHOT_REF
-            assert task["source"]["manifest_sha256"] == SNAPSHOT_MANIFEST_SHA256
+            assert task["source"]["snapshot_ref"] == settings.paper_snapshot_ref
+            assert task["source"]["client_snapshot_ref"] == CLIENT_FIXTURE_REVISION
+            assert task["source"]["manifest_sha256"] == settings.paper_manifest_sha256
             assert task["source"]["paper_id"] == "icml-2025-x5RQnF7Vw9"
             assert task["quality_status"] == "not_semantically_verified"
             assert task["metrics"]["failed_error_code"] in {

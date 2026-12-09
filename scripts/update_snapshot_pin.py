@@ -46,46 +46,22 @@ def main_snapshot() -> tuple[str, str]:
     return revision, hashlib.sha256(manifest_bytes).hexdigest()
 
 
-def update_pin(config_path: Path, revision: str, digest: str) -> bool:
+def update_pin(snapshot_path: Path, revision: str, digest: str) -> bool:
     if not SHA_RE.fullmatch(revision) or not DIGEST_RE.fullmatch(digest):
         raise ValueError("snapshot revision and manifest digest must be lowercase SHA values")
 
-    path = Path(config_path)
-    source = path.read_text(encoding="utf-8")
-    ref_pattern = re.compile(
-        r'(^\s*paper_snapshot_ref: str \| None = ")[0-9a-f]{40}("$)', re.MULTILINE
-    )
-    digest_pattern = re.compile(r'(^\s*"?)([0-9a-f]{64})("?\s*\)$)', re.MULTILINE)
-
-    ref_match = ref_pattern.search(source)
-    digest_line = re.search(
-        r"^\s*paper_manifest_sha256: str \| None = \(\s*$", source, re.MULTILINE
-    )
-    if ref_match is None or digest_line is None:
-        raise ValueError("could not locate the immutable snapshot defaults in config.py")
-    digest_match = digest_pattern.search(source, digest_line.end())
-    if digest_match is None:
-        raise ValueError("could not locate the manifest digest default in config.py")
-
-    current_digest = digest_match.group(2)
-    if current_digest == digest:
+    path = Path(snapshot_path)
+    current = json.loads(path.read_text(encoding="utf-8"))
+    if current.get("manifest_sha256") == digest:
         return False
 
-    updated = ref_pattern.subn(
-        lambda match: match.group(1) + revision + match.group(2), source, count=1
-    )
-    source = updated[0]
-    if updated[1] != 1:
-        raise ValueError("snapshot reference update was not unique")
-    digest_match = digest_pattern.search(source, digest_line.end())
-    assert digest_match is not None
-    source = source[: digest_match.start(2)] + digest + source[digest_match.end(2) :]
-
+    payload = {"revision": revision, "manifest_sha256": digest}
     with tempfile.NamedTemporaryFile(
         "w", encoding="utf-8", dir=path.parent, prefix=".snapshot-", delete=False
     ) as stream:
         temporary = Path(stream.name)
-        stream.write(source)
+        json.dump(payload, stream, indent=2)
+        stream.write("\n")
     try:
         os.replace(temporary, path)
     finally:
@@ -102,8 +78,8 @@ def main() -> int:
         parser.error("--revision and --manifest-sha256 must be supplied together")
 
     revision, digest = (args.revision, args.manifest_sha256) if args.revision else main_snapshot()
-    config_path = Path(__file__).resolve().parents[1] / "src" / "scisvc" / "config.py"
-    changed = update_pin(config_path, revision, digest)
+    snapshot_path = Path(__file__).resolve().parents[1] / "src" / "scisvc" / "data-version.json"
+    changed = update_pin(snapshot_path, revision, digest)
     print(("updated" if changed else "unchanged") + f" main snapshot {revision} ({digest})")
     output = os.environ.get("GITHUB_OUTPUT")
     if output:
