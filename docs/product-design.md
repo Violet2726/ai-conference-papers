@@ -27,6 +27,10 @@
 
 参考 Apple 的设计视频核对跨设备导航、排版与材质的取舍。成品采用原创品牌、平台系统字体、原生 Web 控件与论文目录提供的主题字段。结果使用统一的连续列表，每页可选 20 或 50 篇。 [Design foundations](https://developer.apple.com/videos/play/wwdc2025/359/) · [Meet Liquid Glass](https://developer.apple.com/videos/play/wwdc2025/219/)
 
+## 部署边界
+
+Vercel 项目只部署 `frontend`，项目根目录为仓库根目录。`vercel.json` 的忽略规则会跳过 `main`、`services` 等非产品分支，并跳过仅涉及 README、文档、测试、CI 或开发依赖清单的前端提交；无法比较提交时会继续构建。代码、数据版本、运行资源和部署配置变化仍触发构建。GitHub CI 对文档和测试的检查照常执行。main 的数据同步只在论文快照身份改变时更新消费者，因此 services 提交不会触发前端部署。
+
 ## 任务路径
 
 1. 搜索或选研究主题 → 确认会议年份 → 自动执行原检索。
