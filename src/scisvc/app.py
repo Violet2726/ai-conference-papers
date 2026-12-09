@@ -352,7 +352,9 @@ def create_app(
                 "Only English to Simplified Chinese is enabled.",
                 "Image-only scanned PDFs may be rejected by the engine's scan gate.",
                 "Table-cell text translation is disabled (the upstream option is experimental).",
-                "Visible citations remain; some internal PDF links are not preserved.",
+                "Visible citations remain. Bilingual PDFs restore a page-mapped internal link "
+                "when both pages are included; monolingual PDFs and page-range previews may omit "
+                "internal links.",
                 "Semantic faithfulness still requires human review.",
             ],
             engine={"name": "BabelDOC", "version": engine_version, "isolated_per_task": True},
