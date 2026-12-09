@@ -689,6 +689,7 @@ export function createTranslation() {
   $("#services-connect").addEventListener("click", connect);
   for (const button of [$("#translation-btn"), $("#translation-mobile-btn")]) {
     button.addEventListener("click", (event) => open(null, event.currentTarget));
+    button.disabled = false;
   }
   $("#services-disconnect").addEventListener("click", disconnect);
   $("#provider-check").addEventListener("click", checkProvider);

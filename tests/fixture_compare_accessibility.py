@@ -1025,12 +1025,13 @@ def check_mobile_compare_and_shortcuts(browser, url):
 
 def check_mobile_translation_upload_entry(browser, url):
     context = fixture_context(browser, viewport={"width": 390, "height": 844}, has_touch=True)
+    route_fixture(context)
     page = context.new_page()
     page_errors = []
     page.on("pageerror", lambda error: page_errors.append(str(error)))
     page.goto(url)
-    expect(page.locator("#start-load")).to_be_enabled()
     upload_entry = page.locator("#translation-mobile-btn")
+    expect(upload_entry).to_be_enabled()
     expect(upload_entry).to_be_visible()
     upload_entry.click()
     expect(page.locator("#translation-dialog")).to_be_visible()
