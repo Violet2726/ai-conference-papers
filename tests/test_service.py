@@ -1495,7 +1495,7 @@ def test_cors_requires_explicit_origins(tmp_path):
         Settings(data_dir=tmp_path / "shared", cors_origins="*")
 
 
-def test_private_network_preflight_requires_an_explicit_cors_origin(tmp_path):
+def test_cross_origin_preflight_requires_an_explicit_cors_origin(tmp_path):
     settings = Settings(
         _env_file=None,
         data_dir=tmp_path / "private-network-cors",
@@ -1507,20 +1507,19 @@ def test_private_network_preflight_requires_an_explicit_cors_origin(tmp_path):
         headers={
             "Origin": "https://ai-conference-papers-web.vercel.app",
             "Access-Control-Request-Method": "GET",
-            "Access-Control-Request-Private-Network": "true",
+            "Access-Control-Request-Headers": "authorization",
         },
     )
     assert allowed.status_code == 200
     assert allowed.headers["access-control-allow-origin"] == (
         "https://ai-conference-papers-web.vercel.app"
     )
-    assert allowed.headers["access-control-allow-private-network"] == "true"
     denied = http.options(
         "/v1/session",
         headers={
             "Origin": "https://untrusted.example",
             "Access-Control-Request-Method": "GET",
-            "Access-Control-Request-Private-Network": "true",
+            "Access-Control-Request-Headers": "authorization",
         },
     )
     assert denied.status_code == 400

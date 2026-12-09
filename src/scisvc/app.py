@@ -191,7 +191,6 @@ def create_app(
             "X-Filename",
             "X-Upload-Idempotency-Key",
         ],
-        allow_private_network=True,
         max_age=600,
     )
 
