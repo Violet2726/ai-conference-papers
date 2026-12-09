@@ -23,6 +23,7 @@ def paper_pdf() -> bytes:
     )
     right = (
         "Our experiments report 1.25 J per sample and 10^3 observations. "
+        "The results include, e.g., calibration quality and uncertainty estimates. "
         "The conclusion remains uncertain and does not imply a causal effect. "
         "We compare the result with a calibrated neural network and dataset benchmark."
     )
@@ -86,11 +87,13 @@ class LocalOpenAIModel:
             "所比较的基线方法见引文⟪M4⟫。"
         ),
         (
-            "Our experiments report ⟪M0⟫ ⟪M1⟫ per sample and ⟪M2⟫observations. The conclusion "
-            "remains uncertain and does not imply a causal effect. We compare the result with "
-            "a calibrated neural network and dataset benchmark."
+            "Our experiments report ⟪M0⟫ ⟪M1⟫ per sample and ⟪M2⟫observations. "
+            "The results include, e.g., calibration quality and uncertainty estimates. "
+            "The conclusion remains uncertain and does not imply a causal effect. "
+            "We compare the result with a calibrated neural network and dataset benchmark."
         ): (
             "我们的实验报告每个样本的能量消耗为⟪M0⟫ ⟪M1⟫，并基于⟪M2⟫次观测进行评估。"
+            "结果还包括校准质量和不确定性估计。"
             "结论仍存在不确定性，且这些结果并不意味着存在因果效应。我们将该结果与经过"
             "校准的神经网络以及数据集基准进行了比较。"
         ),

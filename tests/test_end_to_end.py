@@ -262,6 +262,7 @@ def test_upload_and_paper_catalog_requests_run_through_real_pdf_worker(tmp_path)
                 if source_kind == "paper":
                     assert task["source"]["snapshot_ref"] == PAPER_FIXTURE_REVISION
 
+                artifact_texts = {}
                 for kind in ("bilingual", "monolingual"):
                     downloaded = http.get(
                         f"/v1/translations/{first['id']}/artifacts/{kind}", headers=headers
@@ -275,11 +276,15 @@ def test_upload_and_paper_catalog_requests_run_through_real_pdf_worker(tmp_path)
                         (destination / f"{source_kind}-{kind}.pdf").write_bytes(downloaded.content)
                     with pymupdf.open(stream=downloaded.content, filetype="pdf") as artifact:
                         assert artifact.page_count == 1
+                        artifact_texts[kind] = "\n".join(page.get_text("text") for page in artifact)
                         if kind == "monolingual":
-                            text = "\n".join(page.get_text("text") for page in artifact)
+                            text = artifact_texts[kind]
                             assert "一种用于稳健分类的贝叶斯方法" in text
                             assert "95%" in text
                             assert "3 ms" in text
+                assert set(artifact_texts) == {"bilingual", "monolingual"}
+                assert all("校准质量" in text for text in artifact_texts.values())
+                assert all("例如 g" not in text for text in artifact_texts.values())
 
                 raw_database = settings.database_path.read_bytes()
                 assert PROVIDER_KEY.encode() not in raw_database
