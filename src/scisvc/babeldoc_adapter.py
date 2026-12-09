@@ -1131,7 +1131,8 @@ class BoundedOpenAITranslator(OpenAITranslator):
         self, source_request: str, candidate: str, expected_markers: dict[str, str]
     ) -> str:
         system_prompt = (
-            ACADEMIC_TRANSLATION_PROMPT
+            f"Translate academic writing faithfully from {self.lang_in} to {self.lang_out}. "
+            + ACADEMIC_TRANSLATION_PROMPT
             + " The previous candidate failed a deterministic completeness/language "
             "check. Repair only this paragraph, preserve every supplied marker "
             "exactly once, and return a JSON object with one string field named "

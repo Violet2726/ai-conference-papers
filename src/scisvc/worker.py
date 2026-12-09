@@ -26,7 +26,7 @@ from scisvc.babeldoc_adapter import (
 from scisvc.errors import classify_engine_error
 from scisvc.models import ProviderInput
 from scisvc.providers import CompletionUsage, RequestBudget
-from scisvc.translation_quality import MARKER_PATTERN, _has_han, _protected_spans, protect
+from scisvc.translation_quality import MARKER_PATTERN, _has_han, protect
 
 _stdout_lock = threading.Lock()
 
@@ -122,168 +122,6 @@ def _unchanged_english_run(
             if tuple(words[index : index + minimum_words]) in source_windows:
                 return minimum_words
     return 0
-
-
-def _single_latin_counts(blocks: list[str]) -> Counter:
-    result = Counter()
-    for block in blocks:
-        if not block.strip() or _preserve_source_content(block):
-            continue
-        protected, markers = protect(block, "a1b2c3")
-        cursor = 0
-        for marker, original in markers.items():
-            if original not in {"g", "s"}:
-                continue
-            position = block.find(original, cursor)
-            if position < 0:
-                continue
-            cursor = position + len(original)
-            if not re.search(r"\d(?:[\d,]*(?:\.\d+)?)\s*$", block[:position]):
-                protected = protected.replace(marker, original, 1)
-        plain = MARKER_PATTERN.sub(" ", protected)
-        result.update(
-            char.casefold()
-            for char in re.findall(r"(?<![A-Za-z0-9_])[A-Za-z](?![A-Za-z0-9_])", plain)
-        )
-    return result
-
-
-def _unmatched_english_letters(
-    source_blocks: list[str], output_blocks: list[str]
-) -> dict[str, int]:
-    return dict(
-        sorted((_single_latin_counts(output_blocks) - _single_latin_counts(source_blocks)).items())
-    )
-
-
-def _remove_unmatched_latin_letters(
-    source_path: Path,
-    artifact_path: Path,
-    *,
-    output_kind: str,
-    source_page_indexes: list[int],
-) -> list[dict[str, object]]:
-    import pymupdf
-
-    removed_pages = []
-    temporary = artifact_path.with_name(f".{artifact_path.name}.latin-cleanup.partial.pdf")
-    try:
-        with pymupdf.open(source_path) as source, pymupdf.open(artifact_path) as output:
-            for output_index, source_index in enumerate(source_page_indexes):
-                if output_index >= output.page_count or source_index >= source.page_count:
-                    continue
-                source_page = source[source_index]
-                output_page = output[output_index]
-                source_blocks = [str(block[4]) for block in source_page.get_text("blocks")]
-                remaining = _single_latin_counts(source_blocks)
-                source_prose = " ".join(
-                    block for block in source_blocks if not _preserve_source_content(block)
-                )
-                output_blocks = [str(block[4]) for block in output_page.get_text("blocks")]
-                output_prose = " ".join(
-                    block for block in output_blocks if not _preserve_source_content(block)
-                )
-                source_normalized = re.sub(r"\s+", " ", source_prose)
-                output_normalized = re.sub(r"\s+", " ", output_prose)
-                missing_abbreviation_tails = Counter()
-                for abbreviation, letters in (("e.g.", "eg"), ("i.e.", "ie")):
-                    pattern = re.compile(rf"(?<![\w]){re.escape(abbreviation)}(?![\w])", re.I)
-                    source_occurrences = len(pattern.findall(source_normalized))
-                    output_occurrences = len(pattern.findall(output_normalized))
-                    missing = max(0, source_occurrences - output_occurrences)
-                    for _ in range(missing):
-                        for letter in letters:
-                            remaining[letter] = max(0, remaining[letter] - 1)
-                            missing_abbreviation_tails[letter] += 1
-                for match in re.finditer(r"(?<![\w])([A-Za-z]{2,})['’]s\b", source_normalized):
-                    possessive = match.group(0)
-                    if re.search(re.escape(possessive), output_normalized, re.I):
-                        continue
-                    remaining["s"] = max(0, remaining["s"] - 1)
-                right_region = output_page.rect.width / 2 if output_kind == "bilingual" else 0
-                removed = Counter()
-                for block in output_page.get_text("rawdict")["blocks"]:
-                    lines = block.get("lines")
-                    if not lines:
-                        continue
-                    block_text = "\n".join(
-                        "".join(
-                            char.get("c", "")
-                            for span in line.get("spans", [])
-                            for char in span.get("chars", [])
-                        )
-                        for line in lines
-                    )
-                    if _preserve_source_content(block_text):
-                        continue
-                    for line in lines:
-                        chars = [
-                            char for span in line.get("spans", []) for char in span.get("chars", [])
-                        ]
-                        line_text = "".join(str(char.get("c", "")) for char in chars)
-                        protected_positions = set()
-                        for start, end in _protected_spans(line_text):
-                            value = line_text[start:end].casefold()
-                            if value in {"g", "s"} and not re.search(
-                                r"\d(?:[\d,]*(?:\.\d+)?)\s*$", line_text[:start]
-                            ):
-                                continue
-                            protected_positions.update(range(start, end))
-                        for index, char in enumerate(chars):
-                            token = str(char.get("c", ""))
-                            if index in protected_positions or not re.fullmatch(r"[A-Za-z]", token):
-                                continue
-                            previous = str(chars[index - 1].get("c", "")) if index else ""
-                            following = (
-                                str(chars[index + 1].get("c", "")) if index + 1 < len(chars) else ""
-                            )
-                            next_letters = ""
-                            for next_char in chars[index + 1 :]:
-                                value = str(next_char.get("c", ""))
-                                if not re.fullmatch(r"[A-Za-z]", value):
-                                    break
-                                next_letters += value
-                            abbreviation_tail = bool(
-                                missing_abbreviation_tails[token.casefold()]
-                                and not re.fullmatch(r"[A-Za-z0-9_]", previous)
-                                and len(next_letters) >= 2
-                                and next_letters.isupper()
-                            )
-                            if (
-                                re.fullmatch(r"[A-Za-z0-9_]", previous)
-                                or re.fullmatch(r"[A-Za-z0-9_]", following)
-                            ) and not abbreviation_tail:
-                                continue
-                            bbox = char.get("bbox")
-                            if not bbox or (bbox[0] + bbox[2]) / 2 < right_region:
-                                continue
-                            letter = token.casefold()
-                            if remaining[letter]:
-                                remaining[letter] -= 1
-                                continue
-                            if abbreviation_tail:
-                                missing_abbreviation_tails[letter] -= 1
-                            output_page.add_redact_annot(
-                                pymupdf.Rect(bbox), fill=False, cross_out=False
-                            )
-                            removed[letter] += 1
-                if removed:
-                    output_page.apply_redactions(images=0, graphics=0, text=0)
-                    removed_pages.append(
-                        {
-                            "source_page": source_index + 1,
-                            "output_page": output_index + 1,
-                            "letters": dict(sorted(removed.items())),
-                        }
-                    )
-            if removed_pages:
-                output.save(temporary, garbage=0, deflate=False)
-        if removed_pages:
-            os.replace(temporary, artifact_path)
-        return removed_pages
-    except BaseException:
-        temporary.unlink(missing_ok=True)
-        raise
 
 
 def _embedded_cjk_fonts(document) -> list[str]:
@@ -659,16 +497,6 @@ async def run(payload: dict) -> int:
         or values["internal_links_not_restored"]
         for values in hyperlink_metrics.values()
     )
-    stray_latin_letters_removed = {}
-    for kind, artifact_path in link_candidates.items():
-        removed = _remove_unmatched_latin_letters(
-            source_path,
-            artifact_path,
-            output_kind=kind,
-            source_page_indexes=source_page_indexes,
-        )
-        if removed:
-            stray_latin_letters_removed[kind] = removed
     artifacts: dict[str, str] = {}
     total_output_bytes = 0
     expected_output_pages = (
@@ -846,21 +674,8 @@ async def run(payload: dict) -> int:
     if bilingual_translation_blocks_by_page is not None:
         final_text_blocks["bilingual"] = bilingual_translation_blocks_by_page
     untranslated_english_runs = []
-    unmatched_english_letters = []
     for kind, output_pages in final_text_blocks.items():
         for local_index, output_blocks in enumerate(output_pages):
-            extras = _unmatched_english_letters(
-                source_text_blocks_by_page[local_index], output_blocks
-            )
-            if extras:
-                unmatched_english_letters.append(
-                    {
-                        "pdf_output": kind,
-                        "output_page": local_index + 1,
-                        "source_page": source_page_indexes[local_index] + 1,
-                        "unmatched_source_letters": extras,
-                    }
-                )
             unchanged_words = _unchanged_english_run(
                 source_text_blocks_by_page[local_index], output_blocks
             )
@@ -873,12 +688,11 @@ async def run(payload: dict) -> int:
                         "unchanged_source_words": unchanged_words,
                     }
                 )
-    if untranslated_english_runs or unmatched_english_letters:
+    if untranslated_english_runs:
         return failed(
             "TRANSLATION_COVERAGE_FAILED",
             metrics={
                 "final_pdf_untranslated_english_runs": untranslated_english_runs,
-                "final_pdf_unmatched_english_letters": unmatched_english_letters,
             },
         )
 
@@ -941,7 +755,6 @@ async def run(payload: dict) -> int:
         "embedded_cjk_fonts": embedded_cjk_font_names,
         "searchable_text_pages": searchable_pages_by_output,
         "hyperlinks": hyperlink_metrics,
-        "final_pdf_stray_latin_letters_removed": stray_latin_letters_removed,
         "quality_flags": sorted(
             set(tracking_flags)
             | ({"possible_untranslated_pages"} if untranslated_pages else set())

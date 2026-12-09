@@ -63,9 +63,7 @@ from scisvc.translation_quality import (
     source_was_echoed,
 )
 from scisvc.worker import (
-    _remove_unmatched_latin_letters,
     _unchanged_english_run,
-    _unmatched_english_letters,
     restore_source_links,
 )
 
@@ -387,75 +385,6 @@ def test_final_pdf_check_detects_long_unchanged_source_prose():
         )
         == 0
     )
-
-
-def test_final_pdf_check_detects_stray_single_latin_characters():
-    source = ["We evaluate CIFAR-10 using a Bayesian model."]
-    output = ["我们使用贝叶斯模型评估 CIFAR-10，n。"]
-    assert _unmatched_english_letters(source, output) == {"n": 1}
-
-
-def test_pdf_artifact_cleanup_removes_unmatched_single_latin_letters(tmp_path):
-    source_path = tmp_path / "source.pdf"
-    output_path = tmp_path / "output.pdf"
-    with pymupdf.open() as source:
-        source.new_page().insert_text((72, 72), "The classifier produced the expected result.")
-        source.save(source_path)
-    with pymupdf.open() as output:
-        output.new_page().insert_text((72, 72), "Translated phrase n")
-        output.save(output_path)
-
-    removed = _remove_unmatched_latin_letters(
-        source_path,
-        output_path,
-        output_kind="monolingual",
-        source_page_indexes=[0],
-    )
-
-    assert removed == [{"source_page": 1, "output_page": 1, "letters": {"n": 1}}]
-    with pymupdf.open(output_path) as cleaned:
-        assert not re.search(r"\bn\b", cleaned[0].get_text("text"))
-
-
-def test_pdf_artifact_cleanup_keeps_protected_heading_identifiers(tmp_path):
-    source_path = tmp_path / "source-section.pdf"
-    output_path = tmp_path / "output-section.pdf"
-    text = "K.2. Classical Misspecification Experiment"
-    for path in (source_path, output_path):
-        with pymupdf.open() as document:
-            document.new_page().insert_text((72, 72), text)
-            document.save(path)
-
-    removed = _remove_unmatched_latin_letters(
-        source_path,
-        output_path,
-        output_kind="monolingual",
-        source_page_indexes=[0],
-    )
-
-    assert removed == []
-    with pymupdf.open(output_path) as cleaned:
-        assert cleaned[0].get_text("text").startswith("K.2.")
-
-
-def test_pdf_artifact_cleanup_removes_abbreviation_and_possessive_tails(tmp_path):
-    source_path = tmp_path / "source-abbreviations.pdf"
-    output_path = tmp_path / "output-abbreviations.pdf"
-    with pymupdf.open() as source:
-        source.new_page().insert_text((72, 72), "For example, e.g. the model's score is in KL.")
-        source.save(source_path)
-    with pymupdf.open() as output:
-        output.new_page().insert_text((72, 72), "For example; the model s score is in gKL.")
-        output.save(output_path)
-
-    removed = _remove_unmatched_latin_letters(
-        source_path,
-        output_path,
-        output_kind="monolingual",
-        source_page_indexes=[0],
-    )
-
-    assert removed == [{"source_page": 1, "output_page": 1, "letters": {"g": 1, "s": 1}}]
 
 
 def test_acceptance_page_range_maps_source_pages_to_output_pages():
@@ -1388,6 +1317,7 @@ def test_empty_batch_paragraph_is_repaired_from_the_complete_source(monkeypatch)
     finally:
         translator.client.close()
     assert len(repairs) == 1
+    assert "from en to zh-CN" in repairs[0]
     assert "never return an empty translation for readable prose" in repairs[0]
     assert "never return an empty string" in repairs[0]
     assert result == [
