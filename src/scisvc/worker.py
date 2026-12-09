@@ -149,7 +149,7 @@ def restore_source_links(
     *,
     first_source_page: int,
 ) -> dict[str, dict[str, int]]:
-    """Restore external links only when a source anchor has one unambiguous target."""
+    """Restore external links and page-mapped links on the preserved bilingual source side."""
     import pymupdf
 
     result = {}
@@ -158,6 +158,7 @@ def restore_source_links(
             metrics = {
                 "source_links": 0,
                 "restored_links": 0,
+                "internal_links_restored": 0,
                 "internal_links_not_restored": 0,
                 "unmatched_links": 0,
                 "conflicting_links": 0,
@@ -180,6 +181,80 @@ def restore_source_links(
                     existing_links = target_page.get_links()
                     for link in source_page.get_links():
                         metrics["source_links"] += 1
+                        link_kind = link.get("kind")
+                        if link_kind in {pymupdf.LINK_GOTO, pymupdf.LINK_NAMED}:
+                            source_destination = link.get("page")
+                            destination_index = (
+                                source_destination - first_source_page
+                                if isinstance(source_destination, int)
+                                else -1
+                            )
+                            if (
+                                kind != "bilingual"
+                                or destination_index < 0
+                                or destination_index >= translated.page_count
+                                or link.get("from") is None
+                                or link.get("to") is None
+                                or abs(target_rect.width / 2 - source_rect.width) >= 0.5
+                                or abs(target_rect.height - source_rect.height) >= 0.5
+                            ):
+                                metrics["internal_links_not_restored"] += 1
+                                metrics["skipped_links"] += 1
+                                continue
+
+                            source_link_rect = pymupdf.Rect(link["from"])
+                            destination_point = pymupdf.Point(link["to"])
+                            destination_key = tuple(round(value, 2) for value in destination_point)
+                            overlapping = []
+                            for existing in existing_links:
+                                try:
+                                    existing_rect = pymupdf.Rect(existing["from"])
+                                    overlap = existing_rect & source_link_rect
+                                    overlap_area = max(0.0, overlap.width) * max(
+                                        0.0, overlap.height
+                                    )
+                                    link_area = max(
+                                        1.0, source_link_rect.width * source_link_rect.height
+                                    )
+                                    if overlap_area / link_area >= 0.5:
+                                        overlapping.append(existing)
+                                except (KeyError, TypeError, ValueError):
+                                    continue
+                            if overlapping:
+                                if any(
+                                    existing.get("page") == destination_index
+                                    and existing.get("to") is not None
+                                    and tuple(round(value, 2) for value in existing["to"])
+                                    == destination_key
+                                    for existing in overlapping
+                                ):
+                                    metrics["internal_links_restored"] += 1
+                                else:
+                                    metrics["internal_links_not_restored"] += 1
+                                    metrics["conflicting_links"] += 1
+                                    metrics["skipped_links"] += 1
+                                continue
+
+                            target_page.insert_link(
+                                {
+                                    "kind": pymupdf.LINK_GOTO,
+                                    "from": source_link_rect,
+                                    "page": destination_index,
+                                    "to": destination_point,
+                                }
+                            )
+                            existing_links.append(
+                                {
+                                    "kind": pymupdf.LINK_GOTO,
+                                    "from": source_link_rect,
+                                    "page": destination_index,
+                                    "to": destination_point,
+                                }
+                            )
+                            metrics["internal_links_restored"] += 1
+                            changed = True
+                            continue
+
                         uri = link.get("uri")
                         parsed = urlsplit(uri or "")
                         if (
@@ -190,11 +265,7 @@ def restore_source_links(
                             or parsed.password
                             or len(uri or "") > 4096
                         ):
-                            if link.get("kind") in {
-                                pymupdf.LINK_GOTO,
-                                pymupdf.LINK_NAMED,
-                                pymupdf.LINK_GOTOR,
-                            }:
+                            if link_kind == pymupdf.LINK_GOTOR:
                                 metrics["internal_links_not_restored"] += 1
                             metrics["skipped_links"] += 1
                             continue
