@@ -35,5 +35,5 @@
   ],
   "buildCommand": "python3 tools/update_data.py",
   "outputDirectory": ".",
-  "ignoreCommand": "if [ \"$VERCEL_GIT_COMMIT_REF\" != \"frontend\" ]; then exit 0; fi; if [ -z \"$VERCEL_GIT_PREVIOUS_SHA\" ] || [ -z \"$VERCEL_GIT_COMMIT_SHA\" ]; then exit 1; fi; git diff --quiet \"$VERCEL_GIT_PREVIOUS_SHA\" \"$VERCEL_GIT_COMMIT_SHA\" -- . ':(exclude)README.md' ':(exclude)docs/**' ':(exclude)tests/**' ':(exclude).github/**' ':(exclude)requirements-dev.txt' || exit 1; exit 0"
+  "ignoreCommand": "if [ \"$VERCEL_GIT_COMMIT_REF\" != \"frontend\" ]; then exit 0; fi; git diff --quiet HEAD^ HEAD -- . ':(exclude)README.md' ':(exclude)docs/**' ':(exclude)tests/**' ':(exclude).github/**' ':(exclude)requirements-dev.txt' || exit 1; exit 0"
 }
