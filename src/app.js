@@ -6,6 +6,7 @@ import { createExporter } from "./app/export.js";
 import { createComparison } from "./app/comparison.js";
 import { createReadingList } from "./app/reading-list.js";
 import { createPaperViews } from "./app/paper-view.js";
+import { createTranslation } from "./app/translation.js";
 import { createCatalog } from "./app/catalog.js";
 import { createCatalogView } from "./app/catalog-view.js";
 import { createSearch, sortOptions, state } from "./app/search.js";
@@ -414,6 +415,7 @@ paperViews = createPaperViews({
   getReaderPosition: (id) => parseReaderPositions(getLocal(keys.positions))[id] ?? null,
   setReaderPosition: (id, scrollTop) => setLocal(keys.positions, updateReaderPositions(getLocal(keys.positions), id, scrollTop)),
 });
+createTranslation();
 // Register generic close handling after the reader's history-aware handler
 // so it can defer focus restoration until history.back() completes.
 installDialogControls(() => navigation?.view || "search");

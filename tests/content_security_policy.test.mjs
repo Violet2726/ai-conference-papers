@@ -76,7 +76,7 @@ const expected = {
   "style-src": ["'self'", "'unsafe-inline'"],
   "font-src": ["'self'"],
   "img-src": ["'self'"],
-  "connect-src": ["'self'", "https://vercel.live"],
+  "connect-src": ["'self'", "https://vercel.live", "https:", "http://localhost:8000", "http://127.0.0.1:8000"],
   "worker-src": ["'self'"],
   "object-src": ["'none'"],
   "base-uri": ["'none'"],
@@ -93,6 +93,11 @@ check("no extra directives beyond the eleven listed",
   `found: ${[...directives.keys()].join(", ")}`);
 check("meta CSP has no frame-ancestors (a meta tag cannot express it)",
   !directives.has("frame-ancestors"));
+const connectSrc = directives.get("connect-src") ?? [];
+check("connect-src allows HTTPS and only exact loopback services over HTTP",
+  connectSrc.includes("https:") && connectSrc.includes("http://localhost:8000")
+    && connectSrc.includes("http://127.0.0.1:8000")
+    && !connectSrc.includes("http:") && !connectSrc.includes("*"));
 const scriptSrc = directives.get("script-src") ?? [];
 check("script-src has no 'unsafe-inline'", !scriptSrc.includes("'unsafe-inline'"));
 check("script-src has no 'unsafe-eval'", !scriptSrc.includes("'unsafe-eval'"));

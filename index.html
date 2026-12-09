@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://vercel.live 'sha256-0ITbRBfgZ6WlpCcW5BIK1gU2JBxmOwn/dBI/cBmtspA='; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self'; connect-src 'self' https://vercel.live; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-src 'self' https://vercel.live">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://vercel.live 'sha256-0ITbRBfgZ6WlpCcW5BIK1gU2JBxmOwn/dBI/cBmtspA='; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self'; connect-src 'self' https://vercel.live https: http://localhost:8000 http://127.0.0.1:8000; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-src 'self' https://vercel.live">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
 <meta name="referrer" content="no-referrer">
@@ -66,6 +66,7 @@ try {
       <a href="?view=browse" data-view="browse" title="会议浏览"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#grid"/></svg><span>会议浏览</span></a>
       <a href="?view=list" data-view="list" title="阅读清单"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#bookmark"/></svg><span>阅读清单</span><span id="list-count" class="nav-count">0</span></a>
     </nav>
+    <button id="translation-btn" class="btn quiet rail-translation-action" type="button">翻译论文 PDF</button>
     <section class="rail-scope" aria-labelledby="rail-scope-title">
       <div class="rail-label" id="rail-scope-title">检索范围</div>
       <button class="scope-button" type="button" data-open-scope title="检索范围">
@@ -239,6 +240,100 @@ try {
     <div class="row"><button id="modal-focus" class="icon-btn" type="button" aria-label="专注阅读" title="专注阅读" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#eye"/></svg></button><button id="modal-prev" class="icon-btn" type="button" aria-label="上一篇" title="上一篇" disabled><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#left"/></svg></button><button id="modal-next" class="icon-btn" type="button" aria-label="下一篇" title="下一篇" disabled><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#right"/></svg></button></div>
   </div>
   <article id="modal-body" class="dialog-content reader-content"></article>
+</dialog>
+
+<dialog id="translation-dialog" class="dialog translation-dialog" aria-labelledby="translation-title">
+  <div class="dialog-bar">
+    <div><h2 id="translation-title">论文翻译</h2><p class="muted" id="translation-paper-context"></p></div>
+    <button class="icon-btn" type="button" data-close aria-label="关闭论文翻译"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#close"/></svg></button>
+  </div>
+  <div class="dialog-content translation-content">
+    <section class="translation-section" aria-labelledby="translation-connection-title">
+      <div class="translation-heading">
+        <div><h3 id="translation-connection-title">连接自部署服务</h3><p class="muted">客户端令牌和模型 API Key 只保存在当前标签页内存中。</p></div>
+        <p id="services-status" role="status" aria-live="polite"></p>
+      </div>
+      <div class="translation-grid">
+        <label class="stack-field">服务地址<input id="services-url" type="url" value="http://localhost:8000" autocomplete="url" spellcheck="false"></label>
+        <label class="stack-field">客户端令牌<input id="services-token" type="password" autocomplete="off" spellcheck="false"></label>
+      </div>
+      <div class="row"><button id="services-connect" class="btn primary" type="button">连接服务</button><button id="services-disconnect" class="btn" type="button" hidden>断开并清除凭据</button></div>
+      <p id="services-help" class="muted">首次连接本机服务时，浏览器可能请求本地网络权限。远程服务必须使用有效 HTTPS 证书，并在 Services 中把此网站地址加入精确的 CORS_ORIGINS。</p>
+    </section>
+
+    <div id="translation-workbench" hidden>
+      <section class="translation-section" aria-labelledby="model-settings-title">
+        <div class="translation-heading"><div><h3 id="model-settings-title">模型连接</h3><p class="muted">每次任务都会重新发送模型配置；服务不会保存 API Key。</p></div></div>
+        <div class="translation-grid">
+          <label class="stack-field">OpenAI 兼容地址<input id="provider-url" type="url" placeholder="https://api.example.com/v1" autocomplete="url" spellcheck="false"></label>
+          <label class="stack-field">模型名称<input id="provider-model" type="text" placeholder="模型 ID" autocomplete="off"></label>
+          <label class="stack-field">模型 API Key<input id="provider-key" type="password" autocomplete="off" spellcheck="false"></label>
+        </div>
+        <details class="translation-advanced">
+          <summary>请求限制与费用估算</summary>
+          <p class="muted">默认值为 60 RPM、1 个并发请求、每次最多输出 4,096 Token。请按模型账号限额调整。</p>
+          <div class="translation-grid">
+          <label class="stack-field">每分钟请求数<input id="provider-rpm" type="number" min="1" max="6000" value="60" inputmode="numeric"></label>
+          <label class="stack-field">每分钟 Token 上限<input id="provider-tpm" type="number" min="128" max="10000000" placeholder="不设置" inputmode="numeric"></label>
+          <label class="stack-field">并发请求数<input id="provider-parallel" type="number" min="1" max="8" value="1" inputmode="numeric"></label>
+          <label class="stack-field">单任务请求上限<input id="provider-max-requests" type="number" min="1" max="10000" value="1200" inputmode="numeric"></label>
+          <label class="stack-field">单任务输出上限<input id="provider-max-output" type="number" min="128" max="16384" value="4096" inputmode="numeric"></label>
+            <label class="stack-field">输入 Token 上限<input id="provider-max-prompt" type="number" min="128" max="5000000" value="500000" inputmode="numeric"></label>
+            <label class="stack-field">输出 Token 上限<input id="provider-max-completion" type="number" min="128" max="1000000" value="100000" inputmode="numeric"></label>
+            <label class="stack-field">输入价格 / 百万 Token<input id="provider-input-price" type="number" min="0" step="any" placeholder="可选" inputmode="decimal"></label>
+            <label class="stack-field">输出价格 / 百万 Token<input id="provider-output-price" type="number" min="0" step="any" placeholder="可选" inputmode="decimal"></label>
+            <label class="stack-field">最高估算费用（USD）<input id="provider-max-cost" type="number" min="0.000001" step="any" placeholder="可选" inputmode="decimal"></label>
+          </div>
+        </details>
+        <p class="muted">验证模型连接会实际发送一条短请求，可能产生供应商费用。费用按你提供的单价估算，不代表供应商账单；未知用量会保持未知。</p>
+        <div class="row"><button id="provider-check" class="btn" type="button">验证模型连接</button><span id="provider-status" role="status" aria-live="polite"></span></div>
+      </section>
+
+      <section id="translation-text-section" class="translation-section" aria-labelledby="translate-text-title">
+        <div class="translation-heading"><div><h3 id="translate-text-title">标题与摘要</h3><p class="muted">先用一小段确认术语和表达；结果仍需对照原文审阅。</p></div></div>
+        <label class="checkbox"><input id="translation-text-rights" type="checkbox"> 我有权将此论文标题和摘要提交翻译。</label>
+        <button id="translate-text" class="btn primary" type="button">翻译标题与摘要</button>
+        <div id="translation-text-output" class="translation-output" hidden>
+          <h4 id="translation-text-title"></h4><p id="translation-text-abstract"></p>
+          <p class="muted" id="translation-text-usage"></p>
+        </div>
+      </section>
+
+      <section class="translation-section" aria-labelledby="translate-pdf-title">
+        <div class="translation-heading"><div><h3 id="translate-pdf-title">试译或全文翻译 PDF</h3><p class="muted">试译只处理所选页；全文任务从这份原始 PDF 重新开始。</p></div></div>
+        <fieldset class="translation-source">
+          <legend>论文来源</legend>
+          <label class="checkbox"><input id="translation-source-paper" type="radio" name="translation-source" value="paper" checked> 当前论文</label>
+          <p class="muted" id="translation-paper-source"></p>
+          <label class="checkbox"><input id="translation-source-upload" type="radio" name="translation-source" value="upload"> 上传 PDF</label>
+          <label class="stack-field">PDF 文件<input id="translation-file" type="file" accept="application/pdf,.pdf" disabled></label>
+          <p id="translation-upload-state" class="muted" role="status" aria-live="polite"></p>
+          <button id="translation-upload-delete" class="btn" type="button" hidden>删除已上传的 PDF</button>
+        </fieldset>
+        <fieldset class="translation-source">
+          <legend>处理范围</legend>
+          <label class="checkbox"><input id="translation-page-range" type="checkbox"> 只处理指定页</label>
+          <div class="translation-grid" id="translation-page-fields" hidden>
+            <label class="stack-field">起始页<input id="translation-start-page" type="number" min="1" max="500" value="1" inputmode="numeric"></label>
+            <label class="stack-field">结束页<input id="translation-end-page" type="number" min="1" max="500" value="1" inputmode="numeric"></label>
+          </div>
+        </fieldset>
+        <fieldset class="translation-source">
+          <legend>PDF 产物</legend>
+          <label class="checkbox"><input id="translation-output-bilingual" type="checkbox" checked> 双语 PDF（保留原文）</label>
+          <label class="checkbox"><input id="translation-output-monolingual" type="checkbox" checked> 中文 PDF</label>
+        </fieldset>
+        <label class="checkbox translation-rights"><input id="translation-rights" type="checkbox"> 我有权把这份论文 PDF 发送到已连接的服务处理。</label>
+        <p id="translation-task-error" class="notice error" role="alert" hidden></p>
+        <div class="row"><button id="translation-submit" class="btn primary" type="button">开始全文翻译</button><span id="translation-submit-status" role="status" aria-live="polite"></span></div>
+      </section>
+
+      <section class="translation-section" aria-labelledby="translation-tasks-title">
+        <div class="translation-heading"><div><h3 id="translation-tasks-title">翻译任务</h3><p class="muted">任务会在 Services 中继续运行；可在此恢复进度、取消或下载。</p></div></div>
+        <div id="translation-tasks" class="translation-tasks" aria-live="polite"></div>
+      </section>
+    </div>
+  </div>
 </dialog>
 
 <dialog id="compare-modal" class="dialog compare-dialog" aria-labelledby="compare-title">

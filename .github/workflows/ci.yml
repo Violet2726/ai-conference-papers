@@ -37,14 +37,20 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python -m http.server 8765 --bind 127.0.0.1 --directory . > "$RUNNER_TEMP/frontend-http.log" 2>&1 &
+          python -m http.server 8765 --bind 127.0.0.1 --directory . > "$RUNNER_TEMP/frontend-fixtures-http.log" 2>&1 &
           for attempt in {1..30}; do
             if curl --fail --silent http://127.0.0.1:8765/ >/dev/null; then break; fi
             sleep 1
           done
           curl --fail --silent http://127.0.0.1:8765/ >/dev/null
           python -m tests.check_fixture --browser chromium
-          python -m tests.check_frontend --browser chrome --full
+          python -m http.server 8766 --bind 127.0.0.1 --directory dist > "$RUNNER_TEMP/frontend-dist-http.log" 2>&1 &
+          for attempt in {1..30}; do
+            if curl --fail --silent http://127.0.0.1:8766/ >/dev/null; then break; fi
+            sleep 1
+          done
+          curl --fail --silent http://127.0.0.1:8766/ >/dev/null
+          python -m tests.check_frontend --browser chrome --full --url http://127.0.0.1:8766
 
   browser-fixtures:
     runs-on: ubuntu-latest

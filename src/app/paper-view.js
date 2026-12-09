@@ -348,7 +348,7 @@ function renderReader({ paper, position, length, previous, next, related }, { fo
   body.innerHTML = `<header class="reader-heading">
     <h2 id="paper-title" tabindex="-1">${renderRichText(paper.title, "", false)}</h2>
     <div class="paper-meta">${metadata(paper)}</div>
-    <div class="row reader-actions">${links[0] ? externalLink("查看原文", links[0][1]) : ""}<button class="btn" type="button" data-copy-cite="bib">复制 BibTeX</button><button class="btn" type="button" data-list="${esc(paper.id)}"></button><button class="btn" type="button" data-compare="${esc(paper.id)}"></button></div>
+    <div class="row reader-actions">${links[0] ? externalLink("查看原文", links[0][1]) : ""}<button class="btn primary" type="button" data-translate-paper>翻译</button><button class="btn" type="button" data-copy-cite="bib">复制 BibTeX</button><button class="btn" type="button" data-list="${esc(paper.id)}"></button><button class="btn" type="button" data-compare="${esc(paper.id)}"></button></div>
   </header>
   <section class="reader-section" aria-labelledby="abstract-title"><h3 id="abstract-title">摘要</h3>
     <div class="full-abstract">${paper.abstract ? renderRichText(paper.abstract) : '<p class="muted">数据源未提供摘要。</p>'}</div>
@@ -370,6 +370,11 @@ function renderReader({ paper, position, length, previous, next, related }, { fo
   const list = $("[data-list]", body), compareButton = $("[data-compare]", body);
   paintToggle(list, getLibrary().has(paper.id), "list");
   paintToggle(compareButton, comparison.has(paper.id), "compare");
+  $("[data-translate-paper]", body).onclick = (event) => {
+    document.dispatchEvent(
+      new CustomEvent("acp:translate-open", { detail: { paper, origin: event.currentTarget } }),
+    );
+  };
   list.onclick = () => getLibrary().toggle(paper);
   compareButton.onclick = () => comparison.toggle(paper);
   $("[data-copy-cite=bib]", body).onclick = async (event) => {

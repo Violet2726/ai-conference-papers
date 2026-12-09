@@ -28,6 +28,15 @@ ROWS = json.loads(gzip.decompress((ROOT / "assets/data" / (KEY + "." + ENTRY["ha
 def fixture_context(browser, **options):
     context = browser.new_context(**options)
     context.add_init_script("window.__ACP_FIXTURE__ = true;")
+    bridge = Path(__file__).resolve().with_name("fixture_bridge.js").read_text(
+        encoding="utf-8"
+    )
+    context.route(
+        "**/tests/fixture_bridge.js",
+        lambda route: route.fulfill(
+            status=200, content_type="application/javascript", body=bridge
+        ),
+    )
     return context
 
 def validate_corpus():
