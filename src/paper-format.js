@@ -374,15 +374,13 @@ export function provenanceHeader(kind, meta = {}) {
 // be missing. The sync runs daily when it runs at all, so a week without an
 // update means the pipeline is broken, not just slow.
 const INDEX_STALE_DAYS = 7;
-export function indexFreshnessText(updated, revision, now = Date.now()) {
+export function indexFreshnessText(updated, now = Date.now()) {
   if (!updated) return "";
   const date = String(updated).match(/^\d{4}-\d{2}-\d{2}/)?.[0];
   const stamp = date ? Date.parse(date) : NaN;
   if (Number.isNaN(stamp)) return "";
-  const revisionShort = typeof revision === "string" && revision ? revision.slice(0, 7) : "";
-  const suffix = revisionShort ? ` · ${revisionShort}` : "";
   const days = Math.floor((now - stamp) / 86400000);
   const age = days <= 0 ? "今天" : days === 1 ? "昨天" : `${days} 天前`;
   const stale = days > INDEX_STALE_DAYS ? "，新论文可能缺失" : "";
-  return `索引更新于 ${date}（${age}）${suffix}${stale}。`;
+  return `索引更新于 ${date}（${age}）${stale}。`;
 }

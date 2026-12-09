@@ -48,7 +48,7 @@ python -m tests.check_frontend --browser chrome --performance
 
 Vercel 使用 `frontend` 分支、Other 预设、`python3 tools/update_data.py` 构建命令和仓库根目录作为项目根与输出目录。HTTP 缓存、安全响应头及只在 `frontend` 构建的规则由根目录 `vercel.json` 管理。
 
-现有 Vercel 项目已连接 GitHub，生产分支为 `frontend`，项目根目录已设为仓库根目录。构建命令与输出目录由根目录 `vercel.json` 固定。后续沿用 GitHub 自动部署，并通过 Vercel CLI 核对分支、Commit SHA、构建日志和实际页面；不建立并行手动部署流程。
+Vercel 只部署 `frontend` 分支。构建先固定并校验论文快照，再将首页、前端模块、公式资源和论文分片打包到 `dist/`；静态托管只发布该目录。分支过滤、缓存和响应头由 `vercel.json` 管理。
 
 ## 数据与许可
 

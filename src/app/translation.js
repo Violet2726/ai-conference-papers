@@ -30,10 +30,13 @@ function serviceOrigin(value) {
 }
 
 async function requestJSON(base, path, {
-  token = "", method = "GET", body, headers = {}, raw = false, timeout = 20000,
+  token = "", method = "GET", body, headers = {}, raw = false, timeout = 20000, signal,
 } = {}) {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeout);
+  const timer = timeout == null ? null : setTimeout(() => controller.abort(), timeout);
+  const abort = () => controller.abort();
+  if (signal?.aborted) abort();
+  else signal?.addEventListener("abort", abort, { once: true });
   const requestHeaders = { ...headers };
   if (token) requestHeaders.Authorization = `Bearer ${token}`;
   if (body !== undefined && !raw && !requestHeaders["Content-Type"]) {
@@ -63,10 +66,13 @@ async function requestJSON(base, path, {
     return value;
   } catch (error) {
     if (error instanceof ApiError) throw error;
-    if (error.name === "AbortError") throw new NetworkFailure("连接超时。请检查服务状态后重试。");
+    if (error.name === "AbortError") {
+      throw new NetworkFailure(signal?.aborted ? "Services 连接已断开。" : "连接超时。请检查服务状态后重试。");
+    }
     throw new NetworkFailure("浏览器无法连接服务。请检查 HTTPS、CORS、本地网络权限和服务地址。");
   } finally {
-    clearTimeout(timer);
+    if (timer !== null) clearTimeout(timer);
+    signal?.removeEventListener("abort", abort);
   }
 }
 
@@ -153,12 +159,17 @@ export function createTranslation() {
   const workbench = $("#translation-workbench");
   const taskList = $("#translation-tasks");
   let activePaper = null;
+  let paperGeneration = 0;
+  let textRequestGeneration = 0;
+  let textBusy = false;
   let serviceBase = "";
   let serviceToken = "";
-  let serviceSession = null;
+  let serviceClientId = "";
   let capabilities = null;
   let frontendVersion = null;
   let connected = false;
+  let connectionGeneration = 0;
+  let connectionController = null;
   let uploadId = "";
   let uploadFingerprint = "";
   let uploadRequestFingerprint = "";
@@ -173,6 +184,33 @@ export function createTranslation() {
     if (!response.ok) throw new Error("无法读取当前论文数据版本。");
     frontendVersion = await response.json();
     return frontendVersion;
+  }
+
+  function connectionSnapshot() {
+    if (!connected || !connectionController || connectionController.signal.aborted) return null;
+    return {
+      base: serviceBase,
+      token: serviceToken,
+      clientId: serviceClientId,
+      capabilities,
+      generation: connectionGeneration,
+      controller: connectionController,
+    };
+  }
+
+  function isCurrentConnection(connection) {
+    return Boolean(
+      connection && connected && connection.generation === connectionGeneration &&
+      connection.controller === connectionController && !connection.controller.signal.aborted,
+    );
+  }
+
+  function requestService(connection, path, options = {}) {
+    return requestJSON(connection.base, path, {
+      ...options,
+      token: connection.token,
+      signal: connection.controller.signal,
+    });
   }
 
   function paperSourceMessage() {
@@ -194,7 +232,15 @@ export function createTranslation() {
   }
 
   function open(paper, origin) {
-    activePaper = paper || null;
+    const nextPaper = paper || null;
+    if (pendingSubmission && pendingSubmission.paper?.id !== nextPaper?.id) {
+      $("#translation-task-error").textContent = "上一项任务的提交结果尚未确认。先连接原 Services 查看最近任务，或在原论文中重试同一请求。";
+      $("#translation-task-error").hidden = false;
+      openDialog(dialog, origin || document.activeElement);
+      return;
+    }
+    if (activePaper?.id !== nextPaper?.id) paperGeneration++;
+    activePaper = nextPaper;
     $("#translation-text-section").hidden = !activePaper;
     context.textContent = activePaper ? activePaper.title : "上传 PDF 或从当前论文开始";
     paperSourceMessage();
@@ -202,8 +248,12 @@ export function createTranslation() {
     $("#translation-source-upload").checked = !$("#translation-source-paper").checked;
     $("#translation-source-upload").disabled = false;
     $("#translation-file").disabled = !$("#translation-source-upload").checked;
-    $("#translate-text").disabled = !activePaper?.title;
+    $("#translate-text").disabled = !activePaper?.title || textBusy;
     $("#translation-text-output").hidden = true;
+    $("#translation-text-title").textContent = "";
+    $("#translation-text-abstract").textContent = "";
+    $("#translation-text-usage").textContent = "";
+    if (textBusy) status($("#provider-status"), "上一论文的摘要翻译仍在处理；完成后可继续。", "");
     $("#translation-task-error").hidden = true;
     $("#translation-page-fields").hidden = !$("#translation-page-range").checked;
     openDialog(dialog, origin || document.activeElement);
@@ -258,23 +308,25 @@ export function createTranslation() {
       .join("") || '<p class="muted">还没有翻译任务。</p>';
   }
 
-  function storeTask(task) {
-    if (!task?.id) return;
+  function storeTask(task, connection) {
+    if (!isCurrentConnection(connection) || !task?.id) return;
     tasks.set(task.id, task);
     renderTasks();
-    if (["queued", "running"].includes(task.status)) pollTask(task.id);
+    if (["queued", "running"].includes(task.status)) pollTask(task.id, connection);
   }
 
-  async function refreshRecentTasks() {
-    if (!connected) return;
+  async function refreshRecentTasks(connection = connectionSnapshot()) {
+    if (!isCurrentConnection(connection)) return;
     try {
-      const recent = await requestJSON(serviceBase, "/v1/translations?limit=20", { token: serviceToken });
+      const recent = await requestService(connection, "/v1/translations?limit=20");
+      if (!isCurrentConnection(connection)) return;
       for (const task of recent || []) tasks.set(task.id, task);
       renderTasks();
       for (const task of recent || []) {
-        if (["queued", "running"].includes(task.status)) pollTask(task.id);
+        if (["queued", "running"].includes(task.status)) pollTask(task.id, connection);
       }
     } catch (error) {
+      if (!isCurrentConnection(connection)) return;
       status(servicesStatus, errorMessage(error), "error");
     }
   }
@@ -284,29 +336,40 @@ export function createTranslation() {
       if (error.code === "PAPER_SNAPSHOT_MISMATCH") return "论文数据版本不一致。更新 Services 的 data-version.json，或改用上传的 PDF。";
       if (error.code === "PROVIDER_RATE_LIMITED") return "模型服务正在限流，请等待后重试。";
       if (error.code === "QUEUE_FULL" || error.code === "CLIENT_JOB_LIMIT") return "服务队列已满，稍后再试。";
-      if (error.code === "PROVIDER_TIMEOUT") return "模型请求超时。确认任务用量后，再使用同一请求重试。";
+      if (error.code === "PROVIDER_TIMEOUT") return "模型请求超时；服务商可能已处理请求。核对用量后再决定是否重试。";
       return `${error.code}：${error.message}`;
     }
     return error?.message || "请求未能完成。请检查连接后重试。";
   }
 
-  async function pollTask(id) {
-    if (!connected || polling.has(id)) return;
-    polling.add(id);
+  function modelRequestErrorMessage(error) {
+    if (error instanceof NetworkFailure) {
+      return "未收到完整结果；模型服务商可能已处理请求。核对用量后再决定是否重试。";
+    }
+    return errorMessage(error);
+  }
+
+  async function pollTask(id, connection = connectionSnapshot()) {
+    if (!isCurrentConnection(connection)) return;
+    const pollId = `${connection.generation}:${id}`;
+    if (polling.has(pollId)) return;
+    polling.add(pollId);
     let waitMs = 1000;
     let failures = 0;
     try {
-      while (connected && dialog.open) {
+      while (isCurrentConnection(connection) && dialog.open) {
         await delay(waitMs);
-        if (!connected || !dialog.open) break;
+        if (!isCurrentConnection(connection) || !dialog.open) break;
         try {
-          const task = await requestJSON(serviceBase, `/v1/translations/${encodeURIComponent(id)}`, { token: serviceToken });
+          const task = await requestService(connection, `/v1/translations/${encodeURIComponent(id)}`);
+          if (!isCurrentConnection(connection)) break;
           tasks.set(id, task);
           renderTasks();
           failures = 0;
           if (!["queued", "running"].includes(task.status)) break;
           waitMs = 1500;
         } catch (error) {
+          if (!isCurrentConnection(connection)) break;
           failures++;
           if (failures >= 6) {
             const task = tasks.get(id);
@@ -322,34 +385,44 @@ export function createTranslation() {
         }
       }
     } finally {
-      polling.delete(id);
+      polling.delete(pollId);
     }
   }
 
   async function connect() {
     const urlField = $("#services-url");
     const tokenField = $("#services-token");
+    connectionController?.abort();
+    const generation = ++connectionGeneration;
+    const controller = new AbortController();
+    connectionController = controller;
     connectButton.disabled = true;
+    urlField.disabled = true;
+    tokenField.disabled = true;
     status(servicesStatus, "正在连接服务…");
     try {
       const base = serviceOrigin(urlField.value);
       const token = tokenField.value.trim();
       if (!token) throw new Error("请输入 Services 客户端令牌。");
       const currentVersion = await getFrontendVersion();
-      const nextCapabilities = await requestJSON(base, "/v1/capabilities");
+      if (generation !== connectionGeneration) return;
+      const nextCapabilities = await requestJSON(base, "/v1/capabilities", { signal: controller.signal });
+      if (generation !== connectionGeneration) return;
       if (!nextCapabilities.service?.ready) {
         const checks = ["database", "engine", "worker", "assets"]
           .filter((name) => nextCapabilities.service?.[name] === false);
         throw new Error(`Services 尚未就绪${checks.length ? `（${checks.join("、")} 检查未通过）` : ""}。`);
       }
-      const readiness = await requestJSON(base, "/readyz");
+      const readiness = await requestJSON(base, "/readyz", { signal: controller.signal });
+      if (generation !== connectionGeneration) return;
       if (readiness.status !== "ready" || !nextCapabilities.service?.ready) {
         throw new Error("Services 尚未就绪。请检查 PDF 引擎、数据源和清理任务状态。");
       }
-      const session = await requestJSON(base, "/v1/session", { token });
+      const session = await requestJSON(base, "/v1/session", { token, signal: controller.signal });
+      if (generation !== connectionGeneration) return;
       serviceBase = base;
       serviceToken = token;
-      serviceSession = session;
+      serviceClientId = session.client_id;
       capabilities = nextCapabilities;
       connected = true;
       workbench.hidden = false;
@@ -364,37 +437,65 @@ export function createTranslation() {
         `已连接：${session.label}${sameData ? " · 论文数据一致" : " · 论文数据版本不同"}`,
         "success",
       );
+      if (pendingSubmission && (
+        pendingSubmission.serviceBase !== base || pendingSubmission.serviceClientId !== session.client_id
+      )) {
+        $("#translation-task-error").textContent = "有一项未确认任务属于原 Services 身份。请连接原地址和客户端令牌；当前任务不会发送到其他身份。";
+        $("#translation-task-error").hidden = false;
+      }
       paperSourceMessage();
       await refreshRecentTasks();
     } catch (error) {
+      if (generation !== connectionGeneration) return;
       connected = false;
+      serviceBase = "";
       serviceToken = "";
-      serviceSession = null;
+      serviceClientId = "";
       capabilities = null;
+      controller.abort();
+      if (connectionController === controller) connectionController = null;
       workbench.hidden = true;
       status(servicesStatus, errorMessage(error), "error");
     } finally {
-      connectButton.disabled = false;
+      if (generation === connectionGeneration) {
+        connectButton.disabled = false;
+        if (!connected) {
+          urlField.disabled = false;
+          tokenField.disabled = false;
+        }
+      }
     }
   }
 
   function disconnect() {
+    const hasPendingSubmission = Boolean(pendingSubmission);
+    const modelRequestWasPending = textBusy;
+    connectionGeneration++;
+    connectionController?.abort();
+    connectionController = null;
     connected = false;
     serviceBase = "";
     serviceToken = "";
-    serviceSession = null;
+    serviceClientId = "";
     capabilities = null;
     uploadId = "";
     uploadFingerprint = "";
     uploadRequestFingerprint = "";
     uploadIdempotencyKey = "";
-    pendingSubmission = null;
+    if (pendingSubmission) {
+      pendingSubmission.provider.api_key = "";
+      pendingSubmission.needsProviderKey = true;
+      pendingSubmission.uploadId = "";
+    }
     $("#services-token").value = "";
     $("#services-token").disabled = false;
     $("#services-url").disabled = false;
     $("#provider-key").value = "";
+    $("#provider-check").disabled = false;
     $("#translation-file").value = "";
     $("#translation-file").disabled = true;
+    $("#translation-submit").disabled = false;
+    $("#translation-submit").textContent = pendingSubmission ? "重试同一任务提交" : $("#translation-page-range").checked ? "试译所选页" : "开始全文翻译";
     $("#translation-upload-state").textContent = "";
     $("#translation-upload-delete").hidden = true;
     workbench.hidden = true;
@@ -402,79 +503,108 @@ export function createTranslation() {
     disconnectButton.hidden = true;
     tasks.clear();
     renderTasks();
-    status(servicesStatus, "已断开；客户端令牌和模型 API Key 已清除。");
+    const note = hasPendingSubmission
+      ? "未确认任务仍绑定原 Services 地址；重连原服务后可用同一请求标识重试。"
+      : modelRequestWasPending
+        ? "上一模型请求可能已由服务商处理；核对用量后再决定是否重试。"
+        : "";
+    status(servicesStatus, `已断开；客户端令牌和模型 API Key 已清除。${note ? ` ${note}` : ""}`);
   }
 
   async function checkProvider() {
     const indicator = $("#provider-status");
     const button = $("#provider-check");
-    if (!connected) return;
+    const connection = connectionSnapshot();
+    if (!connection) return;
     button.disabled = true;
     status(indicator, "正在发送一条短测试请求…");
     try {
-      const result = await requestJSON(serviceBase, "/v1/providers/check", {
-        token: serviceToken,
+      const result = await requestService(connection, "/v1/providers/check", {
         method: "POST",
         body: { provider: providerSettings(), target_language: "zh-CN" },
+        timeout: null,
       });
+      if (!isCurrentConnection(connection)) return;
       status(indicator, `模型可用 · ${usageText(result.usage)}`, "success");
     } catch (error) {
-      status(indicator, errorMessage(error), "error");
+      if (!isCurrentConnection(connection)) return;
+      status(indicator, modelRequestErrorMessage(error), "error");
     } finally {
-      button.disabled = false;
+      if (isCurrentConnection(connection)) button.disabled = false;
     }
   }
 
   async function translateText() {
     const button = $("#translate-text");
     const indicator = $("#provider-status");
-    if (!connected || !activePaper) return;
+    const connection = connectionSnapshot();
+    if (!connection || !activePaper || textBusy) return;
     if (!$("#translation-text-rights").checked) {
       status(indicator, "请先确认你有权提交标题与摘要。", "error");
       return;
     }
+    const paper = activePaper;
+    const requestGeneration = ++textRequestGeneration;
+    const requestPaperGeneration = paperGeneration;
+    textBusy = true;
     button.disabled = true;
     status(indicator, "正在翻译标题与摘要…");
     try {
-      const result = await requestJSON(serviceBase, "/v1/translations/text", {
-        token: serviceToken,
+      const result = await requestService(connection, "/v1/translations/text", {
         method: "POST",
         body: {
           provider: providerSettings(),
-          title: activePaper.title,
-          abstract: activePaper.abstract || "",
+          title: paper.title,
+          abstract: paper.abstract || "",
           target_language: "zh-CN",
           rights_confirmed: true,
         },
+        timeout: null,
       });
+      if (!isCurrentConnection(connection) || requestPaperGeneration !== paperGeneration) return;
       $("#translation-text-title").textContent = result.title;
       $("#translation-text-abstract").textContent = result.abstract;
       $("#translation-text-usage").textContent = `自动完整性检查通过；语义忠实度需人工核对。${usageText(result.usage)}`;
       $("#translation-text-output").hidden = false;
       status(indicator, "标题与摘要已翻译。", "success");
     } catch (error) {
-      status(indicator, errorMessage(error), "error");
+      if (!isCurrentConnection(connection) || requestPaperGeneration !== paperGeneration) return;
+      status(indicator, modelRequestErrorMessage(error), "error");
     } finally {
-      button.disabled = false;
+      if (requestGeneration === textRequestGeneration) {
+        textBusy = false;
+        button.disabled = !activePaper?.title;
+        if (isCurrentConnection(connection) && requestPaperGeneration !== paperGeneration) {
+          status(indicator, "上一论文请求已结束；可翻译当前论文。", "");
+        }
+      }
     }
   }
 
-  async function uploadSelectedFile(file) {
+  async function uploadSelectedFile(file, connection, submission) {
     if (!file || file.type !== "application/pdf" && !file.name.toLowerCase().endsWith(".pdf")) {
       throw new Error("请选择 PDF 文件。");
     }
-    const maxBytes = capabilities?.limits?.max_pdf_bytes;
+    if (!isCurrentConnection(connection)) throw new NetworkFailure("Services 连接已断开。");
+    const maxBytes = connection.capabilities?.limits?.max_pdf_bytes;
     if (maxBytes && file.size > maxBytes) throw new Error(`PDF 超过服务的 ${Math.floor(maxBytes / 1024 / 1024)} MB 限制。`);
     const fingerprint = `${file.name}\0${file.size}\0${file.lastModified}`;
     if (uploadId && uploadFingerprint === fingerprint) return uploadId;
+    if (submission?.uploadRequestFingerprint === fingerprint && submission.uploadIdempotencyKey) {
+      uploadRequestFingerprint = fingerprint;
+      uploadIdempotencyKey = submission.uploadIdempotencyKey;
+    }
     if (uploadRequestFingerprint !== fingerprint || !uploadIdempotencyKey) {
       uploadRequestFingerprint = fingerprint;
       uploadIdempotencyKey = crypto.randomUUID();
     }
+    if (submission) {
+      submission.uploadRequestFingerprint = fingerprint;
+      submission.uploadIdempotencyKey = uploadIdempotencyKey;
+    }
     status($("#translation-upload-state"), "正在安全上传 PDF…");
     const encodedName = encodeURIComponent(file.name).slice(0, 512);
-    const result = await requestJSON(serviceBase, "/v1/uploads", {
-      token: serviceToken,
+    const result = await requestService(connection, "/v1/uploads", {
       method: "POST",
       body: file,
       raw: true,
@@ -485,6 +615,7 @@ export function createTranslation() {
         "X-Upload-Idempotency-Key": uploadIdempotencyKey,
       },
     });
+    if (!isCurrentConnection(connection)) throw new NetworkFailure("Services 连接已断开。");
     uploadId = result.upload_id;
     uploadFingerprint = fingerprint;
     status($("#translation-upload-state"), `已上传 · ${result.bytes.toLocaleString("en-US")} bytes · 24 小时后过期。`);
@@ -530,8 +661,25 @@ export function createTranslation() {
     const indicator = $("#translation-submit-status");
     const button = $("#translation-submit");
     const value = pendingSubmission;
-    if (!value || !connected) return;
+    const connection = connectionSnapshot();
+    if (!value || !connection) return;
+    if (value.serviceBase !== connection.base || value.serviceClientId !== connection.clientId) {
+      $("#translation-task-error").textContent = "未确认任务属于原 Services 身份。请连接原地址和客户端令牌；不会把任务或上传文件发送到其他身份。";
+      $("#translation-task-error").hidden = false;
+      return;
+    }
+    if (value.needsProviderKey) {
+      const key = $("#provider-key").value;
+      if (!key) {
+        $("#translation-task-error").textContent = "请重新输入模型 API Key，再使用同一请求标识重试。";
+        $("#translation-task-error").hidden = false;
+        return;
+      }
+      value.provider.api_key = key;
+      value.needsProviderKey = false;
+    }
     button.disabled = true;
+    $("#translation-file").disabled = true;
     status(indicator, "正在提交翻译任务…");
     $("#translation-task-error").hidden = true;
     try {
@@ -544,7 +692,8 @@ export function createTranslation() {
           manifest_sha256: frontendVersion.manifest_sha256,
         };
       } else {
-        if (value.file) value.uploadId = await uploadSelectedFile(value.file);
+        if (value.file) value.uploadId = await uploadSelectedFile(value.file, connection, value);
+        if (!isCurrentConnection(connection)) return;
         if (!value.uploadId) throw new Error("请选择要上传的 PDF。");
         source = { type: "upload", upload_id: value.uploadId };
       }
@@ -561,19 +710,24 @@ export function createTranslation() {
         body.start_page = value.startPage;
         body.end_page = value.endPage;
       }
-      const task = await requestJSON(serviceBase, "/v1/translations", {
-        token: serviceToken,
+      const task = await requestService(connection, "/v1/translations", {
         method: "POST",
         body,
         timeout: 30000,
       });
-      pendingSubmission = null;
-      storeTask(task);
-      status(indicator, "任务已提交；可安全关闭此窗口，服务会继续运行。", "success");
+      if (!isCurrentConnection(connection)) return;
+      if (pendingSubmission === value) pendingSubmission = null;
+      storeTask(task, connection);
+      status(
+        indicator,
+        "任务已提交；可安全关闭此窗口，服务会继续运行。",
+        "success",
+      );
     } catch (error) {
+      if (!isCurrentConnection(connection)) return;
       const uploadInProgress = error instanceof ApiError && error.code === "UPLOAD_IN_PROGRESS";
       const isKnownResponse = error instanceof ApiError && !uploadInProgress;
-      if (isKnownResponse) pendingSubmission = null;
+      if (isKnownResponse && pendingSubmission === value) pendingSubmission = null;
       const message = uploadInProgress
         ? "PDF 上传仍在服务端接收中；重试会沿用同一上传标识。"
         : isKnownResponse
@@ -583,16 +737,28 @@ export function createTranslation() {
       $("#translation-task-error").hidden = false;
       status(indicator, isKnownResponse ? "任务未提交。" : "提交结果未知，可重试或查看最近任务。", "error");
     } finally {
-      button.disabled = false;
-      button.textContent = pendingSubmission ? "重试同一任务提交" : $("#translation-page-range").checked ? "试译所选页" : "开始全文翻译";
-      $("#translation-file").disabled = pendingSubmission || !$("#translation-source-upload").checked;
+      if (isCurrentConnection(connection)) {
+        button.disabled = false;
+        button.textContent = pendingSubmission ? "重试同一任务提交" : $("#translation-page-range").checked ? "试译所选页" : "开始全文翻译";
+        $("#translation-file").disabled = Boolean(pendingSubmission) || !$("#translation-source-upload").checked;
+      }
     }
   }
 
   async function submitTask() {
+    if (pendingSubmission && pendingSubmission.paper?.id !== activePaper?.id) {
+      $("#translation-task-error").textContent = "上一项任务的提交结果尚未确认。请先重试同一请求或连接原 Services 查看最近任务。";
+      $("#translation-task-error").hidden = false;
+      return;
+    }
     if (!pendingSubmission) {
       try {
-        pendingSubmission = { ...buildSubmission(), paper: activePaper };
+        pendingSubmission = {
+          ...buildSubmission(),
+          paper: activePaper,
+          serviceBase,
+          serviceClientId,
+        };
       } catch (error) {
         $("#translation-task-error").textContent = error.message;
         $("#translation-task-error").hidden = false;
@@ -604,47 +770,53 @@ export function createTranslation() {
 
   async function cancelTask(id) {
     const task = tasks.get(id);
-    if (!task || !connected) return;
+    const connection = connectionSnapshot();
+    if (!task || !connection) return;
     try {
-      storeTask(await requestJSON(serviceBase, `/v1/translations/${encodeURIComponent(id)}/cancel`, {
-        token: serviceToken, method: "POST",
-      }));
+      storeTask(await requestService(connection, `/v1/translations/${encodeURIComponent(id)}/cancel`, {
+        method: "POST",
+      }), connection);
     } catch (error) {
+      if (!isCurrentConnection(connection)) return;
       status(servicesStatus, errorMessage(error), "error");
     }
   }
 
   async function deleteTask(id) {
-    if (!connected) return;
+    const connection = connectionSnapshot();
+    if (!connection) return;
     try {
-      await requestJSON(serviceBase, `/v1/translations/${encodeURIComponent(id)}`, {
-        token: serviceToken, method: "DELETE",
+      await requestService(connection, `/v1/translations/${encodeURIComponent(id)}`, {
+        method: "DELETE",
       });
+      if (!isCurrentConnection(connection)) return;
       tasks.delete(id);
       renderTasks();
     } catch (error) {
+      if (!isCurrentConnection(connection)) return;
       status(servicesStatus, errorMessage(error), "error");
     }
   }
 
   async function downloadTask(id, kind) {
-    if (!connected) return;
+    const connection = connectionSnapshot();
+    if (!connection) return;
     try {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 60000);
-      let response;
-      try {
-        response = await fetch(
-          `${serviceBase}/v1/translations/${encodeURIComponent(id)}/artifacts/${encodeURIComponent(kind)}`,
-          { headers: { Authorization: `Bearer ${serviceToken}` }, signal: controller.signal, cache: "no-store" },
-        );
-      } finally { clearTimeout(timer); }
+      const response = await fetch(
+        `${connection.base}/v1/translations/${encodeURIComponent(id)}/artifacts/${encodeURIComponent(kind)}`,
+        { headers: { Authorization: `Bearer ${connection.token}` }, signal: connection.controller.signal, cache: "no-store" },
+      );
+      if (!isCurrentConnection(connection)) return;
       if (!response.ok) {
         let value = null;
         try { value = await response.json(); } catch {}
         throw new ApiError(value?.error?.code || `HTTP_${response.status}`, value?.error?.message || "PDF 下载失败。", response.status);
       }
       const objectURL = URL.createObjectURL(await response.blob());
+      if (!isCurrentConnection(connection)) {
+        URL.revokeObjectURL(objectURL);
+        return;
+      }
       const link = document.createElement("a");
       link.href = objectURL;
       link.download = `translation_${id.slice(0, 8)}_${kind}.pdf`;
@@ -653,6 +825,7 @@ export function createTranslation() {
       link.remove();
       setTimeout(() => URL.revokeObjectURL(objectURL), 1000);
     } catch (error) {
+      if (!isCurrentConnection(connection)) return;
       status(servicesStatus, errorMessage(error), "error");
     }
   }
@@ -697,11 +870,13 @@ export function createTranslation() {
   $("#translation-submit").addEventListener("click", submitTask);
   $("#services-url").addEventListener("change", () => { if (connected) disconnect(); });
   $("#translation-upload-delete").addEventListener("click", async () => {
-    if (!connected || !uploadId) return;
+    const connection = connectionSnapshot();
+    if (!connection || !uploadId) return;
     try {
-      await requestJSON(serviceBase, `/v1/uploads/${encodeURIComponent(uploadId)}`, {
-        token: serviceToken, method: "DELETE",
+      await requestService(connection, `/v1/uploads/${encodeURIComponent(uploadId)}`, {
+        method: "DELETE",
       });
+      if (!isCurrentConnection(connection)) return;
       uploadId = "";
       uploadFingerprint = "";
       uploadRequestFingerprint = "";
@@ -710,6 +885,7 @@ export function createTranslation() {
       $("#translation-upload-state").textContent = "已删除上传文件。";
       $("#translation-upload-delete").hidden = true;
     } catch (error) {
+      if (!isCurrentConnection(connection)) return;
       status($("#translation-upload-state"), errorMessage(error), "error");
     }
   });
@@ -718,7 +894,14 @@ export function createTranslation() {
   });
   document.addEventListener("acp:translate-open", (event) => open(event.detail?.paper, event.detail?.origin));
   window.addEventListener("pagehide", () => {
+    connectionController?.abort();
+    connectionController = null;
+    connected = false;
+    serviceBase = "";
     serviceToken = "";
+    serviceClientId = "";
+    capabilities = null;
+    pendingSubmission = null;
     $("#services-token").value = "";
     $("#provider-key").value = "";
   });

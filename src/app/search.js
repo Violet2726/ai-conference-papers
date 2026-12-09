@@ -160,7 +160,7 @@ function showSearchPending(version) {
 }
 function renderFreshness() {
   const element = $("#result-freshness");
-  element.textContent = indexFreshnessText(catalog.manifest?.updated, catalog.manifest?.revision);
+  element.textContent = indexFreshnessText(catalog.manifest?.updated);
   element.hidden = !element.textContent;
 }
 function applySearchResult(result, capture, version, previousResult, preserveFocus) {

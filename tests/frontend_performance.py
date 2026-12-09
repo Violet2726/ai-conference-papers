@@ -1,36 +1,18 @@
-"""Frontend Performance real-data browser scenarios.
+"""Real-data browser performance checks with conservative CI regression bounds.
 
-Budgets (report §3.3, ranked item 11 — "Performance budgets as CI gates"):
-measured on this VM (1.5 shared CPUs, headless shell, local server) and
-recorded in docs/validation.md. Every budget is a regression gate, not
-a field certification: CI runners differ from user hardware, so each budget
-carries at least ~2x headroom over the measured value, except where the
-report states a binding number (LCP, CLS) and the product already meets it.
-Two report targets are NOT met today and are deliberately not gated at the
-report value — see the comments on QUERY_MEDIAN_MS and the full-load shift.
-Firefox is ~3x slower than the headless shell on the two load phases on
-this VM (first readable 9800 ms vs 2978 ms, full load ~89000 ms vs
-24120 ms), and its query/render medians run ~2x hotter and noisier
-run to run (query medians 384–825 ms across two runs), so those budgets
-are per-engine; the rest are single budgets with headroom over the
-slower engine's measurement.
+These bounds catch substantial regressions on shared runners. They are not
+field measurements, user-facing service levels, or semantic quality evidence.
 """
 
 from .frontend_support import *
 
-# Report §3.3 binding numbers the product already meets.
+# Product-facing layout budgets.
 FIRST_LOAD_LCP_MS = 2500
 INTERACTION_LAYOUT_SHIFT = 0.1
-# Regression gates: measured value × ~2–3 headroom (see validation.md).
-# The two load phases are per-engine: the headless shell (CI's engine)
-# is ~3x faster than Firefox on this VM.
-FIRST_READABLE_MS = 10000  # headless shell 2978; Firefox 9800
-FULL_LOAD_MS = 60000  # headless shell 24120; Firefox ~89000
-# Firefox overrides: same ~2x-headroom rule applied to the Firefox
-# measurements, which run ~2x hotter and noisier than the headless shell
-# on this shared-CPU VM (two runs: query medians 384–825 ms, formula
-# reader 461–958 ms, list-500 complete 3142–4528 ms, first paint
-# 319–649 ms). CI gates Chrome, whose budgets above are untouched.
+# Initial render and full-corpus load have browser-specific bounds because
+# CI engines and shared runners have different throughput.
+FIRST_READABLE_MS = 10000
+FULL_LOAD_MS = 60000
 FIREFOX_BUDGET_OVERRIDES = {
     "first_readable_ms": 20000,
     "full_load_ms": 180000,
@@ -39,20 +21,14 @@ FIREFOX_BUDGET_OVERRIDES = {
     "list_500_complete_ms": 9000,
     "list_500_first_paint_ms": 1500,
 }
-# Report §3.3 wants a cached query under 300 ms; measured medians are
-# 367–519 ms in Firefox (OR 519 is the slowest), so 300 would fail on
-# current code. Gate at 1000 ms to catch regressions; closing the 300 ms
-# gap is a separate optimisation item, not hidden by this gate. The
-# phrase query used to be the outlier (1386 ms in Firefox: matchTokenPart
-# scanned every token of all 97k records); a stem-set pre-filter in
-# corpus.js brought it to 371 ms with identical semantics (this run:
-# 384 ms in Firefox).
+# Query and rendering limits catch material regressions without claiming a
+# universal response-time target across devices.
 QUERY_MEDIAN_MS = 1000
-FORMULA_READER_MEDIAN_MS = 1000  # headless shell 382; Firefox 461–958
-LIST_500_COMPLETE_MS = 5000  # headless shell 2063; Firefox 3142–4528
-LIST_500_FIRST_PAINT_MS = 1000  # headless shell 389; Firefox 319–649
-LONG_TASK_TOTAL_MS = 15000  # measured 7783
-MAX_LONG_TASK_MS = 1500  # measured 738
+FORMULA_READER_MEDIAN_MS = 1000
+LIST_500_COMPLETE_MS = 5000
+LIST_500_FIRST_PAINT_MS = 1000
+LONG_TASK_TOTAL_MS = 15000
+MAX_LONG_TASK_MS = 1500
 
 PERFORMANCE_BUDGETS = {
     "first_load_lcp_ms": FIRST_LOAD_LCP_MS,
