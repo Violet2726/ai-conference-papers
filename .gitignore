@@ -17,3 +17,4 @@ docs/screenshots/
 
 .vercel
 .env*.local
+dist/
