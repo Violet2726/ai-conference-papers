@@ -20,7 +20,7 @@
 - 作为文献计量、论文推荐、RAG 检索等研究的语料；
 - 在代码里按会议、年份直接加载使用。
 
-自带的 `confpapers` 工具只用 Python 标准库：克隆后即可全文检索（BM25 排序、词干匹配），并导出 BibTeX、CSV、Markdown。
+自带的 `confpapers` 工具只用 Python 标准库：克隆后即可检索论文元数据与摘要（标题、摘要、研究方向支持 BM25 排序和词干匹配；作者可筛选），并导出 BibTeX、CSV、Markdown。检索不读取论文 PDF 正文。
 
 ## 数据概况
 
@@ -92,7 +92,7 @@ python -m confpapers stats
 
 BibTeX 引用键在 CLI 与网页中一致：`p` 加论文 ID 的 UTF-8 小写十六进制编码。它只依赖稳定 ID，不受作者、标题、结果顺序或导出批次影响。
 
-`--raw` 可直接使用 [SQLite FTS5 查询语法](https://www.sqlite.org/fts5.html#full_text_query_syntax)，例如 `"agent* NOT survey"`、`NEAR(memory agent, 5)`、`title: benchmark`。`python -m confpapers search -h` 查看全部选项。
+`--raw` 可直接使用 [SQLite FTS5 查询语法](https://www.sqlite.org/fts5.html#full_text_query_syntax)，例如 `"agent* NOT survey"`、`NEAR(memory agent, 5)`、`title: benchmark`。该索引只覆盖标题、摘要和研究方向，不扫描论文 PDF。`python -m confpapers search -h` 查看全部选项。
 
 ### 2. 在 Python 中使用
 
@@ -141,7 +141,7 @@ GROUP BY ALL ORDER BY ALL;
 jq -r 'select(.title | test("agent"; "i")) | .title' data/papers/acl/2025.jsonl
 ```
 
-每个发布版本（Releases）另附合并好的 `papers.jsonl.gz`、`papers.csv.gz` 和带全文索引的 `papers.sqlite`。
+每个发布版本（Releases）另附合并好的 `papers.jsonl.gz`、`papers.csv.gz` 和带标题、摘要及研究方向 FTS5 索引的 `papers.sqlite`。
 
 ## 数据格式
 

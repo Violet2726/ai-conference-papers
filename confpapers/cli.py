@@ -177,7 +177,7 @@ def make_parser() -> argparse.ArgumentParser:
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
-    p = sub.add_parser("search", help="full-text search (BM25) with filters", epilog=EPILOG,
+    p = sub.add_parser("search", help="search paper metadata and abstracts (BM25) with filters", epilog=EPILOG,
                        formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("terms", nargs="*", help="words or quoted phrases; all must match unless --any; 'agent*' = prefix")
     _add_filters(p)

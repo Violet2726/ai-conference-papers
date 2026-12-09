@@ -20,7 +20,7 @@ Structured metadata for **main-conference papers** from eleven CCF-A venues in 2
 - use it as a corpus for bibliometrics, paper recommendation or retrieval experiments,
 - load it by venue and year from code.
 
-The bundled `confpapers` tool uses only the Python standard library: clone and search (BM25 ranking with stemming), then export BibTeX, CSV or Markdown.
+The bundled `confpapers` tool uses only the Python standard library: search paper titles, abstracts and topics (BM25 ranking with stemming), filter authors, and export BibTeX, CSV or Markdown. It does not search PDF bodies.
 
 ## Overview
 

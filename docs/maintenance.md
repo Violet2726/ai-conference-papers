@@ -34,7 +34,7 @@ AAAI 的 OAI-PMH 按月抓取并缓存。CVPR、ICCV 的摘要来自单篇论文
 
 - `papers.jsonl.gz`：全部记录；
 - `papers.csv.gz`：全部记录（作者以 `; ` 分隔）；
-- `papers.sqlite`：带 FTS5 全文索引的 SQLite 数据库（表 `papers`、全文表 `papers_fts`）；
+- `papers.sqlite`：带标题、摘要及研究方向 FTS5 索引的 SQLite 数据库（表 `papers`、索引表 `papers_fts`）；该索引不包含 PDF 正文；
 - `manifest.json`。
 
 本地生成同样的文件：`python -m confpapers bundle dist`。
