@@ -226,14 +226,29 @@ def _validate_preserved_numbers(source: str, translated: str) -> None:
             ),
         }
         raise error
-    if Counter(_IDENTIFIER_WITH_DIGIT.findall(source)) != Counter(
-        _IDENTIFIER_WITH_DIGIT.findall(translated)
-    ):
-        raise ServiceError(
+    # A final period after a numbered section such as J.4. is sentence
+    # punctuation, not part of the identifier itself.
+    source_identifiers = Counter(
+        identifier.rstrip(".") for identifier in _IDENTIFIER_WITH_DIGIT.findall(source)
+    )
+    translated_identifiers = Counter(
+        identifier.rstrip(".") for identifier in _IDENTIFIER_WITH_DIGIT.findall(translated)
+    )
+    if source_identifiers != translated_identifiers:
+        error = ServiceError(
             "PROTECTED_CONTENT_MISMATCH",
             "The translation changed or added a numbered scientific identifier.",
             422,
         )
+        error.details = {
+            "missing_identifiers": dict(
+                sorted((source_identifiers - translated_identifiers).items())
+            ),
+            "unexpected_identifiers": dict(
+                sorted((translated_identifiers - source_identifiers).items())
+            ),
+        }
+        raise error
     if Counter(_URL.findall(source)) != Counter(_URL.findall(translated)):
         raise ServiceError(
             "PROTECTED_CONTENT_MISMATCH",

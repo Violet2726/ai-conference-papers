@@ -51,6 +51,7 @@ from scisvc.security import validate_download_url, validate_provider_url
 from scisvc.translation_quality import (
     _han_count,
     _is_refusal,
+    _validate_preserved_numbers,
     _validate_rich_tags,
     _validate_translation_field,
     has_unwanted_translation_prefix,
@@ -306,6 +307,22 @@ def test_numeric_check_handles_values_adjacent_to_cjk_and_rejects_added_values()
         "missing_numeric_tokens": {},
         "unexpected_numeric_tokens": {"96%": 1},
     }
+
+
+def test_numbered_identifier_check_reports_the_changed_identifier():
+    with pytest.raises(ServiceError) as error:
+        _validate_preserved_numbers(
+            "Use ResNet20 for this benchmark.", "使用 ResNet21 进行此基准测试。"
+        )
+    assert error.value.code == "PROTECTED_CONTENT_MISMATCH"
+    assert error.value.details == {
+        "missing_identifiers": {"ResNet20": 1},
+        "unexpected_identifiers": {"ResNet21": 1},
+    }
+
+
+def test_numbered_identifier_check_ignores_sentence_period():
+    _validate_preserved_numbers("See Section J.4.", "见第J.4节。")
 
 
 def test_translation_length_check_allows_natural_shorter_chinese_fragments():
