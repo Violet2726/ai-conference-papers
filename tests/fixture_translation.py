@@ -116,6 +116,9 @@ def check_translation_session_isolation(browser, url):
               detail: {paper: {id, title, abstract: `Abstract for ${title}`, pdf_url: 'https://papers.example.test/paper.pdf'}}
             }))""", [paper_id, title])
 
+        open_paper("latex-title", r"\texttt{FEROM}")
+        expect(page.locator("#translation-paper-context")).to_have_text("FEROM")
+
         open_paper("neurips-2026-paper-a", "Paper A")
         page.locator("#services-url").fill("http://127.0.0.1:8000")
         page.locator("#services-token").fill("token-one")

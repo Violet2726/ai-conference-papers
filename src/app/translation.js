@@ -1,5 +1,5 @@
 import { $, announce, openDialog } from "./ui.js";
-import { renderRichText } from "../paper-format.js";
+import { cleanLatex, renderRichText } from "../paper-format.js";
 
 class ApiError extends Error {
   constructor(code, message, status, usage = null) {
@@ -249,7 +249,7 @@ export function createTranslation() {
     if (activePaper?.id !== nextPaper?.id) paperGeneration++;
     activePaper = nextPaper;
     $("#translation-text-section").hidden = !activePaper;
-    context.textContent = activePaper ? activePaper.title : "上传 PDF 或从当前论文开始";
+    context.textContent = activePaper ? cleanLatex(activePaper.title) : "上传 PDF 或从当前论文开始";
     paperSourceMessage();
     $("#translation-source-paper").checked = Boolean(activePaper?.pdf_url && !$("#translation-source-paper").disabled);
     $("#translation-source-upload").checked = !$("#translation-source-paper").checked;
