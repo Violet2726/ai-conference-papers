@@ -298,7 +298,7 @@ check("small-screen --display override also scales with --text-scale",
 // --- rule 8: reader line-spacing preference scales the abstract only ------
 // Compact 1.5 / Standard 1.75 (the shipped :root value, no override rule)
 // / Relaxed 2.0. The override reassigns the --leading-abstract token,
-// which only .full-abstract reads, so card abstracts and their two-line
+// which reader and translated abstracts read, so card abstracts and their two-line
 // clamp keep --leading-body. Relaxed is above the 1.5-1.8 CJK body range
 // on purpose: an explicit user choice for long-form reading, the same
 // loosest spacing Apple Books offers, not a new default.

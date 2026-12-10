@@ -22,7 +22,7 @@ const shortcut = isApple ? "⌘ K" : "Ctrl K";
 const queryField = $("#top-search");
 const views = { search: $("#search-view"), browse: $("#browse-view"), list: $("#reading-list-panel") };
 
-let navigation, filtersUI, previewEntry = false;
+let navigation, filtersUI, translation, previewEntry = false;
 let corpusInstanceFailed = false;
 let catalog, catalogView, search, library, paperViews;
 
@@ -154,9 +154,12 @@ $("#settings-clear-recent").onclick = () => {
 };
 function settingsStatus() {
   const count = readRange().length;
+  const translationCount = translation?.summaryCacheCount() || 0;
   $("#remember-range").checked = rememberRange();
   $("#restore-clear").disabled = count === 0;
   $("#settings-clear-recent").disabled = search.recentSearches().length === 0;
+  $("#translation-cache-status").textContent = translationCount ? `已缓存 ${fmt(translationCount)} 篇论文的标题与摘要译文。` : "尚无本机摘要译文。";
+  $("#settings-clear-translations").disabled = translationCount === 0;
   $("#restore-note").textContent = [count ? `已记住 ${fmt(count)} 个会议年份。` : "尚未记住任何会议年份。", localStore.problem].filter(Boolean).join(" ");
 }
 function showSettings(event) {
@@ -414,8 +417,9 @@ paperViews = createPaperViews({
   setReaderFocus: (on) => setLocal(keys.focus, on ? "on" : "off"),
   getReaderPosition: (id) => parseReaderPositions(getLocal(keys.positions))[id] ?? null,
   setReaderPosition: (id, scrollTop) => setLocal(keys.positions, updateReaderPositions(getLocal(keys.positions), id, scrollTop)),
+  getSummaryTranslation: (...args) => translation?.getSummaryTranslation(...args) ?? Promise.resolve(null),
 });
-createTranslation();
+translation = createTranslation({ store: localStore });
 // Register generic close handling after the reader's history-aware handler
 // so it can defer focus restoration until history.back() completes.
 installDialogControls(() => navigation?.view || "search");

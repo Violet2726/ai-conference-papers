@@ -1,10 +1,11 @@
-"""Browser checks for translation request and Services-session isolation."""
+"""Browser checks for paper-linked translations and Services-session isolation."""
 
 import json
 import threading
+from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 from uuid import uuid4
 
 from playwright.sync_api import expect
@@ -20,12 +21,33 @@ def check_translation_session_isolation(browser, url):
     upload_started = threading.Event()
     release_upload = threading.Event()
     requests = []
+    jobs = {}
+    uploads = {}
+    recent_enabled = True
+    papers = {
+        "icml-2025-paper-a": {
+            "id": "icml-2025-paper-a", "venue": "ICML", "year": 2025,
+            "title": "Paper A", "authors": ["Author A"], "abstract": "Abstract for Paper A",
+            "track": "Main", "topic": None, "presentation": "Poster",
+            "url": "https://papers.example.test/paper-a", "pdf_url": "https://papers.example.test/paper-a.pdf",
+        },
+        "icml-2025-paper-b": {
+            "id": "icml-2025-paper-b", "venue": "ICML", "year": 2025,
+            "title": "Paper B", "authors": ["Author B"], "abstract": "Abstract for Paper B",
+            "track": "Main", "topic": None, "presentation": "Poster",
+            "url": "https://papers.example.test/paper-b", "pdf_url": "https://papers.example.test/paper-b.pdf",
+        },
+    }
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *_args):
             return
 
-        def _headers(self, status=200):
+        @property
+        def client_id(self):
+            return "client-one" if self.headers.get("Authorization") == "Bearer token-one" else "client-two"
+
+        def _headers(self, status=200, content_type="application/json"):
             self.send_response(status)
             self.send_header("Access-Control-Allow-Origin", origin)
             self.send_header("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
@@ -34,11 +56,12 @@ def check_translation_session_isolation(browser, url):
                 "Authorization, Content-Type, X-Filename, X-Upload-Idempotency-Key",
             )
             self.send_header("Access-Control-Max-Age", "600")
+            if content_type:
+                self.send_header("Content-Type", content_type)
 
         def _json(self, value, status=200):
             body = json.dumps(value).encode()
             self._headers(status)
-            self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             try:
@@ -46,53 +69,111 @@ def check_translation_session_isolation(browser, url):
             except (BrokenPipeError, ConnectionAbortedError, ConnectionResetError):
                 pass
 
-        @property
-        def client_id(self):
-            return "client-one" if self.headers.get("Authorization") == "Bearer token-one" else "client-two"
-
         def do_OPTIONS(self):
-            self._headers(204)
+            self._headers(204, None)
             self.end_headers()
 
         def do_GET(self):
-            if self.path == "/v1/capabilities":
+            path = urlsplit(self.path).path
+            requests.append((self.client_id, "GET", self.path, None))
+            if path == "/v1/capabilities":
                 self._json({
                     "service": {"ready": True, "database": True, "engine": True, "worker": True, "assets": True},
                     "source_options": {"manifest_sha256": version["manifest_sha256"]},
-                    "limits": {"max_pdf_bytes": 1024 * 1024},
+                    "limits": {"max_pdf_bytes": 1024 * 1024, "artifact_retention_hours": 24},
                 })
-            elif self.path == "/readyz":
+            elif path == "/readyz":
                 self._json({"status": "ready"})
-            elif self.path == "/v1/session":
+            elif path == "/v1/session":
                 self._json({"client_id": self.client_id, "label": self.client_id})
-            elif self.path.startswith("/v1/translations?"):
-                self._json([])
+            elif path == "/v1/translations":
+                recent = [task for owner, task in jobs.values() if owner == self.client_id] if recent_enabled else []
+                self._json(recent)
+            elif path.startswith("/v1/translations/") and "/artifacts/" in path:
+                body = b"%PDF-1.4\nfixture artifact\n%%EOF\n"
+                self._headers(200, "application/pdf")
+                self.send_header("Content-Disposition", 'attachment; filename="fixture.pdf"')
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+            elif path.startswith("/v1/translations/"):
+                task_id = path.rsplit("/", 1)[-1]
+                stored = jobs.get(task_id)
+                if stored and stored[0] == self.client_id:
+                    self._json(stored[1])
+                else:
+                    self._json({"error": {"code": "TASK_NOT_FOUND", "message": "Not found"}}, 404)
             else:
                 self._json({"error": {"code": "NOT_FOUND", "message": "Not found"}}, 404)
 
         def do_POST(self):
             length = int(self.headers.get("Content-Length", "0"))
             raw = self.rfile.read(length)
-            requests.append((self.client_id, self.path, self.headers.get("Authorization")))
+            payload = json.loads(raw) if self.headers.get("Content-Type", "").startswith("application/json") else None
+            requests.append((self.client_id, "POST", self.path, payload))
             if self.path == "/v1/translations/text":
-                request = json.loads(raw)
-                if request["title"] == "Paper A":
+                title = payload["title"]
+                if title == "Paper A":
                     old_text_started.set()
                     release_old_text.wait(10)
-                    translated = "Stale result for Paper A"
-                else:
-                    translated = f"Translated: {request['title']}"
                 self._json({
-                    "title": translated,
-                    "abstract": f"Abstract for {translated}",
+                    "title": f"Translated: {title}",
+                    "abstract": f"Translated abstract: {payload['abstract']}",
                     "usage": {"status": "complete", "model_requests": 1, "prompt_tokens": 8, "completion_tokens": 5},
+                    "quality_checks": ["title_integrity", "abstract_integrity"],
                 })
             elif self.path == "/v1/uploads":
                 upload_started.set()
                 release_upload.wait(10)
-                self._json({"upload_id": str(uuid4()), "bytes": length, "file_name": "paper.pdf"})
+                upload_id = str(uuid4())
+                uploads[upload_id] = unquote(self.headers.get("X-Filename", "paper.pdf"))
+                self._json({
+                    "upload_id": upload_id, "bytes": length, "file_name": uploads[upload_id],
+                    "expires_at": (datetime.now(UTC) + timedelta(hours=24)).isoformat(),
+                })
             elif self.path == "/v1/translations":
-                self._json({"id": str(uuid4()), "status": "queued", "source": {"file_name": "paper.pdf"}})
+                source = payload["source"]
+                if source["type"] == "paper":
+                    paper = papers[source["paper_id"]]
+                    task_source = {
+                        "type": "paper", "paper_id": paper["id"], "title": paper["title"],
+                        "venue": paper["venue"], "year": paper["year"],
+                        "landing_page": paper["url"],
+                    }
+                else:
+                    task_source = {"type": "upload", "file_name": uploads.get(source["upload_id"], "paper.pdf")}
+                now = datetime.now(UTC)
+                task_id = str(uuid4())
+                task = {
+                    "id": task_id, "status": "succeeded", "quality_status": "not_semantically_verified",
+                    "pdf_validation_status": "passed", "quality_flags": [],
+                    "created_at": now.isoformat(), "updated_at": now.isoformat(),
+                    "expires_at": (now + timedelta(hours=24)).isoformat(),
+                    "source_sha256": "a" * 64, "source_pages": 8,
+                    "source": task_source, "provider": {"model": payload["provider"]["model"]},
+                    "target_language": "zh-CN",
+                    "requested_page_range": {"start": payload["start_page"], "end": payload["end_page"]} if "start_page" in payload else None,
+                    "outputs": payload["outputs"],
+                    "progress": {"stage": "Completed", "percent": 100, "page": 2, "page_count": 2},
+                    "usage": {"status": "complete", "model_requests": 2, "prompt_tokens": 200, "completion_tokens": 120, "estimated_cost_usd": 0.00008},
+                    "metrics": {}, "error": None,
+                }
+                jobs[task_id] = (self.client_id, task)
+                self._json(task, 202)
+            else:
+                self._json({"error": {"code": "NOT_FOUND", "message": "Not found"}}, 404)
+
+        def do_DELETE(self):
+            path = urlsplit(self.path).path
+            requests.append((self.client_id, "DELETE", self.path, None))
+            if path.startswith("/v1/translations/"):
+                jobs.pop(path.rsplit("/", 1)[-1], None)
+                self._headers(204, None)
+                self.end_headers()
+            elif path.startswith("/v1/uploads/"):
+                uploads.pop(path.rsplit("/", 1)[-1], None)
+                self._headers(204, None)
+                self.end_headers()
             else:
                 self._json({"error": {"code": "NOT_FOUND", "message": "Not found"}}, 404)
 
@@ -107,50 +188,92 @@ def check_translation_session_isolation(browser, url):
     page = context.new_page()
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
+
+    def open_paper(paper):
+        page.evaluate("paper => openReader(paper.id, {from:'search', seed:paper, sync:false})", paper)
+        expect(page.locator("#paper-title")).to_have_text(paper["title"])
+
     try:
         page.goto(url)
         page.locator("#translation-btn").click()
-
-        def open_paper(paper_id, title):
-            page.evaluate("""([id, title]) => document.dispatchEvent(new CustomEvent('acp:translate-open', {
-              detail: {paper: {id, title, abstract: `Abstract for ${title}`, pdf_url: 'https://papers.example.test/paper.pdf'}}
-            }))""", [paper_id, title])
-
-        open_paper("latex-title", r"\texttt{FEROM}")
-        expect(page.locator("#translation-paper-context")).to_have_text("FEROM")
-
-        open_paper("neurips-2026-paper-a", "Paper A")
         page.locator("#services-url").fill("http://127.0.0.1:8000")
         page.locator("#services-token").fill("token-one")
         page.locator("#services-connect").click()
         expect(page.locator("#translation-workbench")).to_be_visible()
-        expect(page.locator("#translation-paper-source")).to_have_text("将下载当前论文的 PDF 原文。")
-        open_paper("latex-title", r"\texttt{FEROM}")
-        expect(page.locator("#translation-paper-context")).to_have_text("FEROM")
-        expect(page.locator("#translation-paper-source")).to_have_text("将下载当前论文的 PDF 原文。")
-        open_paper("neurips-2026-paper-a", "Paper A")
-        assert not page.locator("#services-connection-details").evaluate("element => element.open")
-        expect(page.locator("#translation-tasks-section")).to_be_hidden()
         page.locator("#provider-url").fill("https://model.example.test/v1")
         page.locator("#provider-model").fill("fixture-model")
         page.locator("#provider-key").fill("fixture-key-one")
-        page.locator("#translation-text-rights").check()
+        page.keyboard.press("Escape")
+        open_paper(papers["icml-2025-paper-a"])
+        expect(page.locator("[data-translate-paper]")).to_be_visible()
+        expect(page.locator("#reader-translation-tasks-section")).to_be_hidden()
+        page.locator("[data-summary-rights]").check()
+        page.locator("[data-translate-summary]").click()
+        assert old_text_started.wait(5), "the Paper A summary request did not reach Services"
 
-        page.locator("#translate-text").click()
-        assert old_text_started.wait(5), "the first model request did not reach Services"
-        open_paper("neurips-2026-paper-b", "Paper B")
+        open_paper(papers["icml-2025-paper-b"])
+        page.locator("[data-summary-rights]").check()
+        page.locator("[data-translate-summary]").click()
+        expect(page.locator("#paper-title-translation")).to_have_text("Translated: Paper B")
+        expect(page.locator("#reader-abstract-translation-text")).to_have_text("Translated abstract: Abstract for Paper B")
         release_old_text.set()
-        expect(page.locator("#translate-text")).to_be_enabled(timeout=5000)
-        expect(page.locator("#translation-text-output")).to_be_hidden()
-        assert "Stale result for Paper A" not in page.locator("#translation-dialog").inner_text()
 
-        page.locator("#translate-text").click()
-        expect(page.locator("#translation-text-output")).to_be_visible()
-        expect(page.locator("#translation-text-title")).to_have_text("Translated: Paper B")
-        expect(page.locator("#translation-source-title")).to_have_text("Paper B")
-        expect(page.locator("#translation-source-abstract")).to_have_text("Abstract for Paper B")
-        assert not page.locator("#model-settings-details").evaluate("element => element.open")
+        # Paper A finishes while B is open. It must update A's cache without appearing in B.
+        expect(page.locator("#paper-title-translation")).to_have_text("Translated: Paper B")
+        open_paper(papers["icml-2025-paper-a"])
+        expect(page.locator("#paper-title-translation")).to_have_text("Translated: Paper A")
+        expect(page.locator("#reader-abstract-translation-text")).to_have_text("Translated abstract: Abstract for Paper A")
+        text_requests = [request for request in requests if request[2] == "/v1/translations/text"]
+        assert [request[3]["title"] for request in text_requests] == ["Paper A", "Paper B"]
+        cached = page.evaluate("localStorage.getItem('acp-translation-summaries-v1')")
+        assert "fixture-key-one" not in cached and "api_key" not in cached
+        page.locator("#modal-focus").click()
+        expect(page.locator("#reader-abstract-translation")).to_be_visible()
+        expect(page.locator("#paper-links-title").locator("xpath=..")).to_be_hidden()
+        page.locator("#modal-focus").click()
 
+        # Page-range translation returns to A's reader and remains attached to A when B is opened.
+        page.locator("[data-translate-paper]").click()
+        expect(page.locator("#translation-paper-context")).to_contain_text("Paper A")
+        page.locator("#translation-page-range").check()
+        page.locator("#translation-start-page").fill("1")
+        page.locator("#translation-end-page").fill("2")
+        page.locator("#translation-rights").check()
+        page.locator("#translation-submit").click()
+        expect(page.locator("#translation-dialog")).to_be_hidden()
+        expect(page.locator("#reader-translation-tasks-section")).to_be_visible()
+        task_card = page.locator("#reader-translation-tasks .translation-task")
+        expect(task_card.locator("h4")).to_have_text("Paper A · 第 1–2 页")
+        expect(task_card.locator(".translation-task-source")).to_contain_text("ICML · 2025")
+        expect(task_card).to_contain_text("语义忠实度尚未验证")
+        task_id = task_card.get_attribute("data-task")
+
+        open_paper(papers["icml-2025-paper-b"])
+        expect(page.locator("#reader-translation-tasks-section")).to_be_hidden()
+        open_paper(papers["icml-2025-paper-a"])
+        expect(page.locator("#reader-translation-tasks-section")).to_be_visible()
+        expect(page.locator("#reader-translation-tasks [data-task]")).to_have_count(1)
+        with page.expect_download() as download_info:
+            page.locator(f"#reader-translation-tasks [data-task-download='{task_id}'][data-kind='bilingual']").click()
+        download = download_info.value
+        assert download.suggested_filename.startswith("ICML_2025_Paper_A_pp-1-2_")
+        assert download.suggested_filename.endswith("_bilingual.pdf")
+
+        # The per-client task references restore A even when Services omits it from its recent list.
+        recent_enabled = False
+        page.locator("[data-translate-paper]").click()
+        page.locator("#services-disconnect").click()
+        expect(page.locator("#services-token")).to_have_value("")
+        page.locator("#services-token").fill("token-one")
+        page.locator("#services-connect").click()
+        expect(page.locator("#translation-workbench")).to_be_visible()
+        expect(page.locator("#reader-translation-tasks-section")).to_be_visible(timeout=5000)
+        expect(page.locator("#reader-translation-tasks [data-task]")).to_have_count(1)
+
+        # An upload in flight remains bound to its original Services identity.
+        page.locator("#provider-url").fill("https://model.example.test/v1")
+        page.locator("#provider-model").fill("fixture-model")
+        page.locator("#provider-key").fill("fixture-key-one")
         page.locator("#translation-source-upload").check()
         page.locator("#translation-file").set_input_files({
             "name": "paper.pdf",
@@ -170,8 +293,8 @@ def check_translation_session_isolation(browser, url):
         expect(page.locator("#translation-workbench")).to_be_visible()
         page.locator("#translation-submit").click()
         expect(page.locator("#translation-task-error")).to_contain_text("原 Services 身份")
-        assert not any(client == "client-two" and path in {"/v1/uploads", "/v1/translations"}
-                       for client, path, _authorization in requests)
+        assert not any(client == "client-two" and method == "POST" and path in {"/v1/uploads", "/v1/translations"}
+                       for client, method, path, _payload in requests)
         assert not errors, errors
     finally:
         release_old_text.set()

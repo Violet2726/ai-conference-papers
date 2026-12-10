@@ -295,11 +295,11 @@ def capture_review_screenshots(browser, url):
         page.locator("#results .card[data-id='" + paper["id"] + "'] [data-compare]").click()
     page.locator("#compare-open-btn").click()
     expect(page.locator("#compare-modal")).to_be_visible()
-    abstract = page.locator(".compare-mobile-field").filter(has_text="摘要").locator("details").first
+    abstract = page.locator(".compare-mobile-abstract").first
     abstract_id = abstract.get_attribute("data-paper-id")
-    abstract.locator("summary").click()
+    abstract.locator(".compare-mobile-abstract-toggle").click()
     page.locator("#show-identical").check()
-    abstract = page.locator(".compare-mobile details[data-paper-id='" + abstract_id + "'][open]")
+    abstract = page.locator(".compare-mobile-abstract[data-paper-id='" + abstract_id + "'] .compare-mobile-abstract-toggle[aria-expanded='true']")
     expect(abstract).to_have_count(1)
     abstract.scroll_into_view_if_needed()
     page.screenshot(path=str(directory / "mobile-compare.png"))

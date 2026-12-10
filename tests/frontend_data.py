@@ -44,7 +44,7 @@ def corrected_data_records(browser, url):
     abstract = page.locator(".full-abstract").inner_text()
     assert abstract.rstrip().endswith("https://github.com/ielab/FeB4RAG.")
     assert "<a " not in abstract and "urldefense" not in abstract
-    links = page.locator(".source-links a").evaluate_all("nodes=>nodes.map(a=>({label:a.innerText.trim(),href:a.href}))")
+    links = page.locator(".reader-actions a, .source-links a").evaluate_all("nodes=>nodes.map(a=>({label:a.innerText.trim(),href:a.href}))")
     assert {link["label"] for link in links} == {"DOI", "PDF"}, links
     assert next(link["href"] for link in links if link["label"] == "DOI") == doi
     assert next(link["href"] for link in links if link["label"] == "PDF") == pdf
@@ -72,7 +72,7 @@ def corrected_data_records(browser, url):
     page.wait_for_function("() => !batch && successfulSearch?.filters.q === 'Kinetix' && lastPage.total === 1", timeout=20_000)
     page.locator("#results [data-detail]").click()
     page.locator(".source-links a").first.wait_for(state="visible")
-    sources = page.locator(".source-links a").evaluate_all("nodes=>nodes.map(a=>({label:a.innerText.trim(),href:a.href}))")
+    sources = page.locator(".reader-actions a, .source-links a").evaluate_all("nodes=>nodes.map(a=>({label:a.innerText.trim(),href:a.href}))")
     assert {link["label"] for link in sources} == {"OpenReview", "PDF"}, sources
     assert next(link["href"] for link in sources if link["label"] == "OpenReview") == "https://openreview.net/forum?id=zCxGCdzreM"
     assert next(link["href"] for link in sources if link["label"] == "PDF") == "https://openreview.net/pdf?id=zCxGCdzreM"

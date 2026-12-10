@@ -10,8 +10,9 @@
 // change. Compact is the low end of the 1.5-1.8 CJK body range; Relaxed
 // is above it on purpose, an explicit user choice for long-form reading,
 // not a new default. The preference overrides only the
-// --leading-abstract token, which only .full-abstract reads, so card
-// abstracts keep --leading-body and their two-line clamp geometry. It
+// --leading-abstract token, used by full reader, translated and mobile
+// comparison abstracts; card abstracts keep --leading-body and their
+// two-line clamp geometry. It
 // persists in localStorage, is applied before first paint by the inline
 // pre-paint script (same pattern as theme/density/text-size), and is
 // re-applied by applyAppearance() when the settings radio changes.
@@ -43,10 +44,11 @@ check("no data-reader-leading rule for the standard size (bare :root value)",
   !css.includes('[data-reader-leading="standard"]'));
 check("compact < standard < relaxed (1.5 < 1.75 < 2)",
   1.5 < 1.75 && 1.75 < 2);
-check("only .full-abstract reads --leading-abstract",
-  (css.match(/var\(--leading-abstract\)/g) || []).length === 1
-    && /\.full-abstract \{[^}]*line-height: var\(--leading-abstract\);/.test(css),
-  "another rule reads the token, so the preference would leak outside the reader");
+check("original/translated reader and mobile-comparison abstracts read --leading-abstract",
+  (css.match(/var\(--leading-abstract\)/g) || []).length === 2
+    && /\.full-abstract, \.translated-abstract \{[^}]*line-height: var\(--leading-abstract\);/.test(css)
+    && /\.compare-mobile-abstract-text \{[^}]*line-height: var\(--leading-abstract\);/.test(css),
+  "the preference must apply to reading abstracts, not card excerpts");
 
 // --- the settings control ---------------------------------------------------
 const fieldset = html.match(/<fieldset class="appearance"><legend>摘要行距<\/legend>[\s\S]*?<\/fieldset>/);

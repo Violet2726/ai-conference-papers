@@ -599,11 +599,14 @@ summary::-webkit-details-marker { display: none; }
 .reader-content { display: block; max-width: 54rem; margin: auto; padding: clamp(1.25rem, 5vmin, 3rem) clamp(1rem, 6vw, 3.5rem) var(--s8); }
 .reader-heading h2 { font-size: var(--reader-h1); line-height: var(--leading-reader); letter-spacing: -.026em; }
 .reader-heading .authors { margin-top: var(--s3); }
-.reader-translation { margin-top: var(--s3); }
 .reader-actions { margin-top: var(--s4); }
 .reader-section { margin-top: var(--s6); border-top: 1px solid var(--line); padding-top: var(--s5); }
 .reader-section > h3 { font-size: var(--title); margin-bottom: var(--s3); }
-.full-abstract { color: var(--text); font-family: var(--reader-font); font-size: var(--reader-size); line-height: var(--leading-abstract); max-width: var(--line-length); white-space: pre-line; }
+.full-abstract, .translated-abstract { color: var(--text); font-family: var(--reader-font); font-size: var(--reader-size); line-height: var(--leading-abstract); max-width: var(--line-length); white-space: pre-line; }
+.reader-title-translation { margin: var(--s2) 0 0; color: var(--secondary); font-size: var(--md); line-height: var(--leading-reader); font-weight: 550; }
+.reader-translation-controls { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s4); margin-top: var(--s4); }
+.reader-translation-status, .reader-translation-quality { margin: var(--s2) 0 0; }
+.reader-translation-status[data-kind="error"] { color: var(--error); }
 .reader-content > :not(.reader-heading, .reader-section) { margin-top: var(--s3); }
 .reader-content pre { overflow: auto; margin: var(--s2) 0 0; padding: var(--s3); border-radius: var(--r-sm); background: var(--field); border: 1px solid var(--line); font-size: var(--xs); }
 .reader-content .citation + .citation, .reader-content .related + .related { border-top: 1px solid var(--line); }
@@ -613,19 +616,16 @@ summary::-webkit-details-marker { display: none; }
 .reader-content .related li { padding: var(--s1) 0; display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 var(--s3); }
 .reader-content .related a { flex: 1 1 18rem; }
 .reader-content .related li span { color: var(--muted); font-size: var(--sm); }
-/* Reader focus mode: only the title, authors and abstract remain. The
-   dialog bar keeps Close and the focus toggle; prev/next and the position
-   label leave with the rest of the chrome. The abstract is always the
-   first .reader-section, so the sibling selector hides the rest. The
-   recovery notice (inside .reader-heading) stays: unreadable data is a
-   status, not chrome. */
+/* Reader focus mode keeps the source abstract and its cached translation
+   together. Navigation, metadata, actions and other sections leave with
+   the reading chrome; the recovery notice stays because it affects access. */
 #modal[data-focus="true"] #modal-prev,
 #modal[data-focus="true"] #modal-next,
 #modal[data-focus="true"] #reader-context,
 #modal[data-focus="true"] .reader-heading .paper-meta,
-#modal[data-focus="true"] .reader-heading .reader-translation,
+#modal[data-focus="true"] .reader-translation-controls,
 #modal[data-focus="true"] .reader-heading .reader-actions,
-#modal[data-focus="true"] .reader-section ~ .reader-section { display: none; }
+#modal[data-focus="true"] .reader-section ~ .reader-section:not(#reader-abstract-translation) { display: none; }
 .paper-id { margin-bottom: var(--s2); }
 .source-links .ext-link { border: 1px solid var(--control); }
 
@@ -649,19 +649,16 @@ summary::-webkit-details-marker { display: none; }
 .translation-advanced { border-top: 1px solid var(--line); padding-top: var(--s3); }
 .translation-advanced summary { cursor: pointer; font-weight: 600; }
 .translation-advanced .translation-grid { padding-top: var(--s3); }
-.translation-output { display: grid; gap: var(--s2); min-width: 0; padding: var(--s4); border-radius: var(--r); background: var(--field); }
-.translation-output h4, .translation-output p { margin: 0; }
-.translation-output p { line-height: var(--leading-body); white-space: pre-wrap; overflow-wrap: anywhere; }
-.translation-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s4); }
-.translation-pair section { display: grid; align-content: start; gap: var(--s2); min-width: 0; }
-.translation-pair section + section { border-inline-start: 1px solid var(--line); padding-inline-start: var(--s4); }
-.translation-pair h4 { color: var(--secondary); font-size: var(--sm); font-weight: 600; }
-.translation-pair-title { font-size: var(--md); font-weight: 650; color: var(--text); }
 .translation-rights { align-items: flex-start; }
 .translation-tasks { display: grid; gap: var(--s3); }
 .translation-task { display: grid; gap: var(--s2); min-width: 0; padding: var(--s3); border: 1px solid var(--line); border-radius: var(--r); }
 .translation-task h4, .translation-task p { margin: 0; }
 .translation-task h4 { overflow-wrap: anywhere; }
+.translation-task-source { overflow-wrap: anywhere; }
+.translation-task-source a { margin-inline-start: var(--s1); }
+.translation-task-usage { color: var(--secondary); font-size: var(--sm); }
+.translation-task-usage summary { min-height: var(--control-height); font-weight: 600; }
+.translation-task-quality { flex-basis: 100%; }
 .translation-task-actions { display: flex; flex-wrap: wrap; gap: var(--s2); }
 .translation-task-progress { height: .3rem; overflow: hidden; border-radius: 99px; background: var(--field); }
 .translation-task-progress > span { display: block; height: 100%; border-radius: inherit; background: var(--action); transition: width var(--normal) var(--ease); }
@@ -685,6 +682,13 @@ summary::-webkit-details-marker { display: none; }
 .compare-table .same-attribute td { background: var(--field); }
 .compare-table .ext-link { display: flex; justify-content: flex-start; }
 .compare-mobile { display: none; }
+.compare-mobile-paper-index { margin: 0 0 var(--s1); color: var(--muted); font-size: var(--sm); font-weight: 600; }
+.compare-mobile-title { margin: 0 0 var(--s2); font-weight: 650; line-height: var(--leading-reader); overflow-wrap: anywhere; }
+.compare-mobile-abstracts > h3 { margin-bottom: var(--s2); }
+.compare-mobile-abstract { padding-block: var(--s2) var(--s3); border-bottom: 1px solid var(--line); }
+.compare-mobile-abstract-text { color: var(--text); font-family: var(--reader-font); line-height: var(--leading-abstract); overflow-wrap: anywhere; }
+.compare-mobile-abstract-text:not(.expanded) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.compare-mobile-abstract-toggle { margin-top: var(--s1); }
 .toast { position: fixed; z-index: var(--z-feedback); right: max(var(--s4), env(safe-area-inset-right)); bottom: max(var(--s4), env(safe-area-inset-bottom)); max-width: min(28rem, calc(100% - 2rem)); padding: var(--s3) var(--s4); border: 1px solid var(--line); border-radius: var(--r); background: var(--overlay); box-shadow: var(--shadow-float); overflow-wrap: anywhere; pointer-events: none; }
 .toast:not(:empty) { animation: appear var(--fast) var(--ease); }
 .toast:empty { padding: 0; border: 0; box-shadow: none; }
@@ -750,18 +754,15 @@ summary::-webkit-details-marker { display: none; }
   .translation-grid { grid-template-columns: minmax(0, 1fr); }
   .translation-heading { display: grid; }
   .translation-source { padding: var(--s2); }
-  .translation-pair { grid-template-columns: minmax(0, 1fr); }
-  .translation-pair section + section { border-inline-start: 0; border-block-start: 1px solid var(--line); padding-inline-start: 0; padding-block-start: var(--s3); }
   .translation-task-actions .btn { flex: 1 1 auto; }
 }
 @media (max-width: 36rem) {
   .compare-table { display: none; }
   .compare-mobile { display: block; padding: 0 var(--s4) var(--s4); }
   .compare-mobile-papers, .compare-mobile-field { border-top: 1px solid var(--line); padding: var(--s3) 0; }
-  .compare-mobile-papers section, .compare-mobile-field > div, .compare-mobile-field details { padding: var(--s2) 0; overflow-wrap: anywhere; }
-  .compare-mobile-field strong, .compare-mobile-papers h3 { font-size: var(--sm); color: var(--secondary); }
+  .compare-mobile-papers section, .compare-mobile-field > div { padding: var(--s2) 0; overflow-wrap: anywhere; }
+  .compare-mobile-field strong, .compare-mobile-paper-index { font-size: var(--sm); color: var(--secondary); }
   .compare-mobile-field h3 { font-size: var(--md); }
-  .compare-mobile-field summary { min-height: var(--control-height-touch); padding: var(--s2) 0; }
   .compare-mobile-field .ext-link { justify-content: flex-start; }
   #kbd-hint { display: none; }
   .top-tools { gap: 0; }

@@ -1,5 +1,5 @@
 import { $, announce, openDialog } from "./ui.js";
-import { cleanLatex, renderRichText } from "../paper-format.js";
+import { cleanLatex, safeHref } from "../paper-format.js";
 
 class ApiError extends Error {
   constructor(code, message, status, usage = null) {
@@ -153,7 +153,7 @@ function taskLabel(value) {
   })[value] || "状态未知";
 }
 
-export function createTranslation() {
+export function createTranslation({ store } = {}) {
   const dialog = $("#translation-dialog");
   const context = $("#translation-paper-context");
   const servicesStatus = $("#services-status");
@@ -166,9 +166,7 @@ export function createTranslation() {
   const taskList = $("#translation-tasks");
   const taskSection = $("#translation-tasks-section");
   let activePaper = null;
-  let paperGeneration = 0;
-  let textRequestGeneration = 0;
-  let textBusy = false;
+  let readerPaper = null;
   let serviceBase = "";
   let serviceToken = "";
   let serviceClientId = "";
@@ -184,6 +182,12 @@ export function createTranslation() {
   let pendingSubmission = null;
   const tasks = new Map();
   const polling = new Set();
+  const pendingSummaryTranslations = new Map();
+  const summaryMemory = new Map();
+  let taskReferenceScope = "";
+  let taskReferences = [];
+  let recentTasksInFlight = null;
+  let lastRecentTasksAt = 0;
 
   async function getFrontendVersion() {
     if (frontendVersion) return frontendVersion;
@@ -220,6 +224,178 @@ export function createTranslation() {
     });
   }
 
+  async function digest(value) {
+    const bytes = new TextEncoder().encode(value);
+    const hash = await crypto.subtle.digest("SHA-256", bytes);
+    return [...new Uint8Array(hash)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  }
+
+  async function summaryFingerprint(paper) {
+    return digest(JSON.stringify([paper.id, paper.title || "", paper.abstract || ""]));
+  }
+
+  function readSummaryCache() {
+    const raw = store?.get(store.keys.translationSummaries);
+    if (!raw) return { version: 1, items: [] };
+    try {
+      const value = JSON.parse(raw);
+      if (value?.version !== 1 || !Array.isArray(value.items)) return null;
+      return {
+        version: 1,
+        items: value.items.filter((item) => item && typeof item.paper_id === "string" &&
+          /^[0-9a-f]{64}$/i.test(item.source_digest) && typeof item.title === "string" &&
+          typeof item.abstract === "string" && typeof item.created_at === "string"),
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  async function getSummaryTranslation(paper) {
+    if (!paper?.id || !paper.title) return null;
+    let sourceDigest;
+    try { sourceDigest = await summaryFingerprint(paper); }
+    catch { return null; }
+    const memoryKey = `${paper.id}:${sourceDigest}`;
+    if (summaryMemory.has(memoryKey)) return summaryMemory.get(memoryKey);
+    const cache = readSummaryCache();
+    if (!cache) return null;
+    const entry = cache.items.find((item) => item.paper_id === paper.id && item.source_digest === sourceDigest);
+    if (!entry) return null;
+    summaryMemory.set(memoryKey, entry);
+    return entry;
+  }
+
+  function saveSummaryTranslation(paper, sourceDigest, result) {
+    const entry = {
+      paper_id: paper.id,
+      source_digest: sourceDigest,
+      title: String(result.title || ""),
+      abstract: String(result.abstract || ""),
+      usage: result.usage || null,
+      quality_checks: Array.isArray(result.quality_checks) ? result.quality_checks : [],
+      review_note: `自动完整性检查${result.quality_checks?.length ? "已通过" : "结果已返回"}；语义忠实度需对照原文审阅。${usageText(result.usage)}`,
+      created_at: new Date().toISOString(),
+    };
+    summaryMemory.set(`${paper.id}:${sourceDigest}`, entry);
+    const cache = readSummaryCache();
+    if (!cache || !store) return { ...entry, persisted: false };
+    cache.items = cache.items.filter((item) => item.paper_id !== paper.id);
+    cache.items.unshift(entry);
+    cache.items = cache.items.slice(0, 80);
+    const persisted = store.set(store.keys.translationSummaries, JSON.stringify(cache));
+    return { ...entry, persisted };
+  }
+
+  function summaryCacheCount() {
+    return Math.max(readSummaryCache()?.items.length || 0, summaryMemory.size);
+  }
+
+  function clearSummaryTranslations() {
+    summaryMemory.clear();
+    return store?.set(store.keys.translationSummaries, JSON.stringify({ version: 1, items: [] })) ?? false;
+  }
+
+  function readTaskReferenceStore() {
+    const raw = store?.get(store.keys.translationTaskRefs);
+    if (!raw) return { version: 1, clients: {} };
+    try {
+      const value = JSON.parse(raw);
+      if (value?.version !== 1 || !value.clients || typeof value.clients !== "object" || Array.isArray(value.clients)) return null;
+      const clients = {};
+      for (const [scope, refs] of Object.entries(value.clients)) {
+        if (!Array.isArray(refs)) continue;
+        clients[scope] = refs.filter((ref) => ref && typeof ref.id === "string" &&
+          typeof ref.paper_id === "string" && typeof ref.created_at === "string");
+      }
+      return { version: 1, clients };
+    } catch {
+      return null;
+    }
+  }
+
+  async function scopeForConnection(connection) {
+    return digest(JSON.stringify([connection.base, connection.clientId]));
+  }
+
+  function taskReaderPaperId(task) {
+    return task?.source?.type === "paper"
+      ? task.source.paper_id
+      : task?._reader_context_paper_id || taskReferences.find((ref) => ref.id === task?.id)?.paper_id || "";
+  }
+
+  function taskBelongsToPaper(task, paper) {
+    if (!paper?.id || taskReaderPaperId(task) !== paper.id) return false;
+    const source = task.source || {};
+    if (source.type === "paper") {
+      if (source.manifest_sha256 && frontendVersion?.manifest_sha256 &&
+          source.manifest_sha256 !== frontendVersion.manifest_sha256) return false;
+      if (source.title && cleanLatex(source.title) !== cleanLatex(paper.title)) return false;
+      if (source.venue && source.venue !== paper.venue) return false;
+      if (source.year && Number(source.year) !== Number(paper.year)) return false;
+      return true;
+    }
+    const reference = taskReferences.find((item) => item.id === task.id);
+    return !reference?.paper_title || cleanLatex(reference.paper_title) === cleanLatex(paper.title);
+  }
+
+  function applyTaskReference(task) {
+    if (task?.source?.type !== "paper") {
+      const ref = taskReferences.find((item) => item.id === task?.id);
+      if (ref) {
+        task._reader_context_paper_id = ref.paper_id;
+        task._reader_context_title = ref.paper_title || "";
+      }
+    }
+    return task;
+  }
+
+  async function saveTaskReference(task, connection, paperContext = null) {
+    const paperId = task?.source?.type === "paper"
+      ? task.source.paper_id
+      : paperContext?.id || task?._reader_context_paper_id || "";
+    if (!paperId || !task?.id || !store) return;
+    const scope = await scopeForConnection(connection);
+    const value = readTaskReferenceStore();
+    if (!value) return;
+    const references = value.clients[scope] || [];
+    const sourceType = task.source?.type || "upload";
+    const reference = {
+      id: task.id,
+      paper_id: paperId,
+      paper_title: sourceType === "paper"
+        ? String(task.source?.title || "")
+        : String(paperContext?.title || task._reader_context_title || ""),
+      source_type: sourceType,
+      created_at: task.created_at || new Date().toISOString(),
+    };
+    value.clients[scope] = [reference, ...references.filter((item) => item.id !== task.id)].slice(0, 100);
+    if (taskReferenceScope === scope) taskReferences = value.clients[scope];
+    store.set(store.keys.translationTaskRefs, JSON.stringify(value));
+  }
+
+  async function forgetTaskReference(id, connection = connectionSnapshot()) {
+    if (!connection || !store) return;
+    const scope = await scopeForConnection(connection);
+    const value = readTaskReferenceStore();
+    if (!value?.clients[scope]) return;
+    value.clients[scope] = value.clients[scope].filter((ref) => ref.id !== id);
+    if (taskReferenceScope === scope) taskReferences = value.clients[scope];
+    store.set(store.keys.translationTaskRefs, JSON.stringify(value));
+  }
+
+  function renderReaderTasks(paper = readerPaper) {
+    if (!paper?.id) return;
+    const html = [...tasks.values()]
+      .filter((task) => taskBelongsToPaper(task, paper))
+      .sort((a, b) => String(b.updated_at || b.created_at).localeCompare(String(a.updated_at || a.created_at)))
+      .map(renderTask)
+      .join("");
+    document.dispatchEvent(new CustomEvent("acp:translation-tasks-updated", {
+      detail: { paperId: paper.id, html },
+    }));
+  }
+
   function paperSourceMessage() {
     const radio = $("#translation-source-paper");
     const message = $("#translation-paper-source");
@@ -246,36 +422,57 @@ export function createTranslation() {
       openDialog(dialog, origin || document.activeElement);
       return;
     }
-    if (activePaper?.id !== nextPaper?.id) paperGeneration++;
     activePaper = nextPaper;
-    $("#translation-text-section").hidden = !activePaper;
-    context.textContent = activePaper ? cleanLatex(activePaper.title) : "上传 PDF 或从当前论文开始";
+    context.textContent = activePaper
+      ? [cleanLatex(activePaper.title), activePaper.venue, activePaper.year].filter(Boolean).join(" · ")
+      : "上传 PDF 或从当前论文开始";
     paperSourceMessage();
     $("#translation-source-paper").checked = Boolean(activePaper?.pdf_url && !$("#translation-source-paper").disabled);
     $("#translation-source-upload").checked = !$("#translation-source-paper").checked;
     $("#translation-source-upload").disabled = false;
     $("#translation-file").disabled = !$("#translation-source-upload").checked;
-    $("#translate-text").disabled = !activePaper?.title || textBusy;
-    $("#translation-text-output").hidden = true;
-    $("#translation-source-title").innerHTML = "";
-    $("#translation-source-abstract").innerHTML = "";
-    $("#translation-text-title").innerHTML = "";
-    $("#translation-text-abstract").innerHTML = "";
-    $("#translation-text-usage").textContent = "";
-    if (textBusy) status($("#provider-status"), "上一论文的摘要翻译仍在处理；完成后可继续。", "");
     $("#translation-task-error").hidden = true;
     $("#translation-page-fields").hidden = !$("#translation-page-range").checked;
     openDialog(dialog, origin || document.activeElement);
     if (connected) refreshRecentTasks();
   }
 
+  function artifactFilename(task, kind) {
+    const source = task.source || {};
+    const title = cleanLatex(source.title || String(source.file_name || "uploaded-paper").replace(/\.pdf$/i, ""));
+    const scope = task.requested_page_range
+      ? `pp-${task.requested_page_range.start}-${task.requested_page_range.end}`
+      : "full";
+    const prefix = [source.venue, source.year, title]
+      .filter(Boolean)
+      .join("_")
+      .normalize("NFKC")
+      .replace(/[<>:"/\\|?*\u0000-\u001f]/g, "-")
+      .replace(/\s+/g, "_")
+      .replace(/_+/g, "_")
+      .replace(/[. ]+$/g, "")
+      .slice(0, 112) || "translated-paper";
+    return `${prefix}_${scope}_${String(task.id || "").slice(0, 8)}_${kind}.pdf`;
+  }
+
   function renderTask(task) {
     const percent = Math.max(0, Math.min(100, Number(task.progress?.percent || 0)));
-    const sourceName = task.source?.paper_id || task.source?.file_name || "上传的 PDF";
+    const source = task.source || {};
+    const sourceName = cleanLatex(source.title || String(source.file_name || "上传的 PDF").replace(/\.pdf$/i, ""));
     const range = task.requested_page_range
       ? `第 ${task.requested_page_range.start}–${task.requested_page_range.end} 页`
       : "全文";
     const updated = task.updated_at ? new Date(task.updated_at).toLocaleString() : "";
+    const expires = task.expires_at ? new Date(task.expires_at).toLocaleString() : "";
+    const venueYear = [source.venue, source.year].filter(Boolean).join(" · ");
+    const sourceType = source.type === "paper" ? "论文库 PDF" : "上传 PDF";
+    const readerContext = source.type !== "paper" && task._reader_context_title
+      ? ` · 阅读上下文「${escapeHTML(task._reader_context_title)}」`
+      : "";
+    const sourceHref = safeHref(source.landing_page || "");
+    const sourceLink = sourceHref
+      ? `<a href="${escapeHTML(sourceHref)}" target="_blank" rel="noopener noreferrer">原论文来源</a>`
+      : "";
     const error = task.error
       ? `<p class="notice error">${escapeHTML(task.error.code)}：${escapeHTML(task.error.message)}</p>`
       : "";
@@ -296,16 +493,18 @@ export function createTranslation() {
       for (const output of task.outputs || []) {
         actions.push(`<button class="btn" type="button" data-task-download="${escapeHTML(task.id)}" data-kind="${escapeHTML(output)}">下载${output === "bilingual" ? "双语" : "中文"} PDF</button>`);
       }
-      actions.push(`<p class="muted">${task.pdf_validation_status === "passed" ? "PDF 结构与请求页数检查通过。" : "PDF 自动检查未通过。"} 语义忠实度尚未验证，请对照原文审阅。</p>`);
+      actions.push(`<p class="muted translation-task-quality">${task.pdf_validation_status === "passed" ? "PDF 结构与页数检查通过。" : "PDF 自动检查未通过。"} 语义忠实度尚未验证；请对照原文审阅。</p>`);
     }
     if (!["queued", "running"].includes(task.status)) {
       actions.push(`<button class="btn quiet" type="button" data-task-delete="${escapeHTML(task.id)}">删除任务文件</button>`);
     }
     return `<article class="translation-task" data-task="${escapeHTML(task.id)}">
       <div class="translation-heading"><h4>${escapeHTML(sourceName)} · ${escapeHTML(range)}</h4><span>${escapeHTML(taskLabel(task.status))}</span></div>
+      <p class="muted translation-task-source">${escapeHTML(sourceType)}${venueYear ? ` · ${escapeHTML(venueYear)}` : ""}${readerContext}${sourceLink ? ` · ${sourceLink}` : ""}</p>
       <div class="translation-task-progress" role="progressbar" aria-label="翻译进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${percent.toFixed(0)}"><span style="width:${percent}%"></span></div>
-      <p class="muted">${escapeHTML(progress)}${updated ? ` · ${escapeHTML(updated)}` : ""}</p>
-      <p class="muted">${escapeHTML(usage)}</p>${error}
+      ${["queued", "running"].includes(task.status) ? `<p class="muted">${escapeHTML(progress)}${updated ? ` · 更新于 ${escapeHTML(updated)}` : ""}</p>` : ""}
+      ${expires ? `<p class="muted">文件保留至 ${escapeHTML(expires)}。</p>` : ""}
+      <details class="translation-task-usage"><summary>用量与质量记录</summary><p class="muted">${escapeHTML(usage)}${updated ? ` · 更新于 ${escapeHTML(updated)}` : ""}</p><p class="muted">源文件 SHA-256：${escapeHTML(task.source_sha256 || "未提供")}</p></details>${error}
       <div class="translation-task-actions">${actions.join("")}</div>
     </article>`;
   }
@@ -318,27 +517,84 @@ export function createTranslation() {
     taskSection.hidden = recent.length === 0;
   }
 
-  function storeTask(task, connection) {
+  async function storeTask(task, connection, paperContext = null) {
     if (!isCurrentConnection(connection) || !task?.id) return;
+    applyTaskReference(task);
+    if (paperContext && task.source?.type !== "paper") {
+      task._reader_context_paper_id = paperContext.id;
+      task._reader_context_title = cleanLatex(paperContext.title || "");
+    }
     tasks.set(task.id, task);
+    await saveTaskReference(task, connection, paperContext);
+    if (!isCurrentConnection(connection)) return;
     renderTasks();
+    renderReaderTasks();
     if (["queued", "running"].includes(task.status)) pollTask(task.id, connection);
   }
 
   async function refreshRecentTasks(connection = connectionSnapshot()) {
     if (!isCurrentConnection(connection)) return;
+    if (recentTasksInFlight) return recentTasksInFlight;
+    if (Date.now() - lastRecentTasksAt < 2500) return;
+    recentTasksInFlight = (async () => {
     try {
       const recent = await requestService(connection, "/v1/translations?limit=20");
       if (!isCurrentConnection(connection)) return;
-      for (const task of recent || []) tasks.set(task.id, task);
+      for (const task of recent || []) {
+        applyTaskReference(task);
+        tasks.set(task.id, task);
+        if (task.source?.type === "paper") void saveTaskReference(task, connection);
+      }
+      lastRecentTasksAt = Date.now();
       renderTasks();
+      renderReaderTasks();
       for (const task of recent || []) {
         if (["queued", "running"].includes(task.status)) pollTask(task.id, connection);
       }
     } catch (error) {
       if (!isCurrentConnection(connection)) return;
       status(servicesStatus, errorMessage(error), "error");
+    } finally {
+      recentTasksInFlight = null;
     }
+    })();
+    return recentTasksInFlight;
+  }
+
+  async function loadPaperTaskReferences(paper, connection = connectionSnapshot()) {
+    if (!paper?.id || !isCurrentConnection(connection)) return;
+    const scope = await scopeForConnection(connection);
+    if (scope !== taskReferenceScope) {
+      taskReferenceScope = scope;
+      taskReferences = readTaskReferenceStore()?.clients[scope] || [];
+    }
+    const references = taskReferences.filter((reference) => reference.paper_id === paper.id).slice(0, 20);
+    for (const reference of references) {
+      if (!isCurrentConnection(connection)) return;
+      const existing = tasks.get(reference.id);
+      if (existing) {
+        applyTaskReference(existing);
+        continue;
+      }
+      try {
+        const task = await requestService(connection, `/v1/translations/${encodeURIComponent(reference.id)}`);
+        if (!isCurrentConnection(connection)) return;
+        task._reader_context_paper_id = reference.paper_id;
+        task._reader_context_title = reference.paper_title || "";
+        applyTaskReference(task);
+        tasks.set(task.id, task);
+        renderTasks();
+        if (["queued", "running"].includes(task.status)) pollTask(task.id, connection);
+      } catch (error) {
+        if (!isCurrentConnection(connection)) return;
+        if (error instanceof ApiError && [404, 410].includes(error.status)) {
+          void forgetTaskReference(reference.id, connection);
+        } else {
+          status(servicesStatus, errorMessage(error), "error");
+        }
+      }
+    }
+    renderReaderTasks(paper);
   }
 
   function errorMessage(error) {
@@ -372,14 +628,16 @@ export function createTranslation() {
     let waitMs = 1000;
     let failures = 0;
     try {
-      while (isCurrentConnection(connection) && dialog.open) {
+      while (isCurrentConnection(connection) && document.visibilityState !== "hidden") {
         await delay(waitMs);
-        if (!isCurrentConnection(connection) || !dialog.open) break;
+        if (!isCurrentConnection(connection) || document.visibilityState === "hidden") break;
         try {
           const task = await requestService(connection, `/v1/translations/${encodeURIComponent(id)}`);
           if (!isCurrentConnection(connection)) break;
+          applyTaskReference(task);
           tasks.set(id, task);
           renderTasks();
+          renderReaderTasks();
           failures = 0;
           if (!["queued", "running"].includes(task.status)) break;
           waitMs = 1500;
@@ -392,6 +650,7 @@ export function createTranslation() {
               task._reconnect_needed = true;
               tasks.set(id, task);
               renderTasks();
+              renderReaderTasks();
             }
             status(servicesStatus, "任务仍在服务端运行；连接恢复后可刷新进度。", "error");
             break;
@@ -441,6 +700,9 @@ export function createTranslation() {
       capabilities = nextCapabilities;
       connected = true;
       workbench.hidden = false;
+      lastRecentTasksAt = 0;
+      taskReferenceScope = await scopeForConnection(connectionSnapshot());
+      taskReferences = readTaskReferenceStore()?.clients[taskReferenceScope] || [];
       $("#translation-file").disabled = !$("#translation-source-upload").checked;
       urlField.disabled = true;
       tokenField.disabled = true;
@@ -462,6 +724,7 @@ export function createTranslation() {
       }
       paperSourceMessage();
       await refreshRecentTasks();
+      if (readerPaper) await loadPaperTaskReferences(readerPaper, connectionSnapshot());
     } catch (error) {
       if (generation !== connectionGeneration) return;
       connected = false;
@@ -488,7 +751,7 @@ export function createTranslation() {
 
   function disconnect() {
     const hasPendingSubmission = Boolean(pendingSubmission);
-    const modelRequestWasPending = textBusy;
+    const modelRequestWasPending = pendingSummaryTranslations.size > 0;
     connectionGeneration++;
     connectionController?.abort();
     connectionController = null;
@@ -523,8 +786,12 @@ export function createTranslation() {
     disconnectButton.hidden = true;
     servicesDetails.open = true;
     servicesSummary.textContent = "连接自部署服务";
+    taskReferenceScope = "";
+    taskReferences = [];
+    lastRecentTasksAt = 0;
     tasks.clear();
     renderTasks();
+    renderReaderTasks();
     const note = hasPendingSubmission
       ? "未确认任务仍绑定原 Services 地址；重连原服务后可用同一请求标识重试。"
       : modelRequestWasPending
@@ -558,54 +825,76 @@ export function createTranslation() {
     }
   }
 
-  async function translateText() {
-    const button = $("#translate-text");
-    const indicator = $("#provider-status");
-    const connection = connectionSnapshot();
-    if (!connection || !activePaper || textBusy) return;
-    if (!$("#translation-text-rights").checked) {
-      status(indicator, "请先确认你有权提交标题与摘要。", "error");
+  function summaryState(paper, message, { busy = false, error = false } = {}) {
+    document.dispatchEvent(new CustomEvent("acp:translation-summary-state", {
+      detail: { paperId: paper.id, message, busy, error },
+    }));
+  }
+
+  async function translateText(paper, origin) {
+    if (!paper?.id || !paper.title) return;
+    if (!connected) {
+      summaryState(paper, "先连接你管理的翻译服务并配置模型，再回到这里开始翻译。", { error: true });
+      open(paper, origin);
       return;
     }
-    const paper = activePaper;
-    const requestGeneration = ++textRequestGeneration;
-    const requestPaperGeneration = paperGeneration;
-    textBusy = true;
-    button.disabled = true;
-    status(indicator, "正在翻译标题与摘要…");
-    try {
-      const result = await requestService(connection, "/v1/translations/text", {
-        method: "POST",
-        body: {
-          provider: providerSettings(),
-          title: paper.title,
-          abstract: paper.abstract || "",
-          target_language: "zh-CN",
-          rights_confirmed: true,
-        },
-        timeout: null,
-      });
-      if (!isCurrentConnection(connection) || requestPaperGeneration !== paperGeneration) return;
-      $("#translation-source-title").innerHTML = renderRichText(paper.title, "", false);
-      $("#translation-source-abstract").innerHTML = renderRichText(paper.abstract || "", "", false);
-      $("#translation-text-title").innerHTML = renderRichText(result.title, "", false);
-      $("#translation-text-abstract").innerHTML = renderRichText(result.abstract, "", false);
-      $("#translation-text-usage").textContent = `自动完整性检查通过；语义忠实度需人工核对。${usageText(result.usage)}`;
-      $("#translation-text-output").hidden = false;
-      modelSettings.open = false;
-      status(indicator, "标题与摘要已翻译。", "success");
-    } catch (error) {
-      if (!isCurrentConnection(connection) || requestPaperGeneration !== paperGeneration) return;
-      status(indicator, modelRequestErrorMessage(error), "error");
-    } finally {
-      if (requestGeneration === textRequestGeneration) {
-        textBusy = false;
-        button.disabled = !activePaper?.title;
-        if (isCurrentConnection(connection) && requestPaperGeneration !== paperGeneration) {
-          status(indicator, "上一论文请求已结束；可翻译当前论文。", "");
-        }
-      }
+    let provider;
+    try { provider = providerSettings(); }
+    catch (error) {
+      open(paper, origin);
+      modelSettings.open = true;
+      status($("#provider-status"), error.message, "error");
+      summaryState(paper, "请完成模型设置，再回到这里开始翻译。", { error: true });
+      return;
     }
+    const connection = connectionSnapshot();
+    if (!connection) return;
+    let sourceDigest;
+    try { sourceDigest = await summaryFingerprint(paper); }
+    catch {
+      summaryState(paper, "当前浏览器无法计算论文内容指纹，未发送翻译请求。", { error: true });
+      return;
+    }
+    const requestKey = `${paper.id}:${sourceDigest}`;
+    if (pendingSummaryTranslations.has(requestKey)) {
+      summaryState(paper, "此论文的标题与摘要正在翻译；不会重复发送请求。", { busy: true });
+      await pendingSummaryTranslations.get(requestKey);
+      return;
+    }
+    summaryState(paper, "正在翻译标题与摘要…", { busy: true });
+    const operation = (async () => {
+      try {
+        const result = await requestService(connection, "/v1/translations/text", {
+          method: "POST",
+          body: {
+            provider,
+            title: paper.title,
+            abstract: paper.abstract || "",
+            target_language: "zh-CN",
+            rights_confirmed: true,
+          },
+          timeout: null,
+        });
+        if (!isCurrentConnection(connection)) return;
+        const entry = saveSummaryTranslation(paper, sourceDigest, result);
+        document.dispatchEvent(new CustomEvent("acp:summary-translation-ready", {
+          detail: { paperId: paper.id, translation: entry },
+        }));
+        modelSettings.open = false;
+        summaryState(
+          paper,
+          entry.persisted
+            ? `译文已保存到本机。${entry.review_note}`
+            : `译文仅保留在当前页面；本机存储不可用。${entry.review_note}`,
+        );
+      } catch (error) {
+        if (!isCurrentConnection(connection)) return;
+        summaryState(paper, modelRequestErrorMessage(error), { error: true });
+      }
+    })();
+    pendingSummaryTranslations.set(requestKey, operation);
+    try { await operation; }
+    finally { pendingSummaryTranslations.delete(requestKey); }
   }
 
   async function uploadSelectedFile(file, connection, submission) {
@@ -645,7 +934,8 @@ export function createTranslation() {
     if (!isCurrentConnection(connection)) throw new NetworkFailure("Services 连接已断开。");
     uploadId = result.upload_id;
     uploadFingerprint = fingerprint;
-    status($("#translation-upload-state"), `已上传 · ${result.bytes.toLocaleString("en-US")} bytes · 24 小时后过期。`);
+    const uploadExpiry = result.expires_at ? new Date(result.expires_at).toLocaleString() : "服务配置的保留期结束后过期";
+    status($("#translation-upload-state"), `已上传 · ${result.bytes.toLocaleString("en-US")} bytes · 保留至 ${uploadExpiry}。`);
     $("#translation-upload-delete").hidden = false;
     return uploadId;
   }
@@ -744,12 +1034,14 @@ export function createTranslation() {
       });
       if (!isCurrentConnection(connection)) return;
       if (pendingSubmission === value) pendingSubmission = null;
-      storeTask(task, connection);
+      await storeTask(task, connection, value.paper);
+      modelSettings.open = false;
       status(
         indicator,
-        "任务已提交；可安全关闭此窗口，服务会继续运行。",
+        "任务已提交；你可以继续阅读，Services 会在后台处理。",
         "success",
       );
+      if (value.paper && dialog.open) dialog.close();
     } catch (error) {
       if (!isCurrentConnection(connection)) return;
       const uploadInProgress = error instanceof ApiError && error.code === "UPLOAD_IN_PROGRESS";
@@ -800,7 +1092,7 @@ export function createTranslation() {
     const connection = connectionSnapshot();
     if (!task || !connection) return;
     try {
-      storeTask(await requestService(connection, `/v1/translations/${encodeURIComponent(id)}/cancel`, {
+      await storeTask(await requestService(connection, `/v1/translations/${encodeURIComponent(id)}/cancel`, {
         method: "POST",
       }), connection);
     } catch (error) {
@@ -818,7 +1110,9 @@ export function createTranslation() {
       });
       if (!isCurrentConnection(connection)) return;
       tasks.delete(id);
+      await forgetTaskReference(id, connection);
       renderTasks();
+      renderReaderTasks();
     } catch (error) {
       if (!isCurrentConnection(connection)) return;
       status(servicesStatus, errorMessage(error), "error");
@@ -846,7 +1140,7 @@ export function createTranslation() {
       }
       const link = document.createElement("a");
       link.href = objectURL;
-      link.download = `translation_${id.slice(0, 8)}_${kind}.pdf`;
+      link.download = artifactFilename(tasks.get(id) || {}, kind);
       document.body.append(link);
       link.click();
       link.remove();
@@ -857,11 +1151,13 @@ export function createTranslation() {
     }
   }
 
-  taskList.addEventListener("click", (event) => {
-    const cancel = event.target.closest("[data-task-cancel]");
-    const refresh = event.target.closest("[data-task-refresh]");
-    const download = event.target.closest("[data-task-download]");
-    const remove = event.target.closest("[data-task-delete]");
+  document.addEventListener("click", (event) => {
+    const target = event.target instanceof Element ? event.target : null;
+    if (!target) return;
+    const cancel = target.closest("[data-task-cancel]");
+    const refresh = target.closest("[data-task-refresh]");
+    const download = target.closest("[data-task-download]");
+    const remove = target.closest("[data-task-delete]");
     if (cancel) cancelTask(cancel.dataset.taskCancel);
     else if (refresh) pollTask(refresh.dataset.taskRefresh);
     else if (download) downloadTask(download.dataset.taskDownload, download.dataset.kind);
@@ -893,8 +1189,19 @@ export function createTranslation() {
   }
   $("#services-disconnect").addEventListener("click", disconnect);
   $("#provider-check").addEventListener("click", checkProvider);
-  $("#translate-text").addEventListener("click", translateText);
   $("#translation-submit").addEventListener("click", submitTask);
+  $("#settings-clear-translations").addEventListener("click", () => {
+    const persisted = clearSummaryTranslations();
+    if (readerPaper) {
+      document.dispatchEvent(new CustomEvent("acp:summary-translation-ready", {
+        detail: { paperId: readerPaper.id, translation: null },
+      }));
+    }
+    $("#translation-cache-status").textContent = persisted
+      ? "本机摘要译文已清除。"
+      : "已清除当前页面中的译文；浏览器存储不可写，刷新后旧缓存可能恢复。";
+    announce(persisted ? "已清除本机摘要译文" : "本机存储不可写，已清除当前页面译文", persisted ? "" : "error");
+  });
   $("#services-url").addEventListener("change", () => { if (connected) disconnect(); });
   $("#translation-upload-delete").addEventListener("click", async () => {
     const connection = connectionSnapshot();
@@ -920,6 +1227,20 @@ export function createTranslation() {
     if (connected) refreshRecentTasks();
   });
   document.addEventListener("acp:translate-open", (event) => open(event.detail?.paper, event.detail?.origin));
+  document.addEventListener("acp:translate-summary", (event) => {
+    void translateText(event.detail?.paper, event.detail?.origin);
+  });
+  document.addEventListener("acp:reader-paper-rendered", (event) => {
+    readerPaper = event.detail?.paper || null;
+    renderReaderTasks(readerPaper);
+    const connection = connectionSnapshot();
+    if (!connection || !readerPaper) return;
+    const paper = readerPaper;
+    void (async () => {
+      await refreshRecentTasks(connection);
+      await loadPaperTaskReferences(paper, connection);
+    })();
+  });
   window.addEventListener("pagehide", () => {
     connectionController?.abort();
     connectionController = null;
@@ -934,5 +1255,10 @@ export function createTranslation() {
   });
 
   renderTasks();
-  return Object.freeze({ open });
+  return Object.freeze({
+    open,
+    getSummaryTranslation,
+    summaryCacheCount,
+    clearSummaryTranslations,
+  });
 }

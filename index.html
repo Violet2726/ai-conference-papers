@@ -245,7 +245,7 @@ try {
 
 <dialog id="translation-dialog" class="dialog translation-dialog" aria-labelledby="translation-title">
   <div class="dialog-bar">
-    <div><h2 id="translation-title">论文翻译</h2><p class="muted" id="translation-paper-context"></p></div>
+    <div><h2 id="translation-title">PDF 翻译</h2><p class="muted" id="translation-paper-context"></p></div>
     <button class="icon-btn" type="button" data-close aria-label="关闭论文翻译"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#close"/></svg></button>
   </div>
   <div class="dialog-content translation-content">
@@ -256,20 +256,20 @@ try {
       </div>
       <details id="services-connection-details" class="translation-advanced" open>
         <summary id="services-connection-summary">连接自部署服务</summary>
-        <p class="muted">服务令牌和模型 API Key 只保存在当前标签页内存中。</p>
+        <p class="muted">首次使用：在自己的电脑或可信实验室部署 Services，再填写服务地址与客户端令牌；连接后配置模型和 API Key。<a href="https://github.com/Violet2726/ai-conference-papers/blob/services/README.md" target="_blank" rel="noopener noreferrer">部署步骤</a></p>
         <div class="translation-grid">
           <label class="stack-field">服务地址<input id="services-url" type="url" value="http://localhost:8000" autocomplete="url" spellcheck="false"></label>
           <label class="stack-field">服务令牌<input id="services-token" type="password" autocomplete="off" spellcheck="false"></label>
         </div>
         <button id="services-connect" class="btn primary" type="button">连接服务</button>
-        <p id="services-help" class="muted">本机默认使用 localhost:8000。远程服务需要 HTTPS，并允许此网站访问。</p>
+        <p id="services-help" class="muted">本机默认使用 localhost:8000。远程服务必须使用 HTTPS，并允许此网站访问。客户端令牌只发送到你填写的 Services；模型 API Key 只保存在当前标签页内存中，Services 不会保存。</p>
       </details>
     </section>
 
     <div id="translation-workbench" hidden>
       <section class="translation-section" aria-labelledby="model-settings-title">
         <div class="translation-heading">
-          <div><h3 id="model-settings-title">模型</h3><p class="muted">API Key 只在当前标签页内存中使用；Services 不会保存。</p></div>
+          <div><h3 id="model-settings-title">模型</h3><p class="muted">API Key 只在当前标签页内存中使用；Services 不会保存。请求由 Services 发往你配置的模型服务，可能产生费用。</p></div>
           <p id="provider-status" role="status" aria-live="polite"></p>
         </div>
         <details id="model-settings-details" class="translation-advanced" open>
@@ -300,29 +300,8 @@ try {
         </details>
       </section>
 
-      <section id="translation-text-section" class="translation-section" aria-labelledby="translate-text-title">
-        <div class="translation-heading"><div><h3 id="translate-text-title">标题与摘要</h3><p class="muted">先用一小段确认术语和表达；结果仍需对照原文审阅。</p></div></div>
-        <label class="checkbox"><input id="translation-text-rights" type="checkbox"> 我有权将此论文标题和摘要提交翻译。</label>
-        <button id="translate-text" class="btn primary" type="button">翻译标题与摘要</button>
-        <div id="translation-text-output" class="translation-output" hidden>
-          <div class="translation-pair">
-            <section aria-labelledby="translation-source-heading">
-              <h4 id="translation-source-heading">原文</h4>
-              <p id="translation-source-title" class="translation-pair-title"></p>
-              <p id="translation-source-abstract"></p>
-            </section>
-            <section aria-labelledby="translation-result-heading">
-              <h4 id="translation-result-heading">译文</h4>
-              <p id="translation-text-title" class="translation-pair-title"></p>
-              <p id="translation-text-abstract"></p>
-            </section>
-          </div>
-          <p class="muted" id="translation-text-usage"></p>
-        </div>
-      </section>
-
       <section class="translation-section" aria-labelledby="translate-pdf-title">
-        <div class="translation-heading"><div><h3 id="translate-pdf-title">试译或全文翻译 PDF</h3><p class="muted">试译只处理所选页；全文任务从这份原始 PDF 重新开始。</p></div></div>
+        <div class="translation-heading"><div><h3 id="translate-pdf-title">页范围试译与全文翻译</h3><p class="muted">先试译所选页；需要继续时，再从原始 PDF 开始全文翻译。</p></div></div>
         <fieldset class="translation-source">
           <legend>论文来源</legend>
           <label class="checkbox"><input id="translation-source-paper" type="radio" name="translation-source" value="paper" checked> 当前论文</label>
@@ -345,13 +324,13 @@ try {
           <label class="checkbox"><input id="translation-output-bilingual" type="checkbox" checked> 双语 PDF（保留原文）</label>
           <label class="checkbox"><input id="translation-output-monolingual" type="checkbox" checked> 中文 PDF</label>
         </fieldset>
-        <label class="checkbox translation-rights"><input id="translation-rights" type="checkbox"> 我有权把这份论文 PDF 发送到已连接的服务处理。</label>
+        <label class="checkbox translation-rights"><input id="translation-rights" type="checkbox"> 我有权把这份论文 PDF 发送到已连接的 Services 和所选模型服务处理。</label>
         <p id="translation-task-error" class="notice error" role="alert" hidden></p>
         <div class="row"><button id="translation-submit" class="btn primary" type="button">开始全文翻译</button><span id="translation-submit-status" role="status" aria-live="polite"></span></div>
       </section>
 
       <section id="translation-tasks-section" class="translation-section" aria-labelledby="translation-tasks-title" hidden>
-        <div class="translation-heading"><div><h3 id="translation-tasks-title">翻译任务</h3><p class="muted">任务会在 Services 中继续运行；可在此恢复进度、取消或下载。</p></div></div>
+        <div class="translation-heading"><div><h3 id="translation-tasks-title">最近任务</h3><p class="muted">任务由所连接的 Services 运行；离开此窗口不会中断。产物到期前可从论文阅读页找回。</p></div></div>
         <div id="translation-tasks" class="translation-tasks" aria-live="polite"></div>
       </section>
     </div>
@@ -394,7 +373,8 @@ try {
     </div></fieldset>
     <label class="stack-field reader-size">摘要字号<select id="reader-size"><option value="normal">标准</option><option value="large">大字</option></select></label>
     <section class="settings-section"><h3>本机数据与隐私</h3>
-      <p>检索在浏览器中完成。阅读清单、最近和已保存的搜索、外观与上次加载范围保存在当前浏览器。打开原文会前往论文来源网站。</p>
+      <p>检索在浏览器中完成。阅读清单、最近和已保存的搜索、外观与上次加载范围保存在当前浏览器。标题与摘要译文也保存在本机，并按论文 ID 与原文内容关联；服务令牌与模型 API Key 不写入本机存储。PDF 任务与产物保存在你连接的 Services，并按显示的到期时间清理。打开原文会前往论文来源网站。</p>
+      <div class="row"><span class="muted" id="translation-cache-status"></span><button class="btn" id="settings-clear-translations" type="button">清除本机摘要译文</button></div>
       <label class="checkbox"><input type="checkbox" id="remember-range"> 打开时恢复上次加载范围</label>
       <p id="restore-note" class="muted"></p>
       <div class="row"><button id="restore-clear" class="btn" type="button">忘记上次范围</button><button id="settings-clear-recent" class="btn" type="button">清除最近搜索</button></div>

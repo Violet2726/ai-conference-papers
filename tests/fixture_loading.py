@@ -859,6 +859,8 @@ def check_incremental_scope(browser, url):
 
     failed = controlled_context("failure")
     page = failed.new_page()
+    reader_errors = []
+    page.on("pageerror", lambda error: reader_errors.append(f"{error}\n{getattr(error, 'stack', '')}"))
     page.goto(scope_url)
     page.wait_for_function("() => window.__heldShard && successfulSearch?.keys.length === 1 && lastPage.total === 1")
     expect(page.locator("#result-count")).to_have_text("已检索 1/2 届 · 1 篇结果")
@@ -868,14 +870,15 @@ def check_incremental_scope(browser, url):
     page.locator(".citation").nth(1).locator("summary").click()
     page.locator("[data-copy-cite=ris]").focus()
     page.locator("#modal").evaluate("dialog => {dialog.scrollTop = dialog.scrollHeight; const range=document.createRange(); range.selectNodeContents(document.querySelector('.full-abstract')); getSelection().removeAllRanges(); getSelection().addRange(range)}")
-    reader_state = page.evaluate("() => ({scroll:document.querySelector('#modal').scrollTop,selection:getSelection().toString(),focused:document.activeElement.matches('[data-copy-cite=ris]')})")
-    assert reader_state["selection"]
+    reader_state = page.evaluate("() => ({id:readerId,title:document.querySelector('#paper-title')?.textContent,scroll:document.querySelector('#modal').scrollTop,selection:getSelection().toString(),focused:document.activeElement.matches('[data-copy-cite=ris]'),risOpen:document.querySelectorAll('.citation')[1].open})")
+    assert reader_state["selection"] and reader_state["risOpen"], reader_state
     page.evaluate("window.__releaseShard(true)")
     page.wait_for_function("() => !batch && successfulSearch?.keys.length === 1 && failedLoads.has('icml/2025')")
     expect(page.locator("#result-count")).to_contain_text("1 届加载失败")
-    after_failure = page.evaluate("() => ({scroll:document.querySelector('#modal').scrollTop,selection:getSelection().toString(),focused:document.activeElement.matches('[data-copy-cite=ris]'),risOpen:document.querySelectorAll('.citation')[1].open})")
-    assert after_failure["focused"] and after_failure["risOpen"] and after_failure["selection"] == reader_state["selection"]
+    after_failure = page.evaluate("() => ({scroll:document.querySelector('#modal').scrollTop,selection:getSelection().toString(),focused:document.activeElement.matches('[data-copy-cite=ris]'),risOpen:document.querySelectorAll('.citation')[1]?.open})")
+    assert after_failure["focused"] and after_failure["risOpen"] and after_failure["selection"] == reader_state["selection"], (reader_state, after_failure, reader_errors)
     assert after_failure["scroll"] == reader_state["scroll"]
+    assert not reader_errors, reader_errors
     page.keyboard.press("Escape")
     page.wait_for_function("() => !document.querySelector('#modal').open && !batch && failedLoads.has('icml/2025')")
     assert page.locator("#results .card").get_attribute("data-id") == "neurips-2026-fixture0"
@@ -1114,6 +1117,7 @@ def check_narrow_header_no_shift(browser, url):
         page = context.new_page()
         page.goto(url)
         page.evaluate("localStorage.setItem('acp-remember-range-v1','off')")
+        page.wait_for_function("() => manifest && !manifestLoading && !document.querySelector('#start-load')?.disabled")
         page.locator("#start-load").click()
         page.wait_for_function("() => !batch && lastPage.total === 31")
         page.locator("#top-search").fill("recovery")
@@ -1162,6 +1166,7 @@ def check_first_search_header_no_shift(browser, url):
     page = context.new_page()
     page.goto(url)
     page.evaluate("localStorage.setItem('acp-remember-range-v1','off')")
+    page.wait_for_function("() => manifest && !manifestLoading && !document.querySelector('#start-load')?.disabled")
     page.locator("#start-load").click()
     page.wait_for_function("() => !batch && lastPage.total === 31")
     page.locator("#top-search").fill("recovery")

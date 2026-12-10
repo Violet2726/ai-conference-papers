@@ -261,9 +261,8 @@ def check_result_card_roving_tab(browser, url):
     print("PASS result card roving tab")
 
 def check_mobile_compare_latex_labels(browser, url):
-    # The mobile compare view rewrites each field value's label from the
-    # paper title (shortLabels). The raw title still carries LaTeX, so a
-    # plain textContent label used to leak e.g. $\texttt{FEROM}$ verbatim.
+    # The full title appears once in the paper header. Field rows use a short
+    # visible paper number and a clean accessible name; raw LaTeX must not leak.
     # Fixture row 4 is "多智能体 debate with $\\alpha$".
     context = fixture_context(browser, viewport={"width": 390, "height": 844}, has_touch=True)
     route_fixture(context)
@@ -280,11 +279,12 @@ def check_mobile_compare_latex_labels(browser, url):
     expect(page.locator("#compare-modal")).to_be_visible()
     labels = page.locator(".compare-mobile-field strong").evaluate_all("nodes=>nodes.map(n=>n.textContent)")
     assert labels, labels
-    assert all("\\" not in text and "$" not in text for text in labels), labels
-    assert any("α" in text for text in labels), labels
+    assert all(text in {"论文 1", "论文 2"} for text in labels), labels
     aria = page.locator(".compare-mobile-field strong").evaluate_all("nodes=>nodes.map(n=>n.getAttribute('aria-label'))")
     assert all(a and "\\" not in a and "$" not in a for a in aria), aria
     assert any("α" in a for a in aria), aria
+    titles = page.locator(".compare-mobile-title").all_text_contents()
+    assert any("α" in title for title in titles), titles
     drop = page.locator("#compare-body [data-drop]").evaluate_all("nodes=>nodes.map(n=>n.getAttribute('aria-label'))")
     assert drop and all("\\" not in a and "$" not in a for a in drop), drop
     assert any("α" in a for a in drop), drop
@@ -452,9 +452,9 @@ def check_reader_reopen_same_paper_renders(browser, url):
 def check_reader_focus_mode(browser, url):
     # Focus mode is the reader's reading state (adapted from anthropic.com's
     # article "Enter focus mode": chrome leaves, only the text remains).
-    # The toggle hides the metadata line, the action row, every section
-    # after the abstract, and the prev/next navigation; the dialog bar
-    # keeps Close and the toggle. Title, authors and abstract stay. The
+    # The toggle hides metadata, actions, paper sources, citations and
+    # navigation; the dialog bar keeps Close and the toggle. Title, authors,
+    # abstract and a present Chinese abstract stay. The
     # preference persists and is re-applied on the next open.
     context = fixture_context(browser)
     route_fixture(context)
@@ -481,7 +481,8 @@ def check_reader_focus_mode(browser, url):
     expect(page.locator("#reader-context")).to_be_visible()
     sections = page.locator("#modal-body .reader-section")
     assert sections.count() >= 3, sections.count()
-    expect(sections.nth(1)).to_be_visible()
+    expect(page.locator("#paper-links-title").locator("xpath=..")).to_be_visible()
+    expect(page.locator("#reader-abstract-translation")).to_be_hidden()
     # Toggle on: chrome leaves, reading text stays.
     page.locator("#modal-focus").click()
     page.wait_for_function("() => document.querySelector('#modal').dataset.focus === 'true'")
@@ -493,8 +494,11 @@ def check_reader_focus_mode(browser, url):
     expect(page.locator(".full-abstract")).to_be_visible()
     expect(page.locator(".reader-heading .paper-meta")).to_be_hidden()
     expect(page.locator(".reader-heading .reader-actions")).to_be_hidden()
-    for index in range(1, sections.count()):
-        expect(sections.nth(index)).to_be_hidden()
+    for section in sections.all():
+        if section.locator("#abstract-title").count():
+            expect(section).to_be_visible()
+        else:
+            expect(section).to_be_hidden()
     expect(page.locator("#modal-next")).to_be_hidden()
     expect(page.locator("#modal-prev")).to_be_hidden()
     expect(page.locator("#reader-context")).to_be_hidden()
@@ -508,7 +512,7 @@ def check_reader_focus_mode(browser, url):
     page.wait_for_function("() => document.querySelector('#modal').open")
     page.wait_for_function("() => document.querySelector('#modal').dataset.focus === 'true'")
     assert page.locator("#modal-focus").get_attribute("aria-pressed") == "true"
-    expect(sections.nth(1)).to_be_hidden()
+    expect(page.locator("#paper-links-title").locator("xpath=..")).to_be_hidden()
     # Toggle off: the full reader returns.
     page.locator("#modal-focus").click()
     page.wait_for_function("() => !document.querySelector('#modal').dataset.focus")
@@ -516,7 +520,7 @@ def check_reader_focus_mode(browser, url):
     assert page.locator("#modal-focus").get_attribute("aria-label") == "专注阅读"
     expect(page.locator(".reader-heading .paper-meta")).to_be_visible()
     expect(page.locator(".reader-heading .reader-actions")).to_be_visible()
-    expect(sections.nth(1)).to_be_visible()
+    expect(page.locator("#paper-links-title").locator("xpath=..")).to_be_visible()
     expect(page.locator("#modal-next")).to_be_visible()
     assert not page_errors, page_errors
     context.close()
@@ -528,7 +532,7 @@ def check_reader_line_spacing(browser, url):
     # Three levels -- Compact 1.5 / Standard 1.75 / Relaxed 2.0 -- with
     # Standard the shipped value, so the default rendering does not
     # change. The preference overrides only the --leading-abstract token,
-    # which only .full-abstract reads, so card abstracts keep
+    # used by reader/translated abstracts; card abstracts keep
     # --leading-body and their two-line clamp geometry. It persists
     # across reload (pre-paint script) and is re-applied when the
     # settings radio changes. Numeric comparison: the three heights are
@@ -619,7 +623,7 @@ def check_reader_font(browser, url):
     # change. One serif, not Apple Books' whole named list: there is no
     # font-download infrastructure here, and the reading-relevant choice
     # is serif versus sans, not which serif. The preference overrides
-    # only the --reader-font token, which only .full-abstract reads, so
+    # only the --reader-font token, used by reader/translated abstracts, so
     # card abstracts, titles and UI text stay sans. It persists across
     # reload (pre-paint script) and is re-applied when the settings
     # radio changes. The canvas width check proves the serif stack
@@ -844,13 +848,13 @@ def check_mobile_compare_and_shortcuts(browser, url):
     assert page.locator(".compare-mobile-field h3").evaluate_all("nodes=>nodes.map(node=>node.textContent)").count("会议") == 0
     assert page.locator(".compare-mobile-field h3").evaluate_all("nodes=>nodes.map(node=>node.textContent)").count("年份") == 0
     abstract_id = selected[0]["id"]
-    abstract_details = page.locator(".compare-mobile-field").filter(has_text="摘要").locator("details").first
-    abstract_details.locator("summary").click()
-    assert abstract_details.get_attribute("open") is not None
+    abstract = page.locator(f".compare-mobile-abstract[data-paper-id='{abstract_id}']")
+    abstract.locator(".compare-mobile-abstract-toggle").click()
+    assert abstract.locator(".compare-mobile-abstract-toggle").get_attribute("aria-expanded") == "true"
     page.locator("#show-identical").check()
-    assert page.locator(".compare-mobile details[open]").count() == 1
+    assert page.locator(".compare-mobile-abstract-toggle[aria-expanded='true']").count() == 1
     authors = page.locator(".compare-mobile-field").filter(has_text="作者")
-    expect(authors.locator("strong").first).to_contain_text("Multi-Agent Debate")
+    expect(authors.locator("strong").first).to_have_text("论文 1")
     assert "Multi-Agent Debate" in authors.locator("strong").first.get_attribute("aria-label")
     expect(page.locator(".compare-mobile-field").filter(has_text="会议")).to_be_visible()
     expect(page.locator(".compare-mobile-field").filter(has_text="年份")).to_be_visible()
@@ -869,7 +873,7 @@ def check_mobile_compare_and_shortcuts(browser, url):
     removed_id = selected[1]["id"]
     middle.press("Enter")
     page.wait_for_function("(id) => compare.size === 2 && document.activeElement.dataset.drop === id", arg=selected[2]["id"])
-    assert page.locator(f".compare-mobile details[data-paper-id='{abstract_id}'][open]").count() == 1
+    assert page.locator(f".compare-mobile-abstract[data-paper-id='{abstract_id}'] .compare-mobile-abstract-toggle[aria-expanded='true']").count() == 1
     active = page.evaluate("() => ({id:document.activeElement.dataset.drop,name:document.activeElement.getAttribute('aria-label'),visible:!!document.activeElement.getClientRects().length})")
     assert active == {"id":selected[2]["id"],"name":"移出比较："+selected[2]["title"],"visible":True}, active
     page.keyboard.press("Enter")
@@ -1046,7 +1050,7 @@ def check_mobile_translation_upload_entry(browser, url):
     expect(upload_entry).to_be_visible()
     upload_entry.click()
     expect(page.locator("#translation-dialog")).to_be_visible()
-    assert page.locator("#translation-text-section").evaluate("element => element.hidden")
+    assert page.locator("#translation-text-section").count() == 0
     assert not page.locator("#translation-source-upload").is_disabled()
     page.keyboard.press("Escape")
     expect(page.locator("#translation-dialog")).to_be_hidden()

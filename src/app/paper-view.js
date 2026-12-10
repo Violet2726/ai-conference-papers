@@ -3,6 +3,48 @@ import { bibtex, cleanLatex, escapeHTML as esc, highlight, renderRichText, ris }
 import { $, $$, announce, enableLocalScroll, fmt, icon, makeButton, openDialog, plainClick, restoreDialogFocus, scrollToView } from "./ui.js";
 import { displayCategoryValue, externalLink, metadata, sourceLinks } from "./paper-sources.js";
 
+function readerSelectionOffsets(root) {
+  const selection = window.getSelection();
+  if (!selection?.rangeCount || !root || !root.contains(selection.anchorNode) || !root.contains(selection.focusNode)) return null;
+  const range = selection.getRangeAt(0);
+  const start = document.createRange();
+  const end = document.createRange();
+  start.selectNodeContents(root);
+  end.selectNodeContents(root);
+  start.setEnd(range.startContainer, range.startOffset);
+  end.setEnd(range.endContainer, range.endOffset);
+  return { start: start.toString().length, end: end.toString().length };
+}
+
+function readerTextPoint(root, offset) {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  let remaining = offset;
+  let node;
+  let last = null;
+  while ((node = walker.nextNode())) {
+    last = node;
+    const length = node.textContent.length;
+    if (remaining <= length) return [node, remaining];
+    remaining -= length;
+  }
+  return last ? [last, last.textContent.length] : null;
+}
+
+function restoreReaderSelection(root, offsets) {
+  if (!root || !offsets) return;
+  const start = readerTextPoint(root, offsets.start);
+  const end = readerTextPoint(root, offsets.end);
+  if (!start || !end) return;
+  try {
+    const range = document.createRange();
+    range.setStart(start[0], start[1]);
+    range.setEnd(end[0], end[1]);
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+  } catch { /* content may have changed while a paper refresh was in flight */ }
+}
+
 export function createPaperViews({
   corpus, state, getView, getScope, queryState, searchKeys, stateUrl,
   requestSearch, syncFilterControls, syncDocumentTitle, setView,
@@ -12,8 +54,15 @@ export function createPaperViews({
   retryFailedLoads, startBatch, loadManifest, shardLabel, shardForId,
   getReaderFocus, setReaderFocus,
   getReaderPosition, setReaderPosition,
+  getSummaryTranslation,
 }) {
   let rowNumber = 0;
+  const readerUiState = new Map();
+  function saveReaderUiState(id, value) {
+    readerUiState.delete(id);
+    readerUiState.set(id, value);
+    while (readerUiState.size > 100) readerUiState.delete(readerUiState.keys().next().value);
+  }
 function localPaperLink(paper, q = "") {
   return `<a data-detail="${esc(paper.id)}" href="#paper=${encodeURIComponent(paper.id)}">${renderRichText(paper.title, q, false)}</a>`;
 }
@@ -332,41 +381,92 @@ function updateReaderRecoveryNotice() {
   }
   $(".reader-heading", body)?.append(buildReaderRecoveryNotice());
 }
+function renderSummaryTranslation(paper, translation) {
+  if (!readerRenderedPaper || readerRenderedPaper.id !== paper.id) return;
+  const body = $("#modal-body");
+  const title = $("#paper-title-translation", body);
+  const section = $("#reader-abstract-translation", body);
+  const abstract = $("#reader-abstract-translation-text", body);
+  const quality = $("#reader-translation-quality", body);
+  const button = $("[data-translate-summary]", body);
+  if (!translation) {
+    title.textContent = "";
+    title.hidden = true;
+    section.hidden = true;
+    abstract.textContent = "";
+    quality.textContent = "";
+    if (button) button.textContent = "翻译标题与摘要";
+    return;
+  }
+  title.innerHTML = translation.title ? renderRichText(translation.title, "", false) : "";
+  title.hidden = !translation.title;
+  abstract.innerHTML = translation.abstract ? renderRichText(translation.abstract, "", false) : "";
+  quality.textContent = translation.review_note || "机器完整性检查通过；语义忠实度仍需对照原文审阅。";
+  section.hidden = !translation.abstract;
+  if (button) button.textContent = "重新翻译标题与摘要";
+  enableLocalScroll(abstract);
+}
+
 function renderReader({ paper, position, length, previous, next, related }, { focusTitle = true } = {}) {
   updateReaderNavigation({ paper, position, length, previous, next });
   const body = $("#modal-body");
   const dialog = $("#modal");
   const oldFocus = body.contains(document.activeElement) ? document.activeElement : null;
-  const focusKey = oldFocus?.dataset.copyCite ? "[data-copy-cite=\"" + oldFocus.dataset.copyCite + "\"]"
+  const savedUiState = readerUiState.get(paper.id) || {};
+  const focusedSelector = oldFocus?.dataset.copyCite ? "[data-copy-cite=\"" + oldFocus.dataset.copyCite + "\"]"
     : oldFocus?.hasAttribute("data-list") ? "[data-list]"
     : oldFocus?.hasAttribute("data-compare") ? "[data-compare]" : "";
-  const openCitations = $$(".citation", body).map((details) => details.open);
+  const focusKey = focusedSelector ||
+    ([dialog, body, document.body].includes(document.activeElement) ? savedUiState.focusKey || "" : "");
+  const openCitations = Array.isArray(savedUiState.citations)
+    ? savedUiState.citations
+    : $$(".citation", body).map((details) => details.open);
+  const selectionOffsets = readerRenderedPaper?.id === paper.id &&
+    readerRenderedPaper.abstract === paper.abstract
+    ? readerSelectionOffsets($(".full-abstract", body))
+    : null;
   const scrollTop = dialog.scrollTop;
+  const savedPosition = getReaderPosition(paper.id);
   const links = sourceLinks(paper);
+  const additionalLinks = links.slice(1);
   const directoryMayBeStale = [...getFailedLoads().values()].some((failure) => failure.status === 404);
   const relatedLists = [["同会议与轨道", related.venueTrack], ["同作者", related.author], ["同研究方向", related.topic]];
   body.innerHTML = `<header class="reader-heading">
     <h2 id="paper-title" tabindex="-1">${renderRichText(paper.title, "", false)}</h2>
+    <p id="paper-title-translation" class="reader-title-translation" hidden></p>
     <div class="paper-meta">${metadata(paper)}</div>
-    <div class="row reader-translation"><button class="btn primary" type="button" data-translate-paper>翻译</button></div>
-    <div class="row reader-actions">${links[0] ? externalLink("查看原文", links[0][1]) : ""}<button class="btn" type="button" data-copy-cite="bib">复制 BibTeX</button><button class="btn" type="button" data-list="${esc(paper.id)}"></button><button class="btn" type="button" data-compare="${esc(paper.id)}"></button></div>
+    <div class="row reader-actions">${links[0] ? externalLink(...links[0]) : ""}<button class="btn primary" type="button" data-translate-paper>翻译 PDF</button><button class="btn" type="button" data-list="${esc(paper.id)}"></button><button class="btn" type="button" data-compare="${esc(paper.id)}"></button></div>
   </header>
   <section class="reader-section" aria-labelledby="abstract-title"><h3 id="abstract-title">摘要</h3>
     <div class="full-abstract">${paper.abstract ? renderRichText(paper.abstract) : '<p class="muted">数据源未提供摘要。</p>'}</div>
+    <div class="reader-translation-controls">
+      <label class="checkbox"><input type="checkbox" data-summary-rights> 我有权将此论文标题与摘要提交到已连接的 Services 和所选模型服务。</label>
+      <button class="btn" type="button" data-translate-summary>翻译标题与摘要</button>
+    </div>
+    <p class="muted reader-translation-status" data-summary-status role="status" aria-live="polite" hidden></p>
+  </section>
+  <section id="reader-abstract-translation" class="reader-section" aria-labelledby="abstract-translation-title" hidden>
+    <h3 id="abstract-translation-title">中文摘要</h3>
+    <div id="reader-abstract-translation-text" class="translated-abstract"></div>
+    <p id="reader-translation-quality" class="muted reader-translation-quality"></p>
+  </section>
+  <section id="reader-translation-tasks-section" class="reader-section" aria-labelledby="reader-translation-tasks-title" hidden>
+    <h3 id="reader-translation-tasks-title">PDF 翻译任务</h3>
+    <div id="reader-translation-tasks" class="translation-tasks" aria-live="polite"></div>
   </section>
   <section class="reader-section" aria-labelledby="paper-links-title"><h3 id="paper-links-title">论文来源</h3>
     <p class="muted paper-id">论文 ID <code>${esc(paper.id)}</code></p>
-    ${links.length ? `<div class="row source-links">${links.map(([label, href]) => externalLink(label, href)).join("")}</div>` : '<p class="muted">数据源未提供原文链接。</p>'}
+    ${additionalLinks.length ? `<div class="row source-links">${additionalLinks.map(([label, href]) => externalLink(label, href)).join("")}</div>` : links.length ? '<p class="muted">主来源链接已显示在标题操作中。</p>' : '<p class="muted">数据源未提供原文链接。</p>'}
   </section>
   <section class="reader-section" aria-labelledby="citations-title"><h3 id="citations-title">引用</h3>
-    <details class="citation" open><summary>BibTeX</summary><pre tabindex="0" aria-label="BibTeX 引用文本">${esc(bibtex(paper))}</pre></details>
+    <details class="citation" open><summary>BibTeX</summary><button class="btn" type="button" data-copy-cite="bib">复制 BibTeX</button><pre tabindex="0" aria-label="BibTeX 引用文本">${esc(bibtex(paper))}</pre></details>
     <details class="citation"><summary>RIS</summary><button class="btn" type="button" data-copy-cite="ris">复制 RIS</button><pre tabindex="0" aria-label="RIS 引用文本">${esc(ris(paper))}</pre></details>
   </section>
   ${relatedLists.some(([, list]) => list.length) ? `<section class="reader-section" aria-labelledby="related-title"><h3 id="related-title">相关论文</h3><p class="muted">来自已加载论文</p>
     ${relatedLists.filter(([, list]) => list.length).map(([title, list]) => `<details class="related"><summary>${title} · ${list.length} 篇</summary><ul>${list.map((item) => `<li>${localPaperLink(item)}<span>${esc(item.venue)} · ${item.year}</span></li>`).join("")}</ul></details>`).join("")}
   </section>` : ""}`;
   if (directoryMayBeStale) $(".reader-heading", body).append(buildReaderRecoveryNotice());
-  if (paper.authors.length) $("#paper-title").after(authorLine(paper, Infinity));
+  if (paper.authors.length) $("#paper-title-translation").after(authorLine(paper, Infinity));
   enableLocalScroll(body);
   const list = $("[data-list]", body), compareButton = $("[data-compare]", body);
   paintToggle(list, getLibrary().has(paper.id), "list");
@@ -375,6 +475,17 @@ function renderReader({ paper, position, length, previous, next, related }, { fo
     document.dispatchEvent(
       new CustomEvent("acp:translate-open", { detail: { paper, origin: event.currentTarget } }),
     );
+  };
+  $("[data-translate-summary]", body).onclick = (event) => {
+    if (!$("[data-summary-rights]", body).checked) {
+      $("[data-summary-status]", body).textContent = "请先确认你有权提交此论文标题与摘要。";
+      $("[data-summary-status]", body).hidden = false;
+      return;
+    }
+    document.dispatchEvent(
+      new CustomEvent("acp:translate-summary", { detail: { paper, origin: event.currentTarget } }),
+    );
+    $(`[data-summary-rights]`, body).checked = false;
   };
   list.onclick = () => getLibrary().toggle(paper);
   compareButton.onclick = () => comparison.toggle(paper);
@@ -393,8 +504,34 @@ function renderReader({ paper, position, length, previous, next, related }, { fo
     event.preventDefault();
     openReader(link.dataset.detail);
   };
-  $$(".citation", body).forEach((details, index) => { details.open = openCitations[index] ?? details.open; });
+  $$(".citation", body).forEach((details, index) => {
+    details.open = openCitations[index] ?? details.open;
+    $("summary", details).addEventListener("click", () => {
+      const current = readerUiState.get(paper.id) || {};
+      current.citations = $$(".citation", body).map((item) => item.open);
+      current.citations[index] = !details.open;
+      saveReaderUiState(paper.id, current);
+    });
+    details.addEventListener("toggle", () => {
+      const current = readerUiState.get(paper.id) || {};
+      current.citations = $$(".citation", body).map((item) => item.open);
+      saveReaderUiState(paper.id, current);
+    });
+  });
+  body.addEventListener("focusin", (event) => {
+    const target = event.target;
+    const current = readerUiState.get(paper.id) || {};
+    current.focusKey = target?.dataset?.copyCite
+      ? `[data-copy-cite="${target.dataset.copyCite}"]`
+      : target?.hasAttribute?.("data-list") ? "[data-list]"
+        : target?.hasAttribute?.("data-compare") ? "[data-compare]" : "";
+    saveReaderUiState(paper.id, current);
+  });
   readerRenderedPaper = paper;
+  document.dispatchEvent(new CustomEvent("acp:reader-paper-rendered", { detail: { paper } }));
+  Promise.resolve(getSummaryTranslation?.(paper))
+    .then((translation) => renderSummaryTranslation(paper, translation))
+    .catch(() => {});
   if (focusTitle) {
     $("#paper-title").focus({ preventScroll: true });
     // A fresh render of a paper read before returns to its saved place;
@@ -427,9 +564,39 @@ function renderReader({ paper, position, length, previous, next, related }, { fo
   }
   else {
     if (focusKey) $(focusKey, body)?.focus({ preventScroll: true });
-    dialog.scrollTop = scrollTop;
+    dialog.scrollTop = readerPositionTimer === null && savedPosition !== null ? savedPosition : scrollTop;
+    restoreReaderSelection($(".full-abstract", body), selectionOffsets);
   }
 }
+document.addEventListener("acp:summary-translation-ready", (event) => {
+  const { paperId, translation } = event.detail || {};
+  if (readerRenderedPaper?.id === paperId) renderSummaryTranslation(readerRenderedPaper, translation || null);
+});
+document.addEventListener("acp:translation-tasks-updated", (event) => {
+  const { paperId, html = "" } = event.detail || {};
+  if (!readerRenderedPaper || readerRenderedPaper.id !== paperId) return;
+  const section = $("#reader-translation-tasks-section");
+  const list = $("#reader-translation-tasks");
+  if (!section || !list) return;
+  list.innerHTML = html;
+  section.hidden = !html;
+  if (html) enableLocalScroll(list);
+});
+
+document.addEventListener("acp:translation-summary-state", (event) => {
+  const { paperId, message = "", busy = false, error = false } = event.detail || {};
+  if (!readerRenderedPaper || readerRenderedPaper.id !== paperId) return;
+  const status = $("[data-summary-status]", $("#modal-body"));
+  const button = $("[data-translate-summary]", $("#modal-body"));
+  if (!status || !button) return;
+  status.textContent = message;
+  status.hidden = !message;
+  button.disabled = busy;
+  if (busy) button.setAttribute("aria-busy", "true");
+  else button.removeAttribute("aria-busy");
+  if (error) status.dataset.kind = "error";
+  else delete status.dataset.kind;
+});
 $("#modal-focus").onclick = toggleReaderFocus;
 $("#modal").addEventListener("scroll", () => {
   const dialog = $("#modal");

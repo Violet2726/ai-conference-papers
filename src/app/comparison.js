@@ -65,25 +65,23 @@ export function createComparison({ getView, onChange }) {
       }).join("")}</tr></tbody>
       <tbody>${renderCells("原文链接", papers.map((paper) => sourceLinks(paper).map(([label, href]) => externalLink(label, href)).join("")))}</tbody></table>
       <div class="compare-mobile">
-        <div class="compare-mobile-papers">${papers.map((paper, index) => `<section><h3>论文 ${index + 1}</h3><p>${renderRichText(paper.title, "", false)}</p><button class="text-btn" type="button" data-drop="${esc(paper.id)}" aria-label="移出比较：${esc(cleanLatex(paper.title))}">移出论文 ${index + 1}</button></section>`).join("")}</div>
+        <div class="compare-mobile-papers">${papers.map((paper, index) => `<section><p class="compare-mobile-paper-index">论文 ${index + 1}</p><p class="compare-mobile-title">${renderRichText(paper.title, "", false)}</p><button class="text-btn" type="button" data-drop="${esc(paper.id)}" aria-label="移出比较：${esc(cleanLatex(paper.title))}">移出比较</button></section>`).join("")}</div>
+        <section class="compare-mobile-field compare-mobile-abstracts"><h3>摘要</h3>${papers.map((paper, index) => {
+          const opened = expandedAbstracts.has(paper.id);
+          const abstractId = `compare-mobile-abstract-${paper.id}`;
+          return `<article class="compare-mobile-abstract" data-paper-id="${esc(paper.id)}"><p class="compare-mobile-paper-index">论文 ${index + 1}</p><div id="${esc(abstractId)}" class="compare-mobile-abstract-text${opened ? " expanded" : ""}">${paper.abstract ? renderRichText(paper.abstract, "", opened) : '<span class="muted">未提供摘要。</span>'}</div>${paper.abstract ? `<button class="text-btn compare-mobile-abstract-toggle" type="button" data-paper-id="${esc(paper.id)}" aria-expanded="${opened}" aria-controls="${esc(abstractId)}">${opened ? "收起" : "展开全文"}${icon("down", true)}</button>` : ""}</article>`;
+        }).join("")}</section>
         ${FIELDS.map(([label, field]) => {
           const same = sameFields.some(([, key]) => key === field);
           if (same && !showIdentical) return "";
           return `<section class="compare-mobile-field"><h3>${label}</h3>${papers.map((paper, index) => `<div><strong>论文 ${index + 1}</strong><p>${esc(displayCategoryValue(values(paper, field))) || "未提供"}</p></div>`).join("")}</section>`;
         }).join("")}
-        <section class="compare-mobile-field"><h3>摘要</h3>${papers.map((paper, index) => `<details data-paper-id="${esc(paper.id)}"><summary>论文 ${index + 1} · 查看摘要</summary><p>${paper.abstract ? renderRichText(paper.abstract) : "未提供"}</p></details>`).join("")}</section>
         <section class="compare-mobile-field"><h3>原文链接</h3>${papers.map((paper, index) => `<div><strong>论文 ${index + 1}</strong><p>${sourceLinks(paper).map(([label, href]) => externalLink(label, href)).join("") || "未提供"}</p></div>`).join("")}</section>
       </div>`;
-    for (const details of $$("details[data-paper-id]", region)) details.open = openAbstracts.has(details.dataset.paperId);
     const shortLabels = papers.map((paper, index) => {
-      // Plain-text labels: the raw title still carries LaTeX (e.g.
-      // $\texttt{FEROM}$), which renderRichText formats elsewhere but
-      // textContent here would leak verbatim.
       const plain = cleanLatex(paper.title.trim().replace(/\s+/g, " "));
-      const short = Array.from(plain).slice(0, 44).join("");
-      const duplicate = papers.filter((item) => Array.from(cleanLatex(item.title.trim().replace(/\s+/g, " "))).slice(0, 44).join("") === short).length > 1;
       return {
-        text: `论文 ${index + 1} · ${short}${short.length < plain.length ? "…" : ""}${duplicate ? " · " + paper.id.slice(-6) : ""}`,
+        text: `论文 ${index + 1}`,
         accessible: `论文 ${index + 1}：${plain}`,
       };
     });
@@ -92,11 +90,6 @@ export function createComparison({ getView, onChange }) {
         if (!shortLabels[index]) return;
         const label = $("strong", value);
         if (label) { label.textContent = shortLabels[index].text; label.setAttribute("aria-label", shortLabels[index].accessible); }
-      });
-      $$(":scope > details", section).forEach((details, index) => {
-        if (!shortLabels[index]) return;
-        details.querySelector("summary").textContent = shortLabels[index].text + " · 查看摘要";
-        details.querySelector("summary").setAttribute("aria-label", "摘要：" + shortLabels[index].accessible);
       });
     });
     region.scrollTo(oldScroll[0], oldScroll[1]);
@@ -131,6 +124,19 @@ export function createComparison({ getView, onChange }) {
       content.innerHTML = renderRichText(paper.abstract, "", nowOpen);
       // Re-evaluate on both expand and collapse: a formula that was a Tab
       // stop while expanded loses it again once the abstract is clipped.
+      enableLocalScroll(content);
+      button.setAttribute("aria-expanded", String(nowOpen));
+      button.innerHTML = (nowOpen ? "收起" : "展开全文") + icon("down", true);
+      if (nowOpen) expandedAbstracts.add(paper.id);
+      else expandedAbstracts.delete(paper.id);
+    };
+    for (const button of $$(".compare-mobile-abstract-toggle", region)) button.onclick = () => {
+      const paper = selected.get(button.dataset.paperId);
+      if (!paper?.abstract) return;
+      const nowOpen = button.getAttribute("aria-expanded") !== "true";
+      const content = button.closest(".compare-mobile-abstract").querySelector(".compare-mobile-abstract-text");
+      content.classList.toggle("expanded", nowOpen);
+      content.innerHTML = renderRichText(paper.abstract, "", nowOpen);
       enableLocalScroll(content);
       button.setAttribute("aria-expanded", String(nowOpen));
       button.innerHTML = (nowOpen ? "收起" : "展开全文") + icon("down", true);

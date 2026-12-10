@@ -10,8 +10,8 @@
 // so the default rendering does not change. One serif, not Apple Books'
 // whole named list: there is no font-download infrastructure here, and
 // the reading-relevant choice is serif versus sans, not which serif.
-// The preference overrides only the --reader-font token, which only
-// .full-abstract reads, so card abstracts, titles and UI text stay sans.
+// The preference is shared by original/translated reader abstracts and
+// mobile comparison excerpts; cards, titles and other UI text stay sans.
 // It persists in localStorage, is applied before first paint by the
 // inline pre-paint script (same pattern as theme/density/text-size/
 // reader-leading), and is re-applied by applyAppearance() when the
@@ -51,10 +51,11 @@ check("serif override sets --reader-font to var(--font-serif)",
   css.includes('[data-reader-font="serif"] { --reader-font: var(--font-serif); }'));
 check("no data-reader-font rule for sans (bare :root value)",
   !css.includes('[data-reader-font="sans"]'));
-check("only .full-abstract reads --reader-font",
-  (css.match(/var\(--reader-font\)/g) || []).length === 1
-    && /\.full-abstract \{[^}]*font-family: var\(--reader-font\);/.test(css),
-  "another rule reads the token, so the preference would leak outside the reader");
+check("only long-form reader and mobile-comparison abstracts read --reader-font",
+  (css.match(/var\(--reader-font\)/g) || []).length === 2
+    && /\.full-abstract, \.translated-abstract \{[^}]*font-family: var\(--reader-font\);/.test(css)
+    && /\.compare-mobile-abstract-text \{[^}]*font-family: var\(--reader-font\);/.test(css),
+  "the preference must apply to reading abstracts, not cards, titles or UI text");
 
 // --- the settings control ---------------------------------------------------
 const fieldset = html.match(/<fieldset class="appearance"><legend>阅读字体<\/legend>[\s\S]*?<\/fieldset>/);
