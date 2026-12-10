@@ -65,7 +65,7 @@ export function createComparison({ getView, onChange }) {
       }).join("")}</tr></tbody>
       <tbody>${renderCells("原文链接", papers.map((paper) => sourceLinks(paper).map(([label, href]) => externalLink(label, href)).join("")))}</tbody></table>
       <div class="compare-mobile">
-        <div class="compare-mobile-papers">${papers.map((paper, index) => `<section><p class="compare-mobile-paper-index">论文 ${index + 1}</p><p class="compare-mobile-title">${renderRichText(paper.title, "", false)}</p><button class="text-btn" type="button" data-drop="${esc(paper.id)}" aria-label="移出比较：${esc(cleanLatex(paper.title))}">移出比较</button></section>`).join("")}</div>
+        <div class="compare-mobile-papers">${papers.map((paper, index) => `<section><div class="compare-mobile-paper-head"><p class="compare-mobile-paper-index">论文 ${index + 1}</p><button class="icon-btn compare-mobile-remove" type="button" data-drop="${esc(paper.id)}" aria-label="移出比较：${esc(cleanLatex(paper.title))}" title="移出比较">${icon("close")}</button></div><p class="compare-mobile-title">${renderRichText(paper.title, "", false)}</p></section>`).join("")}</div>
         <section class="compare-mobile-field compare-mobile-abstracts"><h3>摘要</h3>${papers.map((paper, index) => {
           const opened = expandedAbstracts.has(paper.id);
           const abstractId = `compare-mobile-abstract-${paper.id}`;

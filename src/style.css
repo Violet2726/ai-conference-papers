@@ -682,6 +682,9 @@ summary::-webkit-details-marker { display: none; }
 .compare-table .same-attribute td { background: var(--field); }
 .compare-table .ext-link { display: flex; justify-content: flex-start; }
 .compare-mobile { display: none; }
+.compare-mobile-paper-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s2); }
+.compare-mobile-paper-head .compare-mobile-paper-index { margin: 0; }
+.compare-mobile-remove { flex: 0 0 var(--control-height-touch); }
 .compare-mobile-paper-index { margin: 0 0 var(--s1); color: var(--muted); font-size: var(--sm); font-weight: 600; }
 .compare-mobile-title { margin: 0 0 var(--s2); font-weight: 650; line-height: var(--leading-reader); overflow-wrap: anywhere; }
 .compare-mobile-abstracts > h3 { margin-bottom: var(--s2); }
