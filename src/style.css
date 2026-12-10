@@ -687,7 +687,6 @@ summary::-webkit-details-marker { display: none; }
 .compare-mobile-remove { flex: 0 0 var(--control-height-touch); }
 .compare-mobile-paper-index { margin: 0 0 var(--s1); color: var(--muted); font-size: var(--sm); font-weight: 600; }
 .compare-mobile-title { margin: 0 0 var(--s2); font-weight: 650; line-height: var(--leading-reader); overflow-wrap: anywhere; }
-.compare-mobile-abstracts > h3 { margin-bottom: var(--s2); }
 .compare-mobile-abstract { padding-block: var(--s2) var(--s3); border-bottom: 1px solid var(--line); }
 .compare-mobile-abstract-text { color: var(--text); font-family: var(--reader-font); line-height: var(--leading-abstract); overflow-wrap: anywhere; }
 .compare-mobile-abstract-text:not(.expanded) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
@@ -762,8 +761,8 @@ summary::-webkit-details-marker { display: none; }
 @media (max-width: 36rem) {
   .compare-table { display: none; }
   .compare-mobile { display: block; padding: 0 var(--s4) var(--s4); }
-  .compare-mobile-papers, .compare-mobile-field { border-top: 1px solid var(--line); padding: var(--s3) 0; }
-  .compare-mobile-papers section, .compare-mobile-field > div { padding: var(--s2) 0; overflow-wrap: anywhere; }
+.compare-mobile-papers, .compare-mobile-field { border-top: 1px solid var(--line); padding: var(--s3) 0; }
+  .compare-mobile-papers article, .compare-mobile-field > div { padding: var(--s2) 0; overflow-wrap: anywhere; }
   .compare-mobile-field strong, .compare-mobile-paper-index { font-size: var(--sm); color: var(--secondary); }
   .compare-mobile-field h3 { font-size: var(--md); }
   .compare-mobile-field .ext-link { justify-content: flex-start; }

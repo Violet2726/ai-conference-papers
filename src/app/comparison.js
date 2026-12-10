@@ -65,11 +65,10 @@ export function createComparison({ getView, onChange }) {
       }).join("")}</tr></tbody>
       <tbody>${renderCells("原文链接", papers.map((paper) => sourceLinks(paper).map(([label, href]) => externalLink(label, href)).join("")))}</tbody></table>
       <div class="compare-mobile">
-        <div class="compare-mobile-papers">${papers.map((paper, index) => `<section><div class="compare-mobile-paper-head"><p class="compare-mobile-paper-index">论文 ${index + 1}</p><button class="icon-btn compare-mobile-remove" type="button" data-drop="${esc(paper.id)}" aria-label="移出比较：${esc(cleanLatex(paper.title))}" title="移出比较">${icon("close")}</button></div><p class="compare-mobile-title">${renderRichText(paper.title, "", false)}</p></section>`).join("")}</div>
-        <section class="compare-mobile-field compare-mobile-abstracts"><h3>摘要</h3>${papers.map((paper, index) => {
+        <section class="compare-mobile-field compare-mobile-papers"><h3>摘要</h3>${papers.map((paper, index) => {
           const opened = expandedAbstracts.has(paper.id);
           const abstractId = `compare-mobile-abstract-${paper.id}`;
-          return `<article class="compare-mobile-abstract" data-paper-id="${esc(paper.id)}"><p class="compare-mobile-paper-index">论文 ${index + 1}</p><div id="${esc(abstractId)}" class="compare-mobile-abstract-text${opened ? " expanded" : ""}">${paper.abstract ? renderRichText(paper.abstract, "", opened) : '<span class="muted">未提供摘要。</span>'}</div>${paper.abstract ? `<button class="text-btn compare-mobile-abstract-toggle" type="button" data-paper-id="${esc(paper.id)}" aria-expanded="${opened}" aria-controls="${esc(abstractId)}">${opened ? "收起" : "展开全文"}${icon("down", true)}</button>` : ""}</article>`;
+          return `<article class="compare-mobile-abstract" data-paper-id="${esc(paper.id)}"><div class="compare-mobile-paper-head"><p class="compare-mobile-paper-index">论文 ${index + 1}</p><button class="icon-btn compare-mobile-remove" type="button" data-drop="${esc(paper.id)}" aria-label="移出比较：${esc(cleanLatex(paper.title))}" title="移出比较">${icon("close")}</button></div><p class="compare-mobile-title">${renderRichText(paper.title, "", false)}</p><div id="${esc(abstractId)}" class="compare-mobile-abstract-text${opened ? " expanded" : ""}">${paper.abstract ? renderRichText(paper.abstract, "", opened) : '<span class="muted">未提供摘要。</span>'}</div>${paper.abstract ? `<button class="text-btn compare-mobile-abstract-toggle" type="button" data-paper-id="${esc(paper.id)}" aria-expanded="${opened}" aria-controls="${esc(abstractId)}">${opened ? "收起" : "展开全文"}${icon("down", true)}</button>` : ""}</article>`;
         }).join("")}</section>
         ${FIELDS.map(([label, field]) => {
           const same = sameFields.some(([, key]) => key === field);
