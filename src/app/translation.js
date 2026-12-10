@@ -235,7 +235,7 @@ export function createTranslation() {
     radio.disabled = !hasPdf || !sameData;
     if (!hasPdf) message.textContent = "此论文没有可用的 PDF 下载地址，请上传已取得的 PDF。";
     else if (!sameData) message.textContent = "前端与 Services 的论文数据版本不同。可上传 PDF 继续，或先更新 Services 数据 pin。";
-    else message.textContent = `${activePaper.title} · ${activePaper.id}`;
+    else message.textContent = "将下载当前论文的 PDF 原文。";
   }
 
   function open(paper, origin) {
