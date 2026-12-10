@@ -208,6 +208,7 @@ def deep_link(browser, url):
     assert not requests
     page.locator("#reader-load-actions button").click()
     expect(page.locator("#abstract-title")).to_be_visible(timeout=15_000)
+    expect(page.locator(".paper-id")).to_have_count(0)
     assert page.evaluate("""async () => {
       const names = ['KaTeX_Size1', 'KaTeX_Size2', 'KaTeX_Size3', 'KaTeX_Size4'];
       const fonts = await Promise.all(names.map(name => document.fonts.load('16px ' + name)));
@@ -216,7 +217,7 @@ def deep_link(browser, url):
     assert len(requests) == 1
     assert paper[3] in page.locator(".citation pre").first.inner_text()
     page.goto(url + "#paper=neural-mystery")
-    expect(page.locator("#modal-body")).to_contain_text("无法从论文 ID")
+    expect(page.locator("#modal-body")).to_contain_text("无法定位这篇论文")
     expect(page.locator("#reader-load-actions button")).to_have_count(0)
     context.close()
 

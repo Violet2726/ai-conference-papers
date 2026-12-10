@@ -325,8 +325,8 @@ function showMissingReader(id, engineError = "") {
   if (engineError) message = engineError;
   else if (getManifestLoading() || (!getManifest() && !getManifestError())) message = "正在读取论文目录…";
   else if (getManifestError()) message = "论文目录暂时无法读取，可重试后定位这篇论文。";
-  else if (!entry) message = "无法从论文 ID 和当前目录定位对应的会议年份。请检查链接，或按论文标题检索。";
-  else if (getLoaded().has(entry.key)) message = `已加载 ${shardLabel(entry)}，该届数据中找不到此论文 ID。`;
+  else if (!entry) message = "无法定位这篇论文。请检查链接，或按论文标题检索。";
+  else if (getLoaded().has(entry.key)) message = `已加载 ${shardLabel(entry)}，该届数据中找不到这篇论文。`;
   else if (downloading) message = getBatch()?.paused ? "该届数据在已暂停的加载队列中。" : `正在加载 ${shardLabel(entry)}…`;
   else if (getFailedLoads().has(entry.key)) message = `${shardLabel(entry)} 加载失败。${getFailedLoads().get(entry.key).message}。`;
   else message = `加载 ${shardLabel(entry)} 后即可查看这篇论文。`;
@@ -455,7 +455,6 @@ function renderReader({ paper, position, length, previous, next, related }, { fo
     <div id="reader-translation-tasks" class="translation-tasks" aria-live="polite"></div>
   </section>
   <section class="reader-section" aria-labelledby="paper-links-title"><h3 id="paper-links-title">论文来源</h3>
-    <p class="muted paper-id">论文 ID <code>${esc(paper.id)}</code></p>
     ${additionalLinks.length ? `<div class="row source-links">${additionalLinks.map(([label, href]) => externalLink(label, href)).join("")}</div>` : links.length ? '<p class="muted">主来源链接已显示在标题操作中。</p>' : '<p class="muted">数据源未提供原文链接。</p>'}
   </section>
   <section class="reader-section" aria-labelledby="citations-title"><h3 id="citations-title">引用</h3>
