@@ -276,10 +276,60 @@ def _preserve_source_content(text: str, layout_label: str = "") -> bool:
     return (
         is_author_line(text, allow_single=layout_label in {"abandon", "author", "authors"})
         or is_affiliation_line(text)
+        or _is_bibliographic_reference(text)
         or _is_legal_notice(text)
         or is_code_fragment(text)
         or (not has_readable_prose(text) and not is_uppercase_heading(text))
     )
+
+
+def _is_bibliographic_reference(text: str) -> bool:
+    plain = _MARKER_PATTERN.sub(" ", text)
+    plain = re.sub(r"<[^>]*>", " ", plain)
+    plain = re.sub(r"\s+", " ", plain).strip()
+    if len(plain) < 50:
+        return False
+
+    surname = r"(?:[A-Za-z][A-Za-z'’.-]*\s+){0,2}[A-Z][A-Za-z'’.-]+"
+    author = rf"{surname},\s*(?:[A-Z](?:\.-[A-Z]|-[A-Z])?\.\s*){{1,3}}"
+    author_pattern = re.compile(rf"(?<![A-Za-z0-9]){author}")
+    authors = author_pattern.match(plain)
+    if authors is None:
+        for authors in author_pattern.finditer(plain):
+            prefix = plain[: authors.start()]
+            has_reference_tail = re.search(
+                r"\b(?:volume|vol\.?|pp\.?|proceedings|journal|review|pmlr)\b",
+                prefix,
+                re.IGNORECASE,
+            )
+            has_year = re.search(r"\b(?:18|19|20)\d{2}[a-z]?\b", prefix)
+            if has_reference_tail and has_year:
+                return True
+        return False
+    tail = plain[authors.end() :]
+    has_year = bool(re.search(r"\b(?:18|19|20)\d{2}[a-z]?\b", tail))
+    if not has_year:
+        return bool(
+            re.search(
+                r"\b(?:in\s+)?proceedings of\b|\bjournal of\b|"
+                r"\btransactions on\b|\bconference on\b",
+                tail,
+                re.IGNORECASE,
+            )
+        )
+    named_publication = re.search(
+        r"\b(?:journal|review|proceedings|conference|transactions|press|arxiv|preprint|"
+        r"thesis|vol(?:ume)?|science|pp\.)\b",
+        tail,
+        re.IGNORECASE,
+    )
+    numbered_publication = re.search(
+        r"\b\d{1,3}\s*(?:\(\s*\d+\s*\))?\s*:\s*\d+"
+        r"(?:\s*[-–]\s*\d+)?",
+        tail,
+    )
+    doi_or_url = re.search(r"\bdoi:\s*10\.|https?://", tail, re.IGNORECASE)
+    return bool(named_publication or numbered_publication or doi_or_url)
 
 
 def _title_fragment_context(rows: list[dict]) -> tuple[list[dict], set[int]]:
@@ -308,6 +358,17 @@ def _title_fragment_context(rows: list[dict]) -> tuple[list[dict], set[int]]:
             }
         )
         required_ids.update((prefix_row["id"], title_row["id"]))
+    for row in rows:
+        row_id = row["id"]
+        if _layout_label(row) != "title" or row_id in required_ids:
+            continue
+        contexts.append(
+            {
+                "ids_in_reading_order": [row_id],
+                "source_title": row["input"],
+            }
+        )
+        required_ids.add(row_id)
     return contexts, required_ids
 
 

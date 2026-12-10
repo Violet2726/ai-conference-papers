@@ -25,11 +25,13 @@ from scisvc import catalog as catalog_module
 from scisvc.app import create_app
 from scisvc.babeldoc_adapter import (
     BoundedOpenAITranslator,
+    _is_bibliographic_reference,
     _paragraph_input,
     _preserve_source_content,
     _repeated_running_headers,
     _restore_babeldoc_placeholders,
     _should_translate,
+    _title_fragment_context,
     _validate_paragraph,
     inspect_translation_tracking,
 )
@@ -325,6 +327,32 @@ def test_numbered_identifier_check_ignores_sentence_period():
     _validate_preserved_numbers("See Section J.4.", "见第J.4节。")
 
 
+def test_numbered_identifier_check_ignores_style_split_before_suffix_digit():
+    source = "The β-ELBO3 objective uses a reduced regularizer."
+    translated = "β-ELBO<style id='3'>3</style>目标采用了较弱的正则项。"
+    _validate_preserved_numbers(source, translated)
+
+    with pytest.raises(ServiceError) as error:
+        _validate_preserved_numbers(source, "β-ELBO<style id='3'>4</style>目标采用了较弱的正则项。")
+    assert error.value.details["unexpected_numeric_tokens"] == {"4": 1}
+
+
+def test_leading_footnote_number_can_separate_from_source_word():
+    source = "3Analogously to the β-VAE (Higgins et al., 2016)."
+    translated = (
+        "3<style id='2'>类似于</style>β<style id='5'>-VAE (</style>"
+        "<style id='7'>Higgins et al.</style><style id='9'>, </style>"
+        "<style id='11'>2016</style><style id='13'>).</style>"
+    )
+    _validate_preserved_numbers(source, translated)
+
+    with pytest.raises(ServiceError) as error:
+        _validate_preserved_numbers(
+            "3Analogously to β-VAE.", "4<style id='2'>类似于</style>β-VAE。"
+        )
+    assert error.value.details["unexpected_numeric_tokens"] == {"4": 1}
+
+
 def test_translation_length_check_allows_natural_shorter_chinese_fragments():
     source = (
         "Benefits of BNNs. The Bayesian deep learning literature highlights "
@@ -340,6 +368,31 @@ def test_short_section_title_can_keep_acronym_and_heading_number():
     translated = "E.2. IMDB 实验"
     assert required_han_count(source, layout_label="title") == 2
     _validate_paragraph(source, translated, layout_label="title", required=True)
+
+
+def test_standalone_section_title_uses_title_translation_context():
+    source = "C. Martingale Posteriors: A Review"
+    contexts, required_ids = _title_fragment_context(
+        [{"id": 3, "input": source, "layout_label": "title"}]
+    )
+
+    assert contexts == [{"ids_in_reading_order": [3], "source_title": source}]
+    assert required_ids == {3}
+
+
+def test_concise_section_title_passes_but_an_abbreviation_does_not():
+    source = "C. Martingale Posteriors: A Review"
+    assert required_han_count(source, field="title") == 5
+    assert required_han_count(source, layout_label="title") == 5
+    _validate_translation_field(source, "C. 鞅后验综述", "title")
+    _validate_paragraph(source, "C. 鞅后验综述", layout_label="title", required=True)
+
+    with pytest.raises(ServiceError) as error:
+        _validate_translation_field(source, "C. 综述", "title")
+    assert error.value.code == "MODEL_OUTPUT_INCOMPLETE"
+    with pytest.raises(ServiceError) as error:
+        _validate_paragraph(source, "C. 综述", layout_label="title", required=True)
+    assert error.value.code == "MODEL_OUTPUT_INCOMPLETE"
 
 
 def test_short_figure_and_page_break_fragments_can_translate_concisely():
@@ -824,28 +877,7 @@ def test_model_gateway_returns_per_request_usage_and_budget_keeps_task_total():
         model.close()
 
 
-def test_gpt6_title_fragment_requests_use_low_reasoning_effort():
-    model = LocalOpenAIModel()
-    provider = ProviderInput(
-        base_url=model.base_url,
-        api_key="local-test-key",
-        model="gpt-6-luna",
-        max_output_tokens_per_request=256,
-        max_completion_tokens=512,
-    )
-    gateway = ModelGateway(provider)
-    try:
-        gateway.complete(
-            [{"role": "user", "content": "Translate the complete title."}],
-            request_kind="title_fragment",
-        )
-        assert model.requests[0]["reasoning_effort"] == "low"
-    finally:
-        gateway.close()
-        model.close()
-
-
-def test_gpt6_translation_repairs_use_low_reasoning_effort():
+def test_gpt6_translation_requests_use_medium_reasoning_effort():
     model = LocalOpenAIModel()
     provider = ProviderInput(
         base_url=model.base_url,
@@ -857,19 +889,28 @@ def test_gpt6_translation_repairs_use_low_reasoning_effort():
     gateway = ModelGateway(provider)
     try:
         for request_kind in (
+            "title_abstract",
+            "title_fragment",
+            "term_extraction",
             "paragraph_batch",
             "paragraph_fallback",
             "paragraph_repair",
-            "marker_repair",
         ):
             gateway.complete(
-                [{"role": "user", "content": "Repair the translation."}],
+                [{"role": "user", "content": "Translate the academic content."}],
                 request_kind=request_kind,
             )
+        gateway.complete(
+            [{"role": "user", "content": "Restore the supplied markers."}],
+            request_kind="marker_repair",
+        )
         assert [request["reasoning_effort"] for request in model.requests] == [
-            "low",
-            "low",
-            "low",
+            "medium",
+            "medium",
+            "medium",
+            "medium",
+            "medium",
+            "medium",
             "low",
         ]
     finally:
@@ -1523,6 +1564,9 @@ def test_tracking_fails_when_a_readable_paragraph_is_missing_or_untranslated(tmp
         work_dir, required=True, expected_pages=1, term_required=False
     )
     assert error == "TRANSLATION_COVERAGE_FAILED"
+    assert metrics["failed_source_excerpt"] is None
+    assert metrics["failed_output_excerpt"] is None
+    assert "failed_tracker_diagnostics" not in metrics
 
 
 def test_cross_page_numbers_are_checked_against_final_pdf_text(tmp_path):
@@ -1753,11 +1797,16 @@ def test_tracking_rejects_a_glossary_term_that_was_not_applied_consistently(tmp_
 def test_abandon_and_author_rows_are_preserved(monkeypatch):
     author = "Gábor Pituk 1 Vik Shirvaikar 1 Tom Rainforth 1"
     notice = "Proceedings of the conference. Copyright 2025 by the author(s)."
+    contact = (
+        "{v1}Department ofStatistics, Universityof Oxford, Oxford, UK. "
+        "Correspondence to: Gábor Pituk{v2}pitukgabor@gmail.com{v3}."
+    )
     prompt = "Role block.\n\n## Structure Rules\nKeep IDs.\n## Here is the input:\n\n" + json.dumps(
         [
             {"id": 0, "input": author, "layout_label": "plain text"},
             {"id": 1, "input": notice, "layout_label": "abandon"},
-            {"id": 2, "input": "Abstract", "layout_label": "title"},
+            {"id": 2, "input": "We measure model quality.", "layout_label": "plain text"},
+            {"id": 3, "input": contact, "layout_label": "abandon"},
         ],
         ensure_ascii=False,
     )
@@ -1766,7 +1815,16 @@ def test_abandon_and_author_rows_are_preserved(monkeypatch):
     def completion(messages, *, json_mode=False):
         _prefix, rows, _space = _paragraph_input(messages[-1]["content"])
         observed["rows"] = rows
-        return json.dumps([{"id": row["id"], "output": "摘要"} for row in rows], ensure_ascii=False)
+        return json.dumps(
+            [
+                {
+                    "id": row["id"],
+                    "output": "\u6211\u4eec\u8bc4\u4f30\u6a21\u578b\u8d28\u91cf\u3002",
+                }
+                for row in rows
+            ],
+            ensure_ascii=False,
+        )
 
     translator = _translator_with_completion(monkeypatch, completion)
     try:
@@ -1775,7 +1833,13 @@ def test_abandon_and_author_rows_are_preserved(monkeypatch):
         translator.client.close()
     assert author not in json.dumps(observed["rows"], ensure_ascii=False)
     assert notice not in json.dumps(observed["rows"], ensure_ascii=False)
-    assert [row["output"] for row in result] == [author, notice, "摘要"]
+    assert contact not in json.dumps(observed["rows"], ensure_ascii=False)
+    assert [row["output"] for row in result] == [
+        author,
+        notice,
+        "\u6211\u4eec\u8bc4\u4f30\u6a21\u578b\u8d28\u91cf\u3002",
+        contact,
+    ]
 
 
 def test_repeated_running_headers_are_preserved_and_excluded_from_translation_coverage(
@@ -2393,6 +2457,77 @@ async def test_only_one_service_process_can_own_a_data_directory(settings, clien
 def test_cors_requires_explicit_origins(tmp_path):
     with pytest.raises(pydantic.ValidationError):
         Settings(data_dir=tmp_path / "shared", cors_origins="*")
+
+
+def test_default_task_workspace_budget_allows_full_paper_intermediates(monkeypatch, tmp_path):
+    monkeypatch.delenv("MAX_TASK_WORKSPACE_BYTES", raising=False)
+    settings = Settings(_env_file=None, data_dir=tmp_path / "workspace-budget")
+
+    assert settings.max_task_workspace_bytes == 2 * 1024 * 1024 * 1024
+
+
+def test_formal_bibliography_entries_stay_verifiable_but_body_citations_translate():
+    reference = (
+        "Fragoso, T. M., Bertoli, W., and Louzada, F. "
+        "Bayesian model averaging: A systematic review "
+        "and conceptual classification. International Statistical Review, 86(1): 1–28, 2018."
+    )
+    reference_with_doi = (
+        "Rainforth, T., Foster, A., Ivanova, D. R., and Smith, F. B. "
+        "Modern Bayesian Experimental Design. Statistical Science, 39(1):100–114, 2024. "
+        "doi: 10.1214/23-STS915."
+    )
+    reference_column_fragment = (
+        "Blundell, C., Cornebise, J., Kavukcuoglu, K., and Wierstra, D. "
+        "Weight uncertainty in neural network. In Proceedings of the 32nd International "
+        "Conference on Machine Learning"
+    )
+    reference_column_continuation = (
+        "Learning, volume 37 of Proceedings of Machine Learning Research, pp. 1613–1622, "
+        "Lille, France, 07–09 Jul 2015. PMLR. Chen, P.-H., Wei, W., Hsieh, C.-J., and Dai, B. "
+        "Overcoming catastrophic forgetting by Bayesian generative regularization."
+    )
+    reference_compound_surname = (
+        "Bickford Smith, F., Kirsch, A., Farquhar, S., Gal, Y., Foster, A., and Rainforth, T. "
+        "Prediction-oriented Bayesian active learning. In Proceedings of The 26th International "
+        "Conference on Artificial Intelligence and Statistics, volume 206 of Proceedings of "
+        "Machine Learning Research, pp. 7331–7348. PMLR, 25–27 Apr 2023."
+    )
+    body = "Fragoso et al. (2018) discuss Bayesian model averaging in our analysis."
+
+    assert _is_bibliographic_reference(reference)
+    assert _is_bibliographic_reference(reference_with_doi)
+    assert _is_bibliographic_reference(reference_column_fragment)
+    assert _is_bibliographic_reference(reference_column_continuation)
+    assert _is_bibliographic_reference(reference_compound_surname)
+    assert _preserve_source_content(reference_column_continuation)
+    assert not _should_translate(reference_column_continuation)
+    assert _preserve_source_content(reference)
+    assert not _is_bibliographic_reference(body)
+    assert _should_translate(body)
+
+
+def test_formula_placeholder_keeps_definition_prose_translatable(monkeypatch):
+    source = "The predictive accuracy is {v1}."
+    prompt = "Role block.\n\n## Structure Rules\nKeep IDs.\n## Here is the input:\n\n" + json.dumps(
+        [{"id": 0, "input": source, "layout_label": "plain text"}]
+    )
+    observed = {}
+
+    def completion(messages, *, json_mode=False):
+        rows = _paragraph_input(messages[-1]["content"])[1]
+        markers = re.findall(r"⟪SVC[^⟫]+⟫", rows[0]["input"])
+        observed["markers"] = markers
+        return json.dumps([{"id": 0, "output": f"预测准确率为{markers[0]}。"}], ensure_ascii=False)
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    try:
+        result = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
+    finally:
+        translator.client.close()
+
+    assert len(observed["markers"]) == 1
+    assert result == [{"id": 0, "output": "预测准确率为{v1}。"}]
 
 
 def test_cross_origin_preflight_requires_an_explicit_cors_origin(tmp_path):

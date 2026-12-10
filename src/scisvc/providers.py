@@ -532,16 +532,18 @@ class ModelGateway:
             }
             if self.provider.model.casefold() == "gpt-6-luna":
                 options["reasoning_effort"] = (
-                    "low"
+                    "medium"
                     if request_kind
                     in {
                         "title_abstract",
                         "title_fragment",
+                        "term_extraction",
                         "paragraph_batch",
                         "paragraph_fallback",
                         "paragraph_repair",
-                        "marker_repair",
                     }
+                    else "low"
+                    if request_kind == "marker_repair"
                     else "none"
                 )
             if json_mode:

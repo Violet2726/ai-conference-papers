@@ -41,7 +41,7 @@ class Settings(BaseSettings):
         default=200 * 1024 * 1024, ge=1024, le=2 * 1024 * 1024 * 1024
     )
     max_task_workspace_bytes: int = Field(
-        default=1024 * 1024 * 1024, ge=1024 * 1024, le=4 * 1024 * 1024 * 1024
+        default=2 * 1024 * 1024 * 1024, ge=1024 * 1024, le=4 * 1024 * 1024 * 1024
     )
     max_worker_memory_bytes: int = Field(
         default=4 * 1024 * 1024 * 1024, ge=512 * 1024 * 1024, le=8 * 1024 * 1024 * 1024

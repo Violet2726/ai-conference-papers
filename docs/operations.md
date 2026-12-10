@@ -18,7 +18,7 @@ Create additional client tokens with the same command. Revoke a client with `sci
 
 Compose runs the service as UID 10001 with a read-only root filesystem, dropped capabilities, a private named data volume, a 6 GiB memory cap, 2 CPU quota, and a PID cap. At startup, BabelDOC runtime fonts, CMaps, tokenizer data, and the document-layout model are fetched if missing, SHA-3 verified by the engine, and stored under the data volume. `readyz` stays false until that warm-up, database, task runner, and cleanup loop are ready. The first startup therefore needs outbound access to those documented upstream asset sources.
 
-The Python service caps PDF bytes, page count, task workspace, worker RSS, output bytes, total storage, active/queued tasks, upload storage, model requests, prompt/completion token budgets, task time, and retention. Compose adds a hard container memory and CPU ceiling. The storage budget includes private files and engine cache; retain free disk headroom for SQLite WAL and temporary writes.
+The Python service caps PDF bytes, page count, task workspace, worker RSS, output bytes, total storage, active/queued tasks, upload storage, model requests, prompt/completion token budgets, task time, and retention. Each PDF task gets a 2 GiB workspace by default, configurable up to 4 GiB; Compose adds a hard container memory and CPU ceiling. The storage budget includes private files and engine cache; retain free disk headroom for SQLite WAL and temporary writes.
 
 ## Model endpoint and browser access
 

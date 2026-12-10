@@ -211,8 +211,34 @@ def restore(text: str, tokens: dict[str, str]) -> str:
 
 
 def _validate_preserved_numbers(source: str, translated: str) -> None:
-    source_numbers = Counter(_NUMBER.findall(_RICH_TAG.sub(" ", source)))
-    translated_numbers = Counter(_NUMBER.findall(_RICH_TAG.sub(" ", translated)))
+    source_text = _RICH_TAG.sub(" ", source)
+    translated_text = _RICH_TAG.sub(" ", translated)
+    leading_footnote = re.match(r"^\s*(\d{1,3})(?=[A-Za-z])", source_text)
+    if leading_footnote:
+        marker = leading_footnote.group(1)
+        translated_marker = re.match(
+            rf"^(\s*)({re.escape(marker)})(?=\s+|[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff])",
+            translated_text,
+        )
+        if translated_marker:
+            start, end = translated_marker.span(2)
+            translated_text = translated_text[:start] + translated_text[end:]
+
+    for identifier in set(_IDENTIFIER_WITH_DIGIT.findall(source_text)):
+        identifier = identifier.rstrip(".")
+        digit_suffix = re.search(r"\d+$", identifier)
+        if digit_suffix is None or digit_suffix.start() == 0:
+            continue
+        prefix = identifier[: digit_suffix.start()]
+        suffix = identifier[digit_suffix.start() :]
+        spaced_suffix = re.compile(
+            rf"(?<![A-Za-z0-9_]){re.escape(prefix)}\s+{re.escape(suffix)}"
+            rf"(?![A-Za-z0-9_])"
+        )
+        translated_text = spaced_suffix.sub(identifier, translated_text)
+
+    source_numbers = Counter(_NUMBER.findall(source_text))
+    translated_numbers = Counter(_NUMBER.findall(translated_text))
     if source_numbers != translated_numbers:
         error = ServiceError(
             "PROTECTED_CONTENT_MISMATCH",
@@ -229,10 +255,10 @@ def _validate_preserved_numbers(source: str, translated: str) -> None:
     # A final period after a numbered section such as J.4. is sentence
     # punctuation, not part of the identifier itself.
     source_identifiers = Counter(
-        identifier.rstrip(".") for identifier in _IDENTIFIER_WITH_DIGIT.findall(source)
+        identifier.rstrip(".") for identifier in _IDENTIFIER_WITH_DIGIT.findall(source_text)
     )
     translated_identifiers = Counter(
-        identifier.rstrip(".") for identifier in _IDENTIFIER_WITH_DIGIT.findall(translated)
+        identifier.rstrip(".") for identifier in _IDENTIFIER_WITH_DIGIT.findall(translated_text)
     )
     if source_identifiers != translated_identifiers:
         error = ServiceError(
@@ -291,8 +317,8 @@ def _has_han(text: str) -> bool:
 
 def is_author_line(text: str, *, allow_single: bool = False) -> bool:
     if re.search(
-        r"\bcorrespondence\s+to\s*:\s*[^<>\r\n]{2,96}<"
-        r"[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}>",
+        r"\bcorrespondence\s+to\s*:\s*[^@\r\n]{2,96}?"
+        r"[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}\b",
         text,
         re.IGNORECASE,
     ):
@@ -476,11 +502,11 @@ def required_han_count(source: str, *, field: str = "paragraph", layout_label: s
     if field == "title":
         if letters <= 2 and plain.strip().isupper():
             return 0
-        return max(5, ceil(letters * 0.2))
+        return max(5, ceil(letters * 0.15))
     if layout_label in {"figure_caption", "fallback_line"}:
         return 2 if letters <= 50 else max(4, ceil(letters * 0.2))
     if layout_label == "title":
-        return 2 if letters <= 20 else max(2, ceil(letters * 0.2))
+        return 2 if letters <= 20 else max(2, ceil(letters * 0.15))
     if letters < 20:
         return 1
     return max(4, ceil(letters * 0.2))
