@@ -135,6 +135,18 @@ def workbench(browser, url, supports_clipboard):
     expect(page.locator("#compare-count")).to_have_text("5")
     page.locator("#compare-open-btn").click()
     expect(page.locator(".compare-table thead th")).to_have_count(6)
+    first_compared_title = page.locator(".compare-paper-title").first
+    first_compared_title_text = first_compared_title.inner_text()
+    first_compared_title.click()
+    expect(page.locator("#modal")).to_be_visible()
+    expect(page.locator("#compare-modal")).to_be_visible()
+    expect(page.locator("#reader-context")).to_contain_text("/ 5 篇")
+    page.locator("#modal-next").click()
+    expect(page.locator("#paper-title")).not_to_have_text(first_compared_title_text)
+    page.keyboard.press("Escape")
+    expect(page.locator("#modal")).not_to_be_visible()
+    expect(page.locator("#compare-modal")).to_be_visible()
+    expect(page.locator(".compare-table thead th")).to_have_count(6)
     initial = page.locator(".compare-table tbody tr").count()
     page.locator("#show-identical").check()
     assert page.locator(".compare-table tbody tr").count() > initial

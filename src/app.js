@@ -381,6 +381,7 @@ const exporter = createExporter({
 const comparison = createComparison({
   getView: () => navigation.view,
   onChange: syncPaperActions,
+  openReader: (id, options) => paperViews?.open(id, options),
 });
 paperViews = createPaperViews({
   corpus,

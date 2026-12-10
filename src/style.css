@@ -672,7 +672,9 @@ summary::-webkit-details-marker { display: none; }
 .compare-table :is(th, td) { padding: var(--s3); text-align: start; border-block-end: 1px solid var(--line); vertical-align: top; overflow-wrap: anywhere; }
 .compare-table tr > * + * { border-inline-start: 1px solid var(--line); }
 .compare-table thead th { position: sticky; top: 0; z-index: 2; background: var(--overlay); box-shadow: 0 1px var(--line); }
-.compare-table thead th > span { display: block; max-height: 7rem; overflow: auto; font-size: var(--md); }
+.compare-paper-title { color: var(--text); text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: .14em; }
+.compare-paper-title:hover { text-decoration: underline; text-decoration-color: var(--accent); }
+.compare-table thead .compare-paper-title { display: block; max-height: 7rem; overflow: auto; font-size: var(--md); }
 .compare-table thead .text-btn { display: flex; margin-inline-start: -.4rem; min-height: 2rem; padding-inline: .4rem; }
 .compare-table tr > :first-child { width: var(--attr); position: sticky; inset-inline-start: 0; z-index: 1; background: var(--field); }
 .compare-table thead tr > :first-child { z-index: 3; }
@@ -686,7 +688,7 @@ summary::-webkit-details-marker { display: none; }
 .compare-mobile-paper-head .compare-mobile-paper-index { margin: 0; }
 .compare-mobile-remove { flex: 0 0 var(--control-height-touch); }
 .compare-mobile-paper-index { margin: 0 0 var(--s1); color: var(--muted); font-size: var(--sm); font-weight: 600; }
-.compare-mobile-title { margin: 0 0 var(--s2); font-weight: 650; line-height: var(--leading-reader); overflow-wrap: anywhere; }
+.compare-mobile-title { display: block; margin: 0 0 var(--s2); color: var(--text); font-weight: 650; line-height: var(--leading-reader); overflow-wrap: anywhere; }
 .compare-mobile-abstract { padding-block: var(--s2) var(--s3); border-bottom: 1px solid var(--line); }
 .compare-mobile-abstract-text { color: var(--text); font-family: var(--reader-font); line-height: var(--leading-abstract); overflow-wrap: anywhere; }
 .compare-mobile-abstract-text:not(.expanded) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
