@@ -1601,6 +1601,101 @@ def test_cross_page_numbers_are_checked_against_final_pdf_text(tmp_path):
     assert error == "TRANSLATION_COVERAGE_FAILED"
 
 
+def test_cross_page_empty_output_reuses_only_a_validated_page_translation(tmp_path):
+    source = (
+        "In this section we briefly discuss the martingale posterior framework of Fong et al. "
+        "(2023), and provide more context on how we apply its ideas to test for Bayesian behavior."
+    )
+    translated = (
+        "本节中，我们简要讨论 Fong 等人（2023）的鞅后验框架，并进一步说明"
+        "我们如何应用其思想来检验贝叶斯行为。"
+    )
+    prompt = "Role block.\n\n## Structure Rules\nKeep IDs.\n## Here is the input:\n\n" + json.dumps(
+        [{"id": 0, "input": source, "layout_label": "plain text"}], ensure_ascii=False
+    )
+    split_at = source.index(", and")
+    source_parts = [source[: split_at + 1], source[split_at + 2 :]]
+    output_split_at = translated.index("并进一步")
+    output_parts = [translated[:output_split_at], translated[output_split_at:]]
+    page_prompt = (
+        "Role block.\n\n## Structure Rules\nKeep IDs.\n## Here is the input:\n\n"
+        + json.dumps(
+            [
+                {"id": index, "input": part, "layout_label": "plain text"}
+                for index, part in enumerate(source_parts)
+            ],
+            ensure_ascii=False,
+        )
+    )
+    work_dir = tmp_path / "cross-page-duplicate-translation"
+    work_dir.mkdir()
+    record = {
+        "cross_page": [
+            {
+                "paragraph": [
+                    {
+                        "pdf_unicode": source,
+                        "output": "",
+                        "multi_paragraph_index": 0,
+                        "llm_translate_trackers": [
+                            {
+                                "input": prompt,
+                                "output": "",
+                                "has_error": True,
+                                "error_message": "fallback to translate",
+                                "fallback_to_translate": True,
+                            }
+                        ],
+                    }
+                ]
+            }
+        ],
+        "page": [
+            {
+                "paragraph": [
+                    {
+                        "pdf_unicode": source_part,
+                        "output": output_part,
+                        "multi_paragraph_index": index,
+                        "llm_translate_trackers": [{"input": page_prompt}],
+                    }
+                    for index, (source_part, output_part) in enumerate(
+                        zip(source_parts, output_parts, strict=True)
+                    )
+                ]
+            }
+        ],
+    }
+    (work_dir / "translate_tracking.json").write_text(json.dumps(record), encoding="utf-8")
+    final_pages = {"monolingual": [translated], "bilingual": [translated]}
+
+    metrics, _flags, error = inspect_translation_tracking(
+        work_dir,
+        required=True,
+        expected_pages=1,
+        term_required=False,
+        final_translation_pages=final_pages,
+        source_pages=[source],
+    )
+
+    assert error is None
+    assert metrics["cross_page_duplicate_outputs_reused"] == 1
+
+    missing_translation_pages = {
+        "monolingual": ["未包含该段落。"],
+        "bilingual": ["未包含该段落。"],
+    }
+    _metrics, _flags, error = inspect_translation_tracking(
+        work_dir,
+        required=True,
+        expected_pages=1,
+        term_required=False,
+        final_translation_pages=missing_translation_pages,
+        source_pages=[source],
+    )
+    assert error == "TRANSLATION_COVERAGE_FAILED"
+
+
 def test_document_task_fails_if_tracking_is_missing(tmp_path):
     work_dir = tmp_path / "no-tracking"
     work_dir.mkdir()

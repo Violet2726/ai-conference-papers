@@ -195,6 +195,10 @@ def _normalize_term_text(value: str) -> str:
     return re.sub(r"\s+", " ", unicodedata.normalize("NFKC", value)).strip().casefold()
 
 
+def _translation_source_key(value: str) -> str:
+    return re.sub(r"\s+", " ", unicodedata.normalize("NFKC", value)).strip()
+
+
 def _repeated_running_headers(document) -> set[str]:
     page_occurrences: dict[str, set[int]] = {}
     for page_number, page in enumerate(document):
@@ -464,6 +468,61 @@ def _han_bigram_coverage(expected: str, actual: str) -> float:
     return matched / sum(expected_ngrams.values())
 
 
+def _duplicate_page_translation(
+    source: str,
+    page_groups: list[tuple[int, list[dict]]],
+    final_translation_pages: dict[str, list[str]],
+    layout_label: str,
+) -> str | None:
+    source_key = _translation_source_key(source)
+    if not source_key or not final_translation_pages:
+        return None
+
+    for page_number, paragraphs in page_groups:
+        for start in range(len(paragraphs)):
+            source_parts = []
+            output_parts = []
+            for candidate in paragraphs[start : start + 16]:
+                candidate_source = candidate.get("pdf_unicode")
+                candidate_output = candidate.get("output")
+                if (
+                    not isinstance(candidate_source, str)
+                    or not isinstance(candidate_output, str)
+                    or not candidate_output.strip()
+                ):
+                    break
+                try:
+                    restored_output = _restore_babeldoc_placeholders(
+                        candidate_output, candidate.get("placeholders")
+                    )
+                except ServiceError:
+                    break
+                source_parts.append(candidate_source)
+                output_parts.append(restored_output)
+                combined_source_key = _translation_source_key(" ".join(source_parts))
+                if combined_source_key == source_key:
+                    combined_output = "".join(output_parts)
+                    try:
+                        _validate_paragraph(
+                            source, combined_output, layout_label=layout_label, required=True
+                        )
+                    except ServiceError:
+                        break
+                    translated_han = _han_sequence(combined_output)
+                    if translated_han and all(
+                        page_number <= len(pages)
+                        and translated_han in _han_sequence(pages[page_number - 1])
+                        for pages in final_translation_pages.values()
+                    ):
+                        return combined_output
+                    break
+                if len(combined_source_key) > len(source_key) or not source_key.startswith(
+                    combined_source_key
+                ):
+                    break
+    return None
+
+
 def inspect_translation_tracking(
     work_dir: Path,
     *,
@@ -509,6 +568,18 @@ def inspect_translation_tracking(
     if required and expected_pages is not None and tracked_pages != expected_pages:
         metrics = {"tracked_pages": tracked_pages, "expected_pages": expected_pages}
         return metrics, ["translation_tracking_incomplete"], "TRANSLATION_TRACKING_INCOMPLETE"
+
+    page_translation_groups: list[tuple[int, list[dict]]] = []
+    page_number = 0
+    for translation in translations:
+        for group in translation["page"]:
+            page_number += 1
+            if not isinstance(group, dict) or not isinstance(group.get("paragraph"), list):
+                continue
+            paragraphs = [
+                paragraph for paragraph in group["paragraph"] if isinstance(paragraph, dict)
+            ]
+            page_translation_groups.append((page_number, paragraphs))
 
     term_incomplete = term_required and not term_files
     terms_by_source: dict[str, dict[str, str]] = {}
@@ -577,6 +648,7 @@ def inspect_translation_tracking(
     term_application_error_pages: set[int] = set()
     preserved_running_header_count = 0
     numeric_checks_deferred_to_final_pdf = 0
+    cross_page_duplicate_outputs_reused = 0
     absolute_page = 0
 
     for translation in translations:
@@ -610,6 +682,20 @@ def inspect_translation_tracking(
                     ):
                         return {}, ["translation_tracking_invalid"], "TRANSLATION_TRACKING_INVALID"
                     label, forced_title_fragment = _tracking_layout(paragraph, trackers)
+                    if (
+                        section == "cross_page"
+                        and not checked_output.strip()
+                        and final_translation_pages
+                    ):
+                        page_translation = _duplicate_page_translation(
+                            source,
+                            page_translation_groups,
+                            final_translation_pages,
+                            label,
+                        )
+                        if page_translation:
+                            checked_output = page_translation
+                            cross_page_duplicate_outputs_reused += 1
                     preserved_running_header = (
                         _normalize_term_text(source) in repeated_running_headers
                         and checked_output.strip() == source.strip()
@@ -678,8 +764,9 @@ def inspect_translation_tracking(
                                             else None
                                         ),
                                         "failed_source_characters": len(source),
-                                        "failed_output_characters": (
-                                            len(output) if isinstance(output, str) else 0
+                                        "failed_output_characters": len(checked_output),
+                                        "cross_page_duplicate_outputs_reused": (
+                                            cross_page_duplicate_outputs_reused
                                         ),
                                         "tracked_pages": tracked_pages,
                                         "expected_pages": expected_pages,
@@ -817,6 +904,7 @@ def inspect_translation_tracking(
             "upstream_fallback_reason_counts": dict(sorted(fallback_reason_counts.items())),
             "translation_warnings": warning_count,
             "tracking_numeric_checks_deferred_to_final_pdf": numeric_checks_deferred_to_final_pdf,
+            "cross_page_duplicate_outputs_reused": cross_page_duplicate_outputs_reused,
             "tracked_pages": tracked_pages,
             "expected_pages": expected_pages,
             "translatable_pages": translatable_pages,
