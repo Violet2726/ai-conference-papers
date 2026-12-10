@@ -86,9 +86,6 @@ function batchDownloadedBytes() {
   }
   return sum;
 }
-function shardDownloadText(entry) {
-  return entry && Number.isSafeInteger(entry.bytes_gz) ? ` · 下载约 ${formatBytes(entry.bytes_gz)}` : "";
-}
 function scopeCorpusCount() {
   return sharedKeys
     ? [...sharedKeys].reduce((total, key) => total + (manifestByKey.get(key)?.count || 0), 0)
@@ -262,13 +259,10 @@ function selectRange(container, preferredYear) {
     button.dataset.label = nextLabel;
     button.innerHTML = nextLabel + (button.id === "start-load" ? icon("right", true) : "");
   }
-  if (container.id === "start-range" && entry && state.q && !loaded.size && !batch) {
-    $("#start-description").textContent = "将检索“" + state.q + "” · " + shardLabel(entry) + " · " + fmt(entry.count) + " 篇" + shardDownloadText(entry) + "。";
-  }
   return entry;
 }
 for (const container of $$(".range-fields")) {
-  for (const select of $$("select", container)) select.onchange = () => selectRange(container);
+  for (const select of $$("select", container)) select.onchange = () => renderLoadState();
   $("[data-load-selected]", container).onclick = () => {
     const entry = selectRange(container);
     if (entry) activateRange(entry, container.id === "start-range");
@@ -337,8 +331,7 @@ function rangePrompt(event) {
       preferredYear = state.year;
     }
     const entry = selectRange($("#start-range"), preferredYear);
-    if (entry && state.q) $("#start-description").textContent =
-      "将检索“" + state.q + "” · " + shardLabel(entry) + " · " + fmt(entry.count) + " 篇" + shardDownloadText(entry) + "。";
+    renderLoadState();
     $("#start-load").focus({ preventScroll: true });
     return;
   }

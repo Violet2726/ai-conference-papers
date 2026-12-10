@@ -5,9 +5,11 @@ import { $, $$, fmt, formatBytes, icon, makeButton, narrow } from "./ui.js";
 export function createCatalogView({ catalog, state, getSearch, filtersUI }) {
 function renderLoadState() {
   const available = !!catalog.manifest;
+  let startEntry = null;
   for (const container of $$(".range-fields")) {
     for (const select of $$("select", container)) select.disabled = !available || !!catalog.batch;
-    catalog.selectRange(container);
+    const entry = catalog.selectRange(container);
+    if (container.id === "start-range") startEntry = entry;
   }
   const status = $("#load-status");
   if (catalog.batch) {
@@ -47,13 +49,20 @@ function renderLoadState() {
   browseStatus.replaceChildren(document.createTextNode(catalog.error ? "无法读取论文目录。 " : "正在读取论文目录…"));
   if (catalog.error) browseStatus.append(makeButton("重试", catalog.loadManifest));
   const startDescription = $("#start-description");
-  startDescription.textContent = !catalog.loaded.size && !catalog.batch && queryHasNoSearchTerms(state.q)
+  const startScope = startEntry
+    ? `${catalog.shardLabel(startEntry)} · ${fmt(startEntry.count)} 篇${Number.isSafeInteger(startEntry.bytes_gz) ? ` · 下载约 ${formatBytes(startEntry.bytes_gz)}` : ""}`
+    : "";
+  startDescription.textContent = !available && catalog.loading
+    ? "正在读取论文目录…"
+    : !catalog.loaded.size && !catalog.batch && queryHasNoSearchTerms(state.q)
     ? "请输入可检索的文字或数字。"
     : catalog.batch
     ? status.textContent
     : catalog.error ? "无法读取论文目录。请在管理数据中重试。"
-      : state.q ? `加载后将检索“${state.q}”。` : "选择一个会议年份，加载其中的论文。";
-  $("#start-load").setAttribute("aria-busy", String(!!catalog.batch));
+      : state.q
+        ? startScope ? `将检索“${state.q}” · ${startScope}。` : `加载后将检索“${state.q}”。`
+        : startScope ? `${startScope}。` : "选择一个会议年份，加载其中的论文。";
+  $("#start-load").setAttribute("aria-busy", String(!!catalog.batch || (!available && catalog.loading)));
   $("#scope-data-details").textContent = available
     ? `目录更新于 ${catalog.manifest.updated || "未知日期"}${catalog.stale ? "（本地缓存，可能不是最新）" : ""}。全库 ${fmt(catalog.manifest.totals.papers)} 篇，分为 ${catalog.entries.length} 个会议年份${totalBytes === null ? "" : `；下载约 ${formatBytes(totalBytes)}（已缓存的分片不再重复下载）`}；当前已加载 ${catalog.loaded.size} 届。`
     : "目录就绪后可查看各会议年份的数据。";

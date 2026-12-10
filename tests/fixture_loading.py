@@ -504,7 +504,17 @@ def check_offline_manifest_cache(browser, url):
     print("PASS offline start reuses the cached directory and says so; first visit still fails honestly")
 
 def check_load_cost_disclosure(browser, url):
-    # The start panel states the per-edition download before anything loads.
+    # The selected edition's cost is visible before its shard is loaded.
+    initial = fixture_context(browser, viewport={"width": 390, "height": 844})
+    route_fixture(initial)
+    initial_page = initial.new_page()
+    initial_page.goto(url)
+    initial_page.wait_for_function("() => typeof manifest !== 'undefined' && !manifestLoading")
+    expect(initial_page.locator("#start-description")).to_contain_text("NeurIPS 2026")
+    expect(initial_page.locator("#start-description")).to_contain_text("下载约 5 MB")
+    assert initial_page.locator("#start-load").is_enabled()
+    initial.close()
+
     context = fixture_context(browser, viewport={"width": 390, "height": 844})
     route_fixture(context)
     page = context.new_page()
