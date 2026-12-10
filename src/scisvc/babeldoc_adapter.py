@@ -1010,10 +1010,14 @@ class BoundedOpenAITranslator(OpenAITranslator):
         return translated
 
     def _protect_engine_input(self, value: str) -> tuple[str, dict[str, str]]:
+        # Protect visible numbers before replacing BabelDOC's style tags so a decimal
+        # split across font runs remains one immutable value in the model request.
+        engine_markers: dict[str, str] = {}
         pieces: list[str] = []
         cursor = 0
-        engine_markers: dict[str, str] = {}
         for match in self.ENGINE_PLACEHOLDER.finditer(value):
+            if not match.group().startswith("{"):
+                continue
             marker = (
                 "⟪SVC"
                 + "".join(secrets.choice("abcdefghijklmnopqrstuvwxyz") for _ in range(12))
@@ -1022,9 +1026,11 @@ class BoundedOpenAITranslator(OpenAITranslator):
             pieces.extend((value[cursor : match.start()], marker))
             engine_markers[marker] = match.group(0)
             cursor = match.end()
-        pieces.append(value[cursor:])
-        protected, numeric_markers = protect("".join(pieces), secrets.token_hex(8))
-        return protected, numeric_markers | engine_markers
+        if engine_markers:
+            pieces.append(value[cursor:])
+            value = "".join(pieces)
+        protected, source_markers = protect(value, secrets.token_hex(8))
+        return protected, source_markers | engine_markers
 
     def _restore_model_text(
         self, candidate: str, source_request: str, markers: dict[str, str]

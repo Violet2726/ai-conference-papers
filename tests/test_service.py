@@ -110,6 +110,24 @@ def test_formula_number_identifier_and_citation_markers_restore_exactly():
     assert restore(protected, markers) == source
 
 
+def test_engine_protects_signed_decimals_across_rich_style_runs():
+    source = (
+        "N(<style id='0'>0</style><style id='1'>.</style><style id='2'>5</style>, "
+        "<style id='3'>0</style><style id='4'>.05</style><style id='5'>2</style>) and "
+        "N(<style id='6'>−0</style><style id='7'>.5</style>, "
+        "<style id='8'>0</style><style id='9'>.052</style>) with {v10}"
+    )
+    translator = object.__new__(BoundedOpenAITranslator)
+    protected, markers = translator._protect_engine_input(source)
+    visible_values = [re.sub(r"</?style\b[^>]*>", "", value) for value in markers.values()]
+
+    assert visible_values.count("0.5") == 1
+    assert visible_values.count("0.052") == 2
+    assert visible_values.count("−0.5") == 1
+    assert "{v10}" in markers.values()
+    assert restore(protected, markers) == source
+
+
 def test_single_character_units_are_protected_only_after_a_measurement():
     source = "For example, e.g. BNNs outperform the baseline; the batch weighs 5 g."
     protected, markers = protect(source, "a1b2c3")

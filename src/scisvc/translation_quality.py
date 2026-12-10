@@ -39,7 +39,7 @@ _IDENTIFIER_WITH_DIGIT = re.compile(
     r"(?<![A-Za-z0-9_])(?:[A-Za-z][A-Za-z0-9_./:+-]*\d[A-Za-z0-9_./:+-]*)(?![A-Za-z0-9_])"
 )
 _NUMBER = re.compile(
-    r"(?<![A-Za-z0-9_])[-+]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?:[eE][-+]?\d+)?(?:%|‰)?(?![A-Za-z0-9_])"
+    r"(?<![A-Za-z0-9_])[-+−]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?:[eE][-+−]?\d+)?(?:%|‰)?(?![A-Za-z0-9_])"
 )
 _UNIT = re.compile(
     r"(?<![A-Za-z_])(?:°[CF]|μs|ns|ms|s|min|h|Hz|kHz|MHz|GHz|Pa|kPa|MPa|eV|keV|MeV|GeV|"
@@ -134,14 +134,40 @@ def _protected_spans(text: str) -> list[tuple[int, int]]:
         )
     ]
     if visible_offsets:
-        for pattern in (_AUTHOR_YEAR_CITATION, _NARRATIVE_AUTHOR_YEAR_CITATION):
+        visible_formula_spans = [match.span() for match in _FORMULA.finditer(visible_text)]
+        for pattern in (
+            _FORMULA,
+            _LATEX_REF,
+            _AUTHOR_YEAR_CITATION,
+            _NARRATIVE_AUTHOR_YEAR_CITATION,
+            _NUMERIC_CITATION,
+            _ACRONYM,
+            _URL,
+            _IDENTIFIER_WITH_DIGIT,
+            _NUMBER,
+            _UNIT,
+        ):
             for match in pattern.finditer(visible_text):
-                spans.append(
-                    (
-                        visible_offsets[match.start()],
-                        visible_offsets[match.end() - 1] + 1,
+                if (
+                    pattern is _UNIT
+                    and len(match.group()) == 1
+                    and not (
+                        re.search(r"\d\s*$", visible_text[: match.start()])
+                        or any(
+                            formula_start <= match.start() and match.end() <= formula_end
+                            for formula_start, formula_end in visible_formula_spans
+                        )
                     )
-                )
+                ):
+                    continue
+                start = visible_offsets[match.start()]
+                end = visible_offsets[match.end() - 1] + 1
+                if any(
+                    start < marker_end and end > marker_start
+                    for marker_start, marker_end in existing_markers
+                ):
+                    continue
+                spans.append((start, end))
     spans.sort()
     merged: list[tuple[int, int]] = []
     for start, end in spans:

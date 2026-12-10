@@ -17,3 +17,4 @@ htmlcov/
 *.pdf
 dist/
 build/
+tmp/
