@@ -20,14 +20,14 @@ const provider = {
   base_url: providerBaseUrl,
   api_key: providerKey,
   model: modelId,
-  timeout_seconds: 90,
-  max_model_requests: 1200,
-  max_requests_per_minute: 60,
-  max_tokens_per_minute: null,
-  max_parallel_requests: 1,
-  max_prompt_tokens: 500000,
-  max_completion_tokens: 100000,
-  max_output_tokens_per_request: 4096
+  timeout_seconds: 180,
+  max_model_requests: 2000,
+  max_requests_per_minute: 6000,
+  max_tokens_per_minute: 3000000,
+  max_parallel_requests: 8,
+  max_prompt_tokens: 2000000,
+  max_completion_tokens: 1000000,
+  max_output_tokens_per_request: 16384
 };
 
 const check = await fetch(`${servicesUrl}/v1/providers/check`, {
@@ -90,7 +90,7 @@ const source = {
 };
 ```
 
-`max_requests_per_minute`, `max_tokens_per_minute`, and `max_parallel_requests` are caller-supplied ceilings for the selected provider account. The defaults are 60 RPM and one in-flight request; `max_parallel_requests` accepts 1–16. Set them to the account's actual limits. Services shares a SQLite reservation gate across provider checks, title/abstract requests, and all PDF Worker processes. Reservations use a one-way account fingerprint; the raw model key is not stored. Per-task request, token, and caller-priced cost reservations remain in one `RequestBudget` ledger. `max_tokens_per_minute` reserves the estimated prompt size plus the request's `max_completion_tokens` cap and rejects an oversized request before it is sent. Task metrics report per-kind calls, reported tokens, latency, queue wait, and unreported failures under `metrics.model_request_profile`.
+`max_requests_per_minute`, `max_tokens_per_minute`, and `max_parallel_requests` are caller-supplied ceilings for the selected provider account. The quality-first defaults are 6,000 RPM, 3,000,000 TPM, and 8 in-flight requests; adjust them if your account has lower limits or reports rate limiting. `max_parallel_requests` accepts 1–16. Services shares a SQLite reservation gate across provider checks, title/abstract requests, and all PDF Worker processes. Reservations use a one-way account fingerprint; the raw model key is not stored. Per-task request, token, and caller-priced cost reservations remain in one `RequestBudget` ledger. `max_tokens_per_minute` reserves the estimated prompt size plus the request's `max_completion_tokens` cap and rejects an oversized request before it is sent. Task metrics report per-kind calls, reported tokens, latency, queue wait, and unreported failures under `metrics.model_request_profile`.
 
 The frontend and Services identify paper data by the exact `data/manifest.json` SHA-256. Each keeps its own immutable source revision as a retrieval address. Equal manifest digests mean the consumers use the same data content even if their revisions differ. The paper request carries both values; Services rejects a mismatched digest with `PAPER_SNAPSHOT_MISMATCH` (409) instead of silently resolving an ID against different metadata. Override `PAPER_SNAPSHOT_REF` and `PAPER_MANIFEST_SHA256` together; a partial override is rejected at startup. With neither set, the service uses its `data-version.json` pin.
 
