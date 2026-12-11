@@ -153,6 +153,28 @@ def request_json(client: httpx.Client, method: str, url: str, headers: dict, **k
     return body
 
 
+def wait_for_service_ready(client: httpx.Client, service_url: str, timeout_seconds: int) -> None:
+    deadline = time.monotonic() + timeout_seconds
+    last_problem = "no response"
+    while time.monotonic() < deadline:
+        remaining = deadline - time.monotonic()
+        try:
+            response = client.get(f"{service_url}/readyz", timeout=min(5.0, max(0.1, remaining)))
+        except httpx.TransportError as error:
+            last_problem = type(error).__name__
+        else:
+            if response.status_code == 200:
+                return
+            last_problem = f"HTTP {response.status_code}"
+        remaining = deadline - time.monotonic()
+        if remaining > 0:
+            time.sleep(min(2.0, remaining))
+    raise RuntimeError(
+        "The translation service did not become ready before the timeout "
+        f"(last readiness attempt: {last_problem})."
+    )
+
+
 def save_pdf(client: httpx.Client, url: str, headers: dict, path: Path) -> dict:
     partial = path.with_suffix(path.suffix + ".part")
     digest = hashlib.sha256()
@@ -290,16 +312,7 @@ def main() -> int:
         with httpx.Client(
             timeout=request_timeout, follow_redirects=False, trust_env=False
         ) as client:
-            ready_deadline = time.monotonic() + args.ready_timeout_seconds
-            while time.monotonic() < ready_deadline:
-                readiness = client.get(f"{service_url}/readyz")
-                if readiness.status_code == 200:
-                    break
-                time.sleep(2)
-            else:
-                raise RuntimeError(
-                    "The translation service did not become ready before the timeout."
-                )
+            wait_for_service_ready(client, service_url, args.ready_timeout_seconds)
             capabilities = request_json(client, "GET", f"{service_url}/v1/capabilities", {})
             report["service_capabilities"] = {
                 "api_version": capabilities.get("api_version"),

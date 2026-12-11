@@ -18,7 +18,7 @@ import pydantic
 import pymupdf
 import pytest
 from fastapi.testclient import TestClient
-from scripts.real_translation_acceptance import output_page_numbers
+from scripts.real_translation_acceptance import output_page_numbers, wait_for_service_ready
 from scripts.test_support import LocalOpenAIModel
 
 from scisvc import catalog as catalog_module
@@ -562,6 +562,25 @@ def test_acceptance_page_range_maps_source_pages_to_output_pages():
     assert output_page_numbers([2], 2) == [1]
     assert output_page_numbers([2, 3], 2) == [1, 2]
     assert output_page_numbers([1, 2], None) == [1, 2]
+
+
+def test_acceptance_readiness_retries_connection_refused(monkeypatch):
+    class StartingService:
+        attempts = 0
+
+        def get(self, url, *, timeout):
+            self.attempts += 1
+            request = httpx.Request("GET", url)
+            if self.attempts < 3:
+                raise httpx.ConnectError("connection refused", request=request)
+            return httpx.Response(200, request=request)
+
+    client = StartingService()
+    monkeypatch.setattr("scripts.real_translation_acceptance.time.sleep", lambda _delay: None)
+
+    wait_for_service_ready(client, "http://127.0.0.1:8000", timeout_seconds=5)
+
+    assert client.attempts == 3
 
 
 def test_provider_secret_is_write_only_and_hidden_from_repr():
