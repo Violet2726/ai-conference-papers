@@ -298,6 +298,67 @@ def test_pdf_engine_formula_placeholders_restore_before_numeric_validation():
     _validate_paragraph(source, f"公式保持为 {restored}。", required=True)
 
 
+def test_tracking_uses_formula_placeholders_before_flat_numeric_check(tmp_path):
+    formula_source = "E(x*,y*) log p(y* | x*, D) = N−21test (cid:80)N i=1log p(y*i | x*i , D);"
+    source = (
+        "2. (normalized) log-likelihood is E(x*,y*) log p(y* | x*, D) = "
+        "N−21test (cid:80)N i=1 log p(y*i | x*i , D);"
+    )
+    structured_source = "2. (normalized) log-likelihood is {v1}"
+    output = "2. （归一化）对数似然为{v1}"
+    placeholders = [{"type": "formula", "placeholder": "{v1}", "formula_chars": formula_source}]
+    restored = _restore_babeldoc_placeholders(output, placeholders)
+    with pytest.raises(ServiceError) as flattened_error:
+        _validate_paragraph(source, restored, required=True)
+    assert flattened_error.value.details["missing_numeric_tokens"] == {"1": 1}
+
+    work_dir = tmp_path / "formula-tracking"
+    work_dir.mkdir()
+    short_formula_source = "1. The predictive accuracy is E(x*) arg max p(y | x*, D)"
+    short_formula_input = "1. The predictive accuracy is {v1}arg max{v2}"
+    short_formula_output = "1. 预测准确率为{v1}arg max{v2}"
+    record = {
+        "cross_page": [
+            {
+                "paragraph": [
+                    {
+                        "pdf_unicode": source,
+                        "input": structured_source,
+                        "output": output,
+                        "placeholders": placeholders,
+                        "multi_paragraph_id": 13,
+                        "multi_paragraph_index": 0,
+                        "llm_translate_trackers": [],
+                    },
+                    {
+                        "pdf_unicode": short_formula_source,
+                        "input": short_formula_input,
+                        "output": short_formula_output,
+                        "placeholders": [
+                            {"type": "formula", "placeholder": "{v1}", "formula_chars": "E(x*)"},
+                            {
+                                "type": "formula",
+                                "placeholder": "{v2}",
+                                "formula_chars": "p(y | x*, D)",
+                            },
+                        ],
+                        "multi_paragraph_id": 14,
+                        "multi_paragraph_index": 1,
+                        "llm_translate_trackers": [],
+                    },
+                ]
+            }
+        ],
+        "page": [{"paragraph": []}],
+    }
+    (work_dir / "translate_tracking.json").write_text(json.dumps(record), encoding="utf-8")
+    metrics, flags, error = inspect_translation_tracking(
+        work_dir, required=True, expected_pages=1, term_required=False
+    )
+    assert error is None, metrics
+    assert flags == []
+
+
 def test_numeric_check_handles_values_adjacent_to_cjk_and_rejects_added_values():
     source = "The measured rate is 95%."
     translated = "测得速率为95%。"

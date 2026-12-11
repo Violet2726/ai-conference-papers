@@ -53,6 +53,7 @@ ACADEMIC_TRANSLATION_PROMPT = (
 )
 _INPUT_ROWS_DELIMITER = "## Here is the input:"
 _ORDINARY_TEXT_DELIMITER = "Now translate the following text:"
+_FORMULA_PLACEHOLDER = re.compile(r"\{\s*v\s*\d+\s*\}", re.IGNORECASE)
 _ENGINE_LAYOUT_PLACEHOLDER = re.compile(
     r"\{\s*v\s*\d+\s*\}|<style\s+id\s*=\s*['\"]\s*\d+\s*['\"]\s*>|</style\s*>",
     re.IGNORECASE,
@@ -136,6 +137,20 @@ def _system_with_paper_boundary(system: str) -> str:
 def _layout_label(row: dict) -> str:
     value = row.get("layout_label")
     return value.strip().casefold() if isinstance(value, str) else ""
+
+
+def _terminal_formula_prose_source(source: str) -> str | None:
+    """Return prose before BabelDOC's terminal formula block, if it has one."""
+    markers = list(_FORMULA_PLACEHOLDER.finditer(source))
+    if not markers:
+        return None
+    suffix = source[markers[-1].end() :]
+    suffix = re.sub(r"<[^>]*>", " ", _FORMULA_PLACEHOLDER.sub(" ", suffix))
+    if re.search(r"[A-Za-z]{2,}", suffix):
+        return None
+    prefix = source[: markers[0].start()]
+    prefix = re.sub(r"<[^>]*>", " ", _FORMULA_PLACEHOLDER.sub(" ", prefix))
+    return prefix if re.search(r"[A-Za-z]{2,}", prefix) else None
 
 
 def _tracker_error_category(message: str) -> str:
@@ -391,7 +406,12 @@ def _should_translate(source: str, layout_label: str = "") -> bool:
 
 
 def _validate_paragraph(
-    source: str, translated: str, *, layout_label: str = "", required: bool = False
+    source: str,
+    translated: str,
+    *,
+    layout_label: str = "",
+    required: bool = False,
+    minimum_han_source: str | None = None,
 ) -> None:
     translated = translated.strip()
     if not translated:
@@ -431,7 +451,10 @@ def _validate_paragraph(
             422,
         )
     han_count = _han_count(translated)
-    minimum_han = required_han_count(source, layout_label=layout_label)
+    minimum_han = required_han_count(
+        source if minimum_han_source is None else minimum_han_source,
+        layout_label=layout_label,
+    )
     if han_count < minimum_han:
         raise ServiceError(
             "MODEL_OUTPUT_INCOMPLETE", "The translated paragraph appears incomplete.", 422
@@ -743,6 +766,36 @@ def inspect_translation_tracking(
                     ):
                         return {}, ["translation_tracking_invalid"], "TRANSLATION_TRACKING_INVALID"
                     label, forced_title_fragment = _tracking_layout(paragraph, trackers)
+                    validation_source = source
+                    validation_output = checked_output
+                    minimum_han_source = None
+                    structured_source = paragraph.get("input")
+                    formula_placeholders = [
+                        item
+                        for item in paragraph.get("placeholders") or []
+                        if isinstance(item, dict)
+                        and item.get("type") == "formula"
+                        and isinstance(item.get("placeholder"), str)
+                    ]
+                    if (
+                        isinstance(structured_source, str)
+                        and isinstance(output, str)
+                        and formula_placeholders
+                        and all(
+                            structured_source.count(item["placeholder"]) == 1
+                            and output.count(item["placeholder"]) == 1
+                            for item in formula_placeholders
+                        )
+                    ):
+                        # BabelDOC's formula markers are the exact source/result relation.
+                        # Its flattened pdf_unicode can serialize a formula as CID text and
+                        # join a subscript digit to following prose (for example, i=1log),
+                        # making a second numeric regex check reject a rendered, preserved
+                        # value. Validate the structured row; the placeholders were already
+                        # checked and restored above.
+                        validation_source = structured_source
+                        validation_output = output
+                        minimum_han_source = _terminal_formula_prose_source(structured_source)
                     if (
                         section == "cross_page"
                         and not checked_output.strip()
@@ -756,6 +809,9 @@ def inspect_translation_tracking(
                         )
                         if page_translation:
                             checked_output = page_translation
+                            validation_source = source
+                            validation_output = checked_output
+                            minimum_han_source = _terminal_formula_prose_source(source)
                             cross_page_duplicate_outputs_reused += 1
                     preserved_running_header = (
                         _normalize_term_text(source) in repeated_running_headers
@@ -775,10 +831,11 @@ def inspect_translation_tracking(
                             page_translated_han.append(_han_sequence(checked_output))
                         try:
                             _validate_paragraph(
-                                source,
-                                checked_output,
+                                validation_source,
+                                validation_output,
                                 layout_label=label,
                                 required=True,
+                                minimum_han_source=minimum_han_source,
                             )
                         except ServiceError as error:
                             numeric_mismatch = (
@@ -1133,6 +1190,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
         *,
         layout_label: str = "",
     ) -> str:
+        minimum_han_source = _terminal_formula_prose_source(source)
         try:
             translated, candidate = self._restore_model_text(candidate, protected_source, markers)
         except ServiceError as error:
@@ -1142,7 +1200,12 @@ class BoundedOpenAITranslator(OpenAITranslator):
 
         translated = translated.strip()
         try:
-            _validate_paragraph(source, translated, layout_label=layout_label)
+            _validate_paragraph(
+                source,
+                translated,
+                layout_label=layout_label,
+                minimum_han_source=minimum_han_source,
+            )
         except ServiceError as error:
             if error.code not in {
                 "MODEL_LANGUAGE_MISMATCH",
@@ -1155,7 +1218,12 @@ class BoundedOpenAITranslator(OpenAITranslator):
         if not translated:
             repaired = self._repair_translation(protected_source, candidate, markers)
             translated = restore(repaired, markers).strip()
-            _validate_paragraph(source, translated, layout_label=layout_label)
+            _validate_paragraph(
+                source,
+                translated,
+                layout_label=layout_label,
+                minimum_han_source=minimum_han_source,
+            )
         return translated
 
     def _protect_engine_input(self, value: str) -> tuple[str, dict[str, str]]:
@@ -1603,14 +1671,15 @@ class BoundedOpenAITranslator(OpenAITranslator):
         )
         translated, candidate = self._restore_model_text(response, protected_source, markers)
         translated = translated.strip()
+        minimum_han_source = _terminal_formula_prose_source(source)
         try:
-            _validate_paragraph(source, translated)
+            _validate_paragraph(source, translated, minimum_han_source=minimum_han_source)
         except ServiceError as error:
             if error.code not in {"MODEL_LANGUAGE_MISMATCH", "MODEL_OUTPUT_INCOMPLETE"}:
                 raise
             repaired = self._repair_translation(protected_source, candidate, markers)
             translated = restore(repaired, markers).strip()
-            _validate_paragraph(source, translated)
+            _validate_paragraph(source, translated, minimum_han_source=minimum_han_source)
         return translated
 
 
