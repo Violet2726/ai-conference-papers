@@ -121,7 +121,7 @@ function providerSettings() {
     base_url: baseURL,
     api_key: key,
     model,
-    timeout_seconds: 90,
+    timeout_seconds: 180,
     max_model_requests: number("#provider-max-requests", "单任务请求上限", { min: 1, max: 10000 }),
     max_requests_per_minute: number("#provider-rpm", "每分钟请求数", { min: 1, max: 6000 }),
     max_tokens_per_minute: number("#provider-tpm", "每分钟 Token 上限", { optional: true, min: 128, max: 10000000 }),
@@ -161,7 +161,6 @@ export function createTranslation({ store } = {}) {
   const disconnectButton = $("#services-disconnect");
   const servicesDetails = $("#services-connection-details");
   const servicesSummary = $("#services-connection-summary");
-  const modelSettings = $("#model-settings-details");
   const workbench = $("#translation-workbench");
   const taskList = $("#translation-tasks");
   const taskSection = $("#translation-tasks-section");
@@ -774,7 +773,6 @@ export function createTranslation({ store } = {}) {
     $("#services-url").disabled = false;
     $("#provider-key").value = "";
     $("#provider-check").disabled = false;
-    modelSettings.open = true;
     $("#translation-file").value = "";
     $("#translation-file").disabled = true;
     $("#translation-submit").disabled = false;
@@ -815,11 +813,9 @@ export function createTranslation({ store } = {}) {
       });
       if (!isCurrentConnection(connection)) return;
       status(indicator, `模型可用 · ${usageText(result.usage)}`, "success");
-      modelSettings.open = false;
     } catch (error) {
       if (!isCurrentConnection(connection)) return;
       status(indicator, modelRequestErrorMessage(error), "error");
-      modelSettings.open = true;
     } finally {
       if (isCurrentConnection(connection)) button.disabled = false;
     }
@@ -842,7 +838,6 @@ export function createTranslation({ store } = {}) {
     try { provider = providerSettings(); }
     catch (error) {
       open(paper, origin);
-      modelSettings.open = true;
       status($("#provider-status"), error.message, "error");
       summaryState(paper, "请完成模型设置，再回到这里开始翻译。", { error: true });
       return;
@@ -880,7 +875,6 @@ export function createTranslation({ store } = {}) {
         document.dispatchEvent(new CustomEvent("acp:summary-translation-ready", {
           detail: { paperId: paper.id, translation: entry },
         }));
-        modelSettings.open = false;
         summaryState(
           paper,
           entry.persisted
@@ -1035,7 +1029,6 @@ export function createTranslation({ store } = {}) {
       if (!isCurrentConnection(connection)) return;
       if (pendingSubmission === value) pendingSubmission = null;
       await storeTask(task, connection, value.paper);
-      modelSettings.open = false;
       status(
         indicator,
         "任务已提交；你可以继续阅读，Services 会在后台处理。",

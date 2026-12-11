@@ -272,36 +272,33 @@ try {
           <div><h3 id="model-settings-title">模型</h3><p class="muted">API Key 只在当前标签页内存中使用；Services 不会保存。请求由 Services 发往你配置的模型服务，可能产生费用。</p></div>
           <p id="provider-status" role="status" aria-live="polite"></p>
         </div>
-        <details id="model-settings-details" class="translation-advanced" open>
-          <summary>模型设置</summary>
+        <div class="translation-grid">
+          <label class="stack-field">模型服务地址<input id="provider-url" type="url" value="https://api.openai.com/v1" autocomplete="url" spellcheck="false"></label>
+          <label class="stack-field">模型名称<input id="provider-model" type="text" value="gpt-6-luna" autocomplete="off"></label>
+          <label class="stack-field">模型 API Key<input id="provider-key" type="password" autocomplete="off" spellcheck="false"></label>
+        </div>
+        <details class="translation-advanced">
+          <summary>请求限制与费用估算</summary>
+          <p class="muted">默认使用高吞吐配置：6,000 RPM、3,000,000 Token/分钟、8 个并发请求、单次最多输出 16,384 Token。若模型服务商返回限流，再按账号限额下调。</p>
           <div class="translation-grid">
-            <label class="stack-field">模型服务地址<input id="provider-url" type="url" placeholder="https://api.example.com/v1" autocomplete="url" spellcheck="false"></label>
-            <label class="stack-field">模型名称<input id="provider-model" type="text" placeholder="模型 ID" autocomplete="off"></label>
-            <label class="stack-field">模型 API Key<input id="provider-key" type="password" autocomplete="off" spellcheck="false"></label>
+            <label class="stack-field">每分钟请求数<input id="provider-rpm" type="number" min="1" max="6000" value="6000" inputmode="numeric"></label>
+            <label class="stack-field">每分钟 Token 上限<input id="provider-tpm" type="number" min="128" max="10000000" value="3000000" inputmode="numeric"></label>
+            <label class="stack-field">并发请求数<input id="provider-parallel" type="number" min="1" max="16" value="8" inputmode="numeric"></label>
+            <label class="stack-field">单任务请求上限<input id="provider-max-requests" type="number" min="1" max="10000" value="2000" inputmode="numeric"></label>
+            <label class="stack-field">单次输出上限<input id="provider-max-output" type="number" min="128" max="16384" value="16384" inputmode="numeric"></label>
+            <label class="stack-field">输入 Token 上限<input id="provider-max-prompt" type="number" min="128" max="5000000" value="2000000" inputmode="numeric"></label>
+            <label class="stack-field">输出 Token 上限<input id="provider-max-completion" type="number" min="128" max="1000000" value="1000000" inputmode="numeric"></label>
+            <label class="stack-field">输入价格 / 百万 Token<input id="provider-input-price" type="number" min="0" step="any" placeholder="可选" inputmode="decimal"></label>
+            <label class="stack-field">输出价格 / 百万 Token<input id="provider-output-price" type="number" min="0" step="any" placeholder="可选" inputmode="decimal"></label>
+            <label class="stack-field">最高估算费用（USD）<input id="provider-max-cost" type="number" min="0.000001" step="any" placeholder="可选" inputmode="decimal"></label>
           </div>
-          <details class="translation-advanced">
-            <summary>请求限制与费用估算</summary>
-            <p class="muted">默认值为 60 RPM、1 个并发请求、每次最多输出 4,096 Token。请按模型账号限额调整。</p>
-            <div class="translation-grid">
-              <label class="stack-field">每分钟请求数<input id="provider-rpm" type="number" min="1" max="6000" value="60" inputmode="numeric"></label>
-              <label class="stack-field">每分钟 Token 上限<input id="provider-tpm" type="number" min="128" max="10000000" placeholder="不设置" inputmode="numeric"></label>
-              <label class="stack-field">并发请求数<input id="provider-parallel" type="number" min="1" max="16" value="1" inputmode="numeric"></label>
-              <label class="stack-field">单任务请求上限<input id="provider-max-requests" type="number" min="1" max="10000" value="1200" inputmode="numeric"></label>
-              <label class="stack-field">单任务输出上限<input id="provider-max-output" type="number" min="128" max="16384" value="4096" inputmode="numeric"></label>
-              <label class="stack-field">输入 Token 上限<input id="provider-max-prompt" type="number" min="128" max="5000000" value="500000" inputmode="numeric"></label>
-              <label class="stack-field">输出 Token 上限<input id="provider-max-completion" type="number" min="128" max="1000000" value="100000" inputmode="numeric"></label>
-              <label class="stack-field">输入价格 / 百万 Token<input id="provider-input-price" type="number" min="0" step="any" placeholder="可选" inputmode="decimal"></label>
-              <label class="stack-field">输出价格 / 百万 Token<input id="provider-output-price" type="number" min="0" step="any" placeholder="可选" inputmode="decimal"></label>
-              <label class="stack-field">最高估算费用（USD）<input id="provider-max-cost" type="number" min="0.000001" step="any" placeholder="可选" inputmode="decimal"></label>
-            </div>
-          </details>
-          <p class="muted">验证模型连接会实际发送一条短请求，可能产生供应商费用。费用按你提供的单价估算，不代表供应商账单；未知用量会保持未知。</p>
-          <button id="provider-check" class="btn" type="button">验证模型连接</button>
         </details>
+        <p class="muted">连接测试是可选的，会发送一条短请求并产生模型用量；也可以直接开始 PDF 翻译。费用按你提供的单价估算，不代表供应商账单；未知用量会保持未知。</p>
+        <button id="provider-check" class="btn" type="button">连接测试（可选）</button>
       </section>
 
       <section class="translation-section" aria-labelledby="translate-pdf-title">
-        <div class="translation-heading"><div><h3 id="translate-pdf-title">页范围试译与全文翻译</h3><p class="muted">先试译所选页；需要继续时，再从原始 PDF 开始全文翻译。</p></div></div>
+        <div class="translation-heading"><div><h3 id="translate-pdf-title">翻译 PDF</h3><p class="muted">默认翻译全文。需要先确认版式时，可选取指定页试译。</p></div></div>
         <fieldset class="translation-source">
           <legend>论文来源</legend>
           <label class="checkbox"><input id="translation-source-paper" type="radio" name="translation-source" value="paper" checked> 当前论文</label>
