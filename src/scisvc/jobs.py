@@ -796,6 +796,7 @@ class TaskManager:
 
     @staticmethod
     def _copy_file(source: Path, destination: Path) -> None:
+        TaskManager.ensure_private_directory(destination.parent)
         temporary = destination.with_name(f".{destination.name}.{uuid4().hex}.copying")
         try:
             shutil.copyfile(source, temporary)

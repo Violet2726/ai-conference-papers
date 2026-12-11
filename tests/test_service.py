@@ -583,6 +583,17 @@ def test_acceptance_readiness_retries_connection_refused(monkeypatch):
     assert client.attempts == 3
 
 
+def test_task_source_copy_creates_missing_task_directory(tmp_path):
+    source = tmp_path / "upload.pdf"
+    destination = tmp_path / "tasks" / "job-id" / "source.pdf"
+    source.write_bytes(b"publisher PDF")
+
+    TaskManager._copy_file(source, destination)
+
+    assert destination.read_bytes() == b"publisher PDF"
+    assert source.read_bytes() == b"publisher PDF"
+
+
 def test_provider_secret_is_write_only_and_hidden_from_repr():
     secret = "provider-secret-do-not-print"
     provider = ProviderInput(
