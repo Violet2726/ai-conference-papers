@@ -799,8 +799,23 @@ class TaskManager:
         TaskManager.ensure_private_directory(destination.parent)
         temporary = destination.with_name(f".{destination.name}.{uuid4().hex}.copying")
         try:
-            shutil.copyfile(source, temporary)
-            os.replace(temporary, destination)
+            for attempt in range(2):
+                try:
+                    shutil.copyfile(source, temporary)
+                    os.replace(temporary, destination)
+                    return
+                except FileNotFoundError as exc:
+                    missing_path = Path(exc.filename) if exc.filename else None
+                    if (
+                        attempt
+                        or missing_path not in {temporary, destination}
+                        or not source.is_file()
+                    ):
+                        raise
+                    logger.warning(
+                        "Task source staging path disappeared during copy; retrying once"
+                    )
+                    TaskManager.ensure_private_directory(destination.parent)
         finally:
             temporary.unlink(missing_ok=True)
 

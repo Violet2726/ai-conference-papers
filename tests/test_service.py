@@ -2,6 +2,7 @@ import asyncio
 import hashlib
 import json
 import re
+import shutil
 import stat
 import subprocess
 import sys
@@ -583,13 +584,26 @@ def test_acceptance_readiness_retries_connection_refused(monkeypatch):
     assert client.attempts == 3
 
 
-def test_task_source_copy_creates_missing_task_directory(tmp_path):
+def test_task_source_copy_recovers_if_task_directory_disappears(monkeypatch, tmp_path):
     source = tmp_path / "upload.pdf"
     destination = tmp_path / "tasks" / "job-id" / "source.pdf"
     source.write_bytes(b"publisher PDF")
+    original_copyfile = shutil.copyfile
+    attempts = 0
+
+    def lose_destination_once(source_path, destination_path):
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            destination.parent.rmdir()
+            raise FileNotFoundError(2, "No such file or directory", str(destination_path))
+        return original_copyfile(source_path, destination_path)
+
+    monkeypatch.setattr("scisvc.jobs.shutil.copyfile", lose_destination_once)
 
     TaskManager._copy_file(source, destination)
 
+    assert attempts == 2
     assert destination.read_bytes() == b"publisher PDF"
     assert source.read_bytes() == b"publisher PDF"
 
