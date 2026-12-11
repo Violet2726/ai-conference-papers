@@ -544,20 +544,33 @@ function renderReader({ paper, position, length, previous, next, related }, { fo
     // the focused title has been laid out. Reapply at animation end, with a
     // short fallback for reduced-motion styles where no animation event fires.
     if (savedPosition > 0) {
+      let userInteracted = false;
+      let restoreTimer;
+      const restoreEvents = new AbortController();
+      const cleanupRestore = () => {
+        dialog.removeEventListener("animationend", finishRestore);
+        clearTimeout(restoreTimer);
+        restoreEvents.abort();
+      };
       const restore = () => {
-        if (dialog.open && readerId === paper.id && dialog.scrollTop === 0) {
+        if (!userInteracted && dialog.open && readerId === paper.id && dialog.scrollTop !== savedPosition) {
           dialog.scrollTop = savedPosition;
           lastReaderScrollTop = dialog.scrollTop;
         }
       };
-      let restoreTimer;
       const finishRestore = (event) => {
         if (event && event.target !== dialog) return;
-        dialog.removeEventListener("animationend", finishRestore);
-        clearTimeout(restoreTimer);
+        cleanupRestore();
         restore();
       };
+      const cancelRestore = () => {
+        userInteracted = true;
+        cleanupRestore();
+      };
       dialog.addEventListener("animationend", finishRestore);
+      for (const type of ["wheel", "touchmove", "pointerdown", "keydown"]) {
+        dialog.addEventListener(type, cancelRestore, { once: true, signal: restoreEvents.signal });
+      }
       restoreTimer = setTimeout(finishRestore, 250);
       requestAnimationFrame(restore);
     }
