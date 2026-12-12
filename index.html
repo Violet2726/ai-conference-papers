@@ -355,6 +355,7 @@ try {
 <dialog id="settings-dialog" class="dialog" aria-labelledby="settings-title">
   <div class="dialog-bar"><h2 id="settings-title">设置</h2><button class="icon-btn" type="button" data-close aria-label="关闭设置"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#close"/></svg></button></div>
   <div class="dialog-content">
+    <section class="settings-section" aria-labelledby="settings-interface-title"><h3 id="settings-interface-title">界面</h3>
     <fieldset class="appearance"><legend>外观</legend><div class="segmented">
       <label><input type="radio" name="theme" value="auto">跟随系统</label>
       <label><input type="radio" name="theme" value="light">浅色</label>
@@ -370,16 +371,22 @@ try {
       <label><input type="radio" name="text-size" value="large">大</label>
       <label><input type="radio" name="text-size" value="xlarge">特大</label>
     </div></fieldset>
-    <fieldset class="appearance"><legend>摘要行距</legend><div class="segmented">
-      <label><input type="radio" name="reader-leading" value="compact">紧凑</label>
-      <label><input type="radio" name="reader-leading" value="standard">标准</label>
-      <label><input type="radio" name="reader-leading" value="relaxed">宽松</label>
+    </section>
+    <section class="settings-section" aria-labelledby="settings-reading-title"><h3 id="settings-reading-title">阅读</h3>
+    <fieldset class="appearance"><legend>摘要字号</legend><div class="segmented">
+      <label><input type="radio" name="reader-size" value="normal">标准</label>
+      <label><input type="radio" name="reader-size" value="large">大字</label>
     </div></fieldset>
     <fieldset class="appearance"><legend>阅读字体</legend><div class="segmented">
       <label><input type="radio" name="reader-font" value="sans">无衬线</label>
       <label><input type="radio" name="reader-font" value="serif">衬线</label>
     </div></fieldset>
-    <label class="stack-field reader-size">摘要字号<select id="reader-size"><option value="normal">标准</option><option value="large">大字</option></select></label>
+    <fieldset class="appearance"><legend>摘要行距</legend><div class="segmented">
+      <label><input type="radio" name="reader-leading" value="compact">紧凑</label>
+      <label><input type="radio" name="reader-leading" value="standard">标准</label>
+      <label><input type="radio" name="reader-leading" value="relaxed">宽松</label>
+    </div></fieldset>
+    </section>
     <section class="settings-section"><h3>本机数据与隐私</h3>
       <p>检索在浏览器中完成。阅读清单、最近和已保存的搜索、外观与上次加载范围保存在当前浏览器。标题与摘要译文也保存在本机，并按论文 ID 与原文内容关联；服务令牌与模型 API Key 不写入本机存储。PDF 任务与产物保存在你连接的 Services，并按显示的到期时间清理。打开原文会前往论文来源网站。</p>
       <div class="row"><span class="muted" id="translation-cache-status"></span><button class="btn" id="settings-clear-translations" type="button">清除本机摘要译文</button></div>

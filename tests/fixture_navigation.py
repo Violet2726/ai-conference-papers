@@ -364,7 +364,7 @@ def check_text_size_preference(browser, url):
     # Reader-size large stacks on the text scale: 1.25rem x 1.2 = 24px.
     page.locator("#settings-btn").click()
     expect(page.locator("#settings-dialog")).to_be_visible()
-    page.locator("#reader-size").select_option("large")
+    page.locator('input[name="reader-size"][value="large"]').check()
     page.keyboard.press("Escape")
     page.wait_for_function("() => !document.querySelector('#settings-dialog').open")
     page.locator("#results .card").first.locator("[data-detail]").click()
