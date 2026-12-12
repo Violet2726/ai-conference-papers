@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://vercel.live 'sha256-9/kXL3hYtDo6DSL2DCM0yW/kGHSDpFiWgaNGghW8dKA='; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self'; connect-src 'self' https://vercel.live https: http://localhost:8000 http://127.0.0.1:8000; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-src 'self' https://vercel.live">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://vercel.live 'sha256-gmn9nkMAk9/qndBhl6BjiwuXswKYKXQq2vew5ZYyswc='; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self'; connect-src 'self' https://vercel.live https: http://localhost:8000 http://127.0.0.1:8000; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-src 'self' https://vercel.live">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
 <meta name="referrer" content="no-referrer">
@@ -11,7 +11,6 @@
 try {
   const saved = localStorage.getItem("acp-theme-v1");
   if (saved === "light" || saved === "dark") document.documentElement.dataset.theme = saved;
-  if (localStorage.getItem("acp-density-v1") === "compact") document.documentElement.dataset.density = "compact";
   const textSize = localStorage.getItem("acp-text-size-v1");
   if (textSize === "small" || textSize === "large" || textSize === "xlarge") document.documentElement.dataset.textSize = textSize;
   const readerLeading = localStorage.getItem("acp-reader-leading-v1");
@@ -173,13 +172,7 @@ try {
       <div id="browse-content" hidden>
         <div class="matrix-heading"><h2>会议与年份</h2><span class="muted" id="matrix-note">格内数字为该届收录篇数</span></div>
         <div class="table-scroll matrix-scroll" role="region" aria-label="会议年份表" tabindex="0" id="matrix"></div>
-        <details class="browse-stats">
-          <summary>语料统计</summary>
-          <div class="stats-grid">
-            <section><h3>各会议收录量</h3><div id="venue-bars" class="bars"></div></section>
-            <section><h3>各年份收录量</h3><div id="year-bars" class="bars"></div><p id="browse-coverage" class="muted"></p></section>
-          </div>
-        </details>
+        <p id="browse-coverage" class="muted"></p>
       </div>
     </section>
 
@@ -249,7 +242,6 @@ try {
     <label class="stack-field">作者<input id="f-author" type="text" placeholder="输入作者姓名" autocomplete="off"></label>
     <label class="checkbox"><input id="f-unread" type="checkbox"> 只看未读</label>
     <label class="checkbox"><input id="f-noted" type="checkbox"> 只看有笔记</label>
-    <label class="checkbox"><input id="f-any" type="checkbox"> 匹配任一词（OR）</label>
   </section>
 </template>
 
@@ -371,10 +363,6 @@ try {
       <label><input type="radio" name="theme" value="light">浅色</label>
       <label><input type="radio" name="theme" value="dark">深色</label>
     </div></fieldset>
-    <fieldset class="appearance"><legend>界面密度</legend><div class="segmented">
-      <label><input type="radio" name="density" value="comfortable">舒适</label>
-      <label><input type="radio" name="density" value="compact">紧凑</label>
-    </div></fieldset>
     <fieldset class="appearance"><legend>文字大小</legend><div class="segmented">
       <label><input type="radio" name="text-size" value="small">小</label>
       <label><input type="radio" name="text-size" value="default">默认</label>
@@ -422,7 +410,7 @@ try {
       <dt><kbd>C</kbd></dt><dd>焦点位于论文卡片内时将该论文加入或移出比较</dd>
       <dt><kbd>←</kbd> / <kbd>→</kbd></dt><dd>焦点位于论文卡片内时在卡片内移动（标题、作者、摘要开关、链接、收藏、比较、更多操作）；阅读器正文获得焦点且未选择文字时切换上一篇或下一篇；带 Shift 或聚焦控件时保留浏览器行为</dd>
     </dl>
-    <p>默认匹配所有词。<code>diffusion OR flow</code> 匹配任一组（大写 OR 分隔，组内仍须全部命中），<code>title:diffusion</code>、<code>author:vaswani</code>、<code>abstract:"flow matching"</code> 把词或短语限定在标题、作者、摘要（另有 <code>topic:</code> 研究方向、<code>note:</code> 我的笔记），<code>agent*</code> 匹配以该词开头的词项，<code>"in-context learning"</code> 匹配完整短语，<code>-survey</code> 或 <code>-"image generation"</code> 排除含该词或短语的论文。可在筛选中启用「匹配任一词」。</p>
+    <p>默认匹配所有词。<code>diffusion OR flow</code> 匹配任一组（大写 OR 分隔，组内仍须全部命中），<code>title:diffusion</code>、<code>author:vaswani</code>、<code>abstract:"flow matching"</code> 把词或短语限定在标题、作者、摘要（另有 <code>topic:</code> 研究方向、<code>note:</code> 我的笔记），<code>agent*</code> 匹配以该词开头的词项，<code>"in-context learning"</code> 匹配完整短语，<code>-survey</code> 或 <code>-"image generation"</code> 排除含该词或短语的论文。</p>
   </div>
 </dialog>
 

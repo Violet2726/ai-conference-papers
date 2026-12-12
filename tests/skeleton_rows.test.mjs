@@ -53,7 +53,6 @@ function extractBlock(text, start) {
   throw new Error("unbalanced braces");
 }
 function ruleBody(selector) {
-  // Anchor on a line start so "[data-density=...] .card {" does not shadow ".card {".
   const start = css.search(new RegExp(`^${selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} \\{`, "m"));
   if (start === -1) return null;
   return extractBlock(css, start).body;

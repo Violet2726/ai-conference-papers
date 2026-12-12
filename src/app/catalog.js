@@ -283,7 +283,6 @@ function activateRange(entry, start = false, browse = false) {
     // filters as well as an explicit range.
     state.q = "";
     for (const key of filterKeys) state[key] = "";
-    state.any = false;
     state.unread = false;
     state.noted = false;
     state.sort = "relevance";

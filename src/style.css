@@ -134,12 +134,7 @@
   --page-pad: clamp(1.25rem, 4vw, 4rem);
   /* Control sizing: the default control (40px), the large start-panel
      form control (44px, deliberately larger than default), and the touch
-     target (44px, used by coarse-pointer and small-screen rules). The
-     dense row heights below are the comfortable values; the compact
-     density override (after the prefers-contrast block) tightens them.
-     Only row heights and control heights vary with density: font sizes
-     never change, and the touch token is never overridden, so a compact
-     choice can never shrink a touch target. */
+     target (44px, used by coarse-pointer and small-screen rules). */
   --control-height: 2.5rem;
   --control-height-lg: 2.75rem;
   --control-height-touch: 2.75rem;
@@ -154,7 +149,7 @@
      button min-height and the button content height (.btn sets
      font-size: var(--sm); its vertical padding is .42rem each side plus
      1px borders, at the body line-height), plus the pager's vertical
-     padding — so it tracks density, coarse pointers (see the override
+     padding — so it tracks coarse pointers (see the override
      below) and the text-size preference instead of a fixed pixel value. */
   --pager-row: calc(max(var(--control-height), calc(var(--sm) * var(--leading-body) + .84rem + 2px)) + var(--s2) + var(--s3));
 }
@@ -230,23 +225,6 @@ mark { color: inherit; background: var(--highlight); border-radius: .15em; }
     --glass: light-dark(#fbfcfe, #141a23);
   }
   :focus-visible { outline-width: 3px; }
-}
-/* Compact density: opt-in from Settings, default is comfortable. Only
-   applies on fine pointers: on touch devices the coarse-pointer rules
-   below keep 44px targets, so this block can never shrink a touch
-   target. Heights and card spacing tighten; font sizes do not change. */
-@media (pointer: fine) {
-  [data-density="compact"] {
-    --control-height: 2.25rem;
-    --control-height-lg: 2.5rem;
-    --nav-row: 2.25rem;
-    --summary-row: 2rem;
-    --search-control: 2rem;
-    --facet-row: 1.75rem;
-    --card-action: 1.95rem;
-  }
-  [data-density="compact"] .card { padding: var(--s4) 0 var(--s2); }
-  [data-density="compact"] main { gap: var(--s8); }
 }
 h1:focus, h2[tabindex="-1"]:focus, main:focus { outline: none; }
 .skip-link { position: fixed; inset: var(--s2) auto auto var(--s2); z-index: var(--z-feedback); padding: var(--s3) var(--s4); background: var(--action); color: var(--on-action); border-radius: var(--r-sm); transform: translateY(-200%); }
@@ -616,7 +594,7 @@ summary::-webkit-details-marker { display: none; }
 .page-heading { display: flex; justify-content: space-between; align-items: flex-end; gap: var(--s4); flex-wrap: wrap; padding-bottom: var(--s5); }
 .inline-status, .matrix-heading { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); margin-bottom: var(--s3); }
 .matrix-heading { justify-content: space-between; }
-.matrix-heading h2, .stats-grid h3 { font-size: var(--title); }
+.matrix-heading h2 { font-size: var(--title); }
 .table-scroll { max-width: 100%; overflow: auto; overscroll-behavior-inline: contain; }
 .matrix-scroll { border: 1px solid var(--line); border-radius: var(--r); background: var(--content); }
 .matrix-table { width: 100%; min-width: 33rem; border-spacing: 0; text-align: end; font-variant-numeric: tabular-nums; }
@@ -636,14 +614,6 @@ summary::-webkit-details-marker { display: none; }
 .heat-2 { background: var(--heat-2); }
 .heat-3 { background: var(--heat-3); }
 .heat-4 { background: var(--heat-4); }
-.browse-stats { margin-top: var(--s6); border-top: 1px solid var(--line); padding-top: var(--s3); }
-.browse-stats summary, .scope-details summary { padding: var(--s2) 0; min-height: var(--control-height); font-weight: 700; }
-.stats-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); gap: var(--s8); margin-top: var(--s3); }
-.bars { display: grid; gap: var(--s2); margin-top: var(--s3); }
-.bar-row { display: grid; grid-template-columns: 5rem 1fr 4rem; align-items: center; gap: var(--s2); color: var(--secondary); font-variant-numeric: tabular-nums; }
-.bar-row > :last-child { text-align: end; }
-.bar-track { height: .45rem; border-radius: var(--r-xs); background: var(--selected); }
-.bar-track span { display: block; height: 100%; width: var(--value); border-radius: inherit; background: var(--accent); }
 #browse-coverage { margin-top: var(--s3); }
 
 

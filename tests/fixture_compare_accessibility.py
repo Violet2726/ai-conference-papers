@@ -27,11 +27,11 @@ def check_mobile_filter_focus(browser, url):
     }""")
     for cycle in range(4):
         page.locator("#filter-btn").click() if cycle == 0 else page.locator("#filter-btn").press("Enter")
-        next_any = not page.evaluate("state.any")
-        page.locator("#f-any").check() if next_any else page.locator("#f-any").uncheck()
+        next_unread = not page.evaluate("state.unread")
+        page.locator("#f-unread").check() if next_unread else page.locator("#f-unread").uncheck()
         version = page.evaluate("searchVersion")
         page.locator("#drawer-apply").press("Enter")
-        page.wait_for_function("(value) => !document.querySelector('#filter-dialog').open && successfulSearch?.filters.any === value", arg=next_any)
+        page.wait_for_function("(value) => !document.querySelector('#filter-dialog').open && successfulSearch?.filters.unread === value", arg=next_unread)
         assert page.evaluate("searchVersion") == version + 1
         if cycle == 0:
             # A real pointer action immediately after Apply used to be blocked by the sheet.
@@ -42,16 +42,16 @@ def check_mobile_filter_focus(browser, url):
             page.wait_for_function("() => document.activeElement.id === 'filter-btn'")
 
         page.locator("#filter-btn").click() if cycle == 0 else page.locator("#filter-btn").press("Enter")
-        cancel_any = not next_any
-        page.locator("#f-any").check() if cancel_any else page.locator("#f-any").uncheck()
+        cancel_unread = not next_unread
+        page.locator("#f-unread").check() if cancel_unread else page.locator("#f-unread").uncheck()
         page.keyboard.press("Escape")
-        page.wait_for_function("() => !document.querySelector('#filter-dialog').open && !staged && state.any === document.querySelector('#f-any').checked")
+        page.wait_for_function("() => !document.querySelector('#filter-dialog').open && !staged && state.unread === document.querySelector('#f-unread').checked")
         try:
             page.wait_for_function("() => document.activeElement.id === 'filter-btn'", timeout=5000)
         except Exception:
-            print("Filter cancel focus", cycle, page.evaluate("() => JSON.stringify({active:document.activeElement.id,open:document.querySelector('#filter-dialog').open,any:state.any,checked:document.querySelector('#f-any').checked,origin:dialogOrigins.size})"), flush=True)
+            print("Filter cancel focus", cycle, page.evaluate("() => JSON.stringify({active:document.activeElement.id,open:document.querySelector('#filter-dialog').open,unread:state.unread,checked:document.querySelector('#f-unread').checked,origin:dialogOrigins.size})"), flush=True)
             raise
-        assert page.evaluate("state.any === document.querySelector('#f-any').checked")
+        assert page.evaluate("state.unread === document.querySelector('#f-unread').checked")
 
     # Simulate an intentional focus move during the native close event. The
     # pending restore frame must leave that newer focus alone.

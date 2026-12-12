@@ -47,7 +47,7 @@ globalThis.fetch = async () => ({
   arrayBuffer: async () => new TextEncoder().encode(JSON.stringify(rows)).buffer,
 });
 const filters = (q) => ({
-  q, venue: "", year: "", track: "", topic: "", presentation: "", author: "", any: false, sort: "relevance",
+  q, venue: "", year: "", track: "", topic: "", presentation: "", author: "", sort: "relevance",
 });
 try {
   await corpus("load", { key: "neurips/2026", hash: "a".repeat(64), count: 1, venue: "NeurIPS", year: 2026 });

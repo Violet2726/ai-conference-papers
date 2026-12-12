@@ -21,7 +21,7 @@ function recordFor({ title = "", abstract = "", topic = "", authors = [] }) {
     authorStems: new Set(authorTokens.flat().map(stemSearchWord)),
   };
 }
-const score = (record, query, any = false) => scorePaper(record, parseSearchQuery(query), any);
+const score = (record, query) => scorePaper(record, parseSearchQuery(query));
 
 let failed = 0;
 function check(name, actual, expected) {
@@ -62,8 +62,8 @@ check("ambiguous acronym does not expand",
   parseSearchQuery("SAM")[0].expansion, undefined);
 check("plural acronym expands",
   score(recordFor({ title: "Vision Transformer Scaling" }), "ViTs"), 6);
-check("any mode counts an expansion match",
-  score(recordFor({ title: "Graph Neural Network" }), "GNN diffusion", true), 1006);
+check("OR counts an expansion match",
+  score(recordFor({ title: "Graph Neural Network" }), "GNN OR diffusion"), 6);
 check("disclosure lists what expanded, with display forms",
   queryExpansions("ViT and LLM diffusion"),
   [{ acronym: "ViT", phrase: "vision transformer" },

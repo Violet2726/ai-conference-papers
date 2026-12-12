@@ -321,9 +321,8 @@ export const AUTHOR_WEIGHT = 2;
 
 // Scores one record against the parsed query parts: each part contributes
 // its field weight (or the author weight) once per field it matches in,
-// however often the term occurs there. In "any" mode a record matching at
-// least one part scores by how many parts matched first, then by weight;
-// otherwise every part must match, or the record scores -1 (no match).
+// however often the term occurs there. Every part of at least one OR
+// group must match, or the record scores -1 (no match).
 function partScores(record, parts) {
   const scores = new Array(parts.length).fill(0);
   const fields = record.fields;
@@ -354,9 +353,9 @@ function partScores(record, parts) {
   return scores;
 }
 
-function combineScores(scores, parts, any) {
-  // An excluded part that matches anywhere vetoes the paper, in both
-  // modes; it never contributes score. A query of only exclusions
+function combineScores(scores, parts) {
+  // An excluded part that matches anywhere vetoes the paper; it never
+  // contributes score. A query of only exclusions
   // ("-survey") browses everything else.
   const positive = [];
   for (let i = 0; i < parts.length; i++) {
@@ -364,10 +363,6 @@ function combineScores(scores, parts, any) {
     else positive.push(i);
   }
   if (!positive.length) return 0;
-  if (any) {
-    const matched = positive.map((i) => scores[i]).filter((score) => score > 0);
-    return matched.length ? matched.length * 1000 + matched.reduce((total, score) => total + score, 0) : -1;
-  }
   // OR groups: a paper qualifies when every part of at least one group
   // matches, and scores by every group it fully satisfies — matching
   // both sides of "diffusion OR flow" is a stronger signal than one.
@@ -391,7 +386,7 @@ function combineScores(scores, parts, any) {
 // find it again. Cached translations are reading content and never enter
 // matching, filtering, counts, or ranking.
 export const NOTE_WEIGHT = 4;
-export function scorePaper(record, parts, any, noteText = "") {
+export function scorePaper(record, parts, noteText = "") {
   const scores = partScores(record, parts);
   // A personal note is searchable in both languages: the researcher's own
   // words for a paper ("与 κ 框架相关", "weak eval") find it again even when
@@ -409,7 +404,7 @@ export function scorePaper(record, parts, any, noteText = "") {
       if (texts.some((text) => text && note.includes(text))) scores[i] += NOTE_WEIGHT;
     }
   }
-  return combineScores(scores, parts, any);
+  return combineScores(scores, parts);
 }
 
 /* Search and loading run in a worker. The same engine can run in-page if a
@@ -470,7 +465,7 @@ export function createCorpus() {
       if (read && !identity && read.has(paper.id)) continue;
       if (filters.noted && !identity && !notes?.has(paper.id)) continue;
       const score = identity ? 1000000 : parts.length
-        ? scorePaper(record, parts, filters.any, notes?.get(paper.id) || "")
+        ? scorePaper(record, parts, notes?.get(paper.id) || "")
         : 0;
       if (score < 0) continue;
       for (const field of FACET_KEYS) {

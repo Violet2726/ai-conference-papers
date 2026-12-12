@@ -115,10 +115,6 @@ function applyAppearance() {
   const size = getLocal(keys.size) === "large" ? "large" : "normal";
   document.documentElement.dataset.readerSize = size;
   for (const input of $$("[name=reader-size]")) input.checked = input.value === size;
-  const density = getLocal(keys.density) === "compact" ? "compact" : "comfortable";
-  if (density === "compact") document.documentElement.dataset.density = "compact";
-  else delete document.documentElement.dataset.density;
-  for (const input of $$("[name=density]")) input.checked = input.value === density;
   const textSize = getLocal(keys.textSize);
   const textSizeValue = ["small", "large", "xlarge"].includes(textSize) ? textSize : "default";
   if (textSizeValue === "default") delete document.documentElement.dataset.textSize;
@@ -140,7 +136,6 @@ function applyAppearance() {
   for (const input of $$("[name=reader-font]")) input.checked = input.value === readerFontValue;
 }
 for (const input of $$("[name=theme]")) input.onchange = () => { setLocal(keys.theme, input.value); applyAppearance(); };
-for (const input of $$("[name=density]")) input.onchange = () => { setLocal(keys.density, input.value); applyAppearance(); };
 for (const input of $$("[name=text-size]")) input.onchange = () => { setLocal(keys.textSize, input.value); applyAppearance(); };
 for (const input of $$("[name=reader-leading]")) input.onchange = () => { setLocal(keys.readerLeading, input.value); applyAppearance(); };
 for (const input of $$("[name=reader-font]")) input.onchange = () => { setLocal(keys.readerFont, input.value); applyAppearance(); };
@@ -195,7 +190,6 @@ function initialState() {
   state.q = params.get("q") || "";
   search.pendingRecent = "";
   for (const key of filterKeys) state[key] = params.get(key) || "";
-  state.any = params.get("any") === "1";
   state.unread = params.get("unread") === "1";
   state.noted = params.get("noted") === "1";
   state.sort = sortOptions.includes(params.get("sort")) ? params.get("sort") : "relevance";

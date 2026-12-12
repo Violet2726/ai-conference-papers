@@ -220,12 +220,6 @@ function renderBrowse() {
     }).join("");
     return `<tr><th scope="row">${esc(venue)}</th>${cells}<td class="matrix-total">${fmt(total)}</td></tr>`;
   }).join("")}</tbody></table>`;
-  const groups = [[catalog.venues, "venue", "#venue-bars"], [catalog.years, "year", "#year-bars"]];
-  for (const [labels, field, output] of groups) {
-    const values = labels.map((label) => [label, catalog.entries.reduce((sum, entry) => sum + (entry[field] === label ? entry.count : 0), 0)]);
-    const highest = Math.max(...values.map(([, count]) => count), 1);
-    $(output).innerHTML = values.map(([label, count]) => `<div class="bar-row"><span>${esc(label)}</span><span class="bar-track" aria-hidden="true"><span style="--value:${count / highest * 100}%"></span></span><span>${fmt(count)}</span></div>`).join("");
-  }
   const abstractCount = catalog.manifest.totals.coverage?.abstract;
   $("#browse-coverage").textContent = Number.isSafeInteger(abstractCount)
     ? `${fmt(abstractCount)} / ${fmt(catalog.manifest.totals.papers)} 篇含摘要 · ${fmt(catalog.manifest.totals.papers - abstractCount)} 篇未提供摘要。目录更新于 ${catalog.manifest.updated || "未知日期"}。`

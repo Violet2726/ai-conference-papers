@@ -18,8 +18,8 @@ for (const key of Object.keys(facetSets)) {
 }
 let staged = null, sidebarCollapsed = false, drawerVersion = 0, drawerTimer;
 let searchFacets = null, drawerFacets = null;
-const emptyFilters = () => Object.fromEntries([...filterKeys.map((key) => [key, ""]), ["any", false], ["unread", false], ["noted", false]]);
-const takeFilters = () => Object.fromEntries([...filterKeys, "any", "unread", "noted"].map((key) => [key, state[key]]));
+const emptyFilters = () => Object.fromEntries([...filterKeys.map((key) => [key, ""]), ["unread", false], ["noted", false]]);
+const takeFilters = () => Object.fromEntries([...filterKeys, "unread", "noted"].map((key) => [key, state[key]]));
 const effectiveFilters = () => staged || state;
 // The option set and its order describe the loaded scope — stable while
 // typing, so options never jump under the pointer — while the numbers
@@ -127,7 +127,6 @@ $("#rail-toggle").onclick = toggleRail;
 function syncFilterControls() {
   const current = effectiveFilters();
   if (document.activeElement !== $("#f-author")) $("#f-author").value = current.author;
-  $("#f-any").checked = current.any;
   $("#f-unread").checked = current.unread;
   $("#f-noted").checked = current.noted;
   $("#f-sort").value = state.sort;
@@ -156,7 +155,6 @@ $("#f-author").addEventListener("input", (event) => {
 $("#f-author").addEventListener("compositionend", (event) => {
   if (staged) updateFilter("author", event.target.value.trim());
 });
-$("#f-any").onchange = (event) => updateFilter("any", event.target.checked);
 $("#f-unread").onchange = (event) => updateFilter("unread", event.target.checked);
 $("#f-noted").onchange = (event) => updateFilter("noted", event.target.checked);
 $("#clear-filters-btn").onclick = clearFilters;

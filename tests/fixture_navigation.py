@@ -113,7 +113,7 @@ def check_matrix_scope_and_mobile_pagination(browser, url):
     assert matrix_fit == {"scrolls": False, "lastYearVisible": True, "totalHidden": True}, matrix_fit
     page.locator("#matrix [data-key='icml/2025']").click()
     page.wait_for_function("() => !batch && sharedKeys?.size === 1 && sharedKeys.has('icml/2025') && lastPage.total === 1")
-    matrix_state = page.evaluate("[state.q, state.author, state.venue, state.year, state.track, state.topic, state.presentation, state.any, state.page, state.sort]")
+    matrix_state = page.evaluate("[state.q, state.author, state.venue, state.year, state.track, state.topic, state.presentation, state.unread, state.page, state.sort]")
     assert matrix_state == ["", "", "", "", "", "", "", False, 1, "relevance"], matrix_state
     assert page.evaluate("new URL(location.href).searchParams.get('scope')") == "icml/2025"
     page.go_back()
@@ -123,70 +123,6 @@ def check_matrix_scope_and_mobile_pagination(browser, url):
     assert params["page"] == ["2"] and params["scope"] == ["neurips/2026"]
     context.close()
     print("PASS mobile next-page focus and matrix scope/history semantics")
-
-
-def check_density_switch(browser, url):
-    context = fixture_context(browser, viewport={"width": 1280, "height": 800})
-    route_fixture(context)
-    page = context.new_page()
-    page_errors = []
-    page.on("pageerror", lambda error: page_errors.append(str(error)))
-    page.goto(url)
-    page.locator("#start-load").click()
-    page.wait_for_function("() => lastPage.total === 6 && !batch")
-
-    def measure():
-        return page.evaluate("""() => {
-          const root = getComputedStyle(document.documentElement);
-          const summary = document.querySelector('.facet-group summary');
-          const card = document.querySelector('.card');
-          return {
-            density: document.documentElement.dataset.density || 'comfortable',
-            controlHeight: root.getPropertyValue('--control-height').trim(),
-            summary: summary ? summary.getBoundingClientRect().height : null,
-            summaryFont: summary ? getComputedStyle(summary).fontSize : null,
-            cardPadTop: card ? getComputedStyle(card).paddingTop : null,
-            mainGap: getComputedStyle(document.querySelector('main')).gap,
-          };
-        }""")
-
-    comfortable = measure()
-    assert comfortable["density"] == "comfortable", comfortable
-    assert comfortable["controlHeight"] == "2.5rem", comfortable
-    assert abs(comfortable["summary"] - 36) < 0.6, comfortable
-    assert comfortable["cardPadTop"] == "20px", comfortable
-    assert comfortable["mainGap"] == "40px", comfortable
-
-    page.locator("#settings-btn").click()
-    expect(page.locator("#settings-dialog")).to_be_visible()
-    page.locator('input[name="density"][value="compact"]').check()
-    page.wait_for_function("() => document.documentElement.dataset.density === 'compact'")
-    compact = measure()
-    assert compact["controlHeight"] == "2.25rem", compact
-    assert abs(compact["summary"] - 32) < 0.6, compact
-    assert compact["cardPadTop"] == "16px", compact
-    assert compact["mainGap"] == "32px", compact
-    # Font sizes do not change with density.
-    assert compact["summaryFont"] == comfortable["summaryFont"], (comfortable, compact)
-    page.keyboard.press("Escape")
-    page.wait_for_function("() => !document.querySelector('#settings-dialog').open")
-
-    page.reload()
-    page.wait_for_function("() => document.documentElement.dataset.density === 'compact'")
-    assert page.evaluate("() => localStorage.getItem('acp-density-v1')") == "compact"
-    assert measure()["controlHeight"] == "2.25rem"
-
-    page.locator("#settings-btn").click()
-    expect(page.locator("#settings-dialog")).to_be_visible()
-    page.locator('input[name="density"][value="comfortable"]').check()
-    page.wait_for_function("() => !document.documentElement.dataset.density")
-    restored = measure()
-    assert restored["density"] == "comfortable", restored
-    assert restored["controlHeight"] == "2.5rem", restored
-    assert abs(restored["summary"] - 36) < 0.6, restored
-    assert page.evaluate("() => localStorage.getItem('acp-density-v1')") == "comfortable"
-    assert not page_errors, page_errors
-    context.close()
 
 
 def check_type_scale(browser, url):

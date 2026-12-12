@@ -30,7 +30,7 @@ from .fixture_search import (
     check_recently_viewed_papers, check_continue_surface, check_read_state_marks, check_unread_only_filter,
     check_compact_results_view, check_saved_searches_in_rail, check_paper_notes, check_acronym_expansion, check_query_exclusion, check_query_syntax,
 )
-from .fixture_navigation import check_cjk_typography, check_density_switch, check_matrix_scope_and_mobile_pagination, check_navigation_state, check_results_heading_hidden, check_text_size_preference, check_type_scale, check_start_paths_side_by_side, check_wide_content_alignment
+from .fixture_navigation import check_cjk_typography, check_matrix_scope_and_mobile_pagination, check_navigation_state, check_results_heading_hidden, check_text_size_preference, check_type_scale, check_start_paths_side_by_side, check_wide_content_alignment
 from .fixture_loading import (
     check_first_search_header_no_shift, check_incremental_scope, check_index_freshness,
     check_load_cost_disclosure, check_manifest_revision_validation,
@@ -81,7 +81,7 @@ CHECKS = [
     check_failed_worker_restart, check_search_failure_shows_reason,
     check_search_skeleton_rows,
     check_worker_failure_restores_full_scope,
-    check_worker_main_thread_fallback, check_density_switch, check_type_scale,
+    check_worker_main_thread_fallback, check_type_scale,
     check_text_size_preference,
     check_cjk_typography, check_content_security_policy, check_results_heading_hidden, check_wide_content_alignment, check_start_paths_side_by_side,
     check_translation_session_isolation, check_translation_connect_form, check_translation_text_only_service, check_translation_paper_source_default, check_translation_task_presentation,

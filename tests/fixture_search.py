@@ -454,13 +454,7 @@ def check_fixture_search_and_paper_flow(browser, url):
     page.wait_for_function("() => !location.hash")
     assert len(search("multi* debate", 4)) == 4
     assert len(search('"multi-agent" debate', 2)) == 2
-    page.locator("#filter-btn").click()
-    page.locator("#f-any").check()
-    page.locator("#drawer-apply").click()
-    assert len(search("gpt nonexistent", 1)) == 1
-    page.locator("#filter-btn").click()
-    page.locator("#f-any").uncheck()
-    page.locator("#drawer-apply").click()
+    assert len(search("gpt OR nonexistent", 1)) == 1
     search("multi agent debate", 3)
     page.locator("#results [data-compare]").nth(0).click()
     page.locator("#results [data-compare]").nth(1).click()

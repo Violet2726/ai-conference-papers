@@ -52,7 +52,7 @@ try {
   globalThis.fetch = realFetch;
 }
 
-const base = { q: "", venue: "", year: "", track: "", topic: "", presentation: "", author: "", any: false, sort: "relevance" };
+const base = { q: "", venue: "", year: "", track: "", topic: "", presentation: "", author: "", sort: "relevance" };
 const BOTH = ["neurips/2026", "icml/2025"];
 async function search(overrides = {}, keys = BOTH) {
   const result = await corpus("search", { filters: { ...base, ...overrides }, keys, page: 1, per: 20 });

@@ -41,7 +41,7 @@ FakeWorker.respond = (data) => data.action === "load"
 const tick = (ms = 10) => new Promise((resolve) => setTimeout(resolve, ms));
 const loadPayload = { key: "neurips/2026", hash: "a".repeat(64), count: 6, venue: "NeurIPS", year: 2026 };
 const searchPayload = {
-  filters: { q: "recovery", venue: "", year: "", track: "", topic: "", presentation: "", author: "", any: false, sort: "relevance" },
+  filters: { q: "recovery", venue: "", year: "", track: "", topic: "", presentation: "", author: "", sort: "relevance" },
   keys: ["neurips/2026"], page: 1, per: 20,
 };
 const refreshMessage = "检索进程中断，请刷新页面恢复已加载范围";

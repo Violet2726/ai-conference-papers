@@ -2,7 +2,7 @@
 // (index.html, src/app.js, src/style.css). Run:
 // node tests/settings_groups.test.mjs (from the repo root; no browser)
 // Contract: settings are three groups in reading order -- 界面 (theme,
-// density, text size), 阅读 (abstract size, reader font, abstract
+// text size), 阅读 (abstract size, reader font, abstract
 // leading), 本机数据与隐私. Every preference is the same segmented radio
 // control; abstract size used to be the lone two-option <select> among
 // five segmented groups, and the reading controls were interleaved with
@@ -42,7 +42,7 @@ function sectionOf(heading) {
   const next = rest.indexOf('<section class="settings-section"', 1);
   return next < 0 ? rest : rest.slice(0, next);
 }
-for (const name of ["theme", "density", "text-size"]) {
+for (const name of ["theme", "text-size"]) {
   check(`${name} is in the 界面 group`, sectionOf("界面").includes(`name="${name}"`));
 }
 for (const name of ["reader-size", "reader-font", "reader-leading"]) {

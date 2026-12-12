@@ -80,11 +80,11 @@ function recordFor({ title = "", abstract = "", topic = "", authors = [] }) {
 }
 const record = recordFor({ title: "Frequency-Aware Error Correction", abstract: "We study diffusion sampling." });
 const note = "与错误一致性 κ 相关，weak eval 待查";
-assert.equal(scorePaper(record, parseSearchQuery("错误一致性"), false, note), NOTE_WEIGHT);
-assert.equal(scorePaper(record, parseSearchQuery("weak"), false, note), NOTE_WEIGHT);
-assert.equal(scorePaper(record, parseSearchQuery("错误一致性 diffusion"), false, note), NOTE_WEIGHT + 1);
-assert.equal(scorePaper(record, parseSearchQuery("错误一致性 quokka"), false, note), -1);
-assert.equal(scorePaper(record, parseSearchQuery("错误一致性"), false, ""), -1);
+assert.equal(scorePaper(record, parseSearchQuery("错误一致性"), note), NOTE_WEIGHT);
+assert.equal(scorePaper(record, parseSearchQuery("weak"), note), NOTE_WEIGHT);
+assert.equal(scorePaper(record, parseSearchQuery("错误一致性 diffusion"), note), NOTE_WEIGHT + 1);
+assert.equal(scorePaper(record, parseSearchQuery("错误一致性 quokka"), note), -1);
+assert.equal(scorePaper(record, parseSearchQuery("错误一致性"), ""), -1);
 check("note text is searchable in Chinese and English", true);
 
 const search = read("src", "app", "search.js");

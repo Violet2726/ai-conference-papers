@@ -124,15 +124,13 @@ def performance_measurements(browser, url):
             samples.append(page.evaluate("start => performance.now() - start", start))
             counts.append(page.evaluate("lastPage.total"))
         measurements[query] = {"median_ms": round(statistics.median(samples), 1), "range_ms": [round(min(samples), 1), round(max(samples), 1)], "counts": counts}
-    page.locator("#f-any").check()
-    page.wait_for_function("() => state.any === true")
     samples, counts = [], []
     for _ in range(3):
         submit(page, "diffusion")
         page.wait_for_function("() => successfulSearch?.filters.q === 'diffusion'")
         start = page.evaluate("performance.now()")
-        submit(page, "retrieval augmented generation")
-        page.wait_for_function("() => successfulSearch?.filters.q === 'retrieval augmented generation' && successfulSearch.filters.any && document.querySelector('#results').getAttribute('aria-busy') !== 'true'")
+        submit(page, "retrieval OR augmented OR generation")
+        page.wait_for_function("() => successfulSearch?.filters.q === 'retrieval OR augmented OR generation' && document.querySelector('#results').getAttribute('aria-busy') !== 'true'")
         samples.append(page.evaluate("start => performance.now() - start", start))
         counts.append(page.evaluate("lastPage.total"))
     measurements["OR retrieval augmented generation"] = {

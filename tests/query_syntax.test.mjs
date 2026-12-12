@@ -22,7 +22,7 @@ function recordFor({ title = "", abstract = "", topic = "", authors = [] }) {
     authorStems: new Set(authorTokens.flat().map(stemSearchWord)),
   };
 }
-const score = (record, query, any = false) => scorePaper(record, parseSearchQuery(query), any);
+const score = (record, query) => scorePaper(record, parseSearchQuery(query));
 const diffusion = recordFor({ title: "Diffusion Models", abstract: "image generation survey", authors: ["Jane Doe"] });
 const flow = recordFor({ title: "Flow Matching", abstract: "image generation", authors: ["John Roe"] });
 const both = recordFor({ title: "Diffusion and Flow", abstract: "survey of both" });
@@ -54,8 +54,6 @@ check("exclusion leaves the other group", score(flow, "diffusion OR flow -survey
 check("leading/trailing OR is ignored",
   [score(diffusion, "OR diffusion") > 0, score(diffusion, "diffusion OR") > 0], [true, true]);
 check("bare OR has no search terms", queryHasNoSearchTerms("OR"), true);
-check("any mode still flattens groups",
-  score(diffusion, "diffusion models OR quokka", true) > 0, true);
 check("expansion does not merge across OR",
   parseSearchQuery("large OR language model").some((part) => part.expansion), false);
 
@@ -88,9 +86,9 @@ check("OR with field qualifiers",
 
 // Notes respect fields.
 check("note: searches only the note",
-  scorePaper(diffusion, parseSearchQuery("note:weak"), false, "weak eval"), 4);
+  scorePaper(diffusion, parseSearchQuery("note:weak"), "weak eval"), 4);
 check("title: is not satisfied by the note",
-  scorePaper(diffusion, parseSearchQuery("title:weak"), false, "weak eval"), -1);
+  scorePaper(diffusion, parseSearchQuery("title:weak"), "weak eval"), -1);
 
 // Highlighting respects fields.
 check("author: does not highlight in the abstract",

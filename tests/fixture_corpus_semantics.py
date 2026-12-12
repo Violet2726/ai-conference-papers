@@ -148,8 +148,8 @@ def check_ranking_identifiers_and_duplicate_shards(browser, url):
     context.route("**/assets/manifest.json", lambda route: route.fulfill(json=vision_manifest))
     context.route("**/assets/data/**", lambda route: route.fulfill(json=vision_rows))
     page = context.new_page()
-    page.goto(url + "?q=vision+language&any=1&scope=neurips%2F2026")
-    page.wait_for_function("() => !batch && successfulSearch?.filters.q === 'vision language' && lastPage.total === 2")
+    page.goto(url + "?q=vision+OR+language&scope=neurips%2F2026")
+    page.wait_for_function("() => !batch && successfulSearch?.filters.q === 'vision OR language' && lastPage.total === 2")
     assert page.locator("#results .card").evaluate_all("rows => rows.map(row => row.dataset.id)") == [
         "neurips-2026-vision-language", "neurips-2026-vision-only",
     ]

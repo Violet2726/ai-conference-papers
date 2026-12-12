@@ -51,10 +51,10 @@ const cases = [
     recordFor({ title: "Quokka Methods", abstract: "A diffusion study" }), "quokka diffusion", false, 7],
   ["two terms, one missing, scores -1",
     recordFor({ title: "Quokka Methods" }), "quokka diffusion", false, -1],
-  ["any mode: one of two terms matched",
-    recordFor({ title: "Quokka Methods" }), "quokka diffusion", true, 1006],
-  ["any mode: none matched scores -1",
-    recordFor({ title: "Plain Methods" }), "quokka diffusion", true, -1],
+  ["OR: one of two terms matched",
+    recordFor({ title: "Quokka Methods" }), "quokka OR diffusion", false, 6],
+  ["OR: none matched scores -1",
+    recordFor({ title: "Plain Methods" }), "quokka OR diffusion", false, -1],
   ["phrase match in title is worth 6",
     recordFor({ title: "Multi Agent Debate" }), '"multi agent"', false, 6],
   ["phrase words out of order do not match",
@@ -72,8 +72,8 @@ const cases = [
 ];
 
 let failed = 0;
-for (const [name, record, query, any, expected] of cases) {
-  const actual = scorePaper(record, parseSearchQuery(query), any);
+for (const [name, record, query, , expected] of cases) {
+  const actual = scorePaper(record, parseSearchQuery(query));
   if (actual === expected) console.log(`ok   ${name} -> ${actual}`);
   else {
     failed++;

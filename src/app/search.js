@@ -3,7 +3,7 @@ import { cleanLatex, escapeHTML as esc, indexFreshnessText } from "../paper-form
 import { displayCategoryValue } from "./paper-sources.js";
 import { $, $$, announce, enableLocalScroll, fmt, icon, makeButton, narrow, scrollToView } from "./ui.js";
 
-export const state = { q: "", venue: "", year: "", track: "", topic: "", presentation: "", author: "", any: false, unread: false, noted: false, sort: "relevance", page: 1, per: 20 };
+export const state = { q: "", venue: "", year: "", track: "", topic: "", presentation: "", author: "", unread: false, noted: false, sort: "relevance", page: 1, per: 20 };
 export const sortOptions = Object.freeze(["relevance", "year-desc", "year-asc", "title"]);
 
 export function createSearch({
@@ -58,7 +58,7 @@ async function runLatestSearch() {
 function renderFilterTokens() {
   const root = $("#active-chips");
   const queryChip = queryField.value === state.q ? "" : state.q;
-  const conditions = [["q", queryChip, "关键词"], ...filterKeys.map((key) => [key, state[key], filters[key]]), ["any", state.any ? "任一词" : "", "匹配"], ["unread", state.unread ? "只看未读" : "", "筛选"], ["noted", state.noted ? "只看有笔记" : "", "筛选"]];
+  const conditions = [["q", queryChip, "关键词"], ...filterKeys.map((key) => [key, state[key], filters[key]]), ["unread", state.unread ? "只看未读" : "", "筛选"], ["noted", state.noted ? "只看有笔记" : "", "筛选"]];
   const active = conditions.filter(([, value]) => value);
   $("#filter-count").textContent = active.filter(([key]) => key !== "q").length;
   $("#filter-count").hidden = !Number($("#filter-count").textContent);
@@ -73,7 +73,7 @@ $("#active-chips").onclick = (event) => {
     selectQuery("");
     submitQuery("");
   } else {
-    updateFilter(key, key === "any" || key === "unread" || key === "noted" ? false : "");
+    updateFilter(key, key === "unread" || key === "noted" ? false : "");
   }
   $("#active-chips").querySelector("button")?.focus({ preventScroll: true });
   if ($("#active-chips").hidden) queryField.focus({ preventScroll: true });
@@ -367,7 +367,7 @@ function renderEmptyResults() {
     if (catalog.loaded.has(entry.key) || (catalog.scope && !catalog.scope.has(entry.key))) return false;
     return (state.venue || state.year) && (!state.venue || entry.venue === state.venue) && (!state.year || entry.year === +state.year);
   });
-  const hasFilters = filterKeys.some((key) => state[key]) || state.any || state.unread || state.noted;
+  const hasFilters = filterKeys.some((key) => state[key]) || state.unread || state.noted;
   // Zero unread is not zero matches: say which filter emptied the list
   // and offer its own undo, not just a blanket clear.
   const unreadHint = state.unread ? `<p>「只看未读」已开启，符合条件的论文可能都已读过。</p>` : "";
@@ -400,7 +400,6 @@ function closeHistory(restoreFocus = false) {
 function cleanSnapshot(source) {
   const clean = { q: typeof source?.q === "string" ? source.q : "" };
   for (const key of filterKeys) clean[key] = typeof source?.[key] === "string" ? source[key] : "";
-  clean.any = source?.any === true;
   clean.unread = source?.unread === true;
   clean.noted = source?.noted === true;
   clean.sort = sortOptions.includes(source?.sort) ? source.sort : "relevance";
@@ -495,7 +494,6 @@ function describeSearch(item) {
   return [
     item.q ? `“${item.q}”` : "",
     ...filterKeys.map((key) => item[key]),
-    item.any ? "任一词" : "",
     item.unread ? "只看未读" : "",
     item.noted ? "只看有笔记" : "",
     range.length ? (range.length <= 3 ? range.join("、") : `${range.length} 个会议年份`) : "全部已载入",
@@ -591,7 +589,7 @@ renderSavedRail();
 function renderContinue() {
   const section = $("#continue"), groups = $("#continue-groups");
   if (!section || !groups) return;
-  const pristine = !state.q && state.page === 1 && !state.any && !state.unread &&
+  const pristine = !state.q && state.page === 1 && !state.unread &&
     !state.noted && filterKeys.every((key) => !state[key]);
   if (!pristine) { section.hidden = true; return; }
   const translations = getSummaryTranslations?.() || [];

@@ -6,7 +6,7 @@
 // frame-ancestors (a meta tag cannot express it). This guards that split and
 // the policy's shape:
 //   - script-src stays strict: same-origin scripts plus the sha256 of the
-//     single inline theme/density/text-size/reader-leading/reader-font
+//     single inline theme/text-size/reader-leading/reader-font
 //     pre-paint script. No 'unsafe-inline',
 //     no 'unsafe-eval', no wildcard. The hash is recomputed from the inline
 //     script's exact textContent and must match the policy, so editing the
@@ -61,8 +61,8 @@ const inlineScripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)];
 check("exactly one inline script", inlineScripts.length === 1, `found ${inlineScripts.length}`);
 const inlineText = inlineScripts.length ? inlineScripts[0][1] : "";
 const hash = "'sha256-" + createHash("sha256").update(inlineText, "utf8").digest("base64") + "'";
-check("inline script is the theme/density/text-size/reader-leading/reader-font pre-paint script",
-  inlineText.includes("acp-theme-v1") && inlineText.includes("acp-density-v1")
+check("inline script is the theme/text-size/reader-leading/reader-font pre-paint script",
+  inlineText.includes("acp-theme-v1")
     && inlineText.includes("acp-text-size-v1")
     && inlineText.includes("acp-reader-leading-v1")
     && inlineText.includes("acp-reader-font-v1"));

@@ -14,7 +14,7 @@
 // comparison abstracts; card abstracts keep --leading-body and their
 // two-line clamp geometry. It
 // persists in localStorage, is applied before first paint by the inline
-// pre-paint script (same pattern as theme/density/text-size), and is
+// pre-paint script (same pattern as theme/text-size), and is
 // re-applied by applyAppearance() when the settings radio changes.
 import { strict as assert } from "node:assert";
 import { readFileSync } from "node:fs";

@@ -13,7 +13,7 @@
 // The preference is shared by original/translated reader abstracts and
 // mobile comparison excerpts; cards, titles and other UI text stay sans.
 // It persists in localStorage, is applied before first paint by the
-// inline pre-paint script (same pattern as theme/density/text-size/
+// inline pre-paint script (same pattern as theme/text-size/
 // reader-leading), and is re-applied by applyAppearance() when the
 // settings radio changes.
 import { strict as assert } from "node:assert";

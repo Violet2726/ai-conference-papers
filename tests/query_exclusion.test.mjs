@@ -20,7 +20,7 @@ function recordFor({ title = "", abstract = "", topic = "", authors = [] }) {
     authorStems: new Set(authorTokens.flat().map(stemSearchWord)),
   };
 }
-const score = (record, query, any = false) => scorePaper(record, parseSearchQuery(query), any);
+const score = (record, query) => scorePaper(record, parseSearchQuery(query));
 const diffusion = recordFor({ title: "Diffusion Models", abstract: "image generation" });
 const survey = recordFor({ title: "Diffusion Models: A Survey", abstract: "image generation" });
 
@@ -44,7 +44,7 @@ check("excluded phrase leaves non-matching papers",
     'diffusion -"image generation"'), 6);
 check("only-exclusion query browses the rest", score(diffusion, "-survey"), 0);
 check("only-exclusion query still vetoes", score(survey, "-survey"), -1);
-check("exclusion vetoes in any mode too", score(survey, "diffusion quokka -survey", true), -1);
+check("exclusion vetoes across OR too", score(survey, "diffusion OR quokka -survey"), -1);
 check("excluded prefix vetoes", score(survey, "diffusion -surv*"), -1);
 check("excluded acronym vetoes its expansion",
   score(recordFor({ title: "Diffusion with a Large Language Model" }), "diffusion -LLM"), -1);
@@ -55,7 +55,7 @@ check("hyphen inside a word is not an operator",
 check("excluded hyphenated term is one phrase, not common words",
   score(recordFor({ title: "Diffusion of the People" }), "diffusion -state-of-the-art"), 6);
 check("excluded term vetoes through the note",
-  scorePaper(diffusion, parseSearchQuery("diffusion -weak"), false, "weak eval"), -1);
+  scorePaper(diffusion, parseSearchQuery("diffusion -weak"), "weak eval"), -1);
 check("disclosure lists exclusions", queryExclusions('diffusion -survey -"image generation"'),
   ["survey", '"image generation"']);
 check("excluded acronym is not disclosed as expansion", queryExpansions("diffusion -LLM"), []);
