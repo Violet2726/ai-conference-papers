@@ -501,7 +501,7 @@ def check_reader_focus_mode(browser, url):
     expect(page.locator("#reader-context")).to_be_visible()
     sections = page.locator("#modal-body .reader-section")
     assert sections.count() >= 3, sections.count()
-    expect(page.locator("#paper-links-title").locator("xpath=..")).to_be_visible()
+    expect(page.locator("#citations-title").locator("xpath=..")).to_be_visible()
     expect(page.locator("#reader-abstract-translation")).to_be_hidden()
     # Toggle on: chrome leaves, reading text stays.
     page.locator("#modal-focus").click()
@@ -532,7 +532,7 @@ def check_reader_focus_mode(browser, url):
     page.wait_for_function("() => document.querySelector('#modal').open")
     page.wait_for_function("() => document.querySelector('#modal').dataset.focus === 'true'")
     assert page.locator("#modal-focus").get_attribute("aria-pressed") == "true"
-    expect(page.locator("#paper-links-title").locator("xpath=..")).to_be_hidden()
+    expect(page.locator("#citations-title").locator("xpath=..")).to_be_hidden()
     # Toggle off: the full reader returns.
     page.locator("#modal-focus").click()
     page.wait_for_function("() => !document.querySelector('#modal').dataset.focus")
@@ -540,7 +540,7 @@ def check_reader_focus_mode(browser, url):
     assert page.locator("#modal-focus").get_attribute("aria-label") == "专注阅读"
     expect(page.locator(".reader-heading .paper-meta")).to_be_visible()
     expect(page.locator(".reader-heading .reader-actions")).to_be_visible()
-    expect(page.locator("#paper-links-title").locator("xpath=..")).to_be_visible()
+    expect(page.locator("#citations-title").locator("xpath=..")).to_be_visible()
     expect(page.locator("#modal-next")).to_be_visible()
     assert not page_errors, page_errors
     context.close()

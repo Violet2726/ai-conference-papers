@@ -320,7 +320,7 @@ button[aria-pressed="true"] { background: var(--selected); color: var(--accent);
 .workspace-nav a span:nth-child(2), .scope-button span { flex: 1; min-width: 0; white-space: nowrap; overflow-wrap: normal; }
 .workspace-nav .nav-count { flex: none; white-space: nowrap; }
 .workspace-nav a:hover, .scope-button:hover { background: var(--hover); }
-.rail-translation-action { width: calc(100% - 1rem); margin: var(--s2) var(--s2) var(--s4); text-align: start; }
+.rail-translation-action { width: 100%; margin: .15rem 0 var(--s4); justify-content: flex-start; padding-inline: calc(var(--s2) + 1.2rem + var(--s2)) var(--s2); color: var(--secondary); }
 .workspace-nav a[aria-current="page"] { color: var(--accent); background: var(--selected); box-shadow: inset 3px 0 var(--accent); }
 .nav-count, .count { color: var(--muted); font-size: var(--xs); font-variant-numeric: tabular-nums; }
 .rail-scope, #filters-slot { margin-top: var(--s5); padding-top: var(--s4); border-top: 1px solid var(--line); }
@@ -642,11 +642,14 @@ summary::-webkit-details-marker { display: none; }
 .reader-heading h2 { font-size: var(--reader-h1); line-height: var(--leading-reader); letter-spacing: -.026em; }
 .reader-heading .authors { margin-top: var(--s3); }
 .reader-actions { margin-top: var(--s4); }
+.reader-actions .ext-link { border-color: var(--control); color: var(--text); }
 .reader-section { margin-top: var(--s6); border-top: 1px solid var(--line); padding-top: var(--s5); }
 .reader-section > h3 { font-size: var(--title); margin-bottom: var(--s3); }
 .full-abstract, .translated-abstract { color: var(--text); font-family: var(--reader-font); font-size: var(--reader-size); line-height: var(--leading-abstract); max-width: var(--line-length); white-space: pre-line; }
 .reader-title-translation { margin: var(--s2) 0 0; color: var(--secondary); font-size: var(--md); line-height: var(--leading-reader); font-weight: 550; }
-.reader-translation-controls { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s4); margin-top: var(--s4); }
+.reader-translation-controls { margin-top: var(--s4); }
+.reader-translation-controls summary { min-height: var(--control-height); padding: var(--s2) 0; color: var(--accent); font-weight: 600; cursor: pointer; }
+.reader-translation-controls[open] { display: grid; justify-items: start; gap: var(--s3); }
 .reader-translation-status, .reader-translation-quality { margin: var(--s2) 0 0; }
 .reader-translation-status[data-kind="error"] { color: var(--error); }
 .reader-content > :not(.reader-heading, .reader-section) { margin-top: var(--s3); }

@@ -206,12 +206,20 @@ def check_translation_session_isolation(browser, url):
         page.keyboard.press("Escape")
         open_paper(papers["icml-2025-paper-a"])
         expect(page.locator("[data-translate-paper]")).to_be_visible()
+        # Saving is the reader's primary action; translation (which needs a
+        # self-deployed service) is secondary, and the summary-translation
+        # consent controls stay behind a disclosure until asked for.
+        expect(page.locator(".reader-actions .btn.primary")).to_have_attribute("data-list", papers["icml-2025-paper-a"]["id"])
+        expect(page.locator("[data-translate-paper]")).not_to_have_class("btn primary")
+        expect(page.locator("[data-summary-rights]")).to_be_hidden()
+        page.locator(".reader-translation-controls summary").click()
         expect(page.locator("#reader-translation-tasks-section")).to_be_hidden()
         page.locator("[data-summary-rights]").check()
         page.locator("[data-translate-summary]").click()
         assert old_text_started.wait(5), "the Paper A summary request did not reach Services"
 
         open_paper(papers["icml-2025-paper-b"])
+        page.locator(".reader-translation-controls summary").click()
         page.locator("[data-summary-rights]").check()
         page.locator("[data-translate-summary]").click()
         expect(page.locator("#paper-title-translation")).to_have_text("Translated: Paper B")

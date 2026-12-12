@@ -43,8 +43,9 @@ def failure_cases(browser, url):
     expect(page.locator("#list-count")).to_have_text("1")
     expect(page.locator("#toast")).to_contain_text("无法写入浏览器存储")
     page.locator("#results [data-detail]").first.click()
+    page.locator(".citation summary").first.click()
     page.locator("[data-copy-cite=bib]").click()
-    expect(page.locator("#copy-value")).to_have_value(page.locator(".citation pre").first.inner_text())
+    expect(page.locator("#copy-value")).to_have_value(page.locator(".citation pre").first.text_content())
     context.close()
 
 def full_load(browser, url):

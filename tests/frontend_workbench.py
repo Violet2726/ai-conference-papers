@@ -227,7 +227,7 @@ def deep_link(browser, url):
       return fonts.every(font => font.length === 1);
     }""")
     assert len(requests) == 1
-    assert paper[3] in page.locator(".citation pre").first.inner_text()
+    assert paper[3] in page.locator(".citation pre").first.text_content()
     page.goto(url + "#paper=neural-mystery")
     expect(page.locator("#modal-body")).to_contain_text("无法定位这篇论文")
     expect(page.locator("#reader-load-actions button")).to_have_count(0)

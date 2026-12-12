@@ -407,7 +407,7 @@ function renderSummaryTranslation(paper, translation) {
     section.hidden = true;
     abstract.textContent = "";
     quality.textContent = "";
-    if (button) button.textContent = "翻译标题与摘要";
+    if (button) button.textContent = "开始翻译";
     return;
   }
   title.innerHTML = translation.title ? renderRichText(translation.title, "", false) : "";
@@ -415,7 +415,7 @@ function renderSummaryTranslation(paper, translation) {
   abstract.innerHTML = translation.abstract ? renderRichText(translation.abstract, "", false) : "";
   quality.textContent = translation.review_note || "机器完整性检查通过；语义忠实度仍需对照原文审阅。";
   section.hidden = !translation.abstract;
-  if (button) button.textContent = "重新翻译标题与摘要";
+  if (button) button.textContent = "重新翻译";
   enableLocalScroll(abstract);
 }
 
@@ -451,14 +451,15 @@ function renderReader({ paper, position, length, previous, next, related }, { fo
     <h2 id="paper-title" tabindex="-1">${renderRichText(paper.title, "", false)}</h2>
     <p id="paper-title-translation" class="reader-title-translation" hidden></p>
     <div class="paper-meta">${metadata(paper)}</div>
-    <div class="row reader-actions">${links[0] ? externalLink(...links[0]) : ""}<button class="btn primary" type="button" data-translate-paper>翻译 PDF</button><button class="btn" type="button" data-list="${esc(paper.id)}"></button><button class="btn" type="button" data-compare="${esc(paper.id)}"></button></div>
+    <div class="row reader-actions"><button class="btn primary" type="button" data-list="${esc(paper.id)}"></button><button class="btn" type="button" data-compare="${esc(paper.id)}"></button><button class="btn" type="button" data-translate-paper>翻译 PDF</button>${links[0] ? externalLink(...links[0]) : ""}</div>
   </header>
   <section class="reader-section" aria-labelledby="abstract-title"><h3 id="abstract-title">摘要</h3>
     <div class="full-abstract">${paper.abstract ? renderRichText(paper.abstract) : '<p class="muted">数据源未提供摘要。</p>'}</div>
-    <div class="reader-translation-controls">
-      <label class="checkbox"><input type="checkbox" data-summary-rights> 我有权将此论文标题与摘要提交到已连接的 Services 和所选模型服务。</label>
-      <button class="btn" type="button" data-translate-summary>翻译标题与摘要</button>
-    </div>
+    <details class="reader-translation-controls">
+      <summary>翻译标题与摘要</summary>
+      <label class="checkbox"><input type="checkbox" data-summary-rights> 我有权将此论文标题与摘要提交到你连接的翻译服务和所选模型服务。</label>
+      <button class="btn" type="button" data-translate-summary>开始翻译</button>
+    </details>
     <p class="muted reader-translation-status" data-summary-status role="status" aria-live="polite" hidden></p>
   </section>
   <section id="reader-abstract-translation" class="reader-section" aria-labelledby="abstract-translation-title" hidden>
@@ -470,11 +471,11 @@ function renderReader({ paper, position, length, previous, next, related }, { fo
     <h3 id="reader-translation-tasks-title">PDF 翻译任务</h3>
     <div id="reader-translation-tasks" class="translation-tasks" aria-live="polite"></div>
   </section>
-  <section class="reader-section" aria-labelledby="paper-links-title"><h3 id="paper-links-title">论文来源</h3>
-    ${additionalLinks.length ? `<div class="row source-links">${additionalLinks.map(([label, href]) => externalLink(label, href)).join("")}</div>` : links.length ? '<p class="muted">主来源链接已显示在标题操作中。</p>' : '<p class="muted">数据源未提供原文链接。</p>'}
-  </section>
+  ${additionalLinks.length || !links.length ? `<section class="reader-section" aria-labelledby="paper-links-title"><h3 id="paper-links-title">论文来源</h3>
+    ${additionalLinks.length ? `<div class="row source-links">${additionalLinks.map(([label, href]) => externalLink(label, href)).join("")}</div>` : '<p class="muted">数据源未提供原文链接。</p>'}
+  </section>` : ""}
   <section class="reader-section" aria-labelledby="citations-title"><h3 id="citations-title">引用</h3>
-    <details class="citation" open><summary>BibTeX</summary><button class="btn" type="button" data-copy-cite="bib">复制 BibTeX</button><pre tabindex="0" aria-label="BibTeX 引用文本">${esc(bibtex(paper))}</pre></details>
+    <details class="citation"><summary>BibTeX</summary><button class="btn" type="button" data-copy-cite="bib">复制 BibTeX</button><pre tabindex="0" aria-label="BibTeX 引用文本">${esc(bibtex(paper))}</pre></details>
     <details class="citation"><summary>RIS</summary><button class="btn" type="button" data-copy-cite="ris">复制 RIS</button><pre tabindex="0" aria-label="RIS 引用文本">${esc(ris(paper))}</pre></details>
   </section>
   ${relatedLists.some(([, list]) => list.length) ? `<section class="reader-section" aria-labelledby="related-title"><h3 id="related-title">相关论文</h3><p class="muted">来自已加载论文</p>
