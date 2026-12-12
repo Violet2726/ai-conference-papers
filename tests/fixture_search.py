@@ -638,3 +638,56 @@ def check_facet_counts_follow_query(browser, url):
     assert "计数为已加载范围内的篇数" not in page.locator("#filters").inner_text()
     context.close()
     print("PASS facet counts follow the query, switch-to within group, zero disabled")
+
+def check_recently_viewed_papers(browser, url):
+    context = fixture_context(browser, viewport={"width": 1280, "height": 900})
+    route_fixture(context)
+    page = context.new_page()
+    page.goto(url + "?scope=neurips%2F2026")
+    page.wait_for_function("() => !batch && loaded.has('neurips/2026') && lastPage.total > 0")
+    # Nothing viewed yet: the group exists but is empty, no clear button.
+    page.locator("#search-history").click()
+    viewed_group = page.locator("#search-dropdown section", has_text="最近查看的论文")
+    expect(viewed_group).to_contain_text("暂无记录")
+    assert page.get_by_role("button", name="清除最近查看").count() == 0
+    page.keyboard.press("Escape")
+
+    # Open two papers; the second viewed leads the list, no duplicates.
+    ids = page.locator("#results .card").evaluate_all("(rows) => rows.map(row => row.dataset.id)")
+    for paper_id in (ids[0], ids[1], ids[0]):
+        page.locator(f"#results .card[data-id='{paper_id}'] [data-detail]").click()
+        expect(page.locator("#modal")).to_be_visible()
+        page.wait_for_function("() => document.querySelector('#paper-title')?.textContent !== '正在打开论文…'")
+        page.keyboard.press("Escape")
+        expect(page.locator("#modal")).to_be_hidden()
+        page.wait_for_function("() => !location.hash")
+    stored = page.evaluate("() => JSON.parse(localStorage.getItem('acp-viewed-v1'))")
+    assert [item["id"] for item in stored] == [ids[0], ids[1]], stored
+    assert all(item["title"] and item["venue"] and item["year"] for item in stored), stored
+
+    # The dropdown lists them newest first; clicking reopens the reader.
+    page.locator("#search-history").click()
+    items = viewed_group.locator(".history-item")
+    assert items.count() == 2
+    assert stored[0]["title"].split(" ")[0] in items.first.inner_text()
+    items.nth(1).click()
+    expect(page.locator("#modal")).to_be_visible()
+    page.wait_for_function("(id) => location.hash === '#paper=' + encodeURIComponent(id)", arg=ids[1])
+    page.keyboard.press("Escape")
+    expect(page.locator("#modal")).to_be_hidden()
+    page.wait_for_function("() => !location.hash")
+
+    # Reopening moved it to the front; removing one entry keeps the other.
+    page.locator("#search-history").click()
+    stored = page.evaluate("() => JSON.parse(localStorage.getItem('acp-viewed-v1'))")
+    assert [item["id"] for item in stored] == [ids[1], ids[0]], stored
+    viewed_group.locator(".history-row").first.locator("button").nth(1).click()
+    stored = page.evaluate("() => JSON.parse(localStorage.getItem('acp-viewed-v1'))")
+    assert [item["id"] for item in stored] == [ids[0]], stored
+
+    # Clear-all empties the group and the storage key.
+    page.get_by_role("button", name="清除最近查看").click()
+    expect(viewed_group).to_contain_text("暂无记录")
+    assert page.evaluate("() => JSON.parse(localStorage.getItem('acp-viewed-v1'))") == []
+    context.close()
+    print("PASS recently viewed papers recorded, reopened, removed, cleared")

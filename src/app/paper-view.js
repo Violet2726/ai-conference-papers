@@ -54,7 +54,7 @@ export function createPaperViews({
   retryFailedLoads, startBatch, loadManifest, shardLabel, shardForId,
   getReaderFocus, setReaderFocus,
   getReaderPosition, setReaderPosition,
-  getSummaryTranslation,
+  getSummaryTranslation, recordViewed,
 }) {
   let rowNumber = 0;
   const readerUiState = new Map();
@@ -409,6 +409,7 @@ function renderSummaryTranslation(paper, translation) {
 }
 
 function renderReader({ paper, position, length, previous, next, related }, { focusTitle = true } = {}) {
+  recordViewed(paper);
   updateReaderNavigation({ paper, position, length, previous, next });
   const body = $("#modal-body");
   const dialog = $("#modal");

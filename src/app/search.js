@@ -1,5 +1,5 @@
 import { queryHasCjk, queryHasNoSearchTerms, translateCjkQuery } from "../corpus.js";
-import { escapeHTML as esc, indexFreshnessText } from "../paper-format.js";
+import { cleanLatex, escapeHTML as esc, indexFreshnessText } from "../paper-format.js";
 import { displayCategoryValue } from "./paper-sources.js";
 import { $, $$, announce, enableLocalScroll, fmt, icon, makeButton, narrow, newRequestId, scrollToView } from "./ui.js";
 
@@ -10,7 +10,7 @@ export function createSearch({
   catalog, corpus, filters, filterKeys, sortOptions, queryField,
   getView, setView, getPreview, setPreview, stateUrl, syncUrl, takeFilters,
   syncFilterControls, updateFilter, clearFilters, store, renderCard, isCorpusInstanceFailed,
-  closeResultsMenu, renderLoadState, updateCatalogView, applyFacetCounts,
+  closeResultsMenu, renderLoadState, updateCatalogView, applyFacetCounts, openPaper,
 }) {
   const { keys, readArray, writeArray } = store;
   let pendingRecent = "";
@@ -371,6 +371,23 @@ function cleanSnapshot(source) {
 }
 const recentSearches = () => readArray(keys.recent, (entry) => entry && typeof entry === "object").map(cleanSnapshot);
 const savedSearches = () => readArray(keys.saved, (entry) => entry?.state && typeof entry.state === "object").map(({ name, state: saved }) => ({ name, state: cleanSnapshot(saved) }));
+// Recently viewed papers: the other half of continuity. A search can be
+// re-run from recents, but a paper opened, read and closed had no way
+// back except remembering its title. Recorded only when the reader
+// actually renders the paper, newest first, one entry per paper; the
+// stored title/venue/year let the list render before any shard loads,
+// and opening one goes through the reader's normal deep-link path, so
+// an unloaded edition offers its load action instead of failing.
+const VIEWED_LIMIT = 12;
+const viewedPapers = () => readArray(keys.viewed, (entry) => entry && typeof entry.id === "string" && entry.id && typeof entry.title === "string")
+  .map(({ id, title, venue, year }) => ({ id, title, venue: typeof venue === "string" ? venue : "", year: Number.isFinite(year) ? year : "" }));
+function recordViewed(paper) {
+  if (!paper?.id || typeof paper.title !== "string") return;
+  const entry = { id: paper.id, title: paper.title, venue: paper.venue || "", year: paper.year ?? "" };
+  const current = viewedPapers();
+  if (JSON.stringify(current[0]) === JSON.stringify(entry)) return;
+  writeArray(keys.viewed, [entry, ...current.filter((item) => item.id !== entry.id)].slice(0, VIEWED_LIMIT));
+}
 function snapshot() {
   // The record is of the search as shown. When the current query already
   // has a successful search — or a stale one shown while its range expands —
@@ -436,10 +453,16 @@ function applySnapshot(item) {
 }
 function renderHistory(origin = historyOrigin || queryField) {
   historyOrigin = origin;
-  const saved = savedSearches(), recent = recentSearches();
-  const groups = [[keys.saved, "已保存的搜索", saved], [keys.recent, "最近搜索", recent]];
+  const saved = savedSearches(), recent = recentSearches(), viewed = viewedPapers();
+  const groups = [
+    [keys.saved, "已保存的搜索", saved, (item) => describeSearch(item.state), (item) => applySnapshot(item.state)],
+    [keys.recent, "最近搜索", recent, (item) => describeSearch(item), (item) => applySnapshot(item)],
+    [keys.viewed, "最近查看的论文", viewed,
+      (item) => [cleanLatex(item.title), item.venue && item.year ? `${item.venue} ${item.year}` : item.venue || item.year].filter(Boolean).join(" · "),
+      (item) => { closeHistory(); openPaper(item.id); }],
+  ];
   dropdown.replaceChildren();
-  for (const [key, heading, items] of groups) {
+  for (const [key, heading, items, describe, activate] of groups) {
     const group = document.createElement("section");
     const title = document.createElement("h2");
     title.textContent = heading;
@@ -450,11 +473,10 @@ function renderHistory(origin = historyOrigin || queryField) {
       group.append(empty);
     }
     for (const [index, item] of items.entries()) {
-      const condition = item.state || item;
-      const label = describeSearch(condition);
+      const label = describe(item);
       const row = document.createElement("div");
       row.className = "history-row";
-      const restore = makeButton(label, () => applySnapshot(condition), "history-item");
+      const restore = makeButton(label, () => activate(item), "history-item");
       restore.title = label;
       const remove = makeButton("", () => {
         items.splice(index, 1);
@@ -471,6 +493,11 @@ function renderHistory(origin = historyOrigin || queryField) {
   }
   if (recent.length) dropdown.append(makeButton("清除最近搜索", () => {
     writeArray(keys.recent, []);
+    renderHistory(origin);
+    ($(".history-item", dropdown) || $("#search-history")).focus();
+  }, "text-btn history-clear"));
+  if (viewed.length) dropdown.append(makeButton("清除最近查看", () => {
+    writeArray(keys.viewed, []);
     renderHistory(origin);
     ($(".history-item", dropdown) || $("#search-history")).focus();
   }, "text-btn history-clear"));
@@ -530,7 +557,7 @@ queryField.addEventListener("input", (event) => {
   if (!event.isComposing) previewQuery();
 });
 queryField.addEventListener("focus", () => {
-  if (!queryField.value && (recentSearches().length || savedSearches().length)) renderHistory(queryField);
+  if (!queryField.value && (recentSearches().length || savedSearches().length || viewedPapers().length)) renderHistory(queryField);
 });
 $("#search-clear").onclick = () => { selectQuery(""); submitQuery(""); queryField.focus(); };
 $("#topics").onclick = (event) => {
@@ -579,6 +606,8 @@ document.addEventListener("pointerdown", (event) => {
     cleanSnapshot,
     recentSearches,
     savedSearches,
+    viewedPapers,
+    recordViewed,
     snapshot,
     addRecent,
     describeSearch,
