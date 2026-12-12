@@ -11,7 +11,7 @@ export function canAddToReadingList(size) {
 
 export function createReadingList({
   store, corpus, comparison, shardForId, syncPaperActions, paintToggle,
-  paperCard, getView, setView, requestSearch, openReader, isRead,
+  paperCard, getView, setView, requestSearch, openReader, isRead, getTranslatedTitles,
   applyAppearance, settingsStatus, dropdown, closeHistory,
 }) {
   const { keys, readArray, writeArray } = store;
@@ -192,8 +192,10 @@ function visiblePapers() {
   const terms = foldText(listFilter).split(/\s+/).filter(Boolean);
   const papers = readingListPapers().filter((paper) => inUnreadSet(paper.id));
   if (!terms.length) return papers;
+  const translatedTitles = getTranslatedTitles?.() || new Map();
   return papers.filter((paper) => {
-    const haystack = foldText([paper.title, paper.authors.join(" "), paper.venue,
+    const haystack = foldText([paper.title, translatedTitles.get(paper.id),
+      paper.authors.join(" "), paper.venue,
       paper.year, paper.track, paper.topic, paper.presentation].filter(Boolean).join(" "));
     return terms.every((term) => haystack.includes(term));
   });

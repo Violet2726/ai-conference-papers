@@ -474,6 +474,7 @@ library = createReadingList({
   requestSearch: (...args) => search.requestSearch(...args),
   openReader: paperViews.open,
   isRead: (id) => search.isRead(id),
+  getTranslatedTitles: () => translation?.summaryTitleIndex() || new Map(),
   applyAppearance,
   settingsStatus,
   dropdown: search.dropdown,

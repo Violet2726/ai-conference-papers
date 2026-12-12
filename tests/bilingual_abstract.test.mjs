@@ -71,6 +71,10 @@ check("clearing translations unpaints cards and comparison",
   comparison.includes('addEventListener("acp:summary-translations-cleared"'));
 check("summary cache parse is memoized for per-card lookups",
   translation.includes("summaryCacheMemo"));
+const readingList = readFileSync(join(root, "src", "app", "reading-list.js"), "utf8");
+check("reading-list filter matches the Chinese title",
+  translation.includes("summaryTitleIndex") &&
+  readingList.includes("translatedTitles.get(paper.id)"));
 
 if (failed) { console.error(`${failed} check(s) failed`); process.exit(1); }
 console.log("all bilingual abstract checks passed");

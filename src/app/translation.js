@@ -295,6 +295,22 @@ export function createTranslation({ store } = {}) {
     return { ...entry, persisted };
   }
 
+  // Synchronous paper-id -> Chinese title index for the reading-list
+  // filter: a researcher who read the Chinese title searches by it.
+  // Matching only — painting still goes through the digest-verified
+  // getSummaryTranslation, so a stale entry can find a paper but never
+  // label it.
+  function summaryTitleIndex() {
+    const index = new Map();
+    for (const item of readSummaryCache()?.items || []) {
+      if (item.title) index.set(item.paper_id, item.title);
+    }
+    for (const entry of summaryMemory.values()) {
+      if (entry.title) index.set(entry.paper_id, entry.title);
+    }
+    return index;
+  }
+
   function summaryCacheCount() {
     return Math.max(readSummaryCache()?.items.length || 0, summaryMemory.size);
   }
@@ -1301,6 +1317,7 @@ export function createTranslation({ store } = {}) {
   return Object.freeze({
     open,
     getSummaryTranslation,
+    summaryTitleIndex,
     summaryCacheCount,
     clearSummaryTranslations,
   });
