@@ -577,3 +577,56 @@ def check_wide_content_alignment(browser, url):
     assert restored["brandName"] != "none", restored
     context.close()
     print("PASS wide content column aligns with search box and fills shell")
+
+
+def check_start_paths_side_by_side(browser, url):
+    # First visit on a wide screen: the scope panel and the topic entry are
+    # two starting paths side by side, topic rows carry the English query
+    # they run, and loading a scope still spans the full content column.
+    context = fixture_context(browser, viewport={"width": 1920, "height": 1000})
+    route_fixture(context)
+    page = context.new_page()
+    page.goto(url)
+    page.wait_for_function("() => document.querySelector('#start-load').disabled === false")
+    geo = page.evaluate("""() => {
+      const r = (s) => { const b = document.querySelector(s).getBoundingClientRect();
+        return { x: b.x, y: b.y, width: b.width, right: b.right }; };
+      const chip = document.querySelector("#topics [data-q='diffusion']");
+      return { panel: r('#start-panel'), topics: r('#topics'), section: r('#search-view'),
+               chip: r("#topics [data-q='diffusion']"),
+               subtitle: getComputedStyle(chip, '::after').content,
+               overflow: document.documentElement.scrollWidth > innerWidth };
+    }""")
+    assert geo["topics"]["x"] > geo["panel"]["right"], geo
+    assert abs(geo["topics"]["right"] - geo["section"]["right"]) <= 2, geo
+    assert abs(geo["chip"]["width"] - geo["topics"]["width"]) <= 2, geo
+    assert "diffusion" in geo["subtitle"], geo
+    assert not geo["overflow"], geo
+    page.locator("#topics [data-q='diffusion']").click()
+    page.wait_for_function("() => !batch && lastPage.q === 'diffusion'")
+    loaded = page.evaluate("""() => {
+      const r = (s) => { const b = document.querySelector(s).getBoundingClientRect();
+        return { x: b.x, width: b.width }; };
+      return { section: r('#search-view'), card: r('#query-workspace'),
+               panelHidden: document.querySelector('#start-panel').hidden,
+               topicsHidden: document.querySelector('#topics').hidden };
+    }""")
+    assert loaded["panelHidden"] and loaded["topicsHidden"], loaded
+    assert abs(loaded["card"]["x"] - loaded["section"]["x"]) <= 2, loaded
+    assert loaded["card"]["width"] > 1200, loaded
+    context.close()
+    # Below the breakpoint the stacked order returns: topics under the panel.
+    context = fixture_context(browser, viewport={"width": 1024, "height": 900})
+    route_fixture(context)
+    page = context.new_page()
+    page.goto(url)
+    page.wait_for_function("() => document.querySelector('#start-load').disabled === false")
+    stacked = page.evaluate("""() => {
+      const p = document.querySelector('#start-panel').getBoundingClientRect();
+      const t = document.querySelector('#topics').getBoundingClientRect();
+      return { panelBottom: p.bottom, topicsY: t.y, panelX: p.x, topicsX: t.x };
+    }""")
+    assert stacked["topicsY"] >= stacked["panelBottom"], stacked
+    assert abs(stacked["topicsX"] - stacked["panelX"]) <= 2, stacked
+    context.close()
+    print("PASS first-visit start paths side by side on wide screens")

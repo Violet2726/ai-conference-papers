@@ -401,6 +401,25 @@ main > section { width: 100%; max-width: calc(var(--shell) - var(--rail) - 2 * v
 .discover h2 { font-size: var(--md); }
 .quick { display: flex; flex-wrap: wrap; gap: var(--s2); margin-top: var(--s3); }
 .chip { border-color: var(--line); background: var(--content); font-weight: 600; }
+/* First visit offers two starting paths — pick a scope, or start from a
+   topic — so on wide screens they sit side by side as equals instead of
+   the topic entry trailing below a 49rem panel with the rest of the
+   content column empty. The panel column is capped where its fields stay
+   proportionate (widening it only stretches the selects); the topic
+   column takes the remaining width and its chips become full-width rows
+   whose subtitle is the English query the chip actually runs, read from
+   data-q so the label and the search can never drift apart. Below the
+   breakpoint the stacked order is unchanged. The workspace spans both
+   columns, so the loaded state is unaffected. */
+@media (min-width: 84rem) {
+  #search-view { display: grid; grid-template-columns: minmax(0, 42rem) minmax(18rem, 1fr); column-gap: var(--s10); align-items: start; }
+  #search-view > .welcome, #query-workspace { grid-column: 1 / -1; }
+  .start-panel { grid-column: 1; }
+  .discover { grid-column: 2; margin-top: calc(var(--s8) + var(--s6)); }
+  .quick { flex-direction: column; flex-wrap: nowrap; align-items: stretch; }
+  .quick .chip { flex-direction: column; align-items: flex-start; justify-content: center; gap: .1rem; min-height: var(--control-height-lg); padding: var(--s2) var(--s4); text-align: start; }
+  .quick .chip::after { content: attr(data-q); color: var(--muted); font-size: var(--xs); font-weight: 400; }
+}
 .footer { width: 100%; max-width: calc(var(--shell) - var(--rail) - 2 * var(--page-pad)); margin-top: auto; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0 var(--s4); color: var(--muted); font-size: var(--xs); border-top: 1px solid var(--line); padding: var(--s2) 0 max(var(--s2), env(safe-area-inset-bottom)); }
 .footer .text-btn { font-size: inherit; padding-inline: .4rem; }
 
