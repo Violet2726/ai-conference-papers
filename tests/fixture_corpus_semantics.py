@@ -114,9 +114,14 @@ def check_author_and_prefix_boundaries(browser, url):
     page = context.new_page()
     page.goto(url + "?q=Kinetix&scope=acl%2F2024")
     page.wait_for_function("() => !batch && successfulSearch?.scopeKeys.join(',') === 'acl/2024' && lastPage.total === 1")
+    # Name-token matching: surname-first order finds the same author, and a
+    # partial token ("Matt") must not substring-match other people.
     page.locator("#f-author").fill("Matthews Michael")
     page.locator("#top-search").focus()
-    page.wait_for_function("() => state.author === 'Matthews Michael' && lastPage.total === 0")
+    page.wait_for_function("() => state.author === 'Matthews Michael' && lastPage.total === 1")
+    page.locator("#f-author").fill("Matt")
+    page.locator("#top-search").focus()
+    page.wait_for_function("() => state.author === 'Matt' && lastPage.total === 0")
     page.locator("#f-author").fill("Michael Matthews")
     page.locator("#top-search").focus()
     page.wait_for_function("() => state.author === 'Michael Matthews' && lastPage.total === 1")

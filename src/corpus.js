@@ -502,7 +502,15 @@ export function createCorpus() {
     const parts = identity ? [] : parseSearchQuery(filters.q);
     const facetCounts = Object.fromEntries(FACET_KEYS.map((key) => [key, new Map()]));
     if (!identity && queryHasNoSearchTerms(filters.q)) return { rows: [], facets: facetValues(facetCounts) };
-    const author = filters.author.normalize("NFKC").toLowerCase();
+    // The author filter matches whole name tokens within a single author,
+    // in any order — never substrings. Substring matching merged distinct
+    // people at scale: over the full corpus "Wei Li" matched 1,586 papers,
+    // most of them by Ziwei Liu, Jiawei Li, Wei Liang and other namesakes
+    // (208 are actually by a Wei Li); token matching returns 234, the
+    // remainder being genuine token namesakes (Ting Wei Li, LI WEI).
+    // Clicking an author therefore lists that author's papers, and a typed
+    // surname still works on its own.
+    const authorTokens = searchTokens(filters.author).map((token) => token.text);
     // "Unread only" is the reader's own state, passed in as the ids read
     // so far; the corpus itself knows nothing about reading. An exact
     // identifier lookup bypasses it — asking for that paper by ID, DOI or
@@ -528,7 +536,8 @@ export function createCorpus() {
         failed = field;
       }
       if (failed === undefined) continue;
-      if (author && !paper.authors.some((name) => name.normalize("NFKC").toLowerCase().includes(author))) continue;
+      if (filters.author && !(authorTokens.length
+        && record.authorTokens.some((tokens) => authorTokens.every((token) => tokens.includes(token))))) continue;
       if (identity && !matchesIdentifier(paper, identity)) continue;
       if (read && !identity && read.has(paper.id)) continue;
       if (filters.noted && !identity && !notes?.has(paper.id)) continue;
