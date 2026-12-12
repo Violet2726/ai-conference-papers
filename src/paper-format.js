@@ -10,7 +10,7 @@ const LATEX_ESC = { "$": "", "%": "", "&": "", _: "", "{": "", "}
    Titles/abstracts carry real LaTeX (\texttt{FEROM}, $\ell_2$, \mathcal{A}^3, \begin{aligned}...).
    splitLatex() cuts text into plain runs and math fragments; math fragments render with KaTeX
    (throwOnError, so an unsupported fragment never shows KaTeX's red error — it falls back to
-   cleanLatex plain text). When KaTeX failed to load, everything falls back to cleanLatex. */
+   cleanLatex plain text). KaTeX itself is lazy-loaded; see ensureMathRenderer below. */
 const KATEX_BRACE = new Set("texttt textbf textit emph text mathrm mathbf mathcal mathbb mathit textrm textsf textsc underline operatorname boldsymbol mathscr mathfrak mathtt mathsf tilde acute grave breve bar hat check dot ddot vec sqrt frac tfrac dfrac binom dbinom log ln sin cos tan sec csc cot sinh cosh tanh coth lim limsup liminf sup inf max min arg deg det dim exp gcd hom ker Pr arcsin arccos arctan lg rm bf it sf tt cal Bbb widetilde widehat overline overleftarrow overrightarrow underbrace overbrace".split(" "));
 const KATEX_BARE = new Set([...Object.keys(LATEX_SYM), "log", "ln", "sin", "cos", "tan", "sec", "csc", "cot", "sinh", "cosh", "tanh", "coth", "lim", "limsup", "liminf", "sup", "inf", "max", "min", "arg", "deg", "det", "dim", "exp", "gcd", "hom", "ker", "Pr", "arcsin", "arccos", "arctan", "lg", "oslash", "natural", "exists", "circ", "sharp", "star", "not", "textdegree", "L", "notin", "sim", "to", "sum", "top", "ge", "le", "ll", "ast", "mid", "uparrow", "downarrow", "Leftrightarrow", "iff", "ni", "propto", "equiv", "cong", "simeq", "perp", "parallel", "angle", "forall", "neg", "land", "lor", "oplus", "otimes", "odot", "div", "subseteq", "supset", "supseteq", "emptyset", "varnothing", "aleph", "hbar", "Re", "Im", "prime", "dagger", "ddagger", "prod", "int", "oint", "bigcup", "bigcap", "vdots", "ddots", "ne", "Leftarrow", "leftrightarrow", "mapsto", "hookrightarrow", "updownarrow", "nearrow", "searrow", "swarrow", "nwarrow", "triangle", "bot", "vdash", "models", "smile", "frown", "wr", "diamondsuit", "heartsuit", "clubsuit", "spadesuit", "surd", "amalg", "bullet", "cdots", "flat", "maltese", "S", "P", "copyright", "pounds", "dag", "ddag"]);
 const KATEX_UNARY = new Set("tilde acute grave breve bar hat check dot ddot vec sqrt mathcal mathbb mathfrak mathscr mathrm mathbf mathit mathsf mathtt textrm textit textbf textsf texttt textsc rm bf it sf tt cal Bbb widetilde widehat overline overleftarrow overrightarrow".split(" "));
@@ -220,6 +220,70 @@ export function highlight(text, query, field = null) {
 }
 
 const renderedMath = new Map();
+/* KaTeX is lazy: ~76 KB gz of JS plus a render-blocking stylesheet, needed
+   only by the ~17% of papers whose title/abstract carry math. It loads when
+   the user first loads data (catalog startBatch calls ensureMathRenderer, so
+   it arrives alongside the far larger shard download) or, as a safety net,
+   when math first renders. Math rendered before it arrives shows the
+   readable cleanLatex fallback inside a [data-math] placeholder and upgrades
+   in place when KaTeX and its stylesheet are both ready — no re-render, so
+   scroll, focus and expanded state survive. If the load fails, placeholders
+   unwrap to the same plain text and later math renders plain: exactly the
+   old blocked-KaTeX behavior. */
+let mathRendererState = "idle"; // idle | loading | ready | failed
+function renderMathFragment(source) {
+  if (renderedMath.has(source)) return renderedMath.get(source);
+  try {
+    const html = globalThis.katex.renderToString(source, { displayMode: false, throwOnError: true, strict: false, trust: false, maxSize: 20, maxExpand: 250 });
+    // KaTeX renders some unsupported input (e.g. \url without trust) as red error text
+    // instead of throwing — never show that; fall back to plain text.
+    if (html.includes("katex-error") || html.includes('mathcolor="#cc0000"')) return null;
+    if (renderedMath.size >= 256) renderedMath.delete(renderedMath.keys().next().value);
+    renderedMath.set(source, html);
+    return html;
+  } catch { return null; }
+}
+function settleMathPlaceholders() {
+  for (const placeholder of document.querySelectorAll("[data-math]")) {
+    const html = mathRendererState === "ready" ? renderMathFragment(placeholder.dataset.math) : null;
+    if (html) {
+      const template = document.createElement("template");
+      template.innerHTML = html;
+      placeholder.replaceWith(template.content);
+    } else {
+      placeholder.replaceWith(...placeholder.childNodes);
+    }
+  }
+}
+export function ensureMathRenderer() {
+  if (mathRendererState !== "idle" || typeof document === "undefined") return;
+  if (globalThis.katex) { mathRendererState = "ready"; return; }
+  mathRendererState = "loading";
+  let pending = 2;
+  const done = (ok) => {
+    if (!ok) {
+      if (mathRendererState === "loading") {
+        mathRendererState = "failed";
+        settleMathPlaceholders();
+      }
+      return;
+    }
+    if (--pending === 0 && mathRendererState === "loading") {
+      mathRendererState = globalThis.katex ? "ready" : "failed";
+      settleMathPlaceholders();
+    }
+  };
+  const stylesheet = document.createElement("link");
+  stylesheet.rel = "stylesheet";
+  stylesheet.href = new URL("../vendor/katex/katex.min.css", import.meta.url);
+  stylesheet.onload = () => done(true);
+  stylesheet.onerror = () => done(false);
+  const script = document.createElement("script");
+  script.src = new URL("../vendor/katex/katex.min.js", import.meta.url);
+  script.onload = () => done(true);
+  script.onerror = () => done(false);
+  document.head.append(stylesheet, script);
+}
 export function renderRichText(text, q, linked = true, depth = 0, field = null) {
   if (!text || !/[\\$~]/.test(text)) return highlight(text, q, field);
   if (depth >= 16) return highlight(cleanLatex(text), q, field);
@@ -234,19 +298,12 @@ export function renderRichText(text, q, linked = true, depth = 0, field = null) 
       const content = renderRichText(seg.s, q, false, depth + 1, field);
       return href ? `<a href="${escapeHTML(href)}" target="_blank" rel="noopener noreferrer">${content}</a>` : content;
     }
-    const katexRenderer = globalThis.katex;
-    if (katexRenderer) {
-      if (renderedMath.has(seg.s)) return renderedMath.get(seg.s);
-      try {
-        const html = katexRenderer.renderToString(seg.s, { displayMode: false, throwOnError: true, strict: false, trust: false, maxSize: 20, maxExpand: 250 });
-        // KaTeX renders some unsupported input (e.g. \url without trust) as red error text
-        // instead of throwing — never show that; fall back to plain text.
-        if (!html.includes("katex-error") && !html.includes('mathcolor="#cc0000"')) {
-          if (renderedMath.size >= 256) renderedMath.delete(renderedMath.keys().next().value);
-          renderedMath.set(seg.s, html);
-          return html;
-        }
-      } catch { /* fall through to plain text */ }
+    if (mathRendererState === "ready" || (mathRendererState === "idle" && globalThis.katex)) {
+      const html = renderMathFragment(seg.s);
+      if (html) return html;
+    } else if (mathRendererState !== "failed" && typeof document !== "undefined") {
+      ensureMathRenderer();
+      return `<span data-math="${escapeHTML(seg.s)}">${highlight(cleanLatex(seg.s, true), q, field)}</span>`;
     }
     return highlight(cleanLatex(seg.s, true), q, field);
   }).join("");

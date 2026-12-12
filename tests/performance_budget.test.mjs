@@ -1,4 +1,4 @@
-// Performance budget gate: first-load JavaScript must stay under 200 KB
+// Performance budget gate: first-load JavaScript must stay under 135 KB
 // gzipped (deep-dive report §3.3, ranked item 11 — "Performance budgets as
 // CI gates"). Run: node tests/performance_budget.test.mjs (from the repo
 // root; no framework, no browser).
@@ -13,12 +13,14 @@
 // tests, never on a real first load. Static imports are the only ones
 // followed, so it is excluded by construction.
 //
-// Sensitivity: the 200,000-byte budget is nearly full (the product grew
-// into it; KaTeX alone is ~76 KB gz). New first-load code must delete or
-// lazy-load something else — the structural candidate is KaTeX itself,
-// which only papers with math need, at the cost of a render-time swap. If the resolver ever stops finding files, the total would collapse
-// and the budget would pass vacuously — the entry-file assertions below
-// exist to fail loudly instead.
+// Sensitivity: KaTeX (~76 KB gz) used to be first-load and filled the old
+// 200,000-byte budget on its own; it is lazy now (loaded when data loading
+// starts, placeholders upgrade in place), and the budget ratcheted down to
+// 135,000 so the gain cannot silently regrow. The assertion below that
+// KaTeX stays out of the first load guards the mechanism, not just the
+// number. If the resolver ever stops finding files, the total would
+// collapse and the budget would pass vacuously — the entry-file assertions
+// below exist to fail loudly instead.
 import { strict as assert } from "node:assert";
 import { gzipSync } from "node:zlib";
 import { readFileSync } from "node:fs";
@@ -27,7 +29,7 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const FIRST_LOAD_JS_BUDGET_BYTES = 200_000;
+const FIRST_LOAD_JS_BUDGET_BYTES = 135_000;
 
 function scriptSources(html) {
   const sources = [];
@@ -73,14 +75,18 @@ function collectFirstLoadScripts() {
   return [...seen].sort();
 }
 
-test("first-load JavaScript stays under the 200 KB gzipped budget", () => {
+test("first-load JavaScript stays under the 135 KB gzipped budget", () => {
   const files = collectFirstLoadScripts();
-  for (const required of ["src/app.js", "src/corpus.js", "vendor/katex/katex.min.js"]) {
+  for (const required of ["src/app.js", "src/corpus.js", "src/paper-format.js"]) {
     assert.ok(
       files.includes(join(ROOT, required)),
       `resolver missed ${required}; refusing to pass vacuously`,
     );
   }
+  assert.ok(
+    !files.includes(join(ROOT, "vendor/katex/katex.min.js")),
+    "KaTeX is back in the first load; it must stay lazy (ensureMathRenderer)",
+  );
   const sizes = files.map((file) => ({
     file: file.slice(ROOT.length + 1),
     bytes: gzipSync(readFileSync(file)).length,

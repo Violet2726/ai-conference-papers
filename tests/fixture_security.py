@@ -1,5 +1,5 @@
 """Content Security Policy browser check (P1-13)."""
-from .fixture_support import fixture_context, route_fixture
+from .fixture_support import expect, fixture_context, route_fixture
 
 
 def check_content_security_policy(browser, url):
@@ -30,9 +30,10 @@ def check_content_security_policy(browser, url):
     page.locator("#top-search").fill("debate")
     page.locator("#top-search").press("Enter")
     page.wait_for_function("() => successfulSearch && lastPage.total >= 2")
-    # Fixture row 4 carries $\alpha$ in its title: the card renders KaTeX,
-    # whose inline styles are only allowed through style-src 'unsafe-inline'.
-    assert page.locator("#results .card[data-id='neurips-2026-fixture4'] .katex").count() == 1
+    # Fixture row 4 carries $\alpha$ in its title: the card renders KaTeX
+    # (lazy-loaded, so wait for the in-place upgrade), whose inline styles
+    # are only allowed through style-src 'unsafe-inline'.
+    expect(page.locator("#results .card[data-id='neurips-2026-fixture4'] .katex")).to_have_count(1)
     assert page.evaluate("() => document.querySelector(\"#results .card[data-id='neurips-2026-fixture4'] .katex\").offsetHeight > 0")
     # The Worker is alive: no fallback toast, no failure flag, no violation.
     assert page.evaluate("() => corpusInstanceFailed") is False

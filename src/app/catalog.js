@@ -1,4 +1,5 @@
 import { failedEntriesChanged, manifestEntriesChanged, parsePaperId, queryHasNoSearchTerms, staleLoadedKeys } from "../corpus.js";
+import { ensureMathRenderer } from "../paper-format.js";
 import { $, $$, announce, fmt, formatBytes, icon, makeButton, narrow, openDialog } from "./ui.js";
 
 export function createCatalog({
@@ -485,6 +486,10 @@ async function refreshManifest() {
   }
 }
 function startBatch(requested, label) {
+  // Loading data is the intent signal for the lazy KaTeX renderer: it
+  // downloads alongside the shards, so formulas are ready with the first
+  // cards instead of swapping in afterwards.
+  ensureMathRenderer();
   // A tab left open across a deployment holds shard URLs that no longer
   // exist. Before starting a new batch, revalidate a directory older than
   // the threshold so the batch loads from current URLs instead of 404ing
