@@ -558,7 +558,6 @@ function renderReader({ paper, position, length, previous, next, related }, { fo
   const links = sourceLinks(paper);
   const additionalLinks = links.slice(1);
   const directoryMayBeStale = [...getFailedLoads().values()].some((failure) => failure.status === 404);
-  const relatedLists = [["同会议与轨道", related.venueTrack], ["同作者", related.author], ["同研究方向", related.topic]];
   body.innerHTML = `<header class="reader-heading">
     <h2 id="paper-title" tabindex="-1">${renderRichText(paper.title, "", false)}</h2>
     <p id="paper-title-translation" class="reader-title-translation" hidden></p>
@@ -599,8 +598,8 @@ function renderReader({ paper, position, length, previous, next, related }, { fo
     <details class="citation"><summary>BibTeX</summary><button class="btn" type="button" data-copy-cite="bib">复制 BibTeX</button><pre tabindex="0" aria-label="BibTeX 引用文本">${esc(bibtex(paper))}</pre></details>
     <details class="citation"><summary>RIS</summary><button class="btn" type="button" data-copy-cite="ris">复制 RIS</button><pre tabindex="0" aria-label="RIS 引用文本">${esc(ris(paper))}</pre></details>
   </section>
-  ${relatedLists.some(([, list]) => list.length) ? `<section class="reader-section" aria-labelledby="related-title"><h3 id="related-title">相关论文</h3><p class="muted">来自已加载论文</p>
-    ${relatedLists.filter(([, list]) => list.length).map(([title, list]) => `<details class="related"><summary>${title} · ${list.length} 篇</summary><ul>${list.map((item) => `<li>${localPaperLink(item)}<span>${esc(item.venue)} · ${item.year}</span></li>`).join("")}</ul></details>`).join("")}
+  ${related.length ? `<section class="reader-section" aria-labelledby="related-title"><h3 id="related-title">相关论文</h3><p class="muted">来自已加载论文，按标题与作者相关性排序</p>
+    <ul class="related-list">${related.map((item) => `<li>${localPaperLink(item)}<span>${item.sameAuthor ? "同作者 · " : ""}${esc(item.venue)} · ${item.year}</span></li>`).join("")}</ul>
   </section>` : ""}`;
   if (directoryMayBeStale) $(".reader-heading", body).append(buildReaderRecoveryNotice());
   if (paper.authors.length) $("#paper-title-translation").after(authorLine(paper, Infinity));

@@ -797,6 +797,33 @@ def check_unread_only_filter(browser, url):
     context.close()
     print("PASS unread-only filter excludes read, freezes shown search, exact ID bypasses")
 
+def check_related_papers_ranked(browser, url):
+    # Related papers are one list ranked by title/author similarity, not
+    # corpus-order groups sharing a venue or topic. Fixture papers share
+    # authors and debate title stems, so the list is populated, flagged
+    # same-author, and clicking an entry opens that paper.
+    context = fixture_context(browser, viewport={"width": 1280, "height": 900})
+    route_fixture(context)
+    page = context.new_page()
+    page.goto(url + "?scope=neurips%2F2026")
+    page.wait_for_function("() => !batch && loaded.has('neurips/2026') && lastPage.total > 0")
+    page.locator("#results .card").first.locator("[data-detail]").click()
+    page.wait_for_function("() => document.querySelector('#paper-title')?.textContent !== '正在打开论文…'")
+    items = page.locator(".related-list li")
+    assert items.count() >= 3, items.count()
+    assert page.locator("details.related").count() == 0
+    expect(items.first).to_contain_text("同作者")
+    current = page.locator("#paper-title").inner_text()
+    target = items.first.locator("a").inner_text()
+    assert target not in current
+    items.first.locator("a").click()
+    page.wait_for_function(
+        "(t) => document.querySelector('#paper-title')?.textContent.includes(t.slice(0, 20))",
+        arg=target)
+    assert page.locator(".related-list li").count() >= 1
+    context.close()
+    print("PASS related papers ranked list, same-author flag, click opens paper")
+
 def check_compact_results_view(browser, url):
     context = fixture_context(browser, viewport={"width": 1280, "height": 900})
     route_fixture(context)

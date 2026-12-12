@@ -689,13 +689,13 @@ summary::-webkit-details-marker { display: none; }
 .reader-translation-status[data-kind="error"] { color: var(--error); }
 .reader-content > :not(.reader-heading, .reader-section) { margin-top: var(--s3); }
 .reader-content pre { overflow: auto; margin: var(--s2) 0 0; padding: var(--s3); border-radius: var(--r-sm); background: var(--field); border: 1px solid var(--line); font-size: var(--xs); }
-.reader-content .citation + .citation, .reader-content .related + .related { border-top: 1px solid var(--line); }
-.reader-content :is(.citation, .related) summary { min-height: var(--control-height); padding: var(--s2) 0; font-weight: 600; }
+.reader-content .citation + .citation { border-top: 1px solid var(--line); }
+.reader-content .citation summary { min-height: var(--control-height); padding: var(--s2) 0; font-weight: 600; }
 .reader-content .citation[open] { padding-bottom: var(--s3); }
-.reader-content .related ul { margin: 0 0 var(--s3); padding: 0; list-style: none; }
-.reader-content .related li { padding: var(--s1) 0; display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 var(--s3); }
-.reader-content .related a { flex: 1 1 18rem; }
-.reader-content .related li span { color: var(--muted); font-size: var(--sm); }
+.reader-content .related-list { margin: 0; padding: 0; list-style: none; }
+.reader-content .related-list li { padding: var(--s1) 0; display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 var(--s3); }
+.reader-content .related-list a { flex: 1 1 18rem; }
+.reader-content .related-list li span { color: var(--muted); font-size: var(--sm); }
 /* Reader focus mode keeps the abstract — original, translation, and the
    language switch between them — as the only reading surface. Navigation,
    metadata, actions and other sections leave with the reading chrome;

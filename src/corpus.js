@@ -407,6 +407,74 @@ export function scorePaper(record, parts, noteText = "") {
   return combineScores(scores, parts);
 }
 
+// Related papers for the reader, ranked by actual similarity within the
+// loaded corpus. The previous lists were the first five papers in corpus
+// order sharing a venue/track or topic — labelled "related" but unrelated
+// to the paper being read, and duplicated across groups. Title stems are
+// weighted by rarity in the loaded corpus (a shared "masked" says more
+// than a shared "learning"), a shared author is a strong signal on its
+// own, and abstract overlap only re-orders the title/author shortlist so
+// opening a paper stays cheap at full-corpus scale. A candidate needs a
+// shared author, two shared title stems of real weight, or one rare
+// shared stem (a shared method acronym) — one common word never qualifies.
+const RELATED_STOPWORDS = new Set((
+  "a an the of for and with via to in on by from at as is are be or not into " +
+  "over under between through toward towards using use used based per each " +
+  "other more most such also however while where when which have has been " +
+  "were was will would should may might must we our this that these those " +
+  "it its can than then if but so no yes"
+).split(" "));
+export function relatedPapers(paper, records, limit = 8) {
+  const stemsOf = (text) => new Set(searchTokens(text || "")
+    .map((token) => stemSearchWord(token.text))
+    .filter((stem) => !RELATED_STOPWORDS.has(stem)));
+  const titleStems = stemsOf(paper.title);
+  const authors = new Set(paper.authors || []);
+  const candidates = [];
+  for (const record of records) {
+    if (record.paper.id !== paper.id) candidates.push(record);
+  }
+  const total = candidates.length + 1;
+  // One pass collects shared title stems and their document frequencies;
+  // weights need the finished frequencies, so scoring follows the pass.
+  const df = new Map([...titleStems].map((stem) => [stem, 0]));
+  const entries = [];
+  for (const record of candidates) {
+    const sharedStems = [];
+    for (const stem of titleStems) {
+      if (record.stems[0].has(stem)) { df.set(stem, df.get(stem) + 1); sharedStems.push(stem); }
+    }
+    const sameAuthor = (record.paper.authors || []).some((author) => authors.has(author));
+    if (sharedStems.length || sameAuthor) entries.push({ record, sharedStems, sameAuthor });
+  }
+  const scored = [];
+  for (const entry of entries) {
+    let score = 0;
+    for (const stem of entry.sharedStems) score += Math.log(1 + total / (df.get(stem) + 1));
+    if (entry.sameAuthor) score += 4;
+    if (paper.topic && entry.record.paper.topic === paper.topic) score += 0.5;
+    if (entry.sameAuthor || (entry.sharedStems.length >= 2 && score >= 3) || score >= 5) {
+      scored.push({ record: entry.record, score, sameAuthor: entry.sameAuthor });
+    }
+  }
+  const byScore = (a, b) => b.score - a.score
+    || b.record.paper.year - a.record.paper.year
+    || (a.record.paper.title < b.record.paper.title ? -1 : 1);
+  scored.sort(byScore);
+  const shortlist = scored.slice(0, 40);
+  const abstractStems = stemsOf(paper.abstract);
+  if (abstractStems.size) {
+    for (const entry of shortlist) {
+      let shared = 0;
+      for (const stem of abstractStems) if (entry.record.stems[1].has(stem)) shared++;
+      entry.score += Math.min(2.4, shared * 0.12);
+    }
+    shortlist.sort(byScore);
+  }
+  return shortlist.slice(0, limit)
+    .map((entry) => ({ ...entry.record.paper, sameAuthor: entry.sameAuthor }));
+}
+
 /* Search and loading run in a worker. The same engine can run in-page if a
    browser or embedding policy disables workers. */
 export function createCorpus() {
@@ -640,15 +708,7 @@ export function createCorpus() {
         next = rows[position + 1]?.paper.id;
       }
     }
-    const related = { venueTrack: [], author: [], topic: [] };
-    const authors = new Set(paper.authors);
-    for (const { paper: candidate } of papers.values()) {
-      if (candidate.id === id) continue;
-      if (related.venueTrack.length < 5 && candidate.venue === paper.venue && candidate.track && candidate.track === paper.track) related.venueTrack.push(candidate);
-      if (related.author.length < 5 && candidate.authors.some((author) => authors.has(author))) related.author.push(candidate);
-      if (related.topic.length < 5 && candidate.topic && candidate.topic === paper.topic) related.topic.push(candidate);
-      if (Object.values(related).every((list) => list.length >= 5)) break;
-    }
+    const related = relatedPapers(paper, papers.values());
     return { paper, position, length, previous, next, related };
   }
 
