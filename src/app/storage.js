@@ -9,6 +9,7 @@ const KEYS = Object.freeze({
   manifest: "acp-manifest-v1",
   size: "acp-reader-size-v1",
   density: "acp-density-v1",
+  resultsView: "acp-results-view-v1",
   textSize: "acp-text-size-v1",
   focus: "acp-reader-focus-v1",
   readerLeading: "acp-reader-leading-v1",

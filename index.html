@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://vercel.live 'sha256-0ITbRBfgZ6WlpCcW5BIK1gU2JBxmOwn/dBI/cBmtspA='; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self'; connect-src 'self' https://vercel.live https: http://localhost:8000 http://127.0.0.1:8000; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-src 'self' https://vercel.live">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://vercel.live 'sha256-9/kXL3hYtDo6DSL2DCM0yW/kGHSDpFiWgaNGghW8dKA='; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self'; connect-src 'self' https://vercel.live https: http://localhost:8000 http://127.0.0.1:8000; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-src 'self' https://vercel.live">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
 <meta name="referrer" content="no-referrer">
@@ -18,6 +18,7 @@ try {
   if (readerLeading === "compact" || readerLeading === "relaxed") document.documentElement.dataset.readerLeading = readerLeading;
   const readerFont = localStorage.getItem("acp-reader-font-v1");
   if (readerFont === "serif") document.documentElement.dataset.readerFont = "serif";
+  if (localStorage.getItem("acp-results-view-v1") === "compact") document.documentElement.dataset.resultsView = "compact";
 } catch {}
 </script>
 <link rel="icon" href="assets/icons.svg#brand" type="image/svg+xml">
@@ -130,6 +131,7 @@ try {
           </div>
           <div class="result-controls">
             <button id="filter-btn" class="btn" type="button" aria-controls="filters" aria-expanded="true"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#filter"/></svg>筛选<span id="filter-count" class="count" hidden></span></button>
+            <button id="results-view-btn" class="icon-btn bordered" type="button" aria-pressed="false" aria-label="紧凑列表" title="紧凑列表"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#list"/></svg></button>
             <label class="inline-field">排序<select id="f-sort"><option value="relevance">相关度</option><option value="year-desc">最新优先</option><option value="year-asc">最旧优先</option><option value="title">标题 A–Z</option></select></label>
             <details class="action-menu" id="results-menu">
               <summary class="icon-btn bordered" aria-label="更多检索操作" title="更多检索操作"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#more"/></svg></summary>

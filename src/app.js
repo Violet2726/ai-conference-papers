@@ -127,6 +127,10 @@ function applyAppearance() {
   if (readerLeadingValue === "standard") delete document.documentElement.dataset.readerLeading;
   else document.documentElement.dataset.readerLeading = readerLeadingValue;
   for (const input of $$("[name=reader-leading]")) input.checked = input.value === readerLeadingValue;
+  const resultsView = getLocal(keys.resultsView) === "compact";
+  if (resultsView) document.documentElement.dataset.resultsView = "compact";
+  else delete document.documentElement.dataset.resultsView;
+  $("#results-view-btn").setAttribute("aria-pressed", String(resultsView));
   const readerFont = getLocal(keys.readerFont);
   const readerFontValue = readerFont === "serif" ? "serif" : "sans";
   if (readerFontValue === "sans") delete document.documentElement.dataset.readerFont;
@@ -138,6 +142,10 @@ for (const input of $$("[name=density]")) input.onchange = () => { setLocal(keys
 for (const input of $$("[name=text-size]")) input.onchange = () => { setLocal(keys.textSize, input.value); applyAppearance(); };
 for (const input of $$("[name=reader-leading]")) input.onchange = () => { setLocal(keys.readerLeading, input.value); applyAppearance(); };
 for (const input of $$("[name=reader-font]")) input.onchange = () => { setLocal(keys.readerFont, input.value); applyAppearance(); };
+$("#results-view-btn").onclick = () => {
+  setLocal(keys.resultsView, document.documentElement.dataset.resultsView === "compact" ? "card" : "compact");
+  applyAppearance();
+};
 $("#reader-size").onchange = (event) => { setLocal(keys.size, event.target.value); applyAppearance(); };
 $("#remember-range").onchange = (event) => {
   setLocal(keys.remember, event.target.checked ? "on" : "off");
@@ -327,7 +335,11 @@ document.addEventListener("keydown", (event) => {
     link.focus({ preventScroll: true });
     link.scrollIntoView({ block: "nearest", behavior: "auto" });
   } else if (key === "arrowleft" || key === "arrowright") {
-    const controls = paperViews.cardControls(row);
+    // Compact list view hides the author line; its links leave the
+    // Left/Right cycle instead of taking invisible focus. (Filtering
+    // here, not in cardControls: a card under construction is not in
+    // the document yet, so nothing in it is visible.)
+    const controls = paperViews.cardControls(row).filter((element) => element.checkVisibility());
     const at = controls.indexOf(target);
     const next = at + (key === "arrowright" ? 1 : -1);
     if (at < 0 || next < 0 || next >= controls.length) return;

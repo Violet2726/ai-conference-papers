@@ -691,3 +691,43 @@ def check_recently_viewed_papers(browser, url):
     assert page.evaluate("() => JSON.parse(localStorage.getItem('acp-viewed-v1'))") == []
     context.close()
     print("PASS recently viewed papers recorded, reopened, removed, cleared")
+
+def check_compact_results_view(browser, url):
+    context = fixture_context(browser, viewport={"width": 1280, "height": 900})
+    route_fixture(context)
+    page = context.new_page()
+    page.goto(url + "?scope=neurips%2F2026")
+    page.wait_for_function("() => !batch && loaded.has('neurips/2026') && lastPage.total > 0")
+    card = page.locator("#results .card").first
+    expect(card.locator(".authors")).to_be_visible()
+    expect(card.locator(".paper-abstract")).to_be_visible()
+    card_height = card.evaluate("(row) => row.getBoundingClientRect().height")
+
+    page.locator("#results-view-btn").click()
+    expect(page.locator("#results-view-btn")).to_have_attribute("aria-pressed", "true")
+    expect(card.locator(".authors")).to_be_hidden()
+    expect(card.locator(".paper-abstract")).to_be_hidden()
+    assert card.evaluate("(row) => row.getBoundingClientRect().height") < card_height
+    assert page.evaluate("() => localStorage.getItem('acp-results-view-v1')") == "compact"
+
+    # E still previews the abstract in place; Left/Right skips the hidden
+    # author links instead of taking invisible focus.
+    card.locator(".paper-title a").focus()
+    page.keyboard.press("e")
+    expect(card.locator(".paper-abstract")).to_be_visible()
+    page.keyboard.press("e")
+    expect(card.locator(".paper-abstract")).to_be_hidden()
+    page.keyboard.press("ArrowRight")
+    assert page.evaluate("() => document.activeElement.classList.contains('abstract-toggle')")
+
+    # The preference survives reload (applied before first paint), and
+    # toggling back restores the full card.
+    page.reload()
+    page.wait_for_function("() => document.documentElement.dataset.resultsView === 'compact'")
+    page.wait_for_function("() => !batch && loaded.has('neurips/2026') && lastPage.total > 0")
+    expect(page.locator("#results .card").first.locator(".authors")).to_be_hidden()
+    page.locator("#results-view-btn").click()
+    expect(page.locator("#results-view-btn")).to_have_attribute("aria-pressed", "false")
+    expect(page.locator("#results .card").first.locator(".authors")).to_be_visible()
+    context.close()
+    print("PASS compact results view toggles, previews, persists")

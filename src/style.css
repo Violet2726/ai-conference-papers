@@ -514,6 +514,26 @@ summary::-webkit-details-marker { display: none; }
 .paper-tools { margin-inline-start: auto; }
 .paper-tools [data-list] { min-width: 5.1rem; }
 .paper-tools [data-compare] { min-width: 6.1rem; }
+/* Compact list view: title + venue/year/topic is the scan unit when
+   triaging hundreds of results, so the author line and the unexpanded
+   abstract leave the row (E or the abstract toggle brings the abstract
+   back in place; authors are in the reader). The preference is the
+   toolbar toggle, persisted and applied before first paint like the
+   other appearance choices; it covers both paper lists. */
+[data-results-view="compact"] .paper-list .card { padding: var(--s3) 0 var(--s2); }
+[data-results-view="compact"] .paper-list .paper-title { font-size: var(--md); }
+[data-results-view="compact"] .paper-list :is(.authors, .paper-abstract:not(.expanded)) { display: none; }
+[data-results-view="compact"] .paper-list .paper-meta { margin-top: var(--s1); }
+[data-results-view="compact"] .paper-list .card-actions { flex-wrap: nowrap; gap: 0 var(--s1); margin-top: var(--s1); }
+[data-results-view="compact"] .paper-list .card-actions .row { flex-wrap: nowrap; }
+[data-results-view="compact"] .paper-list .paper-tools :is([data-list], [data-compare]) { min-width: 0; }
+[data-results-view="compact"] .paper-list .card-actions :is(.text-btn, .ext-link, .btn) { white-space: nowrap; }
+@media (max-width: 23.99rem) {
+  /* Too narrow for one action row: wrap cleanly instead of squeezing
+     button labels into two lines. */
+  [data-results-view="compact"] .paper-list :is(.card-actions, .card-actions .row) { flex-wrap: wrap; }
+}
+[data-results-view="compact"] .search-skeleton :is(.skeleton-authors, .skeleton-abstract) { display: none; }
 .empty-state { padding: clamp(1.5rem, 4vw, 3.25rem) var(--s6); display: grid; justify-items: start; gap: var(--s3); background: var(--content); border: 1px solid var(--line); border-radius: var(--r); margin-top: var(--s4); max-width: 48rem; }
 .empty-state h2 { font-size: var(--title); }
 .empty-state p { color: var(--secondary); overflow-wrap: anywhere; }
