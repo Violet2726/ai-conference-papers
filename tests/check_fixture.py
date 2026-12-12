@@ -29,7 +29,7 @@ from .fixture_search import (
     check_search_field_weights,
     check_facet_counts_follow_query,
     check_recently_viewed_papers, check_continue_surface, check_read_state_marks, check_unread_only_filter,
-    check_compact_results_view, check_saved_searches_in_rail, check_paper_notes, check_acronym_expansion, check_query_exclusion,
+    check_compact_results_view, check_saved_searches_in_rail, check_paper_notes, check_acronym_expansion, check_query_exclusion, check_query_syntax,
 )
 from .fixture_navigation import check_cjk_typography, check_density_switch, check_matrix_scope_and_mobile_pagination, check_navigation_state, check_results_heading_hidden, check_text_size_preference, check_type_scale, check_start_paths_side_by_side, check_wide_content_alignment
 from .fixture_loading import (
@@ -73,7 +73,7 @@ CHECKS = [
     check_scientific_tilde_text, check_reading_list_chunk_order, check_refresh_uses_current_membership,
     check_scope_snapshot_matches_share, check_known_source_groups, check_author_and_prefix_boundaries,
     check_search_field_weights,
-    check_facet_counts_follow_query, check_recently_viewed_papers, check_continue_surface, check_read_state_marks, check_unread_only_filter, check_compact_results_view, check_saved_searches_in_rail, check_paper_notes, check_acronym_expansion, check_query_exclusion,
+    check_facet_counts_follow_query, check_recently_viewed_papers, check_continue_surface, check_read_state_marks, check_unread_only_filter, check_compact_results_view, check_saved_searches_in_rail, check_paper_notes, check_acronym_expansion, check_query_exclusion, check_query_syntax,
     check_reading_list_causality, check_ranking_identifiers_and_duplicate_shards,
     check_reading_list_limit, check_reading_list_cap_concurrency,
     check_reading_list_cap_no_lock_pending,

@@ -79,6 +79,15 @@ const EXPANSION_STEMS = new Map(Object.entries(ACRONYM_EXPANSIONS)
 const EXPANSIONS_BY_LENGTH = [...EXPANSION_STEMS.entries()]
   .sort((a, b) => b[1].length - a[1].length);
 
+// Fields a query term can be restricted to with "field:" — the same
+// fields unqualified search covers, plus the researcher's own notes.
+// "title:diffusion" used to search for the words "title" and "diffusion"
+// and return nothing; "diffusion OR flow" required the word "or" and
+// returned a small intersection instead of the union. Both are syntax
+// researchers bring from every other scholarly search box, so both are
+// honoured here rather than silently inverted.
+const QUERY_FIELDS = new Set(["title", "abstract", "topic", "author", "note"]);
+
 export function parseSearchQuery(query) {
   const parts = [];
   // A leading "-" excludes: "diffusion -survey" and '-"image generation"'
@@ -86,17 +95,49 @@ export function parseSearchQuery(query) {
   // the minus was silently dropped and the query meant the opposite of
   // what the researcher typed. The fullwidth － from a Chinese IME counts
   // too. A hyphen inside a word ("state-of-the-art") is not an operator.
+  // Uppercase OR separates alternative groups; AND binds tighter, so
+  // "diffusion model OR flow matching" is (diffusion AND model) OR
+  // (flow AND matching). Lowercase "or" stays an ordinary word, and
+  // exclusions veto globally whichever group they are typed in.
+  let group = 0;
+  // A qualifier typed apart from its value ('title: "flow matching"',
+  // or the 'title:' token the regex splits from a quoted phrase) applies
+  // to the next part instead of being dropped.
+  let pending = null;
   for (const item of query.matchAll(/([-－])?"([^"]+)"|([^\s"]+)/g)) {
     const phrase = item[2] !== undefined;
-    const raw = phrase ? item[2] : item[3];
-    const exclude = phrase ? item[1] !== undefined : /^[-－]./.test(raw);
-    const words = searchTokens(raw).map((token) => token.text);
+    if (phrase) {
+      const words = searchTokens(item[2]).map((token) => token.text);
+      const field = pending?.field || null;
+      const exclude = item[1] !== undefined || Boolean(pending?.exclude);
+      pending = null;
+      if (!words.length) continue;
+      parts.push({ phrase: true, words, stems: words.map(stemSearchWord), exclude, field, group });
+      continue;
+    }
+    const raw = item[3];
+    if (raw === "OR" && !pending) { group++; continue; }
+    let exclude = false;
+    let body = raw;
+    if (/^[-－]./.test(body)) { exclude = true; body = body.slice(1); }
+    let field = null;
+    const qualified = /^([A-Za-z]+):(.*)$/.exec(body);
+    if (qualified && QUERY_FIELDS.has(qualified[1].toLowerCase())) {
+      field = qualified[1].toLowerCase();
+      body = qualified[2];
+      if (!body) { pending = { field, exclude: exclude || Boolean(pending?.exclude) }; continue; }
+    } else if (pending) {
+      field = pending.field;
+      exclude = exclude || pending.exclude;
+      pending = null;
+    }
+    const words = searchTokens(body).map((token) => token.text);
     if (!words.length) continue;
-    if (phrase || (exclude && words.length > 1)) {
-      parts.push({ phrase: true, words, stems: words.map(stemSearchWord), exclude });
+    if (exclude && words.length > 1) {
+      parts.push({ phrase: true, words, stems: words.map(stemSearchWord), exclude, field, group });
     } else words.forEach((word, index) => {
-      const prefix = raw.endsWith("*") && index === words.length - 1;
-      parts.push({ phrase: false, text: prefix ? word : stemSearchWord(word), prefix, exclude });
+      const prefix = body.endsWith("*") && index === words.length - 1;
+      parts.push({ phrase: false, text: prefix ? word : stemSearchWord(word), prefix, exclude, field, group });
     });
   }
   // Group a typed expansion ("large language models diffusion") into one
@@ -115,16 +156,20 @@ export function parseSearchQuery(query) {
         for (const stem of stems) {
           while (cursor < parts.length && parts[cursor].text !== stem
               && ["of", "in", "the", "for", "and", "to", "from", "with", "on"].includes(parts[cursor].text)
-              && !parts[cursor].phrase && cursor > i) cursor++;
+              && !parts[cursor].phrase && parts[cursor].group === part.group
+              && parts[cursor].field === part.field && cursor > i) cursor++;
           const next = parts[cursor];
-          if (!next || next.phrase || next.prefix || next.exclude || next.text !== stem) { matched = false; break; }
+          // An expansion never merges across an OR boundary or a field
+          // change: "large OR language model" is not the LLM concept.
+          if (!next || next.phrase || next.prefix || next.exclude || next.text !== stem
+              || next.group !== part.group || next.field !== part.field) { matched = false; break; }
           cursor++;
         }
         if (matched) { merged = { acronym, stems, end: cursor }; break; }
       }
     }
     if (merged) {
-      grouped.push({ phrase: false, text: merged.acronym, prefix: false, exclude: false, expansion: merged.stems });
+      grouped.push({ phrase: false, text: merged.acronym, prefix: false, exclude: false, expansion: merged.stems, field: part.field, group: part.group });
       i = merged.end;
     } else {
       if (!part.phrase && !part.prefix && EXPANSION_STEMS.has(part.text)) {
@@ -155,7 +200,8 @@ export function queryExclusions(query) {
   const seen = new Set();
   for (const part of parseSearchQuery(String(query || ""))) {
     if (!part.exclude) continue;
-    seen.add(part.phrase ? `"${part.words.join(" ")}"` : part.text + (part.prefix ? "*" : ""));
+    seen.add((part.field ? part.field + ":" : "")
+      + (part.phrase ? `"${part.words.join(" ")}"` : part.text + (part.prefix ? "*" : "")));
   }
   return [...seen];
 }
@@ -188,6 +234,9 @@ export function translateCjkQuery(query, translations) {
   // composition, or the one-click English query would require the very
   // term the researcher excluded. A hyphen between letters is not one.
   let minus = false;
+  // A field qualifier ("title:扩散模型") must survive composition too, or
+  // the composed query silently widens to every field.
+  let qualifier = "";
   while (i < segments.length) {
     const segment = segments[i].segment;
     if (/^[-－]$/.test(segment)
@@ -196,10 +245,16 @@ export function translateCjkQuery(query, translations) {
       i++;
       continue;
     }
+    if (QUERY_FIELDS.has(segment.toLowerCase()) && segments[i + 1]?.segment === ":") {
+      qualifier = segment.toLowerCase() + ":";
+      i += 2;
+      continue;
+    }
     if (!queryHasCjk(segment)) {
       if (/[\p{L}\p{N}]/u.test(segment)) {
-        out.push((minus ? "-" : "") + segment);
+        out.push((minus ? "-" : "") + qualifier + segment);
         minus = false;
+        qualifier = "";
       }
       i++;
       continue;
@@ -212,8 +267,9 @@ export function translateCjkQuery(query, translations) {
       if (hit) { matched = hit; end = j; }
     }
     if (!matched) return null;
-    out.push((minus ? "-" : "") + matched);
+    out.push((minus ? "-" : "") + qualifier + matched);
     minus = false;
+    qualifier = "";
     i = end + 1;
   }
   return out.length ? out.join(" ") : null;
@@ -341,6 +397,9 @@ function partScores(record, parts) {
     const fieldTokens = fields[field];
     for (let i = 0; i < parts.length; i++) {
       const part = parts[i];
+      // A field-qualified part ("title:diffusion") matches only there;
+      // "author:" and "note:" parts match no bibliographic field at all.
+      if (part.field && part.field !== SEARCH_FIELDS[field]) continue;
       // A synonym part matches a field by its acronym, or by every
       // expansion word appearing in that same field — scattered across
       // fields ("large" in the title, "language model" in the abstract)
@@ -354,7 +413,10 @@ function partScores(record, parts) {
   const authorMatches = (part) => part.phrase || part.prefix
     ? record.authorTokens.some((tokens) => matchTokenPart(tokens, record.authorStems, part))
     : record.authorStems.has(part.text);
-  for (let i = 0; i < parts.length; i++) if (authorMatches(parts[i])) scores[i] += AUTHOR_WEIGHT;
+  for (let i = 0; i < parts.length; i++) {
+    if (parts[i].field && parts[i].field !== "author") continue;
+    if (authorMatches(parts[i])) scores[i] += AUTHOR_WEIGHT;
+  }
   return scores;
 }
 
@@ -365,14 +427,29 @@ function combineScores(scores, parts, any) {
   const positive = [];
   for (let i = 0; i < parts.length; i++) {
     if (parts[i].exclude) { if (scores[i] > 0) return -1; }
-    else positive.push(scores[i]);
+    else positive.push(i);
   }
   if (!positive.length) return 0;
   if (any) {
-    const matched = positive.filter((score) => score > 0);
+    const matched = positive.map((i) => scores[i]).filter((score) => score > 0);
     return matched.length ? matched.length * 1000 + matched.reduce((total, score) => total + score, 0) : -1;
   }
-  return positive.includes(0) ? -1 : positive.reduce((total, score) => total + score, 0);
+  // OR groups: a paper qualifies when every part of at least one group
+  // matches, and scores by every group it fully satisfies — matching
+  // both sides of "diffusion OR flow" is a stronger signal than one.
+  const groups = new Map();
+  for (const i of positive) {
+    const key = parts[i].group || 0;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(scores[i]);
+  }
+  let total = 0, satisfied = false;
+  for (const groupScores of groups.values()) {
+    if (groupScores.includes(0)) continue;
+    satisfied = true;
+    total += groupScores.reduce((sum, score) => sum + score, 0);
+  }
+  return satisfied ? total : -1;
 }
 
 export function scorePaper(record, parts, any) {
@@ -398,6 +475,9 @@ export function scoreTranslatedPaper(record, parts, any, translation, noteText =
     const note = String(noteText).normalize("NFKC").toLowerCase();
     for (let i = 0; i < parts.length; i++) {
       const part = parts[i];
+      // Only unqualified and "note:" parts search the note; a
+      // "title:diffusion" part must not be satisfied by the note text.
+      if (part.field && part.field !== "note") continue;
       const texts = part.phrase ? [part.words.join(" "), part.words.join("")] : [part.text];
       if (texts.some((text) => text && note.includes(text))) scores[i] += NOTE_WEIGHT;
     }
@@ -409,8 +489,12 @@ export function scoreTranslatedPaper(record, parts, any, translation, noteText =
       const part = parts[i];
       const texts = part.phrase ? [part.words.join(""), part.words.join(" ")] : [part.text];
       if (!texts.some((text) => queryHasCjk(text))) continue;
-      if (texts.some((text) => title.includes(text))) scores[i] += FIELD_WEIGHTS.title;
-      if (texts.some((text) => abstract.includes(text))) scores[i] += FIELD_WEIGHTS.abstract;
+      // "title:频率感知" searches the translated title only, and
+      // "abstract:…" the translated abstract only.
+      if ((!part.field || part.field === "title")
+          && texts.some((text) => title.includes(text))) scores[i] += FIELD_WEIGHTS.title;
+      if ((!part.field || part.field === "abstract")
+          && texts.some((text) => abstract.includes(text))) scores[i] += FIELD_WEIGHTS.abstract;
     }
   }
   return combineScores(scores, parts, any);

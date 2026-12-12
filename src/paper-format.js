@@ -170,7 +170,7 @@ function splitLatex(s) {
 }
 let lastHighlightQuery;
 let highlightParts = [];
-export function highlight(text, query) {
+export function highlight(text, query, field = null) {
   if (!text || !query) return escapeHTML(text);
   if (query !== lastHighlightQuery) {
     lastHighlightQuery = query;
@@ -181,6 +181,9 @@ export function highlight(text, query) {
   const words = tokens.map((token) => token.text);
   for (const part of highlightParts) {
     if (part.exclude) continue;
+    // A field-qualified part highlights only in its own field:
+    // "author:vaswani" must not mark the name inside an abstract.
+    if (part.field && part.field !== field) continue;
     if (part.phrase) {
       for (let i = 0; i < tokens.length; i++) {
         if (part.words.every((word, offset) => words[i + offset] === word)) {
@@ -217,18 +220,18 @@ export function highlight(text, query) {
 }
 
 const renderedMath = new Map();
-export function renderRichText(text, q, linked = true, depth = 0) {
-  if (!text || !/[\\$~]/.test(text)) return highlight(text, q);
-  if (depth >= 16) return highlight(cleanLatex(text), q);
+export function renderRichText(text, q, linked = true, depth = 0, field = null) {
+  if (!text || !/[\\$~]/.test(text)) return highlight(text, q, field);
+  if (depth >= 16) return highlight(cleanLatex(text), q, field);
   return splitLatex(text).map((seg) => {
-    if (seg.t === "text") return highlight(seg.s, q);
+    if (seg.t === "text") return highlight(seg.s, q, field);
     if (seg.t === "rich") {
-      const inner = renderRichText(seg.s, q, linked, depth + 1);
+      const inner = renderRichText(seg.s, q, linked, depth + 1, field);
       return seg.wrap ? `<${seg.wrap}>${inner}</${seg.wrap}>` : inner;
     }
     if (seg.t === "link") {
       const href = linked && safeHref(seg.href);
-      const content = renderRichText(seg.s, q, false, depth + 1);
+      const content = renderRichText(seg.s, q, false, depth + 1, field);
       return href ? `<a href="${escapeHTML(href)}" target="_blank" rel="noopener noreferrer">${content}</a>` : content;
     }
     const katexRenderer = globalThis.katex;
@@ -245,7 +248,7 @@ export function renderRichText(text, q, linked = true, depth = 0) {
         }
       } catch { /* fall through to plain text */ }
     }
-    return highlight(cleanLatex(seg.s, true), q);
+    return highlight(cleanLatex(seg.s, true), q, field);
   }).join("");
 }
 export function cleanLatex(s, inMath = false) {

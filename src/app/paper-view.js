@@ -65,7 +65,7 @@ export function createPaperViews({
     while (readerUiState.size > 100) readerUiState.delete(readerUiState.keys().next().value);
   }
 function localPaperLink(paper, q = "") {
-  return `<a data-detail="${esc(paper.id)}" href="#paper=${encodeURIComponent(paper.id)}">${renderRichText(paper.title, q, false)}</a>`;
+  return `<a data-detail="${esc(paper.id)}" href="#paper=${encodeURIComponent(paper.id)}">${renderRichText(paper.title, q, false, 0, "title")}</a>`;
 }
 function authorLine(paper, limit) {
   const line = document.createElement("div");
@@ -169,7 +169,7 @@ function paperCard(paper, q) {
   const extra = links.filter(([label]) => label !== "PDF");
   card.innerHTML = `<h2 class="paper-title">${localPaperLink(paper, q)}</h2>
     <div class="paper-meta">${metadata(paper)}</div>
-    ${paper.abstract ? `<div id="${id}" class="paper-abstract${opened ? " expanded" : ""}">${renderRichText(paper.abstract, q, opened)}</div>` : ""}
+    ${paper.abstract ? `<div id="${id}" class="paper-abstract${opened ? " expanded" : ""}">${renderRichText(paper.abstract, q, opened, 0, "abstract")}</div>` : ""}
     <div class="card-actions">
       <div class="row">${paper.abstract ? `<button class="text-btn abstract-toggle" type="button" aria-expanded="${opened}" aria-controls="${id}">${opened ? "收起摘要" : "展开摘要"}${icon("down", true)}</button>` : ""}
         ${pdf ? externalLink(...pdf) : ""}
@@ -204,7 +204,7 @@ function paperCard(paper, q) {
       const button = $(".abstract-toggle", row);
       const search = row.closest("#results") ? getLastPage().q : "";
       content.classList.toggle("expanded", nowOpen);
-      content.innerHTML = renderRichText(paper.abstract, search, nowOpen);
+      content.innerHTML = renderRichText(paper.abstract, search, nowOpen, 0, "abstract");
       // Re-evaluate on both expand and collapse: a formula that was a Tab
       // stop while expanded loses it again once the abstract is clipped.
       enableLocalScroll(content);

@@ -1027,3 +1027,31 @@ def check_query_exclusion(browser, url):
     expect(page.locator("#result-expansion")).to_contain_text("已排除 debate")
     context.close()
     print("PASS query exclusion vetoes, disclosed, only-exclusion browses")
+
+
+def check_query_syntax(browser, url):
+    context = fixture_context(browser, viewport={"width": 1280, "height": 900})
+    route_fixture(context)
+    page = context.new_page()
+    # "gpt OR debate" is the union (1 + 5), not papers containing "or".
+    page.goto(url + "?scope=neurips%2F2026&q=gpt%20OR%20debate")
+    page.wait_for_function("() => !batch && lastPage.q === 'gpt OR debate' && lastPage.total === 6")
+    def query(q, total):
+        page.locator("#top-search").fill(q)
+        page.locator("#top-search").press("Enter")
+        page.wait_for_function(
+            "([q, total]) => !batch && lastPage.q === q && lastPage.total === total",
+            arg=[q, total])
+    # AND binds tighter than OR: (multi AND agent) OR gpt = 3 + 1.
+    query("multi agent OR gpt", 4)
+    # Field qualifiers restrict to one field.
+    query("title:debate", 5)
+    assert page.locator("#results .card mark", has_text="Debate").count() >= 1
+    query("abstract:debate", 0)
+    query("author:debate", 0)
+    # Every fixture paper is co-authored by Li; the qualifier matches
+    # authors without highlighting the name inside titles/abstracts.
+    query("author:li", 6)
+    assert page.locator("#results .card mark").count() == 0
+    context.close()
+    print("PASS query syntax OR union, precedence, field qualifiers")
