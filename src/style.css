@@ -663,7 +663,10 @@ summary::-webkit-details-marker { display: none; }
 .filter-dialog { margin: auto auto 0; border-radius: var(--r-lg) var(--r-lg) 0 0; max-height: min(82dvh, calc(var(--viewport-height) - .5rem)); }
 .filter-dialog .facet-head { display: none; }
 
-.reader { --dialog-width: 62rem; }
+/* The reader is a full-height sheet: its geometry must not depend on
+   whether the paper has rendered yet, or the dialog visibly grows from
+   the loading placeholder to the loaded paper. */
+.reader { --dialog-width: 62rem; height: min(calc(var(--viewport-height) - 2rem), 90dvh); }
 .reader-bar { padding-inline: clamp(.7rem, 3vw, 1.5rem); }
 .reader-bar .row { gap: var(--s1); }
 .reader-bar .icon-btn:disabled { color: var(--muted); opacity: .55; background: transparent; }
