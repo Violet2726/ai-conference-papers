@@ -34,6 +34,7 @@ export function createExporter({
   getManifest,
   isManifestRefreshing,
   shardLabel,
+  corpusFilters,
 }) {
   let selection = null;
   let activeTask = null;
@@ -129,7 +130,9 @@ export function createExporter({
     const sortLabel = { relevance: "相关度", "year-desc": "最新优先", "year-asc": "最旧优先", title: "标题 A–Z" }[isList ? "" : search.filters.sort] || "清单顺序";
     selection = {
       isList, papers, count, scopeLabel, sortLabel,
-      filters: search ? { ...search.filters } : null,
+      // Export the search as shown: the read set frozen with it, so
+      // papers read since do not shrink the export below its stated count.
+      filters: search ? corpusFilters(search.filters, search.readIds) : null,
       keys: search ? [...search.keys] : [],
       scopeKeys,
     };

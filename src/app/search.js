@@ -3,7 +3,7 @@ import { cleanLatex, escapeHTML as esc, indexFreshnessText } from "../paper-form
 import { displayCategoryValue } from "./paper-sources.js";
 import { $, $$, announce, enableLocalScroll, fmt, icon, makeButton, narrow, newRequestId, scrollToView } from "./ui.js";
 
-export const state = { q: "", venue: "", year: "", track: "", topic: "", presentation: "", author: "", any: false, sort: "relevance", page: 1, per: 20 };
+export const state = { q: "", venue: "", year: "", track: "", topic: "", presentation: "", author: "", any: false, unread: false, sort: "relevance", page: 1, per: 20 };
 export const sortOptions = Object.freeze(["relevance", "year-desc", "year-asc", "title"]);
 
 export function createSearch({
@@ -15,6 +15,14 @@ export function createSearch({
   const { keys, readArray, writeArray } = store;
   let pendingRecent = "";
   function queryState() { return { q: state.q, ...takeFilters(), sort: state.sort }; }
+  // The logical filters travel in URLs, snapshots and comparisons; the
+  // read-id set is attached only at the corpus boundary, frozen at the
+  // moment of the search it belongs to. Reading a paper afterwards must
+  // not retroactively change that search's results, its reader
+  // neighbours, or its export count.
+  function corpusFilters(filters, readIds = loadReadIds()) {
+    return filters.unread ? { ...filters, readIds: [...readIds] } : filters;
+  }
 let searchVersion = 0, keyboardIndex = -1;
 let lastPage = { page: 1, total: 0, papers: [], q: "" };
 let successfulSearch = null;
@@ -33,7 +41,7 @@ async function runLatestSearch() {
   while (pendingPage) {
     const { capture, resolve, reject } = pendingPage;
     pendingPage = null;
-    try { resolve(await corpus("search", capture)); }
+    try { resolve(await corpus("search", { ...capture, filters: corpusFilters(capture.filters, capture.readIds) })); }
     catch (error) { reject(error); }
   }
   requestingPage = false;
@@ -41,7 +49,7 @@ async function runLatestSearch() {
 function renderFilterTokens() {
   const root = $("#active-chips");
   const queryChip = queryField.value === state.q ? "" : state.q;
-  const conditions = [["q", queryChip, "关键词"], ...filterKeys.map((key) => [key, state[key], filters[key]]), ["any", state.any ? "任一词" : "", "匹配"]];
+  const conditions = [["q", queryChip, "关键词"], ...filterKeys.map((key) => [key, state[key], filters[key]]), ["any", state.any ? "任一词" : "", "匹配"], ["unread", state.unread ? "只看未读" : "", "筛选"]];
   const active = conditions.filter(([, value]) => value);
   $("#filter-count").textContent = active.filter(([key]) => key !== "q").length;
   $("#filter-count").hidden = !Number($("#filter-count").textContent);
@@ -56,7 +64,7 @@ $("#active-chips").onclick = (event) => {
     selectQuery("");
     submitQuery("");
   } else {
-    updateFilter(key, key === "any" ? false : "");
+    updateFilter(key, key === "any" || key === "unread" ? false : "");
   }
   $("#active-chips").querySelector("button")?.focus({ preventScroll: true });
   if ($("#active-chips").hidden) queryField.focus({ preventScroll: true });
@@ -118,13 +126,22 @@ function passesSearchGuards() {
 }
 function prepareSearchCapture() {
   const scopeKeys = catalog.searchScopeKeys();
-  const capture = { filters: queryState(), keys: scopeKeys.filter((key) => catalog.loaded.has(key)), scopeKeys, page: state.page, per: state.per };
+  const filters = queryState();
+  const keys = scopeKeys.filter((key) => catalog.loaded.has(key));
+  // Re-running the same search (reader close, pagination) keeps the read
+  // set it started with: papers read during triage stay in place, marked,
+  // instead of vanishing under the reader. Changing the query, filters
+  // or range starts a fresh unread set.
+  const priorSearch = successfulSearch || staleSearch;
+  const sameSearch = priorSearch && JSON.stringify([filters, keys]) === JSON.stringify([priorSearch.filters, priorSearch.keys]);
+  const readIds = state.unread ? [...(sameSearch ? priorSearch.readIds || [] : loadReadIds())] : [];
+  const capture = { filters, readIds, keys, scopeKeys, page: state.page, per: state.per };
   const changed = !successfulSearch || JSON.stringify([capture.filters, capture.keys, capture.scopeKeys, capture.page, capture.per]) !== JSON.stringify([successfulSearch.filters, successfulSearch.keys, successfulSearch.scopeKeys, successfulSearch.page, successfulSearch.per]);
   if (changed) {
     const prior = staleSearch || successfulSearch;
     const sameView = prior && JSON.stringify([capture.filters, capture.page, capture.per]) === JSON.stringify([prior.filters, prior.page, prior.per]);
     const expandedRange = sameView && prior.keys.length < capture.keys.length && prior.keys.every((key) => capture.keys.includes(key));
-    if (expandedRange) staleSearch = { filters: prior.filters, keys: prior.keys, scopeKeys: prior.scopeKeys, page: prior.page, per: prior.per };
+    if (expandedRange) staleSearch = { filters: prior.filters, readIds: prior.readIds || [], keys: prior.keys, scopeKeys: prior.scopeKeys, page: prior.page, per: prior.per };
     else staleSearch = null;
     successfulSearch = null;
     if (staleSearch) {
@@ -327,7 +344,7 @@ function renderEmptyResults() {
     if (catalog.loaded.has(entry.key) || (catalog.scope && !catalog.scope.has(entry.key))) return false;
     return (state.venue || state.year) && (!state.venue || entry.venue === state.venue) && (!state.year || entry.year === +state.year);
   });
-  const hasFilters = filterKeys.some((key) => state[key]) || state.any;
+  const hasFilters = filterKeys.some((key) => state[key]) || state.any || state.unread;
   // A Chinese query can never match the English-only corpus. Explain that,
   // and when every Chinese word in it maps to a known topic label (with any
   // English words or years passing through), offer the composed English
@@ -337,7 +354,10 @@ function renderEmptyResults() {
   const cjk = queryHasCjk(lastPage.q);
   const english = cjk ? translateCjkQuery(lastPage.q, new Map($$("#topics [data-q]").map((chip) => [chip.textContent.trim(), chip.dataset.q]))) : null;
   const hint = cjk ? `<p>本站收录的论文均为英文，中文关键词无法匹配英文标题与摘要。${english ? "" : "请尝试用英文关键词检索。"}</p>` : "";
-  $("#results").innerHTML = `<div class="empty-state"><span class="feature-icon">${icon("search")}</span><h2>未找到匹配的论文</h2><p>${lastPage.q ? `“${esc(lastPage.q)}”在已加载范围内没有符合当前条件的结果。` : "已加载范围内没有符合当前条件的结果。"}</p>${hint}<div class="row"><button class="btn" type="button" data-empty-scope>${missing.length ? `加载符合条件的 ${missing.length} 个会议年份` : "调整检索范围"}</button>${hasFilters ? '<button class="btn" type="button" data-empty-clear>清除筛选</button>' : ''}${english ? `<button class="btn primary" type="button" data-empty-english>用英文检索“${esc(english)}”</button>` : ""}</div></div>`;
+  // Zero unread is not zero matches: say which filter emptied the list
+  // and offer its own undo, not just a blanket clear.
+  const unreadHint = state.unread ? `<p>「只看未读」已开启，符合条件的论文可能都已读过。</p>` : "";
+  $("#results").innerHTML = `<div class="empty-state"><span class="feature-icon">${icon("search")}</span><h2>未找到匹配的论文</h2><p>${lastPage.q ? `“${esc(lastPage.q)}”在已加载范围内没有符合当前条件的结果。` : "已加载范围内没有符合当前条件的结果。"}</p>${hint}${unreadHint}<div class="row"><button class="btn" type="button" data-empty-scope>${missing.length ? `加载符合条件的 ${missing.length} 个会议年份` : "调整检索范围"}</button>${hasFilters ? '<button class="btn" type="button" data-empty-clear>清除筛选</button>' : ''}${state.unread ? '<button class="btn" type="button" data-empty-unread>关闭只看未读</button>' : ''}${english ? `<button class="btn primary" type="button" data-empty-english>用英文检索“${esc(english)}”</button>` : ""}</div></div>`;
   if (english) $("[data-empty-english]").onclick = () => submitQuery(english);
   $("[data-empty-scope]").onclick = () => {
     if (!missing.length) { catalog.rangePrompt(); return; }
@@ -345,6 +365,7 @@ function renderEmptyResults() {
     catalog.rangePrompt();
   };
   if (hasFilters) $("[data-empty-clear]").onclick = clearFilters;
+  if (state.unread) $("[data-empty-unread]").onclick = () => updateFilter("unread", false);
 }
 $("#f-sort").onchange = (event) => { state.sort = event.target.value; requestSearch({ url: "push" }); };
 $("#f-per").onchange = (event) => { state.per = Number(event.target.value); requestSearch({ url: "push" }); };
@@ -365,6 +386,7 @@ function cleanSnapshot(source) {
   const clean = { q: typeof source?.q === "string" ? source.q : "" };
   for (const key of filterKeys) clean[key] = typeof source?.[key] === "string" ? source[key] : "";
   clean.any = source?.any === true;
+  clean.unread = source?.unread === true;
   clean.sort = sortOptions.includes(source?.sort) ? source.sort : "relevance";
   clean.per = source?.per === 50 ? 50 : 20;
   clean.scope = Array.isArray(source?.scope) ? source.scope.filter((key) => typeof key === "string" && /^[a-z0-9]+\/\d{4}$/.test(key)) : [];
@@ -457,6 +479,7 @@ function describeSearch(item) {
     item.q ? `“${item.q}”` : "",
     ...filterKeys.map((key) => item[key]),
     item.any ? "任一词" : "",
+    item.unread ? "只看未读" : "",
     range.length ? (range.length <= 3 ? range.join("、") : `${range.length} 个会议年份`) : "全部已载入",
     sort,
     item.per === 50 ? "每页 50 篇" : "",
@@ -497,7 +520,8 @@ function renderSavedRail() {
     // the full description (scope, sort) stays in the tooltip and the
     // accessible name instead of truncating the query away.
     const short = [item.state.q ? `“${item.state.q}”` : "",
-      ...filterKeys.map((key) => item.state[key])].filter(Boolean).join(" · ") || label;
+      ...filterKeys.map((key) => item.state[key]),
+      item.state.unread ? "只看未读" : ""].filter(Boolean).join(" · ") || label;
     const row = document.createElement("div");
     row.className = "rail-saved-row";
     const restore = makeButton("", () => applySnapshot(item.state), "rail-saved-item");
@@ -681,6 +705,7 @@ document.addEventListener("pointerdown", (event) => {
 
   return Object.freeze({
     queryState,
+    corpusFilters,
     requestSearch,
     renderResults,
     renderPager,

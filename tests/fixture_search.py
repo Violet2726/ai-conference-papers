@@ -725,6 +725,65 @@ def check_read_state_marks(browser, url):
     context.close()
     print("PASS read papers marked in place, persisted, cleared with recents")
 
+def check_unread_only_filter(browser, url):
+    context = fixture_context(browser, viewport={"width": 1280, "height": 900})
+    route_fixture(context)
+    page = context.new_page()
+    page.goto(url + "?scope=neurips%2F2026")
+    page.wait_for_function("() => !batch && loaded.has('neurips/2026') && lastPage.total > 0")
+    total = page.evaluate("() => lastPage.total")
+    ids = page.locator("#results .card").evaluate_all("(rows) => rows.map(row => row.dataset.id)")
+    # Read the first paper, then turn the filter on: it leaves the list,
+    # the count and facet numbers follow, and the state is in the URL
+    # and removable as a chip.
+    page.locator(f"#results .card[data-id='{ids[0]}'] [data-detail]").click()
+    page.wait_for_function("() => document.querySelector('#paper-title')?.textContent !== '正在打开论文…'")
+    page.keyboard.press("Escape")
+    expect(page.locator("#modal")).to_be_hidden()
+    page.locator("#f-unread").check()
+    page.wait_for_function("(n) => lastPage.total === n", arg=total - 1)
+    assert page.locator(f"#results .card[data-id='{ids[0]}']").count() == 0
+    assert "unread=1" in page.url
+    expect(page.locator("[data-remove-filter='unread']")).to_contain_text("只看未读")
+    # Reading another paper from the filtered list keeps the shown search
+    # frozen: the card stays (painted read), the count does not move, the
+    # reader still knows its place, and export still states that count.
+    first = page.locator("#results .card").first
+    first_id = first.get_attribute("data-id")
+    first.locator("[data-detail]").click()
+    page.wait_for_function("() => document.querySelector('#paper-title')?.textContent !== '正在打开论文…'")
+    expect(page.locator("#reader-context")).to_have_text(f"第 1 / {total - 1} 篇")
+    page.keyboard.press("Escape")
+    expect(page.locator("#modal")).to_be_hidden()
+    expect(page.locator(f"#results .card[data-id='{first_id}']")).to_have_class("card read")
+    assert page.evaluate("() => lastPage.total") == total - 1
+    page.locator("#results-menu summary").click()
+    page.locator("#export-results-btn").click()
+    expect(page.locator("#export-description")).to_contain_text(f"导出 {total - 1} 篇论文")
+    page.keyboard.press("Escape")
+    # An exact ID lookup finds its paper even though it has been read.
+    page.locator("#top-search").fill(ids[0])
+    page.locator("#top-search").press("Enter")
+    page.wait_for_function("() => lastPage.total === 1")
+    expect(page.locator(f"#results .card[data-id='{ids[0]}']")).to_be_visible()
+    # Clearing the query re-applies the filter with both read papers out;
+    # removing the chip restores the full list.
+    page.locator("#top-search").fill("")
+    page.locator("#top-search").press("Enter")
+    page.wait_for_function("(n) => lastPage.total === n", arg=total - 2)
+    page.locator("[data-remove-filter='unread']").click()
+    page.wait_for_function("(n) => lastPage.total === n", arg=total)
+    assert "unread=1" not in page.url
+    # Everything read: the empty state names the filter and undoes it.
+    page.evaluate("(all) => localStorage.setItem('acp-read-v1', JSON.stringify(all))", arg=ids)
+    page.goto(url + "?scope=neurips%2F2026&unread=1")
+    page.wait_for_function("() => !batch && loaded.has('neurips/2026') && lastPage.total === 0")
+    expect(page.locator(".empty-state")).to_contain_text("只看未读")
+    page.locator("[data-empty-unread]").click()
+    page.wait_for_function("(n) => lastPage.total === n", arg=total)
+    context.close()
+    print("PASS unread-only filter excludes read, freezes shown search, exact ID bypasses")
+
 def check_compact_results_view(browser, url):
     context = fixture_context(browser, viewport={"width": 1280, "height": 900})
     route_fixture(context)

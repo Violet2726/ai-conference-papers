@@ -284,6 +284,7 @@ function activateRange(entry, start = false, browse = false) {
     state.q = "";
     for (const key of filterKeys) state[key] = "";
     state.any = false;
+    state.unread = false;
     state.sort = "relevance";
     state.page = 1;
     selectQuery("");

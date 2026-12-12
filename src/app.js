@@ -187,6 +187,7 @@ function initialState() {
   search.pendingRecent = "";
   for (const key of filterKeys) state[key] = params.get(key) || "";
   state.any = params.get("any") === "1";
+  state.unread = params.get("unread") === "1";
   state.sort = sortOptions.includes(params.get("sort")) ? params.get("sort") : "relevance";
   state.page = Math.max(1, Number.parseInt(params.get("page"), 10) || 1);
   state.per = params.get("per") === "50" ? 50 : 20;
@@ -405,6 +406,7 @@ const exporter = createExporter({
   getManifest: () => catalog.manifest,
   isManifestRefreshing: () => catalog.refreshInFlight,
   shardLabel: catalog.shardLabel,
+  corpusFilters: search.corpusFilters,
 });
 const comparison = createComparison({
   getView: () => navigation.view,
@@ -417,6 +419,7 @@ paperViews = createPaperViews({
   getView: () => navigation.view,
   getScope: () => catalog.scope,
   queryState: search.queryState,
+  corpusFilters: search.corpusFilters,
   searchKeys: catalog.searchKeys,
   stateUrl: navigation.stateUrl,
   requestSearch: (...args) => search.requestSearch(...args),

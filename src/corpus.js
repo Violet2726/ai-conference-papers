@@ -252,6 +252,11 @@ export function createCorpus() {
     const facetCounts = Object.fromEntries(FACET_KEYS.map((key) => [key, new Map()]));
     if (!identity && queryHasNoSearchTerms(filters.q)) return { rows: [], facets: facetValues(facetCounts) };
     const author = filters.author.normalize("NFKC").toLowerCase();
+    // "Unread only" is the reader's own state, passed in as the ids read
+    // so far; the corpus itself knows nothing about reading. An exact
+    // identifier lookup bypasses it — asking for that paper by ID, DOI or
+    // link must find it even when it has been read.
+    const read = filters.unread && Array.isArray(filters.readIds) ? new Set(filters.readIds) : null;
     const scope = keys ? new Set(keys) : null;
     const rows = [];
     for (const record of papers.values()) {
@@ -269,6 +274,7 @@ export function createCorpus() {
       if (failed === undefined) continue;
       if (author && !paper.authors.some((name) => name.normalize("NFKC").toLowerCase().includes(author))) continue;
       if (identity && !matchesIdentifier(paper, identity)) continue;
+      if (read && !identity && read.has(paper.id)) continue;
       const score = identity ? 1000000 : parts.length ? scorePaper(record, parts, filters.any) : 0;
       if (score < 0) continue;
       for (const field of FACET_KEYS) {

@@ -46,7 +46,7 @@ function restoreReaderSelection(root, offsets) {
 }
 
 export function createPaperViews({
-  corpus, state, getView, getScope, queryState, searchKeys, stateUrl,
+  corpus, state, getView, getScope, queryState, corpusFilters, searchKeys, stateUrl,
   requestSearch, syncFilterControls, syncDocumentTitle, setView,
   getLastPage, getSuccessfulSearch, getStaleSearch,
   getManifest, getManifestLoading, getManifestError, getLoaded, getBatch, getFailedLoads,
@@ -315,7 +315,7 @@ async function refreshReader() {
   try {
     const adjacent = readerFrom === "list" ? getLibrary().papers().map((paper) => paper.id)
       : readerFrom === "comparison" ? comparison.ids() : null;
-    result = await corpus("detail", { id, filters: readerSearch?.filters || queryState(), keys: readerSearch?.keys || searchKeys(), adjacent, savedPaper: readerSeed || getLibrary().get(id) });
+    result = await corpus("detail", { id, filters: corpusFilters(readerSearch?.filters || queryState(), readerSearch?.readIds), keys: readerSearch?.keys || searchKeys(), adjacent, savedPaper: readerSeed || getLibrary().get(id) });
   } catch (error) {
     if (version !== readerVersion) return;
     showMissingReader(id, error.message);
