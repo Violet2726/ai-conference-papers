@@ -183,6 +183,7 @@ function applySearchResult(result, capture, version, previousResult, preserveFoc
   updateCatalogView();
   renderResults(capture.per);
   renderFreshness();
+  syncSavedRailCurrent();
   if (preserveFocus && previousResult && !previousResult.isConnected &&
       (document.activeElement === document.body || document.activeElement === $("#main")) && getView() === "search") {
     const row = $$("#results .card").find((card) => card.dataset.id === previousResult.dataset.id);
@@ -451,6 +452,63 @@ function applySnapshot(item) {
   else if (state.q && !catalog.scopedCount()) catalog.rangePrompt();
   if (!$("#scope-dialog").open) queryField.focus({ preventScroll: true });
 }
+// Saved searches are the researcher's standing collections (a topic
+// tracked across conferences and months), so they belong in the rail
+// next to the workspace navigation — one click from anywhere — not
+// only inside the history dropdown. The dropdown keeps all three
+// groups for narrow screens, where the rail collapses to a top bar
+// and this section is hidden. The section exists only when something
+// is saved; an empty rail section would be noise.
+function renderSavedRail() {
+  const saved = savedSearches();
+  const section = $("#rail-saved"), list = $("#rail-saved-list");
+  section.hidden = !saved.length;
+  list.replaceChildren();
+  for (const [index, item] of saved.entries()) {
+    const label = item.name || describeSearch(item.state);
+    // The rail is narrow: the row shows the query and filters, while
+    // the full description (scope, sort) stays in the tooltip and the
+    // accessible name instead of truncating the query away.
+    const short = [item.state.q ? `“${item.state.q}”` : "",
+      ...filterKeys.map((key) => item.state[key])].filter(Boolean).join(" · ") || label;
+    const row = document.createElement("div");
+    row.className = "rail-saved-row";
+    const restore = makeButton("", () => applySnapshot(item.state), "rail-saved-item");
+    restore.innerHTML = icon("search", true);
+    const text = document.createElement("span");
+    text.textContent = short;
+    restore.append(text);
+    restore.title = label;
+    restore.setAttribute("aria-label", label);
+    restore.dataset.savedIndex = index;
+    const remove = makeButton("", () => {
+      const items = savedSearches();
+      items.splice(index, 1);
+      writeArray(keys.saved, items);
+      renderSavedRail();
+      const buttons = $$(".rail-saved-item", list);
+      (buttons[index] || buttons[index - 1] || queryField).focus({ preventScroll: true });
+    }, "icon-btn rail-saved-remove");
+    remove.innerHTML = icon("close", true);
+    remove.setAttribute("aria-label", `删除已保存的搜索 ${label}`);
+    row.append(restore, remove);
+    list.append(row);
+  }
+  syncSavedRailCurrent();
+}
+function syncSavedRailCurrent() {
+  const saved = savedSearches();
+  const current = JSON.stringify(snapshot());
+  for (const button of $$(".rail-saved-item")) {
+    const item = saved[Number(button.dataset.savedIndex)];
+    if (item && JSON.stringify(item.state) === current) button.setAttribute("aria-current", "true");
+    else button.removeAttribute("aria-current");
+  }
+}
+window.addEventListener("storage", (event) => {
+  if (event.key === keys.saved) renderSavedRail();
+});
+renderSavedRail();
 function renderHistory(origin = historyOrigin || queryField) {
   historyOrigin = origin;
   const saved = savedSearches(), recent = recentSearches(), viewed = viewedPapers();
@@ -481,6 +539,7 @@ function renderHistory(origin = historyOrigin || queryField) {
       const remove = makeButton("", () => {
         items.splice(index, 1);
         writeArray(key, items);
+        if (key === keys.saved) renderSavedRail();
         renderHistory(origin);
         ($$(".history-item", dropdown)[index] || $(".history-item", dropdown) || $("#search-history")).focus();
       }, "icon-btn");
@@ -612,6 +671,7 @@ document.addEventListener("pointerdown", (event) => {
     addRecent,
     describeSearch,
     applySnapshot,
+    renderSavedRail,
     renderHistory,
     previewQuery,
     submitQuery,

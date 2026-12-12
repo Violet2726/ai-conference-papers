@@ -731,3 +731,53 @@ def check_compact_results_view(browser, url):
     expect(page.locator("#results .card").first.locator(".authors")).to_be_visible()
     context.close()
     print("PASS compact results view toggles, previews, persists")
+
+def check_saved_searches_in_rail(browser, url):
+    context = fixture_context(browser, viewport={"width": 1280, "height": 900})
+    route_fixture(context)
+    page = context.new_page()
+    page.goto(url + "?scope=neurips%2F2026")
+    page.wait_for_function("() => !batch && loaded.has('neurips/2026') && lastPage.total > 0")
+    page.locator("#top-search").fill("debate")
+    page.locator("#top-search").press("Enter")
+    page.wait_for_function("() => lastPage.q === 'debate' && lastPage.total > 0 && !batch")
+    # Nothing saved: no rail section at all.
+    expect(page.locator("#rail-saved")).to_be_hidden()
+
+    # Saving puts the search in the rail, marked as the current one.
+    page.locator("#results-menu summary").click()
+    page.locator("#save-search-btn").click()
+    expect(page.locator("#rail-saved")).to_be_visible()
+    item = page.locator(".rail-saved-item").first
+    expect(item).to_contain_text("debate")
+    expect(item).to_have_attribute("aria-current", "true")
+
+    # Moving to another query clears the current mark; one click in the
+    # rail restores the saved search and its mark.
+    page.locator("#top-search").fill("quokka")
+    page.locator("#top-search").press("Enter")
+    page.wait_for_function("() => state.q === 'quokka' && lastPage.q === 'quokka'")
+    assert item.get_attribute("aria-current") is None
+    item.click()
+    page.wait_for_function("() => state.q === 'debate' && lastPage.q === 'debate'")
+    expect(page.locator(".rail-saved-item").first).to_have_attribute("aria-current", "true")
+
+    # Reload keeps it; deleting from the rail removes the section.
+    page.reload()
+    page.wait_for_function("() => !batch && loaded.has('neurips/2026') && lastPage.total > 0")
+    expect(page.locator(".rail-saved-item")).to_have_count(1)
+    page.locator(".rail-saved-row").first.hover()
+    page.locator(".rail-saved-remove").first.click()
+    expect(page.locator("#rail-saved")).to_be_hidden()
+    assert page.evaluate("() => JSON.parse(localStorage.getItem('acp-saved-v1'))") == []
+
+    # Narrow screens hide the rail section; the history dropdown is
+    # their path to saved searches.
+    page.evaluate("""() => localStorage.setItem('acp-saved-v1', JSON.stringify([
+      {name: '“debate” · NeurIPS 2026', state: {q: 'debate', scope: ['neurips/2026']}}]))""")
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.reload()
+    page.wait_for_function("() => !batch && loaded.has('neurips/2026')")
+    expect(page.locator("#rail-saved")).to_be_hidden()
+    context.close()
+    print("PASS saved searches live in the rail, restore, delete, hide on narrow")

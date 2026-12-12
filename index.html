@@ -68,6 +68,10 @@ try {
       <a href="?view=list" data-view="list" title="阅读清单"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#bookmark"/></svg><span>阅读清单</span><span id="list-count" class="nav-count">0</span></a>
     </nav>
     <button id="translation-btn" class="btn quiet rail-translation-action" type="button" title="翻译论文 PDF" disabled>翻译 PDF</button>
+    <section class="rail-saved" id="rail-saved" aria-labelledby="rail-saved-title" hidden>
+      <div class="rail-label" id="rail-saved-title">已保存的搜索</div>
+      <div id="rail-saved-list"></div>
+    </section>
     <section class="rail-scope" aria-labelledby="rail-scope-title">
       <div class="rail-label" id="rail-scope-title">检索范围</div>
       <button class="scope-button" type="button" data-open-scope title="检索范围">

@@ -242,7 +242,10 @@ $("#save-search-btn").onclick = () => {
     announce("此搜索已保存");
     return;
   }
-  if (writeArray(keys.saved, [{ name: search.describeSearch(entry), state: entry }, ...saved])) announce("已保存当前搜索");
+  if (writeArray(keys.saved, [{ name: search.describeSearch(entry), state: entry }, ...saved])) {
+    search.renderSavedRail();
+    announce("已保存当前搜索");
+  }
 };
 $("#share-search-btn").onclick = () => {
   exporter.closeMenu();
