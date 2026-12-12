@@ -1,5 +1,7 @@
 """Browser checks for paper-linked translations and Services-session isolation."""
 
+import csv
+import io
 import json
 import threading
 from datetime import UTC, datetime, timedelta
@@ -472,6 +474,62 @@ def check_translation_text_only_service(browser, url):
     )
     expect(page.locator(".abstract-lang")).to_be_hidden()
     expect(page.locator(".full-abstract")).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(page.locator("#modal")).to_be_hidden()
+
+    # The comparison is the same bilingual surface: it inherits the
+    # reader's 对照 choice, the switch repaints in place and persists,
+    # and its CSV carries the cached translation.
+    page.locator("#results .card [data-compare]").first.click()
+    page.locator("#results .card [data-compare]").nth(1).click()
+    page.locator("#compare-open-btn").click()
+    expect(page.locator("#compare-modal")).to_be_visible()
+    expect(page.locator(".compare-abstract-lang")).to_be_visible()
+    expect(page.locator("[name=compare-abstract-lang][value=both]")).to_be_checked()
+    first_cell = page.locator(".compare-abstract").first
+    expect(first_cell).to_contain_text("译后摘要")
+    expect(first_cell).to_contain_text("An abstract")
+    expect(page.locator(".compare-abstract").nth(1)).not_to_contain_text("译后摘要")
+    page.locator("[name=compare-abstract-lang][value=zh]").check()
+    expect(first_cell).to_contain_text("译后摘要")
+    expect(first_cell).not_to_contain_text("An abstract")
+    assert page.evaluate("localStorage.getItem('acp-abstract-lang-v1')") == "zh"
+    page.locator("[name=compare-abstract-lang][value=en]").check()
+    expect(first_cell).to_contain_text("An abstract")
+    expect(first_cell).not_to_contain_text("译后摘要")
+    with page.expect_download() as result:
+        page.locator("#compare-export").click()
+    compare_csv = result.value.path().read_text(encoding="utf-8")
+    assert "中文标题" in compare_csv and "译后标题" in compare_csv, compare_csv[:400]
+    assert "中文摘要" in compare_csv and "译后摘要" in compare_csv, compare_csv[:400]
+    page.keyboard.press("Escape")
+    expect(page.locator("#compare-modal")).to_be_hidden()
+
+    # Reading-list exports carry the translation in md/csv/json fields;
+    # BibTeX stays the published record.
+    page.locator("#results .card [data-list]").first.click()
+    page.evaluate("() => document.querySelector('[data-view=\"list\"]').click()")
+    expect(page.locator("#export-list-btn")).to_be_visible()
+    page.locator("#export-list-btn").click()
+    expect(page.locator("#export-description")).to_contain_text("中文标题与摘要")
+
+    def list_download(kind):
+        page.locator("#export-kind").select_option(kind)
+        with page.expect_download() as download:
+            page.locator("#export-download").click()
+        text = download.value.path().read_text(encoding="utf-8")
+        page.locator("#export-list-btn").click()
+        return text
+
+    md = list_download("md")
+    assert "- 中文标题：译后标题" in md and "**中文摘要**" in md and "译后摘要" in md, md[:600]
+    payload = json.loads(list_download("json"))
+    assert payload[0]["title_zh"] == "译后标题" and "译后摘要" in payload[0]["abstract_zh"], payload
+    csv_rows = list(csv.DictReader(io.StringIO(list_download("csv"))))
+    assert csv_rows[0]["title_zh"] == "译后标题" and "译后摘要" in csv_rows[0]["abstract_zh"], csv_rows
+    bib = list_download("bib")
+    assert "译后标题" not in bib and "译后摘要" not in bib, bib[:600]
+    page.keyboard.press("Escape")
     assert not errors, errors
     context.close()
     print("PASS text-only service connects; PDF disabled with reason; summary translates")

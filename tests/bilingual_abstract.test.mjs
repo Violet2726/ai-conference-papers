@@ -5,7 +5,9 @@
 // content. The reader's abstract section carries a 中文 / 原文 / 对照 switch
 // (Chinese by default, choice persisted), result and reading-list cards
 // show the Chinese title with an 已译 mark, the comparison titles each
-// column in Chinese, and clearing translations unpaints all of it. The
+// column in Chinese and reads abstracts in the same language choice,
+// exports carry the translation in named fields (never in BibTeX/RIS),
+// and clearing translations unpaints all of it. The
 // old layout buried the Chinese abstract below the full English abstract
 // plus the translation controls, and cards showed no trace of it.
 import { strict as assert } from "node:assert";
@@ -75,6 +77,29 @@ const readingList = readFileSync(join(root, "src", "app", "reading-list.js"), "u
 check("reading-list filter matches the Chinese title",
   translation.includes("summaryTitleIndex") &&
   readingList.includes("translatedTitles.get(paper.id)"));
+
+// --- comparison abstract + exports carry the translation -------------------
+const indexHtml = readFileSync(join(root, "index.html"), "utf8");
+const exportJs = readFileSync(join(root, "src", "app", "export.js"), "utf8");
+check("comparison abstract follows the shared language choice",
+  comparison.includes("abstractBlocks") &&
+  comparison.includes("getAbstractLang") && comparison.includes("setAbstractLang") &&
+  indexHtml.includes('name="compare-abstract-lang"'));
+check("comparison language switch starts hidden until a translation exists",
+  /compare-abstract-lang" role="radiogroup"[^>]*hidden/.test(indexHtml) &&
+  comparison.includes('$(".compare-abstract-lang").hidden = !anyTranslated'));
+check("comparison export carries Chinese title and abstract rows",
+  comparison.includes('rows.push(["中文标题"') &&
+  comparison.includes('rows.push(["中文摘要"'));
+check("md/csv/json exports carry named translation fields",
+  exportJs.includes("- 中文标题：") && exportJs.includes("**中文摘要**") &&
+  exportJs.includes("title_zh,abstract_zh") && exportJs.includes("title_zh: translation.title"));
+check("bib/ris exports never absorb the translation",
+  /case "bib": return papers\.map\(bibtex\)/.test(exportJs) &&
+  /case "ris": return papers\.map\(ris\)/.test(exportJs));
+check("export dialog discloses the translation fields when a cache exists",
+  exportJs.includes("getTranslationCount") &&
+  exportJs.includes("BibTeX 与 RIS 保持原文"));
 
 if (failed) { console.error(`${failed} check(s) failed`); process.exit(1); }
 console.log("all bilingual abstract checks passed");

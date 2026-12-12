@@ -8,12 +8,43 @@ const FIELDS = Object.freeze([
   ["报告形式", "presentation"], ["研究方向", "topic"], ["作者", "authors"],
 ]);
 
-export function createComparison({ getView, onChange, openReader, getSummaryTranslation }) {
+export function createComparison({ getView, onChange, openReader, getSummaryTranslation, getAbstractLang, setAbstractLang }) {
   const selected = new Map();
   const expandedAbstracts = new Set();
+  // Digest-verified cached translations, filled as they resolve. The
+  // comparison abstract is the same bilingual reading surface as the
+  // reader's — same 中文 / 原文 / 对照 choice, persisted in one place —
+  // so a paper translated for reading stays translated for comparing.
+  const translations = new Map();
+  let abstractLang = "zh";
 
   function values(paper, field) {
     return field === "authors" ? paper.authors.join(", ") : (paper[field] == null ? "" : String(paper[field]));
+  }
+
+  function abstractBlocks(paper, opened) {
+    const translated = translations.get(paper.id)?.abstract;
+    const zh = translated && abstractLang !== "en"
+      ? `<div class="compare-abstract-text" lang="zh-CN">${renderRichText(translated, "", opened)}</div>` : "";
+    const en = paper.abstract && (!translated || abstractLang !== "zh")
+      ? `<div class="compare-abstract-text">${renderRichText(paper.abstract, "", opened)}</div>` : "";
+    return zh + en;
+  }
+
+  // Repaint abstracts in place: language switches and late-arriving
+  // translations must not reset scroll, focus, or expanded state.
+  function paintAbstracts() {
+    const region = $("#compare-body");
+    for (const paper of selected.values()) {
+      const opened = expandedAbstracts.has(paper.id);
+      for (const element of $$(`.compare-abstract[data-paper-id="${CSS.escape(paper.id)}"], .compare-mobile-abstract-text[data-paper-id="${CSS.escape(paper.id)}"]`, region)) {
+        element.innerHTML = abstractBlocks(paper, opened);
+        enableLocalScroll(element);
+      }
+    }
+    const anyTranslated = [...selected.keys()].some((id) => translations.get(id)?.abstract);
+    $(".compare-abstract-lang").hidden = !anyTranslated;
+    for (const input of $$("[name=compare-abstract-lang]")) input.checked = input.value === abstractLang;
   }
 
   function toggle(paper) {
@@ -31,6 +62,8 @@ export function createComparison({ getView, onChange, openReader, getSummaryTran
   }
 
   function render() {
+    const lang = getAbstractLang?.();
+    if (["zh", "en", "both"].includes(lang)) abstractLang = lang;
     const papers = [...selected.values()];
     const region = $("#compare-body");
     const oldScroll = [region.scrollLeft, region.scrollTop];
@@ -59,7 +92,7 @@ export function createComparison({ getView, onChange, openReader, getSummaryTran
         // paper's abstract has one expanded state everywhere.
         const opened = expandedAbstracts.has(paper.id);
         return `<td>${paper.abstract
-          ? `<div id="compare-abstract-${esc(paper.id)}" class="compare-abstract${opened ? " expanded" : ""}">${renderRichText(paper.abstract, "", opened)}</div><button class="text-btn compare-abstract-toggle" type="button" data-paper-id="${esc(paper.id)}" aria-expanded="${opened}" aria-controls="compare-abstract-${esc(paper.id)}">${opened ? "收起" : "展开全文"}${icon("down", true)}</button>`
+          ? `<div id="compare-abstract-${esc(paper.id)}" class="compare-abstract${opened ? " expanded" : ""}" data-paper-id="${esc(paper.id)}">${abstractBlocks(paper, opened)}</div><button class="text-btn compare-abstract-toggle" type="button" data-paper-id="${esc(paper.id)}" aria-expanded="${opened}" aria-controls="compare-abstract-${esc(paper.id)}">${opened ? "收起" : "展开全文"}${icon("down", true)}</button>`
           : '<span class="muted">未提供</span>'}</td>`;
       }).join("")}</tr></tbody>
       <tbody>${renderCells("原文链接", papers.map((paper) => sourceLinks(paper).map(([label, href]) => externalLink(label, href)).join("")))}</tbody></table>
@@ -67,7 +100,7 @@ export function createComparison({ getView, onChange, openReader, getSummaryTran
         <section class="compare-mobile-field compare-mobile-papers"><h3>摘要</h3>${papers.map((paper, index) => {
           const opened = expandedAbstracts.has(paper.id);
           const abstractId = `compare-mobile-abstract-${paper.id}`;
-          return `<article class="compare-mobile-abstract" data-paper-id="${esc(paper.id)}"><div class="compare-mobile-paper-head"><p class="compare-mobile-paper-index">论文 ${index + 1}</p><button class="icon-btn compare-mobile-remove" type="button" data-drop="${esc(paper.id)}" aria-label="移出比较：${esc(cleanLatex(paper.title))}" title="移出比较">${icon("close")}</button></div><a class="compare-mobile-title compare-paper-title" data-compare-reader="${esc(paper.id)}" href="#paper=${encodeURIComponent(paper.id)}" title="在阅读器中打开">${renderRichText(paper.title, "", false)}</a><div id="${esc(abstractId)}" class="compare-mobile-abstract-text${opened ? " expanded" : ""}">${paper.abstract ? renderRichText(paper.abstract, "", opened) : '<span class="muted">未提供摘要。</span>'}</div>${paper.abstract ? `<button class="text-btn compare-mobile-abstract-toggle" type="button" data-paper-id="${esc(paper.id)}" aria-expanded="${opened}" aria-controls="${esc(abstractId)}">${opened ? "收起" : "展开全文"}${icon("down", true)}</button>` : ""}</article>`;
+          return `<article class="compare-mobile-abstract" data-paper-id="${esc(paper.id)}"><div class="compare-mobile-paper-head"><p class="compare-mobile-paper-index">论文 ${index + 1}</p><button class="icon-btn compare-mobile-remove" type="button" data-drop="${esc(paper.id)}" aria-label="移出比较：${esc(cleanLatex(paper.title))}" title="移出比较">${icon("close")}</button></div><a class="compare-mobile-title compare-paper-title" data-compare-reader="${esc(paper.id)}" href="#paper=${encodeURIComponent(paper.id)}" title="在阅读器中打开">${renderRichText(paper.title, "", false)}</a><div id="${esc(abstractId)}" class="compare-mobile-abstract-text${opened ? " expanded" : ""}" data-paper-id="${esc(paper.id)}">${paper.abstract ? abstractBlocks(paper, opened) : '<span class="muted">未提供摘要。</span>'}</div>${paper.abstract ? `<button class="text-btn compare-mobile-abstract-toggle" type="button" data-paper-id="${esc(paper.id)}" aria-expanded="${opened}" aria-controls="${esc(abstractId)}">${opened ? "收起" : "展开全文"}${icon("down", true)}</button>` : ""}</article>`;
         }).join("")}</section>
         ${FIELDS.map(([label, field]) => {
           const same = sameFields.some(([, key]) => key === field);
@@ -94,18 +127,23 @@ export function createComparison({ getView, onChange, openReader, getSummaryTran
     // cards and reader; digest-verified, so changed source text never paints.
     for (const paper of papers) {
       Promise.resolve(getSummaryTranslation?.(paper)).then((translation) => {
-        if (!translation?.title) return;
-        for (const link of $$(`.compare-paper-title[data-compare-reader="${CSS.escape(paper.id)}"]`, region)) {
-          if (link.nextElementSibling?.classList.contains("compare-title-translation")) continue;
-          const line = document.createElement("p");
-          line.className = "compare-title-translation";
-          line.lang = "zh-CN";
-          line.dataset.paperId = paper.id;
-          line.innerHTML = renderRichText(translation.title, "", false);
-          link.after(line);
+        if (translation?.abstract || translation?.title) translations.set(paper.id, translation);
+        else translations.delete(paper.id);
+        if (translation?.title) {
+          for (const link of $$(`.compare-paper-title[data-compare-reader="${CSS.escape(paper.id)}"]`, region)) {
+            if (link.nextElementSibling?.classList.contains("compare-title-translation")) continue;
+            const line = document.createElement("p");
+            line.className = "compare-title-translation";
+            line.lang = "zh-CN";
+            line.dataset.paperId = paper.id;
+            line.innerHTML = renderRichText(translation.title, "", false);
+            link.after(line);
+          }
         }
+        paintAbstracts();
       }).catch(() => {});
     }
+    paintAbstracts();
     region.scrollTo(oldScroll[0], oldScroll[1]);
     if ($("#compare-modal").open) enableLocalScroll(region);
     for (const link of $$(".compare-paper-title[data-compare-reader]", region)) link.onclick = (event) => {
@@ -141,7 +179,7 @@ export function createComparison({ getView, onChange, openReader, getSummaryTran
       const nowOpen = button.getAttribute("aria-expanded") !== "true";
       const content = button.closest("td").querySelector(".compare-abstract");
       content.classList.toggle("expanded", nowOpen);
-      content.innerHTML = renderRichText(paper.abstract, "", nowOpen);
+      content.innerHTML = abstractBlocks(paper, nowOpen);
       // Re-evaluate on both expand and collapse: a formula that was a Tab
       // stop while expanded loses it again once the abstract is clipped.
       enableLocalScroll(content);
@@ -156,7 +194,7 @@ export function createComparison({ getView, onChange, openReader, getSummaryTran
       const nowOpen = button.getAttribute("aria-expanded") !== "true";
       const content = button.closest(".compare-mobile-abstract").querySelector(".compare-mobile-abstract-text");
       content.classList.toggle("expanded", nowOpen);
-      content.innerHTML = renderRichText(paper.abstract, "", nowOpen);
+      content.innerHTML = abstractBlocks(paper, nowOpen);
       enableLocalScroll(content);
       button.setAttribute("aria-expanded", String(nowOpen));
       button.innerHTML = (nowOpen ? "收起" : "展开全文") + icon("down", true);
@@ -182,13 +220,34 @@ export function createComparison({ getView, onChange, openReader, getSummaryTran
   };
   $("#show-identical").onchange = render;
   document.addEventListener("acp:summary-translations-cleared", () => {
+    translations.clear();
     for (const line of $$(".compare-title-translation")) line.remove();
+    paintAbstracts();
   });
-  $("#compare-export").onclick = () => {
+  for (const input of $$("[name=compare-abstract-lang]")) {
+    input.onchange = () => {
+      abstractLang = input.value;
+      setAbstractLang?.(abstractLang);
+      paintAbstracts();
+    };
+  }
+  $("#compare-export").onclick = async () => {
     const papers = [...selected.values()];
+    // The export carries the same cached translations the dialog shows,
+    // resolved fresh so a just-translated paper is not left behind.
+    const resolved = new Map(await Promise.all(papers.map(async (paper) => {
+      try { return [paper.id, await getSummaryTranslation?.(paper)]; }
+      catch { return [paper.id, null]; }
+    })));
     const rows = [["属性", ...papers.map((paper) => paper.title)]];
+    if (papers.some((paper) => resolved.get(paper.id)?.title)) {
+      rows.push(["中文标题", ...papers.map((paper) => resolved.get(paper.id)?.title || "")]);
+    }
     for (const [label, field] of FIELDS) rows.push([label, ...papers.map((paper) => values(paper, field))]);
     rows.push(["摘要首句", ...papers.map((paper) => (paper.abstract || "").split(/(?<=[.!?])\s/)[0])]);
+    if (papers.some((paper) => resolved.get(paper.id)?.abstract)) {
+      rows.push(["中文摘要", ...papers.map((paper) => resolved.get(paper.id)?.abstract || "")]);
+    }
     for (const [label, field] of [["完整摘要", "abstract"], ["论文 ID", "id"], ["论文主页", "url"], ["PDF", "pdf_url"], ["DOI", "doi"], ["OpenReview ID", "openreview_id"]]) {
       rows.push([label, ...papers.map((paper) => values(paper, field))]);
     }

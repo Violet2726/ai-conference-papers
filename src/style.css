@@ -559,7 +559,7 @@ summary::-webkit-details-marker { display: none; }
 .author-link { border: 0; background: transparent; padding: 0; color: inherit; min-height: 1.5rem; max-width: 100%; overflow-wrap: anywhere; text-align: start; }
 .author-link:hover { color: var(--accent); }
 .paper-abstract { color: var(--secondary); max-width: 88ch; overflow-wrap: anywhere; margin-top: var(--s3); }
-.paper-abstract:not(.expanded), .compare-abstract:not(.expanded) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.paper-abstract:not(.expanded), .compare-abstract:not(.expanded) .compare-abstract-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .full-abstract, .paper-abstract.expanded, .compare-abstract.expanded { overflow-x: auto; }
 .paper-abstract .katex, .reader-content .katex, .compare-table .katex, .paper-title .katex { max-width: 100%; display: inline-block; vertical-align: baseline; }
 .paper-abstract.expanded .katex, .reader-content .katex, .compare-table .katex, .paper-title .katex { overflow-x: auto; overflow-y: hidden; }
@@ -756,7 +756,8 @@ summary::-webkit-details-marker { display: none; }
 .translation-task-progress > span { display: block; height: 100%; border-radius: inherit; background: var(--action); transition: width var(--normal) var(--ease); }
 #services-status[data-kind="error"], #provider-status[data-kind="error"], #translation-submit-status[data-kind="error"] { color: var(--error); }
 #services-status[data-kind="success"], #provider-status[data-kind="success"] { color: var(--accent); }
-.compare-controls { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: var(--s2); margin: var(--s3) var(--s5) var(--s1); }
+.compare-controls { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s2) var(--s4); margin: var(--s3) var(--s5) var(--s1); }
+#compare-export { margin-inline-start: auto; }
 #compare-same-note { margin: 0 var(--s5) var(--s2); font-size: var(--sm); }
 .compare-shared { margin: 0 var(--s5) var(--s2); padding: var(--s2) var(--s3); border-radius: var(--r-sm); background: var(--field); color: var(--secondary); font-size: var(--sm); }
 .comparison-scroll { max-height: min(65dvh, calc(var(--viewport-height) - 11rem)); padding-bottom: var(--s2); }
@@ -772,6 +773,7 @@ summary::-webkit-details-marker { display: none; }
 .compare-table thead tr > :first-child { z-index: 3; }
 .compare-table td { background: var(--content); color: var(--secondary); }
 .compare-abstract { overflow-wrap: anywhere; }
+.compare-abstract-text + .compare-abstract-text { margin-top: var(--s3); padding-top: var(--s3); border-top: 1px solid var(--line); }
 .compare-abstract-toggle { margin-top: var(--s2); }
 .compare-table .same-attribute td { background: var(--field); }
 .compare-table .ext-link { display: flex; justify-content: flex-start; }
@@ -784,7 +786,7 @@ summary::-webkit-details-marker { display: none; }
 .compare-title-translation { margin: var(--s1) 0 var(--s2); color: var(--secondary); font-size: var(--sm); line-height: var(--leading-reader); font-weight: 550; overflow-wrap: anywhere; }
 .compare-mobile-abstract { padding-block: var(--s2) var(--s3); border-bottom: 1px solid var(--line); }
 .compare-mobile-abstract-text { color: var(--text); font-family: var(--reader-font); line-height: var(--leading-abstract); overflow-wrap: anywhere; }
-.compare-mobile-abstract-text:not(.expanded) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.compare-mobile-abstract-text:not(.expanded) .compare-abstract-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
 .compare-mobile-abstract-toggle { margin-top: var(--s1); }
 .toast { position: fixed; z-index: var(--z-feedback); right: max(var(--s4), env(safe-area-inset-right)); bottom: max(var(--s4), env(safe-area-inset-bottom)); max-width: min(28rem, calc(100% - 2rem)); padding: var(--s3) var(--s4); border: 1px solid var(--line); border-radius: var(--r); background: var(--overlay); box-shadow: var(--shadow-float); overflow-wrap: anywhere; pointer-events: none; }
 .toast:not(:empty) { animation: appear var(--fast) var(--ease); }

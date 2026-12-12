@@ -644,13 +644,16 @@ def check_export_provenance(browser, url):
     assert md.count("## ") == 3
 
     csv_text = list_download("csv")
-    assert csv_text.splitlines()[0] == "id,venue,year,title,authors,track,topic,presentation,url,pdf_url,doi,openreview_id,abstract,exported_at,index_revision,query_url"
+    assert csv_text.splitlines()[0] == "id,venue,year,title,authors,track,topic,presentation,url,pdf_url,doi,openreview_id,abstract,title_zh,abstract_zh,exported_at,index_revision,query_url"
     rows = list(csv.DictReader(io.StringIO(csv_text)))
     assert len(rows) == 3
     assert len({row["exported_at"] for row in rows}) == 1
     assert_iso_stamp(rows[0]["exported_at"], "")
     assert {row["index_revision"] for row in rows} == {"a" * 40}
     assert {row["query_url"] for row in rows} == {url + "?view=list"}
+    # Translation columns are always present, empty until a paper is translated.
+    assert {row["title_zh"] for row in rows} == {""}
+    assert {row["abstract_zh"] for row in rows} == {""}
 
     payload = list_download("json")
     parsed = json.loads(payload)

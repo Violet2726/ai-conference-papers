@@ -36,6 +36,8 @@ export function createExporter({
   isManifestRefreshing,
   shardLabel,
   corpusFilters,
+  getSummaryTranslation,
+  getTranslationCount,
 }) {
   let selection = null;
   let activeTask = null;
@@ -72,26 +74,44 @@ export function createExporter({
     };
   }
 
-  function formatPapers(papers, kind, provenance = null) {
+  // Cached title/abstract translations are the researcher's own working
+  // content, so the note and data formats (Markdown, CSV, JSON) carry
+  // them in clearly named fields. BibTeX and RIS stay exactly the
+  // published record — a citation must never silently absorb a machine
+  // translation. Translations arrive digest-verified from the caller;
+  // papers without one export exactly as before.
+  function formatPapers(papers, kind, provenance = null, translations = new Map()) {
     switch (kind) {
       case "bib": return papers.map(bibtex).join("\n\n");
       case "ris": return papers.map(ris).join("\n");
       case "md": return papers.map((paper) => {
         const meta = [`${paper.venue} ${paper.year}`, paper.track, paper.presentation, paper.topic].filter(Boolean);
         const sources = sourceLinks(paper).map(([label, href]) => `${label}：${href}`);
+        const translation = translations.get(paper.id);
         return [`## ${paper.title}`, "", `- ${meta.join(" · ")}`, `- 作者：${paper.authors.join(", ")}`,
-          ...sources.map((source) => "- " + source), "", paper.abstract || "", ""].join("\n");
+          ...(translation?.title ? [`- 中文标题：${translation.title}`] : []),
+          ...sources.map((source) => "- " + source), "",
+          ...(translation?.abstract ? ["**中文摘要**", "", translation.abstract, "", "**原文摘要**", ""] : []),
+          paper.abstract || "", ""].join("\n");
       }).join("\n");
       case "csv": {
         const columns = ["id", "venue", "year", "title", "authors", "track", "topic", "presentation", "url", "pdf_url", "doi", "openreview_id", "abstract"];
         // CSV has no comment syntax and its first line must stay the header
         // row, so the provenance facts ride as trailing columns instead —
         // same values on every row, readable by DictReader/pandas as-is.
+        // title_zh/abstract_zh are always present (empty when untranslated)
+        // so the schema is stable across exports.
         const rows = papers.map((paper) => [...columns.map((field) => csvCell(field === "authors" ? paper.authors.join("; ") : paper[field])),
+          csvCell(translations.get(paper.id)?.title || ""), csvCell(translations.get(paper.id)?.abstract || ""),
           ...(provenance ? [csvCell(provenance.exportedAt), csvCell(provenance.indexRevision ?? ""), csvCell(provenance.queryUrl)] : [])].join(","));
         return rows.join("\n");
       }
-      default: return papers.map((paper) => JSON.stringify(paper)).join(",\n");
+      default: return papers.map((paper) => {
+        const translation = translations.get(paper.id);
+        return JSON.stringify(translation?.title || translation?.abstract
+          ? { ...paper, title_zh: translation.title || "", abstract_zh: translation.abstract || "" }
+          : paper);
+      }).join(",\n");
     }
   }
 
@@ -151,7 +171,9 @@ export function createExporter({
       ? `数据版本：${manifest.revision.slice(0, 7)}${manifest.updated ? `（${manifest.updated} 更新）` : ""}。` : "";
     const listFilter = isList ? getListFilter?.() : "";
     const filterLabel = listFilter ? `仅含阅读清单中${listFilter}的论文。` : "";
-    $("#export-description").textContent = `导出 ${Number(count).toLocaleString("en-US")} 篇论文。${filterLabel}${scopeLabel}排序：${sortLabel}。${indexNote}`;
+    const translationNote = getTranslationCount?.()
+      ? "Markdown、CSV 与 JSON 会带上本机已缓存的中文标题与摘要（如有）；BibTeX 与 RIS 保持原文。" : "";
+    $("#export-description").textContent = `导出 ${Number(count).toLocaleString("en-US")} 篇论文。${filterLabel}${scopeLabel}排序：${sortLabel}。${indexNote}${translationNote}`;
     openDialog($("#export-dialog"));
   }
 
@@ -199,14 +221,22 @@ export function createExporter({
       const parts = [];
       parts.push(provenanceHeader(kind, provenance));
       if (kind === "json") parts.push("[\n");
-      if (kind === "csv") parts.push("id,venue,year,title,authors,track,topic,presentation,url,pdf_url,doi,openreview_id,abstract,exported_at,index_revision,query_url\n");
+      if (kind === "csv") parts.push("id,venue,year,title,authors,track,topic,presentation,url,pdf_url,doi,openreview_id,abstract,title_zh,abstract_zh,exported_at,index_revision,query_url\n");
       const separator = kind === "json" ? ",\n" : kind === "bib" ? "\n\n" : "\n";
       for (let offset = 0; offset < count; offset += 500) {
         if (!$("#export-dialog").open || fixedSelection !== selection) return;
         const papers = list ? list.slice(offset, offset + 500) : await corpus("export-batch", { id: snapshotId, offset, size: 500 });
         if (!isCurrent()) return;
         if (offset) parts.push(separator);
-        parts.push(formatPapers(papers, kind, provenance));
+        let translations = new Map();
+        if (["md", "csv", "json"].includes(kind) && getSummaryTranslation && getTranslationCount?.()) {
+          translations = new Map((await Promise.all(papers.map(async (paper) => {
+            try { return [paper.id, await getSummaryTranslation(paper)]; }
+            catch { return [paper.id, null]; }
+          }))).filter(([, translation]) => translation?.title || translation?.abstract));
+          if (!isCurrent()) return;
+        }
+        parts.push(formatPapers(papers, kind, provenance, translations));
         $("#export-description").textContent = `正在准备 ${Number(Math.min(offset + papers.length, count)).toLocaleString("en-US")} / ${Number(count).toLocaleString("en-US")} 篇论文…`;
         await new Promise((resolve) => setTimeout(resolve, 0));
       }

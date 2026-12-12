@@ -350,7 +350,7 @@ try {
 
 <dialog id="compare-modal" class="dialog compare-dialog" aria-labelledby="compare-title">
   <div class="dialog-bar"><h2 id="compare-title">论文比较</h2><button class="icon-btn" type="button" data-close aria-label="关闭论文比较"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#close"/></svg></button></div>
-  <div class="compare-controls"><label class="checkbox"><input type="checkbox" id="show-identical"> 显示相同项</label><button id="compare-export" class="btn" type="button">导出 CSV</button></div>
+  <div class="compare-controls"><label class="checkbox"><input type="checkbox" id="show-identical"> 显示相同项</label><div class="segmented compare-abstract-lang" role="radiogroup" aria-label="摘要语言" hidden><label><input type="radio" name="compare-abstract-lang" value="zh">中文</label><label><input type="radio" name="compare-abstract-lang" value="en">原文</label><label><input type="radio" name="compare-abstract-lang" value="both">对照</label></div><button id="compare-export" class="btn" type="button">导出 CSV</button></div>
   <p id="compare-same-note" class="muted"></p>
   <div id="compare-body" class="table-scroll comparison-scroll" role="region" aria-label="论文对照表" tabindex="0"></div>
 </dialog>

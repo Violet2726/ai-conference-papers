@@ -394,6 +394,10 @@ search = createSearch({
   applyFacetCounts: (facets) => filtersUI.applyFacetCounts(facets),
   openPaper: (id) => paperViews?.open(id, { from: navigation.view }),
 });
+// One persisted abstract-language choice, shared by the reader and the
+// comparison so the two reading surfaces never disagree.
+const getAbstractLang = () => ["zh", "en", "both"].includes(getLocal(keys.abstractLang)) ? getLocal(keys.abstractLang) : "zh";
+const setAbstractLang = (lang) => setLocal(keys.abstractLang, lang);
 const exporter = createExporter({
   corpus,
   getReadingList: () => library.visiblePapers(),
@@ -408,12 +412,16 @@ const exporter = createExporter({
   isManifestRefreshing: () => catalog.refreshInFlight,
   shardLabel: catalog.shardLabel,
   corpusFilters: search.corpusFilters,
+  getSummaryTranslation: (...args) => translation?.getSummaryTranslation(...args) ?? Promise.resolve(null),
+  getTranslationCount: () => translation?.summaryCacheCount() || 0,
 });
 const comparison = createComparison({
   getView: () => navigation.view,
   onChange: syncPaperActions,
   openReader: (id, options) => paperViews?.open(id, options),
   getSummaryTranslation: (...args) => translation?.getSummaryTranslation(...args) ?? Promise.resolve(null),
+  getAbstractLang,
+  setAbstractLang,
 });
 paperViews = createPaperViews({
   corpus,
@@ -452,8 +460,8 @@ paperViews = createPaperViews({
   getReaderPosition: (id) => parseReaderPositions(getLocal(keys.positions))[id] ?? null,
   setReaderPosition: (id, scrollTop) => setLocal(keys.positions, updateReaderPositions(getLocal(keys.positions), id, scrollTop)),
   getSummaryTranslation: (...args) => translation?.getSummaryTranslation(...args) ?? Promise.resolve(null),
-  getAbstractLang: () => ["zh", "en", "both"].includes(getLocal(keys.abstractLang)) ? getLocal(keys.abstractLang) : "zh",
-  setAbstractLang: (lang) => setLocal(keys.abstractLang, lang),
+  getAbstractLang,
+  setAbstractLang,
   recordViewed: (paper) => search.recordViewed(paper),
   isRead: (id) => search.isRead(id),
 });

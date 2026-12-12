@@ -343,10 +343,13 @@ def check_compare_abstract_collapsed(browser, url):
             .find(r => r.querySelector('th')?.textContent === '原文链接');
           return {
             rowH: Math.round(row.getBoundingClientRect().height),
-            cells: [...row.querySelectorAll('.compare-abstract')].map(c => ({
-              clipped: c.scrollHeight > c.clientHeight + 1,
-              expanded: c.classList.contains('expanded'),
-            })),
+            cells: [...row.querySelectorAll('.compare-abstract')].map(c => {
+              const text = c.querySelector('.compare-abstract-text');
+              return {
+                clipped: text.scrollHeight > text.clientHeight + 1,
+                expanded: c.classList.contains('expanded'),
+              };
+            }),
             toggles: [...row.querySelectorAll('.compare-abstract-toggle')].map(b => ({
               text: b.textContent.trim(), expanded: b.getAttribute('aria-expanded'),
             })),
