@@ -10,7 +10,7 @@ export function createSearch({
   catalog, corpus, filters, filterKeys, sortOptions, queryField,
   getView, setView, getPreview, setPreview, stateUrl, syncUrl, takeFilters,
   syncFilterControls, updateFilter, clearFilters, store, renderCard, isCorpusInstanceFailed,
-  closeResultsMenu, renderLoadState, updateCatalogView, applyFacetCounts, openPaper, getSummaryTranslations, getNotes,
+  closeResultsMenu, renderLoadState, updateCatalogView, applyFacetCounts, openPaper, getSummaryTranslations, getNotes, getLibrary,
 }) {
   const { keys, readArray, writeArray } = store;
   let pendingRecent = "";
@@ -313,6 +313,7 @@ $("#search-all-loaded").onclick = () => {
   requestSearch({ url: "push" });
 };
 function renderResults(per) {
+  renderContinue();
   const { total, page, q, papers } = lastPage;
   const resultCount = $("#result-count");
   resultCount.textContent = catalog.resultCountText(total, page, per);
@@ -451,6 +452,7 @@ function recordViewed(paper) {
   const current = viewedPapers();
   if (JSON.stringify(current[0]) === JSON.stringify(entry)) return;
   writeArray(keys.viewed, [entry, ...current.filter((item) => item.id !== entry.id)].slice(0, VIEWED_LIMIT));
+  renderContinue();
 }
 // Read state: which papers have been opened in the reader, so triaging a
 // long result list does not re-judge papers already read. The recently
@@ -601,8 +603,82 @@ function syncSavedRailCurrent() {
 }
 window.addEventListener("storage", (event) => {
   if (event.key === keys.saved) renderSavedRail();
+  if ([keys.saved, keys.recent, keys.viewed, keys.list, keys.read].includes(event.key)) renderContinue();
 });
 renderSavedRail();
+// The continue surface: a bare return visit (no query, no filters, first
+// page) leads with the researcher's own continuity instead of the whole
+// loaded edition dumped by relevance. It renders from local records
+// alone, so it works before any shard loads; opening a paper or a saved
+// search goes through the same paths as the history dropdown and rail.
+// Any query or filter hides it — then results are the task. Groups with
+// nothing in them do not render; with no continuity at all the section
+// stays hidden and first visit is unchanged.
+function renderContinue() {
+  const section = $("#continue"), groups = $("#continue-groups");
+  if (!section || !groups) return;
+  const pristine = !state.q && state.page === 1 && !state.any && !state.unread &&
+    !state.translated && !state.noted && filterKeys.every((key) => !state[key]);
+  if (!pristine) { section.hidden = true; return; }
+  const translations = getSummaryTranslations?.() || [];
+  const paperTitle = (id, title) => translations.find((entry) => entry.id === id)?.title || cleanLatex(title);
+  const item = (title, meta, activate) => {
+    const button = makeButton("", activate, "continue-item");
+    const heading = document.createElement("span");
+    heading.className = "continue-item-title";
+    heading.textContent = title;
+    button.append(heading);
+    if (meta) {
+      const detail = document.createElement("span");
+      detail.className = "continue-item-meta";
+      detail.textContent = meta;
+      button.append(detail);
+    }
+    button.title = meta ? `${title} · ${meta}` : title;
+    return button;
+  };
+  const group = (heading, items) => {
+    if (!items.length) return null;
+    const element = document.createElement("section");
+    element.className = "continue-group";
+    const title = document.createElement("h3");
+    title.textContent = heading;
+    element.append(title, ...items);
+    return element;
+  };
+  const viewed = viewedPapers().slice(0, 4).map((paper) => item(
+    paperTitle(paper.id, paper.title),
+    [paper.venue, paper.year].filter(Boolean).join(" · "),
+    () => openPaper(paper.id),
+  ));
+  const unread = (getLibrary?.()?.papers() || []).filter((paper) => !isRead(paper.id));
+  const unreadItems = unread.slice(0, 3).map((paper) => item(
+    paperTitle(paper.id, paper.title),
+    [paper.venue, paper.year].filter(Boolean).join(" · "),
+    () => openPaper(paper.id),
+  ));
+  if (unread.length) unreadItems.push(item("打开阅读清单", `共 ${fmt(getLibrary().size())} 篇 · 未读 ${fmt(unread.length)} 篇`, () => setView("list", { push: true, focus: true })));
+  const saved = savedSearches().slice(0, 3).map((entry) => {
+    const described = describeSearch(entry.state);
+    return item(entry.name || described, entry.name && entry.name !== described ? described : "", () => applySnapshot(entry.state));
+  });
+  const savedKeys = new Set(savedSearches().map((entry) => JSON.stringify(entry.state)));
+  const recent = recentSearches().filter((entry) => !savedKeys.has(JSON.stringify(entry))).slice(0, 3)
+    .map((entry) => item(describeSearch(entry), "", () => applySnapshot(entry)));
+  const rendered = [
+    group("最近查看", viewed),
+    group("阅读清单未读", unreadItems),
+    group("已保存的搜索", saved),
+    group("最近搜索", recent),
+  ].filter(Boolean);
+  section.hidden = !rendered.length;
+  groups.replaceChildren(...rendered);
+}
+document.addEventListener("acp:reading-list-changed", renderContinue);
+for (const event of ["acp:summary-translation-ready", "acp:summary-translations-cleared"]) {
+  document.addEventListener(event, renderContinue);
+}
+renderContinue();
 function renderHistory(origin = historyOrigin || queryField) {
   historyOrigin = origin;
   const saved = savedSearches(), recent = recentSearches(), viewed = viewedPapers();
@@ -771,6 +847,7 @@ document.addEventListener("pointerdown", (event) => {
     describeSearch,
     applySnapshot,
     renderSavedRail,
+    renderContinue,
     renderHistory,
     previewQuery,
     submitQuery,

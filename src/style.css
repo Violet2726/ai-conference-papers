@@ -397,6 +397,20 @@ main > section { width: 100%; max-width: calc(var(--shell) - var(--rail) - 2 * v
 .range-fields .btn { min-height: var(--control-height-lg); }
 .start-footer { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--s1); margin-top: var(--s5); border-top: 1px solid var(--line); padding-top: var(--s2); }
 .start-footer .text-btn { margin-inline: -.4rem; }
+/* Returning to a bare search page leads with the researcher's own
+   continuity — recently viewed, unread saved papers, saved and recent
+   searches — instead of dumping the whole loaded edition by relevance.
+   The loaded papers stay below as the browse surface; any query or
+   filter hides this section and results lead again. */
+.continue { margin-top: var(--s8); }
+#search-view.has-results .continue { margin-top: var(--s6); }
+.continue h2 { font-size: var(--title); }
+.continue-groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(16rem, 100%), 1fr)); gap: var(--s5) var(--s8); margin-top: var(--s4); }
+.continue-group h3 { font-size: var(--sm); color: var(--muted); margin-bottom: var(--s2); }
+.continue-item { display: grid; gap: .1rem; width: 100%; min-height: var(--control-height); padding: var(--s2); margin-inline: calc(-1 * var(--s2)); border: 0; border-radius: var(--r-sm); background: transparent; text-align: start; }
+.continue-item:hover { background: var(--hover); }
+.continue-item-title { font-weight: 600; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.continue-item-meta { color: var(--muted); font-size: var(--xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .discover { margin-top: var(--s8); }
 .discover h2 { font-size: var(--md); }
 .quick { display: flex; flex-wrap: wrap; gap: var(--s2); margin-top: var(--s3); }
@@ -413,7 +427,7 @@ main > section { width: 100%; max-width: calc(var(--shell) - var(--rail) - 2 * v
    columns, so the loaded state is unaffected. */
 @media (min-width: 84rem) {
   #search-view { display: grid; grid-template-columns: minmax(0, 42rem) minmax(18rem, 1fr); column-gap: var(--s10); align-items: start; }
-  #search-view > .welcome, #query-workspace { grid-column: 1 / -1; }
+  #search-view > .welcome, #continue, #query-workspace { grid-column: 1 / -1; }
   .start-panel { grid-column: 1; }
   .discover { grid-column: 2; margin-top: calc(var(--s8) + var(--s6)); }
   .quick { flex-direction: column; flex-wrap: nowrap; align-items: stretch; }

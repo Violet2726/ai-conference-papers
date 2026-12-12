@@ -712,6 +712,53 @@ def check_recently_viewed_papers(browser, url):
     context.close()
     print("PASS recently viewed papers recorded, reopened, removed, cleared")
 
+def check_continue_surface(browser, url):
+    context = fixture_context(browser, viewport={"width": 1280, "height": 900})
+    route_fixture(context)
+    page = context.new_page()
+    page.goto(url + "?scope=neurips%2F2026")
+    page.wait_for_function("() => !batch && loaded.has('neurips/2026') && lastPage.total > 0")
+    # First visit: no continuity yet, the section does not exist visually.
+    expect(page.locator("#continue")).to_be_hidden()
+    ids = page.locator("#results .card").evaluate_all("(rows) => rows.map(row => row.dataset.id)")
+    # View one paper, save another unread, run and save a search.
+    page.locator(f"#results .card[data-id='{ids[0]}'] [data-detail]").click()
+    page.wait_for_function("() => document.querySelector('#paper-title')?.textContent !== '正在打开论文…'")
+    page.keyboard.press("Escape")
+    expect(page.locator("#modal")).to_be_hidden()
+    page.locator(f"#results .card[data-id='{ids[1]}'] [data-list]").click()
+    page.wait_for_function("() => document.querySelector('#list-count').textContent === '1'")
+    page.locator("#top-search").fill("diffusion")
+    page.locator("#top-search").press("Enter")
+    page.wait_for_function("() => !batch && lastPage.q === 'diffusion'")
+    # A query hides the continue surface: results are the task.
+    expect(page.locator("#continue")).to_be_hidden()
+    page.locator("#results-menu summary").click()
+    page.locator("#save-search-btn").click()
+    page.wait_for_function("() => JSON.parse(localStorage.getItem('acp-saved-v1') || '[]').length === 1")
+    # Bare return: continuity leads, loaded papers stay below.
+    page.goto(url)
+    page.wait_for_function("() => !batch && loaded.has('neurips/2026') && lastPage.total > 0")
+    expect(page.locator("#continue")).to_be_visible()
+    expect(page.locator("#continue-title")).to_have_text("继续研究")
+    for heading in ("最近查看", "阅读清单未读", "已保存的搜索"):
+        expect(page.locator(".continue-group h3", has_text=heading)).to_be_visible()
+    expect(page.locator(".continue-group", has_text="阅读清单未读")).to_contain_text("未读 1 篇")
+    continue_top = page.locator("#continue").evaluate("(el) => el.getBoundingClientRect().top")
+    results_top = page.locator("#query-workspace").evaluate("(el) => el.getBoundingClientRect().top")
+    assert continue_top < results_top, (continue_top, results_top)
+    # Recently viewed opens the reader; saved search restores the query.
+    page.locator(".continue-group", has_text="最近查看").locator(".continue-item").first.click()
+    expect(page.locator("#modal")).to_be_visible()
+    page.wait_for_function("(id) => location.hash === '#paper=' + encodeURIComponent(id)", arg=ids[0])
+    page.keyboard.press("Escape")
+    expect(page.locator("#modal")).to_be_hidden()
+    page.locator(".continue-group", has_text="已保存的搜索").locator(".continue-item").first.click()
+    page.wait_for_function("() => !batch && lastPage.q === 'diffusion'")
+    expect(page.locator("#continue")).to_be_hidden()
+    context.close()
+    print("PASS continue surface leads bare return, hides on query, opens and restores")
+
 def check_read_state_marks(browser, url):
     context = fixture_context(browser, viewport={"width": 1280, "height": 900})
     route_fixture(context)

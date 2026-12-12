@@ -406,6 +406,7 @@ search = createSearch({
   openPaper: (id) => paperViews?.open(id, { from: navigation.view }),
   getSummaryTranslations: () => translation?.summaryTranslations() || [],
   getNotes: () => notes.snapshot(),
+  getLibrary: () => library,
 });
 // One persisted abstract-language choice, shared by the reader and the
 // comparison so the two reading surfaces never disagree.

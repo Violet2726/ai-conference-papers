@@ -257,6 +257,7 @@ function renderReadingList() {
   const notedSet = notedIds();
   const notedCount = [...readingList.keys()].filter((id) => notedSet.has(id)).length;
   $("#list-count").textContent = readingList.size;
+  document.dispatchEvent(new CustomEvent("acp:reading-list-changed"));
   $("#reading-summary").textContent = `${fmt(readingList.size)} 篇论文${unreadCount < readingList.size ? ` · 未读 ${fmt(unreadCount)} 篇` : ""}${translatedCount ? ` · 已译 ${fmt(translatedCount)} 篇` : ""}${notedCount ? ` · 有笔记 ${fmt(notedCount)} 篇` : ""}${filtering ? ` · 筛选显示 ${fmt(visible.length)} 篇` : ""} · 保存在当前浏览器${readingList.size >= READING_LIST_LIMIT ? " · 已满" : ""}${store.problem ? "。"+store.problem : ""}`;
   $("#export-list-btn").disabled = visible.length === 0;
   $("#clear-list-btn").disabled = readingList.size === 0;
