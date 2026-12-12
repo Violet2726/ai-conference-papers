@@ -1008,3 +1008,22 @@ def check_acronym_expansion(browser, url):
     expect(page.locator("#result-expansion")).to_contain_text("RAG ↔ retrieval augmented generation")
     context.close()
     print("PASS acronym expansion symmetric, disclosed, quoted exact")
+
+def check_query_exclusion(browser, url):
+    context = fixture_context(browser, viewport={"width": 1280, "height": 900})
+    route_fixture(context)
+    page = context.new_page()
+    # Five fixture titles contain "debate"; three also contain "multi".
+    # "-multi" must veto those three, not require the term.
+    page.goto(url + "?scope=neurips%2F2026&q=debate%20-multi")
+    page.wait_for_function("() => !batch && lastPage.q === 'debate -multi' && lastPage.total === 2")
+    expect(page.locator("#result-expansion")).to_be_visible()
+    expect(page.locator("#result-expansion")).to_contain_text("已排除 multi")
+    assert page.locator("#results .card mark", has_text="multi").count() == 0
+    # A query of only an exclusion browses everything else.
+    page.locator("#top-search").fill("-debate")
+    page.locator("#top-search").press("Enter")
+    page.wait_for_function("() => !batch && lastPage.q === '-debate' && lastPage.total === 1")
+    expect(page.locator("#result-expansion")).to_contain_text("已排除 debate")
+    context.close()
+    print("PASS query exclusion vetoes, disclosed, only-exclusion browses")

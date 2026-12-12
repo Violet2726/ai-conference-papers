@@ -180,6 +180,7 @@ export function highlight(text, query) {
   const tokens = searchTokens(text, true);
   const words = tokens.map((token) => token.text);
   for (const part of highlightParts) {
+    if (part.exclude) continue;
     if (part.phrase) {
       for (let i = 0; i < tokens.length; i++) {
         if (part.words.every((word, offset) => words[i + offset] === word)) {

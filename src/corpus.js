@@ -81,15 +81,22 @@ const EXPANSIONS_BY_LENGTH = [...EXPANSION_STEMS.entries()]
 
 export function parseSearchQuery(query) {
   const parts = [];
-  for (const item of query.matchAll(/"([^"]+)"|([^\s"]+)/g)) {
-    const phrase = item[1] !== undefined;
-    const raw = phrase ? item[1] : item[2];
+  // A leading "-" excludes: "diffusion -survey" and '-"image generation"'
+  // veto papers matching that term instead of requiring it. Without this
+  // the minus was silently dropped and the query meant the opposite of
+  // what the researcher typed. The fullwidth － from a Chinese IME counts
+  // too. A hyphen inside a word ("state-of-the-art") is not an operator.
+  for (const item of query.matchAll(/([-－])?"([^"]+)"|([^\s"]+)/g)) {
+    const phrase = item[2] !== undefined;
+    const raw = phrase ? item[2] : item[3];
+    const exclude = phrase ? item[1] !== undefined : /^[-－]./.test(raw);
     const words = searchTokens(raw).map((token) => token.text);
     if (!words.length) continue;
-    if (phrase) parts.push({ phrase: true, words, stems: words.map(stemSearchWord) });
-    else words.forEach((word, index) => {
+    if (phrase || (exclude && words.length > 1)) {
+      parts.push({ phrase: true, words, stems: words.map(stemSearchWord), exclude });
+    } else words.forEach((word, index) => {
       const prefix = raw.endsWith("*") && index === words.length - 1;
-      parts.push({ phrase: false, text: prefix ? word : stemSearchWord(word), prefix });
+      parts.push({ phrase: false, text: prefix ? word : stemSearchWord(word), prefix, exclude });
     });
   }
   // Group a typed expansion ("large language models diffusion") into one
@@ -99,7 +106,7 @@ export function parseSearchQuery(query) {
   for (let i = 0; i < parts.length;) {
     const part = parts[i];
     let merged = null;
-    if (!part.phrase && !part.prefix) {
+    if (!part.phrase && !part.prefix && !part.exclude) {
       for (const [acronym, stems] of EXPANSIONS_BY_LENGTH) {
         // Stopwords inside a typed expansion ("chain of thought",
         // "in context learning") are consumed with it; the stored
@@ -110,14 +117,14 @@ export function parseSearchQuery(query) {
               && ["of", "in", "the", "for", "and", "to", "from", "with", "on"].includes(parts[cursor].text)
               && !parts[cursor].phrase && cursor > i) cursor++;
           const next = parts[cursor];
-          if (!next || next.phrase || next.prefix || next.text !== stem) { matched = false; break; }
+          if (!next || next.phrase || next.prefix || next.exclude || next.text !== stem) { matched = false; break; }
           cursor++;
         }
         if (matched) { merged = { acronym, stems, end: cursor }; break; }
       }
     }
     if (merged) {
-      grouped.push({ phrase: false, text: merged.acronym, prefix: false, expansion: merged.stems });
+      grouped.push({ phrase: false, text: merged.acronym, prefix: false, exclude: false, expansion: merged.stems });
       i = merged.end;
     } else {
       if (!part.phrase && !part.prefix && EXPANSION_STEMS.has(part.text)) {
@@ -135,11 +142,22 @@ const ACRONYM_DISPLAY = { vit: "ViT", lora: "LoRA" };
 export function queryExpansions(query) {
   const seen = new Map();
   for (const part of parseSearchQuery(String(query || ""))) {
-    if (part.expansion && !seen.has(part.text)) {
+    if (part.expansion && !part.exclude && !seen.has(part.text)) {
       seen.set(part.text, { acronym: ACRONYM_DISPLAY[part.text] || part.text.toUpperCase(), phrase: ACRONYM_EXPANSIONS[part.text] });
     }
   }
   return [...seen.values()];
+}
+// The excluded terms a query carries, for the results-header disclosure:
+// excluding changes what the count means just as expansion does, and a
+// saved or shared query must not hide that part of its intent.
+export function queryExclusions(query) {
+  const seen = new Set();
+  for (const part of parseSearchQuery(String(query || ""))) {
+    if (!part.exclude) continue;
+    seen.add(part.phrase ? `"${part.words.join(" ")}"` : part.text + (part.prefix ? "*" : ""));
+  }
+  return [...seen];
 }
 export function queryHasNoSearchTerms(query) {
   return String(query || "").trim().length > 0 && parseSearchQuery(query).length === 0;
@@ -166,10 +184,23 @@ export function translateCjkQuery(query, translations) {
   const segments = [...new Intl.Segmenter(undefined, { granularity: "word" }).segment(text)];
   const out = [];
   let i = 0;
+  // An exclusion minus before a word ("扩散模型 -survey") must survive
+  // composition, or the one-click English query would require the very
+  // term the researcher excluded. A hyphen between letters is not one.
+  let minus = false;
   while (i < segments.length) {
     const segment = segments[i].segment;
+    if (/^[-－]$/.test(segment)
+        && (i === 0 || /^\s+$/.test(segments[i - 1].segment))) {
+      minus = true;
+      i++;
+      continue;
+    }
     if (!queryHasCjk(segment)) {
-      if (/[\p{L}\p{N}]/u.test(segment)) out.push(segment);
+      if (/[\p{L}\p{N}]/u.test(segment)) {
+        out.push((minus ? "-" : "") + segment);
+        minus = false;
+      }
       i++;
       continue;
     }
@@ -181,7 +212,8 @@ export function translateCjkQuery(query, translations) {
       if (hit) { matched = hit; end = j; }
     }
     if (!matched) return null;
-    out.push(matched);
+    out.push((minus ? "-" : "") + matched);
+    minus = false;
     i = end + 1;
   }
   return out.length ? out.join(" ") : null;
@@ -326,17 +358,25 @@ function partScores(record, parts) {
   return scores;
 }
 
-function combineScores(scores, any) {
-  if (!scores.length) return 0;
+function combineScores(scores, parts, any) {
+  // An excluded part that matches anywhere vetoes the paper, in both
+  // modes; it never contributes score. A query of only exclusions
+  // ("-survey") browses everything else.
+  const positive = [];
+  for (let i = 0; i < parts.length; i++) {
+    if (parts[i].exclude) { if (scores[i] > 0) return -1; }
+    else positive.push(scores[i]);
+  }
+  if (!positive.length) return 0;
   if (any) {
-    const matched = scores.filter((score) => score > 0);
+    const matched = positive.filter((score) => score > 0);
     return matched.length ? matched.length * 1000 + matched.reduce((total, score) => total + score, 0) : -1;
   }
-  return scores.includes(0) ? -1 : scores.reduce((total, score) => total + score, 0);
+  return positive.includes(0) ? -1 : positive.reduce((total, score) => total + score, 0);
 }
 
 export function scorePaper(record, parts, any) {
-  return combineScores(partScores(record, parts), any);
+  return combineScores(partScores(record, parts), parts, any);
 }
 
 // A cached Chinese title/abstract is searchable text the researcher paid to
@@ -373,7 +413,7 @@ export function scoreTranslatedPaper(record, parts, any, translation, noteText =
       if (texts.some((text) => abstract.includes(text))) scores[i] += FIELD_WEIGHTS.abstract;
     }
   }
-  return combineScores(scores, any);
+  return combineScores(scores, parts, any);
 }
 
 /* Search and loading run in a worker. The same engine can run in-page if a
