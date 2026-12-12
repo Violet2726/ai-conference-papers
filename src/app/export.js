@@ -25,6 +25,7 @@ export function download(name, value, type = "text/plain;charset=utf-8") {
 export function createExporter({
   corpus,
   getReadingList,
+  getListFilter,
   getSuccessfulSearch,
   getLastPage,
   getStaleSearch,
@@ -148,7 +149,9 @@ export function createExporter({
     const manifest = getManifest?.();
     const indexNote = manifest?.revision
       ? `数据版本：${manifest.revision.slice(0, 7)}${manifest.updated ? `（${manifest.updated} 更新）` : ""}。` : "";
-    $("#export-description").textContent = `导出 ${Number(count).toLocaleString("en-US")} 篇论文。${scopeLabel}排序：${sortLabel}。${indexNote}`;
+    const listFilter = isList ? getListFilter?.() : "";
+    const filterLabel = listFilter ? `仅含阅读清单中符合筛选「${listFilter}」的论文。` : "";
+    $("#export-description").textContent = `导出 ${Number(count).toLocaleString("en-US")} 篇论文。${filterLabel}${scopeLabel}排序：${sortLabel}。${indexNote}`;
     openDialog($("#export-dialog"));
   }
 

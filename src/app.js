@@ -396,7 +396,8 @@ search = createSearch({
 });
 const exporter = createExporter({
   corpus,
-  getReadingList: () => library.papers(),
+  getReadingList: () => library.visiblePapers(),
+  getListFilter: () => library.filterText(),
   getSuccessfulSearch: () => search.successfulSearch,
   getLastPage: () => search.lastPage,
   getStaleSearch: () => search.staleSearch,

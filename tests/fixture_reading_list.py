@@ -834,3 +834,70 @@ def check_ris_import(browser, url):
     assert by_id["neurips-2026-fixture0"]["UR"] == ["https://example.com/paper"]
     context.close()
     print("PASS RIS export is detected by Zotero, parses into complete records, and carries clean titles plus abstracts")
+
+def check_reading_list_filter(browser, url):
+    context = fixture_context(browser, viewport={"width": 390, "height": 844})
+    route_fixture(context)
+    context.add_init_script("""(() => {
+      const paper = (id, venue, year, title, authors, topic) => ({id, venue, year, title, authors,
+        abstract: 'Abstract of ' + title, track: 'Main', topic, presentation: 'Poster',
+        url: null, pdf_url: null, doi: null, openreview_id: null});
+      localStorage.setItem('acp-reading-list-v1', JSON.stringify([
+        paper('neurips-2026-alpha', 'NeurIPS', 2026, 'Alpha Diffusion Models', ['Müller', 'Li'], 'Generative Models'),
+        paper('icml-2025-beta', 'ICML', 2025, 'Beta Debate Agents', ['Smith'], 'Multi-Agent Systems'),
+        paper('neurips-2026-gamma', 'NeurIPS', 2026, 'Gamma Diffusion Samplers', ['Smith', 'Li'], 'Generative Models'),
+      ]));
+    })();""")
+    page = context.new_page()
+    page.goto(url + "?view=list")
+    cards = page.locator("#reading-list .card")
+    expect(cards).to_have_count(3)
+    expect(page.locator("#list-filter")).to_be_visible()
+    expect(page.locator("#reading-summary")).to_contain_text("3 篇论文")
+    # Author filter folds diacritics; summary names the visible count.
+    page.locator("#list-filter-input").fill("muller")
+    expect(cards).to_have_count(1)
+    expect(page.locator("#reading-summary")).to_contain_text("筛选显示 1 篇")
+    # Every term must match, across fields (venue + title word).
+    page.locator("#list-filter-input").fill("neurips diffusion")
+    expect(cards).to_have_count(2)
+    assert cards.evaluate_all("rows => rows.map(row => row.dataset.id)") == [
+        "neurips-2026-gamma", "neurips-2026-alpha"]
+    # Reader steps through the visible set only.
+    page.locator("#reading-list [data-detail]").first.click()
+    expect(page.locator("#reader-context")).to_have_text("第 1 / 2 篇")
+    page.locator("#modal-next").click()
+    expect(page.locator("#reader-context")).to_have_text("第 2 / 2 篇")
+    page.keyboard.press("Escape")
+    # Export contains exactly the visible set and says so up front.
+    page.locator("#export-list-btn").click()
+    expect(page.locator("#export-description")).to_contain_text("导出 2 篇论文")
+    expect(page.locator("#export-description")).to_contain_text("符合筛选「neurips diffusion」")
+    page.locator("#export-kind").select_option("json")
+    with page.expect_download() as result:
+        page.locator("#export-download").click()
+    exported = json.loads(result.value.path().read_text(encoding="utf-8"))
+    assert [paper["id"] for paper in exported] == ["neurips-2026-gamma", "neurips-2026-alpha"]
+    # Clear-all still means the whole list, and says so while filtering.
+    page.locator("#clear-list-btn").click()
+    expect(page.locator("#clear-list-description")).to_contain_text("全部 3 篇")
+    expect(page.locator("#clear-list-description")).to_contain_text("包括当前筛选未显示的论文")
+    page.locator("#clear-list-dialog [data-close]").first.click()
+    # No match: empty state with a way back; export disabled.
+    page.locator("#list-filter-input").fill("nonexistent-term")
+    expect(cards).to_have_count(0)
+    expect(page.locator("#reading-list")).to_contain_text("没有符合筛选的论文")
+    expect(page.locator("#export-list-btn")).to_be_disabled()
+    page.locator("#list-filter-reset").click()
+    expect(cards).to_have_count(3)
+    expect(page.locator("#list-filter-input")).to_have_value("")
+    # Escape clears a filter without leaving the view.
+    page.locator("#list-filter-input").fill("beta")
+    expect(cards).to_have_count(1)
+    page.locator("#list-filter-input").press("Escape")
+    expect(cards).to_have_count(3)
+    # Filtering never rewrites the stored list.
+    assert page.evaluate("JSON.parse(localStorage.getItem('acp-reading-list-v1')).map(p => p.id)") == [
+        "neurips-2026-alpha", "icml-2025-beta", "neurips-2026-gamma"]
+    context.close()
+    print("PASS reading list filter narrows display, reader and export to one visible set")

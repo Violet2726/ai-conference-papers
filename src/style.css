@@ -199,7 +199,10 @@ button, input, select, textarea, summary { font: inherit; color: inherit; }
 button, summary, select { cursor: pointer; }
 button:disabled, select:disabled { cursor: default; }
 input, select, textarea { min-width: 0; max-width: 100%; border: 1px solid var(--control); border-radius: var(--r-sm); background: var(--field); }
-input[type="text"], select, textarea { padding: .48rem .65rem; min-height: var(--control-height); }
+input[type="text"], input[type="search"], select, textarea { padding: .48rem .65rem; min-height: var(--control-height); }
+.list-filter { display: flex; gap: var(--s2); align-items: center; padding-bottom: var(--s5); }
+.list-filter input { flex: 1 1 22rem; max-width: 34rem; }
+.list-filter .btn { white-space: nowrap; }
 input:is([type="checkbox"], [type="radio"]), progress { accent-color: var(--accent); }
 input::placeholder { color: var(--muted); opacity: 1; }
 textarea { resize: vertical; }

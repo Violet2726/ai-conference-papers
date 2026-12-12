@@ -162,17 +162,57 @@ function readingListPapers() {
   // This is the single newest-added-first order for list, navigation and exports.
   return [...readingList.values()].reverse();
 }
+// In-list filter: a saved list can hold 500 papers, and scrolling is not
+// finding. The filter narrows what is shown, what the reader steps through
+// and what an export contains — always the same visible set, in list order.
+// It is session state only; the stored list is never touched by filtering.
+let listFilter = "";
+let listFilterAnnounce = null;
+const foldText = (value) => String(value ?? "").normalize("NFKC").normalize("NFD")
+  .replace(/\p{M}/gu, "").replace(/[\\${}]/g, " ").toLowerCase();
+function visiblePapers() {
+  const terms = foldText(listFilter).split(/\s+/).filter(Boolean);
+  const papers = readingListPapers();
+  if (!terms.length) return papers;
+  return papers.filter((paper) => {
+    const haystack = foldText([paper.title, paper.authors.join(" "), paper.venue,
+      paper.year, paper.track, paper.topic, paper.presentation].filter(Boolean).join(" "));
+    return terms.every((term) => haystack.includes(term));
+  });
+}
+function setListFilter(value) {
+  listFilter = value;
+  renderReadingList();
+  clearTimeout(listFilterAnnounce);
+  listFilterAnnounce = setTimeout(() => {
+    if (listFilter.trim()) announce(`筛选显示 ${fmt(visiblePapers().length)} 篇，共 ${fmt(readingList.size)} 篇。`);
+  }, 600);
+}
 function renderReadingList() {
+  if (!readingList.size && listFilter) {
+    listFilter = "";
+    $("#list-filter-input").value = "";
+  }
+  const visible = visiblePapers();
+  const filtering = !!listFilter.trim();
   $("#list-count").textContent = readingList.size;
-  $("#reading-summary").textContent = `${fmt(readingList.size)} 篇论文 · 保存在当前浏览器${readingList.size >= READING_LIST_LIMIT ? " · 已满" : ""}${store.problem ? "。"+store.problem : ""}`;
-  $("#export-list-btn").disabled = readingList.size === 0;
+  $("#reading-summary").textContent = `${fmt(readingList.size)} 篇论文${filtering ? ` · 筛选显示 ${fmt(visible.length)} 篇` : ""} · 保存在当前浏览器${readingList.size >= READING_LIST_LIMIT ? " · 已满" : ""}${store.problem ? "。"+store.problem : ""}`;
+  $("#export-list-btn").disabled = visible.length === 0;
   $("#clear-list-btn").disabled = readingList.size === 0;
+  $("#list-filter").hidden = readingList.size === 0;
+  $("#list-filter-clear").hidden = !filtering;
   const output = $("#reading-list");
   if (getView() !== "list") return;
   const renderVersion = String((Number(output.dataset.renderVersion) || 0) + 1);
   output.dataset.renderVersion = renderVersion;
+  if (readingList.size && !visible.length) {
+    output.removeAttribute("aria-busy");
+    output.innerHTML = `<div class="empty-state"><span class="feature-icon">${icon("bookmark")}</span><h2>没有符合筛选的论文</h2><p>清单中没有标题、作者、会议或研究方向同时包含这些词的论文。</p><button class="btn primary" type="button" id="list-filter-reset">清除筛选</button></div>`;
+    $("#list-filter-reset").onclick = () => { $("#list-filter-input").value = ""; setListFilter(""); $("#list-filter-input").focus(); };
+    return;
+  }
   if (readingList.size) {
-    const papers = readingListPapers();
+    const papers = visible;
     const desired = new Set(papers.map((paper) => paper.id));
     const existing = new Map($$(":scope > .card", output).map((card) => [card.dataset.id, card]));
     for (const [id, card] of existing) if (!desired.has(id)) card.remove();
@@ -219,8 +259,21 @@ function renderReadingList() {
   output.innerHTML = `<div class="empty-state"><span class="feature-icon">${icon("bookmark")}</span><h2>阅读清单是空的</h2><p>在检索结果或论文详情中选择「收藏」，即可留待稍后阅读。</p><button class="btn primary" type="button" id="go-search">检索论文</button></div>`;
   $("#go-search").onclick = () => { setView("search", { push: true, focus: true }); requestSearch({ reset: false }); };
 }
+$("#list-filter-input").addEventListener("input", (event) => setListFilter(event.target.value));
+$("#list-filter-input").addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && event.target.value) {
+    event.stopPropagation();
+    event.target.value = "";
+    setListFilter("");
+  }
+});
+$("#list-filter-clear").onclick = () => {
+  $("#list-filter-input").value = "";
+  setListFilter("");
+  $("#list-filter-input").focus();
+};
 $("#clear-list-btn").onclick = (event) => {
-  $("#clear-list-description").textContent = `将移除清单中的 ${fmt(readingList.size)} 篇论文。`;
+  $("#clear-list-description").textContent = `将移除清单中的全部 ${fmt(readingList.size)} 篇论文${listFilter.trim() ? "（包括当前筛选未显示的论文）" : ""}。`;
   openDialog($("#clear-list-dialog"), event.currentTarget);
 };
 $("#confirm-clear-list").onclick = async () => {
@@ -323,6 +376,8 @@ window.addEventListener("storage", (event) => {
     size: () => readingList.size,
     values: () => [...readingList.values()],
     papers: readingListPapers,
+    visiblePapers,
+    filterText: () => listFilter.trim(),
     render: renderReadingList,
     toggle: toggleList,
     save: saveReadingList,

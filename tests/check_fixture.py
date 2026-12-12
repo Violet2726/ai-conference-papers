@@ -14,7 +14,7 @@ from .fixture_reading_list import (
     check_export_provenance, check_export_refresh_race,
     check_reading_list_cap_concurrency, check_reading_list_cap_no_lock_pending,
     check_reading_list_causality, check_reading_list_chunk_order, check_reading_list_limit,
-    check_reading_list_order, check_ris_import,
+    check_reading_list_filter, check_reading_list_order, check_ris_import,
     check_refresh_uses_current_membership, check_saved_paper_refresh,
 )
 from .fixture_search import (
@@ -68,7 +68,7 @@ CHECKS = [
     check_incremental_scope, check_mobile_compare_and_shortcuts, check_mobile_compare_latex_labels, check_mobile_translation_upload_entry, check_compare_abstract_collapsed, check_document_title_clean_latex, check_reader_reopen_same_paper_renders, check_reader_focus_mode, check_reader_line_spacing, check_reader_font, check_reader_position_saved, check_saved_paper_refresh,
     check_result_arrow_keys_and_reader_focus,
     check_result_card_roving_tab,
-    check_reading_list_order, check_exact_identifier_boundaries, check_identifier_cold_start,
+    check_reading_list_order, check_reading_list_filter, check_exact_identifier_boundaries, check_identifier_cold_start,
     check_paper_id_case,
     check_scientific_tilde_text, check_reading_list_chunk_order, check_refresh_uses_current_membership,
     check_scope_snapshot_matches_share, check_known_source_groups, check_author_and_prefix_boundaries,
