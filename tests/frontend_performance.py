@@ -171,15 +171,25 @@ def performance_measurements(browser, url):
         await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
         const firstPaintMs=performance.now()-renderStarted;
         const firstFrameRows=output.querySelectorAll(':scope > .card').length;
-        while(output.querySelectorAll(':scope > .card').length<count || output.getAttribute('aria-busy')==='true')
+        // The list reveals one page at a time; reaching every row means
+        // driving the same "显示更多" control a reader uses. Bounded waits:
+        // a render regression must fail here, not hang the whole gate.
+        const deadline=performance.now()+30000;
+        while(output.querySelectorAll(':scope > .card').length<count || output.getAttribute('aria-busy')==='true'){
+          if(performance.now()>deadline) throw new Error(`reading list stuck at ${output.querySelectorAll(':scope > .card').length}/${count} rows`);
+          const more=document.querySelector('#list-more-btn');
+          if(output.getAttribute('aria-busy')!=='true' && more && !document.querySelector('#list-more').hidden) more.click();
           await new Promise(resolve=>requestAnimationFrame(resolve));
+        }
         const completeRenderMs=performance.now()-renderStarted;
         let removeMs=null;
         if(count){
           const removeStarted=performance.now();
           output.querySelector('.card [data-list]').click();
-          while(readingList.size!==count-1 || output.querySelectorAll(':scope > .card').length!==count-1 || output.getAttribute('aria-busy')==='true')
+          while(readingList.size!==count-1 || output.querySelectorAll(':scope > .card').length!==count-1 || output.getAttribute('aria-busy')==='true'){
+            if(performance.now()>deadline) throw new Error(`reading list removal stuck at ${readingList.size}/${count-1}`);
             await new Promise(resolve=>requestAnimationFrame(resolve));
+          }
           removeMs=performance.now()-removeStarted;
         }
         measurements.push({count,firstFrameRows,firstPaint_ms:firstPaintMs,completeRender_ms:completeRenderMs,remove_ms:removeMs,remaining:readingList.size});

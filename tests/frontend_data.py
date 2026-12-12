@@ -80,9 +80,10 @@ def corrected_data_records(browser, url):
 
     context = fixture_context(browser, )
     page = context.new_page()
+    # Author filter matches name tokens in any order: surname-first finds
+    # the same paper, while partial tokens match nobody.
     page.goto(url + "?q=Kinetix&scope=iclr%2F2025&author=Matthews+Michael")
-    page.wait_for_function("() => !batch && successfulSearch?.filters.author === 'Matthews Michael'")
-    assert page.evaluate("lastPage.total") == 0
+    page.wait_for_function("() => !batch && successfulSearch?.filters.author === 'Matthews Michael' && lastPage.total === 1")
     page.locator("#f-author").fill("Michael Matthews")
     page.locator("#top-search").focus()
     page.wait_for_function("() => state.author === 'Michael Matthews' && lastPage.total === 1")
