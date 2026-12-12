@@ -555,6 +555,11 @@ summary::-webkit-details-marker { display: none; }
 .read-mark { font-weight: 700; color: var(--accent); }
 .card-title-translation { margin-top: var(--s1); color: var(--secondary); font-size: var(--md); line-height: var(--leading-reader); font-weight: 550; overflow-wrap: anywhere; }
 .translated-mark { font-weight: 700; color: var(--secondary); }
+.note-mark { font-weight: 700; color: var(--accent); }
+/* The opening of the researcher's own note, two lines at most: enough to
+   recall the judgment while scanning, never a second abstract. */
+.card-note { margin-top: var(--s2); color: var(--text); font-size: var(--sm); line-height: var(--leading-reader); max-width: 88ch; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.card-note::before { content: "笔记 · "; color: var(--muted); font-weight: 600; }
 .authors { color: var(--secondary); margin-top: .25rem; max-width: 92ch; overflow-wrap: anywhere; }
 .author-link { border: 0; background: transparent; padding: 0; color: inherit; min-height: 1.5rem; max-width: 100%; overflow-wrap: anywhere; text-align: start; }
 .author-link:hover { color: var(--accent); }
@@ -696,6 +701,8 @@ summary::-webkit-details-marker { display: none; }
 .reader-translation-controls summary { min-height: var(--control-height); padding: var(--s2) 0; color: var(--accent); font-weight: 600; cursor: pointer; }
 .reader-translation-controls[open] { display: grid; justify-items: start; gap: var(--s3); }
 .reader-translation-status, .reader-translation-quality { margin: var(--s2) 0 0; }
+.reader-note textarea { width: 100%; max-width: var(--line-length); line-height: var(--leading-reader); }
+.reader-note-status { margin: var(--s2) 0 0; font-size: var(--sm); }
 .reader-translation-status[data-kind="error"] { color: var(--error); }
 .reader-content > :not(.reader-heading, .reader-section) { margin-top: var(--s3); }
 .reader-content pre { overflow: auto; margin: var(--s2) 0 0; padding: var(--s3); border-radius: var(--r-sm); background: var(--field); border: 1px solid var(--line); font-size: var(--xs); }

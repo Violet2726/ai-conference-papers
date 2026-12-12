@@ -187,9 +187,10 @@ try {
         </div>
       </header>
       <div class="list-filter" id="list-filter" hidden>
-        <input id="list-filter-input" type="search" aria-label="在阅读清单中筛选" placeholder="筛选标题、作者、会议或研究方向" autocomplete="off">
+        <input id="list-filter-input" type="search" aria-label="在阅读清单中筛选" placeholder="筛选标题、作者、会议、研究方向或笔记" autocomplete="off">
         <label class="checkbox"><input id="list-unread" type="checkbox"> 只看未读</label>
         <label class="checkbox"><input id="list-translated" type="checkbox"> 只看已译</label>
+        <label class="checkbox"><input id="list-noted" type="checkbox"> 只看有笔记</label>
         <button class="btn" type="button" id="list-filter-clear" hidden>清除筛选</button>
       </div>
       <div id="reading-list" class="paper-list"></div>
@@ -393,8 +394,9 @@ try {
     </div></fieldset>
     </section>
     <section class="settings-section"><h3>本机数据与隐私</h3>
-      <p>检索在浏览器中完成。阅读清单、最近和已保存的搜索、外观与上次加载范围保存在当前浏览器。标题与摘要译文也保存在本机，并按论文 ID 与原文内容关联；服务令牌与模型 API Key 不写入本机存储。PDF 任务与产物保存在你连接的 Services，并按显示的到期时间清理。打开原文会前往论文来源网站。</p>
+      <p>检索在浏览器中完成。阅读清单、论文笔记、最近和已保存的搜索、外观与上次加载范围保存在当前浏览器。标题与摘要译文也保存在本机，并按论文 ID 与原文内容关联；服务令牌与模型 API Key 不写入本机存储。PDF 任务与产物保存在你连接的 Services，并按显示的到期时间清理。打开原文会前往论文来源网站。</p>
       <div class="row"><span class="muted" id="translation-cache-status"></span><button class="btn" id="settings-clear-translations" type="button">清除本机摘要译文</button></div>
+      <div class="row"><span class="muted" id="notes-status"></span><button class="btn" id="settings-clear-notes" type="button">清除全部笔记</button></div>
       <label class="checkbox"><input type="checkbox" id="remember-range"> 打开时恢复上次加载范围</label>
       <p id="restore-note" class="muted"></p>
       <div class="row"><button id="restore-clear" class="btn" type="button">忘记上次范围</button><button id="settings-clear-recent" class="btn" type="button">清除最近记录</button></div>

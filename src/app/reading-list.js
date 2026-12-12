@@ -11,7 +11,7 @@ export function canAddToReadingList(size) {
 
 export function createReadingList({
   store, corpus, comparison, shardForId, syncPaperActions, paintToggle,
-  paperCard, getView, setView, requestSearch, openReader, isRead, getSummaryTranslations,
+  paperCard, getView, setView, requestSearch, openReader, isRead, getSummaryTranslations, getNotes,
   applyAppearance, settingsStatus, dropdown, closeHistory,
 }) {
   const { keys, readArray, writeArray } = store;
@@ -190,6 +190,15 @@ const inUnreadSet = (id) => !listUnreadOnly || listUnreadSnapshot.unread.has(id)
 // so translating a saved paper (or clearing translations) moves it in or
 // out on the next render instead of freezing yesterday's cache.
 let listTranslatedOnly = false;
+// Noted-only triage: papers carrying the researcher's own note, read live
+// from the notes store like the translated set.
+let listNotedOnly = false;
+const notedIds = () => new Set((getNotes?.() || []).map((entry) => entry.id));
+function setListNotedOnly(on) {
+  listNotedOnly = on;
+  renderReadingList();
+  if (on) announce(`只看有笔记：显示 ${fmt(visiblePapers().length)} 篇，共 ${fmt(readingList.size)} 篇。`);
+}
 const translatedIds = () => new Set((getSummaryTranslations?.() || []).map((entry) => entry.id));
 function setListTranslatedOnly(on) {
   listTranslatedOnly = on;
@@ -204,21 +213,27 @@ function resetListFilters() {
   $("#list-unread").checked = false;
   listTranslatedOnly = false;
   $("#list-translated").checked = false;
+  listNotedOnly = false;
+  $("#list-noted").checked = false;
 }
 for (const event of ["acp:summary-translation-ready", "acp:summary-translations-cleared"]) {
   document.addEventListener(event, () => { if (listTranslatedOnly) renderReadingList(); });
 }
+document.addEventListener("acp:notes-changed", () => { if (listNotedOnly) renderReadingList(); });
 const foldText = (value) => String(value ?? "").normalize("NFKC").normalize("NFD")
   .replace(/\p{M}/gu, "").replace(/[\\${}]/g, " ").toLowerCase();
 function visiblePapers() {
   const terms = foldText(listFilter).split(/\s+/).filter(Boolean);
   const translated = listTranslatedOnly ? translatedIds() : null;
+  const noted = listNotedOnly ? notedIds() : null;
   const papers = readingListPapers().filter((paper) =>
-    inUnreadSet(paper.id) && (!translated || translated.has(paper.id)));
+    inUnreadSet(paper.id) && (!translated || translated.has(paper.id)) &&
+    (!noted || noted.has(paper.id)));
   if (!terms.length) return papers;
   const translatedTitles = new Map((getSummaryTranslations?.() || []).map((entry) => [entry.id, entry.title]));
+  const noteTexts = new Map((getNotes?.() || []).map((entry) => [entry.id, entry.text]));
   return papers.filter((paper) => {
-    const haystack = foldText([paper.title, translatedTitles.get(paper.id),
+    const haystack = foldText([paper.title, translatedTitles.get(paper.id), noteTexts.get(paper.id),
       paper.authors.join(" "), paper.venue,
       paper.year, paper.track, paper.topic, paper.presentation].filter(Boolean).join(" "));
     return terms.every((term) => haystack.includes(term));
@@ -233,14 +248,16 @@ function setListFilter(value) {
   }, 600);
 }
 function renderReadingList() {
-  if (!readingList.size && (listFilter || listUnreadOnly || listTranslatedOnly)) resetListFilters();
+  if (!readingList.size && (listFilter || listUnreadOnly || listTranslatedOnly || listNotedOnly)) resetListFilters();
   const visible = visiblePapers();
-  const filtering = !!listFilter.trim() || listUnreadOnly || listTranslatedOnly;
+  const filtering = !!listFilter.trim() || listUnreadOnly || listTranslatedOnly || listNotedOnly;
   const unreadCount = [...readingList.keys()].filter((id) => !isRead(id)).length;
   const translatedSet = translatedIds();
   const translatedCount = [...readingList.keys()].filter((id) => translatedSet.has(id)).length;
+  const notedSet = notedIds();
+  const notedCount = [...readingList.keys()].filter((id) => notedSet.has(id)).length;
   $("#list-count").textContent = readingList.size;
-  $("#reading-summary").textContent = `${fmt(readingList.size)} 篇论文${unreadCount < readingList.size ? ` · 未读 ${fmt(unreadCount)} 篇` : ""}${translatedCount ? ` · 已译 ${fmt(translatedCount)} 篇` : ""}${filtering ? ` · 筛选显示 ${fmt(visible.length)} 篇` : ""} · 保存在当前浏览器${readingList.size >= READING_LIST_LIMIT ? " · 已满" : ""}${store.problem ? "。"+store.problem : ""}`;
+  $("#reading-summary").textContent = `${fmt(readingList.size)} 篇论文${unreadCount < readingList.size ? ` · 未读 ${fmt(unreadCount)} 篇` : ""}${translatedCount ? ` · 已译 ${fmt(translatedCount)} 篇` : ""}${notedCount ? ` · 有笔记 ${fmt(notedCount)} 篇` : ""}${filtering ? ` · 筛选显示 ${fmt(visible.length)} 篇` : ""} · 保存在当前浏览器${readingList.size >= READING_LIST_LIMIT ? " · 已满" : ""}${store.problem ? "。"+store.problem : ""}`;
   $("#export-list-btn").disabled = visible.length === 0;
   $("#clear-list-btn").disabled = readingList.size === 0;
   $("#list-filter").hidden = readingList.size === 0;
@@ -251,9 +268,10 @@ function renderReadingList() {
   output.dataset.renderVersion = renderVersion;
   if (readingList.size && !visible.length) {
     output.removeAttribute("aria-busy");
-    const allRead = listUnreadOnly && !listFilter.trim() && !listTranslatedOnly;
-    const noneTranslated = listTranslatedOnly && !listFilter.trim() && !listUnreadOnly;
-    output.innerHTML = `<div class="empty-state"><span class="feature-icon">${icon("bookmark")}</span><h2>${allRead ? "清单中的论文都已读过" : noneTranslated ? "清单中还没有已译论文" : "没有符合筛选的论文"}</h2><p>${allRead ? "关闭「只看未读」即可查看全部收藏。" : noneTranslated ? "在论文详情中翻译标题与摘要后，已译论文会出现在这里。" : "清单中没有同时符合当前筛选条件的论文。"}</p><button class="btn primary" type="button" id="list-filter-reset">${allRead ? "关闭只看未读" : noneTranslated ? "关闭只看已译" : "清除筛选"}</button></div>`;
+    const allRead = listUnreadOnly && !listFilter.trim() && !listTranslatedOnly && !listNotedOnly;
+    const noneTranslated = listTranslatedOnly && !listFilter.trim() && !listUnreadOnly && !listNotedOnly;
+    const noneNoted = listNotedOnly && !listFilter.trim() && !listUnreadOnly && !listTranslatedOnly;
+    output.innerHTML = `<div class="empty-state"><span class="feature-icon">${icon("bookmark")}</span><h2>${allRead ? "清单中的论文都已读过" : noneTranslated ? "清单中还没有已译论文" : noneNoted ? "清单中还没有带笔记的论文" : "没有符合筛选的论文"}</h2><p>${allRead ? "关闭「只看未读」即可查看全部收藏。" : noneTranslated ? "在论文详情中翻译标题与摘要后，已译论文会出现在这里。" : noneNoted ? "在论文详情的「我的笔记」中记录判断后，带笔记的论文会出现在这里。" : "清单中没有同时符合当前筛选条件的论文。"}</p><button class="btn primary" type="button" id="list-filter-reset">${allRead ? "关闭只看未读" : noneTranslated ? "关闭只看已译" : noneNoted ? "关闭只看有笔记" : "清除筛选"}</button></div>`;
     $("#list-filter-reset").onclick = () => {
       resetListFilters();
       renderReadingList();
@@ -324,8 +342,9 @@ $("#list-filter-clear").onclick = () => {
 };
 $("#list-unread").onchange = (event) => setListUnreadOnly(event.target.checked);
 $("#list-translated").onchange = (event) => setListTranslatedOnly(event.target.checked);
+$("#list-noted").onchange = (event) => setListNotedOnly(event.target.checked);
 $("#clear-list-btn").onclick = (event) => {
-  $("#clear-list-description").textContent = `将移除清单中的全部 ${fmt(readingList.size)} 篇论文${listFilter.trim() || listUnreadOnly || listTranslatedOnly ? "（包括当前筛选未显示的论文）" : ""}。`;
+  $("#clear-list-description").textContent = `将移除清单中的全部 ${fmt(readingList.size)} 篇论文${listFilter.trim() || listUnreadOnly || listTranslatedOnly || listNotedOnly ? "（包括当前筛选未显示的论文）" : ""}。笔记不会被删除。`;
   openDialog($("#clear-list-dialog"), event.currentTarget);
 };
 $("#confirm-clear-list").onclick = async () => {
@@ -431,7 +450,7 @@ window.addEventListener("storage", (event) => {
     visiblePapers,
     filterLabel: () => {
       const parts = [listFilter.trim() ? `符合筛选「${listFilter.trim()}」` : "",
-        listUnreadOnly ? "未读" : "", listTranslatedOnly ? "已译" : ""].filter(Boolean);
+        listUnreadOnly ? "未读" : "", listTranslatedOnly ? "已译" : "", listNotedOnly ? "有笔记" : ""].filter(Boolean);
       return parts.join("且");
     },
     render: renderReadingList,

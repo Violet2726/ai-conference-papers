@@ -7,6 +7,7 @@ import { createComparison } from "./app/comparison.js";
 import { createReadingList } from "./app/reading-list.js";
 import { createPaperViews } from "./app/paper-view.js";
 import { createTranslation } from "./app/translation.js";
+import { createNotes } from "./app/notes.js";
 import { createCatalog } from "./app/catalog.js";
 import { createCatalogView } from "./app/catalog-view.js";
 import { createSearch, sortOptions, state } from "./app/search.js";
@@ -27,6 +28,7 @@ let corpusInstanceFailed = false;
 let catalog, catalogView, search, library, paperViews;
 
 const localStore = createLocalStore((message, kind) => announce(message, kind));
+const notes = createNotes({ store: localStore, announce });
 const { keys } = localStore;
 const getLocal = localStore.get;
 const setLocal = localStore.set;
@@ -169,12 +171,19 @@ function settingsStatus() {
   $("#settings-clear-recent").disabled = search.recentSearches().length === 0 && search.viewedPapers().length === 0 && search.readCount === 0;
   $("#translation-cache-status").textContent = translationCount ? `已缓存 ${fmt(translationCount)} 篇论文的标题与摘要译文。` : "尚无本机摘要译文。";
   $("#settings-clear-translations").disabled = translationCount === 0;
+  const noteCount = notes.count();
+  $("#notes-status").textContent = noteCount ? `已为 ${fmt(noteCount)} 篇论文写了笔记。` : "尚无论文笔记。";
+  $("#settings-clear-notes").disabled = noteCount === 0;
   $("#restore-note").textContent = [count ? `已记住 ${fmt(count)} 个会议年份。` : "尚未记住任何会议年份。", localStore.problem].filter(Boolean).join(" ");
 }
 function showSettings(event) {
   settingsStatus();
   openDialog($("#settings-dialog"), event.currentTarget);
 }
+$("#settings-clear-notes").onclick = () => {
+  if (notes.clear()) announce("已清除全部笔记");
+  settingsStatus();
+};
 $("#settings-btn").onclick = showSettings;
 $("#privacy-btn").onclick = showSettings;
 $("#help-btn").onclick = (event) => openDialog($("#help-modal"), event.currentTarget);
@@ -466,6 +475,8 @@ paperViews = createPaperViews({
   setAbstractLang,
   recordViewed: (paper) => search.recordViewed(paper),
   isRead: (id) => search.isRead(id),
+  getNote: (id) => notes.get(id),
+  setNote: (id, text) => notes.set(id, text),
 });
 translation = createTranslation({ store: localStore });
 // Register generic close handling after the reader's history-aware handler
@@ -485,6 +496,7 @@ library = createReadingList({
   openReader: paperViews.open,
   isRead: (id) => search.isRead(id),
   getSummaryTranslations: () => translation?.summaryTranslations() || [],
+  getNotes: () => notes.snapshot(),
   applyAppearance,
   settingsStatus,
   dropdown: search.dropdown,

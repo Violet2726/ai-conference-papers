@@ -19,6 +19,7 @@ const KEYS = Object.freeze({
   abstractLang: "acp-abstract-lang-v1",
   translationSummaries: "acp-translation-summaries-v1",
   translationTaskRefs: "acp-translation-task-refs-v1",
+  notes: "acp-notes-v1",
 });
 
 // Reader scroll positions, one entry per paper id. The stored value is a

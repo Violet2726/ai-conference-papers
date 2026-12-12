@@ -55,6 +55,7 @@ export function createPaperViews({
   getReaderFocus, setReaderFocus,
   getReaderPosition, setReaderPosition,
   getSummaryTranslation, getAbstractLang, setAbstractLang, recordViewed, isRead,
+  getNote, setNote,
 }) {
   let rowNumber = 0;
   const readerUiState = new Map();
@@ -133,6 +134,30 @@ function unpaintTranslated(card) {
   $(".card-title-translation", card)?.remove();
   $(".translated-mark", card)?.remove();
 }
+// A personal note is the researcher's own judgment; the card shows the
+// mark and the opening of the note so triage can use it without opening
+// the reader. The full text lives in the reader's note editor.
+function paintNote(card, text) {
+  unpaintNote(card);
+  if (!text?.trim()) return;
+  const line = document.createElement("p");
+  line.className = "card-note";
+  line.textContent = text.replace(/\s+/g, " ").trim();
+  $(".card-actions", card)?.before(line);
+  const meta = $(".paper-meta", card);
+  if (meta) {
+    const mark = document.createElement("span");
+    mark.className = "note-mark";
+    mark.textContent = "笔记";
+    const prior = $(".translated-mark", meta) || $(".read-mark", meta);
+    if (prior) prior.after(mark);
+    else meta.prepend(mark);
+  }
+}
+function unpaintNote(card) {
+  $(".card-note", card)?.remove();
+  $(".note-mark", card)?.remove();
+}
 function paperCard(paper, q) {
   const card = document.createElement("article");
   card.className = "card";
@@ -158,6 +183,7 @@ function paperCard(paper, q) {
       </div>
     </div>`;
   if (isRead(paper.id)) paintRead(card);
+  paintNote(card, getNote?.(paper.id));
   if (paper.authors.length) $(".paper-title", card).after(authorLine(paper, 5));
   // Digest-verified lookup; a translation for changed source text never
   // paints. The card may be discarded before this resolves — painting a
@@ -237,6 +263,28 @@ function toggleReaderFocus() {
 // the close handler can save the exact position even when the debounced
 // write has not fired yet; the timer covers the tab closing while the
 // reader is still open.
+// Note autosave: typing schedules a write; switching papers, closing
+// the reader, or leaving the field flushes it first, so a judgment
+// written in the reader is never lost to navigation.
+let pendingNote = null;
+let noteTimer = null;
+function flushNote() {
+  clearTimeout(noteTimer);
+  noteTimer = null;
+  if (!pendingNote) return;
+  const { id, text } = pendingNote;
+  pendingNote = null;
+  const saved = setNote?.(id, text);
+  for (const card of $$(".card").filter((element) => element.dataset.id === id)) {
+    paintNote(card, text);
+  }
+  const status = $("[data-note-status]", $("#modal-body"));
+  if (status && readerRenderedPaper?.id === id) {
+    status.textContent = text.trim()
+      ? (saved === false ? "笔记未能保存，请重试" : "已保存到本机 · 可在检索与阅读清单中按笔记找到这篇论文")
+      : "笔记只保存在当前浏览器，可在检索与阅读清单中按笔记找到这篇论文";
+  }
+}
 let lastReaderScrollTop = 0;
 let readerPositionTimer = null;
 function saveReaderPosition() {
@@ -270,7 +318,7 @@ function openReader(id, { from = readerFrom, seed = null, sync = true, origin } 
   // Switching papers inside the open dialog (prev/next) leaves the old
   // paper's reading place behind; save it before the id changes. A fresh
   // open needs no save: the close handler already saved it.
-  if (dialog.open && readerId !== null && readerId !== id) saveReaderPosition();
+  if (dialog.open && readerId !== null && readerId !== id) { saveReaderPosition(); flushNote(); }
   if (sync) history[dialog.open ? "replaceState" : "pushState"](
     { acpReader: true }, "", stateUrl(getView(), getScope(), "#paper=" + encodeURIComponent(id))
   );
@@ -298,6 +346,7 @@ function openReader(id, { from = readerFrom, seed = null, sync = true, origin } 
 }
 $("#modal").addEventListener("close", () => {
   if ($("#modal").open) return;
+  flushNote();
   clearTimeout(readerPositionTimer);
   readerPositionTimer = null;
   saveReaderPosition();
@@ -494,6 +543,12 @@ function renderReader({ paper, position, length, previous, next, related }, { fo
   const openCitations = Array.isArray(savedUiState.citations)
     ? savedUiState.citations
     : $$(".citation", body).map((details) => details.open);
+  // A note being typed must survive a re-render of the same paper
+  // (corpus refresh); the saved value is the fallback for a fresh open.
+  const noteField = $("#reader-note-text", body);
+  const noteDraft = readerRenderedPaper?.id === paper.id && noteField &&
+    (document.activeElement === noteField || pendingNote?.id === paper.id)
+    ? noteField.value : null;
   const selectionOffsets = readerRenderedPaper?.id === paper.id &&
     readerRenderedPaper.abstract === paper.abstract
     ? readerSelectionOffsets($(".full-abstract", body))
@@ -527,6 +582,11 @@ function renderReader({ paper, position, length, previous, next, related }, { fo
       <button class="btn" type="button" data-translate-summary>开始翻译</button>
     </details>
     <p class="muted reader-translation-status" data-summary-status role="status" aria-live="polite" hidden></p>
+  </section>
+  <section class="reader-section reader-note" aria-labelledby="reader-note-title">
+    <h3 id="reader-note-title">我的笔记</h3>
+    <textarea id="reader-note-text" rows="3" maxlength="4000" placeholder="记录这篇论文对你的价值、方法要点或待查问题…" aria-label="这篇论文的笔记"></textarea>
+    <p class="muted reader-note-status" data-note-status role="status" aria-live="polite"></p>
   </section>
   <section id="reader-translation-tasks-section" class="reader-section" aria-labelledby="reader-translation-tasks-title" hidden>
     <h3 id="reader-translation-tasks-title">PDF 翻译任务</h3>
@@ -568,6 +628,22 @@ function renderReader({ paper, position, length, previous, next, related }, { fo
     input.checked = input.value === getAbstractLang();
     input.onchange = () => { setAbstractLang(input.value); applyAbstractLang(body); };
   }
+  const noteText = $("#reader-note-text", body);
+  const noteStatus = $("[data-note-status]", body);
+  noteText.value = noteDraft ?? getNote?.(paper.id) ?? "";
+  const paintNoteStatus = (saved) => {
+    noteStatus.textContent = noteText.value.trim()
+      ? (saved ? "已保存到本机 · 可在检索与阅读清单中按笔记找到这篇论文" : "笔记保存在当前浏览器")
+      : "笔记只保存在当前浏览器，可在检索与阅读清单中按笔记找到这篇论文";
+  };
+  paintNoteStatus(false);
+  noteText.addEventListener("input", () => {
+    pendingNote = { id: paper.id, text: noteText.value };
+    noteStatus.textContent = "正在保存…";
+    clearTimeout(noteTimer);
+    noteTimer = setTimeout(flushNote, 600);
+  });
+  noteText.addEventListener("blur", flushNote);
   list.onclick = () => getLibrary().toggle(paper);
   compareButton.onclick = () => comparison.toggle(paper);
   $("[data-copy-cite=bib]", body).onclick = async (event) => {
@@ -667,6 +743,18 @@ document.addEventListener("acp:summary-translation-ready", (event) => {
   if (readerRenderedPaper?.id === paperId) renderSummaryTranslation(readerRenderedPaper, translation || null);
   for (const card of $$(".card").filter((element) => element.dataset.id === paperId)) {
     paintTranslated(card, translation || null);
+  }
+});
+document.addEventListener("acp:notes-changed", (event) => {
+  const { paperId } = event.detail || {};
+  for (const card of $$(".card")) {
+    if (paperId && card.dataset.id !== paperId) continue;
+    paintNote(card, getNote?.(card.dataset.id));
+  }
+  const field = $("#reader-note-text", $("#modal-body"));
+  if (field && readerRenderedPaper && (!paperId || paperId === readerRenderedPaper.id) &&
+      document.activeElement !== field && pendingNote?.id !== readerRenderedPaper.id) {
+    field.value = getNote?.(readerRenderedPaper.id) || "";
   }
 });
 document.addEventListener("acp:summary-translations-cleared", () => {
