@@ -112,7 +112,7 @@ export function parseSearchQuery(query) {
       const exclude = item[1] !== undefined || Boolean(pending?.exclude);
       pending = null;
       if (!words.length) continue;
-      parts.push({ phrase: true, words, stems: words.map(stemSearchWord), exclude, field, group });
+      parts.push({ phrase: true, words, stems: words.map(stemSearchWord), exclude, field, group, raw: words.join(" ") });
       continue;
     }
     const raw = item[3];
@@ -134,10 +134,11 @@ export function parseSearchQuery(query) {
     const words = searchTokens(body).map((token) => token.text);
     if (!words.length) continue;
     if (exclude && words.length > 1) {
-      parts.push({ phrase: true, words, stems: words.map(stemSearchWord), exclude, field, group });
+      parts.push({ phrase: true, words, stems: words.map(stemSearchWord), exclude, field, group, raw: words.join(" ") });
     } else words.forEach((word, index) => {
       const prefix = body.endsWith("*") && index === words.length - 1;
-      parts.push({ phrase: false, text: prefix ? word : stemSearchWord(word), prefix, exclude, field, group });
+      // raw: the typed word, so recovery rebuilds the typed query.
+      parts.push({ phrase: false, text: prefix ? word : stemSearchWord(word), prefix, exclude, field, group, raw: word });
     });
   }
   // Group a typed expansion ("large language models diffusion") into one
@@ -169,7 +170,7 @@ export function parseSearchQuery(query) {
       }
     }
     if (merged) {
-      grouped.push({ phrase: false, text: merged.acronym, prefix: false, exclude: false, expansion: merged.stems, field: part.field, group: part.group });
+      grouped.push({ phrase: false, text: merged.acronym, prefix: false, exclude: false, expansion: merged.stems, field: part.field, group: part.group, raw: parts.slice(i, merged.end).map((item) => item.raw).join(" ") });
       i = merged.end;
     } else {
       if (!part.phrase && !part.prefix && EXPANSION_STEMS.has(part.text)) {
@@ -207,6 +208,57 @@ export function queryExclusions(query) {
 }
 export function queryHasNoSearchTerms(query) {
   return String(query || "").trim().length > 0 && parseSearchQuery(query).length === 0;
+}
+// Zero-result recovery: a misspelled term ("diffussion") used to be a
+// dead end; the corpus now names it and offers the near term that
+// matches, verified under current filters.
+// Bounded Damerau distance (transposition counts once).
+export function editDistance(a, b, max) {
+  if (Math.abs(a.length - b.length) > max) return max + 1;
+  let prev2 = null, prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const row = [i];
+    let best = i;
+    for (let j = 1; j <= b.length; j++) {
+      let value = Math.min(prev[j] + 1, row[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      if (prev2 && i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) {
+        value = Math.min(value, prev2[j - 2] + 1);
+      }
+      row.push(value);
+      if (value < best) best = value;
+    }
+    if (best > max) return max + 1;
+    prev2 = prev; prev = row;
+  }
+  return prev[b.length];
+}
+// Nearest vocabulary stem, or null. Short terms are never corrected;
+// two edits need a long word and a neighbour the corpus really uses.
+export function suggestCorrection(term, vocabulary) {
+  if (!term || term.length < 4) return null;
+  const max = term.length >= 8 ? 2 : 1;
+  let best = null;
+  for (const [stem, count] of vocabulary) {
+    if (Math.abs(stem.length - term.length) > max || stem === term) continue;
+    const distance = editDistance(term, stem, max);
+    if (distance > max) continue;
+    if (distance === 2 && count < 3) continue;
+    if (!best || distance < best.distance || (distance === best.distance && count > best.count)) {
+      best = { stem, distance, count };
+    }
+  }
+  return best?.stem || null;
+}
+export function serializeQueryParts(parts) {
+  const out = [];
+  let group = null;
+  for (const part of parts) {
+    if (group !== null && part.group !== group) out.push("OR");
+    group = part.group;
+    out.push((part.exclude ? "-" : "") + (part.field ? part.field + ":" : "")
+      + (part.phrase ? `"${part.raw}"` : part.raw + (part.prefix ? "*" : "")));
+  }
+  return out.join(" ");
 }
 // A failed shard is only a stale-directory problem when the fresh directory
 // no longer lists it, or lists it under a different content hash. When the
@@ -576,6 +628,101 @@ export function createCorpus() {
     return result;
   }
 
+  // Scope vocabulary, built lazily on the first zero result and cached.
+  // Title/topic/author stems only; abstract stems cost ~5x to index at
+  // full corpus (0.6 s vs 3 s), so abstract-only terms get no correction.
+  let vocabularyCache = null;
+  function vocabulary(records, keys) {
+    const signature = revision + "|" + (keys ? keys.join(",") : "");
+    if (vocabularyCache?.signature === signature) return vocabularyCache.maps;
+    const counts = { all: new Map(), author: new Map() };
+    const bump = (map, stem) => map.set(stem, (map.get(stem) || 0) + 1);
+    for (const record of records) {
+      for (const stem of record.stems[0]) bump(counts.all, stem);
+      for (const stem of record.stems[2]) bump(counts.all, stem);
+      for (const stem of record.authorStems) { bump(counts.all, stem); bump(counts.author, stem); }
+    }
+    const maps = {
+      has: (stem, authorOnly) => (authorOnly ? counts.author : counts.all).has(stem),
+      suggest: (term, authorOnly) =>
+        suggestCorrection(term, authorOnly ? counts.author : counts.all),
+    };
+    vocabularyCache = { signature, maps };
+    return maps;
+  }
+  function partMatchesAny(part, records, notes) {
+    if (records.some((record) => partScores(record, [part])[0] > 0)) return true;
+    if (!notes || (part.field && part.field !== "note")) return false;
+    const texts = part.phrase ? [part.words.join(" "), part.words.join("")] : [part.text];
+    return notes.some((item) => {
+      const note = String(item?.text || "").normalize("NFKC").toLowerCase();
+      return texts.some((text) => text && note.includes(text));
+    });
+  }
+  // Offers instead of a dead end, each verified under current filters.
+  function zeroRecovery(filters, keys) {
+    if (exactIdentifier(filters.q, papers.values())) return null;
+    const parts = parseSearchQuery(filters.q);
+    const positive = parts.filter((part) => !part.exclude);
+    if (!positive.length) return null;
+    const scope = keys ? new Set(keys) : null;
+    const records = [...papers.values()].filter((record) => !scope || scope.has(record.key));
+    if (!records.length) return null;
+    const dead = positive.filter((part) =>
+      !partMatchesAny(part, records, Array.isArray(filters.notes) ? filters.notes : null));
+    const offers = [];
+    const verify = (kind, query, extra = {}) => {
+      if (offers.length >= 2) return;
+      if (!query || query === filters.q || offers.some((offer) => offer.query === query)) return;
+      const count = collect({ ...filters, q: query }, keys).rows.length;
+      if (count > 0) offers.push({ kind, query, count, ...extra });
+    };
+    if (dead.length && dead.length <= 3) {
+      // Correct dead terms; prefixes/expansions/notes are exact intent.
+      const maps = vocabulary(records, keys);
+      const corrections = [];
+      let correctable = true;
+      const fix = (word, part) => {
+        const suggestion = maps.suggest(stemSearchWord(word), part.field === "author");
+        if (!suggestion) { correctable = false; return word; }
+        corrections.push([word, suggestion]);
+        return suggestion;
+      };
+      const corrected = parts.map((part) => {
+        if (!dead.includes(part)) return part;
+        if (part.field === "note" || part.prefix || part.expansion) { correctable = false; return part; }
+        if (part.phrase) {
+          const words = part.words.map((word) =>
+            maps.has(stemSearchWord(word), part.field === "author") ? word : fix(word, part));
+          return { ...part, raw: words.join(" ") };
+        }
+        return { ...part, raw: fix(part.raw, part) };
+      });
+      if (correctable && corrections.length) {
+        verify("corrected", serializeQueryParts(corrected), { corrections });
+      }
+      if (dead.some((part) => part.phrase)) {
+        verify("unquoted", serializeQueryParts(parts.flatMap((part) => dead.includes(part) && part.phrase
+          ? part.words.map((word) => ({ phrase: false, raw: word, prefix: false, exclude: false, field: part.field, group: part.group }))
+          : [part])));
+      }
+      if (dead.length < positive.length) {
+        verify("drop", serializeQueryParts(parts.filter((part) => !dead.includes(part))),
+          { dead: dead.map((part) => part.raw) });
+      }
+    }
+    if (parts.some((part) => part.exclude)) {
+      verify("no-exclusions", serializeQueryParts(positive));
+    }
+    if (offers.length) return { offers };
+    if (!dead.length) {
+      const cleared = { ...filters, venue: "", year: "", presentation: "", track: "", topic: "", author: "", unread: false, noted: false };
+      const count = collect(cleared, keys).rows.length;
+      if (count > 0) return { offers: [], filtered: count };
+    }
+    return dead.length ? { offers: [], dead: dead.map((part) => part.raw) } : null;
+  }
+
   async function load({ key, hash, count, venue, year }) {
     if (shards.has(key)) return getStats();
     let response;
@@ -730,7 +877,9 @@ export function createCorpus() {
         const { rows, facets } = findResults(filters, keys);
         const current = Math.max(1, Math.min(page, Math.ceil(rows.length / per)));
         const start = (current - 1) * per;
-        return { page: current, total: rows.length, papers: rows.slice(start, start + per).map((row) => row.paper), facets };
+        const result = { page: current, total: rows.length, papers: rows.slice(start, start + per).map((row) => row.paper), facets };
+        if (!rows.length) result.recovery = zeroRecovery(filters, keys);
+        return result;
       }
       case "count": {
         const { rows, facets } = collect(payload.filters, payload.keys);

@@ -372,7 +372,24 @@ function renderEmptyResults() {
   // and offer its own undo, not just a blanket clear.
   const unreadHint = state.unread ? `<p>「只看未读」已开启，符合条件的论文可能都已读过。</p>` : "";
   const notedHint = state.noted ? `<p>「只看有笔记」已开启，只有写过笔记的论文会出现。</p>` : "";
-  $("#results").innerHTML = `<div class="empty-state"><span class="feature-icon">${icon("search")}</span><h2>未找到匹配的论文</h2><p>${lastPage.q ? `“${esc(lastPage.q)}”在已加载范围内没有符合当前条件的结果。` : "已加载范围内没有符合当前条件的结果。"}</p>${unreadHint}${notedHint}<div class="row"><button class="btn" type="button" data-empty-scope>${missing.length ? `加载符合条件的 ${missing.length} 个会议年份` : "调整检索范围"}</button>${hasFilters ? '<button class="btn" type="button" data-empty-clear>清除筛选</button>' : ''}${state.unread ? '<button class="btn" type="button" data-empty-unread>关闭只看未读</button>' : ''}${state.noted ? '<button class="btn" type="button" data-empty-noted>关闭只看有笔记</button>' : ''}</div></div>`;
+  const recovery = lastPage.recovery, offers = recovery?.offers || [];
+  const quoted = (terms) => terms.map((term) => `“${esc(term)}”`).join("、");
+  const offerLabel = ({ kind, query, count, dead }) =>
+    (kind === "corrected" ? `搜索“${esc(query)}”`
+      : kind === "unquoted" ? `不加引号搜索“${esc(query)}”`
+      : kind === "drop" ? `去掉${quoted(dead)}后搜索` : "去掉排除词后搜索")
+    + `（${fmt(count)} 篇）`;
+  const corrected = offers.find((offer) => offer.kind === "corrected");
+  const recoveryHint = corrected
+    ? `<p>${corrected.corrections.map(([from, to]) => `“${esc(from)}”没有匹配，你是不是要找“${esc(to)}”？`).join("")}</p>`
+    : recovery?.filtered ? `<p>检索词本身没有问题：去掉当前筛选后有 ${fmt(recovery.filtered)} 篇。</p>`
+    : recovery?.dead?.length ? `<p>${quoted(recovery.dead)}在已加载范围内没有匹配。</p>` : "";
+  const offerButtons = offers.map((offer, index) =>
+    `<button class="btn${index ? "" : " primary"}" type="button" data-empty-recovery="${index}">${offerLabel(offer)}</button>`).join("");
+  $("#results").innerHTML = `<div class="empty-state"><span class="feature-icon">${icon("search")}</span><h2>未找到匹配的论文</h2><p>${lastPage.q ? `“${esc(lastPage.q)}”在已加载范围内没有符合当前条件的结果。` : "已加载范围内没有符合当前条件的结果。"}</p>${recoveryHint}${unreadHint}${notedHint}<div class="row">${offerButtons}<button class="btn" type="button" data-empty-scope>${missing.length ? `加载符合条件的 ${missing.length} 个会议年份` : "调整检索范围"}</button>${hasFilters ? '<button class="btn" type="button" data-empty-clear>清除筛选</button>' : ''}${state.unread ? '<button class="btn" type="button" data-empty-unread>关闭只看未读</button>' : ''}${state.noted ? '<button class="btn" type="button" data-empty-noted>关闭只看有笔记</button>' : ''}</div></div>`;
+  $$("[data-empty-recovery]").forEach((button) => {
+    button.onclick = () => submitQuery(offers[button.dataset.emptyRecovery].query);
+  });
   $("[data-empty-scope]").onclick = () => {
     if (!missing.length) { catalog.rangePrompt(); return; }
     catalog.startBatch(missing.map((entry) => entry.key), "加载符合筛选的范围");

@@ -13,9 +13,10 @@
 // tests, never on a real first load. Static imports are the only ones
 // followed, so it is excluded by construction.
 //
-// Sensitivity: the 200,000-byte budget has ~51 KB headroom over the current
-// ~149 KB total; adding a dependency the size of KaTeX (~75 KB gz) trips
-// it. If the resolver ever stops finding files, the total would collapse
+// Sensitivity: the 200,000-byte budget is nearly full (the product grew
+// into it; KaTeX alone is ~76 KB gz). New first-load code must delete or
+// lazy-load something else — the structural candidate is KaTeX itself,
+// which only papers with math need, at the cost of a render-time swap. If the resolver ever stops finding files, the total would collapse
 // and the budget would pass vacuously — the entry-file assertions below
 // exist to fail loudly instead.
 import { strict as assert } from "node:assert";

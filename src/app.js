@@ -232,7 +232,7 @@ function paintToggle(button, pressed, type) {
   const current = String(pressed);
   if (button.getAttribute("aria-pressed") === current) return;
   button.setAttribute("aria-pressed", current);
-  const label = type === "list" ? (pressed ? "已收藏" : "收藏") : (pressed ? "已选中" : "加入比较");
+  const label = type === "list" ? (pressed ? "已收藏" : "收藏") : (pressed ? "已加入比较" : "加入比较");
   button.innerHTML = icon(type === "list" ? (pressed ? "bookmarked" : "bookmark") : "compare") + label;
   if (button.dataset.paperTitle) button.setAttribute("aria-label", label + "：" + button.dataset.paperTitle);
 }

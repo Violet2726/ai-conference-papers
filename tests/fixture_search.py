@@ -1028,3 +1028,29 @@ def check_query_syntax(browser, url):
     assert page.locator("#results .card mark").count() == 0
     context.close()
     print("PASS query syntax OR union, precedence, field qualifiers")
+
+
+def check_zero_result_recovery(browser, url):
+    context = fixture_context(browser, viewport={"width": 390, "height": 844})
+    route_fixture(context)
+    page = context.new_page()
+    # A transposed typo names the correction and its verified count;
+    # clicking it runs the corrected query.
+    page.goto(url + "?scope=neurips%2F2026&q=debtae")
+    page.wait_for_function("() => !batch && lastPage.q === 'debtae' && lastPage.total === 0 && lastPage.recovery")
+    expect(page.locator(".empty-state")).to_contain_text("你是不是要找“debate”")
+    expect(page.locator("[data-empty-recovery]").first).to_contain_text("搜索“debate”（5 篇）")
+    page.locator("[data-empty-recovery]").first.click()
+    page.wait_for_function("() => !batch && lastPage.q === 'debate' && lastPage.total === 5")
+    # An uncorrectable dead term offers dropping it, naming the term.
+    page.locator("#top-search").fill("debate quantumxyz")
+    page.locator("#top-search").press("Enter")
+    page.wait_for_function("() => !batch && lastPage.total === 0 && lastPage.recovery")
+    expect(page.locator("[data-empty-recovery]").first).to_contain_text("去掉“quantumxyz”后搜索（5 篇）")
+    # An exclusion that vetoes everything offers removing it.
+    page.locator("#top-search").fill("debate -debate")
+    page.locator("#top-search").press("Enter")
+    page.wait_for_function("() => !batch && lastPage.total === 0 && lastPage.recovery")
+    expect(page.locator("[data-empty-recovery]").first).to_contain_text("去掉排除词后搜索（5 篇）")
+    context.close()
+    print("PASS zero-result recovery: correction, drop dead term, remove exclusion")
