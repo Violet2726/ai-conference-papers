@@ -49,7 +49,7 @@ from .fixture_worker import (
     check_worker_failure_restores_full_scope,
 )
 from .fixture_security import check_content_security_policy
-from .fixture_translation import check_translation_connect_form, check_translation_session_isolation, check_translation_task_presentation, check_translation_text_only_service
+from .fixture_translation import check_translation_connect_form, check_translation_paper_source_default, check_translation_session_isolation, check_translation_task_presentation, check_translation_text_only_service
 
 # Single source of truth for the fixture check list and order. The local
 # headless-shell driver (acp_fixture_driver.py) imports CHECKS from here
@@ -86,7 +86,7 @@ CHECKS = [
     check_worker_main_thread_fallback, check_density_switch, check_type_scale,
     check_text_size_preference,
     check_cjk_typography, check_content_security_policy, check_results_heading_hidden, check_wide_content_alignment, check_start_paths_side_by_side,
-    check_translation_session_isolation, check_translation_connect_form, check_translation_text_only_service, check_translation_task_presentation,
+    check_translation_session_isolation, check_translation_connect_form, check_translation_text_only_service, check_translation_paper_source_default, check_translation_task_presentation,
 ]
 
 

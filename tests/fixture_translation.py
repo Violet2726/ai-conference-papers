@@ -577,6 +577,97 @@ def check_translation_text_only_service(browser, url):
     print("PASS text-only service connects; PDF disabled with reason; summary translates")
 
 
+def check_translation_paper_source_default(browser, url):
+    """Opening translation from a paper selects the paper source on connect.
+
+    Before connecting, the paper source is disabled (data versions cannot be
+    compared yet) and the message must say connecting enables it, not claim
+    a version mismatch. Connecting applies the intent the user came with;
+    a manual switch to upload survives reconnect, and reopening from the
+    reader restores the paper source.
+    """
+    from .fixture_support import ROWS, route_fixture
+
+    version = json.loads((Path(__file__).resolve().parents[1] / "data-version.json").read_text())
+    origin = f"{urlsplit(url).scheme}://{urlsplit(url).netloc}"
+    rows = json.loads(json.dumps(ROWS))
+    for row in rows:
+        row[10] = f"https://papers.example.test/{row[0]}.pdf"
+
+    def fulfill(route):
+        path = urlsplit(route.request.url).path
+        headers = {
+            "Access-Control-Allow-Origin": origin,
+            "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
+            "Access-Control-Allow-Headers": "Authorization, Content-Type",
+            "Content-Type": "application/json",
+        }
+        if route.request.method == "OPTIONS":
+            route.fulfill(status=204, headers=headers)
+            return
+        payloads = {
+            "/v1/capabilities": {
+                "service": {"ready": True, "database": True, "engine": True,
+                            "worker": True, "assets": True},
+                "translations": {"title_abstract": True, "full_pdf": True},
+                "source_options": {"manifest_sha256": version["manifest_sha256"]},
+                "limits": {"max_pdf_bytes": 1024 * 1024, "artifact_retention_hours": 24},
+            },
+            "/readyz": {"status": "ready"},
+            "/v1/session": {"client_id": "paper-source-client", "label": "paper-source"},
+            "/v1/translations": [],
+        }
+        assert path in payloads, f"unexpected service request {route.request.method} {path}"
+        route.fulfill(status=200, headers=headers, body=json.dumps(payloads[path]))
+
+    context = fixture_context(browser, viewport={"width": 1280, "height": 900})
+    route_fixture(context, rows=rows)
+    context.route("http://127.0.0.1:8000/**", fulfill)
+    page = context.new_page()
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.goto(url + "?scope=neurips%2F2026")
+    page.wait_for_function("() => !batch && loaded.has('neurips/2026') && lastPage.total > 0")
+    page.locator("#results .card [data-detail]").first.click()
+    page.wait_for_function(
+        "() => document.querySelector('#paper-title')?.textContent !== '正在打开论文…'"
+    )
+    page.locator("[data-translate-paper]").click()
+    expect(page.locator("#translation-dialog")).to_be_visible()
+    expect(page.locator("#translation-source-paper")).to_be_disabled()
+    expect(page.locator("#translation-paper-source")).to_contain_text("连接 Services 后")
+    page.locator("#services-url").fill("http://127.0.0.1:8000")
+    page.locator("#services-token").fill("fixture-token")
+    page.locator("#services-connect").click()
+    expect(page.locator("#translation-workbench")).to_be_visible()
+    expect(page.locator("#translation-source-paper")).to_be_checked()
+    expect(page.locator("#translation-source-upload")).not_to_be_checked()
+    expect(page.locator("#translation-file")).to_be_disabled()
+    expect(page.locator("#translation-paper-source")).to_contain_text("将下载当前论文")
+
+    # A manual switch to upload is the user's choice: reconnect keeps it.
+    page.locator("#translation-source-upload").check()
+    expect(page.locator("#translation-file")).to_be_enabled()
+    page.locator("#services-connection-summary").click()
+    page.locator("#services-disconnect").click()
+    expect(page.locator("#translation-workbench")).to_be_hidden()
+    page.locator("#services-token").fill("fixture-token")
+    page.locator("#services-connect").click()
+    expect(page.locator("#translation-workbench")).to_be_visible()
+    expect(page.locator("#translation-source-upload")).to_be_checked()
+    expect(page.locator("#translation-source-paper")).not_to_be_checked()
+
+    # Reopening from the reader restores the paper source intent.
+    page.keyboard.press("Escape")
+    expect(page.locator("#translation-dialog")).to_be_hidden()
+    page.locator("[data-translate-paper]").click()
+    expect(page.locator("#translation-dialog")).to_be_visible()
+    expect(page.locator("#translation-source-paper")).to_be_checked()
+    assert not errors, errors
+    context.close()
+    print("PASS paper source selected on connect; manual upload choice kept")
+
+
 def check_translation_task_presentation(browser, url):
     """Task progress and errors speak the interface language.
 

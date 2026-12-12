@@ -226,6 +226,39 @@ const SERVICE_ERROR_TEXT = {
   ENGINE_WORKER_FAILED: "文档处理进程意外退出，产物已丢弃。",
   QUEUE_FULL: "服务队列已满，稍后再试。",
   CLIENT_JOB_LIMIT: "服务队列已满，稍后再试。",
+  PAPER_SOURCE_UNAVAILABLE: "无法从论文来源下载 PDF。可稍后重试，或改用上传的 PDF。",
+  PAPER_SOURCE_TIMEOUT: "从论文来源下载 PDF 超时。可稍后重试，或改用上传的 PDF。",
+  PAPER_SOURCE_TOO_LARGE: "论文来源的 PDF 超过服务配置的大小上限。",
+  PAPER_REDIRECT_LIMIT: "论文来源的下载重定向次数过多，无法取得 PDF。",
+  PAPER_NOT_FOUND: "所连接的 Services 数据中没有这篇论文。可改用上传的 PDF。",
+  PDF_NOT_AVAILABLE: "这篇论文没有可下载的 PDF，请上传已取得的 PDF。",
+  PDF_TOO_LARGE: "PDF 超过服务配置的大小上限。",
+  PAPER_LIBRARY_DISABLED: "所连接的 Services 未启用论文库下载，请上传 PDF。",
+  PAPER_SNAPSHOT_INVALID: "Services 的论文数据快照无效，无法按论文下载。",
+  PAPER_SNAPSHOT_CHECKSUM_FAILED: "Services 的论文数据快照校验失败，无法按论文下载。",
+  SOURCE_NOT_FOUND: "任务的源文件已不存在，请重新提交。",
+  SOURCE_CHECKSUM_MISMATCH: "任务源文件校验不一致，请重新提交。",
+  SOURCE_RECOVERY_FAILED: "任务源文件恢复失败，请重新提交。",
+  UPLOAD_NOT_FOUND: "已上传的 PDF 不存在或已过期，请重新选择文件。",
+  UPLOAD_EXPIRED: "已上传的 PDF 已过期，请重新选择文件。",
+  UPLOAD_IN_PROGRESS: "同一文件正在上传，请等待完成。",
+  UPLOAD_IN_USE: "该上传正被任务使用，暂时不能删除。",
+  ARTIFACT_NOT_FOUND: "产物不存在或已过期。",
+  ARTIFACT_EXPIRED: "产物已过期，请重新提交翻译。",
+  ARTIFACT_NOT_READY: "产物尚未生成完成。",
+  TASK_NOT_FOUND: "任务不存在或已被删除。",
+  TASK_IN_USE: "任务正在处理中，暂时不能删除。",
+  TASK_CANCELLED: "任务已取消。",
+  AUTHENTICATION_REQUIRED: "需要 Services 客户端令牌，请重新连接。",
+  INVALID_CLIENT_TOKEN: "Services 客户端令牌无效，请检查后重新连接。",
+  INVALID_PROVIDER_URL: "模型服务地址无效，请检查后重试。",
+  PROVIDER_URL_NOT_ALLOWED: "模型服务地址不被 Services 允许，请检查地址。",
+  PROVIDER_URL_UNAVAILABLE: "模型服务地址无法解析或连接，请检查地址。",
+  RATE_LIMITED: "请求过于频繁，请稍后再试。",
+  IDEMPOTENCY_KEY_REUSED: "同一请求标识已被用于不同请求，请重新提交。",
+  UNSUPPORTED_MEDIA_TYPE: "服务不支持这种请求格式。",
+  INVALID_REQUEST: "请求内容无效，请检查后重试。",
+  INTERNAL_ERROR: "Services 内部错误，请稍后重试。",
 };
 
 function serviceErrorText(code, message) {
@@ -246,6 +279,11 @@ export function createTranslation({ store } = {}) {
   const taskList = $("#translation-tasks");
   const taskSection = $("#translation-tasks-section");
   let activePaper = null;
+  // The source the user came for: opening from a paper with a PDF means the
+  // paper source, even though it stays disabled until a service with the
+  // same data version connects. Remember the intent so connecting applies
+  // it instead of leaving the upload source selected.
+  let paperSourceWanted = false;
   let readerPaper = null;
   let serviceBase = "";
   let serviceToken = "";
@@ -506,12 +544,20 @@ export function createTranslation({ store } = {}) {
     }));
   }
 
+  function applySourceSelection() {
+    const paper = $("#translation-source-paper");
+    paper.checked = paperSourceWanted && !paper.disabled;
+    $("#translation-source-upload").checked = !paper.checked;
+    $("#translation-file").disabled = !pdfAvailable() || paper.checked;
+  }
+
   function paperSourceMessage() {
     const radio = $("#translation-source-paper");
     const message = $("#translation-paper-source");
     if (!activePaper) {
       radio.disabled = true;
       message.textContent = "请先在论文阅读器中打开一篇论文，或选择上传 PDF。";
+      applySourceSelection();
       return;
     }
     const hasPdf = Boolean(activePaper.pdf_url);
@@ -521,8 +567,10 @@ export function createTranslation({ store } = {}) {
     radio.disabled = !hasPdf || !sameData || !pdfAvailable();
     if (!pdfAvailable()) message.textContent = "PDF 翻译当前不可用；标题与摘要翻译可在论文阅读页使用。";
     else if (!hasPdf) message.textContent = "此论文没有可用的 PDF 下载地址，请上传已取得的 PDF。";
+    else if (!connected) message.textContent = "连接 Services 后将下载当前论文的 PDF 原文。";
     else if (!sameData) message.textContent = "前端与 Services 的论文数据版本不同。可上传 PDF 继续，或先更新 Services 数据 pin。";
     else message.textContent = "将下载当前论文的 PDF 原文。";
+    applySourceSelection();
   }
 
   // Capabilities are granular: a service whose PDF engine is down still
@@ -553,14 +601,12 @@ export function createTranslation({ store } = {}) {
       return;
     }
     activePaper = nextPaper;
+    paperSourceWanted = Boolean(activePaper?.pdf_url);
     context.textContent = activePaper
       ? [cleanLatex(activePaper.title), activePaper.venue, activePaper.year].filter(Boolean).join(" · ")
       : "上传 PDF 或从当前论文开始";
-    paperSourceMessage();
-    $("#translation-source-paper").checked = Boolean(activePaper?.pdf_url && !$("#translation-source-paper").disabled);
-    $("#translation-source-upload").checked = !$("#translation-source-paper").checked;
     $("#translation-source-upload").disabled = false;
-    $("#translation-file").disabled = !$("#translation-source-upload").checked;
+    paperSourceMessage();
     applyPdfAvailability();
     $("#translation-task-error").hidden = true;
     $("#translation-page-fields").hidden = !$("#translation-page-range").checked;
@@ -1307,9 +1353,11 @@ export function createTranslation({ store } = {}) {
   });
 
   $("#translation-source-paper").addEventListener("change", () => {
+    paperSourceWanted = $("#translation-source-paper").checked;
     $("#translation-file").disabled = !pdfAvailable() || $("#translation-source-paper").checked;
   });
   $("#translation-source-upload").addEventListener("change", () => {
+    paperSourceWanted = !$("#translation-source-upload").checked;
     $("#translation-file").disabled = !pdfAvailable() || !$("#translation-source-upload").checked;
   });
   $("#translation-page-range").addEventListener("change", (event) => {
