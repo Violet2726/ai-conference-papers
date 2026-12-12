@@ -893,3 +893,47 @@ def check_saved_searches_in_rail(browser, url):
     expect(page.locator("#rail-saved")).to_be_hidden()
     context.close()
     print("PASS saved searches live in the rail, restore, delete, hide on narrow")
+
+def check_paper_notes(browser, url):
+    context = fixture_context(browser, viewport={"width": 1280, "height": 900})
+    route_fixture(context)
+    page = context.new_page()
+    page.goto(url + "?scope=neurips%2F2026")
+    page.wait_for_function("() => !batch && loaded.has('neurips/2026') && lastPage.total > 0")
+    ids = page.locator("#results .card").evaluate_all("(rows) => rows.map(row => row.dataset.id)")
+    # Write a note in the reader; closing flushes the autosave.
+    page.locator(f"#results .card[data-id='{ids[0]}'] [data-detail]").click()
+    page.wait_for_function("() => document.querySelector('#paper-title')?.textContent !== '正在打开论文…'")
+    page.locator("#reader-note-text").fill("与错误一致性相关，weak eval")
+    page.keyboard.press("Escape")
+    expect(page.locator("#modal")).to_be_hidden()
+    card = page.locator(f"#results .card[data-id='{ids[0]}']")
+    expect(card.locator(".note-mark")).to_have_text("笔记")
+    assert "错误一致性" in card.locator(".card-note").inner_text()
+    stored = page.evaluate("() => JSON.parse(localStorage.getItem('acp-notes-v1'))")
+    assert stored[ids[0]]["text"] == "与错误一致性相关，weak eval", stored
+    # The note text itself is searchable, in Chinese and English.
+    page.locator("#top-search").fill("错误一致性")
+    page.keyboard.press("Enter")
+    page.wait_for_function("() => lastPage.total === 1")
+    assert page.locator("#results .card").first.get_attribute("data-id") == ids[0]
+    # Noted-only narrows an empty query to the noted paper and rides the URL.
+    page.locator("#top-search").fill("")
+    page.keyboard.press("Enter")
+    page.wait_for_function("() => lastPage.total > 1")
+    page.locator("#f-noted").check()
+    page.wait_for_function("() => lastPage.total === 1")
+    assert "noted=1" in page.url
+    page.locator("#f-noted").uncheck()
+    page.wait_for_function("() => lastPage.total > 1")
+    # Blanking the note deletes it and unmarks the card.
+    page.locator(f"#results .card[data-id='{ids[0]}'] [data-detail]").click()
+    page.wait_for_function("() => document.querySelector('#paper-title')?.textContent !== '正在打开论文…'")
+    assert page.locator("#reader-note-text").input_value() == "与错误一致性相关，weak eval"
+    page.locator("#reader-note-text").fill("")
+    page.keyboard.press("Escape")
+    expect(page.locator("#modal")).to_be_hidden()
+    assert page.locator(f"#results .card[data-id='{ids[0]}'] .note-mark").count() == 0
+    assert page.evaluate("() => JSON.parse(localStorage.getItem('acp-notes-v1'))") == {}
+    context.close()
+    print("PASS paper notes write, mark, search, filter, delete")

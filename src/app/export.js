@@ -38,6 +38,8 @@ export function createExporter({
   corpusFilters,
   getSummaryTranslation,
   getTranslationCount,
+  getNote,
+  getNoteCount,
 }) {
   let selection = null;
   let activeTask = null;
@@ -74,13 +76,14 @@ export function createExporter({
     };
   }
 
-  // Cached title/abstract translations are the researcher's own working
-  // content, so the note and data formats (Markdown, CSV, JSON) carry
-  // them in clearly named fields. BibTeX and RIS stay exactly the
-  // published record — a citation must never silently absorb a machine
-  // translation. Translations arrive digest-verified from the caller;
-  // papers without one export exactly as before.
-  function formatPapers(papers, kind, provenance = null, translations = new Map()) {
+  // Cached title/abstract translations and personal notes are the
+  // researcher's own working content, so the note and data formats
+  // (Markdown, CSV, JSON) carry them in clearly named fields. BibTeX and
+  // RIS stay exactly the published record — a citation must never
+  // silently absorb a machine translation or a private judgment.
+  // Translations arrive digest-verified from the caller; papers without
+  // either export exactly as before.
+  function formatPapers(papers, kind, provenance = null, translations = new Map(), notes = new Map()) {
     switch (kind) {
       case "bib": return papers.map(bibtex).join("\n\n");
       case "ris": return papers.map(ris).join("\n");
@@ -91,6 +94,7 @@ export function createExporter({
         return [`## ${paper.title}`, "", `- ${meta.join(" · ")}`, `- 作者：${paper.authors.join(", ")}`,
           ...(translation?.title ? [`- 中文标题：${translation.title}`] : []),
           ...sources.map((source) => "- " + source), "",
+          ...(notes.get(paper.id) ? ["**我的笔记**", "", notes.get(paper.id), ""] : []),
           ...(translation?.abstract ? ["**中文摘要**", "", translation.abstract, "", "**原文摘要**", ""] : []),
           paper.abstract || "", ""].join("\n");
       }).join("\n");
@@ -103,14 +107,18 @@ export function createExporter({
         // so the schema is stable across exports.
         const rows = papers.map((paper) => [...columns.map((field) => csvCell(field === "authors" ? paper.authors.join("; ") : paper[field])),
           csvCell(translations.get(paper.id)?.title || ""), csvCell(translations.get(paper.id)?.abstract || ""),
+          csvCell(notes.get(paper.id) || ""),
           ...(provenance ? [csvCell(provenance.exportedAt), csvCell(provenance.indexRevision ?? ""), csvCell(provenance.queryUrl)] : [])].join(","));
         return rows.join("\n");
       }
       default: return papers.map((paper) => {
         const translation = translations.get(paper.id);
-        return JSON.stringify(translation?.title || translation?.abstract
-          ? { ...paper, title_zh: translation.title || "", abstract_zh: translation.abstract || "" }
-          : paper);
+        const note = notes.get(paper.id);
+        if (!translation?.title && !translation?.abstract && !note) return JSON.stringify(paper);
+        return JSON.stringify({ ...paper,
+          ...(translation?.title || translation?.abstract
+            ? { title_zh: translation.title || "", abstract_zh: translation.abstract || "" } : {}),
+          ...(note ? { note } : {}) });
       }).join(",\n");
     }
   }
@@ -153,7 +161,7 @@ export function createExporter({
       isList, papers, count, scopeLabel, sortLabel,
       // Export the search as shown: the read set frozen with it, so
       // papers read since do not shrink the export below its stated count.
-      filters: search ? corpusFilters(search.filters, search.readIds, search.translations) : null,
+      filters: search ? corpusFilters(search.filters, search.readIds, search.translations, search.notes) : null,
       keys: search ? [...search.keys] : [],
       scopeKeys,
     };
@@ -173,7 +181,9 @@ export function createExporter({
     const filterLabel = listFilter ? `仅含阅读清单中${listFilter}的论文。` : "";
     const translationNote = getTranslationCount?.()
       ? "Markdown、CSV 与 JSON 会带上本机已缓存的中文标题与摘要（如有）；BibTeX 与 RIS 保持原文。" : "";
-    $("#export-description").textContent = `导出 ${Number(count).toLocaleString("en-US")} 篇论文。${filterLabel}${scopeLabel}排序：${sortLabel}。${indexNote}${translationNote}`;
+    const personalNote = getNoteCount?.()
+      ? "Markdown、CSV 与 JSON 会带上你的论文笔记（如有）；BibTeX 与 RIS 不带笔记。" : "";
+    $("#export-description").textContent = `导出 ${Number(count).toLocaleString("en-US")} 篇论文。${filterLabel}${scopeLabel}排序：${sortLabel}。${indexNote}${translationNote}${personalNote}`;
     openDialog($("#export-dialog"));
   }
 
@@ -221,7 +231,7 @@ export function createExporter({
       const parts = [];
       parts.push(provenanceHeader(kind, provenance));
       if (kind === "json") parts.push("[\n");
-      if (kind === "csv") parts.push("id,venue,year,title,authors,track,topic,presentation,url,pdf_url,doi,openreview_id,abstract,title_zh,abstract_zh,exported_at,index_revision,query_url\n");
+      if (kind === "csv") parts.push("id,venue,year,title,authors,track,topic,presentation,url,pdf_url,doi,openreview_id,abstract,title_zh,abstract_zh,note,exported_at,index_revision,query_url\n");
       const separator = kind === "json" ? ",\n" : kind === "bib" ? "\n\n" : "\n";
       for (let offset = 0; offset < count; offset += 500) {
         if (!$("#export-dialog").open || fixedSelection !== selection) return;
@@ -236,7 +246,10 @@ export function createExporter({
           }))).filter(([, translation]) => translation?.title || translation?.abstract));
           if (!isCurrent()) return;
         }
-        parts.push(formatPapers(papers, kind, provenance, translations));
+        const notes = ["md", "csv", "json"].includes(kind) && getNote && getNoteCount?.()
+          ? new Map(papers.map((paper) => [paper.id, getNote(paper.id)]).filter(([, note]) => note))
+          : new Map();
+        parts.push(formatPapers(papers, kind, provenance, translations, notes));
         $("#export-description").textContent = `正在准备 ${Number(Math.min(offset + papers.length, count)).toLocaleString("en-US")} / ${Number(count).toLocaleString("en-US")} 篇论文…`;
         await new Promise((resolve) => setTimeout(resolve, 0));
       }

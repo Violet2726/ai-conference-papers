@@ -18,8 +18,8 @@ for (const key of Object.keys(facetSets)) {
 }
 let staged = null, sidebarCollapsed = false, drawerVersion = 0, drawerTimer;
 let searchFacets = null, drawerFacets = null;
-const emptyFilters = () => Object.fromEntries([...filterKeys.map((key) => [key, ""]), ["any", false], ["unread", false], ["translated", false]]);
-const takeFilters = () => Object.fromEntries([...filterKeys, "any", "unread", "translated"].map((key) => [key, state[key]]));
+const emptyFilters = () => Object.fromEntries([...filterKeys.map((key) => [key, ""]), ["any", false], ["unread", false], ["translated", false], ["noted", false]]);
+const takeFilters = () => Object.fromEntries([...filterKeys, "any", "unread", "translated", "noted"].map((key) => [key, state[key]]));
 const effectiveFilters = () => staged || state;
 // The option set and its order describe the loaded scope — stable while
 // typing, so options never jump under the pointer — while the numbers
@@ -130,6 +130,7 @@ function syncFilterControls() {
   $("#f-any").checked = current.any;
   $("#f-unread").checked = current.unread;
   $("#f-translated").checked = current.translated;
+  $("#f-noted").checked = current.noted;
   $("#f-sort").value = state.sort;
   $("#f-per").value = state.per;
   syncFacetGroups();
@@ -159,6 +160,7 @@ $("#f-author").addEventListener("compositionend", (event) => {
 $("#f-any").onchange = (event) => updateFilter("any", event.target.checked);
 $("#f-unread").onchange = (event) => updateFilter("unread", event.target.checked);
 $("#f-translated").onchange = (event) => updateFilter("translated", event.target.checked);
+$("#f-noted").onchange = (event) => updateFilter("noted", event.target.checked);
 $("#clear-filters-btn").onclick = clearFilters;
 $("#drawer-clear").onclick = clearFilters;
 
@@ -173,7 +175,7 @@ function scheduleDrawerCount() {
   $("#drawer-apply").textContent = "查看结果";
   drawerTimer = setTimeout(async () => {
     try {
-      const { count, facets } = await corpus("count", { filters: getSearch().corpusFilters({ ...getSearch().queryState(), ...staged }, state.unread && staged.unread ? getSearch().successfulSearch?.readIds : undefined, state.translated && staged.translated ? getSearch().successfulSearch?.translations : undefined), keys: catalog.searchKeys() });
+      const { count, facets } = await corpus("count", { filters: getSearch().corpusFilters({ ...getSearch().queryState(), ...staged }, state.unread && staged.unread ? getSearch().successfulSearch?.readIds : undefined, state.translated && staged.translated ? getSearch().successfulSearch?.translations : undefined, state.noted && staged.noted ? getSearch().successfulSearch?.notes : undefined), keys: catalog.searchKeys() });
       if (version === drawerVersion && staged) {
         $("#drawer-apply").textContent = `查看 ${fmt(count)} 篇结果`;
         drawerFacets = facets;

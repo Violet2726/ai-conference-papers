@@ -198,6 +198,7 @@ function initialState() {
   state.any = params.get("any") === "1";
   state.unread = params.get("unread") === "1";
   state.translated = params.get("translated") === "1";
+  state.noted = params.get("noted") === "1";
   state.sort = sortOptions.includes(params.get("sort")) ? params.get("sort") : "relevance";
   state.page = Math.max(1, Number.parseInt(params.get("page"), 10) || 1);
   state.per = params.get("per") === "50" ? 50 : 20;
@@ -404,6 +405,7 @@ search = createSearch({
   applyFacetCounts: (facets) => filtersUI.applyFacetCounts(facets),
   openPaper: (id) => paperViews?.open(id, { from: navigation.view }),
   getSummaryTranslations: () => translation?.summaryTranslations() || [],
+  getNotes: () => notes.snapshot(),
 });
 // One persisted abstract-language choice, shared by the reader and the
 // comparison so the two reading surfaces never disagree.
@@ -425,6 +427,8 @@ const exporter = createExporter({
   corpusFilters: search.corpusFilters,
   getSummaryTranslation: (...args) => translation?.getSummaryTranslation(...args) ?? Promise.resolve(null),
   getTranslationCount: () => translation?.summaryCacheCount() || 0,
+  getNote: (id) => notes.get(id),
+  getNoteCount: () => notes.count(),
 });
 const comparison = createComparison({
   getView: () => navigation.view,
@@ -433,6 +437,7 @@ const comparison = createComparison({
   getSummaryTranslation: (...args) => translation?.getSummaryTranslation(...args) ?? Promise.resolve(null),
   getAbstractLang,
   setAbstractLang,
+  getNote: (id) => notes.get(id),
 });
 paperViews = createPaperViews({
   corpus,

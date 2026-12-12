@@ -8,7 +8,7 @@ const FIELDS = Object.freeze([
   ["报告形式", "presentation"], ["研究方向", "topic"], ["作者", "authors"],
 ]);
 
-export function createComparison({ getView, onChange, openReader, getSummaryTranslation, getAbstractLang, setAbstractLang }) {
+export function createComparison({ getView, onChange, openReader, getSummaryTranslation, getAbstractLang, setAbstractLang, getNote }) {
   const selected = new Map();
   const expandedAbstracts = new Set();
   // Digest-verified cached translations, filled as they resolve. The
@@ -95,6 +95,7 @@ export function createComparison({ getView, onChange, openReader, getSummaryTran
           ? `<div id="compare-abstract-${esc(paper.id)}" class="compare-abstract${opened ? " expanded" : ""}" data-paper-id="${esc(paper.id)}">${abstractBlocks(paper, opened)}</div><button class="text-btn compare-abstract-toggle" type="button" data-paper-id="${esc(paper.id)}" aria-expanded="${opened}" aria-controls="compare-abstract-${esc(paper.id)}">${opened ? "收起" : "展开全文"}${icon("down", true)}</button>`
           : '<span class="muted">未提供</span>'}</td>`;
       }).join("")}</tr></tbody>
+      ${papers.some((paper) => getNote?.(paper.id)) ? `<tbody>${renderCells("我的笔记", papers.map((paper) => getNote?.(paper.id) ? esc(getNote(paper.id)).replace(/\n/g, "<br>") : ""))}</tbody>` : ""}
       <tbody>${renderCells("原文链接", papers.map((paper) => sourceLinks(paper).map(([label, href]) => externalLink(label, href)).join("")))}</tbody></table>
       <div class="compare-mobile">
         <section class="compare-mobile-field compare-mobile-papers"><h3>摘要</h3>${papers.map((paper, index) => {
@@ -107,6 +108,7 @@ export function createComparison({ getView, onChange, openReader, getSummaryTran
           if (same && !showIdentical) return "";
           return `<section class="compare-mobile-field"><h3>${label}</h3>${papers.map((paper, index) => `<div><strong>论文 ${index + 1}</strong><p>${esc(displayCategoryValue(values(paper, field))) || "未提供"}</p></div>`).join("")}</section>`;
         }).join("")}
+        ${papers.some((paper) => getNote?.(paper.id)) ? `<section class="compare-mobile-field"><h3>我的笔记</h3>${papers.map((paper, index) => `<div><strong>论文 ${index + 1}</strong><p>${getNote?.(paper.id) ? esc(getNote(paper.id)).replace(/\n/g, "<br>") : "未提供"}</p></div>`).join("")}</section>` : ""}
         <section class="compare-mobile-field"><h3>原文链接</h3>${papers.map((paper, index) => `<div><strong>论文 ${index + 1}</strong><p>${sourceLinks(paper).map(([label, href]) => externalLink(label, href)).join("") || "未提供"}</p></div>`).join("")}</section>
       </div>`;
     const shortLabels = papers.map((paper, index) => {
@@ -247,6 +249,9 @@ export function createComparison({ getView, onChange, openReader, getSummaryTran
     rows.push(["摘要首句", ...papers.map((paper) => (paper.abstract || "").split(/(?<=[.!?])\s/)[0])]);
     if (papers.some((paper) => resolved.get(paper.id)?.abstract)) {
       rows.push(["中文摘要", ...papers.map((paper) => resolved.get(paper.id)?.abstract || "")]);
+    }
+    if (papers.some((paper) => getNote?.(paper.id))) {
+      rows.push(["我的笔记", ...papers.map((paper) => getNote?.(paper.id) || "")]);
     }
     for (const [label, field] of [["完整摘要", "abstract"], ["论文 ID", "id"], ["论文主页", "url"], ["PDF", "pdf_url"], ["DOI", "doi"], ["OpenReview ID", "openreview_id"]]) {
       rows.push([label, ...papers.map((paper) => values(paper, field))]);

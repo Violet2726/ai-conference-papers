@@ -395,7 +395,7 @@ async function refreshReader() {
   try {
     const adjacent = readerFrom === "list" ? getLibrary().visiblePapers().map((paper) => paper.id)
       : readerFrom === "comparison" ? comparison.ids() : null;
-    result = await corpus("detail", { id, filters: corpusFilters(readerSearch?.filters || queryState(), readerSearch?.readIds, readerSearch?.translations), keys: readerSearch?.keys || searchKeys(), adjacent, savedPaper: readerSeed || getLibrary().get(id) });
+    result = await corpus("detail", { id, filters: corpusFilters(readerSearch?.filters || queryState(), readerSearch?.readIds, readerSearch?.translations, readerSearch?.notes), keys: readerSearch?.keys || searchKeys(), adjacent, savedPaper: readerSeed || getLibrary().get(id) });
   } catch (error) {
     if (version !== readerVersion) return;
     showMissingReader(id, error.message);

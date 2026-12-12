@@ -240,8 +240,22 @@ export function scorePaper(record, parts, any) {
 // mixed query ("频率感知 diffusion") requires both sides. The translation
 // travels with the search capture like the read-id set; the corpus itself
 // stores nothing about it.
-export function scoreTranslatedPaper(record, parts, any, translation) {
+export const NOTE_WEIGHT = 4;
+export function scoreTranslatedPaper(record, parts, any, translation, noteText = "") {
   const scores = partScores(record, parts);
+  // A personal note is searchable in both languages: the researcher's own
+  // words for a paper ("与 κ 框架相关", "weak eval") find it again even when
+  // neither the English record nor a translation contains them. Substring
+  // matching, like the translation, because notes mix CJK and English
+  // freely; weighted below a title match, above a topic match.
+  if (noteText) {
+    const note = String(noteText).normalize("NFKC").toLowerCase();
+    for (let i = 0; i < parts.length; i++) {
+      const part = parts[i];
+      const texts = part.phrase ? [part.words.join(" "), part.words.join("")] : [part.text];
+      if (texts.some((text) => text && note.includes(text))) scores[i] += NOTE_WEIGHT;
+    }
+  }
   if (translation) {
     const title = String(translation.title || "").normalize("NFKC").toLowerCase();
     const abstract = String(translation.abstract || "").normalize("NFKC").toLowerCase();
@@ -295,6 +309,11 @@ export function createCorpus() {
     const translations = Array.isArray(filters.translations)
       ? new Map(filters.translations.filter((item) => item && typeof item.id === "string").map((item) => [item.id, item]))
       : null;
+    // Personal notes are the same kind of local state again: ids with
+    // their text, for the noted-only filter and note-text matching.
+    const notes = Array.isArray(filters.notes)
+      ? new Map(filters.notes.filter((item) => item && typeof item.id === "string").map((item) => [item.id, item.text || ""]))
+      : null;
     const scope = keys ? new Set(keys) : null;
     const rows = [];
     for (const record of papers.values()) {
@@ -314,8 +333,9 @@ export function createCorpus() {
       if (identity && !matchesIdentifier(paper, identity)) continue;
       if (read && !identity && read.has(paper.id)) continue;
       if (filters.translated && !identity && !translations?.has(paper.id)) continue;
+      if (filters.noted && !identity && !notes?.has(paper.id)) continue;
       const score = identity ? 1000000 : parts.length
-        ? scoreTranslatedPaper(record, parts, filters.any, translations?.get(paper.id))
+        ? scoreTranslatedPaper(record, parts, filters.any, translations?.get(paper.id), notes?.get(paper.id) || "")
         : 0;
       if (score < 0) continue;
       for (const field of FACET_KEYS) {
