@@ -692,6 +692,39 @@ def check_recently_viewed_papers(browser, url):
     context.close()
     print("PASS recently viewed papers recorded, reopened, removed, cleared")
 
+def check_read_state_marks(browser, url):
+    context = fixture_context(browser, viewport={"width": 1280, "height": 900})
+    route_fixture(context)
+    page = context.new_page()
+    page.goto(url + "?scope=neurips%2F2026")
+    page.wait_for_function("() => !batch && loaded.has('neurips/2026') && lastPage.total > 0")
+    ids = page.locator("#results .card").evaluate_all("(rows) => rows.map(row => row.dataset.id)")
+    assert page.locator("#results .card.read").count() == 0
+    # Opening a paper marks its card read in place, no re-search needed.
+    page.locator(f"#results .card[data-id='{ids[0]}'] [data-detail]").click()
+    page.wait_for_function("() => document.querySelector('#paper-title')?.textContent !== '正在打开论文…'")
+    page.keyboard.press("Escape")
+    expect(page.locator("#modal")).to_be_hidden()
+    card = page.locator(f"#results .card[data-id='{ids[0]}']")
+    expect(card).to_have_class("card read")
+    expect(card.locator(".read-mark")).to_have_text("已读")
+    assert page.locator(f"#results .card[data-id='{ids[1]}'].read").count() == 0
+    assert page.evaluate("() => JSON.parse(localStorage.getItem('acp-read-v1'))") == [ids[0]]
+    # The mark survives reload and a fresh search render.
+    page.reload()
+    page.wait_for_function("() => !batch && loaded.has('neurips/2026') && lastPage.total > 0")
+    expect(page.locator(f"#results .card[data-id='{ids[0]}'] .read-mark")).to_have_text("已读")
+    # Clearing recent records in settings also clears read marks.
+    page.locator("#settings-btn").click()
+    page.locator("#settings-clear-recent").click()
+    page.keyboard.press("Escape")
+    assert page.evaluate("() => JSON.parse(localStorage.getItem('acp-read-v1'))") == []
+    page.reload()
+    page.wait_for_function("() => !batch && loaded.has('neurips/2026') && lastPage.total > 0")
+    assert page.locator("#results .card.read").count() == 0
+    context.close()
+    print("PASS read papers marked in place, persisted, cleared with recents")
+
 def check_compact_results_view(browser, url):
     context = fixture_context(browser, viewport={"width": 1280, "height": 900})
     route_fixture(context)

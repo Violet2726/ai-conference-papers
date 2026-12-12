@@ -384,10 +384,37 @@ const viewedPapers = () => readArray(keys.viewed, (entry) => entry && typeof ent
   .map(({ id, title, venue, year }) => ({ id, title, venue: typeof venue === "string" ? venue : "", year: Number.isFinite(year) ? year : "" }));
 function recordViewed(paper) {
   if (!paper?.id || typeof paper.title !== "string") return;
+  markRead(paper.id);
   const entry = { id: paper.id, title: paper.title, venue: paper.venue || "", year: paper.year ?? "" };
   const current = viewedPapers();
   if (JSON.stringify(current[0]) === JSON.stringify(entry)) return;
   writeArray(keys.viewed, [entry, ...current.filter((item) => item.id !== entry.id)].slice(0, VIEWED_LIMIT));
+}
+// Read state: which papers have been opened in the reader, so triaging a
+// long result list does not re-judge papers already read. The recently
+// viewed list above is a way back (12 entries); read state is a scanning
+// aid and keeps far more ids, newest first, evicting the least recent.
+// Papers viewed before this key existed count as read via the viewed
+// list; clearing that list does not unread them, but the settings
+// clear-all removes both.
+const READ_LIMIT = 1000;
+let readIds = null;
+function loadReadIds() {
+  if (readIds) return readIds;
+  readIds = readArray(keys.read, (entry) => typeof entry === "string" && entry);
+  for (const item of viewedPapers()) if (!readIds.includes(item.id)) readIds.push(item.id);
+  return readIds;
+}
+const isRead = (id) => loadReadIds().includes(id);
+function markRead(id) {
+  const current = loadReadIds();
+  if (current[0] === id) return;
+  readIds = [id, ...current.filter((item) => item !== id)].slice(0, READ_LIMIT);
+  writeArray(keys.read, readIds);
+}
+function clearRead() {
+  readIds = [];
+  return writeArray(keys.read, []);
 }
 function snapshot() {
   // The record is of the search as shown. When the current query already
@@ -667,6 +694,9 @@ document.addEventListener("pointerdown", (event) => {
     savedSearches,
     viewedPapers,
     recordViewed,
+    isRead,
+    clearRead,
+    get readCount() { return loadReadIds().length; },
     snapshot,
     addRecent,
     describeSearch,

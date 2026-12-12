@@ -54,7 +54,7 @@ export function createPaperViews({
   retryFailedLoads, startBatch, loadManifest, shardLabel, shardForId,
   getReaderFocus, setReaderFocus,
   getReaderPosition, setReaderPosition,
-  getSummaryTranslation, recordViewed,
+  getSummaryTranslation, recordViewed, isRead,
 }) {
   let rowNumber = 0;
   const readerUiState = new Map();
@@ -98,6 +98,16 @@ const CARD_CONTROL_SELECTOR = ".paper-title a, .author-link, .abstract-toggle, .
 function cardControls(card) {
   return $$(CARD_CONTROL_SELECTOR, card);
 }
+function paintRead(card) {
+  card.classList.add("read");
+  const meta = $(".paper-meta", card);
+  if (meta && !$(".read-mark", meta)) {
+    const mark = document.createElement("span");
+    mark.className = "read-mark";
+    mark.textContent = "已读";
+    meta.prepend(mark);
+  }
+}
 function paperCard(paper, q) {
   const card = document.createElement("article");
   card.className = "card";
@@ -122,6 +132,7 @@ function paperCard(paper, q) {
         </details>
       </div>
     </div>`;
+  if (isRead(paper.id)) paintRead(card);
   if (paper.authors.length) $(".paper-title", card).after(authorLine(paper, 5));
   $("[data-detail]", card).onclick = (event) => {
     if (!plainClick(event)) return;
@@ -410,6 +421,9 @@ function renderSummaryTranslation(paper, translation) {
 
 function renderReader({ paper, position, length, previous, next, related }, { focusTitle = true } = {}) {
   recordViewed(paper);
+  // The card behind the dialog (and its reading-list twin) shows the read
+  // mark as soon as the reader closes, without waiting for a re-search.
+  for (const card of $$(".card").filter((element) => element.dataset.id === paper.id)) paintRead(card);
   updateReaderNavigation({ paper, position, length, previous, next });
   const body = $("#modal-body");
   const dialog = $("#modal");

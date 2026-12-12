@@ -510,6 +510,12 @@ summary::-webkit-details-marker { display: none; }
 .card:focus-within .paper-title a:focus-visible { color: var(--accent); }
 .paper-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1) var(--s3); color: var(--muted); font-size: var(--sm); margin-top: var(--s2); overflow-wrap: anywhere; }
 .venue-tag { font-weight: 700; color: var(--secondary); font-variant-numeric: tabular-nums; }
+/* Read papers recede while scanning: the title takes the muted rung
+   (like a visited link) and the meta line names the state, so the mark
+   does not rely on color alone. Hover/focus still accent. */
+.card.read .paper-title a { color: var(--muted); }
+.card.read .paper-title a:hover, .card.read:focus-within .paper-title a:focus-visible { color: var(--accent); }
+.read-mark { font-weight: 700; color: var(--accent); }
 .authors { color: var(--secondary); margin-top: .25rem; max-width: 92ch; overflow-wrap: anywhere; }
 .author-link { border: 0; background: transparent; padding: 0; color: inherit; min-height: 1.5rem; max-width: 100%; overflow-wrap: anywhere; text-align: start; }
 .author-link:hover { color: var(--accent); }

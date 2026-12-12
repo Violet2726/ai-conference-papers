@@ -158,7 +158,7 @@ $("#restore-clear").onclick = () => {
 };
 $("#settings-clear-recent").onclick = () => {
   const cleared = writeArray(keys.recent, []);
-  if (writeArray(keys.viewed, []) && cleared) announce("已清除最近搜索与最近查看");
+  if (writeArray(keys.viewed, []) && search.clearRead() && cleared) announce("已清除最近搜索与最近查看");
   settingsStatus();
 };
 function settingsStatus() {
@@ -166,7 +166,7 @@ function settingsStatus() {
   const translationCount = translation?.summaryCacheCount() || 0;
   $("#remember-range").checked = rememberRange();
   $("#restore-clear").disabled = count === 0;
-  $("#settings-clear-recent").disabled = search.recentSearches().length === 0 && search.viewedPapers().length === 0;
+  $("#settings-clear-recent").disabled = search.recentSearches().length === 0 && search.viewedPapers().length === 0 && search.readCount === 0;
   $("#translation-cache-status").textContent = translationCount ? `已缓存 ${fmt(translationCount)} 篇论文的标题与摘要译文。` : "尚无本机摘要译文。";
   $("#settings-clear-translations").disabled = translationCount === 0;
   $("#restore-note").textContent = [count ? `已记住 ${fmt(count)} 个会议年份。` : "尚未记住任何会议年份。", localStore.problem].filter(Boolean).join(" ");
@@ -448,6 +448,7 @@ paperViews = createPaperViews({
   setReaderPosition: (id, scrollTop) => setLocal(keys.positions, updateReaderPositions(getLocal(keys.positions), id, scrollTop)),
   getSummaryTranslation: (...args) => translation?.getSummaryTranslation(...args) ?? Promise.resolve(null),
   recordViewed: (paper) => search.recordViewed(paper),
+  isRead: (id) => search.isRead(id),
 });
 translation = createTranslation({ store: localStore });
 // Register generic close handling after the reader's history-aware handler

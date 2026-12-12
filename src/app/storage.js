@@ -5,6 +5,7 @@ const KEYS = Object.freeze({
   recent: "acp-recent-v1",
   saved: "acp-saved-v1",
   viewed: "acp-viewed-v1",
+  read: "acp-read-v1",
   remember: "acp-remember-range-v1",
   manifest: "acp-manifest-v1",
   size: "acp-reader-size-v1",
