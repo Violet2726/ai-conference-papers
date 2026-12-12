@@ -318,20 +318,40 @@ function activateRange(entry, start = false, browse = false) {
   }
   if (expandedScope) updateScope();
 }
+// The edition the start panel would load: inferred from an exact paper id
+// or the venue/year filter when present, otherwise whatever the panel's
+// selects currently show (the latest edition by default).
+function startRangeEntry() {
+  let preferredYear;
+  const inferred = shardForId(state.q.trim());
+  if (inferred) {
+    $("#start-venue").value = inferred.venue;
+    preferredYear = inferred.year;
+  } else if (state.venue) {
+    const startVenue = $("#start-venue");
+    startVenue.value = manifestVenues.includes(state.venue) ? state.venue : manifestVenues[0];
+    preferredYear = state.year;
+  }
+  return selectRange($("#start-range"), preferredYear);
+}
+// An explicit search submission is the intent to search now, not a request
+// to be shown the load button: with nothing loaded yet, submitting loads
+// the start panel's edition (whose size and download cost the panel has
+// been disclosing) and the search runs when it arrives. Returns false
+// when there is nothing sensible to auto-load — no directory yet, a scope
+// already chosen, an unavailable filter — so the caller can fall back to
+// prompting for a range instead.
+function loadStartRange() {
+  if (!manifest || loaded.size || sharedKeys || scopedCount() || unavailableRangeFilter()) return false;
+  const entry = startRangeEntry();
+  if (!entry) return false;
+  activateRange(entry, true);
+  return true;
+}
 function rangePrompt(event) {
   const explicitManager = event?.currentTarget?.matches?.("[data-open-scope]");
   if (!explicitManager && manifest && !loaded.size && !sharedKeys && !scopedCount() && !unavailableRangeFilter()) {
-    let preferredYear;
-    const inferred = shardForId(state.q.trim());
-    if (inferred) {
-      $("#start-venue").value = inferred.venue;
-      preferredYear = inferred.year;
-    } else if (state.venue) {
-      const startVenue = $("#start-venue");
-      startVenue.value = manifestVenues.includes(state.venue) ? state.venue : manifestVenues[0];
-      preferredYear = state.year;
-    }
-    const entry = selectRange($("#start-range"), preferredYear);
+    startRangeEntry();
     renderLoadState();
     $("#start-load").focus({ preventScroll: true });
     return;
@@ -673,6 +693,7 @@ async function retryFailedLoads() {
     setOptions,
     selectRange,
     activateRange,
+    loadStartRange,
     rangePrompt,
     continueWithAvailableRange,
     renderScopeIntent,

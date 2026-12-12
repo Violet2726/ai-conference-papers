@@ -190,11 +190,9 @@ def check_ranking_identifiers_and_duplicate_shards(browser, url):
     page.wait_for_function("() => typeof window.manifest !== \"undefined\" && !window.manifestLoading")
     page.locator("#top-search").fill(identity[0])
     page.locator("#top-search").press("Enter")
+    page.wait_for_function("() => !batch && successfulSearch?.filters.q === 'icml-2025-idfixture' && lastPage.total === 1")
     expect(page.locator("#start-venue")).to_have_value("ICML")
     expect(page.locator("#start-year")).to_have_value("2025")
-    expect(page.locator("#start-description")).to_contain_text("ICML 2025")
-    page.locator("#start-load").click()
-    page.wait_for_function("() => !batch && successfulSearch?.filters.q === 'icml-2025-idfixture' && lastPage.total === 1")
     queries = [
         identity[0], identity[11], "https://doi.org/" + identity[11], identity[12],
         "https://openreview.net/forum?id=" + identity[12],

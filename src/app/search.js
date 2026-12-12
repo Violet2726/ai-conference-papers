@@ -644,14 +644,12 @@ function submitQuery(value) {
   selectQuery(state.q);
   closeHistory();
   setView("search", { focus: getView() !== "search" });
-  if (!catalog.loaded.size && !catalog.batch) {
-    const entry = catalog.selectRange($("#start-range"));
-    if (queryHasNoSearchTerms(state.q)) $("#start-description").textContent = "请输入可检索的文字或数字。";
-    else if (entry && state.q) $("#start-description").textContent = `将检索“${state.q}” · ${catalog.shardLabel(entry)} · ${fmt(entry.count)} 篇。`;
-  }
   requestSearch({ url });
   if (state.q.trim() && !queryHasNoSearchTerms(state.q)) addRecent();
-  if (state.q.trim() && !queryHasNoSearchTerms(state.q) && !catalog.scopedCount() && !catalog.batch) catalog.rangePrompt();
+  // Submitting with nothing loaded loads the start panel's edition and
+  // searches it on arrival; only when that is not possible (no directory
+  // yet, an unavailable filter) does the user get prompted for a range.
+  if (state.q.trim() && !queryHasNoSearchTerms(state.q) && !catalog.scopedCount() && !catalog.batch && !catalog.loadStartRange()) catalog.rangePrompt();
 }
 $("#search-form").onsubmit = (event) => {
   if (composing || event.isComposing) { event.preventDefault(); return; }

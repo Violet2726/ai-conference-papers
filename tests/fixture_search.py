@@ -14,12 +14,11 @@ def check_initial_query(browser, url):
             page.wait_for_function("() => state.q === 'multi-agent debate'")
             page.locator("#start-load").click()
         else:
+            # Submitting is the intent to search now: with nothing loaded,
+            # Enter loads the start panel's edition itself instead of
+            # parking focus on the load button for a second confirmation.
             page.locator("#top-search").press("Enter")
             expect(page.locator("#scope-dialog")).to_be_hidden()
-            expect(page.locator("#start-load")).to_be_focused()
-            expect(page.locator("#start-description")).to_contain_text("multi-agent debate")
-            expect(page.locator("#start-description")).to_contain_text("NeurIPS 2026")
-            page.locator("#start-load").click()
         page.wait_for_function("() => !batch && lastPage.q === 'multi-agent debate' && lastPage.total === 3")
         expect(page.locator("#result-count")).to_have_attribute("aria-label", "3 篇 · 1–3；当前页显示 1–3 篇")
         snapshots.append(page.evaluate("""() => ({
@@ -32,6 +31,24 @@ def check_initial_query(browser, url):
     assert snapshots[0]["scope"] == ["neurips/2026"]
     assert snapshots[0]["filters"]["venue"] == "" and snapshots[0]["filters"]["year"] == ""
     assert "scope=neurips%2F2026" in snapshots[0]["url"]
+
+    # The topic chips submit through the same path, and an exact paper id
+    # infers its edition: both load and search in one action.
+    for act, q, total in (
+        (lambda page: page.locator("#topics [data-q='diffusion']").click(), "diffusion", None),
+        (lambda page: (page.locator("#top-search").fill("neurips-2026-fixture0"),
+                       page.locator("#top-search").press("Enter")), "neurips-2026-fixture0", 1),
+    ):
+        context = fixture_context(browser, viewport={"width": 390, "height": 844})
+        route_fixture(context)
+        page = context.new_page()
+        page.goto(url)
+        expect(page.locator("#start-load")).to_be_enabled()
+        act(page)
+        page.wait_for_function(
+            f"() => !batch && lastPage.q === {q!r}" + (f" && lastPage.total === {total}" if total is not None else ""))
+        assert page.evaluate("[...(sharedKeys || [])]") == ["neurips/2026"]
+        context.close()
 
     context = fixture_context(browser, )
     route_fixture(context)
@@ -226,12 +243,14 @@ def check_identifier_cold_start(browser, url):
         expect(page.locator("#start-load")).to_be_enabled()
         page.locator("#top-search").fill(paper_id)
         if submit:
+            # Enter loads the inferred edition itself; no second click.
             page.locator("#top-search").press("Enter")
-        page.wait_for_function("() => state.q === 'iclr-2023-_i0-12XqVJZ'")
+        else:
+            page.wait_for_function("() => state.q === 'iclr-2023-_i0-12XqVJZ'")
+            page.locator("#start-load").click()
+        page.wait_for_function("() => !batch && lastPage.q === 'iclr-2023-_i0-12XqVJZ' && lastPage.total === 1")
         expect(page.locator("#start-venue")).to_have_value("ICLR")
         expect(page.locator("#start-year")).to_have_value("2023")
-        page.locator("#start-load").click()
-        page.wait_for_function("() => !batch && lastPage.q === 'iclr-2023-_i0-12XqVJZ' && lastPage.total === 1")
         snapshots.append(page.evaluate("() => ({q: state.q, scope: [...sharedKeys], ids: lastPage.papers.map(p => p.id), url: location.search})"))
         context.close()
     assert snapshots[0] == snapshots[1], snapshots
@@ -341,11 +360,9 @@ def check_paper_id_case(browser, url):
     expect(page.locator("#start-load")).to_be_enabled()
     page.locator("#top-search").fill("ICLR-2023-_i0-12XqVJZ")
     page.locator("#top-search").press("Enter")
-    page.wait_for_function("() => state.q === 'ICLR-2023-_i0-12XqVJZ'")
+    page.wait_for_function("() => !batch && lastPage.q === 'ICLR-2023-_i0-12XqVJZ' && lastPage.total === 1")
     expect(page.locator("#start-venue")).to_have_value("ICLR")
     expect(page.locator("#start-year")).to_have_value("2023")
-    page.locator("#start-load").click()
-    page.wait_for_function("() => !batch && lastPage.q === 'ICLR-2023-_i0-12XqVJZ' && lastPage.total === 1")
     assert page.locator("#results .card").count() == 1
     assert page.locator("#results .card").first.get_attribute("data-id") == paper_id
 
@@ -416,7 +433,6 @@ def check_fixture_search_and_paper_flow(browser, url):
     expect(page.locator("#start-load")).to_be_enabled()
     page.locator('[data-q="multi-agent debate"]').click()
     expect(page.locator("#scope-dialog")).to_be_hidden()
-    page.locator("#start-load").click()
     page.wait_for_function("() => lastPage.total === 3 && !batch")
     citations = page.evaluate("""() => ['neurips-2026-FEc497vZlM','neurips-2026-wkb5E1ietO'].map(id =>
       bibtex({id, venue:'NeurIPS', year:2026, title:'A $\\\\alpha$ Study', authors:['Müller','Li'],
