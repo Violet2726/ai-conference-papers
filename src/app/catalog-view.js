@@ -208,7 +208,7 @@ function updateScope() {
 function renderBrowse() {
   const matrix = new Map(catalog.entries.map((entry) => [`${entry.venue}/${entry.year}`, entry]));
   const max = catalog.entries.reduce((highest, entry) => Math.max(highest, entry.count), 1);
-  $("#matrix").innerHTML = `<table class="matrix-table"><thead><tr><th scope="col">会议</th>${catalog.years.map((year) => `<th scope="col">${year}</th>`).join("")}<th scope="col">总计</th></tr></thead><tbody>${catalog.venues.map((venue) => {
+  $("#matrix").innerHTML = `<table class="matrix-table"><thead><tr><th scope="col">会议</th>${catalog.years.map((year) => `<th scope="col">${year}</th>`).join("")}<th scope="col" class="matrix-total">总计</th></tr></thead><tbody>${catalog.venues.map((venue) => {
     let total = 0;
     const cells = catalog.years.map((year) => {
       const entry = matrix.get(`${venue}/${year}`);

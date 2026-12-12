@@ -886,8 +886,15 @@ summary::-webkit-details-marker { display: none; }
   .compare-mobile-field strong { display: block; max-width: 100%; overflow-wrap: anywhere; line-height: var(--leading-label); }
   .filter-dialog { width: 100%; }
   .dialog-content, .dialog-bar { padding-inline: var(--s4); }
-  .matrix-table { min-width: 28rem; }
+  /* Fit every edition on screen: the year cells are the actions, so the
+     non-actionable total column yields instead of pushing the latest
+     year off-screen behind horizontal scrolling. Totals remain in the
+     corpus statistics below and on wider screens. */
+  .matrix-table { min-width: 0; }
+  .matrix-table :is(th, td) { padding-inline: .2rem; }
   .matrix-table th:first-child { padding-inline: var(--s2); }
+  .matrix-cell { min-width: 0; padding-inline: .25rem; }
+  .matrix-total { display: none; }
 }
 @media (max-width: 24rem) {
   .workspace-nav { gap: .15rem; }
@@ -900,6 +907,9 @@ summary::-webkit-details-marker { display: none; }
   .inline-field { font-size: var(--xs); }
   .result-controls :is(.btn, select, .icon-btn) { font-size: var(--xs); }
   .pager .btn { padding-inline: var(--s1); }
+  .matrix-table { font-size: var(--xs); }
+  .matrix-table th:first-child { padding-inline: var(--s1); }
+  .matrix-cell .icon { margin-inline-start: 0; }
 }
 @media (pointer: coarse) {
   /* The pager buttons grow to the touch target here, so the reserved row

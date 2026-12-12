@@ -98,6 +98,19 @@ def check_matrix_scope_and_mobile_pagination(browser, url):
 
     page.locator(".workspace-nav [data-view='browse']").click()
     expect(page.locator("#browse-view")).to_be_visible()
+    # Every edition fits the 390px screen: no horizontal scrolling to
+    # reach the latest year, and the total column is the one that yields.
+    matrix_fit = page.evaluate("""() => {
+      const box = document.querySelector('#matrix');
+      const years = [...box.querySelectorAll('thead th:not(.matrix-total)')];
+      const total = box.querySelector('thead .matrix-total');
+      return {
+        scrolls: box.scrollWidth > box.clientWidth,
+        lastYearVisible: years.at(-1).getBoundingClientRect().right <= box.getBoundingClientRect().right + 1,
+        totalHidden: getComputedStyle(total).display === 'none',
+      };
+    }""")
+    assert matrix_fit == {"scrolls": False, "lastYearVisible": True, "totalHidden": True}, matrix_fit
     page.locator("#matrix [data-key='icml/2025']").click()
     page.wait_for_function("() => !batch && sharedKeys?.size === 1 && sharedKeys.has('icml/2025') && lastPage.total === 1")
     matrix_state = page.evaluate("[state.q, state.author, state.venue, state.year, state.track, state.topic, state.presentation, state.any, state.page, state.sort]")
