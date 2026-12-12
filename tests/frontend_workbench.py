@@ -16,12 +16,11 @@ def workbench(browser, url, supports_clipboard):
     assert not shard_requests
     page.keyboard.press("/")
     expect(page.locator("#top-search")).to_be_focused()
+    # Submitting is the load intent: the preselected edition loads and the
+    # search runs without a second confirmation click, and only that one
+    # edition's shard is fetched.
     submit(page, "diffusion")
     expect(page.locator("#scope-dialog")).to_be_hidden()
-    expect(page.locator("#start-load")).to_be_focused()
-    expect(page.locator("#start-description")).to_contain_text("diffusion")
-    assert not shard_requests
-    page.locator("#start-load").click()
     wait_rows(page)
     expect(page.locator("#scope-dialog")).to_be_hidden()
     assert len(shard_requests) == 1
