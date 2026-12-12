@@ -65,7 +65,7 @@
      rule (enforced by web/tests/design_tokens.test.mjs). The fixed steps
      are body-adjacent sizes; the four clamp tokens are the fluid display
      sizes, one per heading role. --reader-size is the reading body
-     (abstracts), raised to 1.25rem by the reader-size preference;
+     (abstracts);
      --code-size is relative (.88em) so inline code scales with its
      surrounding text. Values are the shipped sizes, not a redesign: body
      stays 15px, between the macOS 13pt chrome scale and the iOS 17pt
@@ -79,8 +79,8 @@
      size preference (Small 13px / Default 15px / Large 16px /
      Extra-large 18px body): every size token except --code-size
      multiplies by it, so text grows without touching layout spacing,
-     control heights or breakpoints; the reader-size preference still
-     stacks on top of it. */
+     control heights or breakpoints. It is the one size preference:
+     a separate abstract-size control duplicated it. */
   --font: -apple-system, BlinkMacSystemFont, system-ui, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", "Noto Sans CJK SC", sans-serif;
   /* --font-serif is the reader's serif alternative (Apple Books Themes &
      Settings offers a font choice; Georgia is one of its named reading
@@ -160,7 +160,6 @@
    blurred content. Values stay inside light-dark() so they compose with
    the explicit light/dark theme choice, not only with the system. */
 
-[data-reader-size="large"] { --reader-size: calc(1.25rem * var(--text-scale)); }
 /* Global text size: the attribute is only present for non-default sizes,
    so Default is the bare :root value above. */
 [data-text-size="small"] { --text-scale: calc(13 / 15); }

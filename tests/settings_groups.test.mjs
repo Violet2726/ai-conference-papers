@@ -2,11 +2,10 @@
 // (index.html, src/app.js, src/style.css). Run:
 // node tests/settings_groups.test.mjs (from the repo root; no browser)
 // Contract: settings are three groups in reading order -- 界面 (theme,
-// text size), 阅读 (abstract size, reader font, abstract
-// leading), 本机数据与隐私. Every preference is the same segmented radio
-// control; abstract size used to be the lone two-option <select> among
-// five segmented groups, and the reading controls were interleaved with
-// the interface ones with no grouping at all.
+// text size), 阅读 (reader font, abstract leading), 本机数据与隐私.
+// Every preference is the same segmented radio control. There is one
+// size preference (文字大小): a separate 摘要字号 control duplicated it,
+// since the abstract size already scales with the text scale.
 import { strict as assert } from "node:assert";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -45,31 +44,15 @@ function sectionOf(heading) {
 for (const name of ["theme", "text-size"]) {
   check(`${name} is in the 界面 group`, sectionOf("界面").includes(`name="${name}"`));
 }
-for (const name of ["reader-size", "reader-font", "reader-leading"]) {
+for (const name of ["reader-font", "reader-leading"]) {
   check(`${name} is in the 阅读 group`, sectionOf("阅读").includes(`name="${name}"`));
 }
 
-// --- abstract size is a segmented radio like every other preference ---------
-check("no select#reader-size remains", !body.includes('id="reader-size"'));
+// --- one size preference only ----------------------------------------------
+check("no 摘要字号 control remains", !body.includes("摘要字号") && !body.includes('name="reader-size"'));
 check("settings dialog has no <select> at all", !body.includes("<select"));
-const sizeFieldset = body.match(/<fieldset class="appearance"><legend>摘要字号<\/legend>[\s\S]*?<\/fieldset>/);
-check("settings has a 摘要字号 fieldset", sizeFieldset !== null);
-for (const value of ["normal", "large"]) {
-  check(`settings has reader-size radio ${value}`,
-    sizeFieldset !== null && sizeFieldset[0].includes(`name="reader-size" value="${value}"`),
-    sizeFieldset?.[0] ?? "fieldset not found");
-}
-check("settings labels are 标准/大字",
-  sizeFieldset !== null && /标准/.test(sizeFieldset[0]) && /大字/.test(sizeFieldset[0]),
-  sizeFieldset?.[0] ?? "fieldset not found");
-
-// --- wiring follows the other segmented preferences -------------------------
-check("applyAppearance syncs reader-size radios",
-  appJs.includes('$$("[name=reader-size]")') && appJs.includes("input.checked = input.value === size"));
-check("reader-size radios persist on change",
-  appJs.includes('for (const input of $$("[name=reader-size]")) input.onchange'));
-check("no stale #reader-size selector in app.js", !appJs.includes('"#reader-size"'));
-check("no stale .reader-size select rule in style.css", !css.includes(".reader-size select"));
+check("no reader-size wiring in app.js", !appJs.includes("reader-size") && !appJs.includes("keys.size"));
+check("no data-reader-size rule in style.css", !css.includes("[data-reader-size"));
 
 // --- group rhythm -------------------------------------------------------------
 check("first settings group has no rule above it",

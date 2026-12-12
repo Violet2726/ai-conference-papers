@@ -241,8 +241,8 @@ def check_text_size_preference(browser, url):
     # Global text size (Small/Default/Large/Extra-large): the body computes
     # to 13/15/16/18px and the card titles scale with it, while layout does
     # not (main gap stays 40px, --control-height stays 2.5rem). The choice
-    # persists across reload, and the reader-size preference still stacks
-    # on top of it (large reader + extra-large text = 24px abstracts).
+    # persists across reload; abstracts scale with it too (extra-large
+    # text = 20.4px abstracts), with no separate abstract-size control.
     context = fixture_context(browser, viewport={"width": 1280, "height": 800})
     route_fixture(context)
     page = context.new_page()
@@ -297,17 +297,18 @@ def check_text_size_preference(browser, url):
         assert got["size"] == value, got
         assert page.evaluate("() => localStorage.getItem('acp-text-size-v1')") == value
 
-    # Reader-size large stacks on the text scale: 1.25rem x 1.2 = 24px.
+    # Abstracts follow the one size preference: 1.0625rem x 1.2 = 20.4px
+    # at extra-large, and settings offers no separate abstract-size control.
     page.locator("#settings-btn").click()
     expect(page.locator("#settings-dialog")).to_be_visible()
-    page.locator('input[name="reader-size"][value="large"]').check()
+    assert page.locator('input[name="reader-size"]').count() == 0
     page.keyboard.press("Escape")
     page.wait_for_function("() => !document.querySelector('#settings-dialog').open")
     page.locator("#results .card").first.locator("[data-detail]").click()
     expect(page.locator(".full-abstract")).to_be_visible()
     assert page.evaluate(
         "() => getComputedStyle(document.querySelector('.full-abstract')).fontSize"
-    ) == "24px"
+    ) == "20.4px"
     page.keyboard.press("Escape")
     # The reader close goes through history.back(): wait until the dialog
     # is closed and the #paper= hash is gone before reloading, or the

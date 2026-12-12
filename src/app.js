@@ -112,9 +112,6 @@ function applyAppearance() {
   if (theme === "dark" || theme === "light") document.documentElement.dataset.theme = theme;
   else delete document.documentElement.dataset.theme;
   for (const input of $$("[name=theme]")) input.checked = input.value === (["dark", "light"].includes(theme) ? theme : "auto");
-  const size = getLocal(keys.size) === "large" ? "large" : "normal";
-  document.documentElement.dataset.readerSize = size;
-  for (const input of $$("[name=reader-size]")) input.checked = input.value === size;
   const textSize = getLocal(keys.textSize);
   const textSizeValue = ["small", "large", "xlarge"].includes(textSize) ? textSize : "default";
   if (textSizeValue === "default") delete document.documentElement.dataset.textSize;
@@ -143,7 +140,6 @@ $("#results-view-btn").onclick = () => {
   setLocal(keys.resultsView, document.documentElement.dataset.resultsView === "compact" ? "card" : "compact");
   applyAppearance();
 };
-for (const input of $$("[name=reader-size]")) input.onchange = () => { setLocal(keys.size, input.value); applyAppearance(); };
 $("#remember-range").onchange = (event) => {
   setLocal(keys.remember, event.target.checked ? "on" : "off");
   if (event.target.checked) catalog.persistRange();

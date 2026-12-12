@@ -287,8 +287,8 @@ for (const [size, ratio] of [["small", "13 / 15"], ["large", "16 / 15"], ["xlarg
 }
 check("no data-text-size rule for the default size (bare :root value)",
   !css.includes('[data-text-size="default"]'));
-check("reader-size large still stacks on the text scale",
-  css.includes('[data-reader-size="large"] { --reader-size: calc(1.25rem * var(--text-scale)); }'));
+check("no separate abstract-size preference overrides --reader-size",
+  !css.includes("[data-reader-size"));
 const smallScreen = css.indexOf("@media (max-width: 36rem)");
 const smallBlock = smallScreen === -1 ? null : extractBlock(css, smallScreen);
 check("small-screen --display override also scales with --text-scale",
