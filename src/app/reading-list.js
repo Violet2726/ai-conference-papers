@@ -8,6 +8,11 @@ export const READING_LIST_LIMIT = 500;
 export function canAddToReadingList(size) {
   return size < READING_LIST_LIMIT;
 }
+// A full list rendered at once is 500 cards (~29k DOM nodes, >100k px):
+// the page pays for papers nobody has scrolled to. The list reveals one
+// page at a time, like search results; the visible set itself (reader
+// neighbours, exports, counts) always covers every matching paper.
+export const READING_LIST_PAGE = 50;
 
 export function createReadingList({
   store, corpus, comparison, shardForId, syncPaperActions, paintToggle,
@@ -168,6 +173,7 @@ function readingListPapers() {
 // It is session state only; the stored list is never touched by filtering.
 let listFilter = "";
 let listFilterAnnounce = null;
+let listReveal = READING_LIST_PAGE;
 // Unread-only triage, mirroring the search filter: the unread set is frozen
 // when the toggle turns on, so a paper read during the session stays in
 // place (marked 已读) instead of vanishing from the list, the reader
@@ -176,6 +182,7 @@ let listFilterAnnounce = null;
 let listUnreadOnly = false;
 let listUnreadSnapshot = null;
 function setListUnreadOnly(on) {
+  listReveal = READING_LIST_PAGE;
   listUnreadOnly = on;
   listUnreadSnapshot = on ? {
     known: new Set(readingList.keys()),
@@ -191,12 +198,14 @@ const inUnreadSet = (id) => !listUnreadOnly || listUnreadSnapshot.unread.has(id)
 let listNotedOnly = false;
 const notedIds = () => new Set((getNotes?.() || []).map((entry) => entry.id));
 function setListNotedOnly(on) {
+  listReveal = READING_LIST_PAGE;
   listNotedOnly = on;
   renderReadingList();
   if (on) announce(`只看有笔记：显示 ${fmt(visiblePapers().length)} 篇，共 ${fmt(readingList.size)} 篇。`);
 }
 const translatedIds = () => new Set((getSummaryTranslations?.() || []).map((entry) => entry.id));
 function resetListFilters() {
+  listReveal = READING_LIST_PAGE;
   listFilter = "";
   $("#list-filter-input").value = "";
   listUnreadOnly = false;
@@ -223,6 +232,7 @@ function visiblePapers() {
   });
 }
 function setListFilter(value) {
+  listReveal = READING_LIST_PAGE;
   listFilter = value;
   renderReadingList();
   clearTimeout(listFilterAnnounce);
@@ -247,7 +257,11 @@ function renderReadingList() {
   $("#list-filter").hidden = readingList.size === 0;
   $("#list-filter-clear").hidden = !filtering;
   const output = $("#reading-list");
-  if (getView() !== "list") return;
+  const inListView = getView() === "list";
+  const shown = Math.min(listReveal, visible.length);
+  $("#list-more").hidden = shown >= visible.length;
+  $("#list-more-btn").textContent = `显示更多（已显示 ${fmt(shown)} / ${fmt(visible.length)} 篇）`;
+  if (!inListView) return;
   const renderVersion = String((Number(output.dataset.renderVersion) || 0) + 1);
   output.dataset.renderVersion = renderVersion;
   if (readingList.size && !visible.length) {
@@ -263,7 +277,7 @@ function renderReadingList() {
     return;
   }
   if (readingList.size) {
-    const papers = visible;
+    const papers = visible.slice(0, shown);
     const desired = new Set(papers.map((paper) => paper.id));
     const existing = new Map($$(":scope > .card", output).map((card) => [card.dataset.id, card]));
     for (const [id, card] of existing) if (!desired.has(id)) card.remove();
@@ -310,6 +324,26 @@ function renderReadingList() {
   output.innerHTML = `<div class="empty-state"><span class="feature-icon">${icon("bookmark")}</span><h2>阅读清单是空的</h2><p>在检索结果或论文详情中选择「收藏」，即可留待稍后阅读。</p><button class="btn primary" type="button" id="go-search">检索论文</button></div>`;
   $("#go-search").onclick = () => { setView("search", { push: true, focus: true }); requestSearch({ reset: false }); };
 }
+$("#list-more-btn").onclick = () => {
+  const before = Math.min(listReveal, visiblePapers().length);
+  listReveal += READING_LIST_PAGE;
+  renderReadingList();
+  const total = visiblePapers().length;
+  const shown = Math.min(listReveal, total);
+  announce(`已显示 ${fmt(shown)} / ${fmt(total)} 篇。`);
+  // The button disappears with the last page; land focus on the first
+  // newly revealed paper instead of dropping it to the page body.
+  if (shown >= total) {
+    const land = () => {
+      if (getView() !== "list") return;
+      const card = $$("#reading-list .card")[before];
+      if (!card) { requestAnimationFrame(land); return; }
+      card.querySelector("[data-detail]")?.focus({ preventScroll: true });
+      card.scrollIntoView({ block: "nearest" });
+    };
+    requestAnimationFrame(land);
+  }
+};
 $("#list-filter-input").addEventListener("input", (event) => setListFilter(event.target.value));
 $("#list-filter-input").addEventListener("keydown", (event) => {
   if (event.key === "Escape" && event.target.value) {
@@ -436,6 +470,9 @@ window.addEventListener("storage", (event) => {
       return parts.join("且");
     },
     render: renderReadingList,
+    // Entering the list starts from the first page again; renders while
+    // already here (removals, cross-tab sync) keep the revealed depth.
+    resetReveal: () => { listReveal = READING_LIST_PAGE; },
     toggle: toggleList,
     save: saveReadingList,
     refreshForShard: refreshReadingListForShard,

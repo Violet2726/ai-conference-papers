@@ -199,6 +199,8 @@ input[type="text"], input[type="search"], select, textarea { padding: .48rem .65
 .list-filter input[type="search"] { flex: 1 1 22rem; max-width: 34rem; }
 .list-filter .checkbox { white-space: nowrap; }
 .list-filter .btn { white-space: nowrap; }
+.list-more { display: flex; justify-content: center; padding: var(--s5) 0; }
+.list-more[hidden] { display: none; }
 input:is([type="checkbox"], [type="radio"]), progress { accent-color: var(--accent); }
 input::placeholder { color: var(--muted); opacity: 1; }
 textarea { resize: vertical; }

@@ -14,7 +14,7 @@ globalThis.matchMedia = () => ({
   removeEventListener() {},
 });
 
-const { READING_LIST_LIMIT, canAddToReadingList } = await import("../src/app/reading-list.js");
+const { READING_LIST_LIMIT, READING_LIST_PAGE, canAddToReadingList } = await import("../src/app/reading-list.js");
 
 assert.equal(READING_LIST_LIMIT, 500);
 // Measured on real shards (NeurIPS 2026, ICLR 2024, CVPR 2024): one stored
@@ -26,4 +26,7 @@ assert.equal(canAddToReadingList(0), true);
 assert.equal(canAddToReadingList(499), true);
 assert.equal(canAddToReadingList(500), false);
 assert.equal(canAddToReadingList(501), false);
-console.log("reading_list_limit: 5 assertions passed");
+// One revealed page matches the largest search page; rendering all 500
+// cards at once measured ~29k DOM nodes on real data.
+assert.equal(READING_LIST_PAGE, 50);
+console.log("reading_list_limit: 6 assertions passed");

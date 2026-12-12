@@ -61,7 +61,10 @@ export function createNavigation({
       syncUrl("push");
     }
     updateFiltersVisibility();
-    if (next === "list") getLibrary()?.render();
+    if (next === "list") {
+      if (changed) getLibrary()?.resetReveal();
+      getLibrary()?.render();
+    }
     if (next === "search") enableLocalScroll($("#results"));
     syncDocumentTitle();
     if (focus && changed) {

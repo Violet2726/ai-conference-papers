@@ -153,12 +153,32 @@ def check_reading_list_chunk_order(browser, url):
 
     for size in (0, 1, 39, 40, 41, 80, 81, 200, 500):
         papers = items(size)
+        # Leaving and re-entering the list resets the revealed page.
+        page.locator(".workspace-nav [data-view='search']").click()
         page.evaluate("""papers => {
           window.readingList = new Map(papers.map(paper => [paper.id, paper]));
           localStorage.setItem('acp-reading-list-v1', JSON.stringify(papers));
           renderReadingList();
         }""", papers)
-        page.wait_for_function("(size) => { const list = document.querySelector('#reading-list'); return list.querySelectorAll(':scope > .card').length === size && !list.hasAttribute('aria-busy'); }", arg=size)
+        page.locator(".workspace-nav [data-view='list']").click()
+        # The list reveals one page (50) at a time; order is asserted over
+        # the fully revealed list, and the first page is the newest 50.
+        first_page = min(size, 50)
+        page.wait_for_function("(size) => { const list = document.querySelector('#reading-list'); return list.querySelectorAll(':scope > .card').length === size && !list.hasAttribute('aria-busy'); }", arg=first_page)
+        if size == 500:
+            # Export covers the whole visible set, not the revealed page.
+            page.locator("#export-list-btn").click()
+            page.locator("#export-kind").select_option("json")
+            with page.expect_download() as result:
+                page.locator("#export-download").click()
+            exported = json.loads(result.value.path().read_text(encoding="utf-8"))
+            assert [paper["id"] for paper in exported] == [paper["id"] for paper in reversed(papers)]
+        if size > 50:
+            expect(page.locator("#list-more-btn")).to_contain_text(f"已显示 50 / {size} 篇")
+            while page.locator("#list-more").is_visible():
+                page.locator("#list-more-btn").click()
+                page.wait_for_function("() => !document.querySelector('#reading-list').hasAttribute('aria-busy')")
+        page.wait_for_function("(size) => document.querySelectorAll('#reading-list .card').length === size", arg=size)
         actual = page.locator("#reading-list .card").evaluate_all("rows => rows.map(row => row.dataset.id)")
         expected = [paper["id"] for paper in reversed(papers)]
         assert actual == expected, {"size": size, "first": actual[:3], "last": actual[-3:]}
@@ -172,15 +192,8 @@ def check_reading_list_chunk_order(browser, url):
             page.locator("#modal-prev").click()
             expect(page.locator("#paper-title")).to_have_text("Saved paper 040")
             page.keyboard.press("Escape")
-        if size == 500:
-            page.locator("#export-list-btn").click()
-            page.locator("#export-kind").select_option("json")
-            with page.expect_download() as result:
-                page.locator("#export-download").click()
-            exported = json.loads(result.value.path().read_text(encoding="utf-8"))
-            assert [paper["id"] for paper in exported] == expected
     context.close()
-    print("PASS complete reading-list order at all chunk boundaries and 500-item export")
+    print("PASS reading-list reveals a page at a time, complete order and 500-item export intact")
 
 def check_refresh_uses_current_membership(browser, url):
     target = {"id": ROWS[0][0], "venue": ROWS[0][1], "year": ROWS[0][2],
@@ -408,7 +421,8 @@ def check_reading_list_limit(browser, url):
     expect(first_button).to_have_attribute("aria-pressed", "false")
 
     page.locator(".workspace-nav [data-view='list']").click()
-    page.wait_for_function("() => document.querySelectorAll('#reading-list .card').length === 500 && !document.querySelector('#reading-list').hasAttribute('aria-busy')", timeout=60_000)
+    page.wait_for_function("() => document.querySelectorAll('#reading-list .card').length === 50 && !document.querySelector('#reading-list').hasAttribute('aria-busy')", timeout=60_000)
+    expect(page.locator("#list-more-btn")).to_contain_text("已显示 50 / 500 篇")
     expect(page.locator("#reading-summary")).to_contain_text("500 篇论文")
     expect(page.locator("#reading-summary")).to_contain_text("已满")
     page.locator("#reading-list [data-list='limit-seed-499']").click()
@@ -429,7 +443,7 @@ def check_reading_list_limit(browser, url):
     page = context.new_page()
     page.goto(url + "?view=list")
     page.wait_for_function("() => window.readingList?.size === 501")
-    page.wait_for_function("() => document.querySelectorAll('#reading-list .card').length === 501 && !document.querySelector('#reading-list').hasAttribute('aria-busy')", timeout=60_000)
+    page.wait_for_function("() => document.querySelectorAll('#reading-list .card').length === 50 && !document.querySelector('#reading-list').hasAttribute('aria-busy')", timeout=60_000)
     expect(page.locator("#reading-summary")).to_contain_text("501 篇论文")
     expect(page.locator("#reading-summary")).to_contain_text("已满")
     page.locator(".workspace-nav [data-view='search']").click()
@@ -442,7 +456,7 @@ def check_reading_list_limit(browser, url):
     page.wait_for_function("() => document.querySelector('#toast').textContent.includes('已满')", timeout=2000)
     assert page.evaluate("window.readingList?.size") == 501
     page.locator(".workspace-nav [data-view='list']").click()
-    page.wait_for_function("() => document.querySelectorAll('#reading-list .card').length === 501 && !document.querySelector('#reading-list').hasAttribute('aria-busy')", timeout=60_000)
+    page.wait_for_function("() => document.querySelectorAll('#reading-list .card').length === 50 && !document.querySelector('#reading-list').hasAttribute('aria-busy')", timeout=60_000)
     page.locator("#reading-list [data-list='limit-seed-500']").click()
     page.wait_for_function("() => window.readingList?.size === 500")
     page.locator(".workspace-nav [data-view='search']").click()
@@ -453,7 +467,7 @@ def check_reading_list_limit(browser, url):
     assert page.evaluate("window.readingList?.size") == 500
     assert not page.evaluate("window.readingList?.has('neurips-2026-fixture0')")
     page.locator(".workspace-nav [data-view='list']").click()
-    page.wait_for_function("() => document.querySelectorAll('#reading-list .card').length === 500 && !document.querySelector('#reading-list').hasAttribute('aria-busy')", timeout=60_000)
+    page.wait_for_function("() => document.querySelectorAll('#reading-list .card').length === 50 && !document.querySelector('#reading-list').hasAttribute('aria-busy')", timeout=60_000)
     page.locator("#reading-list [data-list='limit-seed-499']").click()
     page.wait_for_function("() => window.readingList?.size === 499")
     page.locator(".workspace-nav [data-view='search']").click()
