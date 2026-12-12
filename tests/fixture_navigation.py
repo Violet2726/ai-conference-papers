@@ -515,3 +515,27 @@ def check_results_heading_hidden(browser, url):
         assert page.evaluate("document.activeElement.id") == "search-title"
         assert not page_errors, page_errors
         context.close()
+
+def check_wide_content_alignment(browser, url):
+    # On wide screens the content column fills the shell beside the rail:
+    # its left edge aligns with the top-bar search box, instead of floating
+    # centered at a narrower cap with dead gaps on both sides.
+    context = fixture_context(browser, viewport={"width": 1920, "height": 1000})
+    route_fixture(context)
+    page = context.new_page()
+    page.goto(url + "?scope=neurips%2F2026")
+    page.wait_for_function("() => !batch && loaded.has('neurips/2026') && lastPage.total > 0")
+    geo = page.evaluate("""() => {
+      const r = (s) => { const b = document.querySelector(s).getBoundingClientRect();
+        return { x: b.x, width: b.width, right: b.right }; };
+      return { search: r('.top-search-wrap'), section: r('#search-view'),
+               card: r('#results .card'), footer: r('.footer'),
+               rail: r('.rail'), inner: innerWidth };
+    }""")
+    assert abs(geo["section"]["x"] - geo["search"]["x"]) <= 2, geo
+    assert geo["section"]["width"] > 1200, geo
+    assert abs(geo["card"]["x"] - geo["section"]["x"]) <= 2, geo
+    assert abs(geo["footer"]["x"] - geo["section"]["x"]) <= 2, geo
+    assert geo["section"]["right"] <= geo["inner"], geo
+    context.close()
+    print("PASS wide content column aligns with search box and fills shell")

@@ -346,7 +346,13 @@ button[aria-pressed="true"] { background: var(--selected); color: var(--accent);
 .rail-collapsed .rail :is(.rail-label, .rail-note, .scope-button .icon-sm) { display: none; }
 .rail-collapsed .rail :is(.workspace-nav a span, .scope-button span) { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 main { display: flex; flex-direction: column; gap: var(--s10); min-width: 0; min-height: 100%; padding: 0 max(var(--page-pad), env(safe-area-inset-right)) 0 var(--page-pad); }
-main > section { width: 100%; max-width: 69rem; margin: 0 auto; }
+/* The content column fills the shell beside the rail instead of floating
+   centered at a narrower cap: on wide screens the centered column broke
+   the left edge the top bar already aligns the search box to (rail +
+   page pad) and left a dead gap on both sides. Reading measure is capped
+   per element (abstract, authors), so the wider column only gives titles,
+   toolbars and tables room. Collapsing the rail widens it further. */
+main > section { width: 100%; max-width: calc(var(--shell) - var(--rail) - 2 * var(--page-pad)); }
 .welcome, .page-heading { padding-top: clamp(2.2rem, 6vw, 5rem); }
 /* The welcome and page headings are Chinese text ("检索 AI 顶会论文",
    "会议浏览", "阅读清单"): no negative tracking — it squeezes CJK
@@ -383,7 +389,7 @@ main > section { width: 100%; max-width: 69rem; margin: 0 auto; }
 .discover h2 { font-size: var(--md); }
 .quick { display: flex; flex-wrap: wrap; gap: var(--s2); margin-top: var(--s3); }
 .chip { border-color: var(--line); background: var(--content); font-weight: 600; }
-.footer { width: 100%; max-width: 69rem; margin: auto auto 0; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0 var(--s4); color: var(--muted); font-size: var(--xs); border-top: 1px solid var(--line); padding: var(--s2) 0 max(var(--s2), env(safe-area-inset-bottom)); }
+.footer { width: 100%; max-width: calc(var(--shell) - var(--rail) - 2 * var(--page-pad)); margin-top: auto; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0 var(--s4); color: var(--muted); font-size: var(--xs); border-top: 1px solid var(--line); padding: var(--s2) 0 max(var(--s2), env(safe-area-inset-bottom)); }
 .footer .text-btn { font-size: inherit; padding-inline: .4rem; }
 
 
