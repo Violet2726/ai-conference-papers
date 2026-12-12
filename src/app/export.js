@@ -150,7 +150,7 @@ export function createExporter({
     const indexNote = manifest?.revision
       ? `数据版本：${manifest.revision.slice(0, 7)}${manifest.updated ? `（${manifest.updated} 更新）` : ""}。` : "";
     const listFilter = isList ? getListFilter?.() : "";
-    const filterLabel = listFilter ? `仅含阅读清单中符合筛选「${listFilter}」的论文。` : "";
+    const filterLabel = listFilter ? `仅含阅读清单中${listFilter}的论文。` : "";
     $("#export-description").textContent = `导出 ${Number(count).toLocaleString("en-US")} 篇论文。${filterLabel}${scopeLabel}排序：${sortLabel}。${indexNote}`;
     openDialog($("#export-dialog"));
   }

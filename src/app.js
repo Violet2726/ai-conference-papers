@@ -397,7 +397,7 @@ search = createSearch({
 const exporter = createExporter({
   corpus,
   getReadingList: () => library.visiblePapers(),
-  getListFilter: () => library.filterText(),
+  getListFilter: () => library.filterLabel(),
   getSuccessfulSearch: () => search.successfulSearch,
   getLastPage: () => search.lastPage,
   getStaleSearch: () => search.staleSearch,
@@ -470,6 +470,7 @@ library = createReadingList({
   setView: navigation.setView,
   requestSearch: (...args) => search.requestSearch(...args),
   openReader: paperViews.open,
+  isRead: (id) => search.isRead(id),
   applyAppearance,
   settingsStatus,
   dropdown: search.dropdown,

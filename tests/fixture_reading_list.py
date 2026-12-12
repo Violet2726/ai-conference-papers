@@ -896,8 +896,36 @@ def check_reading_list_filter(browser, url):
     expect(cards).to_have_count(1)
     page.locator("#list-filter-input").press("Escape")
     expect(cards).to_have_count(3)
+    # Unread-only triage: summary counts unread, the toggle narrows to the
+    # unread set, and the set is frozen while on — a paper read during the
+    # session stays in place instead of leaving the list/reader/export.
+    # Gamma and alpha were read above; beta is the only unread paper left.
+    expect(page.locator("#reading-summary")).to_contain_text("未读 1 篇")
+    page.locator("#list-unread").check()
+    expect(cards).to_have_count(1)
+    assert cards.evaluate_all("rows => rows.map(row => row.dataset.id)") == ["icml-2025-beta"]
+    page.locator("#reading-list [data-detail]").first.click()
+    expect(page.locator("#reader-context")).to_have_text("第 1 / 1 篇")
+    page.keyboard.press("Escape")
+    expect(cards).to_have_count(1)
+    expect(page.locator("#reading-summary")).to_contain_text("未读 0 篇")
+    expect(page.locator("#reading-summary")).to_contain_text("筛选显示 1 篇")
+    page.locator("#export-list-btn").click()
+    expect(page.locator("#export-description")).to_contain_text("导出 1 篇论文")
+    expect(page.locator("#export-description")).to_contain_text("仅含阅读清单中未读的论文")
+    page.keyboard.press("Escape")
+    # Re-toggling recaptures the unread set: everything is read now.
+    page.locator("#list-unread").uncheck()
+    expect(cards).to_have_count(3)
+    page.locator("#list-unread").check()
+    expect(cards).to_have_count(0)
+    expect(page.locator("#reading-list")).to_contain_text("清单中的论文都已读过")
+    expect(page.locator("#export-list-btn")).to_be_disabled()
+    page.locator("#list-filter-reset").click()
+    expect(cards).to_have_count(3)
+    expect(page.locator("#list-unread")).not_to_be_checked()
     # Filtering never rewrites the stored list.
     assert page.evaluate("JSON.parse(localStorage.getItem('acp-reading-list-v1')).map(p => p.id)") == [
         "neurips-2026-alpha", "icml-2025-beta", "neurips-2026-gamma"]
     context.close()
-    print("PASS reading list filter narrows display, reader and export to one visible set")
+    print("PASS reading list filter and unread-only narrow display, reader and export to one visible set")

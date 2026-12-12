@@ -11,7 +11,7 @@ export function canAddToReadingList(size) {
 
 export function createReadingList({
   store, corpus, comparison, shardForId, syncPaperActions, paintToggle,
-  paperCard, getView, setView, requestSearch, openReader,
+  paperCard, getView, setView, requestSearch, openReader, isRead,
   applyAppearance, settingsStatus, dropdown, closeHistory,
 }) {
   const { keys, readArray, writeArray } = store;
@@ -168,11 +168,29 @@ function readingListPapers() {
 // It is session state only; the stored list is never touched by filtering.
 let listFilter = "";
 let listFilterAnnounce = null;
+// Unread-only triage, mirroring the search filter: the unread set is frozen
+// when the toggle turns on, so a paper read during the session stays in
+// place (marked 已读) instead of vanishing from the list, the reader
+// sequence and the export count mid-task. Papers saved after the toggle
+// turned on were not in the frozen snapshot and join by their live state.
+let listUnreadOnly = false;
+let listUnreadSnapshot = null;
+function setListUnreadOnly(on) {
+  listUnreadOnly = on;
+  listUnreadSnapshot = on ? {
+    known: new Set(readingList.keys()),
+    unread: new Set([...readingList.keys()].filter((id) => !isRead(id))),
+  } : null;
+  renderReadingList();
+  if (on) announce(`只看未读：显示 ${fmt(visiblePapers().length)} 篇，共 ${fmt(readingList.size)} 篇。`);
+}
+const inUnreadSet = (id) => !listUnreadOnly || listUnreadSnapshot.unread.has(id) ||
+  (!listUnreadSnapshot.known.has(id) && !isRead(id));
 const foldText = (value) => String(value ?? "").normalize("NFKC").normalize("NFD")
   .replace(/\p{M}/gu, "").replace(/[\\${}]/g, " ").toLowerCase();
 function visiblePapers() {
   const terms = foldText(listFilter).split(/\s+/).filter(Boolean);
-  const papers = readingListPapers();
+  const papers = readingListPapers().filter((paper) => inUnreadSet(paper.id));
   if (!terms.length) return papers;
   return papers.filter((paper) => {
     const haystack = foldText([paper.title, paper.authors.join(" "), paper.venue,
@@ -189,14 +207,18 @@ function setListFilter(value) {
   }, 600);
 }
 function renderReadingList() {
-  if (!readingList.size && listFilter) {
+  if (!readingList.size && (listFilter || listUnreadOnly)) {
     listFilter = "";
     $("#list-filter-input").value = "";
+    listUnreadOnly = false;
+    listUnreadSnapshot = null;
+    $("#list-unread").checked = false;
   }
   const visible = visiblePapers();
-  const filtering = !!listFilter.trim();
+  const filtering = !!listFilter.trim() || listUnreadOnly;
+  const unreadCount = [...readingList.keys()].filter((id) => !isRead(id)).length;
   $("#list-count").textContent = readingList.size;
-  $("#reading-summary").textContent = `${fmt(readingList.size)} 篇论文${filtering ? ` · 筛选显示 ${fmt(visible.length)} 篇` : ""} · 保存在当前浏览器${readingList.size >= READING_LIST_LIMIT ? " · 已满" : ""}${store.problem ? "。"+store.problem : ""}`;
+  $("#reading-summary").textContent = `${fmt(readingList.size)} 篇论文${unreadCount < readingList.size ? ` · 未读 ${fmt(unreadCount)} 篇` : ""}${filtering ? ` · 筛选显示 ${fmt(visible.length)} 篇` : ""} · 保存在当前浏览器${readingList.size >= READING_LIST_LIMIT ? " · 已满" : ""}${store.problem ? "。"+store.problem : ""}`;
   $("#export-list-btn").disabled = visible.length === 0;
   $("#clear-list-btn").disabled = readingList.size === 0;
   $("#list-filter").hidden = readingList.size === 0;
@@ -207,8 +229,16 @@ function renderReadingList() {
   output.dataset.renderVersion = renderVersion;
   if (readingList.size && !visible.length) {
     output.removeAttribute("aria-busy");
-    output.innerHTML = `<div class="empty-state"><span class="feature-icon">${icon("bookmark")}</span><h2>没有符合筛选的论文</h2><p>清单中没有标题、作者、会议或研究方向同时包含这些词的论文。</p><button class="btn primary" type="button" id="list-filter-reset">清除筛选</button></div>`;
-    $("#list-filter-reset").onclick = () => { $("#list-filter-input").value = ""; setListFilter(""); $("#list-filter-input").focus(); };
+    const allRead = listUnreadOnly && !listFilter.trim();
+    output.innerHTML = `<div class="empty-state"><span class="feature-icon">${icon("bookmark")}</span><h2>${allRead ? "清单中的论文都已读过" : "没有符合筛选的论文"}</h2><p>${allRead ? "关闭「只看未读」即可查看全部收藏。" : "清单中没有同时符合当前筛选条件的论文。"}</p><button class="btn primary" type="button" id="list-filter-reset">${allRead ? "关闭只看未读" : "清除筛选"}</button></div>`;
+    $("#list-filter-reset").onclick = () => {
+      $("#list-filter-input").value = "";
+      $("#list-unread").checked = false;
+      listUnreadOnly = false;
+      listUnreadSnapshot = null;
+      setListFilter("");
+      $("#list-filter-input").focus();
+    };
     return;
   }
   if (readingList.size) {
@@ -269,11 +299,15 @@ $("#list-filter-input").addEventListener("keydown", (event) => {
 });
 $("#list-filter-clear").onclick = () => {
   $("#list-filter-input").value = "";
+  $("#list-unread").checked = false;
+  listUnreadOnly = false;
+  listUnreadSnapshot = null;
   setListFilter("");
   $("#list-filter-input").focus();
 };
+$("#list-unread").onchange = (event) => setListUnreadOnly(event.target.checked);
 $("#clear-list-btn").onclick = (event) => {
-  $("#clear-list-description").textContent = `将移除清单中的全部 ${fmt(readingList.size)} 篇论文${listFilter.trim() ? "（包括当前筛选未显示的论文）" : ""}。`;
+  $("#clear-list-description").textContent = `将移除清单中的全部 ${fmt(readingList.size)} 篇论文${listFilter.trim() || listUnreadOnly ? "（包括当前筛选未显示的论文）" : ""}。`;
   openDialog($("#clear-list-dialog"), event.currentTarget);
 };
 $("#confirm-clear-list").onclick = async () => {
@@ -377,7 +411,12 @@ window.addEventListener("storage", (event) => {
     values: () => [...readingList.values()],
     papers: readingListPapers,
     visiblePapers,
-    filterText: () => listFilter.trim(),
+    filterLabel: () => {
+      const text = listFilter.trim();
+      if (text && listUnreadOnly) return `符合筛选「${text}」且未读`;
+      if (text) return `符合筛选「${text}」`;
+      return listUnreadOnly ? "未读" : "";
+    },
     render: renderReadingList,
     toggle: toggleList,
     save: saveReadingList,
