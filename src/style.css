@@ -553,6 +553,8 @@ summary::-webkit-details-marker { display: none; }
 .card.read .paper-title a { color: var(--muted); }
 .card.read .paper-title a:hover, .card.read:focus-within .paper-title a:focus-visible { color: var(--accent); }
 .read-mark { font-weight: 700; color: var(--accent); }
+.card-title-translation { margin-top: var(--s1); color: var(--secondary); font-size: var(--md); line-height: var(--leading-reader); font-weight: 550; overflow-wrap: anywhere; }
+.translated-mark { font-weight: 700; color: var(--secondary); }
 .authors { color: var(--secondary); margin-top: .25rem; max-width: 92ch; overflow-wrap: anywhere; }
 .author-link { border: 0; background: transparent; padding: 0; color: inherit; min-height: 1.5rem; max-width: 100%; overflow-wrap: anywhere; text-align: start; }
 .author-link:hover { color: var(--accent); }
@@ -683,7 +685,11 @@ summary::-webkit-details-marker { display: none; }
 .reader-actions { margin-top: var(--s4); }
 .reader-actions .ext-link { border-color: var(--control); color: var(--text); }
 .reader-section { margin-top: var(--s6); border-top: 1px solid var(--line); padding-top: var(--s5); }
-.reader-section > h3 { font-size: var(--title); margin-bottom: var(--s3); }
+.reader-section > h3, .reader-abstract-head h3 { font-size: var(--title); margin-bottom: var(--s3); }
+.reader-abstract-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s2) var(--s4); }
+.reader-abstract-head h3 { margin-bottom: var(--s3); }
+.abstract-lang { margin-bottom: var(--s3); }
+.reader-abstract[data-lang="both"] .full-abstract { margin-top: var(--s5); padding-top: var(--s5); border-top: 1px solid var(--line); }
 .full-abstract, .translated-abstract { color: var(--text); font-family: var(--reader-font); font-size: var(--reader-size); line-height: var(--leading-abstract); max-width: var(--line-length); white-space: pre-line; }
 .reader-title-translation { margin: var(--s2) 0 0; color: var(--secondary); font-size: var(--md); line-height: var(--leading-reader); font-weight: 550; }
 .reader-translation-controls { margin-top: var(--s4); }
@@ -700,16 +706,17 @@ summary::-webkit-details-marker { display: none; }
 .reader-content .related li { padding: var(--s1) 0; display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 var(--s3); }
 .reader-content .related a { flex: 1 1 18rem; }
 .reader-content .related li span { color: var(--muted); font-size: var(--sm); }
-/* Reader focus mode keeps the source abstract and its cached translation
-   together. Navigation, metadata, actions and other sections leave with
-   the reading chrome; the recovery notice stays because it affects access. */
+/* Reader focus mode keeps the abstract — original, translation, and the
+   language switch between them — as the only reading surface. Navigation,
+   metadata, actions and other sections leave with the reading chrome;
+   the recovery notice stays because it affects access. */
 #modal[data-focus="true"] #modal-prev,
 #modal[data-focus="true"] #modal-next,
 #modal[data-focus="true"] #reader-context,
 #modal[data-focus="true"] .reader-heading .paper-meta,
 #modal[data-focus="true"] .reader-translation-controls,
 #modal[data-focus="true"] .reader-heading .reader-actions,
-#modal[data-focus="true"] .reader-section ~ .reader-section:not(#reader-abstract-translation) { display: none; }
+#modal[data-focus="true"] .reader-section ~ .reader-section { display: none; }
 .paper-id { margin-bottom: var(--s2); }
 .source-links .ext-link { border: 1px solid var(--control); }
 
@@ -774,6 +781,7 @@ summary::-webkit-details-marker { display: none; }
 .compare-mobile-remove { flex: 0 0 var(--control-height-touch); }
 .compare-mobile-paper-index { margin: 0 0 var(--s1); color: var(--muted); font-size: var(--sm); font-weight: 600; }
 .compare-mobile-title { display: block; margin: 0 0 var(--s2); color: var(--text); font-weight: 650; line-height: var(--leading-reader); overflow-wrap: anywhere; }
+.compare-title-translation { margin: var(--s1) 0 var(--s2); color: var(--secondary); font-size: var(--sm); line-height: var(--leading-reader); font-weight: 550; overflow-wrap: anywhere; }
 .compare-mobile-abstract { padding-block: var(--s2) var(--s3); border-bottom: 1px solid var(--line); }
 .compare-mobile-abstract-text { color: var(--text); font-family: var(--reader-font); line-height: var(--leading-abstract); overflow-wrap: anywhere; }
 .compare-mobile-abstract-text:not(.expanded) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }

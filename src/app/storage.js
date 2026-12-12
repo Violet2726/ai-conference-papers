@@ -16,6 +16,7 @@ const KEYS = Object.freeze({
   readerLeading: "acp-reader-leading-v1",
   readerFont: "acp-reader-font-v1",
   positions: "acp-reader-positions-v1",
+  abstractLang: "acp-abstract-lang-v1",
   translationSummaries: "acp-translation-summaries-v1",
   translationTaskRefs: "acp-translation-task-refs-v1",
 });

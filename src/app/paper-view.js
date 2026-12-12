@@ -54,7 +54,7 @@ export function createPaperViews({
   retryFailedLoads, startBatch, loadManifest, shardLabel, shardForId,
   getReaderFocus, setReaderFocus,
   getReaderPosition, setReaderPosition,
-  getSummaryTranslation, recordViewed, isRead,
+  getSummaryTranslation, getAbstractLang, setAbstractLang, recordViewed, isRead,
 }) {
   let rowNumber = 0;
   const readerUiState = new Map();
@@ -108,6 +108,31 @@ function paintRead(card) {
     meta.prepend(mark);
   }
 }
+// A paper with a cached translation carries its Chinese title on every
+// card — results and reading list alike — so triage can use the language
+// the reader already paid to produce, with an 已译 mark beside 已读.
+function paintTranslated(card, translation) {
+  unpaintTranslated(card);
+  if (!translation?.title) return;
+  const line = document.createElement("p");
+  line.className = "card-title-translation";
+  line.lang = "zh-CN";
+  line.innerHTML = renderRichText(translation.title, "", false);
+  $(".paper-title", card)?.after(line);
+  const meta = $(".paper-meta", card);
+  if (meta) {
+    const mark = document.createElement("span");
+    mark.className = "translated-mark";
+    mark.textContent = "已译";
+    const read = $(".read-mark", meta);
+    if (read) read.after(mark);
+    else meta.prepend(mark);
+  }
+}
+function unpaintTranslated(card) {
+  $(".card-title-translation", card)?.remove();
+  $(".translated-mark", card)?.remove();
+}
 function paperCard(paper, q) {
   const card = document.createElement("article");
   card.className = "card";
@@ -134,6 +159,12 @@ function paperCard(paper, q) {
     </div>`;
   if (isRead(paper.id)) paintRead(card);
   if (paper.authors.length) $(".paper-title", card).after(authorLine(paper, 5));
+  // Digest-verified lookup; a translation for changed source text never
+  // paints. The card may be discarded before this resolves — painting a
+  // detached card is harmless.
+  Promise.resolve(getSummaryTranslation?.(paper))
+    .then((translation) => { if (translation) paintTranslated(card, translation); })
+    .catch(() => {});
   $("[data-detail]", card).onclick = (event) => {
     if (!plainClick(event)) return;
     event.preventDefault();
@@ -393,29 +424,55 @@ function updateReaderRecoveryNotice() {
   }
   $(".reader-heading", body)?.append(buildReaderRecoveryNotice());
 }
+// The abstract is one reading surface in two languages. A cached
+// translation is what the reader asked and paid for, so it leads: the
+// language switch （中文 / 原文 / 对照） sits on the section header, the
+// choice persists across papers, and 对照 stacks Chinese above the
+// original for verification. Without a translation the section is the
+// original alone, exactly as before.
+function applyAbstractLang(body) {
+  const section = $(".reader-abstract", body);
+  if (!section) return;
+  const translated = section.dataset.translated === "true";
+  const lang = translated ? ($("[name=abstract-lang]:checked", body)?.value || "zh") : "en";
+  section.dataset.lang = lang;
+  $("#reader-abstract-translation-text", body).hidden = lang === "en";
+  $("#reader-translation-quality", body).hidden = lang === "en";
+  $(".full-abstract", body).hidden = lang === "zh";
+  $(".abstract-lang", body).hidden = !translated;
+}
+
 function renderSummaryTranslation(paper, translation) {
   if (!readerRenderedPaper || readerRenderedPaper.id !== paper.id) return;
   const body = $("#modal-body");
   const title = $("#paper-title-translation", body);
-  const section = $("#reader-abstract-translation", body);
+  const section = $(".reader-abstract", body);
   const abstract = $("#reader-abstract-translation-text", body);
   const quality = $("#reader-translation-quality", body);
   const button = $("[data-translate-summary]", body);
-  if (!translation) {
+  const summary = $(".reader-translation-controls summary", body);
+  if (!translation?.abstract) {
     title.textContent = "";
     title.hidden = true;
-    section.hidden = true;
+    section.dataset.translated = "false";
     abstract.textContent = "";
     quality.textContent = "";
     if (button) button.textContent = "开始翻译";
+    if (summary) summary.textContent = "翻译标题与摘要";
+    applyAbstractLang(body);
     return;
   }
   title.innerHTML = translation.title ? renderRichText(translation.title, "", false) : "";
   title.hidden = !translation.title;
-  abstract.innerHTML = translation.abstract ? renderRichText(translation.abstract, "", false) : "";
+  abstract.innerHTML = renderRichText(translation.abstract, "", false);
   quality.textContent = translation.review_note || "机器完整性检查通过；语义忠实度仍需对照原文审阅。";
-  section.hidden = !translation.abstract;
+  section.dataset.translated = "true";
   if (button) button.textContent = "重新翻译";
+  if (summary) summary.textContent = "重新翻译标题与摘要";
+  // The request that opened the controls is done; fold them away so the
+  // reading surface is the translation, not the form that produced it.
+  $(".reader-translation-controls", body).open = false;
+  applyAbstractLang(body);
   enableLocalScroll(abstract);
 }
 
@@ -453,7 +510,16 @@ function renderReader({ paper, position, length, previous, next, related }, { fo
     <div class="paper-meta">${metadata(paper)}</div>
     <div class="row reader-actions"><button class="btn primary" type="button" data-list="${esc(paper.id)}"></button><button class="btn" type="button" data-compare="${esc(paper.id)}"></button><button class="btn" type="button" data-translate-paper>翻译 PDF</button>${links[0] ? externalLink(...links[0]) : ""}</div>
   </header>
-  <section class="reader-section" aria-labelledby="abstract-title"><h3 id="abstract-title">摘要</h3>
+  <section class="reader-section reader-abstract" aria-labelledby="abstract-title" data-translated="false" data-lang="en">
+    <div class="reader-abstract-head"><h3 id="abstract-title">摘要</h3>
+      <div class="segmented abstract-lang" role="radiogroup" aria-label="摘要语言" hidden>
+        <label><input type="radio" name="abstract-lang" value="zh">中文</label>
+        <label><input type="radio" name="abstract-lang" value="en">原文</label>
+        <label><input type="radio" name="abstract-lang" value="both">对照</label>
+      </div>
+    </div>
+    <div id="reader-abstract-translation-text" class="translated-abstract" lang="zh-CN" hidden></div>
+    <p id="reader-translation-quality" class="muted reader-translation-quality" hidden></p>
     <div class="full-abstract">${paper.abstract ? renderRichText(paper.abstract) : '<p class="muted">数据源未提供摘要。</p>'}</div>
     <details class="reader-translation-controls">
       <summary>翻译标题与摘要</summary>
@@ -461,11 +527,6 @@ function renderReader({ paper, position, length, previous, next, related }, { fo
       <button class="btn" type="button" data-translate-summary>开始翻译</button>
     </details>
     <p class="muted reader-translation-status" data-summary-status role="status" aria-live="polite" hidden></p>
-  </section>
-  <section id="reader-abstract-translation" class="reader-section" aria-labelledby="abstract-translation-title" hidden>
-    <h3 id="abstract-translation-title">中文摘要</h3>
-    <div id="reader-abstract-translation-text" class="translated-abstract"></div>
-    <p id="reader-translation-quality" class="muted reader-translation-quality"></p>
   </section>
   <section id="reader-translation-tasks-section" class="reader-section" aria-labelledby="reader-translation-tasks-title" hidden>
     <h3 id="reader-translation-tasks-title">PDF 翻译任务</h3>
@@ -503,6 +564,10 @@ function renderReader({ paper, position, length, previous, next, related }, { fo
     );
     $(`[data-summary-rights]`, body).checked = false;
   };
+  for (const input of $$("[name=abstract-lang]", body)) {
+    input.checked = input.value === getAbstractLang();
+    input.onchange = () => { setAbstractLang(input.value); applyAbstractLang(body); };
+  }
   list.onclick = () => getLibrary().toggle(paper);
   compareButton.onclick = () => comparison.toggle(paper);
   $("[data-copy-cite=bib]", body).onclick = async (event) => {
@@ -600,6 +665,12 @@ function renderReader({ paper, position, length, previous, next, related }, { fo
 document.addEventListener("acp:summary-translation-ready", (event) => {
   const { paperId, translation } = event.detail || {};
   if (readerRenderedPaper?.id === paperId) renderSummaryTranslation(readerRenderedPaper, translation || null);
+  for (const card of $$(".card").filter((element) => element.dataset.id === paperId)) {
+    paintTranslated(card, translation || null);
+  }
+});
+document.addEventListener("acp:summary-translations-cleared", () => {
+  for (const card of $$(".card")) unpaintTranslated(card);
 });
 document.addEventListener("acp:translation-tasks-updated", (event) => {
   const { paperId, html = "" } = event.detail || {};

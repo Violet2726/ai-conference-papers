@@ -502,7 +502,8 @@ def check_reader_focus_mode(browser, url):
     sections = page.locator("#modal-body .reader-section")
     assert sections.count() >= 3, sections.count()
     expect(page.locator("#citations-title").locator("xpath=..")).to_be_visible()
-    expect(page.locator("#reader-abstract-translation")).to_be_hidden()
+    expect(page.locator("#reader-abstract-translation-text")).to_be_hidden()
+    expect(page.locator(".abstract-lang")).to_be_hidden()
     # Toggle on: chrome leaves, reading text stays.
     page.locator("#modal-focus").click()
     page.wait_for_function("() => document.querySelector('#modal').dataset.focus === 'true'")

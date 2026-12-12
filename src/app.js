@@ -413,6 +413,7 @@ const comparison = createComparison({
   getView: () => navigation.view,
   onChange: syncPaperActions,
   openReader: (id, options) => paperViews?.open(id, options),
+  getSummaryTranslation: (...args) => translation?.getSummaryTranslation(...args) ?? Promise.resolve(null),
 });
 paperViews = createPaperViews({
   corpus,
@@ -451,6 +452,8 @@ paperViews = createPaperViews({
   getReaderPosition: (id) => parseReaderPositions(getLocal(keys.positions))[id] ?? null,
   setReaderPosition: (id, scrollTop) => setLocal(keys.positions, updateReaderPositions(getLocal(keys.positions), id, scrollTop)),
   getSummaryTranslation: (...args) => translation?.getSummaryTranslation(...args) ?? Promise.resolve(null),
+  getAbstractLang: () => ["zh", "en", "both"].includes(getLocal(keys.abstractLang)) ? getLocal(keys.abstractLang) : "zh",
+  setAbstractLang: (lang) => setLocal(keys.abstractLang, lang),
   recordViewed: (paper) => search.recordViewed(paper),
   isRead: (id) => search.isRead(id),
 });

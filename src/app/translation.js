@@ -233,21 +233,30 @@ export function createTranslation({ store } = {}) {
     return digest(JSON.stringify([paper.id, paper.title || "", paper.abstract || ""]));
   }
 
+  // Every result and reading-list card asks whether its paper has a cached
+  // translation, so the parsed cache is memoized on the stored string:
+  // one parse per cache write, not one per card.
+  let summaryCacheMemo = { raw: undefined, value: null };
   function readSummaryCache() {
     const raw = store?.get(store.keys.translationSummaries);
-    if (!raw) return { version: 1, items: [] };
-    try {
-      const value = JSON.parse(raw);
-      if (value?.version !== 1 || !Array.isArray(value.items)) return null;
-      return {
-        version: 1,
-        items: value.items.filter((item) => item && typeof item.paper_id === "string" &&
-          /^[0-9a-f]{64}$/i.test(item.source_digest) && typeof item.title === "string" &&
-          typeof item.abstract === "string" && typeof item.created_at === "string"),
-      };
-    } catch {
-      return null;
+    if (summaryCacheMemo.raw === raw) return summaryCacheMemo.value;
+    let value;
+    if (!raw) value = { version: 1, items: [] };
+    else {
+      try {
+        const parsed = JSON.parse(raw);
+        value = parsed?.version !== 1 || !Array.isArray(parsed.items) ? null : {
+          version: 1,
+          items: parsed.items.filter((item) => item && typeof item.paper_id === "string" &&
+            /^[0-9a-f]{64}$/i.test(item.source_digest) && typeof item.title === "string" &&
+            typeof item.abstract === "string" && typeof item.created_at === "string"),
+        };
+      } catch {
+        value = null;
+      }
     }
+    summaryCacheMemo = { raw, value };
+    return value;
   }
 
   async function getSummaryTranslation(paper) {
@@ -1230,6 +1239,7 @@ export function createTranslation({ store } = {}) {
         detail: { paperId: readerPaper.id, translation: null },
       }));
     }
+    document.dispatchEvent(new CustomEvent("acp:summary-translations-cleared"));
     $("#translation-cache-status").textContent = persisted
       ? "本机摘要译文已清除。"
       : "已清除当前页面中的译文；浏览器存储不可写，刷新后旧缓存可能恢复。";

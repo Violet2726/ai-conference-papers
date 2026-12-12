@@ -8,7 +8,7 @@ const FIELDS = Object.freeze([
   ["报告形式", "presentation"], ["研究方向", "topic"], ["作者", "authors"],
 ]);
 
-export function createComparison({ getView, onChange, openReader }) {
+export function createComparison({ getView, onChange, openReader, getSummaryTranslation }) {
   const selected = new Map();
   const expandedAbstracts = new Set();
 
@@ -90,6 +90,22 @@ export function createComparison({ getView, onChange, openReader }) {
         if (label) { label.textContent = shortLabels[index].text; label.setAttribute("aria-label", shortLabels[index].accessible); }
       });
     });
+    // Cached translations title each column in Chinese too, matching the
+    // cards and reader; digest-verified, so changed source text never paints.
+    for (const paper of papers) {
+      Promise.resolve(getSummaryTranslation?.(paper)).then((translation) => {
+        if (!translation?.title) return;
+        for (const link of $$(`.compare-paper-title[data-compare-reader="${CSS.escape(paper.id)}"]`, region)) {
+          if (link.nextElementSibling?.classList.contains("compare-title-translation")) continue;
+          const line = document.createElement("p");
+          line.className = "compare-title-translation";
+          line.lang = "zh-CN";
+          line.dataset.paperId = paper.id;
+          line.innerHTML = renderRichText(translation.title, "", false);
+          link.after(line);
+        }
+      }).catch(() => {});
+    }
     region.scrollTo(oldScroll[0], oldScroll[1]);
     if ($("#compare-modal").open) enableLocalScroll(region);
     for (const link of $$(".compare-paper-title[data-compare-reader]", region)) link.onclick = (event) => {
@@ -165,6 +181,9 @@ export function createComparison({ getView, onChange, openReader }) {
     $("#compare-body").scrollTo(0, 0);
   };
   $("#show-identical").onchange = render;
+  document.addEventListener("acp:summary-translations-cleared", () => {
+    for (const line of $$(".compare-title-translation")) line.remove();
+  });
   $("#compare-export").onclick = () => {
     const papers = [...selected.values()];
     const rows = [["属性", ...papers.map((paper) => paper.title)]];

@@ -39,7 +39,7 @@ for (const selector of [
   '#modal[data-focus="true"] .reader-heading .paper-meta',
   '#modal[data-focus="true"] .reader-translation-controls',
   '#modal[data-focus="true"] .reader-heading .reader-actions',
-  '#modal[data-focus="true"] .reader-section ~ .reader-section:not(#reader-abstract-translation)',
+  '#modal[data-focus="true"] .reader-section ~ .reader-section',
 ]) {
   check(`focus rule hides ${selector}`, focusBlock.includes(selector), focusBlock || "rule not found");
 }

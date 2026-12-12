@@ -237,7 +237,8 @@ def check_translation_session_isolation(browser, url):
         cached = page.evaluate("localStorage.getItem('acp-translation-summaries-v1')")
         assert "fixture-key-one" not in cached and "api_key" not in cached
         page.locator("#modal-focus").click()
-        expect(page.locator("#reader-abstract-translation")).to_be_visible()
+        expect(page.locator("#reader-abstract-translation-text")).to_be_visible()
+        expect(page.locator(".full-abstract")).to_be_hidden()
         expect(page.locator("#paper-links-title").locator("xpath=..")).to_be_hidden()
         page.locator("#modal-focus").click()
 
@@ -436,10 +437,41 @@ def check_translation_text_only_service(browser, url):
     page.locator(".reader-translation-controls summary").click()
     page.locator("[data-summary-rights]").check()
     page.locator("[data-translate-summary]").click()
-    expect(page.locator("#reader-abstract-translation")).to_be_visible()
+    expect(page.locator("#reader-abstract-translation-text")).to_be_visible()
     expect(page.locator("#reader-abstract-translation-text")).to_contain_text("译后摘要")
     expect(page.locator("#paper-title-translation")).to_contain_text("译后标题")
     assert ("POST", "/v1/translations/text") in seen, seen
+
+    # The translation leads the abstract: Chinese by default, the switch
+    # reaches the original and the stacked 对照， and the choice persists.
+    expect(page.locator(".abstract-lang")).to_be_visible()
+    expect(page.locator(".full-abstract")).to_be_hidden()
+    page.locator("[name=abstract-lang][value=en]").check()
+    expect(page.locator(".full-abstract")).to_be_visible()
+    expect(page.locator("#reader-abstract-translation-text")).to_be_hidden()
+    page.locator("[name=abstract-lang][value=both]").check()
+    expect(page.locator(".full-abstract")).to_be_visible()
+    expect(page.locator("#reader-abstract-translation-text")).to_be_visible()
+    assert page.evaluate("localStorage.getItem('acp-abstract-lang-v1')") == "both"
+
+    # The card behind the reader carries the Chinese title and 已译 mark.
+    page.keyboard.press("Escape")
+    expect(page.locator("#modal")).to_be_hidden()
+    card = page.locator("#results .card").first
+    expect(card.locator(".card-title-translation")).to_have_text("译后标题")
+    expect(card.locator(".translated-mark")).to_have_text("已译")
+
+    # Reopening keeps 对照； an untranslated paper shows no switch.
+    card.locator("[data-detail]").click()
+    expect(page.locator("#reader-abstract-translation-text")).to_be_visible()
+    expect(page.locator(".full-abstract")).to_be_visible()
+    page.keyboard.press("Escape")
+    page.locator("#results .card").nth(1).locator("[data-detail]").click()
+    page.wait_for_function(
+        "() => document.querySelector('#paper-title')?.textContent !== '正在打开论文…'"
+    )
+    expect(page.locator(".abstract-lang")).to_be_hidden()
+    expect(page.locator(".full-abstract")).to_be_visible()
     assert not errors, errors
     context.close()
     print("PASS text-only service connects; PDF disabled with reason; summary translates")
