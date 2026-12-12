@@ -17,24 +17,45 @@ for (const key of Object.keys(facetSets)) {
   $("#facet-groups").append(details);
 }
 let staged = null, sidebarCollapsed = false, drawerVersion = 0, drawerTimer;
+let searchFacets = null, drawerFacets = null;
 const emptyFilters = () => Object.fromEntries([...filterKeys.map((key) => [key, ""]), ["any", false]]);
 const takeFilters = () => Object.fromEntries([...filterKeys, "any"].map((key) => [key, state[key]]));
 const effectiveFilters = () => staged || state;
+// The option set and its order describe the loaded scope — stable while
+// typing, so options never jump under the pointer — while the numbers
+// describe the current query (corpus collect() counts each value against
+// the query and the other groups' filters). Before the first search lands
+// there is no query yet, so the scope totals are the honest numbers.
 function facetEntries(key) {
-  if (!catalog.scope) return catalog.stats.facets[key] || [];
-  const counts = new Map();
-  for (const shard of catalog.scope) {
-    for (const [value, count] of catalog.stats.byShard?.[shard]?.[key] || []) counts.set(value, (counts.get(value) || 0) + count);
+  let scopeEntries;
+  if (!catalog.scope) scopeEntries = catalog.stats.facets[key] || [];
+  else {
+    const counts = new Map();
+    for (const shard of catalog.scope) {
+      for (const [value, count] of catalog.stats.byShard?.[shard]?.[key] || []) counts.set(value, (counts.get(value) || 0) + count);
+    }
+    scopeEntries = [...counts];
   }
-  return [...counts];
+  const ordered = [...scopeEntries].sort(([a, countA], [b, countB]) => key === "year" ? Number(b) - Number(a) : countB - countA || a.localeCompare(b));
+  // While the mobile drawer stages filters, its counts describe the staged
+  // state; everywhere else they describe the applied search. Cancelling the
+  // drawer must not leave staged numbers behind.
+  const liveFacets = staged ? (drawerFacets ?? searchFacets) : searchFacets;
+  if (!liveFacets) return ordered;
+  const live = new Map(liveFacets[key] || []);
+  return ordered.map(([value]) => [value, live.get(value) || 0]);
+}
+function applyFacetCounts(facets) {
+  searchFacets = facets;
+  syncFacetGroups();
 }
 function syncFacetGroups() {
   for (const [key, prior] of Object.entries(facetSets)) {
     const box = $(`#facet-${key}`);
     const selected = effectiveFilters()[key];
-    const counts = new Map(facetEntries(key));
+    const ordered = facetEntries(key);
+    const counts = new Map(ordered);
     if (selected && !counts.has(selected)) counts.set(selected, 0);
-    const ordered = [...counts].sort(([a, countA], [b, countB]) => key === "year" ? Number(b) - Number(a) : countB - countA || a.localeCompare(b));
     const showingAll = box.dataset.all === "true";
     const limit = key === "venue" ? 7 : 8;
     const visible = showingAll ? ordered : ordered.slice(0, limit);
@@ -55,6 +76,7 @@ function syncFacetGroups() {
       for (const [value, count] of visible) {
         const button = makeButton("", () => updateFilter(key, effectiveFilters()[key] === value ? "" : value), "facet-opt");
         button.dataset.facetValue = value;
+        button.disabled = count === 0 && selected !== value;
         button.innerHTML = `<span>${esc(displayCategoryValue(value))}</span><span class="facet-count">${fmt(count)}</span>`;
         prior.set(value, button);
         fragment.append(button);
@@ -69,9 +91,21 @@ function syncFacetGroups() {
         fragment.append(more);
       }
       box.replaceChildren(fragment);
-      if (hadFocus) (prior.get(focusLabel) || $(".facet-more", box) || box.previousElementSibling).focus({ preventScroll: true });
+      if (hadFocus) {
+        const restore = prior.get(focusLabel);
+        (restore && !restore.disabled ? restore : $(".facet-more", box) || box.previousElementSibling).focus({ preventScroll: true });
+      }
     }
-    for (const [value, button] of prior) button.setAttribute("aria-pressed", String(selected === value));
+    for (const [value, button] of prior) {
+      button.setAttribute("aria-pressed", String(selected === value));
+      // A zero count means selecting this value under the current query
+      // yields nothing; the selected value itself stays enabled so it can
+      // always be removed.
+      button.disabled = counts.get(value) === 0 && selected !== value;
+      if (button.disabled && document.activeElement === button) {
+        box.previousElementSibling.focus({ preventScroll: true });
+      }
+    }
   }
 }
 function updateFiltersVisibility() {
@@ -135,8 +169,12 @@ function scheduleDrawerCount() {
   $("#drawer-apply").textContent = "查看结果";
   drawerTimer = setTimeout(async () => {
     try {
-      const count = await corpus("count", { filters: { ...getSearch().queryState(), ...staged }, keys: catalog.searchKeys() });
-      if (version === drawerVersion && staged) $("#drawer-apply").textContent = `查看 ${fmt(count)} 篇结果`;
+      const { count, facets } = await corpus("count", { filters: { ...getSearch().queryState(), ...staged }, keys: catalog.searchKeys() });
+      if (version === drawerVersion && staged) {
+        $("#drawer-apply").textContent = `查看 ${fmt(count)} 篇结果`;
+        drawerFacets = facets;
+        syncFacetGroups();
+      }
     } catch { /* Applying filters remains available if the count fails. */ }
   }, 180);
 }
@@ -161,6 +199,7 @@ $("#drawer-apply").onclick = () => {
 $("#filter-dialog").addEventListener("close", () => {
   if ($("#filter-dialog").open) return;
   staged = null;
+  drawerFacets = null;
   clearTimeout(drawerTimer);
   drawerVersion++;
   syncFilterControls();
@@ -197,6 +236,7 @@ if (window.visualViewport) {
     takeFilters,
     effectiveFilters,
     facetEntries,
+    applyFacetCounts,
     syncFacetGroups,
     updateFiltersVisibility,
     toggleRail,

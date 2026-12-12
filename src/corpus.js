@@ -229,7 +229,8 @@ export function scorePaper(record, parts, any) {
 export function createCorpus() {
   const papers = new Map();
   const shards = new Set();
-  const facets = Object.fromEntries(["venue", "year", "presentation", "track", "topic"].map((key) => [key, new Map()]));
+  const FACET_KEYS = ["venue", "year", "presentation", "track", "topic"];
+  const facets = Object.fromEntries(FACET_KEYS.map((key) => [key, new Map()]));
   const counts = {};
   const byShard = {};
   const collator = new Intl.Collator();
@@ -238,33 +239,55 @@ export function createCorpus() {
   const exportSnapshots = new Map();
   let exportSequence = 0;
 
+  // One pass produces the result rows and the facet counts, so the numbers
+  // beside the filters always describe the current query. A paper counts
+  // toward group G when it matches the query, the author filter, and every
+  // other group's filter — each count is what selecting that value (or
+  // switching to it within its group) would actually yield. Scope-wide
+  // totals would be simpler, but beside a narrowed result list they read as
+  // promises the click cannot keep.
   function collect(filters, keys) {
     const identity = exactIdentifier(filters.q, papers.values());
     const parts = identity ? [] : parseSearchQuery(filters.q);
-    if (!identity && queryHasNoSearchTerms(filters.q)) return [];
+    const facetCounts = Object.fromEntries(FACET_KEYS.map((key) => [key, new Map()]));
+    if (!identity && queryHasNoSearchTerms(filters.q)) return { rows: [], facets: facetValues(facetCounts) };
     const author = filters.author.normalize("NFKC").toLowerCase();
     const scope = keys ? new Set(keys) : null;
     const rows = [];
     for (const record of papers.values()) {
-      const { paper, fields, key } = record;
+      const { paper, key } = record;
       if (scope && !scope.has(key)) continue;
-      if (filters.venue && filters.venue !== paper.venue) continue;
-      if (filters.year && filters.year !== String(paper.year)) continue;
-      if (filters.track && filters.track !== paper.track) continue;
-      if (filters.topic && filters.topic !== paper.topic) continue;
-      if (filters.presentation && filters.presentation !== paper.presentation) continue;
+      // Which facet groups does this paper fail? Failing two or more means
+      // it can neither appear in the results nor contribute to any group's
+      // counts, so the query match below never runs for it.
+      let failed = null;
+      for (const field of FACET_KEYS) {
+        if (!filters[field] || filters[field] === String(paper[field] ?? "")) continue;
+        if (failed) { failed = undefined; break; }
+        failed = field;
+      }
+      if (failed === undefined) continue;
       if (author && !paper.authors.some((name) => name.normalize("NFKC").toLowerCase().includes(author))) continue;
       if (identity && !matchesIdentifier(paper, identity)) continue;
       const score = identity ? 1000000 : parts.length ? scorePaper(record, parts, filters.any) : 0;
-      if (score >= 0) rows.push({ paper, score });
+      if (score < 0) continue;
+      for (const field of FACET_KEYS) {
+        if (failed && failed !== field) continue;
+        const value = paper[field];
+        if (!value) continue;
+        const counts = facetCounts[field];
+        const text = String(value);
+        counts.set(text, (counts.get(text) || 0) + 1);
+      }
+      if (!failed) rows.push({ paper, score });
     }
-    return rows;
+    return { rows, facets: facetValues(facetCounts) };
   }
 
   function findResults(filters, keys) {
     const key = JSON.stringify([revision, keys, filters]);
-    if (cached?.key === key) return cached.rows;
-    const rows = collect(filters, keys);
+    if (cached?.key === key) return cached.result;
+    const { rows, facets } = collect(filters, keys);
     const title = (a, b) => collator.compare(a.paper.title, b.paper.title) ||
       (a.paper.id < b.paper.id ? -1 : a.paper.id > b.paper.id ? 1 : 0);
     const newest = (a, b) => b.paper.year - a.paper.year || title(a, b);
@@ -274,8 +297,9 @@ export function createCorpus() {
       case "year-asc": rows.sort((a, b) => a.paper.year - b.paper.year || title(a, b)); break;
       default: rows.sort((a, b) => b.score - a.score || newest(a, b));
     }
-    cached = { key, rows };
-    return rows;
+    const result = { rows, facets };
+    cached = { key, result };
+    return result;
   }
 
   async function load({ key, hash, count, venue, year }) {
@@ -411,7 +435,7 @@ export function createCorpus() {
         next = adjacent[position + 1];
       }
     } else {
-      const rows = findResults(filters, keys);
+      const { rows } = findResults(filters, keys);
       position = rows.findIndex((row) => row.paper.id === id);
       length = rows.length;
       if (position >= 0) {
@@ -437,18 +461,21 @@ export function createCorpus() {
       case "unload": return unload(payload.key);
       case "search": {
         const { filters, keys, page, per } = payload;
-        const rows = findResults(filters, keys);
+        const { rows, facets } = findResults(filters, keys);
         const current = Math.max(1, Math.min(page, Math.ceil(rows.length / per)));
         const start = (current - 1) * per;
-        return { page: current, total: rows.length, papers: rows.slice(start, start + per).map((row) => row.paper) };
+        return { page: current, total: rows.length, papers: rows.slice(start, start + per).map((row) => row.paper), facets };
       }
-      case "count": return collect(payload.filters, payload.keys).length;
+      case "count": {
+        const { rows, facets } = collect(payload.filters, payload.keys);
+        return { count: rows.length, facets };
+      }
       case "paper": return papers.get(parsePaperId(payload.id)?.id || payload.id)?.paper || null;
       case "detail": return detail(payload.id, payload.filters, payload.keys, payload.adjacent, payload.savedPaper);
       case "export-start":
       {
         const id = ++exportSequence;
-        const papers = findResults(payload.filters, payload.keys).map((row) => row.paper);
+        const papers = findResults(payload.filters, payload.keys).rows.map((row) => row.paper);
         exportSnapshots.set(id, papers);
         return { id, count: papers.length };
       }

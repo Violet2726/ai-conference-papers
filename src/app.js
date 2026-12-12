@@ -364,6 +364,7 @@ search = createSearch({
   closeResultsMenu: () => exporter.closeMenu(),
   renderLoadState: () => catalogView.renderLoadState(),
   updateCatalogView: () => catalogView.updateScope(),
+  applyFacetCounts: (facets) => filtersUI.applyFacetCounts(facets),
 });
 const exporter = createExporter({
   corpus,

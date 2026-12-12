@@ -390,6 +390,8 @@ summary::-webkit-details-marker { display: none; }
   font-size: var(--sm); overflow-wrap: anywhere;
 }
 .facet-opt:hover { background: var(--hover); }
+.facet-opt:disabled { color: var(--muted); cursor: default; }
+.facet-opt:disabled:hover { background: none; }
 .facet-opt[aria-pressed="true"] { font-weight: 700; box-shadow: inset 2px 0 var(--accent); }
 .facet-count { color: var(--muted); font-size: var(--xs); font-variant-numeric: tabular-nums; }
 .facet-more { justify-self: start; min-height: 2rem; padding: var(--s1) var(--s2); font-size: var(--xs); }

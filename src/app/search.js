@@ -10,7 +10,7 @@ export function createSearch({
   catalog, corpus, filters, filterKeys, sortOptions, queryField,
   getView, setView, getPreview, setPreview, stateUrl, syncUrl, takeFilters,
   syncFilterControls, updateFilter, clearFilters, store, renderCard, isCorpusInstanceFailed,
-  closeResultsMenu, renderLoadState, updateCatalogView,
+  closeResultsMenu, renderLoadState, updateCatalogView, applyFacetCounts,
 }) {
   const { keys, readArray, writeArray } = store;
   let pendingRecent = "";
@@ -63,6 +63,7 @@ $("#active-chips").onclick = (event) => {
 };
 function clearSearchSnapshot(message) {
   successfulSearch = null;
+  applyFacetCounts(null);
   failedSearchCapture = null;
   staleSearch = null;
   lastPage = { page: 1, total: 0, papers: [], q: state.q };
@@ -95,6 +96,7 @@ function passesSearchGuards() {
   if (!catalog.scopedCount()) {
     renderLoadState();
     successfulSearch = null;
+    applyFacetCounts(null);
     lastPage = { page: 1, total: 0, papers: [], q: state.q };
     lastRendered = "";
     staleSearch = null;
@@ -171,6 +173,7 @@ function applySearchResult(result, capture, version, previousResult, preserveFoc
   }
   lastPage = { ...result, q: capture.filters.q };
   successfulSearch = { ...capture, page: result.page };
+  applyFacetCounts(result.facets);
   failedSearchCapture = null;
   staleSearch = null;
   $("#result-stale").hidden = true;

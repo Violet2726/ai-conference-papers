@@ -537,3 +537,104 @@ def check_fixture_search_and_paper_flow(browser, url):
     }""")
     assert snapshots[0] and snapshots[1] == ["icml-2025-fixture"]
     context.close()
+
+def check_facet_counts_follow_query(browser, url):
+    # Facet counts describe the current query, not the loaded scope: beside
+    # a narrowed result list a scope-wide total promises papers the click
+    # cannot deliver. Within the selected group the counts are switch-to
+    # yields (other groups' filters applied, its own ignored); a value that
+    # would yield nothing under the current query is shown as 0 and disabled,
+    # while the selected value always stays removable.
+    rows = [
+        ["neurips-2026-facet1", "NeurIPS", 2026, "Diffusion Models",
+         ["Ada Lovelace"], "Abstract text.", "Main", "Generative", "Poster",
+         "https://example.com", None, None, None],
+        ["neurips-2026-facet2", "NeurIPS", 2026, "Diffusion Sampling",
+         ["Bob Smith"], "Abstract text.", "Main", "Generative", "Oral",
+         "https://example.com", None, None, None],
+        ["neurips-2026-facet3", "NeurIPS", 2026, "Agent Debate",
+         ["Ada Lovelace"], "Abstract text.", "Main", "Agents", "Poster",
+         "https://example.com", None, None, None],
+        ["neurips-2026-facet4", "NeurIPS", 2026, "Diffusion Agents",
+         ["Cy Young"], "Abstract text.", "Workshop", "Agents", "Poster",
+         "https://example.com", None, None, None],
+    ]
+    manifest = {"updated": "fixture", "venues": ["NeurIPS"], "totals": {"papers": 4},
+                "files": [{"path": "papers/neurips/2026.jsonl", "venue": "NeurIPS", "year": 2026,
+                           "papers": 4, "hash": "e" * 64}]}
+    context = fixture_context(browser, viewport={"width": 1280, "height": 900})
+    route_fixture(context, manifest=manifest, rows=rows)
+    page = context.new_page()
+    page.goto(url)
+    page.locator("#start-load").click()
+    page.wait_for_function("() => !batch && lastPage.total === 4")
+    page.evaluate("() => document.querySelectorAll('.facet-group').forEach(g => { g.open = true; })")
+
+    def count(group, value):
+        return page.evaluate(
+            """([group, value]) => {
+              const button = document.querySelector(
+                `#facet-${group} .facet-opt[data-facet-value="${value}"]`);
+              return button ? {
+                count: button.querySelector('.facet-count').textContent,
+                disabled: button.disabled,
+                pressed: button.getAttribute('aria-pressed'),
+              } : null;
+            }""", arg=[group, value])
+
+    def expect_count(group, value, expected):
+        page.wait_for_function(
+            """([group, value, expected]) => {
+              const button = document.querySelector(
+                `#facet-${group} .facet-opt[data-facet-value="${value}"]`);
+              return button && button.querySelector('.facet-count').textContent === expected;
+            }""", arg=[group, value, expected], timeout=10000)
+        return count(group, value)
+
+    # Empty query: counts are the scope totals.
+    assert expect_count("presentation", "Poster", "3")["disabled"] is False
+    assert expect_count("presentation", "Oral", "1")["disabled"] is False
+    assert expect_count("topic", "Generative", "2")
+    assert expect_count("topic", "Agents", "2")
+
+    # Query narrows every group.
+    page.locator("#top-search").fill("diffusion")
+    page.locator("#top-search").press("Enter")
+    page.wait_for_function("() => lastPage.q === 'diffusion' && lastPage.total === 3 && !batch")
+    assert expect_count("presentation", "Poster", "2")
+    assert expect_count("presentation", "Oral", "1")
+    assert expect_count("topic", "Generative", "2")
+    assert expect_count("topic", "Agents", "1")
+    assert expect_count("track", "Main", "2")
+    assert expect_count("track", "Workshop", "1")
+
+    # Selecting Poster: its own group keeps switch-to counts, others narrow.
+    page.locator('#facet-presentation .facet-opt[data-facet-value="Poster"]').click()
+    page.wait_for_function("() => lastPage.total === 2 && !batch")
+    poster = expect_count("presentation", "Poster", "2")
+    oral = expect_count("presentation", "Oral", "1")
+    assert poster["pressed"] == "true" and poster["disabled"] is False, poster
+    assert oral["disabled"] is False, oral
+    assert expect_count("topic", "Generative", "1")
+    assert expect_count("topic", "Agents", "1")
+
+    # Adding Agents: Oral would now yield nothing — shown as 0, disabled —
+    # while Generative keeps its switch-to count and Poster stays removable.
+    page.locator('#facet-topic .facet-opt[data-facet-value="Agents"]').click()
+    page.wait_for_function("() => lastPage.total === 1 && !batch")
+    oral = expect_count("presentation", "Oral", "0")
+    assert oral["disabled"] is True, oral
+    assert expect_count("topic", "Generative", "1")["disabled"] is False
+    poster = count("presentation", "Poster")
+    assert poster["pressed"] == "true" and poster["disabled"] is False, poster
+
+    # Clearing restores scope totals and re-enables everything.
+    page.locator("#clear-filters-btn").click()
+    page.locator("#top-search").fill("")
+    page.locator("#top-search").press("Enter")
+    page.wait_for_function("() => lastPage.q === '' && lastPage.total === 4 && !batch")
+    assert expect_count("presentation", "Poster", "3")["disabled"] is False
+    assert expect_count("presentation", "Oral", "1")["disabled"] is False
+    assert "计数为已加载范围内的篇数" not in page.locator("#filters").inner_text()
+    context.close()
+    print("PASS facet counts follow the query, switch-to within group, zero disabled")
