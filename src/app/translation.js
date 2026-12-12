@@ -415,11 +415,9 @@ export function createTranslation({ store } = {}) {
   }
 
   // Synchronous snapshot of every cached title/abstract translation, for
-  // finding papers by the Chinese the researcher already paid to produce:
-  // the reading-list filter, the history labels, the translated-only
-  // filter and CJK search all read this one list. Matching only — painting
-  // a card still goes through the digest-verified getSummaryTranslation,
-  // so a stale entry can find a paper but never label it.
+  // display surfaces only: history and continue labels and the reading
+  // list's translated count. Search never reads it — painting a card
+  // still goes through the digest-verified getSummaryTranslation.
   function summaryTranslations() {
     const byId = new Map();
     for (const item of readSummaryCache()?.items || []) {

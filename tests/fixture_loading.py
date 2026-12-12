@@ -1001,11 +1001,10 @@ def check_manifest_revision_validation(browser, url):
     context.close()
     print("PASS malformed directory revision is rejected, missing revision still loads")
 
-def check_index_freshness_and_request_id(browser, url):
+def check_index_freshness(browser, url):
     # §3.4 stale state / §3.5 per-list freshness: the results header names the
     # index date and its age; a directory older than 7 days says newer papers
-    # may be missing. A failed search shows a short correlation id in small
-    # muted text; a later success hides it again.
+    # may be missing. A failed search shows its reason and retry, nothing else.
     import datetime
     today = datetime.date.today().isoformat()
     old = (datetime.date.today() - datetime.timedelta(days=30)).isoformat()
@@ -1022,7 +1021,6 @@ def check_index_freshness_and_request_id(browser, url):
     expect(page.locator("#result-freshness")).to_be_visible()
     expect(page.locator("#result-freshness")).to_contain_text(f"索引更新于 {today}（今天）")
     assert "新论文可能缺失" not in page.locator("#result-freshness").inner_text()
-    assert page.locator("#result-request-id").is_hidden()
     page.close()
     context.close()
 
@@ -1062,21 +1060,16 @@ def check_index_freshness_and_request_id(browser, url):
     page.evaluate("localStorage.setItem('acp-remember-range-v1','off')")
     page.locator("#start-load").click()
     page.wait_for_function("() => !batch && lastPage.total === 31")
-    assert page.locator("#result-request-id").is_hidden()
     page.locator("#top-search").fill("recovery")
     page.locator("#top-search").press("Enter")
     expect(page.locator("#retry-search")).to_be_visible()
     expect(page.locator("#result-count")).to_contain_text("检索失败：")
-    expect(page.locator("#result-request-id")).to_be_visible()
-    request_id = page.locator("#result-request-id").inner_text()
-    import re
-    assert re.fullmatch(r"请求编号 ACP-[0-9A-Z]{6,}", request_id), request_id
+    assert page.locator("#result-request-id").count() == 0
     page.locator("#retry-search").click()
     page.wait_for_function("() => typeof successfulSearch !== 'undefined' && successfulSearch?.filters.q === 'recovery' && lastPage.total === 25 && !batch", timeout=20000)
-    assert page.locator("#result-request-id").is_hidden()
     assert page.locator("#result-freshness").is_visible()
     context.close()
-    print("PASS results header shows index freshness and stale warning; a failed search shows a request id")
+    print("PASS results header shows index freshness and stale warning; failure shows reason only")
 
 def check_narrow_header_no_shift(browser, url):
     # §3.4 CLS at narrow widths: the summary must not move between the

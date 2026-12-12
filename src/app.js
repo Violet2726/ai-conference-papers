@@ -197,7 +197,6 @@ function initialState() {
   for (const key of filterKeys) state[key] = params.get(key) || "";
   state.any = params.get("any") === "1";
   state.unread = params.get("unread") === "1";
-  state.translated = params.get("translated") === "1";
   state.noted = params.get("noted") === "1";
   state.sort = sortOptions.includes(params.get("sort")) ? params.get("sort") : "relevance";
   state.page = Math.max(1, Number.parseInt(params.get("page"), 10) || 1);

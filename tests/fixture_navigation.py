@@ -581,8 +581,8 @@ def check_wide_content_alignment(browser, url):
 
 def check_start_paths_side_by_side(browser, url):
     # First visit on a wide screen: the scope panel and the topic entry are
-    # two starting paths side by side, topic rows carry the English query
-    # they run, and loading a scope still spans the full content column.
+    # two starting paths side by side, topic rows are labelled with the
+    # English query they run, and loading a scope still spans the full content column.
     context = fixture_context(browser, viewport={"width": 1920, "height": 1000})
     route_fixture(context)
     page = context.new_page()
@@ -594,13 +594,13 @@ def check_start_paths_side_by_side(browser, url):
       const chip = document.querySelector("#topics [data-q='diffusion']");
       return { panel: r('#start-panel'), topics: r('#topics'), section: r('#search-view'),
                chip: r("#topics [data-q='diffusion']"),
-               subtitle: getComputedStyle(chip, '::after').content,
+               label: chip.textContent.trim(),
                overflow: document.documentElement.scrollWidth > innerWidth };
     }""")
     assert geo["topics"]["x"] > geo["panel"]["right"], geo
     assert abs(geo["topics"]["right"] - geo["section"]["right"]) <= 2, geo
     assert abs(geo["chip"]["width"] - geo["topics"]["width"]) <= 2, geo
-    assert "diffusion" in geo["subtitle"], geo
+    assert geo["label"] == "diffusion", geo
     assert not geo["overflow"], geo
     page.locator("#topics [data-q='diffusion']").click()
     page.wait_for_function("() => !batch && lastPage.q === 'diffusion'")

@@ -29,13 +29,6 @@ export function makeButton(text, callback, className = "btn") {
 export const dialogOrigins = new Map();
 let toastTimer;
 
-// Short correlation id shown in small muted text when a search fails, so a
-// user reporting the failure can name it. Time plus randomness: two failures
-// in the same millisecond still differ.
-export function newRequestId() {
-  return `ACP-${Date.now().toString(36).toUpperCase()}${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
-}
-
 export function announce(message, kind = "") {
   const toast = $("#toast");
   const open = [...dialogOrigins.keys()].findLast((dialog) => dialog.open);

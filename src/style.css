@@ -421,8 +421,7 @@ main > section { width: 100%; max-width: calc(var(--shell) - var(--rail) - 2 * v
    content column empty. The panel column is capped where its fields stay
    proportionate (widening it only stretches the selects); the topic
    column takes the remaining width and its chips become full-width rows
-   whose subtitle is the English query the chip actually runs, read from
-   data-q so the label and the search can never drift apart. Below the
+   whose label is the English query the chip actually runs. Below the
    breakpoint the stacked order is unchanged. The workspace spans both
    columns, so the loaded state is unaffected. */
 @media (min-width: 84rem) {
@@ -432,7 +431,6 @@ main > section { width: 100%; max-width: calc(var(--shell) - var(--rail) - 2 * v
   .discover { grid-column: 2; margin-top: calc(var(--s8) + var(--s6)); }
   .quick { flex-direction: column; flex-wrap: nowrap; align-items: stretch; }
   .quick .chip { flex-direction: column; align-items: flex-start; justify-content: center; gap: .1rem; min-height: var(--control-height-lg); padding: var(--s2) var(--s4); text-align: start; }
-  .quick .chip::after { content: attr(data-q); color: var(--muted); font-size: var(--xs); font-weight: 400; }
 }
 .footer { width: 100%; max-width: calc(var(--shell) - var(--rail) - 2 * var(--page-pad)); margin-top: auto; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0 var(--s4); color: var(--muted); font-size: var(--xs); border-top: 1px solid var(--line); padding: var(--s2) 0 max(var(--s2), env(safe-area-inset-bottom)); }
 .footer .text-btn { font-size: inherit; padding-inline: .4rem; }
@@ -841,8 +839,8 @@ summary::-webkit-details-marker { display: none; }
   .filter-dialog .facet-opt { min-height: var(--control-height-touch); }
   /* Narrow screens pin the summary to an explicit grid instead of a
      wrapping flex row: the count and the scope button share row 1, the
-     freshness line owns row 2, and the stale / retry / request-id lines
-     own rows 3-5. A wrapping flex row cannot hold this geometry: the
+     freshness line owns row 2, and the stale / retry lines
+     own rows 3-4. A wrapping flex row cannot hold this geometry: the
      count text changes length between the pending ("正在检索…") and
      result ("1,016 篇 · 1–20") phases, so which item wraps depends on
      the phase — at 390px the scope button fell into a 42px-wide column
@@ -868,7 +866,6 @@ summary::-webkit-details-marker { display: none; }
   .result-scope { grid-column: 2; grid-row: 1; justify-self: end; }
   #result-stale { grid-column: 1 / -1; grid-row: 3; }
   #retry-search { grid-column: 1 / -1; grid-row: 4; }
-  #result-request-id { grid-column: 1 / -1; grid-row: 5; }
 }
 @media (max-width: 38rem) {
   .translation-grid { grid-template-columns: minmax(0, 1fr); }
@@ -924,7 +921,6 @@ summary::-webkit-details-marker { display: none; }
   .result-scope > span { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
   #result-stale { grid-column: 1; grid-row: 4; }
   #retry-search { grid-column: 1; grid-row: 5; }
-  #result-request-id { grid-column: 1; grid-row: 6; }
   .menu-panel { max-width: calc(100vw - 2 * var(--page-pad)); }
   .paper-abstract:not(.expanded) { -webkit-line-clamp: 3; }
   .paper-tools { margin-inline-start: 0; }

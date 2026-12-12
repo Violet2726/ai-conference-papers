@@ -121,10 +121,10 @@ try {
       <section id="topics" class="discover" aria-labelledby="topic-title">
         <h2 id="topic-title">按研究主题开始</h2>
         <div class="quick">
-          <button class="chip" data-q="diffusion" type="button">扩散模型</button>
-          <button class="chip" data-q="retrieval augmented generation" type="button">检索增强生成</button>
-          <button class="chip" data-q="multi-agent debate" type="button">多智能体辩论</button>
-          <button class="chip" data-q="long context" type="button">长上下文</button>
+          <button class="chip" data-q="diffusion" type="button">diffusion</button>
+          <button class="chip" data-q="retrieval augmented generation" type="button">retrieval augmented generation</button>
+          <button class="chip" data-q="multi-agent debate" type="button">multi-agent debate</button>
+          <button class="chip" data-q="long context" type="button">long context</button>
         </div>
       </section>
 
@@ -137,7 +137,6 @@ try {
             <span id="result-freshness" class="muted" hidden></span>
             <button class="text-btn result-scope" type="button" data-open-scope><svg class="icon icon-sm" aria-hidden="true"><use href="assets/icons.svg#layers"/></svg><span id="result-scope"></span></button>
             <button id="retry-search" class="text-btn" type="button" hidden>重试检索</button>
-            <span id="result-request-id" class="muted" hidden></span>
           </div>
           <div class="result-controls">
             <button id="filter-btn" class="btn" type="button" aria-controls="filters" aria-expanded="true"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#filter"/></svg>筛选<span id="filter-count" class="count" hidden></span></button>
@@ -195,7 +194,6 @@ try {
       <div class="list-filter" id="list-filter" hidden>
         <input id="list-filter-input" type="search" aria-label="在阅读清单中筛选" placeholder="筛选标题、作者、会议、研究方向或笔记" autocomplete="off">
         <label class="checkbox"><input id="list-unread" type="checkbox"> 只看未读</label>
-        <label class="checkbox"><input id="list-translated" type="checkbox"> 只看已译</label>
         <label class="checkbox"><input id="list-noted" type="checkbox"> 只看有笔记</label>
         <button class="btn" type="button" id="list-filter-clear" hidden>清除筛选</button>
       </div>
@@ -250,7 +248,6 @@ try {
     <div id="facet-groups"></div>
     <label class="stack-field">作者<input id="f-author" type="text" placeholder="输入作者姓名" autocomplete="off"></label>
     <label class="checkbox"><input id="f-unread" type="checkbox"> 只看未读</label>
-    <label class="checkbox"><input id="f-translated" type="checkbox"> 只看已译</label>
     <label class="checkbox"><input id="f-noted" type="checkbox"> 只看有笔记</label>
     <label class="checkbox"><input id="f-any" type="checkbox"> 匹配任一词（OR）</label>
   </section>

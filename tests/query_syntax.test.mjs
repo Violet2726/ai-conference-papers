@@ -7,8 +7,7 @@
 import { strict as assert } from "node:assert";
 import {
   SEARCH_FIELDS, parseSearchQuery, queryExclusions, queryHasNoSearchTerms,
-  scorePaper, scoreTranslatedPaper, searchTokens, stemSearchWord,
-  translateCjkQuery,
+  scorePaper, searchTokens, stemSearchWord,
 } from "../src/corpus.js";
 import { highlight } from "../src/paper-format.js";
 
@@ -87,17 +86,11 @@ check("exclusion disclosure names the field",
 check("OR with field qualifiers",
   score(flow, "title:diffusion OR title:flow"), 6);
 
-// Notes and translations respect fields.
+// Notes respect fields.
 check("note: searches only the note",
-  scoreTranslatedPaper(diffusion, parseSearchQuery("note:weak"), false, null, "weak eval"), 4);
+  scorePaper(diffusion, parseSearchQuery("note:weak"), false, "weak eval"), 4);
 check("title: is not satisfied by the note",
-  scoreTranslatedPaper(diffusion, parseSearchQuery("title:weak"), false, null, "weak eval"), -1);
-check("title: CJK searches the translated title only",
-  scoreTranslatedPaper(diffusion, parseSearchQuery("title:频率感知"), false,
-    { title: "频率感知扩散", abstract: "" }), 6);
-check("abstract: CJK does not match the translated title",
-  scoreTranslatedPaper(diffusion, parseSearchQuery("abstract:频率感知"), false,
-    { title: "频率感知扩散", abstract: "" }), -1);
+  scorePaper(diffusion, parseSearchQuery("title:weak"), false, "weak eval"), -1);
 
 // Highlighting respects fields.
 check("author: does not highlight in the abstract",
@@ -106,13 +99,6 @@ check("title: highlights in the title",
   highlight("Diffusion Models", "title:diffusion", "title").includes("<mark>Diffusion</mark>"), true);
 check("title: does not highlight in the abstract",
   highlight("diffusion in the abstract", "title:diffusion", "abstract").includes("<mark>"), false);
-
-// Chinese one-click composition keeps qualifiers and OR.
-const labels = new Map([["扩散模型", "diffusion"], ["流匹配", "flow matching"]]);
-check("CJK composition keeps the field qualifier",
-  translateCjkQuery("title:扩散模型", labels), "title:diffusion");
-check("CJK composition keeps OR",
-  translateCjkQuery("扩散模型 OR 流匹配", labels), "diffusion OR flow matching");
 
 if (failed) { console.log(`${failed} failed`); process.exit(1); }
 console.log("all query syntax checks passed");

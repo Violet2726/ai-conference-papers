@@ -74,9 +74,9 @@ check("clearing translations unpaints cards and comparison",
 check("summary cache parse is memoized for per-card lookups",
   translation.includes("summaryCacheMemo"));
 const readingList = readFileSync(join(root, "src", "app", "reading-list.js"), "utf8");
-check("reading-list filter matches the Chinese title",
+check("reading-list filter does not match the Chinese title",
   translation.includes("summaryTranslations") &&
-  readingList.includes("translatedTitles.get(paper.id)"));
+  !readingList.includes("translatedTitles"));
 
 // --- comparison abstract + exports carry the translation -------------------
 const indexHtml = readFileSync(join(root, "index.html"), "utf8");

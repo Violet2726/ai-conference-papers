@@ -8,7 +8,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { NOTE_LIMIT, NOTE_TEXT_LIMIT, parseNotes, updateNotes } from "../src/app/notes.js";
-import { NOTE_WEIGHT, SEARCH_FIELDS, parseSearchQuery, scoreTranslatedPaper, searchTokens, stemSearchWord } from "../src/corpus.js";
+import { NOTE_WEIGHT, SEARCH_FIELDS, parseSearchQuery, scorePaper, searchTokens, stemSearchWord } from "../src/corpus.js";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const read = (...parts) => readFileSync(join(root, ...parts), "utf8");
@@ -80,18 +80,18 @@ function recordFor({ title = "", abstract = "", topic = "", authors = [] }) {
 }
 const record = recordFor({ title: "Frequency-Aware Error Correction", abstract: "We study diffusion sampling." });
 const note = "与错误一致性 κ 相关，weak eval 待查";
-assert.equal(scoreTranslatedPaper(record, parseSearchQuery("错误一致性"), false, null, note), NOTE_WEIGHT);
-assert.equal(scoreTranslatedPaper(record, parseSearchQuery("weak"), false, null, note), NOTE_WEIGHT);
-assert.equal(scoreTranslatedPaper(record, parseSearchQuery("错误一致性 diffusion"), false, null, note), NOTE_WEIGHT + 1);
-assert.equal(scoreTranslatedPaper(record, parseSearchQuery("错误一致性 quokka"), false, null, note), -1);
-assert.equal(scoreTranslatedPaper(record, parseSearchQuery("错误一致性"), false, null, ""), -1);
+assert.equal(scorePaper(record, parseSearchQuery("错误一致性"), false, note), NOTE_WEIGHT);
+assert.equal(scorePaper(record, parseSearchQuery("weak"), false, note), NOTE_WEIGHT);
+assert.equal(scorePaper(record, parseSearchQuery("错误一致性 diffusion"), false, note), NOTE_WEIGHT + 1);
+assert.equal(scorePaper(record, parseSearchQuery("错误一致性 quokka"), false, note), -1);
+assert.equal(scorePaper(record, parseSearchQuery("错误一致性"), false, ""), -1);
 check("note text is searchable in Chinese and English", true);
 
 const search = read("src", "app", "search.js");
 const corpus = read("src", "corpus.js");
 const exporter = read("src", "app", "export.js");
 const comparison = read("src", "app", "comparison.js");
-check("noted-only filter travels like translated-only",
+check("noted-only filter travels in state and URL",
   indexHtml.includes('id="f-noted"') && search.includes("clean.noted") &&
   corpus.includes("filters.noted") && read("src", "app", "navigation.js").includes('"noted"'));
 check("exports carry notes outside citations",

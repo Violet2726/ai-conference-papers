@@ -154,76 +154,28 @@ def check_invalid_queries_and_history(browser, url):
     context.close()
     print("PASS invalid search input, blank browse and range-specific history labels")
 
-def check_chinese_zero_result_guidance(browser, url):
+def check_chinese_query_plain_zero(browser, url):
+    # Paper search is English-metadata only: a Chinese query is an ordinary
+    # zero result — no translation matching, no mapping, no retry button —
+    # and the topic chips label the English query they run.
     context = fixture_context(browser, viewport={"width": 390, "height": 844})
     route_fixture(context)
     page = context.new_page()
     page.goto(url)
+    chips = page.locator("#topics [data-q]")
+    assert chips.all_text_contents() == [chips.nth(i).get_attribute("data-q") for i in range(chips.count())]
     page.locator("#start-load").click()
     page.wait_for_function("() => !batch && successfulSearch?.keys.length === 1")
-
     page.locator("#top-search").fill("多智能体辩论")
     page.locator("#top-search").press("Enter")
     page.wait_for_function("() => lastPage.q === '多智能体辩论' && lastPage.total === 0")
-    expect(page.locator(".empty-state")).to_contain_text("中文关键词只能匹配本机已译论文的中文标题与摘要")
-    english = page.locator("[data-empty-english]")
-    expect(english).to_have_text("用英文检索“multi-agent debate”")
-    english.click()
-    page.wait_for_function("() => lastPage.q === 'multi-agent debate' && lastPage.total === 3")
-    assert page.locator("#results .card").count() == 3
-
-    page.locator("#top-search").fill("大语言模型")
-    page.locator("#top-search").press("Enter")
-    page.wait_for_function("() => lastPage.q === '大语言模型' && lastPage.total === 0")
-    expect(page.locator(".empty-state")).to_contain_text("其余请尝试用英文关键词检索。")
+    expect(page.locator(".empty-state")).to_contain_text("未找到匹配的论文")
     assert page.locator("[data-empty-english]").count() == 0
-
-    page.locator("#top-search").fill("nonexistentterm")
-    page.locator("#top-search").press("Enter")
-    page.wait_for_function("() => lastPage.q === 'nonexistentterm' && lastPage.total === 0")
-    assert "本站收录的论文均为英文" not in page.locator(".empty-state").inner_text()
+    assert "中文关键词" not in page.locator(".empty-state").inner_text()
+    assert page.locator("#f-translated").count() == 0
     context.close()
-    print("PASS Chinese zero-result guidance with one-click English retry")
+    print("PASS Chinese query is a plain zero result; no translation search")
 
-def check_chinese_segmented_translation(browser, url):
-    context = fixture_context(browser, viewport={"width": 390, "height": 844})
-    route_fixture(context)
-    page = context.new_page()
-    page.goto(url)
-    page.locator("#start-load").click()
-    page.wait_for_function("() => !batch && successfulSearch?.keys.length === 1")
-
-    # A label plus an English word composes: the button carries the composed
-    # query and clicking it runs that query, not the Chinese one.
-    page.locator("#top-search").fill("多智能体辩论 debate")
-    page.locator("#top-search").press("Enter")
-    page.wait_for_function("() => lastPage.q === '多智能体辩论 debate' && lastPage.total === 0")
-    english = page.locator("[data-empty-english]")
-    expect(english).to_have_text("用英文检索“multi-agent debate debate”")
-    english.click()
-    page.wait_for_function("() => lastPage.q === 'multi-agent debate debate' && lastPage.total === 3")
-    assert page.locator("#results .card").count() == 3
-
-    # A label that composes to an English query with a fixture match: the
-    # click submits the composed query and shows its results (fixture row 5
-    # carries "Long" in the title and "context" in the shared abstract).
-    page.locator("#top-search").fill("长上下文")
-    page.locator("#top-search").press("Enter")
-    page.wait_for_function("() => lastPage.q === '长上下文' && lastPage.total === 0")
-    expect(page.locator("[data-empty-english]")).to_have_text("用英文检索“long context”")
-    page.locator("[data-empty-english]").click()
-    page.wait_for_function("() => lastPage.q === 'long context' && lastPage.total === 1")
-    assert page.locator("#results .card").count() == 1
-
-    # One unmapped Chinese word blocks the whole translation: no button,
-    # only the generic guidance.
-    page.locator("#top-search").fill("大语言模型 debate")
-    page.locator("#top-search").press("Enter")
-    page.wait_for_function("() => lastPage.q === '大语言模型 debate' && lastPage.total === 0")
-    expect(page.locator(".empty-state")).to_contain_text("其余请尝试用英文关键词检索。")
-    assert page.locator("[data-empty-english]").count() == 0
-    context.close()
-    print("PASS Chinese segmented translation with composed English retry")
 
 def check_identifier_cold_start(browser, url):
     paper_id = "iclr-2023-_i0-12XqVJZ"

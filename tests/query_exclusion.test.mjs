@@ -5,7 +5,7 @@
 import { strict as assert } from "node:assert";
 import {
   SEARCH_FIELDS, parseSearchQuery, queryExclusions, queryExpansions,
-  scorePaper, scoreTranslatedPaper, searchTokens, stemSearchWord, translateCjkQuery,
+  scorePaper, searchTokens, stemSearchWord,
 } from "../src/corpus.js";
 import { highlight } from "../src/paper-format.js";
 
@@ -54,22 +54,13 @@ check("hyphen inside a word is not an operator",
   parseSearchQuery("state-of-the-art").every((part) => !part.exclude), true);
 check("excluded hyphenated term is one phrase, not common words",
   score(recordFor({ title: "Diffusion of the People" }), "diffusion -state-of-the-art"), 6);
-check("excluded CJK term vetoes through the translation",
-  scoreTranslatedPaper(diffusion, parseSearchQuery("diffusion -综述"), false,
-    { title: "扩散模型综述", abstract: "" }), -1);
 check("excluded term vetoes through the note",
-  scoreTranslatedPaper(diffusion, parseSearchQuery("diffusion -weak"), false, null, "weak eval"), -1);
+  scorePaper(diffusion, parseSearchQuery("diffusion -weak"), false, "weak eval"), -1);
 check("disclosure lists exclusions", queryExclusions('diffusion -survey -"image generation"'),
   ["survey", '"image generation"']);
 check("excluded acronym is not disclosed as expansion", queryExpansions("diffusion -LLM"), []);
-check("CJK one-click translation keeps the exclusion minus",
-  translateCjkQuery("扩散模型 -survey", new Map([["扩散模型", "diffusion"]])),
-  "diffusion -survey");
-check("CJK one-click translation keeps an excluded label",
-  translateCjkQuery("扩散模型 -扩散模型", new Map([["扩散模型", "diffusion"]])),
-  "diffusion -diffusion");
 check("highlight never marks an excluded term",
   highlight("Diffusion Survey", "diffusion -survey"), "<mark>Diffusion</mark> Survey");
 
 if (failed) { console.log(`${failed} failed`); process.exit(1); }
-console.log("20 passed");
+console.log("17 passed");

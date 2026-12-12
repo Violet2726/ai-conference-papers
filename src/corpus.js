@@ -208,78 +208,12 @@ export function queryExclusions(query) {
 export function queryHasNoSearchTerms(query) {
   return String(query || "").trim().length > 0 && parseSearchQuery(query).length === 0;
 }
-// The corpus is English-only, so a query containing CJK characters matches
-// only the researcher's own cached translations (scoreTranslatedPaper); the
-// empty state explains that instead of leaving the user at a bare zero.
-export function queryHasCjk(query) {
-  return /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(String(query || ""));
-}
-// Translate a Chinese query into an English one using only the known topic
-// labels (home page chips: Chinese label -> English query). The query is
-// split with Intl.Segmenter at word granularity; a label may span several
-// Segmenter words ("扩散模型" segments as "扩散" + "模型"), so adjacent CJK
-// words are tried longest-match first. Non-CJK words (English, years) pass
-// through as typed, whitespace and punctuation are dropped. Returns the
-// composed English query, or null when any CJK word has no known
-// translation — inventing one would send the user to results for words they
-// never asked about. Lives here (not search.js) so the node regression test
-// can import it without a DOM, like queryHasCjk.
-export function translateCjkQuery(query, translations) {
-  const text = String(query || "");
-  if (!queryHasCjk(text)) return null;
-  const segments = [...new Intl.Segmenter(undefined, { granularity: "word" }).segment(text)];
-  const out = [];
-  let i = 0;
-  // An exclusion minus before a word ("扩散模型 -survey") must survive
-  // composition, or the one-click English query would require the very
-  // term the researcher excluded. A hyphen between letters is not one.
-  let minus = false;
-  // A field qualifier ("title:扩散模型") must survive composition too, or
-  // the composed query silently widens to every field.
-  let qualifier = "";
-  while (i < segments.length) {
-    const segment = segments[i].segment;
-    if (/^[-－]$/.test(segment)
-        && (i === 0 || /^\s+$/.test(segments[i - 1].segment))) {
-      minus = true;
-      i++;
-      continue;
-    }
-    if (QUERY_FIELDS.has(segment.toLowerCase()) && segments[i + 1]?.segment === ":") {
-      qualifier = segment.toLowerCase() + ":";
-      i += 2;
-      continue;
-    }
-    if (!queryHasCjk(segment)) {
-      if (/[\p{L}\p{N}]/u.test(segment)) {
-        out.push((minus ? "-" : "") + qualifier + segment);
-        minus = false;
-        qualifier = "";
-      }
-      i++;
-      continue;
-    }
-    let matched = null;
-    let end = i;
-    for (let j = i; j < segments.length && queryHasCjk(segments[j].segment); j++) {
-      const joined = segments.slice(i, j + 1).map((part) => part.segment).join("");
-      const hit = translations.get(joined);
-      if (hit) { matched = hit; end = j; }
-    }
-    if (!matched) return null;
-    out.push((minus ? "-" : "") + qualifier + matched);
-    minus = false;
-    qualifier = "";
-    i = end + 1;
-  }
-  return out.length ? out.join(" ") : null;
-}
 // A failed shard is only a stale-directory problem when the fresh directory
 // no longer lists it, or lists it under a different content hash. When the
 // fresh directory is identical for the failed editions, the file is simply
 // missing from the current deployment, and re-fetching the same
 // content-addressed URL cannot help. Lives here (not catalog.js) so the node
-// regression test can import it without a DOM, like queryHasCjk.
+// regression test can import it without a DOM.
 export function failedEntriesChanged(freshEntries, currentByKey, failedKeys) {
   const freshByKey = new Map(freshEntries.map((entry) => [entry.key, entry]));
   return failedKeys.some((key) => {
@@ -380,7 +314,7 @@ function matchesIdentifier(paper, identity) {
 // record's `fields` array from SEARCH_FIELDS in this order, so the two stay
 // in step — no positional array of bare numbers. Lives here (not inside
 // createCorpus) so the node regression test can import it without a DOM,
-// like queryHasCjk.
+// like failedEntriesChanged.
 export const SEARCH_FIELDS = ["title", "abstract", "topic"];
 export const FIELD_WEIGHTS = { title: 6, abstract: 1, topic: 2 };
 export const AUTHOR_WEIGHT = 2;
@@ -452,24 +386,17 @@ function combineScores(scores, parts, any) {
   return satisfied ? total : -1;
 }
 
-export function scorePaper(record, parts, any) {
-  return combineScores(partScores(record, parts), parts, any);
-}
-
-// A cached Chinese title/abstract is searchable text the researcher paid to
-// produce: CJK query parts match it by substring (Chinese has no word
-// boundaries to tokenize on), at the same title/abstract weights as the
-// English fields. Non-CJK parts keep matching the English record, so a
-// mixed query ("频率感知 diffusion") requires both sides. The translation
-// travels with the search capture like the read-id set; the corpus itself
-// stores nothing about it.
+// Paper search covers the original metadata only. A personal note is the
+// one local text that joins it: the researcher's own words for a paper
+// find it again. Cached translations are reading content and never enter
+// matching, filtering, counts, or ranking.
 export const NOTE_WEIGHT = 4;
-export function scoreTranslatedPaper(record, parts, any, translation, noteText = "") {
+export function scorePaper(record, parts, any, noteText = "") {
   const scores = partScores(record, parts);
   // A personal note is searchable in both languages: the researcher's own
   // words for a paper ("与 κ 框架相关", "weak eval") find it again even when
   // neither the English record nor a translation contains them. Substring
-  // matching, like the translation, because notes mix CJK and English
+  // matching because notes mix CJK and English
   // freely; weighted below a title match, above a topic match.
   if (noteText) {
     const note = String(noteText).normalize("NFKC").toLowerCase();
@@ -480,21 +407,6 @@ export function scoreTranslatedPaper(record, parts, any, translation, noteText =
       if (part.field && part.field !== "note") continue;
       const texts = part.phrase ? [part.words.join(" "), part.words.join("")] : [part.text];
       if (texts.some((text) => text && note.includes(text))) scores[i] += NOTE_WEIGHT;
-    }
-  }
-  if (translation) {
-    const title = String(translation.title || "").normalize("NFKC").toLowerCase();
-    const abstract = String(translation.abstract || "").normalize("NFKC").toLowerCase();
-    for (let i = 0; i < parts.length; i++) {
-      const part = parts[i];
-      const texts = part.phrase ? [part.words.join(""), part.words.join(" ")] : [part.text];
-      if (!texts.some((text) => queryHasCjk(text))) continue;
-      // "title:频率感知" searches the translated title only, and
-      // "abstract:…" the translated abstract only.
-      if ((!part.field || part.field === "title")
-          && texts.some((text) => title.includes(text))) scores[i] += FIELD_WEIGHTS.title;
-      if ((!part.field || part.field === "abstract")
-          && texts.some((text) => abstract.includes(text))) scores[i] += FIELD_WEIGHTS.abstract;
     }
   }
   return combineScores(scores, parts, any);
@@ -533,12 +445,6 @@ export function createCorpus() {
     // identifier lookup bypasses it — asking for that paper by ID, DOI or
     // link must find it even when it has been read.
     const read = filters.unread && Array.isArray(filters.readIds) ? new Set(filters.readIds) : null;
-    // "Translated only" is the same kind of local state: the ids with a
-    // cached title/abstract translation, passed in with their text so a
-    // CJK query can also match the translation itself.
-    const translations = Array.isArray(filters.translations)
-      ? new Map(filters.translations.filter((item) => item && typeof item.id === "string").map((item) => [item.id, item]))
-      : null;
     // Personal notes are the same kind of local state again: ids with
     // their text, for the noted-only filter and note-text matching.
     const notes = Array.isArray(filters.notes)
@@ -562,10 +468,9 @@ export function createCorpus() {
       if (author && !paper.authors.some((name) => name.normalize("NFKC").toLowerCase().includes(author))) continue;
       if (identity && !matchesIdentifier(paper, identity)) continue;
       if (read && !identity && read.has(paper.id)) continue;
-      if (filters.translated && !identity && !translations?.has(paper.id)) continue;
       if (filters.noted && !identity && !notes?.has(paper.id)) continue;
       const score = identity ? 1000000 : parts.length
-        ? scoreTranslatedPaper(record, parts, filters.any, translations?.get(paper.id), notes?.get(paper.id) || "")
+        ? scorePaper(record, parts, filters.any, notes?.get(paper.id) || "")
         : 0;
       if (score < 0) continue;
       for (const field of FACET_KEYS) {

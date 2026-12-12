@@ -18,8 +18,7 @@ from .fixture_reading_list import (
     check_refresh_uses_current_membership, check_saved_paper_refresh,
 )
 from .fixture_search import (
-    check_chinese_segmented_translation,
-    check_chinese_zero_result_guidance,
+    check_chinese_query_plain_zero,
     check_fixture_search_and_paper_flow,
     check_identifier_cold_start,
     check_initial_query,
@@ -33,7 +32,7 @@ from .fixture_search import (
 )
 from .fixture_navigation import check_cjk_typography, check_density_switch, check_matrix_scope_and_mobile_pagination, check_navigation_state, check_results_heading_hidden, check_text_size_preference, check_type_scale, check_start_paths_side_by_side, check_wide_content_alignment
 from .fixture_loading import (
-    check_first_search_header_no_shift, check_incremental_scope, check_index_freshness_and_request_id,
+    check_first_search_header_no_shift, check_incremental_scope, check_index_freshness,
     check_load_cost_disclosure, check_manifest_revision_validation,
     check_missing_shard_status, check_narrow_header_no_shift,
     check_offline_manifest_cache, check_provenance_progress_preserves_focus,
@@ -56,13 +55,12 @@ from .fixture_translation import check_translation_connect_form, check_translati
 # instead of keeping its own copy, so CI and local runs cannot drift apart.
 CHECKS = [
     check_initial_query, check_navigation_state, check_invalid_queries_and_history,
-    check_chinese_zero_result_guidance,
-    check_chinese_segmented_translation,
+    check_chinese_query_plain_zero,
     check_unavailable_scope, check_stale_snapshot_recovery, check_missing_shard_status,
     check_offline_manifest_cache, check_same_revision_404_recovery,
     check_stale_manifest_refresh_before_load, check_manifest_refresh_evicts_changed_editions, check_load_cost_disclosure,
     check_scope_dialog_venue_groups,
-    check_manifest_revision_validation, check_index_freshness_and_request_id,
+    check_manifest_revision_validation, check_index_freshness,
     check_first_search_header_no_shift, check_narrow_header_no_shift,
     check_mobile_filter_focus,
     check_incremental_scope, check_mobile_compare_and_shortcuts, check_mobile_compare_latex_labels, check_mobile_translation_upload_entry, check_compare_abstract_collapsed, check_document_title_clean_latex, check_reader_reopen_same_paper_renders, check_reader_focus_mode, check_reader_line_spacing, check_reader_font, check_reader_position_saved, check_saved_paper_refresh,

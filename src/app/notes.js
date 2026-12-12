@@ -61,7 +61,7 @@ export function createNotes({ store, announce }) {
   const get = (id) => load()[id]?.text || "";
   const has = (id) => !!load()[id];
   const count = () => Object.keys(load()).length;
-  // The snapshot that travels with a search capture, like translations:
+  // The snapshot that travels with a search capture, like the read-id set:
   // [{ id, text }] so the corpus can filter and match without storage.
   const snapshot = () => Object.entries(load()).map(([id, entry]) => ({ id, text: entry.text }));
 

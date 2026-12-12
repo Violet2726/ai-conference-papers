@@ -1,21 +1,11 @@
 // Regression tests for the results-header index freshness line (§3.4 stale
-// state / §3.5 per-list freshness) and the failure request id.
+// state / §3.5 per-list freshness).
 // Run: node tests/index_freshness.test.mjs  (from the repo root; no framework, no browser)
 // The freshness line names the index date and age, without exposing an internal revision;
-// a directory older than 7 days says newer papers may be missing. A failed
-// search shows a short correlation id in small muted text for support.
-// ui.js calls matchMedia at the top level, so the import is dynamic and
-// runs after this stub is installed (same pattern as reading_list_limit).
+// a directory older than 7 days says newer papers may be missing.
 import { strict as assert } from "node:assert";
 
-globalThis.matchMedia = () => ({
-  matches: false,
-  addEventListener() {},
-  removeEventListener() {},
-});
-
 const { indexFreshnessText } = await import("../src/paper-format.js");
-const { newRequestId } = await import("../src/app/ui.js");
 
 // 2026-12-08 12:00 CST == 04:00 UTC. All "now" values below are explicit so
 // the age wording cannot drift with the clock.
@@ -44,8 +34,4 @@ assert.equal(indexFreshnessText("not-a-date", NOW), "");
 // A future date (clock skew) reads as today, not a negative age.
 assert.equal(indexFreshnessText("2026-12-09", NOW), "索引更新于 2026-12-09（今天）。");
 
-// The request id is a short ACP- token; two failures must not share one.
-assert.match(newRequestId(), /^ACP-[0-9A-Z]{6,}$/);
-assert.notEqual(newRequestId(), newRequestId());
-
-console.log("index_freshness: 16 assertions passed");
+console.log("index_freshness: 14 assertions passed");

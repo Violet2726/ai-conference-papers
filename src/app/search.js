@@ -1,9 +1,9 @@
-import { queryExclusions, queryExpansions, queryHasCjk, queryHasNoSearchTerms, translateCjkQuery } from "../corpus.js";
+import { queryExclusions, queryExpansions, queryHasNoSearchTerms } from "../corpus.js";
 import { cleanLatex, escapeHTML as esc, indexFreshnessText } from "../paper-format.js";
 import { displayCategoryValue } from "./paper-sources.js";
-import { $, $$, announce, enableLocalScroll, fmt, icon, makeButton, narrow, newRequestId, scrollToView } from "./ui.js";
+import { $, $$, announce, enableLocalScroll, fmt, icon, makeButton, narrow, scrollToView } from "./ui.js";
 
-export const state = { q: "", venue: "", year: "", track: "", topic: "", presentation: "", author: "", any: false, unread: false, translated: false, noted: false, sort: "relevance", page: 1, per: 20 };
+export const state = { q: "", venue: "", year: "", track: "", topic: "", presentation: "", author: "", any: false, unread: false, noted: false, sort: "relevance", page: 1, per: 20 };
 export const sortOptions = Object.freeze(["relevance", "year-desc", "year-asc", "title"]);
 
 export function createSearch({
@@ -20,27 +20,15 @@ export function createSearch({
   // moment of the search it belongs to. Reading a paper afterwards must
   // not retroactively change that search's results, its reader
   // neighbours, or its export count.
-  function corpusFilters(filters, readIds = loadReadIds(), translations = null, notes = null) {
+  function corpusFilters(filters, readIds = loadReadIds(), notes = null) {
     const attached = { ...filters };
     if (filters.unread) attached.readIds = [...readIds];
-    // Cached translations ride along only when they can change the answer:
-    // the translated-only filter, or a CJK query that can match them.
-    if (filters.translated || queryHasCjk(filters.q)) {
-      attached.translations = translations ?? getSummaryTranslations?.() ?? [];
-    }
     // Notes ride along when they can change the answer: the noted-only
     // filter, or any query whose words might be the researcher's own.
     if (filters.noted || filters.q) {
       attached.notes = notes ?? getNotes?.() ?? [];
     }
     return attached;
-  }
-  // Translating or clearing translations changes what a CJK or
-  // translated-only search should return, so the next capture re-reads the
-  // cache instead of reusing the set frozen with the previous search.
-  let translationsStale = false;
-  for (const event of ["acp:summary-translation-ready", "acp:summary-translations-cleared"]) {
-    document.addEventListener(event, () => { translationsStale = true; });
   }
   let notesStale = false;
   document.addEventListener("acp:notes-changed", () => { notesStale = true; });
@@ -62,7 +50,7 @@ async function runLatestSearch() {
   while (pendingPage) {
     const { capture, resolve, reject } = pendingPage;
     pendingPage = null;
-    try { resolve(await corpus("search", { ...capture, filters: corpusFilters(capture.filters, capture.readIds, capture.translations, capture.notes) })); }
+    try { resolve(await corpus("search", { ...capture, filters: corpusFilters(capture.filters, capture.readIds, capture.notes) })); }
     catch (error) { reject(error); }
   }
   requestingPage = false;
@@ -70,7 +58,7 @@ async function runLatestSearch() {
 function renderFilterTokens() {
   const root = $("#active-chips");
   const queryChip = queryField.value === state.q ? "" : state.q;
-  const conditions = [["q", queryChip, "关键词"], ...filterKeys.map((key) => [key, state[key], filters[key]]), ["any", state.any ? "任一词" : "", "匹配"], ["unread", state.unread ? "只看未读" : "", "筛选"], ["translated", state.translated ? "只看已译" : "", "筛选"], ["noted", state.noted ? "只看有笔记" : "", "筛选"]];
+  const conditions = [["q", queryChip, "关键词"], ...filterKeys.map((key) => [key, state[key], filters[key]]), ["any", state.any ? "任一词" : "", "匹配"], ["unread", state.unread ? "只看未读" : "", "筛选"], ["noted", state.noted ? "只看有笔记" : "", "筛选"]];
   const active = conditions.filter(([, value]) => value);
   $("#filter-count").textContent = active.filter(([key]) => key !== "q").length;
   $("#filter-count").hidden = !Number($("#filter-count").textContent);
@@ -85,7 +73,7 @@ $("#active-chips").onclick = (event) => {
     selectQuery("");
     submitQuery("");
   } else {
-    updateFilter(key, key === "any" || key === "unread" || key === "translated" || key === "noted" ? false : "");
+    updateFilter(key, key === "any" || key === "unread" || key === "noted" ? false : "");
   }
   $("#active-chips").querySelector("button")?.focus({ preventScroll: true });
   if ($("#active-chips").hidden) queryField.focus({ preventScroll: true });
@@ -103,7 +91,6 @@ function clearSearchSnapshot(message) {
   $("#result-count").removeAttribute("aria-label");
   $("#result-stale").hidden = true;
   $("#result-freshness").hidden = true;
-  $("#result-request-id").hidden = true;
   $("#retry-search").hidden = true;
   $("#search-skeleton").hidden = true;
   $("#pager-top").hidden = $("#pager-bottom").hidden = true;
@@ -131,7 +118,6 @@ function passesSearchGuards() {
     staleSearch = null;
     $("#result-stale").hidden = true;
     $("#result-freshness").hidden = true;
-    $("#result-request-id").hidden = true;
     $("#results").replaceChildren();
     $("#results").removeAttribute("aria-busy");
     $("#export-results-btn").disabled = true;
@@ -156,21 +142,17 @@ function prepareSearchCapture() {
   const priorSearch = successfulSearch || staleSearch;
   const sameSearch = priorSearch && JSON.stringify([filters, keys]) === JSON.stringify([priorSearch.filters, priorSearch.keys]);
   const readIds = state.unread ? [...(sameSearch ? priorSearch.readIds || [] : loadReadIds())] : [];
-  const translations = state.translated || queryHasCjk(state.q)
-    ? (sameSearch && !translationsStale ? priorSearch.translations || [] : getSummaryTranslations?.() || [])
-    : null;
-  translationsStale = false;
   const notes = state.noted || state.q
     ? (sameSearch && !notesStale ? priorSearch.notes || [] : getNotes?.() || [])
     : null;
   notesStale = false;
-  const capture = { filters, readIds, translations, notes, keys, scopeKeys, page: state.page, per: state.per };
+  const capture = { filters, readIds, notes, keys, scopeKeys, page: state.page, per: state.per };
   const changed = !successfulSearch || JSON.stringify([capture.filters, capture.keys, capture.scopeKeys, capture.page, capture.per]) !== JSON.stringify([successfulSearch.filters, successfulSearch.keys, successfulSearch.scopeKeys, successfulSearch.page, successfulSearch.per]);
   if (changed) {
     const prior = staleSearch || successfulSearch;
     const sameView = prior && JSON.stringify([capture.filters, capture.page, capture.per]) === JSON.stringify([prior.filters, prior.page, prior.per]);
     const expandedRange = sameView && prior.keys.length < capture.keys.length && prior.keys.every((key) => capture.keys.includes(key));
-    if (expandedRange) staleSearch = { filters: prior.filters, readIds: prior.readIds || [], translations: prior.translations || null, notes: prior.notes || null, keys: prior.keys, scopeKeys: prior.scopeKeys, page: prior.page, per: prior.per };
+    if (expandedRange) staleSearch = { filters: prior.filters, readIds: prior.readIds || [], notes: prior.notes || null, keys: prior.keys, scopeKeys: prior.scopeKeys, page: prior.page, per: prior.per };
     else staleSearch = null;
     successfulSearch = null;
     if (staleSearch) {
@@ -182,7 +164,7 @@ function prepareSearchCapture() {
     } else {
       lastPage = { page: 1, total: 0, papers: [], q: capture.filters.q };
       lastRendered = "";
-      $("#results").replaceChildren();
+    $("#results").replaceChildren();
       $("#pager-top").hidden = $("#pager-bottom").hidden = true;
       $("#result-count").textContent = "正在检索…";
       $("#result-count").removeAttribute("aria-label");
@@ -198,7 +180,6 @@ function showSearchPending(version) {
   // a second line, shifting the skeleton rows down by one control row.
   renderFreshness();
   $("#retry-search").hidden = true;
-  $("#result-request-id").hidden = true;
   $("#results").setAttribute("aria-busy", "true");
   $("#export-results-btn").disabled = true;
   return setTimeout(() => {
@@ -223,7 +204,6 @@ function applySearchResult(result, capture, version, previousResult, preserveFoc
   failedSearchCapture = null;
   staleSearch = null;
   $("#result-stale").hidden = true;
-  $("#result-request-id").hidden = true;
   $("#result-count").textContent = "";
   $("#result-count").removeAttribute("aria-label");
   updateCatalogView();
@@ -258,8 +238,6 @@ function showSearchFailure(error, capture, version) {
     $("#result-count").removeAttribute("aria-label");
     $("#result-freshness").hidden = true;
   }
-  $("#result-request-id").textContent = `请求编号 ${newRequestId()}`;
-  $("#result-request-id").hidden = false;
   $("#retry-search").hidden = false;
   $("#retry-search").textContent = isCorpusInstanceFailed() ? "重新加载并恢复检索" : "重试检索";
   announce(`检索失败：${reason}。`, "error");
@@ -389,24 +367,12 @@ function renderEmptyResults() {
     if (catalog.loaded.has(entry.key) || (catalog.scope && !catalog.scope.has(entry.key))) return false;
     return (state.venue || state.year) && (!state.venue || entry.venue === state.venue) && (!state.year || entry.year === +state.year);
   });
-  const hasFilters = filterKeys.some((key) => state[key]) || state.any || state.unread || state.translated || state.noted;
-  // A Chinese query matches only cached translations, never the English
-  // corpus itself. Explain that, and when every Chinese word in it maps to
-  // a known topic label (with any
-  // English words or years passing through), offer the composed English
-  // query in one click instead of making the user retype it. A query with
-  // an unmapped Chinese word gets only the generic guidance — no invented
-  // translation.
-  const cjk = queryHasCjk(lastPage.q);
-  const english = cjk ? translateCjkQuery(lastPage.q, new Map($$("#topics [data-q]").map((chip) => [chip.textContent.trim(), chip.dataset.q]))) : null;
-  const hint = cjk ? `<p>本站收录的论文均为英文；中文关键词只能匹配本机已译论文的中文标题与摘要。${english ? "" : "其余请尝试用英文关键词检索。"}</p>` : "";
+  const hasFilters = filterKeys.some((key) => state[key]) || state.any || state.unread || state.noted;
   // Zero unread is not zero matches: say which filter emptied the list
   // and offer its own undo, not just a blanket clear.
   const unreadHint = state.unread ? `<p>「只看未读」已开启，符合条件的论文可能都已读过。</p>` : "";
-  const translatedHint = state.translated ? `<p>「只看已译」已开启，只有本机缓存了标题与摘要译文的论文会出现。</p>` : "";
   const notedHint = state.noted ? `<p>「只看有笔记」已开启，只有写过笔记的论文会出现。</p>` : "";
-  $("#results").innerHTML = `<div class="empty-state"><span class="feature-icon">${icon("search")}</span><h2>未找到匹配的论文</h2><p>${lastPage.q ? `“${esc(lastPage.q)}”在已加载范围内没有符合当前条件的结果。` : "已加载范围内没有符合当前条件的结果。"}</p>${hint}${unreadHint}${translatedHint}${notedHint}<div class="row"><button class="btn" type="button" data-empty-scope>${missing.length ? `加载符合条件的 ${missing.length} 个会议年份` : "调整检索范围"}</button>${hasFilters ? '<button class="btn" type="button" data-empty-clear>清除筛选</button>' : ''}${state.unread ? '<button class="btn" type="button" data-empty-unread>关闭只看未读</button>' : ''}${state.translated ? '<button class="btn" type="button" data-empty-translated>关闭只看已译</button>' : ''}${state.noted ? '<button class="btn" type="button" data-empty-noted>关闭只看有笔记</button>' : ''}${english ? `<button class="btn primary" type="button" data-empty-english>用英文检索“${esc(english)}”</button>` : ""}</div></div>`;
-  if (english) $("[data-empty-english]").onclick = () => submitQuery(english);
+  $("#results").innerHTML = `<div class="empty-state"><span class="feature-icon">${icon("search")}</span><h2>未找到匹配的论文</h2><p>${lastPage.q ? `“${esc(lastPage.q)}”在已加载范围内没有符合当前条件的结果。` : "已加载范围内没有符合当前条件的结果。"}</p>${unreadHint}${notedHint}<div class="row"><button class="btn" type="button" data-empty-scope>${missing.length ? `加载符合条件的 ${missing.length} 个会议年份` : "调整检索范围"}</button>${hasFilters ? '<button class="btn" type="button" data-empty-clear>清除筛选</button>' : ''}${state.unread ? '<button class="btn" type="button" data-empty-unread>关闭只看未读</button>' : ''}${state.noted ? '<button class="btn" type="button" data-empty-noted>关闭只看有笔记</button>' : ''}</div></div>`;
   $("[data-empty-scope]").onclick = () => {
     if (!missing.length) { catalog.rangePrompt(); return; }
     catalog.startBatch(missing.map((entry) => entry.key), "加载符合筛选的范围");
@@ -414,7 +380,6 @@ function renderEmptyResults() {
   };
   if (hasFilters) $("[data-empty-clear]").onclick = clearFilters;
   if (state.unread) $("[data-empty-unread]").onclick = () => updateFilter("unread", false);
-  if (state.translated) $("[data-empty-translated]").onclick = () => updateFilter("translated", false);
   if (state.noted) $("[data-empty-noted]").onclick = () => updateFilter("noted", false);
 }
 $("#f-sort").onchange = (event) => { state.sort = event.target.value; requestSearch({ url: "push" }); };
@@ -437,7 +402,6 @@ function cleanSnapshot(source) {
   for (const key of filterKeys) clean[key] = typeof source?.[key] === "string" ? source[key] : "";
   clean.any = source?.any === true;
   clean.unread = source?.unread === true;
-  clean.translated = source?.translated === true;
   clean.noted = source?.noted === true;
   clean.sort = sortOptions.includes(source?.sort) ? source.sort : "relevance";
   clean.per = source?.per === 50 ? 50 : 20;
@@ -533,7 +497,6 @@ function describeSearch(item) {
     ...filterKeys.map((key) => item[key]),
     item.any ? "任一词" : "",
     item.unread ? "只看未读" : "",
-    item.translated ? "只看已译" : "",
     item.noted ? "只看有笔记" : "",
     range.length ? (range.length <= 3 ? range.join("、") : `${range.length} 个会议年份`) : "全部已载入",
     sort,
@@ -576,7 +539,7 @@ function renderSavedRail() {
     // accessible name instead of truncating the query away.
     const short = [item.state.q ? `“${item.state.q}”` : "",
       ...filterKeys.map((key) => item.state[key]),
-      item.state.unread ? "只看未读" : "", item.state.translated ? "只看已译" : "",
+      item.state.unread ? "只看未读" : "",
       item.state.noted ? "只看有笔记" : ""].filter(Boolean).join(" · ") || label;
     const row = document.createElement("div");
     row.className = "rail-saved-row";
@@ -629,7 +592,7 @@ function renderContinue() {
   const section = $("#continue"), groups = $("#continue-groups");
   if (!section || !groups) return;
   const pristine = !state.q && state.page === 1 && !state.any && !state.unread &&
-    !state.translated && !state.noted && filterKeys.every((key) => !state[key]);
+    !state.noted && filterKeys.every((key) => !state[key]);
   if (!pristine) { section.hidden = true; return; }
   const translations = getSummaryTranslations?.() || [];
   const paperTitle = (id, title) => translations.find((entry) => entry.id === id)?.title || cleanLatex(title);

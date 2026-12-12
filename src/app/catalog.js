@@ -285,7 +285,6 @@ function activateRange(entry, start = false, browse = false) {
     for (const key of filterKeys) state[key] = "";
     state.any = false;
     state.unread = false;
-    state.translated = false;
     state.noted = false;
     state.sort = "relevance";
     state.page = 1;
