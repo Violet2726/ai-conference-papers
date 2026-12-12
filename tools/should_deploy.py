@@ -26,7 +26,7 @@ def _git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
 def should_deploy(
     branch: str, previous: str, current: str, root: Path = ROOT
 ) -> bool:
-    if branch != "frontend":
+    if branch not in ("frontend", "dev/muse-frontend"):
         return False
 
     # Missing commits happen on a branch's first deployment and in shallow

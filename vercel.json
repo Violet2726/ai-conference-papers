@@ -38,6 +38,7 @@
   "git": {
     "deploymentEnabled": {
       "frontend": true,
+      "dev/muse-frontend": true,
       "main": false,
       "services": false
     }

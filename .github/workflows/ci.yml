@@ -2,7 +2,7 @@ name: frontend CI
 
 on:
   push:
-    branches: [frontend]
+    branches: [frontend, dev/muse-frontend]
   pull_request:
     branches: [frontend]
 

@@ -66,6 +66,7 @@ def test_data_diff_from_last_success_remains_visible_after_later_docs_commit(tmp
 
 def test_other_branches_are_filtered_before_build(tmp_path):
     current = repository(tmp_path)
+    assert should_deploy("dev/muse-frontend", "", current, tmp_path)
     assert not should_deploy("main", "", current, tmp_path)
     assert not should_deploy("services", "", current, tmp_path)
 
