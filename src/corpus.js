@@ -26,6 +26,59 @@ export function searchTokens(text, withPositions = false) {
     end: positions ? positions[match.index + match[0].length - 1][1] : match.index + match[0].length,
   }));
 }
+// Established acronyms and their expansions, mined from the corpus itself
+// ("Large Language Model (LLM)" definitions in titles/abstracts, counted
+// over the full 97,155-paper index): every entry below is the dominant
+// expansion of its acronym by a wide margin, and genuinely ambiguous
+// acronyms (SAM, CL, SD, SSL, ASR…) are excluded rather than guessed.
+// Without this, "LLM" and "large language model" retrieve largely disjoint
+// sets — in NeurIPS 2026 alone the union is ~50% larger than either side —
+// so the same research topic silently splits by which form a paper chose.
+// Matching is symmetric and disclosed in the results header; a quoted
+// query ("LLM", "large language model") keeps exact-only semantics.
+export const ACRONYM_EXPANSIONS = {
+  rl: "reinforcement learning", llm: "large language model",
+  rag: "retrieval augmented generation", fl: "federated learning",
+  grpo: "group relative policy optimization", dpo: "direct preference optimization",
+  sft: "supervised fine tuning", mcts: "monte carlo tree search",
+  vqa: "visual question answering", peft: "parameter efficient fine tuning",
+  nlp: "natural language processing", gnn: "graph neural network",
+  mdp: "markov decision process", ppo: "proximal policy optimization",
+  vln: "vision language navigation", vlm: "vision language model",
+  mllm: "multimodal large language model", marl: "multi agent reinforcement learning",
+  ntk: "neural tangent kernel", tta: "test time adaptation",
+  svd: "singular value decomposition", sgd: "stochastic gradient descent",
+  nas: "neural architecture search", clip: "contrastive language image pretraining",
+  gui: "graphical user interface", cfg: "classifier free guidance",
+  gcl: "graph contrastive learning", cir: "composed image retrieval",
+  cil: "class incremental learning", gcd: "generalized category discovery",
+  hoi: "human object interaction", mil: "multiple instance learning",
+  mcp: "model context protocol", dag: "directed acyclic graph",
+  ptq: "post training quantization", drl: "deep reinforcement learning",
+  ssm: "state space model", mim: "masked image modeling",
+  tsp: "traveling salesman problem", ffn: "feed forward network",
+  pca: "principal component analysis", gan: "generative adversarial network",
+  rlhf: "reinforcement learning human feedback", gcn: "graph convolutional network",
+  inr: "implicit neural representation", irl: "inverse reinforcement learning",
+  mlp: "multi layer perceptron", gmm: "gaussian mixture model",
+  ner: "named entity recognition", jepa: "joint embedding predictive architecture",
+  mtl: "multi task learning", mle: "maximum likelihood estimation",
+  uav: "unmanned aerial vehicle", ldm: "latent diffusion model",
+  mha: "multi head attention", agi: "artificial general intelligence",
+  pomdp: "partially observable markov decision process",
+  dnn: "deep neural network", ttt: "test time training",
+  vit: "vision transformer", cnn: "convolutional neural network",
+  rnn: "recurrent neural network", vae: "variational autoencoder",
+  lora: "low rank adaptation", moe: "mixture of experts",
+  cot: "chain of thought", icl: "in context learning", ood: "out of distribution",
+};
+const EXPANSION_STEMS = new Map(Object.entries(ACRONYM_EXPANSIONS)
+  .map(([acronym, phrase]) => [acronym, phrase.split(" ").map(stemSearchWord)]));
+// Longest expansion first, so "reinforcement learning human feedback"
+// groups as RLHF rather than RL + two loose terms.
+const EXPANSIONS_BY_LENGTH = [...EXPANSION_STEMS.entries()]
+  .sort((a, b) => b[1].length - a[1].length);
+
 export function parseSearchQuery(query) {
   const parts = [];
   for (const item of query.matchAll(/"([^"]+)"|([^\s"]+)/g)) {
@@ -39,7 +92,54 @@ export function parseSearchQuery(query) {
       parts.push({ phrase: false, text: prefix ? word : stemSearchWord(word), prefix });
     });
   }
-  return parts;
+  // Group a typed expansion ("large language models diffusion") into one
+  // synonym part, then attach expansions to typed acronyms. Quoted phrases
+  // and prefix terms are exact intent and never expand.
+  const grouped = [];
+  for (let i = 0; i < parts.length;) {
+    const part = parts[i];
+    let merged = null;
+    if (!part.phrase && !part.prefix) {
+      for (const [acronym, stems] of EXPANSIONS_BY_LENGTH) {
+        // Stopwords inside a typed expansion ("chain of thought",
+        // "in context learning") are consumed with it; the stored
+        // expansion omits them so field matching does not hinge on "of".
+        let cursor = i, matched = true;
+        for (const stem of stems) {
+          while (cursor < parts.length && parts[cursor].text !== stem
+              && ["of", "in", "the", "for", "and", "to", "from", "with", "on"].includes(parts[cursor].text)
+              && !parts[cursor].phrase && cursor > i) cursor++;
+          const next = parts[cursor];
+          if (!next || next.phrase || next.prefix || next.text !== stem) { matched = false; break; }
+          cursor++;
+        }
+        if (matched) { merged = { acronym, stems, end: cursor }; break; }
+      }
+    }
+    if (merged) {
+      grouped.push({ phrase: false, text: merged.acronym, prefix: false, expansion: merged.stems });
+      i = merged.end;
+    } else {
+      if (!part.phrase && !part.prefix && EXPANSION_STEMS.has(part.text)) {
+        part.expansion = EXPANSION_STEMS.get(part.text);
+      }
+      grouped.push(part);
+      i++;
+    }
+  }
+  return grouped;
+}
+// The synonym expansions a query actually triggers, for the results-header
+// disclosure: [{ acronym: "llm", phrase: "large language model" }].
+const ACRONYM_DISPLAY = { vit: "ViT", lora: "LoRA" };
+export function queryExpansions(query) {
+  const seen = new Map();
+  for (const part of parseSearchQuery(String(query || ""))) {
+    if (part.expansion && !seen.has(part.text)) {
+      seen.set(part.text, { acronym: ACRONYM_DISPLAY[part.text] || part.text.toUpperCase(), phrase: ACRONYM_EXPANSIONS[part.text] });
+    }
+  }
+  return [...seen.values()];
 }
 export function queryHasNoSearchTerms(query) {
   return String(query || "").trim().length > 0 && parseSearchQuery(query).length === 0;
@@ -209,7 +309,13 @@ function partScores(record, parts) {
     const fieldTokens = fields[field];
     for (let i = 0; i < parts.length; i++) {
       const part = parts[i];
-      const matches = part.phrase || part.prefix ? matchTokenPart(fieldTokens, record.stems[field], part) : matchStem(record.stems[field], part);
+      // A synonym part matches a field by its acronym, or by every
+      // expansion word appearing in that same field — scattered across
+      // fields ("large" in the title, "language model" in the abstract)
+      // is not the concept. Either way it earns the field weight once.
+      const matches = part.phrase || part.prefix ? matchTokenPart(fieldTokens, record.stems[field], part)
+        : matchStem(record.stems[field], part)
+          || (part.expansion && part.expansion.every((stem) => record.stems[field].has(stem)));
       if (matches) scores[i] += FIELD_WEIGHTS[SEARCH_FIELDS[field]];
     }
   }

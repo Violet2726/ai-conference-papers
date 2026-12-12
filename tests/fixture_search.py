@@ -984,3 +984,27 @@ def check_paper_notes(browser, url):
     assert page.evaluate("() => JSON.parse(localStorage.getItem('acp-notes-v1'))") == {}
     context.close()
     print("PASS paper notes write, mark, search, filter, delete")
+
+def check_acronym_expansion(browser, url):
+    context = fixture_context(browser, viewport={"width": 1280, "height": 900})
+    route_fixture(context)
+    page = context.new_page()
+    # The ACL fixture paper spells out "Retrieval Augmented Generation" and
+    # never uses the acronym; an RAG query must still find it, disclosed.
+    page.goto(url + "?scope=acl%2F2024&q=RAG")
+    page.wait_for_function("() => !batch && lastPage.q === 'RAG' && lastPage.total === 1")
+    expect(page.locator("#result-expansion")).to_be_visible()
+    expect(page.locator("#result-expansion")).to_contain_text("RAG ↔ retrieval augmented generation")
+    expect(page.locator("#results .card mark").first).to_have_text("Retrieval Augmented Generation")
+    # A quoted acronym is exact-only: no expansion, no match, no disclosure.
+    page.locator("#top-search").fill('"RAG"')
+    page.locator("#top-search").press("Enter")
+    page.wait_for_function("() => !batch && lastPage.q === '\"RAG\"' && lastPage.total === 0")
+    expect(page.locator("#result-expansion")).to_be_hidden()
+    # The typed expansion discloses the same synonym pair.
+    page.locator("#top-search").fill("retrieval augmented generation")
+    page.locator("#top-search").press("Enter")
+    page.wait_for_function("() => !batch && lastPage.q === 'retrieval augmented generation' && lastPage.total === 1")
+    expect(page.locator("#result-expansion")).to_contain_text("RAG ↔ retrieval augmented generation")
+    context.close()
+    print("PASS acronym expansion symmetric, disclosed, quoted exact")

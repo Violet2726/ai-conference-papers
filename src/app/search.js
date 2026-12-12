@@ -1,4 +1,4 @@
-import { queryHasCjk, queryHasNoSearchTerms, translateCjkQuery } from "../corpus.js";
+import { queryExpansions, queryHasCjk, queryHasNoSearchTerms, translateCjkQuery } from "../corpus.js";
 import { cleanLatex, escapeHTML as esc, indexFreshnessText } from "../paper-format.js";
 import { displayCategoryValue } from "./paper-sources.js";
 import { $, $$, announce, enableLocalScroll, fmt, icon, makeButton, narrow, newRequestId, scrollToView } from "./ui.js";
@@ -317,6 +317,14 @@ function renderResults(per) {
   const { total, page, q, papers } = lastPage;
   const resultCount = $("#result-count");
   resultCount.textContent = catalog.resultCountText(total, page, per);
+  // Synonym expansion changes what the count means, so it is stated next
+  // to it, with the exact-only escape hatch (a quoted query).
+  const expansions = queryExpansions(q);
+  const expansionNote = $("#result-expansion");
+  expansionNote.hidden = !expansions.length;
+  expansionNote.textContent = expansions.length
+    ? `含同义扩展 ${expansions.map(({ acronym, phrase }) => `${acronym} ↔ ${phrase}`).join("、")}；加引号只搜原文`
+    : "";
   if (narrow.matches && total) {
     const start = (page - 1) * per + 1;
     resultCount.setAttribute("aria-label", `${resultCount.textContent}；当前页显示 ${fmt(start)}–${fmt(Math.min(start + per - 1, total))} 篇`);

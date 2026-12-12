@@ -191,6 +191,17 @@ export function highlight(text, query) {
         const matches = part.prefix ? token.text.startsWith(part.text) : stemSearchWord(token.text) === part.text;
         if (matches) ranges.push([token.start, token.end]);
       }
+      // A paper matched through the expansion ("large language model" for
+      // an "LLM" query) highlights the expansion where it actually stands,
+      // so the reason it is in the results is visible, not mysterious.
+      if (part.expansion) {
+        const stems = words.map(stemSearchWord);
+        for (let i = 0; i < tokens.length; i++) {
+          if (part.expansion.every((stem, offset) => stems[i + offset] === stem)) {
+            ranges.push([tokens[i].start, tokens[i + part.expansion.length - 1].end]);
+          }
+        }
+      }
     }
   }
   ranges.sort((a, b) => a[0] - b[0]);
