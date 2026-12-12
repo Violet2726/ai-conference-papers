@@ -79,6 +79,7 @@ def check_translation_session_isolation(browser, url):
             if path == "/v1/capabilities":
                 self._json({
                     "service": {"ready": True, "database": True, "engine": True, "worker": True, "assets": True},
+                    "translations": {"title_abstract": True, "full_pdf": True},
                     "source_options": {"manifest_sha256": version["manifest_sha256"]},
                     "limits": {"max_pdf_bytes": 1024 * 1024, "artifact_retention_hours": 24},
                 })
@@ -346,3 +347,99 @@ def check_translation_connect_form(browser, url):
     assert not page_errors, page_errors
     context.close()
     print("PASS translation connect form: Enter connects, token focused first")
+
+
+def check_translation_text_only_service(browser, url):
+    """A service with its PDF engine down still connects for text translation.
+
+    Capabilities report title_abstract=true / full_pdf=false; connection
+    must succeed, the PDF section must say why it is unavailable and stay
+    disabled, and provider check + title/abstract translation must work.
+    """
+    from .fixture_support import route_fixture
+
+    version = json.loads((Path(__file__).resolve().parents[1] / "data-version.json").read_text())
+    origin = f"{urlsplit(url).scheme}://{urlsplit(url).netloc}"
+    seen = []
+
+    def fulfill(route):
+        request = route.request
+        path = urlsplit(request.url).path
+        seen.append((request.method, path))
+        headers = {
+            "Access-Control-Allow-Origin": origin,
+            "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
+            "Access-Control-Allow-Headers": "Authorization, Content-Type",
+            "Content-Type": "application/json",
+        }
+        if request.method == "OPTIONS":
+            route.fulfill(status=204, headers=headers)
+            return
+        payloads = {
+            "/v1/capabilities": {
+                "service": {"ready": False, "database": True, "engine": False,
+                            "worker": True, "assets": False},
+                "translations": {"title_abstract": True, "full_pdf": False},
+                "source_options": {"manifest_sha256": version["manifest_sha256"]},
+                "limits": {"max_pdf_bytes": 1024 * 1024, "artifact_retention_hours": 24},
+            },
+            "/v1/session": {"client_id": "text-only-client", "label": "text-only"},
+            "/v1/translations": [],
+            "/v1/providers/check": {
+                "usage": {"status": "complete", "model_requests": 1,
+                          "prompt_tokens": 8, "completion_tokens": 5},
+            },
+            "/v1/translations/text": {
+                "title": "译后标题",
+                "abstract": "译后摘要：多智能体辩论在错误相互独立时才有帮助。",
+                "usage": {"status": "complete", "model_requests": 1,
+                          "prompt_tokens": 8, "completion_tokens": 5},
+                "quality_checks": ["protected_markers_verified"],
+            },
+        }
+        assert path in payloads, f"unexpected service request {request.method} {path}"
+        route.fulfill(status=200, headers=headers, body=json.dumps(payloads[path]))
+
+    context = fixture_context(browser, viewport={"width": 1280, "height": 900})
+    route_fixture(context)
+    context.route("http://127.0.0.1:8000/**", fulfill)
+    page = context.new_page()
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.goto(url + "?scope=neurips%2F2026")
+    page.wait_for_function("() => !batch && loaded.has('neurips/2026') && lastPage.total > 0")
+    page.locator("#results .card [data-detail]").first.click()
+    page.wait_for_function(
+        "() => document.querySelector('#paper-title')?.textContent !== '正在打开论文…'"
+    )
+    page.locator("[data-translate-paper]").click()
+    expect(page.locator("#translation-dialog")).to_be_visible()
+    page.locator("#services-url").fill("http://127.0.0.1:8000")
+    page.locator("#services-token").fill("fixture-token")
+    page.locator("#services-connect").click()
+    expect(page.locator("#translation-workbench")).to_be_visible()
+    expect(page.locator("#services-status")).to_contain_text("PDF 翻译不可用")
+    expect(page.locator("#translation-pdf-unavailable")).to_be_visible()
+    expect(page.locator("#translation-submit")).to_be_disabled()
+    expect(page.locator("#translation-source-upload")).to_be_disabled()
+    expect(page.locator("#translation-paper-source")).to_contain_text("PDF 翻译当前不可用")
+    assert ("GET", "/readyz") not in seen, seen
+
+    page.locator("#provider-url").fill("https://model.example.test/v1")
+    page.locator("#provider-model").fill("fixture-model")
+    page.locator("#provider-key").fill("fixture-key")
+    page.locator("#provider-check").click()
+    expect(page.locator("#provider-status")).to_contain_text("模型可用")
+    page.keyboard.press("Escape")
+    expect(page.locator("#translation-dialog")).to_be_hidden()
+
+    page.locator(".reader-translation-controls summary").click()
+    page.locator("[data-summary-rights]").check()
+    page.locator("[data-translate-summary]").click()
+    expect(page.locator("#reader-abstract-translation")).to_be_visible()
+    expect(page.locator("#reader-abstract-translation-text")).to_contain_text("译后摘要")
+    expect(page.locator("#paper-title-translation")).to_contain_text("译后标题")
+    assert ("POST", "/v1/translations/text") in seen, seen
+    assert not errors, errors
+    context.close()
+    print("PASS text-only service connects; PDF disabled with reason; summary translates")

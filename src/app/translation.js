@@ -407,10 +407,30 @@ export function createTranslation({ store } = {}) {
     const currentDigest = frontendVersion?.manifest_sha256;
     const serviceDigest = capabilities?.source_options?.manifest_sha256;
     const sameData = Boolean(currentDigest && currentDigest === serviceDigest);
-    radio.disabled = !hasPdf || !sameData;
-    if (!hasPdf) message.textContent = "此论文没有可用的 PDF 下载地址，请上传已取得的 PDF。";
+    radio.disabled = !hasPdf || !sameData || !pdfAvailable();
+    if (!pdfAvailable()) message.textContent = "PDF 翻译当前不可用；标题与摘要翻译可在论文阅读页使用。";
+    else if (!hasPdf) message.textContent = "此论文没有可用的 PDF 下载地址，请上传已取得的 PDF。";
     else if (!sameData) message.textContent = "前端与 Services 的论文数据版本不同。可上传 PDF 继续，或先更新 Services 数据 pin。";
     else message.textContent = "将下载当前论文的 PDF 原文。";
+  }
+
+  // Capabilities are granular: a service whose PDF engine is down still
+  // translates titles and abstracts (translations.title_abstract), and
+  // says so. Connection and the PDF section follow that split instead of
+  // treating overall readiness as all-or-nothing.
+  function pdfAvailable() {
+    return !connected || capabilities?.translations?.full_pdf === true;
+  }
+
+  function applyPdfAvailability() {
+    const available = pdfAvailable();
+    $("#translation-pdf-unavailable").hidden = available;
+    $("#translation-submit").disabled = !available;
+    $("#translation-source-upload").disabled = !available;
+    if (!available) {
+      $("#translation-source-paper").disabled = true;
+      $("#translation-file").disabled = true;
+    }
   }
 
   function open(paper, origin) {
@@ -430,6 +450,7 @@ export function createTranslation({ store } = {}) {
     $("#translation-source-upload").checked = !$("#translation-source-paper").checked;
     $("#translation-source-upload").disabled = false;
     $("#translation-file").disabled = !$("#translation-source-upload").checked;
+    applyPdfAvailability();
     $("#translation-task-error").hidden = true;
     $("#translation-page-fields").hidden = !$("#translation-page-range").checked;
     openDialog(dialog, origin || document.activeElement);
@@ -686,15 +707,19 @@ export function createTranslation({ store } = {}) {
       if (generation !== connectionGeneration) return;
       const nextCapabilities = await requestJSON(base, "/v1/capabilities", { signal: controller.signal });
       if (generation !== connectionGeneration) return;
-      if (!nextCapabilities.service?.ready) {
+      const textAvailable = nextCapabilities.translations?.title_abstract === true;
+      const pdfReady = nextCapabilities.translations?.full_pdf === true;
+      if (!textAvailable && !pdfReady) {
         const checks = ["database", "engine", "worker", "assets"]
           .filter((name) => nextCapabilities.service?.[name] === false);
         throw new Error(`Services 尚未就绪${checks.length ? `（${checks.join("、")} 检查未通过）` : ""}。`);
       }
-      const readiness = await requestJSON(base, "/readyz", { signal: controller.signal });
-      if (generation !== connectionGeneration) return;
-      if (readiness.status !== "ready" || !nextCapabilities.service?.ready) {
-        throw new Error("Services 尚未就绪。请检查 PDF 引擎、数据源和清理任务状态。");
+      if (pdfReady) {
+        const readiness = await requestJSON(base, "/readyz", { signal: controller.signal });
+        if (generation !== connectionGeneration) return;
+        if (readiness.status !== "ready") {
+          throw new Error("Services 尚未就绪。请检查 PDF 引擎、数据源和清理任务状态。");
+        }
       }
       const session = await requestJSON(base, "/v1/session", { token, signal: controller.signal });
       if (generation !== connectionGeneration) return;
@@ -717,7 +742,7 @@ export function createTranslation({ store } = {}) {
       const sameData = currentVersion.manifest_sha256 === capabilities.source_options?.manifest_sha256;
       status(
         servicesStatus,
-        `已连接：${session.label}${sameData ? " · 论文数据一致" : " · 论文数据版本不同"}`,
+        `已连接：${session.label}${sameData ? " · 论文数据一致" : " · 论文数据版本不同"}${pdfAvailable() ? "" : " · PDF 翻译不可用，标题与摘要翻译可用"}`,
         "success",
       );
       if (pendingSubmission && (
@@ -727,6 +752,7 @@ export function createTranslation({ store } = {}) {
         $("#translation-task-error").hidden = false;
       }
       paperSourceMessage();
+      applyPdfAvailability();
       await refreshRecentTasks();
       if (readerPaper) await loadPaperTaskReferences(readerPaper, connectionSnapshot());
     } catch (error) {
@@ -781,6 +807,7 @@ export function createTranslation({ store } = {}) {
     $("#translation-file").value = "";
     $("#translation-file").disabled = true;
     $("#translation-submit").disabled = false;
+    $("#translation-pdf-unavailable").hidden = true;
     $("#translation-submit").textContent = pendingSubmission ? "重试同一任务提交" : $("#translation-page-range").checked ? "试译所选页" : "开始全文翻译";
     $("#translation-upload-state").textContent = "";
     $("#translation-upload-delete").hidden = true;
@@ -1055,7 +1082,7 @@ export function createTranslation({ store } = {}) {
       status(indicator, isKnownResponse ? "任务未提交。" : "提交结果未知，可重试或查看最近任务。", "error");
     } finally {
       if (isCurrentConnection(connection)) {
-        button.disabled = false;
+        button.disabled = !pdfAvailable();
         button.textContent = pendingSubmission ? "重试同一任务提交" : $("#translation-page-range").checked ? "试译所选页" : "开始全文翻译";
         $("#translation-file").disabled = Boolean(pendingSubmission) || !$("#translation-source-upload").checked;
       }
@@ -1063,6 +1090,11 @@ export function createTranslation({ store } = {}) {
   }
 
   async function submitTask() {
+    if (!pdfAvailable()) {
+      $("#translation-task-error").textContent = "所连接的 Services 当前无法处理 PDF（引擎未就绪）。标题与摘要翻译可在论文阅读页使用。";
+      $("#translation-task-error").hidden = false;
+      return;
+    }
     if (pendingSubmission && pendingSubmission.paper?.id !== activePaper?.id) {
       $("#translation-task-error").textContent = "上一项任务的提交结果尚未确认。请先重试同一请求或连接原 Services 查看最近任务。";
       $("#translation-task-error").hidden = false;
@@ -1163,10 +1195,10 @@ export function createTranslation({ store } = {}) {
   });
 
   $("#translation-source-paper").addEventListener("change", () => {
-    $("#translation-file").disabled = $("#translation-source-paper").checked;
+    $("#translation-file").disabled = !pdfAvailable() || $("#translation-source-paper").checked;
   });
   $("#translation-source-upload").addEventListener("change", () => {
-    $("#translation-file").disabled = !$("#translation-source-upload").checked;
+    $("#translation-file").disabled = !pdfAvailable() || !$("#translation-source-upload").checked;
   });
   $("#translation-page-range").addEventListener("change", (event) => {
     $("#translation-page-fields").hidden = !event.target.checked;
