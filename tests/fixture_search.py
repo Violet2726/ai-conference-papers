@@ -689,6 +689,10 @@ def check_recently_viewed_papers(browser, url):
     items.nth(1).click()
     expect(page.locator("#modal")).to_be_visible()
     page.wait_for_function("(id) => location.hash === '#paper=' + encodeURIComponent(id)", arg=ids[1])
+    # The hash is set synchronously on open; the viewed record is written
+    # when the paper actually renders. Wait for the render (as above), or
+    # Escape on a slow machine closes the reader before it records.
+    page.wait_for_function("() => document.querySelector('#paper-title')?.textContent !== '正在打开论文…'")
     page.keyboard.press("Escape")
     expect(page.locator("#modal")).to_be_hidden()
     page.wait_for_function("() => !location.hash")
