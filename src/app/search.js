@@ -250,6 +250,10 @@ async function requestSearch({ reset = true, url = null, preserveFocus = true } 
   if (url === "push") setPreview(false);
   if (url) syncUrl(url);
   renderFilterTokens();
+  // The rail's current mark follows the submitted search, not the last
+  // completed one: changing the query clears it at once instead of
+  // leaving the old saved search marked while the new search runs.
+  syncSavedRailCurrent();
   if (!passesSearchGuards()) return;
   const capture = prepareSearchCapture();
   const waiting = showSearchPending(version);
