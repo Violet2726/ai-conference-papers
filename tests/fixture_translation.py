@@ -575,3 +575,110 @@ def check_translation_text_only_service(browser, url):
     assert not errors, errors
     context.close()
     print("PASS text-only service connects; PDF disabled with reason; summary translates")
+
+
+def check_translation_task_presentation(browser, url):
+    """Task progress and errors speak the interface language.
+
+    Services forwards BabelDOC's English stage names and English error
+    messages. The task list must show Chinese stage/error text (keeping the
+    error code), never a raw stage string, and never "第 0 / N 页" while the
+    engine has not reached a page yet.
+    """
+    from .fixture_support import route_fixture
+
+    version = json.loads((Path(__file__).resolve().parents[1] / "data-version.json").read_text())
+    origin = f"{urlsplit(url).scheme}://{urlsplit(url).netloc}"
+    now = datetime.now(UTC)
+
+    def task(task_id, status, stage, percent, page_no, error=None, minutes_ago=0):
+        stamp = (now - timedelta(minutes=minutes_ago)).isoformat()
+        return {
+            "id": task_id, "status": status,
+            "pdf_validation_status": "pending", "quality_flags": [],
+            "created_at": stamp, "updated_at": stamp,
+            "expires_at": (now + timedelta(hours=24)).isoformat(),
+            "source_sha256": "b" * 64, "source_pages": 2,
+            "source": {"type": "upload", "file_name": f"{task_id}.pdf"},
+            "provider": {"model": "fixture-model"}, "target_language": "zh-CN",
+            "requested_page_range": None, "outputs": ["bilingual", "monolingual"],
+            "progress": {"stage": stage, "percent": percent,
+                         "page": page_no, "page_count": 2},
+            "usage": {"status": "complete", "model_requests": 3,
+                      "prompt_tokens": 10, "completion_tokens": 5},
+            "metrics": {}, "error": error,
+        }
+
+    tasks = [
+        task("running-task", "running", "Parse Page Layout", 12, None),
+        task("failed-task", "failed", "Translate Paragraphs", 40, 1,
+             {"code": "TRANSLATION_COVERAGE_FAILED",
+              "message": "One or more readable paper paragraphs were not translated completely."},
+             minutes_ago=5),
+        task("unknown-stage-task", "running", "Some Future Engine Stage", 3, None,
+             minutes_ago=10),
+    ]
+
+    def fulfill(route):
+        request = route.request
+        path = urlsplit(request.url).path
+        headers = {
+            "Access-Control-Allow-Origin": origin,
+            "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
+            "Access-Control-Allow-Headers": "Authorization, Content-Type",
+            "Content-Type": "application/json",
+        }
+        if request.method == "OPTIONS":
+            route.fulfill(status=204, headers=headers)
+            return
+        payloads = {
+            "/v1/capabilities": {
+                "service": {"ready": True, "database": True, "engine": True,
+                            "worker": True, "assets": True},
+                "translations": {"title_abstract": True, "full_pdf": True},
+                "source_options": {"manifest_sha256": version["manifest_sha256"]},
+                "limits": {"max_pdf_bytes": 1024 * 1024, "artifact_retention_hours": 24},
+            },
+            "/readyz": {"status": "ready"},
+            "/v1/session": {"client_id": "presentation-client", "label": "presentation"},
+            "/v1/translations": tasks,
+        }
+        if path.startswith("/v1/translations/"):
+            task_id = path.rsplit("/", 1)[-1]
+            payload = next(item for item in tasks if item["id"] == task_id)
+        else:
+            assert path in payloads, f"unexpected service request {request.method} {path}"
+            payload = payloads[path]
+        route.fulfill(status=200, headers=headers, body=json.dumps(payload))
+
+    context = fixture_context(browser, viewport={"width": 1280, "height": 900})
+    route_fixture(context)
+    context.route("http://127.0.0.1:8000/**", fulfill)
+    page = context.new_page()
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.goto(url)
+    page.locator("#translation-btn").click()
+    page.locator("#services-url").fill("http://127.0.0.1:8000")
+    page.locator("#services-token").fill("fixture-token")
+    page.locator("#services-connect").click()
+    expect(page.locator("#translation-workbench")).to_be_visible()
+    expect(page.locator("#translation-tasks .translation-task")).to_have_count(3)
+
+    running = page.locator("[data-task='running-task']")
+    expect(running).to_contain_text("正在分析页面版式")
+    expect(running).to_contain_text("12%")
+    assert "Parse Page Layout" not in running.inner_text()
+    assert "第 0" not in running.inner_text()
+
+    failed = page.locator("[data-task='failed-task']")
+    expect(failed).to_contain_text("有可读段落没有被完整翻译")
+    expect(failed).to_contain_text("TRANSLATION_COVERAGE_FAILED")
+    assert "One or more readable" not in failed.inner_text()
+
+    unknown = page.locator("[data-task='unknown-stage-task']")
+    expect(unknown).to_contain_text("处理中")
+    assert "Some Future Engine Stage" not in unknown.inner_text()
+    assert not errors, errors
+    context.close()
+    print("PASS translation tasks show Chinese stage/error text, no page zero")

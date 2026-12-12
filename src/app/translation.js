@@ -153,6 +153,87 @@ function taskLabel(value) {
   })[value] || "状态未知";
 }
 
+// Services reports BabelDOC's English stage names verbatim. Present the
+// stage in the interface language; an unrecognized stage is still just
+// "processing" — the raw engine string is not user information.
+function stageLabel(value) {
+  if (!value) return "";
+  return ({
+    "Starting": "正在启动",
+    "Inspecting PDF": "正在检查 PDF",
+    "Processing": "处理中",
+    "Parse PDF and Create Intermediate Representation": "正在解析 PDF",
+    "DetectScannedFile": "正在检测扫描页",
+    "Parse Page Layout": "正在分析页面版式",
+    "Parse Paragraphs": "正在解析段落",
+    "Parse Formulas and Styles": "正在解析公式与样式",
+    "Automatic Term Extraction": "正在提取术语",
+    "Translate Paragraphs": "正在翻译段落",
+    "Typesetting": "正在排版",
+    "Add Fonts": "正在嵌入字体",
+    "Subset font": "正在处理字体",
+    "Generate drawing instructions": "正在生成页面",
+    "Save PDF": "正在保存 PDF",
+    "Completed": "全部页面已完成",
+  })[value] || "处理中";
+}
+
+// Services error messages are English; the code is the stable diagnostic.
+// Show a Chinese explanation with the code kept for reporting, and fall
+// back to the service's own message for codes this client does not know.
+const SERVICE_ERROR_TEXT = {
+  PAPER_SNAPSHOT_MISMATCH: "论文数据版本不一致。更新 Services 的 data-version.json，或改用上传的 PDF。",
+  INVALID_PDF: "该文件不是可读取、未加密的 PDF。",
+  PDF_PAGE_LIMIT_EXCEEDED: "PDF 页数超过服务配置的上限。",
+  UPLOAD_QUOTA_EXCEEDED: "上传存储配额已满。删除旧任务文件，或等待已上传文件过期后再试。",
+  ARTIFACT_STORAGE_LIMIT: "产物存储配额已满。删除旧任务文件后再试。",
+  INPUT_STORAGE_LIMIT: "输入存储配额已满。删除旧任务文件后再试。",
+  TOTAL_STORAGE_LIMIT: "服务存储预算已满。删除旧任务文件后再试。",
+  SERVICE_NOT_READY: "翻译服务尚未就绪，暂时不能接受 PDF 任务。",
+  OUTPUT_TOO_LARGE: "请求的 PDF 产物超过服务配置的上限。",
+  PAGE_RANGE_OUT_OF_BOUNDS: "所选页码范围超出文档页数。",
+  PROVIDER_AUTHENTICATION_FAILED: "模型服务拒绝了 API Key，请检查后重试。",
+  PROVIDER_RATE_LIMITED: "模型服务正在限流，请等待后重试。",
+  PROVIDER_TIMEOUT: "模型请求超时；服务商可能已处理请求。核对用量后再决定是否重试。",
+  PROVIDER_UNREACHABLE: "无法连接模型服务，请检查地址后重试。",
+  PROVIDER_REQUEST_REJECTED: "模型服务拒绝了请求或模型参数，请检查模型名称与设置。",
+  PROVIDER_ERROR: "模型服务返回了错误。",
+  MODEL_BUDGET_EXCEEDED: "已达到配置的模型请求或 Token 预算。",
+  MODEL_COST_BUDGET_EXCEEDED: "已达到配置的估算费用预算。",
+  MODEL_OUTPUT_INVALID: "模型返回的译文格式无效。",
+  MODEL_OUTPUT_TRUNCATED: "模型输出被长度上限截断。",
+  MODEL_OUTPUT_TOO_LARGE: "模型译文超过输出上限。",
+  MODEL_OUTPUT_INCOMPLETE: "译文不完整，已丢弃。",
+  MODEL_LANGUAGE_MISMATCH: "模型没有返回简体中文译文。",
+  MODEL_REFUSED: "模型拒绝翻译这段文本。",
+  MODEL_CAPABILITY_CHECK_FAILED: "模型未通过翻译能力检查。",
+  PROTECTED_CONTENT_MISMATCH: "模型改动了受保护的公式、数值或引用，译文已丢弃。",
+  UNSUPPORTED_SCANNED_PDF: "当前配置不支持扫描版或纯图片 PDF。",
+  OUTPUT_MISSING: "翻译引擎没有生成全部请求的产物。",
+  OUTPUT_INVALID: "翻译引擎生成的 PDF 无效或不完整。",
+  OUTPUT_COVERAGE_FAILED: "生成的 PDF 没有覆盖所选页面。",
+  OUTPUT_TRANSLATION_MISSING: "生成的 PDF 中没有检测到中文译文。",
+  TRANSLATION_OUTPUT_FAILED: "翻译引擎报告了译文或占位符错误，产物已丢弃。",
+  TRANSLATION_COVERAGE_FAILED: "有可读段落没有被完整翻译，产物已丢弃。可换模型或缩小页码范围后重试。",
+  TRANSLATION_TRACKING_MISSING: "翻译引擎没有返回段落校验记录，产物已丢弃。",
+  TRANSLATION_TRACKING_INCOMPLETE: "翻译引擎的段落校验记录不完整，产物已丢弃。",
+  TRANSLATION_TRACKING_INVALID: "翻译引擎的段落校验记录无效，产物已丢弃。",
+  WORKER_RESOURCE_LIMIT: "文档处理超过内存或临时存储预算。",
+  TASK_TIMEOUT: "任务超过配置的最长运行时间，已停止。",
+  WORKER_RESTARTED: "服务在任务完成前重启，请重新提交。",
+  WORKER_SHUTDOWN: "服务在任务完成前停止，请重新提交。",
+  TRANSLATION_FAILED: "该文档未能翻译，产物已丢弃。",
+  ENGINE_WORKER_FAILED: "文档处理进程意外退出，产物已丢弃。",
+  QUEUE_FULL: "服务队列已满，稍后再试。",
+  CLIENT_JOB_LIMIT: "服务队列已满，稍后再试。",
+};
+
+function serviceErrorText(code, message) {
+  const text = SERVICE_ERROR_TEXT[code];
+  if (text) return `${text}（${code}）`;
+  return message ? `${code}：${message}` : code;
+}
+
 export function createTranslation({ store } = {}) {
   const dialog = $("#translation-dialog");
   const context = $("#translation-paper-context");
@@ -528,14 +609,17 @@ export function createTranslation({ store } = {}) {
       ? `<a href="${escapeHTML(sourceHref)}" target="_blank" rel="noopener noreferrer">原论文来源</a>`
       : "";
     const error = task.error
-      ? `<p class="notice error">${escapeHTML(task.error.code)}：${escapeHTML(task.error.message)}</p>`
+      ? `<p class="notice error">${escapeHTML(serviceErrorText(task.error.code, task.error.message))}</p>`
       : "";
     const completedPages = task.progress?.page_count;
     const progressStage = task.status === "succeeded" && completedPages
       ? "全部页面已完成"
-      : task.progress?.stage;
-    const progress = [progressStage, completedPages
-      ? `第 ${task.status === "succeeded" ? completedPages : task.progress.page || 0} / ${completedPages} 页`
+      : stageLabel(task.progress?.stage);
+    // The engine reports no page until it reaches one; "第 0 / N 页" would
+    // claim a position that does not exist, so show the percent instead.
+    const currentPage = task.status === "succeeded" ? completedPages : task.progress?.page;
+    const progress = [progressStage, completedPages && currentPage >= 1
+      ? `第 ${currentPage} / ${completedPages} 页`
       : `${percent.toFixed(0)}%`].filter(Boolean).join(" · ");
     const usage = usageText(task.usage);
     const actions = [];
@@ -653,15 +737,7 @@ export function createTranslation({ store } = {}) {
 
   function errorMessage(error) {
     if (error instanceof ApiError) {
-      const message = error.code === "PAPER_SNAPSHOT_MISMATCH"
-        ? "论文数据版本不一致。更新 Services 的 data-version.json，或改用上传的 PDF。"
-        : error.code === "PROVIDER_RATE_LIMITED"
-          ? "模型服务正在限流，请等待后重试。"
-          : error.code === "QUEUE_FULL" || error.code === "CLIENT_JOB_LIMIT"
-            ? "服务队列已满，稍后再试。"
-            : error.code === "PROVIDER_TIMEOUT"
-              ? "模型请求超时；服务商可能已处理请求。核对用量后再决定是否重试。"
-              : `${error.code}：${error.message}`;
+      const message = serviceErrorText(error.code, error.message);
       return error.usage ? `${message} ${usageText(error.usage)}` : message;
     }
     return error?.message || "请求未能完成。请检查连接后重试。";
@@ -1097,6 +1173,12 @@ export function createTranslation({ store } = {}) {
         "success",
       );
       if (value.paper && dialog.open) dialog.close();
+      else {
+        // The task list sits below the form; bring the new task into view
+        // so progress and the eventual download are where the user looks.
+        taskList.querySelector(`[data-task="${CSS.escape(task.id)}"]`)
+          ?.scrollIntoView({ block: "nearest", behavior: "auto" });
+      }
     } catch (error) {
       if (!isCurrentConnection(connection)) return;
       const uploadInProgress = error instanceof ApiError && error.code === "UPLOAD_IN_PROGRESS";
