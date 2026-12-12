@@ -333,10 +333,20 @@ document.addEventListener("keydown", (event) => {
     if (at < 0 || next < 0 || next >= controls.length) return;
     event.preventDefault();
     controls[next].focus({ preventScroll: true });
-  } else if (key === "s") {
+  } else if (key === "s" || key === "c") {
+    // One-key triage from anywhere in the card: S saves, C compares.
+    // Reaching those buttons with Left/Right costs one press per author
+    // link in between, which is exactly the repeated cost of judging a
+    // page of candidates.
     const id = row.dataset.id;
     const paper = row.listPaper || search.lastPage.papers.find((item) => item.id === id);
-    if (paper) { event.preventDefault(); library.toggle(paper); }
+    if (paper) { event.preventDefault(); (key === "s" ? library : comparison).toggle(paper); }
+  } else if (key === "e") {
+    // E expands or collapses the abstract in place (the preview act);
+    // opening the reader stays a separate, deliberate Enter. Focus does
+    // not move, so J/K continues from the same card.
+    const toggle = $(".abstract-toggle", row);
+    if (toggle) { event.preventDefault(); toggle.click(); }
   }
 });
 

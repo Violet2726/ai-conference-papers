@@ -109,9 +109,29 @@ def check_result_arrow_keys_and_reader_focus(browser, url):
     assert page.evaluate("() => document.activeElement.dataset.detail") == ids[1]
     page.keyboard.press("ArrowUp")
     assert page.evaluate("() => document.activeElement.dataset.detail") == ids[0]
-    # Help lists the arrow keys next to j/k.
+    # One-key triage from the title: E expands/collapses the abstract in
+    # place without opening the reader or moving focus, C toggles compare.
+    # (Left/Right would cost one press per author link in between.)
+    page.locator("#results .paper-title a").first.focus()
+    toggle = page.locator("#results .card .abstract-toggle").first
+    assert toggle.get_attribute("aria-expanded") == "false"
+    page.keyboard.press("e")
+    assert toggle.get_attribute("aria-expanded") == "true"
+    assert not page.evaluate("() => document.querySelector('#modal').open")
+    assert focused_id() == ids[0]
+    page.keyboard.press("e")
+    assert toggle.get_attribute("aria-expanded") == "false"
+    compare = page.locator("#results .card [data-compare]").first
+    assert compare.get_attribute("aria-pressed") == "false"
+    page.keyboard.press("c")
+    assert compare.get_attribute("aria-pressed") == "true"
+    assert focused_id() == ids[0]
+    page.keyboard.press("c")
+    assert compare.get_attribute("aria-pressed") == "false"
+    # Help lists the arrow keys next to j/k, and the triage keys.
     help = page.locator("#help-modal .kv").inner_text()
     assert "↑" in help and "↓" in help and "Home" in help and "End" in help, help
+    assert "展开或收起该论文摘要" in help and "加入或移出比较" in help, help
 
     # Reader close after a skip-link jump: the history entry below the
     # reader carries the #main fragment, and the browser moves focus to
