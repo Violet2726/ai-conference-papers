@@ -268,12 +268,14 @@ try {
       <details id="services-connection-details" class="translation-advanced" open>
         <summary id="services-connection-summary">连接自部署服务</summary>
         <p class="muted">首次使用：在自己的电脑或可信实验室部署 Services，再填写服务地址与客户端令牌；连接后配置模型和 API Key。<a href="https://github.com/Violet2726/ai-conference-papers/blob/services/README.md" target="_blank" rel="noopener noreferrer">部署步骤</a></p>
-        <div class="translation-grid">
-          <label class="stack-field">服务地址<input id="services-url" type="url" value="http://localhost:8000" autocomplete="url" spellcheck="false"></label>
-          <label class="stack-field">服务令牌<input id="services-token" type="password" autocomplete="off" spellcheck="false"></label>
-        </div>
-        <button id="services-connect" class="btn primary" type="button">连接服务</button>
-        <p id="services-help" class="muted">本机默认使用 localhost:8000。远程服务必须使用 HTTPS，并允许此网站访问。客户端令牌只发送到你填写的 Services；模型 API Key 只保存在当前标签页内存中，Services 不会保存。</p>
+        <form id="services-connect-form">
+          <div class="translation-grid">
+            <label class="stack-field">服务地址<input id="services-url" type="url" value="http://localhost:8000" autocomplete="url" spellcheck="false"></label>
+            <label class="stack-field">服务令牌<input id="services-token" type="password" autocomplete="off" spellcheck="false"></label>
+          </div>
+          <button id="services-connect" class="btn primary" type="submit">连接服务</button>
+          <p id="services-help" class="muted">本机默认使用 localhost:8000。远程服务必须使用 HTTPS，并允许此网站访问。客户端令牌只发送到你填写的 Services；模型 API Key 只保存在当前标签页内存中，Services 不会保存。</p>
+        </form>
       </details>
     </section>
 

@@ -724,6 +724,7 @@ summary::-webkit-details-marker { display: none; }
 .translation-heading { display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: var(--s2) var(--s4); }
 .translation-heading h3 { margin: 0; font-size: var(--title); }
 .translation-heading p { margin: var(--s1) 0 0; }
+#services-connect-form { margin: 0; }
 .translation-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s3); }
 .translation-grid input { width: 100%; min-height: var(--control-height-lg); }
 .translation-source { display: grid; gap: var(--s2); min-width: 0; margin: 0; padding: var(--s3); border: 1px solid var(--line); border-radius: var(--r); }

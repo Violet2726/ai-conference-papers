@@ -311,3 +311,38 @@ def check_translation_session_isolation(browser, url):
         server.shutdown()
         server.server_close()
         server_thread.join(timeout=3)
+
+
+def check_translation_connect_form(browser, url):
+    """Enter in the connection fields connects; focus starts on the token."""
+    from .fixture_support import route_fixture
+
+    context = fixture_context(browser, viewport={"width": 1280, "height": 900})
+    route_fixture(context)
+    attempts = []
+
+    def refuse(route):
+        attempts.append(route.request.url)
+        route.abort()
+
+    context.route("http://localhost:8000/**", refuse)
+    page = context.new_page()
+    page_errors = []
+    page.on("pageerror", lambda error: page_errors.append(str(error)))
+    page.goto(url)
+    page.locator("#translation-btn").click()
+    expect(page.locator("#translation-dialog")).to_be_visible()
+    expect(page.locator("#services-token")).to_be_focused()
+    page.locator("#services-token").fill("fixture-token")
+    page.locator("#services-token").press("Enter")
+    expect(page.locator("#services-status")).to_contain_text("无法连接")
+    assert attempts and attempts[0].endswith("/v1/capabilities"), attempts
+    assert page.url == url, page.url
+    # Empty token via Enter in the address field reports the missing token
+    # instead of doing nothing.
+    page.locator("#services-token").fill("")
+    page.locator("#services-url").press("Enter")
+    expect(page.locator("#services-status")).to_contain_text("请输入 Services 客户端令牌")
+    assert not page_errors, page_errors
+    context.close()
+    print("PASS translation connect form: Enter connects, token focused first")

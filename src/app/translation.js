@@ -434,6 +434,10 @@ export function createTranslation({ store } = {}) {
     $("#translation-page-fields").hidden = !$("#translation-page-range").checked;
     openDialog(dialog, origin || document.activeElement);
     if (connected) refreshRecentTasks();
+    else if (servicesDetails.open && matchMedia("(pointer: fine)").matches) {
+      const urlField = $("#services-url");
+      (urlField.value.trim() ? $("#services-token") : urlField).focus({ preventScroll: true });
+    }
   }
 
   function artifactFilename(task, kind) {
@@ -663,6 +667,7 @@ export function createTranslation({ store } = {}) {
   }
 
   async function connect() {
+    if (connectButton.disabled) return;
     const urlField = $("#services-url");
     const tokenField = $("#services-token");
     connectionController?.abort();
@@ -1175,7 +1180,10 @@ export function createTranslation({ store } = {}) {
     $("#translation-upload-state").textContent = "";
     $("#translation-upload-delete").hidden = true;
   });
-  $("#services-connect").addEventListener("click", connect);
+  $("#services-connect-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    void connect();
+  });
   for (const button of [$("#translation-btn"), $("#translation-mobile-btn")]) {
     button.addEventListener("click", (event) => open(null, event.currentTarget));
     button.disabled = false;
