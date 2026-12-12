@@ -13,6 +13,7 @@ export function createNavigation({
     for (const key of filterKeys) if (state[key]) params.set(key, state[key]);
     if (state.any) params.set("any", "1");
     if (state.unread) params.set("unread", "1");
+    if (state.translated) params.set("translated", "1");
     if (state.sort !== "relevance") params.set("sort", state.sort);
     if (state.page > 1) params.set("page", state.page);
     if (state.per !== 20) params.set("per", state.per);

@@ -295,20 +295,25 @@ export function createTranslation({ store } = {}) {
     return { ...entry, persisted };
   }
 
-  // Synchronous paper-id -> Chinese title index for the reading-list
-  // filter: a researcher who read the Chinese title searches by it.
-  // Matching only — painting still goes through the digest-verified
-  // getSummaryTranslation, so a stale entry can find a paper but never
-  // label it.
-  function summaryTitleIndex() {
-    const index = new Map();
+  // Synchronous snapshot of every cached title/abstract translation, for
+  // finding papers by the Chinese the researcher already paid to produce:
+  // the reading-list filter, the history labels, the translated-only
+  // filter and CJK search all read this one list. Matching only — painting
+  // a card still goes through the digest-verified getSummaryTranslation,
+  // so a stale entry can find a paper but never label it.
+  function summaryTranslations() {
+    const byId = new Map();
     for (const item of readSummaryCache()?.items || []) {
-      if (item.title) index.set(item.paper_id, item.title);
+      if (item.title || item.abstract) {
+        byId.set(item.paper_id, { id: item.paper_id, title: item.title, abstract: item.abstract });
+      }
     }
     for (const entry of summaryMemory.values()) {
-      if (entry.title) index.set(entry.paper_id, entry.title);
+      if (entry.title || entry.abstract) {
+        byId.set(entry.paper_id, { id: entry.paper_id, title: entry.title, abstract: entry.abstract });
+      }
     }
-    return index;
+    return [...byId.values()];
   }
 
   function summaryCacheCount() {
@@ -1317,7 +1322,7 @@ export function createTranslation({ store } = {}) {
   return Object.freeze({
     open,
     getSummaryTranslation,
-    summaryTitleIndex,
+    summaryTranslations,
     summaryCacheCount,
     clearSummaryTranslations,
   });

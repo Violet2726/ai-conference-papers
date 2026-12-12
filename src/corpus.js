@@ -44,9 +44,9 @@ export function parseSearchQuery(query) {
 export function queryHasNoSearchTerms(query) {
   return String(query || "").trim().length > 0 && parseSearchQuery(query).length === 0;
 }
-// The corpus is English-only, so a query containing CJK characters can never
-// match a title or abstract token-for-token; the empty state explains that
-// instead of leaving the user at a bare zero.
+// The corpus is English-only, so a query containing CJK characters matches
+// only the researcher's own cached translations (scoreTranslatedPaper); the
+// empty state explains that instead of leaving the user at a bare zero.
 export function queryHasCjk(query) {
   return /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(String(query || ""));
 }
@@ -202,7 +202,7 @@ export const AUTHOR_WEIGHT = 2;
 // however often the term occurs there. In "any" mode a record matching at
 // least one part scores by how many parts matched first, then by weight;
 // otherwise every part must match, or the record scores -1 (no match).
-export function scorePaper(record, parts, any) {
+function partScores(record, parts) {
   const scores = new Array(parts.length).fill(0);
   const fields = record.fields;
   for (let field = 0; field < SEARCH_FIELDS.length; field++) {
@@ -217,11 +217,43 @@ export function scorePaper(record, parts, any) {
     ? record.authorTokens.some((tokens) => matchTokenPart(tokens, record.authorStems, part))
     : record.authorStems.has(part.text);
   for (let i = 0; i < parts.length; i++) if (authorMatches(parts[i])) scores[i] += AUTHOR_WEIGHT;
+  return scores;
+}
+
+function combineScores(scores, any) {
+  if (!scores.length) return 0;
   if (any) {
     const matched = scores.filter((score) => score > 0);
     return matched.length ? matched.length * 1000 + matched.reduce((total, score) => total + score, 0) : -1;
   }
   return scores.includes(0) ? -1 : scores.reduce((total, score) => total + score, 0);
+}
+
+export function scorePaper(record, parts, any) {
+  return combineScores(partScores(record, parts), any);
+}
+
+// A cached Chinese title/abstract is searchable text the researcher paid to
+// produce: CJK query parts match it by substring (Chinese has no word
+// boundaries to tokenize on), at the same title/abstract weights as the
+// English fields. Non-CJK parts keep matching the English record, so a
+// mixed query ("频率感知 diffusion") requires both sides. The translation
+// travels with the search capture like the read-id set; the corpus itself
+// stores nothing about it.
+export function scoreTranslatedPaper(record, parts, any, translation) {
+  const scores = partScores(record, parts);
+  if (translation) {
+    const title = String(translation.title || "").normalize("NFKC").toLowerCase();
+    const abstract = String(translation.abstract || "").normalize("NFKC").toLowerCase();
+    for (let i = 0; i < parts.length; i++) {
+      const part = parts[i];
+      const texts = part.phrase ? [part.words.join(""), part.words.join(" ")] : [part.text];
+      if (!texts.some((text) => queryHasCjk(text))) continue;
+      if (texts.some((text) => title.includes(text))) scores[i] += FIELD_WEIGHTS.title;
+      if (texts.some((text) => abstract.includes(text))) scores[i] += FIELD_WEIGHTS.abstract;
+    }
+  }
+  return combineScores(scores, any);
 }
 
 /* Search and loading run in a worker. The same engine can run in-page if a
@@ -257,6 +289,12 @@ export function createCorpus() {
     // identifier lookup bypasses it — asking for that paper by ID, DOI or
     // link must find it even when it has been read.
     const read = filters.unread && Array.isArray(filters.readIds) ? new Set(filters.readIds) : null;
+    // "Translated only" is the same kind of local state: the ids with a
+    // cached title/abstract translation, passed in with their text so a
+    // CJK query can also match the translation itself.
+    const translations = Array.isArray(filters.translations)
+      ? new Map(filters.translations.filter((item) => item && typeof item.id === "string").map((item) => [item.id, item]))
+      : null;
     const scope = keys ? new Set(keys) : null;
     const rows = [];
     for (const record of papers.values()) {
@@ -275,7 +313,10 @@ export function createCorpus() {
       if (author && !paper.authors.some((name) => name.normalize("NFKC").toLowerCase().includes(author))) continue;
       if (identity && !matchesIdentifier(paper, identity)) continue;
       if (read && !identity && read.has(paper.id)) continue;
-      const score = identity ? 1000000 : parts.length ? scorePaper(record, parts, filters.any) : 0;
+      if (filters.translated && !identity && !translations?.has(paper.id)) continue;
+      const score = identity ? 1000000 : parts.length
+        ? scoreTranslatedPaper(record, parts, filters.any, translations?.get(paper.id))
+        : 0;
       if (score < 0) continue;
       for (const field of FACET_KEYS) {
         if (failed && failed !== field) continue;

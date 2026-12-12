@@ -188,6 +188,7 @@ function initialState() {
   for (const key of filterKeys) state[key] = params.get(key) || "";
   state.any = params.get("any") === "1";
   state.unread = params.get("unread") === "1";
+  state.translated = params.get("translated") === "1";
   state.sort = sortOptions.includes(params.get("sort")) ? params.get("sort") : "relevance";
   state.page = Math.max(1, Number.parseInt(params.get("page"), 10) || 1);
   state.per = params.get("per") === "50" ? 50 : 20;
@@ -393,6 +394,7 @@ search = createSearch({
   updateCatalogView: () => catalogView.updateScope(),
   applyFacetCounts: (facets) => filtersUI.applyFacetCounts(facets),
   openPaper: (id) => paperViews?.open(id, { from: navigation.view }),
+  getSummaryTranslations: () => translation?.summaryTranslations() || [],
 });
 // One persisted abstract-language choice, shared by the reader and the
 // comparison so the two reading surfaces never disagree.
@@ -482,7 +484,7 @@ library = createReadingList({
   requestSearch: (...args) => search.requestSearch(...args),
   openReader: paperViews.open,
   isRead: (id) => search.isRead(id),
-  getTranslatedTitles: () => translation?.summaryTitleIndex() || new Map(),
+  getSummaryTranslations: () => translation?.summaryTranslations() || [],
   applyAppearance,
   settingsStatus,
   dropdown: search.dropdown,

@@ -530,6 +530,48 @@ def check_translation_text_only_service(browser, url):
     bib = list_download("bib")
     assert "译后标题" not in bib and "译后摘要" not in bib, bib[:600]
     page.keyboard.press("Escape")
+
+    # Translated papers can be found again: the reading list filters to
+    # them, a Chinese query matches the cached translation, the
+    # translated-only search filter narrows to them, and history labels
+    # the paper in Chinese.
+    page.evaluate("() => document.querySelector('[data-view=\"search\"]').click()")
+    page.locator("#results .card [data-list]").nth(1).click()
+    page.evaluate("() => document.querySelector('[data-view=\"list\"]').click()")
+    expect(page.locator("#reading-list .card")).to_have_count(2)
+    expect(page.locator("#reading-summary")).to_contain_text("已译 1 篇")
+    page.locator("#list-translated").check()
+    expect(page.locator("#reading-list .card")).to_have_count(1)
+    expect(page.locator("#reading-list .card .card-title-translation")).to_have_text("译后标题")
+    page.locator("#list-translated").uncheck()
+    expect(page.locator("#reading-list .card")).to_have_count(2)
+
+    page.evaluate("() => document.querySelector('[data-view=\"search\"]').click()")
+    page.locator("#top-search").fill("错误相互独立")
+    page.locator("#top-search").press("Enter")
+    page.wait_for_function("() => lastPage.total === 1")
+    expect(page.locator("#results .card .card-title-translation")).to_have_text("译后标题")
+    page.locator("#top-search").fill("")
+    page.locator("#top-search").press("Enter")
+    page.wait_for_function("() => lastPage.total > 1")
+    page.locator("#f-translated").check()
+    page.wait_for_function("() => lastPage.total === 1")
+    assert "translated=1" in page.url, page.url
+    page.locator("#f-translated").uncheck()
+    page.wait_for_function("() => lastPage.total > 1")
+
+    page.locator("#search-history").click()
+    expect(page.locator("#search-dropdown")).to_contain_text("译后标题")
+    page.keyboard.press("Escape")
+
+    # Clearing translations withdraws the Chinese match as well.
+    page.locator("#settings-btn").click()
+    page.locator("#settings-clear-translations").click()
+    page.keyboard.press("Escape")
+    page.locator("#top-search").fill("错误相互独立")
+    page.locator("#top-search").press("Enter")
+    page.wait_for_function("() => lastPage.total === 0")
+    expect(page.locator("#results")).to_contain_text("中文关键词只能匹配本机已译论文")
     assert not errors, errors
     context.close()
     print("PASS text-only service connects; PDF disabled with reason; summary translates")

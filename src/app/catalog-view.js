@@ -180,7 +180,7 @@ function updateScope() {
       JSON.stringify([getSearch().queryState(), getSearch().lastPage.page, state.per]);
     const expands = getSearch().successfulSearch.keys.length < pendingKeys.size && getSearch().successfulSearch.keys.every((key) => pendingKeys.has(key));
     if (sameView && expands) {
-      getSearch().staleSearch = { filters: getSearch().successfulSearch.filters, readIds: getSearch().successfulSearch.readIds || [], keys: getSearch().successfulSearch.keys, scopeKeys: getSearch().successfulSearch.scopeKeys, page: getSearch().successfulSearch.page, per: getSearch().successfulSearch.per };
+      getSearch().staleSearch = { filters: getSearch().successfulSearch.filters, readIds: getSearch().successfulSearch.readIds || [], translations: getSearch().successfulSearch.translations || null, keys: getSearch().successfulSearch.keys, scopeKeys: getSearch().successfulSearch.scopeKeys, page: getSearch().successfulSearch.page, per: getSearch().successfulSearch.per };
       const pendingCount = [...pendingKeys].filter((key) => !catalog.loaded.has(key)).length;
       $("#result-stale").textContent = `当前显示已检索 ${getSearch().staleSearch.keys.length}/${getSearch().staleSearch.scopeKeys.length} 届的 ${fmt(getSearch().lastPage.total)} 篇结果；正在载入其余 ${pendingCount} 届。`;
       $("#result-stale").hidden = false;

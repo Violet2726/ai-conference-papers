@@ -75,7 +75,7 @@ check("summary cache parse is memoized for per-card lookups",
   translation.includes("summaryCacheMemo"));
 const readingList = readFileSync(join(root, "src", "app", "reading-list.js"), "utf8");
 check("reading-list filter matches the Chinese title",
-  translation.includes("summaryTitleIndex") &&
+  translation.includes("summaryTranslations") &&
   readingList.includes("translatedTitles.get(paper.id)"));
 
 // --- comparison abstract + exports carry the translation -------------------

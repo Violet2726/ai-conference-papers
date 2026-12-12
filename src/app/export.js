@@ -153,7 +153,7 @@ export function createExporter({
       isList, papers, count, scopeLabel, sortLabel,
       // Export the search as shown: the read set frozen with it, so
       // papers read since do not shrink the export below its stated count.
-      filters: search ? corpusFilters(search.filters, search.readIds) : null,
+      filters: search ? corpusFilters(search.filters, search.readIds, search.translations) : null,
       keys: search ? [...search.keys] : [],
       scopeKeys,
     };

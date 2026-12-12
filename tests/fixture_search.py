@@ -165,7 +165,7 @@ def check_chinese_zero_result_guidance(browser, url):
     page.locator("#top-search").fill("多智能体辩论")
     page.locator("#top-search").press("Enter")
     page.wait_for_function("() => lastPage.q === '多智能体辩论' && lastPage.total === 0")
-    expect(page.locator(".empty-state")).to_contain_text("本站收录的论文均为英文，中文关键词无法匹配英文标题与摘要。")
+    expect(page.locator(".empty-state")).to_contain_text("中文关键词只能匹配本机已译论文的中文标题与摘要")
     english = page.locator("[data-empty-english]")
     expect(english).to_have_text("用英文检索“multi-agent debate”")
     english.click()
@@ -175,7 +175,7 @@ def check_chinese_zero_result_guidance(browser, url):
     page.locator("#top-search").fill("大语言模型")
     page.locator("#top-search").press("Enter")
     page.wait_for_function("() => lastPage.q === '大语言模型' && lastPage.total === 0")
-    expect(page.locator(".empty-state")).to_contain_text("请尝试用英文关键词检索。")
+    expect(page.locator(".empty-state")).to_contain_text("其余请尝试用英文关键词检索。")
     assert page.locator("[data-empty-english]").count() == 0
 
     page.locator("#top-search").fill("nonexistentterm")
@@ -220,7 +220,7 @@ def check_chinese_segmented_translation(browser, url):
     page.locator("#top-search").fill("大语言模型 debate")
     page.locator("#top-search").press("Enter")
     page.wait_for_function("() => lastPage.q === '大语言模型 debate' && lastPage.total === 0")
-    expect(page.locator(".empty-state")).to_contain_text("请尝试用英文关键词检索。")
+    expect(page.locator(".empty-state")).to_contain_text("其余请尝试用英文关键词检索。")
     assert page.locator("[data-empty-english]").count() == 0
     context.close()
     print("PASS Chinese segmented translation with composed English retry")
