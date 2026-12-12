@@ -537,5 +537,30 @@ def check_wide_content_alignment(browser, url):
     assert abs(geo["card"]["x"] - geo["section"]["x"]) <= 2, geo
     assert abs(geo["footer"]["x"] - geo["section"]["x"]) <= 2, geo
     assert geo["section"]["right"] <= geo["inner"], geo
+    # Collapsing the rail moves the content column left; the search box
+    # must move with it (brand drops to mark-only) instead of staying at
+    # the brand name's width, and expanding restores both.
+    page.click("#rail-toggle")
+    page.wait_for_function("() => document.documentElement.classList.contains('rail-collapsed')")
+    collapsed = page.evaluate("""() => {
+      const r = (s) => { const b = document.querySelector(s).getBoundingClientRect();
+        return { x: b.x, width: b.width, right: b.right }; };
+      return { search: r('.top-search-wrap'), section: r('#search-view'),
+               brandName: getComputedStyle(document.querySelector('.brand-name')).display,
+               brandLabel: document.querySelector('.brand').getAttribute('aria-label') };
+    }""")
+    assert abs(collapsed["section"]["x"] - collapsed["search"]["x"]) <= 2, collapsed
+    assert collapsed["section"]["x"] < geo["section"]["x"], collapsed
+    assert collapsed["brandName"] == "none", collapsed
+    assert collapsed["brandLabel"], collapsed
+    page.click("#rail-toggle")
+    page.wait_for_function("() => !document.documentElement.classList.contains('rail-collapsed')")
+    restored = page.evaluate("""() => {
+      const x = (s) => document.querySelector(s).getBoundingClientRect().x;
+      return { search: x('.top-search-wrap'), section: x('#search-view'),
+               brandName: getComputedStyle(document.querySelector('.brand-name')).display };
+    }""")
+    assert abs(restored["section"] - restored["search"]) <= 2, restored
+    assert restored["brandName"] != "none", restored
     context.close()
     print("PASS wide content column aligns with search box and fills shell")

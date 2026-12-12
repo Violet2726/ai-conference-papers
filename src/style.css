@@ -283,7 +283,11 @@ button[aria-pressed="true"] { background: var(--selected); color: var(--accent);
 .topbar-inner {
   max-width: var(--shell); margin: auto; min-height: 4.25rem;
   padding: max(.65rem, env(safe-area-inset-top)) max(1.25rem, env(safe-area-inset-right)) .65rem max(1.25rem, env(safe-area-inset-left));
-  display: grid; grid-template-columns: max(13rem, calc(var(--rail) + var(--page-pad) - 2.25rem)) minmax(0, 42rem) 1fr; align-items: center; gap: var(--s4);
+  /* First column sized so the search box's left edge lands on the content
+     column's left edge (rail + page pad) in both rail states; collapsing
+     the rail therefore moves the search box with the content instead of
+     leaving it stranded at the brand name's width. */
+  display: grid; grid-template-columns: calc(var(--rail) + var(--page-pad) - 2.25rem) minmax(0, 42rem) 1fr; align-items: center; gap: var(--s4);
 }
 .brand { display: inline-flex; align-items: center; gap: .65rem; width: fit-content; color: var(--text); text-decoration: none; font-size: var(--md); font-weight: 700; letter-spacing: -.017em; }
 .brand-mark { width: 2rem; height: 2rem; display: grid; place-items: center; color: var(--on-action); background: var(--action); border-radius: var(--r-sm); flex: none; }
@@ -339,6 +343,10 @@ button[aria-pressed="true"] { background: var(--selected); color: var(--accent);
 .rail-saved-row:hover .rail-saved-remove, .rail-saved-row:focus-within .rail-saved-remove { opacity: 1; }
 .rail-collapsed .rail-saved { display: none; }
 .rail-note { margin: .1rem var(--s2) 0; color: var(--muted); font-size: var(--xs); }
+/* Collapsed rail is icon-only; the brand follows suit (mark only, the
+   link's aria-label still names it) so the top bar's first column can
+   shrink to the rail formula above. */
+.rail-collapsed .brand-name { display: none; }
 .rail-collapsed { --rail: 4rem; }
 .rail-collapsed .rail { padding-inline: var(--s2); }
 .rail-collapsed .workspace-nav a, .rail-collapsed .scope-button { justify-content: center; }
