@@ -182,6 +182,15 @@ def _unchanged_english_run(
 
     source_windows = set()
     for block in source_blocks:
+        # Pseudocode/algorithm blocks stay in the source language by
+        # policy; their comments are not untranslated prose.
+        code_lines = sum(
+            1
+            for line in block.splitlines()
+            if line.lstrip().startswith("#") or re.search(r"[A-Za-z_]\w*\s*=|\w+\([^)]*\)", line)
+        )
+        if code_lines >= 2:
+            continue
         labels = _label_windows(block, minimum_words)
         words = _english_words(block)
         for index in range(max(0, len(words) - minimum_words + 1)):
