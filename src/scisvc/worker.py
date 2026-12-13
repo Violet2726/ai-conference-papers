@@ -965,6 +965,7 @@ async def run(payload: dict) -> int:
         "translation_coverage_status": "not_run" if parse_only else "passed",
         "glossary_status": translator.glossary_status if translator else "not_run",
         "glossary_terms": translator.glossary_terms if translator else 0,
+        "glossary_adherence": translator.glossary_adherence() if translator else None,
     }
     phase_metrics["artifact_validation_seconds"] = round(
         time.perf_counter() - artifact_validation_started, 3

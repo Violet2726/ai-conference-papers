@@ -29,6 +29,7 @@ from scisvc.babeldoc_adapter import (
     BoundedOpenAITranslator,
     _drop_literal_marker_duplicates,
     _duplicated_literals,
+    _glossary_adherence,
     _is_bibliographic_reference,
     _paragraph_input,
     _preserve_source_content,
@@ -3390,6 +3391,43 @@ def test_glossary_failure_is_reported_not_fatal(monkeypatch):
         assert translator.glossary_terms == 0
     finally:
         translator.client.close()
+
+
+def test_glossary_adherence_counts_renderings_without_gating():
+    glossary = [
+        {"src": "diffusion model", "tgt": "扩散模型"},
+        {"src": "denoising", "tgt": "去噪"},
+        {"src": "CIFAR-10", "tgt": "CIFAR-10"},
+        {"src": "absent term", "tgt": "缺席术语"},
+    ]
+    rows = [
+        ("The diffusion model improves denoising.", "扩散模型改善了降噪。"),
+        ("A diffusion model is trained.", "训练了一个扩散模型。"),
+        # Synonym rendering: counted as not rendered, never rejected.
+        ("The diffusion model samples quickly.", "该生成模型采样很快。"),
+        ("Denoising steps matter.", "降噪步骤很重要。"),
+        ("Denoising is repeated.", "反复降噪。"),
+        ("Denoising again here.", "此处再次降噪。"),
+        ("Results on CIFAR-10 improve.", "CIFAR-10 上的结果有所改善。"),
+        # Retained unchanged rows are not translations and must not
+        # count for or against adherence.
+        ("The diffusion model reference.", "The diffusion model reference."),
+    ]
+    adherence = _glossary_adherence(glossary, rows)
+    assert adherence == {
+        "terms_evaluated": 3,
+        "terms_without_translated_source_rows": 1,
+        "source_rows": 8,
+        "rendered_rows": 3,
+        "row_adherence": round(3 / 8, 4),
+        "han_rendering_terms": 2,
+        "han_source_rows": 7,
+        "han_rendered_rows": 2,
+        "han_row_adherence": round(2 / 7, 4),
+        "terms_never_rendered": 1,
+        "terms_never_rendered_frequent": 1,
+    }
+    assert _glossary_adherence([], rows) is None
 
 
 def test_wire_output_limit_matches_reserved_total_completion_budget():

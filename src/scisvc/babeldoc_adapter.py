@@ -569,6 +569,83 @@ def _supported_glossary_terms(
     return [term for key, term in accepted.items() if key not in conflicts][:limit]
 
 
+def _plain_row_text(text: str) -> str:
+    return _MARKER_PATTERN.sub(" ", re.sub(r"<[^>]*>", " ", text))
+
+
+def _glossary_adherence(
+    glossary: list[dict[str, str]], rows: list[tuple[str, str]]
+) -> dict[str, object] | None:
+    """Measure how often validated rows use the glossary rendering.
+
+    Until now the glossary was injected on faith: metrics recorded
+    only how many terms were built, never whether translations
+    followed them, so a glossary the model ignored was
+    indistinguishable from one it honoured. This counts, per term,
+    the translated source rows containing the term and how many of
+    their translations contain the glossary rendering. It is a
+    measurement, not a gate: a faithful row may pronominalise a
+    repeated mention or use a synonym, so adherence is a lower
+    bound and a term that recurs yet is never rendered as listed is
+    the strong inconsistency signal. Counts only -- no paper text
+    leaves the task process.
+    """
+    if not glossary:
+        return None
+    translated_rows = [
+        (_plain_row_text(source), _plain_row_text(translated))
+        for source, translated in rows
+        if translated != source
+    ]
+    terms_evaluated = 0
+    source_rows = 0
+    rendered_rows = 0
+    han_terms = 0
+    han_source_rows = 0
+    han_rendered_rows = 0
+    never_rendered = 0
+    never_rendered_frequent = 0
+    for term in glossary:
+        containing = [
+            translated
+            for source, translated in translated_rows
+            if _term_occurs(source, term["src"])
+        ]
+        if not containing:
+            continue
+        rendered = sum(1 for translated in containing if _term_occurs(translated, term["tgt"]))
+        terms_evaluated += 1
+        source_rows += len(containing)
+        rendered_rows += rendered
+        # Renderings kept in the source language (proper names) are
+        # restored by markers and inflate adherence trivially; the
+        # Han-rendering subset is the consistency signal that can
+        # actually fail.
+        if re.search(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]", term["tgt"]):
+            han_terms += 1
+            han_source_rows += len(containing)
+            han_rendered_rows += rendered
+        if rendered == 0:
+            never_rendered += 1
+            if len(containing) >= 3:
+                never_rendered_frequent += 1
+    return {
+        "terms_evaluated": terms_evaluated,
+        "terms_without_translated_source_rows": len(glossary) - terms_evaluated,
+        "source_rows": source_rows,
+        "rendered_rows": rendered_rows,
+        "row_adherence": round(rendered_rows / source_rows, 4) if source_rows else None,
+        "han_rendering_terms": han_terms,
+        "han_source_rows": han_source_rows,
+        "han_rendered_rows": han_rendered_rows,
+        "han_row_adherence": (
+            round(han_rendered_rows / han_source_rows, 4) if han_source_rows else None
+        ),
+        "terms_never_rendered": never_rendered,
+        "terms_never_rendered_frequent": never_rendered_frequent,
+    }
+
+
 def _is_legal_notice(text: str) -> bool:
     plain = re.sub(r"<[^>]*>|\{\s*v\s*\d+\s*\}", " ", text)
     plain = _MARKER_PATTERN.sub(" ", plain)
@@ -1699,6 +1776,17 @@ class BoundedOpenAITranslator(OpenAITranslator):
     @property
     def glossary_terms(self) -> int:
         return len(self._glossary or [])
+
+    def glossary_adherence(self) -> dict[str, object] | None:
+        # The validated row cache is the corpus: every entry passed
+        # the paragraph gates, and deduplication by source text
+        # keeps repeated rows (running text, captions) from
+        # weighting a term by its layout repetitions.
+        rows = {
+            source: translated
+            for (source, _label), translated in self._row_translation_cache.items()
+        }
+        return _glossary_adherence(self._glossary or [], list(rows.items()))
 
     def _collect_term_chunk(self, source_text: str) -> None:
         digest = hashlib.sha256(source_text.encode("utf-8")).hexdigest()
