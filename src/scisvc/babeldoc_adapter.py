@@ -2105,6 +2105,10 @@ class BoundedOpenAITranslator(OpenAITranslator):
             return cached_title
         if _preserve_source_content(source):
             return source
+        if _retention_evidence(source) and not _should_translate(source):
+            # Same redundant-retry guard as the single-paragraph path:
+            # retained bibliographic rows cost no fallback request.
+            return source
         protected_source, markers = self._protect_engine_input(source)
         user_prompt = user_content[:newline_end] + protected_source
         response = self._completion(
