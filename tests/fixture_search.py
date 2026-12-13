@@ -997,6 +997,102 @@ def check_paper_notes(browser, url):
     context.close()
     print("PASS paper notes write, mark, decoupled from search, filter, delete")
 
+def check_cross_tab_notes_and_translations(browser, url):
+    # Two tabs share one local store. A clean note editor adopts the
+    # other tab's saved version (even while focused); a dirty draft
+    # facing a different saved version holds autosave and offers the
+    # choice instead of silently overwriting either side; summary
+    # translations painted from the cache follow the other tab's
+    # additions and clears without a reload.
+    context = fixture_context(browser, viewport={"width": 1280, "height": 900})
+    route_fixture(context)
+    first = context.new_page()
+    second = context.new_page()
+    for page in (first, second):
+        page.goto(url + "?scope=neurips%2F2026")
+        page.wait_for_function("() => !batch && loaded.has('neurips/2026') && lastPage.total > 0")
+    ids = first.locator("#results .card").evaluate_all("(rows) => rows.map(row => row.dataset.id)")
+
+    def open_note(page, paper_id):
+        page.locator(f"#results .card[data-id='{paper_id}'] [data-detail]").click()
+        page.wait_for_function("() => document.querySelector('#paper-title')?.textContent !== '正在打开论文…'")
+        page.wait_for_selector("#reader-note-text")
+
+    def stored_note(page, paper_id):
+        return page.evaluate(
+            "(id) => JSON.parse(localStorage.getItem('acp-notes-v1') || '{}')[id]?.text || ''",
+            paper_id)
+
+    open_note(first, ids[0])
+    first.locator("#reader-note-text").fill("原始笔记")
+    first.wait_for_function(
+        "(id) => JSON.parse(localStorage.getItem('acp-notes-v1') || '{}')[id]?.text === '原始笔记'",
+        arg=ids[0])
+    open_note(second, ids[0])
+    assert second.locator("#reader-note-text").input_value() == "原始笔记"
+    # Focused but clean in the first tab: the second tab's save is
+    # adopted, not left stale to be typed over.
+    first.locator("#reader-note-text").click()
+    second.locator("#reader-note-text").fill("第二标签的新判断")
+    second.wait_for_function(
+        "(id) => JSON.parse(localStorage.getItem('acp-notes-v1') || '{}')[id]?.text === '第二标签的新判断'",
+        arg=ids[0])
+    first.wait_for_function(
+        "() => document.querySelector('#reader-note-text').value === '第二标签的新判断'")
+    assert "已同步另一标签页" in first.locator("[data-note-status]").inner_text()
+    # Dirty draft here, different version saved there (written through
+    # the second tab's storage, as its editor would): autosave holds,
+    # the stored version stands, and the choice is offered with the
+    # other version visible.
+    first.locator("#reader-note-text").fill("第一标签的草稿")
+    second.evaluate(
+        "(id) => localStorage.setItem('acp-notes-v1', JSON.stringify({[id]: {text: '远程版本', updated: Date.now()}}))",
+        ids[0])
+    expect(first.locator("[data-note-conflict]")).to_be_visible()
+    assert "远程版本" in first.locator("[data-note-conflict-text]").inner_text()
+    first.wait_for_timeout(900)
+    assert stored_note(first, ids[0]) == "远程版本"
+    first.locator("[data-note-keep-mine]").click()
+    first.wait_for_function(
+        "(id) => JSON.parse(localStorage.getItem('acp-notes-v1') || '{}')[id]?.text === '第一标签的草稿'",
+        arg=ids[0])
+    expect(first.locator("[data-note-conflict]")).to_be_hidden()
+    # Same conflict, resolved the other way.
+    first.locator("#reader-note-text").fill("又一份草稿")
+    second.evaluate(
+        "(id) => localStorage.setItem('acp-notes-v1', JSON.stringify({[id]: {text: '远程第二版', updated: Date.now()}}))",
+        ids[0])
+    expect(first.locator("[data-note-conflict]")).to_be_visible()
+    first.locator("[data-note-use-remote]").click()
+    assert first.locator("#reader-note-text").input_value() == "远程第二版"
+    first.wait_for_timeout(900)
+    assert stored_note(first, ids[0]) == "远程第二版"
+    first.keyboard.press("Escape")
+    second.keyboard.press("Escape")
+    expect(first.locator("#modal")).to_be_hidden()
+    expect(second.locator("#modal")).to_be_hidden()
+    # Summary translations follow the other tab: an entry saved there
+    # paints here, and a clear there unpaints here, without a reload.
+    second.evaluate("""async () => {
+      const paper = lastPage.papers[0];
+      const digest = [...new Uint8Array(await crypto.subtle.digest(
+        'SHA-256', new TextEncoder().encode(
+          JSON.stringify([paper.id, paper.title || '', paper.abstract || '']))))]
+        .map((byte) => byte.toString(16).padStart(2, '0')).join('');
+      localStorage.setItem('acp-translation-summaries-v1', JSON.stringify({
+        version: 1,
+        items: [{paper_id: paper.id, source_digest: digest, title: '译题',
+                 abstract: '译文摘要', created_at: new Date().toISOString()}],
+      }));
+    }""")
+    card = first.locator(f"#results .card[data-id='{ids[0]}']")
+    expect(card.locator(".translated-mark")).to_have_text("已译")
+    second.evaluate(
+        "() => localStorage.setItem('acp-translation-summaries-v1', JSON.stringify({version: 1, items: []}))")
+    expect(card.locator(".translated-mark")).to_have_count(0)
+    context.close()
+    print("PASS cross-tab notes adopt or conflict by choice, translations sync")
+
 def check_acronym_expansion(browser, url):
     context = fixture_context(browser, viewport={"width": 1280, "height": 900})
     route_fixture(context)

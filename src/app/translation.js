@@ -400,7 +400,11 @@ export function createTranslation({ store } = {}) {
   // at full cost. Eviction past the bound is announced, never silent —
   // the same rule personal notes follow.
   const SUMMARY_TRANSLATION_LIMIT = 500;
-  function saveSummaryTranslation(paper, sourceDigest, result) {
+  // Entries that could not be persisted live only in this tab's memory;
+  // a remote cache change must not drop them, and a persisted entry
+  // must not survive a remote clear in this tab's memory either.
+  const sessionOnlyKeys = new Set();
+  async function saveSummaryTranslation(paper, sourceDigest, result) {
     const entry = {
       paper_id: paper.id,
       source_digest: sourceDigest,
@@ -411,21 +415,42 @@ export function createTranslation({ store } = {}) {
       review_note: `自动完整性检查${result.quality_checks?.length ? "已通过" : "结果已返回"}；语义忠实度需对照原文审阅。${usageText(result.usage)}`,
       created_at: new Date().toISOString(),
     };
-    summaryMemory.set(`${paper.id}:${sourceDigest}`, entry);
-    const cache = readSummaryCache();
-    if (!cache || !store) return { ...entry, persisted: false, evicted: 0 };
-    cache.items = cache.items.filter((item) => item.paper_id !== paper.id);
-    cache.items.unshift(entry);
-    const evicted = cache.items.splice(SUMMARY_TRANSLATION_LIMIT);
-    // An evicted translation must leave the in-memory copy too, or this
-    // session keeps painting 已译 for a paper the next session has lost.
-    for (const item of evicted) {
-      for (const key of [...summaryMemory.keys()]) {
-        if (key.startsWith(item.paper_id + ":")) summaryMemory.delete(key);
-      }
+    const memoryKey = `${paper.id}:${sourceDigest}`;
+    summaryMemory.set(memoryKey, entry);
+    if (!store) {
+      sessionOnlyKeys.add(memoryKey);
+      return { ...entry, persisted: false, evicted: 0 };
     }
-    const persisted = store.set(store.keys.translationSummaries, JSON.stringify(cache));
-    return { ...entry, persisted, evicted: persisted ? evicted.length : 0 };
+    // Serialize the whole-cache read-modify-write across tabs and
+    // re-read inside the lock: two tabs translating different papers
+    // at once must not drop each other's paid-for entry.
+    return store.lock(store.keys.translationSummaries, () => {
+      if (!store.isTemporary(store.keys.translationSummaries)) {
+        store.forget(store.keys.translationSummaries);
+      }
+      const cache = readSummaryCache();
+      if (!cache) {
+        sessionOnlyKeys.add(memoryKey);
+        return { ...entry, persisted: false, evicted: 0 };
+      }
+      cache.items = cache.items.filter((item) => item.paper_id !== paper.id);
+      cache.items.unshift(entry);
+      const evicted = cache.items.splice(SUMMARY_TRANSLATION_LIMIT);
+      // An evicted translation must leave the in-memory copy too, or this
+      // session keeps painting 已译 for a paper the next session has lost.
+      for (const item of evicted) {
+        for (const key of [...summaryMemory.keys()]) {
+          if (key.startsWith(item.paper_id + ":")) {
+            summaryMemory.delete(key);
+            sessionOnlyKeys.delete(key);
+          }
+        }
+      }
+      const persisted = store.set(store.keys.translationSummaries, JSON.stringify(cache));
+      if (persisted) sessionOnlyKeys.delete(memoryKey);
+      else sessionOnlyKeys.add(memoryKey);
+      return { ...entry, persisted, evicted: persisted ? evicted.length : 0 };
+    });
   }
 
   // Synchronous snapshot of every cached title/abstract translation, for
@@ -451,10 +476,29 @@ export function createTranslation({ store } = {}) {
     return Math.max(readSummaryCache()?.items.length || 0, summaryMemory.size);
   }
 
-  function clearSummaryTranslations() {
+  async function clearSummaryTranslations() {
     summaryMemory.clear();
-    return store?.set(store.keys.translationSummaries, JSON.stringify({ version: 1, items: [] })) ?? false;
+    sessionOnlyKeys.clear();
+    if (!store) return false;
+    return store.lock(store.keys.translationSummaries, () =>
+      store.set(store.keys.translationSummaries, JSON.stringify({ version: 1, items: [] })));
   }
+
+  // Another tab translated, evicted or cleared summary translations:
+  // drop this tab's persisted-backed memory copies (session-only
+  // entries stay) and let surfaces repaint from the fresh cache, so a
+  // cleared translation does not keep painting 已译 here and a new one
+  // is not paid for twice.
+  window.addEventListener("storage", (event) => {
+    if (!store) return;
+    if (event.key !== store.keys.translationSummaries && event.key !== null) return;
+    if (event.key && store.isTemporary(event.key)) return;
+    store.forget(store.keys.translationSummaries);
+    for (const key of [...summaryMemory.keys()]) {
+      if (!sessionOnlyKeys.has(key)) summaryMemory.delete(key);
+    }
+    document.dispatchEvent(new CustomEvent("acp:summary-translations-synced"));
+  });
 
   function readTaskReferenceStore() {
     const raw = store?.get(store.keys.translationTaskRefs);
@@ -516,9 +560,6 @@ export function createTranslation({ store } = {}) {
       : paperContext?.id || task?._reader_context_paper_id || "";
     if (!paperId || !task?.id || !store) return;
     const scope = await scopeForConnection(connection);
-    const value = readTaskReferenceStore();
-    if (!value) return;
-    const references = value.clients[scope] || [];
     const sourceType = task.source?.type || "upload";
     const reference = {
       id: task.id,
@@ -529,19 +570,35 @@ export function createTranslation({ store } = {}) {
       source_type: sourceType,
       created_at: task.created_at || new Date().toISOString(),
     };
-    value.clients[scope] = [reference, ...references.filter((item) => item.id !== task.id)].slice(0, 100);
-    if (taskReferenceScope === scope) taskReferences = value.clients[scope];
-    store.set(store.keys.translationTaskRefs, JSON.stringify(value));
+    // Same whole-value store as the summary cache: serialize across
+    // tabs and re-read inside the lock so concurrent task submissions
+    // in two tabs keep both references.
+    await store.lock(store.keys.translationTaskRefs, () => {
+      if (!store.isTemporary(store.keys.translationTaskRefs)) {
+        store.forget(store.keys.translationTaskRefs);
+      }
+      const value = readTaskReferenceStore();
+      if (!value) return;
+      const references = value.clients[scope] || [];
+      value.clients[scope] = [reference, ...references.filter((item) => item.id !== task.id)].slice(0, 100);
+      if (taskReferenceScope === scope) taskReferences = value.clients[scope];
+      store.set(store.keys.translationTaskRefs, JSON.stringify(value));
+    });
   }
 
   async function forgetTaskReference(id, connection = connectionSnapshot()) {
     if (!connection || !store) return;
     const scope = await scopeForConnection(connection);
-    const value = readTaskReferenceStore();
-    if (!value?.clients[scope]) return;
-    value.clients[scope] = value.clients[scope].filter((ref) => ref.id !== id);
-    if (taskReferenceScope === scope) taskReferences = value.clients[scope];
-    store.set(store.keys.translationTaskRefs, JSON.stringify(value));
+    await store.lock(store.keys.translationTaskRefs, () => {
+      if (!store.isTemporary(store.keys.translationTaskRefs)) {
+        store.forget(store.keys.translationTaskRefs);
+      }
+      const value = readTaskReferenceStore();
+      if (!value?.clients[scope]) return;
+      value.clients[scope] = value.clients[scope].filter((ref) => ref.id !== id);
+      if (taskReferenceScope === scope) taskReferences = value.clients[scope];
+      store.set(store.keys.translationTaskRefs, JSON.stringify(value));
+    });
   }
 
   function renderReaderTasks(paper = readerPaper) {
@@ -1067,7 +1124,7 @@ export function createTranslation({ store } = {}) {
           timeout: null,
         });
         if (!isCurrentConnection(connection)) return;
-        const entry = saveSummaryTranslation(paper, sourceDigest, result);
+        const entry = await saveSummaryTranslation(paper, sourceDigest, result);
         document.dispatchEvent(new CustomEvent("acp:summary-translation-ready", {
           detail: { paperId: paper.id, translation: entry },
         }));
@@ -1395,8 +1452,8 @@ export function createTranslation({ store } = {}) {
   $("#services-disconnect").addEventListener("click", disconnect);
   $("#provider-check").addEventListener("click", checkProvider);
   $("#translation-submit").addEventListener("click", submitTask);
-  $("#settings-clear-translations").addEventListener("click", () => {
-    const persisted = clearSummaryTranslations();
+  $("#settings-clear-translations").addEventListener("click", async () => {
+    const persisted = await clearSummaryTranslations();
     if (readerPaper) {
       document.dispatchEvent(new CustomEvent("acp:summary-translation-ready", {
         detail: { paperId: readerPaper.id, translation: null },

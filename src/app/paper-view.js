@@ -55,7 +55,7 @@ export function createPaperViews({
   getReaderFocus, setReaderFocus,
   getReaderPosition, setReaderPosition,
   getSummaryTranslation, getAbstractLang, setAbstractLang, recordViewed, isRead,
-  getNote, setNote,
+  getNote, setNote, setNoteSync,
 }) {
   let rowNumber = 0;
   const readerUiState = new Map();
@@ -158,10 +158,15 @@ function unpaintNote(card) {
   $(".card-note", card)?.remove();
   $(".note-mark", card)?.remove();
 }
+// Card element -> its paper, so a translation synced from another tab
+// can repaint the card through the same digest-verified lookup that
+// painted it first (a stale-digest translation never paints).
+const cardPapers = new WeakMap();
 function paperCard(paper, q) {
   const card = document.createElement("article");
   card.className = "card";
   card.dataset.id = paper.id;
+  cardPapers.set(card, paper);
   const id = `abstract-${++rowNumber}`;
   const opened = comparison.isAbstractExpanded(paper.id);
   const links = sourceLinks(paper);
@@ -269,24 +274,91 @@ function toggleReaderFocus() {
 // navigation or to closing the tab inside the debounce window.
 let pendingNote = null;
 let noteTimer = null;
-function flushNote() {
+// Cross-tab note state for the rendered paper: `base` is the text last
+// known to be stored, `conflict` the different version another tab
+// saved while this editor holds an unsaved draft. A draft is never
+// auto-saved over a conflict, and a clean editor adopts the other
+// tab's version instead of showing a stale note indefinitely.
+let noteBase = "";
+let noteConflict = null;
+// Unresolved conflicts survive leaving the paper: the draft, its base
+// and the other tab's version are kept per paper and restored when the
+// researcher returns, instead of being silently dropped on navigation.
+const noteDrafts = new Map();
+function noteStatusElement() {
+  return $("[data-note-status]", $("#modal-body"));
+}
+function paintNoteConflict() {
+  const box = $("[data-note-conflict]", $("#modal-body"));
+  if (!box) return;
+  box.hidden = noteConflict === null;
+  if (noteConflict !== null) {
+    $("[data-note-conflict-text]", box).textContent =
+      noteConflict.trim() ? noteConflict : "（另一标签页已清空这篇笔记）";
+    const status = noteStatusElement();
+    if (status) status.textContent =
+      "另一标签页已修改这篇笔记。当前草稿尚未保存，选择保留哪个版本后才会继续自动保存。";
+  }
+}
+function enterNoteConflict(remote) {
+  noteConflict = remote;
+  clearTimeout(noteTimer);
+  noteTimer = null;
+  paintNoteConflict();
+}
+function flushNote(leaving = false) {
   clearTimeout(noteTimer);
   noteTimer = null;
   if (!pendingNote) return;
+  if (noteConflict !== null) {
+    if (leaving) {
+      noteDrafts.set(pendingNote.id, {
+        text: pendingNote.text, base: noteBase, conflict: noteConflict,
+      });
+      pendingNote = null;
+    }
+    return;
+  }
   const { id, text } = pendingNote;
   pendingNote = null;
-  const saved = setNote?.(id, text);
-  for (const card of $$(".card").filter((element) => element.dataset.id === id)) {
-    paintNote(card, text);
-  }
-  const status = $("[data-note-status]", $("#modal-body"));
-  if (status && readerRenderedPaper?.id === id) {
-    status.textContent = text.trim()
-      ? (saved === false ? "笔记未能保存，请重试" : "已保存到本机 · 可在阅读清单中按笔记找到这篇论文")
-      : "笔记只保存在当前浏览器，可在阅读清单中按笔记找到这篇论文";
-  }
+  const base = noteBase;
+  Promise.resolve(setNote?.(id, text, base)).then((result) => {
+    if (result?.conflict) {
+      // Another tab saved first; keep the draft and let the researcher
+      // choose instead of overwriting silently — in the editor if this
+      // paper is still open, otherwise stashed for their return.
+      if (readerRenderedPaper?.id === id) {
+        pendingNote = { id, text: $("#reader-note-text", $("#modal-body"))?.value ?? text };
+        enterNoteConflict(result.current ?? "");
+      } else {
+        noteDrafts.set(id, { text, base, conflict: result.current ?? "" });
+      }
+      return;
+    }
+    if (readerRenderedPaper?.id !== id) return;
+    noteBase = text;
+    for (const card of $$(".card").filter((element) => element.dataset.id === id)) {
+      paintNote(card, text);
+    }
+    const status = noteStatusElement();
+    if (status && !pendingNote) {
+      status.textContent = text.trim()
+        ? (result?.saved === false ? "笔记未能保存，请重试" : "已保存到本机 · 可在阅读清单中按笔记找到这篇论文")
+        : "笔记只保存在当前浏览器，可在阅读清单中按笔记找到这篇论文";
+    }
+  }).catch(() => {});
 }
-window.addEventListener("pagehide", flushNote);
+// Closing the tab cannot wait for the cross-tab lock, and an unresolved
+// conflict must not overwrite the other tab's saved version on the way
+// out: the conflict warning was already shown in the editor.
+window.addEventListener("pagehide", () => {
+  clearTimeout(noteTimer);
+  noteTimer = null;
+  if (!pendingNote || noteConflict !== null) return;
+  const { id, text } = pendingNote;
+  pendingNote = null;
+  setNoteSync?.(id, text, noteBase);
+});
 let lastReaderScrollTop = 0;
 let readerPositionTimer = null;
 function saveReaderPosition() {
@@ -320,7 +392,7 @@ function openReader(id, { from = readerFrom, seed = null, sync = true, origin } 
   // Switching papers inside the open dialog (prev/next) leaves the old
   // paper's reading place behind; save it before the id changes. A fresh
   // open needs no save: the close handler already saved it.
-  if (dialog.open && readerId !== null && readerId !== id) { saveReaderPosition(); flushNote(); }
+  if (dialog.open && readerId !== null && readerId !== id) { saveReaderPosition(); flushNote(true); }
   if (sync) history[dialog.open ? "replaceState" : "pushState"](
     { acpReader: true }, "", stateUrl(getView(), getScope(), "#paper=" + encodeURIComponent(id))
   );
@@ -348,7 +420,7 @@ function openReader(id, { from = readerFrom, seed = null, sync = true, origin } 
 }
 $("#modal").addEventListener("close", () => {
   if ($("#modal").open) return;
-  flushNote();
+  flushNote(true);
   clearTimeout(readerPositionTimer);
   readerPositionTimer = null;
   saveReaderPosition();
@@ -588,6 +660,14 @@ function renderReader({ paper, position, length, previous, next, related }, { fo
     <h3 id="reader-note-title">我的笔记</h3>
     <textarea id="reader-note-text" rows="3" maxlength="4000" placeholder="记录这篇论文对你的价值、方法要点或待查问题…" aria-label="这篇论文的笔记"></textarea>
     <p class="muted reader-note-status" data-note-status role="status" aria-live="polite"></p>
+    <div class="reader-note-conflict" data-note-conflict hidden>
+      <p class="muted">另一标签页保存的版本：</p>
+      <p class="reader-note-conflict-text" data-note-conflict-text></p>
+      <div class="row">
+        <button class="btn" type="button" data-note-keep-mine>保留我的版本</button>
+        <button class="btn" type="button" data-note-use-remote>使用另一标签页的版本</button>
+      </div>
+    </div>
   </section>
   <section id="reader-translation-tasks-section" class="reader-section" aria-labelledby="reader-translation-tasks-title" hidden>
     <h3 id="reader-translation-tasks-title">PDF 翻译任务</h3>
@@ -631,20 +711,59 @@ function renderReader({ paper, position, length, previous, next, related }, { fo
   }
   const noteText = $("#reader-note-text", body);
   const noteStatus = $("[data-note-status]", body);
-  noteText.value = noteDraft ?? getNote?.(paper.id) ?? "";
+  let restoredDraft = null;
+  if (noteDraft === null) {
+    // Fresh paper in the editor: the stored text is the base any later
+    // cross-tab change is compared against — unless an unresolved
+    // conflict draft was stashed for this paper, which resumes as-is.
+    const stashed = noteDrafts.get(paper.id);
+    if (stashed) {
+      restoredDraft = stashed.text;
+      noteBase = stashed.base;
+      noteConflict = stashed.conflict;
+      pendingNote = { id: paper.id, text: stashed.text };
+    } else {
+      noteBase = getNote?.(paper.id) ?? "";
+      noteConflict = null;
+    }
+  }
+  noteText.value = noteDraft ?? restoredDraft ?? noteBase;
   const paintNoteStatus = (saved) => {
     noteStatus.textContent = noteText.value.trim()
       ? (saved ? "已保存到本机 · 可在阅读清单中按笔记找到这篇论文" : "笔记保存在当前浏览器")
       : "笔记只保存在当前浏览器，可在阅读清单中按笔记找到这篇论文";
   };
   paintNoteStatus(false);
+  paintNoteConflict();
   noteText.addEventListener("input", () => {
     pendingNote = { id: paper.id, text: noteText.value };
+    if (noteConflict !== null) return;
     noteStatus.textContent = "正在保存…";
     clearTimeout(noteTimer);
     noteTimer = setTimeout(flushNote, 600);
   });
-  noteText.addEventListener("blur", flushNote);
+  noteText.addEventListener("blur", () => flushNote());
+  $("[data-note-keep-mine]", body).onclick = () => {
+    // Adopt the other tab's version as the base so the compare-and-swap
+    // passes, then save the draft the researcher chose to keep.
+    noteBase = noteConflict ?? noteBase;
+    noteConflict = null;
+    noteDrafts.delete(paper.id);
+    paintNoteConflict();
+    pendingNote = { id: paper.id, text: noteText.value };
+    noteStatus.textContent = "正在保存…";
+    flushNote();
+  };
+  $("[data-note-use-remote]", body).onclick = () => {
+    const remote = noteConflict ?? "";
+    noteConflict = null;
+    noteDrafts.delete(paper.id);
+    noteBase = remote;
+    pendingNote = null;
+    noteText.value = remote;
+    paintNoteConflict();
+    noteStatus.textContent = "已使用另一标签页保存的版本 · 可在阅读清单中按笔记找到这篇论文";
+  };
   list.onclick = () => getLibrary().toggle(paper);
   compareButton.onclick = () => comparison.toggle(paper);
   $("[data-copy-cite=bib]", body).onclick = async (event) => {
@@ -752,14 +871,62 @@ document.addEventListener("acp:notes-changed", (event) => {
     if (paperId && card.dataset.id !== paperId) continue;
     paintNote(card, getNote?.(card.dataset.id));
   }
+  // paperId set means this tab's own write; only a remote change
+  // (paperId null, from a storage event) syncs the open editor.
+  if (paperId || !readerRenderedPaper) return;
   const field = $("#reader-note-text", $("#modal-body"));
-  if (field && readerRenderedPaper && (!paperId || paperId === readerRenderedPaper.id) &&
-      document.activeElement !== field && pendingNote?.id !== readerRenderedPaper.id) {
-    field.value = getNote?.(readerRenderedPaper.id) || "";
+  if (!field) return;
+  const stored = getNote?.(readerRenderedPaper.id) || "";
+  if (stored === noteBase) return;
+  if (field.value === stored) {
+    // Both tabs converged on the same text.
+    noteBase = stored;
+    noteConflict = null;
+    paintNoteConflict();
+    return;
   }
+  if (field.value === noteBase &&
+      (pendingNote?.id !== readerRenderedPaper.id || pendingNote.text === noteBase)) {
+    // Clean editor, focused or not: adopt the other tab's version
+    // instead of leaving a stale note on screen to be typed over.
+    if (pendingNote?.id === readerRenderedPaper.id) pendingNote = null;
+    const selection = [field.selectionStart, field.selectionEnd];
+    field.value = stored;
+    noteBase = stored;
+    if (document.activeElement === field && selection[0] !== null) {
+      field.setSelectionRange(
+        Math.min(selection[0], stored.length), Math.min(selection[1], stored.length));
+    }
+    const status = noteStatusElement();
+    if (status) status.textContent =
+      "已同步另一标签页的笔记修改 · 可在阅读清单中按笔记找到这篇论文";
+    return;
+  }
+  // Unsaved draft here, different version saved there: hold autosave
+  // and let the researcher choose which version stands.
+  if (!pendingNote) pendingNote = { id: readerRenderedPaper.id, text: field.value };
+  enterNoteConflict(stored);
 });
 document.addEventListener("acp:summary-translations-cleared", () => {
   for (const card of $$(".card")) unpaintTranslated(card);
+});
+// Another tab changed the summary-translation cache: repaint cards and
+// the open reader from the fresh cache instead of showing this tab's
+// stale 已译 state (or missing a translation already paid for there).
+document.addEventListener("acp:summary-translations-synced", () => {
+  for (const card of $$(".card")) {
+    const paper = cardPapers.get(card);
+    if (!paper) continue;
+    Promise.resolve(getSummaryTranslation?.(paper))
+      .then((translation) => paintTranslated(card, translation || null))
+      .catch(() => {});
+  }
+  if (readerRenderedPaper) {
+    const paper = readerRenderedPaper;
+    Promise.resolve(getSummaryTranslation?.(paper))
+      .then((translation) => renderSummaryTranslation(paper, translation || null))
+      .catch(() => {});
+  }
 });
 document.addEventListener("acp:translation-tasks-updated", (event) => {
   const { paperId, html = "" } = event.detail || {};

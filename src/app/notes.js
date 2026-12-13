@@ -1,8 +1,9 @@
 // Personal research notes: the judgment a researcher writes while reading
 // ("why this matters for my related work", "method X, weak eval"), kept
 // per paper on this device. A note is the researcher's own content, like
-// a cached translation: it shows on cards, filters the reading list,
-// matches search, and rides in note/data exports — never in citations.
+// a cached translation: it shows on cards, filters the reading list, and
+// rides in note/data exports — never in citations, and never in ordinary
+// search matching or ranking (search receives noted ids only).
 //
 // Stored as one JSON object, paper id -> { text, updated }. A note is
 // the researcher's own authored content, so it is never auto-evicted:
@@ -68,25 +69,58 @@ export function createNotes({ store, announce }) {
     document.dispatchEvent(new CustomEvent("acp:notes-changed", { detail: { paperId } }));
   }
 
-  function set(id, noteText) {
-    const text = updateNotes(store.get(keys.notes), id, noteText);
-    if (text === null) {
+  // One compare-and-swap write against the freshest stored value.
+  // `base` is the text the editor last knew to be stored for this
+  // paper; if another tab has since saved a different version, the
+  // write is refused as a conflict instead of silently overwriting
+  // that version — the editor then lets the researcher choose.
+  // Without a base (no editor context) the write is unconditional.
+  function write(id, noteText, base) {
+    if (!store.isTemporary(keys.notes)) store.forget(keys.notes);
+    const raw = store.get(keys.notes);
+    const notes = parseNotes(raw);
+    if (notes === null) {
       announce("本机笔记数据格式异常，已保留原始数据，本次笔记未保存。", "error");
-      return false;
+      return { saved: false };
     }
+    const current = notes[id]?.text || "";
+    const next = String(noteText ?? "").slice(0, NOTE_TEXT_LIMIT);
+    if (base !== undefined && current !== base && current !== next) {
+      // Repaint surfaces with the version that is actually stored.
+      cache = null;
+      cacheRaw = undefined;
+      changed(id);
+      return { saved: false, conflict: true, current };
+    }
+    const text = updateNotes(raw, id, noteText);
     const saved = store.set(keys.notes, text);
     cache = null;
     cacheRaw = undefined;
     changed(id);
-    return saved;
+    return { saved };
+  }
+
+  // Normal saves serialize across tabs so two tabs noting different
+  // papers cannot drop each other's entry from the shared JSON value.
+  function set(id, noteText, base) {
+    return store.lock(keys.notes, () => write(id, noteText, base));
+  }
+
+  // Pagehide cannot wait for a lock: write synchronously against a
+  // fresh re-read, still refusing to overwrite a conflicting version
+  // another tab saved while this draft was open.
+  function setSync(id, noteText, base) {
+    return write(id, noteText, base);
   }
 
   function clear() {
-    const saved = store.set(keys.notes, "{}");
-    cache = null;
-    cacheRaw = undefined;
-    changed(null);
-    return saved;
+    return store.lock(keys.notes, () => {
+      const saved = store.set(keys.notes, "{}");
+      cache = null;
+      cacheRaw = undefined;
+      changed(null);
+      return saved;
+    });
   }
 
   // Another tab edited notes: drop the cached copy and let surfaces
@@ -100,5 +134,5 @@ export function createNotes({ store, announce }) {
     changed(null);
   });
 
-  return Object.freeze({ get, has, count, snapshot, ids, set, clear });
+  return Object.freeze({ get, has, count, snapshot, ids, set, setSync, clear });
 }

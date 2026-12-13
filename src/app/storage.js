@@ -115,6 +115,30 @@ export function createLocalStore(announce) {
     unreadableArrays.clear();
   }
 
+  // Serialize a whole-value read-modify-write across tabs. Notes and
+  // cached translations each live in one JSON value; without a lock two
+  // tabs editing different papers can read the same old value and the
+  // later write silently drops the earlier tab's entry. Inside the
+  // task, forget(key) first so the read sees the last committed value,
+  // not this tab's cached copy. Where Web Locks are unavailable the
+  // task still runs (a fresh re-read narrows the race); a lock request
+  // that fails before the task starts also falls through to running it,
+  // because not saving authored content is worse than saving unlocked.
+  async function lock(key, task) {
+    if (typeof navigator !== "undefined" && navigator.locks) {
+      let started = false;
+      try {
+        return await navigator.locks.request(key, async () => {
+          started = true;
+          return task();
+        });
+      } catch (error) {
+        if (started) throw error;
+      }
+    }
+    return task();
+  }
+
   return Object.freeze({
     keys: KEYS,
     get,
@@ -125,6 +149,7 @@ export function createLocalStore(announce) {
     rememberRange: () => get(KEYS.remember) !== "off",
     forget,
     forgetAll,
+    lock,
     isTemporary: (key) => temporaryArrays.has(key),
     get problem() { return problem; },
     // Browser acceptance uses these stores to create deterministic corruption and write races.

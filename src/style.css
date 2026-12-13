@@ -693,6 +693,10 @@ summary::-webkit-details-marker { display: none; }
 .reader-translation-status, .reader-translation-quality { margin: var(--s2) 0 0; }
 .reader-note textarea { width: 100%; max-width: var(--line-length); line-height: var(--leading-reader); }
 .reader-note-status { margin: var(--s2) 0 0; font-size: var(--sm); }
+.reader-note-conflict { margin-top: var(--s3); max-width: var(--line-length); }
+.reader-note-conflict p { margin: 0; }
+.reader-note-conflict-text { margin-top: var(--s1); padding: var(--s3); border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--field); white-space: pre-line; }
+.reader-note-conflict .row { margin-top: var(--s3); }
 .reader-translation-status[data-kind="error"] { color: var(--error); }
 .reader-content > :not(.reader-heading, .reader-section) { margin-top: var(--s3); }
 .reader-content pre { overflow: auto; margin: var(--s2) 0 0; padding: var(--s3); border-radius: var(--r-sm); background: var(--field); border: 1px solid var(--line); font-size: var(--xs); }

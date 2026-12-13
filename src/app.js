@@ -171,8 +171,8 @@ function showSettings(event) {
   settingsStatus();
   openDialog($("#settings-dialog"), event.currentTarget);
 }
-$("#settings-clear-notes").onclick = () => {
-  if (notes.clear()) announce("已清除全部笔记");
+$("#settings-clear-notes").onclick = async () => {
+  if (await notes.clear()) announce("已清除全部笔记");
   settingsStatus();
 };
 $("#settings-btn").onclick = showSettings;
@@ -471,7 +471,8 @@ paperViews = createPaperViews({
   recordViewed: (paper) => search.recordViewed(paper),
   isRead: (id) => search.isRead(id),
   getNote: (id) => notes.get(id),
-  setNote: (id, text) => notes.set(id, text),
+  setNote: (id, text, base) => notes.set(id, text, base),
+  setNoteSync: (id, text, base) => notes.setSync(id, text, base),
 });
 translation = createTranslation({ store: localStore });
 // Register generic close handling after the reader's history-aware handler
