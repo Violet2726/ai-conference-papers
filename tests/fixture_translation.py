@@ -1096,6 +1096,10 @@ def check_translation_task_recovery(browser, url):
     expect(page.locator("#translation-task-error")).to_contain_text("请选择要上传的 PDF")
     assert state["submitted"] == [] and state["uploads"] == [], state
     # Reselect and submit: verify the actual request body end to end.
+    # The per-request timeout is a form field (services allows 5-300);
+    # a slow local model needs it widened past the 180 default.
+    page.locator(".translation-advanced summary", has_text="请求限制与费用估算").click()
+    page.locator("#provider-timeout").fill("300")
     page.locator("#translation-file").set_input_files(
         {"name": "fresh.pdf", "mimeType": "application/pdf", "buffer": b"%PDF-fresh"})
     page.locator("#translation-submit").click()
@@ -1108,6 +1112,7 @@ def check_translation_task_recovery(browser, url):
     assert body["start_page"] == 2 and body["end_page"] == 3, body
     assert body["provider"]["model"] == "fixture-model-x", body
     assert body["provider"]["base_url"] == "https://model.example.test/v1", body
+    assert body["provider"]["timeout_seconds"] == 300, body
     assert body["rights_confirmed"] is True, body
     assert not errors, errors
     context.close()

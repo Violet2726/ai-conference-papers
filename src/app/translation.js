@@ -122,7 +122,7 @@ function providerSettings() {
     base_url: baseURL,
     api_key: key,
     model,
-    timeout_seconds: 180,
+    timeout_seconds: number("#provider-timeout", "单次请求超时", { min: 5, max: 300 }),
     max_model_requests: number("#provider-max-requests", "单任务请求上限", { min: 1, max: 10000 }),
     max_requests_per_minute: number("#provider-rpm", "每分钟请求数", { min: 1, max: 6000 }),
     max_tokens_per_minute: number("#provider-tpm", "每分钟 Token 上限", { optional: true, min: 128, max: 10000000 }),

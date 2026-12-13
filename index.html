@@ -290,11 +290,12 @@ try {
         </div>
         <details class="translation-advanced">
           <summary>请求限制与费用估算</summary>
-          <p class="muted">默认使用高吞吐配置：6,000 RPM、3,000,000 Token/分钟、8 个并发请求、单次最多输出 16,384 Token。若模型服务商返回限流，再按账号限额下调。</p>
+          <p class="muted">默认使用高吞吐配置：6,000 RPM、3,000,000 Token/分钟、8 个并发请求、单次最多输出 16,384 Token。若模型服务商返回限流，再按账号限额下调；本地模型生成较慢时，可把单次请求超时放宽到 300 秒。</p>
           <div class="translation-grid">
             <label class="stack-field">每分钟请求数<input id="provider-rpm" type="number" min="1" max="6000" value="6000" inputmode="numeric"></label>
             <label class="stack-field">每分钟 Token 上限<input id="provider-tpm" type="number" min="128" max="10000000" value="3000000" inputmode="numeric"></label>
             <label class="stack-field">并发请求数<input id="provider-parallel" type="number" min="1" max="16" value="8" inputmode="numeric"></label>
+            <label class="stack-field">单次请求超时（秒）<input id="provider-timeout" type="number" min="5" max="300" value="180" inputmode="numeric"></label>
             <label class="stack-field">单任务请求上限<input id="provider-max-requests" type="number" min="1" max="10000" value="2000" inputmode="numeric"></label>
             <label class="stack-field">单次输出上限<input id="provider-max-output" type="number" min="128" max="16384" value="16384" inputmode="numeric"></label>
             <label class="stack-field">输入 Token 上限<input id="provider-max-prompt" type="number" min="128" max="5000000" value="2000000" inputmode="numeric"></label>
