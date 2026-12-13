@@ -11,6 +11,7 @@ import sys
 import threading
 import time
 from collections import deque
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -27,6 +28,50 @@ logger = logging.getLogger(__name__)
 _PROCESS_LOCK_GUARD = threading.Lock()
 _PROCESS_LOCK_PATHS: set[str] = set()
 _MAX_WORKER_EVENT_BYTES = 1024 * 1024
+
+
+def _normalize_no_proxy(value: str) -> str:
+    """Return NO_PROXY entries in the form httpx accepts.
+
+    httpx brackets bare IPv6 entries itself ("::1" is valid), but a
+    pre-bracketed entry ("[::1]") makes it build an invalid proxy
+    mount and raise InvalidURL, which would keep asset warmup from
+    ever succeeding even with every asset already cached. Some
+    environments export both forms side by side.
+    """
+    entries = []
+    for entry in value.split(","):
+        entry = entry.strip()
+        if not entry:
+            continue
+        host, slash, prefix = entry.partition("/")
+        if host.startswith("[") and host.endswith("]") and host.count(":") >= 2:
+            entry = f"{host[1:-1]}{slash}{prefix}"
+        if entry not in entries:
+            entries.append(entry)
+    return ",".join(entries)
+
+
+@contextmanager
+def _asset_warmup_environment():
+    """Temporarily normalize NO_PROXY for BabelDOC's httpx client.
+
+    Asset warmup is the one egress path that trusts the process proxy
+    environment; provider and catalog clients use trust_env=False.
+    The caller's environment is restored afterwards.
+    """
+    saved = {key: os.environ.get(key) for key in ("NO_PROXY", "no_proxy")}
+    for key, value in saved.items():
+        if value:
+            os.environ[key] = _normalize_no_proxy(value)
+    try:
+        yield
+    finally:
+        for key, value in saved.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
 
 
 def _canonical_hash(value: dict) -> str:
@@ -180,7 +225,8 @@ class TaskManager:
             try:
                 from babeldoc.assets.assets import async_warmup
 
-                await async_warmup()
+                with _asset_warmup_environment():
+                    await async_warmup()
                 self._assets_ready = True
                 self._asset_error = None
                 return
