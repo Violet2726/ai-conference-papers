@@ -915,6 +915,10 @@ def check_bilingual_sentence_pairs(browser, url):
     expect(page.locator(".paired-abstract")).to_be_hidden()
     page.keyboard.press("Escape")
     expect(page.locator("#modal")).to_be_hidden()
+    # Closing traverses history asynchronously; reload before it settles
+    # races the traversal (ERR_ABORTED, or the reader reopening over the
+    # card). Wait for the settled URL, as the other reader checks do.
+    page.wait_for_function("() => !location.hash")
     # Merged-sentence translation: stacked blocks, no invented pairing.
     page.evaluate(seed, "合并成一句的译文。")
     page.reload(wait_until="domcontentloaded")
