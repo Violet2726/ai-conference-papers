@@ -455,6 +455,11 @@ def test_author_name_mislabeled_as_title_is_preserved_not_translated():
         "<style id='1'>Aidan N. Gomez</style>{v3}University of Toronto aidan@cs.toronto.edu",
         "plain text",
     )
+    assert _preserve_source_content(
+        "Jacob Devlin Ming-Wei Chang Kenton Lee Kristina Toutanova "
+        "Google AI Language {jacobdevlin,mingweichang,kentonl,kristout}@google.com",
+        "plain text",
+    )
     contexts, required_ids = _title_fragment_context(
         [{"id": 1, "input": "Llion Jones∗", "layout_label": "title"}]
     )
