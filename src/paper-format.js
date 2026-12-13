@@ -412,12 +412,24 @@ export function ris(p) {
 const SENTENCE_ABBREVIATIONS = new Set("al approx cf dr eq fig figs ie eg etc jan feb mar apr jun jul aug sep sept oct nov dec no nos prof sec secs tab vs".split(" "));
 export function splitSentences(text) {
   const value = String(text ?? "").trim(), sentences = [];
-  let start = 0, math = false;
+  // Open math delimiter ("$", "$$", "\\(", "\\[") or null; display
+  // math is one span, else periods inside $$…$$ would split.
+  let start = 0, math = null;
   const push = (end) => { const s = value.slice(start, end).trim(); if (s) sentences.push(s); start = end; };
   for (let i = 0; i < value.length; i++) {
     const mark = value[i], next = value[i + 1] || "";
-    if (mark === "\\" && "()[]".includes(next)) { math = next === "(" || next === "["; i++; continue; }
-    if (mark === "$" && value[i - 1] !== "\\") { math = !math; continue; }
+    if (mark === "\\" && "()[]".includes(next)) {
+      const delimiter = "\\" + next;
+      if (!math && (next === "(" || next === "[")) math = delimiter;
+      else if (math === "\\(" && next === ")" || math === "\\[" && next === "]") math = null;
+      i++; continue;
+    }
+    if (mark === "$" && value[i - 1] !== "\\") {
+      if (next === "$" && math !== "$") { math = math === "$$" ? null : "$$"; i++; }
+      else if (!math) math = "$";
+      else if (math === "$") math = null;
+      continue;
+    }
     if (math || !".!?。！？\n".includes(mark)) continue;
     if (mark === "\n") { if (/^\n\s*\n/.test(value.slice(i))) push(i); continue; }
     if (mark === "." && next === ".") continue; // ellipsis: judge its last dot
@@ -428,9 +440,11 @@ export function splitSentences(text) {
     const after = value.slice(end).match(/^\s+(\S)/)?.[1] || "";
     if (!after) break;
     if (mark === ".") {
-      const word = (value.slice(start, i).match(/([A-Za-z]+(?:\.[A-Za-z]+)*)$/)?.[1] || "").toLowerCase();
+      const raw = value.slice(start, i).match(/([A-Za-z]+(?:\.[A-Za-z]+)*)$/)?.[1] || "";
+      const word = raw.toLowerCase();
       if (SENTENCE_ABBREVIATIONS.has(word.replace(/\./g, "")) || word.includes(".")) continue;
-      if (/^[A-Z]$/.test(value[i - 1] || "") || /[a-z]/.test(after)) continue; // initial / lowercase continuation
+      // Lone capital = initial (J. Smith); AI. at sentence end is real.
+      if (/^[A-Z]$/.test(raw) || /[a-z]/.test(after)) continue;
     }
     push(end); i = end - 1;
   }
@@ -438,8 +452,8 @@ export function splitSentences(text) {
   return sentences;
 }
 export const firstSentence = (text) => splitSentences(text)[0] || "";
-// Sentence pairs for 对照 reading, or null when pairing would be a guess:
-// counts must match exactly, else the stacked blocks.
+// Sentence pairs for 对照， or null when counts differ (stacked blocks).
+// Equal counts license side-by-side order only, not verified meaning.
 export function pairedSentences(translation, original) {
   const zh = splitSentences(translation), en = splitSentences(original);
   return zh.length > 1 && zh.length === en.length ? zh.map((s, i) => [s, en[i]]) : null;

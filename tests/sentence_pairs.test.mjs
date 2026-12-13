@@ -27,6 +27,25 @@ test("math spans are never split", () => {
     [String.raw`We use \(x = 1.5\) here.`, "Done."]);
 });
 
+test("display math is one span; periods inside $$…$$ never split", () => {
+  assert.deepEqual(
+    splitSentences(String.raw`We minimize $$\sum_i x_i. \text{Then stop}$$ and report. Done now.`),
+    [String.raw`We minimize $$\sum_i x_i. \text{Then stop}$$ and report.`, "Done now."]);
+  assert.deepEqual(
+    splitSentences(String.raw`The bound \[a = 1.5. b\] holds. Next.`),
+    [String.raw`The bound \[a = 1.5. b\] holds.`, "Next."]);
+});
+
+test("a sentence ending in a capitalized word or acronym still ends", () => {
+  assert.deepEqual(
+    splitSentences("We study AI. The model improves. It runs on GPU. Results follow."),
+    ["We study AI.", "The model improves.", "It runs on GPU.", "Results follow."]);
+  // A lone capital remains an initial, not a sentence end.
+  assert.deepEqual(
+    splitSentences("J. R. Smith et al. show gains. Results follow."),
+    ["J. R. Smith et al. show gains.", "Results follow."]);
+});
+
 test("chinese terminators need no following space; semicolons do not split", () => {
   assert.deepEqual(
     splitSentences("扩散模型已成为主导范式。本文提出新框架！效果如何？实验表明有效；且可叠加。"),
