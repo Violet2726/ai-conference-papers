@@ -867,3 +867,63 @@ def check_translation_stale_validity(browser, url):
     assert not errors, errors
     context.close()
     print("PASS stale translations prune, partial validity keeps the valid field")
+
+
+
+def check_bilingual_sentence_pairs(browser, url):
+    """对照 pairs sentence by sentence when counts match, and falls back
+    to stacked blocks when the translation merged sentences — pairing is
+    never guessed."""
+    from .fixture_support import route_fixture
+
+    context = fixture_context(browser, viewport={"width": 1280, "height": 900})
+    route_fixture(context)
+    page = context.new_page()
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    # The ACL fixture abstract has two sentences; the NeurIPS ones have one.
+    page.goto(url + "?scope=acl%2F2024")
+    page.wait_for_function("() => !batch && loaded.has('acl/2024') && lastPage.total >= 1")
+    seed = """async (abstract) => {
+      const digest = async (value) => [...new Uint8Array(await crypto.subtle.digest(
+        'SHA-256', new TextEncoder().encode(JSON.stringify(value))))]
+        .map((byte) => byte.toString(16).padStart(2, '0')).join('');
+      const paper = lastPage.papers[0];
+      localStorage.setItem('acp-translation-summaries-v1', JSON.stringify({version: 2, items: [{
+        paper_id: paper.id,
+        title_digest: await digest([paper.id, 'title', paper.title]),
+        abstract_digest: await digest([paper.id, 'abstract', paper.abstract]),
+        source_title: paper.title, title: '中文标题', abstract,
+        created_at: new Date().toISOString(),
+      }]}));
+      localStorage.setItem('acp-abstract-lang-v1', 'both');
+      return paper.id;
+    }"""
+    paper_id = page.evaluate(seed, "第一句译文。第二句译文。")
+    page.reload()
+    page.wait_for_function("() => !batch && loaded.has('acl/2024') && lastPage.total >= 1")
+    page.locator(f"#results .card[data-id='{paper_id}'] [data-detail]").click()
+    expect(page.locator(".paired-abstract")).to_be_visible()
+    expect(page.locator(".abstract-pair")).to_have_count(2)
+    expect(page.locator(".abstract-pair").first).to_contain_text("第一句译文")
+    expect(page.locator(".abstract-pair").first).to_contain_text("retrieval augmented")
+    expect(page.locator("#reader-abstract-translation-text")).to_be_hidden()
+    expect(page.locator(".full-abstract")).to_be_hidden()
+    # 中文 alone still shows the whole translation block.
+    page.locator("[name=abstract-lang][value=zh]").check()
+    expect(page.locator("#reader-abstract-translation-text")).to_be_visible()
+    expect(page.locator(".paired-abstract")).to_be_hidden()
+    page.keyboard.press("Escape")
+    expect(page.locator("#modal")).to_be_hidden()
+    # Merged-sentence translation: stacked blocks, no invented pairing.
+    page.evaluate(seed, "合并成一句的译文。")
+    page.reload()
+    page.wait_for_function("() => !batch && loaded.has('acl/2024') && lastPage.total >= 1")
+    page.locator(f"#results .card[data-id='{paper_id}'] [data-detail]").click()
+    expect(page.locator("#reader-abstract-translation-text")).to_be_visible()
+    expect(page.locator(".full-abstract")).to_be_visible()
+    expect(page.locator(".paired-abstract")).to_be_hidden()
+    page.keyboard.press("Escape")
+    assert not errors, errors
+    context.close()
+    print("PASS 对照 pairs sentences only when counts match")

@@ -686,7 +686,13 @@ summary::-webkit-details-marker { display: none; }
 .reader-abstract-head h3 { margin-bottom: var(--s3); }
 .abstract-lang { margin-bottom: var(--s3); }
 .reader-abstract[data-lang="both"] .full-abstract { margin-top: var(--s5); padding-top: var(--s5); border-top: 1px solid var(--line); }
-.full-abstract, .translated-abstract { color: var(--text); font-family: var(--reader-font); font-size: var(--reader-size); line-height: var(--leading-abstract); max-width: var(--line-length); white-space: pre-line; }
+.full-abstract, .translated-abstract, .paired-abstract { color: var(--text); font-family: var(--reader-font); font-size: var(--reader-size); line-height: var(--leading-abstract); max-width: var(--line-length); white-space: pre-line; }
+/* Sentence-paired 对照： the Chinese sentence leads, its original follows
+   as the reference line; pairs breathe, sentences within a pair stay close. */
+.paired-abstract { margin-top: var(--s3); }
+.abstract-pair + .abstract-pair { margin-top: var(--s4); }
+.abstract-pair p { margin: 0; }
+.abstract-pair-original { margin-top: var(--s1); color: var(--secondary); }
 .reader-title-translation { margin: var(--s2) 0 0; color: var(--secondary); font-size: var(--md); line-height: var(--leading-reader); font-weight: 550; }
 .reader-translation-controls { margin-top: var(--s4); }
 .reader-translation-controls summary { min-height: var(--control-height); padding: var(--s2) 0; color: var(--accent); font-weight: 600; cursor: pointer; }

@@ -53,7 +53,7 @@ check("no data-reader-font rule for sans (bare :root value)",
   !css.includes('[data-reader-font="sans"]'));
 check("only long-form reader and mobile-comparison abstracts read --reader-font",
   (css.match(/var\(--reader-font\)/g) || []).length === 2
-    && /\.full-abstract, \.translated-abstract \{[^}]*font-family: var\(--reader-font\);/.test(css)
+    && /\.full-abstract, \.translated-abstract, \.paired-abstract \{[^}]*font-family: var\(--reader-font\);/.test(css)
     && /\.compare-mobile-abstract-text \{[^}]*font-family: var\(--reader-font\);/.test(css),
   "the preference must apply to reading abstracts, not cards, titles or UI text");
 

@@ -1,5 +1,5 @@
 import { parsePaperId } from "../corpus.js";
-import { bibtex, cleanLatex, escapeHTML as esc, highlight, renderRichText, ris } from "../paper-format.js";
+import { bibtex, cleanLatex, escapeHTML as esc, highlight, pairedSentences, renderRichText, ris } from "../paper-format.js";
 import { $, $$, announce, enableLocalScroll, fmt, icon, makeButton, openDialog, plainClick, restoreDialogFocus, scrollToView } from "./ui.js";
 import { displayCategoryValue, externalLink, metadata, sourceLinks } from "./paper-sources.js";
 
@@ -573,17 +573,21 @@ function updateReaderRecoveryNotice() {
   $(".reader-heading", body)?.append(buildReaderRecoveryNotice());
 }
 // One abstract surface, two languages: a cached translation leads, the
-// 中文 / 原文 / 对照 switch sits on the header and persists across papers,
-// 对照 stacks Chinese above the original. No translation, original alone.
+// 中文 / 原文 / 对照 switch persists across papers. 对照 pairs sentence by
+// sentence when counts match (pairedSentences), else stacks the blocks.
+// No translation, original alone.
 function applyAbstractLang(body) {
   const section = $(".reader-abstract", body);
   if (!section) return;
   const translated = section.dataset.translated === "true";
   const lang = translated ? ($("[name=abstract-lang]:checked", body)?.value || "zh") : "en";
   section.dataset.lang = lang;
-  $("#reader-abstract-translation-text", body).hidden = lang === "en";
+  const paired = $(".paired-abstract", body);
+  const pairing = lang === "both" && paired.childElementCount > 0;
+  paired.hidden = !pairing;
+  $("#reader-abstract-translation-text", body).hidden = lang === "en" || pairing;
   $("#reader-translation-quality", body).hidden = lang === "en";
-  $(".full-abstract", body).hidden = lang === "zh";
+  $(".full-abstract", body).hidden = lang === "zh" || pairing;
   $(".abstract-lang", body).hidden = !translated;
 }
 
@@ -603,6 +607,7 @@ function renderSummaryTranslation(paper, translation) {
   if (!translation?.abstract) {
     section.dataset.translated = "false";
     abstract.textContent = "";
+    $(".paired-abstract", body).innerHTML = "";
     quality.textContent = translation?.stale === "both"
       ? "原文标题与摘要已更新，旧译文已失效；重新翻译将按当前原文生成。"
       : translation?.stale === "abstract"
@@ -615,6 +620,10 @@ function renderSummaryTranslation(paper, translation) {
     return;
   }
   abstract.innerHTML = renderRichText(translation.abstract, "", false);
+  const pairs = pairedSentences(translation.abstract, paper.abstract);
+  $(".paired-abstract", body).innerHTML = pairs
+    ? pairs.map(([zh, en]) => `<div class="abstract-pair"><p lang="zh-CN">${renderRichText(zh, "", false)}</p><p class="abstract-pair-original">${renderRichText(en, "", false)}</p></div>`).join("")
+    : "";
   quality.textContent = translation.stale === "title"
     ? "原文标题已更新，旧标题译文已失效；摘要译文仍与当前摘要对应。"
     : translation.review_note || "机器完整性检查通过；语义忠实度仍需对照原文审阅。";
@@ -677,6 +686,7 @@ function renderReader({ paper, position, length, previous, next, related }, { fo
     </div>
     <div id="reader-abstract-translation-text" class="translated-abstract" lang="zh-CN" hidden></div>
     <p id="reader-translation-quality" class="muted reader-translation-quality" hidden></p>
+    <div class="paired-abstract" hidden></div>
     <div class="full-abstract">${paper.abstract ? renderRichText(paper.abstract) : '<p class="muted">数据源未提供摘要。</p>'}</div>
     <details class="reader-translation-controls">
       <summary>翻译标题与摘要</summary>

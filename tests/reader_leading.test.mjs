@@ -46,7 +46,7 @@ check("compact < standard < relaxed (1.5 < 1.75 < 2)",
   1.5 < 1.75 && 1.75 < 2);
 check("original/translated reader and mobile-comparison abstracts read --leading-abstract",
   (css.match(/var\(--leading-abstract\)/g) || []).length === 2
-    && /\.full-abstract, \.translated-abstract \{[^}]*line-height: var\(--leading-abstract\);/.test(css)
+    && /\.full-abstract, \.translated-abstract, \.paired-abstract \{[^}]*line-height: var\(--leading-abstract\);/.test(css)
     && /\.compare-mobile-abstract-text \{[^}]*line-height: var\(--leading-abstract\);/.test(css),
   "the preference must apply to reading abstracts, not card excerpts");
 

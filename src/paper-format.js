@@ -404,73 +404,67 @@ export function ris(p) {
   return lines.join("\n");
 }
 
-// The first sentence of an abstract, for the comparison export's 摘要首句
-// row. A naive split on ". " truncates at abbreviations — real abstracts
-// open with "(e.g., videos, …)" and "Smith et al. show …", and the row
-// then presents a fragment as the paper's first sentence. Abbreviations,
-// dotted acronyms (U.S.), initials, decimals and closing quotes are not
-// sentence ends; a lowercase continuation is not a new sentence either.
-const SENTENCE_ABBREVIATIONS = new Set([
-  "al", "approx", "cf", "dr", "eq", "fig", "figs", "ie", "eg", "etc",
-  "jan", "feb", "mar", "apr", "jun", "jul", "aug", "sep", "sept", "oct",
-  "nov", "dec", "no", "nos", "prof", "sec", "secs", "tab", "vs",
-]);
-export function firstSentence(text) {
-  const value = String(text ?? "").trim();
-  for (let index = 0; index < value.length; index++) {
-    const mark = value[index];
-    if (!".!?".includes(mark)) continue;
-    if (mark === "." && value[index + 1] === ".") continue; // ellipsis: judge its last dot
-    let end = index + 1;
-    while (end < value.length && "\"'”’)]}`".includes(value[end])) end++;
-    if (end >= value.length) return value;
-    if (!/\s/.test(value[end])) continue;
-    const next = value.slice(end).match(/^\s+(\S)/)?.[1] || "";
-    if (!next) return value.slice(0, end);
+// Sentence splitting for abstracts (comparison export's 摘要首句， the
+// reader's sentence-paired 对照）. Abbreviations, dotted acronyms (U.S.),
+// initials, decimals, closing quotes and lowercase continuations are not
+// sentence ends; math spans are never split, so each sentence typesets on
+// its own; Chinese terminators (。！？) need no following space.
+const SENTENCE_ABBREVIATIONS = new Set("al approx cf dr eq fig figs ie eg etc jan feb mar apr jun jul aug sep sept oct nov dec no nos prof sec secs tab vs".split(" "));
+export function splitSentences(text) {
+  const value = String(text ?? "").trim(), sentences = [];
+  let start = 0, math = false;
+  const push = (end) => { const s = value.slice(start, end).trim(); if (s) sentences.push(s); start = end; };
+  for (let i = 0; i < value.length; i++) {
+    const mark = value[i], next = value[i + 1] || "";
+    if (mark === "\\" && "()[]".includes(next)) { math = next === "(" || next === "["; i++; continue; }
+    if (mark === "$" && value[i - 1] !== "\\") { math = !math; continue; }
+    if (math || !".!?。！？\n".includes(mark)) continue;
+    if (mark === "\n") { if (/^\n\s*\n/.test(value.slice(i))) push(i); continue; }
+    if (mark === "." && next === ".") continue; // ellipsis: judge its last dot
+    let end = i + 1;
+    while (end < value.length && "\"'”’)]}`」』】".includes(value[end])) end++;
+    if ("。！？".includes(mark)) { push(end); i = end - 1; continue; }
+    if (end < value.length && !/\s/.test(value[end])) continue;
+    const after = value.slice(end).match(/^\s+(\S)/)?.[1] || "";
+    if (!after) break;
     if (mark === ".") {
-      const word = (value.slice(0, index).match(/([A-Za-z]+(?:\.[A-Za-z]+)*)$/)?.[1] || "").toLowerCase();
+      const word = (value.slice(start, i).match(/([A-Za-z]+(?:\.[A-Za-z]+)*)$/)?.[1] || "").toLowerCase();
       if (SENTENCE_ABBREVIATIONS.has(word.replace(/\./g, "")) || word.includes(".")) continue;
-      if (/^[A-Z]$/.test(value[index - 1] || "")) continue; // an initial: "J. Smith"
-      if (/[a-z]/.test(next)) continue; // lowercase continuation, not a new sentence
+      if (/^[A-Z]$/.test(value[i - 1] || "") || /[a-z]/.test(after)) continue; // initial / lowercase continuation
     }
-    return value.slice(0, end);
+    push(end); i = end - 1;
   }
-  return value;
+  push(value.length);
+  return sentences;
+}
+export const firstSentence = (text) => splitSentences(text)[0] || "";
+// Sentence pairs for 对照 reading, or null when pairing would be a guess:
+// counts must match exactly, else the stacked blocks.
+export function pairedSentences(translation, original) {
+  const zh = splitSentences(translation), en = splitSentences(original);
+  return zh.length > 1 && zh.length === en.length ? zh.map((s, i) => [s, en[i]]) : null;
 }
 
-// Provenance header for export files: a citation list is only reproducible
-// when the file itself says when it was exported, from which query, against
-// which index version, and how many papers it holds. Each format uses its
-// own comment syntax, so parsers keep working (bibtexparser skips `%`
-// lines; RIS/Markdown readers skip `#`/`<!-- -->` lines). Formats without
-// a comment syntax return "": csv must keep the header row first and json
-// must stay a bare array (both are asserted by the export fixtures), so csv
-// carries the same facts as trailing columns instead (see export.js) and
-// json carries none in-file. Missing facts are omitted, never printed as
-// "undefined": a directory without a revision is tolerated (see P1-11).
+// Provenance header for export files: when exported, from which query,
+// against which index, how many papers — in each format's comment syntax
+// so parsers keep working. Formats without one (csv/json) return "";
+// missing facts are omitted, never "undefined".
 export function provenanceHeader(kind, meta = {}) {
-  const rows = ["Exported from AI Conference Papers"];
-  if (meta.exportedAt) rows.push(`Exported at: ${meta.exportedAt}`);
-  if (meta.queryUrl) rows.push(`Source: ${meta.queryUrl}`);
   const index = [meta.indexRevision, meta.indexUpdated ? `(updated ${meta.indexUpdated})` : ""].filter(Boolean).join(" ");
-  if (index) rows.push(`Index: ${index}`);
-  if (Number.isInteger(meta.count)) rows.push(`Papers: ${meta.count}`);
-  if (rows.length === 1) return "";
+  const facts = [
+    meta.exportedAt && `Exported at: ${meta.exportedAt}`,
+    meta.queryUrl && `Source: ${meta.queryUrl}`,
+    index && `Index: ${index}`,
+    Number.isInteger(meta.count) && `Papers: ${meta.count}`,
+  ].filter(Boolean);
+  if (!facts.length) return "";
+  const rows = ["Exported from AI Conference Papers", ...facts];
   if (kind === "bib") return rows.map((row) => `% ${row}`).join("\n") + "\n";
   if (kind === "ris") {
-    // RIS has no comment syntax: `#` lines are dropped by Zotero's reader
-    // (RIS.js _getTagValue) but its detectImport only tolerates four
-    // non-empty lines before the first TY (i++ > 3) — five header lines made
-    // Zotero refuse the file outright. All five facts therefore share three
-    // lines, never more; the node test pins this against a port of that
-    // detection, so a future fact fails loudly instead of silently breaking
-    // import.
-    const lines = [`# ${rows[0]}`];
-    const when = [meta.exportedAt ? `Exported at: ${meta.exportedAt}` : "", meta.queryUrl ? `Source: ${meta.queryUrl}` : ""].filter(Boolean).join(" · ");
-    if (when) lines.push(`# ${when}`);
-    const tail = [index ? `Index: ${index}` : "", Number.isInteger(meta.count) ? `Papers: ${meta.count}` : ""].filter(Boolean).join(" · ");
-    if (tail) lines.push(`# ${tail}`);
-    return lines.join("\n") + "\n";
+    // Zotero's detectImport tolerates only four non-empty lines before the
+    // first TY; all facts share three `#` lines, never more (test-pinned).
+    return [rows[0], facts.slice(0, 2).join(" · "), facts.slice(2).join(" · ")]
+      .filter(Boolean).map((row) => `# ${row}`).join("\n") + "\n";
   }
   if (kind === "md") return `<!--\n${rows.join("\n")}\n-->\n`;
   return "";
