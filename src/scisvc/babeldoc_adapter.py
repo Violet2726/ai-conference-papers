@@ -276,21 +276,37 @@ def _split_pieces(protected_source: str) -> list[str]:
     return pieces
 
 
+def _literal_variants(plain: str) -> list[str]:
+    """Spellings of a protected value the model may write literally.
+
+    The copy may drop the hyphen ("ResNet50" for "ResNet-50"), space
+    it ("ResNet 50"), or carry a multiplier suffix ("4x" for the
+    protected "4"). Longest first so a suffixed copy is consumed
+    whole instead of leaving its suffix behind.
+    """
+    variants = {plain, plain.replace("-", ""), plain.replace("-", " ")}
+    if plain.isdigit():
+        variants.update(f"{plain}{suffix}" for suffix in "xX×")
+    return sorted((variant for variant in variants if variant), key=len, reverse=True)
+
+
 def _drop_literal_marker_duplicates(
     candidate: str, markers: dict[str, str], protected_source: str = ""
 ) -> str:
-    """Remove protected values the model wrote literally in the candidate.
+    """Remove literal copies glued directly to their own marker.
 
-    Every protected value reaches the model only as a marker, and the
-    marker restores the exact original, so a literal copy of that
-    original anywhere in the candidate is duplication the model was
-    told never to produce ("ResNet-50" written out beside, inside
-    parentheses around, or sentences away from its marker). Left in
-    place it fails the identifier/numeric gate, and repair requests on
-    dense paragraphs repeat it deterministically. A literal is removed
-    only when the protected source itself contains no unprotected copy
-    of it, so genuinely unprotected text is never touched; validation
-    still gates everything that remains.
+    A copy immediately beside its marker, or parenthesised around it
+    ("ResNet-50⟪m⟫", "⟪m⟫（ResNet-50）", "第⟪m⟫4 页"), occupies the
+    same slot the marker restores, so removing it cannot change what
+    the sentence says. A copy anywhere else is a different matter:
+    it may carry its own semantic role ("训练⟪m⟫，即 ResNet-50 的四倍
+    模型"), and deleting it to satisfy a count check leaves a
+    dangling fragment while the gate passes. Distant copies are
+    therefore left in place for the identifier/numeric gate to
+    reject and the bounded repair to remove semantically (see
+    _duplicated_literals). A literal is removed only when the
+    protected source itself contains no unprotected copy of it, so
+    genuinely unprotected text is never touched.
     """
     for marker, original in markers.items():
         plain = original.strip()
@@ -298,24 +314,59 @@ def _drop_literal_marker_duplicates(
             continue
         if protected_source and plain in protected_source:
             continue
-        # Parenthesised copies first, so no unbalanced bracket remains.
-        candidate = candidate.replace(f"{marker}（{plain}）", marker)
-        candidate = candidate.replace(f"{marker}({plain})", marker)
-        candidate = candidate.replace(f"{plain}（{marker}）", marker)
-        candidate = candidate.replace(f"{plain}({marker})", marker)
-        # The copy may drop the hyphen ("ResNet50" for "ResNet-50") or
-        # carry a multiplier suffix ("4x" for the protected "4").
-        variants = {plain, plain.replace("-", ""), plain.replace("-", " ")}
-        for variant in variants:
-            if variant and variant not in protected_source:
-                candidate = re.sub(
-                    rf"(?<![A-Za-z0-9_]){re.escape(variant)}(?![A-Za-z0-9_])",
-                    "",
-                    candidate,
-                )
-        if plain.isdigit():
-            candidate = re.sub(rf"(?<![A-Za-z0-9_.]){plain}(?=[xX×])", "", candidate)
+        for variant in _literal_variants(plain):
+            if variant in protected_source:
+                continue
+            # Parenthesised copies first, so no unbalanced bracket remains.
+            for pattern in (
+                f"{marker}（{variant}）",
+                f"{marker}({variant})",
+                f"{variant}（{marker}）",
+                f"{variant}({marker})",
+            ):
+                candidate = candidate.replace(pattern, marker)
+            escaped = re.escape(variant)
+            candidate = re.sub(
+                rf"(?<![A-Za-z0-9_]){escaped} ?{re.escape(marker)}",
+                marker,
+                candidate,
+            )
+            candidate = re.sub(
+                rf"{re.escape(marker)} ?{escaped}(?![A-Za-z0-9_])",
+                marker,
+                candidate,
+            )
     return candidate
+
+
+def _duplicated_literals(
+    candidate: str, markers: dict[str, str], protected_source: str = ""
+) -> list[str]:
+    """Literal copies of protected values remaining in the candidate.
+
+    After adjacent copies are dropped, any remaining standalone copy
+    is one the model placed at its own position. Naming these in the
+    repair request lets the model remove them by rewriting the
+    sentence, instead of the service deleting text until a count
+    check passes. Values the source itself shows unprotected are
+    real text and are never named.
+    """
+    found: list[str] = []
+    for marker, original in markers.items():
+        plain = original.strip()
+        if not plain or "<" in plain or marker not in candidate:
+            continue
+        if protected_source and plain in protected_source:
+            continue
+        for variant in _literal_variants(plain):
+            if variant in protected_source or variant in found:
+                continue
+            if re.search(
+                rf"(?<![A-Za-z0-9_]){re.escape(variant)}(?![A-Za-z0-9_])",
+                candidate,
+            ):
+                found.append(variant)
+    return found
 
 
 def _space_glued_markers(candidate: str, protected_source: str, markers: dict[str, str]) -> str:
@@ -369,26 +420,6 @@ def _space_glued_markers(candidate: str, protected_source: str, markers: dict[st
             rebuilt.append(" ")
     rebuilt.append(candidate[cursor:])
     return "".join(rebuilt)
-
-
-def _expected_numeric_tokens(markers: dict[str, str]) -> list[str]:
-    """Numeric values hidden behind markers, for repair prompts.
-
-    The model only sees markers, so a repair can invent or transpose a
-    value (for example 1.5 becoming 5.1) without ever seeing the source
-    numbers. Listing them makes the deterministic numeric check
-    satisfiable; style-tag ids are layout, not content, and are excluded.
-    """
-    tokens: list[str] = []
-    for original in markers.values():
-        # Same boundary-aware flattening as numeric validation: a
-        # value split across runs ("5</style>.1") lists as 5.1, while
-        # adjacent values in separate runs ("6</style><style>2.1", a
-        # contents page number before the next section) list as the
-        # two values they are, never the invented 62.1 the repair
-        # model would otherwise be told to reproduce.
-        tokens.extend(numeric_tokens(original))
-    return tokens
 
 
 def _tracker_error_category(message: str) -> str:
@@ -512,6 +543,19 @@ def _supported_glossary_terms(
             or _MARKER_PATTERN.search(tgt)
             or has_unwanted_translation_prefix(tgt, src)
             or _is_refusal(tgt, src)
+        ):
+            continue
+        # A term carrying a protected value ("ResNet-50 -> ResNet-50",
+        # "F1 score -> F1 分数") reaches the model only as a marker in
+        # the source rows, so the glossary entry can do nothing but
+        # instruct the model to write that value literally beside its
+        # marker -- the duplication the marker contract forbids. The
+        # marker already preserves the value exactly; such entries
+        # are dropped, not injected.
+        if any(
+            any(character.isdigit() for character in original)
+            for text in (src, tgt)
+            for original in protect(text, "glossary")[1].values()
         ):
             continue
         previous = accepted.get(key)
@@ -1925,9 +1969,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
                             "reference only; do not translate the context. "
                             + _MARKER_CONTRACT
                             + self._glossary_instruction(protected_source)
-                            + " expected_numeric_tokens lists the values the markers "
-                            "represent, for checking only; never write them literally. "
-                            "Return a JSON "
+                            + " Return a JSON "
                             'object with one string field named "translation".'
                         ),
                     },
@@ -1938,7 +1980,6 @@ class BoundedOpenAITranslator(OpenAITranslator):
                                 "protected_source": piece,
                                 "paragraph_context": protected_source,
                                 "expected_markers": list(piece_markers),
-                                "expected_numeric_tokens": _expected_numeric_tokens(piece_markers),
                             },
                             ensure_ascii=False,
                         ),
@@ -2145,6 +2186,13 @@ class BoundedOpenAITranslator(OpenAITranslator):
     def _repair_translation(
         self, source_request: str, candidate: str, expected_markers: dict[str, str]
     ) -> str:
+        # The values behind markers are never listed for the model:
+        # handing it the literal values is what taught repair output
+        # to write them beside their markers, deterministically, on
+        # dense paragraphs. The one exception is naming literal
+        # copies the candidate already contains, so the model can
+        # remove them by rewriting the sentence around them.
+        duplicated = _duplicated_literals(candidate, expected_markers, source_request)
         system_prompt = (
             f"Translate academic writing faithfully from {self.lang_in} to {self.lang_out}. "
             + ACADEMIC_TRANSLATION_PROMPT
@@ -2153,17 +2201,25 @@ class BoundedOpenAITranslator(OpenAITranslator):
             "exactly once, and return a JSON object with one string field named "
             '"translation". If the candidate is empty, translate the complete '
             "protected source from scratch; never return an empty string or skip "
-            "content. " + _MARKER_CONTRACT + " The markers already represent "
-            "the numeric values in expected_numeric_tokens, which is listed "
-            "only so you can check completeness: do not write those values "
-            "literally anywhere in the output, or each restored value will "
-            "be duplicated." + self._glossary_instruction(source_request)
+            "content. "
+            + _MARKER_CONTRACT
+            + (
+                " The candidate writes the protected values in "
+                "duplicated_literals literally as well as through their markers. "
+                "Remove every literal copy, keep only its marker at the position "
+                "where the value belongs, and rewrite the surrounding words so "
+                "the sentence stays complete; never leave a dangling fragment "
+                "where a literal copy was removed."
+                if duplicated
+                else ""
+            )
+            + self._glossary_instruction(source_request)
         )
         request = {
             "protected_source": source_request,
             "candidate": candidate,
             "expected_markers": list(expected_markers),
-            "expected_numeric_tokens": _expected_numeric_tokens(expected_markers),
+            "duplicated_literals": duplicated,
         }
         response = self._completion(
             [

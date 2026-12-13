@@ -23,7 +23,9 @@ MARKER_CONTRACT = (
     "digits or other characters inside a marker. Keep a space between a "
     "marker and an adjacent word or marker when they are separate in "
     "the source; do not glue them together. Never invent, drop, "
-    "duplicate, or reorder markers."
+    "duplicate, or reorder markers. This holds even when a glossary, "
+    "another row, or surrounding context shows the value a marker "
+    "represents: in this output the marker is its only representation."
 )
 
 _FORMULA = re.compile(

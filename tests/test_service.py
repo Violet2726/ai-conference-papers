@@ -28,7 +28,7 @@ from scisvc.app import create_app
 from scisvc.babeldoc_adapter import (
     BoundedOpenAITranslator,
     _drop_literal_marker_duplicates,
-    _expected_numeric_tokens,
+    _duplicated_literals,
     _is_bibliographic_reference,
     _paragraph_input,
     _preserve_source_content,
@@ -36,6 +36,7 @@ from scisvc.babeldoc_adapter import (
     _restore_babeldoc_placeholders,
     _retention_evidence,
     _should_translate,
+    _supported_glossary_terms,
     _title_fragment_context,
     _validate_paragraph,
     inspect_translation_tracking,
@@ -444,11 +445,12 @@ def test_version_identifier_tails_are_not_standalone_values():
         "SQuAD v1.1 and v2.0 with 1.5.2 builds.",
         "SQuAD v1.1 与 v2.0，以及 1.5.2 构建。",
     )
-    # Style runs fragment one value; the repair prompt must list the
-    # joined value, and version tails must not appear as values.
-    assert _expected_numeric_tokens(
-        {"m1": "5</style>.1", "m2": "v1.1", "m3": "<style id='3'>80.5%</style>"}
-    ) == ["5.1", "80.5%"]
+    # Style runs fragment one value; validation reads the joined
+    # value, and version tails must not appear as separate values.
+    _validate_preserved_numbers(
+        "Accuracy rose by 5</style>.1 points to 80.5%.",
+        "准确率提高了 5.1 个百分点，达到 80.5%。",
+    )
 
 
 def test_numbered_identifier_check_reports_the_changed_identifier():
@@ -1138,44 +1140,66 @@ def test_provider_request_budgets_record_unknown_and_partial_usage():
 
 def test_literal_duplicate_beside_marker_is_dropped_not_repaired():
     markers = {"⟪SVC1⟫": "ResNet-50", "⟪SVC2⟫": "4"}
-    # The marker restores the exact original; a literal copy glued to
-    # it is duplication that used to fail the identifier gate and
-    # burn repair requests on dense paragraphs (CLIP generalization).
+    # A literal copy glued to its marker occupies the slot the marker
+    # restores, so removing it cannot change the sentence. This used
+    # to fail the identifier gate and burn repair requests on dense
+    # paragraphs (CLIP generalization).
     assert _drop_literal_marker_duplicates("使用 ResNet-50⟪SVC1⟫ 模型", markers) == (
         "使用 ⟪SVC1⟫ 模型"
     )
     assert _drop_literal_marker_duplicates("使用⟪SVC1⟫ ResNet-50 模型", markers) == (
-        "使用⟪SVC1⟫  模型"
+        "使用⟪SVC1⟫ 模型"
     )
     assert _drop_literal_marker_duplicates("第⟪SVC2⟫4 页", markers) == "第⟪SVC2⟫ 页"
-    # A literal anywhere is duplication: the value only exists behind
-    # its marker in the protected source.
-    distant = "训练⟪SVC1⟫，即 ResNet-50 的四倍模型"
-    assert _drop_literal_marker_duplicates(distant, markers, "train ⟪SVC1⟫") == (
-        "训练⟪SVC1⟫，即  的四倍模型"
-    )
-    # But an unprotected literal in the source is real text: keep it.
-    kept = "ResNet-50 与⟪SVC1⟫"
-    assert _drop_literal_marker_duplicates(kept, markers, "ResNet-50 and ⟪SVC1⟫") == kept
-    # Parenthesised copies beside the marker are duplication too.
+    # Parenthesised copies beside the marker are the same slot too,
+    # including hyphen-free spellings and multiplier suffixes.
     assert _drop_literal_marker_duplicates("训练⟪SVC1⟫（ResNet-50）模型", markers) == (
         "训练⟪SVC1⟫模型"
     )
-    assert _drop_literal_marker_duplicates("训练 ResNet-50（⟪SVC1⟫）模型", markers) == (
+    assert _drop_literal_marker_duplicates("训练 ResNet50（⟪SVC1⟫）模型", markers) == (
         "训练 ⟪SVC1⟫模型"
     )
-    # Hyphen-free copies and multiplier suffixes are duplication too.
-    assert (
-        _drop_literal_marker_duplicates("训练⟪SVC1⟫，即 ResNet50 模型", markers, "train ⟪SVC1⟫")
-        == "训练⟪SVC1⟫，即  模型"
-    )
-    assert (
-        _drop_literal_marker_duplicates("⟪SVC2⟫X 效率提升 4x", markers, "⟪SVC2⟫X efficiency")
-        == "⟪SVC2⟫X 效率提升 x"
-    )
+    assert _drop_literal_marker_duplicates("效率提升⟪SVC2⟫（4x）", markers) == "效率提升⟪SVC2⟫"
+    # A distant copy carries its own semantic role: deleting it to
+    # satisfy a count check leaves a dangling fragment ("即  的四倍
+    # 模型", "效率提升 x") while the gate passes. It stays in place,
+    # the numeric/identifier gate rejects the restored text, and the
+    # bounded repair is told which literals to remove by rewriting.
+    distant = "训练⟪SVC1⟫，即 ResNet-50 的四倍模型"
+    assert _drop_literal_marker_duplicates(distant, markers, "train ⟪SVC1⟫") == distant
+    assert _duplicated_literals(distant, markers, "train ⟪SVC1⟫") == ["ResNet-50"]
+    with pytest.raises(ServiceError):
+        _validate_preserved_numbers(
+            "train the ResNet-50 model",
+            restore(distant, markers),
+        )
+    multiplier = "⟪SVC2⟫X 效率提升 4x"
+    assert _drop_literal_marker_duplicates(multiplier, markers, "⟪SVC2⟫X efficiency") == multiplier
+    assert _duplicated_literals(multiplier, markers, "⟪SVC2⟫X efficiency") == ["4x"]
+    # An unprotected literal in the source is real text: never
+    # dropped and never named as duplication.
+    kept = "ResNet-50 与⟪SVC1⟫"
+    assert _drop_literal_marker_duplicates(kept, markers, "ResNet-50 and ⟪SVC1⟫") == kept
+    assert _duplicated_literals(kept, markers, "ResNet-50 and ⟪SVC1⟫") == []
     # Tagged originals are layout, never stripped as literals.
     tagged = {"⟪SVC3⟫": "<style>ResNet-50</style>"}
     assert _drop_literal_marker_duplicates("⟪SVC3⟫ResNet-50", tagged) == "⟪SVC3⟫ResNet-50"
+
+
+def test_glossary_terms_carrying_protected_values_are_not_injected():
+    # "ResNet-50 -> ResNet-50" can only instruct the model to write
+    # the value literally beside its marker; the marker already
+    # preserves it. Plain terminology entries survive.
+    source = "We train ResNet-50 with multi-head attention and report the F1 score."
+    terms = _supported_glossary_terms(
+        [
+            {"src": "ResNet-50", "tgt": "ResNet-50"},
+            {"src": "F1 score", "tgt": "F1 分数"},
+            {"src": "multi-head attention", "tgt": "多头注意力"},
+        ],
+        source,
+    )
+    assert terms == [{"src": "multi-head attention", "tgt": "多头注意力"}]
 
 
 def test_hyphen_split_identifier_matches_faithful_rendering():
@@ -1793,15 +1817,18 @@ def test_batched_translation_reorders_protected_values_without_repair(monkeypatc
 
 def test_marker_contract_reaches_batch_and_repair_prompts(monkeypatch):
     # BabelDOC's own prompts never explain the adapter's ⟪SVC...⟫ markers.
-    # Without the contract the model guesses, and in repair requests --
-    # where expected numeric values are listed for checking -- it writes
-    # each value literally beside its marker, so restoration doubles every
-    # number (2015 -> 20152015) and dense paragraphs fail deterministically.
+    # Without the contract the model guesses and writes each value
+    # literally beside its marker, so restoration doubles every number
+    # (2015 -> 20152015) and dense paragraphs fail deterministically.
+    # Repair requests must not hand the model the literal values
+    # either; they name only the copies the candidate already wrote.
     systems = []
+    user_contents = []
 
     def completion(messages, *, json_mode=False):
         systems.append(messages[0]["content"])
-        if "expected_numeric_tokens" in messages[-1]["content"]:
+        user_contents.append(messages[-1]["content"])
+        if "duplicated_literals" in messages[-1]["content"]:
             request = json.loads(messages[-1]["content"])
             markers = request["expected_markers"]
             return json.dumps(
@@ -1825,7 +1852,9 @@ def test_marker_contract_reaches_batch_and_repair_prompts(monkeypatch):
         translated = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
         assert translated[0]["output"] == "该方法在 2015 年达到 95%。"
         protected, markers = protect(source, "a1b2c3")
-        repaired = translator._repair_translation(protected, "", markers)
+        marker_list = list(markers)
+        candidate = f"该方法在 {marker_list[1]} 年（2015 年）达到 {marker_list[0]}。"
+        repaired = translator._repair_translation(protected, candidate, markers)
         assert "⟪SVC" in repaired
     finally:
         translator.client.close()
@@ -1834,7 +1863,12 @@ def test_marker_contract_reaches_batch_and_repair_prompts(monkeypatch):
     for system in systems:
         assert "protected-content markers" in system
         assert "Never write the value a marker represents" in system
-    assert "do not write those values literally" in systems[1]
+    # The repair request names the literal copy to remove, and no
+    # request lists the values behind the markers for copying.
+    repair_request = json.loads(user_contents[1])
+    assert repair_request["duplicated_literals"] == ["2015"]
+    assert "dangling fragment" in systems[1]
+    assert all("expected_numeric_tokens" not in content for content in user_contents)
 
 
 def test_marker_repair_restores_missing_marker_without_rewriting_translation(monkeypatch):
@@ -2688,7 +2722,6 @@ def test_contents_row_values_survive_style_run_boundaries():
         "<style id='9'>8</style>"
     )
     _validate_preserved_numbers(source, translated)
-    assert _expected_numeric_tokens({"m": "6</style><style id='3'>2.1"}) == ["6", "2.1"]
     # Leaders are protected markers, so the model cannot drop them and
     # collapse the entry onto its page number; restored boundaries
     # carry the separation the layout rendered.
