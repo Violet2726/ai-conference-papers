@@ -2599,6 +2599,86 @@ def test_batch_row_layout_label_survives_into_fallback(monkeypatch):
     assert len(calls) == 2
 
 
+def test_duplicate_and_repeated_rows_cost_one_model_row(monkeypatch):
+    # A 16-page paper repeats table cells and short rows dozens of
+    # times; identical (source, label) rows are sent once per batch
+    # and served from the validated-row cache in later batches.
+    rows = [
+        {"id": 0, "input": "We study Bayesian models.", "layout_label": "plain text"},
+        {"id": 1, "input": "We study Bayesian models.", "layout_label": "plain text"},
+        {"id": 2, "input": "The method improves accuracy.", "layout_label": "plain text"},
+    ]
+    prompt = "Role block.\n\n## Structure Rules\nKeep IDs.\n## Here is the input:\n\n" + json.dumps(
+        rows
+    )
+    sent = []
+
+    def completion(messages, *, json_mode=False):
+        sent_rows = _paragraph_input(messages[-1]["content"])[1]
+        sent.append([row["id"] for row in sent_rows])
+        outputs = {0: "我们研究贝叶斯模型。", 2: "该方法提高了准确率。"}
+        return json.dumps(
+            [{"id": row["id"], "output": outputs[row["id"]]} for row in sent_rows],
+            ensure_ascii=False,
+        )
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    try:
+        translated = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
+        again = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
+    finally:
+        translator.client.close()
+    assert [row["output"] for row in translated] == [
+        "我们研究贝叶斯模型。",
+        "我们研究贝叶斯模型。",
+        "该方法提高了准确率。",
+    ]
+    assert again == translated
+    assert sent == [[0, 2]]
+
+
+def test_one_failing_row_does_not_discard_the_batch(monkeypatch):
+    # When one row fails validation and repair, BabelDOC retries the
+    # whole batch row by row. Rows that already validated must be
+    # cached before the error propagates, so the fallback retry only
+    # pays for the row that actually failed.
+    good = "We study Bayesian models."
+    bad = "The method improves accuracy substantially."
+    prompt = "Role block.\n\n## Structure Rules\nKeep IDs.\n## Here is the input:\n\n" + json.dumps(
+        [
+            {"id": 0, "input": good, "layout_label": "plain text"},
+            {"id": 1, "input": bad, "layout_label": "plain text"},
+        ]
+    )
+    calls = []
+
+    def completion(messages, *, json_mode=False):
+        calls.append(messages[-1]["content"])
+        if json_mode:
+            return json.dumps({"translation": bad}, ensure_ascii=False)
+        if "Here is the input" in messages[-1]["content"]:
+            return json.dumps(
+                [
+                    {"id": 0, "output": "我们研究贝叶斯模型。"},
+                    {"id": 1, "output": bad},
+                ],
+                ensure_ascii=False,
+            )
+        return "该方法显著提高了准确率。"
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    try:
+        with pytest.raises(ServiceError):
+            translator.do_llm_translate(prompt, {"request_json_mode": True})
+        calls_after_batch = len(calls)
+        assert translator.do_translate(good) == "我们研究贝叶斯模型。"
+        assert len(calls) == calls_after_batch
+        assert translator.do_translate(bad) == "该方法显著提高了准确率。"
+        assert len(calls) == calls_after_batch + 1
+    finally:
+        translator.client.close()
+
+
 def test_coverage_gate_validates_the_row_the_model_was_given(tmp_path):
     # The structured row fragments a table-of-contents entry across
     # style runs; pdf_unicode serializes the same entry with spaces.

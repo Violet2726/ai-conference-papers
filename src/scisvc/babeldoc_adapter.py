@@ -1518,6 +1518,17 @@ class BoundedOpenAITranslator(OpenAITranslator):
         self.client = self.gateway.client
         self.budget = budget
         self._title_fragment_cache: dict[str, str] = {}
+        # Validated row translations keyed by (source, layout label).
+        # A 16-page paper repeats table cells and short rows dozens of
+        # times (72 of 413 BERT rows), and when one row of a batch
+        # fails validation BabelDOC retries every row of that batch
+        # through the ordinary callback -- without this cache the
+        # already-validated rows are paid for again (27 fallback
+        # requests in the BERT full-paper runs). Only translations
+        # that passed the same validation are stored, so a cache hit
+        # changes cost, never the gate.
+        self._row_translation_cache: dict[tuple[str, str], str] = {}
+        self._row_cache_lock = threading.Lock()
         # Layout labels of batch rows, keyed by exact row text. When a
         # batch fails, BabelDOC retries its rows through the ordinary
         # callback, which carries no layout label; without the label a
@@ -1552,6 +1563,15 @@ class BoundedOpenAITranslator(OpenAITranslator):
         self._glossary: list[dict[str, str]] | None = None
         self._glossary_lock = threading.Lock()
         self.glossary_status = "not_run"
+
+    def _cached_row_translation(self, source: str, label: str) -> str | None:
+        with self._row_cache_lock:
+            return self._row_translation_cache.get((source, label))
+
+    def _remember_row_translation(self, source: str, label: str, translated: str) -> None:
+        with self._row_cache_lock:
+            if len(self._row_translation_cache) < 20000:
+                self._row_translation_cache[(source, label)] = translated
 
     def _record_repair_diagnostic(self, entry: dict[str, object]) -> None:
         if len(self.repair_diagnostics) < 20:
@@ -1715,11 +1735,16 @@ class BoundedOpenAITranslator(OpenAITranslator):
             # batch and retained on positive evidence must not cost a
             # redundant fallback request.
             return text
+        cached = self._cached_row_translation(text, label)
+        if cached is not None:
+            return cached
         protected, markers = protect(text, secrets.token_hex(8))
         candidate = self._completion(self.prompt(protected), request_kind="paragraph_fallback")
-        return self._restore_and_validate_paragraph(
+        translated = self._restore_and_validate_paragraph(
             text, protected, candidate, markers, layout_label=label
         )
+        self._remember_row_translation(text, label, translated)
+        return translated
 
     def _restore_and_validate_paragraph(
         self,
@@ -2247,6 +2272,12 @@ class BoundedOpenAITranslator(OpenAITranslator):
             marker_maps: dict[int, dict[str, str]] = {}
             protected_inputs: dict[int, str] = {}
             preserved_rows: set[int] = set()
+            cached_translations: dict[int, str] = {}
+            # Duplicate rows within one batch (repeated table cells)
+            # are sent once; every duplicate id reuses the validated
+            # translation of its representative.
+            duplicate_of: dict[int, int] = {}
+            representative_by_key: dict[tuple[str, str], int] = {}
             title_row_ids = {
                 row_id for context in title_contexts for row_id in context["ids_in_reading_order"]
             }
@@ -2268,25 +2299,50 @@ class BoundedOpenAITranslator(OpenAITranslator):
                     preserved_rows.add(row_id)
                     self.retained_source_texts.add(source)
                     continue
+                cached = self._cached_row_translation(source, label)
+                if cached is not None:
+                    cached_translations[row_id] = cached
+                    if cached == source:
+                        self.retained_source_texts.add(source)
+                    continue
+                key = (source, label)
+                if key in representative_by_key:
+                    duplicate_of[row_id] = representative_by_key[key]
+                    continue
+                representative_by_key[key] = row_id
                 row = dict(source_row)
                 row["input"], marker_maps[row_id] = self._protect_engine_input(source)
                 protected_inputs[row_id] = row["input"]
                 model_rows.append(row)
 
+            # A failing title context or row must not discard the
+            # rest of the batch: every other row is still translated
+            # and cached, so BabelDOC's per-row fallback retry only
+            # redoes the row that actually failed. The first error
+            # is raised after the whole batch has been processed.
+            first_error: ServiceError | None = None
             title_translations: dict[int, str] = {}
             for context in title_contexts:
                 ids = context["ids_in_reading_order"]
                 if any(row_id in title_translations for row_id in ids):
-                    raise ServiceError(
-                        "MODEL_OUTPUT_INVALID", "Title fragments overlap between contexts.", 422
+                    if first_error is None:
+                        first_error = ServiceError(
+                            "MODEL_OUTPUT_INVALID",
+                            "Title fragments overlap between contexts.",
+                            422,
+                        )
+                    continue
+                try:
+                    title_translations.update(
+                        self._translate_title_context(
+                            context, source_rows_by_id, protected_inputs, marker_maps
+                        )
                     )
-                title_translations.update(
-                    self._translate_title_context(
-                        context, source_rows_by_id, protected_inputs, marker_maps
-                    )
-                )
+                except ServiceError as error:
+                    if first_error is None:
+                        first_error = error
 
-            model_translations: dict[int, str] = {}
+            model_translations: dict[int, str] = dict(cached_translations)
             if model_rows:
                 user_prompt = (
                     user_prefix
@@ -2334,14 +2390,25 @@ class BoundedOpenAITranslator(OpenAITranslator):
                     source_row = source_rows_by_id[row_id]
                     source = source_row["input"]
                     label = _layout_label(source_row)
-                    translated = self._restore_and_validate_paragraph(
-                        source,
-                        protected_inputs[row_id],
-                        model_row["output"],
-                        marker_maps[row_id],
-                        layout_label=label,
-                    )
+                    try:
+                        translated = self._restore_and_validate_paragraph(
+                            source,
+                            protected_inputs[row_id],
+                            model_row["output"],
+                            marker_maps[row_id],
+                            layout_label=label,
+                        )
+                    except ServiceError as error:
+                        if first_error is None:
+                            first_error = error
+                        continue
                     model_translations[row_id] = translated
+                    self._remember_row_translation(source, label, translated)
+
+            if first_error is not None:
+                raise first_error
+            for row_id, representative_id in duplicate_of.items():
+                model_translations[row_id] = model_translations[representative_id]
 
             output_rows = []
             for source_row in source_rows:
@@ -2408,6 +2475,9 @@ class BoundedOpenAITranslator(OpenAITranslator):
             # Same redundant-retry guard as the single-paragraph path:
             # retained bibliographic rows cost no fallback request.
             return source
+        cached = self._cached_row_translation(source, label)
+        if cached is not None:
+            return cached
         protected_source, markers = self._protect_engine_input(source)
         user_prompt = user_content[:newline_end] + protected_source
         response = self._completion(
@@ -2422,9 +2492,11 @@ class BoundedOpenAITranslator(OpenAITranslator):
             json_mode=False,
             request_kind="paragraph_fallback",
         )
-        return self._restore_and_validate_paragraph(
+        translated = self._restore_and_validate_paragraph(
             source, protected_source, response, markers, layout_label=label
         )
+        self._remember_row_translation(source, label, translated)
+        return translated
 
 
 class TrackingTranslationConfig(TranslationConfig):
