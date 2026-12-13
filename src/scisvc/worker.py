@@ -120,7 +120,7 @@ def _unchanged_english_run(
     *,
     minimum_words: int = 10,
     retained_texts: object = (),
-) -> int:
+) -> tuple[int, str]:
     # Word windows from rows retained in the source language by policy
     # (the bibliography above all) are exempt: PyMuPDF splits each
     # reference entry into author and body blocks, so no single block
@@ -170,13 +170,17 @@ def _unchanged_english_run(
                 continue
             source_windows.add(window)
     if not source_windows:
-        return 0
+        return 0, ""
     for block in output_blocks:
         words = _english_words(block)
         for index in range(max(0, len(words) - minimum_words + 1)):
-            if tuple(words[index : index + minimum_words]) in source_windows:
-                return minimum_words
-    return 0
+            window = tuple(words[index : index + minimum_words])
+            if window in source_windows:
+                # The exact window makes the failure diagnosable
+                # offline: retained-by-policy text and genuinely
+                # untranslated prose need different fixes.
+                return minimum_words, " ".join(window)
+    return 0, ""
 
 
 _HAN_RUN = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]{3,}")
@@ -829,7 +833,7 @@ async def run(payload: dict) -> int:
     untranslated_english_runs = []
     for kind, output_pages in final_text_blocks.items():
         for local_index, output_blocks in enumerate(output_pages):
-            unchanged_words = _unchanged_english_run(
+            unchanged_words, unchanged_excerpt = _unchanged_english_run(
                 source_text_blocks_by_page[local_index],
                 output_blocks,
                 retained_texts=getattr(translator, "retained_source_texts", ()),
@@ -841,6 +845,7 @@ async def run(payload: dict) -> int:
                         "output_page": local_index + 1,
                         "source_page": source_page_indexes[local_index] + 1,
                         "unchanged_source_words": unchanged_words,
+                        "unchanged_excerpt": unchanged_excerpt,
                     }
                 )
     if untranslated_english_runs:

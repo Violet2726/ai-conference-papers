@@ -754,12 +754,13 @@ def test_final_pdf_check_detects_long_unchanged_source_prose():
         "for ‘temperatures’ T < 1, and demonstrate that approximate tempered "
         "posteriors outperform the Bayes posterior"
     )
-    assert _unchanged_english_run([source], [source]) == 10
+    count, excerpt = _unchanged_english_run([source], [source])
+    assert count == 10 and excerpt.startswith("for temperatures")
     assert (
         _unchanged_english_run(
             [source],
             ["对于温度 T < 1，研究表明，近似幂后验优于贝叶斯后验。"],
-        )
+        )[0]
         == 0
     )
     # A retained bibliography entry stays English by policy. PyMuPDF
@@ -776,12 +777,12 @@ def test_final_pdf_check_detects_long_unchanged_source_prose():
         "2018. Contextual string embeddings for sequence labeling. In "
         "Proceedings of the 27th International Conference on Computational"
     )
-    assert _unchanged_english_run([body_block], [body_block]) == 10
-    assert _unchanged_english_run([body_block], [body_block], retained_texts={reference}) == 0
+    assert _unchanged_english_run([body_block], [body_block])[0] == 10
+    assert _unchanged_english_run([body_block], [body_block], retained_texts={reference})[0] == 0
     assert (
         _unchanged_english_run(
             [body_block, source], [body_block, source], retained_texts={reference}
-        )
+        )[0]
         == 10
     )
 
