@@ -149,9 +149,8 @@ $("#restore-clear").onclick = () => {
   if (writeArray(keys.range, [])) announce("已忘记上次加载的范围");
   settingsStatus();
 };
-$("#settings-clear-recent").onclick = () => {
-  const cleared = writeArray(keys.recent, []);
-  if (writeArray(keys.viewed, []) && search.clearRead() && cleared) announce("已清除最近搜索与最近查看");
+$("#settings-clear-recent").onclick = async () => {
+  if (await search.clearRecentAndViewed()) announce("已清除最近搜索与最近查看");
   settingsStatus();
 };
 function settingsStatus() {
@@ -236,17 +235,11 @@ function paintToggle(button, pressed, type) {
   button.innerHTML = icon(type === "list" ? (pressed ? "bookmarked" : "bookmark") : "compare") + label;
   if (button.dataset.paperTitle) button.setAttribute("aria-label", label + "：" + button.dataset.paperTitle);
 }
-$("#save-search-btn").onclick = () => {
+$("#save-search-btn").onclick = async () => {
   exporter.closeMenu();
-  const saved = search.savedSearches(), entry = search.snapshot();
-  if (saved.some((item) => JSON.stringify(item.state) === JSON.stringify(entry))) {
-    announce("此搜索已保存");
-    return;
-  }
-  if (writeArray(keys.saved, [{ name: search.describeSearch(entry), state: entry }, ...saved])) {
-    search.renderSavedRail();
-    announce("已保存当前搜索");
-  }
+  const { duplicate, written } = await search.saveCurrentSearch();
+  if (duplicate) announce("此搜索已保存");
+  else if (written) announce("已保存当前搜索");
 };
 $("#share-search-btn").onclick = () => {
   exporter.closeMenu();
@@ -464,7 +457,10 @@ paperViews = createPaperViews({
   getReaderFocus: () => getLocal(keys.focus) === "on",
   setReaderFocus: (on) => setLocal(keys.focus, on ? "on" : "off"),
   getReaderPosition: (id) => parseReaderPositions(getLocal(keys.positions))[id] ?? null,
-  setReaderPosition: (id, scrollTop) => setLocal(keys.positions, updateReaderPositions(getLocal(keys.positions), id, scrollTop)),
+  // Positions are per-paper entries in one whole value: merge under
+  // the lock so scrolling in two tabs keeps both papers' places.
+  setReaderPosition: (id, scrollTop) =>
+    localStore.updateValue(keys.positions, (text) => updateReaderPositions(text, id, scrollTop)),
   getSummaryTranslation: (...args) => translation?.getSummaryTranslation(...args) ?? Promise.resolve(null),
   getAbstractLang,
   setAbstractLang,
@@ -495,8 +491,6 @@ library = createReadingList({
   getNotes: () => notes.snapshot(),
   applyAppearance,
   settingsStatus,
-  dropdown: search.dropdown,
-  closeHistory: search.closeHistory,
 });
 if (window.__ACP_FIXTURE__ === true) {
   const { installFixtureBridge } = await import("../tests/fixture_bridge.js");

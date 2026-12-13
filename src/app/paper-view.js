@@ -109,6 +109,10 @@ function paintRead(card) {
     meta.prepend(mark);
   }
 }
+function unpaintRead(card) {
+  card.classList.remove("read");
+  $(".read-mark", card)?.remove();
+}
 // A paper with a cached translation carries its Chinese title on every
 // card — results and reading list alike — so triage can use the language
 // the reader already paid to produce, with an 已译 mark beside 已读.
@@ -863,6 +867,14 @@ document.addEventListener("acp:summary-translation-ready", (event) => {
   if (readerRenderedPaper?.id === paperId) renderSummaryTranslation(readerRenderedPaper, translation || null);
   for (const card of $$(".card").filter((element) => element.dataset.id === paperId)) {
     paintTranslated(card, translation || null);
+  }
+});
+// Read marks changed in another tab: repaint every visible card from
+// the refreshed set (a clear there unpaints here too).
+document.addEventListener("acp:read-changed", () => {
+  for (const card of $$(".card")) {
+    if (card.dataset.id && isRead(card.dataset.id)) paintRead(card);
+    else unpaintRead(card);
   }
 });
 document.addEventListener("acp:notes-changed", (event) => {

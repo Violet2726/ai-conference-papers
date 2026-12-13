@@ -252,6 +252,7 @@ def check_scope_snapshot_matches_share(browser, url):
     page.wait_for_function("() => window.__heldEdition && searchScopeKeys().join(',') === 'neurips/2026,icml/2025'")
     page.locator("#results-menu summary").click()
     page.locator("#save-search-btn").click()
+    page.wait_for_function("() => savedSearches().length === 1")
     saved_scope = page.evaluate("savedSearches()[0].state.scope")
     assert saved_scope == ["neurips/2026"], saved_scope
     page.locator("#search-history").click()
@@ -653,8 +654,10 @@ def check_recently_viewed_papers(browser, url):
     stored = page.evaluate("() => JSON.parse(localStorage.getItem('acp-viewed-v1'))")
     assert [item["id"] for item in stored] == [ids[1], ids[0]], stored
     viewed_group.locator(".history-row").first.locator("button").nth(1).click()
-    stored = page.evaluate("() => JSON.parse(localStorage.getItem('acp-viewed-v1'))")
-    assert [item["id"] for item in stored] == [ids[0]], stored
+    page.wait_for_function(
+        "(id) => JSON.parse(localStorage.getItem('acp-viewed-v1') || '[]')"
+        ".map((item) => item.id).join(',') === id",
+        arg=ids[0])
 
     # Clear-all empties the group and the storage key.
     page.get_by_role("button", name="清除最近查看").click()
@@ -727,7 +730,9 @@ def check_read_state_marks(browser, url):
     expect(card).to_have_class("card read")
     expect(card.locator(".read-mark")).to_have_text("已读")
     assert page.locator(f"#results .card[data-id='{ids[1]}'].read").count() == 0
-    assert page.evaluate("() => JSON.parse(localStorage.getItem('acp-read-v1'))") == [ids[0]]
+    page.wait_for_function(
+        "(id) => JSON.parse(localStorage.getItem('acp-read-v1') || '[]').join(',') === id",
+        arg=ids[0])
     # The mark survives reload and a fresh search render.
     page.reload()
     page.wait_for_function("() => !batch && loaded.has('neurips/2026') && lastPage.total > 0")
@@ -735,8 +740,8 @@ def check_read_state_marks(browser, url):
     # Clearing recent records in settings also clears read marks.
     page.locator("#settings-btn").click()
     page.locator("#settings-clear-recent").click()
+    page.wait_for_function("() => JSON.parse(localStorage.getItem('acp-read-v1') || '[]').length === 0")
     page.keyboard.press("Escape")
-    assert page.evaluate("() => JSON.parse(localStorage.getItem('acp-read-v1'))") == []
     page.reload()
     page.wait_for_function("() => !batch && loaded.has('neurips/2026') && lastPage.total > 0")
     assert page.locator("#results .card.read").count() == 0
@@ -1092,6 +1097,71 @@ def check_cross_tab_notes_and_translations(browser, url):
     expect(card.locator(".translated-mark")).to_have_count(0)
     context.close()
     print("PASS cross-tab notes adopt or conflict by choice, translations sync")
+
+def check_cross_tab_collections(browser, url):
+    # The continuity collections (read marks, viewed, saved searches)
+    # are whole-value arrays shared by every tab. Reading different
+    # papers in two tabs keeps both marks (a stale in-memory read set
+    # used to overwrite the other tab's mark), the other tab's mark
+    # paints here without a reload, and deleting a saved search from
+    # a history dropdown that rendered before another tab added one
+    # removes the row shown — by identity, not by stale index — while
+    # the dropdown itself stays open and current.
+    context = fixture_context(browser, viewport={"width": 1280, "height": 900})
+    route_fixture(context)
+    first = context.new_page()
+    second = context.new_page()
+    for page in (first, second):
+        page.goto(url + "?scope=neurips%2F2026")
+        page.wait_for_function("() => !batch && loaded.has('neurips/2026') && lastPage.total > 0")
+    ids = first.locator("#results .card").evaluate_all("(rows) => rows.map(row => row.dataset.id)")
+
+    def open_and_close(page, paper_id):
+        page.locator(f"#results .card[data-id='{paper_id}'] [data-detail]").click()
+        page.wait_for_function("() => document.querySelector('#paper-title')?.textContent !== '正在打开论文…'")
+        page.keyboard.press("Escape")
+        expect(page.locator("#modal")).to_be_hidden()
+
+    open_and_close(second, ids[1])
+    # The remote read mark paints in the first tab without a reload.
+    expect(first.locator(f"#results .card[data-id='{ids[1]}'] .read-mark")).to_have_text("已读")
+    open_and_close(first, ids[0])
+    first.wait_for_function(
+        "(ids) => { const read = JSON.parse(localStorage.getItem('acp-read-v1') || '[]');"
+        " return ids.every((id) => read.includes(id)); }",
+        arg=ids[:2])
+    viewed = first.evaluate(
+        "() => JSON.parse(localStorage.getItem('acp-viewed-v1') || '[]').map((item) => item.id)")
+    assert set(ids[:2]) <= set(viewed), viewed
+
+    def seed_saved(page, names):
+        page.evaluate(
+            """(names) => {
+              const mk = (q) => ({name: q, state: {q, venue: '', track: '', topic: '', author: '',
+                year: '', unread: false, noted: false, sort: 'relevance', per: 20, scope: []}});
+              localStorage.setItem('acp-saved-v1', JSON.stringify(names.map(mk)));
+            }""", names)
+
+    seed_saved(second, ["alpha", "beta"])
+    first.locator("#search-history").click()
+    expect(first.locator("#search-dropdown")).to_be_visible()
+    expect(first.locator(".history-row", has_text="alpha")).to_be_visible()
+    # Another tab saves a new collection while the dropdown is open:
+    # it re-renders in place instead of closing or going stale.
+    seed_saved(second, ["gamma", "alpha", "beta"])
+    expect(first.locator("#search-dropdown")).to_be_visible()
+    expect(first.locator(".history-row", has_text="gamma")).to_be_visible()
+    first.locator(".history-row", has_text="alpha").locator(".icon-btn").click()
+    first.wait_for_function(
+        "() => JSON.parse(localStorage.getItem('acp-saved-v1') || '[]')"
+        ".map((item) => item.name).join(',') === 'gamma,beta'")
+    # Undo restores the deleted entry without dropping the other tab's.
+    first.locator(".toast-action").click()
+    first.wait_for_function(
+        "() => JSON.parse(localStorage.getItem('acp-saved-v1') || '[]')"
+        ".map((item) => item.name).join(',') === 'gamma,alpha,beta'")
+    context.close()
+    print("PASS cross-tab collections merge, delete by identity, dropdown stays current")
 
 def check_acronym_expansion(browser, url):
     context = fixture_context(browser, viewport={"width": 1280, "height": 900})

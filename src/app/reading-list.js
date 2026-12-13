@@ -17,7 +17,7 @@ export const READING_LIST_PAGE = 50;
 export function createReadingList({
   store, corpus, comparison, shardForId, syncPaperActions, paintToggle,
   paperCard, getView, setView, requestSearch, openReader, isRead, getSummaryTranslations, getNotes,
-  applyAppearance, settingsStatus, dropdown, closeHistory,
+  applyAppearance, settingsStatus,
 }) {
   const { keys, readArray, writeArray } = store;
 const paperOptional = ["abstract", "track", "topic", "presentation", "url", "pdf_url", "doi", "openreview_id"];
@@ -215,6 +215,9 @@ function resetListFilters() {
   $("#list-noted").checked = false;
 }
 document.addEventListener("acp:notes-changed", () => { if (listNotedOnly) renderReadingList(); });
+// A paper read (or a clear) in another tab changes unread counts and
+// the only-unread set here; re-render rather than judging by stale marks.
+document.addEventListener("acp:read-changed", () => renderReadingList());
 const foldText = (value) => String(value ?? "").normalize("NFKC").normalize("NFD")
   .replace(/\p{M}/gu, "").replace(/[\\${}]/g, " ").toLowerCase();
 function visiblePapers() {
@@ -453,7 +456,9 @@ window.addEventListener("storage", (event) => {
   if (!event.key || event.key === keys.list) reconcileReadingListFromStorage(event);
   applyAppearance();
   if ($("#settings-dialog").open) settingsStatus();
-  if (!dropdown.hidden) closeHistory(true);
+  // The history dropdown is search's surface: it re-renders itself on
+  // collection changes instead of being closed out from under the
+  // reader whenever another tab writes anything.
 });
 
 

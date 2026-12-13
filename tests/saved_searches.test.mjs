@@ -30,9 +30,10 @@ check("colliding short labels extend with scope and sort",
   search.includes("visibleCounts.get(visible) > 1 && extended ? extended : visible"));
 check("collision extension uses the stored full description",
   search.includes("extended: item.name || [...short, ...extra].join"));
-check("both delete paths share the undoable delete",
-  search.includes("function deleteSavedSearch(index, after)") &&
-  (search.match(/deleteSavedSearch\(index, \(\)/g) || []).length === 2);
+check("both delete paths share the undoable delete by identity",
+  search.includes("async function deleteSavedSearch(removed, index, after)") &&
+  search.includes("deleteSavedSearch(item, index,") &&
+  search.includes("(item, index, after) => deleteSavedSearch(item, index, after)"));
 check("undo restores at the original position",
   search.includes("current.splice(Math.min(index, current.length), 0, removed)"));
 check("toast action is interactive and longer-lived",

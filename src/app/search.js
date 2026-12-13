@@ -12,7 +12,7 @@ export function createSearch({
   syncFilterControls, updateFilter, clearFilters, store, renderCard, isCorpusInstanceFailed,
   closeResultsMenu, renderLoadState, updateCatalogView, applyFacetCounts, openPaper, getSummaryTranslations, getNotedIds, getLibrary,
 }) {
-  const { keys, readArray, writeArray } = store;
+  const { keys, readArray, updateArray } = store;
   let pendingRecent = "";
   function queryState() { return { q: state.q, ...takeFilters(), sort: state.sort }; }
   // The logical filters travel in URLs, snapshots and comparisons; the
@@ -422,8 +422,17 @@ function cleanSnapshot(source) {
   clean.scope = Array.isArray(source?.scope) ? source.scope.filter((key) => typeof key === "string" && /^[a-z0-9]+\/\d{4}$/.test(key)) : [];
   return clean;
 }
-const recentSearches = () => readArray(keys.recent, (entry) => entry && typeof entry === "object").map(cleanSnapshot);
-const savedSearches = () => readArray(keys.saved, (entry) => entry?.state && typeof entry.state === "object").map(({ name, state: saved }) => ({ name, state: cleanSnapshot(saved) }));
+// The continuity collections (saved / recent / viewed / read) are
+// whole-value arrays shared by every tab. Every mutation goes through
+// updateArray — locked, re-reading the last committed value — so two
+// tabs adding different entries merge instead of the later write
+// dropping the earlier tab's entry, and deletes name their entry by
+// identity rather than by a possibly stale row index.
+const acceptRecent = (entry) => entry && typeof entry === "object";
+const acceptSaved = (entry) => entry?.state && typeof entry.state === "object";
+const cleanSaved = ({ name, state: saved }) => ({ name, state: cleanSnapshot(saved) });
+const recentSearches = () => readArray(keys.recent, acceptRecent).map(cleanSnapshot);
+const savedSearches = () => readArray(keys.saved, acceptSaved).map(cleanSaved);
 // Recently viewed papers: the other half of continuity. A search can be
 // re-run from recents, but a paper opened, read and closed had no way
 // back except remembering its title. Recorded only when the reader
@@ -432,16 +441,18 @@ const savedSearches = () => readArray(keys.saved, (entry) => entry?.state && typ
 // and opening one goes through the reader's normal deep-link path, so
 // an unloaded edition offers its load action instead of failing.
 const VIEWED_LIMIT = 12;
-const viewedPapers = () => readArray(keys.viewed, (entry) => entry && typeof entry.id === "string" && entry.id && typeof entry.title === "string")
-  .map(({ id, title, venue, year }) => ({ id, title, venue: typeof venue === "string" ? venue : "", year: Number.isFinite(year) ? year : "" }));
+const acceptViewed = (entry) => entry && typeof entry.id === "string" && entry.id && typeof entry.title === "string";
+const cleanViewed = ({ id, title, venue, year }) => ({ id, title, venue: typeof venue === "string" ? venue : "", year: Number.isFinite(year) ? year : "" });
+const viewedPapers = () => readArray(keys.viewed, acceptViewed).map(cleanViewed);
 function recordViewed(paper) {
   if (!paper?.id || typeof paper.title !== "string") return;
   markRead(paper.id);
   const entry = { id: paper.id, title: paper.title, venue: paper.venue || "", year: paper.year ?? "" };
-  const current = viewedPapers();
-  if (JSON.stringify(current[0]) === JSON.stringify(entry)) return;
-  writeArray(keys.viewed, [entry, ...current.filter((item) => item.id !== entry.id)].slice(0, VIEWED_LIMIT));
-  renderContinue();
+  updateArray(keys.viewed, acceptViewed, (stored) => {
+    const current = stored.map(cleanViewed);
+    if (JSON.stringify(current[0]) === JSON.stringify(entry)) return null;
+    return [entry, ...current.filter((item) => item.id !== entry.id)].slice(0, VIEWED_LIMIT);
+  }).then(() => renderContinue());
 }
 // Read state: which papers have been opened in the reader, so triaging a
 // long result list does not re-judge papers already read. The recently
@@ -451,23 +462,33 @@ function recordViewed(paper) {
 // list; clearing that list does not unread them, but the settings
 // clear-all removes both.
 const READ_LIMIT = 1000;
+const acceptRead = (entry) => typeof entry === "string" && entry;
 let readIds = null;
 function loadReadIds() {
   if (readIds) return readIds;
-  readIds = readArray(keys.read, (entry) => typeof entry === "string" && entry);
+  readIds = readArray(keys.read, acceptRead);
   for (const item of viewedPapers()) if (!readIds.includes(item.id)) readIds.push(item.id);
   return readIds;
 }
 const isRead = (id) => loadReadIds().includes(id);
 function markRead(id) {
+  // Optimistic in this tab (the card paints immediately); the locked
+  // write merges against the last committed value, so a paper read in
+  // another tab since this tab loaded is not dropped. The completion
+  // union keeps any mark made here while the lock was held.
   const current = loadReadIds();
-  if (current[0] === id) return;
-  readIds = [id, ...current.filter((item) => item !== id)].slice(0, READ_LIMIT);
-  writeArray(keys.read, readIds);
+  if (current[0] !== id) readIds = [id, ...current.filter((item) => item !== id)].slice(0, READ_LIMIT);
+  updateArray(keys.read, acceptRead, (stored) =>
+    stored[0] === id ? null : [id, ...stored.filter((item) => item !== id)].slice(0, READ_LIMIT)
+  ).then(({ value }) => {
+    const merged = [...value];
+    for (const item of readIds || []) if (!merged.includes(item)) merged.push(item);
+    readIds = merged.slice(0, READ_LIMIT);
+  });
 }
 function clearRead() {
   readIds = [];
-  return writeArray(keys.read, []);
+  return updateArray(keys.read, acceptRead, () => []).then(({ written }) => written);
 }
 function snapshot() {
   // The record is of the search as shown. When the current query already
@@ -492,11 +513,40 @@ function snapshot() {
 }
 function addRecent() {
   const entry = snapshot();
-  const distinct = recentSearches().filter((item) => {
-    if (!item.scope.length) return JSON.stringify(item) !== JSON.stringify({ ...entry, scope: [] });
-    return JSON.stringify(item) !== JSON.stringify(entry);
+  updateArray(keys.recent, acceptRecent, (stored) => {
+    const distinct = stored.map(cleanSnapshot).filter((item) => {
+      if (!item.scope.length) return JSON.stringify(item) !== JSON.stringify({ ...entry, scope: [] });
+      return JSON.stringify(item) !== JSON.stringify(entry);
+    });
+    return [entry, ...distinct].slice(0, 7);
+  }).then(() => renderContinue());
+}
+// Saving the current search is a collection mutation like the rest:
+// the duplicate check runs against the last committed value inside
+// the lock, so a save in another tab is neither duplicated nor lost.
+async function saveCurrentSearch() {
+  const entry = snapshot();
+  let duplicate = false;
+  const { written } = await updateArray(keys.saved, acceptSaved, (stored) => {
+    const saved = stored.map(cleanSaved);
+    duplicate = saved.some((item) => JSON.stringify(item.state) === JSON.stringify(entry));
+    return duplicate ? null : [{ name: describeSearch(entry), state: entry }, ...saved];
   });
-  writeArray(keys.recent, [entry, ...distinct].slice(0, 7));
+  if (!duplicate && written) renderSavedRail();
+  return { duplicate, written };
+}
+// Settings' clear-all: each collection clears under its own lock, so
+// an entry another tab adds after the clear survives, and one added
+// before it is cleared with the rest — never resurrected by a stale
+// whole-value write from this tab.
+async function clearRecentAndViewed() {
+  const [recent, viewed, read] = await Promise.all([
+    updateArray(keys.recent, acceptRecent, () => []),
+    updateArray(keys.viewed, acceptViewed, () => []),
+    clearRead(),
+  ]);
+  renderContinue();
+  return recent.written && viewed.written && read;
 }
 // One description, two lengths: the short form (query and filters) is
 // what the narrow rail shows; the full form adds scope, sort and page
@@ -555,22 +605,33 @@ function applySnapshot(item) {
 // Deleting a standing collection is one hover-revealed click next to
 // the restore target, so it must be undoable rather than confirmed:
 // the toast restores the entry at its original position. Both delete
-// paths (rail and history dropdown) go through here.
-function deleteSavedSearch(index, after) {
-  const items = savedSearches();
-  const [removed] = items.splice(index, 1);
-  if (!removed) return;
-  writeArray(keys.saved, items);
+// paths (rail and history dropdown) go through here. The entry is
+// named by its snapshot identity, not its row index: another tab may
+// have added or removed collections since this row rendered, and an
+// index would then delete a different collection than the one shown.
+async function deleteSavedSearch(removed, index, after) {
+  const identity = JSON.stringify(removed.state);
+  let found = false;
+  await updateArray(keys.saved, acceptSaved, (stored) => {
+    const items = stored.map(cleanSaved);
+    const at = items.findIndex((item) => JSON.stringify(item.state) === identity);
+    found = at >= 0;
+    if (!found) return null;
+    items.splice(at, 1);
+    return items;
+  });
   renderSavedRail();
   after?.();
+  if (!found) return;
   announce(`已删除已保存的搜索 ${removed.name || describeSearch(removed.state)}`, "", {
     label: "撤销",
-    run: () => {
-      const current = savedSearches();
-      if (!current.some((item) => JSON.stringify(item.state) === JSON.stringify(removed.state))) {
+    run: async () => {
+      await updateArray(keys.saved, acceptSaved, (stored) => {
+        const current = stored.map(cleanSaved);
+        if (current.some((item) => JSON.stringify(item.state) === identity)) return null;
         current.splice(Math.min(index, current.length), 0, removed);
-        writeArray(keys.saved, current);
-      }
+        return current;
+      });
       renderSavedRail();
       if (!dropdown.hidden) renderHistory();
       ($$(".rail-saved-item")[index] || $(".history-item", dropdown) || queryField).focus({ preventScroll: true });
@@ -609,7 +670,7 @@ function renderSavedRail() {
     restore.title = label;
     restore.setAttribute("aria-label", label);
     restore.dataset.savedIndex = index;
-    const remove = makeButton("", () => deleteSavedSearch(index, () => {
+    const remove = makeButton("", () => deleteSavedSearch(item, index, () => {
       const buttons = $$(".rail-saved-item", list);
       (buttons[index] || buttons[index - 1] || queryField).focus({ preventScroll: true });
     }), "icon-btn rail-saved-remove");
@@ -648,8 +709,29 @@ function syncSavedRailCurrent() {
   }
 }
 window.addEventListener("storage", (event) => {
+  // Forget before rendering: handler order across modules is not a
+  // contract, and rendering from this tab's cached copy would show
+  // the collection as it was before the other tab's write.
+  if (event.key === null) store.forgetAll();
+  else if (!store.isTemporary(event.key)) store.forget(event.key);
   if (event.key === keys.saved) renderSavedRail();
   if ([keys.saved, keys.recent, keys.viewed, keys.list, keys.read].includes(event.key)) renderContinue();
+  // Read state is cached in memory; a mark or clear in another tab
+  // must invalidate it, or this tab keeps judging papers by stale
+  // marks and its next mark writes the stale set back over theirs.
+  // Cards repaint from the event; the reading list re-renders its
+  // unread counts. An open history dropdown re-renders in place
+  // (keeping focus position) instead of showing rows another tab
+  // already changed.
+  if ([keys.read, keys.viewed].includes(event.key) || event.key === null) {
+    readIds = null;
+    document.dispatchEvent(new CustomEvent("acp:read-changed"));
+  }
+  if (!dropdown.hidden && [keys.saved, keys.recent, keys.viewed].includes(event.key)) {
+    const focused = $$(".history-item", dropdown).indexOf(document.activeElement);
+    renderHistory();
+    if (focused >= 0) ($$(".history-item", dropdown)[focused] || $("#search-history")).focus({ preventScroll: true });
+  }
 });
 renderSavedRail();
 // The continue surface: a bare return visit (no query, no filters, first
@@ -728,18 +810,33 @@ renderContinue();
 function renderHistory(origin = historyOrigin || queryField) {
   historyOrigin = origin;
   const saved = savedSearches(), recent = recentSearches(), viewed = viewedPapers();
+  // Deletes name their entry by identity inside the collection lock:
+  // this dropdown may have rendered before another tab changed the
+  // collection, and a row index would then remove the wrong entry.
   const groups = [
-    [keys.saved, "已保存的搜索", saved, (item) => describeSearch(item.state), (item) => applySnapshot(item.state)],
-    [keys.recent, "最近搜索", recent, (item) => describeSearch(item), (item) => applySnapshot(item)],
+    [keys.saved, "已保存的搜索", saved, (item) => describeSearch(item.state), (item) => applySnapshot(item.state),
+      (item, index, after) => deleteSavedSearch(item, index, after)],
+    [keys.recent, "最近搜索", recent, (item) => describeSearch(item), (item) => applySnapshot(item),
+      async (item, index, after) => {
+        const identity = JSON.stringify(item);
+        await updateArray(keys.recent, acceptRecent, (stored) =>
+          stored.map(cleanSnapshot).filter((entry) => JSON.stringify(entry) !== identity));
+        after();
+      }],
     [keys.viewed, "最近查看的论文", viewed,
       (item) => {
         const chinese = (getSummaryTranslations?.() || []).find((entry) => entry.id === item.id)?.title;
         return [chinese || cleanLatex(item.title), item.venue && item.year ? `${item.venue} ${item.year}` : item.venue || item.year].filter(Boolean).join(" · ");
       },
-      (item) => { closeHistory(); openPaper(item.id); }],
+      (item) => { closeHistory(); openPaper(item.id); },
+      async (item, index, after) => {
+        await updateArray(keys.viewed, acceptViewed, (stored) =>
+          stored.map(cleanViewed).filter((entry) => entry.id !== item.id));
+        after();
+      }],
   ];
   dropdown.replaceChildren();
-  for (const [key, heading, items, describe, activate] of groups) {
+  for (const [key, heading, items, describe, activate, removeEntry] of groups) {
     const group = document.createElement("section");
     const title = document.createElement("h2");
     title.textContent = heading;
@@ -760,14 +857,7 @@ function renderHistory(origin = historyOrigin || queryField) {
         const refocus = () => ($$(".history-item", dropdown)[position]
           || $$(".history-item", dropdown)[position - 1]
           || $("#search-history")).focus();
-        if (key === keys.saved) {
-          deleteSavedSearch(index, () => { renderHistory(origin); refocus(); });
-          return;
-        }
-        items.splice(index, 1);
-        writeArray(key, items);
-        renderHistory(origin);
-        refocus();
+        removeEntry(item, index, () => { renderHistory(origin); refocus(); });
       }, "icon-btn");
       remove.innerHTML = icon("close", true);
       remove.setAttribute("aria-label", `删除${heading} ${label}`);
@@ -776,13 +866,13 @@ function renderHistory(origin = historyOrigin || queryField) {
     }
     dropdown.append(group);
   }
-  if (recent.length) dropdown.append(makeButton("清除最近搜索", () => {
-    writeArray(keys.recent, []);
+  if (recent.length) dropdown.append(makeButton("清除最近搜索", async () => {
+    await updateArray(keys.recent, acceptRecent, () => []);
     renderHistory(origin);
     ($(".history-item", dropdown) || $("#search-history")).focus();
   }, "text-btn history-clear"));
-  if (viewed.length) dropdown.append(makeButton("清除最近查看", () => {
-    writeArray(keys.viewed, []);
+  if (viewed.length) dropdown.append(makeButton("清除最近查看", async () => {
+    await updateArray(keys.viewed, acceptViewed, () => []);
     renderHistory(origin);
     ($(".history-item", dropdown) || $("#search-history")).focus();
   }, "text-btn history-clear"));
@@ -897,6 +987,8 @@ document.addEventListener("pointerdown", (event) => {
     get readCount() { return loadReadIds().length; },
     snapshot,
     addRecent,
+    saveCurrentSearch,
+    clearRecentAndViewed,
     describeSearch,
     applySnapshot,
     renderSavedRail,

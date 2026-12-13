@@ -115,8 +115,9 @@ export function createLocalStore(announce) {
     unreadableArrays.clear();
   }
 
-  // Serialize a whole-value read-modify-write across tabs. Notes and
-  // cached translations each live in one JSON value; without a lock two
+  // Serialize a whole-value read-modify-write across tabs. Notes,
+  // cached translations and the continuity collections each live in
+  // one JSON value; without a lock two
   // tabs editing different papers can read the same old value and the
   // later write silently drops the earlier tab's entry. Inside the
   // task, forget(key) first so the read sees the last committed value,
@@ -139,6 +140,36 @@ export function createLocalStore(announce) {
     return task();
   }
 
+  // Locked read-modify-write for a whole-value array collection (saved
+  // searches, recents, viewed, read marks): re-read the last committed
+  // value inside the lock, let mutate derive the next array from it
+  // (return null/undefined for no write), and write it back. Two tabs
+  // adding different entries therefore merge instead of the later
+  // whole-value write dropping the earlier tab's entry. A temporary
+  // (session-only) value is not forgotten: it exists only in memory.
+  function updateArray(key, accept, mutate) {
+    return lock(key, () => {
+      if (!temporaryArrays.has(key)) forget(key);
+      const current = readArray(key, accept);
+      const next = mutate(current);
+      if (next === null || next === undefined) return { value: current, written: false };
+      return { value: next, written: writeArray(key, next) };
+    });
+  }
+
+  // The same for a whole-value non-array record (reader positions):
+  // mutate receives the last committed text and returns the next text,
+  // or null/undefined for no write.
+  function updateValue(key, mutate) {
+    return lock(key, () => {
+      if (!temporaryArrays.has(key)) forget(key);
+      const current = get(key);
+      const next = mutate(current);
+      if (next === null || next === undefined) return { value: current, written: false };
+      return { value: next, written: set(key, next) };
+    });
+  }
+
   return Object.freeze({
     keys: KEYS,
     get,
@@ -150,6 +181,8 @@ export function createLocalStore(announce) {
     forget,
     forgetAll,
     lock,
+    updateArray,
+    updateValue,
     isTemporary: (key) => temporaryArrays.has(key),
     get problem() { return problem; },
     // Browser acceptance uses these stores to create deterministic corruption and write races.
