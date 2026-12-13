@@ -787,6 +787,13 @@ def test_final_pdf_check_detects_long_unchanged_source_prose():
     )
 
 
+def test_final_pdf_check_exempts_figure_label_windows():
+    labels = "Image Encoder ResNet Vision Transformer Text Encoder CBOW Text Transformer"
+    assert _unchanged_english_run([labels], [labels])[0] == 0
+    prose = "the image encoder and the vision transformer feed the text encoder during training"
+    assert _unchanged_english_run([prose], [prose])[0] == 10
+
+
 def test_acceptance_page_range_maps_source_pages_to_output_pages():
     assert output_page_numbers([2], 2) == [1]
     assert output_page_numbers([2, 3], 2) == [1, 2]

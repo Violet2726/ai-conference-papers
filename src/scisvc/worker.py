@@ -114,6 +114,25 @@ def _english_words(block: str, *, retained: bool = False) -> list[str]:
     return [word.casefold() for word in re.findall(r"[A-Za-z]{3,}", normalized)]
 
 
+def _label_windows(block: str, minimum_words: int) -> set[tuple[str, ...]]:
+    """Title-case/acronym word windows: diagram labels, not prose.
+
+    Figure-internal labels ("Image Encoder ResNet Vision Transformer
+    Text Encoder CBOW Text Transformer") never enter a translation
+    row, so the final check must not demand their translation; a
+    prose window always carries lowercase function words.
+    """
+    normalized = unicodedata.normalize("NFKC", block)
+    normalized = re.sub(r"<[^>]*>", " ", normalized)
+    raw = re.findall(r"[A-Za-z]{3,}", normalized)
+    windows = set()
+    for index in range(max(0, len(raw) - minimum_words + 1)):
+        window = raw[index : index + minimum_words]
+        if all(word[0].isupper() for word in window):
+            windows.add(tuple(word.casefold() for word in window))
+    return windows
+
+
 def _unchanged_english_run(
     source_blocks: list[str],
     output_blocks: list[str],
@@ -163,9 +182,12 @@ def _unchanged_english_run(
 
     source_windows = set()
     for block in source_blocks:
+        labels = _label_windows(block, minimum_words)
         words = _english_words(block)
         for index in range(max(0, len(words) - minimum_words + 1)):
             window = tuple(words[index : index + minimum_words])
+            if window in labels:
+                continue
             if retained_streams and _retained(window):
                 continue
             source_windows.add(window)
