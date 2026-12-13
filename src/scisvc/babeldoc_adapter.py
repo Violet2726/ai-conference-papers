@@ -1889,6 +1889,10 @@ class BoundedOpenAITranslator(OpenAITranslator):
                         "stage": "paragraph_repair_failed",
                         "error_code": repair_error.code,
                         "error_details": repair_error.details,
+                        # The restored candidate excerpt is what makes a
+                        # deterministic gate failure diagnosable offline
+                        # instead of guessable only from token counts.
+                        "candidate_excerpt": translated[:1200],
                         "source_characters": len(source),
                         "marker_count": len(markers),
                         "layout_label": layout_label or "unknown",
