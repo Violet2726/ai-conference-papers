@@ -8,6 +8,7 @@ import threading
 import time
 import unicodedata
 from collections import Counter
+from difflib import SequenceMatcher
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -26,7 +27,7 @@ from scisvc.babeldoc_adapter import (
 from scisvc.errors import classify_engine_error
 from scisvc.models import ProviderInput
 from scisvc.providers import CompletionUsage, RequestBudget
-from scisvc.translation_quality import MARKER_PATTERN, _has_han, protect
+from scisvc.translation_quality import MARKER_PATTERN, _has_han
 
 _stdout_lock = threading.Lock()
 
@@ -101,10 +102,16 @@ def _english_words(block: str, *, retained: bool = False) -> list[str]:
     # block misread by any classifier still counts.
     if not block.strip() or (not retained and _retention_evidence(block)):
         return []
-    normalized = re.sub(r"(?<=[A-Za-z])[-\u00ad]\s+(?=[A-Za-z])", "", block)
-    protected, _markers = protect(normalized, "a1b2c3")
-    plain = MARKER_PATTERN.sub(" ", protected)
-    return [word.casefold() for word in re.findall(r"[A-Za-z]{3,}", plain)]
+    # Word extraction must agree between a PyMuPDF block fragment and
+    # the retained row it came from: NFKC folds ligatures (ﬁ -> fi),
+    # hyphen splits rejoin, and no citation/acronym protection hides
+    # words on one side only.
+    normalized = unicodedata.normalize("NFKC", block)
+    normalized = re.sub(r"<[^>]*>", " ", normalized)
+    normalized = MARKER_PATTERN.sub(" ", normalized)
+    normalized = re.sub(r"\{[vf]\d+\}", " ", normalized)
+    normalized = re.sub(r"(?<=[A-Za-z])[-\u00ad]\s+(?=[A-Za-z])", "", normalized)
+    return [word.casefold() for word in re.findall(r"[A-Za-z]{3,}", normalized)]
 
 
 def _unchanged_english_run(
@@ -119,21 +126,49 @@ def _unchanged_english_run(
     # reference entry into author and body blocks, so no single block
     # carries retention evidence, yet the entry legitimately stays
     # English. Prose that no retained row covers still counts.
+    # Exemption by 8-word overlap, not exact 10-word equality: block
+    # fragments start mid-name ("ning, and Quoc Le...") where the
+    # retained row has the whole surname, so exact windows differ at
+    # the edges while the interior is identical reference text.
+    exempt_span = max(4, minimum_words - 2)
     exempt_windows = set()
+    retained_streams = []
     for text in retained_texts:  # type: ignore[union-attr]
         words = _english_words(str(text), retained=True)
+        retained_streams.append("".join(words))
         exempt_windows.update(
-            tuple(words[index : index + minimum_words])
-            for index in range(max(0, len(words) - minimum_words + 1))
+            tuple(words[index : index + exempt_span])
+            for index in range(max(0, len(words) - exempt_span + 1))
         )
+
+    def _retained(window: tuple[str, ...]) -> bool:
+        if any(
+            window[offset : offset + exempt_span] in exempt_windows
+            for offset in range(minimum_words - exempt_span + 1)
+        ):
+            return True
+        # Retained rows glue words together ("Proceedingsof",
+        # "frameworkfor") where the PDF block keeps them apart, so
+        # word windows diverge while the character stream stays
+        # identical over long runs. A 36-character shared run is
+        # reference text, not coincidentally shared prose.
+        stream = "".join(window)
+        return any(
+            SequenceMatcher(None, stream, retained, autojunk=False)
+            .find_longest_match(0, len(stream), 0, len(retained))
+            .size
+            >= 36
+            for retained in retained_streams
+        )
+
     source_windows = set()
     for block in source_blocks:
         words = _english_words(block)
-        source_windows.update(
-            tuple(words[index : index + minimum_words])
-            for index in range(max(0, len(words) - minimum_words + 1))
-        )
-    source_windows -= exempt_windows
+        for index in range(max(0, len(words) - minimum_words + 1)):
+            window = tuple(words[index : index + minimum_words])
+            if retained_streams and _retained(window):
+                continue
+            source_windows.add(window)
     if not source_windows:
         return 0
     for block in output_blocks:
