@@ -87,9 +87,36 @@ class RequestBudget:
             len(str(message.get("content", "")).encode("utf-8")) + 32 for message in messages
         )
 
+    def output_cap(self, messages: list[dict[str, str]], request_kind: str) -> int:
+        """Right-size one request's output ceiling to its input.
+
+        Reserving the full per-request ceiling (16,384 by default) for
+        every call made short title/repair requests hold completion
+        budget, TPM gate capacity, and cost reservation far beyond any
+        plausible output (a full paper reserved 507,904 completion
+        tokens for 31 title fragments that produced 4,423). A faithful
+        translation's output is bounded by its input scale; the prompt
+        byte estimate already overstates English token counts several
+        times over, and the floor leaves room for reasoning tokens on
+        medium-effort kinds. The configured ceiling always wins.
+        """
+        floor = (
+            4096
+            if request_kind
+            in {
+                "title_abstract",
+                "paragraph_batch",
+                "paragraph_fallback",
+                "paragraph_repair",
+                "paragraph_sentence_repair",
+            }
+            else 1024
+        )
+        return min(self.output_limit, max(floor, self.estimate_prompt_tokens(messages)))
+
     def begin(self, messages: list[dict[str, str]], request_kind: str = "translation") -> int:
         prompt_estimate = self.estimate_prompt_tokens(messages)
-        output_cap = self.output_limit
+        output_cap = self.output_cap(messages, request_kind)
         input_rate = self.provider.input_usd_per_million_tokens
         output_rate = self.provider.output_usd_per_million_tokens
         cost_reservation = (
@@ -518,7 +545,8 @@ class ModelGateway:
         json_mode: bool = False,
     ) -> tuple[str, CompletionUsage]:
         prompt_estimate = self.budget.estimate_prompt_tokens(messages)
-        reserved_tokens = prompt_estimate + self.budget.output_limit
+        output_cap = self.budget.output_cap(messages, request_kind)
+        reserved_tokens = prompt_estimate + output_cap
         reservation, wait_seconds = self._gate.acquire(reserved_tokens)
         ticket: int | None = None
         gate_finished = False
@@ -528,7 +556,7 @@ class ModelGateway:
             options = {
                 "model": self.provider.model,
                 "messages": messages,
-                "max_completion_tokens": self.budget.output_limit,
+                "max_completion_tokens": output_cap,
             }
             if self.provider.supports_reasoning_effort:
                 # Full-paragraph translation keeps medium effort. Term

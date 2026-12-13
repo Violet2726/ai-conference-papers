@@ -1122,6 +1122,32 @@ def test_provider_request_budgets_record_unknown_and_partial_usage():
     assert error.value.code == "MODEL_BUDGET_EXCEEDED"
 
 
+def test_output_cap_right_sizes_short_requests_and_respects_ceiling():
+    provider = ProviderInput(
+        base_url="http://127.0.0.1:11434/v1",
+        api_key="test-key",
+        model="lab-model",
+        max_completion_tokens=1000000,
+        max_output_tokens_per_request=16384,
+    )
+    budget = RequestBudget(provider)
+    short = [{"role": "user", "content": "Translate this title."}]
+    # A short title fragment no longer reserves the full 16,384 ceiling.
+    assert budget.output_cap(short, "title_fragment") == 1024
+    assert budget.output_cap(short, "paragraph_batch") == 4096
+    long = [{"role": "user", "content": "x" * 9000}]
+    assert budget.output_cap(long, "paragraph_batch") == 9032
+    huge = [{"role": "user", "content": "x" * 100000}]
+    assert budget.output_cap(huge, "paragraph_batch") == 16384
+    # A caller-configured small ceiling always wins over the floors.
+    small = RequestBudget(provider, output_limit=256)
+    assert small.output_cap(short, "paragraph_batch") == 256
+    # Reservations in the profile reflect the right-sized cap.
+    ticket = budget.begin(short, "title_fragment")
+    budget.complete(ticket, CompletionUsage(20, 10))
+    assert budget.request_profile()["title_fragment"]["reserved_completion_tokens"] == 1024
+
+
 def test_provider_request_budget_retains_partial_provider_token_counts():
     provider = ProviderInput(
         base_url="http://127.0.0.1:11434/v1",
