@@ -67,14 +67,33 @@ export function createPaperViews({
 function localPaperLink(paper, q = "") {
   return `<a data-detail="${esc(paper.id)}" href="#paper=${encodeURIComponent(paper.id)}">${renderRichText(paper.title, q, false, 0, "title")}</a>`;
 }
-function authorLine(paper, limit) {
+// 337 authors would bury the abstract (focus mode included): past the
+// limit the reader line collapses behind a toggle; cards keep the tail.
+const READER_AUTHOR_LIMIT = 12;
+function authorLine(paper, limit, expandable = false) {
   const line = document.createElement("div");
   line.className = "authors";
-  for (const [index, author] of paper.authors.slice(0, limit).entries()) {
-    if (index) line.append(", ");
-    line.append(makeButton(author, () => findAuthor(author), "author-link"));
-  }
-  if (paper.authors.length > limit) line.append(` 等 ${paper.authors.length} 位作者`);
+  const total = paper.authors.length;
+  let expanded = expandable && !!readerUiState.get(paper.id)?.authorsExpanded;
+  const paint = () => {
+    line.replaceChildren();
+    paper.authors.slice(0, expanded ? total : limit).forEach((author, index) => {
+      if (index) line.append(", ");
+      line.append(makeButton(author, () => findAuthor(author), "author-link"));
+    });
+    if (total <= limit) return;
+    if (!expandable) { line.append(` 等 ${total} 位作者`); return; }
+    const toggle = makeButton(expanded ? "收起作者" : `等 ${total} 位作者 · 显示全部`, () => {
+      expanded = !expanded;
+      saveReaderUiState(paper.id, { ...readerUiState.get(paper.id), authorsExpanded: expanded });
+      paint();
+      line.querySelector("[data-authors-toggle]")?.focus({ preventScroll: true });
+    }, "author-link authors-toggle");
+    toggle.dataset.authorsToggle = "";
+    toggle.setAttribute("aria-expanded", String(expanded));
+    line.append(", ", toggle);
+  };
+  paint();
   return line;
 }
 function findAuthor(author) {
@@ -88,13 +107,9 @@ function findAuthor(author) {
   requestSearch({ url: "push" });
   scrollToView($("#search-title"));
 }
-// The card's focusable controls in DOM order. The title link is the card's
-// only Tab stop; the rest are reached with Left/Right inside the card (see
-// app.js). Content links inside an expanded abstract are not card controls:
-// they stay in the Tab order like any other links in running text. Links
-// inside the "more actions" popover are not card controls either: they are
-// hidden until the menu opens, and Tab reaches them from the summary once
-// it is open. Only the PDF link sits in the card's own action row.
+// Card controls in DOM order: the title link is the only Tab stop, the
+// rest are reached with Left/Right (app.js). Abstract content links and
+// popover links are not card controls; they keep their natural Tab order.
 const CARD_CONTROL_SELECTOR = ".paper-title a, .author-link, .abstract-toggle, .card-actions > .row > a, [data-list], [data-compare], .action-menu > summary";
 function cardControls(card) {
   return $$(CARD_CONTROL_SELECTOR, card);
@@ -113,9 +128,8 @@ function unpaintRead(card) {
   card.classList.remove("read");
   $(".read-mark", card)?.remove();
 }
-// A paper with a cached translation carries its Chinese title on every
-// card — results and reading list alike — so triage can use the language
-// the reader already paid to produce, with an 已译 mark beside 已读.
+// A cached translation puts its Chinese title + 已译 mark on every card,
+// so triage uses the language the reader already paid to produce.
 function paintTranslated(card, translation) {
   unpaintTranslated(card);
   if (!translation?.title) return;
@@ -138,9 +152,8 @@ function unpaintTranslated(card) {
   $(".card-title-translation", card)?.remove();
   $(".translated-mark", card)?.remove();
 }
-// A personal note is the researcher's own judgment; the card shows the
-// mark and the opening of the note so triage can use it without opening
-// the reader. The full text lives in the reader's note editor.
+// The card shows the note mark + opening for triage; full text lives
+// in the reader's note editor.
 function paintNote(card, text) {
   unpaintNote(card);
   if (!text?.trim()) return;
@@ -247,12 +260,9 @@ function paperCard(paper, q) {
 
 let readerId = null, readerFrom = "search", readerSeed = null, readerVersion = 0, readerNeighbors = {}, readerSearch = null;
 let readerRenderedPaper = null, readerOrigin = null;
-// Reader focus mode (adapted from anthropic.com's article "Enter focus
-// mode": the chrome leaves and only the text remains). Here the abstract
-// is the reading text, so the mode hides the metadata line, the action
-// row, every section after the abstract, and the prev/next navigation;
-// the dialog bar keeps Close and this toggle. The preference persists
-// like the other appearance settings and is re-applied on every open.
+// Reader focus mode (anthropic.com's "Enter focus mode"): chrome leaves,
+// only the abstract remains; the bar keeps Close and this toggle. The
+// preference persists and is re-applied on every open.
 function applyReaderFocus() {
   const dialog = $("#modal");
   const on = getReaderFocus();
@@ -267,15 +277,10 @@ function toggleReaderFocus() {
   setReaderFocus(!getReaderFocus());
   applyReaderFocus();
 }
-// Reading place, per paper (Apple Books: "place saved automatically").
-// lastReaderScrollTop is updated synchronously on every scroll event so
-// the close handler can save the exact position even when the debounced
-// write has not fired yet; the timer covers the tab closing while the
-// reader is still open.
-// Note autosave: typing schedules a write; switching papers, closing
-// the reader, leaving the field, or the page going away flushes it
-// first, so a judgment written in the reader is never lost to
-// navigation or to closing the tab inside the debounce window.
+// Reading place per paper (Apple Books): lastReaderScrollTop updates on
+// every scroll so close saves the exact position; the timer covers the
+// tab closing with the reader open. Note autosave flushes on switching
+// papers, closing, blur, or pagehide — never lost to navigation.
 let pendingNote = null;
 let noteFlushInFlight = null;
 let noteTimer = null;
@@ -567,12 +572,9 @@ function updateReaderRecoveryNotice() {
   }
   $(".reader-heading", body)?.append(buildReaderRecoveryNotice());
 }
-// The abstract is one reading surface in two languages. A cached
-// translation is what the reader asked and paid for, so it leads: the
-// language switch （中文 / 原文 / 对照） sits on the section header, the
-// choice persists across papers, and 对照 stacks Chinese above the
-// original for verification. Without a translation the section is the
-// original alone, exactly as before.
+// One abstract surface, two languages: a cached translation leads, the
+// 中文 / 原文 / 对照 switch sits on the header and persists across papers,
+// 对照 stacks Chinese above the original. No translation, original alone.
 function applyAbstractLang(body) {
   const section = $(".reader-abstract", body);
   if (!section) return;
@@ -711,7 +713,7 @@ function renderReader({ paper, position, length, previous, next, related }, { fo
     <ul class="related-list">${related.map((item) => `<li>${localPaperLink(item)}<span>${item.sameAuthor ? "同作者 · " : ""}${esc(item.venue)} · ${item.year}</span></li>`).join("")}</ul>
   </section>` : ""}`;
   if (directoryMayBeStale) $(".reader-heading", body).append(buildReaderRecoveryNotice());
-  if (paper.authors.length) $("#paper-title-translation").after(authorLine(paper, Infinity));
+  if (paper.authors.length) $("#paper-title-translation").after(authorLine(paper, READER_AUTHOR_LIMIT, true));
   enableLocalScroll(body);
   const list = $("[data-list]", body), compareButton = $("[data-compare]", body);
   paintToggle(list, getLibrary().has(paper.id), "list");

@@ -18,8 +18,12 @@ export function createComparison({ getView, onChange, openReader, getSummaryTran
   const translations = new Map();
   let abstractLang = "zh";
 
-  function values(paper, field) {
-    return field === "authors" ? paper.authors.join(", ") : (paper[field] == null ? "" : String(paper[field]));
+  // limit truncates authors for display only; exports and same-field
+  // detection call without it and keep the complete list.
+  function values(paper, field, limit = Infinity) {
+    if (field !== "authors") return paper[field] == null ? "" : String(paper[field]);
+    const shown = paper.authors.slice(0, limit).join(", ");
+    return paper.authors.length > limit ? `${shown}, 等 ${paper.authors.length} 位作者` : shown;
   }
 
   function abstractBlocks(paper, opened) {
@@ -80,7 +84,7 @@ export function createComparison({ getView, onChange, openReader, getSummaryTran
       <thead><tr><th scope="col">论文</th>${papers.map((paper) => `<th scope="col"><a class="compare-paper-title" data-compare-reader="${esc(paper.id)}" href="#paper=${encodeURIComponent(paper.id)}" title="在阅读器中打开">${renderRichText(paper.title, "", false)}</a><button class="text-btn" type="button" data-drop="${esc(paper.id)}" aria-label="移出比较：${esc(cleanLatex(paper.title))}">移出比较</button></th>`).join("")}</tr></thead>
       <tbody>${FIELDS.map(([label, field]) => {
         const same = sameFields.some(([, key]) => key === field);
-        return same && !showIdentical ? "" : renderCells(label, papers.map((paper) => esc(displayCategoryValue(values(paper, field)))), same);
+        return same && !showIdentical ? "" : renderCells(label, papers.map((paper) => esc(displayCategoryValue(values(paper, field, 12)))), same);
       }).join("")}</tbody>
       <tbody><tr><th scope="row">摘要</th>${papers.map((paper) => {
         // Same progressive disclosure as the result card: the abstract is
@@ -106,7 +110,7 @@ export function createComparison({ getView, onChange, openReader, getSummaryTran
         ${FIELDS.map(([label, field]) => {
           const same = sameFields.some(([, key]) => key === field);
           if (same && !showIdentical) return "";
-          return `<section class="compare-mobile-field"><h3>${label}</h3>${papers.map((paper, index) => `<div><strong>论文 ${index + 1}</strong><p>${esc(displayCategoryValue(values(paper, field))) || "未提供"}</p></div>`).join("")}</section>`;
+          return `<section class="compare-mobile-field"><h3>${label}</h3>${papers.map((paper, index) => `<div><strong>论文 ${index + 1}</strong><p>${esc(displayCategoryValue(values(paper, field, 12))) || "未提供"}</p></div>`).join("")}</section>`;
         }).join("")}
         ${papers.some((paper) => getNote?.(paper.id)) ? `<section class="compare-mobile-field"><h3>我的笔记</h3>${papers.map((paper, index) => `<div><strong>论文 ${index + 1}</strong><p>${getNote?.(paper.id) ? esc(getNote(paper.id)).replace(/\n/g, "<br>") : "未提供"}</p></div>`).join("")}</section>` : ""}
         <section class="compare-mobile-field"><h3>原文链接</h3>${papers.map((paper, index) => `<div><strong>论文 ${index + 1}</strong><p>${sourceLinks(paper).map(([label, href]) => externalLink(label, href)).join("") || "未提供"}</p></div>`).join("")}</section>

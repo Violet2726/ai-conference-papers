@@ -1110,3 +1110,82 @@ def check_mobile_translation_upload_entry(browser, url):
     assert not page_errors, page_errors
     context.close()
     print("PASS mobile upload-only translation entry and dialog focus return")
+
+
+def check_reader_many_authors(browser, url):
+    # A consortium paper (337 authors in the real corpus) must not bury
+    # the abstract under screens of names: the reader collapses past 12
+    # authors behind a toggle, the comparison author cell truncates for
+    # display, and exports keep the complete list.
+    authors = [f"Author {index:02}" for index in range(40)]
+    rows = [
+        ["neurips-2026-manyauthors", "NeurIPS", 2026, "Consortium Debate Study",
+         authors, "A consortium abstract.", "Main", None, None,
+         "https://example.com/many", None, None, None],
+        ["neurips-2026-fewauthors", "NeurIPS", 2026, "Small Debate Study",
+         ["Solo Author"], "A small abstract.", "Main", None, None,
+         "https://example.com/few", None, None, None],
+    ]
+    manifest = json.loads(json.dumps(MANIFEST))
+    manifest["files"][0]["papers"] = len(rows)
+    manifest["totals"]["papers"] = len(rows) + len(OTHER) + len(ACL_ROW)
+    context = fixture_context(browser)
+    route_fixture(context, manifest, rows)
+    page = context.new_page()
+    page_errors = []
+    page.on("pageerror", lambda error: page_errors.append(str(error)))
+    page.goto(url)
+    page.locator("#start-load").click()
+    page.wait_for_function("() => !batch && loaded.has('neurips/2026')")
+    page.locator("#top-search").fill("debate")
+    page.locator("#top-search").press("Enter")
+    page.wait_for_function("() => successfulSearch && lastPage.total === 2")
+    # Card keeps the plain tail, no toggle.
+    card = page.locator("#results .card[data-id='neurips-2026-manyauthors']")
+    assert "等 40 位作者" in card.locator(".authors").inner_text()
+    assert card.locator("[data-authors-toggle]").count() == 0
+    # Reader collapses to 12 + toggle; abstract stays near the top.
+    card.locator(".paper-title a").click()
+    page.wait_for_function("() => readerId === 'neurips-2026-manyauthors'")
+    page.wait_for_selector("[data-authors-toggle]")
+    line = page.locator(".reader-heading .authors")
+    assert line.locator(".author-link").count() == 13, line.inner_text()
+    toggle = page.locator("[data-authors-toggle]")
+    assert toggle.inner_text() == "等 40 位作者 · 显示全部"
+    assert toggle.get_attribute("aria-expanded") == "false"
+    assert "Author 39" not in line.inner_text()
+    # Expand: every author, focus stays on the toggle, state survives a
+    # re-render of the same paper.
+    toggle.click()
+    assert line.locator(".author-link").count() == 41
+    assert "Author 39" in line.inner_text()
+    assert toggle.inner_text() == "收起作者"
+    assert toggle.get_attribute("aria-expanded") == "true"
+    expect(toggle).to_be_focused()
+    page.keyboard.press("Escape")
+    page.wait_for_function("() => !document.querySelector('#modal').open")
+    card.locator(".paper-title a").click()
+    page.wait_for_function("() => readerId === 'neurips-2026-manyauthors'")
+    page.wait_for_function(
+        "() => document.querySelector('[data-authors-toggle]')?.getAttribute('aria-expanded') === 'true'")
+    assert page.locator(".reader-heading .authors .author-link").count() == 41
+    # Collapse again; focus mode keeps the collapsed line.
+    page.locator("[data-authors-toggle]").click()
+    assert page.locator(".reader-heading .authors .author-link").count() == 13
+    page.locator("#modal-focus").click()
+    expect(page.locator(".reader-heading .authors")).to_be_visible()
+    assert page.locator(".reader-heading .authors").bounding_box()["height"] < 200
+    page.locator("#modal-focus").click()
+    page.keyboard.press("Escape")
+    page.wait_for_function("() => !document.querySelector('#modal').open")
+    # Comparison truncates the author cell for display only.
+    page.locator("#results .card[data-id='neurips-2026-manyauthors'] [data-compare]").click()
+    page.locator("#results .card[data-id='neurips-2026-fewauthors'] [data-compare]").click()
+    page.locator("#compare-open-btn").click()
+    page.wait_for_selector(".compare-table")
+    table_text = page.locator(".compare-table").inner_text()
+    assert "等 40 位作者" in table_text
+    assert "Author 39" not in table_text
+    assert not page_errors, page_errors
+    context.close()
+    print("PASS reader many authors collapse")

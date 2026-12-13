@@ -558,6 +558,7 @@ summary::-webkit-details-marker { display: none; }
 .authors { color: var(--secondary); margin-top: .25rem; max-width: 92ch; overflow-wrap: anywhere; }
 .author-link { border: 0; background: transparent; padding: 0; color: inherit; min-height: 1.5rem; max-width: 100%; overflow-wrap: anywhere; text-align: start; }
 .author-link:hover { color: var(--accent); }
+.authors-toggle { color: var(--accent); font-weight: 600; }
 .paper-abstract { color: var(--secondary); max-width: 88ch; overflow-wrap: anywhere; margin-top: var(--s3); }
 .paper-abstract:not(.expanded), .compare-abstract:not(.expanded) .compare-abstract-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .full-abstract, .paper-abstract.expanded, .compare-abstract.expanded { overflow-x: auto; }
