@@ -348,8 +348,16 @@ export function createTranslation({ store } = {}) {
     return [...new Uint8Array(hash)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
   }
 
-  async function summaryFingerprint(paper) {
-    return digest(JSON.stringify([paper.id, paper.title || "", paper.abstract || ""]));
+  // Title and abstract carry separate fingerprints: a corrected
+  // abstract must not invalidate a still-accurate title translation.
+  // The combined fingerprint only verifies pre-split cache entries.
+  async function summaryFingerprints(paper) {
+    const [title, abstract, legacy] = await Promise.all([
+      digest(JSON.stringify([paper.id, "title", paper.title || ""])),
+      digest(JSON.stringify([paper.id, "abstract", paper.abstract || ""])),
+      digest(JSON.stringify([paper.id, paper.title || "", paper.abstract || ""])),
+    ]);
+    return { title, abstract, legacy };
   }
 
   // Every result and reading-list card asks whether its paper has a cached
@@ -360,15 +368,19 @@ export function createTranslation({ store } = {}) {
     const raw = store?.get(store.keys.translationSummaries);
     if (summaryCacheMemo.raw === raw) return summaryCacheMemo.value;
     let value;
-    if (!raw) value = { version: 1, items: [] };
+    if (!raw) value = { version: 2, items: [] };
     else {
       try {
         const parsed = JSON.parse(raw);
-        value = parsed?.version !== 1 || !Array.isArray(parsed.items) ? null : {
-          version: 1,
+        const hex = (v) => typeof v === "string" && /^[0-9a-f]{64}$/i.test(v);
+        value = ![1, 2].includes(parsed?.version) || !Array.isArray(parsed.items) ? null : {
+          version: 2,
           items: parsed.items.filter((item) => item && typeof item.paper_id === "string" &&
-            /^[0-9a-f]{64}$/i.test(item.source_digest) && typeof item.title === "string" &&
-            typeof item.abstract === "string" && typeof item.created_at === "string"),
+            typeof item.title === "string" && typeof item.abstract === "string" &&
+            typeof item.created_at === "string" &&
+            (hex(item.source_digest) ||
+              (hex(item.title_digest) && hex(item.abstract_digest) &&
+                typeof item.source_title === "string"))),
         };
       } catch {
         value = null;
@@ -378,19 +390,95 @@ export function createTranslation({ store } = {}) {
     return value;
   }
 
+  // Which fields still match the paper as loaded now (pre-split: whole).
+  function summaryValidity(entry, fingerprints) {
+    if (entry.source_digest) {
+      const valid = entry.source_digest === fingerprints.legacy;
+      return { title: valid, abstract: valid, legacy: true };
+    }
+    return {
+      title: entry.title_digest === fingerprints.title,
+      abstract: entry.abstract_digest === fingerprints.abstract,
+      legacy: false,
+    };
+  }
+
+  // Locked whole-cache mutation for stale pruning and legacy upgrade;
+  // mutate returns the new items, or null to leave storage untouched.
+  async function mutateSummaryCache(mutate) {
+    if (!store) return false;
+    return store.lock(store.keys.translationSummaries, () => {
+      if (!store.isTemporary(store.keys.translationSummaries)) {
+        store.forget(store.keys.translationSummaries);
+      }
+      const cache = readSummaryCache();
+      if (!cache) return false;
+      const items = mutate(cache.items);
+      if (!items) return false;
+      return store.set(store.keys.translationSummaries,
+        JSON.stringify({ version: 2, items }));
+    });
+  }
+
   async function getSummaryTranslation(paper) {
     if (!paper?.id || !paper.title) return null;
-    let sourceDigest;
-    try { sourceDigest = await summaryFingerprint(paper); }
+    let fingerprints;
+    try { fingerprints = await summaryFingerprints(paper); }
     catch { return null; }
-    const memoryKey = `${paper.id}:${sourceDigest}`;
-    if (summaryMemory.has(memoryKey)) return summaryMemory.get(memoryKey);
-    const cache = readSummaryCache();
-    if (!cache) return null;
-    const entry = cache.items.find((item) => item.paper_id === paper.id && item.source_digest === sourceDigest);
-    if (!entry) return null;
-    summaryMemory.set(memoryKey, entry);
-    return entry;
+    let entry = summaryMemory.get(paper.id);
+    if (!entry) {
+      const cache = readSummaryCache();
+      if (!cache) return null;
+      entry = cache.items.find((item) => item.paper_id === paper.id);
+      if (!entry) return null;
+      summaryMemory.set(paper.id, entry);
+    }
+    const valid = summaryValidity(entry, fingerprints);
+    if (!valid.title && !valid.abstract) {
+      // Fully stale: prune so it stops counting as 已译, labelling
+      // continuity surfaces, and occupying the 500-paper bound; keep a
+      // session marker so the reader can say why it vanished.
+      const marker = { paper_id: paper.id, title: "", abstract: "", stale: "both" };
+      summaryMemory.set(paper.id, marker);
+      sessionOnlyKeys.delete(paper.id);
+      const pruned = await mutateSummaryCache((items) => {
+        const current = items.find((item) => item.paper_id === paper.id);
+        const now = current && summaryValidity(current, fingerprints);
+        return now && !now.title && !now.abstract
+          ? items.filter((item) => item.paper_id !== paper.id) : null;
+      });
+      if (pruned) {
+        document.dispatchEvent(new CustomEvent("acp:summary-translations-synced"));
+      }
+      return marker;
+    }
+    if (valid.legacy) {
+      // Verified pre-split entry: upgrade it so a later one-field
+      // correction keeps the other field's translation.
+      const upgraded = {
+        ...entry,
+        title_digest: fingerprints.title,
+        abstract_digest: fingerprints.abstract,
+        source_title: paper.title,
+      };
+      delete upgraded.source_digest;
+      summaryMemory.set(paper.id, upgraded);
+      const persisted = await mutateSummaryCache((items) => {
+        const current = items.find((item) => item.paper_id === paper.id);
+        if (!current?.source_digest || current.source_digest !== fingerprints.legacy) return null;
+        return items.map((item) => item.paper_id === paper.id ? upgraded : item);
+      });
+      if (persisted) {
+        document.dispatchEvent(new CustomEvent("acp:summary-translations-synced"));
+      }
+      entry = upgraded;
+    }
+    return {
+      ...entry,
+      title: valid.title ? entry.title : "",
+      abstract: valid.abstract ? entry.abstract : "",
+      stale: valid.title && valid.abstract ? null : valid.title ? "abstract" : "title",
+    };
   }
 
   // Cached translations are paid-for reading content, bounded like the
@@ -404,10 +492,12 @@ export function createTranslation({ store } = {}) {
   // a remote cache change must not drop them, and a persisted entry
   // must not survive a remote clear in this tab's memory either.
   const sessionOnlyKeys = new Set();
-  async function saveSummaryTranslation(paper, sourceDigest, result) {
+  async function saveSummaryTranslation(paper, fingerprints, result) {
     const entry = {
       paper_id: paper.id,
-      source_digest: sourceDigest,
+      title_digest: fingerprints.title,
+      abstract_digest: fingerprints.abstract,
+      source_title: paper.title,
       title: String(result.title || ""),
       abstract: String(result.abstract || ""),
       usage: result.usage || null,
@@ -415,10 +505,9 @@ export function createTranslation({ store } = {}) {
       review_note: `自动完整性检查${result.quality_checks?.length ? "已通过" : "结果已返回"}；语义忠实度需对照原文审阅。${usageText(result.usage)}`,
       created_at: new Date().toISOString(),
     };
-    const memoryKey = `${paper.id}:${sourceDigest}`;
-    summaryMemory.set(memoryKey, entry);
+    summaryMemory.set(paper.id, entry);
     if (!store) {
-      sessionOnlyKeys.add(memoryKey);
+      sessionOnlyKeys.add(paper.id);
       return { ...entry, persisted: false, evicted: 0 };
     }
     // Serialize the whole-cache read-modify-write across tabs and
@@ -430,7 +519,7 @@ export function createTranslation({ store } = {}) {
       }
       const cache = readSummaryCache();
       if (!cache) {
-        sessionOnlyKeys.add(memoryKey);
+        sessionOnlyKeys.add(paper.id);
         return { ...entry, persisted: false, evicted: 0 };
       }
       cache.items = cache.items.filter((item) => item.paper_id !== paper.id);
@@ -439,41 +528,38 @@ export function createTranslation({ store } = {}) {
       // An evicted translation must leave the in-memory copy too, or this
       // session keeps painting 已译 for a paper the next session has lost.
       for (const item of evicted) {
-        for (const key of [...summaryMemory.keys()]) {
-          if (key.startsWith(item.paper_id + ":")) {
-            summaryMemory.delete(key);
-            sessionOnlyKeys.delete(key);
-          }
-        }
+        summaryMemory.delete(item.paper_id);
+        sessionOnlyKeys.delete(item.paper_id);
       }
-      const persisted = store.set(store.keys.translationSummaries, JSON.stringify(cache));
-      if (persisted) sessionOnlyKeys.delete(memoryKey);
-      else sessionOnlyKeys.add(memoryKey);
+      const persisted = store.set(store.keys.translationSummaries,
+        JSON.stringify({ version: 2, items: cache.items }));
+      if (persisted) sessionOnlyKeys.delete(paper.id);
+      else sessionOnlyKeys.add(paper.id);
       return { ...entry, persisted, evicted: persisted ? evicted.length : 0 };
     });
   }
 
-  // Synchronous snapshot of every cached title/abstract translation, for
-  // display surfaces only: history and continue labels and the reading
-  // list's translated count. Search never reads it — painting a card
-  // still goes through the digest-verified getSummaryTranslation.
+  // Synchronous snapshot for display surfaces only (history/continue
+  // labels, reading-list 已译 count); search never reads it. Entries
+  // carry their source title (null pre-split) so callers holding the
+  // current title can refuse a label whose source was corrected.
   function summaryTranslations() {
     const byId = new Map();
-    for (const item of readSummaryCache()?.items || []) {
-      if (item.title || item.abstract) {
-        byId.set(item.paper_id, { id: item.paper_id, title: item.title, abstract: item.abstract });
-      }
-    }
-    for (const entry of summaryMemory.values()) {
-      if (entry.title || entry.abstract) {
-        byId.set(entry.paper_id, { id: entry.paper_id, title: entry.title, abstract: entry.abstract });
+    for (const item of [...(readSummaryCache()?.items || []), ...summaryMemory.values()]) {
+      if (item.title) {
+        byId.set(item.paper_id, {
+          id: item.paper_id, title: item.title,
+          sourceTitle: typeof item.source_title === "string" ? item.source_title : null,
+        });
       }
     }
     return [...byId.values()];
   }
 
   function summaryCacheCount() {
-    return Math.max(readSummaryCache()?.items.length || 0, summaryMemory.size);
+    const inMemory = [...summaryMemory.values()]
+      .filter((entry) => entry.title || entry.abstract).length;
+    return Math.max(readSummaryCache()?.items.length || 0, inMemory);
   }
 
   async function clearSummaryTranslations() {
@@ -481,7 +567,7 @@ export function createTranslation({ store } = {}) {
     sessionOnlyKeys.clear();
     if (!store) return false;
     return store.lock(store.keys.translationSummaries, () =>
-      store.set(store.keys.translationSummaries, JSON.stringify({ version: 1, items: [] })));
+      store.set(store.keys.translationSummaries, JSON.stringify({ version: 2, items: [] })));
   }
 
   // Another tab translated, evicted or cleared summary translations:
@@ -1097,13 +1183,13 @@ export function createTranslation({ store } = {}) {
     }
     const connection = connectionSnapshot();
     if (!connection) return;
-    let sourceDigest;
-    try { sourceDigest = await summaryFingerprint(paper); }
+    let fingerprints;
+    try { fingerprints = await summaryFingerprints(paper); }
     catch {
       summaryState(paper, "当前浏览器无法计算论文内容指纹，未发送翻译请求。", { error: true });
       return;
     }
-    const requestKey = `${paper.id}:${sourceDigest}`;
+    const requestKey = `${paper.id}:${fingerprints.title}:${fingerprints.abstract}`;
     if (pendingSummaryTranslations.has(requestKey)) {
       summaryState(paper, "此论文的标题与摘要正在翻译；不会重复发送请求。", { busy: true });
       await pendingSummaryTranslations.get(requestKey);
@@ -1124,7 +1210,7 @@ export function createTranslation({ store } = {}) {
           timeout: null,
         });
         if (!isCurrentConnection(connection)) return;
-        const entry = await saveSummaryTranslation(paper, sourceDigest, result);
+        const entry = await saveSummaryTranslation(paper, fingerprints, result);
         document.dispatchEvent(new CustomEvent("acp:summary-translation-ready", {
           detail: { paperId: paper.id, translation: entry },
         }));

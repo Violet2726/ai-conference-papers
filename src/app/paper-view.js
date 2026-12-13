@@ -578,21 +578,28 @@ function renderSummaryTranslation(paper, translation) {
   const quality = $("#reader-translation-quality", body);
   const button = $("[data-translate-summary]", body);
   const summary = $(".reader-translation-controls summary", body);
+  // Title/abstract verify independently; stale fields are named, not
+  // silently reverted to 开始翻译.
+  title.innerHTML = translation?.title ? renderRichText(translation.title, "", false) : "";
+  title.hidden = !translation?.title;
   if (!translation?.abstract) {
-    title.textContent = "";
-    title.hidden = true;
     section.dataset.translated = "false";
     abstract.textContent = "";
-    quality.textContent = "";
-    if (button) button.textContent = "开始翻译";
-    if (summary) summary.textContent = "翻译标题与摘要";
+    quality.textContent = translation?.stale === "both"
+      ? "原文标题与摘要已更新，旧译文已失效；重新翻译将按当前原文生成。"
+      : translation?.stale === "abstract"
+        ? "原文摘要已更新，旧摘要译文已失效；中文标题仍与当前标题对应。"
+        : "";
+    if (button) button.textContent = translation?.stale ? "重新翻译" : "开始翻译";
+    if (summary) summary.textContent = translation?.stale ? "重新翻译标题与摘要" : "翻译标题与摘要";
     applyAbstractLang(body);
+    quality.hidden = !quality.textContent;
     return;
   }
-  title.innerHTML = translation.title ? renderRichText(translation.title, "", false) : "";
-  title.hidden = !translation.title;
   abstract.innerHTML = renderRichText(translation.abstract, "", false);
-  quality.textContent = translation.review_note || "机器完整性检查通过；语义忠实度仍需对照原文审阅。";
+  quality.textContent = translation.stale === "title"
+    ? "原文标题已更新，旧标题译文已失效；摘要译文仍与当前摘要对应。"
+    : translation.review_note || "机器完整性检查通过；语义忠实度仍需对照原文审阅。";
   section.dataset.translated = "true";
   if (button) button.textContent = "重新翻译";
   if (summary) summary.textContent = "重新翻译标题与摘要";

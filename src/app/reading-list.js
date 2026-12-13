@@ -203,7 +203,17 @@ function setListNotedOnly(on) {
   renderReadingList();
   if (on) announce(`只看有笔记：显示 ${fmt(visiblePapers().length)} 篇，共 ${fmt(readingList.size)} 篇。`);
 }
-const translatedIds = () => new Set((getSummaryTranslations?.() || []).map((entry) => entry.id));
+// 已译 counts papers whose cached Chinese title still matches the
+// paper's current title — the same validity the card mark paints.
+const translatedIds = () => {
+  const byId = new Map((getSummaryTranslations?.() || []).map((entry) => [entry.id, entry]));
+  return new Set([...readingList.values()]
+    .filter((paper) => {
+      const entry = byId.get(paper.id);
+      return entry && (entry.sourceTitle === null || entry.sourceTitle === paper.title);
+    })
+    .map((paper) => paper.id));
+};
 function resetListFilters() {
   listReveal = READING_LIST_PAGE;
   listFilter = "";
@@ -218,6 +228,11 @@ document.addEventListener("acp:notes-changed", () => { if (listNotedOnly) render
 // A paper read (or a clear) in another tab changes unread counts and
 // the only-unread set here; re-render rather than judging by stale marks.
 document.addEventListener("acp:read-changed", () => renderReadingList());
+// Translation save/clear/prune/sync changes the 已译 count and marks.
+for (const event of ["acp:summary-translation-ready", "acp:summary-translations-cleared",
+  "acp:summary-translations-synced"]) {
+  document.addEventListener(event, () => renderReadingList());
+}
 const foldText = (value) => String(value ?? "").normalize("NFKC").normalize("NFD")
   .replace(/\p{M}/gu, "").replace(/[\\${}]/g, " ").toLowerCase();
 function visiblePapers() {

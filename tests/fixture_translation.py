@@ -777,3 +777,93 @@ def check_translation_task_presentation(browser, url):
     assert not errors, errors
     context.close()
     print("PASS translation tasks show Chinese stage/error text, no page zero")
+
+
+def check_translation_stale_validity(browser, url):
+    """A translation whose source text was corrected upstream must not
+    keep painting, counting as 已译, or occupying the cache bound; a
+    one-field correction keeps the other field's translation, and a
+    pre-split entry upgrades in place instead of being dropped."""
+    from .fixture_support import route_fixture
+
+    context = fixture_context(browser, viewport={"width": 1280, "height": 900})
+    route_fixture(context)
+    page = context.new_page()
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.goto(url + "?scope=neurips%2F2026")
+    page.wait_for_function("() => !batch && loaded.has('neurips/2026') && lastPage.total > 2")
+    ids = page.evaluate("""async () => {
+      const digest = async (value) => [...new Uint8Array(await crypto.subtle.digest(
+        'SHA-256', new TextEncoder().encode(JSON.stringify(value))))]
+        .map((byte) => byte.toString(16).padStart(2, '0')).join('');
+      const [stale, partial, legacy] = lastPage.papers.slice(0, 3);
+      const entry = async (paper, titleText, abstractText, title, abstract) => ({
+        paper_id: paper.id,
+        title_digest: await digest([paper.id, 'title', titleText]),
+        abstract_digest: await digest([paper.id, 'abstract', abstractText]),
+        source_title: titleText, title, abstract,
+        created_at: new Date().toISOString(),
+      });
+      const items = [
+        await entry(stale, 'Old Title Before Correction', 'Old abstract.',
+                    '过期中文标题', '过期中文摘要'),
+        await entry(partial, partial.title, 'Abstract before correction.',
+                    '部分有效中文标题', '过期摘要译文'),
+        {paper_id: legacy.id,
+         source_digest: await digest([legacy.id, legacy.title || '', legacy.abstract || '']),
+         title: '旧格式中文标题', abstract: '旧格式中文摘要',
+         created_at: new Date().toISOString()},
+      ];
+      localStorage.setItem('acp-translation-summaries-v1',
+        JSON.stringify({version: 2, items}));
+      localStorage.setItem('acp-reading-list-v1', JSON.stringify([stale, partial]));
+      localStorage.setItem('acp-viewed-v1', JSON.stringify([
+        {id: stale.id, title: stale.title, venue: stale.venue, year: stale.year}]));
+      return [stale.id, partial.id, legacy.id];
+    }""")
+    page.reload()
+    page.wait_for_function("() => !batch && loaded.has('neurips/2026') && lastPage.total > 2")
+    stale_card = page.locator(f"#results .card[data-id='{ids[0]}']")
+    partial_card = page.locator(f"#results .card[data-id='{ids[1]}']")
+    legacy_card = page.locator(f"#results .card[data-id='{ids[2]}']")
+    expect(partial_card.locator(".translated-mark")).to_have_text("已译")
+    expect(partial_card.locator(".card-title-translation")).to_have_text("部分有效中文标题")
+    expect(legacy_card.locator(".translated-mark")).to_have_text("已译")
+    expect(stale_card.locator(".translated-mark")).to_have_count(0)
+    expect(stale_card.locator(".card-title-translation")).to_have_count(0)
+    # The fully stale entry is pruned; the legacy entry upgraded in place.
+    page.wait_for_function("""(ids) => {
+      const items = JSON.parse(localStorage.getItem('acp-translation-summaries-v1')).items;
+      const legacy = items.find((item) => item.paper_id === ids[2]);
+      return !items.some((item) => item.paper_id === ids[0]) &&
+        items.some((item) => item.paper_id === ids[1]) &&
+        legacy && legacy.title_digest && legacy.source_title && !legacy.source_digest;
+    }""", arg=ids)
+    # Reading-list 已译 counts only the still-valid title translation.
+    page.locator("[data-view='list']").first.click()
+    expect(page.locator("#reading-summary")).to_contain_text("已译 1 篇")
+    page.locator("[data-view='search']").first.click()
+    page.wait_for_function("() => lastPage.total > 2")
+    # Reader: partial keeps the Chinese title and names the stale field;
+    # fully stale explains itself instead of silently reverting.
+    partial_card.locator("[data-detail]").click()
+    expect(page.locator("#paper-title-translation")).to_have_text("部分有效中文标题")
+    expect(page.locator("#reader-translation-quality")).to_contain_text("原文摘要已更新")
+    expect(page.locator(".reader-abstract")).to_have_attribute("data-translated", "false")
+    page.keyboard.press("Escape")
+    expect(page.locator("#modal")).to_be_hidden()
+    stale_card.locator("[data-detail]").click()
+    expect(page.locator("#reader-translation-quality")).to_contain_text("旧译文已失效")
+    expect(page.locator("#paper-title-translation")).to_be_hidden()
+    page.keyboard.press("Escape")
+    expect(page.locator("#modal")).to_be_hidden()
+    # Continue surface labels the stale paper by its current title.
+    page.wait_for_timeout(300)
+    page.goto(url, wait_until="domcontentloaded")
+    page.wait_for_selector("#continue:not([hidden])")
+    continue_text = page.locator("#continue").inner_text()
+    assert "过期中文标题" not in continue_text, continue_text
+    assert not errors, errors
+    context.close()
+    print("PASS stale translations prune, partial validity keeps the valid field")

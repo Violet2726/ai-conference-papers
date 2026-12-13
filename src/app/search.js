@@ -749,7 +749,11 @@ function renderContinue() {
     !state.noted && filterKeys.every((key) => !state[key]);
   if (!pristine) { section.hidden = true; return; }
   const translations = getSummaryTranslations?.() || [];
-  const paperTitle = (id, title) => translations.find((entry) => entry.id === id)?.title || cleanLatex(title);
+  // A cached Chinese title labels the paper only while its source
+  // title still matches the current one.
+  const paperTitle = (id, title) => translations.find((entry) =>
+    entry.id === id && (entry.sourceTitle === null || entry.sourceTitle === title))?.title ||
+    cleanLatex(title);
   const item = (title, meta, activate) => {
     const button = makeButton("", activate, "continue-item");
     const heading = document.createElement("span");
@@ -803,7 +807,8 @@ function renderContinue() {
   groups.replaceChildren(...rendered);
 }
 document.addEventListener("acp:reading-list-changed", renderContinue);
-for (const event of ["acp:summary-translation-ready", "acp:summary-translations-cleared"]) {
+for (const event of ["acp:summary-translation-ready", "acp:summary-translations-cleared",
+  "acp:summary-translations-synced"]) {
   document.addEventListener(event, renderContinue);
 }
 renderContinue();
@@ -825,7 +830,9 @@ function renderHistory(origin = historyOrigin || queryField) {
       }],
     [keys.viewed, "最近查看的论文", viewed,
       (item) => {
-        const chinese = (getSummaryTranslations?.() || []).find((entry) => entry.id === item.id)?.title;
+        const chinese = (getSummaryTranslations?.() || []).find((entry) =>
+          entry.id === item.id &&
+          (entry.sourceTitle === null || entry.sourceTitle === item.title))?.title;
         return [chinese || cleanLatex(item.title), item.venue && item.year ? `${item.venue} ${item.year}` : item.venue || item.year].filter(Boolean).join(" · ");
       },
       (item) => { closeHistory(); openPaper(item.id); },
