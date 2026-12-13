@@ -2896,6 +2896,23 @@ def test_space_split_urls_are_protected_whole():
     assert "openai.com" not in protected
     assert "and the rest" in protected
     assert restore(protected, markers) == source
+    # A footnote URL whose slug breaks at hyphens twice: the visible
+    # slug words made the row impossible (echo fails the language
+    # gate, translating them breaks the identifier gate) and failed
+    # a full-paper run at the coverage gate.
+    footnote = (
+        "{v1}https://cloudplatform.googleblog.com/2018/06/Cloud- "
+        "TPU-now-offers-preemptible-pricing-and-global- availability.html"
+    )
+    protected, markers = protect(footnote, "seed1234")
+    assert "availability" not in protected
+    assert "preemptible" not in protected
+    assert restore(protected, markers) == footnote
+    # A hyphen break before ordinary prose does not swallow the prose.
+    prose = "see https://example.com/paper- and the following discussion."
+    protected, markers = protect(prose, "seed1234")
+    assert "and the following discussion" in protected
+    assert restore(protected, markers) == prose
 
 
 def test_email_addresses_are_protected_markers():

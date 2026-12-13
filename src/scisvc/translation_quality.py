@@ -63,14 +63,26 @@ _CODE = re.compile(r"`[^`\n]+`|<code\b[^>]*>[\s\S]*?</code\s*>", re.IGNORECASE)
 # "/" or "." the span therefore extends across one space to a
 # continuation that itself looks like a path/domain segment, or that
 # ends the styled run -- never to a following prose word
-# (".../2015/ and the" stays split).
+# (".../2015/ and the" stays split). A slug broken at a hyphen
+# (".../Cloud- TPU-now-offers-...-global- availability.html") extends
+# the same way, repeatedly, while each continuation still carries a
+# slug separator; otherwise the visible slug words make the row
+# impossible: echoing them fails the language gate and translating
+# them breaks the identifier gate.
 _URL = re.compile(
     r"(?:https?://|doi:\s*10\.)[^\s<>\]\[(){}]+"
-    r"(?:(?<=[/.])\s(?:[a-z0-9][\w.-]*(?:/[\w./?=&%-]*|\.[\w./?=&%-]*)"
-    r"|[a-z0-9][\w.-]*(?=<|$|[).,;:])))?",
+    r"(?:(?<=[/.-])\s(?:[a-z0-9][\w.-]*[-./][\w./?=&%-]*"
+    r"|[a-z0-9][\w.-]*(?=<|$|[).,;:])))*",
     re.IGNORECASE,
 )
 _EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+
+
+def strip_urls(text: str) -> str:
+    """Remove URLs whole, including space-split slug continuations."""
+    return _URL.sub(" ", text)
+
+
 _IDENTIFIER_WITH_DIGIT = re.compile(
     r"(?<![A-Za-z0-9_])(?:[A-Za-z][A-Za-z0-9_./:+-]*\d[A-Za-z0-9_./:+-]*)(?![A-Za-z0-9_])"
 )
@@ -688,7 +700,7 @@ def is_author_line(text: str, *, allow_single: bool = False) -> bool:
         return False
     plain = re.sub(r"(?:\{[^}]*\}|[\w.+-]+(?:\s*,\s*[\w.+-]+)+)\s*@[\w.-]+", " ", plain)
     plain = re.sub(r"\b[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}\b", " ", plain)
-    plain = re.sub(r"https?://\S+", " ", plain)
+    plain = _URL.sub(" ", plain)
     plain = plain.replace("\ufffd", " ")
     # A leading section number ("3 Model Architecture") is not an
     # affiliation marker attached to a personal name.

@@ -38,6 +38,7 @@ from scisvc.translation_quality import (
     restore,
     source_was_echoed,
     space_rich_boundaries,
+    strip_urls,
 )
 from scisvc.translation_quality import (
     COMMON_HEADINGS as _COMMON_HEADINGS,
@@ -612,7 +613,7 @@ def _retention_evidence(text: str, layout_label: str = "") -> str | None:
     has_email = "@" in plain
     plain = _EMAIL_LIKE.sub(" ", plain)
     plain = _SINGLE_EMAIL.sub(" ", plain)
-    plain = re.sub(r"https?://\S+", " ", plain)
+    plain = strip_urls(plain)
     words = re.findall(r"[^\W\d_]+", plain, flags=re.UNICODE)
     if not words:
         return "no_prose"
