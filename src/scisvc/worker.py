@@ -27,7 +27,7 @@ from scisvc.babeldoc_adapter import (
 from scisvc.errors import classify_engine_error
 from scisvc.models import ProviderInput
 from scisvc.providers import CompletionUsage, RequestBudget
-from scisvc.translation_quality import MARKER_PATTERN, _has_han
+from scisvc.translation_quality import _FUNCTION_WORDS, MARKER_PATTERN, _has_han
 
 _stdout_lock = threading.Lock()
 
@@ -120,7 +120,11 @@ def _label_windows(block: str, minimum_words: int) -> set[tuple[str, ...]]:
     Figure-internal labels ("Image Encoder ResNet Vision Transformer
     Text Encoder CBOW Text Transformer") never enter a translation
     row, so the final check must not demand their translation; a
-    prose window always carries lowercase function words.
+    prose window always carries lowercase function words. Table rows
+    flatten into the same shape with a few lowercase qualifiers mixed
+    in ("Diffusion (original) Gated PixelCNN Sparse Transformer
+    PixelIQN EBM NCSNv NCSN"): no function words and at least half
+    title-case or acronym words is a label sequence, not prose.
     """
     normalized = unicodedata.normalize("NFKC", block)
     normalized = re.sub(r"<[^>]*>", " ", normalized)
@@ -128,7 +132,11 @@ def _label_windows(block: str, minimum_words: int) -> set[tuple[str, ...]]:
     windows = set()
     for index in range(max(0, len(raw) - minimum_words + 1)):
         window = raw[index : index + minimum_words]
-        if all(word[0].isupper() for word in window):
+        capitalized = sum(1 for word in window if word[0].isupper())
+        if capitalized == len(window) or (
+            capitalized * 2 >= len(window)
+            and not any(word.casefold() in _FUNCTION_WORDS for word in window)
+        ):
             windows.add(tuple(word.casefold() for word in window))
     return windows
 

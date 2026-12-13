@@ -830,6 +830,35 @@ def test_final_pdf_check_exempts_figure_label_windows():
     assert _unchanged_english_run([labels], [labels])[0] == 0
     prose = "the image encoder and the vision transformer feed the text encoder during training"
     assert _unchanged_english_run([prose], [prose])[0] == 10
+    # A flattened table row mixes lowercase qualifiers into the label
+    # sequence; with no function words it is still not prose.
+    table = "Diffusion original Gated PixelCNN Sparse Transformer PixelIQN EBM NCSNv NCSN"
+    assert _unchanged_english_run([table], [table])[0] == 0
+
+
+def test_multi_entry_bibliography_column_is_retained_as_reference():
+    column = (
+        "Yuntian Deng, Anton Bakhtin, Myle Ott, Arthur Szlam, and Marc Ranzato. "
+        "2020. Residual energy-based models for text generation. arXiv preprint "
+        "arXiv:2004.12195. Laurent Dinh, David Krueger, and Yoshua Bengio. 2014. "
+        "NICE: Non-linear independent components estimation. arXiv preprint "
+        "arXiv:1410.8516. Laurent Dinh, Jascha Sohl-Dickstein, and Samy Bengio. "
+        "2016. Density estimation using Real NVP. In International Conference on "
+        "Learning Representations. Yilun Du and Igor Mordatch. 2019. Implicit "
+        "generation and modeling with energy based models. In Advances in "
+        "Neural Information Processing Systems, pages 3608-3618."
+    )
+    assert _is_bibliographic_reference(column)
+    assert _preserve_source_content(column, "plain text")
+    assert not _should_translate(column, "plain text")
+    # Body prose citing two papers is not a bibliography column.
+    prose = (
+        "Deng, Bakhtin, and Szlam proposed residual energy models in 2020, "
+        "while Dinh, Krueger, and Bengio introduced NICE in 2014; we build "
+        "on both lines of work and compare against them in the experiments."
+    )
+    assert not _is_bibliographic_reference(prose)
+    assert _should_translate(prose)
 
 
 def test_acceptance_page_range_maps_source_pages_to_output_pages():

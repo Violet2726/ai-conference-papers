@@ -830,6 +830,26 @@ def _is_bibliographic_reference(text: str) -> bool:
     dehyphenated = re.sub(r"([A-Z])- ([A-Z])", r"\1-\2", dehyphenated)
     if _is_author_list_year_reference(dehyphenated):
         return True
+    # A whole bibliography column can arrive as one row: many entries,
+    # each with its own author list, year, and venue. No single-entry
+    # pattern matches, so the column reached the model, stayed English
+    # (correctly), and then failed the final unchanged-English check
+    # because no retained row covered it. Density is the evidence:
+    # body prose does not carry four years, four venue mentions, and
+    # three ", and <Author>" joins in one paragraph.
+    if (
+        len(re.findall(r"\b(?:18|19|20)\d{2}[a-z]?\b", dehyphenated)) >= 4
+        and len(
+            re.findall(
+                r"\b(?:proceedings|conference|journal|arxiv|preprint|pages|advances in)\b",
+                dehyphenated,
+                re.IGNORECASE,
+            )
+        )
+        >= 4
+        and len(re.findall(r", and [A-Z]", dehyphenated)) >= 3
+    ):
+        return True
 
     surname = r"(?:[A-Za-z][A-Za-z'’.-]*\s+){0,2}[A-Z][A-Za-z'’.-]+"
     author = rf"{surname},\s*(?:[A-Z](?:\.-[A-Z]|-[A-Z])?\.\s*){{1,3}}"
