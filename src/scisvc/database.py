@@ -57,6 +57,13 @@ CREATE TABLE IF NOT EXISTS jobs (
 CREATE INDEX IF NOT EXISTS jobs_owner_status ON jobs(client_id, status);
 CREATE INDEX IF NOT EXISTS jobs_expiry ON jobs(expires_at);
 CREATE INDEX IF NOT EXISTS uploads_expiry ON uploads(expires_at);
+CREATE TABLE IF NOT EXISTS upload_tombstones (
+    client_id TEXT NOT NULL,
+    upload_id TEXT NOT NULL,
+    sha256 TEXT NOT NULL,
+    deleted_at TEXT NOT NULL,
+    PRIMARY KEY (client_id, upload_id)
+);
 """
 
 MODEL_RATE_SCHEMA = """
@@ -164,6 +171,10 @@ class Database:
                 ) VALUES(?,?,?,?,?,?,?)""",
                 (upload_id, client_id, file_name, sha256, size, now_iso(), expires_at),
             )
+            conn.execute(
+                "DELETE FROM upload_tombstones WHERE client_id=? AND upload_id=?",
+                (client_id, upload_id),
+            )
 
     def get_upload(self, client_id: str, upload_id: str) -> dict[str, Any] | None:
         with self.connect() as conn:
@@ -173,24 +184,62 @@ class Database:
         return dict(row) if row else None
 
     def delete_upload(self, client_id: str, upload_id: str) -> bool:
+        # The tombstone keeps the idempotency key bound to the bytes it first
+        # carried: after eviction/expiry/deletion the same key may revive the
+        # upload only with identical content, never silently point the same
+        # upload_id at a different paper.
         with self.connect() as conn:
-            result = conn.execute(
-                "DELETE FROM uploads WHERE client_id=? AND id=?", (client_id, upload_id)
+            row = conn.execute(
+                "SELECT sha256 FROM uploads WHERE client_id=? AND id=?",
+                (client_id, upload_id),
+            ).fetchone()
+            if row is None:
+                return False
+            conn.execute("DELETE FROM uploads WHERE client_id=? AND id=?", (client_id, upload_id))
+            conn.execute(
+                """INSERT INTO upload_tombstones(client_id,upload_id,sha256,deleted_at)
+                   VALUES(?,?,?,?)
+                   ON CONFLICT(client_id,upload_id)
+                   DO UPDATE SET sha256=excluded.sha256, deleted_at=excluded.deleted_at""",
+                (client_id, upload_id, row["sha256"], now_iso()),
             )
-        return result.rowcount == 1
+        return True
+
+    def upload_tombstone_sha(self, client_id: str, upload_id: str) -> str | None:
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT sha256 FROM upload_tombstones WHERE client_id=? AND upload_id=?",
+                (client_id, upload_id),
+            ).fetchone()
+        return row["sha256"] if row else None
+
+    def prune_upload_tombstones(self, before: str) -> None:
+        with self.connect() as conn:
+            conn.execute("DELETE FROM upload_tombstones WHERE deleted_at<?", (before,))
 
     def mark_upload_used(self, client_id: str, upload_id: str) -> None:
+        # used_at is the last-use time: eviction is LRU over the reuse cache,
+        # so a preview that was just followed by a full task must not be the
+        # first victim merely because it was created earliest.
         with self.connect() as conn:
             conn.execute(
-                "UPDATE uploads SET used_at=? WHERE client_id=? AND id=? AND used_at IS NULL",
+                "UPDATE uploads SET used_at=? WHERE client_id=? AND id=?",
                 (now_iso(), client_id, upload_id),
             )
 
     def client_uploads(self, client_id: str) -> list[dict[str, Any]]:
         with self.connect() as conn:
             rows = conn.execute(
-                "SELECT * FROM uploads WHERE client_id=? ORDER BY created_at,id",
+                """SELECT * FROM uploads WHERE client_id=?
+                   ORDER BY COALESCE(used_at, created_at), created_at, id""",
                 (client_id,),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def all_uploads(self) -> list[dict[str, Any]]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM uploads ORDER BY COALESCE(used_at, created_at), created_at, id"
             ).fetchall()
         return [dict(row) for row in rows]
 

@@ -121,7 +121,7 @@ class TaskManager:
         self.processes: dict[str, asyncio.subprocess.Process] = {}
         self.admissions: dict[tuple[str, str], Admission] = {}
         self.admission_clients: dict[str, tuple[str, str]] = {}
-        self.leased_uploads: set[str] = set()
+        self.leased_uploads: dict[str, int] = {}
         self.upload_reservations: dict[str, int] = {}
         self.active_upload_staging: set[str] = set()
         self.active_intake: set[str] = set()
@@ -615,7 +615,7 @@ class TaskManager:
                     self.admissions[admission_key] = admission
                     self.admission_clients[client_id] = admission_key
                     if upload_id:
-                        self.leased_uploads.add(upload_id)
+                        self._lease_upload_locked(upload_id)
                     return None, admission
             if waiter is not None:
                 await waiter.wait()
@@ -626,44 +626,57 @@ class TaskManager:
             self.admissions.pop(key, None)
             self.admission_clients.pop(admission.client_id, None)
             if admission.upload_id:
-                self.leased_uploads.discard(admission.upload_id)
+                self._unlease_upload_locked(admission.upload_id)
             admission.event.set()
 
     async def release_admission(self, admission: Admission) -> None:
         async with self.lock:
             self._release_admission_locked(admission)
 
-    async def make_room_for_upload(self, client_id: str) -> int:
-        """Evict this client's oldest retained uploads until a new upload fits.
+    async def make_room_for_upload(self, client_id: str, incoming_bytes: int | None = None) -> int:
+        """Evict least-recently-used retained uploads until a new upload fits.
 
         Retained uploads are a reuse cache (page-range preview, then the full
-        task), not pending work: once the count or byte quota is full, the
-        oldest reusable upload gives way instead of rejecting every later
-        paper until the 24-hour expiry. Only uploads already used by a task
+        task), not pending work: once a count or byte quota is full, the
+        least recently used reusable upload gives way instead of rejecting
+        every later paper until expiry. Only uploads already used by a task
         (or expired) are evictable: an upload the user has not submitted yet
         is pending work and is never evicted, nor is one leased by a
-        submission or still staging. If nothing is evictable, the caller's
-        quota check still rejects explicitly.
+        submission or still staging. Room is reserved for the actual
+        incoming size when the client declares it, so a small paper does not
+        evict a large retained one. The global byte quota is served the same
+        way across clients, since the cache must not block other clients'
+        first uploads. If nothing is evictable, the caller's quota check
+        still rejects explicitly.
         """
         evicted = 0
         async with self.lock:
             byte_room = min(
+                incoming_bytes
+                if incoming_bytes is not None and incoming_bytes > 0
+                else self.settings.max_pdf_bytes,
                 self.settings.max_pdf_bytes,
                 self.settings.max_pending_upload_bytes_per_client,
             )
             while True:
                 rows = self.database.client_uploads(client_id)
                 total_bytes = sum(int(row["bytes"]) for row in rows)
-                if (
+                client_fits = (
                     len(rows) < self.settings.max_pending_uploads_per_client
                     and total_bytes + byte_room <= self.settings.max_pending_upload_bytes_per_client
-                ):
+                )
+                global_bytes = self.database.upload_usage()[1]
+                global_fits = (
+                    global_bytes + byte_room <= self.settings.max_pending_upload_bytes_total
+                )
+                if client_fits and global_fits:
                     return evicted
                 now = now_iso()
+                pool = rows if not client_fits else self.database.all_uploads()
                 victim = next(
                     (
                         row
-                        for row in rows
+                        for row in pool
                         if (row.get("used_at") or row["expires_at"] <= now)
                         and row["id"] not in self.leased_uploads
                         and row["id"] not in self.active_upload_staging
@@ -674,12 +687,15 @@ class TaskManager:
                     return evicted
                 if not self._remove_tree(self.settings.upload_root / victim["id"]):
                     return evicted
-                self.database.delete_upload(client_id, victim["id"])
+                if not self.database.delete_upload(victim["client_id"], victim["id"]):
+                    # Row already gone (concurrent removal): stop instead of
+                    # spinning on the same victim while holding the lock.
+                    return evicted
                 evicted += 1
 
     async def delete_upload(self, client_id: str, upload_id: str) -> bool:
         async with self.lock:
-            if upload_id in self.leased_uploads:
+            if upload_id in self.leased_uploads or upload_id in self.active_upload_staging:
                 raise ServiceError("UPLOAD_IN_USE", "The upload is being submitted as a task.", 409)
             deleted = self.database.delete_upload(client_id, upload_id)
             if deleted:
@@ -966,6 +982,24 @@ class TaskManager:
 
     def remove_upload_staging(self, upload_id: str) -> None:
         self.active_upload_staging.discard(upload_id)
+
+    def _lease_upload_locked(self, upload_id: str) -> None:
+        self.leased_uploads[upload_id] = self.leased_uploads.get(upload_id, 0) + 1
+
+    def _unlease_upload_locked(self, upload_id: str) -> None:
+        remaining = self.leased_uploads.get(upload_id, 0) - 1
+        if remaining > 0:
+            self.leased_uploads[upload_id] = remaining
+        else:
+            self.leased_uploads.pop(upload_id, None)
+
+    async def lease_upload(self, upload_id: str) -> None:
+        async with self.lock:
+            self._lease_upload_locked(upload_id)
+
+    async def unlease_upload(self, upload_id: str) -> None:
+        async with self.lock:
+            self._unlease_upload_locked(upload_id)
 
     def add_intake(self, intake_id: str) -> None:
         self.active_intake.add(intake_id)
@@ -1584,5 +1618,8 @@ class TaskManager:
                     except OSError:
                         self._cleanup_healthy = False
             self.database.delete_old_job_rows(
+                (datetime.now(UTC) - timedelta(days=30)).isoformat(timespec="seconds")
+            )
+            self.database.prune_upload_tombstones(
                 (datetime.now(UTC) - timedelta(days=30)).isoformat(timespec="seconds")
             )
