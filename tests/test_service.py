@@ -67,6 +67,7 @@ from scisvc.translation_quality import (
     source_was_echoed,
 )
 from scisvc.worker import (
+    _page_text_searchable,
     _unchanged_english_run,
     restore_source_links,
 )
@@ -1297,6 +1298,53 @@ def test_source_echo_detector_rejects_chinese_prefix_plus_unchanged_academic_tex
     assert error.value.code == "MODEL_OUTPUT_INVALID"
 
 
+def test_author_lines_with_superscript_markers_and_bare_name_sequences_are_preserved():
+    attention_authors = (
+        "Ashish Vaswani∗ Noam Shazeer∗ Niki Parmar∗ Jakob Uszkiewicz∗ "
+        "Llion Jones∗ Aidan N. Gomez∗ Łukasz Kaiser∗ Illia Polosukhin∗"
+    )
+    bert_authors = "Jacob Devlin Ming-Wei Chang Kenton Lee Kristina Toutanova"
+    assert is_author_line(attention_authors)
+    assert is_author_line(bert_authors)
+    assert _preserve_source_content(attention_authors, "plain text")
+    assert _preserve_source_content(bert_authors, "plain text")
+    assert not _should_translate(bert_authors, "plain text")
+    # A title-case heading is not an author line and must be translated.
+    assert not is_author_line("Model Architecture")
+    assert _should_translate("3 Model Architecture", "plain text")
+    assert _should_translate("3.1 Encoder and Decoder Stacks", "plain text")
+    assert _should_translate("Experimental Setup", "plain text")
+    assert _should_translate("Ablation Studies", "plain text")
+
+
+def test_optional_rows_survive_empty_model_output_without_failing_document(monkeypatch):
+    def completion(messages, *, json_mode=False):
+        return ""
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    try:
+        assert translator.do_translate("Google Brain") == "Google Brain"
+        assert translator.do_translate("CIFAR-100 VI") == "CIFAR-100 VI"
+    finally:
+        translator.client.close()
+
+
+def test_searchable_check_samples_han_runs_across_the_page():
+    class FakePage:
+        def search_for(self, text):
+            return [object()] if text == "注意力机制"[:3] else []
+
+    page_text = "词 元 问 题 段 落 " + " ".join(f"标签{index}" for index in range(30))
+    page_text += " 注意力机制使模型能够关注不同位置的信息并完成翻译任务"
+    assert _page_text_searchable(FakePage(), page_text)
+
+    class UnsearchablePage:
+        def search_for(self, text):
+            return []
+
+    assert not _page_text_searchable(UnsearchablePage(), page_text)
+
+
 def test_refusal_detection_is_source_aware_and_author_lines_are_preserved():
     assert _is_refusal("我无法翻译这段内容。", "Please translate this paragraph.")
     assert not _is_refusal(
@@ -2395,6 +2443,12 @@ def test_worker_environment_does_not_inherit_provider_or_cloud_secrets(monkeypat
     assert "OPENAI_API_KEY" not in environment
     assert "AWS_SECRET_ACCESS_KEY" not in environment
     assert environment["PYTHONUTF8"] == "1"
+    from pathlib import Path
+
+    # Workers must resolve the same home (and BabelDOC asset cache) as
+    # the service process that warmed the assets.
+    assert environment["HOME"] == str(Path.home())
+    assert (Path(environment["PYTHONPATH"]) / "scisvc").is_dir()
 
 
 def test_queued_task_can_be_cancelled_and_its_private_files_removed(settings, clients):
