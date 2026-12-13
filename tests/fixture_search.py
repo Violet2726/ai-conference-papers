@@ -998,7 +998,8 @@ def check_paper_notes(browser, url):
     page.keyboard.press("Escape")
     expect(page.locator("#modal")).to_be_hidden()
     assert page.locator(f"#results .card[data-id='{ids[0]}'] .note-mark").count() == 0
-    assert page.evaluate("() => JSON.parse(localStorage.getItem('acp-notes-v1'))") == {}
+    page.wait_for_function(
+        "() => Object.keys(JSON.parse(localStorage.getItem('acp-notes-v1'))).length === 0")
     context.close()
     print("PASS paper notes write, mark, decoupled from search, filter, delete")
 

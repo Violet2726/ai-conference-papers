@@ -348,9 +348,7 @@ export function createTranslation({ store } = {}) {
     return [...new Uint8Array(hash)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
   }
 
-  // Title and abstract carry separate fingerprints: a corrected
-  // abstract must not invalidate a still-accurate title translation.
-  // The combined fingerprint only verifies pre-split cache entries.
+  // Separate title/abstract fingerprints; combined verifies pre-split.
   async function summaryFingerprints(paper) {
     const [title, abstract, legacy] = await Promise.all([
       digest(JSON.stringify([paper.id, "title", paper.title || ""])),
@@ -435,9 +433,7 @@ export function createTranslation({ store } = {}) {
     }
     const valid = summaryValidity(entry, fingerprints);
     if (!valid.title && !valid.abstract) {
-      // Fully stale: prune so it stops counting as 已译, labelling
-      // continuity surfaces, and occupying the 500-paper bound; keep a
-      // session marker so the reader can say why it vanished.
+      // Fully stale: prune (已译 count, labels, bound) + session marker.
       const marker = { paper_id: paper.id, title: "", abstract: "", stale: "both" };
       summaryMemory.set(paper.id, marker);
       sessionOnlyKeys.delete(paper.id);
@@ -539,10 +535,8 @@ export function createTranslation({ store } = {}) {
     });
   }
 
-  // Synchronous snapshot for display surfaces only (history/continue
-  // labels, reading-list 已译 count); search never reads it. Entries
-  // carry their source title (null pre-split) so callers holding the
-  // current title can refuse a label whose source was corrected.
+  // Display-only snapshot (labels, 已译 count); sourceTitle lets
+  // callers refuse labels whose source title was corrected.
   function summaryTranslations() {
     const byId = new Map();
     for (const item of [...(readSummaryCache()?.items || []), ...summaryMemory.values()]) {

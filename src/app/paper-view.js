@@ -277,6 +277,7 @@ function toggleReaderFocus() {
 // first, so a judgment written in the reader is never lost to
 // navigation or to closing the tab inside the debounce window.
 let pendingNote = null;
+let noteFlushInFlight = null;
 let noteTimer = null;
 // Cross-tab note state for the rendered paper: `base` is the text last
 // known to be stored, `conflict` the different version another tab
@@ -310,6 +311,11 @@ function enterNoteConflict(remote) {
   noteTimer = null;
   paintNoteConflict();
 }
+function paintNoteCards(id, text) {
+  for (const card of $$(".card").filter((element) => element.dataset.id === id)) {
+    paintNote(card, text);
+  }
+}
 function flushNote(leaving = false) {
   clearTimeout(noteTimer);
   noteTimer = null;
@@ -326,7 +332,12 @@ function flushNote(leaving = false) {
   const { id, text } = pendingNote;
   pendingNote = null;
   const base = noteBase;
+  // Paint now; closing must not wait on the async write to unmark.
+  paintNoteCards(id, text);
+  const flight = { id, text, base };
+  noteFlushInFlight = flight;
   Promise.resolve(setNote?.(id, text, base)).then((result) => {
+    if (noteFlushInFlight === flight) noteFlushInFlight = null;
     if (result?.conflict) {
       // Another tab saved first; keep the draft and let the researcher
       // choose instead of overwriting silently — in the editor if this
@@ -337,13 +348,12 @@ function flushNote(leaving = false) {
       } else {
         noteDrafts.set(id, { text, base, conflict: result.current ?? "" });
       }
+      paintNoteCards(id, getNote?.(id));
       return;
     }
+    if (result?.saved === false) paintNoteCards(id, getNote?.(id));
     if (readerRenderedPaper?.id !== id) return;
     noteBase = text;
-    for (const card of $$(".card").filter((element) => element.dataset.id === id)) {
-      paintNote(card, text);
-    }
     const status = noteStatusElement();
     if (status && !pendingNote) {
       status.textContent = text.trim()
@@ -358,6 +368,12 @@ function flushNote(leaving = false) {
 window.addEventListener("pagehide", () => {
   clearTimeout(noteTimer);
   noteTimer = null;
+  // Sync-write any outstanding flush/draft; CAS base guards conflicts.
+  if (noteFlushInFlight) {
+    const { id, text, base } = noteFlushInFlight;
+    noteFlushInFlight = null;
+    setNoteSync?.(id, text, base);
+  }
   if (!pendingNote || noteConflict !== null) return;
   const { id, text } = pendingNote;
   pendingNote = null;
@@ -886,10 +902,8 @@ document.addEventListener("acp:read-changed", () => {
 });
 document.addEventListener("acp:notes-changed", (event) => {
   const { paperId } = event.detail || {};
-  for (const card of $$(".card")) {
-    if (paperId && card.dataset.id !== paperId) continue;
-    paintNote(card, getNote?.(card.dataset.id));
-  }
+  if (paperId) paintNoteCards(paperId, getNote?.(paperId));
+  else for (const card of $$(".card")) paintNote(card, getNote?.(card.dataset.id));
   // paperId set means this tab's own write; only a remote change
   // (paperId null, from a storage event) syncs the open editor.
   if (paperId || !readerRenderedPaper) return;

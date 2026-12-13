@@ -203,8 +203,7 @@ function setListNotedOnly(on) {
   renderReadingList();
   if (on) announce(`只看有笔记：显示 ${fmt(visiblePapers().length)} 篇，共 ${fmt(readingList.size)} 篇。`);
 }
-// 已译 counts papers whose cached Chinese title still matches the
-// paper's current title — the same validity the card mark paints.
+// 已译 counts only titles still matching the paper's current title.
 const translatedIds = () => {
   const byId = new Map((getSummaryTranslations?.() || []).map((entry) => [entry.id, entry]));
   return new Set([...readingList.values()]
