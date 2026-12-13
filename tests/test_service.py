@@ -27,6 +27,7 @@ from scisvc import catalog as catalog_module
 from scisvc.app import create_app
 from scisvc.babeldoc_adapter import (
     BoundedOpenAITranslator,
+    _drop_literal_marker_duplicates,
     _expected_numeric_tokens,
     _is_bibliographic_reference,
     _paragraph_input,
@@ -1120,6 +1121,26 @@ def test_provider_request_budgets_record_unknown_and_partial_usage():
     with pytest.raises(ServiceError) as error:
         budget.begin([{"role": "user", "content": "This must not be sent."}])
     assert error.value.code == "MODEL_BUDGET_EXCEEDED"
+
+
+def test_literal_duplicate_beside_marker_is_dropped_not_repaired():
+    markers = {"⟪SVC1⟫": "ResNet-50", "⟪SVC2⟫": "4"}
+    # The marker restores the exact original; a literal copy glued to
+    # it is duplication that used to fail the identifier gate and
+    # burn repair requests on dense paragraphs (CLIP generalization).
+    assert _drop_literal_marker_duplicates("使用 ResNet-50⟪SVC1⟫ 模型", markers) == (
+        "使用 ⟪SVC1⟫ 模型"
+    )
+    assert _drop_literal_marker_duplicates("使用⟪SVC1⟫ ResNet-50 模型", markers) == (
+        "使用⟪SVC1⟫ 模型"
+    )
+    assert _drop_literal_marker_duplicates("第⟪SVC2⟫4 页", markers) == "第⟪SVC2⟫ 页"
+    # A non-adjacent literal is not touched: validation still sees it.
+    distant = "ResNet-50 与⟪SVC1⟫ 相距较远"
+    assert _drop_literal_marker_duplicates(distant, markers) == distant
+    # Tagged originals are layout, never stripped as literals.
+    tagged = {"⟪SVC3⟫": "<style>ResNet-50</style>"}
+    assert _drop_literal_marker_duplicates("⟪SVC3⟫ResNet-50", tagged) == "⟪SVC3⟫ResNet-50"
 
 
 def test_output_cap_right_sizes_short_requests_and_respects_ceiling():

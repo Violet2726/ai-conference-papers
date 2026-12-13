@@ -292,6 +292,26 @@ def _split_pieces(protected_source: str) -> list[str]:
     return pieces
 
 
+def _drop_literal_marker_duplicates(candidate: str, markers: dict[str, str]) -> str:
+    """Remove a protected value the model wrote literally beside its marker.
+
+    The marker already restores the exact original, so a literal copy
+    glued to it ("ResNet-50⟪…⟫" or "⟪…⟫4") is pure duplication: left
+    in place it fails the identifier/numeric gate, and a repair request
+    on a dense paragraph often repeats it. Only an exact copy of the
+    marker's own original, immediately adjacent to that marker, is
+    removed; every other literal stays and still faces validation.
+    """
+    for marker, original in markers.items():
+        plain = original.strip()
+        if not plain or "<" in plain or marker not in candidate:
+            continue
+        escaped = re.escape(plain)
+        candidate = re.sub(rf"(?<![A-Za-z0-9_]){escaped}(?=\s*{re.escape(marker)})", "", candidate)
+        candidate = re.sub(rf"(?<={re.escape(marker)})\s*{escaped}(?![A-Za-z0-9_])", "", candidate)
+    return candidate
+
+
 def _space_glued_markers(candidate: str, protected_source: str, markers: dict[str, str]) -> str:
     """Restore source separation the model dropped around a marker.
 
@@ -2026,6 +2046,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
     def _restore_model_text(
         self, candidate: str, source_request: str, markers: dict[str, str]
     ) -> tuple[str, str]:
+        candidate = _drop_literal_marker_duplicates(candidate, markers)
         candidate = _space_glued_markers(candidate, source_request, markers)
         try:
             return restore(candidate, markers), candidate
