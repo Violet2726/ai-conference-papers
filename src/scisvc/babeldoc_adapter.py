@@ -1327,16 +1327,6 @@ def inspect_translation_tracking(
                                         "failed_error_code": error.code,
                                         "failed_error_detail": str(error),
                                         "failed_details": error.details,
-                                        "failed_source_excerpt": (
-                                            source[:240]
-                                            if label in _TITLE_LABELS or label == "fallback_line"
-                                            else None
-                                        ),
-                                        "failed_output_excerpt": (
-                                            checked_output[:240]
-                                            if label in _TITLE_LABELS or label == "fallback_line"
-                                            else None
-                                        ),
                                         "failed_source_characters": len(source),
                                         "failed_output_characters": len(checked_output),
                                         "cross_page_duplicate_outputs_reused": (
@@ -1876,10 +1866,6 @@ class BoundedOpenAITranslator(OpenAITranslator):
                         "stage": "paragraph_repair_failed",
                         "error_code": repair_error.code,
                         "error_details": repair_error.details,
-                        # The restored candidate excerpt is what makes a
-                        # deterministic gate failure diagnosable offline
-                        # instead of guessable only from token counts.
-                        "candidate_excerpt": translated[:1200],
                         "source_characters": len(source),
                         "marker_count": len(markers),
                         "layout_label": layout_label or "unknown",

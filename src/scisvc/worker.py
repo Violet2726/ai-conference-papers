@@ -811,10 +811,13 @@ async def run(payload: dict) -> int:
             time.perf_counter() - tracking_validation_started, 3
         )
         if tracking_error:
-            tracking_metrics["final_pdf_translation_text_excerpts"] = {
-                "monolingual": [text[:4000] for text in (output_text_by_page or [])],
+            # Metrics persist with the job record and are returned by
+            # the API; they carry structure (pages, counts, codes),
+            # never paper or translation text.
+            tracking_metrics["final_pdf_translation_characters"] = {
+                "monolingual": [len(text) for text in (output_text_by_page or [])],
                 "bilingual_translation_region": [
-                    text[:4000] for text in (bilingual_translation_text_by_page or [])
+                    len(text) for text in (bilingual_translation_text_by_page or [])
                 ],
             }
             return failed(tracking_error, metrics=tracking_metrics)
@@ -864,7 +867,7 @@ async def run(payload: dict) -> int:
     untranslated_english_runs = []
     for kind, output_pages in final_text_blocks.items():
         for local_index, output_blocks in enumerate(output_pages):
-            unchanged_words, unchanged_excerpt = _unchanged_english_run(
+            unchanged_words, _unchanged_excerpt = _unchanged_english_run(
                 source_text_blocks_by_page[local_index],
                 output_blocks,
                 retained_texts=getattr(translator, "retained_source_texts", ()),
@@ -876,7 +879,6 @@ async def run(payload: dict) -> int:
                         "output_page": local_index + 1,
                         "source_page": source_page_indexes[local_index] + 1,
                         "unchanged_source_words": unchanged_words,
-                        "unchanged_excerpt": unchanged_excerpt,
                     }
                 )
     if untranslated_english_runs:

@@ -2315,8 +2315,9 @@ def test_tracking_fails_when_a_readable_paragraph_is_missing_or_untranslated(tmp
     (work_dir / "translate_tracking.json").write_text(json.dumps(record), encoding="utf-8")
     metrics, _flags, error = inspect_translation_tracking(work_dir, required=True, expected_pages=1)
     assert error == "TRANSLATION_COVERAGE_FAILED"
-    assert metrics["failed_source_excerpt"] is None
-    assert metrics["failed_output_excerpt"] is None
+    # Metrics persist with the job record: structure only, never
+    # source or translation text excerpts.
+    assert not any("excerpt" in key for key in metrics)
     assert "failed_tracker_diagnostics" not in metrics
 
 
