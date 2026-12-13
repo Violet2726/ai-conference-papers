@@ -1138,9 +1138,27 @@ def test_literal_duplicate_beside_marker_is_dropped_not_repaired():
     # A non-adjacent literal is not touched: validation still sees it.
     distant = "ResNet-50 与⟪SVC1⟫ 相距较远"
     assert _drop_literal_marker_duplicates(distant, markers) == distant
+    # Parenthesised copies beside the marker are duplication too.
+    assert _drop_literal_marker_duplicates("训练⟪SVC1⟫（ResNet-50）模型", markers) == (
+        "训练⟪SVC1⟫模型"
+    )
+    assert _drop_literal_marker_duplicates("训练 ResNet-50（⟪SVC1⟫）模型", markers) == (
+        "训练 ⟪SVC1⟫模型"
+    )
     # Tagged originals are layout, never stripped as literals.
     tagged = {"⟪SVC3⟫": "<style>ResNet-50</style>"}
     assert _drop_literal_marker_duplicates("⟪SVC3⟫ResNet-50", tagged) == "⟪SVC3⟫ResNet-50"
+
+
+def test_hyphen_split_identifier_matches_faithful_rendering():
+    # PDF line breaks split identifiers in the source ("Kinet- ics700");
+    # the faithful "Kinet-ics700" is the same identifier, not an invention.
+    _validate_preserved_numbers(
+        "On Kinet- ics700, CLIP wins by 14.5%.",
+        "在 Kinet-ics700 上，CLIP 以 14.5% 胜出。",
+    )
+    with pytest.raises(ServiceError):
+        _validate_preserved_numbers("On Kinetics700.", "在 Kinetics701 上。")
 
 
 def test_output_cap_right_sizes_short_requests_and_respects_ceiling():

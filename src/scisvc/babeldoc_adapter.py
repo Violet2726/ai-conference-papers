@@ -307,8 +307,23 @@ def _drop_literal_marker_duplicates(candidate: str, markers: dict[str, str]) -> 
         if not plain or "<" in plain or marker not in candidate:
             continue
         escaped = re.escape(plain)
-        candidate = re.sub(rf"(?<![A-Za-z0-9_]){escaped}(?=\s*{re.escape(marker)})", "", candidate)
-        candidate = re.sub(rf"(?<={re.escape(marker)})\s*{escaped}(?![A-Za-z0-9_])", "", candidate)
+        # The copy may sit in parentheses or after punctuation next to
+        # the marker ("⟪…⟫（ResNet-50）"); only separator characters
+        # may intervene, never other content.
+        # Parenthesised copies first, so no unbalanced bracket remains.
+        candidate = candidate.replace(f"{marker}（{plain}）", marker)
+        candidate = candidate.replace(f"{marker}({plain})", marker)
+        candidate = candidate.replace(f"{plain}（{marker}）", marker)
+        candidate = candidate.replace(f"{plain}({marker})", marker)
+        separator = r"[\s（()）:：,，;；]{0,3}"
+        candidate = re.sub(
+            rf"(?<![A-Za-z0-9_]){escaped}(?={separator}{re.escape(marker)})", "", candidate
+        )
+        candidate = re.sub(
+            rf"(?<={re.escape(marker)}){separator}{escaped}(?![A-Za-z0-9_])",
+            "",
+            candidate,
+        )
     return candidate
 
 

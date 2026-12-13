@@ -579,14 +579,21 @@ def _validate_preserved_numbers(source: str, translated: str) -> None:
             ),
         }
         raise error
+
     # A final period after a numbered section such as J.4. is sentence
-    # punctuation, not part of the identifier itself.
-    source_identifiers = Counter(
-        identifier.rstrip(".") for identifier in _IDENTIFIER_WITH_DIGIT.findall(source_text)
-    )
-    translated_identifiers = Counter(
-        identifier.rstrip(".") for identifier in _IDENTIFIER_WITH_DIGIT.findall(translated_text)
-    )
+    # punctuation, not part of the identifier itself. PDF line breaks
+    # also split identifiers ("Kinet- ics700" in the source, faithfully
+    # rendered "Kinet-ics700"), so hyphenation is typography, not
+    # identity: join hyphen-space splits and compare hyphen-free.
+    def identifiers(text: str) -> Counter:
+        joined = re.sub(r"(?<=[A-Za-z])-\s+(?=[A-Za-z])", "", text)
+        return Counter(
+            identifier.rstrip(".").replace("-", "")
+            for identifier in _IDENTIFIER_WITH_DIGIT.findall(joined)
+        )
+
+    source_identifiers = identifiers(source_text)
+    translated_identifiers = identifiers(translated_text)
     if source_identifiers != translated_identifiers:
         error = ServiceError(
             "PROTECTED_CONTENT_MISMATCH",
