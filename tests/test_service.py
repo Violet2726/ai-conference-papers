@@ -1193,8 +1193,8 @@ def test_declared_reasoning_effort_is_task_adaptive_for_any_model_name():
         )
         assert [request["reasoning_effort"] for request in model.requests] == [
             "medium",
-            "medium",
-            "medium",
+            "low",
+            "low",
             "medium",
             "medium",
             "medium",

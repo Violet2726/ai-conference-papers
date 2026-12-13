@@ -531,20 +531,23 @@ class ModelGateway:
                 "max_completion_tokens": self.budget.output_limit,
             }
             if self.provider.supports_reasoning_effort:
+                # Full-paragraph translation keeps medium effort. Term
+                # extraction (deterministically validated downstream) and
+                # short title fragments measured completion tokens well
+                # above prompt tokens at medium on a full paper, so they
+                # run at low; marker repair is mechanical, also low.
                 options["reasoning_effort"] = (
                     "medium"
                     if request_kind
                     in {
                         "title_abstract",
-                        "title_fragment",
-                        "term_extraction",
                         "paragraph_batch",
                         "paragraph_fallback",
                         "paragraph_repair",
                         "paragraph_sentence_repair",
                     }
                     else "low"
-                    if request_kind == "marker_repair"
+                    if request_kind in {"marker_repair", "term_extraction", "title_fragment"}
                     else "none"
                 )
             if json_mode:
