@@ -84,11 +84,12 @@ check("exclusion disclosure names the field",
 check("OR with field qualifiers",
   score(flow, "title:diffusion OR title:flow"), 6);
 
-// Notes respect fields.
-check("note: searches only the note",
-  scorePaper(diffusion, parseSearchQuery("note:weak"), "weak eval"), 4);
-check("title: is not satisfied by the note",
-  scorePaper(diffusion, parseSearchQuery("title:weak"), "weak eval"), -1);
+// Personal notes are not a search field: "note:" is an unknown
+// qualifier and stays plain terms, like "venue:" above.
+check("note: is not a search field",
+  parseSearchQuery("note:weak").map((part) => part.text), ["note", "weak"]);
+check("title: matches only the title",
+  scorePaper(diffusion, parseSearchQuery("title:weak")), -1);
 
 // Highlighting respects fields.
 check("author: does not highlight in the abstract",

@@ -264,8 +264,9 @@ function toggleReaderFocus() {
 // write has not fired yet; the timer covers the tab closing while the
 // reader is still open.
 // Note autosave: typing schedules a write; switching papers, closing
-// the reader, or leaving the field flushes it first, so a judgment
-// written in the reader is never lost to navigation.
+// the reader, leaving the field, or the page going away flushes it
+// first, so a judgment written in the reader is never lost to
+// navigation or to closing the tab inside the debounce window.
 let pendingNote = null;
 let noteTimer = null;
 function flushNote() {
@@ -281,10 +282,11 @@ function flushNote() {
   const status = $("[data-note-status]", $("#modal-body"));
   if (status && readerRenderedPaper?.id === id) {
     status.textContent = text.trim()
-      ? (saved === false ? "笔记未能保存，请重试" : "已保存到本机 · 可在检索与阅读清单中按笔记找到这篇论文")
-      : "笔记只保存在当前浏览器，可在检索与阅读清单中按笔记找到这篇论文";
+      ? (saved === false ? "笔记未能保存，请重试" : "已保存到本机 · 可在阅读清单中按笔记找到这篇论文")
+      : "笔记只保存在当前浏览器，可在阅读清单中按笔记找到这篇论文";
   }
 }
+window.addEventListener("pagehide", flushNote);
 let lastReaderScrollTop = 0;
 let readerPositionTimer = null;
 function saveReaderPosition() {
@@ -632,8 +634,8 @@ function renderReader({ paper, position, length, previous, next, related }, { fo
   noteText.value = noteDraft ?? getNote?.(paper.id) ?? "";
   const paintNoteStatus = (saved) => {
     noteStatus.textContent = noteText.value.trim()
-      ? (saved ? "已保存到本机 · 可在检索与阅读清单中按笔记找到这篇论文" : "笔记保存在当前浏览器")
-      : "笔记只保存在当前浏览器，可在检索与阅读清单中按笔记找到这篇论文";
+      ? (saved ? "已保存到本机 · 可在阅读清单中按笔记找到这篇论文" : "笔记保存在当前浏览器")
+      : "笔记只保存在当前浏览器，可在阅读清单中按笔记找到这篇论文";
   };
   paintNoteStatus(false);
   noteText.addEventListener("input", () => {

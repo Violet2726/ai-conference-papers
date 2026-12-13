@@ -10,7 +10,7 @@ export function createSearch({
   catalog, corpus, filters, filterKeys, sortOptions, queryField,
   getView, setView, getPreview, setPreview, stateUrl, syncUrl, takeFilters,
   syncFilterControls, updateFilter, clearFilters, store, renderCard, isCorpusInstanceFailed,
-  closeResultsMenu, renderLoadState, updateCatalogView, applyFacetCounts, openPaper, getSummaryTranslations, getNotes, getLibrary,
+  closeResultsMenu, renderLoadState, updateCatalogView, applyFacetCounts, openPaper, getSummaryTranslations, getNotedIds, getLibrary,
 }) {
   const { keys, readArray, writeArray } = store;
   let pendingRecent = "";
@@ -20,14 +20,12 @@ export function createSearch({
   // moment of the search it belongs to. Reading a paper afterwards must
   // not retroactively change that search's results, its reader
   // neighbours, or its export count.
-  function corpusFilters(filters, readIds = loadReadIds(), notes = null) {
+  function corpusFilters(filters, readIds = loadReadIds(), notedIds = null) {
     const attached = { ...filters };
     if (filters.unread) attached.readIds = [...readIds];
-    // Notes ride along when they can change the answer: the noted-only
-    // filter, or any query whose words might be the researcher's own.
-    if (filters.noted || filters.q) {
-      attached.notes = notes ?? getNotes?.() ?? [];
-    }
+    // Only the noted-only filter needs note state, and only the ids:
+    // note text never enters ordinary search matching or ranking.
+    if (filters.noted) attached.notedIds = notedIds ?? getNotedIds?.() ?? [];
     return attached;
   }
   let notesStale = false;
@@ -50,7 +48,7 @@ async function runLatestSearch() {
   while (pendingPage) {
     const { capture, resolve, reject } = pendingPage;
     pendingPage = null;
-    try { resolve(await corpus("search", { ...capture, filters: corpusFilters(capture.filters, capture.readIds, capture.notes) })); }
+    try { resolve(await corpus("search", { ...capture, filters: corpusFilters(capture.filters, capture.readIds, capture.notedIds) })); }
     catch (error) { reject(error); }
   }
   requestingPage = false;
@@ -142,17 +140,17 @@ function prepareSearchCapture() {
   const priorSearch = successfulSearch || staleSearch;
   const sameSearch = priorSearch && JSON.stringify([filters, keys]) === JSON.stringify([priorSearch.filters, priorSearch.keys]);
   const readIds = state.unread ? [...(sameSearch ? priorSearch.readIds || [] : loadReadIds())] : [];
-  const notes = state.noted || state.q
-    ? (sameSearch && !notesStale ? priorSearch.notes || [] : getNotes?.() || [])
+  const notedIds = state.noted
+    ? (sameSearch && !notesStale ? priorSearch.notedIds || [] : getNotedIds?.() || [])
     : null;
   notesStale = false;
-  const capture = { filters, readIds, notes, keys, scopeKeys, page: state.page, per: state.per };
+  const capture = { filters, readIds, notedIds, keys, scopeKeys, page: state.page, per: state.per };
   const changed = !successfulSearch || JSON.stringify([capture.filters, capture.keys, capture.scopeKeys, capture.page, capture.per]) !== JSON.stringify([successfulSearch.filters, successfulSearch.keys, successfulSearch.scopeKeys, successfulSearch.page, successfulSearch.per]);
   if (changed) {
     const prior = staleSearch || successfulSearch;
     const sameView = prior && JSON.stringify([capture.filters, capture.page, capture.per]) === JSON.stringify([prior.filters, prior.page, prior.per]);
     const expandedRange = sameView && prior.keys.length < capture.keys.length && prior.keys.every((key) => capture.keys.includes(key));
-    if (expandedRange) staleSearch = { filters: prior.filters, readIds: prior.readIds || [], notes: prior.notes || null, keys: prior.keys, scopeKeys: prior.scopeKeys, page: prior.page, per: prior.per };
+    if (expandedRange) staleSearch = { filters: prior.filters, readIds: prior.readIds || [], notedIds: prior.notedIds || null, keys: prior.keys, scopeKeys: prior.scopeKeys, page: prior.page, per: prior.per };
     else staleSearch = null;
     successfulSearch = null;
     if (staleSearch) {

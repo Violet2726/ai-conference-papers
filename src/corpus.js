@@ -80,13 +80,15 @@ const EXPANSIONS_BY_LENGTH = [...EXPANSION_STEMS.entries()]
   .sort((a, b) => b[1].length - a[1].length);
 
 // Fields a query term can be restricted to with "field:" — the same
-// fields unqualified search covers, plus the researcher's own notes.
+// bibliographic fields unqualified search covers. Personal notes are
+// not a search field: ordinary search is over the original metadata
+// only, and a note never changes matching or ranking.
 // "title:diffusion" used to search for the words "title" and "diffusion"
 // and return nothing; "diffusion OR flow" required the word "or" and
 // returned a small intersection instead of the union. Both are syntax
 // researchers bring from every other scholarly search box, so both are
 // honoured here rather than silently inverted.
-const QUERY_FIELDS = new Set(["title", "abstract", "topic", "author", "note"]);
+const QUERY_FIELDS = new Set(["title", "abstract", "topic", "author"]);
 
 export function parseSearchQuery(query) {
   const parts = [];
@@ -383,7 +385,7 @@ function partScores(record, parts) {
     for (let i = 0; i < parts.length; i++) {
       const part = parts[i];
       // A field-qualified part ("title:diffusion") matches only there;
-      // "author:" and "note:" parts match no bibliographic field at all.
+      // an "author:" part matches no bibliographic field at all.
       if (part.field && part.field !== SEARCH_FIELDS[field]) continue;
       // A synonym part matches a field by its acronym, or by every
       // expansion word appearing in that same field — scattered across
@@ -433,30 +435,14 @@ function combineScores(scores, parts) {
   return satisfied ? total : -1;
 }
 
-// Paper search covers the original metadata only. A personal note is the
-// one local text that joins it: the researcher's own words for a paper
-// find it again. Cached translations are reading content and never enter
-// matching, filtering, counts, or ranking.
-export const NOTE_WEIGHT = 4;
-export function scorePaper(record, parts, noteText = "") {
-  const scores = partScores(record, parts);
-  // A personal note is searchable in both languages: the researcher's own
-  // words for a paper ("与 κ 框架相关", "weak eval") find it again even when
-  // neither the English record nor a translation contains them. Substring
-  // matching because notes mix CJK and English
-  // freely; weighted below a title match, above a topic match.
-  if (noteText) {
-    const note = String(noteText).normalize("NFKC").toLowerCase();
-    for (let i = 0; i < parts.length; i++) {
-      const part = parts[i];
-      // Only unqualified and "note:" parts search the note; a
-      // "title:diffusion" part must not be satisfied by the note text.
-      if (part.field && part.field !== "note") continue;
-      const texts = part.phrase ? [part.words.join(" "), part.words.join("")] : [part.text];
-      if (texts.some((text) => text && note.includes(text))) scores[i] += NOTE_WEIGHT;
-    }
-  }
-  return combineScores(scores, parts);
+// Paper search covers the original metadata only. Personal notes and
+// cached translations are reading content: neither enters matching,
+// filtering by text, counts, or ranking. Notes are found again through
+// the reading list (its own filter matches note text) and the
+// noted-only filter, which is an explicit collection filter, not a
+// relevance signal.
+export function scorePaper(record, parts) {
+  return combineScores(partScores(record, parts), parts);
 }
 
 // The key title A–Z sorts by: the title's own words, in order. Sorting by
@@ -594,10 +580,11 @@ export function createCorpus() {
     // identifier lookup bypasses it — asking for that paper by ID, DOI or
     // link must find it even when it has been read.
     const read = filters.unread && Array.isArray(filters.readIds) ? new Set(filters.readIds) : null;
-    // Personal notes are the same kind of local state again: ids with
-    // their text, for the noted-only filter and note-text matching.
-    const notes = Array.isArray(filters.notes)
-      ? new Map(filters.notes.filter((item) => item && typeof item.id === "string").map((item) => [item.id, item.text || ""]))
+    // The noted-only filter is the one place notes touch search: the
+    // ids that have a note, frozen with the capture like the read set.
+    // Note text itself never travels to the corpus.
+    const noted = filters.noted && Array.isArray(filters.notedIds)
+      ? new Set(filters.notedIds.filter((id) => typeof id === "string"))
       : null;
     const scope = keys ? new Set(keys) : null;
     const rows = [];
@@ -618,10 +605,8 @@ export function createCorpus() {
         && record.authorTokens.some((tokens) => authorTokens.every((token) => tokens.includes(token))))) continue;
       if (identity && !matchesIdentifier(paper, identity)) continue;
       if (read && !identity && read.has(paper.id)) continue;
-      if (filters.noted && !identity && !notes?.has(paper.id)) continue;
-      const score = identity ? 1000000 : parts.length
-        ? scorePaper(record, parts, notes?.get(paper.id) || "")
-        : 0;
+      if (filters.noted && !identity && !noted?.has(paper.id)) continue;
+      const score = identity ? 1000000 : parts.length ? scorePaper(record, parts) : 0;
       if (score < 0) continue;
       for (const field of FACET_KEYS) {
         if (failed && failed !== field) continue;
@@ -676,14 +661,8 @@ export function createCorpus() {
     vocabularyCache = { signature, maps };
     return maps;
   }
-  function partMatchesAny(part, records, notes) {
-    if (records.some((record) => partScores(record, [part])[0] > 0)) return true;
-    if (!notes || (part.field && part.field !== "note")) return false;
-    const texts = part.phrase ? [part.words.join(" "), part.words.join("")] : [part.text];
-    return notes.some((item) => {
-      const note = String(item?.text || "").normalize("NFKC").toLowerCase();
-      return texts.some((text) => text && note.includes(text));
-    });
+  function partMatchesAny(part, records) {
+    return records.some((record) => partScores(record, [part])[0] > 0);
   }
   // Offers instead of a dead end, each verified under current filters.
   function zeroRecovery(filters, keys) {
@@ -694,8 +673,7 @@ export function createCorpus() {
     const scope = keys ? new Set(keys) : null;
     const records = [...papers.values()].filter((record) => !scope || scope.has(record.key));
     if (!records.length) return null;
-    const dead = positive.filter((part) =>
-      !partMatchesAny(part, records, Array.isArray(filters.notes) ? filters.notes : null));
+    const dead = positive.filter((part) => !partMatchesAny(part, records));
     const offers = [];
     const verify = (kind, query, extra = {}) => {
       if (offers.length >= 2) return;
@@ -704,7 +682,7 @@ export function createCorpus() {
       if (count > 0) offers.push({ kind, query, count, ...extra });
     };
     if (dead.length && dead.length <= 3) {
-      // Correct dead terms; prefixes/expansions/notes are exact intent.
+      // Correct dead terms; prefixes and expansions are exact intent.
       const maps = vocabulary(records, keys);
       const corrections = [];
       let correctable = true;
@@ -716,7 +694,7 @@ export function createCorpus() {
       };
       const corrected = parts.map((part) => {
         if (!dead.includes(part)) return part;
-        if (part.field === "note" || part.prefix || part.expansion) { correctable = false; return part; }
+        if (part.prefix || part.expansion) { correctable = false; return part; }
         if (part.phrase) {
           const words = part.words.map((word) =>
             maps.has(stemSearchWord(word), part.field === "author") ? word : fix(word, part));

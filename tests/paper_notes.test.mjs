@@ -1,14 +1,15 @@
 // Regression tests for personal paper notes (src/app/notes.js and wiring).
 // Run: node tests/paper_notes.test.mjs (from the repo root; no browser)
 // Contract: a note is authored content kept per paper on this device —
-// bounded, never silently dropped, malformed storage preserved — and it
-// surfaces in the reader editor, on cards, and in the reading list.
+// never auto-evicted, malformed storage preserved — and it surfaces in
+// the reader editor, on cards, and in the reading list. It never enters
+// ordinary search matching or ranking.
 import { strict as assert } from "node:assert";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
-import { NOTE_LIMIT, NOTE_TEXT_LIMIT, parseNotes, updateNotes } from "../src/app/notes.js";
-import { NOTE_WEIGHT, SEARCH_FIELDS, parseSearchQuery, scorePaper, searchTokens, stemSearchWord } from "../src/corpus.js";
+import { NOTE_TEXT_LIMIT, parseNotes, updateNotes } from "../src/app/notes.js";
+import { SEARCH_FIELDS, parseSearchQuery, scorePaper, searchTokens, stemSearchWord } from "../src/corpus.js";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const read = (...parts) => readFileSync(join(root, ...parts), "utf8");
@@ -32,27 +33,28 @@ check("parse distinguishes empty, malformed, and blank entries", true);
 
 // update: set, replace, delete by blanking, cap text.
 let result = updateNotes("", "p1", "与 κ 框架相关", 100);
-assert.deepEqual(parseNotes(result.text), { p1: { text: "与 κ 框架相关", updated: 100 } });
-result = updateNotes(result.text, "p1", "改判", 200);
-assert.deepEqual(parseNotes(result.text), { p1: { text: "改判", updated: 200 } });
-result = updateNotes(result.text, "p1", "   ", 300);
-assert.deepEqual(parseNotes(result.text), {});
+assert.deepEqual(parseNotes(result), { p1: { text: "与 κ 框架相关", updated: 100 } });
+result = updateNotes(result, "p1", "改判", 200);
+assert.deepEqual(parseNotes(result), { p1: { text: "改判", updated: 200 } });
+result = updateNotes(result, "p1", "   ", 300);
+assert.deepEqual(parseNotes(result), {});
 result = updateNotes("", "p1", "x".repeat(NOTE_TEXT_LIMIT + 50), 1);
-assert.equal(parseNotes(result.text).p1.text.length, NOTE_TEXT_LIMIT);
+assert.equal(parseNotes(result).p1.text.length, NOTE_TEXT_LIMIT);
 check("update sets, replaces, deletes on blank, caps length", true);
 
 // malformed storage is never overwritten.
-assert.equal(updateNotes("{broken", "p1", "note").text, null);
+assert.equal(updateNotes("{broken", "p1", "note"), null);
 check("malformed storage preserved", true);
 
-// eviction: least recently edited first, and reported to the caller.
+// no auto-eviction: authored content is never dropped to make room,
+// however many notes accumulate.
 const many = {};
-for (let i = 0; i < NOTE_LIMIT; i++) many[`p${i}`] = { text: `n${i}`, updated: i };
-result = updateNotes(JSON.stringify(many), "new", "fresh", NOTE_LIMIT + 1);
-assert.deepEqual(result.evicted, ["p0"]);
-assert.equal(Object.keys(parseNotes(result.text)).length, NOTE_LIMIT);
-assert.ok(parseNotes(result.text).new);
-check("eviction drops least recently edited and reports it", true);
+for (let i = 0; i < 1500; i++) many[`p${i}`] = { text: `n${i}`, updated: i };
+result = updateNotes(JSON.stringify(many), "new", "fresh", 2000);
+assert.equal(Object.keys(parseNotes(result)).length, 1501);
+assert.equal(parseNotes(result).p0.text, "n0");
+assert.ok(parseNotes(result).new);
+check("notes are never auto-evicted", true);
 
 // Wiring: reader editor, card mark, list filter, settings clear.
 const paperView = read("src", "app", "paper-view.js");
@@ -69,8 +71,8 @@ check("reading list offers 只看有笔记 and matches note text",
 check("settings can clear all notes",
   indexHtml.includes('id="settings-clear-notes"') && app.includes("notes.clear()"));
 
-// Search: note text matches in both languages at NOTE_WEIGHT; a query
-// word only in the note finds the paper, mixed queries need both sides.
+// Search decoupling: a word that exists only in a note must not find
+// or rank the paper, and "note:" is not a search field.
 function recordFor({ title = "", abstract = "", topic = "", authors = [] }) {
   const values = { title, abstract, topic };
   const fields = SEARCH_FIELDS.map((field) => searchTokens(values[field]).map((token) => token.text));
@@ -79,18 +81,19 @@ function recordFor({ title = "", abstract = "", topic = "", authors = [] }) {
     authorTokens, authorStems: new Set(authorTokens.flat().map(stemSearchWord)) };
 }
 const record = recordFor({ title: "Frequency-Aware Error Correction", abstract: "We study diffusion sampling." });
-const note = "与错误一致性 κ 相关，weak eval 待查";
-assert.equal(scorePaper(record, parseSearchQuery("错误一致性"), note), NOTE_WEIGHT);
-assert.equal(scorePaper(record, parseSearchQuery("weak"), note), NOTE_WEIGHT);
-assert.equal(scorePaper(record, parseSearchQuery("错误一致性 diffusion"), note), NOTE_WEIGHT + 1);
-assert.equal(scorePaper(record, parseSearchQuery("错误一致性 quokka"), note), -1);
-assert.equal(scorePaper(record, parseSearchQuery("错误一致性"), ""), -1);
-check("note text is searchable in Chinese and English", true);
+assert.equal(scorePaper(record, parseSearchQuery("错误一致性")), -1);
+assert.equal(scorePaper(record, parseSearchQuery("weak")), -1);
+assert.equal(scorePaper(record, parseSearchQuery("diffusion -weak")), 1);
+assert.deepEqual(parseSearchQuery("note:weak").map((part) => part.text), ["note", "weak"]);
+check("note text never enters ordinary search", true);
 
 const search = read("src", "app", "search.js");
 const corpus = read("src", "corpus.js");
 const exporter = read("src", "app", "export.js");
 const comparison = read("src", "app", "comparison.js");
+check("search receives noted ids only, never note text",
+  search.includes("getNotedIds") && !search.includes("attached.notes") &&
+  corpus.includes("filters.notedIds") && !corpus.includes("NOTE_WEIGHT"));
 check("noted-only filter travels in state and URL",
   indexHtml.includes('id="f-noted"') && search.includes("clean.noted") &&
   corpus.includes("filters.noted") && read("src", "app", "navigation.js").includes('"noted"'));

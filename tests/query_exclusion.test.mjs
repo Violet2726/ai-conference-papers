@@ -54,8 +54,8 @@ check("hyphen inside a word is not an operator",
   parseSearchQuery("state-of-the-art").every((part) => !part.exclude), true);
 check("excluded hyphenated term is one phrase, not common words",
   score(recordFor({ title: "Diffusion of the People" }), "diffusion -state-of-the-art"), 6);
-check("excluded term vetoes through the note",
-  scorePaper(diffusion, parseSearchQuery("diffusion -weak"), "weak eval"), -1);
+check("excluded term in a note does not veto (notes are not search input)",
+  scorePaper(diffusion, parseSearchQuery("diffusion -weak")), 6);
 check("disclosure lists exclusions", queryExclusions('diffusion -survey -"image generation"'),
   ["survey", '"image generation"']);
 check("excluded acronym is not disclosed as expansion", queryExpansions("diffusion -LLM"), []);

@@ -968,11 +968,14 @@ def check_paper_notes(browser, url):
     assert "错误一致性" in card.locator(".card-note").inner_text()
     stored = page.evaluate("() => JSON.parse(localStorage.getItem('acp-notes-v1'))")
     assert stored[ids[0]]["text"] == "与错误一致性相关，weak eval", stored
-    # The note text itself is searchable, in Chinese and English.
+    # Note text is not ordinary-search input: a word that exists only
+    # in the note finds nothing, in Chinese or English.
     page.locator("#top-search").fill("错误一致性")
     page.keyboard.press("Enter")
-    page.wait_for_function("() => lastPage.total === 1")
-    assert page.locator("#results .card").first.get_attribute("data-id") == ids[0]
+    page.wait_for_function("() => lastPage.total === 0")
+    page.locator("#top-search").fill("weak")
+    page.keyboard.press("Enter")
+    page.wait_for_function("() => lastPage.q === 'weak' && lastPage.total === 0")
     # Noted-only narrows an empty query to the noted paper and rides the URL.
     page.locator("#top-search").fill("")
     page.keyboard.press("Enter")
@@ -992,7 +995,7 @@ def check_paper_notes(browser, url):
     assert page.locator(f"#results .card[data-id='{ids[0]}'] .note-mark").count() == 0
     assert page.evaluate("() => JSON.parse(localStorage.getItem('acp-notes-v1'))") == {}
     context.close()
-    print("PASS paper notes write, mark, search, filter, delete")
+    print("PASS paper notes write, mark, decoupled from search, filter, delete")
 
 def check_acronym_expansion(browser, url):
     context = fixture_context(browser, viewport={"width": 1280, "height": 900})

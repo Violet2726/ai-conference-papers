@@ -4,12 +4,13 @@
 // a cached translation: it shows on cards, filters the reading list,
 // matches search, and rides in note/data exports — never in citations.
 //
-// Stored as one JSON object, paper id -> { text, updated }. Bounded like
-// the other local collections: at most NOTE_LIMIT papers (least recently
-// edited evicted first — but eviction is announced, never silent, because
-// a note is authored content, not a cache) and NOTE_TEXT_LIMIT characters
-// per note (the editor enforces it with maxlength).
-export const NOTE_LIMIT = 1000;
+// Stored as one JSON object, paper id -> { text, updated }. A note is
+// the researcher's own authored content, so it is never auto-evicted:
+// there is no paper-count cap and no silent or announced removal. The
+// only bound is NOTE_TEXT_LIMIT characters per note (the editor
+// enforces it with maxlength); if browser storage itself fills up, the
+// write fails honestly and the editor says so instead of dropping an
+// older note to make room.
 export const NOTE_TEXT_LIMIT = 4000;
 
 export function parseNotes(text) {
@@ -30,20 +31,16 @@ export function parseNotes(text) {
   return notes;
 }
 
-// Pure update over the stored string. Returns { text, evicted } where
-// text is the new stored string (null when the existing value is
-// malformed and must be preserved untouched), evicted lists paper ids
-// dropped to stay within NOTE_LIMIT.
+// Pure update over the stored string. Returns the new stored string,
+// or null when the existing value is malformed and must be preserved
+// untouched. Every other note is kept exactly as it was.
 export function updateNotes(text, id, noteText, now = Date.now()) {
   const notes = parseNotes(text);
-  if (notes === null) return { text: null, evicted: [] };
+  if (notes === null) return null;
   delete notes[id];
   const trimmed = String(noteText ?? "").slice(0, NOTE_TEXT_LIMIT);
   if (trimmed.trim()) notes[id] = { text: trimmed, updated: now };
-  const ids = Object.keys(notes);
-  const evicted = ids.slice(0, Math.max(0, ids.length - NOTE_LIMIT));
-  for (const stale of evicted) delete notes[stale];
-  return { text: JSON.stringify(notes), evicted };
+  return JSON.stringify(notes);
 }
 
 export function createNotes({ store, announce }) {
@@ -61,16 +58,18 @@ export function createNotes({ store, announce }) {
   const get = (id) => load()[id]?.text || "";
   const has = (id) => !!load()[id];
   const count = () => Object.keys(load()).length;
-  // The snapshot that travels with a search capture, like the read-id set:
-  // [{ id, text }] so the corpus can filter and match without storage.
+  // [{ id, text }] for the reading list's own note filter and exports.
+  // Ordinary search receives ids() only, for the noted-only filter:
+  // note text is not search input.
   const snapshot = () => Object.entries(load()).map(([id, entry]) => ({ id, text: entry.text }));
+  const ids = () => Object.keys(load());
 
   function changed(paperId) {
     document.dispatchEvent(new CustomEvent("acp:notes-changed", { detail: { paperId } }));
   }
 
   function set(id, noteText) {
-    const { text, evicted } = updateNotes(store.get(keys.notes), id, noteText);
+    const text = updateNotes(store.get(keys.notes), id, noteText);
     if (text === null) {
       announce("本机笔记数据格式异常，已保留原始数据，本次笔记未保存。", "error");
       return false;
@@ -78,9 +77,6 @@ export function createNotes({ store, announce }) {
     const saved = store.set(keys.notes, text);
     cache = null;
     cacheRaw = undefined;
-    if (evicted.length) {
-      announce(`笔记已达上限（${NOTE_LIMIT} 篇），最早编辑的 ${evicted.length} 篇笔记已被移除。`, "error");
-    }
     changed(id);
     return saved;
   }
@@ -104,5 +100,5 @@ export function createNotes({ store, announce }) {
     changed(null);
   });
 
-  return Object.freeze({ get, has, count, snapshot, set, clear });
+  return Object.freeze({ get, has, count, snapshot, ids, set, clear });
 }
