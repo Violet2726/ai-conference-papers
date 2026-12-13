@@ -153,6 +153,57 @@ def _terminal_formula_prose_source(source: str) -> str | None:
     return prefix if re.search(r"[A-Za-z]{2,}", prefix) else None
 
 
+_SENTENCE_BOUNDARY = re.compile(r"(?<=[.!?])\s+(?=[A-Z⟪\"“'(])")
+_SENTENCE_ABBREVIATIONS = frozenset(
+    {"al", "approx", "cf", "dr", "eq", "fig", "figs", "i.e", "e.g", "no", "sec", "tab", "vs"}
+)
+_MAX_SENTENCE_PIECES = 12
+
+
+def _split_sentences(protected_source: str) -> list[str]:
+    """Split a protected paragraph into sentence pieces for decomposition repair.
+
+    Protected values are already markers, so decimals and citations cannot
+    create false boundaries. Known abbreviations are rejoined, short
+    fragments merge into their neighbour, and the piece count is bounded so
+    one paragraph can never fan out into unbounded model requests.
+    """
+    raw = [piece.strip() for piece in _SENTENCE_BOUNDARY.split(protected_source.strip())]
+    raw = [piece for piece in raw if piece]
+    merged: list[str] = []
+    for piece in raw:
+        previous_word = ""
+        if merged:
+            words = re.findall(r"[A-Za-z]+(?:\.[A-Za-z]+)?", merged[-1])
+            previous_word = words[-1].casefold() if words else ""
+        if merged and (
+            previous_word in _SENTENCE_ABBREVIATIONS or len(re.findall(r"[A-Za-z]{2,}", piece)) < 2
+        ):
+            merged[-1] = f"{merged[-1]} {piece}"
+        else:
+            merged.append(piece)
+    if len(merged) > _MAX_SENTENCE_PIECES:
+        merged = merged[: _MAX_SENTENCE_PIECES - 1] + [" ".join(merged[_MAX_SENTENCE_PIECES - 1 :])]
+    if len(merged) < 2 or any(len(re.findall(r"[A-Za-z]{2,}", piece)) < 2 for piece in merged):
+        return []
+    return merged
+
+
+def _expected_numeric_tokens(markers: dict[str, str]) -> list[str]:
+    """Numeric values hidden behind markers, for repair prompts.
+
+    The model only sees markers, so a repair can invent or transpose a
+    value (for example 1.5 becoming 5.1) without ever seeing the source
+    numbers. Listing them makes the deterministic numeric check
+    satisfiable; style-tag ids are layout, not content, and are excluded.
+    """
+    tokens: list[str] = []
+    for original in markers.values():
+        visible = re.sub(r"<[^>]*>", " ", original)
+        tokens.extend(_NUMBER.findall(visible))
+    return tokens
+
+
 def _tracker_error_category(message: str) -> str:
     if "protected" in message or "placeholder" in message:
         return "protected_content"
@@ -1237,6 +1288,14 @@ class BoundedOpenAITranslator(OpenAITranslator):
         self.budget = budget
         self._title_fragment_cache: dict[str, str] = {}
         self.repeated_running_headers: set[str] = set()
+        # Structural repair diagnostics (sizes, counts, error codes only --
+        # never paper text) so a coverage failure remains diagnosable after
+        # the task workspace is cleaned up.
+        self.repair_diagnostics: list[dict[str, object]] = []
+
+    def _record_repair_diagnostic(self, entry: dict[str, object]) -> None:
+        if len(self.repair_diagnostics) < 20:
+            self.repair_diagnostics.append(entry)
 
     def translate(self, text, ignore_cache=False, rate_limit_params=None):
         """Route BabelDOC's ordinary callbacks through the same request gate."""
@@ -1333,14 +1392,172 @@ class BoundedOpenAITranslator(OpenAITranslator):
             translated = ""
 
         if not translated:
-            repaired = self._repair_translation(protected_source, candidate, markers)
-            translated = restore(repaired, markers).strip()
+            try:
+                repaired = self._repair_translation(protected_source, candidate, markers)
+                # The repair candidate is model output like any other: route
+                # it through marker repair instead of failing the paragraph
+                # when the model drops or duplicates a protected marker.
+                translated, _repaired_candidate = self._restore_model_text(
+                    repaired, protected_source, markers
+                )
+                translated = translated.strip()
+                _validate_paragraph(
+                    source,
+                    translated,
+                    layout_label=layout_label,
+                    minimum_han_source=minimum_han_source,
+                )
+            except ServiceError as repair_error:
+                if repair_error.code not in {
+                    "MODEL_OUTPUT_INVALID",
+                    "MODEL_OUTPUT_INCOMPLETE",
+                    "MODEL_LANGUAGE_MISMATCH",
+                    "PROTECTED_CONTENT_MISMATCH",
+                }:
+                    raise
+                # A whole-paragraph repair can fail deterministically on a
+                # dense paragraph (many protected values in one request)
+                # while each sentence translates cleanly on its own. One
+                # bounded decomposition pass is the final stage; it is not
+                # a retry loop, and any sentence failure re-raises the
+                # original repair error so the paragraph still fails closed.
+                self._record_repair_diagnostic(
+                    {
+                        "stage": "paragraph_repair_failed",
+                        "error_code": repair_error.code,
+                        "error_details": repair_error.details,
+                        "source_characters": len(source),
+                        "marker_count": len(markers),
+                        "layout_label": layout_label or "unknown",
+                    }
+                )
+                translated = self._translate_by_sentence(
+                    source,
+                    protected_source,
+                    markers,
+                    layout_label=layout_label,
+                    minimum_han_source=minimum_han_source,
+                )
+                if translated is None:
+                    raise repair_error from None
+                self._record_repair_diagnostic(
+                    {
+                        "stage": "sentence_decomposition_succeeded",
+                        "source_characters": len(source),
+                        "marker_count": len(markers),
+                    }
+                )
+        return translated
+
+    def _translate_by_sentence(
+        self,
+        source: str,
+        protected_source: str,
+        markers: dict[str, str],
+        *,
+        layout_label: str = "",
+        minimum_han_source: str | None = None,
+    ) -> str | None:
+        pieces = _split_sentences(protected_source)
+        if len(pieces) < 2:
+            self._record_repair_diagnostic(
+                {
+                    "stage": "sentence_decomposition_unavailable",
+                    "source_characters": len(source),
+                    "piece_count": len(pieces),
+                }
+            )
+            return None
+        translated_pieces: list[str] = []
+        for piece_index, piece in enumerate(pieces):
+            piece_markers = {
+                marker: original for marker, original in markers.items() if marker in piece
+            }
+            response = self._completion(
+                [
+                    {
+                        "role": "system",
+                        "content": _system_with_paper_boundary(
+                            f"Translate academic writing faithfully from {self.lang_in} "
+                            f"to {self.lang_out}. " + ACADEMIC_TRANSLATION_PROMPT + " "
+                            "Translate only this one sentence of a longer paragraph. "
+                            "Preserve every supplied marker exactly once. Return a JSON "
+                            'object with one string field named "translation".'
+                        ),
+                    },
+                    {
+                        "role": "user",
+                        "content": json.dumps(
+                            {
+                                "protected_source": piece,
+                                "expected_markers": list(piece_markers),
+                                "expected_numeric_tokens": _expected_numeric_tokens(piece_markers),
+                            },
+                            ensure_ascii=False,
+                        ),
+                    },
+                ],
+                json_mode=True,
+                request_kind="paragraph_sentence_repair",
+            )
+            parsed = _json_value(response)
+            if (
+                not isinstance(parsed, dict)
+                or set(parsed) != {"translation"}
+                or not isinstance(parsed["translation"], str)
+            ):
+                self._record_repair_diagnostic(
+                    {
+                        "stage": "sentence_structure_invalid",
+                        "piece_index": piece_index,
+                        "piece_count": len(pieces),
+                        "piece_characters": len(piece),
+                    }
+                )
+                return None
+            try:
+                piece_translation, _piece_candidate = self._restore_model_text(
+                    parsed["translation"], piece, piece_markers
+                )
+                piece_translation = piece_translation.strip()
+                _validate_paragraph(
+                    restore(piece, piece_markers),
+                    piece_translation,
+                    layout_label=layout_label,
+                )
+            except ServiceError as piece_error:
+                self._record_repair_diagnostic(
+                    {
+                        "stage": "sentence_piece_failed",
+                        "error_code": piece_error.code,
+                        "error_details": piece_error.details,
+                        "piece_index": piece_index,
+                        "piece_count": len(pieces),
+                        "piece_characters": len(piece),
+                        "piece_marker_count": len(piece_markers),
+                        "piece_output_characters": len(parsed["translation"]),
+                    }
+                )
+                return None
+            translated_pieces.append(piece_translation)
+        translated = "".join(translated_pieces).strip()
+        try:
             _validate_paragraph(
                 source,
                 translated,
                 layout_label=layout_label,
                 minimum_han_source=minimum_han_source,
             )
+        except ServiceError as whole_error:
+            self._record_repair_diagnostic(
+                {
+                    "stage": "sentence_whole_validation_failed",
+                    "error_code": whole_error.code,
+                    "piece_count": len(pieces),
+                    "source_characters": len(source),
+                }
+            )
+            return None
         return translated
 
     def _protect_engine_input(self, value: str) -> tuple[str, dict[str, str]]:
@@ -1474,12 +1691,15 @@ class BoundedOpenAITranslator(OpenAITranslator):
             "exactly once, and return a JSON object with one string field named "
             '"translation". If the candidate is empty, translate the complete '
             "protected source from scratch; never return an empty string or skip "
-            "content."
+            "content. The restored translation must contain exactly the numeric "
+            "values in expected_numeric_tokens, each the same number of times; "
+            "do not invent, drop, or transpose digits."
         )
         request = {
             "protected_source": source_request,
             "candidate": candidate,
             "expected_markers": list(expected_markers),
+            "expected_numeric_tokens": _expected_numeric_tokens(expected_markers),
         }
         response = self._completion(
             [

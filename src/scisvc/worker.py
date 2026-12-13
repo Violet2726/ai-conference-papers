@@ -564,6 +564,8 @@ async def run(payload: dict) -> int:
         return failed(classify_engine_error(exc), type(exc).__name__)
     finally:
         if translator is not None:
+            if translator.repair_diagnostics:
+                phase_metrics["paragraph_repair_diagnostics"] = translator.repair_diagnostics
             translator.client.close()
 
     if result is None:

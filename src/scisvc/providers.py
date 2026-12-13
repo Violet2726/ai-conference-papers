@@ -541,6 +541,7 @@ class ModelGateway:
                         "paragraph_batch",
                         "paragraph_fallback",
                         "paragraph_repair",
+                        "paragraph_sentence_repair",
                     }
                     else "low"
                     if request_kind == "marker_repair"

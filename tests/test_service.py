@@ -1704,6 +1704,109 @@ def test_empty_batch_paragraph_is_repaired_from_the_complete_source(monkeypatch)
     ]
 
 
+def test_failed_paragraph_repair_falls_back_to_sentence_decomposition(monkeypatch):
+    source = (
+        "The method improves accuracy to 86.7% on the benchmark. "
+        "It also reduces the error by 4.6 points under the same budget."
+    )
+    prompt = "Role block.\n\n## Structure Rules\nKeep IDs.\n## Here is the input:\n\n" + json.dumps(
+        [{"id": 0, "input": source, "layout_label": "plain text"}]
+    )
+    sentence_calls = []
+
+    def completion(messages, *, json_mode=False):
+        if not json_mode:
+            rows = _paragraph_input(messages[-1]["content"])[1]
+            return json.dumps([{"id": rows[0]["id"], "output": ""}], ensure_ascii=False)
+        if "only this one sentence" not in messages[0]["content"]:
+            return json.dumps({"translation": ""}, ensure_ascii=False)
+        request = json.loads(messages[-1]["content"])
+        sentence_calls.append(request["protected_source"])
+        markers = request["expected_markers"]
+        if "improves accuracy" in request["protected_source"]:
+            return json.dumps(
+                {"translation": f"该方法将基准准确率提升至 {markers[0]}。"},
+                ensure_ascii=False,
+            )
+        return json.dumps(
+            {"translation": f"在相同预算下，它还将误差降低了 {markers[0]} 个百分点。"},
+            ensure_ascii=False,
+        )
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    try:
+        result = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
+    finally:
+        translator.client.close()
+    assert len(sentence_calls) == 2
+    assert result == [
+        {
+            "id": 0,
+            "output": (
+                "该方法将基准准确率提升至 86.7%。在相同预算下，它还将误差降低了 4.6 个百分点。"
+            ),
+        }
+    ]
+
+
+def test_paragraph_repair_missing_marker_uses_marker_repair(monkeypatch):
+    source = "Accuracy reaches 86.7% and the error falls to 4.6 points."
+    prompt = "Role block.\n\n## Structure Rules\nKeep IDs.\n## Here is the input:\n\n" + json.dumps(
+        [{"id": 0, "input": source, "layout_label": "plain text"}]
+    )
+
+    def completion(messages, *, json_mode=False):
+        if not json_mode:
+            rows = _paragraph_input(messages[-1]["content"])[1]
+            return json.dumps([{"id": rows[0]["id"], "output": ""}], ensure_ascii=False)
+        if "Repair protected markers only" in messages[0]["content"]:
+            request = json.loads(messages[-1]["content"])
+            first, second = request["expected_markers"]
+            return json.dumps(
+                {"output": f"准确率达到 {first}，误差降至 {second} 个百分点。"},
+                ensure_ascii=False,
+            )
+        request = json.loads(messages[-1]["content"])
+        first = request["expected_markers"][0]
+        return json.dumps(
+            {"translation": f"准确率达到 {first}，误差降至个百分点。"},
+            ensure_ascii=False,
+        )
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    try:
+        result = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
+    finally:
+        translator.client.close()
+    assert result == [{"id": 0, "output": "准确率达到 86.7%，误差降至 4.6 个百分点。"}]
+    assert translator.repair_diagnostics == []
+
+
+def test_single_sentence_repair_failure_still_fails_closed(monkeypatch):
+    source = "We find strong evidence that the method does not establish causality."
+    prompt = "Role block.\n\n## Structure Rules\nKeep IDs.\n## Here is the input:\n\n" + json.dumps(
+        [{"id": 0, "input": source, "layout_label": "plain text"}]
+    )
+    sentence_calls = []
+
+    def completion(messages, *, json_mode=False):
+        if not json_mode:
+            rows = _paragraph_input(messages[-1]["content"])[1]
+            return json.dumps([{"id": rows[0]["id"], "output": ""}], ensure_ascii=False)
+        if "only this one sentence" in messages[0]["content"]:
+            sentence_calls.append(messages)
+        return json.dumps({"translation": ""}, ensure_ascii=False)
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    try:
+        with pytest.raises(ServiceError) as raised:
+            translator.do_llm_translate(prompt, {"request_json_mode": True})
+    finally:
+        translator.client.close()
+    assert raised.value.code == "MODEL_OUTPUT_INCOMPLETE"
+    assert sentence_calls == []
+
+
 @pytest.mark.parametrize(
     "output",
     [
