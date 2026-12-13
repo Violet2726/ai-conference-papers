@@ -377,6 +377,14 @@ def check_compare_abstract_collapsed(browser, url):
     assert expanded["toggles"][0] == {"text": "收起", "expanded": "true"}, expanded
     assert expanded["rowH"] > 400, expanded
     assert page.evaluate("document.activeElement.classList.contains('compare-abstract-toggle')")
+    # Both layouts live in the DOM at once: the mobile article must carry
+    # the same expanded state, or resizing across the breakpoint
+    # resurrects a stale collapsed abstract the store says is expanded.
+    mobile = page.evaluate("""() => ({
+      expanded: document.querySelector('.compare-mobile-abstract-text').classList.contains('expanded'),
+      toggle: document.querySelector('.compare-mobile-abstract-toggle').getAttribute('aria-expanded'),
+    })""")
+    assert mobile == {"expanded": True, "toggle": "true"}, mobile
 
     # The expanded state survives close/reopen (shared store, read at render).
     page.keyboard.press("Escape")

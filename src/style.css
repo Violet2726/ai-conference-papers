@@ -758,7 +758,15 @@ summary::-webkit-details-marker { display: none; }
 #compare-same-note { margin: 0 var(--s5) var(--s2); font-size: var(--sm); }
 .compare-shared { margin: 0 var(--s5) var(--s2); padding: var(--s2) var(--s3); border-radius: var(--r-sm); background: var(--field); color: var(--secondary); font-size: var(--sm); }
 .comparison-scroll { max-height: min(65dvh, calc(var(--viewport-height) - 11rem)); padding-bottom: var(--s2); }
-.compare-table { --attr: 7rem; --paper-col: clamp(15rem, 28vw, 23rem); min-width: calc(var(--attr) + var(--columns) * var(--paper-col)); width: 100%; table-layout: fixed; border-spacing: 0; }
+/* The column floor is the narrowest readable paper column, not a target
+   width: table-layout fixed divides the dialog width equally above it.
+   At the old clamp(15rem, 28vw, 23rem) floor, four and five papers
+   overflowed the 84rem dialog at every viewport and only three columns
+   were ever visible — the comparison hid the papers being compared.
+   7rem + 5 × 15rem = 82rem fits the dialog, so five papers sit side by
+   side on a desktop; narrower windows scroll with the attribute column
+   pinned, as before. */
+.compare-table { --attr: 7rem; --paper-col: 15rem; min-width: calc(var(--attr) + var(--columns) * var(--paper-col)); width: 100%; table-layout: fixed; border-spacing: 0; }
 .compare-table :is(th, td) { padding: var(--s3); text-align: start; border-block-end: 1px solid var(--line); vertical-align: top; overflow-wrap: anywhere; }
 .compare-table tr > * + * { border-inline-start: 1px solid var(--line); }
 .compare-table thead th { position: sticky; top: 0; z-index: 2; background: var(--overlay); box-shadow: 0 1px var(--line); }

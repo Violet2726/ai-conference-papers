@@ -404,6 +404,40 @@ export function ris(p) {
   return lines.join("\n");
 }
 
+// The first sentence of an abstract, for the comparison export's 摘要首句
+// row. A naive split on ". " truncates at abbreviations — real abstracts
+// open with "(e.g., videos, …)" and "Smith et al. show …", and the row
+// then presents a fragment as the paper's first sentence. Abbreviations,
+// dotted acronyms (U.S.), initials, decimals and closing quotes are not
+// sentence ends; a lowercase continuation is not a new sentence either.
+const SENTENCE_ABBREVIATIONS = new Set([
+  "al", "approx", "cf", "dr", "eq", "fig", "figs", "ie", "eg", "etc",
+  "jan", "feb", "mar", "apr", "jun", "jul", "aug", "sep", "sept", "oct",
+  "nov", "dec", "no", "nos", "prof", "sec", "secs", "tab", "vs",
+]);
+export function firstSentence(text) {
+  const value = String(text ?? "").trim();
+  for (let index = 0; index < value.length; index++) {
+    const mark = value[index];
+    if (!".!?".includes(mark)) continue;
+    if (mark === "." && value[index + 1] === ".") continue; // ellipsis: judge its last dot
+    let end = index + 1;
+    while (end < value.length && "\"'”’)]}`".includes(value[end])) end++;
+    if (end >= value.length) return value;
+    if (!/\s/.test(value[end])) continue;
+    const next = value.slice(end).match(/^\s+(\S)/)?.[1] || "";
+    if (!next) return value.slice(0, end);
+    if (mark === ".") {
+      const word = (value.slice(0, index).match(/([A-Za-z]+(?:\.[A-Za-z]+)*)$/)?.[1] || "").toLowerCase();
+      if (SENTENCE_ABBREVIATIONS.has(word.replace(/\./g, "")) || word.includes(".")) continue;
+      if (/^[A-Z]$/.test(value[index - 1] || "")) continue; // an initial: "J. Smith"
+      if (/[a-z]/.test(next)) continue; // lowercase continuation, not a new sentence
+    }
+    return value.slice(0, end);
+  }
+  return value;
+}
+
 // Provenance header for export files: a citation list is only reproducible
 // when the file itself says when it was exported, from which query, against
 // which index version, and how many papers it holds. Each format uses its

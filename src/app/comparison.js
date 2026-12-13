@@ -1,6 +1,6 @@
 import { csvCell, download } from "./export.js";
 import { $, $$, announce, dialogOrigins, enableLocalScroll, icon, openDialog, plainClick } from "./ui.js";
-import { escapeHTML as esc, cleanLatex, renderRichText } from "../paper-format.js";
+import { escapeHTML as esc, cleanLatex, firstSentence, renderRichText } from "../paper-format.js";
 import { externalLink, sourceLinks, displayCategoryValue } from "./paper-sources.js";
 
 const FIELDS = Object.freeze([
@@ -175,33 +175,27 @@ export function createComparison({ getView, onChange, openReader, getSummaryTran
     };
     // Abstract toggles update in place (same pattern as the card toggle):
     // no full re-render, so scroll position and focus survive the click.
-    for (const button of $$(".compare-abstract-toggle", region)) button.onclick = () => {
+    // Both layouts are in the DOM at once (CSS picks one), so a toggle
+    // paints the desktop cell and the mobile article together — resizing
+    // across the breakpoint must not resurrect the other layout's stale
+    // collapsed state while the shared store says expanded.
+    for (const button of $$(".compare-abstract-toggle, .compare-mobile-abstract-toggle", region)) button.onclick = () => {
       const paper = selected.get(button.dataset.paperId);
       if (!paper?.abstract) return;
-      const nowOpen = button.getAttribute("aria-expanded") !== "true";
-      const content = button.closest("td").querySelector(".compare-abstract");
-      content.classList.toggle("expanded", nowOpen);
-      content.innerHTML = abstractBlocks(paper, nowOpen);
-      // Re-evaluate on both expand and collapse: a formula that was a Tab
-      // stop while expanded loses it again once the abstract is clipped.
-      enableLocalScroll(content);
-      button.setAttribute("aria-expanded", String(nowOpen));
-      button.innerHTML = (nowOpen ? "收起" : "展开全文") + icon("down", true);
+      const nowOpen = !expandedAbstracts.has(paper.id);
       if (nowOpen) expandedAbstracts.add(paper.id);
       else expandedAbstracts.delete(paper.id);
-    };
-    for (const button of $$(".compare-mobile-abstract-toggle", region)) button.onclick = () => {
-      const paper = selected.get(button.dataset.paperId);
-      if (!paper?.abstract) return;
-      const nowOpen = button.getAttribute("aria-expanded") !== "true";
-      const content = button.closest(".compare-mobile-abstract").querySelector(".compare-mobile-abstract-text");
-      content.classList.toggle("expanded", nowOpen);
-      content.innerHTML = abstractBlocks(paper, nowOpen);
-      enableLocalScroll(content);
-      button.setAttribute("aria-expanded", String(nowOpen));
-      button.innerHTML = (nowOpen ? "收起" : "展开全文") + icon("down", true);
-      if (nowOpen) expandedAbstracts.add(paper.id);
-      else expandedAbstracts.delete(paper.id);
+      for (const content of $$(`.compare-abstract[data-paper-id="${CSS.escape(paper.id)}"], .compare-mobile-abstract-text[data-paper-id="${CSS.escape(paper.id)}"]`, region)) {
+        content.classList.toggle("expanded", nowOpen);
+        content.innerHTML = abstractBlocks(paper, nowOpen);
+        // Re-evaluate on both expand and collapse: a formula that was a Tab
+        // stop while expanded loses it again once the abstract is clipped.
+        enableLocalScroll(content);
+      }
+      for (const toggle of $$(`.compare-abstract-toggle[data-paper-id="${CSS.escape(paper.id)}"], .compare-mobile-abstract-toggle[data-paper-id="${CSS.escape(paper.id)}"]`, region)) {
+        toggle.setAttribute("aria-expanded", String(nowOpen));
+        toggle.innerHTML = (nowOpen ? "收起" : "展开全文") + icon("down", true);
+      }
     };
   }
 
@@ -245,8 +239,8 @@ export function createComparison({ getView, onChange, openReader, getSummaryTran
     if (papers.some((paper) => resolved.get(paper.id)?.title)) {
       rows.push(["中文标题", ...papers.map((paper) => resolved.get(paper.id)?.title || "")]);
     }
-    for (const [label, field] of FIELDS) rows.push([label, ...papers.map((paper) => values(paper, field))]);
-    rows.push(["摘要首句", ...papers.map((paper) => (paper.abstract || "").split(/(?<=[.!?])\s/)[0])]);
+    for (const [label, field] of FIELDS) rows.push([label, ...papers.map((paper) => displayCategoryValue(values(paper, field)))]);
+    rows.push(["摘要首句", ...papers.map((paper) => firstSentence(paper.abstract))]);
     if (papers.some((paper) => resolved.get(paper.id)?.abstract)) {
       rows.push(["中文摘要", ...papers.map((paper) => resolved.get(paper.id)?.abstract || "")]);
     }

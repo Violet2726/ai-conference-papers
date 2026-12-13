@@ -393,6 +393,13 @@ export function createTranslation({ store } = {}) {
     return entry;
   }
 
+  // Cached translations are paid-for reading content, bounded like the
+  // reading list they annotate (500 papers): the old cap of 80 silently
+  // evicted the oldest translation once a researcher translated an 81st
+  // paper, and the paper quietly lost its 已译 state until re-translated
+  // at full cost. Eviction past the bound is announced, never silent —
+  // the same rule personal notes follow.
+  const SUMMARY_TRANSLATION_LIMIT = 500;
   function saveSummaryTranslation(paper, sourceDigest, result) {
     const entry = {
       paper_id: paper.id,
@@ -406,12 +413,19 @@ export function createTranslation({ store } = {}) {
     };
     summaryMemory.set(`${paper.id}:${sourceDigest}`, entry);
     const cache = readSummaryCache();
-    if (!cache || !store) return { ...entry, persisted: false };
+    if (!cache || !store) return { ...entry, persisted: false, evicted: 0 };
     cache.items = cache.items.filter((item) => item.paper_id !== paper.id);
     cache.items.unshift(entry);
-    cache.items = cache.items.slice(0, 80);
+    const evicted = cache.items.splice(SUMMARY_TRANSLATION_LIMIT);
+    // An evicted translation must leave the in-memory copy too, or this
+    // session keeps painting 已译 for a paper the next session has lost.
+    for (const item of evicted) {
+      for (const key of [...summaryMemory.keys()]) {
+        if (key.startsWith(item.paper_id + ":")) summaryMemory.delete(key);
+      }
+    }
     const persisted = store.set(store.keys.translationSummaries, JSON.stringify(cache));
-    return { ...entry, persisted };
+    return { ...entry, persisted, evicted: persisted ? evicted.length : 0 };
   }
 
   // Synchronous snapshot of every cached title/abstract translation, for
@@ -1060,7 +1074,7 @@ export function createTranslation({ store } = {}) {
         summaryState(
           paper,
           entry.persisted
-            ? `译文已保存到本机。${entry.review_note}`
+            ? `译文已保存到本机。${entry.evicted ? `本机译文已达上限，最早的 ${entry.evicted} 篇译文已被移除。` : ""}${entry.review_note}`
             : `译文仅保留在当前页面；本机存储不可用。${entry.review_note}`,
         );
       } catch (error) {

@@ -406,6 +406,16 @@ def check_translation_text_only_service(browser, url):
     context = fixture_context(browser, viewport={"width": 1280, "height": 900})
     route_fixture(context)
     context.route("http://127.0.0.1:8000/**", fulfill)
+    # Seed the summary cache at its 500-paper bound: saving one more
+    # translation must evict the oldest entry and say so, never silently
+    # drop a paid-for translation (the old bound was 80, unannounced).
+    seeded = {"version": 1, "items": [
+        {"paper_id": f"seed-{index}", "source_digest": "a" * 64,
+         "title": f"种子译文 {index}", "abstract": "种子摘要",
+         "created_at": "2026-01-01T00:00:00.000Z"} for index in range(500)]}
+    context.add_init_script(
+        "localStorage.setItem('acp-translation-summaries-v1', "
+        + json.dumps(json.dumps(seeded)) + ");")
     page = context.new_page()
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
@@ -443,6 +453,10 @@ def check_translation_text_only_service(browser, url):
     expect(page.locator("#reader-abstract-translation-text")).to_contain_text("译后摘要")
     expect(page.locator("#paper-title-translation")).to_contain_text("译后标题")
     assert ("POST", "/v1/translations/text") in seen, seen
+    expect(page.locator("[data-summary-status]")).to_contain_text("最早的 1 篇译文已被移除")
+    cache_ids = page.evaluate(
+        "() => JSON.parse(localStorage.getItem('acp-translation-summaries-v1')).items.map(i => i.paper_id)")
+    assert len(cache_ids) == 500 and "seed-499" not in cache_ids and "seed-0" in cache_ids, cache_ids[:3]
 
     # The translation leads the abstract: Chinese by default, the switch
     # reaches the original and the stacked 对照， and the choice persists.
