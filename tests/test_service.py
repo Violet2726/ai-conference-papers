@@ -1597,6 +1597,52 @@ def test_batched_translation_reorders_protected_values_without_repair(monkeypatc
     assert calls == [False]
 
 
+def test_marker_contract_reaches_batch_and_repair_prompts(monkeypatch):
+    # BabelDOC's own prompts never explain the adapter's ⟪SVC...⟫ markers.
+    # Without the contract the model guesses, and in repair requests --
+    # where expected numeric values are listed for checking -- it writes
+    # each value literally beside its marker, so restoration doubles every
+    # number (2015 -> 20152015) and dense paragraphs fail deterministically.
+    systems = []
+
+    def completion(messages, *, json_mode=False):
+        systems.append(messages[0]["content"])
+        if "expected_numeric_tokens" in messages[-1]["content"]:
+            request = json.loads(messages[-1]["content"])
+            markers = request["expected_markers"]
+            return json.dumps(
+                {"translation": f"该方法在 {markers[1]} 年达到 {markers[0]}。"},
+                ensure_ascii=False,
+            )
+        rows = _paragraph_input(messages[-1]["content"])[1]
+        markers = re.findall(r"⟪SVC[^⟫]+⟫", rows[0]["input"])
+        return json.dumps(
+            [{"id": 0, "output": f"该方法在 {markers[1]} 年达到 {markers[0]}。"}],
+            ensure_ascii=False,
+        )
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    try:
+        source = "The method reached 95% accuracy in 2015."
+        prompt = (
+            "Role block.\n\n## Structure Rules\nKeep IDs.\n## Here is the input:\n\n"
+            + json.dumps([{"id": 0, "input": source, "layout_label": "plain text"}])
+        )
+        translated = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
+        assert translated[0]["output"] == "该方法在 2015 年达到 95%。"
+        protected, markers = protect(source, "a1b2c3")
+        repaired = translator._repair_translation(protected, "", markers)
+        assert "⟪SVC" in repaired
+    finally:
+        translator.client.close()
+
+    assert len(systems) == 2
+    for system in systems:
+        assert "protected-content markers" in system
+        assert "Never write the value a marker represents" in system
+    assert "do not write those values literally" in systems[1]
+
+
 def test_marker_repair_restores_missing_marker_without_rewriting_translation(monkeypatch):
     source_request, markers = protect("The values are 95% and 30%.", "a1b2c3")
     first, second = markers
