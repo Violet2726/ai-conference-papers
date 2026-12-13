@@ -25,6 +25,7 @@ from scisvc.translation_quality import (
     _looks_like_repeated_placeholder,
     _validate_preserved_numbers,
     _validate_rich_tags,
+    _validate_sentence_completeness,
     _validate_translation_field,
     has_readable_prose,
     has_unwanted_translation_prefix,
@@ -1051,6 +1052,8 @@ def _validate_paragraph(
         raise ServiceError(
             "MODEL_OUTPUT_INCOMPLETE", "The translated paragraph appears incomplete.", 422
         )
+    if layout_label not in {"title", "fallback_line"}:
+        _validate_sentence_completeness(source, translated, "paragraph")
 
 
 def _tracking_layout(paragraph: dict, trackers: list[dict]) -> tuple[str, bool]:
@@ -1911,6 +1914,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
             translated = ""
 
         translated = translated.strip()
+        validation_details: dict[str, object] | None = None
         if translated:
             try:
                 _validate_paragraph(
@@ -1926,11 +1930,14 @@ class BoundedOpenAITranslator(OpenAITranslator):
                     "PROTECTED_CONTENT_MISMATCH",
                 }:
                     raise
+                validation_details = error.details
                 translated = ""
 
         if not translated:
             try:
-                repaired = self._repair_translation(protected_source, candidate, markers)
+                repaired = self._repair_translation(
+                    protected_source, candidate, markers, validation_details=validation_details
+                )
                 # The repair candidate is model output like any other: route
                 # it through marker repair instead of failing the paragraph
                 # when the model drops or duplicates a protected marker.
@@ -2237,7 +2244,12 @@ class BoundedOpenAITranslator(OpenAITranslator):
             return restored, parsed["output"]
 
     def _repair_translation(
-        self, source_request: str, candidate: str, expected_markers: dict[str, str]
+        self,
+        source_request: str,
+        candidate: str,
+        expected_markers: dict[str, str],
+        *,
+        validation_details: dict[str, object] | None = None,
     ) -> str:
         # The values behind markers are never listed for the model:
         # handing it the literal values is what taught repair output
@@ -2256,6 +2268,14 @@ class BoundedOpenAITranslator(OpenAITranslator):
             "protected source from scratch; never return an empty string or skip "
             "content. "
             + _MARKER_CONTRACT
+            + (
+                " The candidate omits whole sentences: the source has "
+                f"{validation_details['source_sentences']} prose sentences but the "
+                f"candidate renders only {validation_details['translated_sentences']}. "
+                "Translate every source sentence; do not summarize or merge away claims."
+                if validation_details and "source_sentences" in validation_details
+                else ""
+            )
             + (
                 " The candidate writes the protected values in "
                 "duplicated_literals literally as well as through their markers. "

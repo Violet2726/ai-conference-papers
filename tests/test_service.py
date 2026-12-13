@@ -411,6 +411,64 @@ def test_numeric_check_handles_values_adjacent_to_cjk_and_rejects_added_values()
     }
 
 
+def test_sentence_completeness_rejects_dropped_sentences_and_accepts_merging():
+    source = (
+        "The encoder reads the input sequence and builds contextual representations. "
+        "The decoder then generates the output one token at a time. "
+        "Attention lets every position draw on the whole sequence. "
+        "Training minimizes the cross entropy loss over the vocabulary. "
+        "The resulting model generalizes well to unseen domains."
+    )
+    # Two of five sentences rendered at length: Han volume passes,
+    # but whole claims are missing.
+    with pytest.raises(ServiceError) as error:
+        _validate_paragraph(
+            source,
+            "编码器逐个读取输入序列中的每个标记，并为每个位置构建融合了"
+            "周围上下文信息的稠密向量表示，这些表示随后被送入后续层继续处理。"
+            "解码器则在已经生成的部分输出的基础上，逐个预测并生成下一个"
+            "输出标记，直到产生结束符号为止，整个过程自回归地进行。",
+            required=True,
+        )
+    assert error.value.code == "MODEL_OUTPUT_INCOMPLETE"
+    assert error.value.details == {"source_sentences": 5, "translated_sentences": 2}
+    # Faithful renderings pass: one unit per sentence, semicolon
+    # merging, and a caption-style trailing fragment.
+    _validate_paragraph(
+        source,
+        "编码器读取输入序列并构建上下文表示。解码器随后逐个生成输出标记。"
+        "注意力使每个位置都能利用整个序列。训练最小化词表上的交叉熵损失。"
+        "所得模型能很好地泛化到未见领域。",
+        required=True,
+    )
+    _validate_paragraph(
+        source,
+        "编码器读取输入序列并构建上下文表示；解码器随后逐个生成输出标记。"
+        "注意力使每个位置都能利用整个序列；训练最小化词表上的交叉熵损失。"
+        "所得模型能很好地泛化到未见领域",
+        required=True,
+    )
+    # Abbreviations and decimals must not inflate the source count:
+    # three real sentences rendered as two units stay above the line.
+    abbreviated = (
+        "Smith et al. report a gain of 3.5 points on the dev set. "
+        "The gain holds across seeds, e.g. under different data orders. "
+        "We therefore adopt the method for all remaining experiments."
+    )
+    _validate_paragraph(
+        abbreviated,
+        "Smith 等人报告开发集上提升了 3.5 个百分点，该提升在不同随机种子下保持稳定。"
+        "因此我们将其用于其余全部实验。",
+        required=True,
+    )
+    # Short paragraphs are exempt: two source sentences may merge.
+    _validate_paragraph(
+        "The model is fast. It is also accurate on every benchmark we tried.",
+        "该模型速度很快，在我们尝试的每个基准上也都很准确。",
+        required=True,
+    )
+
+
 def test_glued_decimal_value_is_protected_and_validated_as_a_whole():
     # BabelDOC extraction glues the value to the next word in the real
     # BERT abstract ("(5.1point absolute improvement)"); the integer
