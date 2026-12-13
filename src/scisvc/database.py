@@ -20,7 +20,8 @@ CREATE TABLE IF NOT EXISTS uploads (
     sha256 TEXT NOT NULL,
     bytes INTEGER NOT NULL,
     created_at TEXT NOT NULL,
-    expires_at TEXT NOT NULL
+    expires_at TEXT NOT NULL,
+    used_at TEXT
 );
 CREATE TABLE IF NOT EXISTS jobs (
     id TEXT PRIMARY KEY,
@@ -112,6 +113,9 @@ class Database:
             conn.execute("PRAGMA journal_mode=WAL")
             conn.executescript(SCHEMA)
             conn.executescript(MODEL_RATE_SCHEMA)
+            columns = {row[1] for row in conn.execute("PRAGMA table_info(uploads)")}
+            if "used_at" not in columns:
+                conn.execute("ALTER TABLE uploads ADD COLUMN used_at TEXT")
 
     def finish_abandoned_model_requests(self, owner_id: str) -> None:
         with self.connect() as conn:
@@ -174,6 +178,21 @@ class Database:
                 "DELETE FROM uploads WHERE client_id=? AND id=?", (client_id, upload_id)
             )
         return result.rowcount == 1
+
+    def mark_upload_used(self, client_id: str, upload_id: str) -> None:
+        with self.connect() as conn:
+            conn.execute(
+                "UPDATE uploads SET used_at=? WHERE client_id=? AND id=? AND used_at IS NULL",
+                (now_iso(), client_id, upload_id),
+            )
+
+    def client_uploads(self, client_id: str) -> list[dict[str, Any]]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM uploads WHERE client_id=? ORDER BY created_at,id",
+                (client_id,),
+            ).fetchall()
+        return [dict(row) for row in rows]
 
     def upload_usage(self, client_id: str | None = None) -> tuple[int, int]:
         with self.connect() as conn:

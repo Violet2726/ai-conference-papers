@@ -114,7 +114,7 @@ const taskResponse = await fetch(`${servicesUrl}/v1/translations`, {
 });
 ```
 
-For network retries, reuse the same `idempotency_key`. A task gets a private working copy of an uploaded PDF; the upload remains reusable until its 24-hour expiry or explicit deletion. A page-range preview can therefore be followed by a full task without uploading the same file again. The client must submit the provider configuration again for each task; the service never persists its API key. A paper-library selection resolves and downloads from the pinned snapshot for each task. The preview skips automatic glossary extraction to limit trial requests; a full task translates the selected pages again and reports its own usage. There is no cross-task translation cache.
+For network retries, reuse the same `idempotency_key`. A task gets a private working copy of an uploaded PDF; the upload remains reusable until its 24-hour expiry, explicit deletion, or oldest-first eviction of already-used uploads when the client's retained-upload quota fills (an upload not yet submitted, or leased by a submission, is never evicted). A page-range preview can therefore be followed by a full task without uploading the same file again. The client must submit the provider configuration again for each task; the service never persists its API key. A paper-library selection resolves and downloads from the pinned snapshot for each task. The preview skips automatic glossary extraction to limit trial requests; a full task translates the selected pages again and reports its own usage. There is no cross-task translation cache.
 
 ## Poll, download, cancel, and delete
 

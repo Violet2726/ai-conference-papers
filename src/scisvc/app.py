@@ -566,6 +566,7 @@ def create_app(
                 existing = database.get_upload(client["id"], upload_id)
                 if existing is not None:
                     return await verify_repeated_upload(request, upload_id, existing)
+                await manager.make_room_for_upload(client["id"])
                 count, client_bytes = database.upload_usage(client["id"])
                 if count >= config.max_pending_uploads_per_client:
                     raise ServiceError(

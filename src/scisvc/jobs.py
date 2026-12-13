@@ -520,6 +520,14 @@ class TaskManager:
                         )
                     total_uploads = self.database.upload_usage()[1]
                     client_uploads = self.database.upload_usage(client_id)[1]
+                    if upload_id:
+                        # The retained upload is copied into the task; its
+                        # bytes are the reservation below, not additional
+                        # pending input on top of themselves.
+                        leased = self.database.get_upload(client_id, upload_id)
+                        if leased is not None:
+                            total_uploads -= int(leased["bytes"])
+                            client_uploads -= int(leased["bytes"])
                     total_reserved = (
                         sum(item.source_reservation_bytes for item in self.admissions.values())
                         + self.reserved_upload_bytes
@@ -578,6 +586,50 @@ class TaskManager:
     async def release_admission(self, admission: Admission) -> None:
         async with self.lock:
             self._release_admission_locked(admission)
+
+    async def make_room_for_upload(self, client_id: str) -> int:
+        """Evict this client's oldest retained uploads until a new upload fits.
+
+        Retained uploads are a reuse cache (page-range preview, then the full
+        task), not pending work: once the count or byte quota is full, the
+        oldest reusable upload gives way instead of rejecting every later
+        paper until the 24-hour expiry. Only uploads already used by a task
+        (or expired) are evictable: an upload the user has not submitted yet
+        is pending work and is never evicted, nor is one leased by a
+        submission or still staging. If nothing is evictable, the caller's
+        quota check still rejects explicitly.
+        """
+        evicted = 0
+        async with self.lock:
+            byte_room = min(
+                self.settings.max_pdf_bytes,
+                self.settings.max_pending_upload_bytes_per_client,
+            )
+            while True:
+                rows = self.database.client_uploads(client_id)
+                total_bytes = sum(int(row["bytes"]) for row in rows)
+                if (
+                    len(rows) < self.settings.max_pending_uploads_per_client
+                    and total_bytes + byte_room <= self.settings.max_pending_upload_bytes_per_client
+                ):
+                    return evicted
+                now = now_iso()
+                victim = next(
+                    (
+                        row
+                        for row in rows
+                        if (row.get("used_at") or row["expires_at"] <= now)
+                        and row["id"] not in self.leased_uploads
+                        and row["id"] not in self.active_upload_staging
+                    ),
+                    None,
+                )
+                if victim is None:
+                    return evicted
+                if not self._remove_tree(self.settings.upload_root / victim["id"]):
+                    return evicted
+                self.database.delete_upload(client_id, victim["id"])
+                evicted += 1
 
     async def delete_upload(self, client_id: str, upload_id: str) -> bool:
         async with self.lock:
@@ -771,6 +823,8 @@ class TaskManager:
                     self._cleanup_healthy = False
                     logger.error("Source recovery failed after task admission")
                 raise
+            if reusable_upload and source_info.get("upload_id"):
+                self.database.mark_upload_used(client_id, str(source_info["upload_id"]))
             self.runtime[job_id] = request.provider
             self.pending.append(job_id)
             self.wakeup.set()

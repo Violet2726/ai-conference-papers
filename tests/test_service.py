@@ -2381,17 +2381,60 @@ def test_upload_stream_checks_pdf_header_and_owner_scope(settings, clients):
         assert record is not None
         assert record["file_name"] == "private-paper.pdf"
         assert clients.get_upload("researcher-two", upload_id) is None
-        over_quota = http.post(
+        # An upload not yet submitted is pending work: never evicted, so a
+        # full quota still rejects explicitly.
+        blocked = http.post(
             "/v1/uploads",
             headers={**headers, "X-Upload-Idempotency-Key": str(uuid4())},
             content=_pdf_bytes(),
         )
-        assert over_quota.status_code == 429
+        assert blocked.status_code == 429
+        # Once a task has used it, the retained upload is a reuse cache: a
+        # full quota evicts it instead of rejecting every later paper.
+        clients.mark_upload_used("researcher-one", upload_id)
+        replacement = http.post(
+            "/v1/uploads",
+            headers={**headers, "X-Upload-Idempotency-Key": str(uuid4())},
+            content=_pdf_bytes(),
+        )
+        assert replacement.status_code == 200, replacement.text
+        assert clients.get_upload("researcher-one", upload_id) is None
+        replacement_id = replacement.json()["upload_id"]
+        assert clients.get_upload("researcher-one", replacement_id) is not None
         deleted = http.delete(
-            f"/v1/uploads/{upload_id}", headers={"Authorization": f"Bearer {TOKEN_ONE}"}
+            f"/v1/uploads/{replacement_id}", headers={"Authorization": f"Bearer {TOKEN_ONE}"}
         )
         assert deleted.status_code == 204
-        assert clients.get_upload("researcher-one", upload_id) is None
+        assert clients.get_upload("researcher-one", replacement_id) is None
+
+
+def test_upload_quota_evicts_oldest_first_and_by_bytes(settings, clients):
+    pdf = _pdf_bytes()
+    settings.max_pending_uploads_per_client = 2
+    settings.max_pending_upload_bytes_per_client = len(pdf)
+    app = create_app(settings)
+    headers = {
+        "Authorization": f"Bearer {TOKEN_ONE}",
+        "Content-Type": "application/pdf",
+        "X-Filename": "paper.pdf",
+    }
+    with TestClient(app) as http:
+        ids = []
+        for _ in range(3):
+            response = http.post(
+                "/v1/uploads",
+                headers={**headers, "X-Upload-Idempotency-Key": str(uuid4())},
+                content=pdf,
+            )
+            assert response.status_code == 200, response.text
+            ids.append(response.json()["upload_id"])
+            clients.mark_upload_used("researcher-one", ids[-1])
+        # Byte quota holds one PDF: each new upload evicted its predecessor,
+        # so only the newest retained upload remains reusable.
+        assert clients.get_upload("researcher-one", ids[0]) is None
+        assert clients.get_upload("researcher-one", ids[1]) is None
+        assert clients.get_upload("researcher-one", ids[2]) is not None
+        assert clients.upload_usage("researcher-one") == (1, len(pdf))
 
 
 def test_upload_retry_reuses_the_same_pdf_without_duplicate_storage(settings, clients):
