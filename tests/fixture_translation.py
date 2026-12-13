@@ -822,7 +822,7 @@ def check_translation_stale_validity(browser, url):
         {id: stale.id, title: stale.title, venue: stale.venue, year: stale.year}]));
       return [stale.id, partial.id, legacy.id];
     }""")
-    page.reload()
+    page.reload(wait_until="domcontentloaded")
     page.wait_for_function("() => !batch && loaded.has('neurips/2026') && lastPage.total > 2")
     stale_card = page.locator(f"#results .card[data-id='{ids[0]}']")
     partial_card = page.locator(f"#results .card[data-id='{ids[1]}']")
@@ -900,7 +900,7 @@ def check_bilingual_sentence_pairs(browser, url):
       return paper.id;
     }"""
     paper_id = page.evaluate(seed, "第一句译文。第二句译文。")
-    page.reload()
+    page.reload(wait_until="domcontentloaded")
     page.wait_for_function("() => !batch && loaded.has('acl/2024') && lastPage.total >= 1")
     page.locator(f"#results .card[data-id='{paper_id}'] [data-detail]").click()
     expect(page.locator(".paired-abstract")).to_be_visible()
@@ -917,7 +917,7 @@ def check_bilingual_sentence_pairs(browser, url):
     expect(page.locator("#modal")).to_be_hidden()
     # Merged-sentence translation: stacked blocks, no invented pairing.
     page.evaluate(seed, "合并成一句的译文。")
-    page.reload()
+    page.reload(wait_until="domcontentloaded")
     page.wait_for_function("() => !batch && loaded.has('acl/2024') && lastPage.total >= 1")
     page.locator(f"#results .card[data-id='{paper_id}'] [data-detail]").click()
     expect(page.locator("#reader-abstract-translation-text")).to_be_visible()
