@@ -35,6 +35,7 @@ _RICH_TAG = re.compile(
 _PAIRED_TAG = re.compile(r"</?(b|i|u|em|strong|span|a|sup|sub|style)\d*\b[^>]*>", re.IGNORECASE)
 _CODE = re.compile(r"`[^`\n]+`|<code\b[^>]*>[\s\S]*?</code\s*>", re.IGNORECASE)
 _URL = re.compile(r"(?:https?://|doi:\s*10\.)[^\s<>\]\[()]+", re.IGNORECASE)
+_EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 _IDENTIFIER_WITH_DIGIT = re.compile(
     r"(?<![A-Za-z0-9_])(?:[A-Za-z][A-Za-z0-9_./:+-]*\d[A-Za-z0-9_./:+-]*)(?![A-Za-z0-9_])"
 )
@@ -254,6 +255,7 @@ def _protected_spans(text: str) -> list[tuple[int, int]]:
             _RICH_TAG,
             _CODE,
             _URL,
+            _EMAIL,
             _IDENTIFIER_WITH_DIGIT,
             _NUMBER,
             _UNIT,
@@ -292,6 +294,7 @@ def _protected_spans(text: str) -> list[tuple[int, int]]:
             _NUMERIC_CITATION,
             _ACRONYM,
             _URL,
+            _EMAIL,
             _IDENTIFIER_WITH_DIGIT,
             _NUMBER,
             _UNIT,
@@ -677,8 +680,6 @@ def is_uppercase_heading(text: str) -> bool:
 
 
 def source_was_echoed(source: str, translated: str) -> bool:
-    if is_author_line(source):
-        return False
     protected, _ = protect(source, secrets.token_hex(8))
     plain_source = MARKER_PATTERN.sub(" ", protected)
     plain_source = re.sub(r"<code\b[^>]*>[\s\S]*?</code\s*>", " ", plain_source, flags=re.I)

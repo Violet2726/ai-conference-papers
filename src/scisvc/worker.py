@@ -19,8 +19,8 @@ from scisvc.babeldoc_adapter import (
     BoundedOpenAITranslator,
     TrackingTranslationConfig,
     _han_sequence,
-    _preserve_source_content,
     _repeated_running_headers,
+    _retention_evidence,
     inspect_translation_tracking,
 )
 from scisvc.errors import classify_engine_error
@@ -96,7 +96,10 @@ def _token_coverage(expected: str, actual: str) -> float:
 
 
 def _english_words(block: str) -> list[str]:
-    if not block.strip() or _preserve_source_content(block):
+    # Only blocks with positive retention evidence (names, references,
+    # venue lines) are exempt from the unchanged-English check; a prose
+    # block misread by any classifier still counts.
+    if not block.strip() or _retention_evidence(block):
         return []
     normalized = re.sub(r"(?<=[A-Za-z])[-\u00ad]\s+(?=[A-Za-z])", "", block)
     protected, _markers = protect(normalized, "a1b2c3")

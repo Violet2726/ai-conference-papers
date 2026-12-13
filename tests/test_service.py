@@ -33,6 +33,7 @@ from scisvc.babeldoc_adapter import (
     _preserve_source_content,
     _repeated_running_headers,
     _restore_babeldoc_placeholders,
+    _retention_evidence,
     _should_translate,
     _title_fragment_context,
     _validate_paragraph,
@@ -534,36 +535,54 @@ def test_standalone_section_title_uses_title_translation_context():
     assert required_ids == {3}
 
 
-def test_author_name_mislabeled_as_title_is_preserved_not_translated():
+def test_author_name_mislabeled_as_title_has_retention_evidence():
     # BabelDOC labels single author names with affiliation markers as
-    # "title" on some first pages; they must keep their source text.
-    assert _preserve_source_content("Llion Jones∗", "title")
+    # "title" on some first pages. Such rows reach the model like any
+    # other row; retention evidence is what lets an unchanged result
+    # stand, instead of a classifier withholding them beforehand.
+    assert _retention_evidence("Llion Jones∗", "title")
     # BabelDOC passes the superscript marker as a {vN} placeholder.
-    assert _preserve_source_content("Llion Jones{v1}", "title")
+    assert _retention_evidence("Llion Jones{v1}", "title")
     # Author blocks combine name, affiliation, and email in one row.
-    assert _preserve_source_content("Google Research llion@google.com", "plain text")
-    assert _preserve_source_content(
+    assert _retention_evidence("Google Research llion@google.com", "plain text")
+    assert _retention_evidence(
         "<style id='1'>Aidan N. Gomez</style>{v3}University of Toronto aidan@cs.toronto.edu",
         "plain text",
     )
-    assert _preserve_source_content(
+    assert _retention_evidence(
         "Jacob Devlin Ming-Wei Chang Kenton Lee Kristina Toutanova"
         "<style id='1'>GoogleAI Language</style>{v3}"
         "<style id='4'>jacobdevlin,mingweichang,kentonl,kristout</style>{v6}"
         "<style id='7'>@google.com</style>",
         "plain text",
     )
+    assert not _preserve_source_content("Llion Jones{v1}", "title")
     contexts, required_ids = _title_fragment_context(
         [{"id": 1, "input": "Llion Jones∗", "layout_label": "title"}]
     )
     assert contexts == []
     assert required_ids == set()
-    assert not _preserve_source_content("Attention Is All You Need", "title")
-    # Venue footers are bibliographic metadata, not prose to translate.
-    assert _preserve_source_content(
-        "31st Conference on Neural Information Processing Systems "
-        "(NIPS 2017), Long Beach, CA, USA.",
-        "abandon",
+    assert not _retention_evidence("Attention Is All You Need", "title")
+    # A title-labelled heading without contact/marker evidence is a
+    # heading, not an author row (GPT-3 table of contents, real rows).
+    contexts, required_ids = _title_fragment_context(
+        [
+            {
+                "id": 7,
+                "input": "<style id='1'>7 Related Work </style><style id='3'>39</style>",
+                "layout_label": "title",
+            }
+        ]
+    )
+    assert required_ids == {7}
+    # Venue footers are bibliographic metadata with retention evidence.
+    assert (
+        _retention_evidence(
+            "31st Conference on Neural Information Processing Systems "
+            "(NIPS 2017), Long Beach, CA, USA.",
+            "abandon",
+        )
+        == "venue"
     )
 
 
@@ -1459,8 +1478,9 @@ def test_author_lines_with_superscript_markers_and_bare_name_sequences_are_prese
     bert_authors = "Jacob Devlin Ming-Wei Chang Kenton Lee Kristina Toutanova"
     assert is_author_line(attention_authors)
     assert is_author_line(bert_authors)
-    assert _preserve_source_content(attention_authors, "plain text")
-    assert _preserve_source_content(bert_authors, "plain text")
+    assert _retention_evidence(attention_authors, "plain text")
+    assert _retention_evidence(bert_authors, "plain text") == "name_sequence"
+    assert not _preserve_source_content(bert_authors, "plain text")
     assert not _should_translate(bert_authors, "plain text")
     # A title-case heading is not an author line and must be translated.
     assert not is_author_line("Model Architecture")
@@ -1511,7 +1531,7 @@ def test_refusal_detection_is_source_aware_and_author_lines_are_preserved():
         "Correspondence to: Gábor Pituk <pitukgabor@gmail.com>."
     )
     assert is_author_line(contact_line, allow_single=True)
-    assert _preserve_source_content(contact_line, "abandon")
+    assert _retention_evidence(contact_line, "abandon")
 
 
 def _translator_with_completion(monkeypatch, completion):
@@ -2203,7 +2223,10 @@ def test_tracking_rejects_a_glossary_term_that_was_not_applied_consistently(tmp_
     assert metrics["term_application_errors"] == 1
 
 
-def test_abandon_and_author_rows_are_preserved(monkeypatch):
+def test_bibliographic_rows_reach_the_model_and_may_stay_unchanged(monkeypatch):
+    # Author/contact rows are no longer withheld by a classifier: they
+    # reach the model, and an unchanged result stands on retention
+    # evidence. A copyright notice is prose and is translated.
     author = "Gábor Pituk 1 Vik Shirvaikar 1 Tom Rainforth 1"
     notice = "Proceedings of the conference. Copyright 2025 by the author(s)."
     contact = (
@@ -2224,14 +2247,15 @@ def test_abandon_and_author_rows_are_preserved(monkeypatch):
     def completion(messages, *, json_mode=False):
         _prefix, rows, _space = _paragraph_input(messages[-1]["content"])
         observed["rows"] = rows
+        year_marker = re.search(r"⟪SVC[^⟫]+⟫", rows[1]["input"]).group()
+        outputs = {
+            0: rows[0]["input"],
+            1: f"会议论文集。版权所有 {year_marker}，作者保留所有权利。",
+            2: "我们评估模型质量。",
+            3: "",
+        }
         return json.dumps(
-            [
-                {
-                    "id": row["id"],
-                    "output": "\u6211\u4eec\u8bc4\u4f30\u6a21\u578b\u8d28\u91cf\u3002",
-                }
-                for row in rows
-            ],
+            [{"id": row["id"], "output": outputs[row["id"]]} for row in rows],
             ensure_ascii=False,
         )
 
@@ -2240,15 +2264,108 @@ def test_abandon_and_author_rows_are_preserved(monkeypatch):
         result = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
     finally:
         translator.client.close()
-    assert author not in json.dumps(observed["rows"], ensure_ascii=False)
-    assert notice not in json.dumps(observed["rows"], ensure_ascii=False)
-    assert contact not in json.dumps(observed["rows"], ensure_ascii=False)
+    assert [row["id"] for row in observed["rows"]] == [0, 1, 2, 3]
     assert [row["output"] for row in result] == [
         author,
-        notice,
-        "\u6211\u4eec\u8bc4\u4f30\u6a21\u578b\u8d28\u91cf\u3002",
+        "会议论文集。版权所有 2025，作者保留所有权利。",
+        "我们评估模型质量。",
         contact,
     ]
+
+
+def test_misread_prose_without_retention_evidence_is_not_silently_retained(monkeypatch):
+    # Real GPT-3 table-of-contents row: a name-shape classifier read it
+    # as an author row, withheld it from the model, and the coverage
+    # gate excluded it with the same logic. It has no retention
+    # evidence, so an echo must go through repair instead.
+    toc = (
+        "<style id='1'>10</style><style id='3'>3.1 Language Modeling, Cloze, "
+        "and Completion Tasks . . . . . . . . . . . . . . . . . . . . . .</style>"
+    )
+    assert _retention_evidence(toc, "plain text") is None
+    assert _should_translate(toc, "plain text")
+    calls = []
+
+    def completion(messages, *, json_mode=False):
+        calls.append(json_mode)
+        if not json_mode:
+            # The model echoes the protected source unchanged.
+            return messages[-1]["content"].split("\n\n", 1)[-1]
+        request = json.loads(messages[-1]["content"])
+        markers = request["expected_markers"]
+        return json.dumps(
+            {"translation": " ".join(markers) + " 语言建模、完形填空与补全任务"},
+            ensure_ascii=False,
+        )
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    try:
+        result = translator.do_translate(toc)
+    finally:
+        translator.client.close()
+    assert calls == [False, True]
+    assert "语言建模" in result
+
+
+def test_venue_row_translation_that_drops_the_year_falls_back_to_source(monkeypatch):
+    venue = "Published as a conference paper at ICLR 2021"
+
+    def completion(messages, *, json_mode=False):
+        return "作为会议论文发表"
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    try:
+        assert translator.do_translate(venue) == venue
+    finally:
+        translator.client.close()
+
+
+def test_coverage_gate_rejects_unchanged_row_without_retention_evidence(tmp_path):
+    # The gate must not reuse the routing classifier as its sole
+    # arbiter: an unchanged row without positive retention evidence is
+    # untranslated prose, while a retained author row is counted.
+    author = "Jacob Devlin Ming-Wei Chang Kenton Lee Kristina Toutanova"
+    toc = "3.1 Language Modeling, Cloze, and Completion Tasks . . . . . . . . 10"
+    prompt = "Role block.\n\n## Structure Rules\nKeep IDs.\n## Here is the input:\n\n" + json.dumps(
+        [
+            {"id": 0, "input": author, "layout_label": "plain text"},
+            {"id": 1, "input": toc, "layout_label": "plain text"},
+        ]
+    )
+    record = {
+        "page": [
+            {
+                "paragraph": [
+                    {
+                        "pdf_unicode": author,
+                        "output": author,
+                        "multi_paragraph_index": 0,
+                        "llm_translate_trackers": [{"input": prompt}],
+                    },
+                    {
+                        "pdf_unicode": toc,
+                        "output": toc,
+                        "multi_paragraph_index": 1,
+                        "llm_translate_trackers": [{"input": prompt}],
+                    },
+                ]
+            }
+        ]
+    }
+    (tmp_path / "translate_tracking.json").write_text(json.dumps(record), encoding="utf-8")
+    metrics, _flags, error = inspect_translation_tracking(
+        tmp_path, required=True, expected_pages=1, term_required=False
+    )
+    assert error == "TRANSLATION_COVERAGE_FAILED"
+    assert metrics["failed_paragraph_index"] == 1
+
+
+def test_email_addresses_are_protected_markers():
+    source = "Contact llion@google.com or aidan@cs.toronto.edu for details."
+    protected, markers = protect(source, "a1b2c3")
+    assert "llion@google.com" not in protected
+    assert "aidan@cs.toronto.edu" not in protected
+    assert restore(protected, markers) == source
 
 
 def test_repeated_running_headers_are_preserved_and_excluded_from_translation_coverage(
