@@ -796,6 +796,22 @@ def _is_bibliographic_reference(text: str) -> bool:
 
 
 def _title_fragment_context(rows: list[dict]) -> tuple[list[dict], set[int]]:
+    """Contexts for titles BabelDOC split across two visual rows.
+
+    Only a split title needs unit translation: its fragments must be
+    translated together and the result distributed back across the
+    layout. A single title-labelled row (the paper title, a section
+    heading) is an ordinary batch row -- it shares the paragraph
+    request with its neighbouring prose, which also gives it the
+    context and glossary terms the isolated request lacked. Sending
+    every heading as its own title/abstract-shaped request cost 31 of
+    146 requests on the BERT full-paper run, and its field-level Han
+    heuristic rejected faithful concise headings ("5 Ablation Studies"
+    -> "5 消融研究") that the title-label paragraph rule accepts, so
+    failures fell back to the paragraph path anyway. The coverage gate
+    is unchanged: ``_should_translate`` requires title-labelled rows
+    independently of this routing.
+    """
     contexts = []
     required_ids: set[int] = set()
     for prefix_row, title_row in zip(rows, rows[1:], strict=False):
@@ -821,19 +837,6 @@ def _title_fragment_context(rows: list[dict]) -> tuple[list[dict], set[int]]:
             }
         )
         required_ids.update((prefix_row["id"], title_row["id"]))
-    for row in rows:
-        row_id = row["id"]
-        if _layout_label(row) != "title" or row_id in required_ids:
-            continue
-        if _retention_evidence(row["input"], "title"):
-            continue
-        contexts.append(
-            {
-                "ids_in_reading_order": [row_id],
-                "source_title": row["input"],
-            }
-        )
-        required_ids.add(row_id)
     return contexts, required_ids
 
 

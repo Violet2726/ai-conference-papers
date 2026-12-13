@@ -551,14 +551,20 @@ def test_short_section_title_can_keep_acronym_and_heading_number():
     _validate_paragraph(source, translated, layout_label="title", required=True)
 
 
-def test_standalone_section_title_uses_title_translation_context():
+def test_standalone_section_title_is_an_ordinary_batch_row():
+    # Only a title split across two visual rows needs unit translation.
+    # A standalone heading shares the paragraph batch request with its
+    # neighbouring prose instead of costing its own title request
+    # (31 of 146 requests on the BERT full-paper run); the coverage
+    # gate still requires it via _should_translate.
     source = "C. Martingale Posteriors: A Review"
     contexts, required_ids = _title_fragment_context(
         [{"id": 3, "input": source, "layout_label": "title"}]
     )
 
-    assert contexts == [{"ids_in_reading_order": [3], "source_title": source}]
-    assert required_ids == {3}
+    assert contexts == []
+    assert required_ids == set()
+    assert _should_translate(source, "title")
 
 
 def test_author_name_mislabeled_as_title_has_retention_evidence():
@@ -590,17 +596,15 @@ def test_author_name_mislabeled_as_title_has_retention_evidence():
     assert required_ids == set()
     assert not _retention_evidence("Attention Is All You Need", "title")
     # A title-labelled heading without contact/marker evidence is a
-    # heading, not an author row (GPT-3 table of contents, real rows).
+    # heading, not an author row (GPT-3 table of contents, real rows):
+    # it is required prose for the gate and an ordinary batch row.
+    heading = "<style id='1'>7 Related Work </style><style id='3'>39</style>"
     contexts, required_ids = _title_fragment_context(
-        [
-            {
-                "id": 7,
-                "input": "<style id='1'>7 Related Work </style><style id='3'>39</style>",
-                "layout_label": "title",
-            }
-        ]
+        [{"id": 7, "input": heading, "layout_label": "title"}]
     )
-    assert required_ids == {7}
+    assert contexts == []
+    assert required_ids == set()
+    assert _should_translate(heading, "title")
     # Venue footers are bibliographic metadata with retention evidence.
     assert (
         _retention_evidence(
@@ -3040,6 +3044,83 @@ def test_split_title_is_translated_as_a_unit_and_distributed_by_fragment(monkeyp
         "神经网络的行为真的像贝叶斯模型吗？",
         "我们将模型与基线进行比较。",
     ]
+
+
+def test_heading_shares_the_paragraph_batch_request(monkeypatch):
+    # A standalone heading used to cost its own title/abstract-shaped
+    # request (31 of 146 on the BERT full paper) and its field-level
+    # Han heuristic rejected the faithful concise rendering below.
+    # Now it rides the paragraph batch: one request for heading plus
+    # prose, and a repeated heading in a later batch is a row-cache
+    # hit instead of another paid request.
+    rows = [
+        {"id": 0, "input": "5 Ablation Studies", "layout_label": "title"},
+        {
+            "id": 1,
+            "input": "We ablate each component of the model.",
+            "layout_label": "plain text",
+        },
+    ]
+    prompt = "Role block.\n\n## Structure Rules\nKeep IDs.\n## Here is the input:\n\n" + json.dumps(
+        rows
+    )
+    calls = []
+
+    def completion(messages, *, json_mode=False):
+        calls.append(messages)
+        payload = json.loads(messages[-1]["content"].split("## Here is the input:")[-1])
+        marker = re.search(r"⟪[^⟫]+⟫", payload[0]["input"]).group()
+        outputs = {
+            0: f"{marker} 消融研究",
+            1: "我们对模型的每个组件进行消融实验。",
+        }
+        return json.dumps(
+            [{"id": row["id"], "output": outputs[row["id"]]} for row in payload],
+            ensure_ascii=False,
+        )
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    try:
+        result = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
+        repeat = json.loads(
+            translator.do_llm_translate(
+                "Role block.\n\n## Structure Rules\nKeep IDs.\n## Here is the input:\n\n"
+                + json.dumps([rows[0]]),
+                {"request_json_mode": True},
+            )
+        )
+    finally:
+        translator.client.close()
+    assert len(calls) == 1
+    assert [row["output"] for row in result] == ["5 消融研究", "我们对模型的每个组件进行消融实验。"]
+    assert repeat == [{"id": 0, "output": "5 消融研究"}]
+
+
+def test_echoed_heading_is_repaired_not_accepted(monkeypatch):
+    # Merging headings into the batch must not weaken the gate: an
+    # echoed heading goes through the same bounded repair as prose.
+    rows = [{"id": 0, "input": "5 Ablation Studies", "layout_label": "title"}]
+    prompt = "Role block.\n\n## Structure Rules\nKeep IDs.\n## Here is the input:\n\n" + json.dumps(
+        rows
+    )
+    calls = []
+
+    def completion(messages, *, json_mode=False):
+        calls.append(json_mode)
+        if json_mode:
+            request = json.loads(messages[-1]["content"])
+            marker = re.search(r"⟪[^⟫]+⟫", request["protected_source"]).group()
+            return json.dumps({"translation": f"{marker} 消融研究"}, ensure_ascii=False)
+        payload = json.loads(messages[-1]["content"].split("## Here is the input:")[-1])
+        return json.dumps([{"id": 0, "output": payload[0]["input"]}], ensure_ascii=False)
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    try:
+        result = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
+    finally:
+        translator.client.close()
+    assert calls == [False, True]
+    assert result == [{"id": 0, "output": "5 消融研究"}]
 
 
 @pytest.mark.parametrize("layout_label", ["fallback_line", "abandon"])
