@@ -52,6 +52,7 @@ from scisvc.providers import (
     ModelGateway,
     RequestBudget,
     _json_object,
+    _translate_title_abstract_with_gateway,
     check_provider,
 )
 from scisvc.security import validate_download_url, validate_provider_url
@@ -1604,6 +1605,48 @@ def test_title_abstract_parser_rejects_json_embedded_in_extra_text():
     with pytest.raises(ServiceError) as error:
         _json_object('Result: {"title":"译文","abstract":"译文"}')
     assert error.value.code == "MODEL_OUTPUT_INVALID"
+
+
+def test_title_abstract_prompt_states_marker_contract_and_repairs_value_duplication():
+    # Real failure (2026-12-14 layer-4 chain): the title/abstract prompt
+    # never explained protected markers, the model wrote a value beside
+    # its marker, restoration doubled it, and the paid translation was
+    # discarded with no repair. The prompt must state the contract and
+    # a protected-content mismatch must get one bounded field repair.
+    calls = []
+
+    class StubBudget:
+        def usage(self):
+            return CompletionUsage(prompt_tokens=1, completion_tokens=1)
+
+    class StubGateway:
+        budget = StubBudget()
+
+        def complete(self, messages, request_kind, json_mode=False):
+            calls.append((request_kind, messages))
+            if request_kind == "title_abstract":
+                payload = json.loads(messages[1]["content"])
+                markers = re.findall(r"⟪SVC[^⟫]+⟫", payload["abstract"])
+                assert markers
+                abstract = "该方法将误差降低了 " + markers[0] + "17.5% 。"
+                return json.dumps(
+                    {"title": "少步扩散采样", "abstract": abstract}, ensure_ascii=False
+                ), None
+            assert request_kind == "title_abstract_repair"
+            payload = json.loads(messages[1]["content"])
+            assert payload["validation_error"] == "PROTECTED_CONTENT_MISMATCH"
+            markers = re.findall(r"⟪SVC[^⟫]+⟫", payload["source"])
+            return "该方法将误差降低了 " + markers[0] + "。", None
+
+    title, abstract, _usage = _translate_title_abstract_with_gateway(
+        StubGateway(),
+        "Few-Step Diffusion Sampling",
+        "The method reduces the error by 17.5% on the benchmark.",
+    )
+    assert title == "少步扩散采样"
+    assert abstract == "该方法将误差降低了 17.5%。"
+    assert [kind for kind, _ in calls] == ["title_abstract", "title_abstract_repair"]
+    assert "protected-content markers" in calls[0][1][0]["content"]
 
 
 def test_source_echo_detector_rejects_chinese_prefix_plus_unchanged_academic_text():

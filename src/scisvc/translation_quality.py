@@ -8,6 +8,24 @@ from math import ceil
 
 from scisvc.errors import ServiceError
 
+# Protected-content markers (see protect()) are invisible to the model
+# unless the prompt explains them: without the contract the model
+# guesses, writes the value a marker represents literally beside it,
+# and restoration doubles every number (2015 becomes 20152015), so
+# validation rejects a translation the user already paid for. Every
+# request that carries markers must state this contract.
+MARKER_CONTRACT = (
+    "Tokens of the form ⟪SVC...⟫ are protected-content markers: each one "
+    "stands for a value (a number, citation, formula, or identifier) that "
+    "is restored automatically after translation. Copy every marker into "
+    "the output exactly once, unchanged, at the position where its value "
+    "belongs. Never write the value a marker represents and never add "
+    "digits or other characters inside a marker. Keep a space between a "
+    "marker and an adjacent word or marker when they are separate in "
+    "the source; do not glue them together. Never invent, drop, "
+    "duplicate, or reorder markers."
+)
+
 _FORMULA = re.compile(
     r"\$\$[\s\S]*?\$\$|\\\[[\s\S]*?\\\]|\\\([\s\S]*?\\\)|"
     r"\\begin\{(?:equation|align|gather|multline|split|cases|array)\*?\}[\s\S]*?"
