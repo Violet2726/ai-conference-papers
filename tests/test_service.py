@@ -761,6 +761,28 @@ def test_final_pdf_check_detects_long_unchanged_source_prose():
         )
         == 0
     )
+    # A retained bibliography entry stays English by policy. PyMuPDF
+    # splits it into author/body blocks with no retention evidence on
+    # either block, so the exemption comes from the retained row text;
+    # uncovered prose on the same page still fails.
+    reference = (
+        "Alan Akbik, Duncan Blythe, and Roland Vollgraf. 2018. Contextual "
+        "string embeddings for sequence labeling. In Proceedings of the "
+        "27th International Conference on Computational Linguistics, "
+        "pages 1638–1649."
+    )
+    body_block = (
+        "2018. Contextual string embeddings for sequence labeling. In "
+        "Proceedings of the 27th International Conference on Computational"
+    )
+    assert _unchanged_english_run([body_block], [body_block]) == 10
+    assert _unchanged_english_run([body_block], [body_block], retained_texts={reference}) == 0
+    assert (
+        _unchanged_english_run(
+            [body_block, source], [body_block, source], retained_texts={reference}
+        )
+        == 10
+    )
 
 
 def test_acceptance_page_range_maps_source_pages_to_output_pages():

@@ -95,11 +95,11 @@ def _token_coverage(expected: str, actual: str) -> float:
     return matched / total
 
 
-def _english_words(block: str) -> list[str]:
+def _english_words(block: str, *, retained: bool = False) -> list[str]:
     # Only blocks with positive retention evidence (names, references,
     # venue lines) are exempt from the unchanged-English check; a prose
     # block misread by any classifier still counts.
-    if not block.strip() or _retention_evidence(block):
+    if not block.strip() or (not retained and _retention_evidence(block)):
         return []
     normalized = re.sub(r"(?<=[A-Za-z])[-\u00ad]\s+(?=[A-Za-z])", "", block)
     protected, _markers = protect(normalized, "a1b2c3")
@@ -108,8 +108,24 @@ def _english_words(block: str) -> list[str]:
 
 
 def _unchanged_english_run(
-    source_blocks: list[str], output_blocks: list[str], *, minimum_words: int = 10
+    source_blocks: list[str],
+    output_blocks: list[str],
+    *,
+    minimum_words: int = 10,
+    retained_texts: object = (),
 ) -> int:
+    # Word windows from rows retained in the source language by policy
+    # (the bibliography above all) are exempt: PyMuPDF splits each
+    # reference entry into author and body blocks, so no single block
+    # carries retention evidence, yet the entry legitimately stays
+    # English. Prose that no retained row covers still counts.
+    exempt_windows = set()
+    for text in retained_texts:  # type: ignore[union-attr]
+        words = _english_words(str(text), retained=True)
+        exempt_windows.update(
+            tuple(words[index : index + minimum_words])
+            for index in range(max(0, len(words) - minimum_words + 1))
+        )
     source_windows = set()
     for block in source_blocks:
         words = _english_words(block)
@@ -117,6 +133,7 @@ def _unchanged_english_run(
             tuple(words[index : index + minimum_words])
             for index in range(max(0, len(words) - minimum_words + 1))
         )
+    source_windows -= exempt_windows
     if not source_windows:
         return 0
     for block in output_blocks:
@@ -778,7 +795,9 @@ async def run(payload: dict) -> int:
     for kind, output_pages in final_text_blocks.items():
         for local_index, output_blocks in enumerate(output_pages):
             unchanged_words = _unchanged_english_run(
-                source_text_blocks_by_page[local_index], output_blocks
+                source_text_blocks_by_page[local_index],
+                output_blocks,
+                retained_texts=getattr(translator, "retained_source_texts", ()),
             )
             if unchanged_words:
                 untranslated_english_runs.append(

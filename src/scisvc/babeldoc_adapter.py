@@ -1528,6 +1528,13 @@ class BoundedOpenAITranslator(OpenAITranslator):
         # across the batch and fallback paths.
         self._batch_row_labels: dict[str, str] = {}
         self.repeated_running_headers: set[str] = set()
+        # Source rows retained in the source language by policy
+        # (bibliography, code, non-prose, evidence-backed optional
+        # rows). The worker's final-PDF unchanged-English check exempts
+        # word windows from exactly these rows; without that, a
+        # correctly retained reference list fails the final check even
+        # though every paragraph gate accepted it.
+        self.retained_source_texts: set[str] = set()
         # Structural repair diagnostics (sizes, counts, error codes only --
         # never paper text) so a coverage failure remains diagnosable after
         # the task workspace is cleaned up.
@@ -1699,8 +1706,10 @@ class BoundedOpenAITranslator(OpenAITranslator):
             return title_translation
         label = self._batch_row_labels.get(text, "")
         if _preserve_source_content(text, label):
+            self.retained_source_texts.add(text)
             return text
         if _retention_evidence(text, label) and not _should_translate(text, label):
+            self.retained_source_texts.add(text)
             # BabelDOC retries unchanged batch rows one by one. A
             # bibliographic row already offered to the model in the
             # batch and retained on positive evidence must not cost a
@@ -1725,6 +1734,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
         evidence = _retention_evidence(source, layout_label)
         required = _should_translate(source, layout_label)
         if evidence and not required:
+            self.retained_source_texts.add(source)
             # Optional bibliographic rows never justify a marker-repair
             # request: an empty, echoed, or marker-damaged result simply
             # retains the source row.
@@ -2256,6 +2266,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
                     continue
                 if _preserve_source_content(source, label):
                     preserved_rows.add(row_id)
+                    self.retained_source_texts.add(source)
                     continue
                 row = dict(source_row)
                 row["input"], marker_maps[row_id] = self._protect_engine_input(source)
@@ -2390,8 +2401,10 @@ class BoundedOpenAITranslator(OpenAITranslator):
             return cached_title
         label = self._batch_row_labels.get(source, "")
         if _preserve_source_content(source, label):
+            self.retained_source_texts.add(source)
             return source
         if _retention_evidence(source, label) and not _should_translate(source, label):
+            self.retained_source_texts.add(source)
             # Same redundant-retry guard as the single-paragraph path:
             # retained bibliographic rows cost no fallback request.
             return source
