@@ -37,7 +37,21 @@ _CODE = re.compile(r"`[^`\n]+`|<code\b[^>]*>[\s\S]*?</code\s*>", re.IGNORECASE)
 # Braces terminate a URL: PDF extraction glues the next layout
 # placeholder and word onto it ("...attention.html{v3}In all cases"),
 # and swallowing them into the protected URL hides prose from the model.
-_URL = re.compile(r"(?:https?://|doi:\s*10\.)[^\s<>\]\[(){}]+", re.IGNORECASE)
+# Extraction also splits a URL with a space ("gluebenchmark.com/
+# leaderboard", "blog. openai.com/language-unsupervised",
+# "github.com/ google-research/bert"): protecting only the first
+# fragment leaves the rest visible, and the model "repairs" the URL
+# by rewriting it, dropping the marker. When the fragment ends in
+# "/" or "." the span therefore extends across one space to a
+# continuation that itself looks like a path/domain segment, or that
+# ends the styled run -- never to a following prose word
+# (".../2015/ and the" stays split).
+_URL = re.compile(
+    r"(?:https?://|doi:\s*10\.)[^\s<>\]\[(){}]+"
+    r"(?:(?<=[/.])\s(?:[a-z0-9][\w.-]*(?:/[\w./?=&%-]*|\.[\w./?=&%-]*)"
+    r"|[a-z0-9][\w.-]*(?=<|$|[).,;:])))?",
+    re.IGNORECASE,
+)
 _EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 _IDENTIFIER_WITH_DIGIT = re.compile(
     r"(?<![A-Za-z0-9_])(?:[A-Za-z][A-Za-z0-9_./:+-]*\d[A-Za-z0-9_./:+-]*)(?![A-Za-z0-9_])"

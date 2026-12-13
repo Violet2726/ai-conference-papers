@@ -2735,8 +2735,24 @@ def test_touching_protected_spans_merge_into_one_marker():
         "<style id='13'>.</style>"
     )
     protected, markers = protect(source, "seed1234")
-    assert len(markers) == 5
-    assert "leaderboard" in protected
+    assert len(markers) == 4
+    assert "leaderboard" not in protected
+    assert restore(protected, markers) == source
+
+
+def test_space_split_urls_are_protected_whole():
+    # PDF extraction splits URLs with a space; protecting only the
+    # first fragment left the rest visible and the model rewrote the
+    # URL, dropping the marker (BERT appendix GLUE paragraph).
+    source = (
+        "obtained from https://gluebenchmark.com/ leaderboard</style> and "
+        "https://blog. openai.com/language-unsupervised</style>. "
+        "Data at http://image-net.org/challenges/LSVRC/2015/ and the rest."
+    )
+    protected, markers = protect(source, "seed1234")
+    assert "leaderboard" not in protected
+    assert "openai.com" not in protected
+    assert "and the rest" in protected
     assert restore(protected, markers) == source
 
 
