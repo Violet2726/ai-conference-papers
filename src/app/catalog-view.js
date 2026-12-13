@@ -199,7 +199,7 @@ function updateScope() {
   for (const cell of $$(".matrix-cell[data-key]")) {
     const isLoaded = catalog.loaded.has(cell.dataset.key);
     const isSelected = !!catalog.scope?.has(cell.dataset.key);
-    cell.classList.toggle("is-catalog.loaded", isLoaded);
+    cell.classList.toggle("is-loaded", isLoaded);
     cell.classList.toggle("is-selected", isSelected);
     cell.setAttribute("aria-label", cell.dataset.label + (isSelected ? "，当前范围" : "") + (isLoaded ? "，已加载" : "，加载并查看"));
   }
@@ -227,17 +227,8 @@ function renderBrowse() {
 }
 $("#matrix").onclick = (event) => {
   const key = event.target.closest("button[data-key]")?.dataset.key;
-  if (key) activateRange(catalog.byKey.get(key), false, true);
+  if (key) catalog.activateRange(catalog.byKey.get(key), false, true);
 };
-
-
-
-
-
-  $("#matrix").onclick = (event) => {
-    const key = event.target.closest("button[data-key]")?.dataset.key;
-    if (key) catalog.activateRange(catalog.byKey.get(key), false, true);
-  };
 
   return Object.freeze({
     renderLoadState,

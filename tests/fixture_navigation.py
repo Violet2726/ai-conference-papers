@@ -111,6 +111,11 @@ def check_matrix_scope_and_mobile_pagination(browser, url):
       };
     }""")
     assert matrix_fit == {"scrolls": False, "lastYearVisible": True, "totalHidden": True}, matrix_fit
+    # The loaded edition carries the visible check mark its aria-label
+    # promises (the class the CSS keys on, not a look-alike token).
+    loaded_cell = page.locator("#matrix [data-key='neurips/2026']")
+    assert loaded_cell.evaluate("el => el.classList.contains('is-loaded')")
+    assert loaded_cell.locator(".icon").evaluate("el => getComputedStyle(el).visibility") == "visible"
     page.locator("#matrix [data-key='icml/2025']").click()
     page.wait_for_function("() => !batch && sharedKeys?.size === 1 && sharedKeys.has('icml/2025') && lastPage.total === 1")
     matrix_state = page.evaluate("[state.q, state.author, state.venue, state.year, state.track, state.topic, state.presentation, state.unread, state.page, state.sort]")
