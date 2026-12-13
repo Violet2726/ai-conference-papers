@@ -98,7 +98,7 @@ function usageText(usage) {
   return value + "。";
 }
 
-function providerSettings() {
+function providerSettings(capabilities) {
   const key = $("#provider-key").value;
   const baseURL = $("#provider-url").value.trim();
   const model = $("#provider-model").value.trim();
@@ -131,6 +131,12 @@ function providerSettings() {
     max_completion_tokens: number("#provider-max-completion", "输出 Token 上限", { min: 128, max: 1000000 }),
     max_output_tokens_per_request: number("#provider-max-output", "单次输出 Token 上限", { min: 128, max: 16384 }),
   };
+  // Declared protocol capability, never inferred from the model name.
+  // Sent only when Services advertises the declaration, since a service
+  // without it rejects unknown provider fields.
+  if (capabilities?.translations?.reasoning_effort_declaration === true) {
+    provider.supports_reasoning_effort = $("#provider-reasoning").checked;
+  }
   const inputPrice = number("#provider-input-price", "输入 Token 价格", { optional: true, min: 0, max: 100000 });
   const outputPrice = number("#provider-output-price", "输出 Token 价格", { optional: true, min: 0, max: 100000 });
   const maxCost = number("#provider-max-cost", "最高估算费用", { optional: true, min: 0.000001, max: 10000 });
@@ -1181,7 +1187,7 @@ export function createTranslation({ store } = {}) {
     try {
       const result = await requestService(connection, "/v1/providers/check", {
         method: "POST",
-        body: { provider: providerSettings(), target_language: "zh-CN" },
+        body: { provider: providerSettings(connection.capabilities), target_language: "zh-CN" },
         timeout: null,
       });
       if (!isCurrentConnection(connection)) return;
@@ -1208,7 +1214,7 @@ export function createTranslation({ store } = {}) {
       return;
     }
     let provider;
-    try { provider = providerSettings(); }
+    try { provider = providerSettings(capabilities); }
     catch (error) {
       open(paper, origin);
       status($("#provider-status"), error.message, "error");
@@ -1367,7 +1373,7 @@ export function createTranslation({ store } = {}) {
       idempotency_key: crypto.randomUUID(),
       sourceType,
       file: sourceType === "upload" ? $("#translation-file").files[0] || null : null,
-      provider: providerSettings(),
+      provider: providerSettings(capabilities),
       outputs,
       startPage,
       endPage,

@@ -81,7 +81,7 @@ def check_translation_session_isolation(browser, url):
             if path == "/v1/capabilities":
                 self._json({
                     "service": {"ready": True, "database": True, "engine": True, "worker": True, "assets": True},
-                    "translations": {"title_abstract": True, "full_pdf": True},
+                    "translations": {"title_abstract": True, "full_pdf": True, "reasoning_effort_declaration": True},
                     "source_options": {"manifest_sha256": version["manifest_sha256"]},
                     "limits": {"max_pdf_bytes": 1024 * 1024, "artifact_retention_hours": 24},
                 })
@@ -236,6 +236,10 @@ def check_translation_session_isolation(browser, url):
         expect(page.locator("#reader-abstract-translation-text")).to_have_text("Translated abstract: Abstract for Paper A")
         text_requests = [request for request in requests if request[2] == "/v1/translations/text"]
         assert [request[3]["title"] for request in text_requests] == ["Paper A", "Paper B"]
+        # Reasoning effort is a declared capability (default on, matching
+        # the default model), never inferred from the model name.
+        assert all(request[3]["provider"]["supports_reasoning_effort"] is True
+                   for request in text_requests)
         cached = page.evaluate("localStorage.getItem('acp-translation-summaries-v1')")
         assert "fixture-key-one" not in cached and "api_key" not in cached
         page.locator("#modal-focus").click()
@@ -286,6 +290,16 @@ def check_translation_session_isolation(browser, url):
         page.locator("#provider-url").fill("https://model.example.test/v1")
         page.locator("#provider-model").fill("fixture-model")
         page.locator("#provider-key").fill("fixture-key-one")
+        page.get_by_text("请求限制与费用估算").click()
+        page.locator("#provider-reasoning").uncheck()
+        page.locator("#provider-check").click()
+        for _ in range(50):
+            if any(path == "/v1/providers/check" for _c, _m, path, _p in requests):
+                break
+            page.wait_for_timeout(100)
+        check_requests = [r for r in requests if r[2] == "/v1/providers/check"]
+        assert check_requests and \
+            check_requests[-1][3]["provider"]["supports_reasoning_effort"] is False
         page.locator("#translation-source-upload").check()
         page.locator("#translation-file").set_input_files({
             "name": "paper.pdf",

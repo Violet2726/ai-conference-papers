@@ -304,6 +304,7 @@ try {
             <label class="stack-field">输出价格 / 百万 Token<input id="provider-output-price" type="number" min="0" step="any" placeholder="可选" inputmode="decimal"></label>
             <label class="stack-field">最高估算费用（USD）<input id="provider-max-cost" type="number" min="0.000001" step="any" placeholder="可选" inputmode="decimal"></label>
           </div>
+          <label class="checkbox translation-rights"><input id="provider-reasoning" type="checkbox" checked> 模型支持 reasoning_effort 参数（按任务自动设置推理强度；服务商不接受该参数时取消，取消后不发送，强度由模型默认决定）</label>
         </details>
         <p class="muted">连接测试是可选的，会发送一条短请求并产生模型用量；也可以直接开始 PDF 翻译。费用按你提供的单价估算，不代表供应商账单；未知用量会保持未知。</p>
         <button id="provider-check" class="btn" type="button">连接测试（可选）</button>
