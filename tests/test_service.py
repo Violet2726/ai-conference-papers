@@ -449,6 +449,13 @@ def test_author_name_mislabeled_as_title_is_preserved_not_translated():
     assert _preserve_source_content("Llion Jones∗", "title")
     # BabelDOC passes the superscript marker as a {vN} placeholder.
     assert _preserve_source_content("Llion Jones{v1}", "title")
+    # Author blocks combine name, affiliation, and email in one row.
+    assert _preserve_source_content("Google Research llion@google.com", "plain text")
+    assert _preserve_source_content(
+        "<style id='1'>Aidan N. Gomez</style>{v3}University of Toronto "
+        "aidan@cs.toronto.edu",
+        "plain text",
+    )
     contexts, required_ids = _title_fragment_context(
         [{"id": 1, "input": "Llion Jones∗", "layout_label": "title"}]
     )

@@ -423,6 +423,12 @@ def is_author_line(text: str, *, allow_single: bool = False) -> bool:
 
 def is_affiliation_line(text: str) -> bool:
     plain = MARKER_PATTERN.sub(" ", re.sub(r"<[^>]*>", " ", text))
+    # Author blocks combine name, affiliation, and email in one row, with
+    # BabelDOC placeholders for superscript markers. Emails and
+    # placeholders are not prose and must not disqualify the row.
+    plain = re.sub(r"\b[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}\b", " ", plain)
+    plain = re.sub(r"\{[vf]\d+\}", " ", plain)
+    plain = re.sub(r"\b([A-Z])\.", r"\1", plain)
     if re.search(r"[.!?;:]|@|https?://", plain):
         return False
     words = re.findall(r"[^\W\d_]+", plain, flags=re.UNICODE)
