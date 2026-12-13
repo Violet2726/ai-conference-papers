@@ -80,6 +80,11 @@ function status(element, message, kind = "") {
   if (kind) element.dataset.kind = kind;
   else delete element.dataset.kind;
 }
+const taskError = (message) => {
+  const box = $("#translation-task-error");
+  box.textContent = message || "";
+  box.hidden = !message;
+};
 
 function usageText(usage) {
   if (!usage) return "用量未知。";
@@ -105,11 +110,6 @@ function providerSettings() {
   if (!["http:", "https:"].includes(parsed.protocol) || parsed.username || parsed.password || parsed.search || parsed.hash) {
     throw new Error("模型服务地址必须使用 HTTP 或 HTTPS，且不能在 URL 中放凭据、查询参数或密钥。");
   }
-  const taskError = (message) => {
-    const box = $("#translation-task-error");
-    box.textContent = message || "";
-    box.hidden = !message;
-  };
   const number = (selector, label, { optional = false, min = 1, max } = {}) => {
     const text = $(selector).value.trim();
     if (!text && optional) return null;
@@ -1551,13 +1551,13 @@ export function createTranslation({ store } = {}) {
     $("#translation-page-fields").hidden = !event.target.checked;
     $("#translation-submit").textContent = event.target.checked ? "试译所选页" : "开始全文翻译";
   });
-  function clearUploadSelection() {
-    $("#translation-file").value = "";
+  function clearUploadSelection(clearFile = true) {
+    if (clearFile) $("#translation-file").value = "";
     uploadId = uploadFingerprint = uploadRequestFingerprint = uploadIdempotencyKey = "";
     $("#translation-upload-state").textContent = "";
     $("#translation-upload-delete").hidden = true;
   }
-  $("#translation-file").addEventListener("change", clearUploadSelection);
+  $("#translation-file").addEventListener("change", () => clearUploadSelection(false));
   $("#services-connect-form").addEventListener("submit", (event) => {
     event.preventDefault();
     void connect();
