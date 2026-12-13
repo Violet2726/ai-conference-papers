@@ -34,7 +34,10 @@ _RICH_TAG = re.compile(
 )
 _PAIRED_TAG = re.compile(r"</?(b|i|u|em|strong|span|a|sup|sub|style)\d*\b[^>]*>", re.IGNORECASE)
 _CODE = re.compile(r"`[^`\n]+`|<code\b[^>]*>[\s\S]*?</code\s*>", re.IGNORECASE)
-_URL = re.compile(r"(?:https?://|doi:\s*10\.)[^\s<>\]\[()]+", re.IGNORECASE)
+# Braces terminate a URL: PDF extraction glues the next layout
+# placeholder and word onto it ("...attention.html{v3}In all cases"),
+# and swallowing them into the protected URL hides prose from the model.
+_URL = re.compile(r"(?:https?://|doi:\s*10\.)[^\s<>\]\[(){}]+", re.IGNORECASE)
 _EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 _IDENTIFIER_WITH_DIGIT = re.compile(
     r"(?<![A-Za-z0-9_])(?:[A-Za-z][A-Za-z0-9_./:+-]*\d[A-Za-z0-9_./:+-]*)(?![A-Za-z0-9_])"
@@ -463,6 +466,34 @@ def space_rich_boundaries(text: str) -> str:
     return rebuilt
 
 
+_MONTH_NUMBERS = {
+    "january": 1,
+    "jan": 1,
+    "february": 2,
+    "feb": 2,
+    "march": 3,
+    "mar": 3,
+    "april": 4,
+    "apr": 4,
+    "may": 5,
+    "june": 6,
+    "jun": 6,
+    "july": 7,
+    "jul": 7,
+    "august": 8,
+    "aug": 8,
+    "september": 9,
+    "sep": 9,
+    "sept": 9,
+    "october": 10,
+    "oct": 10,
+    "november": 11,
+    "nov": 11,
+    "december": 12,
+    "dec": 12,
+}
+
+
 def numeric_tokens(text: str) -> list[str]:
     """Numeric values in rich-tagged text, by rendered value."""
     return _NUMBER.findall(_DOTTED_LEADERS.sub(" ", flatten_rich_text(text)))
@@ -502,6 +533,18 @@ def _validate_preserved_numbers(source: str, translated: str) -> None:
 
     source_numbers = Counter(_NUMBER.findall(source_text))
     translated_numbers = Counter(_NUMBER.findall(translated_text))
+    # A month name localized as a number ("Dec 10th" -> "12月10日") is
+    # faithful translation, not an invented value. Only the explicit
+    # "<number>月" form is excused, and only beyond the source count.
+    for month, number in _MONTH_NUMBERS.items():
+        if (
+            re.search(rf"\b{month}\b", source_text, re.IGNORECASE)
+            and translated_numbers[str(number)] > source_numbers[str(number)]
+            and re.search(rf"(?<!\d){number}\s*月", translated_text)
+        ):
+            translated_numbers[str(number)] -= 1
+            if not translated_numbers[str(number)]:
+                del translated_numbers[str(number)]
     if source_numbers != translated_numbers:
         error = ServiceError(
             "PROTECTED_CONTENT_MISMATCH",
@@ -967,13 +1010,13 @@ def _validate_translation_field(source: str, translated: str, field: str) -> Non
         raise ServiceError(
             "MODEL_LANGUAGE_MISMATCH", f"The model returned the {field} mostly unchanged.", 422
         )
+    minimum_han = required_han_count(source, field=field)
     unprotected, _ = protect(source, secrets.token_hex(6))
     source_words = re.findall(r"[A-Za-z]{2,}", MARKER_PATTERN.sub(" ", unprotected))
-    if source_words and not _has_han(translated):
+    if minimum_han and source_words and not _has_han(translated):
         raise ServiceError(
             "MODEL_LANGUAGE_MISMATCH", f"The {field} is not in Simplified Chinese.", 422
         )
-    minimum_han = required_han_count(source, field=field)
     if _han_count(translated) < minimum_han:
         raise ServiceError(
             "MODEL_OUTPUT_INCOMPLETE", f"The translated {field} appears incomplete.", 422

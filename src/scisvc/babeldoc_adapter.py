@@ -905,19 +905,22 @@ def _validate_paragraph(
         raise ServiceError(
             "MODEL_LANGUAGE_MISMATCH", "The model returned a paragraph mostly unchanged.", 422
         )
-    plain_source, _ = protect(source, secrets.token_hex(8))
-    plain_source = _MARKER_PATTERN.sub(" ", plain_source)
-    if re.search(r"[A-Za-z]{2,}", plain_source) and not _has_han(translated):
-        raise ServiceError(
-            "MODEL_LANGUAGE_MISMATCH",
-            "The model did not translate the paragraph into Simplified Chinese.",
-            422,
-        )
     han_count = _han_count(translated)
     minimum_han = required_han_count(
         source if minimum_han_source is None else minimum_han_source,
         layout_label=layout_label,
     )
+    plain_source, _ = protect(source, secrets.token_hex(8))
+    plain_source = _MARKER_PATTERN.sub(" ", plain_source)
+    # Rows with no Han requirement (identifier-only headings, citation
+    # fragments) may faithfully stay in the source language; demanding
+    # Han here would contradict the completeness gate below.
+    if minimum_han and re.search(r"[A-Za-z]{2,}", plain_source) and not _has_han(translated):
+        raise ServiceError(
+            "MODEL_LANGUAGE_MISMATCH",
+            "The model did not translate the paragraph into Simplified Chinese.",
+            422,
+        )
     if han_count < minimum_han:
         raise ServiceError(
             "MODEL_OUTPUT_INCOMPLETE", "The translated paragraph appears incomplete.", 422

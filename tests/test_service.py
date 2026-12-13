@@ -465,6 +465,31 @@ def test_numbered_identifier_check_ignores_sentence_period():
     _validate_preserved_numbers("See Section J.4.", "见第J.4节。")
 
 
+def test_month_name_localized_as_number_is_not_an_invented_value():
+    _validate_preserved_numbers(
+        "Top Leaderboard Systems (Dec 10th, 2018)",
+        "排行榜领先系统（2018年12月10日）",
+    )
+    with pytest.raises(ServiceError):
+        _validate_preserved_numbers(
+            "Top Leaderboard Systems (Dec 10th, 2018)",
+            "排行榜领先系统（2018年12月12日）",
+        )
+
+
+def test_url_protection_stops_at_glued_layout_placeholder():
+    source = "http://example.edu/2018/04/03/attention.html{v3}In all cases we set the size."
+    protected, markers = protect(source, "a1b2c3")
+    assert "http://example.edu/2018/04/03/attention.html" in markers.values()
+    assert "In all cases" in protected
+    assert restore(protected, markers) == source
+
+
+def test_identifier_only_heading_passes_language_validation_unchanged():
+    _validate_paragraph("4.2 SQuAD v1.1", "4.2 SQuAD v1.1", layout_label="title", required=True)
+    _validate_translation_field("4.2 SQuAD v1.1", "4.2 SQuAD v1.1", "title")
+
+
 def test_numbered_identifier_check_ignores_style_split_before_suffix_digit():
     source = "The β-ELBO3 objective uses a reduced regularizer."
     translated = "β-ELBO<style id='3'>3</style>目标采用了较弱的正则项。"
