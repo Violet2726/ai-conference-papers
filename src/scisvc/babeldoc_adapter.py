@@ -287,7 +287,11 @@ def _is_legal_notice(text: str) -> bool:
 
 def _preserve_source_content(text: str, layout_label: str = "") -> bool:
     if layout_label in _TITLE_LABELS:
-        return False
+        # Layout analysis sometimes labels the author block as "title"
+        # (e.g. a single name with an affiliation marker). Author and
+        # affiliation rows keep their source text under any label; a real
+        # paper title is neither.
+        return is_author_line(text) or is_affiliation_line(text)
     return (
         is_author_line(text, allow_single=layout_label in {"abandon", "author", "authors"})
         or is_affiliation_line(text)
@@ -377,6 +381,8 @@ def _title_fragment_context(rows: list[dict]) -> tuple[list[dict], set[int]]:
         row_id = row["id"]
         if _layout_label(row) != "title" or row_id in required_ids:
             continue
+        if is_author_line(row["input"]) or is_affiliation_line(row["input"]):
+            continue
         contexts.append(
             {
                 "ids_in_reading_order": [row_id],
@@ -465,12 +471,12 @@ def _is_section_heading(plain: str) -> bool:
 
 
 def _should_translate(source: str, layout_label: str = "") -> bool:
+    if _preserve_source_content(source, layout_label):
+        return False
     if layout_label in _TITLE_LABELS:
         return True
     if is_uppercase_heading(source):
         return True
-    if _preserve_source_content(source, layout_label):
-        return False
     plain = _MARKER_PATTERN.sub(" ", source)
     plain = re.sub(r"<[^>]*>", " ", plain)
     heading = re.sub(r"^[\s\d.()]+|[\s\d.()]+$", "", plain).casefold()

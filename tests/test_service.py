@@ -443,6 +443,18 @@ def test_standalone_section_title_uses_title_translation_context():
     assert required_ids == {3}
 
 
+def test_author_name_mislabeled_as_title_is_preserved_not_translated():
+    # BabelDOC labels single author names with affiliation markers as
+    # "title" on some first pages; they must keep their source text.
+    assert _preserve_source_content("Llion Jones∗", "title")
+    contexts, required_ids = _title_fragment_context(
+        [{"id": 1, "input": "Llion Jones∗", "layout_label": "title"}]
+    )
+    assert contexts == []
+    assert required_ids == set()
+    assert not _preserve_source_content("Attention Is All You Need", "title")
+
+
 def test_concise_section_title_passes_but_an_abbreviation_does_not():
     source = "C. Martingale Posteriors: A Review"
     assert required_han_count(source, field="title") == 5
