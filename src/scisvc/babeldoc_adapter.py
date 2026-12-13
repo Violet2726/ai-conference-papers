@@ -645,12 +645,88 @@ def _preserve_source_content(text: str, layout_label: str = "") -> bool:
     return _retention_evidence(text, layout_label) in {"reference", "code", "no_prose"}
 
 
+_NAME_PARTICLES = frozenset(
+    {"van", "von", "de", "der", "den", "ter", "le", "di", "du", "la", "bin", "ibn"}
+)
+
+
+def _is_author_list_year_reference(plain: str) -> bool:
+    """Recognize ``First Last, First Last, and First Last. Year. Title. Venue``.
+
+    This is the dominant ACL/NAACL/NeurIPS bibliography shape. It carries
+    no ``Surname, I.`` initials, so the surname-initial pattern below
+    misses it entirely: in a full-paper run 33 of 34 reference entries
+    reached the model, were correctly kept in English, then failed the
+    Han completeness gate, paragraph repair, and sentence decomposition
+    in turn -- the author list itself is the echoed first piece. A row
+    is a reference only when the segment before the year is exclusively
+    name-shaped tokens and the tail carries publication evidence, so
+    body prose that merely mentions authors and a year still translates.
+    """
+    match = re.match(r"^(.{3,220}?)\.\s+((?:18|19|20)\d{2}[a-z]?)\.\s+(.+)$", plain)
+    if match is None:
+        return False
+    authors, tail = match.group(1), match.group(3)
+    if re.search(r"[.!?;:]", re.sub(r"\b[A-Z]\.", "", authors)):
+        return False
+    names = re.split(r",\s*(?:and\s+)?|\s+and\s+", authors)
+    if not names or len(names) > 30:
+        return False
+    for name in names:
+        tokens = name.split()
+        if not 1 <= len(tokens) <= 5:
+            return False
+        for index, token in enumerate(tokens):
+            base = token.strip(".'’")
+            if (
+                index
+                and len(tokens[index - 1].strip(".'’")) <= 3
+                and base.islower()
+                and len(base) <= 4
+            ):
+                # A name split by a style/formula placeholder
+                # ("Lo{v3}ıc Barrault") leaves a lowercase fragment.
+                continue
+            if base.casefold() in _NAME_PARTICLES or base.casefold() in {"et", "al"}:
+                continue
+            if re.fullmatch(r"[A-Z](?:\.-[A-Z])?", base):
+                continue
+            if re.fullmatch(r"(?:[A-Z]\.)+(?:-[A-Z]\.)*", token):
+                continue
+            # Capitalized, hyphenated-capitalized, or glued/mixed-case
+            # names (McCann, LeCun, DokookChoe, Loıc). Any lowercase
+            # prose token disqualifies the segment as an author list.
+            if re.fullmatch(r"[^\W\d_][\w'’]*(?:-[^\W\d_][\w'’]*)*-?", base) and base[:1].isupper():
+                continue
+            return False
+    if not any(len(name.split()) >= 2 for name in names):
+        return False
+    publication = re.search(
+        r"proceedings|journal|conference|workshop|symposium|transactions|"
+        r"arxiv|technical report|preprint|thesis|press|association|"
+        r"advances in|lecture notes|springer|\bpages?\b|\bvolume\b|"
+        r"\bvol\.|\bpp\.|\bacm\b|\bieee\b|\bnist\b",
+        tail,
+        re.IGNORECASE,
+    )
+    venue_acronym = re.search(r"\bIn\s+(?:the\s+)?[A-Z][\w-]{1,30}\b", tail)
+    numbered = re.search(r"\b\d{1,3}\s*(?:\(\w+\))?\s*:\s*\d+", tail)
+    return bool(publication or venue_acronym or numbered)
+
+
 def _is_bibliographic_reference(text: str) -> bool:
     plain = _MARKER_PATTERN.sub(" ", text)
     plain = re.sub(r"<[^>]*>", " ", plain)
+    plain = re.sub(r"\{[vf]\d+\}", " ", plain)
     plain = re.sub(r"\s+", " ", plain).strip()
     if len(plain) < 50:
         return False
+    # PDF extraction splits surnames and venue words at line breaks
+    # ("Salakhut- dinov", "Technical re- port"); rejoin for detection.
+    dehyphenated = re.sub(r"([A-Za-z])- ([a-z])", r"\1\2", plain)
+    dehyphenated = re.sub(r"([A-Z])- ([A-Z])", r"\1-\2", dehyphenated)
+    if _is_author_list_year_reference(dehyphenated):
+        return True
 
     surname = r"(?:[A-Za-z][A-Za-z'’.-]*\s+){0,2}[A-Z][A-Za-z'’.-]+"
     author = rf"{surname},\s*(?:[A-Z](?:\.-[A-Z]|-[A-Z])?\.\s*){{1,3}}"

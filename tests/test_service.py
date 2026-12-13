@@ -664,6 +664,13 @@ def test_minimum_translation_length_scales_with_source_content():
     assert required_han_count("A Bayesian Method", field="title") >= 5
     assert required_han_count("Results", layout_label="title") == 1
     assert required_han_count("A long academic paragraph " * 12) > 40
+    # Identifier-only rows have no prose to render into Han characters;
+    # demanding any fails a faithful unchanged result deterministically.
+    assert required_han_count("4.2 SQuAD v1.1", layout_label="title") == 0
+    assert required_han_count("4.2 SQuAD v1.1", field="title") == 0
+    assert required_han_count("#H #A LM (ppl) MNLI-m MRPC SST-2", layout_label="fallback_line") == 0
+    assert required_han_count("3 Model Architecture", layout_label="title") >= 1
+    assert required_han_count("2 Related Work", layout_label="title") >= 1
 
 
 def test_title_completeness_allows_concise_chinese_without_accepting_fragments():
@@ -3439,7 +3446,38 @@ def test_formal_bibliography_entries_stay_verifiable_but_body_citations_translat
         "Machine Learning Research, pp. 7331–7348. PMLR, 25–27 Apr 2023."
     )
     body = "Fragoso et al. (2018) discuss Bayesian model averaging in our analysis."
+    # Author-list + year shape (ACL/NAACL/NeurIPS bibliographies): no
+    # surname-initial pattern, hyphen-split surnames, venue acronyms,
+    # and technical reports must still be recognized, or every entry
+    # reaches the model, stays English, and fails the Han gate, repair,
+    # and sentence decomposition in turn.
+    author_list = (
+        "Yukun Zhu, Ryan Kiros, Rich Zemel, Ruslan Salakhut- dinov, Raquel Urtasun, "
+        "Antonio Torralba, and Sanja Fidler. 2015. Aligning books and movies: Towards "
+        "story-like visual explanations by watching movies and reading books. In "
+        "Proceedings of the IEEE international conference on computer vision, pages 19–27."
+    )
+    author_list_venue_acronym = (
+        "Minjoon Seo, Aniruddha Kembhavi, Ali Farhadi, and Hannaneh Hajishirzi. 2017. "
+        "Bidirectional attention flow for machine comprehension. In ICLR."
+    )
+    author_list_technical_report = (
+        "Alec Radford, Karthik Narasimhan, Tim Salimans, and Ilya Sutskever. 2018. "
+        "Improving language understanding with unsupervised learning. "
+        "Technical report, OpenAI."
+    )
+    author_list_body = (
+        "Jacob Devlin, Ming-Wei Chang, Kenton Lee, and Kristina Toutanova. 2019. "
+        "introduced BERT in this paper and we build on their findings throughout "
+        "the following sections of our analysis."
+    )
 
+    assert _is_bibliographic_reference(author_list)
+    assert _preserve_source_content(author_list)
+    assert not _should_translate(author_list)
+    assert _is_bibliographic_reference(author_list_venue_acronym)
+    assert _is_bibliographic_reference(author_list_technical_report)
+    assert not _is_bibliographic_reference(author_list_body)
     assert _is_bibliographic_reference(reference)
     assert _is_bibliographic_reference(reference_with_doi)
     assert _is_bibliographic_reference(reference_column_fragment)

@@ -821,6 +821,23 @@ def _looks_like_repeated_placeholder(source: str, translated: str) -> bool:
     return repeated_chars / visible_chars >= 0.35 and not repeated.issubset(source_repeated)
 
 
+_SHORT_FUNCTION_WORDS = frozenset(
+    {"the", "and", "for", "with", "from", "that", "this", "are", "was", "were", "not", "but"}
+)
+
+
+def _is_identifier_word(word: str) -> bool:
+    if len(word) == 1 or word.isupper():
+        return True
+    if word.islower():
+        # Short lowercase abbreviations (ppl, dev) only; ordinary prose
+        # words and function words keep the row translatable.
+        return len(word) <= 3 and word not in _SHORT_FUNCTION_WORDS
+    # Mixed case with an internal capital (SQuAD, McCann, LeCun) is a
+    # name or identifier; plain title case is prose.
+    return any(char.isupper() for char in word[1:])
+
+
 def required_han_count(source: str, *, field: str = "paragraph", layout_label: str = "") -> int:
     plain, _ = protect(source, secrets.token_hex(8))
     plain = MARKER_PATTERN.sub(" ", plain)
@@ -829,6 +846,23 @@ def required_han_count(source: str, *, field: str = "paragraph", layout_label: s
     heading = re.sub(r"^[\s\d.()]+|[\s\d.()]+$", "", plain).casefold()
     if heading in COMMON_HEADINGS:
         return 1
+    words = re.findall(r"[A-Za-z]+", plain)
+    # Capital-typeset prose ("AN IMAGE IS WORTH ...", "ABSTRACT") is
+    # all-uppercase too, but its styled ranges contain long ordinary
+    # words; a table header's ranges are short acronyms only.
+    styled_prose = any(
+        len(word) >= 5
+        for start, end in _uppercase_styled_ranges(plain)
+        for word in re.findall(r"[A-Za-z]+", plain[start:end])
+    )
+    if words and all(_is_identifier_word(word) for word in words) and not styled_prose:
+        # Identifier-only rows ("4.2 SQuAD v1.1", a table header such as
+        # "#H #A LM (ppl) MNLI-m MRPC SST-2") have no prose to render
+        # into Han characters; demanding any makes a faithful unchanged
+        # result fail completeness deterministically. Title-case prose
+        # words ("Related Work", "Model Architecture") are not
+        # identifiers and keep their requirement.
+        return 0
     if field in {"paragraph", "abstract"} and layout_label not in {
         "title",
         "figure_caption",
