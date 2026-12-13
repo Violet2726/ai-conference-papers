@@ -586,7 +586,7 @@ def _validate_preserved_numbers(source: str, translated: str) -> None:
     # rendered "Kinet-ics700"), so hyphenation is typography, not
     # identity: join hyphen-space splits and compare hyphen-free.
     def identifiers(text: str) -> Counter:
-        joined = re.sub(r"(?<=[A-Za-z])-\s+(?=[A-Za-z])", "", text)
+        joined = re.sub(r"(?<=[A-Za-z])-\s+(?=[A-Za-z0-9])", "", text)
         return Counter(
             identifier.rstrip(".").replace("-", "")
             for identifier in _IDENTIFIER_WITH_DIGIT.findall(joined)

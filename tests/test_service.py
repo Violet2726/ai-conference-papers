@@ -1172,6 +1172,11 @@ def test_hyphen_split_identifier_matches_faithful_rendering():
         "On Kinet- ics700, CLIP wins by 14.5%.",
         "在 Kinet-ics700 上，CLIP 以 14.5% 胜出。",
     )
+    # Same split before a digit: "baseline ResNet- 50 model".
+    _validate_preserved_numbers(
+        "manual tuning on the baseline ResNet- 50 model for 1 epoch.",
+        "在基准 ResNet-50 模型上训练 1 个 epoch 时手动调优。",
+    )
     with pytest.raises(ServiceError):
         _validate_preserved_numbers("On Kinetics700.", "在 Kinetics701 上。")
 
