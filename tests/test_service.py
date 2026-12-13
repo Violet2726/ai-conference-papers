@@ -68,6 +68,7 @@ from scisvc.translation_quality import (
     required_han_count,
     restore,
     source_was_echoed,
+    space_rich_boundaries,
 )
 from scisvc.worker import (
     _page_text_searchable,
@@ -2390,6 +2391,14 @@ def test_contents_row_values_survive_style_run_boundaries():
     )
     _validate_preserved_numbers(source, translated)
     assert _expected_numeric_tokens({"m": "6</style><style id='3'>2.1"}) == ["6", "2.1"]
+    # Leaders are protected markers, so the model cannot drop them and
+    # collapse the entry onto its page number; restored boundaries
+    # carry the separation the layout rendered.
+    protected, markers = protect(source, "a1b2c3")
+    assert any(". . ." in original for original in markers.values())
+    restored = space_rich_boundaries(restore(protected, markers))
+    assert "6</style><style id='3'> 2.1" in restored
+    assert ". . . </style><style id='5'>8" in restored
     # Wrong or glued values still fail, with the true values named.
     with pytest.raises(ServiceError) as error:
         _validate_preserved_numbers(

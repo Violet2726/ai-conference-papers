@@ -34,6 +34,7 @@ from scisvc.translation_quality import (
     required_han_count,
     restore,
     source_was_echoed,
+    space_rich_boundaries,
 )
 from scisvc.translation_quality import (
     COMMON_HEADINGS as _COMMON_HEADINGS,
@@ -1489,7 +1490,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
                 }:
                     raise
                 return source
-            return translated
+            return space_rich_boundaries(translated)
         try:
             translated, candidate = self._restore_model_text(candidate, protected_source, markers)
         except ServiceError as error:
@@ -1571,7 +1572,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
                         "marker_count": len(markers),
                     }
                 )
-        return translated
+        return space_rich_boundaries(translated)
 
     def _translate_by_sentence(
         self,
@@ -1896,10 +1897,12 @@ class BoundedOpenAITranslator(OpenAITranslator):
         _validate_translation_field(context["source_title"], full_translation, "title")
         parts = _split_title_translation(protected_translation, ids, source_rows_by_id, marker_maps)
         title_parts = {
-            row_id: restore(part, marker_maps[row_id]).strip()
+            row_id: space_rich_boundaries(restore(part, marker_maps[row_id]).strip())
             for row_id, part in zip(ids, parts, strict=True)
         }
-        if "".join(title_parts[row_id] for row_id in ids) != full_translation:
+        if "".join(title_parts[row_id] for row_id in ids) != space_rich_boundaries(
+            full_translation
+        ):
             raise ServiceError(
                 "MODEL_OUTPUT_INVALID",
                 "The title layout fragments did not reconstruct the full translation.",

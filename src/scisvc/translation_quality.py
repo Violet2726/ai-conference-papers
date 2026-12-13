@@ -228,6 +228,16 @@ def _uppercase_styled_ranges(visible_text: str) -> list[tuple[int, int]]:
     return ranges
 
 
+# Dotted leaders ("Tasks . . . . 10", "任务......10") are layout
+# punctuation filling the gap to a page number. When the last leader
+# dot glues to the number it must not turn the page value into a
+# decimal (.10). An ellipsis is three unspaced dots and stays content;
+# leaders are spaced dots or a longer unspaced run. Leaders are also
+# protected markers: left as plain text the model drops them and the
+# contents entry collapses onto its page number.
+_DOTTED_LEADERS = re.compile(r"(?:\.\s+){2,}\.\s*|\.{4,}")
+
+
 def _protected_spans(text: str) -> list[tuple[int, int]]:
     existing_markers = [match.span() for match in MARKER_PATTERN.finditer(text)]
     # Single-letter units can also be prose or variables in a markerized formula.
@@ -264,6 +274,7 @@ def _protected_spans(text: str) -> list[tuple[int, int]]:
             _IDENTIFIER_WITH_DIGIT,
             _NUMBER,
             _UNIT,
+            _DOTTED_LEADERS,
         )
         for match in pattern.finditer(text)
         if not (
@@ -393,26 +404,63 @@ def flatten_rich_text(text: str) -> str:
         if not flattened or not segment or flattened[-1].isspace() or segment[0].isspace():
             flattened += segment
             continue
-        left, right = flattened[-1], segment[0]
-        join = (
-            (left.isalnum() and right.isalpha())
-            or (left.isalpha() and right.isdigit())
-            or (left.isdigit() and right in ".," and (len(segment) == 1 or segment[1].isdigit()))
-            or (left in ".," and right.isdigit() and len(flattened) > 1 and flattened[-2].isdigit())
-            or (left.isdigit() and right in "%‰")
-            or (left in "+-−" and right.isdigit())
-            or (left in "-/" and right.isalnum())
-        )
-        flattened += segment if join else f" {segment}"
+        flattened += segment if _boundary_joins(flattened, segment) else f" {segment}"
     return flattened
 
 
-# Dotted leaders ("Tasks . . . . 10", "任务......10") are layout
-# punctuation filling the gap to a page number. When the last leader
-# dot glues to the number it must not turn the page value into a
-# decimal (.10). An ellipsis is three unspaced dots and stays content;
-# leaders are spaced dots or a longer unspaced run.
-_DOTTED_LEADERS = re.compile(r"(?:\.\s+){2,}\.|\.{4,}")
+def _boundary_joins(visible_before: str, segment: str) -> bool:
+    """Whether two style runs are fragments of one token.
+
+    Latin word and identifier fragments join; a Han character next to
+    a digit across runs is a title next to its section or page number,
+    which the rendered page separates.
+    """
+    left, right = visible_before[-1], segment[0]
+    return (
+        (left.isascii() and left.isalpha() and right.isascii() and right.isalpha())
+        or (left.isascii() and left.isalpha() and right.isdigit())
+        or (left.isdigit() and right in ".," and (len(segment) == 1 or segment[1].isdigit()))
+        or (
+            left in ".,"
+            and right.isdigit()
+            and len(visible_before) > 1
+            and visible_before[-2].isdigit()
+        )
+        or (left.isdigit() and right in "%‰")
+        or (left in "+-−" and right.isdigit())
+        or (left in "-/" and right.isalnum())
+        or right in "，。；：、,.!?;:%)]}」』"
+        or left in "([{「『"
+    )
+
+
+def space_rich_boundaries(text: str) -> str:
+    """Restore the separation a style-run boundary renders as.
+
+    BabelDOC reflows a paragraph as continuous text, so adjacent runs
+    that were separate lines or columns (a contents page number and
+    the next section number) render glued together ("62.1") unless
+    the boundary carries the space the layout implied. Token
+    fragments keep joining directly.
+    """
+    parts = _RICH_TAG.split(text)
+    tags = _RICH_TAG.findall(text)
+    rebuilt = parts[0]
+    visible = parts[0]
+    for tag, segment in zip(tags, parts[1:], strict=True):
+        if (
+            visible
+            and segment
+            and not visible[-1].isspace()
+            and not segment[0].isspace()
+            and not _boundary_joins(visible, segment)
+        ):
+            rebuilt += f"{tag} {segment}"
+            visible += f" {segment}"
+        else:
+            rebuilt += f"{tag}{segment}"
+            visible += segment
+    return rebuilt
 
 
 def numeric_tokens(text: str) -> list[str]:
