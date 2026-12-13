@@ -346,6 +346,7 @@ def create_app(
                 "max_completion_tokens_per_task": 1000000,
                 "max_output_tokens_per_model_request": 16384,
                 "artifact_retention_hours": config.artifact_retention_hours,
+                "upload_retention_hours": config.upload_retention_hours,
                 "max_active_jobs": config.max_active_jobs,
             },
             limitations=[
@@ -477,7 +478,14 @@ def create_app(
             raise ServiceError(
                 "UPLOAD_NOT_FOUND", "The retained upload source is unavailable.", 404
             )
-        digest, size = await receive_pdf(request, None, config.max_pdf_bytes)
+        # Lease while streaming the retry body so eviction, expiry cleanup
+        # or a manual delete cannot remove the upload mid-verification and
+        # leave this success response pointing at a deleted upload.
+        await manager.lease_upload(upload_id)
+        try:
+            digest, size = await receive_pdf(request, None, config.max_pdf_bytes)
+        finally:
+            await manager.unlease_upload(upload_id)
         if digest != existing["sha256"] or size != existing["bytes"]:
             raise ServiceError(
                 "UPLOAD_IDEMPOTENCY_MISMATCH",
@@ -504,6 +512,13 @@ def create_app(
         try:
             manager.ensure_private_directory(upload_dir, exist_ok=False)
             digest, size = await receive_pdf(request, destination, byte_limit)
+            tombstone_sha = database.upload_tombstone_sha(client_id, upload_id)
+            if tombstone_sha is not None and tombstone_sha != digest:
+                raise ServiceError(
+                    "UPLOAD_IDEMPOTENCY_MISMATCH",
+                    "This upload retry key was already used for different PDF bytes.",
+                    409,
+                )
             file_name = _sanitize_filename(request.headers.get("x-filename"))
             now = datetime.now(UTC)
             expires = (now + timedelta(hours=config.upload_retention_hours)).isoformat(
@@ -566,7 +581,12 @@ def create_app(
                 existing = database.get_upload(client["id"], upload_id)
                 if existing is not None:
                     return await verify_repeated_upload(request, upload_id, existing)
-                await manager.make_room_for_upload(client["id"])
+                declared = request.headers.get("content-length")
+                try:
+                    incoming = int(declared) if declared else None
+                except ValueError:
+                    incoming = None
+                await manager.make_room_for_upload(client["id"], incoming)
                 count, client_bytes = database.upload_usage(client["id"])
                 if count >= config.max_pending_uploads_per_client:
                     raise ServiceError(
@@ -650,6 +670,8 @@ def create_app(
                 raise ServiceError(
                     "UPLOAD_NOT_FOUND", "The upload does not exist or has expired.", 404
                 )
+            if datetime.fromisoformat(upload["expires_at"]) <= datetime.now(UTC):
+                raise ServiceError("UPLOAD_EXPIRED", "The retained upload has expired.", 410)
             source_size = int(upload["bytes"])
 
         existing, admission = await manager.reserve_submission(
@@ -671,12 +693,12 @@ def create_app(
             if is_upload:
                 upload_id = str(body.source.upload_id)
                 upload = database.get_upload(client["id"], upload_id)
-                if upload is None or datetime.fromisoformat(upload["expires_at"]) <= datetime.now(
-                    UTC
-                ):
+                if upload is None:
                     raise ServiceError(
                         "UPLOAD_NOT_FOUND", "The upload does not exist or has expired.", 404
                     )
+                if datetime.fromisoformat(upload["expires_at"]) <= datetime.now(UTC):
+                    raise ServiceError("UPLOAD_EXPIRED", "The retained upload has expired.", 410)
                 source_path = config.upload_root / upload_id / "source.pdf"
                 if not source_path.is_file():
                     raise ServiceError("UPLOAD_NOT_FOUND", "The uploaded PDF has expired.", 404)
