@@ -26,6 +26,7 @@ from scisvc import catalog as catalog_module
 from scisvc.app import create_app
 from scisvc.babeldoc_adapter import (
     BoundedOpenAITranslator,
+    _expected_numeric_tokens,
     _is_bibliographic_reference,
     _paragraph_input,
     _preserve_source_content,
@@ -310,9 +311,9 @@ def test_tracking_uses_formula_placeholders_before_flat_numeric_check(tmp_path):
     output = "2. （归一化）对数似然为{v1}"
     placeholders = [{"type": "formula", "placeholder": "{v1}", "formula_chars": formula_source}]
     restored = _restore_babeldoc_placeholders(output, placeholders)
-    with pytest.raises(ServiceError) as flattened_error:
-        _validate_paragraph(source, restored, required=True)
-    assert flattened_error.value.details["missing_numeric_tokens"] == {"1": 1}
+    # Glued formula digits ("i=1log", "N−21test") count symmetrically
+    # on both sides instead of producing a flattened numeric mismatch.
+    _validate_preserved_numbers(source, restored)
 
     work_dir = tmp_path / "formula-tracking"
     work_dir.mkdir()
@@ -372,6 +373,47 @@ def test_numeric_check_handles_values_adjacent_to_cjk_and_rejects_added_values()
         "missing_numeric_tokens": {},
         "unexpected_numeric_tokens": {"96%": 1},
     }
+
+
+def test_glued_decimal_value_is_protected_and_validated_as_a_whole():
+    # BabelDOC extraction glues the value to the next word in the real
+    # BERT abstract ("(5.1point absolute improvement)"); the integer
+    # part alone must never be treated as the value.
+    source = (
+        "SQuAD v2.0 Test F1 to 83.1 (5.1point absolute improvement) "
+        "across 10tasks at 80.5%accuracy."
+    )
+    protected, markers = protect(source, "a1b2c3")
+    assert "5.1" in markers.values()
+    assert ".1point" not in protected
+    _validate_preserved_numbers(
+        source,
+        "SQuAD v2.0 Test F1 提升至 83.1（绝对提升 5.1 个百分点），涵盖 10 项任务，准确率为 80.5%。",
+    )
+    with pytest.raises(ServiceError) as error:
+        _validate_preserved_numbers(
+            source,
+            "SQuAD v2.0 Test F1 提升至 83.1（绝对提升 5 个百分点），"
+            "涵盖 10 项任务，准确率为 80.5%。",
+        )
+    assert error.value.details["missing_numeric_tokens"] == {"5.1": 1}
+    assert error.value.details["unexpected_numeric_tokens"] == {"5": 1}
+
+
+def test_version_identifier_tails_are_not_standalone_values():
+    protected, markers = protect("SQuAD v1.1 and v2.0 with 1.5.2 builds.", "a1b2c3")
+    assert "v1.1" in markers.values()
+    assert "v2.0" in markers.values()
+    assert "1.5.2" in markers.values()
+    _validate_preserved_numbers(
+        "SQuAD v1.1 and v2.0 with 1.5.2 builds.",
+        "SQuAD v1.1 与 v2.0，以及 1.5.2 构建。",
+    )
+    # Style runs fragment one value; the repair prompt must list the
+    # joined value, and version tails must not appear as values.
+    assert _expected_numeric_tokens(
+        {"m1": "5</style>.1", "m2": "v1.1", "m3": "<style id='3'>80.5%</style>"}
+    ) == ["5.1", "80.5%"]
 
 
 def test_numbered_identifier_check_reports_the_changed_identifier():

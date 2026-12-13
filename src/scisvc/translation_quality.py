@@ -38,8 +38,15 @@ _URL = re.compile(r"(?:https?://|doi:\s*10\.)[^\s<>\]\[()]+", re.IGNORECASE)
 _IDENTIFIER_WITH_DIGIT = re.compile(
     r"(?<![A-Za-z0-9_])(?:[A-Za-z][A-Za-z0-9_./:+-]*\d[A-Za-z0-9_./:+-]*)(?![A-Za-z0-9_])"
 )
+# PDF text extraction routinely glues a value to the following word
+# ("(5.1point absolute improvement)"), so a number may be followed
+# directly by letters; the whole value still counts, never just its
+# integer part. The (?<!\d\.) guard keeps the fractional tail of an
+# identifier such as v1.1 from counting as a standalone value.
 _NUMBER = re.compile(
-    r"(?<![A-Za-z0-9_])[-+−]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?:[eE][-+−]?\d+)?(?:%|‰)?(?![A-Za-z0-9_])"
+    r"(?<![A-Za-z0-9_])(?<!\d\.)[-+−]?"
+    r"(?:\d+(?:\.\d+){2,}|\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+\.\d+|\.\d+|\d+)"
+    r"(?:[eE][-+−]?\d+)?(?:%|‰)?(?![0-9_])"
 )
 _UNIT = re.compile(
     r"(?<![A-Za-z_])(?:°[CF]|μs|ns|ms|s|min|h|Hz|kHz|MHz|GHz|Pa|kPa|MPa|eV|keV|MeV|GeV|"
@@ -213,9 +220,14 @@ def restore(text: str, tokens: dict[str, str]) -> str:
 def _validate_preserved_numbers(source: str, translated: str) -> None:
     source_text = _RICH_TAG.sub(" ", source)
     translated_text = _RICH_TAG.sub(" ", translated)
-    leading_footnote = re.match(r"^\s*(\d{1,3})(?=[A-Za-z])", source_text)
+    # A footnote marker glued to the first word ("3Analogously") is
+    # layout, not a value: exclude it from both sides symmetrically.
+    # A glued quantity ("3tasks") stays a value that must be preserved.
+    leading_footnote = re.match(r"^(\s*)(\d{1,3})(?=[A-Z])", source_text)
     if leading_footnote:
-        marker = leading_footnote.group(1)
+        marker = leading_footnote.group(2)
+        start, end = leading_footnote.span(2)
+        source_text = source_text[:start] + source_text[end:]
         translated_marker = re.match(
             rf"^(\s*)({re.escape(marker)})(?=\s+|[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff])",
             translated_text,

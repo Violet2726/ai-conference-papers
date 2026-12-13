@@ -199,7 +199,9 @@ def _expected_numeric_tokens(markers: dict[str, str]) -> list[str]:
     """
     tokens: list[str] = []
     for original in markers.values():
-        visible = re.sub(r"<[^>]*>", " ", original)
+        # Style runs fragment one value ("5</style>.1"); join the
+        # fragments instead of splitting the value at the tag boundary.
+        visible = re.sub(r"<[^>]*>", "", original)
         tokens.extend(_NUMBER.findall(visible))
     return tokens
 
