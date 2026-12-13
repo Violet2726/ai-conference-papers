@@ -234,6 +234,10 @@ def test_upload_and_paper_catalog_requests_run_through_real_pdf_worker(tmp_path)
                 assert task["metrics"]["tracked_pages"] == task["metrics"]["expected_pages"] == 1
                 assert task["metrics"]["glossary_status"] == "complete"
                 assert task["metrics"]["glossary_terms"] >= 1
+                adherence = task["metrics"]["glossary_adherence"]
+                assert adherence is not None
+                assert adherence["terms_evaluated"] >= 1
+                assert adherence["source_rows"] >= adherence["rendered_rows"] >= 0
                 assert task["metrics"]["page_mapping"] == [{"output_page": 1, "source_page": 1}]
                 assert task["metrics"]["bilingual_original_region_token_coverage"][0] >= 0.9
                 assert 1.8 <= task["metrics"]["bilingual_page_width_ratio"][0] <= 2.2

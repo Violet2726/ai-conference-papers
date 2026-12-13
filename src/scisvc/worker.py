@@ -664,6 +664,13 @@ async def run(payload: dict) -> int:
         if translator is not None:
             if translator.repair_diagnostics:
                 phase_metrics["paragraph_repair_diagnostics"] = translator.repair_diagnostics
+            # Glossary measurement must survive task failure: a run
+            # that spent its budget and then failed coverage is
+            # exactly where adherence evidence matters, and the
+            # success-path metrics below never execute for it.
+            phase_metrics["glossary_status"] = translator.glossary_status
+            phase_metrics["glossary_terms"] = translator.glossary_terms
+            phase_metrics["glossary_adherence"] = translator.glossary_adherence()
             translator.client.close()
 
     if result is None:
