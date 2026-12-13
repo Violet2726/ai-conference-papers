@@ -372,12 +372,57 @@ def restore(text: str, tokens: dict[str, str]) -> str:
     return text
 
 
+def flatten_rich_text(text: str) -> str:
+    """Visible text of rich-tagged content, respecting run boundaries.
+
+    A style-run boundary is a layout boundary, not always a character
+    boundary. Fragments of one token join directly ("88<style>.</style>55%",
+    "ELBO<style>3</style>", a word split across fonts), but two values
+    that merely sit in adjacent runs -- a table-of-contents page number
+    followed by the next section number, "6</style><style>2.1" -- are
+    separate values in the rendered page and must not flatten into the
+    invented value 62.1. Joining every fragment unconditionally made
+    numeric validation read layout glue as content on the source side
+    while the translation, whose leaders or spacing differ, read as
+    different values again; both sides now flatten by the same
+    boundary rules.
+    """
+    segments = _RICH_TAG.split(text)
+    flattened = segments[0]
+    for segment in segments[1:]:
+        if not flattened or not segment or flattened[-1].isspace() or segment[0].isspace():
+            flattened += segment
+            continue
+        left, right = flattened[-1], segment[0]
+        join = (
+            (left.isalnum() and right.isalpha())
+            or (left.isalpha() and right.isdigit())
+            or (left.isdigit() and right in ".," and (len(segment) == 1 or segment[1].isdigit()))
+            or (left in ".," and right.isdigit() and len(flattened) > 1 and flattened[-2].isdigit())
+            or (left.isdigit() and right in "%‰")
+            or (left in "+-−" and right.isdigit())
+            or (left in "-/" and right.isalnum())
+        )
+        flattened += segment if join else f" {segment}"
+    return flattened
+
+
+# Dotted leaders ("Tasks . . . . 10", "任务......10") are layout
+# punctuation filling the gap to a page number. When the last leader
+# dot glues to the number it must not turn the page value into a
+# decimal (.10). An ellipsis is three unspaced dots and stays content;
+# leaders are spaced dots or a longer unspaced run.
+_DOTTED_LEADERS = re.compile(r"(?:\.\s+){2,}\.|\.{4,}")
+
+
+def numeric_tokens(text: str) -> list[str]:
+    """Numeric values in rich-tagged text, by rendered value."""
+    return _NUMBER.findall(_DOTTED_LEADERS.sub(" ", flatten_rich_text(text)))
+
+
 def _validate_preserved_numbers(source: str, translated: str) -> None:
-    # Style runs fragment visible text ("88<style>.</style>55%");
-    # join the fragments so a value split across runs counts as the
-    # whole value it renders as, matching tag-free source text.
-    source_text = _RICH_TAG.sub("", source)
-    translated_text = _RICH_TAG.sub("", translated)
+    source_text = _DOTTED_LEADERS.sub(" ", flatten_rich_text(source))
+    translated_text = _DOTTED_LEADERS.sub(" ", flatten_rich_text(translated))
     # A footnote marker glued to the first word ("3Analogously") is
     # layout, not a value: exclude it from both sides symmetrically.
     # A glued quantity ("3tasks") stays a value that must be preserved.

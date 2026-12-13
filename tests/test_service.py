@@ -2365,6 +2365,45 @@ def test_dotted_leaders_do_not_turn_page_numbers_into_decimals():
     # text ("Tasks ...... 10"); the value is 10, not .10, on both sides.
     _validate_preserved_numbers("3.1 Tasks . . . . 10", "3.1 任务 ...... 10")
     _validate_preserved_numbers("the rate is .5 here", "这里的比率是 .5")
+    # An ellipsis before a fraction is content, not leaders.
+    _validate_preserved_numbers("the rate is ... .5 here", "这里的比率是…….5")
+
+
+def test_contents_row_values_survive_style_run_boundaries():
+    # Real GPT-3 contents paragraph: each entry's page number and the
+    # next section number sit in adjacent style runs with no space
+    # ("6</style><style>2.1"). Flattening every run boundary invented
+    # the value 62.1 on the source side, and leaders glued to the
+    # page number in the translation read as .82, so a faithful
+    # translation failed numeric validation deterministically and the
+    # repair prompt told the model to reproduce the invented values.
+    source = (
+        "<style id='1'>6</style><style id='3'>2.1 Model and Architectures "
+        ". . . . . . . . . . </style><style id='5'>8</style>"
+        "<style id='7'>2.2 Training Dataset . . . . . . . . . . </style>"
+        "<style id='9'>8</style>"
+    )
+    translated = (
+        "<style id='1'>6</style><style id='3'>2.1 模型与架构......</style>"
+        "<style id='5'>8</style><style id='7'>2.2 训练数据集......</style>"
+        "<style id='9'>8</style>"
+    )
+    _validate_preserved_numbers(source, translated)
+    assert _expected_numeric_tokens({"m": "6</style><style id='3'>2.1"}) == ["6", "2.1"]
+    # Wrong or glued values still fail, with the true values named.
+    with pytest.raises(ServiceError) as error:
+        _validate_preserved_numbers(
+            source, translated.replace("<style id='9'>8</style>", "<style id='9'>9</style>")
+        )
+    assert error.value.details["missing_numeric_tokens"] == {"8": 1}
+    assert error.value.details["unexpected_numeric_tokens"] == {"9": 1}
+    with pytest.raises(ServiceError) as error:
+        _validate_preserved_numbers(
+            source,
+            translated.replace("<style id='1'>6</style><style id='3'>2.1", "<style id='3'>62.1"),
+        )
+    assert error.value.details["missing_numeric_tokens"] == {"2.1": 1, "6": 1}
+    assert error.value.details["unexpected_numeric_tokens"] == {"62.1": 1}
 
 
 def test_coverage_gate_validates_the_row_the_model_was_given(tmp_path):

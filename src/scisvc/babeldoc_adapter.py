@@ -16,7 +16,6 @@ from scisvc.models import ProviderInput
 from scisvc.providers import ModelGateway, RequestBudget
 from scisvc.translation_quality import (
     _FUNCTION_WORDS,
-    _NUMBER,
     _han_count,
     _has_han,
     _is_refusal,
@@ -30,6 +29,7 @@ from scisvc.translation_quality import (
     is_author_line,
     is_code_fragment,
     is_uppercase_heading,
+    numeric_tokens,
     protect,
     required_han_count,
     restore,
@@ -209,10 +209,13 @@ def _expected_numeric_tokens(markers: dict[str, str]) -> list[str]:
     """
     tokens: list[str] = []
     for original in markers.values():
-        # Style runs fragment one value ("5</style>.1"); join the
-        # fragments instead of splitting the value at the tag boundary.
-        visible = re.sub(r"<[^>]*>", "", original)
-        tokens.extend(_NUMBER.findall(visible))
+        # Same boundary-aware flattening as numeric validation: a
+        # value split across runs ("5</style>.1") lists as 5.1, while
+        # adjacent values in separate runs ("6</style><style>2.1", a
+        # contents page number before the next section) list as the
+        # two values they are, never the invented 62.1 the repair
+        # model would otherwise be told to reproduce.
+        tokens.extend(numeric_tokens(original))
     return tokens
 
 
@@ -749,13 +752,13 @@ def _final_pdf_preserves_source_numbers(
     if not page_window:
         return False
 
-    expected = Counter(_NUMBER.findall(source))
+    expected = Counter(numeric_tokens(source))
     if not expected:
         return False
     for output_pages in final_translation_pages.values():
         if len(output_pages) != len(source_pages):
             return False
-        actual = Counter(_NUMBER.findall(" ".join(output_pages[index] for index in page_window)))
+        actual = Counter(numeric_tokens(" ".join(output_pages[index] for index in page_window)))
         if any(actual[token] < count for token, count in expected.items()):
             return False
     return True
