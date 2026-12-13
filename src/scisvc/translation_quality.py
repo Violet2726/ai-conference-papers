@@ -43,10 +43,13 @@ _IDENTIFIER_WITH_DIGIT = re.compile(
 # ("(5.1point absolute improvement)"), so a number may be followed
 # directly by letters; the whole value still counts, never just its
 # integer part. The (?<!\d\.) guard keeps the fractional tail of an
-# identifier such as v1.1 from counting as a standalone value.
+# identifier such as v1.1 from counting as a standalone value. A
+# leading-dot fraction may not follow another dot: dotted leaders in
+# a table of contents ("Tasks ...... 10") carry the page value 10,
+# not the decimal .10, on both the source and translation sides.
 _NUMBER = re.compile(
     r"(?<![A-Za-z0-9_])(?<!\d\.)[-+−]?"
-    r"(?:\d+(?:\.\d+){2,}|\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+\.\d+|\.\d+|\d+)"
+    r"(?:\d+(?:\.\d+){2,}|\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+\.\d+|(?<!\.)\.\d+|\d+)"
     r"(?:[eE][-+−]?\d+)?(?:%|‰)?(?![0-9_])"
 )
 _UNIT = re.compile(

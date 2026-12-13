@@ -2360,6 +2360,13 @@ def test_coverage_gate_rejects_unchanged_row_without_retention_evidence(tmp_path
     assert metrics["failed_paragraph_index"] == 1
 
 
+def test_dotted_leaders_do_not_turn_page_numbers_into_decimals():
+    # Table-of-contents leaders glue to the page number in extracted
+    # text ("Tasks ...... 10"); the value is 10, not .10, on both sides.
+    _validate_preserved_numbers("3.1 Tasks . . . . 10", "3.1 任务 ...... 10")
+    _validate_preserved_numbers("the rate is .5 here", "这里的比率是 .5")
+
+
 def test_email_addresses_are_protected_markers():
     source = "Contact llion@google.com or aidan@cs.toronto.edu for details."
     protected, markers = protect(source, "a1b2c3")
