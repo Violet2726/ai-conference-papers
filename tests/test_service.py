@@ -1915,7 +1915,7 @@ def test_failed_paragraph_repair_falls_back_to_sentence_decomposition(monkeypatc
         if not json_mode:
             rows = _paragraph_input(messages[-1]["content"])[1]
             return json.dumps([{"id": rows[0]["id"], "output": ""}], ensure_ascii=False)
-        if "only this one sentence" not in messages[0]["content"]:
+        if "only the part in protected_source" not in messages[0]["content"]:
             return json.dumps({"translation": ""}, ensure_ascii=False)
         request = json.loads(messages[-1]["content"])
         sentence_calls.append(request["protected_source"])
@@ -1944,6 +1944,79 @@ def test_failed_paragraph_repair_falls_back_to_sentence_decomposition(monkeypatc
             ),
         }
     ]
+
+
+def test_dense_list_paragraph_decomposes_by_clause_not_sentence(monkeypatch):
+    # A hyperparameter list has no sentence boundary; sentence-only
+    # decomposition left it whole and the repair failed at the same
+    # marker density. Clause decomposition must bound markers per piece.
+    source = (
+        "We use Adam with learning rate 0.0001, batch size 32, warmup steps 10000, "
+        "dropout rate 0.1, weight decay 0.01, epochs 3, sequence length 512, "
+        "hidden size 768, layers 12, heads 12, vocabulary size 30000, and seed 42 "
+        "for training the model on the full corpus."
+    )
+    prompt = "Role block.\n\n## Structure Rules\nKeep IDs.\n## Here is the input:\n\n" + json.dumps(
+        [{"id": 0, "input": source, "layout_label": "plain text"}]
+    )
+    piece_calls = []
+
+    def completion(messages, *, json_mode=False):
+        if not json_mode:
+            rows = _paragraph_input(messages[-1]["content"])[1]
+            return json.dumps([{"id": rows[0]["id"], "output": ""}], ensure_ascii=False)
+        if "only the part in protected_source" not in messages[0]["content"]:
+            return json.dumps({"translation": ""}, ensure_ascii=False)
+        request = json.loads(messages[-1]["content"])
+        piece_calls.append(request)
+        translated = "".join(
+            part if part.startswith("⟪") else re.sub(r"[A-Za-z]+", "参数", part)
+            for part in re.split(r"(⟪SVC[^⟫]+⟫)", request["protected_source"])
+        )
+        return json.dumps({"translation": translated}, ensure_ascii=False)
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    try:
+        result = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
+    finally:
+        translator.client.close()
+    assert len(piece_calls) >= 2
+    assert all(len(call["expected_markers"]) <= 8 for call in piece_calls)
+    assert all(call["paragraph_context"] for call in piece_calls)
+    for value in ("0.0001", "10000", "30000", "512", "768"):
+        assert value in result[0]["output"]
+
+
+def test_glued_marker_spacing_is_restored_from_source_layout(monkeypatch):
+    # The model dropped the space after the protected identifier,
+    # producing "L2of0.01" after restoration. Source separation is
+    # layout, restored deterministically instead of failing the row.
+    source = "We apply L2 weight decay of 0.01 during training."
+    prompt = "Role block.\n\n## Structure Rules\nKeep IDs.\n## Here is the input:\n\n" + json.dumps(
+        [{"id": 0, "input": source, "layout_label": "plain text"}]
+    )
+
+    def completion(messages, *, json_mode=False):
+        assert not json_mode
+        rows = _paragraph_input(messages[-1]["content"])[1]
+        markers = re.findall(r"⟪SVC[^⟫]+⟫", rows[0]["input"])
+        return json.dumps(
+            [
+                {
+                    "id": rows[0]["id"],
+                    "output": f"训练期间应用{markers[0]}of{markers[1]}的权重衰减。",
+                }
+            ],
+            ensure_ascii=False,
+        )
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    try:
+        result = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
+    finally:
+        translator.client.close()
+    assert result == [{"id": 0, "output": "训练期间应用L2 of 0.01的权重衰减。"}]
+    assert translator.repair_diagnostics == []
 
 
 def test_paragraph_repair_missing_marker_uses_marker_repair(monkeypatch):
@@ -1990,7 +2063,7 @@ def test_single_sentence_repair_failure_still_fails_closed(monkeypatch):
         if not json_mode:
             rows = _paragraph_input(messages[-1]["content"])[1]
             return json.dumps([{"id": rows[0]["id"], "output": ""}], ensure_ascii=False)
-        if "only this one sentence" in messages[0]["content"]:
+        if "only the part in protected_source" in messages[0]["content"]:
             sentence_calls.append(messages)
         return json.dumps({"translation": ""}, ensure_ascii=False)
 

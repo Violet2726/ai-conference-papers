@@ -86,9 +86,11 @@ _MARKER_CONTRACT = (
     "stands for a value (a number, citation, formula, or identifier) that "
     "is restored automatically after translation. Copy every marker into "
     "the output exactly once, unchanged, at the position where its value "
-    "belongs. Never write the value a marker represents, never add digits "
-    "or other characters inside or beside a marker, and never invent, "
-    "drop, duplicate, or reorder markers."
+    "belongs. Never write the value a marker represents and never add "
+    "digits or other characters inside a marker. Keep a space between a "
+    "marker and an adjacent word or marker when they are separate in "
+    "the source; do not glue them together. Never invent, drop, "
+    "duplicate, or reorder markers."
 )
 
 
@@ -219,6 +221,126 @@ def _split_sentences(protected_source: str) -> list[str]:
     if len(merged) < 2 or any(len(re.findall(r"[A-Za-z]{2,}", piece)) < 2 for piece in merged):
         return []
     return merged
+
+
+# A piece is dense when one request must place many protected values at
+# once; that density, not paragraph length alone, is what makes repair
+# output drop or glue markers (a 509-character hyperparameter paragraph
+# with 26 markers split by sentences into a 475-character, 15-marker
+# piece that failed the same way as the whole).
+_MAX_PIECE_MARKERS = 8
+_MAX_PIECE_CHARACTERS = 320
+_MAX_DECOMPOSITION_PIECES = 16
+_CLAUSE_BOUNDARY = re.compile(r"(?<=[;:,])\s+")
+
+
+def _piece_is_dense(piece: str) -> bool:
+    return (
+        len(_MARKER_PATTERN.findall(piece)) > _MAX_PIECE_MARKERS
+        or len(piece) > _MAX_PIECE_CHARACTERS
+    )
+
+
+def _split_dense_piece(piece: str) -> list[str]:
+    """Split one dense piece at clause boundaries, balancing marker load.
+
+    Hyperparameter lists, tables flattened into paragraphs, and reference
+    entries often have no sentence boundary at all, so sentence-only
+    decomposition leaves them whole. Splitting at the clause boundary
+    nearest the marker midpoint keeps every resulting request within a
+    bounded marker density without inventing structure the source does
+    not have; pieces that cannot split further stay whole and still
+    fail closed downstream.
+    """
+    if not _piece_is_dense(piece):
+        return [piece]
+    boundaries = [match.end() for match in _CLAUSE_BOUNDARY.finditer(piece)]
+    total_markers = len(_MARKER_PATTERN.findall(piece))
+    best: tuple[int, int] | None = None
+    for boundary in boundaries:
+        left, right = piece[:boundary].strip(), piece[boundary:].strip()
+        if (
+            len(re.findall(r"[A-Za-z]{2,}", left)) < 2
+            or len(re.findall(r"[A-Za-z]{2,}", right)) < 2
+        ):
+            continue
+        left_markers = len(_MARKER_PATTERN.findall(left))
+        imbalance = abs(total_markers - 2 * left_markers)
+        if best is None or imbalance < best[0]:
+            best = (imbalance, boundary)
+    if best is None:
+        return [piece]
+    boundary = best[1]
+    return _split_dense_piece(piece[:boundary].strip()) + _split_dense_piece(
+        piece[boundary:].strip()
+    )
+
+
+def _split_pieces(protected_source: str) -> list[str]:
+    """Decomposition pieces bounded by marker density, not just sentences."""
+    sentences = _split_sentences(protected_source)
+    base = sentences if sentences else [protected_source.strip()]
+    pieces: list[str] = []
+    for piece in base:
+        pieces.extend(_split_dense_piece(piece))
+    if len(pieces) < 2 or len(pieces) > _MAX_DECOMPOSITION_PIECES:
+        return []
+    if any(len(re.findall(r"[A-Za-z]{2,}", piece)) < 2 for piece in pieces):
+        return []
+    return pieces
+
+
+def _space_glued_markers(candidate: str, protected_source: str, markers: dict[str, str]) -> str:
+    """Restore source separation the model dropped around a marker.
+
+    When the source separates a protected value from its neighbour with
+    a space ("L2 of⟪0.01⟫" style runs aside, the value and the word
+    before it are distinct), a candidate that glues them ("L2of0.01"
+    after restoration) has lost layout separation, not content. The
+    space is restored deterministically from the source layout instead
+    of failing the paragraph and spending a repair request on it.
+    Gluing to a Han character is normal Chinese typesetting and is
+    left alone; only ASCII word characters and adjacent markers count.
+    """
+    separated: dict[str, tuple[bool, bool]] = {}
+    for marker in markers:
+        index = protected_source.find(marker)
+        if index < 0:
+            continue
+        before = protected_source[:index]
+        after = protected_source[index + len(marker) :]
+        separated[marker] = (
+            bool(re.search(r"[A-Za-z0-9⟫]\s+$", before)),
+            bool(re.match(r"\s+[A-Za-z0-9⟪]", after)),
+        )
+    if not any(left or right for left, right in separated.values()):
+        return candidate
+    rebuilt: list[str] = []
+    cursor = 0
+    for match in _MARKER_PATTERN.finditer(candidate):
+        marker = match.group()
+        if marker not in separated:
+            continue
+        left_separated, right_separated = separated[marker]
+        segment = candidate[cursor : match.start()]
+        if (
+            left_separated
+            and segment
+            and (segment[-1].isascii() and segment[-1].isalnum() or segment[-1] == "⟫")
+        ):
+            segment += " "
+        rebuilt.append(segment)
+        rebuilt.append(marker)
+        cursor = match.end()
+        following = candidate[cursor : cursor + 1]
+        if (
+            right_separated
+            and following
+            and (following.isascii() and following.isalnum() or following == "⟪")
+        ):
+            rebuilt.append(" ")
+    rebuilt.append(candidate[cursor:])
+    return "".join(rebuilt)
 
 
 def _expected_numeric_tokens(markers: dict[str, str]) -> list[str]:
@@ -1493,7 +1615,9 @@ class BoundedOpenAITranslator(OpenAITranslator):
             if candidate.strip() in {"", protected_source.strip(), source.strip()}:
                 return source
             try:
-                translated = restore(candidate, markers).strip()
+                translated = restore(
+                    _space_glued_markers(candidate, protected_source, markers), markers
+                ).strip()
             except ServiceError:
                 return source
             try:
@@ -1604,7 +1728,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
         layout_label: str = "",
         minimum_han_source: str | None = None,
     ) -> str | None:
-        pieces = _split_sentences(protected_source)
+        pieces = _split_pieces(protected_source)
         if len(pieces) < 2:
             self._record_repair_diagnostic(
                 {
@@ -1626,7 +1750,9 @@ class BoundedOpenAITranslator(OpenAITranslator):
                         "content": _system_with_paper_boundary(
                             f"Translate academic writing faithfully from {self.lang_in} "
                             f"to {self.lang_out}. " + ACADEMIC_TRANSLATION_PROMPT + " "
-                            "Translate only this one sentence of a longer paragraph. "
+                            "Translate only the part in protected_source, one part of a longer "
+                            "paragraph given in paragraph_context for terminology and "
+                            "reference only; do not translate the context. "
                             + _MARKER_CONTRACT
                             + " expected_numeric_tokens lists the values the markers "
                             "represent, for checking only; never write them literally. "
@@ -1639,6 +1765,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
                         "content": json.dumps(
                             {
                                 "protected_source": piece,
+                                "paragraph_context": protected_source,
                                 "expected_markers": list(piece_markers),
                                 "expected_numeric_tokens": _expected_numeric_tokens(piece_markers),
                             },
@@ -1689,7 +1816,19 @@ class BoundedOpenAITranslator(OpenAITranslator):
                 )
                 return None
             translated_pieces.append(piece_translation)
-        translated = "".join(translated_pieces).strip()
+        translated = translated_pieces[0]
+        for piece_translation in translated_pieces[1:]:
+            if (
+                translated
+                and piece_translation
+                and translated[-1].isascii()
+                and translated[-1].isalnum()
+                and piece_translation[0].isascii()
+                and piece_translation[0].isalnum()
+            ):
+                translated += " "
+            translated += piece_translation
+        translated = translated.strip()
         try:
             _validate_paragraph(
                 source,
@@ -1735,6 +1874,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
     def _restore_model_text(
         self, candidate: str, source_request: str, markers: dict[str, str]
     ) -> tuple[str, str]:
+        candidate = _space_glued_markers(candidate, source_request, markers)
         try:
             return restore(candidate, markers), candidate
         except ServiceError:
@@ -1805,6 +1945,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
                         "context_start": context_start,
                     },
                 ) from None
+            parsed["output"] = _space_glued_markers(parsed["output"], source_request, markers)
             try:
                 restored = restore(parsed["output"], markers)
             except ServiceError:
