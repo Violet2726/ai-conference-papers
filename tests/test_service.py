@@ -2722,6 +2722,24 @@ def test_legal_notice_row_has_retention_evidence():
     assert not _should_translate(row, "abandon")
 
 
+def test_touching_protected_spans_merge_into_one_marker():
+    # BERT's GLUE paragraph carried 26 markers -- style tags directly
+    # against URLs, acronyms and years -- and repair repeatedly
+    # dropped or glued them. Touching spans are one layout unit and
+    # merge; visible text between spans is never hidden.
+    source = (
+        "<style id='1'>Our GLUE results are obtained from </style>"
+        "<style id='7'>https://gluebenchmark.com/ leaderboard</style>"
+        "<style id='9'>and </style>"
+        "<style id='11'>https://blog.example.com/paper</style>"
+        "<style id='13'>.</style>"
+    )
+    protected, markers = protect(source, "seed1234")
+    assert len(markers) == 5
+    assert "leaderboard" in protected
+    assert restore(protected, markers) == source
+
+
 def test_email_addresses_are_protected_markers():
     source = "Contact llion@google.com or aidan@cs.toronto.edu for details."
     protected, markers = protect(source, "a1b2c3")

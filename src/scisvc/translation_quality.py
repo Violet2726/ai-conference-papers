@@ -347,7 +347,14 @@ def _protected_spans(text: str) -> list[tuple[int, int]]:
     spans.sort()
     merged: list[tuple[int, int]] = []
     for start, end in spans:
-        if merged and start < merged[-1][1]:
+        # Touching spans merge into one marker: a style tag directly
+        # against a URL or acronym is one layout unit, and asking the
+        # model to reproduce each back-to-back marker separately is
+        # what makes dense paragraphs drop or glue them (26 markers
+        # for one BERT paragraph, 22% of all markers in the paper
+        # were zero-gap neighbours). Nothing visible is hidden by
+        # the merge -- there is no text between the spans.
+        if merged and start <= merged[-1][1]:
             merged[-1] = (merged[-1][0], max(end, merged[-1][1]))
         else:
             merged.append((start, end))
