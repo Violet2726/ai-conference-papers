@@ -312,6 +312,10 @@ button[aria-pressed="true"] { background: var(--selected); color: var(--accent);
 .nav-count, .count { color: var(--muted); font-size: var(--xs); font-variant-numeric: tabular-nums; }
 .rail-scope, #filters-slot { margin-top: var(--s5); padding-top: var(--s4); border-top: 1px solid var(--line); }
 .rail-saved { margin-top: var(--s5); padding-top: var(--s4); border-top: 1px solid var(--line); }
+/* Standing collections accumulate without bound; the list scrolls in
+   its own bounded region so scope and filters below stay reachable
+   instead of being pushed down the rail. */
+#rail-saved-list { max-height: calc(var(--nav-row) * 8); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
 .rail-saved-row { display: flex; align-items: center; }
 .rail-saved-item {
   flex: 1; min-width: 0; min-height: var(--nav-row); display: flex; align-items: center; gap: var(--s2);
@@ -784,6 +788,9 @@ summary::-webkit-details-marker { display: none; }
 .toast { position: fixed; z-index: var(--z-feedback); right: max(var(--s4), env(safe-area-inset-right)); bottom: max(var(--s4), env(safe-area-inset-bottom)); max-width: min(28rem, calc(100% - 2rem)); padding: var(--s3) var(--s4); border: 1px solid var(--line); border-radius: var(--r); background: var(--overlay); box-shadow: var(--shadow-float); overflow-wrap: anywhere; pointer-events: none; }
 .toast:not(:empty) { animation: appear var(--fast) var(--ease); }
 .toast:empty { padding: 0; border: 0; box-shadow: none; }
+.toast.has-action { pointer-events: auto; display: flex; align-items: center; gap: var(--s3); }
+.toast-action { flex: none; min-height: var(--control-height); padding: 0 var(--s2); border: 0; border-radius: var(--r-sm); background: none; color: var(--accent); font-weight: 700; }
+.toast-action:hover { background: var(--hover); }
 .noscript { position: fixed; inset: auto var(--s4) var(--s4); background: var(--overlay); padding: var(--s4); border: 1px solid var(--control); }
 @keyframes appear { from { opacity: 0; } to { opacity: 1; } }
 @keyframes settle { from { transform: translateY(.3rem); } to { transform: none; } }

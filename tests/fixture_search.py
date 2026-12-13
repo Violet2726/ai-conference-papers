@@ -908,6 +908,37 @@ def check_saved_searches_in_rail(browser, url):
     expect(page.locator("#rail-saved")).to_be_hidden()
     assert page.evaluate("() => JSON.parse(localStorage.getItem('acp-saved-v1'))") == []
 
+    # Deletion is undoable from the toast, restoring the entry; deleting
+    # again without undo leaves it gone.
+    page.locator("#toast .toast-action").click()
+    expect(page.locator(".rail-saved-item")).to_have_count(1)
+    assert len(page.evaluate("() => JSON.parse(localStorage.getItem('acp-saved-v1'))")) == 1
+    page.locator(".rail-saved-row").first.hover()
+    page.locator(".rail-saved-remove").first.click()
+    expect(page.locator("#rail-saved")).to_be_hidden()
+
+    # At scale the rail list scrolls in its own bounded region instead
+    # of pushing scope and filters down the rail, and collections that
+    # differ only by scope get distinguishable row labels.
+    page.evaluate("""() => localStorage.setItem('acp-saved-v1', JSON.stringify([
+      {name: '“debate” · NeurIPS 2026', state: {q: 'debate', scope: ['neurips/2026']}},
+      {name: '“debate” · ICML 2025', state: {q: 'debate', scope: ['icml/2025']}},
+      ...Array.from({length: 23}, (_, i) => ({name: `“topic ${i}”`, state: {q: `topic ${i}`, scope: ['neurips/2026']}})),
+    ]))""")
+    page.reload()
+    page.wait_for_function("() => !batch && loaded.has('neurips/2026') && lastPage.total > 0")
+    expect(page.locator(".rail-saved-item")).to_have_count(25)
+    labels = page.locator(".rail-saved-item").evaluate_all("rows => rows.slice(0, 2).map(row => row.textContent)")
+    assert "NeurIPS 2026" in labels[0] and "ICML 2025" in labels[1], labels
+    bounds = page.evaluate("""() => {
+      const list = document.querySelector('#rail-saved-list');
+      const scope = document.querySelector('.rail-scope');
+      return {client: list.clientHeight, scroll: list.scrollHeight,
+        scopeTop: scope.getBoundingClientRect().top, inner: innerHeight};
+    }""")
+    assert bounds["scroll"] > bounds["client"], bounds
+    assert bounds["scopeTop"] < bounds["inner"], bounds
+
     # Narrow screens hide the rail section; the history dropdown is
     # their path to saved searches.
     page.evaluate("""() => localStorage.setItem('acp-saved-v1', JSON.stringify([

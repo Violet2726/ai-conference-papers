@@ -500,7 +500,12 @@ function addRecent() {
   });
   writeArray(keys.recent, [entry, ...distinct].slice(0, 7));
 }
-function describeSearch(item) {
+// One description, two lengths: the short form (query and filters) is
+// what the narrow rail shows; the full form adds scope, sort and page
+// size. The rail falls back to the full form only when short forms
+// collide, so two collections differing only by scope stay tellable
+// apart without lengthening every row.
+function describeSearchParts(item) {
   const range = item.scope.length ? [...new Set(item.scope.map((key) => {
     const entry = catalog.byKey.get(key);
     if (entry) return catalog.shardLabel(entry);
@@ -508,15 +513,22 @@ function describeSearch(item) {
     return `${catalog.entries.find((candidate) => candidate.key.startsWith(slug + "/"))?.venue || slug.toUpperCase()} ${year}`;
   }))] : [];
   const sort = { "year-desc": "最新优先", "year-asc": "最旧优先", title: "标题 A–Z" }[item.sort];
-  return [
+  const short = [
     item.q ? `“${item.q}”` : "",
     ...filterKeys.map((key) => item[key]),
     item.unread ? "只看未读" : "",
     item.noted ? "只看有笔记" : "",
+  ].filter(Boolean);
+  const extra = [
     range.length ? (range.length <= 3 ? range.join("、") : `${range.length} 个会议年份`) : "全部已载入",
     sort,
     item.per === 50 ? "每页 50 篇" : "",
-  ].filter(Boolean).join(" · ");
+  ].filter(Boolean);
+  return { short, extra };
+}
+function describeSearch(item) {
+  const { short, extra } = describeSearchParts(item);
+  return [...short, ...extra].join(" · ");
 }
 function applySnapshot(item) {
   clearTimeout(queryTimer);
@@ -542,38 +554,67 @@ function applySnapshot(item) {
 // groups for narrow screens, where the rail collapses to a top bar
 // and this section is hidden. The section exists only when something
 // is saved; an empty rail section would be noise.
+// Deleting a standing collection is one hover-revealed click next to
+// the restore target, so it must be undoable rather than confirmed:
+// the toast restores the entry at its original position. Both delete
+// paths (rail and history dropdown) go through here.
+function deleteSavedSearch(index, after) {
+  const items = savedSearches();
+  const [removed] = items.splice(index, 1);
+  if (!removed) return;
+  writeArray(keys.saved, items);
+  renderSavedRail();
+  after?.();
+  announce(`已删除已保存的搜索 ${removed.name || describeSearch(removed.state)}`, "", {
+    label: "撤销",
+    run: () => {
+      const current = savedSearches();
+      if (!current.some((item) => JSON.stringify(item.state) === JSON.stringify(removed.state))) {
+        current.splice(Math.min(index, current.length), 0, removed);
+        writeArray(keys.saved, current);
+      }
+      renderSavedRail();
+      if (!dropdown.hidden) renderHistory();
+      ($$(".rail-saved-item")[index] || $(".history-item", dropdown) || queryField).focus({ preventScroll: true });
+    },
+  });
+}
 function renderSavedRail() {
   const saved = savedSearches();
   const section = $("#rail-saved"), list = $("#rail-saved-list");
   section.hidden = !saved.length;
   list.replaceChildren();
+  // Visible row labels: the short form, extended only where short
+  // forms collide. The extension is the stored full description (the
+  // name recorded at save time), so it carries the correct venue
+  // labels even when the rail renders before the catalog arrives.
+  const labels = saved.map((item) => {
+    const described = describeSearch(item.state);
+    const { short, extra } = describeSearchParts(item.state);
+    return {
+      label: item.name || described,
+      visible: short.join(" · ") || described,
+      extended: item.name || [...short, ...extra].join(" · "),
+    };
+  });
+  const visibleCounts = new Map();
+  for (const { visible } of labels) visibleCounts.set(visible, (visibleCounts.get(visible) || 0) + 1);
   for (const [index, item] of saved.entries()) {
-    const label = item.name || describeSearch(item.state);
-    // The rail is narrow: the row shows the query and filters, while
-    // the full description (scope, sort) stays in the tooltip and the
-    // accessible name instead of truncating the query away.
-    const short = [item.state.q ? `“${item.state.q}”` : "",
-      ...filterKeys.map((key) => item.state[key]),
-      item.state.unread ? "只看未读" : "",
-      item.state.noted ? "只看有笔记" : ""].filter(Boolean).join(" · ") || label;
+    const { label, visible, extended } = labels[index];
     const row = document.createElement("div");
     row.className = "rail-saved-row";
     const restore = makeButton("", () => applySnapshot(item.state), "rail-saved-item");
     restore.innerHTML = icon("search", true);
     const text = document.createElement("span");
-    text.textContent = short;
+    text.textContent = visibleCounts.get(visible) > 1 && extended ? extended : visible;
     restore.append(text);
     restore.title = label;
     restore.setAttribute("aria-label", label);
     restore.dataset.savedIndex = index;
-    const remove = makeButton("", () => {
-      const items = savedSearches();
-      items.splice(index, 1);
-      writeArray(keys.saved, items);
-      renderSavedRail();
+    const remove = makeButton("", () => deleteSavedSearch(index, () => {
       const buttons = $$(".rail-saved-item", list);
       (buttons[index] || buttons[index - 1] || queryField).focus({ preventScroll: true });
-    }, "icon-btn rail-saved-remove");
+    }), "icon-btn rail-saved-remove");
     remove.innerHTML = icon("close", true);
     remove.setAttribute("aria-label", `删除已保存的搜索 ${label}`);
     row.append(restore, remove);
@@ -581,13 +622,31 @@ function renderSavedRail() {
   }
   syncSavedRailCurrent();
 }
+let lastCurrentSavedIndex = -1;
 function syncSavedRailCurrent() {
   const saved = savedSearches();
   const current = JSON.stringify(snapshot());
+  let currentIndex = -1;
   for (const button of $$(".rail-saved-item")) {
     const item = saved[Number(button.dataset.savedIndex)];
-    if (item && JSON.stringify(item.state) === current) button.setAttribute("aria-current", "true");
-    else button.removeAttribute("aria-current");
+    if (item && JSON.stringify(item.state) === current) {
+      button.setAttribute("aria-current", "true");
+      currentIndex = Number(button.dataset.savedIndex);
+    } else button.removeAttribute("aria-current");
+  }
+  // The list is bounded and scrolls internally; when the current
+  // collection changes, bring its row into that scrollport (only the
+  // list scrolls, never the page). Re-syncs of the same collection
+  // leave a manually scrolled list alone.
+  if (currentIndex !== lastCurrentSavedIndex) {
+    lastCurrentSavedIndex = currentIndex;
+    const list = $("#rail-saved-list");
+    const row = $$(".rail-saved-item")[currentIndex];
+    if (row && list) {
+      const top = row.offsetTop, bottom = top + row.offsetHeight;
+      if (top < list.scrollTop) list.scrollTop = top;
+      else if (bottom > list.scrollTop + list.clientHeight) list.scrollTop = bottom - list.clientHeight;
+    }
   }
 }
 window.addEventListener("storage", (event) => {
@@ -699,11 +758,18 @@ function renderHistory(origin = historyOrigin || queryField) {
       const restore = makeButton(label, () => activate(item), "history-item");
       restore.title = label;
       const remove = makeButton("", () => {
+        const position = $$(".history-item", dropdown).indexOf(restore);
+        const refocus = () => ($$(".history-item", dropdown)[position]
+          || $$(".history-item", dropdown)[position - 1]
+          || $("#search-history")).focus();
+        if (key === keys.saved) {
+          deleteSavedSearch(index, () => { renderHistory(origin); refocus(); });
+          return;
+        }
         items.splice(index, 1);
         writeArray(key, items);
-        if (key === keys.saved) renderSavedRail();
         renderHistory(origin);
-        ($$(".history-item", dropdown)[index] || $(".history-item", dropdown) || $("#search-history")).focus();
+        refocus();
       }, "icon-btn");
       remove.innerHTML = icon("close", true);
       remove.setAttribute("aria-label", `删除${heading} ${label}`);

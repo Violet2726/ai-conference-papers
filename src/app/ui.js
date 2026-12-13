@@ -29,14 +29,26 @@ export function makeButton(text, callback, className = "btn") {
 export const dialogOrigins = new Map();
 let toastTimer;
 
-export function announce(message, kind = "") {
+// A toast may carry one action (undoing a deletion). The action makes
+// the toast interactive and keeps it up long enough to reach; a plain
+// announcement stays pointer-transparent and brief.
+export function announce(message, kind = "", action = null) {
   const toast = $("#toast");
   const open = [...dialogOrigins.keys()].findLast((dialog) => dialog.open);
   (open || document.body).append(toast);
   clearTimeout(toastTimer);
-  toast.className = kind ? "toast " + kind : "toast";
+  toast.className = "toast" + (kind ? " " + kind : "") + (action ? " has-action" : "");
   toast.textContent = message;
-  toastTimer = setTimeout(() => { toast.textContent = ""; }, 3800);
+  if (action) {
+    const button = makeButton(action.label, () => {
+      clearTimeout(toastTimer);
+      toast.textContent = "";
+      toast.className = "toast";
+      action.run();
+    }, "toast-action");
+    toast.append(button);
+  }
+  toastTimer = setTimeout(() => { toast.textContent = ""; toast.className = "toast"; }, action ? 10000 : 3800);
 }
 
 export function openDialog(dialog, origin = document.activeElement) {
