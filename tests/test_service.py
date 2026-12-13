@@ -1135,9 +1135,15 @@ def test_literal_duplicate_beside_marker_is_dropped_not_repaired():
         "使用⟪SVC1⟫ 模型"
     )
     assert _drop_literal_marker_duplicates("第⟪SVC2⟫4 页", markers) == "第⟪SVC2⟫ 页"
-    # A non-adjacent literal is not touched: validation still sees it.
-    distant = "ResNet-50 与⟪SVC1⟫ 相距较远"
-    assert _drop_literal_marker_duplicates(distant, markers) == distant
+    # A literal anywhere is duplication: the value only exists behind
+    # its marker in the protected source.
+    distant = "训练⟪SVC1⟫，即 ResNet-50 的四倍模型"
+    assert _drop_literal_marker_duplicates(distant, markers, "train ⟪SVC1⟫") == (
+        "训练⟪SVC1⟫，即  的四倍模型"
+    )
+    # But an unprotected literal in the source is real text: keep it.
+    kept = "ResNet-50 与⟪SVC1⟫"
+    assert _drop_literal_marker_duplicates(kept, markers, "ResNet-50 and ⟪SVC1⟫") == kept
     # Parenthesised copies beside the marker are duplication too.
     assert _drop_literal_marker_duplicates("训练⟪SVC1⟫（ResNet-50）模型", markers) == (
         "训练⟪SVC1⟫模型"

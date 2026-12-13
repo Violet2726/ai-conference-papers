@@ -292,38 +292,34 @@ def _split_pieces(protected_source: str) -> list[str]:
     return pieces
 
 
-def _drop_literal_marker_duplicates(candidate: str, markers: dict[str, str]) -> str:
-    """Remove a protected value the model wrote literally beside its marker.
+def _drop_literal_marker_duplicates(
+    candidate: str, markers: dict[str, str], protected_source: str = ""
+) -> str:
+    """Remove protected values the model wrote literally in the candidate.
 
-    The marker already restores the exact original, so a literal copy
-    glued to it ("ResNet-50⟪…⟫" or "⟪…⟫4") is pure duplication: left
-    in place it fails the identifier/numeric gate, and a repair request
-    on a dense paragraph often repeats it. Only an exact copy of the
-    marker's own original, immediately adjacent to that marker, is
-    removed; every other literal stays and still faces validation.
+    Every protected value reaches the model only as a marker, and the
+    marker restores the exact original, so a literal copy of that
+    original anywhere in the candidate is duplication the model was
+    told never to produce ("ResNet-50" written out beside, inside
+    parentheses around, or sentences away from its marker). Left in
+    place it fails the identifier/numeric gate, and repair requests on
+    dense paragraphs repeat it deterministically. A literal is removed
+    only when the protected source itself contains no unprotected copy
+    of it, so genuinely unprotected text is never touched; validation
+    still gates everything that remains.
     """
     for marker, original in markers.items():
         plain = original.strip()
         if not plain or "<" in plain or marker not in candidate:
             continue
-        escaped = re.escape(plain)
-        # The copy may sit in parentheses or after punctuation next to
-        # the marker ("⟪…⟫（ResNet-50）"); only separator characters
-        # may intervene, never other content.
+        if protected_source and plain in protected_source:
+            continue
         # Parenthesised copies first, so no unbalanced bracket remains.
         candidate = candidate.replace(f"{marker}（{plain}）", marker)
         candidate = candidate.replace(f"{marker}({plain})", marker)
         candidate = candidate.replace(f"{plain}（{marker}）", marker)
         candidate = candidate.replace(f"{plain}({marker})", marker)
-        separator = r"[\s（()）:：,，;；]{0,3}"
-        candidate = re.sub(
-            rf"(?<![A-Za-z0-9_]){escaped}(?={separator}{re.escape(marker)})", "", candidate
-        )
-        candidate = re.sub(
-            rf"(?<={re.escape(marker)}){separator}{escaped}(?![A-Za-z0-9_])",
-            "",
-            candidate,
-        )
+        candidate = re.sub(rf"(?<![A-Za-z0-9_]){re.escape(plain)}(?![A-Za-z0-9_])", "", candidate)
     return candidate
 
 
@@ -2061,7 +2057,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
     def _restore_model_text(
         self, candidate: str, source_request: str, markers: dict[str, str]
     ) -> tuple[str, str]:
-        candidate = _drop_literal_marker_duplicates(candidate, markers)
+        candidate = _drop_literal_marker_duplicates(candidate, markers, source_request)
         candidate = _space_glued_markers(candidate, source_request, markers)
         try:
             return restore(candidate, markers), candidate
