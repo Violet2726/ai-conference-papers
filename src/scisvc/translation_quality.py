@@ -526,7 +526,9 @@ def _validate_preserved_numbers(source: str, translated: str) -> None:
     # A footnote marker glued to the first word ("3Analogously") is
     # layout, not a value: exclude it from both sides symmetrically.
     # A glued quantity ("3tasks") stays a value that must be preserved.
-    leading_footnote = re.match(r"^(\s*)(\d{1,3})(?=[A-Z])", source_text)
+    # A multiplier at line start ("4X efficiency gain") is a value,
+    # not a footnote marker: the glued word must be a real word.
+    leading_footnote = re.match(r"^(\s*)(\d{1,3})(?=[A-Z][a-z])", source_text)
     if leading_footnote:
         marker = leading_footnote.group(2)
         start, end = leading_footnote.span(2)

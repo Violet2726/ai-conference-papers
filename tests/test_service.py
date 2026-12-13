@@ -1177,6 +1177,8 @@ def test_hyphen_split_identifier_matches_faithful_rendering():
         "manual tuning on the baseline ResNet- 50 model for 1 epoch.",
         "在基准 ResNet-50 模型上训练 1 个 epoch 时手动调优。",
     )
+    # A line-start multiplier is a value, not a footnote marker.
+    _validate_preserved_numbers("4X efficiency gain", "4X 效率增益")
     with pytest.raises(ServiceError):
         _validate_preserved_numbers("On Kinetics700.", "在 Kinetics701 上。")
 
