@@ -733,8 +733,11 @@ def check_read_state_marks(browser, url):
     page.wait_for_function(
         "(id) => JSON.parse(localStorage.getItem('acp-read-v1') || '[]').join(',') === id",
         arg=ids[0])
-    # The mark survives reload and a fresh search render.
-    page.reload()
+    # The mark survives reload and a fresh search render. Wait for the
+    # reader-close history traversal to settle first: reloading mid-
+    # traversal aborts the navigation (ERR_ABORTED) on slow runners.
+    page.wait_for_function("() => location.hash === ''")
+    page.reload(wait_until="domcontentloaded")
     page.wait_for_function("() => !batch && loaded.has('neurips/2026') && lastPage.total > 0")
     expect(page.locator(f"#results .card[data-id='{ids[0]}'] .read-mark")).to_have_text("已读")
     # Clearing recent records in settings also clears read marks.
@@ -742,7 +745,7 @@ def check_read_state_marks(browser, url):
     page.locator("#settings-clear-recent").click()
     page.wait_for_function("() => JSON.parse(localStorage.getItem('acp-read-v1') || '[]').length === 0")
     page.keyboard.press("Escape")
-    page.reload()
+    page.reload(wait_until="domcontentloaded")
     page.wait_for_function("() => !batch && loaded.has('neurips/2026') && lastPage.total > 0")
     assert page.locator("#results .card.read").count() == 0
     context.close()
