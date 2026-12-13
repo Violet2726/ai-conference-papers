@@ -218,8 +218,11 @@ def restore(text: str, tokens: dict[str, str]) -> str:
 
 
 def _validate_preserved_numbers(source: str, translated: str) -> None:
-    source_text = _RICH_TAG.sub(" ", source)
-    translated_text = _RICH_TAG.sub(" ", translated)
+    # Style runs fragment visible text ("88<style>.</style>55%");
+    # join the fragments so a value split across runs counts as the
+    # whole value it renders as, matching tag-free source text.
+    source_text = _RICH_TAG.sub("", source)
+    translated_text = _RICH_TAG.sub("", translated)
     # A footnote marker glued to the first word ("3Analogously") is
     # layout, not a value: exclude it from both sides symmetrically.
     # A glued quantity ("3tasks") stays a value that must be preserved.

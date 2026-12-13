@@ -440,7 +440,23 @@ def test_numbered_identifier_check_ignores_style_split_before_suffix_digit():
 
     with pytest.raises(ServiceError) as error:
         _validate_preserved_numbers(source, "β-ELBO<style id='3'>4</style>目标采用了较弱的正则项。")
-    assert error.value.details["unexpected_numeric_tokens"] == {"4": 1}
+    assert error.value.details["missing_identifiers"] == {"ELBO3": 1}
+    assert error.value.details["unexpected_identifiers"] == {"ELBO4": 1}
+
+
+def test_style_split_decimal_point_counts_as_the_whole_value():
+    # Real ViT abstract: the decimal point is its own style run, and
+    # tracking validation compares tag-free source text with tagged
+    # output; both sides must count 88.55%, not 88 and 55%.
+    source = "The best model reaches the accuracy of 88.55% on ImageNet."
+    translated = "最佳模型在 ImageNet 上的准确率达到 88<style id='1'>.</style>55%。"
+    _validate_preserved_numbers(source, translated)
+    with pytest.raises(ServiceError) as error:
+        _validate_preserved_numbers(
+            source, "最佳模型在 ImageNet 上的准确率达到 88<style id='1'>.</style>56%。"
+        )
+    assert error.value.details["missing_numeric_tokens"] == {"88.55%": 1}
+    assert error.value.details["unexpected_numeric_tokens"] == {"88.56%": 1}
 
 
 def test_leading_footnote_number_can_separate_from_source_word():
