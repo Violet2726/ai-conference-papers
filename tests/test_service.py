@@ -167,6 +167,38 @@ def test_acronyms_and_split_hyphenated_acronyms_are_preserved():
     assert restore(protected, markers) == source
 
 
+def test_capital_typeset_prose_is_not_hidden_as_acronyms():
+    # A title set in capitals is prose, not a row of acronyms: hiding
+    # every word behind markers left the model nothing to translate
+    # and let the unchanged title pass completeness checks.
+    title = "AN IMAGE IS WORTH 16X16 WORDS: TRANSFORMERS FOR IMAGE RECOGNITION AT SCALE"
+    protected, markers = protect(title, "a1b2c3")
+    assert "IMAGE" in protected and "TRANSFORMERS" in protected
+    assert list(markers.values()) == ["16"]
+    assert required_han_count(title, layout_label="title") >= 5
+    assert not is_author_line(title)
+    assert not _preserve_source_content(title, "title")
+    assert _should_translate(title, "title")
+    assert source_was_echoed(title, title + " 词")
+    with pytest.raises(ServiceError):
+        _validate_paragraph(title, title, layout_label="title", required=True)
+    _validate_paragraph(
+        title,
+        "一张图像胜过 16X16 个词：用于大规模图像识别的 Transformer",
+        layout_label="title",
+        required=True,
+    )
+    for heading in ("ABSTRACT", "1 INTRODUCTION", "2 RELATED WORK", "EVALUATION", "SETUP"):
+        protected, markers = protect(heading, "a1b2c3")
+        assert not any(value.isalpha() for value in markers.values()), heading
+        assert required_han_count(heading) >= 1, heading
+    # Bare acronym lists and acronyms inside mixed prose stay protected.
+    protected, markers = protect("CNN RNN LSTM GRU", "a1b2c3")
+    assert list(markers.values()) == ["CNN", "RNN", "LSTM", "GRU"]
+    protected, markers = protect("We evaluate BERT on GLUE benchmarks.", "a1b2c3")
+    assert list(markers.values()) == ["BERT", "GLUE"]
+
+
 def test_protect_does_not_nest_existing_service_markers():
     existing = "⟪SVCabcdef12-0000⟫"
     protected, markers = protect(f"{existing} and IMDB", "123abc")

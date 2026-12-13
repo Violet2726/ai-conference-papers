@@ -38,6 +38,9 @@ from scisvc.translation_quality import (
     COMMON_HEADINGS as _COMMON_HEADINGS,
 )
 from scisvc.translation_quality import (
+    HEADING_WORDS as _HEADING_WORDS,
+)
+from scisvc.translation_quality import (
     MARKER_PATTERN as _MARKER_PATTERN,
 )
 
@@ -469,54 +472,6 @@ def _title_fragment_context(rows: list[dict]) -> tuple[list[dict], set[int]]:
     return contexts, required_ids
 
 
-_HEADING_WORDS = frozenset(
-    {
-        "ablation",
-        "abstract",
-        "acknowledgements",
-        "algorithm",
-        "analysis",
-        "appendix",
-        "approach",
-        "architecture",
-        "background",
-        "conclusion",
-        "conclusions",
-        "dataset",
-        "datasets",
-        "details",
-        "discussion",
-        "encoder",
-        "decoder",
-        "evaluation",
-        "experiment",
-        "experimental",
-        "experiments",
-        "framework",
-        "generation",
-        "implementation",
-        "inference",
-        "introduction",
-        "limitations",
-        "method",
-        "methods",
-        "model",
-        "optimization",
-        "overview",
-        "preliminaries",
-        "pretraining",
-        "references",
-        "related",
-        "results",
-        "setup",
-        "stack",
-        "stacks",
-        "studies",
-        "study",
-        "training",
-        "work",
-    }
-)
 _HEADING_CONNECTORS = frozenset({"and", "of", "the", "for", "in", "on", "with", "via", "to"})
 
 

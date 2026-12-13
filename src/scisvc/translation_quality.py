@@ -89,6 +89,137 @@ COMMON_HEADINGS = frozenset(
         "appendix",
     }
 )
+HEADING_WORDS = frozenset(
+    {
+        "ablation",
+        "abstract",
+        "acknowledgements",
+        "algorithm",
+        "analysis",
+        "appendix",
+        "approach",
+        "architecture",
+        "background",
+        "conclusion",
+        "conclusions",
+        "dataset",
+        "datasets",
+        "details",
+        "discussion",
+        "encoder",
+        "decoder",
+        "evaluation",
+        "experiment",
+        "experimental",
+        "experiments",
+        "framework",
+        "generation",
+        "implementation",
+        "inference",
+        "introduction",
+        "limitations",
+        "method",
+        "methodology",
+        "methods",
+        "model",
+        "optimization",
+        "overview",
+        "preliminaries",
+        "pretraining",
+        "references",
+        "related",
+        "results",
+        "setup",
+        "stack",
+        "stacks",
+        "studies",
+        "study",
+        "training",
+        "work",
+    }
+)
+# Function words are never acronyms; their presence inside a run of
+# uppercase words proves the run is typeset prose (a title or heading
+# set in capitals), not a list of acronyms.
+_FUNCTION_WORDS = frozenset(
+    {
+        "a",
+        "an",
+        "the",
+        "and",
+        "or",
+        "of",
+        "for",
+        "to",
+        "in",
+        "on",
+        "at",
+        "by",
+        "with",
+        "from",
+        "as",
+        "is",
+        "are",
+        "be",
+        "via",
+        "into",
+        "over",
+        "under",
+        "between",
+        "through",
+        "without",
+        "within",
+        "upon",
+        "per",
+        "not",
+    }
+)
+
+
+def _uppercase_styled_ranges(visible_text: str) -> list[tuple[int, int]]:
+    """Ranges of visible text typeset in capitals as ordinary prose.
+
+    Acronym protection must not hide such prose from the model: a
+    title like "AN IMAGE IS WORTH ..." would otherwise reach the
+    model as a row of markers, come back unchanged, and pass every
+    completeness check because the protected source has no letters
+    left to demand a translation of. A run of uppercase words is
+    styled prose when it contains a function word, a long ordinary
+    word, or only heading vocabulary; a bare acronym list such as
+    "CNN RNN LSTM" matches none of these and stays protected.
+    """
+    masked = MARKER_PATTERN.sub(lambda match: " " * len(match.group()), visible_text)
+    words = [(match.group(), match.span()) for match in re.finditer(r"[A-Za-z]+", masked)]
+    ranges: list[tuple[int, int]] = []
+    run: list[tuple[str, tuple[int, int]]] = []
+
+    def flush() -> None:
+        if not run:
+            return
+        folded = [word.casefold() for word, _span in run]
+        styled = (
+            " ".join(folded) in COMMON_HEADINGS
+            or all(word in HEADING_WORDS or word in _FUNCTION_WORDS for word in folded)
+            or (len(run) >= 3 and any(word in _FUNCTION_WORDS for word in folded))
+            or (len(run) >= 2 and any(len(word) >= 8 for word in folded))
+            or (
+                len(run) == 2
+                and sum(len(word) for word in folded) >= 10
+                and min(len(word) for word in folded) >= 4
+            )
+            or (len(run) >= 3 and sum(len(word) for word in folded) >= 5 * len(run))
+        )
+        if styled:
+            ranges.append((run[0][1][0], run[-1][1][1]))
+        run.clear()
+
+    for word, span in words:
+        if word.isupper():
+            run.append((word, span))
+        else:
+            flush()
+    flush()
+    return ranges
 
 
 def _protected_spans(text: str) -> list[tuple[int, int]]:
@@ -107,6 +238,10 @@ def _protected_spans(text: str) -> list[tuple[int, int]]:
         visible_chars.append(text[offset])
         visible_offsets.append(offset)
     visible_text = "".join(visible_chars)
+    styled_visible = _uppercase_styled_ranges(visible_text)
+    styled_raw = [
+        (visible_offsets[start], visible_offsets[end - 1] + 1) for start, end in styled_visible
+    ]
     spans = [
         match.span()
         for pattern in (
@@ -139,6 +274,13 @@ def _protected_spans(text: str) -> list[tuple[int, int]]:
             match.start() < marker_end and match.end() > marker_start
             for marker_start, marker_end in existing_markers
         )
+        if not (
+            pattern is _ACRONYM
+            and any(
+                match.start() < styled_end and match.end() > styled_start
+                for styled_start, styled_end in styled_raw
+            )
+        )
     ]
     if visible_offsets:
         visible_formula_spans = [match.span() for match in _FORMULA.finditer(visible_text)]
@@ -155,6 +297,11 @@ def _protected_spans(text: str) -> list[tuple[int, int]]:
             _UNIT,
         ):
             for match in pattern.finditer(visible_text):
+                if pattern is _ACRONYM and any(
+                    match.start() < styled_end and match.end() > styled_start
+                    for styled_start, styled_end in styled_visible
+                ):
+                    continue
                 if (
                     pattern is _UNIT
                     and len(match.group()) == 1
@@ -396,16 +543,24 @@ def is_author_line(text: str, *, allow_single: bool = False) -> bool:
         and all(word.istitle() or word.isupper() for word in words)
     ):
         return True
+    # A capital-typeset title ("AN IMAGE IS WORTH ...: TRANSFORMERS
+    # FOR ...") is a sequence of uppercase words just like an author
+    # row, but function words and a subtitle colon never occur in a
+    # list of personal names.
+    title_like = ":" in plain or any(word.casefold() in _FUNCTION_WORDS for word in words)
     if (
         len(words) >= 6
         and affiliation_markers >= 2
+        and not title_like
         and all(word.istitle() or word.isupper() for word in words)
     ):
         return True
     # A bare sequence of personal names (no affiliation markers, commas, or
     # prose connectors) is an author line even when the layout label is only
     # "plain text". Headings and prose contain lowercase connectors or common
-    # heading vocabulary, which a name sequence does not.
+    # heading vocabulary, which a name sequence does not. The sequence must
+    # be mostly title-case: an all-capitals sequence with no markers or
+    # commas is a typeset title far more often than an author row.
     heading_words = {
         "abstract",
         "analysis",
@@ -432,6 +587,8 @@ def is_author_line(text: str, *, allow_single: bool = False) -> bool:
     }
     return (
         len(words) >= 6
+        and not title_like
+        and sum(word.istitle() for word in words) * 2 >= len(words)
         and all(
             word.istitle() or word.isupper() or (word[:1].isupper() and word.isalpha())
             for word in words
@@ -526,8 +683,13 @@ def source_was_echoed(source: str, translated: str) -> bool:
     plain_source = MARKER_PATTERN.sub(" ", protected)
     plain_source = re.sub(r"<code\b[^>]*>[\s\S]*?</code\s*>", " ", plain_source, flags=re.I)
     plain_source = re.sub(r"<[^>]*>|\{\s*v\s*\d+\s*\}", " ", plain_source)
+    # Acronyms are already hidden behind markers, so uppercase words
+    # still visible here are capital-typeset prose and count toward
+    # an echo just like lowercase prose.
     source_words = [
-        word.casefold() for word in re.findall(r"[A-Za-z]{3,}", plain_source) if word.islower()
+        word.casefold()
+        for word in re.findall(r"[A-Za-z]{3,}", plain_source)
+        if word.islower() or word.isupper()
     ]
     if len(source_words) < 3:
         return False
@@ -584,6 +746,11 @@ def required_han_count(source: str, *, field: str = "paragraph", layout_label: s
             for word in re.findall(r"[A-Za-z][A-Za-z-]*", plain)
             if word.islower()
         )
+        if letters == 0 and _uppercase_styled_ranges(plain):
+            # Capital-typeset prose has no lowercase letters to count;
+            # acronyms are already hidden behind markers, so the
+            # remaining uppercase letters are translatable prose.
+            letters = sum(char.isascii() and char.isalpha() for char in plain)
     else:
         letters = sum(char.isascii() and char.isalpha() for char in plain)
     if letters == 0:
