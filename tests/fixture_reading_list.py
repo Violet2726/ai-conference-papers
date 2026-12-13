@@ -538,7 +538,23 @@ def check_reading_list_cap_concurrency(browser, url):
     assert second.evaluate("window.readingList?.size") == 500
     assert len(json.loads(first.evaluate("localStorage.getItem('acp-reading-list-v1')"))) == 500
     assert first.evaluate("[window.readingList?.has('neurips-2026-fixture0'), window.readingList?.has('neurips-2026-fixture1')].filter(Boolean).length") == 1
-    second.wait_for_function("() => document.querySelector('#toast').textContent.includes('已满')", timeout=5000)
+    # Which tab wins the lock is not deterministic: the clicks are issued
+    # sequentially, but the first tab's locked update can still be queued
+    # behind its own storage-event reconcile when the second click lands,
+    # so either tab may be the refused one (Firefox CI timed out twice
+    # waiting for 已满 on the second tab while the first held it). The
+    # contract is exactly one refusal, announced on the losing tab — and
+    # the toast clears after 3.8s, so poll both tabs promptly.
+    refused = None
+    for _ in range(50):
+        for tab in (first, second):
+            if "已满" in tab.evaluate("document.querySelector('#toast').textContent"):
+                refused = tab
+                break
+        if refused is not None:
+            break
+        first.wait_for_timeout(100)
+    assert refused is not None, "neither tab announced the cap refusal"
     context.close()
     print("PASS reading-list cap holds under concurrent adds (same tab and two tabs)")
 
