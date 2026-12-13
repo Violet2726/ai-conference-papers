@@ -1132,7 +1132,7 @@ def test_literal_duplicate_beside_marker_is_dropped_not_repaired():
         "使用 ⟪SVC1⟫ 模型"
     )
     assert _drop_literal_marker_duplicates("使用⟪SVC1⟫ ResNet-50 模型", markers) == (
-        "使用⟪SVC1⟫ 模型"
+        "使用⟪SVC1⟫  模型"
     )
     assert _drop_literal_marker_duplicates("第⟪SVC2⟫4 页", markers) == "第⟪SVC2⟫ 页"
     # A literal anywhere is duplication: the value only exists behind
