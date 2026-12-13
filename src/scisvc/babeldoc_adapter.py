@@ -285,6 +285,28 @@ def _is_legal_notice(text: str) -> bool:
     )
 
 
+def _is_venue_line(text: str) -> bool:
+    """Publication venue footer, e.g. a conference name with year and city.
+
+    These rows are bibliographic metadata like author and affiliation
+    rows; models routinely return them empty or unchanged, which must
+    not fail coverage for the whole document.
+    """
+    plain = re.sub(r"<[^>]*>|\{\s*v\s*\d+\s*\}", " ", text)
+    plain = _MARKER_PATTERN.sub(" ", plain)
+    plain = re.sub(r"\s+", " ", plain).strip()
+    if len(plain) > 160 or re.search(r"[.!?;:]", plain.rstrip(".")):
+        return False
+    return bool(
+        re.search(
+            r"\b(?:conference|proceedings|workshop|symposium|journal)\b",
+            plain,
+            re.IGNORECASE,
+        )
+        and re.search(r"\b(?:19|20)\d{2}\b", plain)
+    )
+
+
 def _preserve_source_content(text: str, layout_label: str = "") -> bool:
     if layout_label in _TITLE_LABELS:
         # Layout analysis sometimes labels the author block as "title"
@@ -297,6 +319,7 @@ def _preserve_source_content(text: str, layout_label: str = "") -> bool:
         or is_affiliation_line(text)
         or _is_bibliographic_reference(text)
         or _is_legal_notice(text)
+        or _is_venue_line(text)
         or is_code_fragment(text)
         or (not has_readable_prose(text) and not is_uppercase_heading(text))
     )

@@ -462,6 +462,12 @@ def test_author_name_mislabeled_as_title_is_preserved_not_translated():
     assert contexts == []
     assert required_ids == set()
     assert not _preserve_source_content("Attention Is All You Need", "title")
+    # Venue footers are bibliographic metadata, not prose to translate.
+    assert _preserve_source_content(
+        "31st Conference on Neural Information Processing Systems "
+        "(NIPS 2017), Long Beach, CA, USA.",
+        "abandon",
+    )
 
 
 def test_concise_section_title_passes_but_an_abbreviation_does_not():
