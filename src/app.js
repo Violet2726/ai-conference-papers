@@ -170,7 +170,14 @@ function showSettings(event) {
   settingsStatus();
   openDialog($("#settings-dialog"), event.currentTarget);
 }
-$("#settings-clear-notes").onclick = async () => {
+// Clearing all notes (the researcher's own writing) confirms first.
+$("#settings-clear-notes").onclick = (event) => {
+  $("#clear-notes-description").textContent =
+    `将删除 ${fmt(notes.count())} 篇论文的全部笔记，无法撤销。阅读清单与译文不受影响。`;
+  openDialog($("#clear-notes-dialog"), event.currentTarget);
+};
+$("#confirm-clear-notes").onclick = async () => {
+  $("#clear-notes-dialog").close();
   if (await notes.clear()) announce("已清除全部笔记");
   settingsStatus();
 };

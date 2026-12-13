@@ -1161,6 +1161,82 @@ def check_cross_tab_notes_and_translations(browser, url):
     context.close()
     print("PASS cross-tab notes adopt or conflict by choice, translations sync")
 
+def check_note_save_race_and_clear_confirm(browser, url):
+    # Forced timing: another tab holds the notes lock while a save is
+    # in flight and typing continues. Closing the page (and, separately,
+    # the queued async flush) must land the latest text — the newer
+    # draft is this editor's own, never a conflict against itself.
+    # Clearing all notes takes an explicit confirmation.
+    context = fixture_context(browser, viewport={"width": 1280, "height": 900})
+    route_fixture(context)
+    first = context.new_page()
+    second = context.new_page()
+    for page in (first, second):
+        page.goto(url + "?scope=neurips%2F2026")
+        page.wait_for_function("() => !batch && loaded.has('neurips/2026') && lastPage.total > 0")
+    ids = first.locator("#results .card").evaluate_all("(rows) => rows.map(row => row.dataset.id)")
+
+    def hold_lock():
+        second.evaluate("""() => {
+          window.__releaseNoteLock = null;
+          navigator.locks.request('acp-notes-v1', () =>
+            new Promise((resolve) => { window.__releaseNoteLock = resolve; }));
+        }""")
+        second.wait_for_function("() => !!window.__releaseNoteLock")
+
+    def stored(page):
+        return page.evaluate(
+            "(id) => JSON.parse(localStorage.getItem('acp-notes-v1') || '{}')[id]?.text || ''",
+            ids[0])
+
+    def open_note(page):
+        page.locator(f"#results .card[data-id='{ids[0]}'] [data-detail]").click()
+        page.wait_for_function("() => document.querySelector('#paper-title')?.textContent !== '正在打开论文…'")
+        page.wait_for_selector("#reader-note-text")
+
+    # Pagehide path: save waits on the lock, typing continues, page closes.
+    hold_lock()
+    open_note(first)
+    first.locator("#reader-note-text").fill("第一版")
+    first.wait_for_timeout(900)
+    assert stored(first) == "", stored(first)
+    first.locator("#reader-note-text").fill("第一版加最后补充")
+    first.reload(wait_until="domcontentloaded")
+    first.wait_for_function("() => !batch && loaded.has('neurips/2026') && lastPage.total > 0")
+    assert stored(first) == "第一版加最后补充", stored(first)
+    second.evaluate("() => window.__releaseNoteLock()")
+    # The reload restores the reader from the hash; reopening shows the
+    # last typed text, not the version that was waiting on the lock.
+    first.wait_for_selector("#reader-note-text")
+    assert first.locator("#reader-note-text").input_value() == "第一版加最后补充"
+    # Async path: both flushes queue behind the held lock, latest wins.
+    hold_lock()
+    first.locator("#reader-note-text").fill("第二轮第一版")
+    first.wait_for_timeout(900)
+    first.locator("#reader-note-text").fill("第二轮最终版")
+    first.wait_for_timeout(900)
+    second.evaluate("() => window.__releaseNoteLock()")
+    first.wait_for_function(
+        "(id) => JSON.parse(localStorage.getItem('acp-notes-v1') || '{}')[id]?.text === '第二轮最终版'",
+        arg=ids[0])
+    expect(first.locator("[data-note-conflict]")).to_be_hidden()
+    first.keyboard.press("Escape")
+    expect(first.locator("#modal")).to_be_hidden()
+    # Clear-all asks first; cancelling keeps every note.
+    first.locator("#settings-btn").click()
+    first.locator("#settings-clear-notes").click()
+    expect(first.locator("#clear-notes-dialog")).to_be_visible()
+    assert "1 篇论文" in first.locator("#clear-notes-description").inner_text()
+    first.locator("#clear-notes-dialog [data-close]").first.click()
+    expect(first.locator("#clear-notes-dialog")).to_be_hidden()
+    assert stored(first) == "第二轮最终版", stored(first)
+    first.locator("#settings-clear-notes").click()
+    first.locator("#confirm-clear-notes").click()
+    first.wait_for_function(
+        "() => Object.keys(JSON.parse(localStorage.getItem('acp-notes-v1') || '{}')).length === 0")
+    context.close()
+    print("PASS note save race lands latest draft, clear-all confirms")
+
 def check_cross_tab_collections(browser, url):
     # The continuity collections (read marks, viewed, saved searches)
     # are whole-value arrays shared by every tab. Reading different

@@ -338,6 +338,9 @@ function flushNote(leaving = false) {
   const { id, text } = pendingNote;
   pendingNote = null;
   const base = noteBase;
+  // Advance the base to the in-flight text now, so typing on while it
+  // waits for the lock flushes against it, not the stale base.
+  noteBase = text;
   // Paint now; closing must not wait on the async write to unmark.
   paintNoteCards(id, text);
   const flight = { id, text, base };
@@ -345,6 +348,7 @@ function flushNote(leaving = false) {
   Promise.resolve(setNote?.(id, text, base)).then((result) => {
     if (noteFlushInFlight === flight) noteFlushInFlight = null;
     if (result?.conflict) {
+      if (readerRenderedPaper?.id === id && noteBase === text) noteBase = base;
       // Another tab saved first; keep the draft and let the researcher
       // choose instead of overwriting silently — in the editor if this
       // paper is still open, otherwise stashed for their return.
@@ -357,9 +361,13 @@ function flushNote(leaving = false) {
       paintNoteCards(id, getNote?.(id));
       return;
     }
-    if (result?.saved === false) paintNoteCards(id, getNote?.(id));
+    if (result?.saved === false) {
+      paintNoteCards(id, getNote?.(id));
+      if (readerRenderedPaper?.id === id && noteBase === text) noteBase = base;
+    }
     if (readerRenderedPaper?.id !== id) return;
-    noteBase = text;
+    // Adopt unless a newer draft already advanced the base past it.
+    if (result?.saved !== false && (noteBase === base || noteBase === text)) noteBase = text;
     const status = noteStatusElement();
     if (status && !pendingNote) {
       status.textContent = text.trim()
@@ -374,12 +382,18 @@ function flushNote(leaving = false) {
 window.addEventListener("pagehide", () => {
   clearTimeout(noteTimer);
   noteTimer = null;
-  // Sync-write any outstanding flush/draft; CAS base guards conflicts.
-  if (noteFlushInFlight) {
-    const { id, text, base } = noteFlushInFlight;
-    noteFlushInFlight = null;
-    setNoteSync?.(id, text, base);
+  // Sync-write outstanding work; an in-flight write plus a newer
+  // draft of the same note converge to one write of the latest text
+  // against the in-flight base, never a false self-conflict.
+  const flight = noteFlushInFlight;
+  noteFlushInFlight = null;
+  if (flight && pendingNote?.id === flight.id && noteConflict === null) {
+    const { text } = pendingNote;
+    pendingNote = null;
+    setNoteSync?.(flight.id, text, flight.base);
+    return;
   }
+  if (flight) setNoteSync?.(flight.id, flight.text, flight.base);
   if (!pendingNote || noteConflict !== null) return;
   const { id, text } = pendingNote;
   pendingNote = null;
