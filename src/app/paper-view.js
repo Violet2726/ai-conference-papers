@@ -175,9 +175,8 @@ function unpaintNote(card) {
   $(".card-note", card)?.remove();
   $(".note-mark", card)?.remove();
 }
-// Card element -> its paper, so a translation synced from another tab
-// can repaint the card through the same digest-verified lookup that
-// painted it first (a stale-digest translation never paints).
+// Card element -> paper, so a translation synced from another tab
+// repaints through the same digest-verified lookup.
 const cardPapers = new WeakMap();
 function paperCard(paper, q) {
   const card = document.createElement("article");
@@ -284,11 +283,9 @@ function toggleReaderFocus() {
 let pendingNote = null;
 let noteFlushInFlight = null;
 let noteTimer = null;
-// Cross-tab note state for the rendered paper: `base` is the text last
-// known to be stored, `conflict` the different version another tab
-// saved while this editor holds an unsaved draft. A draft is never
-// auto-saved over a conflict, and a clean editor adopts the other
-// tab's version instead of showing a stale note indefinitely.
+// Cross-tab note state: `base` is the last stored text, `conflict` a
+// different version another tab saved over this unsaved draft. Drafts
+// never auto-save over conflicts; clean editors adopt the other version.
 let noteBase = "";
 let noteConflict = null;
 // Unresolved conflicts survive leaving the paper: the draft, its base

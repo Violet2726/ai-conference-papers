@@ -26,16 +26,13 @@ export function searchTokens(text, withPositions = false) {
     end: positions ? positions[match.index + match[0].length - 1][1] : match.index + match[0].length,
   }));
 }
-// Established acronyms and their expansions, mined from the corpus itself
-// ("Large Language Model (LLM)" definitions in titles/abstracts, counted
-// over the full 97,155-paper index): every entry below is the dominant
-// expansion of its acronym by a wide margin, and genuinely ambiguous
-// acronyms (SAM, CL, SD, SSL, ASR…) are excluded rather than guessed.
-// Without this, "LLM" and "large language model" retrieve largely disjoint
-// sets — in NeurIPS 2026 alone the union is ~50% larger than either side —
-// so the same research topic silently splits by which form a paper chose.
-// Matching is symmetric and disclosed in the results header; a quoted
-// query ("LLM", "large language model") keeps exact-only semantics.
+// Acronym expansions mined from the corpus itself: every entry is its
+// acronym's dominant expansion by a wide margin, and ambiguous ones
+// (SAM, CL, SD, SSL, ASR…) are excluded rather than guessed. Without
+// this, "LLM" and "large language model" retrieve largely disjoint
+// sets, splitting one topic by which form a paper chose. Matching is
+// symmetric and disclosed in the results header; quoted queries stay
+// exact-only.
 export const ACRONYM_EXPANSIONS = {
   rl: "reinforcement learning", llm: "large language model",
   rag: "retrieval augmented generation", fl: "federated learning",
@@ -79,27 +76,18 @@ const EXPANSION_STEMS = new Map(Object.entries(ACRONYM_EXPANSIONS)
 const EXPANSIONS_BY_LENGTH = [...EXPANSION_STEMS.entries()]
   .sort((a, b) => b[1].length - a[1].length);
 
-// Fields a query term can be restricted to with "field:" — the same
-// bibliographic fields unqualified search covers. Personal notes are
-// not a search field: ordinary search is over the original metadata
-// only, and a note never changes matching or ranking.
-// "title:diffusion" used to search for the words "title" and "diffusion"
-// and return nothing; "diffusion OR flow" required the word "or" and
-// returned a small intersection instead of the union. Both are syntax
-// researchers bring from every other scholarly search box, so both are
-// honoured here rather than silently inverted.
+// "field:" restricts to the same bibliographic fields unqualified
+// search covers; personal notes are not a search field and never
+// change matching or ranking. Field qualifiers and uppercase OR are
+// syntax researchers bring from other scholarly search boxes, so both
+// are honoured rather than silently inverted.
 const QUERY_FIELDS = new Set(["title", "abstract", "topic", "author"]);
 
 export function parseSearchQuery(query) {
   const parts = [];
-  // A leading "-" excludes: "diffusion -survey" and '-"image generation"'
-  // veto papers matching that term instead of requiring it. Without this
-  // the minus was silently dropped and the query meant the opposite of
-  // what the researcher typed. The fullwidth － from a Chinese IME counts
-  // too. A hyphen inside a word ("state-of-the-art") is not an operator.
-  // Uppercase OR separates alternative groups; AND binds tighter, so
-  // "diffusion model OR flow matching" is (diffusion AND model) OR
-  // (flow AND matching). Lowercase "or" stays an ordinary word, and
+  // A leading "-" excludes (fullwidth － from a Chinese IME counts; a
+  // hyphen inside a word does not). Uppercase OR separates alternative
+  // groups with AND binding tighter; lowercase "or" stays a word, and
   // exclusions veto globally whichever group they are typed in.
   let group = 0;
   // A qualifier typed apart from its value ('title: "flow matching"',

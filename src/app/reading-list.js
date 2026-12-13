@@ -1,4 +1,5 @@
 import { $, $$, announce, enableLocalScroll, fmt, icon, openDialog, scrollToView } from "./ui.js";
+import { paperOptional, validStoredPaper } from "./storage.js";
 
 // P1-16: the reading list stores full paper snapshots in localStorage, so it
 // is capped. Measured on real shards, one snapshot averages ~1,980 bytes of
@@ -20,12 +21,6 @@ export function createReadingList({
   applyAppearance, settingsStatus,
 }) {
   const { keys, readArray, writeArray } = store;
-const paperOptional = ["abstract", "track", "topic", "presentation", "url", "pdf_url", "doi", "openreview_id"];
-function validStoredPaper(paper) {
-  return paper && typeof paper.id === "string" && typeof paper.title === "string" && typeof paper.venue === "string" &&
-    Number.isFinite(Number(paper.year)) && Array.isArray(paper.authors) && paper.authors.every((name) => typeof name === "string") &&
-    paperOptional.every((field) => paper[field] == null || typeof paper[field] === "string");
-}
 function samePaperSnapshot(a, b) {
   return !!a && !!b && a.id === b.id && a.year === b.year &&
     ["venue", "title", ...paperOptional].every((field) => a[field] === b[field]) &&

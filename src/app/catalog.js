@@ -15,18 +15,15 @@ export function createCatalog({
   let sharedKeys = null;
 let manifest, manifestEntries = [], manifestByKey = new Map(), manifestVenues = [], manifestYears = [];
 let manifestLoading = false, manifestError = "", manifestStale = false;
-// When the current directory was fetched. 0 means unknown age (restored
-// from the offline cache), which counts as stale: the next batch start
-// revalidates it. Deployments land at most daily, so a directory older
-// than this is worth one revalidation before a new batch trusts its URLs.
+// When the directory was fetched; 0 = unknown age (offline cache),
+// which counts as stale. Deployments land at most daily, so an older
+// directory is worth one revalidation before a batch trusts its URLs.
 let manifestFetchedAt = 0;
 let manifestRefresh = null;
 const MANIFEST_MAX_AGE_MS = 30 * 60 * 1000;
 const loaded = new Set();
-// Shard failures are { message, status }: message is what the user reads,
-// status is the HTTP status when the shard fetch failed, else null. The
-// status — never the message wording — decides whether a shard is gone (404)
-// and the directory may be stale.
+// Shard failures are { message, status }; the status — never the
+// message wording — decides whether a shard is gone (404).
 const failedLoads = new Map();
 let stats = { total: 0, facets: {}, counts: {} };
 let batch = null, running = false, loadMessage = "";
@@ -129,15 +126,11 @@ function shardForId(id) {
 }
 function validateManifest(data) {
   if (!Array.isArray(data?.files) || !data.files.length || !Number.isSafeInteger(data?.totals?.papers)) throw new Error("目录格式异常");
-  // The revision is the upstream commit SHA the generator writes (40 hex
-  // chars; update_data.py enforces the same rule before writing). The
-  // pre-batch revalidation and the failed-shard recovery both branch on it,
-  // so a malformed value must fail here instead of silently degrading those
-  // comparisons: a non-string revision would report "changed" on every
-  // revalidation, and a wrong-length one breaks the recovery fingerprint.
-  // Absence is still tolerated — the consumers fall back to comparing
-  // directory entries (data.revision && ...), so a directory without one
-  // keeps working with the entry comparison as its change signal.
+  // The revision is the upstream commit SHA (40 hex; update_data.py
+  // enforces the same rule). Revalidation and failed-shard recovery
+  // branch on it, so a malformed value must fail here rather than
+  // degrade those comparisons. Absence is tolerated: consumers fall
+  // back to comparing directory entries.
   if (data.revision !== undefined && (typeof data.revision !== "string" || !/^[0-9a-f]{40}$/.test(data.revision))) throw new Error("目录中的版本格式异常");
   const entries = data.files.map((file) => {
     const match = /^papers\/([a-z0-9]+)\/(\d{4})\.jsonl$/.exec(file?.path);

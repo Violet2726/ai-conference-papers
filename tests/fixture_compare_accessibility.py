@@ -1189,3 +1189,78 @@ def check_reader_many_authors(browser, url):
     assert not page_errors, page_errors
     context.close()
     print("PASS reader many authors collapse")
+
+def check_compare_persistence(browser, url):
+    # The comparison is a working set assembled across searches: it
+    # persists as snapshots, so a reload and a second tab keep the
+    # papers, another tab's picks and clear follow here without a
+    # reload, and the five-paper cap is judged against the committed
+    # set when this tab's view is stale.
+    context = fixture_context(browser, viewport={"width": 1280, "height": 900})
+    route_fixture(context)
+    page = context.new_page()
+    page_errors = []
+    page.on("pageerror", lambda error: page_errors.append(str(error)))
+    page.goto(url + "?scope=neurips%2F2026")
+    page.wait_for_function("() => !batch && loaded.has('neurips/2026') && lastPage.total > 0")
+    ids = page.locator("#results .card").evaluate_all("(rows) => rows.map(row => row.dataset.id)")
+    assert len(ids) >= 6, ids
+    for paper_id in ids[:2]:
+        page.locator(f"#results .card[data-id='{paper_id}'] [data-compare]").click()
+    expect(page.locator("#compare-count")).to_have_text("2")
+    page.wait_for_function(
+        "(ids) => JSON.parse(localStorage.getItem('acp-compare-v1') || '[]')"
+        ".map((paper) => paper.id).join(',') === ids.join(',')", arg=ids[:2])
+    # Reload: the tray and the card toggles come back, and the dialog
+    # opens on the restored papers before any new pick.
+    page.reload()
+    page.wait_for_function("() => !batch && loaded.has('neurips/2026') && lastPage.total > 0")
+    expect(page.locator("#compare-count")).to_have_text("2")
+    for paper_id in ids[:2]:
+        assert page.locator(f"#results .card[data-id='{paper_id}'] [data-compare]").get_attribute("aria-pressed") == "true"
+    page.locator("#compare-open-btn").click()
+    page.wait_for_selector(".compare-table")
+    assert page.locator(".compare-table thead th[scope='col']").count() == 3
+    page.keyboard.press("Escape")
+    page.wait_for_function("() => !document.querySelector('#compare-modal').open")
+    # A second tab sees the same tray; its pick and its clear follow
+    # here without a reload.
+    second = context.new_page()
+    second.goto(url + "?scope=neurips%2F2026")
+    second.wait_for_function("() => !batch && loaded.has('neurips/2026') && lastPage.total > 0")
+    expect(second.locator("#compare-count")).to_have_text("2")
+    second.locator(f"#results .card[data-id='{ids[2]}'] [data-compare]").click()
+    expect(page.locator("#compare-count")).to_have_text("3")
+    second.locator("#compare-clear-btn").click()
+    expect(page.locator("#compare-tray")).to_be_hidden()
+    # Stale-view cap: this tab holds four picks locally while the
+    # committed set already holds five other papers (seeded in this
+    # tab, so no storage event corrects the view first). The fifth
+    # local pick must be refused against the committed set, not
+    # written over it.
+    for paper_id in ids[:4]:
+        page.locator(f"#results .card[data-id='{paper_id}'] [data-compare]").click()
+    expect(page.locator("#compare-count")).to_have_text("4")
+    page.wait_for_function(
+        "() => JSON.parse(localStorage.getItem('acp-compare-v1') || '[]').length === 4")
+    page.evaluate(
+        """(papers) => localStorage.setItem('acp-compare-v1', JSON.stringify(papers))""",
+        [{"id": f"seeded-{index}", "title": f"Seeded {index}", "venue": "NeurIPS",
+          "year": 2026, "authors": ["A"]} for index in range(5)])
+    page.locator(f"#results .card[data-id='{ids[4]}'] [data-compare]").click()
+    page.wait_for_function(
+        "() => [...compare.keys()].join(',') === 'seeded-0,seeded-1,seeded-2,seeded-3,seeded-4'")
+    expect(page.locator("#compare-count")).to_have_text("5")
+    expect(page.locator("#toast")).to_contain_text("最多可同时比较 5 篇论文")
+    # Corrupt entries are dropped on restore; valid ones survive.
+    page.evaluate(
+        """() => localStorage.setItem('acp-compare-v1', JSON.stringify([
+          {id: 'kept', title: 'Kept Paper', venue: 'NeurIPS', year: 2026, authors: ['A']},
+          {id: 42}, 'junk', null]))""")
+    page.reload()
+    page.wait_for_function("() => !batch && loaded.has('neurips/2026') && lastPage.total > 0")
+    expect(page.locator("#compare-count")).to_have_text("1")
+    assert page.evaluate("() => [...compare.keys()]") == ["kept"]
+    assert not page_errors, page_errors
+    context.close()
+    print("PASS compare selection persists, syncs across tabs, cap judged on committed set")

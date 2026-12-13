@@ -15,11 +15,9 @@ export function createSearch({
   const { keys, readArray, updateArray } = store;
   let pendingRecent = "";
   function queryState() { return { q: state.q, ...takeFilters(), sort: state.sort }; }
-  // The logical filters travel in URLs, snapshots and comparisons; the
-  // read-id set is attached only at the corpus boundary, frozen at the
-  // moment of the search it belongs to. Reading a paper afterwards must
-  // not retroactively change that search's results, its reader
-  // neighbours, or its export count.
+  // Read ids attach only at the corpus boundary, frozen per search:
+  // reading a paper afterwards must not change that search's results,
+  // reader neighbours, or export count.
   function corpusFilters(filters, readIds = loadReadIds(), notedIds = null) {
     const attached = { ...filters };
     if (filters.unread) attached.readIds = [...readIds];
@@ -133,10 +131,9 @@ function prepareSearchCapture() {
   const scopeKeys = catalog.searchScopeKeys();
   const filters = queryState();
   const keys = scopeKeys.filter((key) => catalog.loaded.has(key));
-  // Re-running the same search (reader close, pagination) keeps the read
-  // set it started with: papers read during triage stay in place, marked,
-  // instead of vanishing under the reader. Changing the query, filters
-  // or range starts a fresh unread set.
+  // Re-running the same search keeps its starting read set, so papers
+  // read during triage stay in place instead of vanishing; changing
+  // query, filters or range starts a fresh unread set.
   const priorSearch = successfulSearch || staleSearch;
   const sameSearch = priorSearch && JSON.stringify([filters, keys]) === JSON.stringify([priorSearch.filters, priorSearch.keys]);
   const readIds = state.unread ? [...(sameSearch ? priorSearch.readIds || [] : loadReadIds())] : [];
@@ -422,24 +419,19 @@ function cleanSnapshot(source) {
   clean.scope = Array.isArray(source?.scope) ? source.scope.filter((key) => typeof key === "string" && /^[a-z0-9]+\/\d{4}$/.test(key)) : [];
   return clean;
 }
-// The continuity collections (saved / recent / viewed / read) are
-// whole-value arrays shared by every tab. Every mutation goes through
-// updateArray — locked, re-reading the last committed value — so two
-// tabs adding different entries merge instead of the later write
-// dropping the earlier tab's entry, and deletes name their entry by
-// identity rather than by a possibly stale row index.
+// Continuity collections (saved / recent / viewed / read) are
+// whole-value arrays shared by every tab; mutations go through
+// updateArray (locked, re-reading committed value) so concurrent adds
+// merge, and deletes name entries by identity, not stale row index.
 const acceptRecent = (entry) => entry && typeof entry === "object";
 const acceptSaved = (entry) => entry?.state && typeof entry.state === "object";
 const cleanSaved = ({ name, state: saved }) => ({ name, state: cleanSnapshot(saved) });
 const recentSearches = () => readArray(keys.recent, acceptRecent).map(cleanSnapshot);
 const savedSearches = () => readArray(keys.saved, acceptSaved).map(cleanSaved);
-// Recently viewed papers: the other half of continuity. A search can be
-// re-run from recents, but a paper opened, read and closed had no way
-// back except remembering its title. Recorded only when the reader
-// actually renders the paper, newest first, one entry per paper; the
-// stored title/venue/year let the list render before any shard loads,
-// and opening one goes through the reader's normal deep-link path, so
-// an unloaded edition offers its load action instead of failing.
+// Recently viewed: a paper opened and closed needs a way back besides
+// its title. Recorded when the reader renders it, newest first; stored
+// title/venue/year render before shards load, and opening uses the
+// reader's deep-link path, so unloaded editions offer their load action.
 const VIEWED_LIMIT = 12;
 const acceptViewed = (entry) => entry && typeof entry.id === "string" && entry.id && typeof entry.title === "string";
 const cleanViewed = ({ id, title, venue, year }) => ({ id, title, venue: typeof venue === "string" ? venue : "", year: Number.isFinite(year) ? year : "" });
@@ -454,13 +446,10 @@ function recordViewed(paper) {
     return [entry, ...current.filter((item) => item.id !== entry.id)].slice(0, VIEWED_LIMIT);
   }).then(() => renderContinue());
 }
-// Read state: which papers have been opened in the reader, so triaging a
-// long result list does not re-judge papers already read. The recently
-// viewed list above is a way back (12 entries); read state is a scanning
-// aid and keeps far more ids, newest first, evicting the least recent.
-// Papers viewed before this key existed count as read via the viewed
-// list; clearing that list does not unread them, but the settings
-// clear-all removes both.
+// Read state is a scanning aid (far more ids than the 12-entry viewed
+// list, least recent evicted first). Papers viewed before this key
+// existed count as read via the viewed list; clearing that list does
+// not unread them, but settings clear-all removes both.
 const READ_LIMIT = 1000;
 const acceptRead = (entry) => typeof entry === "string" && entry;
 let readIds = null;
@@ -491,16 +480,12 @@ function clearRead() {
   return updateArray(keys.read, acceptRead, () => []).then(({ written }) => written);
 }
 function snapshot() {
-  // The record is of the search as shown. When the current query already
-  // has a successful search — or a stale one shown while its range expands —
-  // the recorded scope is the range actually searched, not the editions
-  // still loading: a saved search or shared link must reproduce what was on
-  // screen, not silently adopt a bigger range (and its downloads) on
-  // restore. Editions the scope already names as a problem — missing from
-  // the directory, or failed to load — stay in the record, so the recipient
-  // sees the same scope state and can act on it instead of silently losing
-  // it. Only when nothing has been searched yet for this query is the whole
-  // intended scope the record.
+  // The record is of the search as shown: with a successful (or stale)
+  // search, the recorded scope is the range actually searched, not
+  // editions still loading, so a saved/shared search reproduces the
+  // screen instead of adopting a bigger range on restore. Editions the
+  // scope names as a problem stay recorded, so the recipient sees and
+  // can act on that state. Only an unsearched query records full scope.
   const shown = successfulSearch || staleSearch;
   const intended = catalog.searchScopeKeys();
   if (!shown || JSON.stringify(shown.filters) !== JSON.stringify(queryState())) {
@@ -535,10 +520,8 @@ async function saveCurrentSearch() {
   if (!duplicate && written) renderSavedRail();
   return { duplicate, written };
 }
-// Settings' clear-all: each collection clears under its own lock, so
-// an entry another tab adds after the clear survives, and one added
-// before it is cleared with the rest — never resurrected by a stale
-// whole-value write from this tab.
+// Settings clear-all: each collection clears under its own lock, so
+// entries another tab adds after survive and none resurrect.
 async function clearRecentAndViewed() {
   const [recent, viewed, read] = await Promise.all([
     updateArray(keys.recent, acceptRecent, () => []),

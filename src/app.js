@@ -414,6 +414,7 @@ const exporter = createExporter({
   getNoteCount: () => notes.count(),
 });
 const comparison = createComparison({
+  store: localStore,
   getView: () => navigation.view,
   onChange: syncPaperActions,
   openReader: (id, options) => paperViews?.open(id, options),

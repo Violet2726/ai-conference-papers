@@ -1,5 +1,5 @@
 import { bibtex, provenanceHeader, ris } from "../paper-format.js";
-import { $, announce, openDialog } from "./ui.js";
+import { $, announce, fmt, openDialog } from "./ui.js";
 import { sourceLinks } from "./paper-sources.js";
 
 export const csvCell = (value) => '"' + String(value ?? "").replace(/"/g, '""') + '"';
@@ -183,7 +183,7 @@ export function createExporter({
       ? "Markdown、CSV 与 JSON 会带上本机已缓存的中文标题与摘要（如有）；BibTeX 与 RIS 保持原文。" : "";
     const personalNote = getNoteCount?.()
       ? "Markdown、CSV 与 JSON 会带上你的论文笔记（如有）；BibTeX 与 RIS 不带笔记。" : "";
-    $("#export-description").textContent = `导出 ${Number(count).toLocaleString("en-US")} 篇论文。${filterLabel}${scopeLabel}排序：${sortLabel}。${indexNote}${translationNote}${personalNote}`;
+    $("#export-description").textContent = `导出 ${fmt(count)} 篇论文。${filterLabel}${scopeLabel}排序：${sortLabel}。${indexNote}${translationNote}${personalNote}`;
     openDialog($("#export-dialog"));
   }
 
@@ -250,7 +250,7 @@ export function createExporter({
           ? new Map(papers.map((paper) => [paper.id, getNote(paper.id)]).filter(([, note]) => note))
           : new Map();
         parts.push(formatPapers(papers, kind, provenance, translations, notes));
-        $("#export-description").textContent = `正在准备 ${Number(Math.min(offset + papers.length, count)).toLocaleString("en-US")} / ${Number(count).toLocaleString("en-US")} 篇论文…`;
+        $("#export-description").textContent = `正在准备 ${fmt(Math.min(offset + papers.length, count))} / ${fmt(count)} 篇论文…`;
         await new Promise((resolve) => setTimeout(resolve, 0));
       }
       if (!isCurrent()) return;

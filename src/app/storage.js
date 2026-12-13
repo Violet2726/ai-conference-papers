@@ -18,7 +18,17 @@ const KEYS = Object.freeze({
   translationSummaries: "acp-translation-summaries-v1",
   translationTaskRefs: "acp-translation-task-refs-v1",
   notes: "acp-notes-v1",
+  compare: "acp-compare-v1",
 });
+
+// The stored-paper snapshot contract, shared by the reading list and
+// the comparison tray, which must accept exactly the same records.
+export const paperOptional = ["abstract", "track", "topic", "presentation", "url", "pdf_url", "doi", "openreview_id"];
+export function validStoredPaper(paper) {
+  return paper && typeof paper.id === "string" && typeof paper.title === "string" && typeof paper.venue === "string" &&
+    Number.isFinite(Number(paper.year)) && Array.isArray(paper.authors) && paper.authors.every((name) => typeof name === "string") &&
+    paperOptional.every((field) => paper[field] == null || typeof paper[field] === "string");
+}
 
 // Reader scroll positions, one entry per paper id. The stored value is a
 // JSON object of paper id -> dialog scrollTop in pixels. Entries at the
@@ -147,28 +157,21 @@ export function createLocalStore(announce) {
   // adding different entries therefore merge instead of the later
   // whole-value write dropping the earlier tab's entry. A temporary
   // (session-only) value is not forgotten: it exists only in memory.
-  function updateArray(key, accept, mutate) {
+  function update(key, read, write, mutate) {
     return lock(key, () => {
       if (!temporaryArrays.has(key)) forget(key);
-      const current = readArray(key, accept);
+      const current = read();
       const next = mutate(current);
       if (next === null || next === undefined) return { value: current, written: false };
-      return { value: next, written: writeArray(key, next) };
+      return { value: next, written: write(next) };
     });
   }
-
+  const updateArray = (key, accept, mutate) =>
+    update(key, () => readArray(key, accept), (next) => writeArray(key, next), mutate);
   // The same for a whole-value non-array record (reader positions):
-  // mutate receives the last committed text and returns the next text,
-  // or null/undefined for no write.
-  function updateValue(key, mutate) {
-    return lock(key, () => {
-      if (!temporaryArrays.has(key)) forget(key);
-      const current = get(key);
-      const next = mutate(current);
-      if (next === null || next === undefined) return { value: current, written: false };
-      return { value: next, written: set(key, next) };
-    });
-  }
+  // mutate receives the last committed text and returns the next text.
+  const updateValue = (key, mutate) =>
+    update(key, () => get(key), (next) => set(key, next), mutate);
 
   return Object.freeze({
     keys: KEYS,

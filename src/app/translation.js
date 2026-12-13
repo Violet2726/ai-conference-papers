@@ -1,5 +1,5 @@
-import { $, announce, openDialog } from "./ui.js";
-import { cleanLatex, safeHref } from "../paper-format.js";
+import { $, announce, fmt, openDialog } from "./ui.js";
+import { cleanLatex, escapeHTML, safeHref } from "../paper-format.js";
 
 class ApiError extends Error {
   constructor(code, message, status, usage = null) {
@@ -13,10 +13,6 @@ class ApiError extends Error {
 class NetworkFailure extends Error {}
 
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const escapeHTML = (value) => String(value ?? "").replace(/[&<>"']/g, (char) => ({
-  "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
-}[char]));
-
 function serviceOrigin(value) {
   let url;
   try { url = new URL(value.trim()); }
@@ -89,8 +85,8 @@ function usageText(usage) {
   if (!usage) return "用量未知。";
   const requests = `${usage.model_requests ?? 0} 次请求`;
   if (usage.status === "unknown") return `${requests}；供应商未返回完整用量。`;
-  const prompt = usage.prompt_tokens == null ? "未知" : usage.prompt_tokens.toLocaleString("en-US");
-  const completion = usage.completion_tokens == null ? "未知" : usage.completion_tokens.toLocaleString("en-US");
+  const prompt = usage.prompt_tokens == null ? "未知" : fmt(usage.prompt_tokens);
+  const completion = usage.completion_tokens == null ? "未知" : fmt(usage.completion_tokens);
   let value = `${requests}；输入 ${prompt}、输出 ${completion} tokens`;
   if (usage.status === "partial") value += `；另有 ${usage.unreported_requests ?? 0} 次用量未报告`;
   if (usage.estimated_cost_usd != null) value += `；估算 $${usage.estimated_cost_usd}`;
@@ -1262,7 +1258,7 @@ export function createTranslation({ store } = {}) {
     uploadId = result.upload_id;
     uploadFingerprint = fingerprint;
     const uploadExpiry = result.expires_at ? new Date(result.expires_at).toLocaleString() : "服务配置的保留期结束后过期";
-    status($("#translation-upload-state"), `已上传 · ${result.bytes.toLocaleString("en-US")} bytes · 保留至 ${uploadExpiry}。`);
+    status($("#translation-upload-state"), `已上传 · ${fmt(result.bytes)} bytes · 保留至 ${uploadExpiry}。`);
     $("#translation-upload-delete").hidden = false;
     return uploadId;
   }

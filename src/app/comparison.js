@@ -2,14 +2,22 @@ import { csvCell, download } from "./export.js";
 import { $, $$, announce, dialogOrigins, enableLocalScroll, icon, openDialog, plainClick } from "./ui.js";
 import { escapeHTML as esc, cleanLatex, firstSentence, renderRichText } from "../paper-format.js";
 import { externalLink, sourceLinks, displayCategoryValue } from "./paper-sources.js";
+import { validStoredPaper as validPaper } from "./storage.js";
+
+export const COMPARE_LIMIT = 5;
 
 const FIELDS = Object.freeze([
   ["会议", "venue"], ["年份", "year"], ["轨道", "track"],
   ["报告形式", "presentation"], ["研究方向", "topic"], ["作者", "authors"],
 ]);
 
-export function createComparison({ getView, onChange, openReader, getSummaryTranslation, getAbstractLang, setAbstractLang, getNote }) {
-  const selected = new Map();
+export function createComparison({ store, getView, onChange, openReader, getSummaryTranslation, getAbstractLang, setAbstractLang, getNote }) {
+  // A working set assembled across searches, like the reading list: it
+  // persists as paper snapshots (at most five, ~10 KB), so a reload or
+  // a second tab keeps the papers instead of discarding the selection.
+  const key = store.keys.compare;
+  const selected = new Map(store.readArray(key, validPaper)
+    .slice(0, COMPARE_LIMIT).map((paper) => [paper.id, paper]));
   const expandedAbstracts = new Set();
   // Digest-verified cached translations, filled as they resolve. The
   // comparison abstract is the same bilingual reading surface as the
@@ -51,10 +59,62 @@ export function createComparison({ getView, onChange, openReader, getSummaryTran
     for (const input of $$("[name=compare-abstract-lang]")) input.checked = input.value === abstractLang;
   }
 
+  // Mutations are intents applied to the last committed value under
+  // the storage lock: two tabs picking different papers merge, and the
+  // cap is judged against the committed set, not this tab's stale
+  // view. Painting is optimistic; on settle this tab adopts the
+  // committed set, carrying any change another tab made meanwhile.
+  const fullMessage = `最多可同时比较 ${COMPARE_LIMIT} 篇论文。请先取消一篇。`;
+  let persistSeq = 0;
+  let pendingPersists = 0;
+  function adoptCommitted(addedId = "") {
+    if (!store.isTemporary(key)) store.forget(key);
+    const committed = store.readArray(key, validPaper).slice(0, COMPARE_LIMIT);
+    const ids = [...selected.keys()];
+    if (committed.length === ids.length && committed.every((paper, index) => paper.id === ids[index])) {
+      for (const paper of committed) selected.set(paper.id, paper);
+      return;
+    }
+    const rejected = addedId && !committed.some((paper) => paper.id === addedId);
+    selected.clear();
+    for (const paper of committed) selected.set(paper.id, paper);
+    onChange();
+    renderTray();
+    if ($("#compare-modal").open) {
+      if (selected.size < 2) $("#compare-modal").close();
+      else render();
+    }
+    if (rejected) announce(fullMessage);
+  }
+  function persist(mutate, addedId = "") {
+    const seq = ++persistSeq;
+    pendingPersists++;
+    store.updateArray(key, validPaper, mutate)
+      .then(() => { if (seq === persistSeq) adoptCommitted(addedId); })
+      .catch(() => {})
+      .finally(() => { pendingPersists--; });
+  }
+  // Follow another tab's change; while a write here is in flight, its
+  // settle adopts the freshest committed value instead.
+  window.addEventListener("storage", (event) => {
+    if (event.key !== key && event.key !== null) return;
+    if (event.key && store.isTemporary(event.key)) return;
+    if (!pendingPersists) adoptCommitted();
+  });
+
+  const persistRemove = (id) => persist((stored) => stored.filter((item) => item.id !== id));
   function toggle(paper) {
-    if (selected.has(paper.id)) selected.delete(paper.id);
-    else if (selected.size === 5) { announce("最多可同时比较 5 篇论文。请先取消一篇。"); return; }
-    else selected.set(paper.id, paper);
+    if (selected.has(paper.id)) {
+      selected.delete(paper.id);
+      persistRemove(paper.id);
+    } else if (selected.size === COMPARE_LIMIT) {
+      announce(fullMessage);
+      return;
+    } else {
+      selected.set(paper.id, paper);
+      persist((stored) => stored.some((item) => item.id === paper.id) || stored.length >= COMPARE_LIMIT
+        ? stored : [...stored, paper], paper.id);
+    }
     onChange();
     renderTray();
   }
@@ -162,6 +222,7 @@ export function createComparison({ getView, onChange, openReader, getSummaryTran
       const removedId = button.dataset.drop;
       const oldIndex = papers.findIndex((paper) => paper.id === removedId);
       selected.delete(removedId);
+      persistRemove(removedId);
       onChange();
       renderTray();
       if (selected.size < 2) {
@@ -205,6 +266,7 @@ export function createComparison({ getView, onChange, openReader, getSummaryTran
 
   $("#compare-clear-btn").onclick = () => {
     selected.clear();
+    persist(() => []);
     onChange();
     renderTray();
     $(`#${getView()}-title`)?.focus({ preventScroll: true });
@@ -264,7 +326,13 @@ export function createComparison({ getView, onChange, openReader, getSummaryTran
     values: () => [...selected.values()],
     size: () => selected.size,
     refresh: (papers) => {
-      for (const paper of papers) if (selected.has(paper.id)) selected.set(paper.id, paper);
+      const updates = papers.filter((paper) => selected.has(paper.id));
+      if (!updates.length) return;
+      for (const paper of updates) selected.set(paper.id, paper);
+      // Persist corrected snapshots too, or the next session restores
+      // the stale metadata. Mapping over the committed set cannot
+      // resurrect a paper another tab removed meanwhile.
+      persist((stored) => stored.map((item) => updates.find((paper) => paper.id === item.id) || item));
     },
     toggle,
     render,
