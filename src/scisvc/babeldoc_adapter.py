@@ -319,7 +319,18 @@ def _drop_literal_marker_duplicates(
         candidate = candidate.replace(f"{marker}({plain})", marker)
         candidate = candidate.replace(f"{plain}（{marker}）", marker)
         candidate = candidate.replace(f"{plain}({marker})", marker)
-        candidate = re.sub(rf"(?<![A-Za-z0-9_]){re.escape(plain)}(?![A-Za-z0-9_])", "", candidate)
+        # The copy may drop the hyphen ("ResNet50" for "ResNet-50") or
+        # carry a multiplier suffix ("4x" for the protected "4").
+        variants = {plain, plain.replace("-", ""), plain.replace("-", " ")}
+        for variant in variants:
+            if variant and variant not in protected_source:
+                candidate = re.sub(
+                    rf"(?<![A-Za-z0-9_]){re.escape(variant)}(?![A-Za-z0-9_])",
+                    "",
+                    candidate,
+                )
+        if plain.isdigit():
+            candidate = re.sub(rf"(?<![A-Za-z0-9_.]){plain}(?=[xX×])", "", candidate)
     return candidate
 
 

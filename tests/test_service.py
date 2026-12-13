@@ -1151,6 +1151,15 @@ def test_literal_duplicate_beside_marker_is_dropped_not_repaired():
     assert _drop_literal_marker_duplicates("训练 ResNet-50（⟪SVC1⟫）模型", markers) == (
         "训练 ⟪SVC1⟫模型"
     )
+    # Hyphen-free copies and multiplier suffixes are duplication too.
+    assert (
+        _drop_literal_marker_duplicates("训练⟪SVC1⟫，即 ResNet50 模型", markers, "train ⟪SVC1⟫")
+        == "训练⟪SVC1⟫，即  模型"
+    )
+    assert (
+        _drop_literal_marker_duplicates("⟪SVC2⟫X 效率提升 4x", markers, "⟪SVC2⟫X efficiency")
+        == "⟪SVC2⟫X 效率提升 x"
+    )
     # Tagged originals are layout, never stripped as literals.
     tagged = {"⟪SVC3⟫": "<style>ResNet-50</style>"}
     assert _drop_literal_marker_duplicates("⟪SVC3⟫ResNet-50", tagged) == "⟪SVC3⟫ResNet-50"
