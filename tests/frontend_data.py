@@ -178,6 +178,9 @@ def boundary_records(browser, url):
     expect(page.locator(".full-abstract .katex")).to_be_visible()
     assert page.locator("[href^=javascript]").count() == 0
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
-    assert page.locator("#modal-body .authors button").count() == 24
+    # 24 authors collapse to 12 links plus the toggle; expanding reaches all.
+    assert page.locator("#modal-body .authors .author-link").count() == 13
+    page.locator("#modal-body [data-authors-toggle]").click()
+    assert page.locator("#modal-body .authors .author-link").count() == 25
     expect(page.locator("#modal-body .citation pre").first).to_contain_text(record[3])
     context.close()
