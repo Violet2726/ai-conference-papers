@@ -927,3 +927,143 @@ def check_bilingual_sentence_pairs(browser, url):
     assert not errors, errors
     context.close()
     print("PASS 对照 pairs sentences only when counts match")
+
+
+def check_translation_task_recovery(browser, url):
+    """PDF task failure recovery: stale progress is labelled, returning
+    to the tab resumes polling, completion and download failures are
+    announced, and a failed task reopens the form with its settings."""
+    from .fixture_support import route_fixture
+
+    version = json.loads((Path(__file__).resolve().parents[1] / "data-version.json").read_text())
+    origin = f"{urlsplit(url).scheme}://{urlsplit(url).netloc}"
+    now = datetime.now(UTC)
+
+    def task(task_id, status, percent, **extra):
+        stamp = now.isoformat()
+        return {
+            "id": task_id, "status": status,
+            "pdf_validation_status": "passed", "quality_flags": [],
+            "created_at": stamp, "updated_at": stamp,
+            "expires_at": (now + timedelta(hours=24)).isoformat(),
+            "source_sha256": "c" * 64, "source_pages": 4,
+            "source": {"type": "upload", "file_name": f"{task_id}.pdf"},
+            "provider": {"model": "fixture-model-x"}, "target_language": "zh-CN",
+            "requested_page_range": None, "outputs": ["bilingual"],
+            "progress": {"stage": "Processing", "percent": percent,
+                         "page": None, "page_count": 4},
+            "usage": {"status": "complete", "model_requests": 1,
+                      "prompt_tokens": 10, "completion_tokens": 5},
+            "metrics": {}, "error": None, **extra,
+        }
+
+    tasks = {
+        "running-task": task("running-task", "running", 12),
+        "stuck-task": task("stuck-task", "running", 30),
+        "failed-task": task(
+            "failed-task", "failed", 40, outputs=["monolingual"],
+            requested_page_range={"start": 2, "end": 3},
+            error={"code": "TRANSLATION_FAILED", "message": "boom"}),
+        "done-task": task("done-task", "succeeded", 100),
+    }
+    state = {"fail_stuck": True}
+
+    def fulfill(route):
+        request = route.request
+        path = urlsplit(request.url).path
+        headers = {
+            "Access-Control-Allow-Origin": origin,
+            "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
+            "Access-Control-Allow-Headers": "Authorization, Content-Type",
+            "Content-Type": "application/json",
+        }
+        if request.method == "OPTIONS":
+            route.fulfill(status=204, headers=headers)
+            return
+        if path.endswith("/artifacts/bilingual"):
+            route.fulfill(status=410, headers=headers, body=json.dumps(
+                {"error": {"code": "ARTIFACT_EXPIRED", "message": "gone"}}))
+            return
+        payloads = {
+            "/v1/capabilities": {
+                "service": {"ready": True, "database": True, "engine": True,
+                            "worker": True, "assets": True},
+                "translations": {"title_abstract": True, "full_pdf": True},
+                "source_options": {"manifest_sha256": version["manifest_sha256"]},
+                "limits": {"max_pdf_bytes": 1024 * 1024, "artifact_retention_hours": 24},
+            },
+            "/readyz": {"status": "ready"},
+            "/v1/session": {"client_id": "recovery-client", "label": "recovery"},
+            "/v1/translations": list(tasks.values()),
+        }
+        if path.startswith("/v1/translations/"):
+            task_id = path.rsplit("/", 1)[-1]
+            if task_id == "stuck-task" and state["fail_stuck"]:
+                route.abort()
+                return
+            payload = tasks[task_id]
+        else:
+            assert path in payloads, f"unexpected service request {request.method} {path}"
+            payload = payloads[path]
+        route.fulfill(status=200, headers=headers, body=json.dumps(payload))
+
+    context = fixture_context(browser, viewport={"width": 1280, "height": 900})
+    route_fixture(context)
+    context.route("http://127.0.0.1:8000/**", fulfill)
+    page = context.new_page()
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.goto(url)
+    # Polling pauses while hidden; connect in that state so no poll runs.
+    page.evaluate("""() => {
+      window.__vis = "hidden";
+      Object.defineProperty(document, "visibilityState",
+        { get: () => window.__vis, configurable: true });
+    }""")
+    page.locator("#translation-btn").click()
+    page.locator("#services-url").fill("http://127.0.0.1:8000")
+    page.locator("#services-token").fill("fixture-token")
+    page.locator("#services-connect").click()
+    expect(page.locator("#translation-tasks .translation-task")).to_have_count(4)
+    running = page.locator("[data-task='running-task']")
+    expect(running).to_contain_text("12%")
+
+    # Returning to the tab resumes polling: the finished task lands and
+    # completion is announced; the unreachable task labels its progress
+    # as possibly stale instead of presenting it as live.
+    tasks["running-task"] = task("running-task", "succeeded", 100)
+    page.evaluate("""() => {
+      window.__vis = "visible";
+      document.dispatchEvent(new Event("visibilitychange"));
+    }""")
+    expect(running).to_contain_text("已完成", timeout=10000)
+    expect(page.locator("#toast")).to_contain_text("PDF 翻译已完成")
+    stuck = page.locator("[data-task='stuck-task']")
+    expect(stuck).to_contain_text("连接中断，进度可能过期", timeout=10000)
+
+    # Once the service answers again, polling recovers on its own and
+    # the stale label clears.
+    state["fail_stuck"] = False
+    tasks["stuck-task"] = task("stuck-task", "succeeded", 100)
+    expect(stuck).to_contain_text("已完成", timeout=15000)
+    assert "连接中断" not in stuck.inner_text()
+
+    # A failed download announces the reason instead of failing silently
+    # in the closed dialog's status line.
+    page.locator("[data-task='done-task'] [data-task-download]").click()
+    expect(page.locator("#toast")).to_contain_text("产物已过期")
+
+    # Retrying a failed task carries outputs, page range, and model back
+    # into the form and says what must be supplied again.
+    page.locator("[data-task='failed-task'] [data-task-retry]").click()
+    expect(page.locator("#translation-output-monolingual")).to_be_checked()
+    expect(page.locator("#translation-output-bilingual")).not_to_be_checked()
+    expect(page.locator("#translation-page-range")).to_be_checked()
+    expect(page.locator("#translation-start-page")).to_have_value("2")
+    expect(page.locator("#translation-end-page")).to_have_value("3")
+    expect(page.locator("#provider-model")).to_have_value("fixture-model-x")
+    expect(page.locator("#translation-source-upload")).to_be_checked()
+    expect(page.locator("#translation-submit-status")).to_contain_text("已带入原设置")
+    assert not errors, errors
+    context.close()
+    print("PASS translation task recovery: stale label, resume, announce, retry")
