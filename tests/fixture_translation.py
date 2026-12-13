@@ -1117,3 +1117,176 @@ def check_translation_task_recovery(browser, url):
     assert not errors, errors
     context.close()
     print("PASS translation task recovery: stale label, resume, announce, retry")
+
+
+def check_translation_upload_reuse(browser, url):
+    """Retained-upload lifecycle: a page-range preview and the full task
+    reuse one upload, a stale retained upload is re-uploaded automatically
+    instead of looping on the dead id, selecting another file does not
+    destroy the retained upload before the new one is stored, and a
+    successful replacement deletes the replaced retained source."""
+    from .fixture_support import route_fixture
+
+    version = json.loads((Path(__file__).resolve().parents[1] / "data-version.json").read_text())
+    origin = f"{urlsplit(url).scheme}://{urlsplit(url).netloc}"
+    now = datetime.now(UTC)
+    state = {"uploads": [], "submitted": [], "deleted": [],
+             "expire_first": False, "fail_upload": False, "sequence": 0}
+
+    def task(task_id, upload_id):
+        stamp = now.isoformat()
+        return {
+            "id": task_id, "status": "queued",
+            "pdf_validation_status": "pending", "quality_flags": [],
+            "created_at": stamp, "updated_at": stamp,
+            "expires_at": (now + timedelta(hours=24)).isoformat(),
+            "source_sha256": "d" * 64, "source_pages": 4,
+            "source": {"type": "upload", "upload_id": upload_id, "file_name": "a.pdf"},
+            "provider": {"model": "fixture-model"}, "target_language": "zh-CN",
+            "requested_page_range": None, "outputs": ["bilingual"],
+            "progress": {"stage": "Queued", "percent": 0, "page": None, "page_count": 4},
+            "usage": {"status": "complete", "model_requests": 0,
+                      "prompt_tokens": 0, "completion_tokens": 0},
+            "metrics": {}, "error": None,
+        }
+
+    def fulfill(route):
+        request = route.request
+        path = urlsplit(request.url).path
+        headers = {
+            "Access-Control-Allow-Origin": origin,
+            "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
+            "Access-Control-Allow-Headers":
+                "Authorization, Content-Type, X-Filename, X-Upload-Idempotency-Key",
+            "Content-Type": "application/json",
+        }
+        if request.method == "OPTIONS":
+            route.fulfill(status=204, headers=headers)
+            return
+        if path == "/v1/uploads" and request.method == "POST":
+            state["uploads"].append({
+                "name": request.headers.get("x-filename", ""),
+                "key": request.headers.get("x-upload-idempotency-key", ""),
+            })
+            if state["fail_upload"]:
+                route.fulfill(status=429, headers=headers, body=json.dumps(
+                    {"error": {"code": "UPLOAD_QUOTA_EXCEEDED", "message": "full"}}))
+                return
+            state["sequence"] += 1
+            route.fulfill(status=200, headers=headers, body=json.dumps({
+                "upload_id": f"upload-{state['sequence']}", "bytes": 9,
+                "expires_at": (now + timedelta(hours=24)).isoformat()}))
+            return
+        if path.startswith("/v1/uploads/") and request.method == "DELETE":
+            state["deleted"].append(path.rsplit("/", 1)[-1])
+            route.fulfill(status=204, headers=headers)
+            return
+        if path == "/v1/translations" and request.method == "POST":
+            body = json.loads(request.post_data)
+            if state["expire_first"] and body["source"]["upload_id"] == "upload-1":
+                state["expire_first"] = False
+                route.fulfill(status=410, headers=headers, body=json.dumps(
+                    {"error": {"code": "UPLOAD_EXPIRED", "message": "expired"}}))
+                return
+            state["submitted"].append(body)
+            route.fulfill(status=200, headers=headers, body=json.dumps(
+                task(f"task-{len(state['submitted'])}", body["source"]["upload_id"])))
+            return
+        payloads = {
+            "/v1/capabilities": {
+                "service": {"ready": True, "database": True, "engine": True,
+                            "worker": True, "assets": True},
+                "translations": {"title_abstract": True, "full_pdf": True},
+                "source_options": {"manifest_sha256": version["manifest_sha256"]},
+                "limits": {"max_pdf_bytes": 1024 * 1024, "artifact_retention_hours": 24,
+                           "upload_retention_hours": 24},
+            },
+            "/readyz": {"status": "ready"},
+            "/v1/session": {"client_id": "reuse-client", "label": "reuse"},
+            "/v1/translations": [],
+        }
+        assert path in payloads, f"unexpected service request {request.method} {path}"
+        route.fulfill(status=200, headers=headers, body=json.dumps(payloads[path]))
+
+    context = fixture_context(browser, viewport={"width": 1280, "height": 900})
+    route_fixture(context)
+    context.route("http://127.0.0.1:8000/**", fulfill)
+    page = context.new_page()
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.goto(url)
+    page.locator("#translation-btn").click()
+    page.locator("#services-url").fill("http://127.0.0.1:8000")
+    page.locator("#services-token").fill("fixture-token")
+    page.locator("#services-connect").click()
+    expect(page.locator("#translation-submit")).to_be_visible()
+    page.locator("#provider-url").fill("https://model.example.test/v1")
+    page.locator("#provider-key").fill("fixture-key")
+    page.locator("#provider-model").fill("fixture-model")
+    page.locator("#translation-source-upload").check()
+    page.locator("#translation-file").set_input_files(
+        {"name": "a.pdf", "mimeType": "application/pdf", "buffer": b"%PDF-paper-a"})
+    page.locator("#translation-page-range").check()
+    page.locator("#translation-start-page").fill("1")
+    page.locator("#translation-end-page").fill("2")
+    page.locator("#translation-rights").check()
+    submitted = "() => document.querySelector('#translation-submit-status')" \
+        ".textContent.includes('任务已提交')"
+    page.locator("#translation-submit").click()
+    page.wait_for_function(submitted)
+    assert len(state["uploads"]) == 1, state
+    assert state["submitted"][0]["source"]["upload_id"] == "upload-1", state
+    assert state["submitted"][0]["start_page"] == 1, state
+
+    # Full task after the preview reuses the retained upload: no second
+    # upload request, same upload_id, no page range.
+    page.locator("#translation-page-range").uncheck()
+    page.locator("#translation-submit").click()
+    page.wait_for_function(
+        "() => document.querySelectorAll('#translation-tasks .translation-task').length >= 2")
+    assert len(state["uploads"]) == 1, state
+    assert state["submitted"][1]["source"]["upload_id"] == "upload-1", state
+    assert "start_page" not in state["submitted"][1], state
+
+    # The retained upload expires server-side: the next submission
+    # re-uploads the still-selected file with a fresh key and succeeds
+    # instead of resubmitting the dead id.
+    state["expire_first"] = True
+    page.locator("#translation-submit").click()
+    page.wait_for_function(
+        "() => document.querySelectorAll('#translation-tasks .translation-task').length >= 3")
+    assert len(state["uploads"]) == 2, state
+    assert state["uploads"][1]["key"] != state["uploads"][0]["key"], state
+    assert state["submitted"][2]["source"]["upload_id"] == "upload-2", state
+
+    # Selecting another file and failing its upload keeps the retained
+    # upload: switching back to the same content reuses it with no upload.
+    page.locator("#translation-file").set_input_files(
+        {"name": "b.pdf", "mimeType": "application/pdf", "buffer": b"%PDF-paper-b"})
+    expect(page.locator("#translation-upload-state")).to_contain_text("已保留上传")
+    state["fail_upload"] = True
+    page.locator("#translation-submit").click()
+    expect(page.locator("#translation-task-error")).to_contain_text("UPLOAD_QUOTA_EXCEEDED")
+    state["fail_upload"] = False
+    uploads_before = len(state["uploads"])
+    page.locator("#translation-file").set_input_files(
+        {"name": "a.pdf", "mimeType": "application/pdf", "buffer": b"%PDF-paper-a"})
+    page.locator("#translation-submit").click()
+    page.wait_for_function(
+        "() => document.querySelectorAll('#translation-tasks .translation-task').length >= 4")
+    assert len(state["uploads"]) == uploads_before, state
+    assert state["submitted"][3]["source"]["upload_id"] == "upload-2", state
+
+    # A successful replacement upload deletes the replaced retained source
+    # so it does not linger in the quota as an invisible orphan.
+    page.locator("#translation-file").set_input_files(
+        {"name": "b.pdf", "mimeType": "application/pdf", "buffer": b"%PDF-paper-b"})
+    page.locator("#translation-submit").click()
+    page.wait_for_function(
+        "() => document.querySelectorAll('#translation-tasks .translation-task').length >= 5")
+    assert state["submitted"][4]["source"]["upload_id"] == "upload-3", state
+    page.wait_for_function("() => true")
+    assert state["deleted"] == ["upload-2"], state
+    assert not errors, errors
+    context.close()
+    print("PASS translation upload reuse: preview/full, stale recovery, replacement")
