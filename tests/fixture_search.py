@@ -834,6 +834,68 @@ def check_related_papers_ranked(browser, url):
     context.close()
     print("PASS related papers ranked list, same-author flag, click opens paper")
 
+def check_reader_history_chain(browser, url):
+    # Every paper opened inside the reader is its own history entry:
+    # Back retraces a related-paper chain instead of leaving the reader,
+    # Forward re-enters, and an explicit close exits the whole chain to
+    # the results with focus back on the originating card. A chain rooted
+    # at a deep link closes to the search URL without reopening the root.
+    context = fixture_context(browser, viewport={"width": 1280, "height": 900})
+    route_fixture(context)
+    page = context.new_page()
+    page.goto(url + "?scope=neurips%2F2026")
+    page.wait_for_function("() => !batch && loaded.has('neurips/2026') && lastPage.total > 0")
+    origin = page.locator("#results .card").first.get_attribute("data-id")
+    page.locator("#results .card").first.locator("[data-detail]").click()
+    page.wait_for_selector("#modal[open] .related-list a")
+    def title():
+        return page.locator("#paper-title").inner_text()
+    def wait_change(old):
+        page.wait_for_function(
+            "(t) => { const el = document.querySelector('#paper-title');"
+            " return el && el.textContent !== t && el.textContent !== '正在打开论文…'; }",
+            arg=old)
+    first = title()
+    page.locator(".related-list a").first.click(); wait_change(first)
+    second = title()
+    # The small fixture corpus links back to the first paper; pick a
+    # related entry that is neither paper so the chain has three stops.
+    page.evaluate("""(seen) => {
+      const link = [...document.querySelectorAll('.related-list a')]
+        .find((a) => !seen.includes(a.dataset.detail));
+      link.click();
+    }""", [origin, page.evaluate("() => location.hash.slice(7)")])
+    wait_change(second)
+    third = title()
+    assert len({first, second, third}) == 3, (first, second, third)
+    page.go_back(); wait_change(third)
+    assert title() == second and page.evaluate("() => document.querySelector('#modal').open")
+    page.go_back(); wait_change(second)
+    assert title() == first
+    page.go_forward(); wait_change(first)
+    assert title() == second
+    page.keyboard.press("Escape")
+    page.wait_for_function(
+        "() => !document.querySelector('#modal').open && !location.hash.includes('paper=')")
+    page.wait_for_function(
+        "(id) => document.activeElement?.dataset?.detail === id", arg=origin)
+    # Deep-link root: following a related paper then closing must land on
+    # the search URL, not reopen the root paper.
+    deep = context.new_page()
+    deep.goto(url + "?scope=neurips%2F2026#paper=" + origin)
+    deep.wait_for_selector("#modal[open] .related-list a")
+    root = deep.locator("#paper-title").inner_text()
+    deep.locator(".related-list a").first.click()
+    deep.wait_for_function(
+        "(t) => document.querySelector('#paper-title')?.textContent !== t", arg=root)
+    deep.keyboard.press("Escape")
+    deep.wait_for_function(
+        "() => !document.querySelector('#modal').open && !location.hash.includes('paper=')")
+    deep.wait_for_timeout(400)
+    assert not deep.evaluate("() => document.querySelector('#modal').open")
+    context.close()
+    print("PASS reader history chain retraces, close exits whole chain")
+
 def check_compact_results_view(browser, url):
     context = fixture_context(browser, viewport={"width": 1280, "height": 900})
     route_fixture(context)

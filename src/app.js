@@ -205,13 +205,26 @@ for (const link of $$("[data-view]")) link.addEventListener("click", (event) => 
 });
 let pendingReaderClose = null;
 window.addEventListener("popstate", () => {
+  const onPaper = location.hash.startsWith("#paper=");
   if (pendingReaderClose !== null) {
-    const changed = navigation.stateUrl(navigation.view, catalog.scope, "") !== pendingReaderClose;
+    const target = pendingReaderClose;
     pendingReaderClose = null;
-    if (changed) {
+    // A chain rooted at a deep link lands on that root: rewrite it to
+    // the search URL instead of reopening the paper.
+    if (history.state?.depth === 0 && onPaper) {
+      history.replaceState(null, "", target);
+      return;
+    }
+    if (navigation.stateUrl(navigation.view, catalog.scope, "") !== target) {
       history.replaceState(null, "", navigation.stateUrl(navigation.view, catalog.scope, ""));
       return;
     }
+  }
+  // Traversing between papers in the open reader changes nothing behind
+  // it: search state is identical on every reader entry.
+  if (history.state?.acpReader && paperViews?.isOpen() && onPaper) {
+    paperViews.syncFromHash();
+    return;
   }
   search.clearPendingQuery();
   previewEntry = false;

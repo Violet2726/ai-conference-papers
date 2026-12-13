@@ -259,6 +259,10 @@ function paperCard(paper, q) {
 
 let readerId = null, readerFrom = "search", readerSeed = null, readerVersion = 0, readerNeighbors = {}, readerSearch = null;
 let readerRenderedPaper = null, readerOrigin = null;
+// Each paper opened in the reader is its own history entry (Back retraces
+// a related chain); readerDepth counts entries above the pre-reader page,
+// 0 for a deep-link root. Seeds ride in readerUiState for unloaded shards.
+let readerDepth = 0;
 // Reader focus mode (anthropic.com's "Enter focus mode"): chrome leaves,
 // only the abstract remains; the bar keeps Close and this toggle. The
 // preference persists and is re-applied on every open.
@@ -399,7 +403,9 @@ function paperHash() {
 }
 function syncReaderFromHash() {
   const id = paperHash();
-  if (id !== null && (readerId !== id || !$("#modal").open)) openReader(id, { from: getView(), sync: false });
+  // Traversal inside the open reader keeps its origin context.
+  if (id !== null && (readerId !== id || !$("#modal").open))
+    openReader(id, { from: $("#modal").open ? readerFrom : getView(), sync: false });
   else if (id === null && $("#modal").open) $("#modal").close();
 }
 function openReader(id, { from = readerFrom, seed = null, sync = true, origin } = {}) {
@@ -411,13 +417,23 @@ function openReader(id, { from = readerFrom, seed = null, sync = true, origin } 
   // leave the placeholder on screen forever. (The close listener also
   // clears it, but the close event can land after the next open.)
   readerRenderedPaper = null;
-  // Switching papers inside the open dialog (prev/next) leaves the old
-  // paper's reading place behind; save it before the id changes. A fresh
-  // open needs no save: the close handler already saved it.
-  if (dialog.open && readerId !== null && readerId !== id) { saveReaderPosition(); flushNote(true); }
-  if (sync) history[dialog.open ? "replaceState" : "pushState"](
-    { acpReader: true }, "", stateUrl(getView(), getScope(), "#paper=" + encodeURIComponent(id))
-  );
+  // Switching papers: save the old paper's place before the id changes.
+  const switching = dialog.open && readerId !== null && readerId !== id;
+  if (switching) { saveReaderPosition(); flushNote(true); }
+  if (seed) saveReaderUiState(id, { ...readerUiState.get(id), seed });
+  if (sync) {
+    readerDepth = !dialog.open ? 1 : switching ? readerDepth + 1 : readerDepth;
+    history[dialog.open && readerId === id ? "replaceState" : "pushState"](
+      { acpReader: true, depth: readerDepth }, "",
+      stateUrl(getView(), getScope(), "#paper=" + encodeURIComponent(id))
+    );
+  } else if (history.state?.acpReader) {
+    readerDepth = history.state.depth || 0;
+  } else {
+    // Deep link or hand-edited hash: mark the entry for chain traversal.
+    readerDepth = switching ? readerDepth + 1 : 0;
+    history.replaceState({ acpReader: true, depth: readerDepth }, "", location.href);
+  }
   readerFrom = from;
   readerId = id;
   readerSeed = seed;
@@ -427,17 +443,12 @@ function openReader(id, { from = readerFrom, seed = null, sync = true, origin } 
   $("#modal-next").disabled = true;
   $("#reader-context").textContent = "论文详情";
   $("#modal-body").innerHTML = '<h2 id="paper-title" tabindex="-1">正在打开论文…</h2>';
-  // Remember what opened the reader: the dialog-close handler in ui.js
-  // runs before this module's own close listener and already drops the
-  // dialogOrigins entry, so the origin cannot be read back at close time.
-  // Only record a fresh origin when the dialog is actually opening;
-  // prev/next navigation reuses the open dialog and keeps the original.
+  // Record the opener: ui.js drops its origin entry before our close
+  // listener runs. In-dialog navigation keeps the original opener.
   if (!dialog.open) readerOrigin = origin ?? document.activeElement;
   openDialog(dialog, origin);
   applyReaderFocus();
-  // No scrollTop = 0 here: the content is not rendered yet (the loading
-  // placeholder is short, so any value would clamp to 0). renderReader
-  // restores the saved place once the paper is on screen.
+  // renderReader restores the saved place once content is on screen.
   refreshReader();
 }
 $("#modal").addEventListener("close", () => {
@@ -454,16 +465,17 @@ $("#modal").addEventListener("close", () => {
   readerNeighbors = {};
   syncDocumentTitle();
   if (paperHash() === null) return;
-  if (history.state?.acpReader) {
+  const depth = history.state?.depth ?? readerDepth;
+  const searchUrl = stateUrl(getView(), getScope(), "");
+  readerDepth = 0;
+  if (history.state?.acpReader && depth > 0) {
     const dialog = $("#modal");
     const previousHash = location.hash;
     dialog.dataset.deferFocusRestore = "true";
-    setPendingReaderClose(stateUrl(getView(), getScope(), ""));
-    // history.back() lands on the pre-reader entry; when that entry
-    // carries a fragment (e.g. #main from the skip link) the browser
-    // moves focus to the fragment target after the dialog's own focus
-    // restore has already run. Re-assert the origin once the traversal
-    // completes, through the same guarded restore the dialog close uses.
+    setPendingReaderClose(searchUrl);
+    // Traversing the chain lands pre-reader (or on the deep-link root,
+    // rewritten by app.js). A fragment there (#main) steals focus after
+    // the dialog restore, so re-assert the origin once traversal ends.
     const origin = readerOrigin;
     readerOrigin = null;
     let restoreTimer;
@@ -479,9 +491,9 @@ $("#modal").addEventListener("close", () => {
         restoreTimer = setTimeout(restoreAfterTraversal, 100);
       } else restoreAfterTraversal();
     }, { once: true });
-    history.back();
+    history.go(-depth);
   }
-  else history.replaceState(null, "", stateUrl(getView(), getScope(), ""));
+  else history.replaceState(null, "", searchUrl);
 });
 async function refreshReader() {
   if (readerId === null || !$("#modal").open) return;
@@ -491,7 +503,7 @@ async function refreshReader() {
   try {
     const adjacent = readerFrom === "list" ? getLibrary().visiblePapers().map((paper) => paper.id)
       : readerFrom === "comparison" ? comparison.ids() : null;
-    result = await corpus("detail", { id, filters: corpusFilters(readerSearch?.filters || queryState(), readerSearch?.readIds, readerSearch?.notes), keys: readerSearch?.keys || searchKeys(), adjacent, savedPaper: readerSeed || getLibrary().get(id) });
+    result = await corpus("detail", { id, filters: corpusFilters(readerSearch?.filters || queryState(), readerSearch?.readIds, readerSearch?.notes), keys: readerSearch?.keys || searchKeys(), adjacent, savedPaper: readerSeed || readerUiState.get(id)?.seed || getLibrary().get(id) });
   } catch (error) {
     if (version !== readerVersion) return;
     showMissingReader(id, error.message);
