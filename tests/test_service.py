@@ -2933,6 +2933,113 @@ def test_upload_retry_reuses_the_same_pdf_without_duplicate_storage(settings, cl
         assert clients.upload_usage("researcher-one")[0] == 1
 
 
+def _upload(http, token, content, key=None):
+    return http.post(
+        "/v1/uploads",
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Content-Type": "application/pdf",
+            "X-Filename": "paper.pdf",
+            "X-Upload-Idempotency-Key": key or str(uuid4()),
+        },
+        content=content,
+    )
+
+
+def test_upload_eviction_is_lru_and_sized_to_the_incoming_file(settings, clients):
+    pdf = _pdf_bytes()
+    small = b"%PDF-1.4\n%%EOF\n"
+    settings.max_pending_uploads_per_client = 2
+    settings.max_pending_upload_bytes_per_client = 2 * len(pdf) + len(small)
+    app = create_app(settings)
+    with TestClient(app) as http:
+        first = _upload(http, TOKEN_ONE, pdf).json()["upload_id"]
+        second = _upload(http, TOKEN_ONE, pdf).json()["upload_id"]
+        # Both retained uploads are used; the first was reused most recently,
+        # so it is not the eviction victim despite being created first.
+        with clients.connect() as conn:
+            conn.execute(
+                "UPDATE uploads SET used_at=? WHERE id=?",
+                ("2026-01-01T00:00:00+00:00", second),
+            )
+            conn.execute(
+                "UPDATE uploads SET used_at=? WHERE id=?",
+                ("2026-01-02T00:00:00+00:00", first),
+            )
+        # A small incoming file fits the byte quota beside both retained
+        # uploads; only the count quota forces one eviction, of the LRU one.
+        third = _upload(http, TOKEN_ONE, small)
+        assert third.status_code == 200, third.text
+        assert clients.get_upload("researcher-one", first) is not None
+        assert clients.get_upload("researcher-one", second) is None
+        assert clients.get_upload("researcher-one", third.json()["upload_id"]) is not None
+
+
+def test_global_upload_quota_evicts_used_cache_not_first_uploads(settings, clients):
+    pdf = _pdf_bytes()
+    small = b"%PDF-1.4\n%%EOF\n"
+    settings.max_pending_upload_bytes_total = len(pdf)
+    app = create_app(settings)
+    with TestClient(app) as http:
+        cached = _upload(http, TOKEN_ONE, pdf).json()["upload_id"]
+        clients.mark_upload_used("researcher-one", cached)
+        # Another client's first upload reclaims the used cache instead of
+        # being rejected by the global quota.
+        incoming = _upload(http, TOKEN_TWO, small)
+        assert incoming.status_code == 200, incoming.text
+        assert clients.get_upload("researcher-one", cached) is None
+        assert clients.get_upload("researcher-two", incoming.json()["upload_id"]) is not None
+
+
+def test_deleted_upload_key_stays_bound_to_its_bytes(settings, clients):
+    pdf = _pdf_bytes()
+    key = str(uuid4())
+    app = create_app(settings)
+    with TestClient(app) as http:
+        upload_id = _upload(http, TOKEN_ONE, pdf, key).json()["upload_id"]
+        deleted = http.delete(
+            f"/v1/uploads/{upload_id}", headers={"Authorization": f"Bearer {TOKEN_ONE}"}
+        )
+        assert deleted.status_code == 204
+        # The same key with different bytes must not silently revive the
+        # upload_id pointing at another paper.
+        conflict = _upload(http, TOKEN_ONE, b"%PDF-1.4\n%%EOF\n", key)
+        assert conflict.status_code == 409
+        assert conflict.json()["error"]["code"] == "UPLOAD_IDEMPOTENCY_MISMATCH"
+        # The same bytes revive it under the same id.
+        revived = _upload(http, TOKEN_ONE, pdf, key)
+        assert revived.status_code == 200, revived.text
+        assert revived.json()["upload_id"] == upload_id
+
+
+def test_expired_upload_submission_reports_expired_not_missing(settings, clients):
+    app = create_app(settings)
+    with TestClient(app) as http:
+        upload_id = _upload(http, TOKEN_ONE, _pdf_bytes()).json()["upload_id"]
+        with clients.connect() as conn:
+            conn.execute(
+                "UPDATE uploads SET expires_at=? WHERE id=?",
+                ("2020-01-01T00:00:00+00:00", upload_id),
+            )
+        response = http.post(
+            "/v1/translations",
+            headers={"Authorization": f"Bearer {TOKEN_ONE}"},
+            json={
+                "source": {"type": "upload", "upload_id": upload_id},
+                "provider": {
+                    "base_url": "https://api.openai.com/v1",
+                    "api_key": "test-provider-key",
+                    "model": "test-model",
+                },
+                "idempotency_key": str(uuid4()),
+                "outputs": ["monolingual"],
+                "rights_confirmed": True,
+            },
+        )
+        assert response.status_code == 410, response.text
+        assert response.json()["error"]["code"] == "UPLOAD_EXPIRED"
+
+
 def test_sqlite_job_lifecycle_is_owner_scoped_and_persists_no_provider_key(settings, clients):
     now = datetime.now(UTC)
     job_id = "2a59f23b-e8e6-4dcc-bb90-b39f2a4e937e"
