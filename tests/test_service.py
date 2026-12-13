@@ -452,8 +452,7 @@ def test_author_name_mislabeled_as_title_is_preserved_not_translated():
     # Author blocks combine name, affiliation, and email in one row.
     assert _preserve_source_content("Google Research llion@google.com", "plain text")
     assert _preserve_source_content(
-        "<style id='1'>Aidan N. Gomez</style>{v3}University of Toronto "
-        "aidan@cs.toronto.edu",
+        "<style id='1'>Aidan N. Gomez</style>{v3}University of Toronto aidan@cs.toronto.edu",
         "plain text",
     )
     contexts, required_ids = _title_fragment_context(
