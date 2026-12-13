@@ -447,6 +447,8 @@ def test_author_name_mislabeled_as_title_is_preserved_not_translated():
     # BabelDOC labels single author names with affiliation markers as
     # "title" on some first pages; they must keep their source text.
     assert _preserve_source_content("Llion Jones∗", "title")
+    # BabelDOC passes the superscript marker as a {vN} placeholder.
+    assert _preserve_source_content("Llion Jones{v1}", "title")
     contexts, required_ids = _title_fragment_context(
         [{"id": 1, "input": "Llion Jones∗", "layout_label": "title"}]
     )

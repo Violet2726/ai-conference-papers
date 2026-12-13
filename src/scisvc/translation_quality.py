@@ -325,6 +325,11 @@ def is_author_line(text: str, *, allow_single: bool = False) -> bool:
         return True
     plain = re.sub(r"<[^>]*>", " ", text)
     plain = MARKER_PATTERN.sub(" ", plain)
+    # BabelDOC placeholders ({v1} for a superscript affiliation marker,
+    # {f1} for a formula) are not name words; a {vN} placeholder counts
+    # as the affiliation marker it stands for.
+    placeholder_markers = len(re.findall(r"\{v\d+\}", plain))
+    plain = re.sub(r"\{[vf]\d+\}", " ", plain)
     if any(char in plain for char in "!?"):
         return False
     plain = re.sub(r"\b[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}\b", " ", plain)
@@ -358,7 +363,9 @@ def is_author_line(text: str, *, allow_single: bool = False) -> bool:
         and sum(word.istitle() or word.isupper() for word in words) >= len(words) - 1
     ):
         return True
-    affiliation_markers = sum(char.isdigit() or char in "¹²³⁴⁵⁶⁷⁸⁹∗*†‡§¶" for char in plain)
+    affiliation_markers = placeholder_markers + sum(
+        char.isdigit() or char in "¹²³⁴⁵⁶⁷⁸⁹∗*†‡§¶" for char in plain
+    )
     if (
         len(name_groups) == 1
         and 2 <= len(words) <= 4
