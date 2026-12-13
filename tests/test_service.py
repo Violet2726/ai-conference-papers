@@ -741,9 +741,13 @@ def test_latexit_figure_annotation_is_retained_not_translated():
     # There is no prose to translate, so the row is withheld like code
     # instead of failing coverage when the model echoes the fragments.
     for source in (
+        '{v1}latexit sha1_base{v2}"l4LvSgM7PR7I/kkuy5soikK4gpU{v3}"{v4}'
+        "AAAEoXictVLditNAFE7XqGv92a5eejOYLexKLU0VFKRQ9EYvhCrb3YUklOlk2g6"
+        "dnzBzYrcb8zK{v5}lU/gazhJK6atuiB4YODM{v6}T/n{v7}YJZwY6nW{v8}vRvuzVu"
+        "{v9}/U7967/{v10}CgcfjwzKhUEzokiit9McaGcibpEBhwepFoisWY0/Px/G3hP"
+        "{v17}/latexit{v18}",
         'latexit " " T/n vRvuzVu / eJc /latexit',
         'latexit " " sd /latexit',
-        'latexit " bCI " / U gWAp hmu /latexit',
     ):
         assert _retention_evidence(source, "fallback_line") == "annotation"
         assert _preserve_source_content(source, "fallback_line")

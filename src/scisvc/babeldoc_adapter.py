@@ -605,23 +605,27 @@ def _is_venue_line(text: str) -> bool:
 def _is_figure_annotation(text: str) -> bool:
     """LaTeXit figure-annotation metadata extracted as a text row.
 
-    Figures typeset with LaTeXit embed their equation source between
-    ``latexit`` and ``/latexit`` markers; PDF text extraction surfaces
-    that payload as a fallback row of glyph fragments (``latexit " "
-    T/n vRvuzVu / eJc /latexit``). It is annotation metadata, not
-    readable prose: there is nothing to translate, a model can only
-    echo the fragments, and demanding Han characters fails coverage
-    for the whole document. Both delimiters must be present and the
-    remainder must carry no prose (only short glyph fragments), so a
+    Figures typeset with LaTeXit embed their equation source as an
+    annotation payload, ``latexit sha1_base"<base64>"/latexit``; PDF
+    text extraction surfaces it as a fallback row. It is annotation
+    metadata, not readable prose: there is nothing to translate, a
+    model can only echo the payload, and demanding Han characters
+    fails coverage for the whole document. The match is anchored to
+    the whole row and the payload must be spaceless base64, so a
     paragraph that merely discusses LaTeXit still translates.
     """
-    plain = re.sub(r"<[^>]*>|\{\s*v\s*\d+\s*\}", " ", text)
-    plain = _MARKER_PATTERN.sub(" ", plain)
-    if not re.search(r"\blatexit\b", plain) or "/latexit" not in plain:
-        return False
-    remainder = re.sub(r"/?\blatexit\b", " ", plain)
-    lowercase = [word for word in re.findall(r"[A-Za-z]+", remainder) if word.islower()]
-    return all(len(word) <= 3 for word in lowercase)
+    plain = re.sub(r"<[^>]*>|\{\s*v\s*\d+\s*\}", "", text)
+    plain = _MARKER_PATTERN.sub("", plain).strip()
+    if re.fullmatch(r'latexit\s+sha1_base"[^"\s]+".*/latexit', plain, flags=re.DOTALL):
+        return " " not in plain.split('"', 2)[-1]
+    # The same row after protected values were replaced by markers (or
+    # extracted back from a finished PDF) keeps only glyph fragments
+    # between the delimiters.
+    if plain.startswith("latexit") and plain.endswith("/latexit"):
+        remainder = plain[len("latexit") : -len("/latexit")]
+        lowercase = [word for word in re.findall(r"[A-Za-z]+", remainder) if word.islower()]
+        return all(len(word) <= 3 for word in lowercase)
+    return False
 
 
 _ORGANIZATION_WORDS = frozenset(
