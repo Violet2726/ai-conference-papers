@@ -38,8 +38,8 @@ export function createNavigation({
     }
   }
 
-  function syncUrl(mode) {
-    const url = stateUrl();
+  function syncUrl(mode, hash = location.hash) {
+    const url = stateUrl(view, catalog.scope, hash);
     syncViewLinks();
     if (url === location.pathname + location.search + location.hash) return;
     history[mode === "push" ? "pushState" : "replaceState"](mode === "push" ? null : history.state, "", url);

@@ -893,6 +893,26 @@ def check_reader_history_chain(browser, url):
         "() => !document.querySelector('#modal').open && !location.hash.includes('paper=')")
     deep.wait_for_timeout(400)
     assert not deep.evaluate("() => document.querySelector('#modal').open")
+    # Clicking an author inside the reader is ordinary navigation: the
+    # author search stacks on the chain, Back returns to the paper being
+    # read (not the previous chain stop), Forward re-enters the search.
+    page.locator("#results .card").first.locator("[data-detail]").click()
+    page.wait_for_selector("#modal[open] .related-list a")
+    page.locator(".related-list a").first.click(); wait_change(first)
+    reading = title()
+    page.locator("#modal-body .authors .author-link").first.click()
+    page.wait_for_function(
+        "() => !document.querySelector('#modal').open && location.search.includes('author=')"
+        " && !location.hash.includes('paper=')")
+    page.go_back()
+    page.wait_for_function(
+        "(t) => document.querySelector('#modal').open"
+        " && document.querySelector('#paper-title')?.textContent === t",
+        arg=reading)
+    page.go_forward()
+    page.wait_for_function(
+        "() => !document.querySelector('#modal').open && location.search.includes('author=')"
+        " && !location.hash.includes('paper=')")
     context.close()
     print("PASS reader history chain retraces, close exits whole chain")
 

@@ -245,12 +245,12 @@ function finishSearchRequest(version, waiting) {
     $("#export-results-btn").disabled = !successfulSearch || !catalog.searchScopeComplete(successfulSearch) || staleSearch !== null || !lastPage.total;
   }
 }
-async function requestSearch({ reset = true, url = null, preserveFocus = true } = {}) {
+async function requestSearch({ reset = true, url = null, hash, preserveFocus = true } = {}) {
   const version = ++searchVersion;
   const previousResult = document.activeElement?.closest("#results .card");
   if (reset) state.page = 1;
   if (url === "push") setPreview(false);
-  if (url) syncUrl(url);
+  if (url) syncUrl(url, hash);
   renderFilterTokens();
   // The rail's current mark follows the submitted search, not the last
   // completed one: changing the query clears it at once instead of

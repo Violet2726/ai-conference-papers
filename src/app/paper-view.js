@@ -98,13 +98,18 @@ function authorLine(paper, limit, expandable = false) {
 }
 function findAuthor(author) {
   if (readerId !== null) {
-    history.replaceState(null, "", stateUrl(getView(), getScope(), ""));
+    // Ordinary navigation: the author search stacks on the reader chain,
+    // so Back returns to the paper being read. The close handler must not
+    // traverse the chain away underneath the new entry.
+    readerCloseForNavigation = true;
     $("#modal").close();
   }
   setView("search", { focus: true });
   state.author = author;
   syncFilterControls();
-  requestSearch({ url: "push" });
+  // The pushed search entry must not inherit the reader's #paper= hash:
+  // Forward into it would reopen the paper instead of the search.
+  requestSearch({ url: "push", hash: "" });
   scrollToView($("#search-title"));
 }
 // Card controls in DOM order: the title link is the only Tab stop, the
@@ -263,6 +268,7 @@ let readerRenderedPaper = null, readerOrigin = null;
 // a related chain); readerDepth counts entries above the pre-reader page,
 // 0 for a deep-link root. Seeds ride in readerUiState for unloaded shards.
 let readerDepth = 0;
+let readerCloseForNavigation = false;
 // Reader focus mode (anthropic.com's "Enter focus mode"): chrome leaves,
 // only the abstract remains; the bar keeps Close and this toggle. The
 // preference persists and is re-applied on every open.
@@ -478,6 +484,11 @@ $("#modal").addEventListener("close", () => {
   readerSearch = null;
   readerNeighbors = {};
   syncDocumentTitle();
+  if (readerCloseForNavigation) {
+    readerCloseForNavigation = false;
+    readerDepth = 0;
+    return;
+  }
   if (paperHash() === null) return;
   const depth = history.state?.depth ?? readerDepth;
   const searchUrl = stateUrl(getView(), getScope(), "");
