@@ -999,25 +999,28 @@ def inspect_translation_tracking(
                         and item.get("type") == "formula"
                         and isinstance(item.get("placeholder"), str)
                     ]
-                    if (
-                        isinstance(structured_source, str)
-                        and isinstance(output, str)
-                        and formula_placeholders
-                        and all(
+                    if isinstance(structured_source, str) and isinstance(output, str):
+                        # Validate against the structured row the model was
+                        # actually given, not the flattened pdf_unicode.
+                        # The two serializations disagree on exactly the
+                        # details numeric validation reads: pdf_unicode
+                        # can serialize a formula as CID text and join a
+                        # subscript digit to following prose (i=1log),
+                        # while the structured row fragments values
+                        # across style runs ("6</style><style>2.1" in a
+                        # table of contents) that the adapter already
+                        # validated in that form. Checking the output
+                        # against a different source representation than
+                        # the adapter used rejects preserved values and
+                        # lets the two checks drift apart.
+                        validation_source = structured_source
+                        validation_output = output
+                        if formula_placeholders and all(
                             structured_source.count(item["placeholder"]) == 1
                             and output.count(item["placeholder"]) == 1
                             for item in formula_placeholders
-                        )
-                    ):
-                        # BabelDOC's formula markers are the exact source/result relation.
-                        # Its flattened pdf_unicode can serialize a formula as CID text and
-                        # join a subscript digit to following prose (for example, i=1log),
-                        # making a second numeric regex check reject a rendered, preserved
-                        # value. Validate the structured row; the placeholders were already
-                        # checked and restored above.
-                        validation_source = structured_source
-                        validation_output = output
-                        minimum_han_source = _terminal_formula_prose_source(structured_source)
+                        ):
+                            minimum_han_source = _terminal_formula_prose_source(structured_source)
                     if (
                         section == "cross_page"
                         and not checked_output.strip()

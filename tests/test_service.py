@@ -2367,6 +2367,40 @@ def test_dotted_leaders_do_not_turn_page_numbers_into_decimals():
     _validate_preserved_numbers("the rate is .5 here", "这里的比率是 .5")
 
 
+def test_coverage_gate_validates_the_row_the_model_was_given(tmp_path):
+    # The structured row fragments a table-of-contents entry across
+    # style runs; pdf_unicode serializes the same entry with spaces.
+    # The gate must check the output against the row the model saw,
+    # exactly as the adapter did, not against a second serialization.
+    structured = (
+        "<style id='1'>6</style><style id='3'>2.1 Model and Architectures "
+        ". . . . . . . . . . 8</style>"
+    )
+    record = {
+        "page": [
+            {
+                "paragraph": [
+                    {
+                        "pdf_unicode": "6 2.1 Model and Architectures . . . . . . . . . . 8",
+                        "input": structured,
+                        "output": (
+                            "<style id='1'>6</style><style id='3'>2.1 模型与架构 "
+                            ". . . . . . . . . . 8</style>"
+                        ),
+                        "multi_paragraph_index": 0,
+                        "llm_translate_trackers": [],
+                    }
+                ]
+            }
+        ]
+    }
+    (tmp_path / "translate_tracking.json").write_text(json.dumps(record), encoding="utf-8")
+    _metrics, _flags, error = inspect_translation_tracking(
+        tmp_path, required=True, expected_pages=1, term_required=False
+    )
+    assert error is None
+
+
 def test_email_addresses_are_protected_markers():
     source = "Contact llion@google.com or aidan@cs.toronto.edu for details."
     protected, markers = protect(source, "a1b2c3")
