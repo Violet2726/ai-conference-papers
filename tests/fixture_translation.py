@@ -970,7 +970,7 @@ def check_translation_task_recovery(browser, url):
             error={"code": "TRANSLATION_FAILED", "message": "boom"}),
         "done-task": task("done-task", "succeeded", 100),
     }
-    state = {"fail_stuck": True}
+    state = {"fail_stuck": True, "submitted": [], "uploads": []}
 
     def fulfill(route):
         request = route.request
@@ -1000,6 +1000,17 @@ def check_translation_task_recovery(browser, url):
             "/v1/session": {"client_id": "recovery-client", "label": "recovery"},
             "/v1/translations": list(tasks.values()),
         }
+        if path == "/v1/uploads" and request.method == "POST":
+            state["uploads"].append(request.headers.get("x-filename", ""))
+            route.fulfill(status=200, headers=headers, body=json.dumps(
+                {"upload_id": "retry-upload", "bytes": 9,
+                 "expires_at": (now + timedelta(hours=24)).isoformat()}))
+            return
+        if path == "/v1/translations" and request.method == "POST":
+            state["submitted"].append(json.loads(request.post_data))
+            route.fulfill(status=200, headers=headers,
+                          body=json.dumps(task("retry-task", "queued", 0)))
+            return
         if path.startswith("/v1/translations/"):
             task_id = path.rsplit("/", 1)[-1]
             if task_id == "stuck-task" and state["fail_stuck"]:
@@ -1058,7 +1069,13 @@ def check_translation_task_recovery(browser, url):
     expect(page.locator("#toast")).to_contain_text("产物已过期")
 
     # Retrying a failed task carries outputs, page range, and model back
-    # into the form and says what must be supplied again.
+    # into the form, clears any residual selected file, and names what
+    # is not restored; the actual submission then proves the request.
+    page.locator("#provider-url").fill("https://model.example.test/v1")
+    page.locator("#translation-source-upload").check()
+    page.locator("#translation-file").set_input_files(
+        {"name": "residual.pdf", "mimeType": "application/pdf", "buffer": b"%PDF-old"})
+    page.locator("#translation-rights").check()
     page.locator("[data-task='failed-task'] [data-task-retry]").click()
     expect(page.locator("#translation-output-monolingual")).to_be_checked()
     expect(page.locator("#translation-output-bilingual")).not_to_be_checked()
@@ -1067,7 +1084,31 @@ def check_translation_task_recovery(browser, url):
     expect(page.locator("#translation-end-page")).to_have_value("3")
     expect(page.locator("#provider-model")).to_have_value("fixture-model-x")
     expect(page.locator("#translation-source-upload")).to_be_checked()
-    expect(page.locator("#translation-submit-status")).to_contain_text("已带入原设置")
+    assert page.evaluate("() => document.querySelector('#translation-file').files.length") == 0
+    expect(page.locator("#translation-rights")).not_to_be_checked()
+    status_text = page.locator("#translation-submit-status").inner_text()
+    assert "重新选择 PDF" in status_text and "https://model.example.test/v1" in status_text, status_text
+    assert "未从原任务恢复" in status_text, status_text
+    # Submitting without reselecting a file must not reuse the residual.
+    page.locator("#provider-key").fill("fixture-key")
+    page.locator("#translation-rights").check()
+    page.locator("#translation-submit").click()
+    expect(page.locator("#translation-task-error")).to_contain_text("请选择要上传的 PDF")
+    assert state["submitted"] == [] and state["uploads"] == [], state
+    # Reselect and submit: verify the actual request body end to end.
+    page.locator("#translation-file").set_input_files(
+        {"name": "fresh.pdf", "mimeType": "application/pdf", "buffer": b"%PDF-fresh"})
+    page.locator("#translation-submit").click()
+    page.wait_for_function("() => document.querySelector('#translation-submit-status').textContent.includes('任务已提交')")
+    assert state["uploads"] == ["fresh.pdf"], state["uploads"]
+    assert len(state["submitted"]) == 1, state["submitted"]
+    body = state["submitted"][0]
+    assert body["source"] == {"type": "upload", "upload_id": "retry-upload"}, body
+    assert body["outputs"] == ["monolingual"], body
+    assert body["start_page"] == 2 and body["end_page"] == 3, body
+    assert body["provider"]["model"] == "fixture-model-x", body
+    assert body["provider"]["base_url"] == "https://model.example.test/v1", body
+    assert body["rights_confirmed"] is True, body
     assert not errors, errors
     context.close()
     print("PASS translation task recovery: stale label, resume, announce, retry")

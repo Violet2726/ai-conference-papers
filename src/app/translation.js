@@ -105,6 +105,11 @@ function providerSettings() {
   if (!["http:", "https:"].includes(parsed.protocol) || parsed.username || parsed.password || parsed.search || parsed.hash) {
     throw new Error("模型服务地址必须使用 HTTP 或 HTTPS，且不能在 URL 中放凭据、查询参数或密钥。");
   }
+  const taskError = (message) => {
+    const box = $("#translation-task-error");
+    box.textContent = message || "";
+    box.hidden = !message;
+  };
   const number = (selector, label, { optional = false, min = 1, max } = {}) => {
     const text = $(selector).value.trim();
     if (!text && optional) return null;
@@ -742,8 +747,7 @@ export function createTranslation({ store } = {}) {
   function open(paper, origin) {
     const nextPaper = paper || null;
     if (pendingSubmission && pendingSubmission.paper?.id !== nextPaper?.id) {
-      $("#translation-task-error").textContent = "上一项任务的提交结果尚未确认。先连接原 Services 查看最近任务，或在原论文中重试同一请求。";
-      $("#translation-task-error").hidden = false;
+      taskError("上一项任务的提交结果尚未确认。先连接原 Services 查看最近任务，或在原论文中重试同一请求。");
       openDialog(dialog, origin || document.activeElement);
       return;
     }
@@ -755,7 +759,7 @@ export function createTranslation({ store } = {}) {
     $("#translation-source-upload").disabled = false;
     paperSourceMessage();
     applyPdfAvailability();
-    $("#translation-task-error").hidden = true;
+    taskError("");
     $("#translation-page-fields").hidden = !$("#translation-page-range").checked;
     openDialog(dialog, origin || document.activeElement);
     if (connected) refreshRecentTasks();
@@ -1055,8 +1059,7 @@ export function createTranslation({ store } = {}) {
       if (pendingSubmission && (
         pendingSubmission.serviceBase !== base || pendingSubmission.serviceClientId !== session.client_id
       )) {
-        $("#translation-task-error").textContent = "有一项未确认任务属于原 Services 身份。请连接原地址和客户端令牌；当前任务不会发送到其他身份。";
-        $("#translation-task-error").hidden = false;
+        taskError("有一项未确认任务属于原 Services 身份。请连接原地址和客户端令牌；当前任务不会发送到其他身份。");
       }
       paperSourceMessage();
       applyPdfAvailability();
@@ -1097,10 +1100,7 @@ export function createTranslation({ store } = {}) {
     serviceToken = "";
     serviceClientId = "";
     capabilities = null;
-    uploadId = "";
-    uploadFingerprint = "";
-    uploadRequestFingerprint = "";
-    uploadIdempotencyKey = "";
+    clearUploadSelection();
     if (pendingSubmission) {
       pendingSubmission.provider.api_key = "";
       pendingSubmission.needsProviderKey = true;
@@ -1111,13 +1111,10 @@ export function createTranslation({ store } = {}) {
     $("#services-url").disabled = false;
     $("#provider-key").value = "";
     $("#provider-check").disabled = false;
-    $("#translation-file").value = "";
     $("#translation-file").disabled = true;
     $("#translation-submit").disabled = false;
     $("#translation-pdf-unavailable").hidden = true;
     $("#translation-submit").textContent = pendingSubmission ? "重试同一任务提交" : $("#translation-page-range").checked ? "试译所选页" : "开始全文翻译";
-    $("#translation-upload-state").textContent = "";
-    $("#translation-upload-delete").hidden = true;
     workbench.hidden = true;
     connectButton.hidden = false;
     disconnectButton.hidden = true;
@@ -1290,6 +1287,10 @@ export function createTranslation({ store } = {}) {
       }
     }
     const sourceType = $("#translation-source-upload").checked ? "upload" : "paper";
+    // Before pendingSubmission freezes it: no file, no submission.
+    if (sourceType === "upload" && !$("#translation-file").files[0]) {
+      throw new Error("请选择要上传的 PDF。");
+    }
     if (sourceType === "paper") {
       if (!activePaper?.pdf_url) throw new Error("当前论文没有可用 PDF，请上传文件。");
       if (activePaper && capabilities?.source_options?.manifest_sha256 !== frontendVersion?.manifest_sha256) {
@@ -1314,15 +1315,13 @@ export function createTranslation({ store } = {}) {
     const connection = connectionSnapshot();
     if (!value || !connection) return;
     if (value.serviceBase !== connection.base || value.serviceClientId !== connection.clientId) {
-      $("#translation-task-error").textContent = "未确认任务属于原 Services 身份。请连接原地址和客户端令牌；不会把任务或上传文件发送到其他身份。";
-      $("#translation-task-error").hidden = false;
+      taskError("未确认任务属于原 Services 身份。请连接原地址和客户端令牌；不会把任务或上传文件发送到其他身份。");
       return;
     }
     if (value.needsProviderKey) {
       const key = $("#provider-key").value;
       if (!key) {
-        $("#translation-task-error").textContent = "请重新输入模型 API Key，再使用同一请求标识重试。";
-        $("#translation-task-error").hidden = false;
+        taskError("请重新输入模型 API Key，再使用同一请求标识重试。");
         return;
       }
       value.provider.api_key = key;
@@ -1331,7 +1330,7 @@ export function createTranslation({ store } = {}) {
     button.disabled = true;
     $("#translation-file").disabled = true;
     status(indicator, "正在提交翻译任务…");
-    $("#translation-task-error").hidden = true;
+    taskError("");
     try {
       let source;
       if (value.sourceType === "paper") {
@@ -1390,8 +1389,7 @@ export function createTranslation({ store } = {}) {
         : isKnownResponse
           ? errorMessage(error)
           : `${errorMessage(error)} 重试会沿用同一请求标识。`;
-      $("#translation-task-error").textContent = message;
-      $("#translation-task-error").hidden = false;
+      taskError(message);
       status(indicator, isKnownResponse ? "任务未提交。" : "提交结果未知，可重试或查看最近任务。", "error");
     } finally {
       if (isCurrentConnection(connection)) {
@@ -1404,13 +1402,11 @@ export function createTranslation({ store } = {}) {
 
   async function submitTask() {
     if (!pdfAvailable()) {
-      $("#translation-task-error").textContent = "所连接的 Services 当前无法处理 PDF（引擎未就绪）。标题与摘要翻译可在论文阅读页使用。";
-      $("#translation-task-error").hidden = false;
+      taskError("所连接的 Services 当前无法处理 PDF（引擎未就绪）。标题与摘要翻译可在论文阅读页使用。");
       return;
     }
     if (pendingSubmission && pendingSubmission.paper?.id !== activePaper?.id) {
-      $("#translation-task-error").textContent = "上一项任务的提交结果尚未确认。请先重试同一请求或连接原 Services 查看最近任务。";
-      $("#translation-task-error").hidden = false;
+      taskError("上一项任务的提交结果尚未确认。请先重试同一请求或连接原 Services 查看最近任务。");
       return;
     }
     if (!pendingSubmission) {
@@ -1422,8 +1418,7 @@ export function createTranslation({ store } = {}) {
           serviceClientId,
         };
       } catch (error) {
-        $("#translation-task-error").textContent = error.message;
-        $("#translation-task-error").hidden = false;
+        taskError(error.message);
         return;
       }
     }
@@ -1437,8 +1432,9 @@ export function createTranslation({ store } = {}) {
     announce(message, "error");
   }
 
-  // Carry a failed task's settings back into the form; the API key and
-  // an uploaded file are never retained, so both are asked again.
+  // Restore only what the task record carries (outputs, page range,
+  // source kind, model name); clear any residual file so it can never
+  // be silently resubmitted, and name the unrestored provider fields.
   function retryTask(id) {
     const task = tasks.get(id);
     if (!task) return;
@@ -1459,9 +1455,12 @@ export function createTranslation({ store } = {}) {
     if (task.provider?.model) $("#provider-model").value = task.provider.model;
     const upload = task.source?.type !== "paper" || !paper;
     if (upload) { paperSourceWanted = false; applySourceSelection(); }
-    status($("#translation-submit-status"), upload
-      ? "已带入原设置；请重新选择 PDF 并确认 API Key。"
-      : "已带入原设置；请确认 API Key 后提交。");
+    clearUploadSelection();
+    $("#translation-rights").checked = false;
+    const providerUrl = $("#provider-url").value.trim();
+    status($("#translation-submit-status"),
+      `已带入产物、页码与模型名；${upload ? "请重新选择 PDF。" : ""}` +
+      `服务地址（当前：${providerUrl || "未填写"}）、限额与 API Key 未从原任务恢复，请确认后重新勾选有权提交。`);
   }
 
   async function cancelTask(id) {
@@ -1552,14 +1551,13 @@ export function createTranslation({ store } = {}) {
     $("#translation-page-fields").hidden = !event.target.checked;
     $("#translation-submit").textContent = event.target.checked ? "试译所选页" : "开始全文翻译";
   });
-  $("#translation-file").addEventListener("change", () => {
-    uploadId = "";
-    uploadFingerprint = "";
-    uploadRequestFingerprint = "";
-    uploadIdempotencyKey = "";
+  function clearUploadSelection() {
+    $("#translation-file").value = "";
+    uploadId = uploadFingerprint = uploadRequestFingerprint = uploadIdempotencyKey = "";
     $("#translation-upload-state").textContent = "";
     $("#translation-upload-delete").hidden = true;
-  });
+  }
+  $("#translation-file").addEventListener("change", clearUploadSelection);
   $("#services-connect-form").addEventListener("submit", (event) => {
     event.preventDefault();
     void connect();
@@ -1593,13 +1591,8 @@ export function createTranslation({ store } = {}) {
         method: "DELETE",
       });
       if (!isCurrentConnection(connection)) return;
-      uploadId = "";
-      uploadFingerprint = "";
-      uploadRequestFingerprint = "";
-      uploadIdempotencyKey = "";
-      $("#translation-file").value = "";
+      clearUploadSelection();
       $("#translation-upload-state").textContent = "已删除上传文件。";
-      $("#translation-upload-delete").hidden = true;
     } catch (error) {
       if (!isCurrentConnection(connection)) return;
       status($("#translation-upload-state"), errorMessage(error), "error");
