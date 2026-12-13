@@ -6,7 +6,6 @@ import { createExporter } from "./app/export.js";
 import { createComparison } from "./app/comparison.js";
 import { createReadingList } from "./app/reading-list.js";
 import { createPaperViews } from "./app/paper-view.js";
-import { createTranslation } from "./app/translation.js";
 import { createNotes } from "./app/notes.js";
 import { createCatalog } from "./app/catalog.js";
 import { createCatalogView } from "./app/catalog-view.js";
@@ -36,6 +35,79 @@ const readArray = localStore.readArray;
 const writeArray = localStore.writeArray;
 const readRange = localStore.readRange;
 const rememberRange = localStore.rememberRange;
+// The translation module (~80 KB) loads on intent, not first load: a
+// translation action, a stored summary cache or task reference that a
+// surface must paint, or the settings cache controls. Without any of
+// those, first load never fetches it. Surfaces that read the cache
+// synchronously repaint on acp:summary-translations-synced once the
+// module arrives, the same event a cross-tab sync already uses.
+let translationLoad = null;
+const hasStoredTranslationState = (key) => {
+  const raw = localStore.get(key);
+  return typeof raw === "string" && raw.length > 30;
+};
+function loadTranslation() {
+  translationLoad ??= import("./app/translation.js")
+    .then(({ createTranslation }) => {
+      translation = createTranslation({ store: localStore });
+      document.dispatchEvent(new CustomEvent("acp:summary-translations-synced"));
+      return translation;
+    })
+    .catch((error) => { translationLoad = null; throw error; });
+  return translationLoad;
+}
+const translationLoadFailed = () =>
+  announce("翻译模块加载失败，请检查网络后重试。", "error");
+for (const type of ["acp:translate-open", "acp:translate-summary"]) {
+  document.addEventListener(type, (event) => {
+    if (translation) return; // the module's own listener handles it
+    const { detail } = event;
+    void loadTranslation()
+      .then(() => document.dispatchEvent(new CustomEvent(type, { detail })))
+      .catch(translationLoadFailed);
+  });
+}
+for (const button of [$("#translation-btn"), $("#translation-mobile-btn")]) {
+  button.disabled = false;
+  button.addEventListener("click", (event) => {
+    if (translation) return; // the module's own handler opens
+    const origin = event.currentTarget;
+    void loadTranslation().then((loaded) => loaded.open(null, origin))
+      .catch(translationLoadFailed);
+  });
+}
+const summaryTranslations = () => {
+  if (translation) return translation.summaryTranslations();
+  if (hasStoredTranslationState(keys.translationSummaries)) {
+    void loadTranslation().catch(() => {});
+  }
+  return [];
+};
+const summaryCacheCount = () => translation?.summaryCacheCount() || 0;
+const getSummaryTranslation = async (paper) => {
+  if (!translation && !hasStoredTranslationState(keys.translationSummaries)) return null;
+  // Painting a cached translation is best-effort; explicit translation
+  // intent surfaces load failures through the event handlers above.
+  try { return await (await loadTranslation()).getSummaryTranslation(paper); }
+  catch { return null; }
+};
+// Persisted task references render and resume at startup, as before.
+if (hasStoredTranslationState(keys.translationTaskRefs)) {
+  void loadTranslation().catch(() => {});
+}
+// Another tab's first translation or task must paint here without a
+// reload; once loaded, the module's own storage listener takes over.
+window.addEventListener("storage", (event) => {
+  if (translation) return;
+  if (event.key !== keys.translationSummaries &&
+      event.key !== keys.translationTaskRefs && event.key !== null) return;
+  localStore.forget(keys.translationSummaries);
+  localStore.forget(keys.translationTaskRefs);
+  if (hasStoredTranslationState(keys.translationSummaries) ||
+      hasStoredTranslationState(keys.translationTaskRefs)) {
+    void loadTranslation().catch(() => {});
+  }
+});
 const corpus = connectCorpus({
   onWorkerFailure: () => { corpusInstanceFailed = true; },
   // The worker never started: the session runs on the in-page engine. The
@@ -155,7 +227,7 @@ $("#settings-clear-recent").onclick = async () => {
 };
 function settingsStatus() {
   const count = readRange().length;
-  const translationCount = translation?.summaryCacheCount() || 0;
+  const translationCount = summaryCacheCount();
   $("#remember-range").checked = rememberRange();
   $("#restore-clear").disabled = count === 0;
   $("#settings-clear-recent").disabled = search.recentSearches().length === 0 && search.viewedPapers().length === 0 && search.readCount === 0;
@@ -167,6 +239,10 @@ function settingsStatus() {
   $("#restore-note").textContent = [count ? `已记住 ${fmt(count)} 个会议年份。` : "尚未记住任何会议年份。", localStore.problem].filter(Boolean).join(" ");
 }
 function showSettings(event) {
+  if (!translation && (hasStoredTranslationState(keys.translationSummaries) ||
+      hasStoredTranslationState(keys.translationTaskRefs))) {
+    void loadTranslation().then(settingsStatus).catch(() => {});
+  }
   settingsStatus();
   openDialog($("#settings-dialog"), event.currentTarget);
 }
@@ -406,7 +482,7 @@ search = createSearch({
   updateCatalogView: () => catalogView.updateScope(),
   applyFacetCounts: (facets) => filtersUI.applyFacetCounts(facets),
   openPaper: (id) => paperViews?.open(id, { from: navigation.view }),
-  getSummaryTranslations: () => translation?.summaryTranslations() || [],
+  getSummaryTranslations: summaryTranslations,
   getNotedIds: () => notes.ids(),
   getLibrary: () => library,
 });
@@ -428,8 +504,8 @@ const exporter = createExporter({
   isManifestRefreshing: () => catalog.refreshInFlight,
   shardLabel: catalog.shardLabel,
   corpusFilters: search.corpusFilters,
-  getSummaryTranslation: (...args) => translation?.getSummaryTranslation(...args) ?? Promise.resolve(null),
-  getTranslationCount: () => translation?.summaryCacheCount() || 0,
+  getSummaryTranslation,
+  getTranslationCount: summaryCacheCount,
   getNote: (id) => notes.get(id),
   getNoteCount: () => notes.count(),
 });
@@ -438,7 +514,7 @@ const comparison = createComparison({
   getView: () => navigation.view,
   onChange: syncPaperActions,
   openReader: (id, options) => paperViews?.open(id, options),
-  getSummaryTranslation: (...args) => translation?.getSummaryTranslation(...args) ?? Promise.resolve(null),
+  getSummaryTranslation,
   getAbstractLang,
   setAbstractLang,
   getNote: (id) => notes.get(id),
@@ -482,7 +558,7 @@ paperViews = createPaperViews({
   // the lock so scrolling in two tabs keeps both papers' places.
   setReaderPosition: (id, scrollTop) =>
     localStore.updateValue(keys.positions, (text) => updateReaderPositions(text, id, scrollTop)),
-  getSummaryTranslation: (...args) => translation?.getSummaryTranslation(...args) ?? Promise.resolve(null),
+  getSummaryTranslation,
   getAbstractLang,
   setAbstractLang,
   recordViewed: (paper) => search.recordViewed(paper),
@@ -491,7 +567,6 @@ paperViews = createPaperViews({
   setNote: (id, text, base) => notes.set(id, text, base),
   setNoteSync: (id, text, base) => notes.setSync(id, text, base),
 });
-translation = createTranslation({ store: localStore });
 // Register generic close handling after the reader's history-aware handler
 // so it can defer focus restoration until history.back() completes.
 installDialogControls(() => navigation?.view || "search");
@@ -508,7 +583,7 @@ library = createReadingList({
   requestSearch: (...args) => search.requestSearch(...args),
   openReader: paperViews.open,
   isRead: (id) => search.isRead(id),
-  getSummaryTranslations: () => translation?.summaryTranslations() || [],
+  getSummaryTranslations: summaryTranslations,
   getNotes: () => notes.snapshot(),
   applyAppearance,
   settingsStatus,
