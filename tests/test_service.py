@@ -2406,6 +2406,35 @@ def test_contents_row_values_survive_style_run_boundaries():
     assert error.value.details["unexpected_numeric_tokens"] == {"62.1": 1}
 
 
+def test_batch_row_layout_label_survives_into_fallback(monkeypatch):
+    # Real GPT-3 contents page: the one-word title "Contents" was
+    # echoed by the title translator, the batch failed, and BabelDOC
+    # retried the row through the ordinary callback, which carries no
+    # layout label. Without the label the word read as a retainable
+    # short fragment and came back untranslated; the coverage gate,
+    # which sees the title label, then failed the whole task. The
+    # fallback must classify the row with its batch layout label.
+    prompt = "Role block.\n\n## Structure Rules\nKeep IDs.\n## Here is the input:\n\n" + json.dumps(
+        [{"id": 0, "input": "Contents", "layout_label": "title"}]
+    )
+    calls = []
+
+    def completion(messages, *, json_mode=False):
+        calls.append(messages[-1]["content"])
+        if len(calls) == 1:
+            return json.dumps({"title": "Contents", "abstract": ""})
+        return "目录"
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    try:
+        with pytest.raises(ServiceError):
+            translator.do_llm_translate(prompt, {"request_json_mode": True})
+        assert translator.do_translate("Contents") == "目录"
+    finally:
+        translator.client.close()
+    assert len(calls) == 2
+
+
 def test_coverage_gate_validates_the_row_the_model_was_given(tmp_path):
     # The structured row fragments a table-of-contents entry across
     # style runs; pdf_unicode serializes the same entry with spaces.

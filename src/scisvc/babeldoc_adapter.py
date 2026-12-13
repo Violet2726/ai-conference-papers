@@ -1373,6 +1373,15 @@ class BoundedOpenAITranslator(OpenAITranslator):
         self.client = self.gateway.client
         self.budget = budget
         self._title_fragment_cache: dict[str, str] = {}
+        # Layout labels of batch rows, keyed by exact row text. When a
+        # batch fails, BabelDOC retries its rows through the ordinary
+        # callback, which carries no layout label; without the label a
+        # one-word title ("Contents") reads as a retainable short
+        # fragment and is silently returned untranslated, while the
+        # coverage gate -- which does see the label -- then fails the
+        # task. Remembering the label keeps classification identical
+        # across the batch and fallback paths.
+        self._batch_row_labels: dict[str, str] = {}
         self.repeated_running_headers: set[str] = set()
         # Structural repair diagnostics (sizes, counts, error codes only --
         # never paper text) so a coverage failure remains diagnosable after
@@ -1428,9 +1437,10 @@ class BoundedOpenAITranslator(OpenAITranslator):
         title_translation = self._title_fragment_cache.get(_title_fragment_cache_key(text))
         if title_translation is not None:
             return title_translation
-        if _preserve_source_content(text):
+        label = self._batch_row_labels.get(text, "")
+        if _preserve_source_content(text, label):
             return text
-        if _retention_evidence(text) and not _should_translate(text):
+        if _retention_evidence(text, label) and not _should_translate(text, label):
             # BabelDOC retries unchanged batch rows one by one. A
             # bibliographic row already offered to the model in the
             # batch and retained on positive evidence must not cost a
@@ -1438,7 +1448,9 @@ class BoundedOpenAITranslator(OpenAITranslator):
             return text
         protected, markers = protect(text, secrets.token_hex(8))
         candidate = self._completion(self.prompt(protected), request_kind="paragraph_fallback")
-        return self._restore_and_validate_paragraph(text, protected, candidate, markers)
+        return self._restore_and_validate_paragraph(
+            text, protected, candidate, markers, layout_label=label
+        )
 
     def _restore_and_validate_paragraph(
         self,
@@ -1943,6 +1955,8 @@ class BoundedOpenAITranslator(OpenAITranslator):
                 row_id = source_row["id"]
                 source = source_row["input"]
                 label = _layout_label(source_row)
+                if label and len(self._batch_row_labels) < 20000:
+                    self._batch_row_labels[source] = label
                 if _normalize_term_text(source) in self.repeated_running_headers:
                     preserved_rows.add(row_id)
                     continue
@@ -2106,9 +2120,10 @@ class BoundedOpenAITranslator(OpenAITranslator):
         cached_title = self._title_fragment_cache.get(_title_fragment_cache_key(source))
         if cached_title is not None:
             return cached_title
-        if _preserve_source_content(source):
+        label = self._batch_row_labels.get(source, "")
+        if _preserve_source_content(source, label):
             return source
-        if _retention_evidence(source) and not _should_translate(source):
+        if _retention_evidence(source, label) and not _should_translate(source, label):
             # Same redundant-retry guard as the single-paragraph path:
             # retained bibliographic rows cost no fallback request.
             return source
@@ -2122,7 +2137,9 @@ class BoundedOpenAITranslator(OpenAITranslator):
             json_mode=False,
             request_kind="paragraph_fallback",
         )
-        return self._restore_and_validate_paragraph(source, protected_source, response, markers)
+        return self._restore_and_validate_paragraph(
+            source, protected_source, response, markers, layout_label=label
+        )
 
 
 class TrackingTranslationConfig(TranslationConfig):
