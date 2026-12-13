@@ -21,11 +21,16 @@ let searchFacets = null, drawerFacets = null;
 const emptyFilters = () => Object.fromEntries([...filterKeys.map((key) => [key, ""]), ["unread", false], ["noted", false]]);
 const takeFilters = () => Object.fromEntries([...filterKeys, "unread", "noted"].map((key) => [key, state[key]]));
 const effectiveFilters = () => staged || state;
-// The option set and its order describe the loaded scope — stable while
-// typing, so options never jump under the pointer — while the numbers
-// describe the current query (corpus collect() counts each value against
-// the query and the other groups' filters). Before the first search lands
-// there is no query yet, so the scope totals are the honest numbers.
+// The option set describes the loaded scope; the numbers describe the
+// current query (corpus collect() counts each value against the query and
+// the other groups' filters), and so does the order. Ordering by scope
+// totals while numbering by query put 30, 252, 18, 180… down the topic
+// list — numbers that read as broken — and the visible eight hid topics
+// with 31, 29 and 25 matching papers behind ones with 12. Reordering only
+// happens when a search completes, never while typing; a group's own
+// counts ignore its own filter, so the group just clicked keeps its order.
+// Years stay chronological. Before the first search lands there is no
+// query yet, so the scope totals are the honest numbers and order.
 function facetEntries(key) {
   let scopeEntries;
   if (!catalog.scope) scopeEntries = catalog.stats.facets[key] || [];
@@ -43,7 +48,9 @@ function facetEntries(key) {
   const liveFacets = staged ? (drawerFacets ?? searchFacets) : searchFacets;
   if (!liveFacets) return ordered;
   const live = new Map(liveFacets[key] || []);
-  return ordered.map(([value]) => [value, live.get(value) || 0]);
+  const counted = ordered.map(([value], index) => [value, live.get(value) || 0, index]);
+  if (key !== "year") counted.sort((a, b) => b[1] - a[1] || a[2] - b[2]);
+  return counted.map(([value, count]) => [value, count]);
 }
 function applyFacetCounts(facets) {
   searchFacets = facets;

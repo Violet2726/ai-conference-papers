@@ -569,6 +569,11 @@ def check_facet_counts_follow_query(browser, url):
     assert expect_count("topic", "Agents", "1")
     assert expect_count("track", "Main", "2")
     assert expect_count("track", "Workshop", "1")
+    # Options order by the same query counts they display, so the visible
+    # head of a group is what the query actually contains most of.
+    topic_order = page.locator("#facet-topic .facet-opt").evaluate_all(
+        "rows => rows.map(row => row.dataset.facetValue)")
+    assert topic_order == ["Generative", "Agents"], topic_order
 
     # Selecting Poster: its own group keeps switch-to counts, others narrow.
     page.locator('#facet-presentation .facet-opt[data-facet-value="Poster"]').click()
