@@ -56,6 +56,12 @@ def parse_args() -> argparse.Namespace:
         choices=("bilingual", "monolingual"),
         default=("bilingual", "monolingual"),
     )
+    parser.add_argument(
+        "--supports-reasoning-effort",
+        action="store_true",
+        help="declare that the model accepts reasoning_effort; the gateway "
+        "then sets it per request kind instead of omitting it",
+    )
     parser.add_argument("--rpm", type=int, default=30)
     parser.add_argument("--tpm", type=int)
     parser.add_argument("--parallel", type=int, default=1)
@@ -244,6 +250,7 @@ def _provider(args: argparse.Namespace) -> dict:
         "input_usd_per_million_tokens": args.input_price,
         "output_usd_per_million_tokens": args.output_price,
         "max_cost_usd": args.max_cost_usd,
+        "supports_reasoning_effort": args.supports_reasoning_effort,
     }
     return provider
 
@@ -294,6 +301,7 @@ def main() -> int:
             "requests_per_minute": args.rpm,
             "tokens_per_minute": args.tpm,
             "parallel_requests": args.parallel,
+            "supports_reasoning_effort": args.supports_reasoning_effort,
         },
         "stop_conditions": [
             "This invocation runs one acceptance stage only.",

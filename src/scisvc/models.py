@@ -24,6 +24,11 @@ class ProviderInput(ApiModel):
     max_completion_tokens: int = Field(default=1000000, ge=128, le=1000000)
     max_output_tokens_per_request: int = Field(default=16384, ge=128, le=16384)
     max_cost_usd: float | None = Field(default=None, gt=0, le=10000)
+    # Caller-declared protocol capability, never inferred from the model
+    # name: when true the gateway sends a task-adaptive reasoning_effort
+    # (medium for translation work, low/none for mechanical repairs and
+    # checks); when false the parameter is omitted entirely.
+    supports_reasoning_effort: bool = False
 
     @field_validator("base_url", "model")
     @classmethod

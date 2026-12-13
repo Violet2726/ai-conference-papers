@@ -314,6 +314,10 @@ def create_app(
                 "source_languages": ["en"],
                 "outputs": ["bilingual", "monolingual"],
                 "page_range_preview": True,
+                # Clients may declare supports_reasoning_effort on the
+                # provider; older services reject the unknown field, so
+                # clients send it only when this is advertised.
+                "reasoning_effort_declaration": True,
                 "progress_transport": "polling",
                 "semantic_review_required": True,
                 "pdf_validation": "requested_page_count_and_pdf_structure",

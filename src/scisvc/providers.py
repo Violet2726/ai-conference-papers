@@ -530,7 +530,7 @@ class ModelGateway:
                 "messages": messages,
                 "max_completion_tokens": self.budget.output_limit,
             }
-            if self.provider.model.casefold() == "gpt-6-luna":
+            if self.provider.supports_reasoning_effort:
                 options["reasoning_effort"] = (
                     "medium"
                     if request_kind

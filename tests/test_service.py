@@ -1125,7 +1125,9 @@ def test_model_gateway_returns_per_request_usage_and_budget_keeps_task_total():
     provider = ProviderInput(
         base_url=model.base_url,
         api_key="local-test-key",
-        model="local-test-model",
+        # Even a model known to accept reasoning_effort gets none until
+        # the caller declares the capability; names never imply it.
+        model="gpt-6-luna",
         max_requests_per_minute=6000,
         max_output_tokens_per_request=128,
         max_completion_tokens=512,
@@ -1156,12 +1158,13 @@ def test_model_gateway_returns_per_request_usage_and_budget_keeps_task_total():
         model.close()
 
 
-def test_gpt6_translation_requests_use_medium_reasoning_effort():
+def test_declared_reasoning_effort_is_task_adaptive_for_any_model_name():
     model = LocalOpenAIModel()
     provider = ProviderInput(
         base_url=model.base_url,
         api_key="local-test-key",
-        model="gpt-6-luna",
+        model="any-reasoning-model",
+        supports_reasoning_effort=True,
         max_output_tokens_per_request=256,
         max_completion_tokens=512,
     )
@@ -1174,6 +1177,7 @@ def test_gpt6_translation_requests_use_medium_reasoning_effort():
             "paragraph_batch",
             "paragraph_fallback",
             "paragraph_repair",
+            "paragraph_sentence_repair",
         ):
             gateway.complete(
                 [{"role": "user", "content": "Translate the academic content."}],
@@ -1183,6 +1187,10 @@ def test_gpt6_translation_requests_use_medium_reasoning_effort():
             [{"role": "user", "content": "Restore the supplied markers."}],
             request_kind="marker_repair",
         )
+        gateway.complete(
+            [{"role": "user", "content": "Check the connection."}],
+            request_kind="provider_check",
+        )
         assert [request["reasoning_effort"] for request in model.requests] == [
             "medium",
             "medium",
@@ -1190,7 +1198,9 @@ def test_gpt6_translation_requests_use_medium_reasoning_effort():
             "medium",
             "medium",
             "medium",
+            "medium",
             "low",
+            "none",
         ]
     finally:
         gateway.close()
@@ -2764,6 +2774,7 @@ def test_capabilities_are_public_and_auth_is_required_for_private_operations(set
         capabilities = http.get("/v1/capabilities")
         assert capabilities.status_code == 200
         assert capabilities.json()["translations"]["full_pdf"] is True
+        assert capabilities.json()["translations"]["reasoning_effort_declaration"] is True
         assert capabilities.json()["limits"]["max_parallel_model_requests"] == 16
         assert http.get("/v1/translations/00000000-0000-0000-0000-000000000000").status_code == 401
         assert (
@@ -3434,6 +3445,7 @@ def test_openai_compatible_provider_wire_contract_over_real_http():
         base_url=f"http://127.0.0.1:{server.server_port}/v1",
         api_key=provider_key,
         model="gpt-6-luna",
+        supports_reasoning_effort=True,
     )
     try:
         usage, translated = check_provider(provider, provider.base_url)

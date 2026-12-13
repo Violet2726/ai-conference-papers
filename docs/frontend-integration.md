@@ -27,7 +27,8 @@ const provider = {
   max_parallel_requests: 8,
   max_prompt_tokens: 2000000,
   max_completion_tokens: 1000000,
-  max_output_tokens_per_request: 16384
+  max_output_tokens_per_request: 16384,
+  supports_reasoning_effort: false
 };
 
 const check = await fetch(`${servicesUrl}/v1/providers/check`, {
@@ -37,7 +38,7 @@ const check = await fetch(`${servicesUrl}/v1/providers/check`, {
 });
 ```
 
-The provider check and title/abstract endpoint make JSON-object requests. BabelDOC term extraction and paragraph batches expect top-level JSON arrays; the service parses and validates those arrays without sending the incompatible `response_format: {"type":"json_object"}` option. The provider check rejects invalid JSON, empty/refused/truncated output, lost markers, source-language echo, and output that loses the test's negation, causality, or uncertainty. It confirms the tested request worked; it does not certify full-paper quality. `max_cost_usd` is optional and requires caller-supplied input and output prices. Cost is estimated from those prices; it is not a provider invoice.
+The provider check and title/abstract endpoint make JSON-object requests. BabelDOC term extraction and paragraph batches expect top-level JSON arrays; the service parses and validates those arrays without sending the incompatible `response_format: {"type":"json_object"}` option. The provider check rejects invalid JSON, empty/refused/truncated output, lost markers, source-language echo, and output that loses the test's negation, causality, or uncertainty. It confirms the tested request worked; it does not certify full-paper quality. `supports_reasoning_effort` is a caller-declared protocol capability, never inferred from the model name: set it only when the endpoint accepts the OpenAI `reasoning_effort` parameter, and the gateway then sends a task-adaptive value (`medium` for title/abstract, term extraction, and paragraph translation and repair; `low` for marker repair; `none` for the provider check). When it is false or omitted, the parameter is not sent at all, which is the safe default for endpoints that reject unknown fields. Services advertises acceptance of the declaration as `translations.reasoning_effort_declaration` in `/v1/capabilities`; clients should send the field only when it is advertised, because a service without it rejects unknown provider fields. `max_cost_usd` is optional and requires caller-supplied input and output prices. Cost is estimated from those prices; it is not a provider invoice.
 
 Keep the model key in memory only. Do not persist it in browser storage or attach it to paper metadata. The service also does not save it. `usage.status` is `complete`, `partial`, or `unknown`; show unknown consumption honestly when a provider times out without returning usage.
 
