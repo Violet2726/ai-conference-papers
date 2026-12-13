@@ -45,7 +45,9 @@ def check_saved_paper_refresh(browser, url):
     page.locator("#top-search").fill("multi")
     page.locator("#top-search").press("Enter")
     page.wait_for_function("() => successfulSearch?.filters.q === 'multi' && lastPage.total === 3")
-    page.locator("#results [data-compare]").nth(1).click()
+    # By id, not position: relevance tie-breaks order by title words, and
+    # clicking fixture0's own button would toggle it out of the compare set.
+    page.locator("#results [data-compare='neurips-2026-fixture1']").click()
     assert page.evaluate("compare.get('neurips-2026-fixture0')?.title === 'Multi-Agent Debate for Researchers scope-sentinel'")
     page.locator("#compare-open-btn").click()
     with page.expect_download() as compare_result:

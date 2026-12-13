@@ -459,6 +459,29 @@ export function scorePaper(record, parts, noteText = "") {
   return combineScores(scores, parts);
 }
 
+// The key title A–Z sorts by: the title's own words, in order. Sorting by
+// the raw title sorted by its markup instead — 540 of 97,155 titles start
+// with a non-letter and 156 with LaTeX ("\texttt{FEROM}: …", "$k$-Means …",
+// quoted titles), so those papers clustered ahead of "A" under a sort
+// labelled A–Z, ordered among themselves by backslash and brace. The same
+// tokens search matches on are the words a reader sees, so they are the
+// honest alphabetical key; digits stay in place ("3D …" before "A …").
+const GREEK_NAMES = {
+  alpha: "alpha", beta: "beta", gamma: "gamma", delta: "delta",
+  epsilon: "epsilon", varepsilon: "epsilon", zeta: "zeta", eta: "eta",
+  theta: "theta", vartheta: "theta", iota: "iota", kappa: "kappa",
+  lambda: "lambda", mu: "mu", nu: "nu", xi: "xi", pi: "pi", rho: "rho",
+  sigma: "sigma", varsigma: "sigma", tau: "tau", upsilon: "upsilon",
+  phi: "phi", varphi: "phi", chi: "chi", psi: "psi", omega: "omega",
+};
+export function titleSortKey(title) {
+  // Drop command names ("\texttt{FEROM}" sorts as FEROM, not texttt);
+  // Greek letters sort by their name, the way a reader would file ε.
+  const words = String(title || "").replace(/\\([a-zA-Z]+)/g,
+    (_, name) => ` ${GREEK_NAMES[name.toLowerCase()] || ""} `);
+  return searchTokens(words).map((token) => token.text).join(" ");
+}
+
 // Related papers for the reader, ranked by actual similarity within the
 // loaded corpus. The previous lists were the first five papers in corpus
 // order sharing a venue/track or topic — labelled "related" but unrelated
@@ -511,7 +534,8 @@ export function relatedPapers(paper, records, limit = 8) {
   }
   const byScore = (a, b) => b.score - a.score
     || b.record.paper.year - a.record.paper.year
-    || (a.record.paper.title < b.record.paper.title ? -1 : 1);
+    || ((a.record.titleKey ?? titleSortKey(a.record.paper.title)) <
+        (b.record.titleKey ?? titleSortKey(b.record.paper.title)) ? -1 : 1);
   scored.sort(byScore);
   const shortlist = scored.slice(0, 40);
   const abstractStems = stemsOf(paper.abstract);
@@ -536,7 +560,9 @@ export function createCorpus() {
   const facets = Object.fromEntries(FACET_KEYS.map((key) => [key, new Map()]));
   const counts = {};
   const byShard = {};
-  const collator = new Intl.Collator();
+  // numeric: "3D" before "10x", "A2" before "A10" — numbers in titles
+  // order by value, not by first digit.
+  const collator = new Intl.Collator(undefined, { numeric: true });
   let revision = 0;
   let cached;
   const exportSnapshots = new Map();
@@ -605,7 +631,7 @@ export function createCorpus() {
         const text = String(value);
         counts.set(text, (counts.get(text) || 0) + 1);
       }
-      if (!failed) rows.push({ paper, score });
+      if (!failed) rows.push({ paper, score, titleKey: record.titleKey });
     }
     return { rows, facets: facetValues(facetCounts) };
   }
@@ -614,7 +640,7 @@ export function createCorpus() {
     const key = JSON.stringify([revision, keys, filters]);
     if (cached?.key === key) return cached.result;
     const { rows, facets } = collect(filters, keys);
-    const title = (a, b) => collator.compare(a.paper.title, b.paper.title) ||
+    const title = (a, b) => collator.compare(a.titleKey, b.titleKey) ||
       (a.paper.id < b.paper.id ? -1 : a.paper.id > b.paper.id ? 1 : 0);
     const newest = (a, b) => b.paper.year - a.paper.year || title(a, b);
     switch (filters.sort) {
@@ -771,7 +797,7 @@ export function createCorpus() {
       const fields = SEARCH_FIELDS.map((field) => searchTokens(paper[field] || "").map((token) => token.text));
       const authorTokens = authors.map((author) => searchTokens(author).map((token) => token.text));
       const authorStems = new Set(authorTokens.flat().map(stemSearchWord));
-      records.push({ key, paper, fields, stems: fields.map((field) => new Set(field.map(stemSearchWord))), authorTokens, authorStems });
+      records.push({ key, paper, fields, stems: fields.map((field) => new Set(field.map(stemSearchWord))), authorTokens, authorStems, titleKey: titleSortKey(paper.title) });
     }
     if (shards.has(key)) return getStats();
     const ids = new Set();

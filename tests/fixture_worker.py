@@ -116,7 +116,9 @@ def check_worker_main_thread_fallback(browser, url):
     page.locator("#top-search").fill("multi-agent debate")
     page.locator("#top-search").press("Enter")
     page.wait_for_function("() => !batch && successfulSearch?.filters.q === 'multi-agent debate' && lastPage.total === 3")
-    expected = ["neurips-2026-fixture5", "neurips-2026-fixture1", "neurips-2026-fixture0"]
+    # Equal scores tie-break by title words: "multi agent …" (fixture0)
+    # before "multi methods …" (fixture1).
+    expected = ["neurips-2026-fixture5", "neurips-2026-fixture0", "neurips-2026-fixture1"]
     assert page.locator("#results .card").evaluate_all("rows => rows.map(row => row.dataset.id)") == expected
     page.locator("#results [data-detail]").first.click()
     expect(page.locator("#paper-title")).to_contain_text("Multi-Agent Debate")
