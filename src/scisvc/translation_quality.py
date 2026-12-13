@@ -332,7 +332,7 @@ def is_author_line(text: str, *, allow_single: bool = False) -> bool:
     plain = re.sub(r"\{[vf]\d+\}", " ", plain)
     if any(char in plain for char in "!?"):
         return False
-    plain = re.sub(r"\{[^}]*\}@[\w.-]+", " ", plain)
+    plain = re.sub(r"(?:\{[^}]*\}|[\w.+-]+(?:\s*,\s*[\w.+-]+)+)\s*@[\w.-]+", " ", plain)
     plain = re.sub(r"\b[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}\b", " ", plain)
     plain = re.sub(r"https?://\S+", " ", plain)
     plain = plain.replace("\ufffd", " ")
@@ -417,7 +417,10 @@ def is_author_line(text: str, *, allow_single: bool = False) -> bool:
     }
     return (
         len(words) >= 6
-        and all(word.istitle() or word.isupper() for word in words)
+        and all(
+            word.istitle() or word.isupper() or (word[:1].isupper() and word.isalpha())
+            for word in words
+        )
         and not any(word.casefold() in heading_words for word in words)
     )
 
@@ -427,7 +430,7 @@ def is_affiliation_line(text: str) -> bool:
     # Author blocks combine name, affiliation, and email in one row, with
     # BabelDOC placeholders for superscript markers. Emails and
     # placeholders are not prose and must not disqualify the row.
-    plain = re.sub(r"\{[^}]*\}@[\w.-]+", " ", plain)
+    plain = re.sub(r"(?:\{[^}]*\}|[\w.+-]+(?:\s*,\s*[\w.+-]+)+)\s*@[\w.-]+", " ", plain)
     plain = re.sub(r"\b[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}\b", " ", plain)
     plain = re.sub(r"\{[vf]\d+\}", " ", plain)
     plain = re.sub(r"\b([A-Z])\.", r"\1", plain)

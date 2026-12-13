@@ -456,8 +456,10 @@ def test_author_name_mislabeled_as_title_is_preserved_not_translated():
         "plain text",
     )
     assert _preserve_source_content(
-        "Jacob Devlin Ming-Wei Chang Kenton Lee Kristina Toutanova "
-        "Google AI Language {jacobdevlin,mingweichang,kentonl,kristout}@google.com",
+        "Jacob Devlin Ming-Wei Chang Kenton Lee Kristina Toutanova"
+        "<style id='1'>GoogleAI Language</style>{v3}"
+        "<style id='4'>jacobdevlin,mingweichang,kentonl,kristout</style>{v6}"
+        "<style id='7'>@google.com</style>",
         "plain text",
     )
     contexts, required_ids = _title_fragment_context(
