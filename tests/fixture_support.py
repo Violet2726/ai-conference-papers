@@ -57,9 +57,23 @@ def shard(route):
     route.fulfill(json=ROWS if "/neurips/" in path else ACL_ROW if "/acl/" in path else OTHER)
 
 
+# The fixture bridge installs via dynamic import at the end of app.js,
+# after the load event goto waits for. On a slow engine a wait predicate
+# referencing bridge globals (batch, loaded, lastPage, ...) can run before
+# the bridge exists and throw ReferenceError instead of polling (WebKit
+# CI). Predeclare inert placeholders the bridge's configurable getters
+# replace: every common readiness predicate is false, never an exception.
+FIXTURE_INIT_SCRIPT = """
+window.__ACP_FIXTURE__ = true;
+for (const [name, value] of Object.entries({
+  batch: {}, loaded: new Set(), failedLoads: new Set(),
+  lastPage: { total: 0, papers: [] }, successfulSearch: null,
+})) Object.defineProperty(window, name, { configurable: true, value });
+"""
+
 def fixture_context(browser, **options):
     context = browser.new_context(**options)
-    context.add_init_script("window.__ACP_FIXTURE__ = true;")
+    context.add_init_script(FIXTURE_INIT_SCRIPT)
     return context
 
 

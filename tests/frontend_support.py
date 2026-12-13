@@ -26,8 +26,9 @@ EDITION_COUNT = len(MANIFEST["files"])
 ROWS = json.loads(gzip.decompress((ROOT / "assets/data" / (KEY + "." + ENTRY["hash"] + ".json.gz")).read_bytes()))
 
 def fixture_context(browser, **options):
+    from .fixture_support import FIXTURE_INIT_SCRIPT
     context = browser.new_context(**options)
-    context.add_init_script("window.__ACP_FIXTURE__ = true;")
+    context.add_init_script(FIXTURE_INIT_SCRIPT)
     bridge = Path(__file__).resolve().with_name("fixture_bridge.js").read_text(
         encoding="utf-8"
     )
