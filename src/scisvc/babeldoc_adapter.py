@@ -412,6 +412,10 @@ def _retention_evidence(text: str, layout_label: str = "") -> str | None:
         return "no_prose"
     if _is_venue_line(text):
         return "venue"
+    if _is_legal_notice(text):
+        # Copyright and license blocks are publication metadata, like
+        # references; they may stay in the source language.
+        return "legal"
     plain = re.sub(r"<[^>]*>", " ", text)
     plain = _MARKER_PATTERN.sub(" ", plain)
     affiliation_markers = len(re.findall(r"\{v\d+\}", plain)) + sum(

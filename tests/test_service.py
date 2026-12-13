@@ -2401,6 +2401,15 @@ def test_coverage_gate_validates_the_row_the_model_was_given(tmp_path):
     assert error is None
 
 
+def test_legal_notice_row_has_retention_evidence():
+    row = (
+        "Proceedings of the 42nd International Conference on Machine Learning, "
+        "PMLR 267, 2025. Copyright 2025 by the author(s). License: CC BY 4.0."
+    )
+    assert _retention_evidence(row, "abandon") == "legal"
+    assert not _should_translate(row, "abandon")
+
+
 def test_email_addresses_are_protected_markers():
     source = "Contact llion@google.com or aidan@cs.toronto.edu for details."
     protected, markers = protect(source, "a1b2c3")
