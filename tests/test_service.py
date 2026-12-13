@@ -565,6 +565,35 @@ def test_repeated_placeholder_text_is_rejected_as_incomplete():
     assert error.value.code == "MODEL_OUTPUT_INCOMPLETE"
 
 
+def test_footnote_rows_with_emails_and_urls_translate_concisely():
+    # Real ViT first-page footnotes: a few prose words mixed with
+    # affiliation, email usernames, and a split URL. A faithful
+    # translation cannot reach a Han threshold counted over every
+    # letter of the identifiers that stay in English.
+    contribution = (
+        "{v1}equal technical contribution,{v2}equal advising "
+        "Google Research, Brain Team{v3}adosovitskiy, neilhoulsby{v4}@google.com"
+    )
+    _validate_paragraph(
+        contribution,
+        "{v1}同等技术贡献，{v2}同等指导 Google Research, Brain Team"
+        "{v3}adosovitskiy, neilhoulsby{v4}@google.com",
+        layout_label="plain text",
+        required=True,
+    )
+    availability = (
+        "{v1}Fine-tuning code and pre-trained models are available at "
+        "https://github.com/ google-research/vision{v2}transformer"
+    )
+    _validate_paragraph(
+        availability,
+        "{v1}微调代码和预训练模型可在 https://github.com/ "
+        "google-research/vision{v2}transformer 获取",
+        layout_label="abandon",
+        required=True,
+    )
+
+
 def test_minimum_translation_length_scales_with_source_content():
     assert required_han_count("A Bayesian Method", field="title") >= 5
     assert required_han_count("Results", layout_label="title") == 1

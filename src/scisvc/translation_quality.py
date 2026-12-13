@@ -565,7 +565,24 @@ def required_han_count(source: str, *, field: str = "paragraph", layout_label: s
     heading = re.sub(r"^[\s\d.()]+|[\s\d.()]+$", "", plain).casefold()
     if heading in COMMON_HEADINGS:
         return 1
-    letters = sum(char.isascii() and char.isalpha() for char in plain)
+    if field in {"paragraph", "abstract"} and layout_label not in {
+        "title",
+        "figure_caption",
+        "fallback_line",
+    }:
+        # Footnote and availability rows mix a few prose words with
+        # emails, URL paths, affiliations, and names that stay in
+        # English; counting every letter demands more Han characters
+        # than a faithful translation of the prose can contain.
+        plain = re.sub(r"(?:[\w.+-]+,\s*)*[\w.+-]+(?:\{\s*\})?\s*@[\w.-]+", " ", plain)
+        plain = re.sub(r"\S*/\S*", " ", plain)
+        letters = sum(
+            len(word.replace("-", ""))
+            for word in re.findall(r"[A-Za-z][A-Za-z-]*", plain)
+            if word.islower()
+        )
+    else:
+        letters = sum(char.isascii() and char.isalpha() for char in plain)
     if letters == 0:
         return 0
     if field == "title":
