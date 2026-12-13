@@ -602,6 +602,28 @@ def _is_venue_line(text: str) -> bool:
     )
 
 
+def _is_figure_annotation(text: str) -> bool:
+    """LaTeXit figure-annotation metadata extracted as a text row.
+
+    Figures typeset with LaTeXit embed their equation source between
+    ``latexit`` and ``/latexit`` markers; PDF text extraction surfaces
+    that payload as a fallback row of glyph fragments (``latexit " "
+    T/n vRvuzVu / eJc /latexit``). It is annotation metadata, not
+    readable prose: there is nothing to translate, a model can only
+    echo the fragments, and demanding Han characters fails coverage
+    for the whole document. Both delimiters must be present and the
+    remainder must carry no prose (only short glyph fragments), so a
+    paragraph that merely discusses LaTeXit still translates.
+    """
+    plain = re.sub(r"<[^>]*>|\{\s*v\s*\d+\s*\}", " ", text)
+    plain = _MARKER_PATTERN.sub(" ", plain)
+    if not re.search(r"\blatexit\b", plain) or "/latexit" not in plain:
+        return False
+    remainder = re.sub(r"/?\blatexit\b", " ", plain)
+    lowercase = [word for word in re.findall(r"[A-Za-z]+", remainder) if word.islower()]
+    return all(len(word) <= 3 for word in lowercase)
+
+
 _ORGANIZATION_WORDS = frozenset(
     {
         "university",
@@ -640,6 +662,8 @@ def _retention_evidence(text: str, layout_label: str = "") -> str | None:
         return "reference"
     if is_code_fragment(text):
         return "code"
+    if _is_figure_annotation(text):
+        return "annotation"
     if not has_readable_prose(text) and not is_uppercase_heading(text):
         return "no_prose"
     if _is_venue_line(text):
@@ -712,7 +736,12 @@ def _preserve_source_content(text: str, layout_label: str = "") -> bool:
     result is acceptable is decided afterwards by retention evidence,
     so a classification error can no longer skip prose silently.
     """
-    return _retention_evidence(text, layout_label) in {"reference", "code", "no_prose"}
+    return _retention_evidence(text, layout_label) in {
+        "reference",
+        "code",
+        "no_prose",
+        "annotation",
+    }
 
 
 _NAME_PARTICLES = frozenset(

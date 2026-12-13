@@ -735,6 +735,33 @@ def test_a_paragraph_that_is_only_code_remains_protected():
     assert is_code_fragment("for (let i = 0; i < n; i++) { score(x[i]); }")
 
 
+def test_latexit_figure_annotation_is_retained_not_translated():
+    # LaTeXit embeds equation source between latexit markers inside
+    # figures; extraction surfaces glyph fragments as a fallback row.
+    # There is no prose to translate, so the row is withheld like code
+    # instead of failing coverage when the model echoes the fragments.
+    for source in (
+        'latexit " " T/n vRvuzVu / eJc /latexit',
+        'latexit " " sd /latexit',
+        'latexit " bCI " / U gWAp hmu /latexit',
+    ):
+        assert _retention_evidence(source, "fallback_line") == "annotation"
+        assert _preserve_source_content(source, "fallback_line")
+        assert not _should_translate(source, "fallback_line")
+        _validate_paragraph(source, source, layout_label="fallback_line")
+
+
+def test_prose_mentioning_latexit_still_translates():
+    source = (
+        "We typeset the figure equations with latexit and export each "
+        "annotation as /latexit-delimited metadata for later editing."
+    )
+    assert not _preserve_source_content(source)
+    assert _should_translate(source)
+    with pytest.raises(ServiceError):
+        _validate_paragraph(source, source)
+
+
 def test_technical_prose_with_control_words_and_math_is_not_code():
     source = (
         "for ‘temperatures’ T < 1, and demonstrate that approximate tempered "
