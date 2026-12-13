@@ -330,10 +330,13 @@ def is_author_line(text: str, *, allow_single: bool = False) -> bool:
     plain = re.sub(r"\b[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}\b", " ", plain)
     plain = re.sub(r"https?://\S+", " ", plain)
     plain = plain.replace("\ufffd", " ")
+    # A leading section number ("3 Model Architecture") is not an
+    # affiliation marker attached to a personal name.
+    plain = re.sub(r"^\s*(?:[A-Z]\.)?\d+(?:\.\d+)*[.)]?\s+", " ", plain)
     plain = re.sub(r"\b([A-Z])\.", r"\1", plain)
     groups = [
         group.strip()
-        for group in re.split(r"\d+|[,;|]|\band\b|&", plain, flags=re.IGNORECASE)
+        for group in re.split(r"\d+|[,;|∗*†‡§¶]|\band\b|&", plain, flags=re.IGNORECASE)
         if group.strip()
     ]
     name_groups = []
@@ -355,7 +358,7 @@ def is_author_line(text: str, *, allow_single: bool = False) -> bool:
         and sum(word.istitle() or word.isupper() for word in words) >= len(words) - 1
     ):
         return True
-    affiliation_markers = sum(char.isdigit() or char in "¹²³⁴⁵⁶⁷⁸⁹" for char in text)
+    affiliation_markers = sum(char.isdigit() or char in "¹²³⁴⁵⁶⁷⁸⁹∗*†‡§¶" for char in plain)
     if (
         len(name_groups) == 1
         and 2 <= len(words) <= 4
@@ -370,10 +373,44 @@ def is_author_line(text: str, *, allow_single: bool = False) -> bool:
         and all(word.istitle() or word.isupper() for word in words)
     ):
         return True
-    return (
+    if (
         len(words) >= 6
         and affiliation_markers >= 2
         and all(word.istitle() or word.isupper() for word in words)
+    ):
+        return True
+    # A bare sequence of personal names (no affiliation markers, commas, or
+    # prose connectors) is an author line even when the layout label is only
+    # "plain text". Headings and prose contain lowercase connectors or common
+    # heading vocabulary, which a name sequence does not.
+    heading_words = {
+        "abstract",
+        "analysis",
+        "approach",
+        "architecture",
+        "background",
+        "conclusion",
+        "discussion",
+        "evaluation",
+        "experiment",
+        "experiments",
+        "framework",
+        "introduction",
+        "method",
+        "methods",
+        "model",
+        "overview",
+        "references",
+        "related",
+        "results",
+        "setup",
+        "training",
+        "work",
+    }
+    return (
+        len(words) >= 6
+        and all(word.istitle() or word.isupper() for word in words)
+        and not any(word.casefold() in heading_words for word in words)
     )
 
 
@@ -388,7 +425,9 @@ def is_affiliation_line(text: str) -> bool:
         "department",
         "school",
         "laboratory",
+        "laboratories",
         "lab",
+        "research",
         "center",
         "centre",
         "college",

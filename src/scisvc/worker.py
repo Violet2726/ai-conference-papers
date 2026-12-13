@@ -124,6 +124,36 @@ def _unchanged_english_run(
     return 0
 
 
+_HAN_RUN = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]{3,}")
+
+
+def _page_text_searchable(page, page_text: str) -> bool:
+    """Verify the rendered text layer is searchable across the whole page.
+
+    Sampling only the first few Han trigrams rejected valid pages whose
+    first Han characters were figure labels separated by spaces or line
+    breaks. Candidates are real contiguous Han runs from the extracted
+    text, sampled evenly across the page; coverage itself is checked
+    separately against the translation tracking record.
+    """
+    runs = _HAN_RUN.findall(unicodedata.normalize("NFKC", page_text))
+    if runs:
+        if len(runs) <= 24:
+            candidates = runs
+        else:
+            step = len(runs) / 24
+            candidates = [runs[int(index * step)] for index in range(24)]
+        return any(page.search_for(run[:3]) for run in candidates)
+    han = _han_sequence(page_text)
+    if len(han) < 3:
+        return bool(han)
+    if len(han) > 34:
+        positions = sorted({round(index * (len(han) - 3) / 31) for index in range(32)})
+    else:
+        positions = list(range(len(han) - 2))
+    return any(page.search_for(han[position : position + 3]) for position in positions)
+
+
 def _embedded_cjk_fonts(document) -> list[str]:
     names = set()
     inspected: set[int] = set()
@@ -639,11 +669,7 @@ async def run(payload: dict) -> int:
                     for page_text, page in zip(page_texts, translated, strict=True):
                         han = _han_sequence(page_text)
                         if han:
-                            searchable = any(
-                                page.search_for(han[index : index + 3])
-                                for index in range(max(1, min(8, len(han) - 2)))
-                            )
-                            if not searchable:
+                            if not _page_text_searchable(page, page_text):
                                 return failed(
                                     "OUTPUT_INVALID",
                                     metrics={"pdf_output": kind, "pdf_text_searchable": False},

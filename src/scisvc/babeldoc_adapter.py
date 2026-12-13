@@ -387,6 +387,83 @@ def _title_fragment_context(rows: list[dict]) -> tuple[list[dict], set[int]]:
     return contexts, required_ids
 
 
+_HEADING_WORDS = frozenset(
+    {
+        "ablation",
+        "abstract",
+        "acknowledgements",
+        "algorithm",
+        "analysis",
+        "appendix",
+        "approach",
+        "architecture",
+        "background",
+        "conclusion",
+        "conclusions",
+        "dataset",
+        "datasets",
+        "details",
+        "discussion",
+        "encoder",
+        "decoder",
+        "evaluation",
+        "experiment",
+        "experimental",
+        "experiments",
+        "framework",
+        "generation",
+        "implementation",
+        "inference",
+        "introduction",
+        "limitations",
+        "method",
+        "methods",
+        "model",
+        "optimization",
+        "overview",
+        "preliminaries",
+        "pretraining",
+        "references",
+        "related",
+        "results",
+        "setup",
+        "stack",
+        "stacks",
+        "studies",
+        "study",
+        "training",
+        "work",
+    }
+)
+_HEADING_CONNECTORS = frozenset({"and", "of", "the", "for", "in", "on", "with", "via", "to"})
+
+
+def _is_section_heading(plain: str) -> bool:
+    """Recognize numbered or vocabulary-based section headings.
+
+    Title-case headings such as "3 Model Architecture" contain no lowercase
+    prose word, so a prose-only rule classified them as untranslatable and
+    accepted the model echoing them unchanged.
+    """
+    text = re.sub(r"\s+", " ", plain).strip()
+    numbered = re.match(r"^(?:[A-Z]\.)?\d+(?:\.\d+)*[.)]?\s+(.+)$", text)
+    candidate = numbered.group(1) if numbered else text
+    words = re.findall(r"[A-Za-z][A-Za-z-]*", candidate)
+    if not 1 <= len(words) <= 8 or len(candidate) > 80:
+        return False
+    if re.search(r"[.!?;:]", candidate):
+        return False
+    content_words = [word for word in words if word.casefold() not in _HEADING_CONNECTORS]
+    if not content_words:
+        return False
+    if numbered:
+        return all(
+            word.istitle() or word.isupper() or word.casefold() in _HEADING_CONNECTORS
+            for word in words
+        )
+    return all(word.casefold() in _HEADING_WORDS for word in content_words)
+
+
 def _should_translate(source: str, layout_label: str = "") -> bool:
     if layout_label in _TITLE_LABELS:
         return True
@@ -398,6 +475,8 @@ def _should_translate(source: str, layout_label: str = "") -> bool:
     plain = re.sub(r"<[^>]*>", " ", plain)
     heading = re.sub(r"^[\s\d.()]+|[\s\d.()]+$", "", plain).casefold()
     if heading in _COMMON_HEADINGS:
+        return True
+    if _is_section_heading(plain):
         return True
     words = re.findall(r"[A-Za-z]{2,}", plain)
     return len(words) >= 2 and (
@@ -1199,6 +1278,15 @@ class BoundedOpenAITranslator(OpenAITranslator):
             translated = ""
 
         translated = translated.strip()
+        if not _should_translate(source, layout_label) and (
+            not translated or translated == source.strip()
+        ):
+            # Names, affiliations, identifiers, and other rows that are not
+            # required to be translated must survive a model that returns an
+            # empty string for them instead of failing the whole document.
+            # The source content is retained as-is; it is never presented as
+            # a translation of prose.
+            return source
         try:
             _validate_paragraph(
                 source,
@@ -1669,18 +1757,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
             json_mode=False,
             request_kind="paragraph_fallback",
         )
-        translated, candidate = self._restore_model_text(response, protected_source, markers)
-        translated = translated.strip()
-        minimum_han_source = _terminal_formula_prose_source(source)
-        try:
-            _validate_paragraph(source, translated, minimum_han_source=minimum_han_source)
-        except ServiceError as error:
-            if error.code not in {"MODEL_LANGUAGE_MISMATCH", "MODEL_OUTPUT_INCOMPLETE"}:
-                raise
-            repaired = self._repair_translation(protected_source, candidate, markers)
-            translated = restore(repaired, markers).strip()
-            _validate_paragraph(source, translated, minimum_han_source=minimum_han_source)
-        return translated
+        return self._restore_and_validate_paragraph(source, protected_source, response, markers)
 
 
 class TrackingTranslationConfig(TranslationConfig):

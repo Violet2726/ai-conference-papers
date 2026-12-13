@@ -209,6 +209,15 @@ class TaskManager:
         }
         env = {key: value for key, value in os.environ.items() if key in allowed}
         env["PYTHONUTF8"] = "1"
+        # Workers and asset warmup must import the same scisvc package as
+        # this process, including from a source checkout where the package
+        # is only reachable through PYTHONPATH.
+        env["PYTHONPATH"] = str(Path(__file__).resolve().parents[1])
+        # BabelDOC resolves its asset cache from Path.home() at import
+        # time. Without HOME in the stripped worker environment it falls
+        # back to the passwd entry, which can differ from the service
+        # process home that asset warmup populated.
+        env["HOME"] = str(Path.home())
         return env
 
     async def stop(self) -> None:
