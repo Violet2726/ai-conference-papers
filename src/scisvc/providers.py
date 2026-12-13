@@ -547,7 +547,7 @@ class ModelGateway:
                         "paragraph_sentence_repair",
                     }
                     else "low"
-                    if request_kind in {"marker_repair", "term_extraction", "title_fragment"}
+                    if request_kind in {"marker_repair", "glossary", "title_fragment"}
                     else "none"
                 )
             if json_mode:

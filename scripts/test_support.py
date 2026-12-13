@@ -277,8 +277,13 @@ class LocalOpenAIModel:
             if isinstance(candidate, dict):
                 return json.dumps(candidate, ensure_ascii=False)
             return json.dumps({"output": candidate}, ensure_ascii=False)
-        if "Return ONLY a valid JSON array." in user and "Input Text:" in user:
-            return "[]"
+        if "paper terminology glossary" in system:
+            terms = []
+            if "Bayesian method" in user:
+                terms.append({"src": "Bayesian method", "tgt": "贝叶斯方法"})
+            if "calibration quality" in user:
+                terms.append({"src": "calibration quality", "tgt": "校准质量"})
+            return json.dumps(terms, ensure_ascii=False)
         if "## Here is the input:" in user:
             source = self._trailing_rows(user)
             return json.dumps(

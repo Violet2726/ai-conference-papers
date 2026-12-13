@@ -390,9 +390,7 @@ def test_tracking_uses_formula_placeholders_before_flat_numeric_check(tmp_path):
         "page": [{"paragraph": []}],
     }
     (work_dir / "translate_tracking.json").write_text(json.dumps(record), encoding="utf-8")
-    metrics, flags, error = inspect_translation_tracking(
-        work_dir, required=True, expected_pages=1, term_required=False
-    )
+    metrics, flags, error = inspect_translation_tracking(work_dir, required=True, expected_pages=1)
     assert error is None, metrics
     assert flags == []
 
@@ -1106,12 +1104,12 @@ def test_model_gateway_applies_one_rpm_gate_and_reports_call_categories():
     gateway = ModelGateway(provider, budget)
     try:
         started = time.monotonic()
-        gateway.complete([{"role": "user", "content": "One."}], request_kind="term_extraction")
+        gateway.complete([{"role": "user", "content": "One."}], request_kind="glossary")
         gateway.complete([{"role": "user", "content": "Two."}], request_kind="paragraph_batch")
         elapsed = time.monotonic() - started
         profile = budget.request_profile()
         assert elapsed >= 0.9
-        assert profile["term_extraction"]["requests"] == 1
+        assert profile["glossary"]["requests"] == 1
         assert profile["paragraph_batch"]["requests"] == 1
         assert profile["paragraph_batch"]["rate_wait_seconds"] >= 0.8
         assert len(model.requests) == 2
@@ -1173,7 +1171,7 @@ def test_declared_reasoning_effort_is_task_adaptive_for_any_model_name():
         for request_kind in (
             "title_abstract",
             "title_fragment",
-            "term_extraction",
+            "glossary",
             "paragraph_batch",
             "paragraph_fallback",
             "paragraph_repair",
@@ -2119,9 +2117,7 @@ def test_tracking_fails_when_a_readable_paragraph_is_missing_or_untranslated(tmp
         ]
     }
     (work_dir / "translate_tracking.json").write_text(json.dumps(record), encoding="utf-8")
-    metrics, _flags, error = inspect_translation_tracking(
-        work_dir, required=True, expected_pages=1, term_required=False
-    )
+    metrics, _flags, error = inspect_translation_tracking(work_dir, required=True, expected_pages=1)
     assert error == "TRANSLATION_COVERAGE_FAILED"
     assert metrics["failed_source_excerpt"] is None
     assert metrics["failed_output_excerpt"] is None
@@ -2182,7 +2178,6 @@ def test_cross_page_numbers_are_checked_against_final_pdf_text(tmp_path):
         work_dir,
         required=True,
         expected_pages=1,
-        term_required=False,
         final_translation_pages=final_pages,
         source_pages=source_pages,
     )
@@ -2197,7 +2192,6 @@ def test_cross_page_numbers_are_checked_against_final_pdf_text(tmp_path):
         work_dir,
         required=True,
         expected_pages=1,
-        term_required=False,
         final_translation_pages=missing_value_pages,
         source_pages=source_pages,
     )
@@ -2276,7 +2270,6 @@ def test_cross_page_empty_output_reuses_only_a_validated_page_translation(tmp_pa
         work_dir,
         required=True,
         expected_pages=1,
-        term_required=False,
         final_translation_pages=final_pages,
         source_pages=[source],
     )
@@ -2292,7 +2285,6 @@ def test_cross_page_empty_output_reuses_only_a_validated_page_translation(tmp_pa
         work_dir,
         required=True,
         expected_pages=1,
-        term_required=False,
         final_translation_pages=missing_translation_pages,
         source_pages=[source],
     )
@@ -2302,23 +2294,23 @@ def test_cross_page_empty_output_reuses_only_a_validated_page_translation(tmp_pa
 def test_document_task_fails_if_tracking_is_missing(tmp_path):
     work_dir = tmp_path / "no-tracking"
     work_dir.mkdir()
-    _metrics, flags, error = inspect_translation_tracking(
-        work_dir, required=True, expected_pages=1, term_required=False
-    )
+    _metrics, flags, error = inspect_translation_tracking(work_dir, required=True, expected_pages=1)
     assert error == "TRANSLATION_TRACKING_MISSING"
     assert flags == ["translation_tracking_unavailable"]
 
 
-def test_tracking_rejects_a_glossary_term_that_was_not_applied_consistently(tmp_path):
+def test_tracking_does_not_fail_a_synonym_glossary_rendering(tmp_path):
+    # The glossary guides the model; it is not an exact-string gate.
+    # A faithful synonym rendering ("贝叶斯方法" for a glossary entry
+    # "贝叶斯推理") must not fail the whole task.
     work_dir = tmp_path / "term-consistency"
     work_dir.mkdir()
-    source = "Bayesian inference estimates posterior uncertainty."
     record = {
         "page": [
             {
                 "paragraph": [
                     {
-                        "pdf_unicode": source,
+                        "pdf_unicode": "Bayesian inference estimates posterior uncertainty.",
                         "output": "贝叶斯方法估计后验不确定性。",
                         "llm_translate_trackers": [],
                     }
@@ -2326,31 +2318,13 @@ def test_tracking_rejects_a_glossary_term_that_was_not_applied_consistently(tmp_
             }
         ]
     }
-    terms = {
-        "page": [
-            {
-                "paragraph": [
-                    {
-                        "input": "Bayesian inference",
-                        "output": json.dumps(
-                            [{"src": "Bayesian inference", "tgt": "贝叶斯推理"}],
-                            ensure_ascii=False,
-                        ),
-                    }
-                ]
-            }
-        ]
-    }
     (work_dir / "translate_tracking.json").write_text(json.dumps(record), encoding="utf-8")
-    (work_dir / "term_extractor_tracking.json").write_text(json.dumps(terms), encoding="utf-8")
 
-    metrics, flags, error = inspect_translation_tracking(
-        work_dir, required=True, expected_pages=1, term_required=True
+    _metrics, _flags, error = inspect_translation_tracking(
+        work_dir, required=True, expected_pages=1
     )
 
-    assert error == "TRANSLATION_COVERAGE_FAILED"
-    assert flags == ["term_consistency_failed"]
-    assert metrics["term_application_errors"] == 1
+    assert error is None
 
 
 def test_bibliographic_rows_reach_the_model_and_may_stay_unchanged(monkeypatch):
@@ -2483,9 +2457,7 @@ def test_coverage_gate_rejects_unchanged_row_without_retention_evidence(tmp_path
         ]
     }
     (tmp_path / "translate_tracking.json").write_text(json.dumps(record), encoding="utf-8")
-    metrics, _flags, error = inspect_translation_tracking(
-        tmp_path, required=True, expected_pages=1, term_required=False
-    )
+    metrics, _flags, error = inspect_translation_tracking(tmp_path, required=True, expected_pages=1)
     assert error == "TRANSLATION_COVERAGE_FAILED"
     assert metrics["failed_paragraph_index"] == 1
 
@@ -2602,7 +2574,7 @@ def test_coverage_gate_validates_the_row_the_model_was_given(tmp_path):
     }
     (tmp_path / "translate_tracking.json").write_text(json.dumps(record), encoding="utf-8")
     _metrics, _flags, error = inspect_translation_tracking(
-        tmp_path, required=True, expected_pages=1, term_required=False
+        tmp_path, required=True, expected_pages=1
     )
     assert error is None
 
@@ -2695,7 +2667,6 @@ def test_repeated_running_headers_are_preserved_and_excluded_from_translation_co
         work_dir,
         required=True,
         expected_pages=1,
-        term_required=False,
         final_translation_pages={
             "monolingual": ["Do BNNs Actually Behave Like Bayesian Models? 我们研究贝叶斯模型。"],
             "bilingual": ["Do BNNs Actually Behave Like Bayesian Models? 我们研究贝叶斯模型。"],
@@ -2790,58 +2761,79 @@ def test_layout_labels_do_not_suppress_readable_prose_translation(monkeypatch, l
     assert result == [{"id": 0, "output": "我们评估该情境下的预测不确定性。"}]
 
 
-def test_term_array_does_not_request_json_object_mode():
-    model = LocalOpenAIModel()
-    provider = ProviderInput(
-        base_url=model.base_url,
-        api_key="local-test-key",
-        model="local-test-model",
-        max_model_requests=4,
-    )
-    translator = BoundedOpenAITranslator(provider, "en", "zh-CN", RequestBudget(provider))
-    prompt = (
+def _term_chunk_prompt(text: str) -> str:
+    return (
         "You are an expert multilingual terminologist.\n\n"
         "### Extraction Rules\nExtract key terms only.\n"
         "### Output Format\n- Return ONLY a valid JSON array.\n"
-        "Input Text:\n````\nBayesian neural network\n```\nReturn JSON ONLY. NO OTHER TEXT."
+        f"Input Text:\n````\n{text}\n```\nReturn JSON ONLY. NO OTHER TEXT."
     )
+
+
+def test_term_chunks_cost_no_model_request_and_build_one_glossary(monkeypatch):
+    calls = []
+
+    def completion(messages, **kwargs):
+        calls.append((messages, kwargs))
+        return json.dumps(
+            [
+                {"src": "Bayesian neural networks", "tgt": "贝叶斯神经网络"},
+                {"src": "hallucinated intervention", "tgt": "虚构干预"},
+                {"src": "AdamW", "tgt": "AdamW 优化器"},
+                {"src": "image classification", "tgt": "图像分类"},
+                {"src": "image classification", "tgt": "图像分组"},
+            ],
+            ensure_ascii=False,
+        )
+
+    translator = _translator_with_completion(monkeypatch, completion)
     try:
-        response = translator.do_llm_translate(prompt, {"request_json_mode": True})
-        assert response == "[]"
-        assert len(model.requests) == 1
-        assert "response_format" not in model.requests[0]
+        for text in (
+            "Bayesian neural networks estimate uncertainty for image classification.",
+            "We use AdamW for model optimization.",
+            "Bayesian neural networks estimate uncertainty for image classification.",
+        ):
+            response = translator.do_llm_translate(
+                _term_chunk_prompt(text), {"request_json_mode": True}
+            )
+            assert response == "[]"
+        # Per-chunk extraction made one model request per chunk; the
+        # consolidated glossary is built once, on first translation.
+        assert calls == []
+        instruction = translator._glossary_instruction(
+            "Bayesian neural networks and AdamW are evaluated."
+        )
+        assert len(calls) == 1
+        assert "paper terminology glossary" in calls[0][0][0]["content"]
+        assert translator.glossary_status == "complete"
+        # Only evidenced, non-conflicting terms survive, and only terms
+        # occurring in the request source are injected.
+        assert translator.glossary_terms == 2
+        assert "Bayesian neural networks \u2192 贝叶斯神经网络" in instruction
+        assert "AdamW \u2192 AdamW 优化器" in instruction
+        assert "图像分类" not in instruction
+        # A second request reuses the built glossary.
+        translator._glossary_instruction("AdamW again.")
+        assert len(calls) == 1
     finally:
         translator.client.close()
-        model.close()
 
 
-def test_term_extraction_requires_source_evidence_and_removes_conflicts(monkeypatch):
-    prompt = (
-        "Role block.\n\n### Extraction Rules\nExtract technical terms only.\n"
-        "### Output Format\nReturn a JSON array.\nInput Text:\n````\n"
-        "Bayesian neural networks estimate uncertainty for image classification. "
-        "We use AdamW for model optimization.\n```\nReturn JSON ONLY."
-    )
-    candidates = [
-        {"src": "Bayesian neural networks", "tgt": "贝叶斯神经网络"},
-        {"src": "hallucinated intervention", "tgt": "虚构干预"},
-        {"src": "AdamW", "tgt": "AdamW 优化器"},
-        {"src": "image classification", "tgt": "图像分类"},
-        {"src": "image classification", "tgt": "图像分组"},
-    ]
-    translator = _translator_with_completion(
-        monkeypatch,
-        lambda _messages, **_kwargs: json.dumps(candidates, ensure_ascii=False),
-    )
+def test_glossary_failure_is_reported_not_fatal(monkeypatch):
+    def completion(_messages, **_kwargs):
+        raise RuntimeError("provider unavailable")
+
+    translator = _translator_with_completion(monkeypatch, completion)
     try:
-        response = translator.do_llm_translate(prompt, {"request_json_mode": True})
+        translator.do_llm_translate(
+            _term_chunk_prompt("Bayesian neural networks."),
+            {"request_json_mode": True},
+        )
+        assert translator._glossary_instruction("Bayesian neural networks.") == ""
+        assert translator.glossary_status == "incomplete"
+        assert translator.glossary_terms == 0
     finally:
         translator.client.close()
-
-    assert json.loads(response) == [
-        {"src": "Bayesian neural networks", "tgt": "贝叶斯神经网络"},
-        {"src": "AdamW", "tgt": "AdamW 优化器"},
-    ]
 
 
 def test_wire_output_limit_matches_reserved_total_completion_budget():

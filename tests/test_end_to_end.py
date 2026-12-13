@@ -224,7 +224,7 @@ def test_upload_and_paper_catalog_requests_run_through_real_pdf_worker(tmp_path)
                             "translator_error_categories",
                             "placeholder_errors",
                             "upstream_fallbacks",
-                            "term_extraction_incomplete",
+                            "glossary_status",
                         )
                     },
                 }
@@ -232,8 +232,8 @@ def test_upload_and_paper_catalog_requests_run_through_real_pdf_worker(tmp_path)
                 assert task["quality_status"] == "not_semantically_verified"
                 assert task["metrics"]["translation_coverage_status"] == "passed"
                 assert task["metrics"]["tracked_pages"] == task["metrics"]["expected_pages"] == 1
-                assert task["metrics"]["term_extraction_status"] == "complete"
-                assert not task["metrics"]["term_extraction_incomplete"]
+                assert task["metrics"]["glossary_status"] == "complete"
+                assert task["metrics"]["glossary_terms"] >= 1
                 assert task["metrics"]["page_mapping"] == [{"output_page": 1, "source_page": 1}]
                 assert task["metrics"]["bilingual_original_region_token_coverage"][0] >= 0.9
                 assert 1.8 <= task["metrics"]["bilingual_page_width_ratio"][0] <= 2.2

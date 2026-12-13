@@ -448,7 +448,7 @@ async def run(payload: dict) -> int:
     lang_in = payload["source_language"]
     lang_out = payload["target_language"]
     parse_only = bool(payload.get("parse_only", False))
-    term_extraction_enabled = not parse_only and payload.get("start_page") is None
+    glossary_enabled = not parse_only and payload.get("start_page") is None
 
     provider = None
     translator = None
@@ -522,7 +522,7 @@ async def run(payload: dict) -> int:
             pool_max_workers=provider.max_parallel_requests if provider else 1,
             term_pool_max_workers=provider.max_parallel_requests if provider else 1,
             only_include_translated_page=payload.get("start_page") is not None,
-            auto_extract_glossary=term_extraction_enabled,
+            auto_extract_glossary=glossary_enabled,
             report_interval=0.5,
             ocr_mode="auto",
             split_strategy=TrackingTranslationConfig.create_max_pages_per_part_split_strategy(20),
@@ -716,7 +716,6 @@ async def run(payload: dict) -> int:
             work_dir,
             required=True,
             expected_pages=expected_output_pages,
-            term_required=term_extraction_enabled,
             final_translation_pages=final_translation_pages,
             repeated_running_headers=translator.repeated_running_headers,
             source_pages=source_text_by_page,
@@ -864,7 +863,8 @@ async def run(payload: dict) -> int:
         ),
         "output_pages": expected_output_pages,
         "translation_coverage_status": "not_run" if parse_only else "passed",
-        "term_extraction_status": "not_run" if parse_only else "unknown",
+        "glossary_status": translator.glossary_status if translator else "not_run",
+        "glossary_terms": translator.glossary_terms if translator else 0,
     }
     phase_metrics["artifact_validation_seconds"] = round(
         time.perf_counter() - artifact_validation_started, 3
