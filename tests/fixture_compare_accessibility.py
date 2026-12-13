@@ -971,6 +971,16 @@ def check_mobile_compare_and_shortcuts(browser, url):
     page.locator("#main").focus()
     page.keyboard.press("Shift+/")
     assert page.evaluate("!document.querySelector('#help-modal').open")
+    # The "?" shortcut is selection-guarded by contract, so a selection
+    # left by the real Shift+/ (Firefox quick-find) would block it. Name
+    # that state explicitly instead of failing as a bare hidden dialog:
+    # this check has failed intermittently on CI Firefox (af97ca9,
+    # 8319e32, 9b7ef14) while passing locally, and the next failure must
+    # say which precondition was unmet.
+    shortcut_state = page.evaluate(
+        "() => ({selection: String(getSelection()), origins: dialogOrigins.size,"
+        " active: document.activeElement.id, composing})")
+    assert shortcut_state == {"selection": "", "origins": 0, "active": "main", "composing": False}, shortcut_state
     page.evaluate("document.querySelector('#main').dispatchEvent(new KeyboardEvent('keydown',{bubbles:true,cancelable:true,key:'?',shiftKey:true}))")
     expect(page.locator("#help-modal")).to_be_visible()
     page.keyboard.press("Escape")
