@@ -960,9 +960,19 @@ def check_mobile_compare_and_shortcuts(browser, url):
     assert "论文 ID" in csv and all(paper_id in csv for paper_id in cross)
     assert "论文主页" in csv and "DOI" in csv and "PDF" in csv and "OpenReview ID" in csv
 
+    # A late focus restore must not steal focus the user has since
+    # moved: queue animation frames by hand so the restore lands after
+    # focus moves to #main, the slow-CI ordering behind the flake.
+    page.evaluate("""() => { window.__rafQueue = []; window.__rafReal = requestAnimationFrame;
+      window.requestAnimationFrame = (fn) => { window.__rafQueue.push(fn); return 0; }; }""")
     page.locator("#compare-modal [data-close]").click()
     expect(page.locator("#compare-modal")).to_be_hidden()
     page.wait_for_function("() => dialogOrigins.size === 0")
+    page.locator("#main").focus()
+    page.evaluate("""() => { for (let round = 0; round < 3; round++)
+      window.__rafQueue.splice(0).forEach((fn) => fn(performance.now()));
+      window.requestAnimationFrame = window.__rafReal; }""")
+    assert page.evaluate("document.activeElement.id") == "main"
     page.locator("#help-btn").focus()
     page.keyboard.press("/")
     assert page.evaluate("document.activeElement.id") == "help-btn"
@@ -973,10 +983,10 @@ def check_mobile_compare_and_shortcuts(browser, url):
     assert page.evaluate("!document.querySelector('#help-modal').open")
     # The "?" shortcut is selection-guarded by contract, so a selection
     # left by the real Shift+/ (Firefox quick-find) would block it. Name
-    # that state explicitly instead of failing as a bare hidden dialog:
-    # this check has failed intermittently on CI Firefox (af97ca9,
-    # 8319e32, 9b7ef14) while passing locally, and the next failure must
-    # say which precondition was unmet.
+    # that state explicitly instead of failing as a bare hidden dialog.
+    # (This state assert is what identified the late focus-restore steal
+    # behind the intermittent CI Firefox failures at af97ca9, 8319e32
+    # and 9b7ef14; the queued-frame regression above pins the fix.)
     shortcut_state = page.evaluate(
         "() => ({selection: String(getSelection()), origins: dialogOrigins.size,"
         " active: document.activeElement.id, composing})")

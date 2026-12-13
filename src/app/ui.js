@@ -58,16 +58,25 @@ export function openDialog(dialog, origin = document.activeElement) {
   document.body.classList.add("dialog-open");
 }
 
-// Return focus to the element that opened the dialog, unless the user has
-// already moved focus somewhere deliberate in the meantime (a focus that
-// is not the body, the main landmark, the dialog itself or a disabled
-// control counts as deliberate). Two frames let history traversal and
-// browser fragment-focus behavior settle before applying the fallback.
-export function restoreDialogFocus(dialog, origin, getView) {
+// Return focus to the element that opened the dialog, unless focus has
+// moved since the dialog closed. Two frames let history traversal and
+// browser fragment-focus behavior settle before applying the fallback,
+// but frames can land arbitrarily late on a slow or throttled page, so
+// the restore must compare against the focus at close time: anything
+// else — including a deliberate move to the main landmark — is the
+// user's, and stealing it back to the opener is the bug behind the
+// intermittent CI Firefox help-shortcut failures. The reader's history
+// traversal passes no snapshot: there the browser itself moves focus
+// to the fragment target, and re-asserting the origin is the point.
+export function restoreDialogFocus(dialog, origin, getView, focusAtClose = null) {
   requestAnimationFrame(() => requestAnimationFrame(() => {
     if (dialogOrigins.size) return;
     const current = document.activeElement;
-    if (current && current !== document.body && current !== $("#main") && current !== origin && !current.matches?.(":disabled") && !dialog.contains(current)) return;
+    const nativeFallback = !current || current === document.body ||
+      current === dialog || current.matches?.(":disabled") || dialog.contains(current);
+    if (focusAtClose) {
+      if (!nativeFallback && current !== focusAtClose && current !== origin) return;
+    } else if (!nativeFallback && current !== $("#main") && current !== origin) return;
     if (origin?.isConnected && origin.getClientRects().length && !origin.disabled) origin.focus({ preventScroll: true });
     else $(`#${getView()}-title`)?.focus({ preventScroll: true });
   }));
@@ -101,7 +110,7 @@ export function installDialogControls(getView) {
       const nativeFallback = focus === $("#main") || focus === dialog || focus?.matches(":disabled");
       if (dialog.dataset.deferFocusRestore === "true") return;
       if (focus && focus !== document.body && !nativeFallback && focus !== origin && !dialog.contains(focus)) return;
-      restoreDialogFocus(dialog, origin, getView);
+      restoreDialogFocus(dialog, origin, getView, focus);
     });
   });
 }
