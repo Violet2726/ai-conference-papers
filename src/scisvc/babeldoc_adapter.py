@@ -1427,6 +1427,12 @@ class BoundedOpenAITranslator(OpenAITranslator):
             return title_translation
         if _preserve_source_content(text):
             return text
+        if _retention_evidence(text) and not _should_translate(text):
+            # BabelDOC retries unchanged batch rows one by one. A
+            # bibliographic row already offered to the model in the
+            # batch and retained on positive evidence must not cost a
+            # redundant fallback request.
+            return text
         protected, markers = protect(text, secrets.token_hex(8))
         candidate = self._completion(self.prompt(protected), request_kind="paragraph_fallback")
         return self._restore_and_validate_paragraph(text, protected, candidate, markers)
