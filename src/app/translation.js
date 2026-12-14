@@ -4,6 +4,7 @@ import { createSummaryCache } from "./summary-cache.js";
 import { createPendingStore } from "./pending-submission.js";
 import { createTaskBoard } from "./task-board.js";
 import { createServiceConnection } from "./service-connection.js";
+import { createUploadCache } from "./upload-cache.js";
 import {
   ApiError, NetworkFailure, providerSettings, requestJSON,
   serviceErrorText, serviceOrigin, usageText,
@@ -43,47 +44,14 @@ export function createTranslation({ store } = {}) {
   // Connection state and its race guards live in service-connection.js;
   // this closure owns the form UI around it.
   const link = createServiceConnection({ requestJSON });
-  // The retained-upload cache: one upload the server keeps for reuse
-  // (preview, then full task). Identity is the file's content hash, and
-  // expiry is tracked so a stale entry is re-uploaded instead of being
-  // resubmitted into a dead upload_id.
-  let uploadId = "";
-  let uploadFingerprint = "";
-  let uploadExpiresAt = 0;
-  let uploadName = "";
-  let uploadRequestFingerprint = "";
-  let uploadIdempotencyKey = "";
-  const fileFingerprints = new WeakMap();
-
-  async function fileFingerprint(file) {
-    let pending = fileFingerprints.get(file);
-    if (!pending) {
-      pending = (async () => {
-        try {
-          const digest = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
-          return `sha256:${[...new Uint8Array(digest)]
-            .map((byte) => byte.toString(16).padStart(2, "0")).join("")}`;
-        } catch {
-          return `meta:${file.name}\0${file.size}\0${file.lastModified}`;
-        }
-      })();
-      fileFingerprints.set(file, pending);
-    }
-    return pending;
-  }
-
-  function cachedUploadUsable(fingerprint) {
-    return Boolean(uploadId) && uploadFingerprint === fingerprint
-      && uploadExpiresAt > Date.now() + 30000;
-  }
-
-  function invalidateUploadCache() {
-    uploadId = uploadFingerprint = uploadName = "";
-    uploadExpiresAt = 0;
-    uploadRequestFingerprint = uploadIdempotencyKey = "";
-    $("#translation-upload-state").textContent = "";
-    $("#translation-upload-delete").hidden = true;
-  }
+  // Retained-upload state and its idempotency identity live in
+  // upload-cache.js; this closure injects the connection and the
+  // two display elements it reports through.
+  const uploads = createUploadCache({
+    link, ApiError, NetworkFailure, fmt,
+    onState: (text) => status($("#translation-upload-state"), text),
+    onDeleteVisible: (visible) => { $("#translation-upload-delete").hidden = !visible; },
+  });
   let pendingSubmission = null;
   let submissionInFlight = false;
   const pendingStore = createPendingStore({ store });
@@ -468,78 +436,6 @@ export function createTranslation({ store } = {}) {
     finally { pendingSummaryTranslations.delete(requestKey); }
   }
 
-  async function uploadSelectedFile(file, connection, submission) {
-    if (!file || file.type !== "application/pdf" && !file.name.toLowerCase().endsWith(".pdf")) {
-      throw new Error("请选择 PDF 文件。");
-    }
-    if (!isCurrentConnection(connection)) throw new NetworkFailure("Services 连接已断开。");
-    const maxBytes = connection.capabilities?.limits?.max_pdf_bytes;
-    if (maxBytes && file.size > maxBytes) throw new Error(`PDF 超过服务的 ${Math.floor(maxBytes / 1024 / 1024)} MB 限制。`);
-    const fingerprint = await fileFingerprint(file);
-    if (cachedUploadUsable(fingerprint)) return uploadId;
-    // A retained upload for different content is replaced only after the
-    // new upload succeeds; until then it stays reusable and deletable.
-    const previousUploadId = uploadId && uploadFingerprint !== fingerprint
-      && uploadExpiresAt > Date.now() ? uploadId : "";
-    if (submission?.uploadRequestFingerprint === fingerprint && submission.uploadIdempotencyKey) {
-      uploadRequestFingerprint = fingerprint;
-      uploadIdempotencyKey = submission.uploadIdempotencyKey;
-    }
-    if (uploadRequestFingerprint !== fingerprint || !uploadIdempotencyKey) {
-      uploadRequestFingerprint = fingerprint;
-      uploadIdempotencyKey = crypto.randomUUID();
-    }
-    if (submission) {
-      submission.uploadRequestFingerprint = fingerprint;
-      submission.uploadIdempotencyKey = uploadIdempotencyKey;
-    }
-    status($("#translation-upload-state"), "正在安全上传 PDF…");
-    const encodedName = encodeURIComponent(file.name).slice(0, 512);
-    const postUpload = () => requestService(connection, "/v1/uploads", {
-      method: "POST",
-      body: file,
-      raw: true,
-      timeout: 60000,
-      headers: {
-        "Content-Type": "application/pdf",
-        "X-Filename": encodedName,
-        "X-Upload-Idempotency-Key": uploadIdempotencyKey,
-      },
-    });
-    let result;
-    try {
-      result = await postUpload();
-    } catch (error) {
-      // The retry key can be bound to an expired/evicted upload or to
-      // different bytes (server tombstone). One fresh key re-uploads the
-      // same file instead of looping on the dead binding.
-      const staleKey = error instanceof ApiError && [
-        "UPLOAD_EXPIRED", "UPLOAD_NOT_FOUND", "UPLOAD_IDEMPOTENCY_MISMATCH",
-      ].includes(error.code);
-      if (!staleKey || !isCurrentConnection(connection)) throw error;
-      uploadIdempotencyKey = crypto.randomUUID();
-      if (submission) submission.uploadIdempotencyKey = uploadIdempotencyKey;
-      result = await postUpload();
-    }
-    if (!isCurrentConnection(connection)) throw new NetworkFailure("Services 连接已断开。");
-    uploadId = result.upload_id;
-    uploadFingerprint = fingerprint;
-    uploadName = file.name;
-    uploadExpiresAt = result.expires_at ? Date.parse(result.expires_at) || 0 : 0;
-    const uploadExpiry = result.expires_at ? new Date(result.expires_at).toLocaleString() : "服务配置的保留期结束后过期";
-    status($("#translation-upload-state"), `已上传 · ${fmt(result.bytes)} bytes · 保留至 ${uploadExpiry}。再次提交同一文件将直接复用。`);
-    $("#translation-upload-delete").hidden = false;
-    if (previousUploadId && previousUploadId !== uploadId) {
-      // The replaced retained upload would otherwise sit in the quota as
-      // an invisible orphan; tasks already built from it hold private
-      // copies, so deleting the retained source is safe.
-      requestService(connection, `/v1/uploads/${encodeURIComponent(previousUploadId)}`, {
-        method: "DELETE",
-      }).catch(() => {});
-    }
-    return uploadId;
-  }
-
   function buildSubmission() {
     if (!link.connected) throw new Error("请先连接 Services。");
     if (!$("#translation-rights").checked) throw new Error("请先确认你有权提交这份 PDF。");
@@ -607,7 +503,7 @@ export function createTranslation({ store } = {}) {
         return;
       }
       if (value.uploadRequestFingerprint &&
-          await fileFingerprint(selected) !== value.uploadRequestFingerprint) {
+          await uploads.fingerprint(selected) !== value.uploadRequestFingerprint) {
         taskError(`所选文件与原提交的「${value.fileName || "PDF"}」不一致；同一请求标识只能重试原文件。如需提交其他文件，请先放弃未确认提交。`);
         return;
       }
@@ -617,15 +513,14 @@ export function createTranslation({ store } = {}) {
       // Freeze the file identity before the upload network call: a tab
       // closed mid-upload must still know exactly which file (and which
       // upload idempotency key) the retry has to reuse.
-      const fingerprint = await fileFingerprint(value.file);
+      const fingerprint = await uploads.fingerprint(value.file);
       if (value.uploadRequestFingerprint !== fingerprint) {
         value.uploadRequestFingerprint = fingerprint;
         value.uploadIdempotencyKey = crypto.randomUUID();
       } else if (!value.uploadIdempotencyKey) {
         value.uploadIdempotencyKey = crypto.randomUUID();
       }
-      uploadRequestFingerprint = value.uploadRequestFingerprint;
-      uploadIdempotencyKey = value.uploadIdempotencyKey;
+      uploads.adoptRequestIdentity(value.uploadRequestFingerprint, value.uploadIdempotencyKey);
     }
     // Re-persist before any network call (covers a first attempt whose
     // write failed and was retried after storage recovered, and the
@@ -659,7 +554,7 @@ export function createTranslation({ store } = {}) {
         };
       } else {
         if (value.file) {
-          value.uploadId = await uploadSelectedFile(value.file, connection, value);
+          value.uploadId = await uploads.upload(value.file, connection, value);
           // Persist the retained upload identity before the task POST:
           // a reload after this point retries from the upload, without
           // needing the file reselected.
@@ -720,7 +615,7 @@ export function createTranslation({ store } = {}) {
         value.uploadRetried = true;
         value.uploadId = "";
         value.uploadIdempotencyKey = "";
-        invalidateUploadCache();
+        uploads.invalidate();
         await pendingStore.persist(value);
         taskError(`已上传的 PDF 已失效。请重新选择同一文件「${value.fileName || "PDF"}」，再重试同一任务提交。`);
         status(indicator, "提交结果仍未确认，可重试同一任务。", "error");
@@ -735,7 +630,7 @@ export function createTranslation({ store } = {}) {
         value.uploadId = "";
         value.uploadRequestFingerprint = "";
         value.uploadIdempotencyKey = "";
-        invalidateUploadCache();
+        uploads.invalidate();
         await pendingStore.persist(value);
         status(indicator, "已上传的 PDF 已失效，正在重新上传并提交…");
         await submitPending();
@@ -835,7 +730,7 @@ export function createTranslation({ store } = {}) {
   function retryTask(id) {
     const task = board.get(id);
     if (!task) return;
-    const paper = [readerPaper, activePaper].find((item) => taskBelongsToPaper(task, item)) || null;
+    const paper = [readerPaper, activePaper].find((item) => board.belongsToPaper(task, item)) || null;
     open(paper, document.activeElement);
     if (pendingSubmission) return;
     const outputs = task.outputs || [];
@@ -856,8 +751,7 @@ export function createTranslation({ store } = {}) {
     // still valid: reselecting the same file then reuses it instead of
     // re-uploading the whole PDF. Any other residual file is cleared so
     // it can never be silently resubmitted.
-    const retainedReusable = upload && uploadId
-      && task.source?.upload_id === uploadId && uploadExpiresAt > Date.now() + 30000;
+    const retainedReusable = upload && uploads.retainedFor(task.source?.upload_id);
     if (retainedReusable) $("#translation-file").value = "";
     else clearUploadSelection();
     $("#translation-rights").checked = false;
@@ -956,18 +850,9 @@ export function createTranslation({ store } = {}) {
   });
   function clearUploadSelection(clearFile = true) {
     if (clearFile) $("#translation-file").value = "";
-    invalidateUploadCache();
+    uploads.invalidate();
   }
-  $("#translation-file").addEventListener("change", () => {
-    // Selecting another file must not destroy the retained upload before
-    // the new one is safely stored: if the new upload fails, or the user
-    // switches back, the retained upload is still reusable and deletable.
-    if (!uploadId) return;
-    const expiry = uploadExpiresAt ? new Date(uploadExpiresAt).toLocaleString() : "保留期结束";
-    status($("#translation-upload-state"),
-      `已保留上传「${uploadName}」至 ${expiry}；提交同一文件将直接复用，提交其他文件成功后将替换它。`);
-    $("#translation-upload-delete").hidden = false;
-  });
+  $("#translation-file").addEventListener("change", () => uploads.noteSelection());
   $("#services-connect-form").addEventListener("submit", (event) => {
     event.preventDefault();
     void connect();
@@ -1006,9 +891,9 @@ export function createTranslation({ store } = {}) {
   $("#services-url").addEventListener("change", () => { if (link.connected) disconnect(); });
   $("#translation-upload-delete").addEventListener("click", async () => {
     const connection = connectionSnapshot();
-    if (!connection || !uploadId) return;
+    if (!connection || !uploads.id) return;
     try {
-      await requestService(connection, `/v1/uploads/${encodeURIComponent(uploadId)}`, {
+      await requestService(connection, `/v1/uploads/${encodeURIComponent(uploads.id)}`, {
         method: "DELETE",
       });
       if (!isCurrentConnection(connection)) return;
