@@ -33,11 +33,8 @@ from scisvc.babeldoc_adapter import (
     _paragraph_input,
     _render_dotted_leaders,
     _repeated_running_headers,
-    _restore_babeldoc_placeholders,
     _supported_glossary_terms,
     _title_fragment_context,
-    _validate_paragraph,
-    inspect_translation_tracking,
 )
 from scisvc.catalog import PaperCatalog
 from scisvc.cli import _engine_smoke
@@ -54,6 +51,13 @@ from scisvc.database import Database
 from scisvc.errors import ServiceError
 from scisvc.jobs import TaskManager, _asset_warmup_environment, _normalize_no_proxy
 from scisvc.models import PaperSource, ProviderInput, Usage
+from scisvc.output_inspection import (
+    _page_text_searchable,
+    _restore_babeldoc_placeholders,
+    _unchanged_english_run,
+    inspect_translation_tracking,
+)
+from scisvc.paragraph_validation import validate_paragraph
 from scisvc.providers import (
     CompletionUsage,
     ModelGateway,
@@ -79,11 +83,7 @@ from scisvc.translation_quality import (
     source_was_echoed,
     space_rich_boundaries,
 )
-from scisvc.worker import (
-    _page_text_searchable,
-    _unchanged_english_run,
-    restore_source_links,
-)
+from scisvc.worker import restore_source_links
 
 TOKEN_ONE = "client-token-one-not-a-provider-key"
 TOKEN_TWO = "client-token-two-not-a-provider-key"
@@ -192,8 +192,8 @@ def test_capital_typeset_prose_is_not_hidden_as_acronyms():
     assert _should_translate(title, "title")
     assert source_was_echoed(title, title + " 词")
     with pytest.raises(ServiceError):
-        _validate_paragraph(title, title, layout_label="title", required=True)
-    _validate_paragraph(
+        validate_paragraph(title, title, layout_label="title", required=True)
+    validate_paragraph(
         title,
         "一张图像胜过 16X16 个词：用于大规模图像识别的 Transformer",
         layout_label="title",
@@ -342,7 +342,7 @@ def test_pdf_engine_formula_placeholders_restore_before_numeric_validation():
         ],
     )
     assert restored == source
-    _validate_paragraph(source, f"公式保持为 {restored}。", required=True)
+    validate_paragraph(source, f"公式保持为 {restored}。", required=True)
 
 
 def test_tracking_uses_formula_placeholders_before_flat_numeric_check(tmp_path):
@@ -407,9 +407,9 @@ def test_tracking_uses_formula_placeholders_before_flat_numeric_check(tmp_path):
 def test_numeric_check_handles_values_adjacent_to_cjk_and_rejects_added_values():
     source = "The measured rate is 95%."
     translated = "测得速率为95%。"
-    _validate_paragraph(source, translated, required=True)
+    validate_paragraph(source, translated, required=True)
     with pytest.raises(ServiceError) as error:
-        _validate_paragraph(source, "测得速率为95%，随后升至96%。", required=True)
+        validate_paragraph(source, "测得速率为95%，随后升至96%。", required=True)
     assert error.value.code == "PROTECTED_CONTENT_MISMATCH"
     assert error.value.details == {
         "missing_numeric_tokens": {},
@@ -428,7 +428,7 @@ def test_sentence_completeness_rejects_dropped_sentences_and_accepts_merging():
     # Two of five sentences rendered at length: Han volume passes,
     # but whole claims are missing.
     with pytest.raises(ServiceError) as error:
-        _validate_paragraph(
+        validate_paragraph(
             source,
             "编码器逐个读取输入序列中的每个标记，并为每个位置构建融合了"
             "周围上下文信息的稠密向量表示，这些表示随后被送入后续层继续处理。"
@@ -440,14 +440,14 @@ def test_sentence_completeness_rejects_dropped_sentences_and_accepts_merging():
     assert error.value.details == {"source_sentences": 5, "translated_sentences": 2}
     # Faithful renderings pass: one unit per sentence, semicolon
     # merging, and a caption-style trailing fragment.
-    _validate_paragraph(
+    validate_paragraph(
         source,
         "编码器读取输入序列并构建上下文表示。解码器随后逐个生成输出标记。"
         "注意力使每个位置都能利用整个序列。训练最小化词表上的交叉熵损失。"
         "所得模型能很好地泛化到未见领域。",
         required=True,
     )
-    _validate_paragraph(
+    validate_paragraph(
         source,
         "编码器读取输入序列并构建上下文表示；解码器随后逐个生成输出标记。"
         "注意力使每个位置都能利用整个序列；训练最小化词表上的交叉熵损失。"
@@ -461,14 +461,14 @@ def test_sentence_completeness_rejects_dropped_sentences_and_accepts_merging():
         "The gain holds across seeds, e.g. under different data orders. "
         "We therefore adopt the method for all remaining experiments."
     )
-    _validate_paragraph(
+    validate_paragraph(
         abbreviated,
         "Smith 等人报告开发集上提升了 3.5 个百分点，该提升在不同随机种子下保持稳定。"
         "因此我们将其用于其余全部实验。",
         required=True,
     )
     # Short paragraphs are exempt: two source sentences may merge.
-    _validate_paragraph(
+    validate_paragraph(
         "The model is fast. It is also accurate on every benchmark we tried.",
         "该模型速度很快，在我们尝试的每个基准上也都很准确。",
         required=True,
@@ -554,7 +554,7 @@ def test_url_protection_stops_at_glued_layout_placeholder():
 
 
 def test_identifier_only_heading_passes_language_validation_unchanged():
-    _validate_paragraph("4.2 SQuAD v1.1", "4.2 SQuAD v1.1", layout_label="title", required=True)
+    validate_paragraph("4.2 SQuAD v1.1", "4.2 SQuAD v1.1", layout_label="title", required=True)
     _validate_translation_field("4.2 SQuAD v1.1", "4.2 SQuAD v1.1", "title")
 
 
@@ -607,14 +607,14 @@ def test_translation_length_check_allows_natural_shorter_chinese_fragments():
     )
     translated = "贝叶斯神经网络的益处。贝叶斯深度学习文献强调了贝叶斯推断的理论性质。"
     assert required_han_count(source) <= _han_count(translated)
-    _validate_paragraph(source, translated, required=True)
+    validate_paragraph(source, translated, required=True)
 
 
 def test_short_section_title_can_keep_acronym_and_heading_number():
     source = "E.2. IMDB Experiment"
     translated = "E.2. IMDB 实验"
     assert required_han_count(source, layout_label="title") == 2
-    _validate_paragraph(source, translated, layout_label="title", required=True)
+    validate_paragraph(source, translated, layout_label="title", required=True)
 
 
 def test_standalone_section_title_is_an_ordinary_batch_row():
@@ -687,13 +687,13 @@ def test_concise_section_title_passes_but_an_abbreviation_does_not():
     assert required_han_count(source, field="title") == 5
     assert required_han_count(source, layout_label="title") == 5
     _validate_translation_field(source, "C. 鞅后验综述", "title")
-    _validate_paragraph(source, "C. 鞅后验综述", layout_label="title", required=True)
+    validate_paragraph(source, "C. 鞅后验综述", layout_label="title", required=True)
 
     with pytest.raises(ServiceError) as error:
         _validate_translation_field(source, "C. 综述", "title")
     assert error.value.code == "MODEL_OUTPUT_INCOMPLETE"
     with pytest.raises(ServiceError) as error:
-        _validate_paragraph(source, "C. 综述", layout_label="title", required=True)
+        validate_paragraph(source, "C. 综述", layout_label="title", required=True)
     assert error.value.code == "MODEL_OUTPUT_INCOMPLETE"
 
 
@@ -702,25 +702,25 @@ def test_short_figure_and_page_break_fragments_can_translate_concisely():
     fallback = "In addition to the CIFAR-"
     assert required_han_count(caption, layout_label="figure_caption") == 2
     assert required_han_count(fallback, layout_label="fallback_line") == 2
-    _validate_paragraph(
+    validate_paragraph(
         caption,
         "（a）IMDB 鞅后验评估。",
         layout_label="figure_caption",
         required=True,
     )
-    _validate_paragraph(fallback, "此外，除了 CIFAR-", layout_label="fallback_line", required=True)
+    validate_paragraph(fallback, "此外，除了 CIFAR-", layout_label="fallback_line", required=True)
 
 
 def test_style_id_numbers_are_not_treated_as_paper_values():
     source = "We evaluate the model output and report the result."
     translated = "<style id='1'>我们评估模型输出</style><style id='3'>并报告结果。</style>"
-    _validate_paragraph(source, translated, required=True)
+    validate_paragraph(source, translated, required=True)
 
 
 def test_repeated_placeholder_text_is_rejected_as_incomplete():
     source = "We evaluate the result across a calibrated dataset."
     with pytest.raises(ServiceError) as error:
-        _validate_paragraph(
+        validate_paragraph(
             source,
             "语义内容占位。语义内容占位。语义内容占位。语义内容占位。",
             required=True,
@@ -737,7 +737,7 @@ def test_footnote_rows_with_emails_and_urls_translate_concisely():
         "{v1}equal technical contribution,{v2}equal advising "
         "Google Research, Brain Team{v3}adosovitskiy, neilhoulsby{v4}@google.com"
     )
-    _validate_paragraph(
+    validate_paragraph(
         contribution,
         "{v1}同等技术贡献，{v2}同等指导 Google Research, Brain Team"
         "{v3}adosovitskiy, neilhoulsby{v4}@google.com",
@@ -748,7 +748,7 @@ def test_footnote_rows_with_emails_and_urls_translate_concisely():
         "{v1}Fine-tuning code and pre-trained models are available at "
         "https://github.com/ google-research/vision{v2}transformer"
     )
-    _validate_paragraph(
+    validate_paragraph(
         availability,
         "{v1}微调代码和预训练模型可在 https://github.com/ "
         "google-research/vision{v2}transformer 获取",
@@ -816,7 +816,7 @@ def test_latexit_figure_annotation_is_retained_not_translated():
         assert _retention_evidence(source, "fallback_line") == "annotation"
         assert _preserve_source_content(source, "fallback_line")
         assert not _should_translate(source, "fallback_line")
-        _validate_paragraph(source, source, layout_label="fallback_line")
+        validate_paragraph(source, source, layout_label="fallback_line")
 
 
 def test_prose_mentioning_latexit_still_translates():
@@ -827,7 +827,7 @@ def test_prose_mentioning_latexit_still_translates():
     assert not _preserve_source_content(source)
     assert _should_translate(source)
     with pytest.raises(ServiceError):
-        _validate_paragraph(source, source)
+        validate_paragraph(source, source)
 
 
 def test_technical_prose_with_control_words_and_math_is_not_code():
@@ -4884,7 +4884,7 @@ def test_language_mismatch_repair_names_the_echo(monkeypatch):
     # validation details and in the repair prompt.
     source = "We train the model with thebatchsize described in the appendix."
     with pytest.raises(ServiceError) as error:
-        _validate_paragraph(source, source, layout_label="plain text", required=True)
+        validate_paragraph(source, source, layout_label="plain text", required=True)
     assert error.value.code == "MODEL_LANGUAGE_MISMATCH"
     assert error.value.details == {"language_mismatch": True}
 
@@ -5094,12 +5094,12 @@ def test_retained_proper_name_counts_toward_heading_completeness():
     # deterministically on a real paper. Proper-name retention is
     # rendered content, not untranslated prose.
     source = "4.5INSPECTING VISION TRANSFORMER"
-    _validate_paragraph(source, "4.5 审视视觉 Transformer", required=True)
-    _validate_paragraph(source, "4.5 检视视觉变换器", required=True)
+    validate_paragraph(source, "4.5 审视视觉 Transformer", required=True)
+    validate_paragraph(source, "4.5 检视视觉变换器", required=True)
     # Dropping the name entirely still fails, with structural
     # counts recorded for diagnosis (no text retained).
     with pytest.raises(ServiceError) as error:
-        _validate_paragraph(source, "4.5 审视视觉", required=True)
+        validate_paragraph(source, "4.5 审视视觉", required=True)
     assert error.value.code == "MODEL_OUTPUT_INCOMPLETE"
     assert error.value.details == {
         "han_characters": 4,
@@ -5109,12 +5109,12 @@ def test_retained_proper_name_counts_toward_heading_completeness():
     # Leaving the heading in capital-typeset prose form earns no
     # credit and is rejected as an echo, not accepted as retention.
     with pytest.raises(ServiceError) as error:
-        _validate_paragraph(source, "4.5 审视 INSPECTING VISION TRANSFORMER", required=True)
+        validate_paragraph(source, "4.5 审视 INSPECTING VISION TRANSFORMER", required=True)
     assert error.value.code == "MODEL_LANGUAGE_MISMATCH"
     # Retained names cannot substitute for dropped prose in a
     # longer paragraph: credit is capped well below the deficit.
     with pytest.raises(ServiceError) as error:
-        _validate_paragraph(
+        validate_paragraph(
             "The Transformer encoder reads the input sequence and builds "
             "contextual representations for every position in the sequence.",
             "Transformer 编码器读取输入。",

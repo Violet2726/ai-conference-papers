@@ -6,8 +6,6 @@ import re
 import sys
 import threading
 import time
-import unicodedata
-from collections import Counter
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -18,15 +16,19 @@ from scisvc.babeldoc_adapter import (
     ACADEMIC_TRANSLATION_PROMPT,
     BoundedOpenAITranslator,
     TrackingTranslationConfig,
-    _han_sequence,
     _repeated_running_headers,
-    inspect_translation_tracking,
 )
-from scisvc.content_classification import _retention_evidence
 from scisvc.errors import classify_engine_error
 from scisvc.models import ProviderInput
+from scisvc.output_inspection import (
+    _embedded_cjk_fonts,
+    _page_text_searchable,
+    _token_coverage,
+    _unchanged_english_run,
+    han_sequence,
+    inspect_translation_tracking,
+)
 from scisvc.providers import CompletionUsage, RequestBudget
-from scisvc.translation_quality import _FUNCTION_WORDS, MARKER_PATTERN
 
 _stdout_lock = threading.Lock()
 
@@ -76,247 +78,6 @@ def within(parent: Path, child: Path) -> bool:
         return True
     except ValueError:
         return False
-
-
-def _pdf_word_tokens(text: str) -> list[str]:
-    return [
-        unicodedata.normalize("NFKC", token).casefold()
-        for token in re.findall(r"[^\W_]+", text, flags=re.UNICODE)
-    ]
-
-
-def _token_coverage(expected: str, actual: str) -> float:
-    expected_tokens = Counter(_pdf_word_tokens(expected))
-    total = sum(expected_tokens.values())
-    if total == 0:
-        return 1.0
-    actual_tokens = Counter(_pdf_word_tokens(actual))
-    matched = sum(min(count, actual_tokens[token]) for token, count in expected_tokens.items())
-    return matched / total
-
-
-def _english_words(block: str, *, retained: bool = False) -> list[str]:
-    # Only blocks with positive retention evidence (names, references,
-    # venue lines) are exempt from the unchanged-English check; a prose
-    # block misread by any classifier still counts.
-    if not block.strip() or (not retained and _retention_evidence(block)):
-        return []
-    # Word extraction must agree between a PyMuPDF block fragment and
-    # the retained row it came from: NFKC folds ligatures (ﬁ -> fi),
-    # hyphen splits rejoin, and no citation/acronym protection hides
-    # words on one side only.
-    normalized = unicodedata.normalize("NFKC", block)
-    normalized = re.sub(r"<[^>]*>", " ", normalized)
-    normalized = MARKER_PATTERN.sub(" ", normalized)
-    normalized = re.sub(r"\{[vf]\d+\}", " ", normalized)
-    normalized = re.sub(r"(?<=[A-Za-z])[-\u00ad]\s+(?=[A-Za-z])", "", normalized)
-    return [word.casefold() for word in re.findall(r"[A-Za-z]{3,}", normalized)]
-
-
-def _label_windows(block: str, minimum_words: int) -> set[tuple[str, ...]]:
-    """Title-case/acronym word windows: diagram labels, not prose.
-
-    Figure-internal labels ("Image Encoder ResNet Vision Transformer
-    Text Encoder CBOW Text Transformer") never enter a translation
-    row, so the final check must not demand their translation; a
-    prose window always carries lowercase function words. Table rows
-    flatten into the same shape with a few lowercase qualifiers mixed
-    in ("Diffusion (original) Gated PixelCNN Sparse Transformer
-    PixelIQN EBM NCSNv NCSN"): no function words and at least half
-    title-case or acronym words is a label sequence, not prose.
-    """
-    normalized = unicodedata.normalize("NFKC", block)
-    normalized = re.sub(r"<[^>]*>", " ", normalized)
-    raw = re.findall(r"[A-Za-z]{3,}", normalized)
-    windows = set()
-    for index in range(max(0, len(raw) - minimum_words + 1)):
-        window = raw[index : index + minimum_words]
-        capitalized = sum(1 for word in window if word[0].isupper())
-        # An author-name run kept by instruction inside a translated
-        # row ("Qiang Wang, Bei Li, ..., and Lidia Chao") is every word
-        # capitalized but the connector; sentence prose never is. One
-        # short lowercase fragment may stand in for an accented surname
-        # the PDF layer split apart ("Rücklé" -> "uckl"): the tracking
-        # layer can fragment such an entry so no retained row carries
-        # the whole author sequence, and the name run is still not
-        # untranslated prose. A lowercase function word is never
-        # debris, so title-case prose keeps failing the check.
-        connectors = {"and", "et", "al"}
-        debris = [
-            word for word in window if not word[0].isupper() and word.casefold() not in connectors
-        ]
-        name_run = capitalized >= len(window) - 2 and (
-            not debris
-            or (
-                len(debris) == 1
-                and len(debris[0]) <= 4
-                and debris[0].casefold() not in _FUNCTION_WORDS
-            )
-        )
-        if (
-            name_run
-            or capitalized == len(window)
-            or (
-                capitalized * 2 >= len(window)
-                and not any(word.casefold() in _FUNCTION_WORDS for word in window)
-            )
-        ):
-            windows.add(tuple(word.casefold() for word in window))
-    return windows
-
-
-def _unchanged_english_run(
-    source_blocks: list[str],
-    output_blocks: list[str],
-    *,
-    minimum_words: int = 10,
-    retained_texts: object = (),
-) -> tuple[int, str, int, int]:
-    # Returns (unchanged_words, excerpt, source_block_index,
-    # window_word_offset). The excerpt stays in memory for offline
-    # diagnosis; metrics carry only the structural position, never
-    # paper text, so a final-check failure remains locatable after
-    # the task workspace is cleaned up.
-    # Word windows from rows retained in the source language by policy
-    # (the bibliography above all) are exempt: PyMuPDF splits each
-    # reference entry into author and body blocks, so no single block
-    # carries retention evidence, yet the entry legitimately stays
-    # English. Prose that no retained row covers still counts.
-    # Exemption by 6-word overlap, not exact 10-word equality: block
-    # fragments start mid-name ("ning, and Quoc Le...") where the
-    # retained row has the whole surname, and accent debris differs
-    # between the retained row and the PDF block ("Rücklé" extracts
-    # as "ckl" in one and "uckl" in the other), so exact windows
-    # differ at the edges and around the debris while the interior
-    # is identical reference text. Six consecutive retained words
-    # inside a 10-word unchanged window is still reference text,
-    # not prose the tracking gate left unaccounted for.
-    exempt_span = max(4, minimum_words - 4)
-    exempt_windows = set()
-    retained_streams = []
-    # Retained rows glue words together ("Proceedingsof",
-    # "frameworkfor") where the PDF block keeps them apart, so word
-    # windows diverge while the character stream stays identical over
-    # long runs. A 28-character shared run is reference text, not
-    # coincidentally shared prose. Index every 28-character substring
-    # of the retained streams once: a shared run of at least 28
-    # characters exists exactly when one of the window's own
-    # 28-character substrings is in the index. Comparing each window
-    # against each retained stream with SequenceMatcher instead made
-    # final validation quadratic in retained text (a full-paper
-    # bibliography cost tens of seconds per output PDF after the
-    # engine had already finished).
-    retained_runs: set[str] = set()
-    for text in retained_texts:  # type: ignore[union-attr]
-        words = _english_words(str(text), retained=True)
-        stream = "".join(words)
-        retained_streams.append(stream)
-        retained_runs.update(
-            stream[index : index + 28] for index in range(max(0, len(stream) - 27))
-        )
-        exempt_windows.update(
-            tuple(words[index : index + exempt_span])
-            for index in range(max(0, len(words) - exempt_span + 1))
-        )
-
-    retained_cache: dict[tuple[str, ...], bool] = {}
-
-    def _retained(window: tuple[str, ...]) -> bool:
-        cached = retained_cache.get(window)
-        if cached is not None:
-            return cached
-        result = any(
-            window[offset : offset + exempt_span] in exempt_windows
-            for offset in range(minimum_words - exempt_span + 1)
-        )
-        if not result and retained_runs:
-            stream = "".join(window)
-            result = any(
-                stream[index : index + 28] in retained_runs
-                for index in range(max(0, len(stream) - 27))
-            )
-        retained_cache[window] = result
-        return result
-
-    source_windows: dict[tuple[str, ...], tuple[int, int]] = {}
-    for block_index, block in enumerate(source_blocks):
-        # Pseudocode/algorithm blocks stay in the source language by
-        # policy; their comments are not untranslated prose.
-        code_lines = sum(
-            1
-            for line in block.splitlines()
-            if line.lstrip().startswith("#") or re.search(r"[A-Za-z_]\w*\s*=|\w+\([^)]*\)", line)
-        )
-        if code_lines >= 2:
-            continue
-        labels = _label_windows(block, minimum_words)
-        words = _english_words(block)
-        for index in range(max(0, len(words) - minimum_words + 1)):
-            window = tuple(words[index : index + minimum_words])
-            if window in labels:
-                continue
-            if retained_streams and _retained(window):
-                continue
-            source_windows.setdefault(window, (block_index, index))
-    if not source_windows:
-        return 0, "", -1, -1
-    for block in output_blocks:
-        words = _english_words(block)
-        for index in range(max(0, len(words) - minimum_words + 1)):
-            window = tuple(words[index : index + minimum_words])
-            position = source_windows.get(window)
-            if position is not None:
-                return minimum_words, " ".join(window), position[0], position[1]
-    return 0, "", -1, -1
-
-
-_HAN_RUN = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]{3,}")
-
-
-def _page_text_searchable(page, page_text: str) -> bool:
-    """Verify the rendered text layer is searchable across the whole page.
-
-    Sampling only the first few Han trigrams rejected valid pages whose
-    first Han characters were figure labels separated by spaces or line
-    breaks. Candidates are real contiguous Han runs from the extracted
-    text, sampled evenly across the page; coverage itself is checked
-    separately against the translation tracking record.
-    """
-    runs = _HAN_RUN.findall(unicodedata.normalize("NFKC", page_text))
-    if runs:
-        if len(runs) <= 24:
-            candidates = runs
-        else:
-            step = len(runs) / 24
-            candidates = [runs[int(index * step)] for index in range(24)]
-        return any(page.search_for(run[:3]) for run in candidates)
-    han = _han_sequence(page_text)
-    if len(han) < 3:
-        return bool(han)
-    if len(han) > 34:
-        positions = sorted({round(index * (len(han) - 3) / 31) for index in range(32)})
-    else:
-        positions = list(range(len(han) - 2))
-    return any(page.search_for(han[position : position + 3]) for position in positions)
-
-
-def _embedded_cjk_fonts(document) -> list[str]:
-    names = set()
-    inspected: set[int] = set()
-    cjk_font = re.compile(r"source.?han|noto.*(?:cjk|sc)|cjk|chinese|simsun|simhei|ming", re.I)
-    for page in document:
-        for font in page.get_fonts(full=True):
-            xref, extension, _kind, basefont = font[:4]
-            if xref in inspected or not cjk_font.search(str(basefont)):
-                continue
-            inspected.add(xref)
-            try:
-                _name, embedded_extension, _font_type, data = document.extract_font(xref)
-            except Exception:
-                continue
-            if data and embedded_extension.lower() in {"ttf", "otf", "cff"}:
-                names.add(str(basefont))
-    return sorted(names)
 
 
 def _rect_overlap_fraction(
@@ -851,7 +612,7 @@ async def run(payload: dict) -> int:
                                 if (block[0] + block[2]) / 2 >= midpoint
                             ]
                         )
-                if not parse_only and any(_han_sequence(text) for text in page_texts):
+                if not parse_only and any(han_sequence(text) for text in page_texts):
                     embedded_cjk_font_names[kind] = _embedded_cjk_fonts(translated)
                     if not embedded_cjk_font_names[kind]:
                         return failed(
@@ -861,7 +622,7 @@ async def run(payload: dict) -> int:
                 if not parse_only:
                     searchable_pages = 0
                     for page_text, page in zip(page_texts, translated, strict=True):
-                        han = _han_sequence(page_text)
+                        han = han_sequence(page_text)
                         if han:
                             if not _page_text_searchable(page, page_text):
                                 return failed(

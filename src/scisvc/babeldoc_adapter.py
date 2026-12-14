@@ -15,35 +15,27 @@ from babeldoc.utils.atomic_integer import AtomicInteger
 
 from scisvc.content_classification import (
     _is_legal_notice,
-    _should_translate,
-    bibliography_region,
     classify_row,
 )
 from scisvc.errors import ServiceError
 from scisvc.models import ProviderInput
+from scisvc.paragraph_validation import validate_paragraph
 from scisvc.providers import ModelGateway, RequestBudget
 from scisvc.translation_quality import (
     _DOTTED_LEADERS,
     MARKER_CONTRACT,
-    _han_count,
     _has_han,
     _is_refusal,
-    _looks_like_repeated_placeholder,
     _validate_preserved_numbers,
     _validate_rich_tags,
-    _validate_sentence_completeness,
     _validate_translation_field,
     has_readable_prose,
     has_unwanted_translation_prefix,
     is_affiliation_line,
     is_author_line,
     is_code_fragment,
-    numeric_tokens,
     protect,
-    required_han_count,
     restore,
-    retained_name_credit,
-    source_was_echoed,
     space_rich_boundaries,
 )
 from scisvc.translation_quality import (
@@ -550,44 +542,6 @@ def _fill_contents_entries(source: str, translated: str) -> str:
     return "".join(rebuilt)
 
 
-def _tracker_error_category(message: str) -> str:
-    if "protected" in message or "placeholder" in message:
-        return "protected_content"
-    if "json" in message or "structure" in message:
-        return "structured_output"
-    if "same as input" in message or "unchanged" in message or "edit distance" in message:
-        return "source_echo_or_low_edit_distance"
-    if "too long or too short" in message:
-        return "output_length_ratio"
-    if "truncat" in message or "too long" in message:
-        return "incomplete_or_oversized_output"
-    if "refus" in message:
-        return "model_refusal"
-    if "timeout" in message:
-        return "provider_timeout"
-    return "provider_or_engine_error"
-
-
-def _restore_babeldoc_placeholders(output: str, placeholders: object) -> str:
-    if not isinstance(placeholders, list):
-        return output
-    for item in placeholders:
-        if not isinstance(item, dict):
-            continue
-        marker = item.get("placeholder")
-        original = item.get("formula_chars")
-        if not isinstance(marker, str) or not isinstance(original, str):
-            continue
-        if output.count(marker) != 1:
-            raise ServiceError(
-                "PROTECTED_CONTENT_MISMATCH",
-                "The PDF engine changed a protected formula placeholder.",
-                422,
-            )
-        output = output.replace(marker, original, 1)
-    return output
-
-
 def _term_extraction_source(user_prompt: str) -> str:
     marker = re.search(r"(?im)^\s*(?:Input Text|Source Text|Text to Analyze)\s*:\s*", user_prompt)
     if marker is None:
@@ -605,10 +559,6 @@ def _term_extraction_source(user_prompt: str) -> str:
 
 def _normalize_term_text(value: str) -> str:
     return re.sub(r"\s+", " ", unicodedata.normalize("NFKC", value)).strip().casefold()
-
-
-def _translation_source_key(value: str) -> str:
-    return re.sub(r"\s+", " ", unicodedata.normalize("NFKC", value)).strip()
 
 
 def _repeated_running_headers(document) -> set[str]:
@@ -816,657 +766,6 @@ def _title_fragment_context(rows: list[dict]) -> tuple[list[dict], set[int]]:
         )
         required_ids.update((prefix_row["id"], title_row["id"]))
     return contexts, required_ids
-
-
-def _validate_paragraph(
-    source: str,
-    translated: str,
-    *,
-    layout_label: str = "",
-    required: bool = False,
-    minimum_han_source: str | None = None,
-) -> None:
-    translated = translated.strip()
-    if not translated:
-        raise ServiceError("MODEL_OUTPUT_INCOMPLETE", "The model returned an empty paragraph.", 422)
-    if len(translated) > max(80000, len(source) * 8):
-        raise ServiceError(
-            "MODEL_OUTPUT_TOO_LARGE", "The translated paragraph exceeded its output limit.", 422
-        )
-    if has_unwanted_translation_prefix(translated, source):
-        raise ServiceError(
-            "MODEL_OUTPUT_INVALID", "The model added a translation label to a paragraph.", 422
-        )
-    if _is_refusal(translated, source):
-        raise ServiceError(
-            "MODEL_REFUSED", "The model refused to translate a paper paragraph.", 422
-        )
-    # Numeric, identifier, and tag integrity apply to every row the
-    # model touched, including optional name/venue rows: a translated
-    # venue line that drops its year is as wrong as a dropped value in
-    # prose. Only the language/completeness demands below are limited
-    # to rows that must be translated.
-    _validate_preserved_numbers(source, translated)
-    _validate_rich_tags(source, translated)
-    if _looks_like_repeated_placeholder(source, translated):
-        raise ServiceError(
-            "MODEL_OUTPUT_INCOMPLETE",
-            "The model repeated a short phrase instead of translating the paragraph.",
-            422,
-        )
-    if not (required or _should_translate(source, layout_label)):
-        return
-    if source_was_echoed(source, translated):
-        raise ServiceError(
-            "MODEL_LANGUAGE_MISMATCH",
-            "The model returned a paragraph mostly unchanged.",
-            422,
-            details={"language_mismatch": True},
-        )
-    han_count = _han_count(translated)
-    minimum_han = required_han_count(
-        source if minimum_han_source is None else minimum_han_source,
-        layout_label=layout_label,
-    )
-    plain_source, _ = protect(source, secrets.token_hex(8))
-    plain_source = _MARKER_PATTERN.sub(" ", plain_source)
-    # Rows with no Han requirement (identifier-only headings, citation
-    # fragments) may faithfully stay in the source language; demanding
-    # Han here would contradict the completeness gate below.
-    if minimum_han and re.search(r"[A-Za-z]{2,}", plain_source) and not _has_han(translated):
-        raise ServiceError(
-            "MODEL_LANGUAGE_MISMATCH",
-            "The model did not translate the paragraph into Simplified Chinese.",
-            422,
-            details={"language_mismatch": True},
-        )
-    credit = retained_name_credit(source, translated, minimum_han)
-    if han_count + credit < minimum_han:
-        raise ServiceError(
-            "MODEL_OUTPUT_INCOMPLETE",
-            "The translated paragraph appears incomplete.",
-            422,
-            details={
-                "han_characters": han_count,
-                "required_han_characters": minimum_han,
-                "retained_name_credit": credit,
-            },
-        )
-    if layout_label not in {"title", "fallback_line"}:
-        _validate_sentence_completeness(source, translated, "paragraph")
-
-
-def _tracking_layout(paragraph: dict, trackers: list[dict]) -> tuple[str, bool]:
-    position = paragraph.get("multi_paragraph_index")
-    if type(position) is not int or position < 0:
-        return "", False
-    for tracker in reversed(trackers):
-        prompt = tracker.get("input")
-        if not isinstance(prompt, str):
-            continue
-        input_rows = _paragraph_input(prompt)
-        if input_rows is None:
-            continue
-        _prefix, rows, _space = input_rows
-        if position >= len(rows):
-            continue
-        _contexts, forced_ids = _title_fragment_context(rows)
-        row = rows[position]
-        return _layout_label(row), row.get("id") in forced_ids
-    return "", False
-
-
-def _final_pdf_preserves_source_numbers(
-    source: str,
-    source_pages: list[str] | None,
-    final_translation_pages: dict[str, list[str]] | None,
-) -> bool:
-    if not source_pages or not final_translation_pages:
-        return False
-    source_text = _normalize_term_text(source)
-    normalized_pages = [_normalize_term_text(page) for page in source_pages]
-    page_window = next(
-        ([index] for index, page in enumerate(normalized_pages) if source_text in page),
-        None,
-    )
-    if page_window is None:
-        page_window = next(
-            (
-                [index, index + 1]
-                for index in range(len(normalized_pages) - 1)
-                if source_text
-                and source_text in normalized_pages[index] + " " + normalized_pages[index + 1]
-            ),
-            None,
-        )
-    if page_window is None:
-        source_words = Counter(re.findall(r"[^\W_]+", source_text, flags=re.UNICODE))
-        word_count = sum(source_words.values())
-        best_score = 0.0
-        best_window = None
-        for width in (1, 2):
-            for start in range(len(normalized_pages) - width + 1):
-                window = " ".join(normalized_pages[start : start + width])
-                page_words = Counter(re.findall(r"[^\W_]+", window, flags=re.UNICODE))
-                matched = sum(min(count, page_words[word]) for word, count in source_words.items())
-                score = matched / word_count if word_count else 0.0
-                if score > best_score:
-                    best_score = score
-                    best_window = list(range(start, start + width))
-        if best_score < 0.7:
-            return False
-        page_window = best_window
-    if not page_window:
-        return False
-
-    expected = Counter(numeric_tokens(source))
-    if not expected:
-        return False
-    for output_pages in final_translation_pages.values():
-        if len(output_pages) != len(source_pages):
-            return False
-        actual = Counter(numeric_tokens(" ".join(output_pages[index] for index in page_window)))
-        if any(actual[token] < count for token, count in expected.items()):
-            return False
-    return True
-
-
-def _han_sequence(text: str) -> str:
-    normalized = unicodedata.normalize("NFKC", text)
-    return "".join(re.findall(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]", normalized))
-
-
-def _han_bigram_coverage(expected: str, actual: str) -> float:
-    if not expected:
-        return 1.0
-    if len(expected) == 1:
-        return 1.0 if expected in actual else 0.0
-    expected_ngrams = Counter(expected[index : index + 2] for index in range(len(expected) - 1))
-    actual_ngrams = Counter(actual[index : index + 2] for index in range(len(actual) - 1))
-    matched = sum(min(count, actual_ngrams[gram]) for gram, count in expected_ngrams.items())
-    return matched / sum(expected_ngrams.values())
-
-
-def _duplicate_page_translation(
-    source: str,
-    page_groups: list[tuple[int, list[dict]]],
-    final_translation_pages: dict[str, list[str]],
-    layout_label: str,
-) -> str | None:
-    source_key = _translation_source_key(source)
-    if not source_key or not final_translation_pages:
-        return None
-
-    for page_number, paragraphs in page_groups:
-        for start in range(len(paragraphs)):
-            source_parts = []
-            output_parts = []
-            for candidate in paragraphs[start : start + 16]:
-                candidate_source = candidate.get("pdf_unicode")
-                candidate_output = candidate.get("output")
-                if (
-                    not isinstance(candidate_source, str)
-                    or not isinstance(candidate_output, str)
-                    or not candidate_output.strip()
-                ):
-                    break
-                try:
-                    restored_output = _restore_babeldoc_placeholders(
-                        candidate_output, candidate.get("placeholders")
-                    )
-                except ServiceError:
-                    break
-                source_parts.append(candidate_source)
-                output_parts.append(restored_output)
-                combined_source_key = _translation_source_key(" ".join(source_parts))
-                if combined_source_key == source_key:
-                    combined_output = "".join(output_parts)
-                    try:
-                        _validate_paragraph(
-                            source, combined_output, layout_label=layout_label, required=True
-                        )
-                    except ServiceError:
-                        break
-                    translated_han = _han_sequence(combined_output)
-                    if translated_han and all(
-                        page_number <= len(pages)
-                        and translated_han in _han_sequence(pages[page_number - 1])
-                        for pages in final_translation_pages.values()
-                    ):
-                        return combined_output
-                    break
-                if len(combined_source_key) > len(source_key) or not source_key.startswith(
-                    combined_source_key
-                ):
-                    break
-    return None
-
-
-def inspect_translation_tracking(
-    work_dir: Path,
-    *,
-    required: bool,
-    expected_pages: int | None = None,
-    final_translation_pages: dict[str, list[str]] | None = None,
-    repeated_running_headers: set[str] | None = None,
-    source_pages: list[str] | None = None,
-    retained_texts: list[str] | None = None,
-) -> tuple[dict[str, object], list[str], str | None]:
-    # ``retained_texts``, when given, collects the source text of
-    # every row that stands on retention evidence. The final-PDF
-    # unchanged-English check exempts exactly those rows: tracking
-    # inspection is the single authority on retention, so the final
-    # check must not depend on which rows the translator happened to
-    # register while routing (a bibliography chunk preserved in one
-    # pass was missing from that registry in a full-paper run, and
-    # its kept-English title failed the final check). The texts are
-    # returned in memory only, never persisted in metrics.
-    repeated_running_headers = repeated_running_headers or set()
-
-    def tracking_order(path: Path) -> tuple:
-        values = []
-        for part in path.relative_to(work_dir).parts:
-            match = re.fullmatch(r"part-(\d+)", part)
-            if match:
-                values.append((0, int(match.group(1))))
-            elif part.isdecimal():
-                values.append((0, int(part)))
-            else:
-                values.append((1, part.casefold()))
-        return tuple(values)
-
-    translation_files = sorted(work_dir.rglob("translate_tracking.json"), key=tracking_order)
-    if not translation_files:
-        if required:
-            return {}, ["translation_tracking_unavailable"], "TRANSLATION_TRACKING_MISSING"
-        return {}, ["translation_tracking_unavailable"], None
-
-    translations = []
-    for path in translation_files:
-        try:
-            value = json.loads(path.read_text(encoding="utf-8"))
-            if not isinstance(value, dict) or not isinstance(value.get("page"), list):
-                raise ValueError
-            translations.append(value)
-        except (OSError, UnicodeError, json.JSONDecodeError, ValueError):
-            return {}, ["translation_tracking_invalid"], "TRANSLATION_TRACKING_INVALID"
-
-    tracked_pages = sum(len(translation["page"]) for translation in translations)
-    if required and expected_pages is not None and tracked_pages != expected_pages:
-        metrics = {"tracked_pages": tracked_pages, "expected_pages": expected_pages}
-        return metrics, ["translation_tracking_incomplete"], "TRANSLATION_TRACKING_INCOMPLETE"
-
-    page_translation_groups: list[tuple[int, list[dict]]] = []
-    page_number = 0
-    for translation in translations:
-        for group in translation["page"]:
-            page_number += 1
-            if not isinstance(group, dict) or not isinstance(group.get("paragraph"), list):
-                continue
-            paragraphs = [
-                paragraph for paragraph in group["paragraph"] if isinstance(paragraph, dict)
-            ]
-            page_translation_groups.append((page_number, paragraphs))
-
-    # Bibliography membership is document structure, derived once
-    # from the page-ordered rows: a region after a References
-    # heading until the next section heading. It is retention
-    # evidence independent of any row's text shape, so a reference
-    # fragment no pattern recognizes is still accounted for, and
-    # the retained rows handed to the final-PDF check cover the
-    # whole region instead of only pattern-matched rows. Cross-page
-    # and cross-column groups duplicate page rows and carry no
-    # region of their own.
-    page_rows: list[tuple[str, str]] = []
-    page_paragraph_ids: list[int] = []
-    page_layout: dict[int, tuple[str, bool]] = {}
-    for _page_number, paragraphs in page_translation_groups:
-        for paragraph in paragraphs:
-            trackers = paragraph.get("llm_translate_trackers") or []
-            if not isinstance(trackers, list):
-                trackers = []
-            layout = _tracking_layout(paragraph, trackers)
-            page_layout[id(paragraph)] = layout
-            page_rows.append((paragraph.get("pdf_unicode") or "", layout[0]))
-            page_paragraph_ids.append(id(paragraph))
-    bibliography_by_paragraph = dict(
-        zip(page_paragraph_ids, bibliography_region(page_rows), strict=True)
-    )
-    bibliography_region_rows = sum(bibliography_by_paragraph.values())
-    reference_evidence_outside_region = 0
-
-    translator_errors = 0
-    error_categories: set[str] = set()
-    error_counts: Counter[str] = Counter()
-    placeholder_errors = 0
-    fallback_count = 0
-    preserved_source_fallbacks = 0
-    total_fallback_count = 0
-    fallback_reason_counts: Counter[str] = Counter()
-    warning_count = 0
-    untranslated_pages: list[int] = []
-    translatable_pages: list[int] = []
-    any_row_needs_translation = False
-    translated_han_by_page: list[str] = []
-    preserved_running_header_count = 0
-    retained_source_rows: dict[str, int] = {}
-    numeric_checks_deferred_to_final_pdf = 0
-    cross_page_duplicate_outputs_reused = 0
-    absolute_page = 0
-
-    for translation in translations:
-        for section in ("cross_page", "cross_column", "page"):
-            groups = translation.get(section, [])
-            if not isinstance(groups, list):
-                return {}, ["translation_tracking_invalid"], "TRANSLATION_TRACKING_INVALID"
-            for group in groups:
-                if not isinstance(group, dict) or not isinstance(group.get("paragraph"), list):
-                    return {}, ["translation_tracking_invalid"], "TRANSLATION_TRACKING_INVALID"
-                if section == "page":
-                    absolute_page += 1
-                    page_untranslated = False
-                    page_requires_translation = False
-                    page_translated_han = []
-                else:
-                    page_untranslated = False
-                for paragraph_index, paragraph in enumerate(group["paragraph"]):
-                    if not isinstance(paragraph, dict):
-                        return {}, ["translation_tracking_invalid"], "TRANSLATION_TRACKING_INVALID"
-                    source = paragraph.get("pdf_unicode") or ""
-                    output = paragraph.get("output")
-                    checked_output = (
-                        _restore_babeldoc_placeholders(output, paragraph.get("placeholders"))
-                        if isinstance(output, str)
-                        else ""
-                    )
-                    trackers = paragraph.get("llm_translate_trackers") or []
-                    if not isinstance(trackers, list) or any(
-                        not isinstance(tracker, dict) for tracker in trackers
-                    ):
-                        return {}, ["translation_tracking_invalid"], "TRANSLATION_TRACKING_INVALID"
-                    label, forced_title_fragment = page_layout.get(
-                        id(paragraph)
-                    ) or _tracking_layout(paragraph, trackers)
-                    validation_source = source
-                    validation_output = checked_output
-                    minimum_han_source = None
-                    structured_source = paragraph.get("input")
-                    formula_placeholders = [
-                        item
-                        for item in paragraph.get("placeholders") or []
-                        if isinstance(item, dict)
-                        and item.get("type") == "formula"
-                        and isinstance(item.get("placeholder"), str)
-                    ]
-                    if isinstance(structured_source, str) and isinstance(output, str):
-                        # Validate against the structured row the model was
-                        # actually given, not the flattened pdf_unicode.
-                        # The two serializations disagree on exactly the
-                        # details numeric validation reads: pdf_unicode
-                        # can serialize a formula as CID text and join a
-                        # subscript digit to following prose (i=1log),
-                        # while the structured row fragments values
-                        # across style runs ("6</style><style>2.1" in a
-                        # table of contents) that the adapter already
-                        # validated in that form. Checking the output
-                        # against a different source representation than
-                        # the adapter used rejects preserved values and
-                        # lets the two checks drift apart.
-                        validation_source = structured_source
-                        validation_output = output
-                        if formula_placeholders and all(
-                            structured_source.count(item["placeholder"]) == 1
-                            and output.count(item["placeholder"]) == 1
-                            for item in formula_placeholders
-                        ):
-                            minimum_han_source = _terminal_formula_prose_source(structured_source)
-                    if (
-                        section == "cross_page"
-                        and not checked_output.strip()
-                        and final_translation_pages
-                    ):
-                        page_translation = _duplicate_page_translation(
-                            source,
-                            page_translation_groups,
-                            final_translation_pages,
-                            label,
-                        )
-                        if page_translation:
-                            checked_output = page_translation
-                            validation_source = source
-                            validation_output = checked_output
-                            minimum_han_source = _terminal_formula_prose_source(source)
-                            cross_page_duplicate_outputs_reused += 1
-                    preserved_running_header = (
-                        _normalize_term_text(source) in repeated_running_headers
-                        and checked_output.strip() == source.strip()
-                    )
-                    classification = classify_row(source, label)
-                    evidence = classification.evidence
-                    in_bibliography = section == "page" and bibliography_by_paragraph.get(
-                        id(paragraph), False
-                    )
-                    if in_bibliography and evidence is None:
-                        evidence = "reference_region"
-                    elif (
-                        section == "page"
-                        and bibliography_region_rows
-                        and not in_bibliography
-                        and evidence == "reference"
-                    ):
-                        # Reference-shaped retention outside the
-                        # bibliography region is where a misread
-                        # prose row would hide; count it so the
-                        # classification stays auditable instead of
-                        # silently self-certifying.
-                        reference_evidence_outside_region += 1
-                    if evidence and retained_texts is not None:
-                        retained_texts.append(source)
-                        if isinstance(structured_source, str) and structured_source != source:
-                            retained_texts.append(structured_source)
-                    unchanged = checked_output.strip() == source.strip()
-                    preserved_source = (evidence or preserved_running_header) and unchanged
-                    if preserved_running_header:
-                        preserved_running_header_count += 1
-                    if section == "page" and unchanged and evidence:
-                        retained_source_rows[evidence] = retained_source_rows.get(evidence, 0) + 1
-                    # The gate does not reuse the routing classifier as its
-                    # sole arbiter: a row the model left unchanged needs
-                    # positive retention evidence, whatever any classifier
-                    # thought of it, or it is checked as untranslated prose.
-                    needs_translation = not preserved_running_header and (
-                        forced_title_fragment
-                        or (
-                            not in_bibliography
-                            and (
-                                classification.should_translate
-                                or (
-                                    unchanged
-                                    and evidence is None
-                                    and len(re.findall(r"[A-Za-z]{2,}", source)) >= 3
-                                )
-                            )
-                        )
-                    )
-                    if needs_translation:
-                        any_row_needs_translation = True
-                        if section == "page":
-                            page_requires_translation = True
-                            page_translated_han.append(_han_sequence(checked_output))
-                        try:
-                            _validate_paragraph(
-                                validation_source,
-                                validation_output,
-                                layout_label=label,
-                                required=True,
-                                minimum_han_source=minimum_han_source,
-                            )
-                        except ServiceError as error:
-                            numeric_mismatch = (
-                                error.code == "PROTECTED_CONTENT_MISMATCH"
-                                and isinstance(error.details, dict)
-                                and (
-                                    "missing_numeric_tokens" in error.details
-                                    or "unexpected_numeric_tokens" in error.details
-                                )
-                            )
-                            if (
-                                section == "cross_page"
-                                and numeric_mismatch
-                                and _final_pdf_preserves_source_numbers(
-                                    source, source_pages, final_translation_pages
-                                )
-                            ):
-                                numeric_checks_deferred_to_final_pdf += 1
-                            else:
-                                warning_count += 1
-                                error_categories.add(error.code.casefold())
-                                return (
-                                    {
-                                        "translation_errors": warning_count,
-                                        "translation_error_categories": sorted(error_categories),
-                                        "failed_section": section,
-                                        "failed_page": absolute_page if section == "page" else None,
-                                        "failed_paragraph_index": paragraph_index,
-                                        "failed_paragraph_group_id": paragraph.get(
-                                            "multi_paragraph_id"
-                                        ),
-                                        "failed_layout_label": label or "unknown",
-                                        "failed_error_code": error.code,
-                                        "failed_error_detail": str(error),
-                                        "failed_details": error.details,
-                                        "failed_source_characters": len(source),
-                                        "failed_output_characters": len(checked_output),
-                                        "cross_page_duplicate_outputs_reused": (
-                                            cross_page_duplicate_outputs_reused
-                                        ),
-                                        "tracked_pages": tracked_pages,
-                                        "expected_pages": expected_pages,
-                                    },
-                                    ["translation_coverage_failed"],
-                                    "TRANSLATION_COVERAGE_FAILED",
-                                )
-                        if not _has_han(checked_output):
-                            page_untranslated = True
-                    for tracker in trackers:
-                        if tracker.get("has_error") or tracker.get("error_message"):
-                            message = str(tracker.get("error_message") or "").casefold()
-                            category = _tracker_error_category(message)
-                            if not (
-                                preserved_source and category == "source_echo_or_low_edit_distance"
-                            ):
-                                translator_errors += 1
-                                error_categories.add(category)
-                                error_counts[category] += 1
-                        if (
-                            tracker.get("input")
-                            and _MARKER_PATTERN.search(str(tracker.get("input")))
-                            and tracker.get("placeholder_full_match") is False
-                        ):
-                            placeholder_errors += 1
-                        if tracker.get("fallback_to_translate"):
-                            total_fallback_count += 1
-                            if preserved_source:
-                                preserved_source_fallbacks += 1
-                                continue
-                            fallback_count += 1
-                            message = str(tracker.get("error_message") or "").casefold()
-                            fallback_reason_counts[
-                                _tracker_error_category(message) if message else "unspecified"
-                            ] += 1
-                if section == "page":
-                    translated_han_by_page.append("".join(page_translated_han))
-                    if page_requires_translation:
-                        translatable_pages.append(absolute_page)
-                    if page_untranslated:
-                        untranslated_pages.append(absolute_page)
-
-    if placeholder_errors:
-        return (
-            {
-                "placeholder_errors": placeholder_errors,
-                "translator_errors": translator_errors,
-                "tracked_pages": tracked_pages,
-            },
-            [],
-            "PROTECTED_CONTENT_MISMATCH",
-        )
-
-    final_pdf_translation_coverage = {}
-    if final_translation_pages is not None:
-        for kind, pages in final_translation_pages.items():
-            if len(pages) != tracked_pages:
-                return (
-                    {
-                        "tracked_pages": tracked_pages,
-                        "final_pdf_pages": len(pages),
-                        "expected_pages": expected_pages,
-                        "final_pdf_kind": kind,
-                    },
-                    ["translation_final_pdf_page_map_failed"],
-                    "OUTPUT_COVERAGE_FAILED",
-                )
-            page_coverage = []
-            for page_number in translatable_pages:
-                expected_han = translated_han_by_page[page_number - 1]
-                actual_han = _han_sequence(pages[page_number - 1])
-                coverage = _han_bigram_coverage(expected_han, actual_han)
-                page_coverage.append(
-                    {"page": page_number, "han_bigram_coverage": round(coverage, 4)}
-                )
-                if expected_han and coverage < 0.8:
-                    return (
-                        {
-                            "tracked_pages": tracked_pages,
-                            "expected_pages": expected_pages,
-                            "final_pdf_kind": kind,
-                            "failed_page": page_number,
-                            "expected_han_characters": len(expected_han),
-                            "final_han_characters": len(actual_han),
-                            "han_bigram_coverage": round(coverage, 4),
-                        },
-                        ["translation_final_pdf_content_incomplete"],
-                        "OUTPUT_TRANSLATION_MISSING",
-                    )
-            final_pdf_translation_coverage[kind] = page_coverage
-
-    flags = []
-    if untranslated_pages:
-        flags.append("possible_untranslated_pages")
-    if not any_row_needs_translation:
-        # Every row stood on retention evidence (references, code,
-        # non-prose): the selection legitimately contains nothing to
-        # translate. Report that instead of failing for absent Han.
-        flags.append("no_translatable_content")
-    if fallback_count:
-        flags.append("upstream_fallback_used")
-    return (
-        {
-            "translator_errors": translator_errors,
-            "translator_error_categories": sorted(error_categories),
-            "translator_error_counts": dict(sorted(error_counts.items())),
-            "placeholder_errors": placeholder_errors,
-            "upstream_fallbacks": total_fallback_count,
-            "preserved_source_fallbacks": preserved_source_fallbacks,
-            "preserved_running_header_paragraphs": preserved_running_header_count,
-            "retained_source_rows": dict(sorted(retained_source_rows.items())),
-            "bibliography_region_rows": bibliography_region_rows,
-            "reference_evidence_outside_bibliography_region": (reference_evidence_outside_region),
-            "translated_paragraph_fallbacks": fallback_count,
-            "upstream_fallback_reason_counts": dict(sorted(fallback_reason_counts.items())),
-            "translation_warnings": warning_count,
-            "tracking_numeric_checks_deferred_to_final_pdf": numeric_checks_deferred_to_final_pdf,
-            "cross_page_duplicate_outputs_reused": cross_page_duplicate_outputs_reused,
-            "tracked_pages": tracked_pages,
-            "expected_pages": expected_pages,
-            "translatable_pages": translatable_pages,
-            "possible_untranslated_pages": untranslated_pages,
-            "translated_han_characters_by_page": [len(text) for text in translated_han_by_page],
-            "final_pdf_translation_coverage": final_pdf_translation_coverage,
-        },
-        flags,
-        None,
-    )
 
 
 def _title_fragment_cache_key(text: str) -> str:
@@ -1816,7 +1115,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
             except ServiceError:
                 return source
             try:
-                _validate_paragraph(
+                validate_paragraph(
                     source,
                     translated,
                     layout_label=layout_label,
@@ -1842,7 +1141,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
         validation_details: dict[str, object] | None = None
         if translated:
             try:
-                _validate_paragraph(
+                validate_paragraph(
                     source,
                     translated,
                     layout_label=layout_label,
@@ -1870,7 +1169,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
                     repaired, protected_source, markers
                 )
                 translated = translated.strip()
-                _validate_paragraph(
+                validate_paragraph(
                     source,
                     translated,
                     layout_label=layout_label,
@@ -1993,7 +1292,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
                     parsed["translation"], piece, piece_markers
                 )
                 piece_translation = piece_translation.strip()
-                _validate_paragraph(
+                validate_paragraph(
                     restore(piece, piece_markers),
                     piece_translation,
                     layout_label=layout_label,
@@ -2027,7 +1326,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
             translated += piece_translation
         translated = translated.strip()
         try:
-            _validate_paragraph(
+            validate_paragraph(
                 source,
                 translated,
                 layout_label=layout_label,
