@@ -4396,6 +4396,42 @@ def test_formal_bibliography_entries_stay_verifiable_but_body_citations_translat
     )
     assert not _is_bibliographic_reference(question_body, "plain text")
     assert _should_translate(question_body, "plain text")
+    # Continuation fragments whose tail is an arXiv identifier, a
+    # URL, or page numbers: the entry was split before its author
+    # segment, so only the publication tail remains. Unrecognized,
+    # the model echoes the fragment and the language gate fails the
+    # whole document (LoRA full-paper run, page 13 paragraph 3).
+    continuation_fragments = [
+        "insic Dimensionality Explains the Effectiveness of Language "
+        "Model Fine-Tuning. arXiv:2012.13255 [cs], December 2020. "
+        "URL http://arxiv.org/abs/2012.13255.",
+        "ms deep learning. arXiv preprint arXiv:2001.04413, 2020a.",
+        "mohammadi, and San- jeev Khudanpur. Semi-orthogonal low-rank "
+        "matrix factorization for deep neural networks. In "
+        "Interspeech, pp.3743–3747,2018.",
+        "ks. In 2016 IEEE International Conference on Acoustics, "
+        "Speech and Signal Processing (ICASSP), pp. 5005–5009.IEEE,2016.",
+    ]
+    for fragment in continuation_fragments:
+        assert _is_bibliographic_reference(fragment, "plain text")
+        assert _preserve_source_content(fragment, "plain text")
+    # Journal-on venue with volume(issue):pages tail, and a backtick
+    # accent fragment inside a surname.
+    journal_on_entry = (
+        "Jian-Feng Cai, Emmanuel J Cand`es, and Zuowei Shen. A "
+        "singular value thresholding algorithm for matrix completion. "
+        "SIAM Journal on optimization, 20(4):1956–1982, 2010."
+    )
+    assert _is_bibliographic_reference(journal_on_entry, "plain text")
+    assert _preserve_source_content(journal_on_entry, "plain text")
+    # A lowercase body continuation that merely cites an arXiv
+    # identifier still translates.
+    citing_body = (
+        "results improve over the baseline. arXiv:2012.13255 is "
+        "cited for the dataset split we follow in our experiments here."
+    )
+    assert not _is_bibliographic_reference(citing_body, "plain text")
+    assert _should_translate(citing_body, "plain text")
     assert _is_bibliographic_reference(author_title_arxiv)
     assert _is_bibliographic_reference(author_title_marker_venue)
     # Body prose after an author mention is not a reference entry.

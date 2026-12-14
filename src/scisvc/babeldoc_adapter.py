@@ -1002,7 +1002,10 @@ def _is_author_list(authors: str) -> bool:
             # Capitalized, hyphenated-capitalized, or glued/mixed-case
             # names (McCann, LeCun, DokookChoe, Loıc). Any lowercase
             # prose token disqualifies the segment as an author list.
-            if re.fullmatch(r"[^\W\d_][\w'’]*(?:-[^\W\d_][\w'’]*)*-?", base) and base[:1].isupper():
+            if (
+                re.fullmatch(r"[^\W\d_][\w'’`]*(?:-[^\W\d_][\w'’`]*)*-?", base)
+                and base[:1].isupper()
+            ):
                 continue
             return False
     # A glued name ("ZeyuanAllen-Zhu", "YuanzhiLi") is several name
@@ -1056,7 +1059,10 @@ def _is_author_list_fragment(plain: str) -> bool:
                 continue
             if re.fullmatch(r"(?:[A-Z]\.)+(?:-[A-Z]\.)*", token):
                 continue
-            if re.fullmatch(r"[^\W\d_][\w'’]*(?:-[^\W\d_][\w'’]*)*-?", base) and base[:1].isupper():
+            if (
+                re.fullmatch(r"[^\W\d_][\w'’`]*(?:-[^\W\d_][\w'’`]*)*-?", base)
+                and base[:1].isupper()
+            ):
                 continue
             return False
     return multi_token_segments >= 2
@@ -1151,7 +1157,8 @@ def _is_author_title_publication_reference(plain: str) -> bool:
             return True
         if re.search(
             r"\bpp\.|\bdoi:\s*10\.|https?://|\barXiv:|\bproceedings of\b|"
-            r"\bconference on\b|\bjournal of\b|\bvolume\b",
+            r"\bconference on\b|\bjournal (?:of|on)\b|\bvolume\b"
+            r"|\b\d{1,3}\(\d{1,3}\):\d+",
             tail,
             re.IGNORECASE,
         ):
@@ -1169,8 +1176,17 @@ def _is_author_title_publication_reference(plain: str) -> bool:
 
 _REFERENCE_APPARATUS = re.compile(
     r"\bpp\.\s*[–,-]"
+    r"|\bpp\.\s*\d"
     r"|\bIn Proceedings of\b"
     r"|\barXiv preprint\s*,"
+    # An arXiv identifier, a DOI, or a URL tail is publication
+    # apparatus body prose does not carry as a row tail; entries
+    # split before their author segment leave exactly this behind
+    # ("insic Dimensionality ... arXiv:2012.13255 [cs], December
+    # 2020. URL http://arxiv.org/abs/2012.13255.").
+    r"|\barXiv:\s*\d{4}\.\d{4,5}\b"
+    r"|\bURL\s+https?://"
+    r"|\bdoi:\s*10\.\d+/"
     r"|\b(?:cs|stat|math|cond-mat)\s+"
     r"(?:January|February|March|April|May|June|July|August|"
     r"September|October|November|December)\b"
@@ -1216,7 +1232,7 @@ def _is_reference_continuation_fragment(plain: str, layout_label: str = "") -> b
     """
     if layout_label in _TITLE_LABELS or layout_label.endswith("_caption"):
         return False
-    if not 15 <= len(plain) <= 320 or "?" in plain:
+    if not 15 <= len(plain) <= 480 or "?" in plain:
         return False
     if _REFERENCE_APPARATUS.search(plain) is None:
         return False
