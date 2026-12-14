@@ -3,6 +3,7 @@ import { cleanLatex } from "../paper-format.js";
 import { createSummaryCache } from "./summary-cache.js";
 import { createPendingStore } from "./pending-submission.js";
 import { createTaskBoard } from "./task-board.js";
+import { createServiceConnection } from "./service-connection.js";
 import {
   ApiError, NetworkFailure, providerSettings, requestJSON,
   serviceErrorText, serviceOrigin, usageText,
@@ -38,14 +39,10 @@ export function createTranslation({ store } = {}) {
   // it instead of leaving the upload source selected.
   let paperSourceWanted = false;
   let readerPaper = null;
-  let serviceBase = "";
-  let serviceToken = "";
-  let serviceClientId = "";
-  let capabilities = null;
   let frontendVersion = null;
-  let connected = false;
-  let connectionGeneration = 0;
-  let connectionController = null;
+  // Connection state and its race guards live in service-connection.js;
+  // this closure owns the form UI around it.
+  const link = createServiceConnection({ requestJSON });
   // The retained-upload cache: one upload the server keeps for reuse
   // (preview, then full task). Identity is the file's content hash, and
   // expiry is tracked so a stale entry is re-uploaded instead of being
@@ -125,15 +122,11 @@ export function createTranslation({ store } = {}) {
   // this closure owns the connection and injects it.
   const board = createTaskBoard({
     taskList, taskSection, historyMoreButton, servicesStatus,
-    link: {
-      snapshot: connectionSnapshot,
-      isCurrent: isCurrentConnection,
-      request: requestService,
-    },
+    link,
     getFrontendVersion: () => frontendVersion,
     getReaderPaper: () => readerPaper,
-    isConnected: () => connected,
-    getCapabilities: () => capabilities,
+    isConnected: () => link.connected,
+    getCapabilities: () => link.capabilities,
     errorMessage,
     status,
     announce,
@@ -147,33 +140,9 @@ export function createTranslation({ store } = {}) {
     return frontendVersion;
   }
 
-  function connectionSnapshot() {
-    if (!connected || !connectionController || connectionController.signal.aborted) return null;
-    return {
-      base: serviceBase,
-      token: serviceToken,
-      clientId: serviceClientId,
-      capabilities,
-      generation: connectionGeneration,
-      controller: connectionController,
-    };
-  }
-
-  function isCurrentConnection(connection) {
-    return Boolean(
-      connection && connected && connection.generation === connectionGeneration &&
-      connection.controller === connectionController && !connection.controller.signal.aborted,
-    );
-  }
-
-  function requestService(connection, path, options = {}) {
-    return requestJSON(connection.base, path, {
-      ...options,
-      token: connection.token,
-      signal: connection.controller.signal,
-    });
-  }
-
+  const connectionSnapshot = link.snapshot;
+  const isCurrentConnection = link.isCurrent;
+  const requestService = link.request;
 
   window.addEventListener("storage", (event) => {
     if (!store) return;
@@ -225,12 +194,12 @@ export function createTranslation({ store } = {}) {
     }
     const hasPdf = Boolean(activePaper.pdf_url);
     const currentDigest = frontendVersion?.manifest_sha256;
-    const serviceDigest = capabilities?.source_options?.manifest_sha256;
+    const serviceDigest = link.capabilities?.source_options?.manifest_sha256;
     const sameData = Boolean(currentDigest && currentDigest === serviceDigest);
     radio.disabled = !hasPdf || !sameData || !pdfAvailable();
     if (!pdfAvailable()) message.textContent = "PDF 翻译当前不可用；标题与摘要翻译可在论文阅读页使用。";
     else if (!hasPdf) message.textContent = "此论文没有可用的 PDF 下载地址，请上传已取得的 PDF。";
-    else if (!connected) message.textContent = "连接 Services 后将下载当前论文的 PDF 原文。";
+    else if (!link.connected) message.textContent = "连接 Services 后将下载当前论文的 PDF 原文。";
     else if (!sameData) message.textContent = "前端与 Services 的论文数据版本不同。可上传 PDF 继续，或先更新 Services 数据 pin。";
     else message.textContent = "将下载当前论文的 PDF 原文。";
     applySourceSelection();
@@ -241,7 +210,7 @@ export function createTranslation({ store } = {}) {
   // says so. Connection and the PDF section follow that split instead of
   // treating overall readiness as all-or-nothing.
   function pdfAvailable() {
-    return !connected || capabilities?.translations?.full_pdf === true;
+    return link.pdfAvailable;
   }
 
   function applyPdfAvailability() {
@@ -273,7 +242,7 @@ export function createTranslation({ store } = {}) {
     taskError("");
     $("#translation-page-fields").hidden = !$("#translation-page-range").checked;
     openDialog(dialog, origin || document.activeElement);
-    if (connected) board.refreshRecent();
+    if (link.connected) board.refreshRecent();
     else if (servicesDetails.open && matchMedia("(pointer: fine)").matches) {
       const urlField = $("#services-url");
       (urlField.value.trim() ? $("#services-token") : urlField).focus({ preventScroll: true });
@@ -295,14 +264,15 @@ export function createTranslation({ store } = {}) {
     return errorMessage(error);
   }
 
+  // Guards the form UI against a superseded connect attempt: only
+  // the latest attempt may touch buttons, fields, or status lines.
+  let connectAttempt = 0;
+
   async function connect() {
     if (connectButton.disabled) return;
     const urlField = $("#services-url");
     const tokenField = $("#services-token");
-    connectionController?.abort();
-    const generation = ++connectionGeneration;
-    const controller = new AbortController();
-    connectionController = controller;
+    const attempt = ++connectAttempt;
     connectButton.disabled = true;
     urlField.disabled = true;
     tokenField.disabled = true;
@@ -312,30 +282,10 @@ export function createTranslation({ store } = {}) {
       const token = tokenField.value.trim();
       if (!token) throw new Error("请输入 Services 客户端令牌。");
       const currentVersion = await getFrontendVersion();
-      if (generation !== connectionGeneration) return;
-      const nextCapabilities = await requestJSON(base, "/v1/capabilities", { signal: controller.signal });
-      if (generation !== connectionGeneration) return;
-      const textAvailable = nextCapabilities.translations?.title_abstract === true;
-      const pdfReady = nextCapabilities.translations?.full_pdf === true;
-      if (!textAvailable && !pdfReady) {
-        const checks = ["database", "engine", "worker", "assets"]
-          .filter((name) => nextCapabilities.service?.[name] === false);
-        throw new Error(`Services 尚未就绪${checks.length ? `（${checks.join("、")} 检查未通过）` : ""}。`);
-      }
-      if (pdfReady) {
-        const readiness = await requestJSON(base, "/readyz", { signal: controller.signal });
-        if (generation !== connectionGeneration) return;
-        if (readiness.status !== "ready") {
-          throw new Error("Services 尚未就绪。请检查 PDF 引擎、数据源和清理任务状态。");
-        }
-      }
-      const session = await requestJSON(base, "/v1/session", { token, signal: controller.signal });
-      if (generation !== connectionGeneration) return;
-      serviceBase = base;
-      serviceToken = token;
-      serviceClientId = session.client_id;
-      capabilities = nextCapabilities;
-      connected = true;
+      if (attempt !== connectAttempt) return;
+      const result = await link.connect(base, token);
+      if (!result || attempt !== connectAttempt) return;
+      const { session } = result;
       workbench.hidden = false;
       board.forgetRefreshThrottle();
       $("#translation-file").disabled = !$("#translation-source-upload").checked;
@@ -345,7 +295,7 @@ export function createTranslation({ store } = {}) {
       disconnectButton.hidden = false;
       servicesDetails.open = false;
       servicesSummary.textContent = "更改服务连接";
-      const sameData = currentVersion.manifest_sha256 === capabilities.source_options?.manifest_sha256;
+      const sameData = currentVersion.manifest_sha256 === link.capabilities.source_options?.manifest_sha256;
       status(
         servicesStatus,
         `已连接：${session.label}${sameData ? " · 论文数据一致" : " · 论文数据版本不同"}${pdfAvailable() ? "" : " · PDF 翻译不可用，标题与摘要翻译可用"}`,
@@ -375,22 +325,15 @@ export function createTranslation({ store } = {}) {
       await board.refreshRecent();
       if (readerPaper) await board.loadPaper(readerPaper, connectionSnapshot());
     } catch (error) {
-      if (generation !== connectionGeneration) return;
-      connected = false;
-      serviceBase = "";
-      serviceToken = "";
-      serviceClientId = "";
-      capabilities = null;
-      controller.abort();
-      if (connectionController === controller) connectionController = null;
+      if (attempt !== connectAttempt) return;
       workbench.hidden = true;
       servicesDetails.open = true;
       servicesSummary.textContent = "连接自部署服务";
       status(servicesStatus, errorMessage(error), "error");
     } finally {
-      if (generation === connectionGeneration) {
+      if (attempt === connectAttempt) {
         connectButton.disabled = false;
-        if (!connected) {
+        if (!link.connected) {
           urlField.disabled = false;
           tokenField.disabled = false;
         }
@@ -401,14 +344,8 @@ export function createTranslation({ store } = {}) {
   function disconnect() {
     const hasPendingSubmission = Boolean(pendingSubmission);
     const modelRequestWasPending = pendingSummaryTranslations.size > 0;
-    connectionGeneration++;
-    connectionController?.abort();
-    connectionController = null;
-    connected = false;
-    serviceBase = "";
-    serviceToken = "";
-    serviceClientId = "";
-    capabilities = null;
+    connectAttempt++;
+    link.disconnect();
     clearUploadSelection();
     if (pendingSubmission) {
       pendingSubmission.provider.api_key = "";
@@ -469,13 +406,13 @@ export function createTranslation({ store } = {}) {
 
   async function translateText(paper, origin) {
     if (!paper?.id || !paper.title) return;
-    if (!connected) {
+    if (!link.connected) {
       summaryState(paper, "先连接你管理的翻译服务并配置模型，再回到这里开始翻译。", { error: true });
       open(paper, origin);
       return;
     }
     let provider;
-    try { provider = providerSettings(capabilities); }
+    try { provider = providerSettings(link.capabilities); }
     catch (error) {
       open(paper, origin);
       status($("#provider-status"), error.message, "error");
@@ -604,7 +541,7 @@ export function createTranslation({ store } = {}) {
   }
 
   function buildSubmission() {
-    if (!connected) throw new Error("请先连接 Services。");
+    if (!link.connected) throw new Error("请先连接 Services。");
     if (!$("#translation-rights").checked) throw new Error("请先确认你有权提交这份 PDF。");
     const outputs = [];
     if ($("#translation-output-bilingual").checked) outputs.push("bilingual");
@@ -626,7 +563,7 @@ export function createTranslation({ store } = {}) {
     }
     if (sourceType === "paper") {
       if (!activePaper?.pdf_url) throw new Error("当前论文没有可用 PDF，请上传文件。");
-      if (activePaper && capabilities?.source_options?.manifest_sha256 !== frontendVersion?.manifest_sha256) {
+      if (activePaper && link.capabilities?.source_options?.manifest_sha256 !== frontendVersion?.manifest_sha256) {
         throw new Error("论文数据版本不一致；请更新服务数据或上传 PDF。");
       }
     }
@@ -634,7 +571,7 @@ export function createTranslation({ store } = {}) {
       idempotency_key: crypto.randomUUID(),
       sourceType,
       file: sourceType === "upload" ? $("#translation-file").files[0] || null : null,
-      provider: providerSettings(capabilities),
+      provider: providerSettings(link.capabilities),
       outputs,
       startPage,
       endPage,
@@ -853,8 +790,8 @@ export function createTranslation({ store } = {}) {
         pendingSubmission = {
           ...buildSubmission(),
           paper: activePaper,
-          serviceBase,
-          serviceClientId,
+          serviceBase: link.base,
+          serviceClientId: link.clientId,
           created_at: new Date().toISOString(),
         };
       } catch (error) {
@@ -1066,7 +1003,7 @@ export function createTranslation({ store } = {}) {
       : "已清除当前页面中的译文；浏览器存储不可写，刷新后旧缓存可能恢复。";
     announce(persisted ? "已清除本机摘要译文" : "本机存储不可写，已清除当前页面译文", persisted ? "" : "error");
   });
-  $("#services-url").addEventListener("change", () => { if (connected) disconnect(); });
+  $("#services-url").addEventListener("change", () => { if (link.connected) disconnect(); });
   $("#translation-upload-delete").addEventListener("click", async () => {
     const connection = connectionSnapshot();
     if (!connection || !uploadId) return;
@@ -1083,7 +1020,7 @@ export function createTranslation({ store } = {}) {
     }
   });
   $("#translation-dialog").addEventListener("close", () => {
-    if (connected) board.refreshRecent();
+    if (link.connected) board.refreshRecent();
   });
   document.addEventListener("acp:translate-open", (event) => open(event.detail?.paper, event.detail?.origin));
   document.addEventListener("acp:translate-summary", (event) => {
@@ -1103,13 +1040,11 @@ export function createTranslation({ store } = {}) {
   document.addEventListener("visibilitychange", board.resumeLive);
   window.addEventListener("online", board.resumeLive);
   window.addEventListener("pagehide", () => {
-    connectionController?.abort();
-    connectionController = null;
-    connected = false;
-    serviceBase = "";
-    serviceToken = "";
-    serviceClientId = "";
-    capabilities = null;
+    // disconnect() also bumps the generation, so a handshake still
+    // in flight cannot resurrect the connection (with its token)
+    // if the page is restored from the back/forward cache.
+    connectAttempt++;
+    link.disconnect();
     pendingSubmission = null;
     $("#services-token").value = "";
     $("#provider-key").value = "";
