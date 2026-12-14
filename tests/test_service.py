@@ -5025,6 +5025,47 @@ def test_formal_bibliography_entries_stay_verifiable_but_body_citations_translat
     assert _is_bibliographic_reference(inverted)
     assert _is_bibliographic_reference(inverted_marker_surname)
     assert _is_bibliographic_reference(inverted_title_stump)
+    # An issue range ("13(5-6):69-117") is the same volume(issue):
+    # pages apparatus in both serializations: marker-hidden it
+    # leaves the "( - ): –" skeleton, in pdf_unicode the numbers
+    # stay. Either form unrecognized sends the entry to the model,
+    # which translates the title while neighbours stay English
+    # (BatchNorm full-paper run).
+    issue_range = (
+        "Hyvärinen, A. and Oja, E. Independent component analysis: "
+        "Algorithms and applications. Neural Netw., 13(5-6):69–117, "
+        "May 2000."
+    )
+    issue_range_skeleton = (
+        "Hyvarinen, A. and Oja, E. Independent component analysis: "
+        "Algorithms and applications. Neural Netw., ( - ): – , May ."
+    )
+    assert _is_bibliographic_reference(issue_range, "plain text")
+    assert _preserve_source_content(issue_range, "plain text")
+    assert _is_bibliographic_reference(issue_range_skeleton, "plain text")
+    assert _preserve_source_content(issue_range_skeleton, "plain text")
+    # A bare ratio after a heading-shaped segment is body prose,
+    # not volume:pages apparatus.
+    ratio_body = (
+        "Practical Benefits and Limitations. The most significant "
+        "benefit comes from the reduction in memory and storage "
+        "usage. For a large Transformer trained with Adam, we "
+        "reduce that usage by up to 12:30 in practice."
+    )
+    assert not _is_bibliographic_reference(ratio_body, "plain text")
+    assert _should_translate(ratio_body, "plain text")
+    # The same entry split before its author segment leaves only
+    # the hidden volume:pages skeleton as a continuation fragment;
+    # body prose carrying the skeleton shape still translates.
+    volume_pages_fragment = "optimization. J. Mach. Learn. Res., : – ,July . - ."
+    assert _is_bibliographic_reference(volume_pages_fragment, "plain text")
+    assert _preserve_source_content(volume_pages_fragment, "plain text")
+    skeleton_body = (
+        "We sweep the ratio, : – , and report the best setting for "
+        "each model in the table that follows here."
+    )
+    assert not _is_bibliographic_reference(skeleton_body, "plain text")
+    assert _should_translate(skeleton_body, "plain text")
     # An odd single-word concept list is not an inverted author
     # list, and a complete body sentence after paired names (no
     # publication apparatus, proper ending) stays translatable.

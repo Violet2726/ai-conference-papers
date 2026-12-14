@@ -586,6 +586,35 @@ _NAME_PARTICLES = frozenset(
     {"van", "von", "de", "der", "den", "ter", "le", "di", "du", "la", "bin", "ibn"}
 )
 
+# Volume(issue):pages apparatus, shared by every bibliography
+# shape that reads it instead of three drifting copies. The issue
+# may be a range ("13(5-6):69-117") or a word ("(suppl)"), and
+# when every number hides behind a protection marker only the
+# punctuation skeleton remains -- with the issue-range dash still
+# visible ("( - ): –"). Those are the same evidence in the
+# structured row and in pdf_unicode; separate copies drifted
+# until an entry whose issue was a range matched neither. The
+# parenthesised issue is required where the conjunction is only
+# author segment + title, because a bare "12:30" is a time or a
+# ratio in body prose; shapes that also require a year may read
+# the bare volume:pages form.
+_VOLUME_ISSUE_PAGES = re.compile(
+    r"\b\d{1,3}\s*"
+    r"\(\s*(?:\d{1,3}(?:\s*[-–]\s*\d{1,3})?|\w+)\s*\)"
+    r"\s*:\s*\d+(?:\s*[-–]\s*\d+)?"
+)
+_VOLUME_PAGES = re.compile(
+    r"\b\d{1,3}\s*"
+    r"(?:\(\s*(?:\d{1,3}(?:\s*[-–]\s*\d{1,3})?|\w+)\s*\))?"
+    r"\s*:\s*\d+(?:\s*[-–]\s*\d+)?"
+)
+_VOLUME_ISSUE_PAGES_SKELETON = re.compile(
+    r"\(\s*[-–]?\s*\)\s*:\s*[–-]"
+    # Without an issue, the hidden volume:pages leaves only the
+    # comma-colon-dash skeleton ("J. Mach. Learn. Res., : – ,July .").
+    r"|,\s*:\s*[–-]\s*,"
+)
+
 
 def _is_author_list_year_reference(plain: str) -> bool:
     """Recognize ``First Last, First Last, and First Last. Year. Title. Venue``.
@@ -615,7 +644,7 @@ def _is_author_list_year_reference(plain: str) -> bool:
         re.IGNORECASE,
     )
     venue_acronym = re.search(r"\bIn\s+(?:the\s+)?[A-Z][\w-]{1,30}\b", tail)
-    numbered = re.search(r"\b\d{1,3}\s*(?:\(\w+\))?\s*:\s*\d+", tail)
+    numbered = _VOLUME_PAGES.search(tail)
     return bool(publication or venue_acronym or numbered)
 
 
@@ -847,15 +876,15 @@ def _is_author_title_publication_reference(plain: str) -> bool:
             tail,
         ):
             return True
-        if re.search(
-            r"\bpp\.|\bdoi:\s*10\.|https?://|\barXiv:|\bproceedings of\b|"
-            r"\bconference on\b|\bjournal (?:of|on)\b|\bvolume\b"
-            r"|\b\d{1,3}\(\d{1,3}\):\d+"
-            # Volume(issue):pages with every number marker-hidden
-            # ("J. Mach. Learn. Res., ( ): – , January .").
-            r"|\(\s*\)\s*:\s*[–-]",
-            tail,
-            re.IGNORECASE,
+        if (
+            _VOLUME_ISSUE_PAGES.search(tail)
+            or _VOLUME_ISSUE_PAGES_SKELETON.search(tail)
+            or re.search(
+                r"\bpp\.|\bdoi:\s*10\.|https?://|\barXiv:|\bproceedings of\b|"
+                r"\bconference on\b|\bjournal (?:of|on)\b|\bvolume\b",
+                tail,
+                re.IGNORECASE,
+            )
         ):
             return True
         if re.match(r"In\s+(?:the\s+)?(?:\d{4}\s+)?[A-Z]", tail) and re.search(
@@ -885,7 +914,9 @@ _REFERENCE_APPARATUS = re.compile(
     r"|\b(?:cs|stat|math|cond-mat)\s+"
     r"(?:January|February|March|April|May|June|July|August|"
     r"September|October|November|December)\b"
-    r"|\bJournal (?:on|of)\b[^.]*,\s*\(\s*\)\s*:\s*[–-]"
+    r"|\bJournal (?:on|of)\b[^.]*,\s*\(\s*[-–]?\s*\)\s*:\s*[–-]"
+    # Hidden volume:pages skeleton ("Res., : – ,July .").
+    r"|,\s*:\s*[–-]\s*,"
     r"|\bIn [A-Z][A-Za-z&' ]{2,40},\s*[–-]\s*,"
 )
 _BODY_SEGMENT_OPENERS = {
@@ -1108,11 +1139,7 @@ def _is_bibliographic_reference(text: str, layout_label: str = "") -> bool:
         tail,
         re.IGNORECASE,
     )
-    numbered_publication = re.search(
-        r"\b\d{1,3}\s*(?:\(\s*\d+\s*\))?\s*:\s*\d+"
-        r"(?:\s*[-–]\s*\d+)?",
-        tail,
-    )
+    numbered_publication = _VOLUME_PAGES.search(tail)
     doi_or_url = re.search(r"\bdoi:\s*10\.|https?://", tail, re.IGNORECASE)
     return bool(named_publication or numbered_publication or doi_or_url)
 
