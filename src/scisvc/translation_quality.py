@@ -305,6 +305,14 @@ def _uppercase_styled_ranges(visible_text: str) -> list[tuple[int, int]]:
 _DOTTED_LEADERS = re.compile(r"(?:\.\s+){2,}\.\s*|\.{4,}")
 
 
+# A labelled cross-reference styled separately from its number is prose.
+# Preserve the number without freezing the label or the next word as an ID.
+_REFERENCE_LABEL = re.compile(
+    r"\b(?:figures?|tables?|sections?|equations?|appendix|algorithms?|theorems?|lemmas?)$",
+    re.IGNORECASE,
+)
+
+
 def _protected_spans(text: str) -> list[tuple[int, int]]:
     existing_markers = [match.span() for match in MARKER_PATTERN.finditer(text)]
     # Single-letter units can also be prose or variables in a markerized formula.
@@ -385,6 +393,12 @@ def _protected_spans(text: str) -> list[tuple[int, int]]:
             _UNIT,
         ):
             for match in pattern.finditer(visible_text):
+                if pattern is _IDENTIFIER_WITH_DIGIT:
+                    number = re.search(r"\d", match.group())
+                    boundary = match.start() + number.start()
+                    split_run = visible_offsets[boundary] > visible_offsets[boundary - 1] + 1
+                    if split_run and _REFERENCE_LABEL.search(visible_text[:boundary]):
+                        continue
                 if pattern is _ACRONYM and any(
                     match.start() < styled_end and match.end() > styled_start
                     for styled_start, styled_end in styled_visible
@@ -492,6 +506,8 @@ def _boundary_joins(visible_before: str, segment: str) -> bool:
     which the rendered page separates.
     """
     left, right = visible_before[-1], segment[0]
+    if right.isdigit() and _REFERENCE_LABEL.search(visible_before):
+        return False
     return (
         (left.isascii() and left.isalpha() and right.isascii() and right.isalpha())
         or (left.isascii() and left.isalpha() and right.isdigit())

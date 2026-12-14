@@ -6013,3 +6013,23 @@ def test_reader_paper_context_filters_history_and_validates(settings, clients):
         UploadSource(type="upload", upload_id=uuid4(), reader_paper_title="Orphan title")
     with pytest.raises(pydantic.ValidationError):
         UploadSource(type="upload", upload_id=uuid4(), reader_paper_id="not a paper id")
+
+
+def test_styled_references_are_not_identifiers_or_contents_entries():
+    source = (
+        "<style>See Table</style><style>2</style>"
+        "<style>and Section</style><style>4</style>"
+        "<style>before Algorithm</style><style>9</style>"
+    )
+    translated = (
+        "<style>见表</style><style>2</style>"
+        "<style>和第</style><style>4</style>"
+        "<style>节，随后是算法</style><style>9</style>"
+    )
+    protected, markers = protect(source, "abcdef")
+    assert "Table" in protected and "and Section" in protected
+    assert restore(protected, markers) == source
+    assert _render_dotted_leaders(source, translated) == translated
+    _validate_preserved_numbers(source, translated)
+    with pytest.raises(ServiceError):
+        _validate_preserved_numbers(source, translated.replace(">9<", ">8<"))

@@ -524,10 +524,15 @@ def _fill_contents_entries(source: str, translated: str) -> str:
     source must show the same entry structure, so a translation
     cannot invent a contents block the paper does not have.
     """
-    if not _contents_entries(source):
+    source_entries = _contents_entries(source)
+    # Styled cross-references in prose can also have increasing numbers.
+    # Only infer missing leaders from a sequence of section-labelled entries.
+    if not source_entries or not all(
+        re.match(r"^\s*(?:[A-Z]|[0-9]+)(?:\.\d+)*\.?\s+\S", title) for _, title, _ in source_entries
+    ):
         return translated
     entries = _contents_entries(translated)
-    if not entries:
+    if [(i, page) for i, _, page in entries] != [(i, page) for i, _, page in source_entries]:
         return translated
     runs = list(_STYLE_RUN.finditer(translated))
     fill_at = {index: page for index, _title, page in entries}
