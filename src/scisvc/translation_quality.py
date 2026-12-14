@@ -1006,6 +1006,44 @@ def required_han_count(source: str, *, field: str = "paragraph", layout_label: s
     return max(4, ceil(letters * 0.2))
 
 
+def retained_name_credit(source: str, translated: str, minimum_han: int) -> int:
+    """Han-equivalent credit for proper names kept in the translation.
+
+    The prompt instructs the model to keep names and identifiers
+    unchanged, but the Han-volume floor is derived from source
+    letters, so a short heading whose faithful rendering retains a
+    model name ("4.5 INSPECTING VISION TRANSFORMER" ->
+    "4.5 审视视觉 Transformer", 4 Han against a floor of 6) failed
+    completeness deterministically, in batch and repair alike.
+    A source word reappearing in the candidate in proper-name form
+    (titlecase or internal capital) is rendered content, not
+    untranslated prose; the same word left in capital-typeset or
+    lowercase prose form earns nothing, and the echo gate still
+    rejects wholesale retention. Credit is capped so retained
+    names can never substitute for translating the prose itself.
+    """
+    if minimum_han <= 0:
+        return 0
+    plain, _ = protect(source, secrets.token_hex(8))
+    plain = MARKER_PATTERN.sub(" ", plain)
+    plain = re.sub(r"<[^>]*>", " ", plain)
+    source_words = Counter(
+        word.casefold()
+        for word in re.findall(r"[A-Za-z][A-Za-z-]*", plain)
+        if len(word) >= 4 and word.casefold() not in _FUNCTION_WORDS
+    )
+    if not source_words:
+        return 0
+    retained = Counter(
+        word.casefold()
+        for word in re.findall(r"[A-Za-z][A-Za-z-]*", translated)
+        if (word.istitle() or any(char.isupper() for char in word[1:]))
+        and word.casefold() in source_words
+    )
+    matched = sum(min(count, source_words[word]) for word, count in retained.items())
+    return min(2 * matched, 6, minimum_han // 2)
+
+
 def _is_refusal(text: str, source: str = "") -> bool:
     """Reject standalone refusals while allowing papers to discuss refusal language."""
     return not _SOURCE_REFUSAL.search(source) and bool(_RESPONSE_REFUSAL.search(text))
@@ -1161,9 +1199,18 @@ def _validate_translation_field(source: str, translated: str, field: str) -> Non
         raise ServiceError(
             "MODEL_LANGUAGE_MISMATCH", f"The {field} is not in Simplified Chinese.", 422
         )
-    if _han_count(translated) < minimum_han:
+    han_count = _han_count(translated)
+    credit = retained_name_credit(source, translated, minimum_han)
+    if han_count + credit < minimum_han:
         raise ServiceError(
-            "MODEL_OUTPUT_INCOMPLETE", f"The translated {field} appears incomplete.", 422
+            "MODEL_OUTPUT_INCOMPLETE",
+            f"The translated {field} appears incomplete.",
+            422,
+            details={
+                "han_characters": han_count,
+                "required_han_characters": minimum_han,
+                "retained_name_credit": credit,
+            },
         )
     if field in {"paragraph", "abstract"}:
         _validate_sentence_completeness(source, translated, field)

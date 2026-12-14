@@ -37,6 +37,7 @@ from scisvc.translation_quality import (
     protect,
     required_han_count,
     restore,
+    retained_name_credit,
     source_was_echoed,
     space_rich_boundaries,
     strip_urls,
@@ -1125,9 +1126,17 @@ def _validate_paragraph(
             "The model did not translate the paragraph into Simplified Chinese.",
             422,
         )
-    if han_count < minimum_han:
+    credit = retained_name_credit(source, translated, minimum_han)
+    if han_count + credit < minimum_han:
         raise ServiceError(
-            "MODEL_OUTPUT_INCOMPLETE", "The translated paragraph appears incomplete.", 422
+            "MODEL_OUTPUT_INCOMPLETE",
+            "The translated paragraph appears incomplete.",
+            422,
+            details={
+                "han_characters": han_count,
+                "required_han_characters": minimum_han,
+                "retained_name_credit": credit,
+            },
         )
     if layout_label not in {"title", "fallback_line"}:
         _validate_sentence_completeness(source, translated, "paragraph")
@@ -2362,6 +2371,15 @@ class BoundedOpenAITranslator(OpenAITranslator):
                 f"candidate renders only {validation_details['translated_sentences']}. "
                 "Translate every source sentence; do not summarize or merge away claims."
                 if validation_details and "source_sentences" in validation_details
+                else ""
+            )
+            + (
+                " The candidate renders too little of the source into "
+                "Chinese. Translate every word of the protected source, "
+                "including heading words; do not abbreviate, summarize, "
+                "or leave ordinary words untranslated (proper names and "
+                "identifiers may stay unchanged)."
+                if validation_details and "required_han_characters" in validation_details
                 else ""
             )
             + (

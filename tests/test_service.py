@@ -4253,3 +4253,40 @@ def test_provider_check_rejects_an_english_echo_even_when_http_succeeds():
         server.shutdown()
         thread.join(timeout=2)
         server.server_close()
+
+
+def test_retained_proper_name_counts_toward_heading_completeness():
+    # A capital-typeset heading whose faithful rendering keeps the
+    # model name unchanged has fewer Han characters than the
+    # letter-derived floor; batch and repair both failed this shape
+    # deterministically on a real paper. Proper-name retention is
+    # rendered content, not untranslated prose.
+    source = "4.5INSPECTING VISION TRANSFORMER"
+    _validate_paragraph(source, "4.5 审视视觉 Transformer", required=True)
+    _validate_paragraph(source, "4.5 检视视觉变换器", required=True)
+    # Dropping the name entirely still fails, with structural
+    # counts recorded for diagnosis (no text retained).
+    with pytest.raises(ServiceError) as error:
+        _validate_paragraph(source, "4.5 审视视觉", required=True)
+    assert error.value.code == "MODEL_OUTPUT_INCOMPLETE"
+    assert error.value.details == {
+        "han_characters": 4,
+        "required_han_characters": 6,
+        "retained_name_credit": 0,
+    }
+    # Leaving the heading in capital-typeset prose form earns no
+    # credit and is rejected as an echo, not accepted as retention.
+    with pytest.raises(ServiceError) as error:
+        _validate_paragraph(source, "4.5 审视 INSPECTING VISION TRANSFORMER", required=True)
+    assert error.value.code == "MODEL_LANGUAGE_MISMATCH"
+    # Retained names cannot substitute for dropped prose in a
+    # longer paragraph: credit is capped well below the deficit.
+    with pytest.raises(ServiceError) as error:
+        _validate_paragraph(
+            "The Transformer encoder reads the input sequence and builds "
+            "contextual representations for every position in the sequence.",
+            "Transformer 编码器读取输入。",
+            required=True,
+        )
+    assert error.value.code == "MODEL_OUTPUT_INCOMPLETE"
+    assert error.value.details["retained_name_credit"] == 2
