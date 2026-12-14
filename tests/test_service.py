@@ -5038,8 +5038,9 @@ def test_asset_warmup_environment_normalizes_ipv6_no_proxy(monkeypatch):
         _normalize_no_proxy("localhost,::1,[::1],[fd00::1],fd00::2/128,127.0.0.1")
         == "localhost,::1,fd00::1,fd00::2/128,127.0.0.1"
     )
-    monkeypatch.setenv("NO_PROXY", "[::1],localhost")
+    # Windows treats the two environment variable names as the same key.
     monkeypatch.delenv("no_proxy", raising=False)
+    monkeypatch.setenv("NO_PROXY", "[::1],localhost")
     with _asset_warmup_environment():
         assert os.environ["NO_PROXY"] == "::1,localhost"
         # httpx accepts the normalized list when building proxy mounts.
