@@ -531,30 +531,23 @@ def check_reading_list_cap_concurrency(browser, url):
     load_multi(second)
     first.evaluate("() => document.querySelector(\"#results [data-list='neurips-2026-fixture0']\").click()")
     second.evaluate("() => document.querySelector(\"#results [data-list='neurips-2026-fixture1']\").click()")
-    first.wait_for_function("() => window.readingList?.size === 500", timeout=5000)
-    second.wait_for_function("() => window.readingList?.size === 500", timeout=5000)
-    first.wait_for_timeout(500)
-    assert first.evaluate("window.readingList?.size") == 500
-    assert second.evaluate("window.readingList?.size") == 500
-    assert len(json.loads(first.evaluate("localStorage.getItem('acp-reading-list-v1')"))) == 500
-    assert first.evaluate("[window.readingList?.has('neurips-2026-fixture0'), window.readingList?.has('neurips-2026-fixture1')].filter(Boolean).length") == 1
-    # Which tab wins the lock is not deterministic: the clicks are issued
-    # sequentially, but the first tab's locked update can still be queued
-    # behind its own storage-event reconcile when the second click lands,
-    # so either tab may be the refused one (Firefox CI timed out twice
-    # waiting for 已满 on the second tab while the first held it). The
-    # contract is exactly one refusal, announced on the losing tab — and
-    # the toast clears after 3.8s, so poll both tabs promptly.
-    refused = None
-    for _ in range(50):
-        for tab in (first, second):
-            if "已满" in tab.evaluate("document.querySelector('#toast').textContent"):
-                refused = tab
-                break
-        if refused is not None:
-            break
-        first.wait_for_timeout(100)
-    assert refused is not None, "neither tab announced the cap refusal"
+    # Background tabs can suspend animation frames. Observe the actual
+    # storage and in-memory state independently of the rendering clock.
+    for tab in (first, second):
+        tab.wait_for_function("() => window.readingList?.size === 500", polling=50, timeout=5000)
+    winners = []
+    for tab in (first, second):
+        winners.append(tab.evaluate("""() => {
+          const ids = ["neurips-2026-fixture0", "neurips-2026-fixture1"];
+          return ids.filter(id => readingList.has(id));
+        }"""))
+    assert winners[0] == winners[1] and len(winners[0]) == 1, winners
+    loser = second if winners[0][0].endswith("fixture0") else first
+    expect(loser.locator("#toast")).to_contain_text("已满")
+    for tab in (first, second):
+        stored = tab.evaluate("JSON.parse(localStorage.getItem('acp-reading-list-v1')).map(p => p.id)")
+        assert len(stored) == 500 and winners[0][0] in stored
+        assert tab.evaluate("window.readingList.size") == 500
     context.close()
     print("PASS reading-list cap holds under concurrent adds (same tab and two tabs)")
 

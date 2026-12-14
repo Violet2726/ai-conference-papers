@@ -97,8 +97,6 @@ function applyPendingReadingListChanges() {
 }
 async function updateReadingList(change) {
   const update = async () => {
-    // Allow queued storage events from the previous lock holder to arrive.
-    await new Promise((resolve) => setTimeout(resolve, 0));
     if (!store.isTemporary(keys.list)) {
       store.forget(keys.list);
       readingList = currentStoredReadingList();
@@ -109,6 +107,9 @@ async function updateReadingList(change) {
     if (saved && navigator.locks) {
       pendingReadingListChanges.clear();
       pendingReadingListClear = false;
+      // Firefox commits the localStorage snapshot at the task boundary.
+      // Keep the lock until this write is visible to the next writer.
+      await new Promise((resolve) => setTimeout(resolve, 0));
     } else if (saved) {
       const committed = new Map(readingList);
       for (const [id, paper] of pendingReadingListChanges) {
@@ -444,6 +445,14 @@ function reconcileReadingListFromStorage(event) {
   // storage area. Always reconcile against the last committed value.
   store.forget(keys.list);
   const incoming = currentStoredReadingList();
+  // Locked writers already serialize the whole list. Replaying an old
+  // event delta over the committed value can resurrect a removed paper.
+  if (navigator.locks) {
+    readingList = incoming;
+    syncPaperActions();
+    renderReadingList();
+    return;
+  }
   const { changedRemotely, storageChanges } = computeStorageChanges(event);
   const repairFromStorage = applyStorageChanges(incoming, storageChanges);
   const repairFromPending = mergePendingChanges(incoming, changedRemotely);
