@@ -3111,6 +3111,41 @@ def test_contents_leaders_render_as_line_fill():
     assert _render_dotted_leaders("plain", "纯文本……") == "纯文本……"
 
 
+def test_contents_entries_without_leaders_render_as_line_fill():
+    # Real GPT-3 appendix contents: entries carry no dotted leaders,
+    # the gap to the page number is layout whitespace, and the
+    # reflowed translation ran them together ("8 结论 40 A … 43 B …").
+    # Alternating title/page style runs with nondecreasing pages are
+    # the contents structure; each entry gets the same fill.
+    source = (
+        "<style id='1'>8 Conclusion </style><style id='3'>40</style>"
+        "<style id='5'>A Details of Common Crawl Filtering </style><style id='7'>43</style>"
+        "<style id='9'>B Details of Model Training </style><style id='11'>43</style>"
+        "<style id='13'>C Details of Test Set Contamination Studies </style>"
+        "<style id='15'>43</style>"
+    )
+    translated = (
+        "<style id='1'>8 结论 </style><style id='3'>40</style> "
+        "<style id='5'>A Common Crawl 筛选的详细信息 </style><style id='7'>43</style> "
+        "<style id='9'>B 模型训练的详细信息 </style><style id='11'>43</style> "
+        "<style id='13'>C 测试集污染研究的详细信息 </style><style id='15'>43</style>"
+    )
+    rendered = _render_dotted_leaders(source, translated)
+    assert rendered.count("．") > 60
+    for fragment in ("8 结论", "A Common Crawl 筛选的详细信息", "B 模型训练的详细信息"):
+        assert fragment in rendered
+    _validate_preserved_numbers(source, rendered)
+    # Decreasing page numbers are not a contents block: no fill.
+    prose_source = source.replace(">43</style>", ">9</style>", 1)
+    prose_translated = translated.replace(">43</style>", ">9</style>", 1)
+    assert _render_dotted_leaders(prose_source, prose_translated) == prose_translated
+    # Fewer than three entries, or a source without the structure,
+    # leaves the translation untouched.
+    two_entries = translated.split("<style id='9'>")[0]
+    assert _render_dotted_leaders(source, two_entries) == two_entries
+    assert _render_dotted_leaders("plain source", translated) == translated
+
+
 def test_batch_row_layout_label_survives_into_fallback(monkeypatch):
     # Real GPT-3 contents page: the one-word title "Contents" was
     # echoed by the title translator, the batch failed, and BabelDOC

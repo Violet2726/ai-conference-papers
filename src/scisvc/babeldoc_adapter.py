@@ -466,7 +466,7 @@ def _render_dotted_leaders(source: str, translated: str) -> str:
     source_leaders = list(_DOTTED_LEADERS.finditer(source))
     translated_leaders = list(_DOTTED_LEADERS.finditer(translated))
     if not translated_leaders:
-        return translated
+        return _fill_contents_entries(source, translated)
     rebuilt: list[str] = []
     cursor = 0
     source_cursor = 0
@@ -481,6 +481,74 @@ def _render_dotted_leaders(source: str, translated: str) -> str:
             dots += max(-dots + 3, min(30, round(shrink_em * 0.7 / 0.82)))
         rebuilt.append(translated[cursor : match.start()])
         rebuilt.append("．" * max(3, dots))
+        cursor = match.end()
+    rebuilt.append(translated[cursor:])
+    return _fill_contents_entries(source, "".join(rebuilt))
+
+
+_STYLE_RUN = re.compile(r"(<style[^>]*>)(.*?)(</style>)", re.S)
+
+
+def _contents_entries(text: str) -> list[tuple[int, str, str]]:
+    """Alternating title / page-number style runs of a contents block.
+
+    BabelDOC groups a contents block into one paragraph whose style
+    runs alternate entry title, page number, entry title, page
+    number. Entries are only recognised when at least three such
+    pairs appear with nondecreasing page numbers and short titles,
+    which ordinary prose with styled numbers does not produce.
+    """
+    runs = list(_STYLE_RUN.finditer(text))
+    entries: list[tuple[int, str, str]] = []
+    index = 0
+    while index + 1 < len(runs):
+        title = runs[index].group(2)
+        page = runs[index + 1].group(2).strip()
+        if (
+            page.isdigit()
+            and re.search(r"[A-Za-z\u3400-\u9fff]", title)
+            and _em_width(title) <= 32
+            and "。" not in title
+        ):
+            entries.append((index, title, page))
+            index += 2
+        else:
+            index += 1
+    if len(entries) < 3:
+        return []
+    pages = [int(page) for _index, _title, page in entries]
+    return entries if pages == sorted(pages) else []
+
+
+def _fill_contents_entries(source: str, translated: str) -> str:
+    """Fill contents entries that carry no dotted leaders.
+
+    Top-level and appendix entries often have no leaders in the
+    source: the gap to the right-aligned page number is whitespace
+    the paragraph text does not encode, so the reflowed translation
+    runs every entry together ("8 结论 40 A … 43 B …"). The same
+    fullwidth-dot fill used for leader entries, sized to a typical
+    single-column contents line, restores one entry per line. The
+    source must show the same entry structure, so a translation
+    cannot invent a contents block the paper does not have.
+    """
+    if not _contents_entries(source):
+        return translated
+    entries = _contents_entries(translated)
+    if not entries:
+        return translated
+    runs = list(_STYLE_RUN.finditer(translated))
+    fill_at = {index: page for index, _title, page in entries}
+    rebuilt: list[str] = []
+    cursor = 0
+    for index, match in enumerate(runs):
+        rebuilt.append(translated[cursor : match.start()])
+        title = match.group(2)
+        if index in fill_at and "．．．" not in title and not _DOTTED_LEADERS.search(title):
+            width = _em_width(title) + _em_width(fill_at[index])
+            dots = max(3, min(48, round((40.0 - width) / 0.82)))
+            title = title.rstrip() + " " + "．" * dots + " "
+        rebuilt.append(match.group(1) + title + match.group(3))
         cursor = match.end()
     rebuilt.append(translated[cursor:])
     return "".join(rebuilt)
