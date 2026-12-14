@@ -16,7 +16,7 @@ from babeldoc.utils.atomic_integer import AtomicInteger
 from scisvc.content_classification import (
     TITLE_LABELS,
     bibliography_region,
-    bibliography_span,
+    bibliography_spans,
     classify_row,
     has_readable_prose,
 )
@@ -561,8 +561,8 @@ def _repeated_running_headers(document) -> set[str]:
     return {text for text, pages in page_occurrences.items() if len(pages) >= 2}
 
 
-def _bibliography_span(document) -> tuple[int, int | None] | None:
-    """Bibliography page span of the full source document.
+def _bibliography_spans(document) -> list[tuple[int, int | None]]:
+    """Bibliography page spans of the full source document.
 
     Line-level extraction: a small-caps References heading shares
     its block with the first entries, so block text never
@@ -579,7 +579,7 @@ def _bibliography_span(document) -> tuple[int, int | None] | None:
                     lines.append(
                         (page_number + 1, text, max(span["size"] for span in line["spans"]))
                     )
-    return bibliography_span(lines)
+    return bibliography_spans(lines)
 
 
 def _title_fragment_context(rows: list[dict]) -> tuple[list[dict], set[int]]:

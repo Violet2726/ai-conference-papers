@@ -43,7 +43,8 @@ from scisvc.content_classification import (
     _retention_evidence,
     _should_translate,
     bibliography_region,
-    bibliography_span,
+    bibliography_selection_state,
+    bibliography_spans,
     classify_row,
     is_author_line,
     is_code_fragment,
@@ -3345,7 +3346,7 @@ def test_coverage_gate_rejects_untranslated_appendix_after_mislabelled_heading(t
     assert error == "TRANSLATION_COVERAGE_FAILED"
 
 
-def test_bibliography_span_from_document_lines():
+def test_bibliography_spans_from_document_lines():
     lines = [
         (1, "Attention Is All You Need", 17.0),
         (9, "We conclude the paper here.", 10.0),
@@ -3355,9 +3356,30 @@ def test_bibliography_span_from_document_lines():
         (12, "A PPENDIX", 12.0),
         (12, "We report further results.", 10.0),
     ]
-    assert bibliography_span(lines) == (9, 12)
-    assert bibliography_span(lines[:4]) == (9, None)
-    assert bibliography_span(lines[:2]) is None
+    assert bibliography_spans(lines) == [(9, 12)]
+    assert bibliography_spans(lines[:4]) == [(9, None)]
+    assert bibliography_spans(lines[:2]) == []
+    # A merged supplement carries its own References after the
+    # appendix: the second bibliography is a second span, and a
+    # selection starting inside it carries the region state just
+    # like the first -- while appendix prose between the spans
+    # carries nothing.
+    supplement = lines + [
+        (14, "A.1 Additional Results", 12.0),
+        (15, "REFERENCES", 12.0),
+        (16, "Doe, J. Another paper title. 2021.", 9.0),
+    ]
+    spans = bibliography_spans(supplement)
+    assert spans == [(9, 12), (15, None)]
+    assert bibliography_selection_state(spans, 16, 16) == (True, True)
+    assert bibliography_selection_state(spans, 13, 14) == (False, False)
+    assert bibliography_selection_state(spans, 10, 11) == (True, True)
+    # Crossing the closing heading keeps the carry, not the
+    # bibliography-only routing fact; starting on a heading page
+    # needs no carry at all.
+    assert bibliography_selection_state(spans, 10, 13) == (True, False)
+    assert bibliography_selection_state(spans, 9, 10) == (False, False)
+    assert bibliography_selection_state(spans, 15, 16) == (False, False)
 
 
 def test_batch_bibliography_rows_are_retained_not_sent(monkeypatch):

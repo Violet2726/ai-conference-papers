@@ -16,8 +16,8 @@ a References heading, ending at the next section heading -- and
 ``bibliography_region`` derives it from ordered rows: one batch's
 rows for routing, the tracking record's rows for the coverage gate,
 with ``initial_inside`` carrying the state into a page selection
-that starts inside the bibliography (``bibliography_span`` finds
-that span in the full document before translation). Region
+that starts inside the bibliography (``bibliography_spans`` finds
+those spans in the full document before translation). Region
 membership is independent retention evidence: a reference fragment
 whose text shape no pattern recognizes is still accounted for, and
 retained rows fed to the final-PDF check cover the whole region
@@ -1385,31 +1385,58 @@ def bibliography_region(
     return region
 
 
-def bibliography_span(
+def bibliography_spans(
     lines: Sequence[tuple[int, str, float]],
-) -> tuple[int, int | None] | None:
-    """Bibliography page span from full-document text lines.
+) -> list[tuple[int, int | None]]:
+    """Bibliography page spans from full-document text lines.
 
     ``lines`` are (page, text, font_size) in document order, as
-    extracted before translation. Returns (heading_page,
-    closing_page) with closing_page None when no later section
-    heading closes the span, or None when no References heading
-    exists. This is the worker's evidence for a page selection
-    that starts inside the bibliography: the heading itself is
-    outside the selection, so neither routing nor the coverage
-    gate can derive the region from the selected rows alone.
-    A closing heading must sit at a font size comparable to the
-    References heading, which keeps reference-entry lines that
-    merely begin with a section word from closing the span.
+    extracted before translation. Returns one (heading_page,
+    closing_page) per bibliography -- a merged supplement often
+    carries its own References after the appendix, and
+    ``bibliography_region`` already reopens there, so the span
+    evidence must too. closing_page is None when no later section
+    heading closes the span. This is the worker's evidence for a
+    page selection that starts inside a bibliography: the heading
+    itself is outside the selection, so neither routing nor the
+    coverage gate can derive the region from the selected rows
+    alone. A closing heading must sit at a font size comparable
+    to the References heading, which keeps reference-entry lines
+    that merely begin with a section word from closing the span.
+    A second References heading closes the previous span at its
+    own page and opens the next.
     """
+    spans: list[tuple[int, int | None]] = []
     opened: tuple[int, float] | None = None
     for page, text, size in lines:
-        if opened is None:
-            if is_bibliography_heading(text):
-                opened = (page, size)
+        if is_bibliography_heading(text):
+            if opened is not None:
+                spans.append((opened[0], page))
+            opened = (page, size)
             continue
-        if size >= opened[1] - 1.0 and is_section_heading_row(text):
-            return opened[0], page
-    if opened is None:
-        return None
-    return opened[0], None
+        if opened is not None and size >= opened[1] - 1.0 and is_section_heading_row(text):
+            spans.append((opened[0], page))
+            opened = None
+    if opened is not None:
+        spans.append((opened[0], None))
+    return spans
+
+
+def bibliography_selection_state(
+    spans: Sequence[tuple[int, int | None]], start_page: int, end_page: int
+) -> tuple[bool, bool]:
+    """(initial_inside, only_selection) for a page selection.
+
+    ``initial_inside`` carries the region state into a selection
+    starting past a References heading; starting on the heading
+    page itself needs no carry -- the heading row is in the
+    selection and opens the region there. ``only_selection`` is
+    the stronger routing fact: the whole selection lies inside
+    one span, before any closing section heading page, so every
+    non-heading row is a reference row. A selection crossing a
+    closing heading keeps the carry but not the routing fact.
+    """
+    for heading_page, closing_page in spans:
+        if start_page > heading_page and (closing_page is None or start_page < closing_page):
+            return True, closing_page is None or end_page < closing_page
+    return False, False
