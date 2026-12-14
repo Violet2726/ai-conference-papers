@@ -89,10 +89,13 @@ export function usageText(usage) {
   return value + "。";
 }
 
-export function providerSettings(capabilities) {
-  const key = $("#provider-key").value;
-  const baseURL = $("#provider-url").value.trim();
-  const model = $("#provider-model").value.trim();
+// Pure validation of the provider form values: the workbench reads
+// the DOM fields and passes raw strings in, so this stays
+// node-testable and the service client needs no DOM globals.
+export function providerSettings(capabilities, fields) {
+  const key = fields.apiKey;
+  const baseURL = fields.baseUrl.trim();
+  const model = fields.model.trim();
   if (!key) throw new Error("请输入模型 API Key；本地模型也请填写服务接受的密钥值。");
   if (!baseURL || !model) throw new Error("请填写模型服务地址和模型名称。");
   let parsed;
@@ -101,8 +104,8 @@ export function providerSettings(capabilities) {
   if (!["http:", "https:"].includes(parsed.protocol) || parsed.username || parsed.password || parsed.search || parsed.hash) {
     throw new Error("模型服务地址必须使用 HTTP 或 HTTPS，且不能在 URL 中放凭据、查询参数或密钥。");
   }
-  const number = (selector, label, { optional = false, min = 1, max } = {}) => {
-    const text = $(selector).value.trim();
+  const number = (field, label, { optional = false, min = 1, max } = {}) => {
+    const text = String(fields[field] ?? "").trim();
     if (!text && optional) return null;
     const value = Number(text);
     if (!Number.isFinite(value) || value < min || value > max) throw new Error(`${label} 超出允许范围。`);
@@ -113,24 +116,24 @@ export function providerSettings(capabilities) {
     base_url: baseURL,
     api_key: key,
     model,
-    timeout_seconds: number("#provider-timeout", "单次请求超时", { min: 5, max: 300 }),
-    max_model_requests: number("#provider-max-requests", "单任务请求上限", { min: 1, max: 10000 }),
-    max_requests_per_minute: number("#provider-rpm", "每分钟请求数", { min: 1, max: 6000 }),
-    max_tokens_per_minute: number("#provider-tpm", "每分钟 Token 上限", { optional: true, min: 128, max: 10000000 }),
-    max_parallel_requests: number("#provider-parallel", "并发请求数", { min: 1, max: 16 }),
-    max_prompt_tokens: number("#provider-max-prompt", "输入 Token 上限", { min: 128, max: 5000000 }),
-    max_completion_tokens: number("#provider-max-completion", "输出 Token 上限", { min: 128, max: 1000000 }),
-    max_output_tokens_per_request: number("#provider-max-output", "单次输出 Token 上限", { min: 128, max: 16384 }),
+    timeout_seconds: number("timeout", "单次请求超时", { min: 5, max: 300 }),
+    max_model_requests: number("maxRequests", "单任务请求上限", { min: 1, max: 10000 }),
+    max_requests_per_minute: number("rpm", "每分钟请求数", { min: 1, max: 6000 }),
+    max_tokens_per_minute: number("tpm", "每分钟 Token 上限", { optional: true, min: 128, max: 10000000 }),
+    max_parallel_requests: number("parallel", "并发请求数", { min: 1, max: 16 }),
+    max_prompt_tokens: number("maxPrompt", "输入 Token 上限", { min: 128, max: 5000000 }),
+    max_completion_tokens: number("maxCompletion", "输出 Token 上限", { min: 128, max: 1000000 }),
+    max_output_tokens_per_request: number("maxOutput", "单次输出 Token 上限", { min: 128, max: 16384 }),
   };
   // Declared protocol capability, never inferred from the model name.
   // Sent only when Services advertises the declaration, since a service
   // without it rejects unknown provider fields.
   if (capabilities?.translations?.reasoning_effort_declaration === true) {
-    provider.supports_reasoning_effort = $("#provider-reasoning").checked;
+    provider.supports_reasoning_effort = fields.reasoning;
   }
-  const inputPrice = number("#provider-input-price", "输入 Token 价格", { optional: true, min: 0, max: 100000 });
-  const outputPrice = number("#provider-output-price", "输出 Token 价格", { optional: true, min: 0, max: 100000 });
-  const maxCost = number("#provider-max-cost", "最高估算费用", { optional: true, min: 0.000001, max: 10000 });
+  const inputPrice = number("inputPrice", "输入 Token 价格", { optional: true, min: 0, max: 100000 });
+  const outputPrice = number("outputPrice", "输出 Token 价格", { optional: true, min: 0, max: 100000 });
+  const maxCost = number("maxCost", "最高估算费用", { optional: true, min: 0.000001, max: 10000 });
   if (inputPrice != null) provider.input_usd_per_million_tokens = inputPrice;
   if (outputPrice != null) provider.output_usd_per_million_tokens = outputPrice;
   if (maxCost != null) {
