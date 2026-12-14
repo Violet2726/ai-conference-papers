@@ -1058,6 +1058,11 @@ def check_paper_notes(browser, url):
     card = page.locator(f"#results .card[data-id='{ids[0]}']")
     expect(card.locator(".note-mark")).to_have_text("笔记")
     assert "错误一致性" in card.locator(".card-note").inner_text()
+    # The card paints optimistically. Wait for the separate, locked
+    # storage write before inspecting the committed record.
+    page.wait_for_function(
+        "(id) => JSON.parse(localStorage.getItem('acp-notes-v1') || '{}')[id]?.text",
+        arg=ids[0])
     stored = page.evaluate("() => JSON.parse(localStorage.getItem('acp-notes-v1'))")
     assert stored[ids[0]]["text"] == "与错误一致性相关，weak eval", stored
     # Note text is not ordinary-search input: a word that exists only
