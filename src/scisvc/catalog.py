@@ -2,6 +2,7 @@ import asyncio
 import hashlib
 import json
 from collections import OrderedDict
+from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import urljoin
 
@@ -44,29 +45,13 @@ class PaperCatalog:
             )
         return f"https://raw.githubusercontent.com/Violet2726/ai-conference-papers/{self.settings.paper_snapshot_ref}/data/"
 
-    async def _get_bytes(self, client: httpx.AsyncClient, url: str, limit: int) -> bytes:
+    @asynccontextmanager
+    async def _stream(self, client: httpx.AsyncClient, url: str):
         try:
             if self.transport is None:
                 await validate_download_destination(url)
             async with client.stream("GET", url) as response:
-                if response.status_code != 200:
-                    raise ServiceError(
-                        "PAPER_SOURCE_UNAVAILABLE",
-                        "The configured paper snapshot or PDF could not be retrieved.",
-                        502,
-                    )
-                chunks = bytearray()
-                async for chunk in response.aiter_bytes():
-                    chunks.extend(chunk)
-                    if len(chunks) > limit:
-                        raise ServiceError(
-                            "PAPER_SOURCE_TOO_LARGE",
-                            "The paper source exceeds the configured download limit.",
-                            413,
-                        )
-                return bytes(chunks)
-        except ServiceError:
-            raise
+                yield response
         except httpx.TimeoutException:
             raise ServiceError(
                 "PAPER_SOURCE_TIMEOUT", "The paper source request timed out.", 504
@@ -75,6 +60,25 @@ class PaperCatalog:
             raise ServiceError(
                 "PAPER_SOURCE_UNAVAILABLE", "The paper source could not be reached.", 502
             ) from None
+
+    async def _get_bytes(self, client: httpx.AsyncClient, url: str, limit: int) -> bytes:
+        async with self._stream(client, url) as response:
+            if response.status_code != 200:
+                raise ServiceError(
+                    "PAPER_SOURCE_UNAVAILABLE",
+                    "The configured paper snapshot or PDF could not be retrieved.",
+                    502,
+                )
+            chunks = bytearray()
+            async for chunk in response.aiter_bytes():
+                chunks.extend(chunk)
+                if len(chunks) > limit:
+                    raise ServiceError(
+                        "PAPER_SOURCE_TOO_LARGE",
+                        "The paper source exceeds the configured download limit.",
+                        413,
+                    )
+            return bytes(chunks)
 
     async def _load_manifest(self, client: httpx.AsyncClient) -> dict:
         if self._manifest is not None:
@@ -236,9 +240,7 @@ class PaperCatalog:
                 timeout=timeout, follow_redirects=False, trust_env=False, transport=self.transport
             ) as client:
                 for _ in range(4):
-                    if self.transport is None:
-                        await validate_download_destination(url)
-                    async with client.stream("GET", url) as response:
+                    async with self._stream(client, url) as response:
                         if response.status_code in {301, 302, 303, 307, 308}:
                             location = response.headers.get("location")
                             if not location:

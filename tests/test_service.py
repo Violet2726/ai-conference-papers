@@ -6033,3 +6033,23 @@ def test_styled_references_are_not_identifiers_or_contents_entries():
     _validate_preserved_numbers(source, translated)
     with pytest.raises(ServiceError):
         _validate_preserved_numbers(source, translated.replace(">9<", ">8<"))
+
+
+@pytest.mark.parametrize(
+    ("failure", "code"),
+    [(httpx.ConnectError, "PAPER_SOURCE_UNAVAILABLE"), (httpx.ReadTimeout, "PAPER_SOURCE_TIMEOUT")],
+)
+def test_pdf_download_transport_errors_are_safe_and_remove_partial_files(tmp_path, failure, code):
+    class Interrupted(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield b"%PDF-1.7"
+            raise failure("private transport detail")
+
+    transport = httpx.MockTransport(lambda _: httpx.Response(200, stream=Interrupted()))
+    catalog = PaperCatalog(Settings(data_dir=tmp_path), transport)
+    destination = tmp_path / "source.pdf"
+    with pytest.raises(ServiceError) as error:
+        asyncio.run(catalog.download({"pdf_url": "https://openreview.net/pdf?id=x"}, destination))
+    assert error.value.code == code
+    assert "private transport detail" not in str(error.value)
+    assert not destination.exists()
