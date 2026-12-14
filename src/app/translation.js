@@ -1,6 +1,7 @@
 import { $, announce, fmt, openDialog } from "./ui.js";
 import { cleanLatex, escapeHTML, safeHref } from "../paper-format.js";
 import { createSummaryCache } from "./summary-cache.js";
+import { createPendingStore } from "./pending-submission.js";
 import {
   ApiError, NetworkFailure, delay, isLiveTask, providerSettings,
   requestJSON, serviceErrorText, serviceOrigin, stageLabel, taskLabel,
@@ -88,20 +89,10 @@ export function createTranslation({ store } = {}) {
   }
   let pendingSubmission = null;
   let submissionInFlight = false;
+  const pendingStore = createPendingStore({ store });
 
-  // An unconfirmed submission is a paid-task identity, not tab state:
-  // if the tab closes, reloads, or a second tab opens while the result
-  // is unknown, minting a fresh idempotency key would create (and pay
-  // for) a duplicate task. The submission is therefore persisted before
-  // any network call and adopted by whichever tab connects next; the
-  // server's idempotency contract makes retrying the same key safe.
-  // The provider API key and the File itself never persist: the key is
-  // re-entered on retry, and an upload source retries from its retained
-  // upload_id or a fingerprint-checked reselection of the same file.
-  function pendingNeedsFile(value) {
-    return Boolean(value) && value.sourceType === "upload" && !value.file && !value.uploadId;
-  }
-
+  // The stored record lives in pending-submission.js; this closure
+  // owns the live submission and its form state.
   function syncPendingUI() {
     $("#translation-submit").textContent = pendingSubmission
       ? "重试同一任务提交"
@@ -109,102 +100,7 @@ export function createTranslation({ store } = {}) {
     $("#translation-pending-abandon").hidden = !pendingSubmission;
     $("#translation-file").disabled = !pdfAvailable()
       || !$("#translation-source-upload").checked
-      || (Boolean(pendingSubmission) && !pendingNeedsFile(pendingSubmission));
-  }
-
-  function readStoredPending() {
-    const raw = store?.get(store.keys.translationPending);
-    if (!raw) return null;
-    try {
-      const value = JSON.parse(raw);
-      const text = (field) => typeof field === "string" ? field : "";
-      if (value?.version !== 1 || !text(value.idempotency_key) ||
-          !["paper", "upload"].includes(value.sourceType) ||
-          !text(value.serviceBase) || !text(value.serviceClientId) ||
-          !value.provider || typeof value.provider !== "object" ||
-          !Array.isArray(value.outputs) || !value.outputs.length) return null;
-      const provider = { ...value.provider };
-      delete provider.api_key;
-      return {
-        idempotency_key: value.idempotency_key,
-        sourceType: value.sourceType,
-        paper: value.paper && typeof value.paper.id === "string" ? value.paper : null,
-        serviceBase: value.serviceBase,
-        serviceClientId: value.serviceClientId,
-        uploadId: text(value.uploadId),
-        uploadRequestFingerprint: text(value.uploadRequestFingerprint),
-        uploadIdempotencyKey: text(value.uploadIdempotencyKey),
-        fileName: text(value.fileName),
-        outputs: value.outputs.filter((output) => ["bilingual", "monolingual"].includes(output)),
-        startPage: Number.isInteger(value.startPage) ? value.startPage : null,
-        endPage: Number.isInteger(value.endPage) ? value.endPage : null,
-        provider,
-        created_at: text(value.created_at),
-      };
-    } catch {
-      return null;
-    }
-  }
-
-  // Returns { persisted } or { conflict } with the other tab's record.
-  // The claim is atomic: the existing record is re-read inside the
-  // cross-tab lock, so two tabs submitting at once cannot each persist
-  // (and then pay for) their own identity — the second adopts the
-  // first. A failed write (quota, private mode) is reported, never
-  // silently proceeded past: without the persisted identity a reload
-  // would mint a duplicate paid task.
-  async function persistPendingSubmission() {
-    if (!store || !pendingSubmission) return { persisted: false };
-    const value = pendingSubmission;
-    const provider = { ...value.provider };
-    delete provider.api_key;
-    const record = {
-      version: 1,
-      idempotency_key: value.idempotency_key,
-      sourceType: value.sourceType,
-      paper: value.paper ? {
-        id: value.paper.id,
-        title: value.paper.title || "",
-        venue: value.paper.venue || "",
-        year: value.paper.year ?? null,
-        pdf_url: value.paper.pdf_url || "",
-      } : null,
-      serviceBase: value.serviceBase,
-      serviceClientId: value.serviceClientId,
-      uploadId: value.uploadId || "",
-      uploadRequestFingerprint: value.uploadRequestFingerprint || "",
-      uploadIdempotencyKey: value.uploadIdempotencyKey || "",
-      fileName: value.file?.name || value.fileName || "",
-      outputs: value.outputs,
-      startPage: value.startPage,
-      endPage: value.endPage,
-      provider,
-      created_at: value.created_at || new Date().toISOString(),
-    };
-    return store.lock(store.keys.translationPending, () => {
-      if (!store.isTemporary(store.keys.translationPending)) {
-        store.forget(store.keys.translationPending);
-      }
-      const existing = readStoredPending();
-      if (existing && existing.idempotency_key !== value.idempotency_key) {
-        return { persisted: false, conflict: existing };
-      }
-      return { persisted: store.set(store.keys.translationPending, JSON.stringify(record)) };
-    });
-  }
-
-  // Clear only our own record: another tab may already have replaced it
-  // with its own unconfirmed submission.
-  async function clearStoredPending(idempotencyKey) {
-    if (!store) return;
-    await store.lock(store.keys.translationPending, () => {
-      if (!store.isTemporary(store.keys.translationPending)) {
-        store.forget(store.keys.translationPending);
-      }
-      if (readStoredPending()?.idempotency_key === idempotencyKey) {
-        store.set(store.keys.translationPending, "");
-      }
-    });
+      || (Boolean(pendingSubmission) && !pendingStore.needsFile(pendingSubmission));
   }
 
   function adoptStoredPending(record) {
@@ -221,14 +117,6 @@ export function createTranslation({ store } = {}) {
     $("#translation-source-upload").checked = !paperSourceWanted;
     syncPendingUI();
     return pendingSubmission;
-  }
-
-  function pendingDescription(value) {
-    const source = value.sourceType === "paper"
-      ? `论文「${cleanLatex(value.paper?.title || value.paper?.id || "")}」`
-      : `上传文件「${value.fileName || "PDF"}」`;
-    const range = value.startPage != null ? `第 ${value.startPage}–${value.endPage} 页` : "全文";
-    return `${source}（${range}）`;
   }
 
   const summaryCache = createSummaryCache({ store, usageText });
@@ -291,7 +179,7 @@ export function createTranslation({ store } = {}) {
       // in flight in this tab owns its outcome and is left alone.
       if (store.isTemporary(event.key) || submissionInFlight) return;
       store.forget(store.keys.translationPending);
-      const record = readStoredPending();
+      const record = pendingStore.read();
       if (!record) {
         if (pendingSubmission) {
           pendingSubmission = null;
@@ -302,7 +190,7 @@ export function createTranslation({ store } = {}) {
       } else if (record.idempotency_key !== pendingSubmission?.idempotency_key) {
         adoptStoredPending(record);
         status($("#translation-submit-status"),
-          `另一标签页有一项未确认提交：${pendingDescription(record)}。重试将沿用同一请求标识，不会重复创建任务。`,
+          `另一标签页有一项未确认提交：${pendingStore.description(record)}。重试将沿用同一请求标识，不会重复创建任务。`,
           "error");
       }
       return;
@@ -742,7 +630,7 @@ export function createTranslation({ store } = {}) {
         if (!store?.isTemporary(store.keys.translationPending)) {
           store?.forget(store.keys.translationPending);
         }
-        const record = readStoredPending();
+        const record = pendingStore.read();
         if (record) adoptStoredPending(record);
       }
       if (pendingSubmission && (
@@ -751,7 +639,7 @@ export function createTranslation({ store } = {}) {
         taskError("有一项未确认任务属于原 Services 身份。请连接原地址和客户端令牌；当前任务不会发送到其他身份。");
       } else if (pendingSubmission?.needsProviderKey) {
         status($("#translation-submit-status"),
-          `已恢复未确认提交：${pendingDescription(pendingSubmission)}。重新输入模型 API Key 后重试同一任务，不会重复创建。${pendingNeedsFile(pendingSubmission) ? `请重新选择同一文件「${pendingSubmission.fileName || "PDF"}」。` : ""}`,
+          `已恢复未确认提交：${pendingStore.description(pendingSubmission)}。重新输入模型 API Key 后重试同一任务，不会重复创建。${pendingStore.needsFile(pendingSubmission) ? `请重新选择同一文件「${pendingSubmission.fileName || "PDF"}」。` : ""}`,
           "error");
       }
       syncPendingUI();
@@ -1051,7 +939,7 @@ export function createTranslation({ store } = {}) {
       value.provider.api_key = key;
       value.needsProviderKey = false;
     }
-    if (pendingNeedsFile(value)) {
+    if (pendingStore.needsFile(value)) {
       // Restored after a reload or in another tab: the File cannot
       // persist, so the same file is reselected and fingerprint-checked
       // before it can stand in for the original submission.
@@ -1085,10 +973,10 @@ export function createTranslation({ store } = {}) {
     // write failed and was retried after storage recovered, and the
     // frozen upload identity above). Another tab's claim wins; a
     // failed write stops the submission.
-    const claim = await persistPendingSubmission();
+    const claim = await pendingStore.persist(value);
     if (claim.conflict) {
       adoptStoredPending(claim.conflict);
-      taskError(`另一标签页已有一项未确认提交：${pendingDescription(claim.conflict)}。请重试同一任务，或放弃后再提交新任务。`);
+      taskError(`另一标签页已有一项未确认提交：${pendingStore.description(claim.conflict)}。请重试同一任务，或放弃后再提交新任务。`);
       return;
     }
     if (!claim.persisted) {
@@ -1117,7 +1005,7 @@ export function createTranslation({ store } = {}) {
           // Persist the retained upload identity before the task POST:
           // a reload after this point retries from the upload, without
           // needing the file reselected.
-          await persistPendingSubmission();
+          await pendingStore.persist(value);
         }
         if (!isCurrentConnection(connection)) return;
         if (!value.uploadId) throw new Error("请选择要上传的 PDF。");
@@ -1148,7 +1036,7 @@ export function createTranslation({ store } = {}) {
       });
       if (!isCurrentConnection(connection)) return;
       if (pendingSubmission === value) pendingSubmission = null;
-      await clearStoredPending(value.idempotency_key);
+      await pendingStore.clear(value.idempotency_key);
       storeTask(task, connection);
       status(
         indicator,
@@ -1175,7 +1063,7 @@ export function createTranslation({ store } = {}) {
         value.uploadId = "";
         value.uploadIdempotencyKey = "";
         invalidateUploadCache();
-        await persistPendingSubmission();
+        await pendingStore.persist(value);
         taskError(`已上传的 PDF 已失效。请重新选择同一文件「${value.fileName || "PDF"}」，再重试同一任务提交。`);
         status(indicator, "提交结果仍未确认，可重试同一任务。", "error");
         return;
@@ -1190,7 +1078,7 @@ export function createTranslation({ store } = {}) {
         value.uploadRequestFingerprint = "";
         value.uploadIdempotencyKey = "";
         invalidateUploadCache();
-        await persistPendingSubmission();
+        await pendingStore.persist(value);
         status(indicator, "已上传的 PDF 已失效，正在重新上传并提交…");
         await submitPending();
         return;
@@ -1199,7 +1087,7 @@ export function createTranslation({ store } = {}) {
       const isKnownResponse = error instanceof ApiError && !uploadInProgress;
       if (isKnownResponse && pendingSubmission === value) {
         pendingSubmission = null;
-        await clearStoredPending(value.idempotency_key);
+        await pendingStore.clear(value.idempotency_key);
       }
       const message = uploadInProgress
         ? "PDF 上传仍在服务端接收中；重试会沿用同一上传标识。"
@@ -1234,10 +1122,10 @@ export function createTranslation({ store } = {}) {
       if (!store?.isTemporary(store.keys.translationPending)) {
         store?.forget(store.keys.translationPending);
       }
-      const record = readStoredPending();
+      const record = pendingStore.read();
       if (record) {
         adoptStoredPending(record);
-        taskError(`已有一项未确认提交：${pendingDescription(record)}。请重试同一任务，或放弃后再提交新任务。`);
+        taskError(`已有一项未确认提交：${pendingStore.description(record)}。请重试同一任务，或放弃后再提交新任务。`);
         return;
       }
       try {
@@ -1257,10 +1145,10 @@ export function createTranslation({ store } = {}) {
       // tab claimed the slot first, adopt theirs; if the write failed,
       // do not submit at all — an unpersisted identity cannot be
       // recovered after a reload and would duplicate the paid task.
-      const claim = await persistPendingSubmission();
+      const claim = await pendingStore.persist(pendingSubmission);
       if (claim.conflict) {
         adoptStoredPending(claim.conflict);
-        taskError(`另一标签页已有一项未确认提交：${pendingDescription(claim.conflict)}。请重试同一任务，或放弃后再提交新任务。`);
+        taskError(`另一标签页已有一项未确认提交：${pendingStore.description(claim.conflict)}。请重试同一任务，或放弃后再提交新任务。`);
         return;
       }
       if (!claim.persisted) {
@@ -1440,7 +1328,7 @@ export function createTranslation({ store } = {}) {
     if (!pendingSubmission || submissionInFlight) return;
     const value = pendingSubmission;
     pendingSubmission = null;
-    await clearStoredPending(value.idempotency_key);
+    await pendingStore.clear(value.idempotency_key);
     syncPendingUI();
     taskError("");
     status($("#translation-submit-status"),
@@ -1520,7 +1408,7 @@ export function createTranslation({ store } = {}) {
 
   // Adopt an unconfirmed submission left by a previous session or
   // another tab before any surface can offer a fresh submission.
-  const storedPending = readStoredPending();
+  const storedPending = pendingStore.read();
   if (storedPending) adoptStoredPending(storedPending);
   else syncPendingUI();
 
