@@ -685,6 +685,66 @@ def test_author_name_mislabeled_as_title_has_retention_evidence():
     assert contexts == []
     assert required_ids == set()
     assert _should_translate(heading, "title")
+    # Author list glued to a non-English affiliation in one row
+    # (real104 GAN first page): the affiliation's lowercase words
+    # tripped the prose gate, so the institution was translated
+    # with accent fragments while the names were kept. Accented
+    # letters arrive hidden in stacked markers, splitting the
+    # affiliation words into single-letter fragments.
+    gan_row = (
+        "Ian J. Goodfellow, Jean Pouget-Abadie⟪SVCwaqwhicwrxnf⟫, "
+        "Mehdi Mirza, Bing Xu, David Warde-Farley, "
+        "Sherjil Ozair⟪SVCbjrpcxbyoras⟫, Aaron Courville, "
+        "Yoshua Bengio⟪SVCylixwhhkljej⟫⟪SVCd3ffde8e66d715c1-0000⟫"
+        "D⟪SVCd3ffde8e66d715c1-0001⟫⟪SVCnaxwuopxvwyv⟫"
+        "⟪SVCd3ffde8e66d715c1-0002⟫epartement d’informatique et de "
+        "recherche op⟪SVCd3ffde8e66d715c1-0003⟫⟪SVCnetcrdbnqhxw⟫"
+        "⟪SVCd3ffde8e66d715c1-0004⟫erationnelle "
+        "Universit⟪SVCd3ffde8e66d715c1-0005⟫⟪SVCoaydbwrspwbe⟫"
+        "⟪SVCd3ffde8e66d715c1-0006⟫e de Montr⟪SVCd3ffde8e66d715c1-0007⟫"
+        "⟪SVCbjcavkaestkm⟫⟪SVCd3ffde8e66d715c1-0008⟫eal "
+        "Montr⟪SVCd3ffde8e66d715c1-0009⟫⟪SVCzarsdgoxctdn⟫"
+        "⟪SVCd3ffde8e66d715c1-0010⟫eal, ⟪SVCd3ffde8e66d715c1-0011⟫ "
+        "⟪SVCd3ffde8e66d715c1-0012⟫ ⟪SVCd3ffde8e66d715c1-0013⟫7"
+        "⟪SVCd3ffde8e66d715c1-0014⟫"
+    )
+    assert _retention_evidence(gan_row, "plain text") == "affiliation"
+    assert not _should_translate(gan_row, "plain text")
+    # Output inspection classifies the flattened PDF text instead,
+    # where the accented letters are present rather than hidden in
+    # markers; both serializations must reach the same evidence or
+    # the gate rejects the echo the routing accepted (real105).
+    assert (
+        _retention_evidence(
+            "Ian J. Goodfellow, Jean Pouget-Abadie∗, Mehdi Mirza, Bing Xu, "
+            "David Warde-Farley, Sherjil Ozair†, Aaron Courville, "
+            "Yoshua Bengio‡ D ́epartement d’informatique et de recherche "
+            "op ́erationnelle Universit ́e de Montr ́eal Montr ́eal, "
+            "QC H3C 3J7",
+            "plain text",
+        )
+        == "affiliation"
+    )
+    # A single author with the same affiliation shape.
+    assert (
+        _retention_evidence(
+            "Yoshua Bengio Departement d'informatique et de recherche "
+            "operationnelle Universite de Montreal",
+            "plain text",
+        )
+        == "affiliation"
+    )
+    # Sentence prose sharing a row with an affiliation stays
+    # translatable: contribution footnotes and body sentences carry
+    # English sentence apparatus the noun phrase never does.
+    assert not _retention_evidence(
+        "Jean Pouget-Abadie is visiting Universite de Montreal from Ecole Polytechnique.",
+        "abandon",
+    )
+    assert not _retention_evidence(
+        "John Smith, Mary Lee, Department of Statistics, show that the method improves accuracy",
+        "plain text",
+    )
     # Venue footers are bibliographic metadata with retention evidence.
     assert (
         _retention_evidence(

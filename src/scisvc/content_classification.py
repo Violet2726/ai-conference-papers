@@ -22,6 +22,7 @@ only the rows a pattern happened to match.
 """
 
 import re
+import unicodedata
 from collections.abc import Sequence
 from dataclasses import dataclass
 
@@ -57,8 +58,10 @@ def plain_text(text: str) -> str:
     # fragment is an accented letter) split one name into two
     # tokens; rejoin letter-flanked markers before stripping the
     # rest, which hide whole values and keep their word boundary.
+    # Markers stack when style and formula placeholders coincide
+    # ("D⟪SVC…⟫⟪SVC…⟫epartement"), so a whole run rejoins.
     plain = re.sub(
-        r"(?<=[^\W\d_])⟪SVC(?:[0-9a-f]+-\d{4}|[a-z]{12})⟫(?=[a-zà-ÿ])",
+        r"(?<=[^\W\d_])(?:⟪SVC(?:[0-9a-f]+-\d{4}|[a-z]{12})⟫)+(?=[a-zà-ÿ])",
         "",
         text,
     )
@@ -140,10 +143,154 @@ _ORGANIZATION_WORDS = frozenset(
         "faculty",
         "hospital",
         "academy",
+        # Affiliations keep their source language; accented letters
+        # arrive hidden in markers, so these are the stripped forms
+        # ("Université" -> "Universite", "Département" ->
+        # "Departement") alongside the unaccented spellings.
+        "universite",
+        "departement",
+        "institut",
+        "ecole",
+        "laboratoire",
+        "faculte",
+        "universidad",
+        "departamento",
+        "instituto",
+        "universitat",
     }
 )
+
+
+def _fold_word(word: str) -> str:
+    """Casefold with diacritics stripped, for vocabulary matching.
+
+    The same affiliation row reaches classification in two forms:
+    the structured model row, where accented letters hide in markers
+    ("Departement", "Universite"), and the flattened PDF text the
+    output inspection reads, where they are present ("Département",
+    "Université"). Vocabulary checks must answer the same for both.
+    """
+    decomposed = unicodedata.normalize("NFKD", word.casefold())
+    return "".join(char for char in decomposed if not unicodedata.combining(char))
+
+
 _EMAIL_LIKE = re.compile(r"(?:\{[^}]*\}|[\w.+-]+(?:\s*,\s*[\w.+-]+)+)\s*@[\w.-]+")
 _SINGLE_EMAIL = re.compile(r"\b[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}\b")
+
+
+# English sentence apparatus: a row carrying any of these is prose,
+# however bibliographic its other words look. Affiliation noun phrases
+# ("Department of Computer Science", "Departement d'informatique et
+# de recherche operationnelle, Universite de Montreal") contain none.
+_PROSE_MARKERS = frozenset(
+    {
+        "is",
+        "are",
+        "was",
+        "were",
+        "be",
+        "been",
+        "being",
+        "has",
+        "have",
+        "had",
+        "can",
+        "could",
+        "will",
+        "would",
+        "we",
+        "our",
+        "this",
+        "that",
+        "these",
+        "those",
+        "with",
+        "from",
+        "using",
+        "based",
+        "show",
+        "shows",
+        "shown",
+        "propose",
+        "proposes",
+        "present",
+        "presents",
+        "improve",
+        "improves",
+        "achieve",
+        "achieves",
+    }
+)
+
+
+def _is_author_affiliation_row(plain: str) -> bool:
+    """Author list glued to its affiliation in one extracted row.
+
+    First pages often extract as a single row: comma-joined names,
+    then the affiliation noun phrase with no separator. When the
+    affiliation is not English, its lowercase words trip the prose
+    gate below and the row is forced through translation, which
+    renders the institution in Chinese with accent fragments while
+    keeping the names -- the opposite of the retention policy for
+    author and affiliation rows. The conjunction is what carries
+    the evidence: name-shaped segments before the first organization
+    word, no sentence punctuation, and no English sentence apparatus
+    anywhere in the row. A contribution footnote ("X is visiting
+    Universite de Montreal from Ecole Polytechnique.") carries the
+    apparatus and stays translatable, as does a concept list
+    ("Precision, Recall, and Accuracy, Department of ..."), whose
+    segments are single tokens rather than names.
+    """
+    if len(plain) > 400:
+        return False
+    # The flattened PDF text spells accents as combining marks after
+    # a space ("D ́epartement", "Universit ́e") and glues affiliation
+    # symbols to names ("Pouget-Abadie∗"); strip both so this form
+    # and the marker form reach the same words.
+    plain = unicodedata.normalize("NFKD", plain)
+    plain = "".join(char for char in plain if not unicodedata.combining(char))
+    plain = re.sub(r"[∗*†‡§¶]", " ", plain)
+    plain = re.sub(r"\s+", " ", plain).strip()
+    # Accented letters hidden in markers split affiliation words
+    # into a single-letter fragment and the rest ("D epartement",
+    # "Universit e de Montr eal"); squash those fragments back for
+    # this check only, so prose word counts elsewhere are untouched.
+    plain = re.sub(r"\b([A-ZÀ-Þ]) (?=[a-zà-ÿ]{2,})", r"\1", plain)
+    plain = re.sub(r"(?<=[^\W\d_]{2}) ([a-zà-ÿ])(?=[\s,]|$)", r"\1", plain)
+    if re.search(r"[.!?;:]", re.sub(r"\b[A-Z]\.", "", plain)):
+        return False
+    words = list(re.finditer(r"[^\W\d_]+", plain, flags=re.UNICODE))
+    folded = [_fold_word(match.group()) for match in words]
+    if any(word in _PROSE_MARKERS for word in folded):
+        return False
+    org_index = next(
+        (index for index, word in enumerate(folded) if word in _ORGANIZATION_WORDS),
+        None,
+    )
+    if org_index is None or len(words) - org_index > 25:
+        return False
+    prefix = plain[: words[org_index].start()]
+    segments = []
+    for segment in prefix.split(","):
+        segment = re.sub(r"^\s*and\s+", "", segment)
+        # Affiliation superscripts extract as standalone digits or
+        # symbols between names; they are apparatus, not name tokens.
+        segment = " ".join(
+            token for token in segment.split() if not re.fullmatch(r"[\d∗*†‡§¶]+", token)
+        )
+        if segment:
+            segments.append(segment)
+    if not segments or not all(_author_segment_ok(segment) for segment in segments):
+        return False
+    if any(word.casefold() in _HEADING_WORDS for segment in segments for word in segment.split()):
+        return False
+    multi_token = sum(len(segment.split()) >= 2 for segment in segments)
+    if len(segments) >= 2:
+        return multi_token >= 2
+    # One author, then the affiliation: the name is two to four
+    # tokens and the tail is a noun phrase in its own language,
+    # which is exactly the shape the lowercase gate misreads.
+    return multi_token == 1 and len(segments[0].split()) <= 4
 
 
 def _retention_evidence(text: str, layout_label: str = "") -> str | None:
@@ -185,6 +332,8 @@ def _retention_evidence(text: str, layout_label: str = "") -> str | None:
     words = re.findall(r"[^\W\d_]+", plain, flags=re.UNICODE)
     if not words:
         return "no_prose"
+    if _is_author_affiliation_row(plain):
+        return "affiliation"
     lowercase = [word for word in words if word.islower()]
     lowercase_content = [word for word in lowercase if word.casefold() not in _FUNCTION_WORDS]
     # Sentence prose must be translated even when it shares a row with
@@ -197,7 +346,7 @@ def _retention_evidence(text: str, layout_label: str = "") -> str | None:
         return None
     if has_email:
         return "contact"
-    if any(word.casefold() in _ORGANIZATION_WORDS for word in words):
+    if any(_fold_word(word) in _ORGANIZATION_WORDS for word in words):
         return "affiliation"
     if affiliation_markers:
         return "marked_name"
