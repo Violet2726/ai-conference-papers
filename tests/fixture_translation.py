@@ -984,6 +984,10 @@ def check_translation_task_recovery(browser, url):
             requested_page_range={"start": 2, "end": 3},
             error={"code": "TRANSLATION_FAILED", "message": "boom"}),
         "done-task": task("done-task", "succeeded", 100),
+        # Reference-only selection: succeeds with no Chinese and says why.
+        "retained-task": task(
+            "retained-task", "succeeded", 100,
+            quality_flags=["no_translatable_content"]),
         # One output file lost server-side: only the surviving kind is
         # offered for download and the missing kind is named.
         "partial-task": task(
@@ -1114,6 +1118,9 @@ def check_translation_task_recovery(browser, url):
     expect(partial.locator("[data-task-download]")).to_have_count(1)
     expect(partial.locator("[data-task-download][data-kind='bilingual']")).to_have_count(1)
     expect(partial).to_contain_text("中文 PDF 文件已不可用")
+    retained = page.locator("[data-task='retained-task']")
+    expect(retained).to_contain_text("未产生中文译文")
+    expect(retained.locator("[data-task-download]")).to_have_count(1)
 
     # A failed download announces the reason instead of failing silently
     # in the closed dialog's status line.
