@@ -4541,6 +4541,38 @@ def test_reference_continuation_fragments_are_retained():
     assert not _is_bibliographic_reference(heading, "figure_caption")
 
 
+def test_repair_names_added_and_missing_values(monkeypatch):
+    # A candidate that enumerates a list with a "1" the source never
+    # contained, or completes a fragment with an identifier from
+    # memory, failed repair and sentence decomposition identically
+    # because the repair prompt never named the added value. Added
+    # values are the candidate's own text and are named; missing
+    # values are counted without listing what hides behind markers.
+    systems = []
+
+    def completion(messages, *, json_mode=False):
+        systems.append(messages[0]["content"])
+        return json.dumps({"translation": "我们测量该方法的准确率。"}, ensure_ascii=False)
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    try:
+        translator._repair_translation(
+            "We measure the accuracy of the method.",
+            "1. 我们测量该方法的准确率 arXiv:1810.04805。",
+            {},
+            validation_details={
+                "unexpected_numeric_tokens": {"1": 1},
+                "unexpected_identifiers": {"arXiv:1810.04805": 1},
+                "missing_numeric_tokens": {"95": 1},
+            },
+        )
+    finally:
+        translator.client.close()
+    assert "adds values that are not in the source: 1, arXiv:1810.04805" in systems[0]
+    assert "drops 1 value(s)" in systems[0]
+    assert "95" not in systems[0]
+
+
 def test_language_mismatch_repair_names_the_echo(monkeypatch):
     # An echoed paragraph (all-capital typesetting, words glued by
     # extraction) previously reached repair with no named cause, so

@@ -70,6 +70,8 @@ ACADEMIC_TRANSLATION_PROMPT = (
     "numbers, and the spaces around them exactly. "
     "A row that contains only names, affiliations, or contact details may be "
     "returned unchanged, but never return an empty row. "
+    "Do not add enumeration numbers, identifiers, or values that are not in "
+    "the source, and do not complete a fragment from memory. "
     "Do not add labels such as 'Translation:' or 'Simplified Chinese translation'. "
     "Return only translated content."
 )
@@ -2708,6 +2710,21 @@ class BoundedOpenAITranslator(OpenAITranslator):
         # copies the candidate already contains, so the model can
         # remove them by rewriting the sentence around them.
         duplicated = _duplicated_literals(candidate, expected_markers, source_request)
+        # Name values the candidate added or dropped, like the
+        # language-mismatch cause above: an unnamed numeric failure
+        # (an enumeration "1" the source never contained, an
+        # identifier completed from memory) repeats deterministically
+        # in repair and in sentence decomposition. Added values are
+        # the candidate's own text, so naming them leaks nothing
+        # behind markers; missing values are named only as counts.
+        details = validation_details or {}
+        added_values = sorted(
+            set(details.get("unexpected_numeric_tokens") or {})
+            | set(details.get("unexpected_identifiers") or {})
+        )
+        missing_count = sum((details.get("missing_numeric_tokens") or {}).values()) + sum(
+            (details.get("missing_identifiers") or {}).values()
+        )
         system_prompt = (
             f"Translate academic writing faithfully from {self.lang_in} to {self.lang_out}. "
             + ACADEMIC_TRANSLATION_PROMPT
@@ -2752,6 +2769,22 @@ class BoundedOpenAITranslator(OpenAITranslator):
                 "the sentence stays complete; never leave a dangling fragment "
                 "where a literal copy was removed."
                 if duplicated
+                else ""
+            )
+            + (
+                " The candidate adds values that are not in the source: "
+                + ", ".join(added_values)
+                + ". Remove every added value, including any enumeration "
+                "numbering or identifier completed from memory; translate "
+                "only what the protected source contains."
+                if added_values
+                else ""
+            )
+            + (
+                f" The candidate drops {missing_count} value(s) from the "
+                "source; include every source value exactly once, through "
+                "its marker where one is supplied."
+                if missing_count
                 else ""
             )
             + self._glossary_instruction(source_request)
