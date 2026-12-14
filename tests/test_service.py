@@ -874,6 +874,41 @@ def test_a_paragraph_that_is_only_code_remains_protected():
     assert is_code_fragment("for (let i = 0; i < n; i++) { score(x[i]); }")
 
 
+def test_pseudocode_block_is_retained_not_reflowed():
+    # A whole algorithm body arrives as one glued paragraph row; its
+    # line boundaries are style markers only, so translating it
+    # reflows every line together (Adam real111). It is retained by
+    # the same policy the final-PDF check assumes for pseudocode,
+    # while the caption and prose about the algorithm still
+    # translate.
+    adam = (
+        "Require: α: Stepsize Require: β1, β2: Exponential decay rates "
+        "Require: f(θ): Stochastic objective function "
+        "(Initialize moment vector) while θ not converged do "
+        "(Get gradients) (Update parameters) end while return θ"
+    )
+    batchnorm = (
+        "Input: Network N with trainable parameters Output: "
+        "Batch-normalized network for inference // Training network: "
+        "for each mini-batch do Add transformation end for return N"
+    )
+    for source in (adam, batchnorm):
+        assert _retention_evidence(source) == "code"
+        assert _preserve_source_content(source)
+        assert not _should_translate(source)
+    for prose in (
+        "Algorithm 1: Adam, our proposed algorithm for stochastic "
+        "optimization. See section 2 for details.",
+        "The input: a minibatch of examples. The output: class "
+        "probabilities, which we return to the caller for scoring.",
+        "We require that the stepsize decays while training proceeds, "
+        "and return the final parameters when the loss converges.",
+    ):
+        assert _retention_evidence(prose) != "code"
+        assert not _preserve_source_content(prose)
+        assert _should_translate(prose)
+
+
 def test_latexit_figure_annotation_is_retained_not_translated():
     # LaTeXit embeds equation source between latexit markers inside
     # figures; extraction surfaces glyph fragments as a fallback row.

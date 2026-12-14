@@ -396,6 +396,37 @@ def is_uppercase_heading(text: str) -> bool:
     )
 
 
+_PSEUDOCODE_LABEL = re.compile(r"(?<![A-Za-z])(?:Require|Input|Output|Ensure|Return):")
+_PSEUDOCODE_CONTROL = (
+    re.compile(r"\bwhile\b[^.]{0,60}\bdo\b"),
+    re.compile(r"\bfor\b[^.]{0,60}\bdo\b"),
+    re.compile(r"\bend (?:while|for|if)\b"),
+    re.compile(r"\breturn\b"),
+)
+
+
+def _is_pseudocode_block(text: str) -> bool:
+    """A whole algorithm body extracted as one glued paragraph row.
+
+    BabelDOC groups the algorithm box into a single paragraph whose
+    line boundaries survive only as style markers, so sending it to
+    the model reflows every line together ("Require: … Require: …
+    while … do … end while" becomes one run-on block, Adam
+    real111). Pseudocode stays in the source language by the same
+    policy the final-PDF check already assumes; the caption row is
+    separate and still translates. Recognition needs several
+    independent anchors -- block labels (Require:/Input:/Output:)
+    and control lines (while/for … do, end while/for/if) -- which
+    prose discussing an algorithm does not accumulate: across 3,572
+    captured real rows only the three true algorithm bodies matched.
+    """
+    plain = re.sub(r"<[^>]*>", " ", _MARKER_PATTERN.sub(" ", text))
+    labels = len(_PSEUDOCODE_LABEL.findall(plain))
+    controls = [len(pattern.findall(plain)) for pattern in _PSEUDOCODE_CONTROL]
+    anchors = labels + sum(controls)
+    return anchors >= 3 and (labels > 0 or controls[2] > 0)
+
+
 def _is_author_affiliation_row(plain: str) -> bool:
     """Author list glued to its affiliation in one extracted row.
 
@@ -480,7 +511,7 @@ def _retention_evidence(text: str, layout_label: str = "") -> str | None:
     """
     if _is_bibliographic_reference(text, layout_label):
         return "reference"
-    if is_code_fragment(text):
+    if is_code_fragment(text) or _is_pseudocode_block(text):
         return "code"
     if _is_figure_annotation(text):
         return "annotation"
