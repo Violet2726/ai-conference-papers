@@ -1400,6 +1400,28 @@ def test_hyphen_split_identifier_matches_faithful_rendering():
         _validate_preserved_numbers("On Kinetics700.", "在 Kinetics701 上。")
 
 
+def test_hyphen_split_identifier_is_protected_whole():
+    # Real ViT p20: "attention weights of ViT- L/16 across all heads".
+    # Protecting only "L/16" left "ViT-" visible; the model dropped
+    # it, every repair restored just the tail, and the identifier
+    # gate rejected the paragraph deterministically.
+    source = "we averaged attention weights of ViT- L/16 across all heads"
+    protected, markers = protect(source, "splitseed")
+    assert list(markers.values()) == ["ViT- L/16"]
+    assert "ViT" not in protected and "L/16" not in protected
+    marker = next(iter(markers))
+    assert restore(f"我们平均了 {marker} 的注意力权重", markers).count("ViT- L/16") == 1
+    # Ordinary hyphen-broken words carry no digit in the tail and
+    # stay visible for translation.
+    protected, markers = protect("informa- tion from pre- trained models", "splitseed")
+    assert markers == {}
+    assert protected == "informa- tion from pre- trained models"
+    # The gate still rejects a rendering that drops the head.
+    with pytest.raises(ServiceError) as error:
+        _validate_preserved_numbers(source, "我们平均了 L/16 的注意力权重")
+    assert error.value.details["missing_identifiers"] == {"ViTL/16": 1}
+
+
 def test_output_cap_right_sizes_short_requests_and_respects_ceiling():
     provider = ProviderInput(
         base_url="http://127.0.0.1:11434/v1",

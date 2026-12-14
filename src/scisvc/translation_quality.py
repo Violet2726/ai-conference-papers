@@ -88,6 +88,18 @@ def strip_urls(text: str) -> str:
 _IDENTIFIER_WITH_DIGIT = re.compile(
     r"(?<![A-Za-z0-9_])(?:[A-Za-z][A-Za-z0-9_./:+-]*\d[A-Za-z0-9_./:+-]*)(?![A-Za-z0-9_])"
 )
+# A line break can split a numbered identifier at its hyphen
+# ("ViT- L/16", "Kinet- ics700", "JFT- 300M"). Protecting only the
+# digit-bearing tail leaves the head visible prose: the model drops
+# or translates it, the marker restores just the tail, and the
+# identifier gate -- which joins hyphen breaks -- then rejects every
+# candidate, repair included. The whole split identifier is one
+# protected value. A hyphen-broken ordinary word ("informa- tion",
+# "pre- trained") has no digit in its tail and stays translatable.
+_SPLIT_IDENTIFIER = re.compile(
+    r"(?<![A-Za-z0-9_])[A-Za-z][A-Za-z0-9]*-\s+"
+    r"[A-Za-z0-9][A-Za-z0-9_./:+-]*\d[A-Za-z0-9_./:+-]*(?![A-Za-z0-9_])"
+)
 # PDF text extraction routinely glues a value to the following word
 # ("(5.1point absolute improvement)"), so a number may be followed
 # directly by letters; the whole value still counts, never just its
@@ -320,6 +332,7 @@ def _protected_spans(text: str) -> list[tuple[int, int]]:
             _CODE,
             _URL,
             _EMAIL,
+            _SPLIT_IDENTIFIER,
             _IDENTIFIER_WITH_DIGIT,
             _NUMBER,
             _UNIT,
@@ -360,6 +373,7 @@ def _protected_spans(text: str) -> list[tuple[int, int]]:
             _ACRONYM,
             _URL,
             _EMAIL,
+            _SPLIT_IDENTIFIER,
             _IDENTIFIER_WITH_DIGIT,
             _NUMBER,
             _UNIT,
