@@ -5136,3 +5136,37 @@ def test_retained_proper_name_counts_toward_heading_completeness():
         )
     assert error.value.code == "MODEL_OUTPUT_INCOMPLETE"
     assert error.value.details["retained_name_credit"] == 2
+
+
+def test_glossary_renderings_are_canonical_and_measured_fairly():
+    # Parenthetical glosses and slash alternatives are not one
+    # rendering; the supported glossary keeps the main form only,
+    # while a slash mirroring the source term is one rendering.
+    source = "Low-rank adaptation adapts RoBERTa with an encoder/decoder stack."
+    terms = _supported_glossary_terms(
+        [
+            {"src": "Low-rank adaptation", "tgt": "低秩适配（LoRA）"},
+            {"src": "encoder/decoder", "tgt": "编码器/解码器"},
+        ],
+        source,
+    )
+    assert terms == [
+        {"src": "Low-rank adaptation", "tgt": "低秩适配"},
+        {"src": "encoder/decoder", "tgt": "编码器/解码器"},
+    ]
+    # Spacing around Latin fragments and a dropped gloss are
+    # typesetting, not inconsistency; a synonym still misses.
+    glossary = [
+        {"src": "adaptation", "tgt": "低秩适配（LoRA）"},
+        {"src": "RoBERTa model", "tgt": "RoBERTa 模型"},
+        {"src": "fine-tuning", "tgt": "微调"},
+    ]
+    rows = [
+        ("The adaptation works.", "低秩适配有效。"),
+        ("The RoBERTa model wins.", "RoBERTa模型胜出。"),
+        ("Fine-tuning helps.", "精细调整有帮助。"),
+    ]
+    adherence = _glossary_adherence(glossary, rows)
+    assert adherence["han_rendered_rows"] == 2
+    assert adherence["han_source_rows"] == 3
+    assert adherence["terms_never_rendered_frequent"] == 0

@@ -811,7 +811,10 @@ class BoundedOpenAITranslator(OpenAITranslator):
                                 "models, datasets, and metrics. Exclude generic words, "
                                 "author and affiliation names, and reference-list "
                                 "entries. Keep proper names that are conventionally "
-                                "left untranslated as they are. Return ONLY a valid "
+                                "left untranslated as they are. Each tgt must be the "
+                                "single exact rendering to use every time: no "
+                                "parenthetical abbreviation or gloss, no "
+                                "alternatives separated by a slash. Return ONLY a valid "
                                 'JSON array of {"src": ..., "tgt": ...} objects, '
                                 "where src appears verbatim in the paper text.\n\n" + source_text
                             ),

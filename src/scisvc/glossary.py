@@ -42,11 +42,43 @@ def normalize_term_text(value: str) -> str:
     return re.sub(r"\s+", " ", unicodedata.normalize("NFKC", value)).strip().casefold()
 
 
+_HAN = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]")
+_PARENTHETICAL = re.compile(r"[(\uff08][^)\uff09]*[)\uff09]")
+
+
+def _canonical_rendering(tgt: str, *, keep_slash: bool = False) -> str:
+    """One exact rendering, without gloss or alternatives.
+
+    Glossary candidates arrive as "低秩适配（LoRA）" or "适配/适应":
+    injected verbatim, the parenthetical instructs the model to
+    repeat an abbreviation the source row may not contain, and the
+    slash offers two renderings where consistency needs one. The
+    canonical form keeps the main rendering only. A rendering that
+    is entirely parenthetical is kept as-is.
+    """
+    stripped = _PARENTHETICAL.sub(" ", tgt)
+    if not keep_slash:
+        # "编码器/解码器" for "encoder/decoder" is one rendering, not
+        # two alternatives; the caller keeps the slash then.
+        stripped = re.split(r"[/\uff0f]", stripped)[0]
+    stripped = re.sub(r"\s+", " ", stripped).strip(" \t\u3002.,;:\uff1b\uff1a")
+    return stripped or tgt.strip()
+
+
 def _term_occurs(source: str, term: str) -> bool:
     normalized_source = normalize_term_text(source)
     normalized_term = normalize_term_text(term)
-    if re.search(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]", normalized_term):
-        return normalized_term in normalized_source
+    if _HAN.search(normalized_term):
+        # Chinese typesetting drops or inserts spaces around Latin
+        # fragments freely ("RoBERTa 模型" vs "RoBERTa模型"), and a
+        # parenthetical gloss is not part of the rendering; neither
+        # difference is a terminology inconsistency, so neither may
+        # count as a miss. The Han characters themselves must match
+        # exactly -- a synonym still counts as not rendered.
+        core = normalize_term_text(_canonical_rendering(term))
+        compact_source = re.sub(r"\s+", "", normalized_source)
+        compact_core = re.sub(r"\s+", "", core)
+        return bool(compact_core) and compact_core in compact_source
     return bool(
         normalized_source
         and normalized_term
@@ -72,7 +104,9 @@ def _supported_glossary_terms(
     conflicts: set[str] = set()
     for candidate in candidates[:200]:
         src = re.sub(r"\s+", " ", candidate["src"]).strip()
-        tgt = re.sub(r"\s+", " ", candidate["tgt"]).strip()
+        tgt = _canonical_rendering(
+            re.sub(r"\s+", " ", candidate["tgt"]).strip(), keep_slash="/" in src
+        )
         key = normalize_term_text(src)
         if (
             not key
@@ -164,7 +198,7 @@ def _glossary_adherence(
         # restored by markers and inflate adherence trivially; the
         # Han-rendering subset is the consistency signal that can
         # actually fail.
-        if re.search(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]", term["tgt"]):
+        if _HAN.search(term["tgt"]):
             han_terms += 1
             han_source_rows += len(containing)
             han_rendered_rows += rendered
