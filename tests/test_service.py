@@ -44,6 +44,9 @@ from scisvc.content_classification import (
     _should_translate,
     bibliography_region,
     classify_row,
+    is_author_line,
+    is_code_fragment,
+    is_uppercase_heading,
 )
 from scisvc.database import Database
 from scisvc.errors import ServiceError
@@ -73,9 +76,6 @@ from scisvc.translation_quality import (
     _validate_rich_tags,
     _validate_translation_field,
     has_unwanted_translation_prefix,
-    is_author_line,
-    is_code_fragment,
-    is_uppercase_heading,
     protect,
     required_han_count,
     restore,
@@ -5553,6 +5553,26 @@ def test_glossary_renderings_are_canonical_and_measured_fairly():
     assert adherence["han_rendered_rows"] == 2
     assert adherence["han_source_rows"] == 3
     assert adherence["terms_never_rendered_frequent"] == 0
+
+
+def test_glossary_filter_shares_classification_affiliation_vocabulary():
+    # The glossary filter and row routing must agree on what an
+    # affiliation is: accented and academy affiliations are retained
+    # untranslated by classification, so they must not enter the
+    # glossary as terms either. Ordinary terms still pass.
+    source = (
+        "Researchers at Université de Montréal and the Chinese Academy "
+        "of Sciences study attention mechanisms in depth."
+    )
+    terms = _supported_glossary_terms(
+        [
+            {"src": "Université de Montréal", "tgt": "蒙特利尔大学"},
+            {"src": "Chinese Academy of Sciences", "tgt": "中国科学院"},
+            {"src": "attention mechanisms", "tgt": "注意力机制"},
+        ],
+        source,
+    )
+    assert terms == [{"src": "attention mechanisms", "tgt": "注意力机制"}]
 
 
 def test_glossary_build_retries_until_term_chunks_arrive(monkeypatch):

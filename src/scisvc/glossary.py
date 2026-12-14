@@ -11,14 +11,16 @@ adapter owns when terms are requested and injected.
 import re
 import unicodedata
 
-from scisvc.content_classification import _is_legal_notice
+from scisvc.content_classification import (
+    _is_legal_notice,
+    is_affiliation_line,
+    is_author_line,
+    is_code_fragment,
+)
 from scisvc.translation_quality import (
     MARKER_PATTERN,
     _is_refusal,
     has_unwanted_translation_prefix,
-    is_affiliation_line,
-    is_author_line,
-    is_code_fragment,
     protect,
 )
 

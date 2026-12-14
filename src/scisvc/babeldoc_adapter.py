@@ -15,6 +15,7 @@ from babeldoc.utils.atomic_integer import AtomicInteger
 
 from scisvc.content_classification import (
     classify_row,
+    has_readable_prose,
 )
 from scisvc.errors import ServiceError
 from scisvc.glossary import (
@@ -34,7 +35,6 @@ from scisvc.translation_quality import (
     _validate_preserved_numbers,
     _validate_rich_tags,
     _validate_translation_field,
-    has_readable_prose,
     protect,
     restore,
     space_rich_boundaries,
