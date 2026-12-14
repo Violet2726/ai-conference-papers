@@ -62,6 +62,10 @@ ACADEMIC_TRANSLATION_PROMPT = (
     "email addresses, and publication venue names exactly, as well as formulas, "
     "identifiers, values, units, negation, uncertainty, citations, and code. "
     "Translate headings, table-of-contents entries, captions, and footnotes; "
+    "extraction may glue words together or typeset headings in all capitals, "
+    "but such rows are still ordinary prose: mentally separate glued words "
+    "and translate them, and never echo a row because its spacing or "
+    "capitalization looks unusual. "
     "in table-of-contents entries keep section numbers, dotted leaders, page "
     "numbers, and the spaces around them exactly. "
     "A row that contains only names, affiliations, or contact details may be "
@@ -797,7 +801,7 @@ def _retention_evidence(text: str, layout_label: str = "") -> str | None:
     instead of being silently retained and excluded from the gate by
     the same classifier that skipped it.
     """
-    if _is_bibliographic_reference(text):
+    if _is_bibliographic_reference(text, layout_label):
         return "reference"
     if is_code_fragment(text):
         return "code"
@@ -998,11 +1002,112 @@ def _is_author_list(authors: str) -> bool:
     return any(len(name.split()) >= 2 for name in names)
 
 
-def _is_bibliographic_reference(text: str) -> bool:
+def _is_author_list_fragment(plain: str) -> bool:
+    """Bibliography author list cut mid-name by extraction.
+
+    BabelDOC can split a reference entry across rows at arbitrary
+    points, leaving a row that is only author names, truncated at an
+    edge ("Jacob Devlin, Ming-Wei Chang, Kenton Lee, and K", "eet
+    Singh, Julian Michael, Felix Hill, Ome"). Names stay unchanged by
+    policy, so the model echoes the row, the language gate rejects the
+    echo, and sentence decomposition has nothing to split: one such
+    fragment fails coverage for the whole document. The evidence is
+    structural: at least three comma/and-joined name segments, at
+    least two of them multi-token, no digits, and no lowercase prose
+    token except a surname fragment at the row's start. A comma list
+    of single-word concepts ("Precision, Recall, and Accuracy") has
+    no multi-token segment and stays translatable, as does any row
+    where a lowercase prose word follows the names.
+    """
+    if re.search(r"\d", plain):
+        return False
+    if re.search(r"[.!?;:]", re.sub(r"\b[A-Z]\.", "", plain)):
+        return False
+    segments = re.split(r",\s*(?:and\s+)?|\s+and\s+", plain.strip().rstrip(","))
+    if len(segments) < 3:
+        return False
+    multi_token_segments = 0
+    for segment_index, segment in enumerate(segments):
+        tokens = segment.split()
+        if not 1 <= len(tokens) <= 5:
+            return False
+        if len(tokens) >= 2:
+            multi_token_segments += 1
+        for token_index, token in enumerate(tokens):
+            base = token.strip(".'’")
+            if not base:
+                return False
+            if segment_index == 0 and base.islower() and (token_index == 0 or len(base) <= 4):
+                # Surname debris at the row's start ("eet Singh",
+                # "uckl e" after a marker split the name).
+                continue
+            if base.casefold() in _NAME_PARTICLES or base.casefold() in {"et", "al"}:
+                continue
+            if re.fullmatch(r"[A-Z](?:\.-[A-Z])?", base):
+                continue
+            if re.fullmatch(r"(?:[A-Z]\.)+(?:-[A-Z]\.)*", token):
+                continue
+            if re.fullmatch(r"[^\W\d_][\w'’]*(?:-[^\W\d_][\w'’]*)*-?", base) and base[:1].isupper():
+                continue
+            return False
+    return multi_token_segments >= 2
+
+
+def _is_author_title_year_reference(plain: str) -> bool:
+    """Recognize ``Authors. Title, YEAR.`` (plain natbib bibliography).
+
+    Neither the author-year shape (year after the authors) nor the
+    author-title-venue shape (``In VENUE, YEAR``) matches an entry
+    that ends with a bare comma-year. Unrecognized, the model
+    translates the title, keeps the author names, and may complete
+    the entry from memory with an identifier the source never
+    contained, which the identifier gate then rightly rejects. The
+    year may hide behind a protection marker, leaving ``Title, .``
+    or ``Title, a.`` after marker stripping; both tails count only
+    behind an exclusively name-shaped author segment, and a tail
+    that opens like a body sentence ("We study ...") is prose.
+    """
+    # Author initials contain periods, so every ". " boundary is a
+    # candidate author/title split, not just the first.
+    for boundary in re.finditer(r"\.\s+", plain):
+        authors = plain[: boundary.start()]
+        if not 3 <= len(authors) <= 220:
+            continue
+        if "," not in authors and " and " not in authors:
+            continue
+        if not _is_author_list(authors):
+            continue
+        tail = re.match(
+            r"^(.+?),\s*(?:(?:18|19|20)\d{2}[a-z]?|[a-z])?\.?$",
+            plain[boundary.end() :],
+        )
+        if tail is None:
+            continue
+        title = tail.group(1)
+        title_words = re.findall(r"[^\W\d_]+", title, flags=re.UNICODE)
+        if len(title_words) < 2:
+            continue
+        if title_words[0].casefold() in {"we", "our", "this", "these", "it", "they"}:
+            continue
+        # A second sentence boundary makes the tail body prose, not a
+        # title; a colon is ordinary title punctuation.
+        if re.search(r"[.!?]\s", re.sub(r"\b[A-Z]\.", "", title)):
+            continue
+        return True
+    return False
+
+
+def _is_bibliographic_reference(text: str, layout_label: str = "") -> bool:
     plain = _MARKER_PATTERN.sub(" ", text)
     plain = re.sub(r"<[^>]*>", " ", plain)
     plain = re.sub(r"\{[vf]\d+\}", " ", plain)
     plain = re.sub(r"\s+", " ", plain).strip()
+    # Author-list fragments are short by construction, so they are
+    # judged before the length floor for whole entries. A title
+    # label means the layout model saw a heading, and a heading that
+    # happens to list capitalized phrases must still translate.
+    if layout_label not in _TITLE_LABELS and _is_author_list_fragment(plain):
+        return True
     if len(plain) < 50:
         return False
     # PDF extraction splits surnames and venue words at line breaks
@@ -1012,6 +1117,8 @@ def _is_bibliographic_reference(text: str) -> bool:
     if _is_author_list_year_reference(dehyphenated):
         return True
     if _is_author_title_venue_reference(dehyphenated):
+        return True
+    if _is_author_title_year_reference(dehyphenated):
         return True
     # A whole bibliography column can arrive as one row: many entries,
     # each with its own author list, year, and venue. No single-entry
@@ -1212,7 +1319,10 @@ def _validate_paragraph(
         return
     if source_was_echoed(source, translated):
         raise ServiceError(
-            "MODEL_LANGUAGE_MISMATCH", "The model returned a paragraph mostly unchanged.", 422
+            "MODEL_LANGUAGE_MISMATCH",
+            "The model returned a paragraph mostly unchanged.",
+            422,
+            details={"language_mismatch": True},
         )
     han_count = _han_count(translated)
     minimum_han = required_han_count(
@@ -1229,6 +1339,7 @@ def _validate_paragraph(
             "MODEL_LANGUAGE_MISMATCH",
             "The model did not translate the paragraph into Simplified Chinese.",
             422,
+            details={"language_mismatch": True},
         )
     credit = retained_name_credit(source, translated, minimum_han)
     if han_count + credit < minimum_han:
@@ -2492,6 +2603,15 @@ class BoundedOpenAITranslator(OpenAITranslator):
                 "or leave ordinary words untranslated (proper names and "
                 "identifiers may stay unchanged)."
                 if validation_details and "required_han_characters" in validation_details
+                else ""
+            )
+            + (
+                " The candidate left the source untranslated or returned it "
+                "mostly unchanged instead of Simplified Chinese. Translate "
+                "every word of the protected source; all-capital typesetting "
+                "and words glued together by extraction are still ordinary "
+                "prose, not names or identifiers to echo."
+                if validation_details and validation_details.get("language_mismatch")
                 else ""
             )
             + (

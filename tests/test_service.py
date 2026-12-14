@@ -4383,6 +4383,92 @@ def test_formal_bibliography_entries_stay_verifiable_but_body_citations_translat
     assert _should_translate(body)
 
 
+def test_author_list_fragments_and_title_year_references_are_retained():
+    # Extraction can split a bibliography entry mid-name, leaving a
+    # row of author names truncated at an edge. Names stay unchanged
+    # by policy, so demanding Han from such a row fails coverage for
+    # the whole document; the row is reference debris, withheld from
+    # the model like a whole entry.
+    fragments = [
+        "Jacob Devlin, Ming-Wei Chang, Kenton Lee, and K",
+        "eet Singh, Julian Michael, Felix Hill, Ome",
+        "Elad Ben Zaken, Shauli Ravfogel, and Yoav Goldbe",
+        "asimhan, Tim Salimans, and Ilya Sutskeve",
+    ]
+    for fragment in fragments:
+        assert _is_bibliographic_reference(fragment, "plain text")
+        assert _preserve_source_content(fragment, "plain text")
+        assert not _should_translate(fragment, "plain text")
+    # A comma list of single-word concepts is not an author list, a
+    # lowercase prose word after the names makes the row body text,
+    # and a title-labelled heading still translates.
+    assert not _is_bibliographic_reference("Precision, Recall, and Accuracy", "plain text")
+    body = "Jacob Devlin, Ming-Wei Chang, and Kenton Lee introduced BERT in this work"
+    assert not _is_bibliographic_reference(body, "plain text")
+    assert _should_translate(body, "plain text")
+    heading = "Input Embeddings, Output Embeddings, and Attention Layers"
+    assert not _is_bibliographic_reference(heading, "title")
+    assert _should_translate(heading, "title")
+
+    # Authors. Title, YEAR. entries (plain natbib) match neither the
+    # author-year nor the author-title-venue shape. Unrecognized,
+    # the model translates the title and may complete the entry from
+    # memory with an identifier the source never contained.
+    title_year = (
+        "Levy, and Samuel R. Bowman. Superglue: A stickier benchmark for "
+        "general-purpose language understanding systems, 2019."
+    )
+    title_year_marker_hidden = (
+        "Levy, and Samuel R. Bowman. Superglue: A stickier benchmark for "
+        "general-purpose language understanding systems, ."
+    )
+    short_title_year = (
+        "Jimmy Lei Ba, Jamie Ryan Kiros, and Geoffrey E. Hinton. Layer normalization, 2016."
+    )
+    for entry in (title_year, title_year_marker_hidden, short_title_year):
+        assert _is_bibliographic_reference(entry, "plain text")
+        assert _preserve_source_content(entry, "plain text")
+        assert not _should_translate(entry, "plain text")
+    # Body prose after an author mention stays translatable even
+    # when it ends in a comma-year.
+    mention = "John Smith, Jane Doe, and Richard Roe. We study translation quality in depth, 2019."
+    assert not _is_bibliographic_reference(mention, "plain text")
+    assert _should_translate(mention, "plain text")
+
+
+def test_language_mismatch_repair_names_the_echo(monkeypatch):
+    # An echoed paragraph (all-capital typesetting, words glued by
+    # extraction) previously reached repair with no named cause, so
+    # the repair could echo again and sentence decomposition then
+    # failed on the same piece. The mismatch is now named in the
+    # validation details and in the repair prompt.
+    source = "We train the model with thebatchsize described in the appendix."
+    with pytest.raises(ServiceError) as error:
+        _validate_paragraph(source, source, layout_label="plain text", required=True)
+    assert error.value.code == "MODEL_LANGUAGE_MISMATCH"
+    assert error.value.details == {"language_mismatch": True}
+
+    systems = []
+
+    def completion(messages, *, json_mode=False):
+        systems.append(messages[0]["content"])
+        return json.dumps(
+            {"translation": "我们使用附录中所述的批大小训练该模型。"},
+            ensure_ascii=False,
+        )
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    try:
+        repaired = translator._repair_translation(
+            source, source, {}, validation_details={"language_mismatch": True}
+        )
+    finally:
+        translator.client.close()
+    assert "批大小" in repaired
+    assert "left the source untranslated" in systems[0]
+    assert "glued together by extraction" in systems[0]
+
+
 def test_formula_placeholder_keeps_definition_prose_translatable(monkeypatch):
     source = "The predictive accuracy is {v1}."
     prompt = "Role block.\n\n## Structure Rules\nKeep IDs.\n## Here is the input:\n\n" + json.dumps(
