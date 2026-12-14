@@ -2557,6 +2557,55 @@ def test_tracking_fails_when_a_readable_paragraph_is_missing_or_untranslated(tmp
     assert "failed_tracker_diagnostics" not in metrics
 
 
+def test_tracking_retained_texts_feed_final_pdf_exemption(tmp_path):
+    # The final-PDF unchanged-English check exempts rows that stand
+    # on retention evidence. Tracking inspection is the authority:
+    # it returns those rows' source texts in memory (never in
+    # metrics), so the exemption cannot depend on which rows the
+    # translator happened to register while routing.
+    reference = (
+        "Mohammad Shoeybi, Mostofa Patwary, Raul Puri, Patrick "
+        "LeGresley, Jared Casper, and Bryan Catanzaro. Megatron-LM: "
+        "Training multi-billion parameter language models using "
+        "model parallelism, 2020."
+    )
+    prose = (
+        "Although the evidence remains uncertain, the result does "
+        "not establish causality across the data distribution."
+    )
+    work_dir = tmp_path / "tracking-retained"
+    work_dir.mkdir()
+    record = {
+        "page": [
+            {
+                "paragraph": [
+                    {
+                        "pdf_unicode": reference,
+                        "input": reference,
+                        "output": reference,
+                        "llm_translate_trackers": [],
+                    },
+                    {
+                        "pdf_unicode": prose,
+                        "input": prose,
+                        "output": "尽管证据仍不确定，该结果并不能确立数据分布上的因果关系。",
+                        "llm_translate_trackers": [],
+                    },
+                ]
+            }
+        ]
+    }
+    (work_dir / "translate_tracking.json").write_text(json.dumps(record), encoding="utf-8")
+    retained: list[str] = []
+    metrics, _flags, error = inspect_translation_tracking(
+        work_dir, required=True, expected_pages=1, retained_texts=retained
+    )
+    assert error is None
+    assert reference in retained
+    assert prose not in retained
+    assert not any(reference[:20] in str(value) for value in metrics.values())
+
+
 def test_cross_page_numbers_are_checked_against_final_pdf_text(tmp_path):
     source = "We observe Yi | xi ~ N(0.5, 0.052) and compare the posterior."
     body = "We study Bayesian models."
