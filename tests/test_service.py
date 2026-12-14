@@ -655,6 +655,21 @@ def test_author_name_mislabeled_as_title_has_retention_evidence():
     # while a heading carrying the same marker shape still is.
     assert not _should_translate("Llion Jones⟪SVCilufgmqpaqfz⟫", "title")
     assert not _should_translate("Llion Jones∗", "title")
+    # The affiliation superscript flattened into the text is the same
+    # marker in another serialization: an anonymized submission's
+    # author row labelled "title" is retainable, not required prose
+    # (the model's correct echo failed coverage as a language
+    # mismatch on a 27-page anonymous manuscript).
+    assert _retention_evidence("Anonymous Authors1", "title") == "marked_name"
+    assert not _should_translate("Anonymous Authors1", "title")
+    assert _retention_evidence("John Smith1, Jane Doe2", "title") == "marked_name"
+    assert not _should_translate("Ashish Vaswani1 Noam Shazeer1", "title")
+    # Headings stay required: standalone section/page numbers are not
+    # glued superscripts, and heading words disqualify the name
+    # reading even with a glued digit.
+    assert _should_translate("7 Related Work 39", "title")
+    assert _should_translate("3 Model Architecture", "title")
+    assert _should_translate("Related Work1", "title")
     assert _should_translate("Related Work⟪SVCilufgmqpaqfz⟫", "title")
     assert _should_translate("Attention Is All You Need", "title")
     # Author blocks combine name, affiliation, and email in one row.

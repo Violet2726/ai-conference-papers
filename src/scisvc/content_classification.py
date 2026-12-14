@@ -572,6 +572,28 @@ def _retention_evidence(text: str, layout_label: str = "") -> str | None:
         # Heading-shaped rows stay accountable: heading and function
         # words disqualify, as do digits (section/page numbers).
         return "marked_name"
+    if (
+        layout_label in TITLE_LABELS
+        and is_author_line(text)
+        and re.search(r"[^\W\d_]\d{1,2}(?=$|[\s,;])", plain)
+        and not re.search(r"(?:^|\s)\d", plain)
+        and ":" not in plain
+        and not any(
+            word.casefold() in _HEADING_WORDS or word.casefold() in _FUNCTION_WORDS
+            for word in words
+        )
+    ):
+        # The affiliation superscript flattened into the text itself
+        # ("Anonymous Authors1", "John Smith1, Jane Doe2") is the same
+        # marker as the {vN}/symbol/SVC serializations above, and the
+        # author-line reading is the evidence: layout engines label
+        # such first-page author rows "title", and requiring
+        # translation there rejected the model's correct echo as
+        # untranslated prose. Standalone digits disqualify -- a
+        # table-of-contents heading ("7 Related Work 39") carries
+        # section and page numbers as separate tokens, never glued
+        # to a name -- as do heading and function words.
+        return "marked_name"
     if layout_label in TITLE_LABELS:
         # A title-labelled row without contact, organization, or marker
         # evidence is a heading ("7 Related Work 39"), not an author row.
