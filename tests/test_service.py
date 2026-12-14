@@ -640,6 +640,21 @@ def test_author_name_mislabeled_as_title_has_retention_evidence():
     assert _retention_evidence("Llion Jones∗", "title")
     # BabelDOC passes the superscript marker as a {vN} placeholder.
     assert _retention_evidence("Llion Jones{v1}", "title")
+    # ...or as an engine placeholder marker hiding the superscript
+    # entirely (real96 Attention full run: the model's correct echo
+    # of the name failed coverage as untranslated prose).
+    assert _retention_evidence("Llion Jones⟪SVCilufgmqpaqfz⟫", "title") == "marked_name"
+    # A styled heading carrying the same marker shape stays required
+    # prose: heading words disqualify the name reading.
+    assert not _retention_evidence("Related Work⟪SVCilufgmqpaqfz⟫", "title")
+    assert not _retention_evidence("Model Architecture⟪SVCilufgmqpaqfz⟫", "title")
+    # Evidence outranks the title label in the requirement decision
+    # too: an author name mislabelled "title" is not required prose,
+    # while a heading carrying the same marker shape still is.
+    assert not _should_translate("Llion Jones⟪SVCilufgmqpaqfz⟫", "title")
+    assert not _should_translate("Llion Jones∗", "title")
+    assert _should_translate("Related Work⟪SVCilufgmqpaqfz⟫", "title")
+    assert _should_translate("Attention Is All You Need", "title")
     # Author blocks combine name, affiliation, and email in one row.
     assert _retention_evidence("Google Research llion@google.com", "plain text")
     assert _retention_evidence(

@@ -192,6 +192,24 @@ def _retention_evidence(text: str, layout_label: str = "") -> str | None:
         return "affiliation"
     if affiliation_markers:
         return "marked_name"
+    if (
+        re.search(r"⟪SVC[a-z]{12}⟫", text)
+        and 2 <= len(words) <= 4
+        and not re.search(r"\d", plain)
+        and all(word[:1].isupper() for word in words)
+        and not any(
+            word.casefold() in _HEADING_WORDS or word.casefold() in _FUNCTION_WORDS
+            for word in words
+        )
+    ):
+        # An author name whose affiliation superscript arrives as an
+        # engine placeholder marker, mislabelled as a title by layout
+        # ("Llion Jones⟪SVC…⟫"): the marker hides the superscript the
+        # affiliation-marker check above looks for, so the model's
+        # correct echo of the name was rejected as untranslated prose.
+        # Heading-shaped rows stay accountable: heading and function
+        # words disqualify, as do digits (section/page numbers).
+        return "marked_name"
     if layout_label in TITLE_LABELS:
         # A title-labelled row without contact, organization, or marker
         # evidence is a heading ("7 Related Work 39"), not an author row.
@@ -783,6 +801,18 @@ def _should_translate(source: str, layout_label: str = "", evidence=_UNSET) -> b
     if evidence is _UNSET:
         evidence = _retention_evidence(source, layout_label)
     if evidence in _PRESERVE_EVIDENCE:
+        return False
+    if evidence in {"marked_name", "contact", "affiliation", "venue", "legal"}:
+        # Strong bibliographic evidence (author name, affiliation,
+        # contact, venue, legal notice) outranks the layout label:
+        # BabelDOC labels single author names "title" on some first
+        # pages, and requiring translation there rejected the model's
+        # correct echo of the name as untranslated prose (real96/97
+        # Attention). The row still reaches the model in the batch;
+        # evidence only decides that an unchanged result may stand.
+        # Weaker shape evidence (short_fragment, name_sequence) does
+        # not outrank a heading reading: "3 Model Architecture" and
+        # all-caps section headings remain required below.
         return False
     if layout_label in TITLE_LABELS:
         return True
