@@ -6,6 +6,8 @@ import { createTaskBoard } from "./task-board.js";
 import { createServiceConnection } from "./service-connection.js";
 import { createUploadCache } from "./upload-cache.js";
 import { createSubmission } from "./submission.js";
+import { createSummaryTranslation } from "./summary-translation.js";
+import { createTaskActions } from "./task-actions.js";
 import {
   ApiError, NetworkFailure, providerSettings, requestJSON,
   serviceErrorText, serviceOrigin, usageText,
@@ -78,7 +80,6 @@ export function createTranslation({ store } = {}) {
   });
   const pendingStore = createPendingStore({ store });
   const summaryCache = createSummaryCache({ store, usageText });
-  const pendingSummaryTranslations = new Map();
   // Task state, history, polling, and cards live in task-board.js;
   // this closure owns the connection and injects it.
   const board = createTaskBoard({
@@ -91,6 +92,35 @@ export function createTranslation({ store } = {}) {
     errorMessage,
     status,
     announce,
+  });
+
+  // Title/abstract translation lifecycle lives in
+  // summary-translation.js; this closure opens the workbench and
+  // reads the provider form for it.
+  const summaryTranslation = createSummaryTranslation({
+    link, summaryCache,
+    readProviderSettings,
+    modelRequestErrorMessage,
+    openWorkbench: open,
+    onProviderError: (error) => status($("#provider-status"), error.message, "error"),
+    dispatch: (name, detail) => document.dispatchEvent(new CustomEvent(name, { detail })),
+  });
+  // Cancel/delete/download request rules live in task-actions.js;
+  // this closure owns the anchor download and the error surface.
+  const taskActions = createTaskActions({
+    link, board, ApiError,
+    onError: taskActionError,
+    fetchImpl: (...args) => fetch(...args),
+    saveBlob: (blob, filename) => {
+      const objectURL = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = objectURL;
+      anchor.download = filename;
+      document.body.append(anchor);
+      anchor.click();
+      anchor.remove();
+      setTimeout(() => URL.revokeObjectURL(objectURL), 1000);
+    },
   });
 
   // The live submission and its paid-task identity live in
@@ -358,7 +388,7 @@ export function createTranslation({ store } = {}) {
 
   function disconnect() {
     const hasPendingSubmission = Boolean(submission.pending);
-    const modelRequestWasPending = pendingSummaryTranslations.size > 0;
+    const modelRequestWasPending = summaryTranslation.pendingCount > 0;
     connectAttempt++;
     link.disconnect();
     clearUploadSelection();
@@ -409,76 +439,6 @@ export function createTranslation({ store } = {}) {
     }
   }
 
-  function summaryState(paper, message, { busy = false, error = false } = {}) {
-    document.dispatchEvent(new CustomEvent("acp:translation-summary-state", {
-      detail: { paperId: paper.id, message, busy, error },
-    }));
-  }
-
-  async function translateText(paper, origin) {
-    if (!paper?.id || !paper.title) return;
-    if (!link.connected) {
-      summaryState(paper, "先连接你管理的翻译服务并配置模型，再回到这里开始翻译。", { error: true });
-      open(paper, origin);
-      return;
-    }
-    let provider;
-    try { provider = readProviderSettings(link.capabilities); }
-    catch (error) {
-      open(paper, origin);
-      status($("#provider-status"), error.message, "error");
-      summaryState(paper, "请完成模型设置，再回到这里开始翻译。", { error: true });
-      return;
-    }
-    const connection = connectionSnapshot();
-    if (!connection) return;
-    let fingerprints;
-    try { fingerprints = await summaryCache.fingerprints(paper); }
-    catch {
-      summaryState(paper, "当前浏览器无法计算论文内容指纹，未发送翻译请求。", { error: true });
-      return;
-    }
-    const requestKey = `${paper.id}:${fingerprints.title}:${fingerprints.abstract}`;
-    if (pendingSummaryTranslations.has(requestKey)) {
-      summaryState(paper, "此论文的标题与摘要正在翻译；不会重复发送请求。", { busy: true });
-      await pendingSummaryTranslations.get(requestKey);
-      return;
-    }
-    summaryState(paper, "正在翻译标题与摘要…", { busy: true });
-    const operation = (async () => {
-      try {
-        const result = await requestService(connection, "/v1/translations/text", {
-          method: "POST",
-          body: {
-            provider,
-            title: paper.title,
-            abstract: paper.abstract || "",
-            target_language: "zh-CN",
-            rights_confirmed: true,
-          },
-          timeout: null,
-        });
-        if (!isCurrentConnection(connection)) return;
-        const entry = await summaryCache.save(paper, fingerprints, result);
-        document.dispatchEvent(new CustomEvent("acp:summary-translation-ready", {
-          detail: { paperId: paper.id, translation: entry },
-        }));
-        summaryState(
-          paper,
-          entry.persisted
-            ? `译文已保存到本机。${entry.evicted ? `本机译文已达上限，最早的 ${entry.evicted} 篇译文已被移除。` : ""}${entry.review_note}`
-            : `译文仅保留在当前页面；本机存储不可用。${entry.review_note}`,
-        );
-      } catch (error) {
-        if (!isCurrentConnection(connection)) return;
-        summaryState(paper, modelRequestErrorMessage(error), { error: true });
-      }
-    })();
-    pendingSummaryTranslations.set(requestKey, operation);
-    try { await operation; }
-    finally { pendingSummaryTranslations.delete(requestKey); }
-  }
-
   // Reader task cards cannot see the dialog status line.
   function taskActionError(error) {
     const message = errorMessage(error);
@@ -527,64 +487,6 @@ export function createTranslation({ store } = {}) {
       `服务地址（当前：${providerUrl || "未填写"}）、限额与 API Key 未从原任务恢复，请确认后重新勾选有权提交。`);
   }
 
-  async function cancelTask(id) {
-    const task = board.get(id);
-    const connection = connectionSnapshot();
-    if (!task || !connection) return;
-    try {
-      board.store(await requestService(connection, `/v1/translations/${encodeURIComponent(id)}/cancel`, {
-        method: "POST",
-      }), connection);
-    } catch (error) {
-      if (isCurrentConnection(connection)) taskActionError(error);
-    }
-  }
-
-  async function deleteTask(id) {
-    const connection = connectionSnapshot();
-    if (!connection) return;
-    try {
-      await requestService(connection, `/v1/translations/${encodeURIComponent(id)}`, {
-        method: "DELETE",
-      });
-      if (!isCurrentConnection(connection)) return;
-      board.remove(id);
-    } catch (error) {
-      if (isCurrentConnection(connection)) taskActionError(error);
-    }
-  }
-
-  async function downloadTask(id, kind) {
-    const connection = connectionSnapshot();
-    if (!connection) return;
-    try {
-      const response = await fetch(
-        `${connection.base}/v1/translations/${encodeURIComponent(id)}/artifacts/${encodeURIComponent(kind)}`,
-        { headers: { Authorization: `Bearer ${connection.token}` }, signal: connection.controller.signal, cache: "no-store" },
-      );
-      if (!isCurrentConnection(connection)) return;
-      if (!response.ok) {
-        let value = null;
-        try { value = await response.json(); } catch {}
-        throw new ApiError(value?.error?.code || `HTTP_${response.status}`, value?.error?.message || "PDF 下载失败。", response.status, value?.usage);
-      }
-      const objectURL = URL.createObjectURL(await response.blob());
-      if (!isCurrentConnection(connection)) {
-        URL.revokeObjectURL(objectURL);
-        return;
-      }
-      const link = document.createElement("a");
-      link.href = objectURL;
-      link.download = board.artifactFilename(board.get(id) || {}, kind);
-      document.body.append(link);
-      link.click();
-      link.remove();
-      setTimeout(() => URL.revokeObjectURL(objectURL), 1000);
-    } catch (error) {
-      if (isCurrentConnection(connection)) taskActionError(error);
-    }
-  }
-
   document.addEventListener("click", (event) => {
     const target = event.target instanceof Element ? event.target : null;
     if (!target) return;
@@ -593,11 +495,11 @@ export function createTranslation({ store } = {}) {
     const download = target.closest("[data-task-download]");
     const retry = target.closest("[data-task-retry]");
     const remove = target.closest("[data-task-delete]");
-    if (cancel) cancelTask(cancel.dataset.taskCancel);
+    if (cancel) taskActions.cancelTask(cancel.dataset.taskCancel);
     else if (refresh) board.poll(refresh.dataset.taskRefresh, connectionSnapshot(), true);
-    else if (download) downloadTask(download.dataset.taskDownload, download.dataset.kind);
+    else if (download) taskActions.downloadTask(download.dataset.taskDownload, download.dataset.kind);
     else if (retry) retryTask(retry.dataset.taskRetry);
-    else if (remove) deleteTask(remove.dataset.taskDelete);
+    else if (remove) taskActions.deleteTask(remove.dataset.taskDelete);
   });
 
   $("#translation-source-paper").addEventListener("change", () => {
@@ -669,7 +571,7 @@ export function createTranslation({ store } = {}) {
   });
   document.addEventListener("acp:translate-open", (event) => open(event.detail?.paper, event.detail?.origin));
   document.addEventListener("acp:translate-summary", (event) => {
-    void translateText(event.detail?.paper, event.detail?.origin);
+    void summaryTranslation.translateText(event.detail?.paper, event.detail?.origin);
   });
   document.addEventListener("acp:reader-paper-rendered", (event) => {
     readerPaper = event.detail?.paper || null;
