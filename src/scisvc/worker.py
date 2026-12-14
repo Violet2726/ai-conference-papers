@@ -286,6 +286,19 @@ def _embedded_cjk_fonts(document) -> list[str]:
     return sorted(names)
 
 
+def _rect_overlap_fraction(
+    rect: tuple[float, float, float, float],
+    other: tuple[float, float, float, float],
+) -> float:
+    """Overlap area of two rects as a fraction of the first rect's area."""
+    width = min(rect[2], other[2]) - max(rect[0], other[0])
+    height = min(rect[3], other[3]) - max(rect[1], other[1])
+    if width <= 0 or height <= 0:
+        return 0.0
+    area = max(1.0, (rect[2] - rect[0]) * (rect[3] - rect[1]))
+    return width * height / area
+
+
 def restore_source_links(
     source_path: Path,
     artifacts: dict[str, Path],
@@ -296,6 +309,9 @@ def restore_source_links(
     import pymupdf
 
     result = {}
+    # Anchor text depends only on the source page and link rect, not on
+    # the artifact kind; extract it once instead of once per output.
+    anchor_text_cache: dict[tuple[int, tuple[float, float, float, float]], str] = {}
     with pymupdf.open(source_path) as source:
         for kind, artifact_path in artifacts.items():
             metrics = {
@@ -320,6 +336,10 @@ def restore_source_links(
                     scale_x = target_rect.width / max(1.0, source_rect.width)
                     scale_y = target_rect.height / max(1.0, source_rect.height)
                     search_cache: dict[str, list] = {}
+                    # search_for rebuilds the page text layer on every
+                    # call unless handed a textpage; anchor searches on
+                    # one page share it (inserting links changes no text).
+                    target_textpage = None
                     entries = []
                     existing_links = target_page.get_links()
                     for link in source_page.get_links():
@@ -348,21 +368,14 @@ def restore_source_links(
                             source_link_rect = pymupdf.Rect(link["from"])
                             destination_point = pymupdf.Point(link["to"])
                             destination_key = tuple(round(value, 2) for value in destination_point)
-                            overlapping = []
-                            for existing in existing_links:
-                                try:
-                                    existing_rect = pymupdf.Rect(existing["from"])
-                                    overlap = existing_rect & source_link_rect
-                                    overlap_area = max(0.0, overlap.width) * max(
-                                        0.0, overlap.height
-                                    )
-                                    link_area = max(
-                                        1.0, source_link_rect.width * source_link_rect.height
-                                    )
-                                    if overlap_area / link_area >= 0.5:
-                                        overlapping.append(existing)
-                                except (KeyError, TypeError, ValueError):
-                                    continue
+                            link_rect = tuple(source_link_rect)
+                            overlapping = [
+                                existing
+                                for existing in existing_links
+                                if existing.get("from") is not None
+                                and _rect_overlap_fraction(link_rect, tuple(existing["from"]))
+                                >= 0.5
+                            ]
                             if overlapping:
                                 if any(
                                     existing.get("page") == destination_index
@@ -414,9 +427,24 @@ def restore_source_links(
                             continue
                         try:
                             source_link_rect = pymupdf.Rect(link["from"])
-                            source_visible = re.sub(
-                                r"\s+", " ", source_page.get_textbox(source_link_rect)
-                            ).strip()
+                            cache_key = (
+                                source_index,
+                                tuple(round(value, 2) for value in source_link_rect),
+                            )
+                            source_visible = anchor_text_cache.get(cache_key)
+                            if source_visible is None:
+                                # get_textbox re-extracts every character
+                                # on the page in Python per link (seconds
+                                # on link-dense papers) and pulls in
+                                # same-line text outside the link rect;
+                                # clip extraction is native and bounded
+                                # to the rect.
+                                source_visible = re.sub(
+                                    r"\s+",
+                                    " ",
+                                    source_page.get_text("text", clip=source_link_rect),
+                                ).strip()
+                                anchor_text_cache[cache_key] = source_visible
                         except (KeyError, TypeError, ValueError):
                             source_link_rect = pymupdf.Rect(0, 0, 0, 0)
                             source_visible = ""
@@ -432,7 +460,22 @@ def restore_source_links(
                                 if not candidate:
                                     continue
                                 if candidate not in search_cache:
-                                    search_cache[candidate] = target_page.search_for(candidate)
+                                    if target_textpage is None:
+                                        # Same flags search_for uses by
+                                        # default; a plain textpage loses
+                                        # dehyphenation/ligature handling
+                                        # and anchor matches with it.
+                                        target_textpage = target_page.get_textpage(
+                                            flags=(
+                                                pymupdf.TEXT_DEHYPHENATE
+                                                | pymupdf.TEXT_PRESERVE_WHITESPACE
+                                                | pymupdf.TEXT_PRESERVE_LIGATURES
+                                                | pymupdf.TEXT_MEDIABOX_CLIP
+                                            )
+                                        )
+                                    search_cache[candidate] = target_page.search_for(
+                                        candidate, textpage=target_textpage
+                                    )
                                 matches.extend(search_cache[candidate])
                                 if matches:
                                     break
@@ -478,17 +521,13 @@ def restore_source_links(
                     metrics["unmatched_links"] += len(entries) - len(assigned_entries)
 
                     for entry, match in assignments:
-                        match_area = max(1.0, match.width * match.height)
-                        overlapping = []
-                        for existing in existing_links:
-                            try:
-                                existing_rect = pymupdf.Rect(existing["from"])
-                                overlap = existing_rect & match
-                                overlap_area = max(0.0, overlap.width) * max(0.0, overlap.height)
-                                if overlap_area / match_area >= 0.5:
-                                    overlapping.append(existing)
-                            except (KeyError, TypeError, ValueError):
-                                continue
+                        match_rect = tuple(match)
+                        overlapping = [
+                            existing
+                            for existing in existing_links
+                            if existing.get("from") is not None
+                            and _rect_overlap_fraction(match_rect, tuple(existing["from"])) >= 0.5
+                        ]
                         if overlapping:
                             if any(existing.get("uri") == entry["uri"] for existing in overlapping):
                                 metrics["restored_links"] += 1
@@ -748,8 +787,9 @@ async def run(payload: dict) -> int:
                     return failed("OUTPUT_INVALID")
                 if translated.page_count != expected_output_pages:
                     return failed("OUTPUT_COVERAGE_FAILED")
+                page_texts = [page.get_text("text") for page in translated]
                 if kind == "monolingual":
-                    output_text_by_page = [page.get_text("text") for page in translated]
+                    output_text_by_page = page_texts
                     output_text_blocks_by_page = [
                         [str(block[4]) for block in page.get_text("blocks")] for page in translated
                     ]
@@ -778,7 +818,6 @@ async def run(payload: dict) -> int:
                                 if (block[0] + block[2]) / 2 >= midpoint
                             ]
                         )
-                page_texts = [page.get_text("text") for page in translated]
                 if not parse_only and any(_han_sequence(text) for text in page_texts):
                     embedded_cjk_font_names[kind] = _embedded_cjk_fonts(translated)
                     if not embedded_cjk_font_names[kind]:

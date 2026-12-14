@@ -1169,6 +1169,43 @@ def test_pdf_link_restore_does_not_spread_one_link_over_all_matching_text(tmp_pa
     assert metrics["unmatched_links"] == 0
 
 
+def test_pdf_link_restore_anchor_ignores_text_outside_link_rect(tmp_path):
+    # Real link rects can overlap the line above; the anchor text must
+    # come from inside the rect only, or the search in the translated
+    # PDF (where that neighbouring text differs) never matches.
+    source = pymupdf.open()
+    source_page = source.new_page()
+    source_page.insert_text((72, 72), "Previous line words here")
+    source_page.insert_text((72, 100), "See https://example.com/faq now")
+    url_rect = source_page.search_for("https://example.com/faq")[0]
+    tall_rect = pymupdf.Rect(url_rect.x0, url_rect.y0 - 15, url_rect.x1, url_rect.y1)
+    source_page.insert_link(
+        {"kind": pymupdf.LINK_URI, "from": tall_rect, "uri": "https://example.com/faq"}
+    )
+    source_path = tmp_path / "tall-link-source.pdf"
+    source.save(source_path)
+    source.close()
+
+    output = pymupdf.open()
+    output_page = output.new_page()
+    output_page.insert_text((72, 72), "完全不同的上一行文字")
+    output_page.insert_text((72, 100), "见 https://example.com/faq 说明")
+    output_path = tmp_path / "tall-link-output.pdf"
+    output.save(output_path)
+    output.close()
+
+    metrics = restore_source_links(
+        source_path,
+        {"monolingual": output_path},
+        first_source_page=0,
+    )["monolingual"]
+    with pymupdf.open(output_path) as restored:
+        links = restored[0].get_links()
+    assert [link["uri"] for link in links] == ["https://example.com/faq"]
+    assert metrics["restored_links"] == 1
+    assert metrics["unmatched_links"] == 0
+
+
 def test_main_openreview_ids_with_leading_hyphen_or_underscore_are_valid():
     for paper_id in (
         "iclr-2023--CoNloheTs",
