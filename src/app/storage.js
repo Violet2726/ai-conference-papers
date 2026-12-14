@@ -135,7 +135,22 @@ export function createLocalStore(announce) {
   // task still runs (a fresh re-read narrows the race); a lock request
   // that fails before the task starts also falls through to running it,
   // because not saving authored content is worse than saving unlocked.
-  async function lock(key, task) {
+  async function lock(key, task, { durable = false } = {}) {
+    // Paid submissions must see the committed record, even if an earlier
+    // write failed locally. Never run these transactions without the lock.
+    if (durable) {
+      try {
+        return await navigator.locks.request(key, async () => {
+          memory.set(key, localStorage.getItem(key));
+          temporaryArrays.delete(key);
+          const result = task();
+          await new Promise((resolve) => setTimeout(resolve, 0));
+          return result;
+        });
+      } catch {
+        return null;
+      }
+    }
     if (typeof navigator !== "undefined" && navigator.locks) {
       let started = false;
       try {

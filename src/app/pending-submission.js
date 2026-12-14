@@ -84,16 +84,14 @@ export function createPendingStore({ store } = {}) {
       provider,
       created_at: value.created_at || new Date().toISOString(),
     };
-    return store.lock(store.keys.translationPending, () => {
-      if (!store.isTemporary(store.keys.translationPending)) {
-        store.forget(store.keys.translationPending);
-      }
+    const claim = await store.lock(store.keys.translationPending, () => {
       const existing = read();
       if (existing && existing.idempotency_key !== value.idempotency_key) {
         return { persisted: false, conflict: existing };
       }
       return { persisted: store.set(store.keys.translationPending, JSON.stringify(record)) };
-    });
+    }, { durable: true });
+    return claim ?? { persisted: false };
   }
 
   // Clear only our own record: another tab may already have replaced it
@@ -101,13 +99,10 @@ export function createPendingStore({ store } = {}) {
   async function clear(idempotencyKey) {
     if (!store) return;
     await store.lock(store.keys.translationPending, () => {
-      if (!store.isTemporary(store.keys.translationPending)) {
-        store.forget(store.keys.translationPending);
-      }
       if (read()?.idempotency_key === idempotencyKey) {
         store.set(store.keys.translationPending, "");
       }
-    });
+    }, { durable: true });
   }
 
   function description(value) {

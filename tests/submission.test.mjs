@@ -33,7 +33,7 @@ function harness({ handler, persistResult = { persisted: true }, stored = null, 
   const pendingStore = {
     needsFile: (v) => Boolean(v) && v.sourceType === "upload" && !v.file && !v.uploadId,
     read: () => stored,
-    persist: async () => { events.push("persist"); return persistResult; },
+    persist: async () => { events.push("persist"); return typeof persistResult === "function" ? persistResult(events) : persistResult; },
     clear: async (key) => { events.push(`clear:${key}`); },
     description: () => "上传文件「paper.pdf」（全文）",
   };
@@ -79,7 +79,7 @@ const okTask = () => ({ id: "task-1" });
 test("identity persists before upload and task POST, then clears", async () => {
   const { submission, calls, events } = harness({ handler: okTask });
   await submission.submitTask();
-  assert.deepEqual(events.slice(0, 3), ["persist", "persist", "upload"]);
+  assert.deepEqual(events.slice(0, 4), ["persist", "upload", "persist", "request"]);
   assert.ok(events.indexOf("request") > events.indexOf("upload"));
   assert.equal(calls.length, 1);
   assert.equal(calls[0].path, "/v1/translations");
@@ -211,4 +211,15 @@ test("abandon clears the stored identity; drop and disconnect keep it safe", asy
   assert.equal(submission.pending, null);
   assert.ok(events.includes("clear:k1"));
   assert.equal(await submission.abandon(), false);
+});
+
+test("an upload whose identity cannot be saved never starts a paid job", async () => {
+  const { submission, calls, events } = harness({
+    handler: okTask,
+    persistResult: (log) => ({ persisted: !log.includes("upload") }),
+  });
+  await submission.submitTask();
+  assert.ok(events.includes("upload"));
+  assert.equal(calls.length, 0);
+  assert.equal(submission.pending.uploadId, "up-1");
 });

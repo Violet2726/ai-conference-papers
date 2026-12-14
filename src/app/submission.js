@@ -105,6 +105,23 @@ export function createSubmission({
     };
   }
 
+  async function claimSubmission(value, connection) {
+    const claim = await pendingStore.persist(value);
+    if (!link.isCurrent(connection) || pending !== value) return false;
+    if (claim.conflict) {
+      adopt(claim.conflict);
+      taskError(`另一标签页已有一项未确认提交：${pendingStore.description(claim.conflict)}。请重试同一任务，或放弃后再提交新任务。`);
+      return false;
+    }
+    if (!claim.persisted) {
+      syncUI();
+      taskError("无法把未确认提交保存到本机存储，已停止提交以免重复创建付费任务。请释放浏览器存储空间或退出隐私模式后重试同一任务，或放弃该提交。");
+      status(submitStatus, "无法把未确认提交保存到本机存储，任务未提交。", "error");
+      return false;
+    }
+    return true;
+  }
+
   async function submitPending() {
     const value = pending;
     const connection = link.snapshot();
@@ -151,22 +168,8 @@ export function createSubmission({
       }
       uploads.adoptRequestIdentity(value.uploadRequestFingerprint, value.uploadIdempotencyKey);
     }
-    // Re-persist before any network call (covers a first attempt whose
-    // write failed and was retried after storage recovered, and the
-    // frozen upload identity above). Another tab's claim wins; a
-    // failed write stops the submission.
-    const claim = await pendingStore.persist(value);
-    if (claim.conflict) {
-      adopt(claim.conflict);
-      taskError(`另一标签页已有一项未确认提交：${pendingStore.description(claim.conflict)}。请重试同一任务，或放弃后再提交新任务。`);
-      return;
-    }
-    if (!claim.persisted) {
-      syncUI();
-      taskError("无法把未确认提交保存到本机存储，已停止提交以免重复创建付费任务。请释放浏览器存储空间或退出隐私模式后重试同一任务，或放弃该提交。");
-      status(submitStatus, "无法把未确认提交保存到本机存储，任务未提交。", "error");
-      return;
-    }
+    if (!link.isCurrent(connection) || pending !== value) return;
+    if (!await claimSubmission(value, connection)) return;
     inFlight = true;
     submitButton.disabled = true;
     fileInput.disabled = true;
@@ -188,7 +191,7 @@ export function createSubmission({
           // Persist the retained upload identity before the task POST:
           // a reload after this point retries from the upload, without
           // needing the file reselected.
-          await pendingStore.persist(value);
+          if (!link.isCurrent(connection) || !await claimSubmission(value, connection)) return;
         }
         if (!link.isCurrent(connection)) return;
         if (!value.uploadId) throw new Error("请选择要上传的 PDF。");
@@ -220,7 +223,7 @@ export function createSubmission({
       if (!link.isCurrent(connection)) return;
       if (pending === value) pending = null;
       await pendingStore.clear(value.idempotency_key);
-      onSubmitted(task, value, connection);
+      if (link.isCurrent(connection)) onSubmitted(task, value, connection);
     } catch (error) {
       if (!link.isCurrent(connection)) return;
       const staleUpload = error instanceof ApiError && [
@@ -277,6 +280,7 @@ export function createSubmission({
   }
 
   async function submitTask() {
+    if (inFlight || submitButton.disabled) return;
     if (!pdfAvailable()) {
       taskError("所连接的 Services 当前无法处理 PDF（引擎未就绪）。标题与摘要翻译可在论文阅读页使用。");
       return;
@@ -312,26 +316,14 @@ export function createSubmission({
         taskError(error.message);
         return;
       }
-      // Persist before any network call: from here on, a reload or a
-      // second tab recovers this exact submission identity. If another
-      // tab claimed the slot first, adopt theirs; if the write failed,
-      // do not submit at all — an unpersisted identity cannot be
-      // recovered after a reload and would duplicate the paid task.
-      const claim = await pendingStore.persist(pending);
-      if (claim.conflict) {
-        adopt(claim.conflict);
-        taskError(`另一标签页已有一项未确认提交：${pendingStore.description(claim.conflict)}。请重试同一任务，或放弃后再提交新任务。`);
-        return;
-      }
-      if (!claim.persisted) {
-        syncUI();
-        taskError("无法把未确认提交保存到本机存储，已停止提交以免重复创建付费任务。请释放浏览器存储空间或退出隐私模式后重试同一任务，或放弃该提交。");
-        status(submitStatus, "无法把未确认提交保存到本机存储，任务未提交。", "error");
-        return;
-      }
       syncUI();
     }
-    await submitPending();
+    submitButton.disabled = true;
+    try {
+      await submitPending();
+    } finally {
+      submitButton.disabled = !pdfAvailable();
+    }
   }
 
   return Object.freeze({

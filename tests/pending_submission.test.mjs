@@ -4,6 +4,7 @@
 // persist, a foreign claim must win, a failed write must be reported,
 // and clearing must only remove our own record.
 import { strict as assert } from "node:assert";
+import { createLocalStore } from "../src/app/storage.js";
 import { createPendingStore } from "../src/app/pending-submission.js";
 
 function fakeStore() {
@@ -118,6 +119,24 @@ await check("description names the source and page range", async () => {
       sourceType: "paper", paper: { id: "p1", title: "Attention" },
     })),
     "论文「Attention」（全文）");
+});
+
+await check("a denied cross-tab lock cannot fall through to an unlocked paid submission", async () => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  let writes = 0;
+  try {
+    Object.defineProperty(globalThis, "navigator", { configurable: true, value: {
+      locks: { request: async () => { throw new Error("denied"); } },
+    } });
+    globalThis.localStorage = { getItem: () => null, setItem: () => { writes++; } };
+    const pending = createPendingStore({ store: createLocalStore(() => {}) });
+    assert.deepEqual(await pending.persist(submission()), { persisted: false });
+    assert.equal(writes, 0);
+  } finally {
+    if (original) Object.defineProperty(globalThis, "navigator", original);
+    else delete globalThis.navigator;
+    delete globalThis.localStorage;
+  }
 });
 
 if (failed) process.exit(1);
