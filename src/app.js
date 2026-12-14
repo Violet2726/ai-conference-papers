@@ -91,11 +91,10 @@ const getSummaryTranslation = async (paper) => {
   try { return await (await loadTranslation()).getSummaryTranslation(paper); }
   catch { return null; }
 };
-// Persisted task references render and resume at startup, as before; a
-// persisted unconfirmed submission must likewise be adopted before the
-// user can mint a second idempotency key for the same paid task.
-if (hasStoredTranslationState(keys.translationTaskRefs) ||
-    hasStoredTranslationState(keys.translationPending)) {
+// Task history lives on the service; only a persisted unconfirmed
+// submission must be adopted at startup, before the user can mint a
+// second idempotency key for the same paid task.
+if (hasStoredTranslationState(keys.translationPending)) {
   void loadTranslation().catch(() => {});
 }
 // Another tab's first translation or task must paint here without a
@@ -103,13 +102,10 @@ if (hasStoredTranslationState(keys.translationTaskRefs) ||
 window.addEventListener("storage", (event) => {
   if (translation) return;
   if (event.key !== keys.translationSummaries &&
-      event.key !== keys.translationTaskRefs &&
       event.key !== keys.translationPending && event.key !== null) return;
   localStore.forget(keys.translationSummaries);
-  localStore.forget(keys.translationTaskRefs);
   localStore.forget(keys.translationPending);
   if (hasStoredTranslationState(keys.translationSummaries) ||
-      hasStoredTranslationState(keys.translationTaskRefs) ||
       hasStoredTranslationState(keys.translationPending)) {
     void loadTranslation().catch(() => {});
   }
@@ -245,8 +241,7 @@ function settingsStatus() {
   $("#restore-note").textContent = [count ? `已记住 ${fmt(count)} 个会议年份。` : "尚未记住任何会议年份。", localStore.problem].filter(Boolean).join(" ");
 }
 function showSettings(event) {
-  if (!translation && (hasStoredTranslationState(keys.translationSummaries) ||
-      hasStoredTranslationState(keys.translationTaskRefs))) {
+  if (!translation && hasStoredTranslationState(keys.translationSummaries)) {
     void loadTranslation().then(settingsStatus).catch(() => {});
   }
   settingsStatus();

@@ -1,6 +1,6 @@
 // Translation lazy-load contract: the ~80 KB translation module is not
 // statically imported by the composition root; it loads on translation
-// intent (button, reader events) or when stored summary/task state must
+// intent (button, reader events) or when stored summary/pending state must
 // paint, and surfaces repaint via acp:summary-translations-synced once
 // it arrives. The performance budget test guards the byte total; this
 // guards the mechanism.
@@ -26,7 +26,7 @@ test("translation intent and stored state are the load triggers", () => {
   for (const trigger of [
     '"acp:translate-open"', '"acp:translate-summary"',
     '"#translation-btn"', '"#translation-mobile-btn"',
-    "keys.translationSummaries", "keys.translationTaskRefs",
+    "keys.translationSummaries", "keys.translationPending",
   ]) {
     assert.ok(app.includes(trigger), `missing load trigger ${trigger}`);
   }

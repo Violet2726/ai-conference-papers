@@ -493,8 +493,6 @@ export function createTranslation({ store } = {}) {
   const polling = new Set();
   const pendingSummaryTranslations = new Map();
   const summaryMemory = new Map();
-  let taskReferenceScope = "";
-  let taskReferences = [];
   let recentTasksInFlight = null;
   let lastRecentTasksAt = 0;
   // Keyset cursor into the service's task history: the (created_at, id)
@@ -802,32 +800,14 @@ export function createTranslation({ store } = {}) {
     document.dispatchEvent(new CustomEvent("acp:summary-translations-synced"));
   });
 
-  function readTaskReferenceStore() {
-    const raw = store?.get(store.keys.translationTaskRefs);
-    if (!raw) return { version: 1, clients: {} };
-    try {
-      const value = JSON.parse(raw);
-      if (value?.version !== 1 || !value.clients || typeof value.clients !== "object" || Array.isArray(value.clients)) return null;
-      const clients = {};
-      for (const [scope, refs] of Object.entries(value.clients)) {
-        if (!Array.isArray(refs)) continue;
-        clients[scope] = refs.filter((ref) => ref && typeof ref.id === "string" &&
-          typeof ref.paper_id === "string" && typeof ref.created_at === "string");
-      }
-      return { version: 1, clients };
-    } catch {
-      return null;
-    }
-  }
-
-  async function scopeForConnection(connection) {
-    return digest(JSON.stringify([connection.base, connection.clientId]));
-  }
-
+  // The service task record is the only authority for which paper a
+  // task belongs to: paper-source tasks carry paper_id, uploads from
+  // a reader page carry reader_paper_id. No browser-local task
+  // references are kept or recovered.
   function taskReaderPaperId(task) {
     return task?.source?.type === "paper"
       ? task.source.paper_id
-      : task?._reader_context_paper_id || taskReferences.find((ref) => ref.id === task?.id)?.paper_id || "";
+      : task?.source?.reader_paper_id || "";
   }
 
   function taskBelongsToPaper(task, paper) {
@@ -841,69 +821,8 @@ export function createTranslation({ store } = {}) {
       if (source.year && Number(source.year) !== Number(paper.year)) return false;
       return true;
     }
-    const reference = taskReferences.find((item) => item.id === task.id);
-    return !reference?.paper_title || cleanLatex(reference.paper_title) === cleanLatex(paper.title);
-  }
-
-  function applyTaskReference(task) {
-    if (task?.source?.type !== "paper") {
-      const ref = taskReferences.find((item) => item.id === task?.id);
-      if (ref) {
-        task._reader_context_paper_id = ref.paper_id;
-        task._reader_context_title = ref.paper_title || "";
-      }
-    }
-    return task;
-  }
-
-  async function saveTaskReference(task, connection, paperContext = null) {
-    const paperId = task?.source?.type === "paper"
-      ? task.source.paper_id
-      : paperContext?.id || task?._reader_context_paper_id || "";
-    // Independent upload tasks have no paper context; they still get a
-    // reference (paper_id "") so they stay recoverable after they fall
-    // out of the service's recent-tasks window.
-    if (!task?.id || !store) return;
-    const scope = await scopeForConnection(connection);
-    const sourceType = task.source?.type || "upload";
-    const reference = {
-      id: task.id,
-      paper_id: paperId,
-      paper_title: sourceType === "paper"
-        ? String(task.source?.title || "")
-        : String(paperContext?.title || task._reader_context_title || ""),
-      source_type: sourceType,
-      created_at: task.created_at || new Date().toISOString(),
-    };
-    // Same whole-value store as the summary cache: serialize across
-    // tabs and re-read inside the lock so concurrent task submissions
-    // in two tabs keep both references.
-    await store.lock(store.keys.translationTaskRefs, () => {
-      if (!store.isTemporary(store.keys.translationTaskRefs)) {
-        store.forget(store.keys.translationTaskRefs);
-      }
-      const value = readTaskReferenceStore();
-      if (!value) return;
-      const references = value.clients[scope] || [];
-      value.clients[scope] = [reference, ...references.filter((item) => item.id !== task.id)].slice(0, 100);
-      if (taskReferenceScope === scope) taskReferences = value.clients[scope];
-      store.set(store.keys.translationTaskRefs, JSON.stringify(value));
-    });
-  }
-
-  async function forgetTaskReference(id, connection = connectionSnapshot()) {
-    if (!connection || !store) return;
-    const scope = await scopeForConnection(connection);
-    await store.lock(store.keys.translationTaskRefs, () => {
-      if (!store.isTemporary(store.keys.translationTaskRefs)) {
-        store.forget(store.keys.translationTaskRefs);
-      }
-      const value = readTaskReferenceStore();
-      if (!value?.clients[scope]) return;
-      value.clients[scope] = value.clients[scope].filter((ref) => ref.id !== id);
-      if (taskReferenceScope === scope) taskReferences = value.clients[scope];
-      store.set(store.keys.translationTaskRefs, JSON.stringify(value));
-    });
+    const readerTitle = task.source?.reader_paper_title;
+    return !readerTitle || cleanLatex(readerTitle) === cleanLatex(paper.title);
   }
 
   function renderReaderTasks(paper = readerPaper) {
@@ -1020,8 +939,8 @@ export function createTranslation({ store } = {}) {
     const expires = task.expires_at ? new Date(task.expires_at).toLocaleString() : "";
     const venueYear = [source.venue, source.year].filter(Boolean).join(" · ");
     const sourceType = source.type === "paper" ? "论文库 PDF" : "上传 PDF";
-    const readerContext = source.type !== "paper" && task._reader_context_title
-      ? ` · 阅读上下文「${escapeHTML(task._reader_context_title)}」`
+    const readerContext = source.type !== "paper" && source.reader_paper_title
+      ? ` · 阅读上下文「${escapeHTML(source.reader_paper_title)}」`
       : "";
     const sourceHref = safeHref(source.landing_page || "");
     const sourceLink = sourceHref
@@ -1095,16 +1014,9 @@ export function createTranslation({ store } = {}) {
     historyMoreButton.textContent = historyLoading ? "正在加载…" : "加载更早任务";
   }
 
-  async function storeTask(task, connection, paperContext = null) {
+  function storeTask(task, connection) {
     if (!isCurrentConnection(connection) || !task?.id) return;
-    applyTaskReference(task);
-    if (paperContext && task.source?.type !== "paper") {
-      task._reader_context_paper_id = paperContext.id;
-      task._reader_context_title = cleanLatex(paperContext.title || "");
-    }
     tasks.set(task.id, task);
-    await saveTaskReference(task, connection, paperContext);
-    if (!isCurrentConnection(connection)) return;
     renderTasks();
     renderReaderTasks();
     if (isLiveTask(task)) pollTask(task.id, connection);
@@ -1123,13 +1035,7 @@ export function createTranslation({ store } = {}) {
         historyCursor = { created_at: oldest.created_at, id: oldest.id };
         historyExhausted = recent.length < HISTORY_PAGE_SIZE;
       }
-      for (const task of recent || []) {
-        applyTaskReference(task);
-        tasks.set(task.id, task);
-        if (!taskReferences.some((ref) => ref.id === task.id)) {
-          void saveTaskReference(task, connection);
-        }
-      }
+      for (const task of recent || []) tasks.set(task.id, task);
       lastRecentTasksAt = Date.now();
       renderTasks();
       renderReaderTasks();
@@ -1161,11 +1067,7 @@ export function createTranslation({ store } = {}) {
       if (!isCurrentConnection(connection)) return;
       const items = Array.isArray(page) ? page : [];
       for (const task of items) {
-        applyTaskReference(task);
         if (!tasks.has(task.id)) tasks.set(task.id, task);
-        if (!taskReferences.some((ref) => ref.id === task.id)) {
-          void saveTaskReference(task, connection);
-        }
       }
       if (items.length) {
         const oldest = items[items.length - 1];
@@ -1186,58 +1088,23 @@ export function createTranslation({ store } = {}) {
     }
   }
 
-  async function fetchReferencedTask(reference, connection) {
-    const existing = tasks.get(reference.id);
-    if (existing) {
-      applyTaskReference(existing);
-      return;
-    }
-    try {
-      const task = await requestService(connection, `/v1/translations/${encodeURIComponent(reference.id)}`);
-      if (!isCurrentConnection(connection)) return;
-      if (reference.paper_id) {
-        task._reader_context_paper_id = reference.paper_id;
-        task._reader_context_title = reference.paper_title || "";
-      }
-      applyTaskReference(task);
-      tasks.set(task.id, task);
-      renderTasks();
-      if (isLiveTask(task)) pollTask(task.id, connection);
-    } catch (error) {
-      if (!isCurrentConnection(connection)) return;
-      if (error instanceof ApiError && [404, 410].includes(error.status)) {
-        void forgetTaskReference(reference.id, connection);
-      } else {
-        status(servicesStatus, errorMessage(error), "error");
-      }
-    }
-  }
-
-  async function loadPaperTaskReferences(paper, connection = connectionSnapshot()) {
+  // A paper's older tasks come from the service history filtered by
+  // paper_id, not from browser-local references.
+  async function loadPaperTasks(paper, connection = connectionSnapshot()) {
     if (!paper?.id || !isCurrentConnection(connection)) return;
-    const scope = await scopeForConnection(connection);
-    if (scope !== taskReferenceScope) {
-      taskReferenceScope = scope;
-      taskReferences = readTaskReferenceStore()?.clients[scope] || [];
-    }
-    const references = taskReferences.filter((reference) => reference.paper_id === paper.id).slice(0, 20);
-    for (const reference of references) {
+    if (connection.capabilities?.translations?.reader_paper_context !== true) return;
+    try {
+      const query = new URLSearchParams({ limit: "20", paper_id: paper.id });
+      const items = await requestService(connection, `/v1/translations?${query}`);
       if (!isCurrentConnection(connection)) return;
-      await fetchReferencedTask(reference, connection);
+      for (const task of Array.isArray(items) ? items : []) {
+        if (!tasks.has(task.id)) tasks.set(task.id, task);
+        if (isLiveTask(task)) pollTask(task.id, connection);
+      }
+      renderReaderTasks(paper);
+    } catch (error) {
+      if (isCurrentConnection(connection)) status(servicesStatus, errorMessage(error), "error");
     }
-    renderReaderTasks(paper);
-  }
-
-  // Tasks older than the service's recent window (independent uploads
-  // above all) are recovered from the locally stored references.
-  async function loadStoredTaskReferences(connection = connectionSnapshot()) {
-    if (!isCurrentConnection(connection)) return;
-    const missing = taskReferences.filter((reference) => !tasks.has(reference.id)).slice(0, 20);
-    for (const reference of missing) {
-      if (!isCurrentConnection(connection)) return;
-      await fetchReferencedTask(reference, connection);
-    }
-    renderReaderTasks();
   }
 
   function errorMessage(error) {
@@ -1269,7 +1136,6 @@ export function createTranslation({ store } = {}) {
         try {
           const task = await requestService(connection, `/v1/translations/${encodeURIComponent(id)}`);
           if (!isCurrentConnection(connection)) break;
-          applyTaskReference(task);
           tasks.set(id, task);
           renderTasks();
           renderReaderTasks();
@@ -1347,8 +1213,6 @@ export function createTranslation({ store } = {}) {
       connected = true;
       workbench.hidden = false;
       lastRecentTasksAt = 0;
-      taskReferenceScope = await scopeForConnection(connectionSnapshot());
-      taskReferences = readTaskReferenceStore()?.clients[taskReferenceScope] || [];
       $("#translation-file").disabled = !$("#translation-source-upload").checked;
       urlField.disabled = true;
       tokenField.disabled = true;
@@ -1384,8 +1248,7 @@ export function createTranslation({ store } = {}) {
       paperSourceMessage();
       applyPdfAvailability();
       await refreshRecentTasks();
-      await loadStoredTaskReferences(connectionSnapshot());
-      if (readerPaper) await loadPaperTaskReferences(readerPaper, connectionSnapshot());
+      if (readerPaper) await loadPaperTasks(readerPaper, connectionSnapshot());
     } catch (error) {
       if (generation !== connectionGeneration) return;
       connected = false;
@@ -1441,8 +1304,6 @@ export function createTranslation({ store } = {}) {
     disconnectButton.hidden = true;
     servicesDetails.open = true;
     servicesSummary.textContent = "连接自部署服务";
-    taskReferenceScope = "";
-    taskReferences = [];
     lastRecentTasksAt = 0;
     tasks.clear();
     historyCursor = null;
@@ -1751,6 +1612,11 @@ export function createTranslation({ store } = {}) {
         if (!isCurrentConnection(connection)) return;
         if (!value.uploadId) throw new Error("请选择要上传的 PDF。");
         source = { type: "upload", upload_id: value.uploadId };
+        if (value.paper?.id &&
+            connection.capabilities?.translations?.reader_paper_context === true) {
+          source.reader_paper_id = value.paper.id;
+          source.reader_paper_title = cleanLatex(value.paper.title || "");
+        }
       }
       const body = {
         source,
@@ -1773,7 +1639,7 @@ export function createTranslation({ store } = {}) {
       if (!isCurrentConnection(connection)) return;
       if (pendingSubmission === value) pendingSubmission = null;
       await clearStoredPending(value.idempotency_key);
-      await storeTask(task, connection, value.paper);
+      storeTask(task, connection);
       status(
         indicator,
         "任务已提交；你可以继续阅读，Services 会在后台处理。",
@@ -1952,7 +1818,7 @@ export function createTranslation({ store } = {}) {
     const connection = connectionSnapshot();
     if (!task || !connection) return;
     try {
-      await storeTask(await requestService(connection, `/v1/translations/${encodeURIComponent(id)}/cancel`, {
+      storeTask(await requestService(connection, `/v1/translations/${encodeURIComponent(id)}/cancel`, {
         method: "POST",
       }), connection);
     } catch (error) {
@@ -1969,7 +1835,6 @@ export function createTranslation({ store } = {}) {
       });
       if (!isCurrentConnection(connection)) return;
       tasks.delete(id);
-      await forgetTaskReference(id, connection);
       renderTasks();
       renderReaderTasks();
     } catch (error) {
@@ -2115,7 +1980,7 @@ export function createTranslation({ store } = {}) {
     const paper = readerPaper;
     void (async () => {
       await refreshRecentTasks(connection);
-      await loadPaperTaskReferences(paper, connection);
+      await loadPaperTasks(paper, connection);
     })();
   });
   // Polling pauses while hidden; returning or coming online resumes it.

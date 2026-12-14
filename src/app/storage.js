@@ -16,7 +16,6 @@ const KEYS = Object.freeze({
   positions: "acp-reader-positions-v1",
   abstractLang: "acp-abstract-lang-v1",
   translationSummaries: "acp-translation-summaries-v1",
-  translationTaskRefs: "acp-translation-task-refs-v1",
   translationPending: "acp-translation-pending-v1",
   notes: "acp-notes-v1",
   compare: "acp-compare-v1",
