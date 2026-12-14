@@ -27,6 +27,7 @@ from scisvc import catalog as catalog_module
 from scisvc.app import create_app
 from scisvc.babeldoc_adapter import (
     BoundedOpenAITranslator,
+    TitleBoxLayoutModel,
     _drop_literal_marker_duplicates,
     _duplicated_literals,
     _paragraph_input,
@@ -632,6 +633,32 @@ def test_standalone_section_title_is_an_ordinary_batch_row():
     assert contexts == []
     assert required_ids == set()
     assert _should_translate(source, "title")
+
+
+def test_title_layout_boxes_widen_without_touching_other_labels():
+    # A layout box narrower than the typeset title line clips its edge
+    # glyphs out of the paragraph, leaving orphaned letters around the
+    # translation. Only title boxes widen, and never past the page edge.
+    class Box:
+        def __init__(self, xyxy, cls):
+            self.xyxy = list(xyxy)
+            self.cls = cls
+
+    class Result:
+        names = {0: "title", 1: "plain text"}
+        boxes = [Box([114.7, 88.3, 485.4, 105.3], 0), Box([10.0, 200.0, 300.0, 400.0], 1)]
+
+    class Model:
+        stride = 32
+
+        def handle_document(self, pages, doc, config, save_debug):
+            yield pages[0], Result()
+
+    model = TitleBoxLayoutModel(Model())
+    assert model.stride == 32
+    _page, result = next(model.handle_document(["p"], None, None, False))
+    assert result.boxes[0].xyxy == [90.7, 88.3, 509.4, 105.3]
+    assert result.boxes[1].xyxy == [10.0, 200.0, 300.0, 400.0]
 
 
 def test_author_name_mislabeled_as_title_has_retention_evidence():

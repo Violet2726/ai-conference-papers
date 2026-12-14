@@ -1827,6 +1827,38 @@ class BoundedOpenAITranslator(OpenAITranslator):
         return translated
 
 
+class TitleBoxLayoutModel:
+    """Widen title layout boxes so edge glyphs join the title paragraph.
+
+    The layout model can return a title box narrower than the typeset
+    title line: on a real manuscript the box [114.7, 485.4] clipped a
+    title spanning 100.9-496.0, so BabelDOC built the paragraph from
+    "valuating ... Revision" and the orphaned first/last glyphs stayed
+    in the translated PDF around the translation. Title boxes own
+    their line, so a bounded horizontal widening only recovers glyphs
+    of the same line; other labels keep the model's boxes untouched.
+    """
+
+    _WIDEN_POINTS = 24.0
+
+    def __init__(self, model):
+        self._model = model
+
+    @property
+    def stride(self):
+        return self._model.stride
+
+    def handle_document(self, pages, mupdf_doc, translate_config, save_debug_image):
+        for page, result in self._model.handle_document(
+            pages, mupdf_doc, translate_config, save_debug_image
+        ):
+            for box in result.boxes:
+                if result.names.get(int(box.cls)) == "title":
+                    box.xyxy[0] = max(0.0, float(box.xyxy[0]) - self._WIDEN_POINTS)
+                    box.xyxy[2] = float(box.xyxy[2]) + self._WIDEN_POINTS
+            yield page, result
+
+
 class TrackingTranslationConfig(TranslationConfig):
     """Retain BabelDOC 0.8.1 split-part tracking until coverage is checked."""
 

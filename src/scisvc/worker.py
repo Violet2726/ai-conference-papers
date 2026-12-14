@@ -15,6 +15,7 @@ from babeldoc.format.pdf.high_level import async_translate
 from scisvc.babeldoc_adapter import (
     ACADEMIC_TRANSLATION_PROMPT,
     BoundedOpenAITranslator,
+    TitleBoxLayoutModel,
     TrackingTranslationConfig,
     _bibliography_spans,
     _repeated_running_headers,
@@ -482,7 +483,7 @@ async def run(payload: dict) -> int:
             input_file=source_path,
             lang_in=lang_in,
             lang_out=lang_out,
-            doc_layout_model=layout_model,
+            doc_layout_model=TitleBoxLayoutModel(layout_model),
             pages=(
                 f"{payload['start_page']}-{payload['end_page']}"
                 if payload.get("start_page") is not None
