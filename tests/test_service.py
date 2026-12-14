@@ -49,7 +49,7 @@ from scisvc.database import Database
 from scisvc.errors import ServiceError
 from scisvc.glossary import _glossary_adherence, _supported_glossary_terms
 from scisvc.jobs import TaskManager, _asset_warmup_environment, _normalize_no_proxy
-from scisvc.models import PaperSource, ProviderInput, Usage
+from scisvc.models import PaperSource, ProviderInput, TranslationRequest, UploadSource, Usage
 from scisvc.output_inspection import (
     _page_text_searchable,
     _restore_babeldoc_placeholders,
@@ -4103,6 +4103,29 @@ def test_global_upload_quota_evicts_used_cache_not_first_uploads(settings, clien
         assert incoming.status_code == 200, incoming.text
         assert clients.get_upload("researcher-one", cached) is None
         assert clients.get_upload("researcher-two", incoming.json()["upload_id"]) is not None
+
+
+def test_request_fingerprint_covers_every_provider_field():
+    def request(api_key="fixture-key", **provider_overrides):
+        return TranslationRequest(
+            source=UploadSource(type="upload", upload_id=uuid4()),
+            provider=ProviderInput(
+                base_url="https://model.example.test/v1",
+                api_key=api_key,
+                model="fixture-model",
+                **provider_overrides,
+            ),
+            idempotency_key=uuid4(),
+            rights_confirmed=True,
+        )
+
+    base = TaskManager._request_hash(request(), "upload:x")
+    # The reasoning-effort declaration changes model behavior and cost;
+    # reusing an idempotency key with it flipped is a different request.
+    assert TaskManager._request_hash(request(supports_reasoning_effort=True), "upload:x") != base
+    # The API key itself is not part of the identity: rotating it on a
+    # retry of the same request stays the same request.
+    assert TaskManager._request_hash(request(api_key="rotated-key"), "upload:x") == base
 
 
 def test_failed_upload_never_evicts_retained_cache(settings, clients):

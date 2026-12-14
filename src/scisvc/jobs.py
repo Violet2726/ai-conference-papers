@@ -397,24 +397,14 @@ class TaskManager:
     @staticmethod
     def _request_hash(request: TranslationRequest, source_identity: str) -> str:
         provider = request.provider
+        # Every provider field except the secret is part of the request
+        # identity, derived from the model so a future field cannot be
+        # silently forgotten here (supports_reasoning_effort was).
+        provider_fingerprint = provider.model_dump(mode="json", exclude={"api_key"})
+        provider_fingerprint["base_url"] = provider.base_url.rstrip("/")
         fingerprint = {
             "source": source_identity,
-            "provider": {
-                "protocol": provider.protocol,
-                "base_url": provider.base_url.rstrip("/"),
-                "model": provider.model,
-                "timeout_seconds": provider.timeout_seconds,
-                "input_usd_per_million_tokens": provider.input_usd_per_million_tokens,
-                "output_usd_per_million_tokens": provider.output_usd_per_million_tokens,
-                "max_model_requests": provider.max_model_requests,
-                "max_requests_per_minute": provider.max_requests_per_minute,
-                "max_tokens_per_minute": provider.max_tokens_per_minute,
-                "max_parallel_requests": provider.max_parallel_requests,
-                "max_prompt_tokens": provider.max_prompt_tokens,
-                "max_completion_tokens": provider.max_completion_tokens,
-                "max_output_tokens_per_request": provider.max_output_tokens_per_request,
-                "max_cost_usd": provider.max_cost_usd,
-            },
+            "provider": provider_fingerprint,
             "source_language": request.source_language,
             "target_language": request.target_language,
             "start_page": request.start_page,
