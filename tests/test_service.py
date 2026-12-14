@@ -4459,6 +4459,27 @@ def test_author_list_fragments_and_title_year_references_are_retained():
         assert not _should_translate(entry, "plain text")
     # Body prose after an author mention has no publication
     # apparatus in its tail and stays translatable.
+    # A long collaboration's author segment exceeds the old length
+    # cap (22 authors, 331 characters) while remaining exclusively
+    # name-shaped; the entry must still be retained whole instead
+    # of partially translated.
+    long_authors = (
+        "Thomas Wolf, Lysandre Debut, Victor Sanh, Julien Chaumond, "
+        "Clement Delangue, Anthony Moi, Pierric Cistac, Tim Rault, "
+        "Remi Louf, Morgan Funtowicz, Joe Davison, Sam Shleifer, "
+        "Patrick von Platen, Clara Ma, Yacine Jernite, Julien Plu, "
+        "Canwen Xu, Teven Le Scao, Sylvain Gugger, Mariama Drame, "
+        "Quentin Lhoest, and Alexander M. Rush. Transformers: "
+        "State-of-the-art natural language processing. In Proceedings "
+        "of the 2020 Conference on Empirical Methods in Natural "
+        "Language Processing: System Demonstrations, pp. 38-45, "
+        "Online, October 2020. Association for Computational "
+        "Linguistics. URL https://www.aclweb.org/anthology/"
+        "2020.emnlp-demos.6."
+    )
+    assert _is_bibliographic_reference(long_authors, "plain text")
+    assert _preserve_source_content(long_authors, "plain text")
+    assert not _should_translate(long_authors, "plain text")
     for body_tail in (
         "John Smith, Jane Doe, and Richard Roe. Translation quality "
         "improves steadily. In this paper we evaluate every benchmark.",

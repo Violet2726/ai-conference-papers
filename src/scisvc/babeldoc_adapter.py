@@ -905,7 +905,7 @@ def _is_author_list_year_reference(plain: str) -> bool:
     name-shaped tokens and the tail carries publication evidence, so
     body prose that merely mentions authors and a year still translates.
     """
-    match = re.match(r"^(.{3,220}?)\.\s+((?:18|19|20)\d{2}[a-z]?)\.\s+(.+)$", plain)
+    match = re.match(r"^(.{3,700}?)\.\s+((?:18|19|20)\d{2}[a-z]?)\.\s+(.+)$", plain)
     if match is None:
         return False
     authors, tail = match.group(1), match.group(3)
@@ -937,7 +937,7 @@ def _is_author_title_venue_reference(plain: str) -> bool:
     after marker stripping; both forms are publication evidence only
     behind an exclusively name-shaped author segment.
     """
-    match = re.match(r"^(.{3,220}?)\.\s+(.+)$", plain)
+    match = re.match(r"^(.{3,700}?)\.\s+(.+)$", plain)
     if match is None:
         return False
     authors, tail = match.group(1), match.group(2)
@@ -1071,7 +1071,7 @@ def _is_author_title_year_reference(plain: str) -> bool:
     # candidate author/title split, not just the first.
     for boundary in re.finditer(r"\.\s+", plain):
         authors = plain[: boundary.start()]
-        if not 3 <= len(authors) <= 220:
+        if not 3 <= len(authors) <= 700:
             continue
         if "," not in authors and " and " not in authors:
             continue
@@ -1117,7 +1117,7 @@ def _is_author_title_publication_reference(plain: str) -> bool:
     """
     for boundary in re.finditer(r"\.\s+", plain):
         authors = plain[: boundary.start()]
-        if not 3 <= len(authors) <= 220:
+        if not 3 <= len(authors) <= 700:
             continue
         if "," not in authors and " and " not in authors:
             continue
