@@ -1,0 +1,865 @@
+"""Paper-content classification: what a row is, decided once.
+
+This module owns the single answer to three questions about an
+extracted row: may it legitimately stay in the source language
+(retention evidence), must it be withheld from the model entirely
+(preserve), and must it be translated (should_translate). Engine
+adaptation (``babeldoc_adapter``), paragraph validation, tracking
+inspection, and the worker's final-PDF check all consume this one
+classification instead of re-deriving it with local heuristics, so
+routing and the coverage gate cannot drift into different answers
+for the same row.
+
+Per-row text shapes are only half of the evidence. Bibliography
+membership is a document-structure fact -- a contiguous region after
+a References heading, ending at the next section heading -- and
+``bibliography_region`` derives it from the ordered rows the layout
+engine produced. Tracking inspection uses region membership as
+independent retention evidence: a reference fragment whose text
+shape no pattern recognizes is still accounted for, and retained
+rows fed to the final-PDF check cover the whole region rather than
+only the rows a pattern happened to match.
+"""
+
+import re
+from collections.abc import Sequence
+from dataclasses import dataclass
+
+from scisvc.translation_quality import (
+    _FUNCTION_WORDS,
+    has_readable_prose,
+    is_code_fragment,
+    is_uppercase_heading,
+    strip_urls,
+)
+from scisvc.translation_quality import (
+    COMMON_HEADINGS as _COMMON_HEADINGS,
+)
+from scisvc.translation_quality import (
+    HEADING_WORDS as _HEADING_WORDS,
+)
+from scisvc.translation_quality import (
+    MARKER_PATTERN as _MARKER_PATTERN,
+)
+
+TITLE_LABELS = {"title"}
+
+
+def plain_text(text: str) -> str:
+    """Row text with engine markup removed, whitespace collapsed.
+
+    Style tags, formula placeholders, and protection markers are
+    layout apparatus, not content; every classifier below reads the
+    same plain form so a row cannot be a reference in one check and
+    prose in another because the two stripped markup differently.
+    """
+    plain = _MARKER_PATTERN.sub(" ", text)
+    plain = re.sub(r"<[^>]*>", " ", plain)
+    plain = re.sub(r"\{[vf]\d+\}", " ", plain)
+    return re.sub(r"\s+", " ", plain).strip()
+
+
+def _is_legal_notice(text: str) -> bool:
+    plain = plain_text(text)
+    if re.search(r"\bCopyright\b.{0,32}\bby\b|\bAll rights reserved\b", plain, re.I):
+        return True
+    return bool(
+        re.search(r"\bCC\s*[- ]?\s*BY(?:\s*[- ]?\s*\d(?:\.\d)?)?\b", plain, re.I)
+        and re.search(r"\b(?:license|licensed|licensor|permission|rights)\b", plain, re.I)
+    )
+
+
+def _is_venue_line(text: str) -> bool:
+    """Publication venue footer, e.g. a conference name with year and city.
+
+    These rows are bibliographic metadata like author and affiliation
+    rows; models routinely return them empty or unchanged, which must
+    not fail coverage for the whole document.
+    """
+    plain = plain_text(text)
+    if len(plain) > 160 or re.search(r"[.!?;:]", plain.rstrip(".")):
+        return False
+    return bool(
+        re.search(
+            r"\b(?:conference|proceedings|workshop|symposium|journal)\b",
+            plain,
+            re.IGNORECASE,
+        )
+        and re.search(r"\b(?:19|20)\d{2}\b", plain)
+    )
+
+
+def _is_figure_annotation(text: str) -> bool:
+    """LaTeXit figure-annotation metadata extracted as a text row.
+
+    Figures typeset with LaTeXit embed their equation source as an
+    annotation payload, ``latexit sha1_base"<base64>"/latexit``; PDF
+    text extraction surfaces it as a fallback row. It is annotation
+    metadata, not readable prose: there is nothing to translate, a
+    model can only echo the payload, and demanding Han characters
+    fails coverage for the whole document. The match is anchored to
+    the whole row and the payload must be spaceless base64, so a
+    paragraph that merely discusses LaTeXit still translates.
+    """
+    plain = re.sub(r"<[^>]*>|\{\s*v\s*\d+\s*\}", "", text)
+    plain = _MARKER_PATTERN.sub("", plain).strip()
+    if re.fullmatch(r'latexit\s+sha1_base"[^"\s]+".*/latexit', plain, flags=re.DOTALL):
+        return " " not in plain.split('"', 2)[-1]
+    # The same row after protected values were replaced by markers (or
+    # extracted back from a finished PDF) keeps only glyph fragments
+    # between the delimiters.
+    if plain.startswith("latexit") and plain.endswith("/latexit"):
+        remainder = plain[len("latexit") : -len("/latexit")]
+        lowercase = [word for word in re.findall(r"[A-Za-z]+", remainder) if word.islower()]
+        return all(len(word) <= 3 for word in lowercase)
+    return False
+
+
+_ORGANIZATION_WORDS = frozenset(
+    {
+        "university",
+        "institute",
+        "department",
+        "school",
+        "laboratory",
+        "laboratories",
+        "lab",
+        "research",
+        "center",
+        "centre",
+        "college",
+        "faculty",
+        "hospital",
+        "academy",
+    }
+)
+_EMAIL_LIKE = re.compile(r"(?:\{[^}]*\}|[\w.+-]+(?:\s*,\s*[\w.+-]+)+)\s*@[\w.-]+")
+_SINGLE_EMAIL = re.compile(r"\b[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}\b")
+
+
+def _retention_evidence(text: str, layout_label: str = "") -> str | None:
+    """Positive evidence that a row may legitimately stay in the source language.
+
+    Classification decides how a row is translated, never whether prose
+    is accountable: author, affiliation, and venue rows are sent to the
+    model like any other row, and an unchanged or empty result is
+    accepted only when this evidence is present. A heading or prose row
+    misread as an author row (a table-of-contents entry, say) has no
+    such evidence, so its echo is repaired or fails coverage visibly
+    instead of being silently retained and excluded from the gate by
+    the same classifier that skipped it.
+    """
+    if _is_bibliographic_reference(text, layout_label):
+        return "reference"
+    if is_code_fragment(text):
+        return "code"
+    if _is_figure_annotation(text):
+        return "annotation"
+    if not has_readable_prose(text) and not is_uppercase_heading(text):
+        return "no_prose"
+    if _is_venue_line(text):
+        return "venue"
+    if _is_legal_notice(text):
+        # Copyright and license blocks are publication metadata, like
+        # references; they may stay in the source language.
+        return "legal"
+    plain = re.sub(r"<[^>]*>", " ", text)
+    plain = _MARKER_PATTERN.sub(" ", plain)
+    affiliation_markers = len(re.findall(r"\{v\d+\}", plain)) + sum(
+        char in "∗*†‡§¶" for char in plain
+    )
+    plain = re.sub(r"\{[vf]\d+\}", " ", plain)
+    has_email = "@" in plain
+    plain = _EMAIL_LIKE.sub(" ", plain)
+    plain = _SINGLE_EMAIL.sub(" ", plain)
+    plain = strip_urls(plain)
+    words = re.findall(r"[^\W\d_]+", plain, flags=re.UNICODE)
+    if not words:
+        return "no_prose"
+    lowercase = [word for word in words if word.islower()]
+    lowercase_content = [word for word in lowercase if word.casefold() not in _FUNCTION_WORDS]
+    # Sentence prose must be translated even when it shares a row with
+    # an email or affiliation (contribution and availability footnotes).
+    # Contact rows whose only lowercase words are connectors ("Department
+    # of Statistics ... Correspondence to:") remain retainable.
+    if len(lowercase_content) >= 3 or (
+        len(lowercase) - len(lowercase_content) >= 2 and lowercase_content
+    ):
+        return None
+    if has_email:
+        return "contact"
+    if any(word.casefold() in _ORGANIZATION_WORDS for word in words):
+        return "affiliation"
+    if affiliation_markers:
+        return "marked_name"
+    if layout_label in TITLE_LABELS:
+        # A title-labelled row without contact, organization, or marker
+        # evidence is a heading ("7 Related Work 39"), not an author row.
+        return None
+    if layout_label in {"abandon", "author", "authors"}:
+        return "layout_abandon"
+    if len(words) <= 4 and len(lowercase_content) <= 1:
+        # Figure labels and single names ("identity", "Sam McCandlish").
+        # A short sentence ("The rate is 3 ms.") has more lowercase
+        # content words and stays required prose.
+        return "short_fragment"
+    digit_tokens = re.findall(r"\d+(?:\.\d+)*", plain)
+    if (
+        len(words) >= 6
+        # Affiliation superscripts are short standalone integers between
+        # names; table-of-contents rows carry section numbers, page
+        # numbers, or dotted leaders instead.
+        and all(len(token) <= 2 and token.isdigit() for token in digit_tokens)
+        and not plain.lstrip()[:1].isdigit()
+        and ". ." not in plain
+        and all(word[:1].isupper() for word in words)
+        and not any(word.casefold() in _FUNCTION_WORDS for word in words)
+    ):
+        return "name_sequence"
+    return None
+
+
+_PRESERVE_EVIDENCE = frozenset({"reference", "code", "no_prose", "annotation"})
+_UNSET = object()  # evidence=None is a real classification, not "not computed"
+
+
+def _preserve_source_content(text: str, layout_label: str = "", evidence=_UNSET) -> bool:
+    """Rows withheld from the model entirely, by policy or by content.
+
+    Only objective non-prose, code, and bibliographic references are
+    withheld. Everything else reaches the model; whether an unchanged
+    result is acceptable is decided afterwards by retention evidence,
+    so a classification error can no longer skip prose silently.
+    """
+    if evidence is _UNSET:
+        evidence = _retention_evidence(text, layout_label)
+    return evidence in _PRESERVE_EVIDENCE
+
+
+_NAME_PARTICLES = frozenset(
+    {"van", "von", "de", "der", "den", "ter", "le", "di", "du", "la", "bin", "ibn"}
+)
+
+
+def _is_author_list_year_reference(plain: str) -> bool:
+    """Recognize ``First Last, First Last, and First Last. Year. Title. Venue``.
+
+    This is the dominant ACL/NAACL/NeurIPS bibliography shape. It carries
+    no ``Surname, I.`` initials, so the surname-initial pattern below
+    misses it entirely: in a full-paper run 33 of 34 reference entries
+    reached the model, were correctly kept in English, then failed the
+    Han completeness gate, paragraph repair, and sentence decomposition
+    in turn -- the author list itself is the echoed first piece. A row
+    is a reference only when the segment before the year is exclusively
+    name-shaped tokens and the tail carries publication evidence, so
+    body prose that merely mentions authors and a year still translates.
+    """
+    match = re.match(r"^(.{3,700}?)\.\s+((?:18|19|20)\d{2}[a-z]?)\.\s+(.+)$", plain)
+    if match is None:
+        return False
+    authors, tail = match.group(1), match.group(3)
+    if not _is_author_list(authors):
+        return False
+    publication = re.search(
+        r"proceedings|journal|conference|workshop|symposium|transactions|"
+        r"arxiv|technical report|preprint|thesis|press|association|"
+        r"advances in|lecture notes|springer|\bpages?\b|\bvolume\b|"
+        r"\bvol\.|\bpp\.|\bacm\b|\bieee\b|\bnist\b",
+        tail,
+        re.IGNORECASE,
+    )
+    venue_acronym = re.search(r"\bIn\s+(?:the\s+)?[A-Z][\w-]{1,30}\b", tail)
+    numbered = re.search(r"\b\d{1,3}\s*(?:\(\w+\))?\s*:\s*\d+", tail)
+    return bool(publication or venue_acronym or numbered)
+
+
+def _is_author_title_venue_reference(plain: str) -> bool:
+    """Recognize ``Authors. Title. In VENUE, YEAR.`` (ICLR bibliography).
+
+    The year closes the entry instead of following the authors, so the
+    author-year shape above misses it: in a full-paper run four such
+    entries on one bibliography page reached the model while their
+    neighbours were retained, their titles were translated and author
+    names kept, and the final unchanged-English check then rejected
+    the author-name run. Venue and year often arrive hidden behind
+    protection markers, leaving ``In , .`` / ``arXiv preprint , b.``
+    after marker stripping; both forms are publication evidence only
+    behind an exclusively name-shaped author segment.
+    """
+    match = re.match(r"^(.{3,700}?)\.\s+(.+)$", plain)
+    if match is None:
+        return False
+    authors, tail = match.group(1), match.group(2)
+    if "," not in authors and " and " not in authors:
+        return False
+    if not _is_author_list(authors):
+        return False
+    return bool(
+        re.search(
+            # Question-mark titles ("... Going Beyond Kernels? In
+            # NeurIPS, 2019.") end the title segment just as a
+            # period does.
+            r"[.?!]\s+In\s*(?:[A-Z][\w&'’.-]*(?:\s+[\w&'’.-]+){0,8})?\s*,\s*"
+            r"(?:(?:18|19|20)\d{2}[a-z]?)?"
+            r"(?:\s*\.\s+Full\s*version\s*available\s*at\b.*|\s*\.?)$",
+            tail,
+        )
+        or re.search(
+            r"\.\s+arXiv\s+(?:preprint\s+)?(?:arXiv:\s*[\d.]+)?\s*,\s*"
+            r"(?:(?:18|19|20)\d{2})?[a-z]?\s*\.?$",
+            tail,
+            re.IGNORECASE,
+        )
+    )
+
+
+def _author_segment_ok(segment: str, *, leading_fragment: bool = False) -> bool:
+    """One comma/and-joined segment of exclusively name-shaped tokens.
+
+    Shared by whole author lists and bibliography fragments cut
+    mid-name; the two differ only in which lowercase debris is
+    tolerated. A name split by a style/formula placeholder
+    ("Lo{v3}ıc Barrault") leaves a short lowercase tail fragment
+    after a short token; a fragment row additionally may *start*
+    with surname debris ("eet Singh"). Any other lowercase prose
+    token disqualifies the segment.
+    """
+    tokens = segment.split()
+    if not 1 <= len(tokens) <= 5:
+        return False
+    for index, token in enumerate(tokens):
+        base = token.strip(".'’")
+        if not base:
+            return False
+        if base.islower() and (
+            (leading_fragment and (index == 0 or len(base) <= 4))
+            or (
+                index
+                and (
+                    (len(tokens[index - 1].strip(".'’")) <= 3 and len(base) <= 4)
+                    or len(base) <= 3
+                    or re.fullmatch(r"[A-Z]", tokens[index - 1].strip(".'’"))
+                )
+            )
+        ):
+            continue
+        if base.casefold() in _NAME_PARTICLES or base.casefold() in {"et", "al"}:
+            continue
+        if re.fullmatch(r"[A-Z](?:\.-[A-Z])?", base):
+            continue
+        if re.fullmatch(r"(?:[A-Z]\.)+(?:-[A-Z]\.)*", token):
+            continue
+        # Capitalized, hyphenated-capitalized, or glued/mixed-case
+        # names (McCann, LeCun, DokookChoe, Loıc).
+        if re.fullmatch(r"[^\W\d_][\w'’`]*(?:-[^\W\d_][\w'’`]*)*-?", base) and base[:1].isupper():
+            continue
+        return False
+    return True
+
+
+def _is_author_list(authors: str) -> bool:
+    """Exclusively name-shaped tokens: an author segment, not prose."""
+    if re.search(r"[.!?;:]", re.sub(r"\b[A-Z]\.", "", authors)):
+        return False
+    names = re.split(r",\s*(?:and\s+)?|\s+and\s+", authors)
+    if not names or len(names) > 30:
+        return False
+    if not all(_author_segment_ok(name) for name in names):
+        return False
+    # A glued name ("ZeyuanAllen-Zhu", "YuanzhiLi") is several name
+    # words with their spaces lost to extraction; its internal
+    # capital transitions are the multi-token evidence.
+    return any(len(name.split()) >= 2 or re.search(r"[a-z][A-Z]", name) for name in names)
+
+
+def _is_author_list_fragment(plain: str) -> bool:
+    """Bibliography author list cut mid-name by extraction.
+
+    BabelDOC can split a reference entry across rows at arbitrary
+    points, leaving a row that is only author names, truncated at an
+    edge ("Jacob Devlin, Ming-Wei Chang, Kenton Lee, and K", "eet
+    Singh, Julian Michael, Felix Hill, Ome"). Names stay unchanged by
+    policy, so the model echoes the row, the language gate rejects the
+    echo, and sentence decomposition has nothing to split: one such
+    fragment fails coverage for the whole document. The evidence is
+    structural: at least three comma/and-joined name segments, at
+    least two of them multi-token, no digits, and no lowercase prose
+    token except a surname fragment at the row's start. A comma list
+    of single-word concepts ("Precision, Recall, and Accuracy") has
+    no multi-token segment and stays translatable, as does any row
+    where a lowercase prose word follows the names.
+    """
+    if re.search(r"\d", plain):
+        return False
+    if re.search(r"[.!?;:]", re.sub(r"\b[A-Z]\.", "", plain)):
+        return False
+    segments = re.split(r",\s*(?:and\s+)?|\s+and\s+", plain.strip().rstrip(","))
+    if len(segments) < 3:
+        return False
+    if not all(
+        _author_segment_ok(segment, leading_fragment=index == 0)
+        for index, segment in enumerate(segments)
+    ):
+        return False
+    return sum(len(segment.split()) >= 2 for segment in segments) >= 2
+
+
+def _is_author_title_year_reference(plain: str) -> bool:
+    """Recognize ``Authors. Title, YEAR.`` (plain natbib bibliography).
+
+    Neither the author-year shape (year after the authors) nor the
+    author-title-venue shape (``In VENUE, YEAR``) matches an entry
+    that ends with a bare comma-year. Unrecognized, the model
+    translates the title, keeps the author names, and may complete
+    the entry from memory with an identifier the source never
+    contained, which the identifier gate then rightly rejects. The
+    year may hide behind a protection marker, leaving ``Title, .``
+    or ``Title, a.`` after marker stripping; both tails count only
+    behind an exclusively name-shaped author segment, and a tail
+    that opens like a body sentence ("We study ...") is prose.
+    """
+    # Author initials contain periods, so every ". " boundary is a
+    # candidate author/title split, not just the first.
+    for boundary in re.finditer(r"\.\s+", plain):
+        authors = plain[: boundary.start()]
+        if not 3 <= len(authors) <= 700:
+            continue
+        if "," not in authors and " and " not in authors:
+            continue
+        if not _is_author_list(authors):
+            continue
+        tail = re.match(
+            r"^(.+?),\s*(?:(?:18|19|20)\d{2}[a-z]?|[a-z])?\.?$",
+            plain[boundary.end() :],
+        )
+        if tail is None:
+            continue
+        title = tail.group(1)
+        title_words = re.findall(r"[^\W\d_]+", title, flags=re.UNICODE)
+        if len(title_words) < 2:
+            continue
+        if title_words[0].casefold() in {"we", "our", "this", "these", "it", "they"}:
+            continue
+        # A second sentence boundary makes the tail body prose, not a
+        # title; a colon is ordinary title punctuation.
+        if re.search(r"[.!?]\s", re.sub(r"\b[A-Z]\.", "", title)):
+            continue
+        return True
+    return False
+
+
+def _is_author_title_publication_reference(plain: str) -> bool:
+    """Recognize ``Authors. Title. <publication tail>`` entries.
+
+    The venue shape above requires the entry to end ``In VENUE,
+    YEAR.``; entries that continue with pages, a DOI, a URL, or an
+    arXiv identifier (``... Networks. arXiv:2011.14522 [cond-mat]
+    May 2021. URL ...``, ``... need. In Proceedings of ..., pp.
+    6000-6010, 2017.``, ``... learning. CoRR, abs/1709.00103,
+    2017.``) reached the model, which translated the title, kept the
+    names, and could write a protected identifier literally beside
+    its marker, failing the identifier gate. The evidence is the
+    conjunction: an exclusively name-shaped author segment, a title
+    segment that does not open like a body sentence, and a tail
+    that opens with or contains publication apparatus (proceedings,
+    pages, DOI, URL, arXiv). Body prose after an author mention
+    ("... Lee. Translation quality improves. In this paper ...")
+    has no such apparatus and stays translatable.
+    """
+    for boundary in re.finditer(r"\.\s+", plain):
+        authors = plain[: boundary.start()]
+        if not 3 <= len(authors) <= 700:
+            continue
+        if "," not in authors and " and " not in authors:
+            continue
+        if not _is_author_list(authors):
+            continue
+        rest = plain[boundary.end() :]
+        title_end = re.search(r"\.\s+", rest)
+        if title_end is None:
+            continue
+        title, tail = rest[: title_end.start()], rest[title_end.end() :]
+        title_words = re.findall(r"[^\W\d_]+", title, flags=re.UNICODE)
+        if len(title_words) < 2:
+            continue
+        if title_words[0].casefold() in {"we", "our", "this", "these", "it", "they"}:
+            continue
+        if re.search(r"[.!?]\s", re.sub(r"\b[A-Z]\.", "", title)):
+            continue
+        if re.match(
+            r"(?:arXiv\b|CoRR\b|pp\.|URL\b|doi:|Full\s*version\s*available\s*at\b)",
+            tail,
+        ):
+            return True
+        if re.search(
+            r"\bpp\.|\bdoi:\s*10\.|https?://|\barXiv:|\bproceedings of\b|"
+            r"\bconference on\b|\bjournal (?:of|on)\b|\bvolume\b"
+            r"|\b\d{1,3}\(\d{1,3}\):\d+",
+            tail,
+            re.IGNORECASE,
+        ):
+            return True
+        if re.match(r"In\s+(?:the\s+)?(?:\d{4}\s+)?[A-Z]", tail) and re.search(
+            r"proceedings|conference|journal|workshop|symposium|association|"
+            r"lecture notes|\bpp\.|\bvolume\b|\bieee\b|\bacm\b|"
+            r"\b(?:18|19|20)\d{2}\b",
+            tail,
+            re.IGNORECASE,
+        ):
+            return True
+    return False
+
+
+_REFERENCE_APPARATUS = re.compile(
+    r"\bpp\.\s*[–,-]"
+    r"|\bpp\.\s*\d"
+    r"|\bIn Proceedings of\b"
+    r"|\barXiv preprint\s*,"
+    # An arXiv identifier, a DOI, or a URL tail is publication
+    # apparatus body prose does not carry as a row tail; entries
+    # split before their author segment leave exactly this behind
+    # ("insic Dimensionality ... arXiv:2012.13255 [cs], December
+    # 2020. URL http://arxiv.org/abs/2012.13255.").
+    r"|\barXiv:\s*\d{4}\.\d{4,5}\b"
+    r"|\bURL\s+https?://"
+    r"|\bdoi:\s*10\.\d+/"
+    r"|\b(?:cs|stat|math|cond-mat)\s+"
+    r"(?:January|February|March|April|May|June|July|August|"
+    r"September|October|November|December)\b"
+    r"|\bJournal (?:on|of)\b[^.]*,\s*\(\s*\)\s*:\s*[–-]"
+    r"|\bIn [A-Z][A-Za-z&' ]{2,40},\s*[–-]\s*,"
+)
+_BODY_SEGMENT_OPENERS = {
+    "we",
+    "our",
+    "this",
+    "these",
+    "it",
+    "they",
+    "however",
+    "therefore",
+    "finally",
+    "first",
+    "second",
+}
+
+
+def _is_reference_continuation_fragment(plain: str, layout_label: str = "") -> bool:
+    """Bibliography entry cut across rows, leaving its publication tail.
+
+    Extraction splits reference entries at arbitrary points, so a row
+    can begin mid-surname or mid-title (``achini. The webnlg
+    challenge: ...``, ``aining of Deep Bidirectional Transformers
+    ... cs May b. : .``, ``cond-mat May . : .``) with no author
+    segment for the whole-entry shapes above to recognize. Sent to
+    the model, such a fragment invites completion from memory -- an
+    arXiv identifier the source never contained -- which the
+    identifier gate then rightly rejects, and repair and sentence
+    decomposition fail the same way, failing coverage for the whole
+    document. The evidence is a conjunction, not any single cue:
+    publication apparatus that body prose does not carry as a row
+    tail (hidden page ranges ``pp. –``, ``In Proceedings of``,
+    ``arXiv preprint ,``, an arXiv category-and-month tail, a journal
+    volume/pages shell, ``In <Venue> , – ,``), a row that starts as a
+    continuation (lowercase fragment) or with an author segment, no
+    body-prose segment opener, and entry-fragment length. A body row
+    that merely cites a proceedings volume opens like prose and
+    stays translatable, as do headings and captions.
+    """
+    if layout_label in TITLE_LABELS or layout_label.endswith("_caption"):
+        return False
+    if not 15 <= len(plain) <= 480 or "?" in plain:
+        return False
+    if _REFERENCE_APPARATUS.search(plain) is None:
+        return False
+    if re.search(r"\b(?:we|our)\b", plain, re.IGNORECASE):
+        return False
+    segments = [segment.strip() for segment in re.split(r"\.\s+", plain) if segment.strip()]
+    for segment in segments:
+        first = re.match(r"[^A-Za-z]*([A-Za-z]+)", segment)
+        if first and first.group(1).casefold() in _BODY_SEGMENT_OPENERS:
+            return False
+        if re.match(r"In (?:this|the following|Section)\b", segment):
+            return False
+    if plain[:1].islower():
+        return True
+    boundary = plain.find(". ")
+    return boundary > 0 and _is_author_list(plain[:boundary])
+
+
+def _is_reference_title_fragment(plain: str, layout_label: str = "") -> bool:
+    """Bibliography row truncated inside the title, before any tail.
+
+    The continuation-fragment shapes above need publication
+    apparatus; a row cut earlier (``Zeyuan Allen-Zhu and Yuanzhi
+    Li. Backwa``, ``Adina Williams, Nikita Nangia, and Samuel
+    Bowman. A b``, ``-efficient fine-tuning for transformer-based
+    masked language-models, .``) carries only an author segment and
+    a title stump, or a title stump ending in the hidden-year
+    ``, .`` / ``, a.`` shell. The model echoes such stumps as names,
+    repair echoes again, and one stump fails coverage for the whole
+    document. Evidence stays conjunctive: entry-fragment length, no
+    body-prose opener, and either an exclusively name-shaped author
+    segment followed by a short title stump that does not open like
+    a body sentence, or a lowercase/hyphen continuation ending in
+    the hidden-year shell. A complete body sentence after an author
+    mention is longer, opens like prose, or ends in real punctuation
+    and stays translatable.
+    """
+    if layout_label in TITLE_LABELS or layout_label.endswith("_caption"):
+        return False
+    if not 20 <= len(plain) <= 110 or "?" in plain:
+        return False
+    if re.search(r"\b(?:we|our)\b", plain, re.IGNORECASE):
+        return False
+    first_word = re.match(r"[^A-Za-z]*([A-Za-z]+)", plain)
+    if first_word and first_word.group(1).casefold() in _BODY_SEGMENT_OPENERS | {"where", "see"}:
+        return False
+    # Title stump with the year hidden behind a marker: ", ." / ", a."
+    if plain[:1].islower() or plain.startswith("-"):
+        if re.search(r",\s*(?:[a-z]\s*)?\.$", plain):
+            return True
+    for boundary in re.finditer(r"\.\s+", plain):
+        authors = plain[: boundary.start()]
+        title = plain[boundary.end() :]
+        if not 3 <= len(authors) <= 120 or len(title) > 60:
+            continue
+        if "," not in authors and " and " not in authors:
+            # A single-author stump ("William B. Dolan and Ch" cut
+            # at the initial) needs the title itself visibly
+            # truncated, or a body sentence after one name would
+            # qualify.
+            stump_words = re.findall(r"[A-Za-z]+", title)
+            if not (
+                1 <= len(stump_words) <= 3
+                and (
+                    title.rstrip().endswith("-")
+                    or (len(stump_words[-1]) <= 3 and stump_words[-1][:1].isupper())
+                )
+            ):
+                continue
+        # A surname stump before "and <Name>" is extraction debris,
+        # as in the author-list fragment shape.
+        author_candidate = re.sub(r"^[a-z]{1,3}\s+and\s+", "", authors)
+        if not _is_author_list(author_candidate):
+            continue
+        title_words = re.findall(r"[^\W\d_]+", title, flags=re.UNICODE)
+        if not 1 <= len(title_words) <= 8:
+            continue
+        if title_words[0].casefold() in _BODY_SEGMENT_OPENERS:
+            continue
+        # A title stump is truncated or title-cased; a lowercase
+        # verb phrase after the names is body prose.
+        if title[:1].isupper() or title_words[0].casefold() in {"a", "an", "the"}:
+            return True
+    return False
+
+
+def _is_bibliographic_reference(text: str, layout_label: str = "") -> bool:
+    plain = plain_text(text)
+    # Extraction glues the author conjunction to its neighbours
+    # ("ZhuandYuanzhi", ", andNandodeFreitas"); restore it so the
+    # author-segment shapes below see the same entry in the batch
+    # input and in the flattened pdf_unicode, whose spacing differs.
+    plain = re.sub(r"([a-z])and([A-Z])", r"\1 and \2", plain)
+    plain = re.sub(r"(?<=[,\s])and([A-Z])", r"and \1", plain)
+    # Author-list fragments are short by construction, so they are
+    # judged before the length floor for whole entries. A title
+    # label means the layout model saw a heading, and a heading that
+    # happens to list capitalized phrases must still translate.
+    if layout_label not in TITLE_LABELS and _is_author_list_fragment(plain):
+        return True
+    if _is_reference_continuation_fragment(plain, layout_label):
+        return True
+    if _is_reference_title_fragment(plain, layout_label):
+        return True
+    if len(plain) < 50:
+        return False
+    # PDF extraction splits surnames and venue words at line breaks
+    # ("Salakhut- dinov", "Technical re- port"); rejoin for detection.
+    dehyphenated = re.sub(r"([A-Za-z])- ([a-z])", r"\1\2", plain)
+    dehyphenated = re.sub(r"([A-Z])- ([A-Z])", r"\1-\2", dehyphenated)
+    if _is_author_list_year_reference(dehyphenated):
+        return True
+    if _is_author_title_venue_reference(dehyphenated):
+        return True
+    if _is_author_title_year_reference(dehyphenated):
+        return True
+    if _is_author_title_publication_reference(dehyphenated):
+        return True
+    # A whole bibliography column can arrive as one row: many entries,
+    # each with its own author list, year, and venue. No single-entry
+    # pattern matches, so the column reached the model, stayed English
+    # (correctly), and then failed the final unchanged-English check
+    # because no retained row covered it. Density is the evidence:
+    # body prose does not carry four years, four venue mentions, and
+    # three ", and <Author>" joins in one paragraph.
+    if (
+        len(re.findall(r"\b(?:18|19|20)\d{2}[a-z]?\b", dehyphenated)) >= 4
+        and len(
+            re.findall(
+                r"\b(?:proceedings|conference|journal|arxiv|preprint|pages|advances in)\b",
+                dehyphenated,
+                re.IGNORECASE,
+            )
+        )
+        >= 4
+        and len(re.findall(r", and [A-Z]", dehyphenated)) >= 3
+    ):
+        return True
+
+    surname = r"(?:[A-Za-z][A-Za-z'’.-]*\s+){0,2}[A-Z][A-Za-z'’.-]+"
+    author = rf"{surname},\s*(?:[A-Z](?:\.-[A-Z]|-[A-Z])?\.\s*){{1,3}}"
+    author_pattern = re.compile(rf"(?<![A-Za-z0-9]){author}")
+    authors = author_pattern.match(plain)
+    if authors is None:
+        for authors in author_pattern.finditer(plain):
+            prefix = plain[: authors.start()]
+            has_reference_tail = re.search(
+                r"\b(?:volume|vol\.?|pp\.?|proceedings|journal|review|pmlr)\b",
+                prefix,
+                re.IGNORECASE,
+            )
+            has_year = re.search(r"\b(?:18|19|20)\d{2}[a-z]?\b", prefix)
+            if has_reference_tail and has_year:
+                return True
+        return False
+    tail = plain[authors.end() :]
+    has_year = bool(re.search(r"\b(?:18|19|20)\d{2}[a-z]?\b", tail))
+    if not has_year:
+        return bool(
+            re.search(
+                r"\b(?:in\s+)?proceedings of\b|\bjournal of\b|"
+                r"\btransactions on\b|\bconference on\b",
+                tail,
+                re.IGNORECASE,
+            )
+        )
+    named_publication = re.search(
+        r"\b(?:journal|review|proceedings|conference|transactions|press|arxiv|preprint|"
+        r"thesis|vol(?:ume)?|science|pp\.)\b",
+        tail,
+        re.IGNORECASE,
+    )
+    numbered_publication = re.search(
+        r"\b\d{1,3}\s*(?:\(\s*\d+\s*\))?\s*:\s*\d+"
+        r"(?:\s*[-–]\s*\d+)?",
+        tail,
+    )
+    doi_or_url = re.search(r"\bdoi:\s*10\.|https?://", tail, re.IGNORECASE)
+    return bool(named_publication or numbered_publication or doi_or_url)
+
+
+_HEADING_CONNECTORS = frozenset({"and", "of", "the", "for", "in", "on", "with", "via", "to"})
+
+
+def _is_section_heading(plain: str) -> bool:
+    """Recognize numbered or vocabulary-based section headings.
+
+    Title-case headings such as "3 Model Architecture" contain no lowercase
+    prose word, so a prose-only rule classified them as untranslatable and
+    accepted the model echoing them unchanged.
+    """
+    text = re.sub(r"\s+", " ", plain).strip()
+    numbered = re.match(r"^(?:[A-Z]\.)?\d+(?:\.\d+)*[.)]?\s+(.+)$", text)
+    candidate = numbered.group(1) if numbered else text
+    words = re.findall(r"[A-Za-z][A-Za-z-]*", candidate)
+    if not 1 <= len(words) <= 8 or len(candidate) > 80:
+        return False
+    if re.search(r"[.!?;:]", candidate):
+        return False
+    content_words = [word for word in words if word.casefold() not in _HEADING_CONNECTORS]
+    if not content_words:
+        return False
+    if numbered:
+        return all(
+            word.istitle() or word.isupper() or word.casefold() in _HEADING_CONNECTORS
+            for word in words
+        )
+    return all(word.casefold() in _HEADING_WORDS for word in content_words)
+
+
+def _should_translate(source: str, layout_label: str = "", evidence=_UNSET) -> bool:
+    if evidence is _UNSET:
+        evidence = _retention_evidence(source, layout_label)
+    if evidence in _PRESERVE_EVIDENCE:
+        return False
+    if layout_label in TITLE_LABELS:
+        return True
+    if is_uppercase_heading(source):
+        return True
+    plain = plain_text(source)
+    heading = re.sub(r"^[\s\d.()]+|[\s\d.()]+$", "", plain).casefold()
+    if heading in _COMMON_HEADINGS:
+        return True
+    if _is_section_heading(plain):
+        return True
+    if evidence:
+        return False
+    words = re.findall(r"[A-Za-z]{2,}", plain)
+    return len(words) >= 2 and (
+        any(word.islower() for word in words) or bool(re.search(r"[.!?;:]", plain))
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class RowClassification:
+    """The one classification of a row, computed a single time.
+
+    Routing, validation, and the coverage gate each used to call the
+    evidence, preserve, and should-translate checks separately --
+    each re-running the full pattern suite, and each free to disagree
+    when handed a different label or text form. Consumers now share
+    this value.
+    """
+
+    evidence: str | None
+    preserve: bool
+    should_translate: bool
+
+
+def classify_row(text: str, layout_label: str = "") -> RowClassification:
+    evidence = _retention_evidence(text, layout_label)
+    return RowClassification(
+        evidence=evidence,
+        preserve=evidence in _PRESERVE_EVIDENCE,
+        should_translate=_should_translate(text, layout_label, evidence=evidence),
+    )
+
+
+_BIBLIOGRAPHY_HEADING = re.compile(
+    r"(?:\d+(?:\.\d+)*\s+)?(?:references|bibliography)", re.IGNORECASE
+)
+
+
+def bibliography_region(rows: Sequence[tuple[str, str]]) -> list[bool]:
+    """Mark rows inside a bibliography region, in document order.
+
+    ``rows`` are (text, layout_label) pairs in reading order. A
+    region opens after a References/Bibliography heading row and
+    closes at the next title-labelled heading (appendix, ethics
+    statement, acknowledgements); a second bibliography reopens it.
+    The heading row itself, title rows, and captions are never
+    members: headings and captions are prose wherever they sit.
+
+    Membership is structural evidence independent of any row's text
+    shape. It exists because extraction cuts reference entries at
+    arbitrary points, and no per-row pattern can recognize every
+    fragment without also matching body prose; the region can.
+    Rows before any heading -- including a page selection that
+    starts inside the bibliography -- are simply unmarked, and
+    per-row evidence remains their only authority.
+    """
+    region: list[bool] = []
+    inside = False
+    for text, layout_label in rows:
+        if _BIBLIOGRAPHY_HEADING.fullmatch(plain_text(text)):
+            inside = True
+            region.append(False)
+            continue
+        if inside and layout_label in TITLE_LABELS:
+            inside = False
+        region.append(
+            inside and layout_label not in TITLE_LABELS and not layout_label.endswith("_caption")
+        )
+    return region

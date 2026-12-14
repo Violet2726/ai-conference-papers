@@ -30,14 +30,10 @@ from scisvc.babeldoc_adapter import (
     _drop_literal_marker_duplicates,
     _duplicated_literals,
     _glossary_adherence,
-    _is_bibliographic_reference,
     _paragraph_input,
-    _preserve_source_content,
     _render_dotted_leaders,
     _repeated_running_headers,
     _restore_babeldoc_placeholders,
-    _retention_evidence,
-    _should_translate,
     _supported_glossary_terms,
     _title_fragment_context,
     _validate_paragraph,
@@ -46,6 +42,14 @@ from scisvc.babeldoc_adapter import (
 from scisvc.catalog import PaperCatalog
 from scisvc.cli import _engine_smoke
 from scisvc.config import Settings
+from scisvc.content_classification import (
+    _is_bibliographic_reference,
+    _preserve_source_content,
+    _retention_evidence,
+    _should_translate,
+    bibliography_region,
+    classify_row,
+)
 from scisvc.database import Database
 from scisvc.errors import ServiceError
 from scisvc.jobs import TaskManager, _asset_warmup_environment, _normalize_no_proxy
@@ -3022,6 +3026,88 @@ def test_coverage_gate_rejects_unchanged_row_without_retention_evidence(tmp_path
     metrics, _flags, error = inspect_translation_tracking(tmp_path, required=True, expected_pages=1)
     assert error == "TRANSLATION_COVERAGE_FAILED"
     assert metrics["failed_paragraph_index"] == 1
+
+
+def test_bibliography_region_is_document_structure_not_row_shape():
+    rows = [
+        ("1 Introduction", "title"),
+        ("We propose a method and evaluate it.", "plain text"),
+        ("REFERENCES", "title"),
+        ("Smith, J. A paper title. In Proceedings of ACL, 2020.", "plain text"),
+        ("insic Dimensionality and Subspace Regularization", "plain text"),
+        ("Figure 1: Overview of the method.", "figure_caption"),
+        ("A Additional Experiments", "title"),
+        ("We report further results here.", "plain text"),
+        ("7 Bibliography", "plain text"),
+        ("Doe, J. Another title. Journal of Examples, 2021.", "plain text"),
+    ]
+    assert bibliography_region(rows) == [
+        False,
+        False,
+        False,
+        True,
+        True,
+        False,
+        False,
+        False,
+        False,
+        True,
+    ]
+    # A selection starting inside the bibliography has no heading to
+    # open a region; per-row evidence remains the only authority.
+    assert bibliography_region(rows[3:5]) == [False, False]
+
+
+def test_coverage_gate_uses_bibliography_region_as_independent_evidence(tmp_path):
+    # A reference fragment whose text shape no pattern recognizes is
+    # retained inside the bibliography region and rejected outside
+    # it: region membership, not the routing classifier, decides.
+    fragment = "insic Dimensionality and Subspace Regularization for Low-Rank"
+    assert classify_row(fragment, "plain text").evidence is None
+    rows = [
+        {"id": 0, "input": "We propose a method.", "layout_label": "plain text"},
+        {"id": 1, "input": "REFERENCES", "layout_label": "title"},
+        {"id": 2, "input": fragment, "layout_label": "plain text"},
+        {"id": 3, "input": "A Appendix", "layout_label": "title"},
+        {"id": 4, "input": "We report further results.", "layout_label": "plain text"},
+    ]
+    prompt = "Role block.\n\n## Structure Rules\nKeep IDs.\n## Here is the input:\n\n" + json.dumps(
+        rows
+    )
+    outputs = ["我们提出一种方法。", "参考文献", fragment, "A 附录", "我们报告进一步结果。"]
+    record = {
+        "page": [
+            {
+                "paragraph": [
+                    {
+                        "pdf_unicode": row["input"],
+                        "output": output,
+                        "multi_paragraph_index": row["id"],
+                        "llm_translate_trackers": [{"input": prompt}],
+                    }
+                    for row, output in zip(rows, outputs, strict=True)
+                ]
+            }
+        ]
+    }
+    (tmp_path / "translate_tracking.json").write_text(json.dumps(record), encoding="utf-8")
+    retained: list[str] = []
+    metrics, _flags, error = inspect_translation_tracking(
+        tmp_path, required=True, expected_pages=1, retained_texts=retained
+    )
+    assert error is None
+    assert metrics["bibliography_region_rows"] == 1
+    assert metrics["retained_source_rows"] == {"reference_region": 1}
+    assert fragment in retained
+
+    # The same fragment before the heading is untranslated prose.
+    record["page"][0]["paragraph"][0]["pdf_unicode"] = fragment
+    record["page"][0]["paragraph"][0]["output"] = fragment
+    (tmp_path / "translate_tracking.json").write_text(json.dumps(record), encoding="utf-8")
+    _metrics, _flags, error = inspect_translation_tracking(
+        tmp_path, required=True, expected_pages=1
+    )
+    assert error == "TRANSLATION_COVERAGE_FAILED"
 
 
 def test_dotted_leaders_do_not_turn_page_numbers_into_decimals():

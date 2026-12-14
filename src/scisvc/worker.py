@@ -20,9 +20,9 @@ from scisvc.babeldoc_adapter import (
     TrackingTranslationConfig,
     _han_sequence,
     _repeated_running_headers,
-    _retention_evidence,
     inspect_translation_tracking,
 )
+from scisvc.content_classification import _retention_evidence
 from scisvc.errors import classify_engine_error
 from scisvc.models import ProviderInput
 from scisvc.providers import CompletionUsage, RequestBudget
