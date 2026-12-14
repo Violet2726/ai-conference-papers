@@ -1,4 +1,4 @@
-// Regression tests for service error presentation (src/app/translation.js).
+// Regression tests for service error presentation (src/app/translation-service.js).
 // Run: node tests/translation_errors.test.mjs (from the repo root; no browser)
 // Contract: every user-facing Services error code has a Chinese explanation
 // in SERVICE_ERROR_TEXT; the raw English service message is only a fallback
@@ -10,7 +10,9 @@ import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
-const translation = readFileSync(join(root, "src", "app", "translation.js"), "utf8");
+const translation =
+  readFileSync(join(root, "src", "app", "translation-service.js"), "utf8") +
+  readFileSync(join(root, "src", "app", "translation.js"), "utf8");
 
 let failed = 0;
 function check(name, ok, detail = "") {
