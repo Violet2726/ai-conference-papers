@@ -1,0 +1,353 @@
+// The service task board: task state, history paging, polling, and
+// task-card rendering. Services is the only authority for task state;
+// this module keeps no browser-local task references and recovers
+// everything from service history. The workbench closure owns the
+// connection and form UI and injects them here.
+import { cleanLatex, escapeHTML, safeHref } from "../paper-format.js";
+import {
+  delay, isLiveTask, serviceErrorText, stageLabel, taskLabel, usageText,
+} from "./translation-service.js";
+
+export function createTaskBoard({
+  taskList, taskSection, historyMoreButton, servicesStatus,
+  link, getFrontendVersion, getReaderPaper,
+  isConnected, getCapabilities, errorMessage, status, announce,
+}) {
+  const tasks = new Map();
+  const polling = new Set();
+  let recentTasksInFlight = null;
+  let lastRecentTasksAt = 0;
+  // Keyset cursor into the service's task history: the (created_at, id)
+  // of the oldest server page item fetched so far. Refreshing the first
+  // page never moves it, so paging deeper survives progress refreshes;
+  // it resets only on disconnect.
+  let historyCursor = null;
+  let historyExhausted = false;
+  let historyLoading = false;
+  const HISTORY_PAGE_SIZE = 20;
+
+  function taskReaderPaperId(task) {
+    return task?.source?.type === "paper"
+      ? task.source.paper_id
+      : task?.source?.reader_paper_id || "";
+  }
+
+  function taskBelongsToPaper(task, paper) {
+    if (!paper?.id || taskReaderPaperId(task) !== paper.id) return false;
+    const source = task.source || {};
+    if (source.type === "paper") {
+      if (source.manifest_sha256 && getFrontendVersion()?.manifest_sha256 &&
+          source.manifest_sha256 !== getFrontendVersion().manifest_sha256) return false;
+      if (source.title && cleanLatex(source.title) !== cleanLatex(paper.title)) return false;
+      if (source.venue && source.venue !== paper.venue) return false;
+      if (source.year && Number(source.year) !== Number(paper.year)) return false;
+      return true;
+    }
+    const readerTitle = task.source?.reader_paper_title;
+    return !readerTitle || cleanLatex(readerTitle) === cleanLatex(paper.title);
+  }
+
+  function renderReaderTasks(paper = getReaderPaper()) {
+    if (!paper?.id) return;
+    const html = [...tasks.values()]
+      .filter((task) => taskBelongsToPaper(task, paper))
+      .sort((a, b) => String(b.updated_at || b.created_at).localeCompare(String(a.updated_at || a.created_at)))
+      .map(renderTask)
+      .join("");
+    document.dispatchEvent(new CustomEvent("acp:translation-tasks-updated", {
+      detail: { paperId: paper.id, html },
+    }));
+  }
+
+
+  function artifactFilename(task, kind) {
+    const source = task.source || {};
+    const title = cleanLatex(source.title || String(source.file_name || "uploaded-paper").replace(/\.pdf$/i, ""));
+    const scope = task.requested_page_range
+      ? `pp-${task.requested_page_range.start}-${task.requested_page_range.end}`
+      : "full";
+    const prefix = [source.venue, source.year, title]
+      .filter(Boolean)
+      .join("_")
+      .normalize("NFKC")
+      .replace(/[<>:"/\\|?*\u0000-\u001f]/g, "-")
+      .replace(/\s+/g, "_")
+      .replace(/_+/g, "_")
+      .replace(/[. ]+$/g, "")
+      .slice(0, 112) || "translated-paper";
+    return `${prefix}_${scope}_${String(task.id || "").slice(0, 8)}_${kind}.pdf`;
+  }
+
+  function renderTask(task) {
+    const percent = Math.max(0, Math.min(100, Number(task.progress?.percent || 0)));
+    const source = task.source || {};
+    const sourceName = cleanLatex(source.title || String(source.file_name || "上传的 PDF").replace(/\.pdf$/i, ""));
+    const range = task.requested_page_range
+      ? `第 ${task.requested_page_range.start}–${task.requested_page_range.end} 页`
+      : "全文";
+    const updated = task.updated_at ? new Date(task.updated_at).toLocaleString() : "";
+    const expires = task.expires_at ? new Date(task.expires_at).toLocaleString() : "";
+    const venueYear = [source.venue, source.year].filter(Boolean).join(" · ");
+    const sourceType = source.type === "paper" ? "论文库 PDF" : "上传 PDF";
+    const readerContext = source.type !== "paper" && source.reader_paper_title
+      ? ` · 阅读上下文「${escapeHTML(source.reader_paper_title)}」`
+      : "";
+    const sourceHref = safeHref(source.landing_page || "");
+    const sourceLink = sourceHref
+      ? `<a href="${escapeHTML(sourceHref)}" target="_blank" rel="noopener noreferrer">原论文来源</a>`
+      : "";
+    const error = task.error
+      ? `<p class="notice error">${escapeHTML(serviceErrorText(task.error.code, task.error.message))}</p>`
+      : task._reconnect_needed && isLiveTask(task)
+        ? `<p class="notice error">连接中断，进度可能过期；任务仍在服务端运行。</p>` : "";
+    const completedPages = task.progress?.page_count;
+    const progressStage = task.status === "succeeded" && completedPages
+      ? "全部页面已完成"
+      : stageLabel(task.progress?.stage);
+    // The engine reports no page until it reaches one; "第 0 / N 页" would
+    // claim a position that does not exist, so show the percent instead.
+    const currentPage = task.status === "succeeded" ? completedPages : task.progress?.page;
+    const progress = [progressStage, completedPages && currentPage >= 1
+      ? `第 ${currentPage} / ${completedPages} 页`
+      : `${percent.toFixed(0)}%`].filter(Boolean).join(" · ");
+    const usage = usageText(task.usage);
+    const actions = [];
+    if (isLiveTask(task)) {
+      actions.push(`<button class="btn" type="button" data-task-cancel="${escapeHTML(task.id)}">取消</button>`);
+      actions.push(`<button class="btn" type="button" data-task-refresh="${escapeHTML(task.id)}">刷新进度</button>`);
+    }
+    if (task.status === "succeeded") {
+      // Download actions follow per-kind availability, not the requested
+      // outputs: a lost output file must not offer a dead download, and
+      // the surviving PDF stays downloadable. Older Services without
+      // available_outputs fall back to the requested outputs.
+      const available = Array.isArray(task.available_outputs) ? task.available_outputs : (task.outputs || []);
+      for (const output of available) {
+        actions.push(`<button class="btn" type="button" data-task-download="${escapeHTML(task.id)}" data-kind="${escapeHTML(output)}">下载${output === "bilingual" ? "双语" : "中文"} PDF</button>`);
+      }
+      const missing = (task.outputs || []).filter((output) => !available.includes(output));
+      if (missing.length) {
+        actions.push(`<p class="muted translation-task-quality">${missing.map((output) => (output === "bilingual" ? "双语" : "中文")).join("、")} PDF 文件已不可用；其余产物仍可下载。</p>`);
+      }
+      const retainedOnly = Array.isArray(task.quality_flags) && task.quality_flags.includes("no_translatable_content");
+      actions.push(`<p class="muted translation-task-quality">${task.pdf_validation_status === "passed" ? "PDF 结构与页数检查通过。" : "PDF 自动检查未通过。"}${retainedOnly ? "所选页均为按政策保留原文的内容（如参考文献），未产生中文译文。" : "语义忠实度尚未验证；请对照原文审阅。"}</p>`);
+    }
+    if (!isLiveTask(task)) {
+      if (task.status !== "succeeded") actions.push(`<button class="btn" type="button" data-task-retry="${escapeHTML(task.id)}">按原设置再次翻译</button>`);
+      actions.push(`<button class="btn quiet" type="button" data-task-delete="${escapeHTML(task.id)}">删除任务文件</button>`);
+    }
+    return `<article class="translation-task" data-task="${escapeHTML(task.id)}">
+      <div class="translation-heading"><h4>${escapeHTML(sourceName)} · ${escapeHTML(range)}</h4><span>${escapeHTML(taskLabel(task.status))}</span></div>
+      <p class="muted translation-task-source">${escapeHTML(sourceType)}${venueYear ? ` · ${escapeHTML(venueYear)}` : ""}${readerContext}${sourceLink ? ` · ${sourceLink}` : ""}</p>
+      <div class="translation-task-progress" role="progressbar" aria-label="翻译进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${percent.toFixed(0)}"><span style="width:${percent}%"></span></div>
+      ${isLiveTask(task) ? `<p class="muted">${escapeHTML(progress)}${updated ? ` · 更新于 ${escapeHTML(updated)}` : ""}</p>` : ""}
+      ${expires ? `<p class="muted">文件保留至 ${escapeHTML(expires)}。</p>` : ""}
+      <details class="translation-task-usage"><summary>用量与质量记录</summary><p class="muted">${escapeHTML(usage)}${updated ? ` · 更新于 ${escapeHTML(updated)}` : ""}</p><p class="muted">源文件 SHA-256：${escapeHTML(task.source_sha256 || "未提供")}</p></details>${error}
+      <div class="translation-task-actions">${actions.join("")}</div>
+    </article>`;
+  }
+
+  function renderTasks() {
+    const recent = [...tasks.values()]
+      .sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at)))
+      .map(renderTask);
+    taskList.innerHTML = recent.join("");
+    taskSection.hidden = recent.length === 0;
+    // Older history is offered only when the connected service
+    // advertises cursor paging; older services keep the recent window
+    // plus locally referenced tasks, with no dead button.
+    const canPageHistory = isConnected() &&
+      getCapabilities()?.translations?.task_history_cursor === true &&
+      historyCursor && !historyExhausted;
+    historyMoreButton.hidden = !canPageHistory;
+    historyMoreButton.disabled = historyLoading;
+    historyMoreButton.textContent = historyLoading ? "正在加载…" : "加载更早任务";
+  }
+
+  function storeTask(task, connection) {
+    if (!link.isCurrent(connection) || !task?.id) return;
+    tasks.set(task.id, task);
+    renderTasks();
+    renderReaderTasks();
+    if (isLiveTask(task)) pollTask(task.id, connection);
+  }
+
+  async function refreshRecentTasks(connection = link.snapshot()) {
+    if (!link.isCurrent(connection)) return;
+    if (recentTasksInFlight) return recentTasksInFlight;
+    if (Date.now() - lastRecentTasksAt < 2500) return;
+    recentTasksInFlight = (async () => {
+    try {
+      const recent = await link.request(connection, `/v1/translations?limit=${HISTORY_PAGE_SIZE}`);
+      if (!link.isCurrent(connection)) return;
+      if (!historyCursor && Array.isArray(recent) && recent.length) {
+        const oldest = recent[recent.length - 1];
+        historyCursor = { created_at: oldest.created_at, id: oldest.id };
+        historyExhausted = recent.length < HISTORY_PAGE_SIZE;
+      }
+      for (const task of recent || []) tasks.set(task.id, task);
+      lastRecentTasksAt = Date.now();
+      renderTasks();
+      renderReaderTasks();
+      for (const task of recent || []) {
+        if (isLiveTask(task)) pollTask(task.id, connection);
+      }
+    } catch (error) {
+      if (!link.isCurrent(connection)) return;
+      status(servicesStatus, errorMessage(error), "error");
+    } finally {
+      recentTasksInFlight = null;
+    }
+    })();
+    return recentTasksInFlight;
+  }
+
+  async function loadOlderTasks(connection = link.snapshot()) {
+    if (!link.isCurrent(connection) || historyLoading || !historyCursor || historyExhausted) return;
+    if (connection.capabilities?.translations?.task_history_cursor !== true) return;
+    historyLoading = true;
+    renderTasks();
+    try {
+      const query = new URLSearchParams({
+        limit: String(HISTORY_PAGE_SIZE),
+        before_created_at: historyCursor.created_at,
+        before_id: historyCursor.id,
+      });
+      const page = await link.request(connection, `/v1/translations?${query}`);
+      if (!link.isCurrent(connection)) return;
+      const items = Array.isArray(page) ? page : [];
+      for (const task of items) {
+        if (!tasks.has(task.id)) tasks.set(task.id, task);
+      }
+      if (items.length) {
+        const oldest = items[items.length - 1];
+        historyCursor = { created_at: oldest.created_at, id: oldest.id };
+      }
+      historyExhausted = items.length < HISTORY_PAGE_SIZE;
+      renderTasks();
+      renderReaderTasks();
+      for (const task of items) {
+        if (isLiveTask(task)) pollTask(task.id, connection);
+      }
+    } catch (error) {
+      if (!link.isCurrent(connection)) return;
+      status(servicesStatus, errorMessage(error), "error");
+    } finally {
+      historyLoading = false;
+      if (link.isCurrent(connection)) renderTasks();
+    }
+  }
+
+  // A paper's older tasks come from the service history filtered by
+  // paper_id, not from browser-local references.
+  async function loadPaperTasks(paper, connection = link.snapshot()) {
+    if (!paper?.id || !link.isCurrent(connection)) return;
+    if (connection.capabilities?.translations?.reader_paper_context !== true) return;
+    try {
+      const query = new URLSearchParams({ limit: "20", paper_id: paper.id });
+      const items = await link.request(connection, `/v1/translations?${query}`);
+      if (!link.isCurrent(connection)) return;
+      for (const task of Array.isArray(items) ? items : []) {
+        if (!tasks.has(task.id)) tasks.set(task.id, task);
+        if (isLiveTask(task)) pollTask(task.id, connection);
+      }
+      renderReaderTasks(paper);
+    } catch (error) {
+      if (link.isCurrent(connection)) status(servicesStatus, errorMessage(error), "error");
+    }
+  }
+
+
+  async function pollTask(id, connection = link.snapshot(), immediate = false) {
+    if (!link.isCurrent(connection)) return;
+    const pollId = `${connection.generation}:${id}`;
+    if (polling.has(pollId)) return;
+    polling.add(pollId);
+    let waitMs = immediate ? 0 : 1000;
+    let failures = 0;
+    try {
+      while (link.isCurrent(connection) && document.visibilityState !== "hidden") {
+        await delay(waitMs);
+        if (!link.isCurrent(connection) || document.visibilityState === "hidden") break;
+        try {
+          const task = await link.request(connection, `/v1/translations/${encodeURIComponent(id)}`);
+          if (!link.isCurrent(connection)) break;
+          tasks.set(id, task);
+          renderTasks();
+          renderReaderTasks();
+          failures = 0;
+          if (!isLiveTask(task)) {
+            if (task.status === "succeeded") announce("PDF 翻译已完成。");
+            else if (task.status === "failed") announce(serviceErrorText(task.error?.code, task.error?.message), "error");
+            break;
+          }
+          waitMs = 1500;
+        } catch (error) {
+          if (!link.isCurrent(connection)) break;
+          failures++;
+          // One failed poll already makes the shown progress unconfirmed;
+          // the card says so while polling retries with backoff.
+          const task = tasks.get(id);
+          if (task && !task._reconnect_needed) {
+            task._reconnect_needed = true;
+            renderTasks();
+            renderReaderTasks();
+          }
+          if (failures >= 6) {
+            status(servicesStatus, "任务仍在服务端运行；连接恢复后可刷新进度。", "error");
+            announce("连接中断，进度可能过期；任务仍在服务端运行。", "error");
+            break;
+          }
+          waitMs = Math.min(15000, 1000 * 2 ** failures);
+        }
+      }
+    } finally {
+      polling.delete(pollId);
+    }
+  }
+
+
+  // Polling pauses while hidden; returning or coming online resumes it.
+  function resumeLive() {
+    if (document.visibilityState === "hidden") return;
+    const snapshot = link.snapshot();
+    if (!snapshot) return;
+    for (const task of tasks.values()) {
+      if (isLiveTask(task)) pollTask(task.id, snapshot, true);
+    }
+    void refreshRecentTasks(snapshot);
+  }
+
+  function reset() {
+    lastRecentTasksAt = 0;
+    tasks.clear();
+    historyCursor = null;
+    historyExhausted = false;
+    historyLoading = false;
+    renderTasks();
+    renderReaderTasks();
+  }
+
+  return Object.freeze({
+    get: (id) => tasks.get(id),
+    values: () => tasks.values(),
+    remove(id) {
+      tasks.delete(id);
+      renderTasks();
+      renderReaderTasks();
+    },
+    reset,
+    forgetRefreshThrottle: () => { lastRecentTasksAt = 0; },
+    render: renderTasks,
+    renderReader: renderReaderTasks,
+    store: storeTask,
+    refreshRecent: refreshRecentTasks,
+    loadOlder: loadOlderTasks,
+    loadPaper: loadPaperTasks,
+    poll: pollTask,
+    resumeLive,
+    artifactFilename,
+    renderTask,
+    belongsToPaper: taskBelongsToPaper,
+  });
+}

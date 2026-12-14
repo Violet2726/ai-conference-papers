@@ -1,4 +1,6 @@
-import { fmt } from "./ui.js";
+// Local copy of ui.js fmt: the service client must stay importable
+// without DOM globals so task-board behaviour is node-testable.
+const fmt = (number) => Number(number).toLocaleString("en-US");
 
 export class ApiError extends Error {
   constructor(code, message, status, usage = null) {

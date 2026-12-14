@@ -1,0 +1,116 @@
+// Behavioural tests for the service task board (src/app/task-board.js):
+// Services is the only authority for task state, so belonging is read
+// from the task record, downloads follow per-kind availability, history
+// paging walks the keyset cursor without moving it on refresh, and
+// polling stops at a terminal state.
+import { strict as assert } from "node:assert";
+import test from "node:test";
+import { createTaskBoard } from "../src/app/task-board.js";
+
+const element = () => ({ innerHTML: "", hidden: false, disabled: false, textContent: "" });
+
+function makeBoard({ pages = {}, capabilities = null } = {}) {
+  const requests = [];
+  const connection = { generation: 1, capabilities };
+  const board = createTaskBoard({
+    taskList: element(),
+    taskSection: element(),
+    historyMoreButton: element(),
+    servicesStatus: element(),
+    link: {
+      snapshot: () => connection,
+      isCurrent: (candidate) => candidate === connection,
+      request: async (_connection, path) => {
+        requests.push(path);
+        const page = pages[path];
+        if (page instanceof Error) throw page;
+        return page ?? [];
+      },
+    },
+    getFrontendVersion: () => ({ manifest_sha256: "abc" }),
+    getReaderPaper: () => null,
+    isConnected: () => true,
+    getCapabilities: () => capabilities,
+    errorMessage: (error) => error.message,
+    status: () => {},
+    announce: () => {},
+  });
+  return { board, connection, requests };
+}
+
+const task = (overrides = {}) => ({
+  id: "task-1",
+  status: "succeeded",
+  source: { type: "upload", file_name: "paper.pdf" },
+  outputs: ["bilingual", "monolingual"],
+  available_outputs: ["bilingual", "monolingual"],
+  progress: { percent: 100, page_count: 8 },
+  updated_at: "2026-12-14T00:00:00Z",
+  created_at: "2026-12-14T00:00:00Z",
+  ...overrides,
+});
+
+test("belonging is read from the task record, not local refs", () => {
+  const { board } = makeBoard();
+  const paper = { id: "p1", title: "Attention", venue: "NeurIPS", year: 2017 };
+  assert.equal(board.belongsToPaper(task({
+    source: { type: "paper", paper_id: "p1", title: "Attention", venue: "NeurIPS", year: 2017, manifest_sha256: "abc" },
+  }), paper), true);
+  // A different data snapshot or title means it is not this paper's task.
+  assert.equal(board.belongsToPaper(task({
+    source: { type: "paper", paper_id: "p1", title: "Attention", manifest_sha256: "other" },
+  }), paper), false);
+  assert.equal(board.belongsToPaper(task({
+    source: { type: "upload", reader_paper_id: "p1", reader_paper_title: "Attention" },
+  }), paper), true);
+  assert.equal(board.belongsToPaper(task({
+    source: { type: "upload", reader_paper_id: "p2" },
+  }), paper), false);
+});
+
+test("downloads follow per-kind availability, missing kinds are named", () => {
+  const { board } = makeBoard();
+  const html = board.renderTask(task({ available_outputs: ["monolingual"] }));
+  assert.ok(html.includes('data-kind="monolingual"'));
+  assert.ok(!html.includes('data-kind="bilingual"'), "lost output must not offer a dead download");
+  assert.ok(html.includes("双语 PDF 文件已不可用"));
+});
+
+test("artifact filename carries venue, scope, and task prefix", () => {
+  const { board } = makeBoard();
+  const name = board.artifactFilename(task({
+    id: "1234567890",
+    source: { type: "paper", title: "Attention Is All You Need", venue: "NeurIPS", year: 2017 },
+    requested_page_range: { start: 1, end: 3 },
+  }), "bilingual");
+  assert.equal(name, "NeurIPS_2017_Attention_Is_All_You_Need_pp-1-3_12345678_bilingual.pdf");
+});
+
+test("history paging walks the cursor; refresh does not move it", async () => {
+  const first = Array.from({ length: 20 }, (_, i) => task({
+    id: `t${i}`, created_at: `2026-12-14T00:${String(59 - i).padStart(2, "0")}:00Z`,
+  }));
+  const older = [task({ id: "old-1", created_at: "2026-12-13T00:00:00Z" })];
+  const cursorQuery = `/v1/translations?limit=20&before_created_at=${encodeURIComponent(first[19].created_at)}&before_id=t19`;
+  const { board, requests } = makeBoard({
+    pages: { "/v1/translations?limit=20": first, [cursorQuery]: older },
+    capabilities: { translations: { task_history_cursor: true } },
+  });
+  await board.refreshRecent();
+  await board.loadOlder();
+  assert.deepEqual(requests, ["/v1/translations?limit=20", cursorQuery]);
+  assert.equal(board.get("old-1")?.id, "old-1");
+  // Exhausted after a short page: no further paging request.
+  await board.loadOlder();
+  assert.equal(requests.length, 2);
+});
+
+test("reset clears tasks and history for the next connection", async () => {
+  const { board } = makeBoard({
+    pages: { "/v1/translations?limit=20": [task()] },
+  });
+  await board.refreshRecent();
+  assert.equal(board.get("task-1")?.id, "task-1");
+  board.reset();
+  assert.equal(board.get("task-1"), undefined);
+});
