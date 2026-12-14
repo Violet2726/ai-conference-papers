@@ -8,7 +8,6 @@ import threading
 import time
 import unicodedata
 from collections import Counter
-from difflib import SequenceMatcher
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -160,33 +159,49 @@ def _unchanged_english_run(
     exempt_span = max(4, minimum_words - 2)
     exempt_windows = set()
     retained_streams = []
+    # Retained rows glue words together ("Proceedingsof",
+    # "frameworkfor") where the PDF block keeps them apart, so word
+    # windows diverge while the character stream stays identical over
+    # long runs. A 36-character shared run is reference text, not
+    # coincidentally shared prose. Index every 36-character substring
+    # of the retained streams once: a shared run of at least 36
+    # characters exists exactly when one of the window's own
+    # 36-character substrings is in the index. Comparing each window
+    # against each retained stream with SequenceMatcher instead made
+    # final validation quadratic in retained text (a full-paper
+    # bibliography cost tens of seconds per output PDF after the
+    # engine had already finished).
+    retained_runs: set[str] = set()
     for text in retained_texts:  # type: ignore[union-attr]
         words = _english_words(str(text), retained=True)
-        retained_streams.append("".join(words))
+        stream = "".join(words)
+        retained_streams.append(stream)
+        retained_runs.update(
+            stream[index : index + 36] for index in range(max(0, len(stream) - 35))
+        )
         exempt_windows.update(
             tuple(words[index : index + exempt_span])
             for index in range(max(0, len(words) - exempt_span + 1))
         )
 
+    retained_cache: dict[tuple[str, ...], bool] = {}
+
     def _retained(window: tuple[str, ...]) -> bool:
-        if any(
+        cached = retained_cache.get(window)
+        if cached is not None:
+            return cached
+        result = any(
             window[offset : offset + exempt_span] in exempt_windows
             for offset in range(minimum_words - exempt_span + 1)
-        ):
-            return True
-        # Retained rows glue words together ("Proceedingsof",
-        # "frameworkfor") where the PDF block keeps them apart, so
-        # word windows diverge while the character stream stays
-        # identical over long runs. A 36-character shared run is
-        # reference text, not coincidentally shared prose.
-        stream = "".join(window)
-        return any(
-            SequenceMatcher(None, stream, retained, autojunk=False)
-            .find_longest_match(0, len(stream), 0, len(retained))
-            .size
-            >= 36
-            for retained in retained_streams
         )
+        if not result and retained_runs:
+            stream = "".join(window)
+            result = any(
+                stream[index : index + 36] in retained_runs
+                for index in range(max(0, len(stream) - 35))
+            )
+        retained_cache[window] = result
+        return result
 
     source_windows = set()
     for block in source_blocks:
@@ -879,8 +894,11 @@ async def run(payload: dict) -> int:
         final_text_blocks["monolingual"] = output_text_blocks_by_page
     if bilingual_translation_blocks_by_page is not None:
         final_text_blocks["bilingual"] = bilingual_translation_blocks_by_page
+    # Parse-only runs reconstruct the source without translating it,
+    # so unchanged English is the expected output, not a coverage
+    # failure; every other coverage check above already skips them.
     untranslated_english_runs = []
-    for kind, output_pages in final_text_blocks.items():
+    for kind, output_pages in () if parse_only else final_text_blocks.items():
         for local_index, output_blocks in enumerate(output_pages):
             unchanged_words, _unchanged_excerpt = _unchanged_english_run(
                 source_text_blocks_by_page[local_index],

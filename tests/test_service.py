@@ -882,6 +882,19 @@ def test_final_pdf_check_detects_long_unchanged_source_prose():
         )[0]
         == 10
     )
+    # Glued retained rows ("Proceedingsof") share no 8-word window
+    # with the spaced PDF block; the 36-character stream run still
+    # exempts them, and only them.
+    glued = reference.replace("Proceedings of", "Proceedingsof").replace(
+        "Conference on", "Conferenceon"
+    )
+    assert _unchanged_english_run([body_block], [body_block], retained_texts={glued})[0] == 0
+    assert (
+        _unchanged_english_run([body_block, source], [body_block, source], retained_texts={glued})[
+            0
+        ]
+        == 10
+    )
 
 
 def test_final_pdf_check_exempts_figure_label_windows():
@@ -3451,8 +3464,25 @@ def test_wire_output_limit_matches_reserved_total_completion_budget():
 
 
 def test_parse_only_engine_smoke_skips_translation_coverage_check(tmp_path):
+    # Long unchanged English prose: parse-only reconstructs the
+    # source without translating, so the final untranslated-English
+    # check must not fail it (a one-sentence fixture stayed under
+    # the 10-word window and masked this on real papers).
+    document = pymupdf.open()
+    page = document.new_page()
+    page.insert_textbox(
+        (72, 72, 540, 720),
+        "We study uncertainty in image classification and demonstrate that "
+        "the proposed method improves calibration quality across every "
+        "benchmark considered in this work. The results include detailed "
+        "ablations of the training objective and the inference procedure, "
+        "together with a discussion of the limitations that remain open "
+        "for future research on robust and reliable prediction systems.",
+        fontsize=11,
+    )
     source = tmp_path / "english-only.pdf"
-    source.write_bytes(_pdf_bytes())
+    source.write_bytes(document.tobytes())
+    document.close()
     output_dir = tmp_path / "parse-only"
     result = asyncio.run(
         _engine_smoke(source, output_dir, 10 * 1024 * 1024, 120, 200 * 1024 * 1024)
