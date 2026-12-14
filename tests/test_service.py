@@ -4910,6 +4910,19 @@ def test_formal_bibliography_entries_stay_verifiable_but_body_citations_translat
         "Xiaolong Wang, Ross Girshick, Abhinav Gupta, and Kaiming He. "
         "Non-local neural networks. In , ."
     )
+    # The same entry cut mid-surname with the venue and year visible
+    # (the pdf_unicode serialization) must agree with the
+    # marker-hidden form above: retained, not sent to the model.
+    # In the ViT full-paper run only this entry on the bibliography
+    # page was translated, over its retained neighbours. A longer
+    # lowercase opener is prose, not surname debris, and translates.
+    author_title_leading_debris = "ta, and Kaiming He. Non-local neural networks. In CVPR, 2018."
+    leading_debris_body = "accuracy, and Kaiming He. Non-local neural networks. In CVPR, 2018."
+    assert _is_bibliographic_reference(author_title_leading_debris, "plain text")
+    assert _preserve_source_content(author_title_leading_debris, "plain text")
+    assert not _should_translate(author_title_leading_debris, "plain text")
+    assert not _is_bibliographic_reference(leading_debris_body, "plain text")
+    assert _should_translate(leading_debris_body, "plain text")
     assert _is_bibliographic_reference(author_title_venue)
     assert _preserve_source_content(author_title_venue)
     assert not _should_translate(author_title_venue)

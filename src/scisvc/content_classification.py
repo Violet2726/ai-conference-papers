@@ -739,7 +739,25 @@ def _is_author_list(authors: str) -> bool:
     names = re.split(r",\s*(?:and\s+)?|\s+and\s+", authors)
     if not names or len(names) > 30:
         return False
-    if not all(_author_segment_ok(name) for name in names):
+
+    # Extraction can cut an entry mid-surname, leaving short debris
+    # as the first segment ("ta, and Kaiming He. Non-local neural
+    # networks. In CVPR, 2018."). The marker-hidden form of the same
+    # entry was retained as a title fragment while the visible
+    # venue/year form reached the model and was translated over the
+    # retained neighbours, so both serializations must agree: a
+    # leading segment that starts with a short lowercase fragment
+    # gets the same tolerance _is_author_list_fragment already
+    # applies. Every caller still requires publication apparatus or
+    # a title stump after the segment.
+    def segment_ok(index: int, name: str) -> bool:
+        first = name.split()[:1]
+        leading = bool(
+            index == 0 and first and first[0].islower() and len(first[0].strip(".'’")) <= 4
+        )
+        return _author_segment_ok(name, leading_fragment=leading)
+
+    if not all(segment_ok(index, name) for index, name in enumerate(names)):
         return False
     # A glued name ("ZeyuanAllen-Zhu", "YuanzhiLi") is several name
     # words with their spaces lost to extraction; its internal
