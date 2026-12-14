@@ -4435,6 +4435,39 @@ def test_author_list_fragments_and_title_year_references_are_retained():
     assert not _is_bibliographic_reference(mention, "plain text")
     assert _should_translate(mention, "plain text")
 
+    # Authors. Title. <publication tail> entries continue past the
+    # venue with pages, a DOI, a URL, or an arXiv identifier, so the
+    # venue-anchored shape misses them; the model then translates
+    # the title and can write a protected identifier literally
+    # beside its marker, failing the identifier gate.
+    publication_tails = [
+        "Greg Yang and Edward J. Hu. Feature Learning in Infinite-Width "
+        "Neural Networks. arXiv:2011.14522 [cond-mat] May 2021. "
+        "URL http://arxiv.org/abs/2011.14522. arXiv: 2011.14522.",
+        "Ashish Vaswani, Noam Shazeer, Niki Parmar, Jakob Uszkoreit, "
+        "Llion Jones, Aidan N Gomez, Łukasz Kaiser, and Illia "
+        "Polosukhin. Attention is all you need. In Proceedings of the "
+        "31st International Conference on Neural Information "
+        "Processing Systems, pp. 6000-6010, 2017.",
+        "Victor Zhong, Caiming Xiong, and Richard Socher. Seq2sql: "
+        "Generating structured queries from natural language using "
+        "reinforcement learning. CoRR, abs/1709.00103, 2017.",
+    ]
+    for entry in publication_tails:
+        assert _is_bibliographic_reference(entry, "plain text")
+        assert _preserve_source_content(entry, "plain text")
+        assert not _should_translate(entry, "plain text")
+    # Body prose after an author mention has no publication
+    # apparatus in its tail and stays translatable.
+    for body_tail in (
+        "John Smith, Jane Doe, and Richard Roe. Translation quality "
+        "improves steadily. In this paper we evaluate every benchmark.",
+        "John Smith, Jane Doe, and Richard Roe. Translation quality "
+        "improves steadily. In Section 3 we describe the procedure.",
+    ):
+        assert not _is_bibliographic_reference(body_tail, "plain text")
+        assert _should_translate(body_tail, "plain text")
+
 
 def test_language_mismatch_repair_names_the_echo(monkeypatch):
     # An echoed paragraph (all-capital typesetting, words glued by

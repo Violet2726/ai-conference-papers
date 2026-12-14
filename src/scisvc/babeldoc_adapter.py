@@ -1097,6 +1097,64 @@ def _is_author_title_year_reference(plain: str) -> bool:
     return False
 
 
+def _is_author_title_publication_reference(plain: str) -> bool:
+    """Recognize ``Authors. Title. <publication tail>`` entries.
+
+    The venue shape above requires the entry to end ``In VENUE,
+    YEAR.``; entries that continue with pages, a DOI, a URL, or an
+    arXiv identifier (``... Networks. arXiv:2011.14522 [cond-mat]
+    May 2021. URL ...``, ``... need. In Proceedings of ..., pp.
+    6000-6010, 2017.``, ``... learning. CoRR, abs/1709.00103,
+    2017.``) reached the model, which translated the title, kept the
+    names, and could write a protected identifier literally beside
+    its marker, failing the identifier gate. The evidence is the
+    conjunction: an exclusively name-shaped author segment, a title
+    segment that does not open like a body sentence, and a tail
+    that opens with or contains publication apparatus (proceedings,
+    pages, DOI, URL, arXiv). Body prose after an author mention
+    ("... Lee. Translation quality improves. In this paper ...")
+    has no such apparatus and stays translatable.
+    """
+    for boundary in re.finditer(r"\.\s+", plain):
+        authors = plain[: boundary.start()]
+        if not 3 <= len(authors) <= 220:
+            continue
+        if "," not in authors and " and " not in authors:
+            continue
+        if not _is_author_list(authors):
+            continue
+        rest = plain[boundary.end() :]
+        title_end = re.search(r"\.\s+", rest)
+        if title_end is None:
+            continue
+        title, tail = rest[: title_end.start()], rest[title_end.end() :]
+        title_words = re.findall(r"[^\W\d_]+", title, flags=re.UNICODE)
+        if len(title_words) < 2:
+            continue
+        if title_words[0].casefold() in {"we", "our", "this", "these", "it", "they"}:
+            continue
+        if re.search(r"[.!?]\s", re.sub(r"\b[A-Z]\.", "", title)):
+            continue
+        if re.match(r"(?:arXiv\b|CoRR\b|pp\.|URL\b|doi:)", tail):
+            return True
+        if re.search(
+            r"\bpp\.|\bdoi:\s*10\.|https?://|\barXiv:|\bproceedings of\b|"
+            r"\bconference on\b|\bjournal of\b|\bvolume\b",
+            tail,
+            re.IGNORECASE,
+        ):
+            return True
+        if re.match(r"In\s+(?:the\s+)?(?:\d{4}\s+)?[A-Z]", tail) and re.search(
+            r"proceedings|conference|journal|workshop|symposium|association|"
+            r"lecture notes|\bpp\.|\bvolume\b|\bieee\b|\bacm\b|"
+            r"\b(?:18|19|20)\d{2}\b",
+            tail,
+            re.IGNORECASE,
+        ):
+            return True
+    return False
+
+
 def _is_bibliographic_reference(text: str, layout_label: str = "") -> bool:
     plain = _MARKER_PATTERN.sub(" ", text)
     plain = re.sub(r"<[^>]*>", " ", plain)
@@ -1119,6 +1177,8 @@ def _is_bibliographic_reference(text: str, layout_label: str = "") -> bool:
     if _is_author_title_venue_reference(dehyphenated):
         return True
     if _is_author_title_year_reference(dehyphenated):
+        return True
+    if _is_author_title_publication_reference(dehyphenated):
         return True
     # A whole bibliography column can arrive as one row: many entries,
     # each with its own author list, year, and venue. No single-entry
