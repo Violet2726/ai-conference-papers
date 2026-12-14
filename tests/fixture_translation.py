@@ -1421,6 +1421,23 @@ def check_translation_pending_recovery(browser, url):
             "/readyz": {"status": "ready"},
             "/v1/session": {"client_id": "pending-client", "label": "pending"},
             "/v1/translations": [],
+            "/v1/translations/task-1": {
+                "id": "task-1", "status": "queued",
+                "pdf_validation_status": "pending", "quality_flags": [],
+                "created_at": now.isoformat(), "updated_at": now.isoformat(),
+                "expires_at": (now + timedelta(hours=24)).isoformat(),
+                "source_sha256": "d" * 64, "source_pages": 4,
+                "source": {"type": "upload", "upload_id": "upload-1",
+                           "file_name": "a.pdf"},
+                "provider": {"model": "fixture-model"},
+                "target_language": "zh-CN", "requested_page_range": None,
+                "outputs": ["bilingual"],
+                "progress": {"stage": "Queued", "percent": 0, "page": None,
+                             "page_count": 4},
+                "usage": {"status": "complete", "model_requests": 0,
+                          "prompt_tokens": 0, "completion_tokens": 0},
+                "metrics": {}, "error": None,
+            },
         }
         assert path in payloads, f"unexpected service request {request.method} {path}"
         route.fulfill(status=200, headers=headers, body=json.dumps(payloads[path]))
@@ -1491,6 +1508,34 @@ def check_translation_pending_recovery(browser, url):
     expect(page.locator("#translation-submit")).to_have_text("开始全文翻译")
     assert page.evaluate(
         "() => localStorage.getItem('acp-translation-pending-v1')") in ("", None)
+    # Persistence failure must stop the submission before any network
+    # call: an unpersisted identity could not be recovered after a
+    # reload and would duplicate the paid task. After storage recovers,
+    # the same in-memory submission retries and succeeds.
+    page.evaluate("""() => {
+      window.__origSetItem = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (key, value) {
+        if (key === 'acp-translation-pending-v1') throw new Error('quota');
+        return window.__origSetItem.call(this, key, value);
+      };
+    }""")
+    page.locator("#translation-file").set_input_files(
+        {"name": "a.pdf", "mimeType": "application/pdf", "buffer": b"%PDF-paper-a"})
+    page.locator("#translation-rights").check()
+    page.locator("#translation-submit").click()
+    expect(page.locator("#translation-submit-status")).to_contain_text(
+        "无法把未确认提交保存到本机存储")
+    assert len(state["attempts"]) == 3, state
+    page.evaluate(
+        "() => { Storage.prototype.setItem = window.__origSetItem; }")
+    page.locator("#translation-submit").click()
+    page.wait_for_function(
+        "() => document.querySelector('#translation-submit-status')"
+        ".textContent.includes('任务已提交')")
+    assert len(state["attempts"]) == 4, state
+    assert state["attempts"][3] not in state["attempts"][:3], state
+    assert page.evaluate(
+        "() => localStorage.getItem('acp-translation-pending-v1')") in ("", None)
     assert not errors, errors
     context.close()
-    print("PASS translation pending recovery: cross-tab adopt/abandon, reload same-key retry")
+    print("PASS translation pending recovery: cross-tab adopt/abandon, reload same-key retry, storage-failure gate")

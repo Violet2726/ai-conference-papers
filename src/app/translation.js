@@ -403,8 +403,15 @@ export function createTranslation({ store } = {}) {
     }
   }
 
+  // Returns { persisted } or { conflict } with the other tab's record.
+  // The claim is atomic: the existing record is re-read inside the
+  // cross-tab lock, so two tabs submitting at once cannot each persist
+  // (and then pay for) their own identity — the second adopts the
+  // first. A failed write (quota, private mode) is reported, never
+  // silently proceeded past: without the persisted identity a reload
+  // would mint a duplicate paid task.
   async function persistPendingSubmission() {
-    if (!store || !pendingSubmission) return;
+    if (!store || !pendingSubmission) return { persisted: false };
     const value = pendingSubmission;
     const provider = { ...value.provider };
     delete provider.api_key;
@@ -431,8 +438,15 @@ export function createTranslation({ store } = {}) {
       provider,
       created_at: value.created_at || new Date().toISOString(),
     };
-    await store.lock(store.keys.translationPending, () => {
-      store.set(store.keys.translationPending, JSON.stringify(record));
+    return store.lock(store.keys.translationPending, () => {
+      if (!store.isTemporary(store.keys.translationPending)) {
+        store.forget(store.keys.translationPending);
+      }
+      const existing = readStoredPending();
+      if (existing && existing.idempotency_key !== value.idempotency_key) {
+        return { persisted: false, conflict: existing };
+      }
+      return { persisted: store.set(store.keys.translationPending, JSON.stringify(record)) };
     });
   }
 
@@ -1616,6 +1630,36 @@ export function createTranslation({ store } = {}) {
       }
       value.file = selected;
     }
+    if (value.sourceType === "upload" && value.file && !value.uploadId) {
+      // Freeze the file identity before the upload network call: a tab
+      // closed mid-upload must still know exactly which file (and which
+      // upload idempotency key) the retry has to reuse.
+      const fingerprint = await fileFingerprint(value.file);
+      if (value.uploadRequestFingerprint !== fingerprint) {
+        value.uploadRequestFingerprint = fingerprint;
+        value.uploadIdempotencyKey = crypto.randomUUID();
+      } else if (!value.uploadIdempotencyKey) {
+        value.uploadIdempotencyKey = crypto.randomUUID();
+      }
+      uploadRequestFingerprint = value.uploadRequestFingerprint;
+      uploadIdempotencyKey = value.uploadIdempotencyKey;
+    }
+    // Re-persist before any network call (covers a first attempt whose
+    // write failed and was retried after storage recovered, and the
+    // frozen upload identity above). Another tab's claim wins; a
+    // failed write stops the submission.
+    const claim = await persistPendingSubmission();
+    if (claim.conflict) {
+      adoptStoredPending(claim.conflict);
+      taskError(`另一标签页已有一项未确认提交：${pendingDescription(claim.conflict)}。请重试同一任务，或放弃后再提交新任务。`);
+      return;
+    }
+    if (!claim.persisted) {
+      syncPendingUI();
+      taskError("无法把未确认提交保存到本机存储，已停止提交以免重复创建付费任务。请释放浏览器存储空间或退出隐私模式后重试同一任务，或放弃该提交。");
+      status($("#translation-submit-status"), "无法把未确认提交保存到本机存储，任务未提交。", "error");
+      return;
+    }
     submissionInFlight = true;
     button.disabled = true;
     $("#translation-file").disabled = true;
@@ -1767,8 +1811,22 @@ export function createTranslation({ store } = {}) {
         return;
       }
       // Persist before any network call: from here on, a reload or a
-      // second tab recovers this exact submission identity.
-      await persistPendingSubmission();
+      // second tab recovers this exact submission identity. If another
+      // tab claimed the slot first, adopt theirs; if the write failed,
+      // do not submit at all — an unpersisted identity cannot be
+      // recovered after a reload and would duplicate the paid task.
+      const claim = await persistPendingSubmission();
+      if (claim.conflict) {
+        adoptStoredPending(claim.conflict);
+        taskError(`另一标签页已有一项未确认提交：${pendingDescription(claim.conflict)}。请重试同一任务，或放弃后再提交新任务。`);
+        return;
+      }
+      if (!claim.persisted) {
+        syncPendingUI();
+        taskError("无法把未确认提交保存到本机存储，已停止提交以免重复创建付费任务。请释放浏览器存储空间或退出隐私模式后重试同一任务，或放弃该提交。");
+        status($("#translation-submit-status"), "无法把未确认提交保存到本机存储，任务未提交。", "error");
+        return;
+      }
       syncPendingUI();
     }
     await submitPending();
