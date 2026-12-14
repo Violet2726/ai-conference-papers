@@ -367,8 +367,9 @@ export function createTranslation({ store } = {}) {
       submission.syncUI();
       paperSourceMessage();
       applyPdfAvailability();
-      await board.refreshRecent();
-      if (readerPaper) await board.loadPaper(readerPaper, connectionSnapshot());
+      const connection = connectionSnapshot();
+      await board.refreshRecent(connection);
+      if (readerPaper) await board.loadPaper(readerPaper, connection);
     } catch (error) {
       if (attempt !== connectAttempt) return;
       workbench.hidden = true;

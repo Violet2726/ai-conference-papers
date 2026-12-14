@@ -117,17 +117,13 @@ export function createTaskBoard({
       actions.push(`<button class="btn" type="button" data-task-refresh="${escapeHTML(task.id)}">刷新进度</button>`);
     }
     if (task.status === "succeeded") {
-      // Download actions follow per-kind availability, not the requested
-      // outputs: a lost output file must not offer a dead download, and
-      // the surviving PDF stays downloadable. Older Services without
-      // available_outputs fall back to the requested outputs.
-      const available = Array.isArray(task.available_outputs) ? task.available_outputs : (task.outputs || []);
+      const available = task.available_outputs ?? [];
       for (const output of available) {
         actions.push(`<button class="btn" type="button" data-task-download="${escapeHTML(task.id)}" data-kind="${escapeHTML(output)}">下载${output === "bilingual" ? "双语" : "中文"} PDF</button>`);
       }
       const missing = (task.outputs || []).filter((output) => !available.includes(output));
       if (missing.length) {
-        actions.push(`<p class="muted translation-task-quality">${missing.map((output) => (output === "bilingual" ? "双语" : "中文")).join("、")} PDF 文件已不可用；其余产物仍可下载。</p>`);
+        actions.push(`<p class="muted translation-task-quality">${missing.map((output) => (output === "bilingual" ? "双语" : "中文")).join("、")} PDF 文件已不可用${available.length ? "；其余产物仍可下载。" : "。"}</p>`);
       }
       const retainedOnly = Array.isArray(task.quality_flags) && task.quality_flags.includes("no_translatable_content");
       actions.push(`<p class="muted translation-task-quality">${task.pdf_validation_status === "passed" ? "PDF 结构与页数检查通过。" : "PDF 自动检查未通过。"}${retainedOnly ? "所选页均为按政策保留原文的内容（如参考文献），未产生中文译文。" : "语义忠实度尚未验证；请对照原文审阅。"}</p>`);
@@ -196,7 +192,7 @@ export function createTaskBoard({
       if (!link.isCurrent(connection)) return;
       status(servicesStatus, errorMessage(error), "error");
     } finally {
-      recentTasksInFlight = null;
+      if (link.isCurrent(connection)) recentTasksInFlight = null;
     }
     })();
     return recentTasksInFlight;
@@ -233,8 +229,10 @@ export function createTaskBoard({
       if (!link.isCurrent(connection)) return;
       status(servicesStatus, errorMessage(error), "error");
     } finally {
-      historyLoading = false;
-      if (link.isCurrent(connection)) renderTasks();
+      if (link.isCurrent(connection)) {
+        historyLoading = false;
+        renderTasks();
+      }
     }
   }
 
@@ -319,6 +317,7 @@ export function createTaskBoard({
   }
 
   function reset() {
+    recentTasksInFlight = null;
     lastRecentTasksAt = 0;
     tasks.clear();
     historyCursor = null;

@@ -11,7 +11,7 @@ const element = () => ({ innerHTML: "", hidden: false, disabled: false, textCont
 
 function makeBoard({ pages = {}, capabilities = null } = {}) {
   const requests = [];
-  const connection = { generation: 1, capabilities };
+  let connection = { generation: 1, capabilities };
   const board = createTaskBoard({
     taskList: element(),
     taskSection: element(),
@@ -35,7 +35,7 @@ function makeBoard({ pages = {}, capabilities = null } = {}) {
     status: () => {},
     announce: () => {},
   });
-  return { board, connection, requests };
+  return { board, connection, requests, reconnect() { connection = { generation: 2, capabilities }; } };
 }
 
 const task = (overrides = {}) => ({
@@ -113,4 +113,29 @@ test("reset clears tasks and history for the next connection", async () => {
   assert.equal(board.get("task-1")?.id, "task-1");
   board.reset();
   assert.equal(board.get("task-1"), undefined);
+});
+
+test("a disconnected history request cannot block or replace the next session", async () => {
+  const path = "/v1/translations?limit=20";
+  let release;
+  const pages = { [path]: new Promise((resolve) => { release = resolve; }) };
+  const { board, requests, reconnect } = makeBoard({ pages });
+  const old = board.refreshRecent();
+  reconnect();
+  board.reset();
+  pages[path] = [task({ id: "new" })];
+  const current = board.refreshRecent();
+  release([task({ id: "old" })]);
+  await Promise.all([old, current]);
+  assert.equal(requests.length, 2);
+  assert.deepEqual([...board.values()].map(({ id }) => id), ["new"]);
+});
+
+test("no available artifacts means no download or promise of a remaining file", () => {
+  const { board } = makeBoard();
+  for (const available_outputs of [[], undefined]) {
+    const html = board.renderTask(task({ available_outputs }));
+    assert.ok(!html.includes("data-task-download"));
+    assert.ok(!html.includes("其余产物仍可下载"));
+  }
 });

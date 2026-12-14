@@ -1,7 +1,6 @@
 """Browser checks for paper-linked translations and Services-session isolation."""
 
 import csv
-import hashlib
 import io
 import json
 import threading
@@ -82,7 +81,8 @@ def check_translation_session_isolation(browser, url):
             if path == "/v1/capabilities":
                 self._json({
                     "service": {"ready": True, "database": True, "engine": True, "worker": True, "assets": True},
-                    "translations": {"title_abstract": True, "full_pdf": True, "reasoning_effort_declaration": True},
+                    "translations": {"title_abstract": True, "full_pdf": True, "reasoning_effort_declaration": True,
+                                     "reader_paper_context": True, "task_history_cursor": True},
                     "source_options": {"manifest_sha256": version["manifest_sha256"]},
                     "limits": {"max_pdf_bytes": 1024 * 1024, "artifact_retention_hours": 24},
                 })
@@ -91,8 +91,15 @@ def check_translation_session_isolation(browser, url):
             elif path == "/v1/session":
                 self._json({"client_id": self.client_id, "label": self.client_id})
             elif path == "/v1/translations":
-                recent = [task for owner, task in jobs.values() if owner == self.client_id] if recent_enabled else []
-                self._json(recent)
+                query = parse_qs(urlsplit(self.path).query)
+                paper_id = query.get("paper_id", [None])[0]
+                owned = [task for owner, task in jobs.values() if owner == self.client_id]
+                if paper_id:
+                    owned = [task for task in owned if paper_id in (
+                        task["source"].get("paper_id"), task["source"].get("reader_paper_id"))]
+                elif not recent_enabled:
+                    owned = []
+                self._json(owned[:int(query["limit"][0])])
             elif path.startswith("/v1/translations/") and "/artifacts/" in path:
                 body = b"%PDF-1.4\nfixture artifact\n%%EOF\n"
                 self._headers(200, "application/pdf")
@@ -157,7 +164,7 @@ def check_translation_session_isolation(browser, url):
                     "source": task_source, "provider": {"model": payload["provider"]["model"]},
                     "target_language": "zh-CN",
                     "requested_page_range": {"start": payload["start_page"], "end": payload["end_page"]} if "start_page" in payload else None,
-                    "outputs": payload["outputs"],
+                    "outputs": payload["outputs"], "available_outputs": payload["outputs"],
                     "progress": {"stage": "Completed", "percent": 100, "page": 2, "page_count": 2},
                     "usage": {"status": "complete", "model_requests": 2, "prompt_tokens": 200, "completion_tokens": 120, "estimated_cost_usd": 0.00008},
                     "metrics": {}, "error": None,
@@ -276,8 +283,9 @@ def check_translation_session_isolation(browser, url):
         assert download.suggested_filename.startswith("ICML_2025_Paper_A_pp-1-2_")
         assert download.suggested_filename.endswith("_bilingual.pdf")
 
-        # The per-client task references restore A even when Services omits it from its recent list.
+        # Recover A through filtered history even outside the recent window.
         recent_enabled = False
+        reconnect_start = len(requests)
         page.locator("[data-translate-paper]").click()
         page.locator("#services-disconnect").click()
         expect(page.locator("#services-token")).to_have_value("")
@@ -286,6 +294,9 @@ def check_translation_session_isolation(browser, url):
         expect(page.locator("#translation-workbench")).to_be_visible()
         expect(page.locator("#reader-translation-tasks-section")).to_be_visible(timeout=5000)
         expect(page.locator("#reader-translation-tasks [data-task]")).to_have_count(1)
+        assert any(parse_qs(urlsplit(path).query).get("paper_id") == ["icml-2025-paper-a"]
+                   for _, method, path, _ in requests[reconnect_start:] if method == "GET")
+        expect(page.locator("#reader-translation-tasks [data-task]")).to_have_attribute("data-task", task_id)
 
         # An upload in flight remains bound to its original Services identity.
         page.locator("#provider-url").fill("https://model.example.test/v1")
@@ -969,6 +980,7 @@ def check_translation_task_recovery(browser, url):
             "source": {"type": "upload", "file_name": f"{task_id}.pdf"},
             "provider": {"model": "fixture-model-x"}, "target_language": "zh-CN",
             "requested_page_range": None, "outputs": ["bilingual"],
+            "available_outputs": ["bilingual"] if status == "succeeded" else [],
             "progress": {"stage": "Processing", "percent": percent,
                          "page": None, "page_count": 4},
             "usage": {"status": "complete", "model_requests": 1,
@@ -992,10 +1004,7 @@ def check_translation_task_recovery(browser, url):
         # offered for download and the missing kind is named.
         "partial-task": task(
             "partial-task", "succeeded", 100,
-            outputs=["bilingual", "monolingual"],
-            available_outputs=["bilingual"]),
-        # Older than the service recent window: only the locally stored
-        # reference can bring this independent upload task back.
+            outputs=["bilingual", "monolingual"]),
         "old-upload-task": task("old-upload-task", "succeeded", 100),
     }
     state = {"fail_stuck": True, "submitted": [], "uploads": []}
@@ -1026,8 +1035,7 @@ def check_translation_task_recovery(browser, url):
             },
             "/readyz": {"status": "ready"},
             "/v1/session": {"client_id": "recovery-client", "label": "recovery"},
-            "/v1/translations": [t for tid, t in tasks.items()
-                                 if tid != "old-upload-task"],
+            "/v1/translations": list(tasks.values()),
         }
         if path == "/v1/uploads" and request.method == "POST":
             state["uploads"].append(request.headers.get("x-filename", ""))
@@ -1054,17 +1062,6 @@ def check_translation_task_recovery(browser, url):
     context = fixture_context(browser, viewport={"width": 1280, "height": 900})
     route_fixture(context)
     context.route("http://127.0.0.1:8000/**", fulfill)
-    scope = hashlib.sha256(
-        b'["http://127.0.0.1:8000","recovery-client"]').hexdigest()
-    context.add_init_script(f"""
-      localStorage.setItem("acp-translation-task-refs-v1", JSON.stringify({{
-        version: 1,
-        clients: {{ "{scope}": [{{
-          id: "old-upload-task", paper_id: "", paper_title: "",
-          source_type: "upload", created_at: new Date().toISOString(),
-        }}] }},
-      }}));
-    """)
     page = context.new_page()
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
@@ -1081,14 +1078,7 @@ def check_translation_task_recovery(browser, url):
     page.locator("#services-connect").click()
     expect(page.locator("#translation-tasks .translation-task")).to_have_count(7)
     expect(page.locator("[data-task='old-upload-task']")).to_contain_text("已完成")
-    # Independent upload tasks from the recent window are persisted as
-    # references too, so they survive leaving that window.
-    refs = page.evaluate("""() => {
-      const raw = localStorage.getItem("acp-translation-task-refs-v1");
-      return raw ? Object.values(JSON.parse(raw).clients).flat() : [];
-    }""")
-    assert any(ref["id"] == "running-task" and ref["paper_id"] == ""
-               for ref in refs), refs
+    assert page.evaluate("localStorage.getItem('acp-translation-task-refs-v1')") is None
     running = page.locator("[data-task='running-task']")
     expect(running).to_contain_text("12%")
 
