@@ -156,7 +156,12 @@ def _unchanged_english_run(
     *,
     minimum_words: int = 10,
     retained_texts: object = (),
-) -> tuple[int, str]:
+) -> tuple[int, str, int, int]:
+    # Returns (unchanged_words, excerpt, source_block_index,
+    # window_word_offset). The excerpt stays in memory for offline
+    # diagnosis; metrics carry only the structural position, never
+    # paper text, so a final-check failure remains locatable after
+    # the task workspace is cleaned up.
     # Word windows from rows retained in the source language by policy
     # (the bibliography above all) are exempt: PyMuPDF splits each
     # reference entry into author and body blocks, so no single block
@@ -181,7 +186,7 @@ def _unchanged_english_run(
     # coincidentally shared prose. Index every 28-character substring
     # of the retained streams once: a shared run of at least 28
     # characters exists exactly when one of the window's own
-    # 36-character substrings is in the index. Comparing each window
+    # 28-character substrings is in the index. Comparing each window
     # against each retained stream with SequenceMatcher instead made
     # final validation quadratic in retained text (a full-paper
     # bibliography cost tens of seconds per output PDF after the
@@ -218,8 +223,8 @@ def _unchanged_english_run(
         retained_cache[window] = result
         return result
 
-    source_windows = set()
-    for block in source_blocks:
+    source_windows: dict[tuple[str, ...], tuple[int, int]] = {}
+    for block_index, block in enumerate(source_blocks):
         # Pseudocode/algorithm blocks stay in the source language by
         # policy; their comments are not untranslated prose.
         code_lines = sum(
@@ -237,19 +242,17 @@ def _unchanged_english_run(
                 continue
             if retained_streams and _retained(window):
                 continue
-            source_windows.add(window)
+            source_windows.setdefault(window, (block_index, index))
     if not source_windows:
-        return 0, ""
+        return 0, "", -1, -1
     for block in output_blocks:
         words = _english_words(block)
         for index in range(max(0, len(words) - minimum_words + 1)):
             window = tuple(words[index : index + minimum_words])
-            if window in source_windows:
-                # The exact window makes the failure diagnosable
-                # offline: retained-by-policy text and genuinely
-                # untranslated prose need different fixes.
-                return minimum_words, " ".join(window)
-    return 0, ""
+            position = source_windows.get(window)
+            if position is not None:
+                return minimum_words, " ".join(window), position[0], position[1]
+    return 0, "", -1, -1
 
 
 _HAN_RUN = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]{3,}")
@@ -956,7 +959,12 @@ async def run(payload: dict) -> int:
     untranslated_english_runs = []
     for kind, output_pages in () if parse_only else final_text_blocks.items():
         for local_index, output_blocks in enumerate(output_pages):
-            unchanged_words, _unchanged_excerpt = _unchanged_english_run(
+            (
+                unchanged_words,
+                _unchanged_excerpt,
+                unchanged_block_index,
+                unchanged_word_offset,
+            ) = _unchanged_english_run(
                 source_text_blocks_by_page[local_index],
                 output_blocks,
                 retained_texts=tracking_retained_texts,
@@ -968,6 +976,8 @@ async def run(payload: dict) -> int:
                         "output_page": local_index + 1,
                         "source_page": source_page_indexes[local_index] + 1,
                         "unchanged_source_words": unchanged_words,
+                        "source_block_index": unchanged_block_index,
+                        "window_word_offset": unchanged_word_offset,
                     }
                 )
     if untranslated_english_runs:

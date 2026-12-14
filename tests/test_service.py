@@ -852,7 +852,8 @@ def test_final_pdf_check_detects_long_unchanged_source_prose():
         "for ‘temperatures’ T < 1, and demonstrate that approximate tempered "
         "posteriors outperform the Bayes posterior"
     )
-    count, excerpt = _unchanged_english_run([source], [source])
+    count, excerpt, block_index, word_offset = _unchanged_english_run([source], [source])
+    assert (block_index, word_offset) == (0, 0)
     assert count == 10 and excerpt.startswith("for temperatures")
     assert (
         _unchanged_english_run(
