@@ -896,6 +896,24 @@ def test_final_pdf_check_detects_long_unchanged_source_prose():
         ]
         == 10
     )
+    # Accent debris differs between the retained row and the PDF
+    # block ("Rücklé" -> "ckl" vs "uckl"), breaking both the 8-word
+    # window and the long shared stream; the author run is still
+    # retained reference text (LoRA full-paper run, page 15).
+    author_reference = (
+        "Jonas Pfeiffer, Aishwarya Kamath, Andreas Rücklé, Kyunghyun "
+        "Cho, and Iryna Gurevych. AdapterFusion: Non-destructive task "
+        "composition for transfer learning, 2021."
+    )
+    author_block = (
+        "Jonas Pfeiffer, Aishwarya Kamath, Andreas uckl, Kyunghyun "
+        "Cho, and Iryna Gurevych. AdapterFusion"
+    )
+    assert _unchanged_english_run([author_block], [author_block])[0] == 10
+    assert (
+        _unchanged_english_run([author_block], [author_block], retained_texts={author_reference})[0]
+        == 0
+    )
 
 
 def test_final_pdf_check_exempts_figure_label_windows():

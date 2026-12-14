@@ -162,19 +162,24 @@ def _unchanged_english_run(
     # reference entry into author and body blocks, so no single block
     # carries retention evidence, yet the entry legitimately stays
     # English. Prose that no retained row covers still counts.
-    # Exemption by 8-word overlap, not exact 10-word equality: block
+    # Exemption by 6-word overlap, not exact 10-word equality: block
     # fragments start mid-name ("ning, and Quoc Le...") where the
-    # retained row has the whole surname, so exact windows differ at
-    # the edges while the interior is identical reference text.
-    exempt_span = max(4, minimum_words - 2)
+    # retained row has the whole surname, and accent debris differs
+    # between the retained row and the PDF block ("Rücklé" extracts
+    # as "ckl" in one and "uckl" in the other), so exact windows
+    # differ at the edges and around the debris while the interior
+    # is identical reference text. Six consecutive retained words
+    # inside a 10-word unchanged window is still reference text,
+    # not prose the tracking gate left unaccounted for.
+    exempt_span = max(4, minimum_words - 4)
     exempt_windows = set()
     retained_streams = []
     # Retained rows glue words together ("Proceedingsof",
     # "frameworkfor") where the PDF block keeps them apart, so word
     # windows diverge while the character stream stays identical over
-    # long runs. A 36-character shared run is reference text, not
-    # coincidentally shared prose. Index every 36-character substring
-    # of the retained streams once: a shared run of at least 36
+    # long runs. A 28-character shared run is reference text, not
+    # coincidentally shared prose. Index every 28-character substring
+    # of the retained streams once: a shared run of at least 28
     # characters exists exactly when one of the window's own
     # 36-character substrings is in the index. Comparing each window
     # against each retained stream with SequenceMatcher instead made
@@ -187,7 +192,7 @@ def _unchanged_english_run(
         stream = "".join(words)
         retained_streams.append(stream)
         retained_runs.update(
-            stream[index : index + 36] for index in range(max(0, len(stream) - 35))
+            stream[index : index + 28] for index in range(max(0, len(stream) - 27))
         )
         exempt_windows.update(
             tuple(words[index : index + exempt_span])
@@ -207,8 +212,8 @@ def _unchanged_english_run(
         if not result and retained_runs:
             stream = "".join(window)
             result = any(
-                stream[index : index + 36] in retained_runs
-                for index in range(max(0, len(stream) - 35))
+                stream[index : index + 28] in retained_runs
+                for index in range(max(0, len(stream) - 27))
             )
         retained_cache[window] = result
         return result
