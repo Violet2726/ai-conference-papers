@@ -1317,3 +1317,148 @@ def check_translation_upload_reuse(browser, url):
     assert not errors, errors
     context.close()
     print("PASS translation upload reuse: preview/full, stale recovery, replacement")
+
+
+def check_translation_pending_recovery(browser, url):
+    """Unconfirmed submissions survive reload and cross tabs: a network
+    failure persists the submission identity (never the API key), a
+    second tab adopts it instead of minting a new key, abandoning there
+    clears it here, and after a reload the retry reuses the exact same
+    idempotency key so the server cannot create a duplicate paid task."""
+    from .fixture_support import route_fixture
+
+    version = json.loads((Path(__file__).resolve().parents[1] / "data-version.json").read_text())
+    origin = f"{urlsplit(url).scheme}://{urlsplit(url).netloc}"
+    now = datetime.now(UTC)
+    state = {"attempts": [], "failures_left": 2}
+
+    def fulfill(route):
+        request = route.request
+        path = urlsplit(request.url).path
+        headers = {
+            "Access-Control-Allow-Origin": origin,
+            "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
+            "Access-Control-Allow-Headers":
+                "Authorization, Content-Type, X-Filename, X-Upload-Idempotency-Key",
+            "Content-Type": "application/json",
+        }
+        if request.method == "OPTIONS":
+            route.fulfill(status=204, headers=headers)
+            return
+        if path == "/v1/uploads" and request.method == "POST":
+            route.fulfill(status=200, headers=headers, body=json.dumps({
+                "upload_id": "upload-1", "bytes": 9,
+                "expires_at": (now + timedelta(hours=24)).isoformat()}))
+            return
+        if path == "/v1/translations" and request.method == "POST":
+            body = json.loads(request.post_data)
+            state["attempts"].append(body["idempotency_key"])
+            if state["failures_left"]:
+                state["failures_left"] -= 1
+                route.abort("connectionreset")
+                return
+            stamp = now.isoformat()
+            route.fulfill(status=200, headers=headers, body=json.dumps({
+                "id": "task-1", "status": "queued",
+                "pdf_validation_status": "pending", "quality_flags": [],
+                "created_at": stamp, "updated_at": stamp,
+                "expires_at": (now + timedelta(hours=24)).isoformat(),
+                "source_sha256": "d" * 64, "source_pages": 4,
+                "source": {"type": "upload", "upload_id": "upload-1",
+                           "file_name": "a.pdf"},
+                "provider": {"model": "fixture-model"},
+                "target_language": "zh-CN", "requested_page_range": None,
+                "outputs": ["bilingual"],
+                "progress": {"stage": "Queued", "percent": 0, "page": None,
+                             "page_count": 4},
+                "usage": {"status": "complete", "model_requests": 0,
+                          "prompt_tokens": 0, "completion_tokens": 0},
+                "metrics": {}, "error": None,
+            }))
+            return
+        payloads = {
+            "/v1/capabilities": {
+                "service": {"ready": True, "database": True, "engine": True,
+                            "worker": True, "assets": True},
+                "translations": {"title_abstract": True, "full_pdf": True},
+                "source_options": {"manifest_sha256": version["manifest_sha256"]},
+                "limits": {"max_pdf_bytes": 1024 * 1024,
+                           "artifact_retention_hours": 24,
+                           "upload_retention_hours": 24},
+            },
+            "/readyz": {"status": "ready"},
+            "/v1/session": {"client_id": "pending-client", "label": "pending"},
+            "/v1/translations": [],
+        }
+        assert path in payloads, f"unexpected service request {request.method} {path}"
+        route.fulfill(status=200, headers=headers, body=json.dumps(payloads[path]))
+
+    def connect(page):
+        page.locator("#translation-btn").click()
+        page.locator("#services-url").fill("http://127.0.0.1:8000")
+        page.locator("#services-token").fill("fixture-token")
+        page.locator("#services-connect").click()
+        expect(page.locator("#translation-submit")).to_be_visible()
+
+    context = fixture_context(browser, viewport={"width": 1280, "height": 900})
+    route_fixture(context)
+    context.route("http://127.0.0.1:8000/**", fulfill)
+    page = context.new_page()
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.goto(url)
+    connect(page)
+    page.locator("#provider-url").fill("https://model.example.test/v1")
+    page.locator("#provider-key").fill("fixture-key")
+    page.locator("#provider-model").fill("fixture-model")
+    page.locator("#translation-source-upload").check()
+    page.locator("#translation-file").set_input_files(
+        {"name": "a.pdf", "mimeType": "application/pdf", "buffer": b"%PDF-paper-a"})
+    page.locator("#translation-rights").check()
+    page.locator("#translation-submit").click()
+    expect(page.locator("#translation-submit-status")).to_contain_text("提交结果未知")
+    expect(page.locator("#translation-submit")).to_have_text("重试同一任务提交")
+    expect(page.locator("#translation-pending-abandon")).to_be_visible()
+    stored = page.evaluate(
+        "() => localStorage.getItem('acp-translation-pending-v1')")
+    assert stored and state["attempts"][0] in stored, stored
+    assert "fixture-key" not in stored, "API key must never persist"
+
+    # A second tab adopts the unconfirmed submission on connect instead
+    # of offering a fresh one; abandoning there clears it in this tab.
+    other = context.new_page()
+    other.on("pageerror", lambda error: errors.append(str(error)))
+    other.goto(url)
+    connect(other)
+    expect(other.locator("#translation-submit")).to_have_text("重试同一任务提交")
+    expect(other.locator("#translation-submit-status")).to_contain_text("已恢复未确认提交")
+    other.locator("#translation-pending-abandon").click()
+    expect(other.locator("#translation-submit")).to_have_text("开始全文翻译")
+    expect(page.locator("#translation-submit")).to_have_text("开始全文翻译")
+    assert page.evaluate(
+        "() => localStorage.getItem('acp-translation-pending-v1')") in ("", None)
+    other.close()
+
+    # Submit again (new identity), fail again, then reload: the retry
+    # after reconnecting must reuse the second attempt's exact key.
+    page.locator("#translation-submit").click()
+    expect(page.locator("#translation-submit-status")).to_contain_text("提交结果未知")
+    expect(page.locator("#translation-submit")).to_have_text("重试同一任务提交")
+    assert len(state["attempts"]) == 2, state
+    assert state["attempts"][1] != state["attempts"][0], state
+    page.reload()
+    connect(page)
+    expect(page.locator("#translation-submit")).to_have_text("重试同一任务提交")
+    expect(page.locator("#translation-submit-status")).to_contain_text("已恢复未确认提交")
+    page.locator("#provider-key").fill("fixture-key")
+    page.locator("#translation-submit").click()
+    page.wait_for_function(
+        "() => document.querySelector('#translation-submit-status')"
+        ".textContent.includes('任务已提交')")
+    assert state["attempts"][2] == state["attempts"][1], state
+    expect(page.locator("#translation-submit")).to_have_text("开始全文翻译")
+    assert page.evaluate(
+        "() => localStorage.getItem('acp-translation-pending-v1')") in ("", None)
+    assert not errors, errors
+    context.close()
+    print("PASS translation pending recovery: cross-tab adopt/abandon, reload same-key retry")

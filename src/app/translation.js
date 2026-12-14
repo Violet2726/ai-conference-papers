@@ -344,6 +344,136 @@ export function createTranslation({ store } = {}) {
     $("#translation-upload-delete").hidden = true;
   }
   let pendingSubmission = null;
+  let submissionInFlight = false;
+
+  // An unconfirmed submission is a paid-task identity, not tab state:
+  // if the tab closes, reloads, or a second tab opens while the result
+  // is unknown, minting a fresh idempotency key would create (and pay
+  // for) a duplicate task. The submission is therefore persisted before
+  // any network call and adopted by whichever tab connects next; the
+  // server's idempotency contract makes retrying the same key safe.
+  // The provider API key and the File itself never persist: the key is
+  // re-entered on retry, and an upload source retries from its retained
+  // upload_id or a fingerprint-checked reselection of the same file.
+  function pendingNeedsFile(value) {
+    return Boolean(value) && value.sourceType === "upload" && !value.file && !value.uploadId;
+  }
+
+  function syncPendingUI() {
+    $("#translation-submit").textContent = pendingSubmission
+      ? "重试同一任务提交"
+      : $("#translation-page-range").checked ? "试译所选页" : "开始全文翻译";
+    $("#translation-pending-abandon").hidden = !pendingSubmission;
+    $("#translation-file").disabled = !pdfAvailable()
+      || !$("#translation-source-upload").checked
+      || (Boolean(pendingSubmission) && !pendingNeedsFile(pendingSubmission));
+  }
+
+  function readStoredPending() {
+    const raw = store?.get(store.keys.translationPending);
+    if (!raw) return null;
+    try {
+      const value = JSON.parse(raw);
+      const text = (field) => typeof field === "string" ? field : "";
+      if (value?.version !== 1 || !text(value.idempotency_key) ||
+          !["paper", "upload"].includes(value.sourceType) ||
+          !text(value.serviceBase) || !text(value.serviceClientId) ||
+          !value.provider || typeof value.provider !== "object" ||
+          !Array.isArray(value.outputs) || !value.outputs.length) return null;
+      const provider = { ...value.provider };
+      delete provider.api_key;
+      return {
+        idempotency_key: value.idempotency_key,
+        sourceType: value.sourceType,
+        paper: value.paper && typeof value.paper.id === "string" ? value.paper : null,
+        serviceBase: value.serviceBase,
+        serviceClientId: value.serviceClientId,
+        uploadId: text(value.uploadId),
+        uploadRequestFingerprint: text(value.uploadRequestFingerprint),
+        uploadIdempotencyKey: text(value.uploadIdempotencyKey),
+        fileName: text(value.fileName),
+        outputs: value.outputs.filter((output) => ["bilingual", "monolingual"].includes(output)),
+        startPage: Number.isInteger(value.startPage) ? value.startPage : null,
+        endPage: Number.isInteger(value.endPage) ? value.endPage : null,
+        provider,
+        created_at: text(value.created_at),
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  async function persistPendingSubmission() {
+    if (!store || !pendingSubmission) return;
+    const value = pendingSubmission;
+    const provider = { ...value.provider };
+    delete provider.api_key;
+    const record = {
+      version: 1,
+      idempotency_key: value.idempotency_key,
+      sourceType: value.sourceType,
+      paper: value.paper ? {
+        id: value.paper.id,
+        title: value.paper.title || "",
+        venue: value.paper.venue || "",
+        year: value.paper.year ?? null,
+        pdf_url: value.paper.pdf_url || "",
+      } : null,
+      serviceBase: value.serviceBase,
+      serviceClientId: value.serviceClientId,
+      uploadId: value.uploadId || "",
+      uploadRequestFingerprint: value.uploadRequestFingerprint || "",
+      uploadIdempotencyKey: value.uploadIdempotencyKey || "",
+      fileName: value.file?.name || value.fileName || "",
+      outputs: value.outputs,
+      startPage: value.startPage,
+      endPage: value.endPage,
+      provider,
+      created_at: value.created_at || new Date().toISOString(),
+    };
+    await store.lock(store.keys.translationPending, () => {
+      store.set(store.keys.translationPending, JSON.stringify(record));
+    });
+  }
+
+  // Clear only our own record: another tab may already have replaced it
+  // with its own unconfirmed submission.
+  async function clearStoredPending(idempotencyKey) {
+    if (!store) return;
+    await store.lock(store.keys.translationPending, () => {
+      if (!store.isTemporary(store.keys.translationPending)) {
+        store.forget(store.keys.translationPending);
+      }
+      if (readStoredPending()?.idempotency_key === idempotencyKey) {
+        store.set(store.keys.translationPending, "");
+      }
+    });
+  }
+
+  function adoptStoredPending(record) {
+    pendingSubmission = {
+      ...record,
+      file: null,
+      needsProviderKey: true,
+      provider: { ...record.provider, api_key: "" },
+    };
+    // The form must show the source the retry will actually use,
+    // especially when the same file has to be reselected.
+    paperSourceWanted = record.sourceType === "paper";
+    $("#translation-source-paper").checked = paperSourceWanted;
+    $("#translation-source-upload").checked = !paperSourceWanted;
+    syncPendingUI();
+    return pendingSubmission;
+  }
+
+  function pendingDescription(value) {
+    const source = value.sourceType === "paper"
+      ? `论文「${cleanLatex(value.paper?.title || value.paper?.id || "")}」`
+      : `上传文件「${value.fileName || "PDF"}」`;
+    const range = value.startPage != null ? `第 ${value.startPage}–${value.endPage} 页` : "全文";
+    return `${source}（${range}）`;
+  }
+
   const tasks = new Map();
   const polling = new Set();
   const pendingSummaryTranslations = new Map();
@@ -617,6 +747,29 @@ export function createTranslation({ store } = {}) {
   // is not paid for twice.
   window.addEventListener("storage", (event) => {
     if (!store) return;
+    if (event.key === store.keys.translationPending) {
+      // Another tab created, confirmed, or abandoned an unconfirmed
+      // submission. Adopt a foreign record instead of minting a second
+      // key here; drop ours when the other tab resolved it. A submission
+      // in flight in this tab owns its outcome and is left alone.
+      if (store.isTemporary(event.key) || submissionInFlight) return;
+      store.forget(store.keys.translationPending);
+      const record = readStoredPending();
+      if (!record) {
+        if (pendingSubmission) {
+          pendingSubmission = null;
+          syncPendingUI();
+          status($("#translation-submit-status"),
+            "另一标签页已确认或放弃该未确认提交；如任务已创建，可在最近任务中查看。");
+        }
+      } else if (record.idempotency_key !== pendingSubmission?.idempotency_key) {
+        adoptStoredPending(record);
+        status($("#translation-submit-status"),
+          `另一标签页有一项未确认提交：${pendingDescription(record)}。重试将沿用同一请求标识，不会重复创建任务。`,
+          "error");
+      }
+      return;
+    }
     if (event.key !== store.keys.translationSummaries && event.key !== null) return;
     if (event.key && store.isTemporary(event.key)) return;
     store.forget(store.keys.translationSummaries);
@@ -743,7 +896,7 @@ export function createTranslation({ store } = {}) {
     const paper = $("#translation-source-paper");
     paper.checked = paperSourceWanted && !paper.disabled;
     $("#translation-source-upload").checked = !paper.checked;
-    $("#translation-file").disabled = !pdfAvailable() || paper.checked;
+    syncPendingUI();
   }
 
   function paperSourceMessage() {
@@ -1108,11 +1261,25 @@ export function createTranslation({ store } = {}) {
         `已连接：${session.label}${sameData ? " · 论文数据一致" : " · 论文数据版本不同"}${pdfAvailable() ? "" : " · PDF 翻译不可用，标题与摘要翻译可用"}`,
         "success",
       );
+      if (!pendingSubmission) {
+        // A submission left unconfirmed by a closed tab, a reload, or
+        // another tab is adopted here, before any new key can be minted.
+        if (!store?.isTemporary(store.keys.translationPending)) {
+          store?.forget(store.keys.translationPending);
+        }
+        const record = readStoredPending();
+        if (record) adoptStoredPending(record);
+      }
       if (pendingSubmission && (
         pendingSubmission.serviceBase !== base || pendingSubmission.serviceClientId !== session.client_id
       )) {
         taskError("有一项未确认任务属于原 Services 身份。请连接原地址和客户端令牌；当前任务不会发送到其他身份。");
+      } else if (pendingSubmission?.needsProviderKey) {
+        status($("#translation-submit-status"),
+          `已恢复未确认提交：${pendingDescription(pendingSubmission)}。重新输入模型 API Key 后重试同一任务，不会重复创建。${pendingNeedsFile(pendingSubmission) ? `请重新选择同一文件「${pendingSubmission.fileName || "PDF"}」。` : ""}`,
+          "error");
       }
+      syncPendingUI();
       paperSourceMessage();
       applyPdfAvailability();
       await refreshRecentTasks();
@@ -1166,7 +1333,7 @@ export function createTranslation({ store } = {}) {
     $("#translation-file").disabled = true;
     $("#translation-submit").disabled = false;
     $("#translation-pdf-unavailable").hidden = true;
-    $("#translation-submit").textContent = pendingSubmission ? "重试同一任务提交" : $("#translation-page-range").checked ? "试译所选页" : "开始全文翻译";
+    syncPendingUI();
     workbench.hidden = true;
     connectButton.hidden = false;
     disconnectButton.hidden = true;
@@ -1408,6 +1575,23 @@ export function createTranslation({ store } = {}) {
       value.provider.api_key = key;
       value.needsProviderKey = false;
     }
+    if (pendingNeedsFile(value)) {
+      // Restored after a reload or in another tab: the File cannot
+      // persist, so the same file is reselected and fingerprint-checked
+      // before it can stand in for the original submission.
+      const selected = $("#translation-file").files[0];
+      if (!selected) {
+        taskError(`请重新选择同一文件「${value.fileName || "PDF"}」，再重试同一任务提交。`);
+        return;
+      }
+      if (value.uploadRequestFingerprint &&
+          await fileFingerprint(selected) !== value.uploadRequestFingerprint) {
+        taskError(`所选文件与原提交的「${value.fileName || "PDF"}」不一致；同一请求标识只能重试原文件。如需提交其他文件，请先放弃未确认提交。`);
+        return;
+      }
+      value.file = selected;
+    }
+    submissionInFlight = true;
     button.disabled = true;
     $("#translation-file").disabled = true;
     status(indicator, "正在提交翻译任务…");
@@ -1422,7 +1606,13 @@ export function createTranslation({ store } = {}) {
           manifest_sha256: frontendVersion.manifest_sha256,
         };
       } else {
-        if (value.file) value.uploadId = await uploadSelectedFile(value.file, connection, value);
+        if (value.file) {
+          value.uploadId = await uploadSelectedFile(value.file, connection, value);
+          // Persist the retained upload identity before the task POST:
+          // a reload after this point retries from the upload, without
+          // needing the file reselected.
+          await persistPendingSubmission();
+        }
         if (!isCurrentConnection(connection)) return;
         if (!value.uploadId) throw new Error("请选择要上传的 PDF。");
         source = { type: "upload", upload_id: value.uploadId };
@@ -1447,6 +1637,7 @@ export function createTranslation({ store } = {}) {
       });
       if (!isCurrentConnection(connection)) return;
       if (pendingSubmission === value) pendingSubmission = null;
+      await clearStoredPending(value.idempotency_key);
       await storeTask(task, connection, value.paper);
       status(
         indicator,
@@ -1465,6 +1656,19 @@ export function createTranslation({ store } = {}) {
       const staleUpload = error instanceof ApiError && [
         "UPLOAD_NOT_FOUND", "UPLOAD_EXPIRED",
       ].includes(error.code);
+      if (staleUpload && value.sourceType === "upload" && !value.file && !value.uploadRetried) {
+        // Restored submission whose retained upload expired before the
+        // retry: keep the same task identity and ask for the same file
+        // again instead of discarding the unconfirmed submission.
+        value.uploadRetried = true;
+        value.uploadId = "";
+        value.uploadIdempotencyKey = "";
+        invalidateUploadCache();
+        await persistPendingSubmission();
+        taskError(`已上传的 PDF 已失效。请重新选择同一文件「${value.fileName || "PDF"}」，再重试同一任务提交。`);
+        status(indicator, "提交结果仍未确认，可重试同一任务。", "error");
+        return;
+      }
       if (staleUpload && value.sourceType === "upload" && value.file && !value.uploadRetried) {
         // The retained upload was evicted, expired, or deleted after it was
         // cached. The selected file is still here: drop the dead cache and
@@ -1475,13 +1679,17 @@ export function createTranslation({ store } = {}) {
         value.uploadRequestFingerprint = "";
         value.uploadIdempotencyKey = "";
         invalidateUploadCache();
+        await persistPendingSubmission();
         status(indicator, "已上传的 PDF 已失效，正在重新上传并提交…");
         await submitPending();
         return;
       }
       const uploadInProgress = error instanceof ApiError && error.code === "UPLOAD_IN_PROGRESS";
       const isKnownResponse = error instanceof ApiError && !uploadInProgress;
-      if (isKnownResponse && pendingSubmission === value) pendingSubmission = null;
+      if (isKnownResponse && pendingSubmission === value) {
+        pendingSubmission = null;
+        await clearStoredPending(value.idempotency_key);
+      }
       const message = uploadInProgress
         ? "PDF 上传仍在服务端接收中；重试会沿用同一上传标识。"
         : isKnownResponse
@@ -1490,10 +1698,10 @@ export function createTranslation({ store } = {}) {
       taskError(message);
       status(indicator, isKnownResponse ? "任务未提交。" : "提交结果未知，可重试或查看最近任务。", "error");
     } finally {
+      submissionInFlight = false;
       if (isCurrentConnection(connection)) {
         button.disabled = !pdfAvailable();
-        button.textContent = pendingSubmission ? "重试同一任务提交" : $("#translation-page-range").checked ? "试译所选页" : "开始全文翻译";
-        $("#translation-file").disabled = Boolean(pendingSubmission) || !$("#translation-source-upload").checked;
+        syncPendingUI();
       }
     }
   }
@@ -1508,17 +1716,35 @@ export function createTranslation({ store } = {}) {
       return;
     }
     if (!pendingSubmission) {
+      // Another tab may have left an unconfirmed submission after this
+      // tab loaded (or its storage event was missed): adopt it instead
+      // of minting a second key for a possibly-created paid task. The
+      // click that discovers it does not also submit it.
+      if (!store?.isTemporary(store.keys.translationPending)) {
+        store?.forget(store.keys.translationPending);
+      }
+      const record = readStoredPending();
+      if (record) {
+        adoptStoredPending(record);
+        taskError(`已有一项未确认提交：${pendingDescription(record)}。请重试同一任务，或放弃后再提交新任务。`);
+        return;
+      }
       try {
         pendingSubmission = {
           ...buildSubmission(),
           paper: activePaper,
           serviceBase,
           serviceClientId,
+          created_at: new Date().toISOString(),
         };
       } catch (error) {
         taskError(error.message);
         return;
       }
+      // Persist before any network call: from here on, a reload or a
+      // second tab recovers this exact submission identity.
+      await persistPendingSubmission();
+      syncPendingUI();
     }
     await submitPending();
   }
@@ -1650,15 +1876,15 @@ export function createTranslation({ store } = {}) {
 
   $("#translation-source-paper").addEventListener("change", () => {
     paperSourceWanted = $("#translation-source-paper").checked;
-    $("#translation-file").disabled = !pdfAvailable() || $("#translation-source-paper").checked;
+    syncPendingUI();
   });
   $("#translation-source-upload").addEventListener("change", () => {
     paperSourceWanted = !$("#translation-source-upload").checked;
-    $("#translation-file").disabled = !pdfAvailable() || !$("#translation-source-upload").checked;
+    syncPendingUI();
   });
   $("#translation-page-range").addEventListener("change", (event) => {
     $("#translation-page-fields").hidden = !event.target.checked;
-    $("#translation-submit").textContent = event.target.checked ? "试译所选页" : "开始全文翻译";
+    syncPendingUI();
   });
   function clearUploadSelection(clearFile = true) {
     if (clearFile) $("#translation-file").value = "";
@@ -1685,6 +1911,16 @@ export function createTranslation({ store } = {}) {
   $("#services-disconnect").addEventListener("click", disconnect);
   $("#provider-check").addEventListener("click", checkProvider);
   $("#translation-submit").addEventListener("click", submitTask);
+  $("#translation-pending-abandon").addEventListener("click", async () => {
+    if (!pendingSubmission || submissionInFlight) return;
+    const value = pendingSubmission;
+    pendingSubmission = null;
+    await clearStoredPending(value.idempotency_key);
+    syncPendingUI();
+    taskError("");
+    status($("#translation-submit-status"),
+      "已放弃未确认提交的本机记录。若任务已在 Services 创建，它仍会继续运行，可在最近任务中查看或取消。");
+  });
   $("#settings-clear-translations").addEventListener("click", async () => {
     const persisted = await clearSummaryTranslations();
     if (readerPaper) {
@@ -1756,6 +1992,12 @@ export function createTranslation({ store } = {}) {
     $("#services-token").value = "";
     $("#provider-key").value = "";
   });
+
+  // Adopt an unconfirmed submission left by a previous session or
+  // another tab before any surface can offer a fresh submission.
+  const storedPending = readStoredPending();
+  if (storedPending) adoptStoredPending(storedPending);
+  else syncPendingUI();
 
   renderTasks();
   return Object.freeze({
