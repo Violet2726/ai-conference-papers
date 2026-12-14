@@ -16,6 +16,7 @@ from scisvc.babeldoc_adapter import (
     ACADEMIC_TRANSLATION_PROMPT,
     BoundedOpenAITranslator,
     TrackingTranslationConfig,
+    _bibliography_span,
     _repeated_running_headers,
 )
 from scisvc.errors import classify_engine_error
@@ -368,6 +369,7 @@ async def run(payload: dict) -> int:
 
     preflight_started = time.perf_counter()
     running_headers: set[str] = set()
+    bibliography_span: tuple[int, int | None] | None = None
     try:
         with pymupdf.open(source_path) as document:
             if not document.is_pdf or document.is_encrypted or document.page_count < 1:
@@ -379,8 +381,36 @@ async def run(payload: dict) -> int:
             if start is not None and (start < 1 or end > page_count):
                 return failed("PAGE_RANGE_OUT_OF_BOUNDS")
             running_headers = _repeated_running_headers(document)
+            try:
+                bibliography_span = _bibliography_span(document)
+            except Exception:
+                # Auxiliary structure evidence: losing it falls back
+                # to per-row classification, never to a failed task.
+                bibliography_span = None
     except Exception:
         return failed("INVALID_PDF")
+    # A page selection can start inside the bibliography, past the
+    # References heading: neither routing nor the coverage gate can
+    # derive the region from the selected rows alone, so the span
+    # from the full document carries the region state in. Starting
+    # on the heading page itself needs no carry -- the heading row
+    # is in the selection and opens the region there. The stronger
+    # routing flag requires the whole selection to lie inside the
+    # span, before any closing section heading page.
+    bibliography_initial_inside = False
+    bibliography_only_selection = False
+    if bibliography_span is not None and payload.get("start_page") is not None:
+        heading_page, closing_page = bibliography_span
+        start_page = int(payload["start_page"])
+        end_page = int(payload.get("end_page") or start_page)
+        if start_page > heading_page and (closing_page is None or start_page < closing_page):
+            bibliography_initial_inside = True
+            bibliography_only_selection = closing_page is None or end_page < closing_page
+    if bibliography_span is not None:
+        phase_metrics["bibliography_heading_page"] = bibliography_span[0]
+        phase_metrics["bibliography_closing_page"] = bibliography_span[1]
+        phase_metrics["bibliography_initial_inside"] = bibliography_initial_inside
+        phase_metrics["bibliography_only_selection"] = bibliography_only_selection
     phase_metrics["pdf_preflight_seconds"] = round(time.perf_counter() - preflight_started, 3)
 
     emit({"type": "preflight", "source_pages": page_count})
@@ -427,6 +457,7 @@ async def run(payload: dict) -> int:
         )
         translator = BoundedOpenAITranslator(provider, lang_in, lang_out, budget)
         translator.repeated_running_headers = running_headers
+        translator.bibliography_only_selection = bibliography_only_selection
 
     import cv2
 
@@ -675,6 +706,7 @@ async def run(payload: dict) -> int:
             repeated_running_headers=translator.repeated_running_headers,
             source_pages=source_text_by_page,
             retained_texts=tracking_retained_texts,
+            bibliography_initial_inside=bibliography_initial_inside,
         )
         phase_metrics["tracking_validation_seconds"] = round(
             time.perf_counter() - tracking_validation_started, 3

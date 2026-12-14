@@ -43,6 +43,7 @@ from scisvc.content_classification import (
     _retention_evidence,
     _should_translate,
     bibliography_region,
+    bibliography_span,
     classify_row,
     is_author_line,
     is_code_fragment,
@@ -3182,6 +3183,192 @@ def test_coverage_gate_uses_bibliography_region_as_independent_evidence(tmp_path
         tmp_path, required=True, expected_pages=1
     )
     assert error == "TRANSLATION_COVERAGE_FAILED"
+
+
+def test_bibliography_region_closes_on_mislabelled_appendix_heading():
+    # The layout engine does not always label an appendix heading
+    # as a title. Closing only on title labels swallowed the
+    # appendix into the region and the gate excused its
+    # untranslated prose; heading shape closes it instead, while
+    # author fragments and numbered entries never do.
+    rows = [
+        ("R EFERENCES", "plain text"),
+        ("Smith, J. A paper title. In Proceedings of ACL, 2020.", "plain text"),
+        ("J. Smith", "plain text"),
+        ("1. Doe, J., et al. Another title. Journal of Examples, 2021.", "plain text"),
+        ("A PPENDIX", "plain text"),
+        ("We report further results here.", "plain text"),
+        ("7 Bibliography", "plain text"),
+        ("Roe, K. A third title. In Proceedings of EMNLP, 2022.", "plain text"),
+        ("A.1. Datasets", "fallback_line"),
+        ("The appendix prose continues.", "plain text"),
+    ]
+    assert bibliography_region(rows) == [
+        False,
+        True,
+        True,
+        True,
+        False,
+        False,
+        False,
+        True,
+        False,
+        False,
+    ]
+    # A selection starting inside the bibliography carries the
+    # region state in; the same rows without it are body prose.
+    fragment = [("insic Dimensionality and Subspace Regularization", "plain text")]
+    assert bibliography_region(fragment, initial_inside=True) == [True]
+    assert bibliography_region(fragment) == [False]
+
+
+def test_coverage_gate_rejects_untranslated_appendix_after_mislabelled_heading(tmp_path):
+    # Correct output passes and wrong output is rejected under the
+    # same region rule: retained references, translated appendix.
+    rows = [
+        {"id": 0, "input": "REFERENCES", "layout_label": "title"},
+        {
+            "id": 1,
+            "input": "insic Dimensionality and Subspace Regularization for Low-Rank",
+            "layout_label": "plain text",
+        },
+        {"id": 2, "input": "A PPENDIX", "layout_label": "plain text"},
+        {
+            "id": 3,
+            "input": "We report further results and ablations here.",
+            "layout_label": "plain text",
+        },
+    ]
+    prompt = "Role block.\n\n## Structure Rules\nKeep IDs.\n## Here is the input:\n\n" + json.dumps(
+        rows
+    )
+
+    def record(outputs):
+        return {
+            "page": [
+                {
+                    "paragraph": [
+                        {
+                            "pdf_unicode": row["input"],
+                            "output": output,
+                            "multi_paragraph_index": row["id"],
+                            "llm_translate_trackers": [{"input": prompt}],
+                        }
+                        for row, output in zip(rows, outputs, strict=True)
+                    ]
+                }
+            ]
+        }
+
+    fragment = rows[1]["input"]
+    translated = ["参考文献", fragment, "附录", "我们在此报告进一步结果与消融实验。"]
+    (tmp_path / "translate_tracking.json").write_text(
+        json.dumps(record(translated)), encoding="utf-8"
+    )
+    _metrics, _flags, error = inspect_translation_tracking(
+        tmp_path, required=True, expected_pages=1
+    )
+    assert error is None
+
+    untranslated = ["参考文献", fragment, "A PPENDIX", rows[3]["input"]]
+    (tmp_path / "translate_tracking.json").write_text(
+        json.dumps(record(untranslated)), encoding="utf-8"
+    )
+    _metrics, _flags, error = inspect_translation_tracking(
+        tmp_path, required=True, expected_pages=1
+    )
+    assert error == "TRANSLATION_COVERAGE_FAILED"
+
+    # The same fragment as a selection starting inside the
+    # bibliography is retained only with the carried-in state.
+    selection_prompt = (
+        "Role block.\n\n## Structure Rules\nKeep IDs.\n## Here is the input:\n\n"
+        + json.dumps([{"id": 0, "input": fragment, "layout_label": "plain text"}])
+    )
+    selection = {
+        "page": [
+            {
+                "paragraph": [
+                    {
+                        "pdf_unicode": fragment,
+                        "output": fragment,
+                        "multi_paragraph_index": 0,
+                        "llm_translate_trackers": [{"input": selection_prompt}],
+                    }
+                ]
+            }
+        ]
+    }
+    (tmp_path / "translate_tracking.json").write_text(json.dumps(selection), encoding="utf-8")
+    _metrics, _flags, error = inspect_translation_tracking(
+        tmp_path, required=True, expected_pages=1, bibliography_initial_inside=True
+    )
+    assert error is None
+    _metrics, _flags, error = inspect_translation_tracking(
+        tmp_path, required=True, expected_pages=1
+    )
+    assert error == "TRANSLATION_COVERAGE_FAILED"
+
+
+def test_bibliography_span_from_document_lines():
+    lines = [
+        (1, "Attention Is All You Need", 17.0),
+        (9, "We conclude the paper here.", 10.0),
+        (9, "R EFERENCES", 12.0),
+        (10, "Smith, J. A paper title. 2020.", 9.0),
+        (10, "Limitations of the approach are discussed in the appendix.", 9.0),
+        (12, "A PPENDIX", 12.0),
+        (12, "We report further results.", 10.0),
+    ]
+    assert bibliography_span(lines) == (9, 12)
+    assert bibliography_span(lines[:4]) == (9, None)
+    assert bibliography_span(lines[:2]) is None
+
+
+def test_batch_bibliography_rows_are_retained_not_sent(monkeypatch):
+    # Rows after a References heading inside one batch are
+    # reference rows by document structure: retained in routing,
+    # while the heading and the appendix prose after the closing
+    # heading still go to the model.
+    fragment = "insic Dimensionality and Subspace Regularization for Low-Rank"
+    rows = [
+        {"id": 0, "input": "We propose a method.", "layout_label": "plain text"},
+        {"id": 1, "input": "REFERENCES", "layout_label": "title"},
+        {"id": 2, "input": fragment, "layout_label": "plain text"},
+        {"id": 3, "input": "A Appendix", "layout_label": "title"},
+        {"id": 4, "input": "We report further results.", "layout_label": "plain text"},
+    ]
+    prompt = "Role block.\n\n## Structure Rules\nKeep IDs.\n## Here is the input:\n\n" + json.dumps(
+        rows
+    )
+    sent = []
+    outputs = {0: "我们提出一种方法。", 1: "参考文献", 3: "A 附录", 4: "我们报告进一步结果。"}
+
+    def completion(messages, *, json_mode=False):
+        sent_rows = _paragraph_input(messages[-1]["content"])[1]
+        sent.append([row["id"] for row in sent_rows])
+        return json.dumps(
+            [{"id": row["id"], "output": outputs[row["id"]]} for row in sent_rows],
+            ensure_ascii=False,
+        )
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    try:
+        translated = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
+        # A bibliography-only page selection retains reference rows
+        # on the fallback path too, with no model request.
+        translator.bibliography_only_selection = True
+        assert translator.do_translate(fragment) == fragment
+    finally:
+        translator.client.close()
+    assert sent == [[0, 1, 3, 4]]
+    assert [row["output"] for row in translated] == [
+        "我们提出一种方法。",
+        "参考文献",
+        fragment,
+        "A 附录",
+        "我们报告进一步结果。",
+    ]
 
 
 def test_dotted_leaders_do_not_turn_page_numbers_into_decimals():

@@ -13,12 +13,15 @@ for the same row.
 Per-row text shapes are only half of the evidence. Bibliography
 membership is a document-structure fact -- a contiguous region after
 a References heading, ending at the next section heading -- and
-``bibliography_region`` derives it from the ordered rows the layout
-engine produced. Tracking inspection uses region membership as
-independent retention evidence: a reference fragment whose text
-shape no pattern recognizes is still accounted for, and retained
-rows fed to the final-PDF check cover the whole region rather than
-only the rows a pattern happened to match.
+``bibliography_region`` derives it from ordered rows: one batch's
+rows for routing, the tracking record's rows for the coverage gate,
+with ``initial_inside`` carrying the state into a page selection
+that starts inside the bibliography (``bibliography_span`` finds
+that span in the full document before translation). Region
+membership is independent retention evidence: a reference fragment
+whose text shape no pattern recognizes is still accounted for, and
+retained rows fed to the final-PDF check cover the whole region
+rather than only the rows a pattern happened to match.
 """
 
 import re
@@ -1254,36 +1257,128 @@ def classify_row(text: str, layout_label: str = "") -> RowClassification:
 _BIBLIOGRAPHY_HEADING = re.compile(
     r"(?:\d+(?:\.\d+)*\s+)?(?:references|bibliography)", re.IGNORECASE
 )
+# Small-caps headings extract with the initial letter split off
+# ("R EFERENCES"); the squashed form is the same heading.
+_BIBLIOGRAPHY_HEADING_SQUASHED = re.compile(
+    r"(?:\d+(?:\.\d+)*)?(?:references|bibliography)", re.IGNORECASE
+)
+_SECTION_HEADING_WORDS = re.compile(
+    r"^(?:appendix|acknowledg|ethics|limitations|broader impact|supplement)",
+    re.IGNORECASE,
+)
+_SECTION_HEADING_NUMBERED = re.compile(
+    r"^(?:[A-Z](?:\.\d+)+\.?|\d+(?:\.\d+)+|[A-Z]\.?)\s+[A-Z][A-Za-z]"
+)
 
 
-def bibliography_region(rows: Sequence[tuple[str, str]]) -> list[bool]:
+def is_bibliography_heading(text: str) -> bool:
+    plain = plain_text(text)
+    return bool(
+        _BIBLIOGRAPHY_HEADING.fullmatch(plain)
+        or _BIBLIOGRAPHY_HEADING_SQUASHED.fullmatch(re.sub(r"\s+", "", plain))
+    )
+
+
+def is_section_heading_row(text: str, layout_label: str = "") -> bool:
+    """A section heading by text shape, whatever its layout label.
+
+    The layout engine does not always label an appendix or ethics
+    heading as a title; when it does not, a bibliography region
+    that closes only on title labels swallows the appendix and
+    the coverage gate excuses its untranslated prose. Heading
+    shape is the independent evidence: short, no sentence-final
+    period, opening with a section word or a lettered/numbered
+    section prefix. Reference fragments are excluded by the
+    year, author-comma, and retention-evidence guards -- an
+    author initial ("J. Smith") or a numbered entry must never
+    close the region. A wrong close is fail-closed (later
+    reference rows lose region evidence and face the gate);
+    a missed close is the silent failure this exists to prevent.
+    """
+    plain = plain_text(text)
+    words = plain.split()
+    if not words or len(plain) > 90 or len(words) > 12 or plain.endswith("."):
+        return False
+    squashed = re.sub(r"\s+", "", plain)
+    if _SECTION_HEADING_WORDS.match(plain) or _SECTION_HEADING_WORDS.match(squashed):
+        return True
+    if not _SECTION_HEADING_NUMBERED.match(plain):
+        return False
+    # A bare letter prefix needs a real heading behind it: at
+    # least three words, or a subsection number ("A.1. Datasets").
+    if len(words) < 3 and not re.match(r"^(?:[A-Z]|\d+)(?:\.\d+)+", plain):
+        return False
+    if re.search(r"\b(?:19|20)\d{2}\b", plain) or plain.count(",") >= 2:
+        return False
+    return classify_row(text, layout_label).evidence != "reference"
+
+
+def bibliography_region(
+    rows: Sequence[tuple[str, str]], *, initial_inside: bool = False
+) -> list[bool]:
     """Mark rows inside a bibliography region, in document order.
 
     ``rows`` are (text, layout_label) pairs in reading order. A
     region opens after a References/Bibliography heading row and
-    closes at the next title-labelled heading (appendix, ethics
-    statement, acknowledgements); a second bibliography reopens it.
-    The heading row itself, title rows, and captions are never
-    members: headings and captions are prose wherever they sit.
+    closes at the next section heading -- title-labelled, or
+    heading-shaped when the layout engine mislabels it (appendix,
+    ethics statement, acknowledgements); a second bibliography
+    reopens it. The heading row itself, title rows, and captions
+    are never members: headings and captions are prose wherever
+    they sit.
 
     Membership is structural evidence independent of any row's text
     shape. It exists because extraction cuts reference entries at
     arbitrary points, and no per-row pattern can recognize every
     fragment without also matching body prose; the region can.
-    Rows before any heading -- including a page selection that
-    starts inside the bibliography -- are simply unmarked, and
+    ``initial_inside`` carries the region state into a row
+    sequence that starts inside the bibliography -- a page
+    selection whose heading sits on an earlier, unselected page,
+    established by the worker from the full document -- so the
+    selection is not judged as if its reference rows were body
+    prose. Without it, rows before any heading are unmarked and
     per-row evidence remains their only authority.
     """
     region: list[bool] = []
-    inside = False
+    inside = initial_inside
     for text, layout_label in rows:
-        if _BIBLIOGRAPHY_HEADING.fullmatch(plain_text(text)):
+        if is_bibliography_heading(text):
             inside = True
             region.append(False)
             continue
-        if inside and layout_label in TITLE_LABELS:
+        if inside and (layout_label in TITLE_LABELS or is_section_heading_row(text, layout_label)):
             inside = False
         region.append(
             inside and layout_label not in TITLE_LABELS and not layout_label.endswith("_caption")
         )
     return region
+
+
+def bibliography_span(
+    lines: Sequence[tuple[int, str, float]],
+) -> tuple[int, int | None] | None:
+    """Bibliography page span from full-document text lines.
+
+    ``lines`` are (page, text, font_size) in document order, as
+    extracted before translation. Returns (heading_page,
+    closing_page) with closing_page None when no later section
+    heading closes the span, or None when no References heading
+    exists. This is the worker's evidence for a page selection
+    that starts inside the bibliography: the heading itself is
+    outside the selection, so neither routing nor the coverage
+    gate can derive the region from the selected rows alone.
+    A closing heading must sit at a font size comparable to the
+    References heading, which keeps reference-entry lines that
+    merely begin with a section word from closing the span.
+    """
+    opened: tuple[int, float] | None = None
+    for page, text, size in lines:
+        if opened is None:
+            if is_bibliography_heading(text):
+                opened = (page, size)
+            continue
+        if size >= opened[1] - 1.0 and is_section_heading_row(text):
+            return opened[0], page
+    if opened is None:
+        return None
+    return opened[0], None

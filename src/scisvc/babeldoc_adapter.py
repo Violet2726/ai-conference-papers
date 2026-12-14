@@ -14,6 +14,9 @@ from babeldoc.translator.translator import BaseTranslator, OpenAITranslator
 from babeldoc.utils.atomic_integer import AtomicInteger
 
 from scisvc.content_classification import (
+    TITLE_LABELS,
+    bibliography_region,
+    bibliography_span,
     classify_row,
     has_readable_prose,
 )
@@ -558,6 +561,27 @@ def _repeated_running_headers(document) -> set[str]:
     return {text for text, pages in page_occurrences.items() if len(pages) >= 2}
 
 
+def _bibliography_span(document) -> tuple[int, int | None] | None:
+    """Bibliography page span of the full source document.
+
+    Line-level extraction: a small-caps References heading shares
+    its block with the first entries, so block text never
+    full-matches the heading, while the heading line does.
+    """
+    lines: list[tuple[int, str, float]] = []
+    for page_number, page in enumerate(document):
+        for block in page.get_text("dict")["blocks"]:
+            if block.get("type") != 0:
+                continue
+            for line in block["lines"]:
+                text = " ".join(span["text"] for span in line["spans"]).strip()
+                if text:
+                    lines.append(
+                        (page_number + 1, text, max(span["size"] for span in line["spans"]))
+                    )
+    return bibliography_span(lines)
+
+
 def _title_fragment_context(rows: list[dict]) -> tuple[list[dict], set[int]]:
     """Contexts for titles BabelDOC split across two visual rows.
 
@@ -708,6 +732,15 @@ class BoundedOpenAITranslator(OpenAITranslator):
         # across the batch and fallback paths.
         self._batch_row_labels: dict[str, str] = {}
         self.repeated_running_headers: set[str] = set()
+        # Set by the worker when the requested page selection lies
+        # entirely inside the bibliography (heading on an earlier,
+        # unselected page): every non-heading row of the task is a
+        # reference row by document structure, so routing retains
+        # it instead of sending reference fragments to the model as
+        # required prose, where validation failure and repair
+        # exhaustion can fail a task whose correct output is the
+        # retained reference list.
+        self.bibliography_only_selection = False
         # Source rows retained in the source language by policy
         # (bibliography, code, non-prose, evidence-backed optional
         # rows). The worker's final-PDF unchanged-English check exempts
@@ -901,6 +934,16 @@ class BoundedOpenAITranslator(OpenAITranslator):
             self.completion_token_count.inc(usage.completion_tokens)
         return output
 
+    def _retained_by_bibliography_selection(self, label: str) -> bool:
+        # Headings and captions are prose wherever they sit; every
+        # other row of a bibliography-only selection is a reference
+        # row. Mirrors bibliography_region membership.
+        return (
+            self.bibliography_only_selection
+            and label not in TITLE_LABELS
+            and not label.endswith("_caption")
+        )
+
     def do_translate(self, text, rate_limit_params=None):
         if text is None:
             return None
@@ -910,6 +953,8 @@ class BoundedOpenAITranslator(OpenAITranslator):
         if title_translation is not None:
             return title_translation
         label = self._batch_row_labels.get(text, "")
+        if self._retained_by_bibliography_selection(label):
+            return text
         classification = classify_row(text, label)
         if classification.preserve:
             return text
@@ -1544,6 +1589,25 @@ class BoundedOpenAITranslator(OpenAITranslator):
             title_row_ids = {
                 row_id for context in title_contexts for row_id in context["ids_in_reading_order"]
             }
+            # Bibliography membership is document structure, and a
+            # batch's rows arrive in reading order (the title
+            # fragment logic above relies on the same adjacency):
+            # rows after a References heading inside this batch are
+            # reference rows and are retained, not sent to the
+            # model as required prose. Cross-batch region state is
+            # deliberately not kept -- batches run concurrently and
+            # out of order, so a remembered flag would preserve
+            # appendix rows by race; the coverage gate derives the
+            # full region from the ordered tracking record, and a
+            # selection lying entirely inside the bibliography
+            # carries initial_inside from the worker instead.
+            batch_region = bibliography_region(
+                [(row["input"], _layout_label(row)) for row in source_rows],
+                initial_inside=self.bibliography_only_selection,
+            )
+            region_row_ids = {
+                row["id"] for row, member in zip(source_rows, batch_region, strict=True) if member
+            }
             for source_row in source_rows:
                 row_id = source_row["id"]
                 source = source_row["input"]
@@ -1551,6 +1615,9 @@ class BoundedOpenAITranslator(OpenAITranslator):
                 if label and len(self._batch_row_labels) < 20000:
                     self._batch_row_labels[source] = label
                 if normalize_term_text(source) in self.repeated_running_headers:
+                    preserved_rows.add(row_id)
+                    continue
+                if row_id in region_row_ids:
                     preserved_rows.add(row_id)
                     continue
                 if row_id in title_row_ids:
@@ -1727,6 +1794,8 @@ class BoundedOpenAITranslator(OpenAITranslator):
         if cached_title is not None:
             return cached_title
         label = self._batch_row_labels.get(source, "")
+        if self._retained_by_bibliography_selection(label):
+            return source
         classification = classify_row(source, label)
         if classification.preserve:
             return source

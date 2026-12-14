@@ -240,6 +240,7 @@ def inspect_translation_tracking(
     repeated_running_headers: set[str] | None = None,
     source_pages: list[str] | None = None,
     retained_texts: list[str] | None = None,
+    bibliography_initial_inside: bool = False,
 ) -> tuple[dict[str, object], list[str], str | None]:
     # ``retained_texts``, when given, collects the source text of
     # every row that stands on retention evidence. The final-PDF
@@ -319,7 +320,11 @@ def inspect_translation_tracking(
             page_rows.append((paragraph.get("pdf_unicode") or "", layout[0]))
             page_paragraph_ids.append(id(paragraph))
     bibliography_by_paragraph = dict(
-        zip(page_paragraph_ids, bibliography_region(page_rows), strict=True)
+        zip(
+            page_paragraph_ids,
+            bibliography_region(page_rows, initial_inside=bibliography_initial_inside),
+            strict=True,
+        )
     )
     bibliography_region_rows = sum(bibliography_by_paragraph.values())
     reference_evidence_outside_region = 0
