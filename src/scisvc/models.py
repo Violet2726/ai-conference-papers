@@ -174,6 +174,10 @@ class TaskResponse(ApiModel):
     target_language: str
     requested_page_range: dict[str, int] | None = None
     outputs: list[Literal["bilingual", "monolingual"]]
+    # Output kinds whose files still exist and can be downloaded now.
+    # `outputs` is what was requested; availability is per kind, so a
+    # succeeded task may offer only a subset after a file is lost.
+    available_outputs: list[Literal["bilingual", "monolingual"]] = []
     progress: TaskProgress
     usage: Usage | None = None
     metrics: dict[str, object] | None = None

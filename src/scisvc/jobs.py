@@ -1068,6 +1068,30 @@ class TaskManager:
             else:
                 self.artifact_downloads[job_id] = count - 1
 
+    def _prune_missing_artifacts(
+        self, job_id: str, task_dir: Path, artifacts: dict[str, str]
+    ) -> dict[str, str]:
+        """Drop artifact kinds whose files are gone, keeping survivors.
+
+        Returns the surviving artifacts. The task directory is removed
+        only when nothing survives; a single missing output must never
+        destroy the other downloadable PDF.
+        """
+        surviving: dict[str, str] = {}
+        for kind, relative in artifacts.items():
+            path = (task_dir / relative).resolve()
+            try:
+                path.relative_to(task_dir)
+            except ValueError:
+                continue
+            if path.is_file():
+                surviving[kind] = relative
+        if surviving != artifacts or not surviving:
+            self.database.set_artifacts(job_id, surviving)
+            if not surviving:
+                self._remove_tree(task_dir)
+        return surviving
+
     def _artifact_locked(self, client_id: str, job_id: str, kind: str) -> tuple[dict, Path]:
         task = self.database.get_job(client_id, job_id)
         if not task:
@@ -1091,12 +1115,12 @@ class TaskManager:
         try:
             path.relative_to(task_dir)
         except ValueError:
+            self._prune_missing_artifacts(job_id, task_dir, task["artifacts"])
             raise ServiceError(
                 "ARTIFACT_NOT_FOUND", "The requested artifact is not available.", 404
             ) from None
         if not path.is_file():
-            self.database.mark_artifact_missing(job_id)
-            self._remove_tree(task_dir)
+            self._prune_missing_artifacts(job_id, task_dir, task["artifacts"])
             raise ServiceError(
                 "ARTIFACT_EXPIRED", "The stored artifact is no longer available.", 410
             )
@@ -1581,18 +1605,7 @@ class TaskManager:
                 if self.artifact_downloads.get(job_id):
                     continue
                 task_dir = (self.settings.task_root / job_id).resolve()
-                for relative in (task.get("artifacts") or {}).values():
-                    path = (task_dir / relative).resolve()
-                    try:
-                        path.relative_to(task_dir)
-                    except ValueError:
-                        self.database.mark_artifact_missing(job_id)
-                        self._remove_tree(task_dir)
-                        break
-                    if not path.is_file():
-                        self.database.mark_artifact_missing(job_id)
-                        self._remove_tree(task_dir)
-                        break
+                self._prune_missing_artifacts(job_id, task_dir, task.get("artifacts") or {})
             for row in rows:
                 job_id = row["id"]
                 if row["status"] in {"failed", "cancelled", "expired"}:

@@ -105,6 +105,11 @@ def _task_response(row: dict) -> TaskResponse:
         target_language=row["target_language"],
         requested_page_range=page_range,
         outputs=row["outputs"],
+        available_outputs=(
+            [kind for kind in row["outputs"] if kind in (row.get("artifacts") or {})]
+            if row["status"] == "succeeded"
+            else []
+        ),
         progress=TaskProgress(
             stage=row.get("progress_stage"),
             percent=float(row.get("progress_percent") or 0),

@@ -3852,6 +3852,94 @@ def test_queued_task_can_be_cancelled_and_its_private_files_removed(settings, cl
     assert not task_dir.exists()
 
 
+def test_missing_artifact_kind_keeps_surviving_output(settings, clients):
+    now = datetime.now(UTC)
+
+    def succeeded_job(job_id, artifacts, files):
+        clients.insert_job(
+            {
+                "id": job_id,
+                "client_id": "researcher-one",
+                "idempotency_hash": f"idempotency-{job_id}",
+                "request_hash": f"request-{job_id}",
+                "created_at": now.isoformat(),
+                "updated_at": now.isoformat(),
+                "expires_at": (now + timedelta(hours=24)).isoformat(),
+                "source_type": "upload",
+                "source_ref": "upload-private",
+                "source_sha256": "d" * 64,
+                "source_info": {"type": "upload", "label": "Uploaded PDF"},
+                "provider_model": "model-id",
+                "provider_host": "api.example.test",
+                "target_language": "zh-CN",
+                "start_page": None,
+                "end_page": None,
+                "outputs": ["bilingual", "monolingual"],
+            }
+        )
+        clients.set_running(job_id)
+        clients.set_succeeded(job_id, {}, {}, artifacts, 8, (now + timedelta(hours=24)).isoformat())
+        task_dir = settings.task_root / job_id
+        for relative in files:
+            path = task_dir / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"%PDF-1.4 surviving")
+        return task_dir
+
+    manager = TaskManager(settings, clients)
+    for root in (settings.task_root, settings.upload_root, settings.intake_root):
+        root.mkdir(parents=True, exist_ok=True)
+
+    # One output file lost: cleanup must keep the task succeeded and the
+    # surviving PDF downloadable instead of expiring the whole task.
+    partial_id = "4c2a1b3d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"
+    partial_dir = succeeded_job(
+        partial_id,
+        {"bilingual": "output/paper.dual.pdf", "monolingual": "output/paper.zh.pdf"},
+        ["output/paper.dual.pdf"],
+    )
+    asyncio.run(manager.cleanup_once())
+    row = clients.get_job("researcher-one", partial_id)
+    assert row["status"] == "succeeded"
+    assert row["artifacts"] == {"bilingual": "output/paper.dual.pdf"}
+    assert (partial_dir / "output/paper.dual.pdf").is_file()
+    _, path = asyncio.run(manager.acquire_artifact("researcher-one", partial_id, "bilingual"))
+    assert path.is_file()
+    asyncio.run(manager.release_artifact(partial_id))
+    with pytest.raises(ServiceError) as missing:
+        asyncio.run(manager.acquire_artifact("researcher-one", partial_id, "monolingual"))
+    assert missing.value.code == "ARTIFACT_NOT_READY"
+
+    # Downloading the missing kind first prunes only that kind.
+    download_id = "5d3b2c4e-6f7a-4b8c-9d0e-1f2a3b4c5d6e"
+    download_dir = succeeded_job(
+        download_id,
+        {"bilingual": "output/paper.dual.pdf", "monolingual": "output/paper.zh.pdf"},
+        ["output/paper.zh.pdf"],
+    )
+    with pytest.raises(ServiceError) as gone:
+        asyncio.run(manager.acquire_artifact("researcher-one", download_id, "bilingual"))
+    assert gone.value.code == "ARTIFACT_EXPIRED"
+    row = clients.get_job("researcher-one", download_id)
+    assert row["status"] == "succeeded"
+    assert row["artifacts"] == {"monolingual": "output/paper.zh.pdf"}
+    assert (download_dir / "output/paper.zh.pdf").is_file()
+
+    # No surviving output: the task expires and its directory is removed.
+    empty_id = "6e4c3d5f-7a8b-4c9d-0e1f-2a3b4c5d6e7f"
+    empty_dir = succeeded_job(
+        empty_id,
+        {"bilingual": "output/paper.dual.pdf", "monolingual": "output/paper.zh.pdf"},
+        [],
+    )
+    (empty_dir / "output").mkdir(parents=True, exist_ok=True)
+    asyncio.run(manager.cleanup_once())
+    row = clients.get_job("researcher-one", empty_id)
+    assert row["status"] == "expired"
+    assert row["error_code"] == "ARTIFACT_MISSING"
+    assert not empty_dir.exists()
+
+
 @pytest.mark.asyncio
 async def test_cancel_terminates_the_worker_process_tree(settings, clients):
     now = datetime.now(UTC)

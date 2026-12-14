@@ -464,16 +464,29 @@ class Database:
             )
         return [str(row["id"]) for row in rows]
 
-    def mark_artifact_missing(self, job_id: str) -> None:
+    def set_artifacts(self, job_id: str, artifacts: dict[str, str]) -> None:
+        """Record which output files still exist for a succeeded job.
+
+        Artifact availability is per kind: losing one output file must not
+        expire the task or destroy the surviving outputs. The task only
+        expires when no artifact remains.
+        """
         with self.connect() as conn:
-            conn.execute(
-                """UPDATE jobs SET status='expired', updated_at=?,
-                   progress_stage='Artifact missing',
-                   artifacts_json=NULL, error_code='ARTIFACT_MISSING',
-                   error_message='The stored output file is missing.'
-                   WHERE id=? AND status='succeeded'""",
-                (now_iso(), job_id),
-            )
+            if artifacts:
+                conn.execute(
+                    """UPDATE jobs SET updated_at=?, artifacts_json=?
+                       WHERE id=? AND status='succeeded'""",
+                    (now_iso(), json.dumps(artifacts), job_id),
+                )
+            else:
+                conn.execute(
+                    """UPDATE jobs SET status='expired', updated_at=?,
+                       progress_stage='Artifact missing',
+                       artifacts_json=NULL, error_code='ARTIFACT_MISSING',
+                       error_message='The stored output file is missing.'
+                       WHERE id=? AND status='succeeded'""",
+                    (now_iso(), job_id),
+                )
 
     def expired_jobs(self, now: str) -> list[str]:
         with self.connect() as conn:
