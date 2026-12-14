@@ -907,6 +907,16 @@ def test_final_pdf_check_exempts_figure_label_windows():
     # sequence; with no function words it is still not prose.
     table = "Diffusion original Gated PixelCNN Sparse Transformer PixelIQN EBM NCSNv NCSN"
     assert _unchanged_english_run([table], [table])[0] == 0
+    # An author-name run kept by instruction inside a translated row
+    # is capitalized but for the connector; it is not untranslated
+    # prose, while a prose window with the same connector still is.
+    authors = "Qiang Wang Bei Tong Xiao Jingbo Zhu Changliang Derek Wong and Lidia Chao"
+    assert _unchanged_english_run([authors], [authors])[0] == 0
+    prose_and = (
+        "the authors and the reviewers agree that the method improves "
+        "translation quality substantially"
+    )
+    assert _unchanged_english_run([prose_and], [prose_and])[0] == 10
 
 
 def test_multi_entry_bibliography_column_is_retained_as_reference():
@@ -4252,6 +4262,38 @@ def test_formal_bibliography_entries_stay_verifiable_but_body_citations_translat
     assert _is_bibliographic_reference(author_list)
     assert _preserve_source_content(author_list)
     assert not _should_translate(author_list)
+    # Author-title-venue-year shape (ICLR bibliography): the year
+    # closes the entry, and venue/year may hide behind protection
+    # markers. Unrecognized, these entries reached the model while
+    # their neighbours were retained, then failed the final
+    # unchanged-English check on the kept author names.
+    author_title_venue = (
+        "Qiang Wang, Bei Li, Tong Xiao, Jingbo Zhu, Changliang Li, Derek F. "
+        "Wong, and Lidia S. Chao. Learning deep transformer models for "
+        "machine translation. In ACL, 2019."
+    )
+    author_title_arxiv = (
+        "Huiyu Wang, Yukun Zhu, Bradley Green, Hartwig Adam, Alan Yuille, "
+        "and Liang-Chieh Chen. Axial-deeplab: Stand-alone axial-attention "
+        "for panoptic segmentation. arXiv preprint arXiv:2003.07853, 2020b."
+    )
+    author_title_marker_venue = (
+        "Xiaolong Wang, Ross Girshick, Abhinav Gupta, and Kaiming He. "
+        "Non-local neural networks. In , ."
+    )
+    assert _is_bibliographic_reference(author_title_venue)
+    assert _preserve_source_content(author_title_venue)
+    assert not _should_translate(author_title_venue)
+    assert _is_bibliographic_reference(author_title_arxiv)
+    assert _is_bibliographic_reference(author_title_marker_venue)
+    # Body prose after an author mention is not a reference entry.
+    author_mention_body = (
+        "John Smith, Jane Doe, and Richard Roe. We study translation "
+        "quality in depth. In this paper we show improvements across "
+        "every benchmark we evaluate."
+    )
+    assert not _is_bibliographic_reference(author_mention_body)
+    assert _should_translate(author_mention_body)
     assert _is_bibliographic_reference(author_list_venue_acronym)
     assert _is_bibliographic_reference(author_list_technical_report)
     assert not _is_bibliographic_reference(author_list_body)

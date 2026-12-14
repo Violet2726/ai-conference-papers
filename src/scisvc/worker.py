@@ -132,9 +132,19 @@ def _label_windows(block: str, minimum_words: int) -> set[tuple[str, ...]]:
     for index in range(max(0, len(raw) - minimum_words + 1)):
         window = raw[index : index + minimum_words]
         capitalized = sum(1 for word in window if word[0].isupper())
-        if capitalized == len(window) or (
-            capitalized * 2 >= len(window)
-            and not any(word.casefold() in _FUNCTION_WORDS for word in window)
+        # An author-name run kept by instruction inside a translated
+        # row ("Qiang Wang, Bei Li, ..., and Lidia Chao") is every word
+        # capitalized but the connector; sentence prose never is.
+        name_run = all(
+            word[0].isupper() or word.casefold() in {"and", "et", "al"} for word in window
+        )
+        if (
+            name_run
+            or capitalized == len(window)
+            or (
+                capitalized * 2 >= len(window)
+                and not any(word.casefold() in _FUNCTION_WORDS for word in window)
+            )
         ):
             windows.add(tuple(word.casefold() for word in window))
     return windows

@@ -905,39 +905,7 @@ def _is_author_list_year_reference(plain: str) -> bool:
     if match is None:
         return False
     authors, tail = match.group(1), match.group(3)
-    if re.search(r"[.!?;:]", re.sub(r"\b[A-Z]\.", "", authors)):
-        return False
-    names = re.split(r",\s*(?:and\s+)?|\s+and\s+", authors)
-    if not names or len(names) > 30:
-        return False
-    for name in names:
-        tokens = name.split()
-        if not 1 <= len(tokens) <= 5:
-            return False
-        for index, token in enumerate(tokens):
-            base = token.strip(".'’")
-            if (
-                index
-                and len(tokens[index - 1].strip(".'’")) <= 3
-                and base.islower()
-                and len(base) <= 4
-            ):
-                # A name split by a style/formula placeholder
-                # ("Lo{v3}ıc Barrault") leaves a lowercase fragment.
-                continue
-            if base.casefold() in _NAME_PARTICLES or base.casefold() in {"et", "al"}:
-                continue
-            if re.fullmatch(r"[A-Z](?:\.-[A-Z])?", base):
-                continue
-            if re.fullmatch(r"(?:[A-Z]\.)+(?:-[A-Z]\.)*", token):
-                continue
-            # Capitalized, hyphenated-capitalized, or glued/mixed-case
-            # names (McCann, LeCun, DokookChoe, Loıc). Any lowercase
-            # prose token disqualifies the segment as an author list.
-            if re.fullmatch(r"[^\W\d_][\w'’]*(?:-[^\W\d_][\w'’]*)*-?", base) and base[:1].isupper():
-                continue
-            return False
-    if not any(len(name.split()) >= 2 for name in names):
+    if not _is_author_list(authors):
         return False
     publication = re.search(
         r"proceedings|journal|conference|workshop|symposium|transactions|"
@@ -952,6 +920,84 @@ def _is_author_list_year_reference(plain: str) -> bool:
     return bool(publication or venue_acronym or numbered)
 
 
+def _is_author_title_venue_reference(plain: str) -> bool:
+    """Recognize ``Authors. Title. In VENUE, YEAR.`` (ICLR bibliography).
+
+    The year closes the entry instead of following the authors, so the
+    author-year shape above misses it: in a full-paper run four such
+    entries on one bibliography page reached the model while their
+    neighbours were retained, their titles were translated and author
+    names kept, and the final unchanged-English check then rejected
+    the author-name run. Venue and year often arrive hidden behind
+    protection markers, leaving ``In , .`` / ``arXiv preprint , b.``
+    after marker stripping; both forms are publication evidence only
+    behind an exclusively name-shaped author segment.
+    """
+    match = re.match(r"^(.{3,220}?)\.\s+(.+)$", plain)
+    if match is None:
+        return False
+    authors, tail = match.group(1), match.group(2)
+    if "," not in authors and " and " not in authors:
+        return False
+    if not _is_author_list(authors):
+        return False
+    return bool(
+        re.search(
+            r"\.\s+In\s*(?:[A-Z][\w&'’.-]*(?:\s+[\w&'’.-]+){0,8})?\s*,\s*"
+            r"(?:(?:18|19|20)\d{2}[a-z]?)?\s*\.?$",
+            tail,
+        )
+        or re.search(
+            r"\.\s+arXiv\s+(?:preprint\s+)?(?:arXiv:\s*[\d.]+)?\s*,\s*"
+            r"(?:(?:18|19|20)\d{2})?[a-z]?\s*\.?$",
+            tail,
+            re.IGNORECASE,
+        )
+    )
+
+
+def _is_author_list(authors: str) -> bool:
+    """Exclusively name-shaped tokens: an author segment, not prose."""
+    if re.search(r"[.!?;:]", re.sub(r"\b[A-Z]\.", "", authors)):
+        return False
+    names = re.split(r",\s*(?:and\s+)?|\s+and\s+", authors)
+    if not names or len(names) > 30:
+        return False
+    for name in names:
+        tokens = name.split()
+        if not 1 <= len(tokens) <= 5:
+            return False
+        for index, token in enumerate(tokens):
+            base = token.strip(".'’")
+            if (
+                index
+                and base.islower()
+                and (
+                    (len(tokens[index - 1].strip(".'’")) <= 3 and len(base) <= 4)
+                    or len(base) <= 3
+                    or re.fullmatch(r"[A-Z]", tokens[index - 1].strip(".'’"))
+                )
+            ):
+                # A name split by a style/formula placeholder
+                # ("Lo{v3}ıc Barrault", "T{marker}ackstr{marker}om")
+                # leaves lowercase fragments; a short lowercase tail
+                # fragment is name debris, not a prose word.
+                continue
+            if base.casefold() in _NAME_PARTICLES or base.casefold() in {"et", "al"}:
+                continue
+            if re.fullmatch(r"[A-Z](?:\.-[A-Z])?", base):
+                continue
+            if re.fullmatch(r"(?:[A-Z]\.)+(?:-[A-Z]\.)*", token):
+                continue
+            # Capitalized, hyphenated-capitalized, or glued/mixed-case
+            # names (McCann, LeCun, DokookChoe, Loıc). Any lowercase
+            # prose token disqualifies the segment as an author list.
+            if re.fullmatch(r"[^\W\d_][\w'’]*(?:-[^\W\d_][\w'’]*)*-?", base) and base[:1].isupper():
+                continue
+            return False
+    return any(len(name.split()) >= 2 for name in names)
+
+
 def _is_bibliographic_reference(text: str) -> bool:
     plain = _MARKER_PATTERN.sub(" ", text)
     plain = re.sub(r"<[^>]*>", " ", plain)
@@ -964,6 +1010,8 @@ def _is_bibliographic_reference(text: str) -> bool:
     dehyphenated = re.sub(r"([A-Za-z])- ([a-z])", r"\1\2", plain)
     dehyphenated = re.sub(r"([A-Z])- ([A-Z])", r"\1-\2", dehyphenated)
     if _is_author_list_year_reference(dehyphenated):
+        return True
+    if _is_author_title_venue_reference(dehyphenated):
         return True
     # A whole bibliography column can arrive as one row: many entries,
     # each with its own author list, year, and venue. No single-entry
