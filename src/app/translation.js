@@ -837,7 +837,10 @@ export function createTranslation({ store } = {}) {
     const paperId = task?.source?.type === "paper"
       ? task.source.paper_id
       : paperContext?.id || task?._reader_context_paper_id || "";
-    if (!paperId || !task?.id || !store) return;
+    // Independent upload tasks have no paper context; they still get a
+    // reference (paper_id "") so they stay recoverable after they fall
+    // out of the service's recent-tasks window.
+    if (!task?.id || !store) return;
     const scope = await scopeForConnection(connection);
     const sourceType = task.source?.type || "upload";
     const reference = {
@@ -1085,7 +1088,9 @@ export function createTranslation({ store } = {}) {
       for (const task of recent || []) {
         applyTaskReference(task);
         tasks.set(task.id, task);
-        if (task.source?.type === "paper") void saveTaskReference(task, connection);
+        if (!taskReferences.some((ref) => ref.id === task.id)) {
+          void saveTaskReference(task, connection);
+        }
       }
       lastRecentTasksAt = Date.now();
       renderTasks();
@@ -1103,6 +1108,33 @@ export function createTranslation({ store } = {}) {
     return recentTasksInFlight;
   }
 
+  async function fetchReferencedTask(reference, connection) {
+    const existing = tasks.get(reference.id);
+    if (existing) {
+      applyTaskReference(existing);
+      return;
+    }
+    try {
+      const task = await requestService(connection, `/v1/translations/${encodeURIComponent(reference.id)}`);
+      if (!isCurrentConnection(connection)) return;
+      if (reference.paper_id) {
+        task._reader_context_paper_id = reference.paper_id;
+        task._reader_context_title = reference.paper_title || "";
+      }
+      applyTaskReference(task);
+      tasks.set(task.id, task);
+      renderTasks();
+      if (isLiveTask(task)) pollTask(task.id, connection);
+    } catch (error) {
+      if (!isCurrentConnection(connection)) return;
+      if (error instanceof ApiError && [404, 410].includes(error.status)) {
+        void forgetTaskReference(reference.id, connection);
+      } else {
+        status(servicesStatus, errorMessage(error), "error");
+      }
+    }
+  }
+
   async function loadPaperTaskReferences(paper, connection = connectionSnapshot()) {
     if (!paper?.id || !isCurrentConnection(connection)) return;
     const scope = await scopeForConnection(connection);
@@ -1113,30 +1145,21 @@ export function createTranslation({ store } = {}) {
     const references = taskReferences.filter((reference) => reference.paper_id === paper.id).slice(0, 20);
     for (const reference of references) {
       if (!isCurrentConnection(connection)) return;
-      const existing = tasks.get(reference.id);
-      if (existing) {
-        applyTaskReference(existing);
-        continue;
-      }
-      try {
-        const task = await requestService(connection, `/v1/translations/${encodeURIComponent(reference.id)}`);
-        if (!isCurrentConnection(connection)) return;
-        task._reader_context_paper_id = reference.paper_id;
-        task._reader_context_title = reference.paper_title || "";
-        applyTaskReference(task);
-        tasks.set(task.id, task);
-        renderTasks();
-        if (isLiveTask(task)) pollTask(task.id, connection);
-      } catch (error) {
-        if (!isCurrentConnection(connection)) return;
-        if (error instanceof ApiError && [404, 410].includes(error.status)) {
-          void forgetTaskReference(reference.id, connection);
-        } else {
-          status(servicesStatus, errorMessage(error), "error");
-        }
-      }
+      await fetchReferencedTask(reference, connection);
     }
     renderReaderTasks(paper);
+  }
+
+  // Tasks older than the service's recent window (independent uploads
+  // above all) are recovered from the locally stored references.
+  async function loadStoredTaskReferences(connection = connectionSnapshot()) {
+    if (!isCurrentConnection(connection)) return;
+    const missing = taskReferences.filter((reference) => !tasks.has(reference.id)).slice(0, 20);
+    for (const reference of missing) {
+      if (!isCurrentConnection(connection)) return;
+      await fetchReferencedTask(reference, connection);
+    }
+    renderReaderTasks();
   }
 
   function errorMessage(error) {
@@ -1283,6 +1306,7 @@ export function createTranslation({ store } = {}) {
       paperSourceMessage();
       applyPdfAvailability();
       await refreshRecentTasks();
+      await loadStoredTaskReferences(connectionSnapshot());
       if (readerPaper) await loadPaperTaskReferences(readerPaper, connectionSnapshot());
     } catch (error) {
       if (generation !== connectionGeneration) return;

@@ -1,6 +1,7 @@
 """Browser checks for paper-linked translations and Services-session isolation."""
 
 import csv
+import hashlib
 import io
 import json
 import threading
@@ -989,6 +990,9 @@ def check_translation_task_recovery(browser, url):
             "partial-task", "succeeded", 100,
             outputs=["bilingual", "monolingual"],
             available_outputs=["bilingual"]),
+        # Older than the service recent window: only the locally stored
+        # reference can bring this independent upload task back.
+        "old-upload-task": task("old-upload-task", "succeeded", 100),
     }
     state = {"fail_stuck": True, "submitted": [], "uploads": []}
 
@@ -1018,7 +1022,8 @@ def check_translation_task_recovery(browser, url):
             },
             "/readyz": {"status": "ready"},
             "/v1/session": {"client_id": "recovery-client", "label": "recovery"},
-            "/v1/translations": list(tasks.values()),
+            "/v1/translations": [t for tid, t in tasks.items()
+                                 if tid != "old-upload-task"],
         }
         if path == "/v1/uploads" and request.method == "POST":
             state["uploads"].append(request.headers.get("x-filename", ""))
@@ -1045,6 +1050,17 @@ def check_translation_task_recovery(browser, url):
     context = fixture_context(browser, viewport={"width": 1280, "height": 900})
     route_fixture(context)
     context.route("http://127.0.0.1:8000/**", fulfill)
+    scope = hashlib.sha256(
+        b'["http://127.0.0.1:8000","recovery-client"]').hexdigest()
+    context.add_init_script(f"""
+      localStorage.setItem("acp-translation-task-refs-v1", JSON.stringify({{
+        version: 1,
+        clients: {{ "{scope}": [{{
+          id: "old-upload-task", paper_id: "", paper_title: "",
+          source_type: "upload", created_at: new Date().toISOString(),
+        }}] }},
+      }}));
+    """)
     page = context.new_page()
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
@@ -1059,7 +1075,16 @@ def check_translation_task_recovery(browser, url):
     page.locator("#services-url").fill("http://127.0.0.1:8000")
     page.locator("#services-token").fill("fixture-token")
     page.locator("#services-connect").click()
-    expect(page.locator("#translation-tasks .translation-task")).to_have_count(5)
+    expect(page.locator("#translation-tasks .translation-task")).to_have_count(6)
+    expect(page.locator("[data-task='old-upload-task']")).to_contain_text("已完成")
+    # Independent upload tasks from the recent window are persisted as
+    # references too, so they survive leaving that window.
+    refs = page.evaluate("""() => {
+      const raw = localStorage.getItem("acp-translation-task-refs-v1");
+      return raw ? Object.values(JSON.parse(raw).clients).flat() : [];
+    }""")
+    assert any(ref["id"] == "running-task" and ref["paper_id"] == ""
+               for ref in refs), refs
     running = page.locator("[data-task='running-task']")
     expect(running).to_contain_text("12%")
 
