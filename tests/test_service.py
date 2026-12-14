@@ -2780,14 +2780,23 @@ def test_tracking_retained_texts_feed_final_pdf_exemption(tmp_path):
             }
         ]
     }
+    paragraphs = record["page"][0]["paragraph"]
+    record["page"] = [{"paragraph": [paragraphs[1]]}, {"paragraph": [paragraphs[0]]}]
     (work_dir / "translate_tracking.json").write_text(json.dumps(record), encoding="utf-8")
-    retained: list[str] = []
+    retained: dict[int, list[str]] = {}
     metrics, _flags, error = inspect_translation_tracking(
-        work_dir, required=True, expected_pages=1, retained_texts=retained
+        work_dir, required=True, expected_pages=2, retained_texts=retained
     )
     assert error is None
-    assert reference in retained
-    assert prose not in retained
+    assert reference in retained[2]
+    assert all(prose not in texts for texts in retained.values())
+    assert 1 not in retained
+    shared = (
+        "Training multi billion parameter language models using model parallelism on many devices"
+    )
+    for page, expected in [(1, 10), (2, 0)]:
+        run = _unchanged_english_run([shared], [shared], retained_texts=retained.get(page, ()))
+        assert run[0] == expected
     assert not any(reference[:20] in str(value) for value in metrics.values())
 
 
@@ -3244,14 +3253,14 @@ def test_coverage_gate_uses_bibliography_region_as_independent_evidence(tmp_path
         ]
     }
     (tmp_path / "translate_tracking.json").write_text(json.dumps(record), encoding="utf-8")
-    retained: list[str] = []
+    retained: dict[int, list[str]] = {}
     metrics, _flags, error = inspect_translation_tracking(
         tmp_path, required=True, expected_pages=1, retained_texts=retained
     )
     assert error is None
     assert metrics["bibliography_region_rows"] == 1
     assert metrics["retained_source_rows"] == {"reference_region": 1}
-    assert fragment in retained
+    assert fragment in retained[1]
 
     # The same fragment before the heading is untranslated prose.
     record["page"][0]["paragraph"][0]["pdf_unicode"] = fragment

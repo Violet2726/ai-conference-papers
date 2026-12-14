@@ -17,6 +17,7 @@ import json
 import re
 import unicodedata
 from collections import Counter
+from collections.abc import Iterable
 from pathlib import Path
 
 from scisvc.babeldoc_adapter import (
@@ -239,11 +240,12 @@ def inspect_translation_tracking(
     final_translation_pages: dict[str, list[str]] | None = None,
     repeated_running_headers: set[str] | None = None,
     source_pages: list[str] | None = None,
-    retained_texts: list[str] | None = None,
+    retained_texts: dict[int, list[str]] | None = None,
     bibliography_initial_inside: bool = False,
 ) -> tuple[dict[str, object], list[str], str | None]:
     # ``retained_texts``, when given, collects the source text of
-    # every row that stands on retention evidence. The final-PDF
+    # retained page rows by one-based output page. Cross-page groups
+    # duplicate page rows and cannot grant exemptions. The final-PDF
     # unchanged-English check exempts exactly those rows: tracking
     # inspection is the single authority on retention, so the final
     # check must not depend on which rows the translator happened to
@@ -454,10 +456,11 @@ def inspect_translation_tracking(
                         # classification stays auditable instead of
                         # silently self-certifying.
                         reference_evidence_outside_region += 1
-                    if evidence and retained_texts is not None:
-                        retained_texts.append(source)
+                    if section == "page" and evidence and retained_texts is not None:
+                        retained = retained_texts.setdefault(absolute_page, [])
+                        retained.append(source)
                         if isinstance(structured_source, str) and structured_source != source:
-                            retained_texts.append(structured_source)
+                            retained.append(structured_source)
                     unchanged = checked_output.strip() == source.strip()
                     preserved_source = (evidence or preserved_running_header) and unchanged
                     if preserved_running_header:
@@ -755,7 +758,7 @@ def _unchanged_english_run(
     output_blocks: list[str],
     *,
     minimum_words: int = 10,
-    retained_texts: object = (),
+    retained_texts: Iterable[str] = (),
 ) -> tuple[int, str, int, int]:
     # Returns (unchanged_words, excerpt, source_block_index,
     # window_word_offset). The excerpt stays in memory for offline
@@ -778,7 +781,6 @@ def _unchanged_english_run(
     # not prose the tracking gate left unaccounted for.
     exempt_span = max(4, minimum_words - 4)
     exempt_windows = set()
-    retained_streams = []
     # Retained rows glue words together ("Proceedingsof",
     # "frameworkfor") where the PDF block keeps them apart, so word
     # windows diverge while the character stream stays identical over
@@ -792,10 +794,9 @@ def _unchanged_english_run(
     # bibliography cost tens of seconds per output PDF after the
     # engine had already finished).
     retained_runs: set[str] = set()
-    for text in retained_texts:  # type: ignore[union-attr]
+    for text in retained_texts:
         words = _english_words(str(text), retained=True)
         stream = "".join(words)
-        retained_streams.append(stream)
         retained_runs.update(
             stream[index : index + 28] for index in range(max(0, len(stream) - 27))
         )
@@ -840,7 +841,7 @@ def _unchanged_english_run(
             window = tuple(words[index : index + minimum_words])
             if window in labels:
                 continue
-            if retained_streams and _retained(window):
+            if (exempt_windows or retained_runs) and _retained(window):
                 continue
             source_windows.setdefault(window, (block_index, index))
     if not source_windows:

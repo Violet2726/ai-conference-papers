@@ -688,7 +688,7 @@ async def run(payload: dict) -> int:
 
     tracking_metrics: dict[str, object] = {}
     tracking_flags: list[str] = []
-    tracking_retained_texts: list[str] = []
+    tracking_retained_texts: dict[int, list[str]] = {}
     if not parse_only:
         tracking_validation_started = time.perf_counter()
         final_translation_pages = {}
@@ -777,7 +777,7 @@ async def run(payload: dict) -> int:
             ) = _unchanged_english_run(
                 source_text_blocks_by_page[local_index],
                 output_blocks,
-                retained_texts=tracking_retained_texts,
+                retained_texts=tracking_retained_texts.get(local_index + 1, ()),
             )
             if unchanged_words:
                 untranslated_english_runs.append(
