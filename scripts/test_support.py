@@ -134,7 +134,7 @@ class LocalOpenAIModel:
         try:
             translated = self.reference_translations[key]
         except KeyError:
-            from scisvc.babeldoc_adapter import _is_legal_notice
+            from scisvc.content_classification import _is_legal_notice
             from scisvc.translation_quality import (
                 has_readable_prose,
                 is_affiliation_line,
