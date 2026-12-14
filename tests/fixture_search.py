@@ -852,7 +852,7 @@ def check_reader_history_chain(browser, url):
     page.locator("#results .card").first.locator("[data-detail]").click()
     page.wait_for_selector("#modal[open] .related-list a")
     def title():
-        return page.locator("#paper-title").inner_text()
+        return page.locator("#paper-title").text_content()
     def wait_change(old):
         page.wait_for_function(
             "(t) => { const el = document.querySelector('#paper-title');"
@@ -887,7 +887,7 @@ def check_reader_history_chain(browser, url):
     deep = context.new_page()
     deep.goto(url + "?scope=neurips%2F2026#paper=" + origin)
     deep.wait_for_selector("#modal[open] .related-list a")
-    root = deep.locator("#paper-title").inner_text()
+    root = deep.locator("#paper-title").text_content()
     deep.locator(".related-list a").first.click()
     deep.wait_for_function(
         "(t) => document.querySelector('#paper-title')?.textContent !== t", arg=root)
@@ -903,6 +903,7 @@ def check_reader_history_chain(browser, url):
     page.wait_for_selector("#modal[open] .related-list a")
     page.locator(".related-list a").first.click(); wait_change(first)
     reading = title()
+    reading_url = page.url
     page.locator("#modal-body .authors .author-link").first.click()
     page.wait_for_function(
         "() => !document.querySelector('#modal').open && location.search.includes('author=')"
@@ -912,6 +913,7 @@ def check_reader_history_chain(browser, url):
         "(t) => document.querySelector('#modal').open"
         " && document.querySelector('#paper-title')?.textContent === t",
         arg=reading)
+    assert page.url == reading_url
     page.go_forward()
     page.wait_for_function(
         "() => !document.querySelector('#modal').open && location.search.includes('author=')"
