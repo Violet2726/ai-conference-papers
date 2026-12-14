@@ -1079,7 +1079,7 @@ def check_translation_task_recovery(browser, url):
     page.locator("#services-url").fill("http://127.0.0.1:8000")
     page.locator("#services-token").fill("fixture-token")
     page.locator("#services-connect").click()
-    expect(page.locator("#translation-tasks .translation-task")).to_have_count(6)
+    expect(page.locator("#translation-tasks .translation-task")).to_have_count(7)
     expect(page.locator("[data-task='old-upload-task']")).to_contain_text("已完成")
     # Independent upload tasks from the recent window are persisted as
     # references too, so they survive leaving that window.
