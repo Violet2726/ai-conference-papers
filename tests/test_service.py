@@ -5170,3 +5170,30 @@ def test_glossary_renderings_are_canonical_and_measured_fairly():
     assert adherence["han_rendered_rows"] == 2
     assert adherence["han_source_rows"] == 3
     assert adherence["terms_never_rendered_frequent"] == 0
+
+
+def test_glossary_build_retries_until_term_chunks_arrive(monkeypatch):
+    calls = []
+
+    def completion(messages, **kwargs):
+        calls.append(messages)
+        return json.dumps(
+            [{"src": "Bayesian neural networks", "tgt": "贝叶斯神经网络"}],
+            ensure_ascii=False,
+        )
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    try:
+        # A translation request before any term chunk must not freeze
+        # an empty glossary for the rest of the task.
+        assert translator._glossary_instruction("Bayesian neural networks.") == ""
+        assert calls == []
+        translator.do_llm_translate(
+            _term_chunk_prompt("Bayesian neural networks estimate uncertainty."),
+            {"request_json_mode": True},
+        )
+        instruction = translator._glossary_instruction("Bayesian neural networks.")
+        assert "贝叶斯神经网络" in instruction
+        assert translator.glossary_status == "complete"
+    finally:
+        translator.client.close()

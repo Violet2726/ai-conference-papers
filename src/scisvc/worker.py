@@ -391,7 +391,11 @@ async def run(payload: dict) -> int:
     lang_in = payload["source_language"]
     lang_out = payload["target_language"]
     parse_only = bool(payload.get("parse_only", False))
-    glossary_enabled = not parse_only and payload.get("start_page") is None
+    # Page-range previews build the same consolidated glossary as a
+    # full task: one bounded request, counted in the same budget.
+    # Without it a preview's terminology is unguided and does not
+    # represent the full translation the user is deciding on.
+    glossary_enabled = not parse_only
 
     provider = None
     translator = None

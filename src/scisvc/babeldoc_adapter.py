@@ -773,8 +773,11 @@ class BoundedOpenAITranslator(OpenAITranslator):
                 return self._glossary
             chunks = list(self._term_source_chunks)
             if not chunks:
-                self._glossary = []
-                return self._glossary
+                # Term chunks may not have arrived yet; an empty
+                # glossary frozen here would silently disable
+                # terminology guidance for the whole task. Retry on
+                # the next request instead.
+                return []
             # Bound the single prompt: keep whole chunks, evenly
             # sampled across the paper when it exceeds the cap, so
             # late-section terminology is not crowded out by the head.
