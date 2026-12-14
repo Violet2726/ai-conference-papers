@@ -404,6 +404,11 @@ class TaskManager:
         provider_fingerprint["base_url"] = provider.base_url.rstrip("/")
         fingerprint = {
             "source": source_identity,
+            # Reader context is part of the submitted request: reusing
+            # the idempotency key with a different paper association is
+            # a different request, not a silent re-label.
+            "reader_paper_id": getattr(request.source, "reader_paper_id", None),
+            "reader_paper_title": getattr(request.source, "reader_paper_title", None),
             "provider": provider_fingerprint,
             "source_language": request.source_language,
             "target_language": request.target_language,

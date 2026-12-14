@@ -322,6 +322,7 @@ class Database:
         limit: int = 20,
         before_created_at: str | None = None,
         before_id: str | None = None,
+        paper_id: str | None = None,
     ) -> list[dict[str, Any]]:
         # Keyset pagination over (created_at, id): both descending, so a
         # page boundary inside a same-timestamp group neither repeats nor
@@ -330,6 +331,15 @@ class Database:
         safe_limit = max(1, min(int(limit), 50))
         query = "SELECT * FROM jobs WHERE client_id=?"
         params: list[Any] = [client_id]
+        if paper_id is not None:
+            # One catalog paper's tasks: paper-source tasks carry
+            # paper_id, uploads submitted from its reader page carry
+            # reader_paper_id. Both live in source_info_json.
+            query += (
+                " AND (json_extract(source_info_json,'$.paper_id')=?"
+                " OR json_extract(source_info_json,'$.reader_paper_id')=?)"
+            )
+            params += [paper_id, paper_id]
         if before_created_at is not None and before_id is not None:
             query += " AND (created_at<? OR (created_at=? AND id<?))"
             params += [before_created_at, before_created_at, before_id]

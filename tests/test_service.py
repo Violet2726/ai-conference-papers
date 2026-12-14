@@ -5654,3 +5654,66 @@ def test_glossary_build_retries_until_term_chunks_arrive(monkeypatch):
         assert translator.glossary_status == "complete"
     finally:
         translator.client.close()
+
+
+def test_reader_paper_context_filters_history_and_validates(settings, clients):
+    # Upload tasks submitted from a paper's reader page carry the
+    # catalog association on the task record; history filtered by
+    # paper_id returns paper-source and reader-context uploads for
+    # that paper only, never another client's or another paper's.
+    base = datetime(2026, 12, 14, tzinfo=UTC)
+    paper_id = "neurips-2017-attention-is-all-you-need"
+    rows = [
+        (
+            "reader-upload",
+            {
+                "type": "upload",
+                "reader_paper_id": paper_id,
+                "reader_paper_title": "Attention Is All You Need",
+            },
+        ),
+        ("paper-source", {"type": "paper", "paper_id": paper_id}),
+        ("other-paper", {"type": "upload", "reader_paper_id": "icml-2021-clip"}),
+        ("plain-upload", {"type": "upload"}),
+    ]
+    ids = {}
+    for index, (label, source_info) in enumerate(rows):
+        job_id = str(uuid4())
+        ids[label] = job_id
+        stamp = base - timedelta(hours=index)
+        clients.insert_job(
+            {
+                "id": job_id,
+                "client_id": "researcher-one",
+                "idempotency_hash": f"reader-{index}",
+                "request_hash": "h",
+                "created_at": stamp.isoformat(),
+                "updated_at": stamp.isoformat(),
+                "expires_at": (stamp + timedelta(hours=24)).isoformat(),
+                "source_type": source_info["type"],
+                "source_ref": "ref",
+                "source_sha256": "a" * 64,
+                "source_pages": None,
+                "source_info": source_info,
+                "provider_model": "m",
+                "provider_host": "api.example.test",
+                "target_language": "zh-CN",
+                "start_page": None,
+                "end_page": None,
+                "outputs": ["monolingual"],
+            }
+        )
+    app = create_app(settings)
+    headers = {"Authorization": f"Bearer {TOKEN_ONE}"}
+    with TestClient(app) as http:
+        caps = http.get("/v1/capabilities").json()
+        assert caps["translations"]["reader_paper_context"] is True
+        page = http.get("/v1/translations", headers=headers, params={"paper_id": paper_id})
+        assert page.status_code == 200, page.text
+        assert [item["id"] for item in page.json()] == [ids["reader-upload"], ids["paper-source"]]
+        assert page.json()[0]["source"]["reader_paper_id"] == paper_id
+    # Title without id, and a malformed id, are rejected at the model.
+    with pytest.raises(pydantic.ValidationError):
+        UploadSource(type="upload", upload_id=uuid4(), reader_paper_title="Orphan title")
+    with pytest.raises(pydantic.ValidationError):
+        UploadSource(type="upload", upload_id=uuid4(), reader_paper_id="not a paper id")

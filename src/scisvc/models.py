@@ -65,17 +65,33 @@ class TextTranslationRequest(ApiModel):
         return value.strip()
 
 
+PAPER_ID_PATTERN = (
+    r"^(neurips|icml|iclr|cvpr|iccv|acl|aaai|kdd|acmmm|www|sigir)"
+    r"-[0-9]{4}-[A-Za-z0-9._-]{1,150}$"
+)
+
+
 class UploadSource(ApiModel):
     type: Literal["upload"]
     upload_id: UUID
+    # Optional reader context: the catalog paper the researcher was
+    # reading when they uploaded this PDF themselves. The service is
+    # the authority for task history, so the association lives on the
+    # task record instead of in browser-local recovery state. It is
+    # display/filter metadata only; it never changes what is translated.
+    reader_paper_id: str | None = Field(default=None, pattern=PAPER_ID_PATTERN, max_length=160)
+    reader_paper_title: str | None = Field(default=None, max_length=1200)
+
+    @model_validator(mode="after")
+    def validate_reader_context(self):
+        if self.reader_paper_title is not None and self.reader_paper_id is None:
+            raise ValueError("reader_paper_title requires reader_paper_id")
+        return self
 
 
 class PaperSource(ApiModel):
     type: Literal["paper"]
-    paper_id: str = Field(
-        pattern=r"^(neurips|icml|iclr|cvpr|iccv|acl|aaai|kdd|acmmm|www|sigir)-[0-9]{4}-[A-Za-z0-9._-]{1,150}$",
-        max_length=160,
-    )
+    paper_id: str = Field(pattern=PAPER_ID_PATTERN, max_length=160)
     snapshot_ref: str = Field(pattern=r"^[0-9a-f]{40}$")
     manifest_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
 

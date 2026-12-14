@@ -327,6 +327,10 @@ def create_app(
                 # (before_created_at, before_id) keyset cursor; clients
                 # offer history paging only when this is advertised.
                 "task_history_cursor": True,
+                # Upload tasks may carry reader_paper_id/title context,
+                # and GET /v1/translations?paper_id= filters history to
+                # one catalog paper (paper-source and upload tasks).
+                "reader_paper_context": True,
                 "progress_transport": "polling",
                 "semantic_review_required": True,
                 "pdf_validation": "requested_page_count_and_pdf_structure",
@@ -745,6 +749,9 @@ def create_app(
                     "upload_id": upload_id,
                     "file_name": upload["file_name"],
                 }
+                if body.source.reader_paper_id:
+                    source_meta["reader_paper_id"] = body.source.reader_paper_id
+                    source_meta["reader_paper_title"] = body.source.reader_paper_title or ""
             else:
                 paper = await catalog.resolve(body.source.paper_id)
                 intake_dir = config.intake_root / str(uuid4())
@@ -786,6 +793,7 @@ def create_app(
         limit: Annotated[int, Query(ge=1, le=50)] = 20,
         before_created_at: str | None = None,
         before_id: UUID | None = None,
+        paper_id: str | None = Query(default=None, max_length=160),
     ):
         if (before_created_at is None) != (before_id is None):
             raise ServiceError(
@@ -798,6 +806,7 @@ def create_app(
             limit,
             before_created_at,
             str(before_id) if before_id is not None else None,
+            paper_id,
         )
         return [_task_response(task) for task in tasks]
 
