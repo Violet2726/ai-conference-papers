@@ -17,6 +17,7 @@ from scisvc.errors import ServiceError
 from scisvc.models import ProviderInput
 from scisvc.providers import ModelGateway, RequestBudget
 from scisvc.translation_quality import (
+    _DOTTED_LEADERS,
     _FUNCTION_WORDS,
     MARKER_CONTRACT,
     _han_count,
@@ -421,6 +422,61 @@ def _space_glued_markers(candidate: str, protected_source: str, markers: dict[st
         ):
             rebuilt.append(" ")
     rebuilt.append(candidate[cursor:])
+    return "".join(rebuilt)
+
+
+def _em_width(text: str) -> float:
+    """Rough rendered width in em, for layout fill estimation only."""
+    visible = _ENGINE_LAYOUT_PLACEHOLDER.sub("", text)
+    width = 0.0
+    for char in visible:
+        if char.isspace():
+            width += 0.28
+        elif unicodedata.east_asian_width(char) in {"W", "F"}:
+            width += 1.0
+        elif char in ".,:;!?'’":
+            width += 0.35
+        else:
+            width += 0.5
+    return width
+
+
+def _render_dotted_leaders(source: str, translated: str) -> str:
+    """Render contents leaders as fill that keeps one entry per line.
+
+    BabelDOC groups a whole contents block into one paragraph and
+    reflows it as prose: it ignores explicit line breaks and
+    collapses spaced dot leaders (". . . .") to a single dot, so
+    every entry runs together on one or two lines. Fullwidth-dot
+    fill ("．．．．") survives its typesetting at near-full width
+    (measured ~0.82em per dot against ~0.7em source leader
+    spacing). The source leader length encodes the line width, so
+    the fill count is the source count adjusted for how much the
+    translated entry title shrank or grew; each entry then fills
+    its line and the next entry wraps to a new line, as in the
+    source layout. The width model is approximate, so alignment
+    is near the source layout rather than exact.
+    """
+    source_leaders = list(_DOTTED_LEADERS.finditer(source))
+    translated_leaders = list(_DOTTED_LEADERS.finditer(translated))
+    if not translated_leaders:
+        return translated
+    rebuilt: list[str] = []
+    cursor = 0
+    source_cursor = 0
+    for index, match in enumerate(translated_leaders):
+        dots = match.group().count(".")
+        if index < len(source_leaders):
+            source_match = source_leaders[index]
+            source_segment = source[source_cursor : source_match.start()]
+            source_cursor = source_match.end()
+            translated_segment = translated[cursor : match.start()]
+            shrink_em = _em_width(source_segment) - _em_width(translated_segment)
+            dots += max(-dots + 3, min(30, round(shrink_em * 0.7 / 0.82)))
+        rebuilt.append(translated[cursor : match.start()])
+        rebuilt.append("．" * max(3, dots))
+        cursor = match.end()
+    rebuilt.append(translated[cursor:])
     return "".join(rebuilt)
 
 
@@ -2088,7 +2144,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
                         "marker_count": len(markers),
                     }
                 )
-        return space_rich_boundaries(translated)
+        return _render_dotted_leaders(source, space_rich_boundaries(translated))
 
     def _translate_by_sentence(
         self,

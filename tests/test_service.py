@@ -33,6 +33,7 @@ from scisvc.babeldoc_adapter import (
     _is_bibliographic_reference,
     _paragraph_input,
     _preserve_source_content,
+    _render_dotted_leaders,
     _repeated_running_headers,
     _restore_babeldoc_placeholders,
     _retention_evidence,
@@ -2897,7 +2898,9 @@ def test_contents_row_values_survive_style_run_boundaries():
     protected, markers = protect(source, "a1b2c3")
     assert any(". . ." in original for original in markers.values())
     restored = space_rich_boundaries(restore(protected, markers))
-    assert "6</style><style id='3'> 2.1" in restored
+    # The separation space sits between runs: inside the next run
+    # BabelDOC's typesetting strips it and the values glue again.
+    assert "6</style> <style id='3'>2.1" in restored
     assert ". . . </style><style id='5'>8" in restored
     # Wrong or glued values still fail, with the true values named.
     with pytest.raises(ServiceError) as error:
@@ -2913,6 +2916,38 @@ def test_contents_row_values_survive_style_run_boundaries():
         )
     assert error.value.details["missing_numeric_tokens"] == {"2.1": 1, "6": 1}
     assert error.value.details["unexpected_numeric_tokens"] == {"62.1": 1}
+
+
+def test_contents_leaders_render_as_line_fill():
+    # BabelDOC reflows a contents paragraph as prose and collapses
+    # spaced dot leaders to one dot, so entries run together.
+    # Fullwidth-dot fill survives typesetting; its count is the source
+    # leader count adjusted for title shrink, so each entry fills
+    # its line and the next entry wraps.
+    source = (
+        "<style id='3'>2.1 Model and Architectures " + ". " * 41 + "</style><style id='5'>8</style>"
+        "<style id='7'>2.2 Training Dataset " + ". " * 46 + "</style>"
+        "<style id='9'>8</style>"
+    )
+    translated = (
+        "<style id='3'>2.1 模型与架构 " + ". " * 41 + "</style>"
+        "<style id='5'>8</style>"
+        "<style id='7'>2.2 训练数据集 " + ". " * 46 + "</style>"
+        "<style id='9'>8</style>"
+    )
+    rendered = _render_dotted_leaders(source, translated)
+    assert ". ." not in rendered
+    assert rendered.count("．") > 41 + 46  # shrink compensated
+    assert "2.1 模型与架构" in rendered and "2.2 训练数据集" in rendered
+    # Numeric identity is unchanged by the fill rendering.
+    _validate_preserved_numbers(source, rendered)
+    # A longer translated title reduces the fill, never below three.
+    long_title = translated.replace("2.1 模型与架构", "2.1 " + "模型与架构的详细说明" * 6)
+    rendered_long = _render_dotted_leaders(source, long_title)
+    assert rendered_long.count("．") < rendered.count("．")
+    assert "．．．" in rendered_long
+    # No leaders, no change; an ellipsis is content, not leaders.
+    assert _render_dotted_leaders("plain", "纯文本……") == "纯文本……"
 
 
 def test_batch_row_layout_label_survives_into_fallback(monkeypatch):

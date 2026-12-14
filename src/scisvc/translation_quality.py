@@ -496,8 +496,10 @@ def space_rich_boundaries(text: str) -> str:
     BabelDOC reflows a paragraph as continuous text, so adjacent runs
     that were separate lines or columns (a contents page number and
     the next section number) render glued together ("62.1") unless
-    the boundary carries the space the layout implied. Token
-    fragments keep joining directly.
+    the boundary carries the space the layout implied. The space
+    goes before the tag, between runs: a space inside the next run
+    is stripped by its typesetting. Token fragments keep joining
+    directly.
     """
     parts = _RICH_TAG.split(text)
     tags = _RICH_TAG.findall(text)
@@ -511,7 +513,7 @@ def space_rich_boundaries(text: str) -> str:
             and not segment[0].isspace()
             and not _boundary_joins(visible, segment)
         ):
-            rebuilt += f"{tag} {segment}"
+            rebuilt += f" {tag}{segment}"
             visible += f" {segment}"
         else:
             rebuilt += f"{tag}{segment}"
