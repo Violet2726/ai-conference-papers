@@ -9,6 +9,13 @@ from pathlib import Path
 
 import pymupdf
 
+from scisvc.content_classification import (
+    _is_legal_notice,
+    has_readable_prose,
+    is_affiliation_line,
+    is_author_line,
+    is_code_fragment,
+)
 from scisvc.translation_quality import protect
 
 
@@ -134,14 +141,6 @@ class LocalOpenAIModel:
         try:
             translated = self.reference_translations[key]
         except KeyError:
-            from scisvc.content_classification import _is_legal_notice
-            from scisvc.translation_quality import (
-                has_readable_prose,
-                is_affiliation_line,
-                is_author_line,
-                is_code_fragment,
-            )
-
             if (
                 is_author_line(source)
                 or is_affiliation_line(source)
