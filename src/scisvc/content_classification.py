@@ -53,7 +53,16 @@ def plain_text(text: str) -> str:
     same plain form so a row cannot be a reference in one check and
     prose in another because the two stripped markup differently.
     """
-    plain = _MARKER_PATTERN.sub(" ", text)
+    # A marker inside a word ("Schl⟪SVC…⟫uter", where the hidden
+    # fragment is an accented letter) split one name into two
+    # tokens; rejoin letter-flanked markers before stripping the
+    # rest, which hide whole values and keep their word boundary.
+    plain = re.sub(
+        r"(?<=[^\W\d_])⟪SVC(?:[0-9a-f]+-\d{4}|[a-z]{12})⟫(?=[a-zà-ÿ])",
+        "",
+        text,
+    )
+    plain = _MARKER_PATTERN.sub(" ", plain)
     plain = re.sub(r"<[^>]*>", " ", plain)
     plain = re.sub(r"\{[vf]\d+\}", " ", plain)
     return re.sub(r"\s+", " ", plain).strip()
@@ -387,7 +396,17 @@ def _is_author_list(authors: str) -> bool:
     # A glued name ("ZeyuanAllen-Zhu", "YuanzhiLi") is several name
     # words with their spaces lost to extraction; its internal
     # capital transitions are the multi-token evidence.
-    return any(len(name.split()) >= 2 or re.search(r"[a-z][A-Z]", name) for name in names)
+    if any(len(name.split()) >= 2 or re.search(r"[a-z][A-Z]", name) for name in names):
+        return True
+    # Inverted bibliography names ("Povey, Daniel, Zhang, Xiaohui,
+    # and Khudanpur, Sanjeev") split into single-token surname/given
+    # pairs, so no segment is multi-token; the even pairing behind
+    # commas is the evidence. An odd single-word list ("Precision,
+    # Recall, and Accuracy") is a concept list, not authors. Every
+    # caller still requires publication apparatus or a title stump
+    # after the segment, so a paired concept list in body prose
+    # does not become a reference on this evidence alone.
+    return "," in authors and len(names) >= 2 and len(names) % 2 == 0
 
 
 def _is_author_list_fragment(plain: str) -> bool:
@@ -512,7 +531,10 @@ def _is_author_title_publication_reference(plain: str) -> bool:
         if re.search(
             r"\bpp\.|\bdoi:\s*10\.|https?://|\barXiv:|\bproceedings of\b|"
             r"\bconference on\b|\bjournal (?:of|on)\b|\bvolume\b"
-            r"|\b\d{1,3}\(\d{1,3}\):\d+",
+            r"|\b\d{1,3}\(\d{1,3}\):\d+"
+            # Volume(issue):pages with every number marker-hidden
+            # ("J. Mach. Learn. Res., ( ): – , January .").
+            r"|\(\s*\)\s*:\s*[–-]",
             tail,
             re.IGNORECASE,
         ):
@@ -640,7 +662,15 @@ def _is_reference_title_fragment(plain: str, layout_label: str = "") -> bool:
     for boundary in re.finditer(r"\.\s+", plain):
         authors = plain[: boundary.start()]
         title = plain[boundary.end() :]
-        if not 3 <= len(authors) <= 120 or len(title) > 60:
+        if not 3 <= len(authors) <= 120 or len(title) > 80:
+            continue
+        # A longer stump must be visibly truncated (no terminal
+        # punctuation, lowercase tail word: "... online learning
+        # and stochastic"); a complete short body sentence after an
+        # author mention ends properly and stays translatable.
+        if len(title) > 60 and (
+            title.rstrip()[-1:] in ".!?" or not re.search(r"[a-zà-ÿ]$", title.rstrip())
+        ):
             continue
         if "," not in authors and " and " not in authors:
             # A single-author stump ("William B. Dolan and Ch" cut

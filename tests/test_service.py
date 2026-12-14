@@ -4814,6 +4814,46 @@ def test_formal_bibliography_entries_stay_verifiable_but_body_citations_translat
     assert _is_bibliographic_reference(author_list_venue_acronym)
     assert _is_bibliographic_reference(author_list_technical_report)
     assert not _is_bibliographic_reference(author_list_body)
+    # Inverted bibliography names ("Surname, Given, Surname, Given")
+    # split into single-token pairs; unrecognized, their titles were
+    # translated while neighbouring entries stayed English. The
+    # marker-split surname ("Schl⟪SVC…⟫uter") and the marker-hidden
+    # volume(issue):pages shell are the same entry shapes.
+    inverted = (
+        "Srivastava, Nitish, Hinton, Geoffrey, Krizhevsky, Alex, "
+        "Sutskever, Ilya, and Salakhutdinov, Ruslan. Dropout: A simple "
+        "way to prevent neural networks from overfitting. J. Mach. "
+        "Learn. Res., ( ): – , January ."
+    )
+    inverted_marker_surname = (
+        "Wiesler, Simon, Richard, Alexander, Schl⟪SVCvnjqppocxbdn⟫uter, "
+        "Ralf, and Ney, Hermann. Mean-normalized stochastic gradient "
+        "for large-scale deep learning. In International Conference on "
+        "Acoustics, Speech, and Signal Processing, pp. – , Florence, "
+        "Italy, May ."
+    )
+    inverted_title_stump = (
+        "Duchi, John, Hazan, Elad, and Singer, Yoram. Adaptive "
+        "subgradient methods for online learning and stochastic"
+    )
+    assert _is_bibliographic_reference(inverted)
+    assert _is_bibliographic_reference(inverted_marker_surname)
+    assert _is_bibliographic_reference(inverted_title_stump)
+    # An odd single-word concept list is not an inverted author
+    # list, and a complete body sentence after paired names (no
+    # publication apparatus, proper ending) stays translatable.
+    concept_list_body = (
+        "Precision, Recall, and Accuracy. We report all three metrics "
+        "for every model in the comparison that follows here."
+    )
+    paired_names_body = (
+        "Smith, John, Doe, Jane. Translation quality improves across "
+        "every benchmark we evaluate in this study."
+    )
+    assert not _is_bibliographic_reference(concept_list_body)
+    assert _should_translate(concept_list_body)
+    assert not _is_bibliographic_reference(paired_names_body)
+    assert _should_translate(paired_names_body)
     assert _is_bibliographic_reference(reference)
     assert _is_bibliographic_reference(reference_with_doi)
     assert _is_bibliographic_reference(reference_column_fragment)
