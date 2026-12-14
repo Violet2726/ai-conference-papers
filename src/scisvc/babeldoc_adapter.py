@@ -1155,6 +1155,74 @@ def _is_author_title_publication_reference(plain: str) -> bool:
     return False
 
 
+_REFERENCE_APPARATUS = re.compile(
+    r"\bpp\.\s*[–-]"
+    r"|\bIn Proceedings of\b"
+    r"|\barXiv preprint\s*,"
+    r"|\b(?:cs|stat|math|cond-mat)\s+"
+    r"(?:January|February|March|April|May|June|July|August|"
+    r"September|October|November|December)\b"
+    r"|\bJournal (?:on|of)\b[^.]*,\s*\(\s*\)\s*:\s*[–-]"
+    r"|\bIn [A-Z][A-Za-z&' ]{2,40},\s*[–-]\s*,"
+)
+_BODY_SEGMENT_OPENERS = {
+    "we",
+    "our",
+    "this",
+    "these",
+    "it",
+    "they",
+    "however",
+    "therefore",
+    "finally",
+    "first",
+    "second",
+}
+
+
+def _is_reference_continuation_fragment(plain: str, layout_label: str = "") -> bool:
+    """Bibliography entry cut across rows, leaving its publication tail.
+
+    Extraction splits reference entries at arbitrary points, so a row
+    can begin mid-surname or mid-title (``achini. The webnlg
+    challenge: ...``, ``aining of Deep Bidirectional Transformers
+    ... cs May b. : .``, ``cond-mat May . : .``) with no author
+    segment for the whole-entry shapes above to recognize. Sent to
+    the model, such a fragment invites completion from memory -- an
+    arXiv identifier the source never contained -- which the
+    identifier gate then rightly rejects, and repair and sentence
+    decomposition fail the same way, failing coverage for the whole
+    document. The evidence is a conjunction, not any single cue:
+    publication apparatus that body prose does not carry as a row
+    tail (hidden page ranges ``pp. –``, ``In Proceedings of``,
+    ``arXiv preprint ,``, an arXiv category-and-month tail, a journal
+    volume/pages shell, ``In <Venue> , – ,``), a row that starts as a
+    continuation (lowercase fragment) or with an author segment, no
+    body-prose segment opener, and entry-fragment length. A body row
+    that merely cites a proceedings volume opens like prose and
+    stays translatable, as do headings and captions.
+    """
+    if layout_label in _TITLE_LABELS or layout_label.endswith("_caption"):
+        return False
+    if not 15 <= len(plain) <= 320 or "?" in plain:
+        return False
+    if _REFERENCE_APPARATUS.search(plain) is None:
+        return False
+    if re.search(r"\b(?:we|our)\b", plain, re.IGNORECASE):
+        return False
+    segments = [segment.strip() for segment in re.split(r"\.\s+", plain) if segment.strip()]
+    for segment in segments:
+        first = re.match(r"[^A-Za-z]*([A-Za-z]+)", segment)
+        if first and first.group(1).casefold() in _BODY_SEGMENT_OPENERS:
+            return False
+        if re.match(r"In (?:this|the following|Section)\b", segment):
+            return False
+    if plain[:1].islower():
+        return True
+    boundary = plain.find(". ")
+    return boundary > 0 and _is_author_list(plain[:boundary])
+
+
 def _is_bibliographic_reference(text: str, layout_label: str = "") -> bool:
     plain = _MARKER_PATTERN.sub(" ", text)
     plain = re.sub(r"<[^>]*>", " ", plain)
@@ -1165,6 +1233,8 @@ def _is_bibliographic_reference(text: str, layout_label: str = "") -> bool:
     # label means the layout model saw a heading, and a heading that
     # happens to list capitalized phrases must still translate.
     if layout_label not in _TITLE_LABELS and _is_author_list_fragment(plain):
+        return True
+    if _is_reference_continuation_fragment(plain, layout_label):
         return True
     if len(plain) < 50:
         return False

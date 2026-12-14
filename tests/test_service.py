@@ -4490,6 +4490,57 @@ def test_author_list_fragments_and_title_year_references_are_retained():
         assert _should_translate(body_tail, "plain text")
 
 
+def test_reference_continuation_fragments_are_retained():
+    # Extraction splits bibliography entries across rows, leaving a
+    # continuation row that begins mid-surname or mid-title and ends
+    # in publication apparatus, with no author segment for the
+    # whole-entry shapes to recognize. Sent to the model, the
+    # fragment invites completion from memory (an arXiv identifier
+    # the source never contained), the identifier gate rejects it,
+    # and repair and sentence decomposition fail the same way.
+    continuations = [
+        "achini. The webnlg challenge: Generating text from rdf data. "
+        "In Proceedings of International Conference on Natural "
+        "Language Generation , pp. – , .",
+        "obust deep learning. arXiv preprint , b.",
+        "cond-mat May . : .",
+        "aining of Deep Bidirectional Transformers for Language Understanding. cs May b. : .",
+        "eit, Llion Jones, Aidan N Gomez, and Illia Polosukhin. "
+        "Attention is all you need. In Proceedings of the st "
+        "International Conference on Neural Information Processing "
+        "Systems , pp. – , .",
+        "mohammadi, and Sanjeev Khudanpur. Semi-orthogonal low-rank "
+        "matrix factorization for deep neural networks. "
+        "In Interspeech , – , .",
+        # Author segment present, but the journal volume/pages shell
+        # matches no whole-entry tail shape.
+        "Jian-Feng Cai, Emmanuel J Candes, and Zuowei Shen. "
+        "A singular value thresholding algorithm for matrix "
+        "completion. Journal on optimization , ( ): – , .",
+    ]
+    for fragment in continuations:
+        assert _is_bibliographic_reference(fragment, "plain text")
+        assert _preserve_source_content(fragment, "plain text")
+        assert not _should_translate(fragment, "plain text")
+    # Body prose that cites a proceedings volume opens like prose
+    # and stays translatable, as do headings and captions carrying
+    # the same apparatus.
+    body_rows = [
+        "We evaluate on the benchmark described in Proceedings of "
+        "the workshop, pp. 10–20, and report accuracy.",
+        "accuracy improves over the baseline. In Proceedings of the "
+        "workshop, pp. – , we describe the method in detail.",
+        "The method was published in Proceedings of the conference, "
+        "pp. – , and improves accuracy on every dataset we tried.",
+    ]
+    for body in body_rows:
+        assert not _is_bibliographic_reference(body, "plain text")
+        assert _should_translate(body, "plain text")
+    heading = "deep learning. arXiv preprint , a."
+    assert not _is_bibliographic_reference(heading, "title")
+    assert not _is_bibliographic_reference(heading, "figure_caption")
+
+
 def test_language_mismatch_repair_names_the_echo(monkeypatch):
     # An echoed paragraph (all-capital typesetting, words glued by
     # extraction) previously reached repair with no named cause, so
