@@ -26,7 +26,7 @@ from scisvc.babeldoc_adapter import (
 from scisvc.errors import classify_engine_error
 from scisvc.models import ProviderInput
 from scisvc.providers import CompletionUsage, RequestBudget
-from scisvc.translation_quality import _FUNCTION_WORDS, MARKER_PATTERN, _has_han
+from scisvc.translation_quality import _FUNCTION_WORDS, MARKER_PATTERN
 
 _stdout_lock = threading.Lock()
 
@@ -975,27 +975,13 @@ async def run(payload: dict) -> int:
         {"output_page": index + 1, "source_page": source_index + 1}
         for index, source_index in enumerate(source_page_indexes)
     ]
-    untranslated_pages: list[int] = []
-    if not parse_only and output_text_by_page is not None:
-        for index, (source_text, translated_text) in enumerate(
-            zip(source_text_by_page, output_text_by_page, strict=True), start=1
-        ):
-            latin_chars = sum(char.isascii() and char.isalpha() for char in source_text)
-            if latin_chars >= 40 and not _has_han(translated_text):
-                untranslated_pages.append(index)
-        if sum(
-            sum(char.isascii() and char.isalpha() for char in text) for text in source_text_by_page
-        ) >= 40 and not any(_has_han(text) for text in output_text_by_page):
-            return fail(
-                "OUTPUT_TRANSLATION_MISSING",
-                budget=budget,
-                started_at=started_at,
-                metrics={
-                    "source_text_characters": sum(len(text) for text in source_text_by_page),
-                    "mono_text_characters": sum(len(text) for text in output_text_by_page),
-                    "mono_contains_han": any(_has_han(text) for text in output_text_by_page),
-                },
-            )
+    # Untranslated-page suspicion and absent-translation failure are
+    # decided once, by tracking inspection: it knows which rows needed
+    # translation, which stood on retention evidence, and whether the
+    # final PDF carries the tracked Han. A second crude "Latin page
+    # without Han" heuristic here flagged retained reference pages and
+    # failed selections that legitimately contain only references.
+    untranslated_pages: list[int] = list(tracking_metrics.get("possible_untranslated_pages") or [])
 
     usage_snapshot = budget.usage() if budget is not None else CompletionUsage(None, None)
     usage = {
@@ -1031,9 +1017,7 @@ async def run(payload: dict) -> int:
         "searchable_text_pages": searchable_pages_by_output,
         "hyperlinks": hyperlink_metrics,
         "quality_flags": sorted(
-            set(tracking_flags)
-            | ({"possible_untranslated_pages"} if untranslated_pages else set())
-            | ({"pdf_links_not_fully_preserved"} if links_incomplete else set())
+            set(tracking_flags) | ({"pdf_links_not_fully_preserved"} if links_incomplete else set())
         ),
         "output_pages": expected_output_pages,
         "translation_coverage_status": "not_run" if parse_only else "passed",

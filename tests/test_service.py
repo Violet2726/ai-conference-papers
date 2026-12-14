@@ -2710,6 +2710,58 @@ def test_document_task_fails_if_tracking_is_missing(tmp_path):
     assert flags == ["translation_tracking_unavailable"]
 
 
+def test_retained_only_selection_passes_tracking_without_han(tmp_path):
+    # Selecting only reference pages legitimately yields no Chinese:
+    # every row stands on retention evidence, so tracking passes and
+    # reports no_translatable_content instead of a missing-translation
+    # failure. Unchanged prose without evidence still fails.
+    reference = (
+        "Qiang Wang, Bei Li, Tong Xiao, Jingbo Zhu, Changliang Li, Derek F. "
+        "Wong, and Lidia S. Chao. Learning deep transformer models for "
+        "machine translation. In ACL, 2019."
+    )
+    work_dir = tmp_path / "references-only"
+    work_dir.mkdir()
+    record = {
+        "page": [
+            {
+                "paragraph": [
+                    {
+                        "pdf_unicode": reference,
+                        "output": reference,
+                        "llm_translate_trackers": [],
+                    }
+                ]
+            }
+        ]
+    }
+    (work_dir / "translate_tracking.json").write_text(json.dumps(record), encoding="utf-8")
+    metrics, flags, error = inspect_translation_tracking(
+        work_dir,
+        required=True,
+        expected_pages=1,
+        final_translation_pages={"monolingual": [reference], "bilingual": [reference]},
+        source_pages=[reference],
+    )
+    assert error is None
+    assert flags == ["no_translatable_content"]
+    assert metrics["translatable_pages"] == []
+    assert metrics["possible_untranslated_pages"] == []
+    assert metrics["retained_source_rows"] == {"reference": 1}
+
+    prose = "We study translation quality in depth across every benchmark."
+    record["page"][0]["paragraph"][0].update(pdf_unicode=prose, output=prose)
+    (work_dir / "translate_tracking.json").write_text(json.dumps(record), encoding="utf-8")
+    _metrics, _flags, error = inspect_translation_tracking(
+        work_dir,
+        required=True,
+        expected_pages=1,
+        final_translation_pages={"monolingual": [prose]},
+        source_pages=[prose],
+    )
+    assert error == "TRANSLATION_COVERAGE_FAILED"
+
+
 def test_tracking_does_not_fail_a_synonym_glossary_rendering(tmp_path):
     # The glossary guides the model; it is not an exact-string gate.
     # A faithful synonym rendering ("贝叶斯方法" for a glossary entry

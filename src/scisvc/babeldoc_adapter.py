@@ -1459,6 +1459,7 @@ def inspect_translation_tracking(
     warning_count = 0
     untranslated_pages: list[int] = []
     translatable_pages: list[int] = []
+    any_row_needs_translation = False
     translated_han_by_page: list[str] = []
     preserved_running_header_count = 0
     retained_source_rows: dict[str, int] = {}
@@ -1572,6 +1573,7 @@ def inspect_translation_tracking(
                         )
                     )
                     if needs_translation:
+                        any_row_needs_translation = True
                         if section == "page":
                             page_requires_translation = True
                             page_translated_han.append(_han_sequence(checked_output))
@@ -1715,6 +1717,11 @@ def inspect_translation_tracking(
     flags = []
     if untranslated_pages:
         flags.append("possible_untranslated_pages")
+    if not any_row_needs_translation:
+        # Every row stood on retention evidence (references, code,
+        # non-prose): the selection legitimately contains nothing to
+        # translate. Report that instead of failing for absent Han.
+        flags.append("no_translatable_content")
     if fallback_count:
         flags.append("upstream_fallback_used")
     return (
@@ -1735,6 +1742,7 @@ def inspect_translation_tracking(
             "tracked_pages": tracked_pages,
             "expected_pages": expected_pages,
             "translatable_pages": translatable_pages,
+            "possible_untranslated_pages": untranslated_pages,
             "translated_han_characters_by_page": [len(text) for text in translated_han_by_page],
             "final_pdf_translation_coverage": final_pdf_translation_coverage,
         },
