@@ -316,13 +316,27 @@ class Database:
             ).fetchone()
         return _row(row)
 
-    def recent_jobs(self, client_id: str, limit: int = 20) -> list[dict[str, Any]]:
+    def recent_jobs(
+        self,
+        client_id: str,
+        limit: int = 20,
+        before_created_at: str | None = None,
+        before_id: str | None = None,
+    ) -> list[dict[str, Any]]:
+        # Keyset pagination over (created_at, id): both descending, so a
+        # page boundary inside a same-timestamp group neither repeats nor
+        # skips rows, and new jobs arriving mid-walk never shift older
+        # pages the way OFFSET would.
         safe_limit = max(1, min(int(limit), 50))
+        query = "SELECT * FROM jobs WHERE client_id=?"
+        params: list[Any] = [client_id]
+        if before_created_at is not None and before_id is not None:
+            query += " AND (created_at<? OR (created_at=? AND id<?))"
+            params += [before_created_at, before_created_at, before_id]
+        query += " ORDER BY created_at DESC, id DESC LIMIT ?"
+        params.append(safe_limit)
         with self.connect() as conn:
-            rows = conn.execute(
-                "SELECT * FROM jobs WHERE client_id=? ORDER BY created_at DESC LIMIT ?",
-                (client_id, safe_limit),
-            ).fetchall()
+            rows = conn.execute(query, params).fetchall()
         return [_row(row) for row in rows if row is not None]
 
     def get_job_any_owner(self, job_id: str) -> dict[str, Any] | None:

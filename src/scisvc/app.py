@@ -13,7 +13,7 @@ from urllib.parse import unquote
 from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
 import httpx
-from fastapi import Depends, FastAPI, Request, Response
+from fastapi import Depends, FastAPI, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
@@ -323,6 +323,10 @@ def create_app(
                 # provider; older services reject the unknown field, so
                 # clients send it only when this is advertised.
                 "reasoning_effort_declaration": True,
+                # GET /v1/translations pages older tasks with a
+                # (before_created_at, before_id) keyset cursor; clients
+                # offer history paging only when this is advertised.
+                "task_history_cursor": True,
                 "progress_transport": "polling",
                 "semantic_review_required": True,
                 "pdf_validation": "requested_page_count_and_pdf_structure",
@@ -785,8 +789,25 @@ def create_app(
         return _task_response(task)
 
     @app.get("/v1/translations", response_model=list[TaskResponse], tags=["translations"])
-    async def recent_translations(client: ClientDependency, limit: int = 20):
-        return [_task_response(task) for task in database.recent_jobs(client["id"], limit)]
+    async def recent_translations(
+        client: ClientDependency,
+        limit: Annotated[int, Query(ge=1, le=50)] = 20,
+        before_created_at: str | None = None,
+        before_id: UUID | None = None,
+    ):
+        if (before_created_at is None) != (before_id is None):
+            raise ServiceError(
+                "INVALID_CURSOR",
+                "before_created_at and before_id must be given together.",
+                422,
+            )
+        tasks = database.recent_jobs(
+            client["id"],
+            limit,
+            before_created_at,
+            str(before_id) if before_id is not None else None,
+        )
+        return [_task_response(task) for task in tasks]
 
     @app.get("/v1/translations/{job_id}", response_model=TaskResponse, tags=["translations"])
     async def get_translation(job_id: UUID, client: ClientDependency):

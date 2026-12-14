@@ -4261,6 +4261,102 @@ def test_sqlite_job_lifecycle_is_owner_scoped_and_persists_no_provider_key(setti
     assert b"provider-secret" not in raw_database
 
 
+def test_task_history_cursor_pages_every_task_once(settings, clients):
+    base = datetime(2026, 12, 14, tzinfo=UTC)
+    # Three jobs share one timestamp: the (created_at, id) keyset must
+    # page through the tie group without repeats or skips, and another
+    # client's jobs never enter the walk.
+    stamps = [base, base, base, base - timedelta(hours=1), base - timedelta(hours=2)]
+    ids = []
+    for index, stamp in enumerate(stamps):
+        job_id = str(uuid4())
+        ids.append(job_id)
+        clients.insert_job(
+            {
+                "id": job_id,
+                "client_id": "researcher-one",
+                "idempotency_hash": f"history-{index}",
+                "request_hash": "request-hash",
+                "created_at": stamp.isoformat(),
+                "updated_at": stamp.isoformat(),
+                "expires_at": (stamp + timedelta(hours=24)).isoformat(),
+                "source_type": "upload",
+                "source_ref": "private-upload-id",
+                "source_sha256": "a" * 64,
+                "source_pages": None,
+                "source_info": {"type": "upload", "label": "Uploaded PDF"},
+                "provider_model": "model-id",
+                "provider_host": "api.example.test",
+                "target_language": "zh-CN",
+                "start_page": None,
+                "end_page": None,
+                "outputs": ["monolingual"],
+            }
+        )
+    clients.insert_job(
+        {
+            "id": str(uuid4()),
+            "client_id": "researcher-two",
+            "idempotency_hash": "history-other",
+            "request_hash": "request-hash",
+            "created_at": base.isoformat(),
+            "updated_at": base.isoformat(),
+            "expires_at": (base + timedelta(hours=24)).isoformat(),
+            "source_type": "upload",
+            "source_ref": "private-upload-id",
+            "source_sha256": "a" * 64,
+            "source_pages": None,
+            "source_info": {"type": "upload", "label": "Uploaded PDF"},
+            "provider_model": "model-id",
+            "provider_host": "api.example.test",
+            "target_language": "zh-CN",
+            "start_page": None,
+            "end_page": None,
+            "outputs": ["monolingual"],
+        }
+    )
+    expected = [
+        job_id
+        for _, job_id in sorted(
+            zip(stamps, ids, strict=True),
+            key=lambda pair: (pair[0].isoformat(), pair[1]),
+            reverse=True,
+        )
+    ]
+    app = create_app(settings)
+    headers = {"Authorization": f"Bearer {TOKEN_ONE}"}
+    with TestClient(app) as http:
+        capabilities = http.get("/v1/capabilities").json()
+        assert capabilities["translations"]["task_history_cursor"] is True
+        walked: list[str] = []
+        params: dict[str, object] = {"limit": 2}
+        while True:
+            page = http.get("/v1/translations", headers=headers, params=params)
+            assert page.status_code == 200, page.text
+            items = page.json()
+            if not items:
+                break
+            walked.extend(item["id"] for item in items)
+            params = {
+                "limit": 2,
+                "before_created_at": items[-1]["created_at"],
+                "before_id": items[-1]["id"],
+            }
+        assert walked == expected
+        # A half cursor is a contract error, not a silent first page.
+        half = http.get(
+            "/v1/translations",
+            headers=headers,
+            params={"before_created_at": base.isoformat()},
+        )
+        assert half.status_code == 422
+        assert half.json()["error"]["code"] == "INVALID_CURSOR"
+        # Out-of-range limits are rejected instead of silently clamped.
+        for bad_limit in (0, 51):
+            rejected = http.get("/v1/translations", headers=headers, params={"limit": bad_limit})
+            assert rejected.status_code == 422
+
+
 def test_worker_environment_does_not_inherit_provider_or_cloud_secrets(monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "must-not-reach-the-document-worker")
     monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "must-not-reach-the-document-worker")
