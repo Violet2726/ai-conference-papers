@@ -1002,10 +1002,24 @@ class TaskManager:
                 pass
             self.runtime.pop(job_id, None)
             process = self.processes.get(job_id)
+            cancelled = {
+                **task,
+                "status": "cancelled",
+                "error_code": "TASK_CANCELLED",
+                "error_message": SAFE_ERRORS["TASK_CANCELLED"][0],
+            }
         if process is not None:
             await self._terminate(process)
-        self._remove_tree(self.settings.task_root / job_id)
-        return self.database.get_job(client_id, job_id)
+        async with self.lock:
+            latest = self.database.get_job(client_id, job_id)
+            if latest is None:
+                # A concurrent delete removed the row while the worker was
+                # terminating; the cancellation itself still happened, so
+                # report it instead of returning a missing task.
+                return cancelled
+            if latest["status"] == "cancelled":
+                self._remove_tree(self.settings.task_root / job_id)
+            return latest
 
     async def delete(self, client_id: str, job_id: str) -> None:
         async with self.lock:
@@ -1027,6 +1041,10 @@ class TaskManager:
         if process is not None:
             await self._terminate(process)
         async with self.lock:
+            # A download may have been acquired while the worker was
+            # terminating; never remove artifacts under an active reader.
+            if self.artifact_downloads.get(job_id):
+                raise ServiceError("TASK_IN_USE", "The task has an active artifact download.", 409)
             self._remove_tree(self.settings.task_root / job_id)
             self.database.delete_job(client_id, job_id)
 
@@ -1074,7 +1092,10 @@ class TaskManager:
             raise ServiceError("TASK_NOT_FOUND", "The translation task does not exist.", 404)
         if task["status"] == "succeeded" and task["expires_at"] <= now_iso():
             self.database.expired_jobs(now_iso())
-            self._remove_tree(self.settings.task_root / job_id)
+            # Expiry must not destroy a download already in progress;
+            # cleanup removes the expired tree once readers release it.
+            if not self.artifact_downloads.get(job_id):
+                self._remove_tree(self.settings.task_root / job_id)
             raise ServiceError("ARTIFACT_EXPIRED", "The translation artifact has expired.", 410)
         if task["status"] == "expired":
             raise ServiceError("ARTIFACT_EXPIRED", "The translation artifact has expired.", 410)

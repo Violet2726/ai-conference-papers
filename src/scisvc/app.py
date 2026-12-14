@@ -777,14 +777,6 @@ def create_app(
             if intake_dir:
                 manager._remove_tree(intake_dir)
                 manager.remove_intake(intake_dir.name)
-            if (
-                is_upload
-                and task is not None
-                and source_path is not None
-                and not source_path.exists()
-            ):
-                database.delete_upload(client["id"], str(body.source.upload_id))
-                manager._remove_tree(config.upload_root / str(body.source.upload_id))
             await manager.release_admission(admission)
         return _task_response(task)
 

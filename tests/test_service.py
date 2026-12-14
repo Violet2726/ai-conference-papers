@@ -4556,6 +4556,132 @@ def test_missing_artifact_kind_keeps_surviving_output(settings, clients):
 
 
 @pytest.mark.asyncio
+async def test_task_directory_removal_respects_active_downloads_and_delete(settings, clients):
+    now = datetime.now(UTC)
+
+    def succeeded_job(job_id, expires):
+        clients.insert_job(
+            {
+                "id": job_id,
+                "client_id": "researcher-one",
+                "idempotency_hash": f"idempotency-{job_id}",
+                "request_hash": f"request-{job_id}",
+                "created_at": now.isoformat(),
+                "updated_at": now.isoformat(),
+                "expires_at": expires.isoformat(),
+                "source_type": "upload",
+                "source_ref": "upload-private",
+                "source_sha256": "e" * 64,
+                "source_info": {"type": "upload", "label": "Uploaded PDF"},
+                "provider_model": "model-id",
+                "provider_host": "api.example.test",
+                "target_language": "zh-CN",
+                "start_page": None,
+                "end_page": None,
+                "outputs": ["bilingual", "monolingual"],
+            }
+        )
+        clients.set_running(job_id)
+        artifacts = {"bilingual": "output/paper.dual.pdf", "monolingual": "output/paper.zh.pdf"}
+        clients.set_succeeded(job_id, {}, {}, artifacts, 8, expires.isoformat())
+        task_dir = settings.task_root / job_id
+        for relative in artifacts.values():
+            path = task_dir / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"%PDF-1.4 retained")
+        return task_dir
+
+    manager = TaskManager(settings, clients)
+    for root in (settings.task_root, settings.upload_root, settings.intake_root):
+        root.mkdir(parents=True, exist_ok=True)
+
+    # Retention expires while a download is active: a second acquire is
+    # refused as expired, but the in-progress download keeps its file;
+    # cleanup removes the tree only after the reader releases it.
+    expiring_id = "7a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
+    expiring_dir = succeeded_job(expiring_id, now + timedelta(hours=1))
+    _, downloading = await manager.acquire_artifact("researcher-one", expiring_id, "bilingual")
+    with clients.connect() as conn:
+        conn.execute(
+            "UPDATE jobs SET expires_at=? WHERE id=?",
+            ((now - timedelta(hours=1)).isoformat(), expiring_id),
+        )
+    with pytest.raises(ServiceError) as expired:
+        await manager.acquire_artifact("researcher-one", expiring_id, "monolingual")
+    assert expired.value.code == "ARTIFACT_EXPIRED"
+    assert downloading.is_file()
+    await manager.cleanup_once()
+    assert downloading.is_file()
+    await manager.release_artifact(expiring_id)
+    await manager.cleanup_once()
+    assert not expiring_dir.exists()
+
+    # A download acquired while delete is terminating the worker blocks
+    # the removal instead of losing its file mid-download.
+    deleting_id = "8b2c3d4e-5f6a-4b7c-9d8e-0f1a2b3c4d5e"
+    deleting_dir = succeeded_job(deleting_id, now + timedelta(hours=1))
+    manager.processes[deleting_id] = object()
+    original_terminate = manager._terminate
+
+    async def acquire_during_terminate(process):
+        await manager.acquire_artifact("researcher-one", deleting_id, "bilingual")
+
+    manager._terminate = acquire_during_terminate
+    try:
+        with pytest.raises(ServiceError) as in_use:
+            await manager.delete("researcher-one", deleting_id)
+    finally:
+        manager._terminate = original_terminate
+        manager.processes.pop(deleting_id, None)
+    assert in_use.value.code == "TASK_IN_USE"
+    assert (deleting_dir / "output/paper.dual.pdf").is_file()
+    await manager.release_artifact(deleting_id)
+    await manager.delete("researcher-one", deleting_id)
+    assert not deleting_dir.exists()
+    assert clients.get_job("researcher-one", deleting_id) is None
+
+    # Cancel racing a concurrent delete reports the cancellation rather
+    # than returning a missing task.
+    racing_id = "9c3d4e5f-6a7b-4c8d-9e0f-1a2b3c4d5e6f"
+    clients.insert_job(
+        {
+            "id": racing_id,
+            "client_id": "researcher-one",
+            "idempotency_hash": f"idempotency-{racing_id}",
+            "request_hash": f"request-{racing_id}",
+            "created_at": now.isoformat(),
+            "updated_at": now.isoformat(),
+            "expires_at": (now + timedelta(hours=1)).isoformat(),
+            "source_type": "upload",
+            "source_ref": "upload-private",
+            "source_sha256": "f" * 64,
+            "source_info": {"type": "upload", "label": "Uploaded PDF"},
+            "provider_model": "model-id",
+            "provider_host": "api.example.test",
+            "target_language": "zh-CN",
+            "start_page": None,
+            "end_page": None,
+            "outputs": ["bilingual"],
+        }
+    )
+    clients.set_running(racing_id)
+    (settings.task_root / racing_id).mkdir(parents=True, exist_ok=True)
+    manager.processes[racing_id] = object()
+
+    async def delete_during_terminate(process):
+        manager.processes.pop(racing_id, None)
+        await manager.delete("researcher-one", racing_id)
+
+    manager._terminate = delete_during_terminate
+    try:
+        cancelled = await manager.cancel("researcher-one", racing_id)
+    finally:
+        manager._terminate = original_terminate
+    assert cancelled["status"] == "cancelled"
+    assert cancelled["error_code"] == "TASK_CANCELLED"
+
+
+@pytest.mark.asyncio
 async def test_cancel_terminates_the_worker_process_tree(settings, clients):
     now = datetime.now(UTC)
     job_id = "7f899d2b-c90c-48a9-885b-93b2a0f64078"
