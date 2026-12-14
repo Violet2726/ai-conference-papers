@@ -983,6 +983,12 @@ def check_translation_task_recovery(browser, url):
             requested_page_range={"start": 2, "end": 3},
             error={"code": "TRANSLATION_FAILED", "message": "boom"}),
         "done-task": task("done-task", "succeeded", 100),
+        # One output file lost server-side: only the surviving kind is
+        # offered for download and the missing kind is named.
+        "partial-task": task(
+            "partial-task", "succeeded", 100,
+            outputs=["bilingual", "monolingual"],
+            available_outputs=["bilingual"]),
     }
     state = {"fail_stuck": True, "submitted": [], "uploads": []}
 
@@ -1053,7 +1059,7 @@ def check_translation_task_recovery(browser, url):
     page.locator("#services-url").fill("http://127.0.0.1:8000")
     page.locator("#services-token").fill("fixture-token")
     page.locator("#services-connect").click()
-    expect(page.locator("#translation-tasks .translation-task")).to_have_count(4)
+    expect(page.locator("#translation-tasks .translation-task")).to_have_count(5)
     running = page.locator("[data-task='running-task']")
     expect(running).to_contain_text("12%")
 
@@ -1076,6 +1082,13 @@ def check_translation_task_recovery(browser, url):
     tasks["stuck-task"] = task("stuck-task", "succeeded", 100)
     expect(stuck).to_contain_text("已完成", timeout=15000)
     assert "连接中断" not in stuck.inner_text()
+
+    # Partial artifact availability: the surviving PDF keeps its download
+    # action, the lost kind offers none and is named as unavailable.
+    partial = page.locator("[data-task='partial-task']")
+    expect(partial.locator("[data-task-download]")).to_have_count(1)
+    expect(partial.locator("[data-task-download][data-kind='bilingual']")).to_have_count(1)
+    expect(partial).to_contain_text("中文 PDF 文件已不可用")
 
     # A failed download announces the reason instead of failing silently
     # in the closed dialog's status line.

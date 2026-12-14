@@ -869,8 +869,17 @@ export function createTranslation({ store } = {}) {
       actions.push(`<button class="btn" type="button" data-task-refresh="${escapeHTML(task.id)}">刷新进度</button>`);
     }
     if (task.status === "succeeded") {
-      for (const output of task.outputs || []) {
+      // Download actions follow per-kind availability, not the requested
+      // outputs: a lost output file must not offer a dead download, and
+      // the surviving PDF stays downloadable. Older Services without
+      // available_outputs fall back to the requested outputs.
+      const available = Array.isArray(task.available_outputs) ? task.available_outputs : (task.outputs || []);
+      for (const output of available) {
         actions.push(`<button class="btn" type="button" data-task-download="${escapeHTML(task.id)}" data-kind="${escapeHTML(output)}">下载${output === "bilingual" ? "双语" : "中文"} PDF</button>`);
+      }
+      const missing = (task.outputs || []).filter((output) => !available.includes(output));
+      if (missing.length) {
+        actions.push(`<p class="muted translation-task-quality">${missing.map((output) => (output === "bilingual" ? "双语" : "中文")).join("、")} PDF 文件已不可用；其余产物仍可下载。</p>`);
       }
       actions.push(`<p class="muted translation-task-quality">${task.pdf_validation_status === "passed" ? "PDF 结构与页数检查通过。" : "PDF 自动检查未通过。"} 语义忠实度尚未验证；请对照原文审阅。</p>`);
     }
