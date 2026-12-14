@@ -949,8 +949,12 @@ def _is_author_title_venue_reference(plain: str) -> bool:
         return False
     return bool(
         re.search(
-            r"\.\s+In\s*(?:[A-Z][\w&'’.-]*(?:\s+[\w&'’.-]+){0,8})?\s*,\s*"
-            r"(?:(?:18|19|20)\d{2}[a-z]?)?\s*\.?$",
+            # Question-mark titles ("... Going Beyond Kernels? In
+            # NeurIPS, 2019.") end the title segment just as a
+            # period does.
+            r"[.?!]\s+In\s*(?:[A-Z][\w&'’.-]*(?:\s+[\w&'’.-]+){0,8})?\s*,\s*"
+            r"(?:(?:18|19|20)\d{2}[a-z]?)?"
+            r"(?:\s*\.\s+Full\s*version\s*available\s*at\b.*|\s*\.?)$",
             tail,
         )
         or re.search(
@@ -1001,7 +1005,10 @@ def _is_author_list(authors: str) -> bool:
             if re.fullmatch(r"[^\W\d_][\w'’]*(?:-[^\W\d_][\w'’]*)*-?", base) and base[:1].isupper():
                 continue
             return False
-    return any(len(name.split()) >= 2 for name in names)
+    # A glued name ("ZeyuanAllen-Zhu", "YuanzhiLi") is several name
+    # words with their spaces lost to extraction; its internal
+    # capital transitions are the multi-token evidence.
+    return any(len(name.split()) >= 2 or re.search(r"[a-z][A-Z]", name) for name in names)
 
 
 def _is_author_list_fragment(plain: str) -> bool:
@@ -1137,7 +1144,10 @@ def _is_author_title_publication_reference(plain: str) -> bool:
             continue
         if re.search(r"[.!?]\s", re.sub(r"\b[A-Z]\.", "", title)):
             continue
-        if re.match(r"(?:arXiv\b|CoRR\b|pp\.|URL\b|doi:)", tail):
+        if re.match(
+            r"(?:arXiv\b|CoRR\b|pp\.|URL\b|doi:|Full\s*version\s*available\s*at\b)",
+            tail,
+        ):
             return True
         if re.search(
             r"\bpp\.|\bdoi:\s*10\.|https?://|\barXiv:|\bproceedings of\b|"
@@ -1298,6 +1308,12 @@ def _is_bibliographic_reference(text: str, layout_label: str = "") -> bool:
     plain = re.sub(r"<[^>]*>", " ", plain)
     plain = re.sub(r"\{[vf]\d+\}", " ", plain)
     plain = re.sub(r"\s+", " ", plain).strip()
+    # Extraction glues the author conjunction to its neighbours
+    # ("ZhuandYuanzhi", ", andNandodeFreitas"); restore it so the
+    # author-segment shapes below see the same entry in the batch
+    # input and in the flattened pdf_unicode, whose spacing differs.
+    plain = re.sub(r"([a-z])and([A-Z])", r"\1 and \2", plain)
+    plain = re.sub(r"(?<=[,\s])and([A-Z])", r"and \1", plain)
     # Author-list fragments are short by construction, so they are
     # judged before the length floor for whole entries. A title
     # label means the layout model saw a heading, and a heading that

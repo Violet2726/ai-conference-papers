@@ -4358,6 +4358,44 @@ def test_formal_bibliography_entries_stay_verifiable_but_body_citations_translat
     assert _is_bibliographic_reference(author_title_venue)
     assert _preserve_source_content(author_title_venue)
     assert not _should_translate(author_title_venue)
+    # Question-mark title plus a full-version tail, and the same
+    # entry with extraction-glued author conjunction and names (the
+    # flattened pdf_unicode spacing): both representations must be
+    # retained, or the model echoes the entry and the language gate
+    # fails the whole document (LoRA full-paper run, page 13).
+    author_title_question_full_version = (
+        "Zeyuan Allen-Zhu and Yuanzhi Li. What Can ResNet Learn "
+        "Efficiently, Going Beyond Kernels? In NeurIPS, 2019. "
+        "Full version available at http://arxiv.org/abs/1905.10337."
+    )
+    author_title_question_glued = (
+        "ZeyuanAllen-ZhuandYuanzhiLi. WhatCanResNetLearnEfficiently, "
+        "GoingBeyondKernels? InNeurIPS, 2019. "
+        "Fullversionavailableat http://arxiv.org/abs/1905.10337."
+    )
+    # Glued conjunction before the last author ("andNandodeFreitas")
+    # in an otherwise ordinary title-year entry.
+    author_title_year_glued_conjunction = (
+        "MishaDenil, BabakShakibi, Laurent Dinh, Marc’Aurelio Ranzato, "
+        "andNandodeFreitas. Predicting parameters in deep learning, 2014."
+    )
+    for entry in (
+        author_title_question_full_version,
+        author_title_question_glued,
+        author_title_year_glued_conjunction,
+    ):
+        assert _is_bibliographic_reference(entry, "plain text")
+        assert _preserve_source_content(entry, "plain text")
+        assert not _should_translate(entry, "plain text")
+    # A question title and full-version mention in body prose after
+    # an author mention still translate: the author segment is not
+    # exclusively name-shaped.
+    question_body = (
+        "We thank Smith and Lee. What can models learn? In this "
+        "paper, 2024. Full version available at our website."
+    )
+    assert not _is_bibliographic_reference(question_body, "plain text")
+    assert _should_translate(question_body, "plain text")
     assert _is_bibliographic_reference(author_title_arxiv)
     assert _is_bibliographic_reference(author_title_marker_venue)
     # Body prose after an author mention is not a reference entry.
