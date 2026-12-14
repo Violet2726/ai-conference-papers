@@ -29,11 +29,9 @@ from scisvc.babeldoc_adapter import (
     BoundedOpenAITranslator,
     _drop_literal_marker_duplicates,
     _duplicated_literals,
-    _glossary_adherence,
     _paragraph_input,
     _render_dotted_leaders,
     _repeated_running_headers,
-    _supported_glossary_terms,
     _title_fragment_context,
 )
 from scisvc.catalog import PaperCatalog
@@ -49,6 +47,7 @@ from scisvc.content_classification import (
 )
 from scisvc.database import Database
 from scisvc.errors import ServiceError
+from scisvc.glossary import _glossary_adherence, _supported_glossary_terms
 from scisvc.jobs import TaskManager, _asset_warmup_environment, _normalize_no_proxy
 from scisvc.models import PaperSource, ProviderInput, Usage
 from scisvc.output_inspection import (

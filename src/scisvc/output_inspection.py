@@ -21,7 +21,6 @@ from pathlib import Path
 
 from scisvc.babeldoc_adapter import (
     _layout_label,
-    _normalize_term_text,
     _paragraph_input,
     _terminal_formula_prose_source,
     _title_fragment_context,
@@ -32,6 +31,7 @@ from scisvc.content_classification import (
     classify_row,
 )
 from scisvc.errors import ServiceError
+from scisvc.glossary import normalize_term_text
 from scisvc.paragraph_validation import validate_paragraph
 from scisvc.translation_quality import (
     _FUNCTION_WORDS,
@@ -112,8 +112,8 @@ def _final_pdf_preserves_source_numbers(
 ) -> bool:
     if not source_pages or not final_translation_pages:
         return False
-    source_text = _normalize_term_text(source)
-    normalized_pages = [_normalize_term_text(page) for page in source_pages]
+    source_text = normalize_term_text(source)
+    normalized_pages = [normalize_term_text(page) for page in source_pages]
     page_window = next(
         ([index] for index, page in enumerate(normalized_pages) if source_text in page),
         None,
@@ -427,7 +427,7 @@ def inspect_translation_tracking(
                             minimum_han_source = _terminal_formula_prose_source(source)
                             cross_page_duplicate_outputs_reused += 1
                     preserved_running_header = (
-                        _normalize_term_text(source) in repeated_running_headers
+                        normalize_term_text(source) in repeated_running_headers
                         and checked_output.strip() == source.strip()
                     )
                     classification = classify_row(source, label)
