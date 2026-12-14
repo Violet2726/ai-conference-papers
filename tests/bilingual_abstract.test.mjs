@@ -18,7 +18,8 @@ import { dirname, join } from "node:path";
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const paperView = readFileSync(join(root, "src", "app", "paper-view.js"), "utf8");
 const comparison = readFileSync(join(root, "src", "app", "comparison.js"), "utf8");
-const translation = readFileSync(join(root, "src", "app", "translation.js"), "utf8");
+const translation = readFileSync(join(root, "src", "app", "translation.js"), "utf8")
+  + readFileSync(join(root, "src", "app", "summary-cache.js"), "utf8");
 const appJs = readFileSync(join(root, "src", "app.js"), "utf8");
 const storage = readFileSync(join(root, "src", "app", "storage.js"), "utf8");
 const css = readFileSync(join(root, "src", "style.css"), "utf8");

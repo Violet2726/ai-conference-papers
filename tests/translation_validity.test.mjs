@@ -1,4 +1,4 @@
-// Regression tests for summary-translation validity (src/app/translation.js,
+// Regression tests for summary-translation validity (src/app/summary-cache.js,
 // src/app/paper-view.js, src/app/search.js, src/app/reading-list.js).
 // Contract: title and abstract translations verify independently against
 // the paper as loaded now. A one-field upstream correction keeps the
@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
-const translation = readFileSync(join(root, "src", "app", "translation.js"), "utf8");
+const translation = readFileSync(join(root, "src", "app", "summary-cache.js"), "utf8");
 const paperView = readFileSync(join(root, "src", "app", "paper-view.js"), "utf8");
 const search = readFileSync(join(root, "src", "app", "search.js"), "utf8");
 const readingList = readFileSync(join(root, "src", "app", "reading-list.js"), "utf8");
