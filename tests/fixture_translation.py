@@ -8,7 +8,7 @@ import threading
 from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import unquote, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 from uuid import uuid4
 
 from playwright.sync_api import expect
@@ -1539,3 +1539,105 @@ def check_translation_pending_recovery(browser, url):
     assert not errors, errors
     context.close()
     print("PASS translation pending recovery: cross-tab adopt/abandon, reload same-key retry, storage-failure gate")
+
+
+def check_translation_history_paging(browser, url):
+    """Task history pages past the recent window via the keyset cursor.
+
+    45 tasks at limit=20 must arrive as 20 + 20 + 5 with the cursor
+    taken from each page's oldest item; the load-more button disappears
+    once a short page proves the history is exhausted.
+    """
+    from .fixture_support import route_fixture
+
+    version = json.loads((Path(__file__).resolve().parents[1] / "data-version.json").read_text())
+    origin = f"{urlsplit(url).scheme}://{urlsplit(url).netloc}"
+    now = datetime.now(UTC)
+    tasks = []
+    for index in range(45):
+        stamp = (now - timedelta(minutes=index)).isoformat()
+        tasks.append({
+            "id": f"history-task-{index:02d}", "status": "succeeded",
+            "pdf_validation_status": "passed", "quality_flags": [],
+            "created_at": stamp, "updated_at": stamp,
+            "expires_at": (now + timedelta(hours=24)).isoformat(),
+            "source_sha256": "c" * 64, "source_pages": 2,
+            "source": {"type": "upload", "file_name": f"paper-{index}.pdf"},
+            "provider": {"model": "fixture-model"}, "target_language": "zh-CN",
+            "requested_page_range": None, "outputs": ["monolingual"],
+            "available_outputs": ["monolingual"],
+            "progress": {"stage": "Done", "percent": 100, "page": 2, "page_count": 2},
+            "usage": {"status": "complete", "model_requests": 1,
+                      "prompt_tokens": 10, "completion_tokens": 5},
+            "metrics": {}, "error": None,
+        })
+    cursors = []
+
+    def fulfill(route):
+        request = route.request
+        split = urlsplit(request.url)
+        headers = {
+            "Access-Control-Allow-Origin": origin,
+            "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
+            "Access-Control-Allow-Headers": "Authorization, Content-Type",
+            "Content-Type": "application/json",
+        }
+        if request.method == "OPTIONS":
+            route.fulfill(status=204, headers=headers)
+            return
+        payloads = {
+            "/v1/capabilities": {
+                "service": {"ready": True, "database": True, "engine": True,
+                            "worker": True, "assets": True},
+                "translations": {"title_abstract": True, "full_pdf": True,
+                                 "task_history_cursor": True},
+                "source_options": {"manifest_sha256": version["manifest_sha256"]},
+                "limits": {"max_pdf_bytes": 1024 * 1024, "artifact_retention_hours": 24},
+            },
+            "/readyz": {"status": "ready"},
+            "/v1/session": {"client_id": "history-client", "label": "history"},
+        }
+        if split.path == "/v1/translations":
+            query = parse_qs(split.query)
+            limit = int(query["limit"][0])
+            items = tasks
+            if "before_id" in query:
+                cursors.append((query["before_created_at"][0], query["before_id"][0]))
+                boundary = (query["before_created_at"][0], query["before_id"][0])
+                items = [t for t in tasks if (t["created_at"], t["id"]) < boundary]
+            payload = items[:limit]
+        elif split.path.startswith("/v1/translations/"):
+            task_id = split.path.rsplit("/", 1)[-1]
+            payload = next(item for item in tasks if item["id"] == task_id)
+        else:
+            assert split.path in payloads, f"unexpected service request {request.method} {split.path}"
+            payload = payloads[split.path]
+        route.fulfill(status=200, headers=headers, body=json.dumps(payload))
+
+    context = fixture_context(browser, viewport={"width": 1280, "height": 900})
+    route_fixture(context)
+    context.route("http://127.0.0.1:8000/**", fulfill)
+    page = context.new_page()
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.goto(url)
+    page.locator("#translation-btn").click()
+    page.locator("#services-url").fill("http://127.0.0.1:8000")
+    page.locator("#services-token").fill("fixture-token")
+    page.locator("#services-connect").click()
+    expect(page.locator("#translation-tasks .translation-task")).to_have_count(20)
+    more = page.locator("#translation-history-more")
+    expect(more).to_be_visible()
+    more.click()
+    expect(page.locator("#translation-tasks .translation-task")).to_have_count(40)
+    expect(more).to_be_visible()
+    more.click()
+    expect(page.locator("#translation-tasks .translation-task")).to_have_count(45)
+    expect(more).to_be_hidden()
+    assert cursors == [
+        (tasks[19]["created_at"], tasks[19]["id"]),
+        (tasks[39]["created_at"], tasks[39]["id"]),
+    ], cursors
+    assert not errors, errors
+    context.close()
+    print("PASS translation history pages 20+20+5 via keyset cursor, button retires at end")

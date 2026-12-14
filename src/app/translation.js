@@ -287,6 +287,7 @@ export function createTranslation({ store } = {}) {
   const workbench = $("#translation-workbench");
   const taskList = $("#translation-tasks");
   const taskSection = $("#translation-tasks-section");
+  const historyMoreButton = $("#translation-history-more");
   let activePaper = null;
   // The source the user came for: opening from a paper with a PDF means the
   // paper source, even though it stays disabled until a service with the
@@ -496,6 +497,14 @@ export function createTranslation({ store } = {}) {
   let taskReferences = [];
   let recentTasksInFlight = null;
   let lastRecentTasksAt = 0;
+  // Keyset cursor into the service's task history: the (created_at, id)
+  // of the oldest server page item fetched so far. Refreshing the first
+  // page never moves it, so paging deeper survives progress refreshes;
+  // it resets only on disconnect.
+  let historyCursor = null;
+  let historyExhausted = false;
+  let historyLoading = false;
+  const HISTORY_PAGE_SIZE = 20;
 
   async function getFrontendVersion() {
     if (frontendVersion) return frontendVersion;
@@ -1075,6 +1084,15 @@ export function createTranslation({ store } = {}) {
       .map(renderTask);
     taskList.innerHTML = recent.join("");
     taskSection.hidden = recent.length === 0;
+    // Older history is offered only when the connected service
+    // advertises cursor paging; older services keep the recent window
+    // plus locally referenced tasks, with no dead button.
+    const canPageHistory = connected &&
+      capabilities?.translations?.task_history_cursor === true &&
+      historyCursor && !historyExhausted;
+    historyMoreButton.hidden = !canPageHistory;
+    historyMoreButton.disabled = historyLoading;
+    historyMoreButton.textContent = historyLoading ? "正在加载…" : "加载更早任务";
   }
 
   async function storeTask(task, connection, paperContext = null) {
@@ -1098,8 +1116,13 @@ export function createTranslation({ store } = {}) {
     if (Date.now() - lastRecentTasksAt < 2500) return;
     recentTasksInFlight = (async () => {
     try {
-      const recent = await requestService(connection, "/v1/translations?limit=20");
+      const recent = await requestService(connection, `/v1/translations?limit=${HISTORY_PAGE_SIZE}`);
       if (!isCurrentConnection(connection)) return;
+      if (!historyCursor && Array.isArray(recent) && recent.length) {
+        const oldest = recent[recent.length - 1];
+        historyCursor = { created_at: oldest.created_at, id: oldest.id };
+        historyExhausted = recent.length < HISTORY_PAGE_SIZE;
+      }
       for (const task of recent || []) {
         applyTaskReference(task);
         tasks.set(task.id, task);
@@ -1121,6 +1144,46 @@ export function createTranslation({ store } = {}) {
     }
     })();
     return recentTasksInFlight;
+  }
+
+  async function loadOlderTasks(connection = connectionSnapshot()) {
+    if (!isCurrentConnection(connection) || historyLoading || !historyCursor || historyExhausted) return;
+    if (connection.capabilities?.translations?.task_history_cursor !== true) return;
+    historyLoading = true;
+    renderTasks();
+    try {
+      const query = new URLSearchParams({
+        limit: String(HISTORY_PAGE_SIZE),
+        before_created_at: historyCursor.created_at,
+        before_id: historyCursor.id,
+      });
+      const page = await requestService(connection, `/v1/translations?${query}`);
+      if (!isCurrentConnection(connection)) return;
+      const items = Array.isArray(page) ? page : [];
+      for (const task of items) {
+        applyTaskReference(task);
+        if (!tasks.has(task.id)) tasks.set(task.id, task);
+        if (!taskReferences.some((ref) => ref.id === task.id)) {
+          void saveTaskReference(task, connection);
+        }
+      }
+      if (items.length) {
+        const oldest = items[items.length - 1];
+        historyCursor = { created_at: oldest.created_at, id: oldest.id };
+      }
+      historyExhausted = items.length < HISTORY_PAGE_SIZE;
+      renderTasks();
+      renderReaderTasks();
+      for (const task of items) {
+        if (isLiveTask(task)) pollTask(task.id, connection);
+      }
+    } catch (error) {
+      if (!isCurrentConnection(connection)) return;
+      status(servicesStatus, errorMessage(error), "error");
+    } finally {
+      historyLoading = false;
+      if (isCurrentConnection(connection)) renderTasks();
+    }
   }
 
   async function fetchReferencedTask(reference, connection) {
@@ -1382,6 +1445,9 @@ export function createTranslation({ store } = {}) {
     taskReferences = [];
     lastRecentTasksAt = 0;
     tasks.clear();
+    historyCursor = null;
+    historyExhausted = false;
+    historyLoading = false;
     renderTasks();
     renderReaderTasks();
     const note = hasPendingSubmission
@@ -1994,6 +2060,7 @@ export function createTranslation({ store } = {}) {
   $("#services-disconnect").addEventListener("click", disconnect);
   $("#provider-check").addEventListener("click", checkProvider);
   $("#translation-submit").addEventListener("click", submitTask);
+  historyMoreButton.addEventListener("click", () => loadOlderTasks());
   $("#translation-pending-abandon").addEventListener("click", async () => {
     if (!pendingSubmission || submissionInFlight) return;
     const value = pendingSubmission;
