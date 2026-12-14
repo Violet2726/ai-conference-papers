@@ -134,9 +134,24 @@ def _label_windows(block: str, minimum_words: int) -> set[tuple[str, ...]]:
         capitalized = sum(1 for word in window if word[0].isupper())
         # An author-name run kept by instruction inside a translated
         # row ("Qiang Wang, Bei Li, ..., and Lidia Chao") is every word
-        # capitalized but the connector; sentence prose never is.
-        name_run = all(
-            word[0].isupper() or word.casefold() in {"and", "et", "al"} for word in window
+        # capitalized but the connector; sentence prose never is. One
+        # short lowercase fragment may stand in for an accented surname
+        # the PDF layer split apart ("Rücklé" -> "uckl"): the tracking
+        # layer can fragment such an entry so no retained row carries
+        # the whole author sequence, and the name run is still not
+        # untranslated prose. A lowercase function word is never
+        # debris, so title-case prose keeps failing the check.
+        connectors = {"and", "et", "al"}
+        debris = [
+            word for word in window if not word[0].isupper() and word.casefold() not in connectors
+        ]
+        name_run = capitalized >= len(window) - 2 and (
+            not debris
+            or (
+                len(debris) == 1
+                and len(debris[0]) <= 4
+                and debris[0].casefold() not in _FUNCTION_WORDS
+            )
         )
         if (
             name_run

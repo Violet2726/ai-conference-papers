@@ -900,7 +900,10 @@ def test_final_pdf_check_detects_long_unchanged_source_prose():
     # Accent debris differs between the retained row and the PDF
     # block ("Rücklé" -> "ckl" vs "uckl"), breaking both the 8-word
     # window and the long shared stream; the author run is still
-    # retained reference text (LoRA full-paper run, page 15).
+    # retained reference text (LoRA full-paper run, page 15). The
+    # tracking layer can also fragment such an entry so no retained
+    # row carries the whole author sequence at all; a name run with
+    # one short lowercase debris fragment is not prose either way.
     author_reference = (
         "Jonas Pfeiffer, Aishwarya Kamath, Andreas Rücklé, Kyunghyun "
         "Cho, and Iryna Gurevych. AdapterFusion: Non-destructive task "
@@ -910,7 +913,7 @@ def test_final_pdf_check_detects_long_unchanged_source_prose():
         "Jonas Pfeiffer, Aishwarya Kamath, Andreas uckl, Kyunghyun "
         "Cho, and Iryna Gurevych. AdapterFusion"
     )
-    assert _unchanged_english_run([author_block], [author_block])[0] == 10
+    assert _unchanged_english_run([author_block], [author_block])[0] == 0
     assert (
         _unchanged_english_run([author_block], [author_block], retained_texts={author_reference})[0]
         == 0
@@ -936,6 +939,12 @@ def test_final_pdf_check_exempts_figure_label_windows():
         "translation quality substantially"
     )
     assert _unchanged_english_run([prose_and], [prose_and])[0] == 10
+    # Title-case prose is not a name run: a lowercase function word
+    # is never accent debris, and two lowercase words break the run.
+    title_prose = "Results on the Benchmark Improve Every Model and Generalize to New Domains"
+    assert _unchanged_english_run([title_prose], [title_prose])[0] == 10
+    two_lower = "Jonas Pfeiffer Aishwarya Kamath Andreas uckl Kyunghyun Cho and iryna Gurevych"
+    assert _unchanged_english_run([two_lower], [two_lower])[0] == 10
 
 
 def test_multi_entry_bibliography_column_is_retained_as_reference():
