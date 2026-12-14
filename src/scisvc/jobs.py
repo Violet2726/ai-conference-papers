@@ -634,6 +634,12 @@ class TaskManager:
             self._release_admission_locked(admission)
 
     async def make_room_for_upload(self, client_id: str, incoming_bytes: int | None = None) -> int:
+        async with self.lock:
+            return self._make_room_for_upload_locked(client_id, incoming_bytes)
+
+    def _make_room_for_upload_locked(
+        self, client_id: str, incoming_bytes: int | None = None
+    ) -> int:
         """Evict least-recently-used retained uploads until a new upload fits.
 
         Retained uploads are a reuse cache (page-range preview, then the full
@@ -643,55 +649,62 @@ class TaskManager:
         (or expired) are evictable: an upload the user has not submitted yet
         is pending work and is never evicted, nor is one leased by a
         submission or still staging. Room is reserved for the actual
-        incoming size when the client declares it, so a small paper does not
-        evict a large retained one. The global byte quota is served the same
-        way across clients, since the cache must not block other clients'
-        first uploads. If nothing is evictable, the caller's quota check
-        still rejects explicitly.
+        incoming size, so a small paper does not evict a large retained
+        one. The global byte quota is served the same way across clients,
+        since the cache must not block other clients' first uploads.
+
+        Eviction is all-or-nothing: the victim set is simulated first, and
+        if evicting every candidate still cannot make the upload fit,
+        nothing is evicted and the caller's quota check rejects explicitly
+        with the retained cache intact.
         """
-        evicted = 0
-        async with self.lock:
-            byte_room = min(
-                incoming_bytes
-                if incoming_bytes is not None and incoming_bytes > 0
-                else self.settings.max_pdf_bytes,
-                self.settings.max_pdf_bytes,
-                self.settings.max_pending_upload_bytes_per_client,
+        byte_room = min(
+            incoming_bytes
+            if incoming_bytes is not None and incoming_bytes > 0
+            else self.settings.max_pdf_bytes,
+            self.settings.max_pdf_bytes,
+            self.settings.max_pending_upload_bytes_per_client,
+        )
+        client_rows = self.database.client_uploads(client_id)
+        all_rows = self.database.all_uploads()
+        now = now_iso()
+        victims: list[dict] = []
+        while True:
+            total_bytes = sum(int(row["bytes"]) for row in client_rows)
+            client_fits = (
+                len(client_rows) < self.settings.max_pending_uploads_per_client
+                and total_bytes + byte_room <= self.settings.max_pending_upload_bytes_per_client
             )
-            while True:
-                rows = self.database.client_uploads(client_id)
-                total_bytes = sum(int(row["bytes"]) for row in rows)
-                client_fits = (
-                    len(rows) < self.settings.max_pending_uploads_per_client
-                    and total_bytes + byte_room <= self.settings.max_pending_upload_bytes_per_client
-                )
-                global_bytes = self.database.upload_usage()[1]
-                global_fits = (
-                    global_bytes + byte_room <= self.settings.max_pending_upload_bytes_total
-                )
-                if client_fits and global_fits:
-                    return evicted
-                now = now_iso()
-                pool = rows if not client_fits else self.database.all_uploads()
-                victim = next(
-                    (
-                        row
-                        for row in pool
-                        if (row.get("used_at") or row["expires_at"] <= now)
-                        and row["id"] not in self.leased_uploads
-                        and row["id"] not in self.active_upload_staging
-                    ),
-                    None,
-                )
-                if victim is None:
-                    return evicted
-                if not self._remove_tree(self.settings.upload_root / victim["id"]):
-                    return evicted
-                if not self.database.delete_upload(victim["client_id"], victim["id"]):
-                    # Row already gone (concurrent removal): stop instead of
-                    # spinning on the same victim while holding the lock.
-                    return evicted
-                evicted += 1
+            global_bytes = sum(int(row["bytes"]) for row in all_rows)
+            global_fits = global_bytes + byte_room <= self.settings.max_pending_upload_bytes_total
+            if client_fits and global_fits:
+                break
+            pool = client_rows if not client_fits else all_rows
+            victim = next(
+                (
+                    row
+                    for row in pool
+                    if (row.get("used_at") or row["expires_at"] <= now)
+                    and row["id"] not in self.leased_uploads
+                    and row["id"] not in self.active_upload_staging
+                ),
+                None,
+            )
+            if victim is None:
+                return 0
+            victims.append(victim)
+            client_rows = [row for row in client_rows if row["id"] != victim["id"]]
+            all_rows = [row for row in all_rows if row["id"] != victim["id"]]
+        evicted = 0
+        for victim in victims:
+            if not self._remove_tree(self.settings.upload_root / victim["id"]):
+                return evicted
+            if not self.database.delete_upload(victim["client_id"], victim["id"]):
+                # Row already gone (concurrent removal): stop instead of
+                # spinning on the same victim while holding the lock.
+                return evicted
+            evicted += 1
+        return evicted
 
     async def delete_upload(self, client_id: str, upload_id: str) -> bool:
         async with self.lock:
@@ -718,41 +731,14 @@ class TaskManager:
             pending = len(self.admissions)
             existing_reserved = self.reserved_upload_bytes
             client_reserved = self.upload_reservations.get(client_id, 0)
-            (
-                active_source_bytes,
-                active_client_source_bytes,
-                storage_used_bytes,
-            ) = await asyncio.gather(
-                asyncio.to_thread(self._active_source_bytes),
-                asyncio.to_thread(self._active_source_bytes, client_id),
-                asyncio.to_thread(self.storage_bytes, self.settings.max_total_storage_bytes),
+            # Staging bytes count against total storage only: the pending
+            # upload quotas are enforced atomically at commit, after the
+            # new PDF has been received and validated and eviction has
+            # made room, so a failed upload never evicts the retained
+            # cache and a full quota does not block receiving.
+            storage_used_bytes = await asyncio.to_thread(
+                self.storage_bytes, self.settings.max_total_storage_bytes
             )
-            global_input = (
-                self.database.upload_usage()[1]
-                + active_source_bytes
-                + sum(item.source_reservation_bytes for item in self.admissions.values())
-                + existing_reserved
-                + size
-            )
-            client_input = (
-                self.database.upload_usage(client_id)[1]
-                + active_client_source_bytes
-                + sum(
-                    item.source_reservation_bytes
-                    for item in self.admissions.values()
-                    if item.client_id == client_id
-                )
-                + client_reserved
-                + size
-            )
-            if global_input > self.settings.max_pending_upload_bytes_total:
-                raise ServiceError(
-                    "INPUT_STORAGE_LIMIT", "The service input-storage budget is full.", 503
-                )
-            if client_input > self.settings.max_pending_upload_bytes_per_client:
-                raise ServiceError(
-                    "INPUT_STORAGE_LIMIT", "The client input-storage budget is full.", 429
-                )
             storage_reserved = (
                 (active + pending) * self.settings.max_task_output_bytes
                 + (self.settings.max_task_workspace_bytes if active + pending else 0)

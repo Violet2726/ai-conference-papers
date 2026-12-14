@@ -509,18 +509,25 @@ def create_app(
             expires_at=existing["expires_at"],
         )
 
-    async def store_upload(
+    async def stage_upload(
         request: Request, client_id: str, upload_id: str, byte_limit: int
-    ) -> UploadResponse:
+    ) -> tuple[str, int, str]:
+        """Receive and validate the PDF into its staging directory.
+
+        Nothing is evicted and no quota is charged yet: a failed,
+        invalid, or tombstone-mismatched upload leaves the retained
+        cache exactly as it was. The caller commits (evict + quota +
+        database row) atomically under the manager lock, or removes
+        the staging tree.
+        """
         if not manager.add_upload_staging(upload_id):
             raise ServiceError(
                 "UPLOAD_IN_PROGRESS", "An upload with this retry key is already in progress.", 409
             )
         upload_dir = config.upload_root / upload_id
-        destination = upload_dir / "source.pdf"
         try:
             manager.ensure_private_directory(upload_dir, exist_ok=False)
-            digest, size = await receive_pdf(request, destination, byte_limit)
+            digest, size = await receive_pdf(request, upload_dir / "source.pdf", byte_limit)
             tombstone_sha = database.upload_tombstone_sha(client_id, upload_id)
             if tombstone_sha is not None and tombstone_sha != digest:
                 raise ServiceError(
@@ -528,24 +535,11 @@ def create_app(
                     "This upload retry key was already used for different PDF bytes.",
                     409,
                 )
-            file_name = _sanitize_filename(request.headers.get("x-filename"))
-            now = datetime.now(UTC)
-            expires = (now + timedelta(hours=config.upload_retention_hours)).isoformat(
-                timespec="seconds"
-            )
-            database.add_upload(upload_id, client_id, file_name, digest, size, expires)
         except BaseException:
             manager._remove_tree(upload_dir)
-            raise
-        finally:
             manager.remove_upload_staging(upload_id)
-        return UploadResponse(
-            upload_id=UUID(upload_id),
-            file_name=file_name,
-            sha256=digest,
-            bytes=size,
-            expires_at=expires,
-        )
+            raise
+        return digest, size, _sanitize_filename(request.headers.get("x-filename"))
 
     @app.post(
         "/v1/uploads",
@@ -590,29 +584,10 @@ def create_app(
                 existing = database.get_upload(client["id"], upload_id)
                 if existing is not None:
                     return await verify_repeated_upload(request, upload_id, existing)
-                declared = request.headers.get("content-length")
-                try:
-                    incoming = int(declared) if declared else None
-                except ValueError:
-                    incoming = None
-                await manager.make_room_for_upload(client["id"], incoming)
-                count, client_bytes = database.upload_usage(client["id"])
-                if count >= config.max_pending_uploads_per_client:
-                    raise ServiceError(
-                        "UPLOAD_QUOTA_EXCEEDED", "The client has too many pending uploads.", 429
-                    )
-                remaining_client_bytes = config.max_pending_upload_bytes_per_client - client_bytes
-                byte_limit = min(config.max_pdf_bytes, remaining_client_bytes)
-                if byte_limit < 8:
-                    raise ServiceError(
-                        "UPLOAD_QUOTA_EXCEEDED", "The client's pending upload quota is full.", 429
-                    )
-                _count, total_pending_bytes = database.upload_usage()
-                remaining_global_bytes = (
-                    config.max_pending_upload_bytes_total
-                    - total_pending_bytes
-                    - manager.reserved_upload_bytes
-                )
+                # Receive and validate first, bounded only by the PDF
+                # size limit and total storage: eviction and the pending
+                # quotas happen at commit, so a failed or invalid upload
+                # never evicts the retained cache.
                 used_storage_bytes = await asyncio.to_thread(
                     manager.storage_bytes, config.max_total_storage_bytes
                 )
@@ -621,7 +596,7 @@ def create_app(
                     - used_storage_bytes
                     - manager.reserved_upload_bytes
                 )
-                byte_limit = min(byte_limit, remaining_global_bytes, remaining_storage)
+                byte_limit = min(config.max_pdf_bytes, remaining_storage)
                 if byte_limit < 8:
                     raise ServiceError(
                         "UPLOAD_QUOTA_EXCEEDED",
@@ -630,7 +605,56 @@ def create_app(
                     )
                 await manager.reserve_upload_bytes(client["id"], byte_limit)
                 try:
-                    return await store_upload(request, client["id"], upload_id, byte_limit)
+                    digest, size, file_name = await stage_upload(
+                        request, client["id"], upload_id, byte_limit
+                    )
+                    try:
+                        if (
+                            size > config.max_pending_upload_bytes_per_client
+                            or size > config.max_pending_upload_bytes_total
+                        ):
+                            raise ServiceError(
+                                "UPLOAD_QUOTA_EXCEEDED",
+                                "The client's pending upload quota is full.",
+                                429,
+                            )
+                        expires = (
+                            datetime.now(UTC) + timedelta(hours=config.upload_retention_hours)
+                        ).isoformat(timespec="seconds")
+                        async with manager.lock:
+                            manager._make_room_for_upload_locked(client["id"], size)
+                            count, client_bytes = database.upload_usage(client["id"])
+                            if (
+                                count >= config.max_pending_uploads_per_client
+                                or client_bytes + size > config.max_pending_upload_bytes_per_client
+                            ):
+                                raise ServiceError(
+                                    "UPLOAD_QUOTA_EXCEEDED",
+                                    "The client has too many pending uploads.",
+                                    429,
+                                )
+                            _count, total_pending_bytes = database.upload_usage()
+                            if total_pending_bytes + size > config.max_pending_upload_bytes_total:
+                                raise ServiceError(
+                                    "UPLOAD_QUOTA_EXCEEDED",
+                                    "The service input or storage quota is full.",
+                                    507,
+                                )
+                            database.add_upload(
+                                upload_id, client["id"], file_name, digest, size, expires
+                            )
+                    except BaseException:
+                        manager._remove_tree(config.upload_root / upload_id)
+                        raise
+                    finally:
+                        manager.remove_upload_staging(upload_id)
+                    return UploadResponse(
+                        upload_id=UUID(upload_id),
+                        file_name=file_name,
+                        sha256=digest,
+                        bytes=size,
+                        expires_at=expires,
+                    )
                 finally:
                     await manager.release_upload_bytes(client["id"], byte_limit)
 

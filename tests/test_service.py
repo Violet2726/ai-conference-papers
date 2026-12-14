@@ -4105,6 +4105,44 @@ def test_global_upload_quota_evicts_used_cache_not_first_uploads(settings, clien
         assert clients.get_upload("researcher-two", incoming.json()["upload_id"]) is not None
 
 
+def test_failed_upload_never_evicts_retained_cache(settings, clients):
+    pdf = _pdf_bytes()
+    settings.max_pending_uploads_per_client = 1
+    app = create_app(settings)
+    with TestClient(app) as http:
+        cached = _upload(http, TOKEN_ONE, pdf).json()["upload_id"]
+        clients.mark_upload_used("researcher-one", cached)
+        # An invalid replacement is received and rejected before any
+        # eviction: the retained cache survives the failed upload.
+        invalid = _upload(http, TOKEN_ONE, b"not a PDF file")
+        assert invalid.status_code == 422, invalid.text
+        assert clients.get_upload("researcher-one", cached) is not None
+        # A valid replacement still evicts it and takes its place.
+        replacement = _upload(http, TOKEN_ONE, pdf)
+        assert replacement.status_code == 200, replacement.text
+        assert clients.get_upload("researcher-one", cached) is None
+
+
+def test_insufficient_eviction_candidates_evict_nothing(settings, clients):
+    pdf = _pdf_bytes()
+    settings.max_pending_uploads_per_client = 2
+    settings.max_pending_upload_bytes_per_client = 2 * len(pdf)
+    app = create_app(settings)
+    with TestClient(app) as http:
+        used = _upload(http, TOKEN_ONE, pdf).json()["upload_id"]
+        pending = _upload(http, TOKEN_ONE, pdf).json()["upload_id"]
+        clients.mark_upload_used("researcher-one", used)
+        # The byte quota now holds a single PDF. Evicting the one used
+        # upload still cannot make room beside the pending one, so the
+        # upload is rejected with the retained cache intact instead of
+        # partially evicting and then rejecting anyway.
+        settings.max_pending_upload_bytes_per_client = len(pdf)
+        blocked = _upload(http, TOKEN_ONE, pdf)
+        assert blocked.status_code == 429, blocked.text
+        assert clients.get_upload("researcher-one", used) is not None
+        assert clients.get_upload("researcher-one", pending) is not None
+
+
 def test_deleted_upload_key_stays_bound_to_its_bytes(settings, clients):
     pdf = _pdf_bytes()
     key = str(uuid4())
