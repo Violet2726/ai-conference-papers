@@ -4541,6 +4541,37 @@ def test_reference_continuation_fragments_are_retained():
     assert not _is_bibliographic_reference(heading, "figure_caption")
 
 
+def test_reference_title_fragments_are_retained():
+    # A bibliography row cut inside the title carries no publication
+    # apparatus: only an author segment and a title stump, or a
+    # title stump ending in the hidden-year shell. The model echoes
+    # the stump as names and one stump fails whole-document coverage.
+    fragments = [
+        "Zeyuan Allen-Zhu and Yuanzhi Li. Backwa",
+        "Adina Williams, Nikita Nangia, and Samuel Bowman. A b",
+        "William B. Dolan and Ch",
+        "t and Jason Weston. A unified a",
+        "-efficient fine-tuning for transformer-based masked language-models, .",
+        "aining of deep bidirectional transformers for language understanding, a.",
+        "- standing by Generative Pre-Training. pp. , a.",
+    ]
+    for fragment in fragments:
+        assert _is_bibliographic_reference(fragment, "plain text")
+        assert _preserve_source_content(fragment, "plain text")
+        assert not _should_translate(fragment, "plain text")
+    # Body sentences after a name, and lowercase body continuations,
+    # stay translatable.
+    body_rows = [
+        "John Smith. Translation quality improves steadily on every benchmark.",
+        "where represents the columns of corresponding to the top- singular vectors.",
+        "attention to the effect of",
+        "We make an important observation from Figure .",
+    ]
+    for body in body_rows:
+        assert not _is_bibliographic_reference(body, "plain text")
+        assert _should_translate(body, "plain text")
+
+
 def test_repair_names_added_and_missing_values(monkeypatch):
     # A candidate that enumerates a list with a "1" the source never
     # contained, or completes a fragment with an identifier from

@@ -1158,7 +1158,7 @@ def _is_author_title_publication_reference(plain: str) -> bool:
 
 
 _REFERENCE_APPARATUS = re.compile(
-    r"\bpp\.\s*[–-]"
+    r"\bpp\.\s*[–,-]"
     r"|\bIn Proceedings of\b"
     r"|\barXiv preprint\s*,"
     r"|\b(?:cs|stat|math|cond-mat)\s+"
@@ -1225,6 +1225,74 @@ def _is_reference_continuation_fragment(plain: str, layout_label: str = "") -> b
     return boundary > 0 and _is_author_list(plain[:boundary])
 
 
+def _is_reference_title_fragment(plain: str, layout_label: str = "") -> bool:
+    """Bibliography row truncated inside the title, before any tail.
+
+    The continuation-fragment shapes above need publication
+    apparatus; a row cut earlier (``Zeyuan Allen-Zhu and Yuanzhi
+    Li. Backwa``, ``Adina Williams, Nikita Nangia, and Samuel
+    Bowman. A b``, ``-efficient fine-tuning for transformer-based
+    masked language-models, .``) carries only an author segment and
+    a title stump, or a title stump ending in the hidden-year
+    ``, .`` / ``, a.`` shell. The model echoes such stumps as names,
+    repair echoes again, and one stump fails coverage for the whole
+    document. Evidence stays conjunctive: entry-fragment length, no
+    body-prose opener, and either an exclusively name-shaped author
+    segment followed by a short title stump that does not open like
+    a body sentence, or a lowercase/hyphen continuation ending in
+    the hidden-year shell. A complete body sentence after an author
+    mention is longer, opens like prose, or ends in real punctuation
+    and stays translatable.
+    """
+    if layout_label in _TITLE_LABELS or layout_label.endswith("_caption"):
+        return False
+    if not 20 <= len(plain) <= 110 or "?" in plain:
+        return False
+    if re.search(r"\b(?:we|our)\b", plain, re.IGNORECASE):
+        return False
+    first_word = re.match(r"[^A-Za-z]*([A-Za-z]+)", plain)
+    if first_word and first_word.group(1).casefold() in _BODY_SEGMENT_OPENERS | {"where", "see"}:
+        return False
+    # Title stump with the year hidden behind a marker: ", ." / ", a."
+    if plain[:1].islower() or plain.startswith("-"):
+        if re.search(r",\s*(?:[a-z]\s*)?\.$", plain):
+            return True
+    for boundary in re.finditer(r"\.\s+", plain):
+        authors = plain[: boundary.start()]
+        title = plain[boundary.end() :]
+        if not 3 <= len(authors) <= 120 or len(title) > 60:
+            continue
+        if "," not in authors and " and " not in authors:
+            # A single-author stump ("William B. Dolan and Ch" cut
+            # at the initial) needs the title itself visibly
+            # truncated, or a body sentence after one name would
+            # qualify.
+            stump_words = re.findall(r"[A-Za-z]+", title)
+            if not (
+                1 <= len(stump_words) <= 3
+                and (
+                    title.rstrip().endswith("-")
+                    or (len(stump_words[-1]) <= 3 and stump_words[-1][:1].isupper())
+                )
+            ):
+                continue
+        # A surname stump before "and <Name>" is extraction debris,
+        # as in the author-list fragment shape.
+        author_candidate = re.sub(r"^[a-z]{1,3}\s+and\s+", "", authors)
+        if not _is_author_list(author_candidate):
+            continue
+        title_words = re.findall(r"[^\W\d_]+", title, flags=re.UNICODE)
+        if not 1 <= len(title_words) <= 8:
+            continue
+        if title_words[0].casefold() in _BODY_SEGMENT_OPENERS:
+            continue
+        # A title stump is truncated or title-cased; a lowercase
+        # verb phrase after the names is body prose.
+        if title[:1].isupper() or title_words[0].casefold() in {"a", "an", "the"}:
+            return True
+    return False
+
+
 def _is_bibliographic_reference(text: str, layout_label: str = "") -> bool:
     plain = _MARKER_PATTERN.sub(" ", text)
     plain = re.sub(r"<[^>]*>", " ", plain)
@@ -1237,6 +1305,8 @@ def _is_bibliographic_reference(text: str, layout_label: str = "") -> bool:
     if layout_label not in _TITLE_LABELS and _is_author_list_fragment(plain):
         return True
     if _is_reference_continuation_fragment(plain, layout_label):
+        return True
+    if _is_reference_title_fragment(plain, layout_label):
         return True
     if len(plain) < 50:
         return False
