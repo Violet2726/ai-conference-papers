@@ -1,9 +1,9 @@
 name: services CI
 on:
   push:
-    branches: [services, dev/muse-services]
+    branches: [services]
   pull_request:
-    branches: [services, dev/muse-services]
+    branches: [services]
 permissions:
   contents: read
 jobs:
