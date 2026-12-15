@@ -313,6 +313,12 @@ _REFERENCE_LABEL = re.compile(
 )
 
 
+def _precedes_quantity(text: str) -> bool:
+    # A number in a new style run after a preposition is a quantity.
+    # Keep case significant: a capitalized scientific symbol can be an ID.
+    return bool(_REFERENCE_LABEL.search(text)) or text.rsplit(maxsplit=1)[-1] in _FUNCTION_WORDS
+
+
 def _protected_spans(text: str) -> list[tuple[int, int]]:
     existing_markers = [match.span() for match in MARKER_PATTERN.finditer(text)]
     # Single-letter units can also be prose or variables in a markerized formula.
@@ -397,7 +403,7 @@ def _protected_spans(text: str) -> list[tuple[int, int]]:
                     number = re.search(r"\d", match.group())
                     boundary = match.start() + number.start()
                     split_run = visible_offsets[boundary] > visible_offsets[boundary - 1] + 1
-                    if split_run and _REFERENCE_LABEL.search(visible_text[:boundary]):
+                    if split_run and _precedes_quantity(visible_text[:boundary]):
                         continue
                 if pattern is _ACRONYM and any(
                     match.start() < styled_end and match.end() > styled_start
@@ -506,7 +512,7 @@ def _boundary_joins(visible_before: str, segment: str) -> bool:
     which the rendered page separates.
     """
     left, right = visible_before[-1], segment[0]
-    if right.isdigit() and _REFERENCE_LABEL.search(visible_before):
+    if right.isdigit() and _precedes_quantity(visible_before):
         return False
     return (
         (left.isascii() and left.isalpha() and right.isascii() and right.isalpha())

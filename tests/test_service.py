@@ -6049,6 +6049,17 @@ def test_reader_paper_context_filters_history_and_validates(settings, clients):
         UploadSource(type="upload", upload_id=uuid4(), reader_paper_id="not a paper id")
 
 
+def test_styled_quantity_does_not_freeze_surrounding_prose():
+    source = "We trained on<style>256</style>examples from each group."
+    protected, markers = protect(source, "abcdef")
+    assert "on" in protected and "examples" in protected
+    assert restore(protected, markers) == source
+    _validate_preserved_numbers(source, "每组使用<style>256</style>个样本训练。")
+    with pytest.raises(ServiceError):
+        _validate_preserved_numbers(source, "每组使用<style>265</style>个样本训练。")
+    _validate_preserved_numbers("The IN<style>3</style> model", "IN3 模型")
+
+
 def test_styled_references_are_not_identifiers_or_contents_entries():
     source = (
         "<style>See Table</style><style>2</style>"
