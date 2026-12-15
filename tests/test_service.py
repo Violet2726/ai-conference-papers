@@ -11,7 +11,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from threading import Thread
+from threading import Barrier, Thread
 from uuid import uuid4
 
 import httpx
@@ -1837,8 +1837,17 @@ def test_model_request_gate_shares_rpm_across_gateway_instances(tmp_path):
         model.close()
 
 
-def test_model_request_gate_separates_distinct_provider_api_keys(tmp_path):
-    model = LocalOpenAIModel(delay_seconds=0.15)
+def test_model_request_gate_separates_distinct_provider_api_keys(tmp_path, monkeypatch):
+    model = LocalOpenAIModel()
+    both_active = Barrier(2, timeout=5)
+    answer = model.answer
+
+    def answer_together(request):
+        # Keep both HTTP handlers in flight regardless of client startup skew.
+        both_active.wait()
+        return answer(request)
+
+    monkeypatch.setattr(model, "answer", answer_together)
     base = {
         "base_url": model.base_url,
         "model": "local-test-model",
