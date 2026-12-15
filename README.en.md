@@ -6,7 +6,7 @@ An optional, self-hosted research service for on-demand paper translation throug
 
 ## Local start
 
-Python 3.12 and `uv` are the verified development path:
+Python 3.12 and `uv` are the verified development path (install uv from its [documentation](https://docs.astral.sh/uv/getting-started/installation/)). The client token is shown only once; save it. For the full walkthrough from clone to a connected website, see the [quickstart](https://github.com/Violet2726/ai-conference-papers/blob/main/docs/quickstart.en.md#route-3-add-the-translation-service-byok).
 
 ```powershell
 uv sync --locked --group dev
@@ -24,7 +24,7 @@ docker compose up --build -d
 docker compose exec services scisvc create-client --label lab-member
 ```
 
-The Compose service runs as a non-root user with a read-only root filesystem, explicit CORS origins, a persistent private data volume, and memory, CPU, PID, task, and storage limits. Public multi-tenant hosting is not supported in this release.
+CORS allows only the hosted site (`https://ai-conference-papers-web.vercel.app`) and `localhost:3000` by default; when connecting from a local frontend, add its origin (for example `http://127.0.0.1:8765`) to `CORS_ORIGINS` and restart. The Compose service runs as a non-root user with a read-only root filesystem, explicit CORS origins, a persistent private data volume, and memory, CPU, PID, task, and storage limits. Public multi-tenant hosting is not supported in this release.
 
 ## API
 
