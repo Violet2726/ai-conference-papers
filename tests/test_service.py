@@ -80,6 +80,7 @@ from scisvc.providers import (
 from scisvc.security import validate_download_url, validate_provider_url
 from scisvc.translation_quality import (
     DISTRIBUTIONAL_TERM_GUIDANCE,
+    FORMULA_PROSE_GUIDANCE,
     TITLE_COMPLETENESS_GUIDANCE,
     _han_count,
     _is_refusal,
@@ -936,6 +937,9 @@ def test_a_paragraph_that_is_only_code_remains_protected():
     assert is_code_fragment("def score(x): return x.argmax()")
     assert is_code_fragment("import numpy as np")
     assert is_code_fragment("for (let i = 0; i < n; i++) { score(x[i]); }")
+    for control in ("end if", "end for", "end while"):
+        assert is_code_fragment(control)
+        assert _retention_evidence(control) == "code"
 
 
 def test_pseudocode_block_is_retained_not_reflowed():
@@ -1816,6 +1820,65 @@ def test_babeldoc_counters_add_each_request_once():
         model.close()
 
 
+def test_babeldoc_retries_one_provider_server_error(monkeypatch):
+    provider = ProviderInput(
+        base_url="http://127.0.0.1:11434/v1",
+        api_key="unit-test-key",
+        model="unit-test-model",
+    )
+    translator = BoundedOpenAITranslator(provider, "en", "zh-CN", RequestBudget(provider))
+    calls = 0
+
+    def complete(_messages, *, request_kind, json_mode=False):
+        nonlocal calls
+        calls += 1
+        assert request_kind == "paragraph_batch"
+        assert json_mode is False
+        if calls == 1:
+            raise ServiceError(
+                "PROVIDER_ERROR",
+                "The provider returned an error response.",
+                502,
+                details={"provider_status_code": 503},
+            )
+        return "translated", CompletionUsage(5, 3)
+
+    monkeypatch.setattr(translator.gateway, "complete", complete)
+    try:
+        result = translator._completion([{"role": "user", "content": "Translate this paragraph."}])
+    finally:
+        translator.gateway.close()
+
+    assert result == "translated"
+    assert calls == 2
+    assert translator.token_count.value == 8
+
+
+def test_babeldoc_does_not_retry_provider_rate_limit(monkeypatch):
+    provider = ProviderInput(
+        base_url="http://127.0.0.1:11434/v1",
+        api_key="unit-test-key",
+        model="unit-test-model",
+    )
+    translator = BoundedOpenAITranslator(provider, "en", "zh-CN", RequestBudget(provider))
+    calls = 0
+
+    def complete(_messages, *, request_kind, json_mode=False):
+        nonlocal calls
+        calls += 1
+        raise ServiceError("PROVIDER_RATE_LIMITED", "The provider rate limited this request.", 429)
+
+    monkeypatch.setattr(translator.gateway, "complete", complete)
+    try:
+        with pytest.raises(ServiceError) as error:
+            translator._completion([{"role": "user", "content": "Translate this paragraph."}])
+    finally:
+        translator.gateway.close()
+
+    assert error.value.code == "PROVIDER_RATE_LIMITED"
+    assert calls == 1
+
+
 def test_model_request_gate_shares_rpm_across_gateway_instances(tmp_path):
     model = LocalOpenAIModel(delay_seconds=0.05)
     provider = ProviderInput(
@@ -2283,6 +2346,8 @@ def test_marker_contract_reaches_batch_and_repair_prompts(monkeypatch):
         assert "protected-content markers" in system
         assert "Never write the value a marker represents" in system
         assert DISTRIBUTIONAL_TERM_GUIDANCE in system
+        assert FORMULA_PROSE_GUIDANCE in system
+        assert "even if extraction splits the following noun" in system
     # The repair request names the literal copy to remove, and no
     # request lists the values behind the markers for copying.
     repair_request = json.loads(user_contents[1])
@@ -2389,6 +2454,139 @@ def test_single_paragraph_fallback_uses_the_same_bounded_repair(monkeypatch):
 
     assert request_kinds == ["paragraph_fallback", "marker_repair", "paragraph_repair"]
     assert translated == "数值分别为95%和30%。"
+
+
+def test_empty_paragraph_repair_retries_once_before_failing_closed(monkeypatch):
+    source = "The evidence remains uncertain and does not establish causality."
+    repair_calls = 0
+
+    def completion(_messages, *, json_mode=False):
+        nonlocal repair_calls
+        if not json_mode:
+            return ""
+        repair_calls += 1
+        translation = "证据仍不确定，且无法确立因果关系。" if repair_calls == 2 else ""
+        return json.dumps({"translation": translation}, ensure_ascii=False)
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    try:
+        translated = translator.do_translate(source)
+    finally:
+        translator.client.close()
+
+    assert repair_calls == 2
+    assert translated == "证据仍不确定，且无法确立因果关系。"
+
+
+def test_math_fragment_completes_a_split_terminal_universal_quantifier(monkeypatch):
+    source = "{v1} for every"
+
+    def completion(messages, *, json_mode=False):
+        assert json_mode is False
+        marker = re.search(r"⟪SVC[a-z]{12}⟫", messages[-1]["content"])
+        assert marker
+        return f"{marker.group()} 对"
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    translator._batch_row_labels[source] = "fallback_line"
+    try:
+        translated = translator.do_translate(source)
+    finally:
+        translator.client.close()
+
+    assert translated == "{v1} 对于每个"
+
+
+def test_batched_formula_placeholders_keep_short_fallback_prose_translatable(monkeypatch):
+    source = "{v1}<style id='2'>,</style>{v4}. If {v5}({v6}), n"
+    prompt = (
+        "Role block.\n\n## Structure Rules\nKeep row order.\n## Here is the input:\n\n"
+        + json.dumps([{"id": 7, "input": source, "layout_label": "fallback_line"}])
+    )
+
+    def completion(messages, *, json_mode=False):
+        assert json_mode is False
+        rows = _paragraph_input(messages[-1]["content"])[1]
+        assert len(rows) == 1
+        protected = rows[0]["input"]
+        assert re.search(r"⟪SVC[a-z]{12}⟫", protected)
+        translated = protected.replace("If ", "如果 ")
+        return json.dumps([{"id": 7, "output": translated}], ensure_ascii=False)
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    try:
+        result = translator.do_llm_translate(prompt, {"request_json_mode": True})
+    finally:
+        translator.client.close()
+
+    assert json.loads(result) == [
+        {"id": 7, "output": "{v1}<style id='2'>, </style>{v4}. 如果 {v5}({v6}), n"}
+    ]
+
+
+def test_one_han_character_completes_a_short_math_instruction():
+    source = "Let {v1}"
+    translation = "令 {v1}"
+
+    validate_paragraph(
+        source,
+        translation,
+        layout_label="fallback_line",
+        minimum_han_source="Let ",
+    )
+
+    assert required_han_count(source, layout_label="fallback_line") == 2
+
+
+def test_non_formula_fragment_does_not_infer_a_terminal_quantifier(monkeypatch):
+    source = "We have evidence for every"
+
+    def completion(_messages, *, json_mode=False):
+        assert json_mode is False
+        return "我们有证据"
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    translator._batch_row_labels[source] = "fallback_line"
+    try:
+        translated = translator.do_translate(source)
+    finally:
+        translator.client.close()
+
+    assert translated == "我们有证据"
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "{v1} for every",
+        "{v1}<style id='2'>,</style>{v4}. If {v5}({v6}), n",
+    ],
+)
+def test_formula_placeholders_in_fallback_prose_are_not_affiliation_markers(source):
+    row = classify_row(source, "fallback_line")
+
+    assert row.evidence is None
+    assert row.should_translate
+
+
+def test_author_name_with_formula_style_marker_is_still_retainable_in_fallback():
+    row = classify_row("John Smith{v1}", "fallback_line")
+
+    assert row.evidence == "marked_name"
+    assert not row.should_translate
+
+
+def test_math_only_fallback_rows_are_preserved_but_math_prose_is_translated():
+    formula = "δ ← min{g, (Aj − τ)/k, mina:ca>0 Ra/ca}"
+    prose = "If J < D(Ew), no sufficiently small alternative can exist."
+
+    formula_row = classify_row(formula, "fallback_line")
+    prose_row = classify_row(prose, "fallback_line")
+
+    assert formula_row.evidence == "no_prose"
+    assert not formula_row.should_translate
+    assert prose_row.evidence is None
+    assert prose_row.should_translate
 
 
 def test_structured_json_is_parsed_before_quoted_latex_and_rich_text_restore(monkeypatch):
@@ -2775,37 +2973,131 @@ def test_tracking_fails_when_a_readable_paragraph_is_missing_or_untranslated(tmp
     assert "failed_tracker_diagnostics" not in metrics
 
 
-def test_hanging_reference_continuation_is_local_to_its_source_block():
-    text = (
-        "2021. Measuring how different sampling methods change the estimated average across groups."
+def test_tracking_rejects_an_untranslated_formula_placeholder_fragment(tmp_path):
+    source = "t ht(xt)/nt for every"
+    structured_source = "{v1} for every"
+    work_dir = tmp_path / "tracking-math-fragment"
+    work_dir.mkdir()
+    record = {
+        "page": [
+            {
+                "paragraph": [
+                    {
+                        "pdf_unicode": source,
+                        "input": structured_source,
+                        "output": structured_source,
+                        "multi_paragraph_id": 115,
+                        "llm_translate_trackers": [],
+                    }
+                ]
+            }
+        ]
+    }
+    (work_dir / "translate_tracking.json").write_text(json.dumps(record), encoding="utf-8")
+
+    _metrics, _flags, error = inspect_translation_tracking(
+        work_dir, required=True, expected_pages=1
     )
-    author = (30, 40, 210, 50, "Alice Jones, Barry Clark, and Nora Smith.")
-    tail = (40, 51, 210, 85, text)
-    blocks = [(30, 10, 180, 20, "References"), author, tail, (30, 100, 210, 120, text)]
-    spans = [(3, 5)]
-    matched = _split_reference_blocks(blocks, 3, spans)
-    assert matched == {2}
-    assert _split_reference_blocks(blocks[1:], 3, spans) == set()
-    assert _split_reference_blocks(blocks[1:], 4, spans) == {1}
-    assert _split_reference_blocks(blocks, 5, spans) == set()
-    assert not _split_reference_blocks([author, (240, 51, 400, 85, text)], 4, spans)
-    assert not _split_reference_blocks(
-        [(*author[:4], "We evaluated several methods."), tail], 4, spans
-    )
-    run = _unchanged_english_run([b[4] for b in blocks], [text], reference_blocks=matched)
-    assert run[0] == 10 and run[2] == 3
+
+    assert error == "TRANSLATION_COVERAGE_FAILED"
 
 
-def test_reference_crossing_page_needs_adjacent_authors_and_publication_evidence():
-    text = (
-        "Clark. 2022. Model evaluation across domains. In Proceedings of the Research Conference."
+def test_tracking_does_not_complete_an_empty_math_translation(tmp_path):
+    source = "t ht(xt)/nt for every"
+    structured_source = "{v1} for every"
+    work_dir = tmp_path / "tracking-empty-math-fragment"
+    work_dir.mkdir()
+    record = {
+        "page": [
+            {
+                "paragraph": [
+                    {
+                        "pdf_unicode": source,
+                        "input": source,
+                        "output": "",
+                        "multi_paragraph_id": 115,
+                        "llm_translate_trackers": [
+                            {
+                                "input": structured_source,
+                                "output": "",
+                                "has_error": True,
+                                "error_message": "fallback to translate",
+                                "placeholder_full_match": True,
+                                "fallback_to_translate": True,
+                            }
+                        ],
+                    }
+                ]
+            }
+        ]
+    }
+    (work_dir / "translate_tracking.json").write_text(json.dumps(record), encoding="utf-8")
+
+    _metrics, _flags, error = inspect_translation_tracking(
+        work_dir, required=True, expected_pages=1
     )
-    blocks = [(40, 10, 210, 45, text)]
-    previous = "Helen Smith, Ravi Jones, and Barry"
-    assert _split_reference_blocks(blocks, 4, [(3, 5)], previous) == {0}
-    assert not _split_reference_blocks(blocks, 4, [(3, 5)], "We used the method by")
-    assert not _split_reference_blocks(blocks, 4, [(4, 5)], previous)
-    assert not _split_reference_blocks(blocks, 4, [(3, 5)])
+
+    assert error == "TRANSLATION_COVERAGE_FAILED"
+
+
+def test_tracking_does_not_flag_a_page_for_a_preserved_math_expression(tmp_path):
+    formula = "δ ← min{g, (Aj − τ)/k, mina:ca>0 Ra/ca}"
+    prose = "The proof follows from independence along every path."
+    work_dir = tmp_path / "tracking-math-only-row"
+    work_dir.mkdir()
+    record = {
+        "page": [
+            {
+                "paragraph": [
+                    {
+                        "pdf_unicode": formula,
+                        "input": formula,
+                        "output": formula,
+                        "llm_translate_trackers": [],
+                    },
+                    {
+                        "pdf_unicode": prose,
+                        "input": prose,
+                        "output": "证明来自沿每条路径的独立性。",
+                        "llm_translate_trackers": [],
+                    },
+                ]
+            }
+        ]
+    }
+    (work_dir / "translate_tracking.json").write_text(json.dumps(record), encoding="utf-8")
+
+    _metrics, flags, error = inspect_translation_tracking(work_dir, required=True, expected_pages=1)
+
+    assert error is None
+    assert "possible_untranslated_pages" not in flags
+
+
+def test_final_english_check_exempts_only_blocks_inside_reference_span():
+    prose = "This method does not establish causality under realistic data distributions."
+    author = "He, H., Liu, Y., Shen, Z., and Wang, Z."
+    reference = (
+        "Fundamental limits of statistical watermarking for LLMs with fixed and optimizable "
+        "common randomness, 2026. arXiv:2611.19305."
+    )
+    opening_page = [
+        (30, 0, 210, 18, prose),
+        (30, 20, 210, 32, "References"),
+        (30, 40, 210, 52, author),
+        (40, 54, 210, 80, reference),
+    ]
+    reference_blocks = _split_reference_blocks(opening_page, 9, [(9, 11)])
+    assert reference_blocks == {2, 3}
+    assert _split_reference_blocks(opening_page[1:], 10, [(9, 11)]) == {0, 1, 2}
+    assert _split_reference_blocks(opening_page, 11, [(9, 11)]) == set()
+
+    unchanged = _unchanged_english_run(
+        [block[4] for block in opening_page],
+        [prose, reference],
+        reference_blocks=reference_blocks,
+    )
+    assert unchanged[0] == 10
+    assert unchanged[2] == 0
 
 
 def test_tracking_retained_texts_feed_final_pdf_exemption(tmp_path):

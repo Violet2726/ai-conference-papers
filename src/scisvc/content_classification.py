@@ -225,6 +225,48 @@ _PROSE_MARKERS = frozenset(
     }
 )
 
+_MATH_PROSE_WORDS = frozenset(
+    {
+        "a",
+        "an",
+        "and",
+        "any",
+        "are",
+        "as",
+        "because",
+        "be",
+        "by",
+        "each",
+        "every",
+        "for",
+        "from",
+        "given",
+        "if",
+        "in",
+        "is",
+        "it",
+        "let",
+        "not",
+        "of",
+        "on",
+        "or",
+        "since",
+        "such",
+        "that",
+        "the",
+        "then",
+        "these",
+        "this",
+        "those",
+        "to",
+        "when",
+        "where",
+        "which",
+        "while",
+        "with",
+    }
+)
+
 
 # Row-shape predicates shared by routing, the coverage gate, and
 # glossary filtering. They live with the rest of classification so
@@ -365,7 +407,11 @@ def is_code_fragment(text: str) -> bool:
     plain = _CODE.sub(" ", source).strip()
     if has_inline_code and not plain:
         return True
-    if not plain or re.search(r"[!?。！？](?:\s|$)|\.(?:\s|$)", plain):
+    if not plain:
+        return False
+    if re.fullmatch(r"(?:end\s+(?:if|for|while)|else|break|continue)", plain, re.IGNORECASE):
+        return True
+    if re.search(r"[!?。！？](?:\s|$)|\.(?:\s|$)", plain):
         return False
     return bool(
         re.match(
@@ -497,6 +543,14 @@ def _is_author_affiliation_row(plain: str) -> bool:
     return multi_token == 1 and len(segments[0].split()) <= 4
 
 
+def _is_math_only_fragment(text: str) -> bool:
+    plain = re.sub(r"<[^>]*>|\{\s*[vf]\s*\d+\s*\}", " ", text)
+    if not re.search(r"[←=<>≤≥∈∑∏∫±×÷/^_]", plain) or re.search(r"[.!?;]", plain):
+        return False
+    words = re.findall(r"[A-Za-z]{2,}", plain)
+    return len(words) <= 8 and not any(word.casefold() in _MATH_PROSE_WORDS for word in words)
+
+
 def _retention_evidence(text: str, layout_label: str = "") -> str | None:
     """Positive evidence that a row may legitimately stay in the source language.
 
@@ -515,6 +569,8 @@ def _retention_evidence(text: str, layout_label: str = "") -> str | None:
         return "code"
     if _is_figure_annotation(text):
         return "annotation"
+    if _is_math_only_fragment(text):
+        return "no_prose"
     if not has_readable_prose(text) and not is_uppercase_heading(text):
         return "no_prose"
     if _is_venue_line(text):
@@ -528,6 +584,19 @@ def _retention_evidence(text: str, layout_label: str = "") -> str | None:
     affiliation_markers = len(re.findall(r"\{v\d+\}", plain)) + sum(
         char in "∗*†‡§¶" for char in plain
     )
+    if layout_label == "fallback_line" and affiliation_markers:
+        # In fallback lines BabelDOC uses the same {vN} spelling for
+        # formulas and affiliation superscripts. Only treat it as an
+        # author marker when the surrounding words have an author-line
+        # shape; otherwise the coverage gate and translator disagree on
+        # short formula-adjacent prose such as "If J < D(Ew), n".
+        prose_connectors = re.search(
+            r"\b(?:if|for|where|when|while|given|suppose|assume|let|every|each|any|all)\b",
+            plain,
+            re.IGNORECASE,
+        )
+        if prose_connectors or not is_author_line(text, allow_single=True):
+            return None
     plain = re.sub(r"\{[vf]\d+\}", " ", plain)
     has_email = "@" in plain
     plain = _EMAIL_LIKE.sub(" ", plain)
@@ -1264,6 +1333,15 @@ def _should_translate(source: str, layout_label: str = "", evidence=_UNSET) -> b
         # not outrank a heading reading: "3 Model Architecture" and
         # all-caps section headings remain required below.
         return False
+    if (
+        layout_label == "fallback_line"
+        and evidence is None
+        and re.search(r"\{\s*v\s*\d+\s*\}", source)
+    ):
+        # Formula-only fallback lines were already screened as no_prose;
+        # an ambiguous placeholder alongside readable prose is prose even
+        # when the formula leaves only one English word such as "If".
+        return True
     if layout_label in TITLE_LABELS:
         return True
     if is_uppercase_heading(source):

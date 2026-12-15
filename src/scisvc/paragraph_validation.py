@@ -79,6 +79,14 @@ def validate_paragraph(
         source if minimum_han_source is None else minimum_han_source,
         layout_label=layout_label,
     )
+    if layout_label == "fallback_line" and re.search(r"\{\s*v\s*\d+\s*\}", source):
+        visible_prose = re.sub(r"<[^>]*>|\{\s*v\s*\d+\s*\}", " ", source)
+        if len(re.findall(r"[A-Za-z]", visible_prose)) <= 4:
+            # A complete mathematical instruction can be one Chinese
+            # character ("Let {v1}" -> "令 {v1}"). The Han threshold
+            # is normally computed from the prose-only slice, where the
+            # formula marker that identifies this case was removed.
+            minimum_han = min(minimum_han, 1)
     plain_source, _ = protect(source, secrets.token_hex(8))
     plain_source = MARKER_PATTERN.sub(" ", plain_source)
     # Rows with no Han requirement (identifier-only headings, citation

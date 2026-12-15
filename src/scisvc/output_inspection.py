@@ -27,14 +27,10 @@ from scisvc.babeldoc_adapter import (
     _title_fragment_context,
 )
 from scisvc.content_classification import (
-    _is_author_list,
-    _is_author_list_fragment,
-    _is_bibliographic_reference,
     _retention_evidence,
     bibliography_region,
     classify_row,
     is_bibliography_heading,
-    plain_text,
 )
 from scisvc.errors import ServiceError
 from scisvc.glossary import normalize_term_text
@@ -759,53 +755,25 @@ def _label_windows(block: str, minimum_words: int) -> set[tuple[str, ...]]:
 
 
 def _split_reference_blocks(
-    blocks: list[tuple], page: int, spans: list[tuple[int, int | None]], previous_tail: str = ""
+    blocks: list[tuple], page: int, spans: list[tuple[int, int | None]]
 ) -> set[int]:
-    """Identify reference continuations separated from their author line.
-
-    Within a bibliography, reconstruct only contiguous fragments of a
-    citation. On the opening page start after the heading. At a page
-    break the author/year prefix must itself straddle the break.
-    """
-    starts = [start for start, end in spans if start <= page and (end is None or page < end)]
-    if not starts:
+    """Mark source blocks inside the bibliography for final-PDF checking."""
+    active = [(start, end) for start, end in spans if start <= page and (end is None or page < end)]
+    if not active:
         return set()
-    inside = starts[-1] < page
+    start, _end = active[-1]
+    if start < page:
+        # A page strictly inside a full-document span has no section boundary;
+        # its English reference entries are retained by policy.
+        return set(range(len(blocks)))
+
     result = set()
+    inside = False
     for i, block in enumerate(blocks):
         if not inside:
             inside = any(is_bibliography_heading(line) for line in block[4].splitlines())
             continue
-        if i == 0 and not previous_tail:
-            continue
-        first_text = previous_tail
-        hanging = False
-        if i:
-            first = blocks[i - 1]
-            first_text = first[4]
-            height = (first[3] - first[1]) / max(1, len(first_text.strip().splitlines()))
-            indent = block[0] - first[0]
-            if not (
-                -height / 2 <= block[1] - first[3] <= height / 2
-                and abs(indent) <= 2 * height
-                and block[0] < first[2]
-            ):
-                continue
-            hanging = indent > height / 2
-        prefix = re.sub(r"(?<=[a-z])- (?=[a-z])", "", plain_text(first_text + " " + block[4]))
-        if hanging and _is_author_list_fragment(prefix):
-            result.add(i)
-            continue
-        match = re.match(r"^(.{3,700}?)\.\s+(?:18|19|20)\d{2}[a-z]?\.\s+", prefix)
-        if not match:
-            continue
-        split_prefix = match.end() > len(plain_text(first_text)) + 1
-        if not split_prefix and (not i or first_text.rstrip().endswith(".")):
-            continue
-        if _is_bibliographic_reference(prefix) or (
-            hanging and split_prefix and _is_author_list(match[1])
-        ):
-            result.add(i)
+        result.add(i)
     return result
 
 

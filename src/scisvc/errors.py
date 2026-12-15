@@ -129,7 +129,12 @@ def classify_provider_error(exc: Exception) -> ServiceError:
                 "PROVIDER_REQUEST_REJECTED", "The provider rejected the request or model.", 422
             )
         if isinstance(current, openai.APIStatusError):
-            return ServiceError("PROVIDER_ERROR", "The provider returned an error response.", 502)
+            return ServiceError(
+                "PROVIDER_ERROR",
+                "The provider returned an error response.",
+                502,
+                details={"provider_status_code": int(current.status_code)},
+            )
         current = current.__cause__ or current.__context__
     return ServiceError("PROVIDER_ERROR", "The provider request failed.", 502)
 

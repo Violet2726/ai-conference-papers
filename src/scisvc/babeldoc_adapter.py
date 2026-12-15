@@ -34,6 +34,7 @@ from scisvc.providers import ModelGateway, RequestBudget
 from scisvc.translation_quality import (
     _DOTTED_LEADERS,
     DISTRIBUTIONAL_TERM_GUIDANCE,
+    FORMULA_PROSE_GUIDANCE,
     MARKER_CONTRACT,
     TITLE_COMPLETENESS_GUIDANCE,
     _has_han,
@@ -68,7 +69,7 @@ ACADEMIC_TRANSLATION_PROMPT = (
     "Do not add enumeration numbers, identifiers, or values that are not in "
     "the source, and do not complete a fragment from memory. "
     "Do not add labels such as 'Translation:' or 'Simplified Chinese translation'. "
-    "Return only translated content. " + DISTRIBUTIONAL_TERM_GUIDANCE
+    "Return only translated content. " + DISTRIBUTIONAL_TERM_GUIDANCE + " " + FORMULA_PROSE_GUIDANCE
 )
 _INPUT_ROWS_DELIMITER = "## Here is the input:"
 _ORDINARY_TEXT_DELIMITER = "Now translate the following text:"
@@ -153,6 +154,8 @@ def _system_with_paper_boundary(system: str, *, markers: bool = False) -> str:
         parts.append(_PAPER_DATA_BOUNDARY)
     if "distinguish statistical distributions" not in system.casefold():
         parts.append(DISTRIBUTIONAL_TERM_GUIDANCE)
+    if "when a row mixes mathematical notation" not in system.casefold():
+        parts.append(FORMULA_PROSE_GUIDANCE)
     parts.append(system)
     if markers:
         parts.append(_MARKER_CONTRACT)
@@ -176,6 +179,34 @@ def _terminal_formula_prose_source(source: str) -> str | None:
     prefix = source[: markers[0].start()]
     prefix = re.sub(r"<[^>]*>", " ", _FORMULA_PLACEHOLDER.sub(" ", prefix))
     return prefix if re.search(r"[A-Za-z]{2,}", prefix) else None
+
+
+def _complete_terminal_math_quantifier(source: str, translated: str) -> str:
+    if not translated.strip():
+        return translated
+    contains_formula_placeholder = bool(_FORMULA_PLACEHOLDER.search(source))
+    visible_source = re.sub(r"<[^>]*>|\{\s*v\s*\d+\s*\}", " ", source)
+    match = re.search(r"\bfor\s+(every|each|any|all)\s*$", visible_source, re.IGNORECASE)
+    if not match:
+        return translated
+    has_math_notation = bool(re.search(r"[_^=∑∏λρ∈≤≥∫/]", visible_source[: match.start()]))
+    if not (contains_formula_placeholder or has_math_notation):
+        return translated
+    if re.search(r"(?:对(?:于)?\s*)?(?:每个|每一|所有|任意)\s*$", translated):
+        return translated
+
+    replacement = {
+        "every": "对于每个",
+        "each": "对于每个",
+        "any": "对于任意",
+        "all": "对所有",
+    }[match.group(1).casefold()]
+    incomplete_tail = re.compile(
+        r"(?:对(?:于)?\s*)?(?:for\s+)?(?:every|each|any|all)\s*$|(?:对|对于|为)\s*$",
+        re.IGNORECASE,
+    )
+    translated = incomplete_tail.sub("", translated).rstrip()
+    return f"{translated} {replacement}".strip()
 
 
 _SENTENCE_BOUNDARY = re.compile(r"(?<=[.!?])\s+(?=[A-Z⟪\"“'(])")
@@ -932,9 +963,19 @@ class BoundedOpenAITranslator(OpenAITranslator):
     def _completion(
         self, messages, *, json_mode: bool = False, request_kind: str = "paragraph_batch"
     ):
-        output, usage = self.gateway.complete(
-            messages, request_kind=request_kind, json_mode=json_mode
-        )
+        try:
+            output, usage = self.gateway.complete(
+                messages, request_kind=request_kind, json_mode=json_mode
+            )
+        except ServiceError as error:
+            status_code = (error.details or {}).get("provider_status_code")
+            if error.code != "PROVIDER_ERROR" or not (
+                isinstance(status_code, int) and 500 <= status_code < 600
+            ):
+                raise
+            output, usage = self.gateway.complete(
+                messages, request_kind=request_kind, json_mode=json_mode
+            )
         if usage.total_tokens:
             self.token_count.inc(usage.total_tokens)
         if usage.prompt_tokens:
@@ -976,7 +1017,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
         cached = self._cached_row_translation(text, label)
         if cached is not None:
             return cached
-        protected, markers = protect(text, secrets.token_hex(8))
+        protected, markers = self._protect_engine_input(text)
         candidate = self._completion(self.prompt(protected), request_kind="paragraph_fallback")
         translated = self._restore_and_validate_paragraph(
             text, protected, candidate, markers, layout_label=label
@@ -1032,7 +1073,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
                 raise
             translated = ""
 
-        translated = translated.strip()
+        translated = _complete_terminal_math_quantifier(source, translated.strip())
         validation_details: dict[str, object] | None = None
         if translated:
             try:
@@ -1063,7 +1104,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
                 translated, _repaired_candidate = self._restore_model_text(
                     repaired, protected_source, markers
                 )
-                translated = translated.strip()
+                translated = _complete_terminal_math_quantifier(source, translated.strip())
                 validate_paragraph(
                     source,
                     translated,
@@ -1219,7 +1260,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
             ):
                 translated += " "
             translated += piece_translation
-        translated = translated.strip()
+        translated = _complete_terminal_math_quantifier(source, translated.strip())
         try:
             validate_paragraph(
                 source,
@@ -1462,24 +1503,37 @@ class BoundedOpenAITranslator(OpenAITranslator):
             "expected_markers": list(expected_markers),
             "duplicated_literals": duplicated,
         }
-        response = self._completion(
-            [
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": json.dumps(request, ensure_ascii=False)},
-            ],
-            json_mode=True,
-            request_kind="paragraph_repair",
-        )
-        parsed = _json_value(response)
-        if (
-            not isinstance(parsed, dict)
-            or set(parsed) != {"translation"}
-            or not isinstance(parsed["translation"], str)
-        ):
-            raise ServiceError(
-                "MODEL_OUTPUT_INVALID", "The paragraph repair returned the wrong structure.", 422
+        messages = [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": json.dumps(request, ensure_ascii=False)},
+        ]
+
+        def complete_repair() -> str:
+            response = self._completion(messages, json_mode=True, request_kind="paragraph_repair")
+            parsed = _json_value(response)
+            if (
+                not isinstance(parsed, dict)
+                or set(parsed) != {"translation"}
+                or not isinstance(parsed["translation"], str)
+            ):
+                raise ServiceError(
+                    "MODEL_OUTPUT_INVALID",
+                    "The paragraph repair returned the wrong structure.",
+                    422,
+                )
+            return parsed["translation"]
+
+        translated = complete_repair()
+        if not translated.strip():
+            self._record_repair_diagnostic(
+                {
+                    "stage": "paragraph_repair_empty_retry",
+                    "source_characters": len(source_request),
+                    "marker_count": len(expected_markers),
+                }
             )
-        return parsed["translation"]
+            translated = complete_repair()
+        return translated
 
     def _translate_title_context(
         self,

@@ -46,6 +46,15 @@ TITLE_COMPLETENESS_GUIDANCE = (
     "task, and method qualifiers; do not omit them to make the title more concise."
 )
 
+FORMULA_PROSE_GUIDANCE = (
+    "When a row mixes mathematical notation with ordinary prose, preserve the "
+    "notation and translate every ordinary word on both sides. Keep complete "
+    "mathematical qualifiers such as 'for every', 'for each', 'for any', or "
+    "'for all' in Chinese even if extraction splits the following noun into "
+    "another layout fragment; never translate only the preposition or echo the "
+    "qualifier in English."
+)
+
 _FORMULA = re.compile(
     r"\$\$[\s\S]*?\$\$|\\\[[\s\S]*?\\\]|\\\([\s\S]*?\\\)|"
     r"\\begin\{(?:equation|align|gather|multline|split|cases|array)\*?\}[\s\S]*?"

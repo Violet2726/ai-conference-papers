@@ -678,7 +678,6 @@ async def run(payload: dict) -> int:
     source_text_by_page: list[str] = []
     source_text_blocks_by_page: list[list[str]] = []
     reference_blocks_by_page: list[set[int]] = []
-    previous_tail = ""
     source_page_widths: list[float] = []
     with pymupdf.open(source_path) as original:
         for index in source_page_indexes:
@@ -687,9 +686,8 @@ async def run(payload: dict) -> int:
             blocks = source_page.get_text("blocks")
             source_text_blocks_by_page.append([str(block[4]) for block in blocks])
             reference_blocks_by_page.append(
-                _split_reference_blocks(blocks, index + 1, bibliography_spans, previous_tail)
+                _split_reference_blocks(blocks, index + 1, bibliography_spans)
             )
-            previous_tail = blocks[-1][4] if blocks else ""
             source_page_widths.append(source_page.rect.width)
 
     tracking_metrics: dict[str, object] = {}
