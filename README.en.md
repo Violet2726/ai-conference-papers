@@ -5,6 +5,10 @@
 
 [中文](README.md) | English
 
+**[Open the website](https://ai-conference-papers-web.vercel.app/)** (no account needed) · **[Quickstart](docs/quickstart.en.md)**: pick a route by goal — use the website, run the frontend locally, add the BYOK translation service, or search with the Python SDK from an agent.
+
+One corpus, two entrances: 97,155 top-conference papers, searched by people on the web and by agents in code.
+
 ## Project branches
 
 The default `main` branch is the sole authority for paper metadata, harvesting, validation, releases, the schema and the Python SDK. The two independent product branches are:

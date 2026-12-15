@@ -5,6 +5,10 @@
 
 中文 | [English](README.en.md)
 
+**[打开网站](https://ai-conference-papers-web.vercel.app/)**（无需注册）· **[快速开始](docs/quickstart.md)**：按目的选路线——直接用网站、本地跑前端、加 BYOK 翻译服务、或用 Python SDK 让 Agent 检索。
+
+同一份语料，两个入口：97,155 篇顶会论文，人用网页查，Agent 用代码查。
+
 ## 项目分支
 
 仓库默认分支 `main` 是论文数据、采集校验、发布、Schema 与 Python SDK 的唯一权威来源。正式产品由两个独立分支组成：
