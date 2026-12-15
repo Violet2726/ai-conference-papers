@@ -97,9 +97,10 @@ _CODE = re.compile(r"`[^`\n]+`|<code\b[^>]*>[\s\S]*?</code\s*>", re.IGNORECASE)
 # the same way, repeatedly, while each continuation still carries a
 # slug separator; otherwise the visible slug words make the row
 # impossible: echoing them fails the language gate and translating
-# them breaks the identifier gate.
+# them breaks the identifier gate. CJK sentence punctuation terminates a
+# URL too; otherwise a restored link followed by `。` looks like a changed URL.
 _URL = re.compile(
-    r"(?:https?://|doi:\s*10\.)[^\s<>\]\[(){}]+"
+    r"(?:https?://|doi:\s*10\.)[^\s<>\]\[(){}\u3001\u3002\uff0c\uff0e\uff1b\uff1a\uff01\uff1f\u2026]+"
     r"(?:(?<=[/.-])\s(?:[a-z0-9][\w.-]*[-./][\w./?=&%-]*"
     r"|[a-z0-9][\w.-]*(?=<|$|[).,;:])))*",
     re.IGNORECASE,
@@ -141,6 +142,13 @@ _NUMBER = re.compile(
     r"(?<![A-Za-z0-9_])(?<!\d\.)[-+−]?"
     r"(?:\d+(?:\.\d+){2,}|\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+\.\d+|(?<!\.\.)\.\d+|\d+)"
     r"(?:[eE][-+−]?\d+)?(?:%|‰)?(?![0-9_])"
+)
+# Fractions and their named approximation guarantees (for example,
+# `1/3-MMS`) are single protected values, not separate number and acronym
+# markers. Splitting them made real abstracts more fragile to translate.
+_FRACTION = re.compile(
+    r"(?<![A-Za-z0-9_])[-+−]?\d+(?:\.\d+)?/\d+(?:\.\d+)?"
+    r"(?:-[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*)?(?![A-Za-z0-9_])"
 )
 _UNIT = re.compile(
     r"(?<![A-Za-z_])(?:°[CF]|μs|ns|ms|s|min|h|Hz|kHz|MHz|GHz|Pa|kPa|MPa|eV|keV|MeV|GeV|"
@@ -375,6 +383,7 @@ def _protected_spans(text: str) -> list[tuple[int, int]]:
             _EMAIL,
             _SPLIT_IDENTIFIER,
             _IDENTIFIER_WITH_DIGIT,
+            _FRACTION,
             _NUMBER,
             _UNIT,
             _DOTTED_LEADERS,

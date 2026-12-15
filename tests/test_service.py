@@ -139,6 +139,14 @@ def test_formula_number_identifier_and_citation_markers_restore_exactly():
     assert restore(protected, markers) == source
 
 
+def test_fractional_guarantees_and_their_acronyms_share_one_marker():
+    source = "The 1/3-MMS guarantee extends to 1/2-APS."
+    protected, markers = protect(source, "a1b2c3")
+
+    assert list(markers.values()) == ["1/3-MMS", "1/2-APS"]
+    assert restore(protected, markers) == source
+
+
 def test_local_reference_model_preserves_publication_and_license_footers():
     papers = reference_papers()
     model = LocalOpenAIModel(reference_papers=papers)
@@ -4160,6 +4168,18 @@ def test_space_split_urls_are_protected_whole():
     protected, markers = protect(prose, "seed1234")
     assert "and the following discussion" in protected
     assert restore(protected, markers) == prose
+
+
+def test_url_protection_and_validation_leave_chinese_sentence_punctuation_outside():
+    source = "Our code is at https://bitbucket.org/jkdeng/2sudf/."
+    translated = "代码见 https://bitbucket.org/jkdeng/2sudf/.。"
+    _validate_preserved_numbers(source, translated)
+
+    cjk_source = "代码地址：https://bitbucket.org/jkdeng/2sudf/。"
+    protected, markers = protect(cjk_source, "seed1234")
+    assert "。" in protected
+    assert "https://bitbucket.org/jkdeng/2sudf/" in markers.values()
+    assert restore(protected, markers) == cjk_source
 
 
 def test_email_addresses_are_protected_markers():
