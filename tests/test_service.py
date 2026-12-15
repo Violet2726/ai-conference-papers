@@ -59,6 +59,7 @@ from scisvc.models import PaperSource, ProviderInput, TranslationRequest, Upload
 from scisvc.output_inspection import (
     _page_text_searchable,
     _restore_babeldoc_placeholders,
+    _split_reference_blocks,
     _unchanged_english_run,
     inspect_translation_tracking,
 )
@@ -2740,6 +2741,39 @@ def test_tracking_fails_when_a_readable_paragraph_is_missing_or_untranslated(tmp
     # source or translation text excerpts.
     assert not any("excerpt" in key for key in metrics)
     assert "failed_tracker_diagnostics" not in metrics
+
+
+def test_hanging_reference_continuation_is_local_to_its_source_block():
+    text = (
+        "2021. Measuring how different sampling methods change the estimated average across groups."
+    )
+    author = (30, 40, 210, 50, "Alice Jones, Barry Clark, and Nora Smith.")
+    tail = (40, 51, 210, 85, text)
+    blocks = [(30, 10, 180, 20, "References"), author, tail, (30, 100, 210, 120, text)]
+    spans = [(3, 5)]
+    matched = _split_reference_blocks(blocks, 3, spans)
+    assert matched == {2}
+    assert _split_reference_blocks(blocks[1:], 3, spans) == set()
+    assert _split_reference_blocks(blocks[1:], 4, spans) == {1}
+    assert _split_reference_blocks(blocks, 5, spans) == set()
+    assert not _split_reference_blocks([author, (240, 51, 400, 85, text)], 4, spans)
+    assert not _split_reference_blocks(
+        [(*author[:4], "We evaluated several methods."), tail], 4, spans
+    )
+    run = _unchanged_english_run([b[4] for b in blocks], [text], reference_blocks=matched)
+    assert run[0] == 10 and run[2] == 3
+
+
+def test_reference_crossing_page_needs_adjacent_authors_and_publication_evidence():
+    text = (
+        "Clark. 2022. Model evaluation across domains. In Proceedings of the Research Conference."
+    )
+    blocks = [(40, 10, 210, 45, text)]
+    previous = "Helen Smith, Ravi Jones, and Barry"
+    assert _split_reference_blocks(blocks, 4, [(3, 5)], previous) == {0}
+    assert not _split_reference_blocks(blocks, 4, [(3, 5)], "We used the method by")
+    assert not _split_reference_blocks(blocks, 4, [(4, 5)], previous)
+    assert not _split_reference_blocks(blocks, 4, [(3, 5)])
 
 
 def test_tracking_retained_texts_feed_final_pdf_exemption(tmp_path):

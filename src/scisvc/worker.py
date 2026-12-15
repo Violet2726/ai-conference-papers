@@ -26,6 +26,7 @@ from scisvc.models import ProviderInput
 from scisvc.output_inspection import (
     _embedded_cjk_fonts,
     _page_text_searchable,
+    _split_reference_blocks,
     _token_coverage,
     _unchanged_english_run,
     han_sequence,
@@ -676,14 +677,19 @@ async def run(payload: dict) -> int:
 
     source_text_by_page: list[str] = []
     source_text_blocks_by_page: list[list[str]] = []
+    reference_blocks_by_page: list[set[int]] = []
+    previous_tail = ""
     source_page_widths: list[float] = []
     with pymupdf.open(source_path) as original:
         for index in source_page_indexes:
             source_page = original[index]
             source_text_by_page.append(source_page.get_text("text"))
-            source_text_blocks_by_page.append(
-                [str(block[4]) for block in source_page.get_text("blocks")]
+            blocks = source_page.get_text("blocks")
+            source_text_blocks_by_page.append([str(block[4]) for block in blocks])
+            reference_blocks_by_page.append(
+                _split_reference_blocks(blocks, index + 1, bibliography_spans, previous_tail)
             )
+            previous_tail = blocks[-1][4] if blocks else ""
             source_page_widths.append(source_page.rect.width)
 
     tracking_metrics: dict[str, object] = {}
@@ -778,6 +784,7 @@ async def run(payload: dict) -> int:
                 source_text_blocks_by_page[local_index],
                 output_blocks,
                 retained_texts=tracking_retained_texts.get(local_index + 1, ()),
+                reference_blocks=reference_blocks_by_page[local_index],
             )
             if unchanged_words:
                 untranslated_english_runs.append(
