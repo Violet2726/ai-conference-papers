@@ -34,6 +34,18 @@ MARKER_CONTRACT = (
     "represents: in this output the marker is its only representation."
 )
 
+DISTRIBUTIONAL_TERM_GUIDANCE = (
+    "Distinguish statistical distributions from distributed computing. When "
+    "'distributional' describes a probability, policy, logit, or reward distribution, "
+    "express that distribution explicitly in Simplified Chinese; do not imply that "
+    "the work is distributed across machines."
+)
+
+TITLE_COMPLETENESS_GUIDANCE = (
+    "Translate every part of a title. Preserve its scope, granularity, comparison, "
+    "task, and method qualifiers; do not omit them to make the title more concise."
+)
+
 _FORMULA = re.compile(
     r"\$\$[\s\S]*?\$\$|\\\[[\s\S]*?\\\]|\\\([\s\S]*?\\\)|"
     r"\\begin\{(?:equation|align|gather|multline|split|cases|array)\*?\}[\s\S]*?"

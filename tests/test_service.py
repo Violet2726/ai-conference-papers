@@ -79,6 +79,8 @@ from scisvc.providers import (
 )
 from scisvc.security import validate_download_url, validate_provider_url
 from scisvc.translation_quality import (
+    DISTRIBUTIONAL_TERM_GUIDANCE,
+    TITLE_COMPLETENESS_GUIDANCE,
     _han_count,
     _is_refusal,
     _validate_preserved_numbers,
@@ -2090,6 +2092,8 @@ def test_title_abstract_prompt_states_marker_contract_and_repairs_value_duplicat
     assert abstract == "该方法将误差降低了 17.5%。"
     assert [kind for kind, _ in calls] == ["title_abstract", "title_abstract_repair"]
     assert "protected-content markers" in calls[0][1][0]["content"]
+    assert DISTRIBUTIONAL_TERM_GUIDANCE in calls[0][1][0]["content"]
+    assert TITLE_COMPLETENESS_GUIDANCE in calls[0][1][0]["content"]
 
 
 def test_source_echo_detector_rejects_chinese_prefix_plus_unchanged_academic_text():
@@ -2278,6 +2282,7 @@ def test_marker_contract_reaches_batch_and_repair_prompts(monkeypatch):
     for system in systems:
         assert "protected-content markers" in system
         assert "Never write the value a marker represents" in system
+        assert DISTRIBUTIONAL_TERM_GUIDANCE in system
     # The repair request names the literal copy to remove, and no
     # request lists the values behind the markers for copying.
     repair_request = json.loads(user_contents[1])
