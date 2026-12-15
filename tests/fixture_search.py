@@ -8,6 +8,7 @@ def check_initial_query(browser, url):
         route_fixture(context)
         page = context.new_page()
         page.goto(url)
+        page.wait_for_function("() => typeof window.manifest !== \"undefined\" && !window.manifestLoading")
         expect(page.locator("#start-load")).to_be_enabled()
         page.locator("#top-search").fill("multi-agent debate")
         if entry == "load-button":
@@ -43,6 +44,7 @@ def check_initial_query(browser, url):
         route_fixture(context)
         page = context.new_page()
         page.goto(url)
+        page.wait_for_function("() => typeof window.manifest !== \"undefined\" && !window.manifestLoading")
         expect(page.locator("#start-load")).to_be_enabled()
         act(page)
         page.wait_for_function(
