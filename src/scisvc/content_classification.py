@@ -33,6 +33,7 @@ from dataclasses import dataclass
 from scisvc.translation_quality import (
     _CODE,
     _FUNCTION_WORDS,
+    is_uppercase_heading,
     protect,
     strip_urls,
 )
@@ -47,6 +48,24 @@ from scisvc.translation_quality import (
 )
 
 TITLE_LABELS = {"title"}
+_CITED_METHOD_TABLE_LABEL = re.compile(
+    r"\+\s*(?:"
+    r"[A-Z][a-z0-9]+(?:[A-Z][A-Za-z0-9]*|[-+][A-Za-z0-9]+)+"
+    r"|[A-Z]{2,}[A-Za-z0-9]*(?:[-+][A-Za-z0-9]+)*"
+    r"|[A-Z][A-Z0-9]{1,}"
+    r")\s*\(\s*[A-Z][A-Za-z'’.-]*"
+    r"(?:\s+(?:et\s+al\.?|and\s+[A-Z][A-Za-z'’.-]*))?"
+    r",\s*(?:19|20)\d{2}[a-z]?\s*\)\s*"
+)
+_PROCEEDINGS_MASTHEAD = re.compile(
+    r"^Proceedings of the\s*(?:\d{1,3}(?:st|nd|rd|th)?\s+)?"
+    r"(?:[\w&'’.-]+\s+){0,10}(?:Annual\s+Meeting|Conference|Workshop|Symposium)\b"
+    r"(?=.*\bvolume\s+\d+\b)"
+    r"(?=.*\bpages?\s+\d+\s*[–-]\s*\d+\b)"
+    r"(?=.*\b(?:19|20)\d{2}\b)"
+    r".*$",
+    re.IGNORECASE | re.DOTALL,
+)
 
 
 def plain_text(text: str) -> str:
@@ -102,6 +121,11 @@ def _is_venue_line(text: str) -> bool:
         )
         and re.search(r"\b(?:19|20)\d{2}\b", plain)
     )
+
+
+def _is_proceedings_masthead(text: str) -> bool:
+    """A long formal proceedings header, not body prose to translate."""
+    return bool(_PROCEEDINGS_MASTHEAD.fullmatch(plain_text(text)))
 
 
 def _is_figure_annotation(text: str) -> bool:
@@ -265,6 +289,10 @@ _MATH_PROSE_WORDS = frozenset(
         "while",
         "with",
     }
+)
+_FORMULA_PROSE_CONNECTORS = re.compile(
+    r"\b(?:if|for|where|when|while|given|suppose|assume|let|every|each|any|all)\b",
+    re.IGNORECASE,
 )
 
 
@@ -430,18 +458,6 @@ def is_code_fragment(text: str) -> bool:
     )
 
 
-def is_uppercase_heading(text: str) -> bool:
-    plain = re.sub(r"<[^>]*>", " ", text)
-    plain = re.sub(r"^\s*(?:[A-Z]\.)?\d+(?:\.\d+)*[.)]?\s*", "", plain).strip()
-    words = re.findall(r"[A-Za-z]{2,}", plain)
-    return bool(
-        len(words) >= 2
-        and all(word.isupper() for word in words)
-        and any(len(word) >= 4 for word in words)
-        and not re.search(r"\d", plain)
-    )
-
-
 _PSEUDOCODE_LABEL = re.compile(r"(?<![A-Za-z])(?:Require|Input|Output|Ensure|Return):")
 _PSEUDOCODE_CONTROL = (
     re.compile(r"\bwhile\b[^.]{0,60}\bdo\b"),
@@ -569,12 +585,20 @@ def _retention_evidence(text: str, layout_label: str = "") -> str | None:
         return "code"
     if _is_figure_annotation(text):
         return "annotation"
+    if layout_label == "fallback_line" and _CITED_METHOD_TABLE_LABEL.fullmatch(plain_text(text)):
+        # Results-table method labels such as `+ Freq-Exponential
+        # (Gu et al., 2020)` have no translatable sentence. BabelDOC
+        # extracts these cells as fallback lines; sending them to the
+        # model produced empty output and failed whole-paper coverage.
+        return "no_prose"
     if _is_math_only_fragment(text):
         return "no_prose"
     if not has_readable_prose(text) and not is_uppercase_heading(text):
         return "no_prose"
     if _is_venue_line(text):
         return "venue"
+    if _is_proceedings_masthead(text):
+        return "proceedings_masthead"
     if _is_legal_notice(text):
         # Copyright and license blocks are publication metadata, like
         # references; they may stay in the source language.
@@ -584,18 +608,17 @@ def _retention_evidence(text: str, layout_label: str = "") -> str | None:
     affiliation_markers = len(re.findall(r"\{v\d+\}", plain)) + sum(
         char in "∗*†‡§¶" for char in plain
     )
-    if layout_label == "fallback_line" and affiliation_markers:
-        # In fallback lines BabelDOC uses the same {vN} spelling for
-        # formulas and affiliation superscripts. Only treat it as an
-        # author marker when the surrounding words have an author-line
-        # shape; otherwise the coverage gate and translator disagree on
-        # short formula-adjacent prose such as "If J < D(Ew), n".
-        prose_connectors = re.search(
-            r"\b(?:if|for|where|when|while|given|suppose|assume|let|every|each|any|all)\b",
-            plain,
-            re.IGNORECASE,
-        )
-        if prose_connectors or not is_author_line(text, allow_single=True):
+    if affiliation_markers:
+        # BabelDOC uses the same {vN} spelling for formula placeholders
+        # and affiliation superscripts in every layout. Only treat them
+        # as author markers when the surrounding words have an author-
+        # line shape; otherwise classification of the protected input
+        # disagrees with the PDF's formula-restored text (for example,
+        # "where {v1}and {v2}." versus "where i ∈ D and j ∈ N \\ D.").
+        prose_connectors = _FORMULA_PROSE_CONNECTORS.search(plain)
+        if prose_connectors or (
+            layout_label == "fallback_line" and not is_author_line(text, allow_single=True)
+        ):
             return None
     plain = re.sub(r"\{[vf]\d+\}", " ", plain)
     has_email = "@" in plain
@@ -690,7 +713,9 @@ def _retention_evidence(text: str, layout_label: str = "") -> str | None:
     return None
 
 
-_PRESERVE_EVIDENCE = frozenset({"reference", "code", "no_prose", "annotation"})
+_PRESERVE_EVIDENCE = frozenset(
+    {"reference", "code", "no_prose", "annotation", "proceedings_masthead"}
+)
 _UNSET = object()  # evidence=None is a real classification, not "not computed"
 
 
@@ -1334,13 +1359,13 @@ def _should_translate(source: str, layout_label: str = "", evidence=_UNSET) -> b
         # all-caps section headings remain required below.
         return False
     if (
-        layout_label == "fallback_line"
-        and evidence is None
+        evidence is None
         and re.search(r"\{\s*v\s*\d+\s*\}", source)
+        and _FORMULA_PROSE_CONNECTORS.search(plain_text(source))
     ):
-        # Formula-only fallback lines were already screened as no_prose;
-        # an ambiguous placeholder alongside readable prose is prose even
-        # when the formula leaves only one English word such as "If".
+        # Formula-only rows were already screened as no_prose. An
+        # ambiguous placeholder beside a prose connector stays required
+        # even when that formula leaves only one visible English word.
         return True
     if layout_label in TITLE_LABELS:
         return True

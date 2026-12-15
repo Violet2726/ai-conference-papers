@@ -40,6 +40,7 @@ from scisvc.cli import _engine_smoke
 from scisvc.config import Settings
 from scisvc.content_classification import (
     _is_bibliographic_reference,
+    _is_proceedings_masthead,
     _preserve_source_content,
     _retention_evidence,
     _should_translate,
@@ -916,6 +917,9 @@ def test_minimum_translation_length_scales_with_source_content():
     assert required_han_count("#H #A LM (ppl) MNLI-m MRPC SST-2", layout_label="fallback_line") == 0
     assert required_han_count("3 Model Architecture", layout_label="title") >= 1
     assert required_han_count("2 Related Work", layout_label="title") >= 1
+    assert required_han_count("HUMAN EVAL.", layout_label="fallback_line") >= 2
+    assert required_han_count("HUMAN EVAL.", layout_label="plain text") >= 1
+    assert required_han_count("CIFAR-100 VI", layout_label="fallback_line") == 0
 
 
 def test_title_completeness_allows_concise_chinese_without_accepting_fragments():
@@ -924,6 +928,41 @@ def test_title_completeness_allows_concise_chinese_without_accepting_fragments()
     with pytest.raises(ServiceError) as error:
         _validate_translation_field(source, "检索", "title")
     assert error.value.code == "MODEL_OUTPUT_INCOMPLETE"
+
+
+def test_token_level_title_qualifier_uses_one_targeted_repair():
+    source_title = "Token-Level Self-Evolution Training for Sequence-to-Sequence Learning"
+    calls = []
+
+    class StubBudget:
+        def usage(self):
+            return CompletionUsage(prompt_tokens=1, completion_tokens=1)
+
+    class StubGateway:
+        budget = StubBudget()
+
+        def complete(self, messages, request_kind, json_mode=False):
+            calls.append((request_kind, messages))
+            if request_kind == "title_abstract":
+                return json.dumps(
+                    {
+                        "title": "面向序列到序列学习的自我演化训练",
+                        "abstract": "该方法改进序列到序列学习。",
+                    },
+                    ensure_ascii=False,
+                ), None
+            assert request_kind == "title_abstract_repair"
+            payload = json.loads(messages[1]["content"])
+            assert payload["validation_error"] == "MODEL_OUTPUT_INCOMPLETE"
+            assert payload["details"] == {"missing_title_qualifiers": ["Token-Level"]}
+            return "用于序列到序列学习的词元级自我演化训练", None
+
+    title, _abstract, _usage = _translate_title_abstract_with_gateway(
+        StubGateway(), source_title, "This method improves sequence-to-sequence learning."
+    )
+
+    assert title == "用于序列到序列学习的词元级自我演化训练"
+    assert [kind for kind, _ in calls] == ["title_abstract", "title_abstract_repair"]
 
 
 @pytest.mark.parametrize(
@@ -1035,6 +1074,10 @@ def test_all_caps_section_and_table_headings_are_translated():
     assert _should_translate("LAPLACE PRIOR", "plain text")
     assert not _should_translate("CIFAR-100 VI", "plain text")
     assert not _should_translate("MAP", "plain text")
+    protected, markers = protect("HUMAN EVAL.", "0123456789abcdef")
+    assert protected == "HUMAN EVAL."
+    assert markers == {}
+    assert protect("BLEU", "0123456789abcdef")[1]
 
 
 def test_final_pdf_check_detects_long_unchanged_source_prose():
@@ -2563,22 +2606,25 @@ def test_non_formula_fragment_does_not_infer_a_terminal_quantifier(monkeypatch):
     assert translated == "我们有证据"
 
 
+@pytest.mark.parametrize("layout_label", ["fallback_line", "plain text"])
 @pytest.mark.parametrize(
     "source",
     [
         "{v1} for every",
         "{v1}<style id='2'>,</style>{v4}. If {v5}({v6}), n",
+        "where {v1}and {v2}.",
     ],
 )
-def test_formula_placeholders_in_fallback_prose_are_not_affiliation_markers(source):
-    row = classify_row(source, "fallback_line")
+def test_formula_placeholders_in_prose_are_not_affiliation_markers(source, layout_label):
+    row = classify_row(source, layout_label)
 
     assert row.evidence is None
     assert row.should_translate
 
 
-def test_author_name_with_formula_style_marker_is_still_retainable_in_fallback():
-    row = classify_row("John Smith{v1}", "fallback_line")
+@pytest.mark.parametrize("layout_label", ["fallback_line", "plain text"])
+def test_author_name_with_formula_style_marker_is_still_retainable_in_fallback(layout_label):
+    row = classify_row("John Smith{v1}", layout_label)
 
     assert row.evidence == "marked_name"
     assert not row.should_translate
@@ -2595,6 +2641,56 @@ def test_math_only_fallback_rows_are_preserved_but_math_prose_is_translated():
     assert not formula_row.should_translate
     assert prose_row.evidence is None
     assert prose_row.should_translate
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "+ Freq-Exponential (Gu et al., 2020)",
+        "+ Freq-Chi-Square (Gu et al., 2020)",
+        "+ BMI-adaptive (Xu et al., 2021)",
+        "+ MixCrossEntropy (Li and Lu, 2021)",
+        "+ CBMI-adaptive (Zhang et al., 2022a)",
+        "+ SPL (Wan et al., 2020)",
+    ],
+)
+def test_cited_method_table_labels_are_retained_in_fallback_rows(source):
+    row = classify_row(source, "fallback_line")
+
+    assert row.evidence == "no_prose"
+    assert row.preserve
+    assert not row.should_translate
+
+
+def test_prose_mentioning_a_cited_method_is_still_translated():
+    source = "We compare + Freq-Exponential (Gu et al., 2020) with our method."
+    row = classify_row(source, "fallback_line")
+
+    assert row.evidence is None
+    assert not row.preserve
+    assert row.should_translate
+
+
+def test_formal_proceedings_masthead_is_preserved_but_body_prose_is_translated():
+    masthead = (
+        "Proceedings of the61st Annual Meeting of the Association for Computational Linguistics "
+        "Volume 2: Short Papers, pages 841–850 July9-14, 2023©2023 Association for Computational "
+        "Linguistics"
+    )
+    row = classify_row(masthead, "abandon")
+
+    assert row.evidence == "proceedings_masthead"
+    assert row.preserve
+    assert not row.should_translate
+
+    prose = (
+        "Proceedings of the annual meeting, which span several research areas and report "
+        "findings from 2023, also illustrate how these methods generalize."
+    )
+    prose_row = classify_row(prose, "abandon")
+
+    assert not _is_proceedings_masthead(prose)
+    assert not prose_row.preserve
 
 
 def test_structured_json_is_parsed_before_quoted_latex_and_rich_text_restore(monkeypatch):
@@ -3097,7 +3193,7 @@ def test_final_english_check_exempts_only_blocks_inside_reference_span():
     reference_blocks = _split_reference_blocks(opening_page, 9, [(9, 11)])
     assert reference_blocks == {2, 3}
     assert _split_reference_blocks(opening_page[1:], 10, [(9, 11)]) == {0, 1, 2}
-    assert _split_reference_blocks(opening_page, 11, [(9, 11)]) == set()
+    assert _split_reference_blocks(opening_page, 12, [(9, 11)]) == set()
 
     unchanged = _unchanged_english_run(
         [block[4] for block in opening_page],
@@ -3106,6 +3202,31 @@ def test_final_english_check_exempts_only_blocks_inside_reference_span():
     )
     assert unchanged[0] == 10
     assert unchanged[2] == 0
+
+
+def test_final_english_check_exempts_references_before_appendix_on_closing_page():
+    author = "Changtong Zan and Keqin Peng."
+    reference = "Vega-mt: The jd explore academy machine translation system for wmt22. In WMT."
+    appendix_heading = "A\nAppendix"
+    appendix_prose = (
+        "This parameter analysis describes how the model behaves under several settings."
+    )
+    closing_page = [
+        (30, 0, 210, 18, author),
+        (30, 20, 210, 32, reference),
+        (30, 40, 210, 52, appendix_heading),
+        (30, 60, 210, 72, appendix_prose),
+    ]
+
+    reference_blocks = _split_reference_blocks(closing_page, 11, [(9, 11)])
+    unchanged = _unchanged_english_run(
+        [block[4] for block in closing_page],
+        [author, reference],
+        reference_blocks=reference_blocks,
+    )
+
+    assert reference_blocks == {0, 1}
+    assert unchanged[0] == 0
 
 
 def test_tracking_retained_texts_feed_final_pdf_exemption(tmp_path):

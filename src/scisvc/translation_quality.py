@@ -46,6 +46,9 @@ TITLE_COMPLETENESS_GUIDANCE = (
     "task, and method qualifiers; do not omit them to make the title more concise."
 )
 
+_TOKEN_LEVEL_TITLE = re.compile(r"\btoken[-\s]level\b", re.IGNORECASE)
+_TOKEN_LEVEL_TITLE_TRANSLATION = re.compile(r"(?:词元(?:级|层级)|token[-\s]level)", re.IGNORECASE)
+
 FORMULA_PROSE_GUIDANCE = (
     "When a row mixes mathematical notation with ordinary prose, preserve the "
     "notation and translate every ordinary word on both sides. Keep complete "
@@ -324,6 +327,19 @@ def _uppercase_styled_ranges(visible_text: str) -> list[tuple[int, int]]:
     return ranges
 
 
+def is_uppercase_heading(text: str) -> bool:
+    plain = re.sub(r"<[^>]*>", " ", text)
+    plain = re.sub(r"^\s*(?:[A-Z]\.)?\d+(?:\.\d+)*[.)]?\s*", "", plain).strip()
+    words = re.findall(r"[A-Za-z]{2,}", plain)
+    return bool(
+        len(words) >= 2
+        and all(word.isupper() for word in words)
+        and any(len(word) >= 4 for word in words)
+        and not re.search(r"\d", plain)
+        and (_uppercase_styled_ranges(plain) or re.search(r"[.!?;:]\s*$", plain))
+    )
+
+
 # Dotted leaders ("Tasks . . . . 10", "任务......10") are layout
 # punctuation filling the gap to a page number. When the last leader
 # dot glues to the number it must not turn the page value into a
@@ -365,6 +381,7 @@ def _protected_spans(text: str) -> list[tuple[int, int]]:
         visible_offsets.append(offset)
     visible_text = "".join(visible_chars)
     styled_visible = _uppercase_styled_ranges(visible_text)
+    uppercase_prose = is_uppercase_heading(text)
     styled_raw = [
         (visible_offsets[start], visible_offsets[end - 1] + 1) for start, end in styled_visible
     ]
@@ -406,9 +423,12 @@ def _protected_spans(text: str) -> list[tuple[int, int]]:
         )
         if not (
             pattern is _ACRONYM
-            and any(
-                match.start() < styled_end and match.end() > styled_start
-                for styled_start, styled_end in styled_raw
+            and (
+                uppercase_prose
+                or any(
+                    match.start() < styled_end and match.end() > styled_start
+                    for styled_start, styled_end in styled_raw
+                )
             )
         )
     ]
@@ -435,9 +455,12 @@ def _protected_spans(text: str) -> list[tuple[int, int]]:
                     split_run = visible_offsets[boundary] > visible_offsets[boundary - 1] + 1
                     if split_run and _precedes_quantity(visible_text[:boundary]):
                         continue
-                if pattern is _ACRONYM and any(
-                    match.start() < styled_end and match.end() > styled_start
-                    for styled_start, styled_end in styled_visible
+                if pattern is _ACRONYM and (
+                    uppercase_prose
+                    or any(
+                        match.start() < styled_end and match.end() > styled_start
+                        for styled_start, styled_end in styled_visible
+                    )
                 ):
                     continue
                 if (
@@ -835,7 +858,13 @@ def required_han_count(source: str, *, field: str = "paragraph", layout_label: s
         for start, end in _uppercase_styled_ranges(plain)
         for word in re.findall(r"[A-Za-z]+", plain[start:end])
     )
-    if words and all(_is_identifier_word(word) for word in words) and not styled_prose:
+    uppercase_prose = is_uppercase_heading(source)
+    if (
+        words
+        and all(_is_identifier_word(word) for word in words)
+        and not styled_prose
+        and not uppercase_prose
+    ):
         # Identifier-only rows ("4.2 SQuAD v1.1", a table header such as
         # "#H #A LM (ppl) MNLI-m MRPC SST-2") have no prose to render
         # into Han characters; demanding any makes a faithful unchanged
@@ -859,13 +888,16 @@ def required_han_count(source: str, *, field: str = "paragraph", layout_label: s
             for word in re.findall(r"[A-Za-z][A-Za-z-]*", plain)
             if word.islower()
         )
-        if letters == 0 and _uppercase_styled_ranges(plain):
+        if letters == 0 and (styled_prose or uppercase_prose):
             # Capital-typeset prose has no lowercase letters to count;
             # acronyms are already hidden behind markers, so the
             # remaining uppercase letters are translatable prose.
             letters = sum(char.isascii() and char.isalpha() for char in plain)
     else:
         letters = sum(char.isascii() and char.isalpha() for char in plain)
+    if letters == 0 and uppercase_prose:
+        visible_source = re.sub(r"<[^>]*>|\{\s*v\s*\d+\s*\}", " ", source)
+        letters = sum(char.isascii() and char.isalpha() for char in visible_source)
     if letters == 0:
         return 0
     if field == "title":
@@ -1049,6 +1081,18 @@ def _validate_translation_field(source: str, translated: str, field: str) -> Non
         )
     if not translated or _is_refusal(translated, source):
         raise ServiceError("MODEL_REFUSED", f"The model did not translate the {field} field.", 422)
+    if (
+        field == "title"
+        and _TOKEN_LEVEL_TITLE.search(source)
+        and not _TOKEN_LEVEL_TITLE_TRANSLATION.search(translated)
+    ):
+        error = ServiceError(
+            "MODEL_OUTPUT_INCOMPLETE",
+            "The translated title omitted the Token-Level qualifier.",
+            422,
+        )
+        error.details = {"missing_title_qualifiers": ["Token-Level"]}
+        raise error
     _validate_preserved_numbers(source, translated)
     _validate_rich_tags(source, translated)
     if _looks_like_repeated_placeholder(source, translated):
