@@ -404,13 +404,11 @@ export function ris(p) {
   return lines.join("\n");
 }
 
-// Sentence splitting for abstracts (comparison export's 摘要首句， the
-// reader's sentence-paired 对照）. Abbreviations, dotted acronyms (U.S.),
-// initials, decimals, closing quotes and lowercase continuations are not
-// sentence ends; math spans are never split, so each sentence typesets on
-// its own; Chinese terminators (。！？) need no following space.
+// Sentence splitting for the comparison export's 摘要首句. Keep common
+// abbreviations, dotted initials, decimals and math spans intact; Chinese
+// terminators (。！？) need no following space.
 const SENTENCE_ABBREVIATIONS = new Set("al approx cf dr eq fig figs ie eg etc jan feb mar apr jun jul aug sep sept oct nov dec no nos prof sec secs tab vs".split(" "));
-export function splitSentences(text) {
+function splitSentences(text) {
   const value = String(text ?? "").trim(), sentences = [];
   // Open math delimiter ("$", "$$", "\\(", "\\[") or null; display
   // math is one span, else periods inside $$…$$ would split.
@@ -452,12 +450,6 @@ export function splitSentences(text) {
   return sentences;
 }
 export const firstSentence = (text) => splitSentences(text)[0] || "";
-// Sentence pairs for 对照， or null when counts differ (stacked blocks).
-// Equal counts license side-by-side order only, not verified meaning.
-export function pairedSentences(translation, original) {
-  const zh = splitSentences(translation), en = splitSentences(original);
-  return zh.length > 1 && zh.length === en.length ? zh.map((s, i) => [s, en[i]]) : null;
-}
 
 // Provenance header for export files: when exported, from which query,
 // against which index, how many papers — in each format's comment syntax

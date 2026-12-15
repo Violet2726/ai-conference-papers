@@ -3,6 +3,7 @@
 import csv
 import io
 import json
+import tempfile
 import threading
 from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -485,15 +486,16 @@ def check_translation_text_only_service(browser, url):
     assert len(cache_ids) == 500 and "seed-499" not in cache_ids and "seed-0" in cache_ids, cache_ids[:3]
 
     # The translation leads the abstract: Chinese by default, the switch
-    # reaches the original and the stacked 对照， and the choice persists.
+    # reaches the original and the complete bilingual blocks, and persists.
     expect(page.locator(".abstract-lang")).to_be_visible()
     expect(page.locator(".full-abstract")).to_be_hidden()
     page.locator("[name=abstract-lang][value=en]").check()
     expect(page.locator(".full-abstract")).to_be_visible()
     expect(page.locator("#reader-abstract-translation-text")).to_be_hidden()
     page.locator("[name=abstract-lang][value=both]").check()
-    expect(page.locator(".full-abstract")).to_be_visible()
-    expect(page.locator("#reader-abstract-translation-text")).to_be_visible()
+    expect(page.locator(".bilingual-abstract")).to_be_visible()
+    expect(page.locator(".full-abstract")).to_be_hidden()
+    expect(page.locator("#reader-abstract-translation-text")).to_be_hidden()
     assert page.evaluate("localStorage.getItem('acp-abstract-lang-v1')") == "both"
 
     # The card behind the reader carries the Chinese title and 已译 mark.
@@ -503,10 +505,11 @@ def check_translation_text_only_service(browser, url):
     expect(card.locator(".card-title-translation")).to_have_text("译后标题")
     expect(card.locator(".translated-mark")).to_have_text("已译")
 
-    # Reopening keeps 对照； an untranslated paper shows no switch.
+    # Reopening keeps the bilingual blocks; an untranslated paper shows no switch.
     card.locator("[data-detail]").click()
-    expect(page.locator("#reader-abstract-translation-text")).to_be_visible()
-    expect(page.locator(".full-abstract")).to_be_visible()
+    expect(page.locator(".bilingual-abstract")).to_be_visible()
+    expect(page.locator("#reader-abstract-translation-text")).to_be_hidden()
+    expect(page.locator(".full-abstract")).to_be_hidden()
     page.keyboard.press("Escape")
     page.locator("#results .card").nth(1).locator("[data-detail]").click()
     page.wait_for_function(
@@ -896,10 +899,8 @@ def check_translation_stale_validity(browser, url):
 
 
 
-def check_bilingual_sentence_pairs(browser, url):
-    """对照 pairs sentence by sentence when counts match, and falls back
-    to stacked blocks when the translation merged sentences — pairing is
-    never guessed."""
+def check_bilingual_abstract_blocks(browser, url):
+    """对照 shows complete language blocks without assuming sentence alignment."""
     from .fixture_support import route_fixture
 
     context = fixture_context(browser, viewport={"width": 1280, "height": 900})
@@ -907,7 +908,8 @@ def check_bilingual_sentence_pairs(browser, url):
     page = context.new_page()
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
-    # The ACL fixture abstract has two sentences; the NeurIPS ones have one.
+    # The ACL fixture abstract has two sentences. Matching sentence counts do
+    # not prove that each translated sentence corresponds to the source one.
     page.goto(url + "?scope=acl%2F2024")
     page.wait_for_function("() => !batch && loaded.has('acl/2024') && lastPage.total >= 1")
     seed = """async (abstract) => {
@@ -929,34 +931,54 @@ def check_bilingual_sentence_pairs(browser, url):
     page.reload(wait_until="domcontentloaded")
     page.wait_for_function("() => !batch && loaded.has('acl/2024') && lastPage.total >= 1")
     page.locator(f"#results .card[data-id='{paper_id}'] [data-detail]").click()
-    expect(page.locator(".paired-abstract")).to_be_visible()
-    expect(page.locator(".abstract-pair")).to_have_count(2)
-    expect(page.locator(".abstract-pair").first).to_contain_text("第一句译文")
-    expect(page.locator(".abstract-pair").first).to_contain_text("retrieval augmented")
+    expect(page.locator(".bilingual-abstract")).to_be_visible()
+    expect(page.locator(".abstract-language-block")).to_have_count(2)
+    chinese = page.locator('.abstract-language-block[lang="zh-CN"]')
+    english = page.locator('.abstract-language-block[lang="en"]')
+    expect(chinese).to_contain_text("第一句译文。第二句译文。")
+    expect(english).to_contain_text("retrieval augmented")
+    expect(page.locator(".abstract-sentence-pair")).to_have_count(0)
     expect(page.locator("#reader-abstract-translation-text")).to_be_hidden()
     expect(page.locator(".full-abstract")).to_be_hidden()
+    page.screenshot(
+        path=str(Path(tempfile.gettempdir()) / "acp-reader-bilingual-fixture-after.png")
+    )
+    widths = [320, 375, 390, 640, 768, 1024, 1280, 1440, 1920]
+    for width in widths:
+        page.set_viewport_size({"width": width, "height": 900})
+        layout = page.evaluate("""() => ({
+          pageWidth: document.documentElement.scrollWidth,
+          abstractColumns: getComputedStyle(document.querySelector('.bilingual-abstract'))
+            .gridTemplateColumns.split(' ').length,
+        })""")
+        expected_columns = 2 if width >= 929 else 1
+        assert layout["pageWidth"] <= width, f"horizontal overflow at {width}px: {layout}"
+        assert layout["abstractColumns"] == expected_columns, (
+            f"unexpected bilingual layout at {width}px: {layout}"
+        )
     # 中文 alone still shows the whole translation block.
     page.locator("[name=abstract-lang][value=zh]").check()
     expect(page.locator("#reader-abstract-translation-text")).to_be_visible()
-    expect(page.locator(".paired-abstract")).to_be_hidden()
+    expect(page.locator(".bilingual-abstract")).to_be_hidden()
     page.keyboard.press("Escape")
     expect(page.locator("#modal")).to_be_hidden()
     # Closing traverses history asynchronously; reload before it settles
     # races the traversal (ERR_ABORTED, or the reader reopening over the
     # card). Wait for the settled URL, as the other reader checks do.
     page.wait_for_function("() => !location.hash")
-    # Merged-sentence translation: stacked blocks, no invented pairing.
+    # A merged-sentence translation keeps both complete blocks in 对照 too.
     page.evaluate(seed, "合并成一句的译文。")
     page.reload(wait_until="domcontentloaded")
     page.wait_for_function("() => !batch && loaded.has('acl/2024') && lastPage.total >= 1")
     page.locator(f"#results .card[data-id='{paper_id}'] [data-detail]").click()
-    expect(page.locator("#reader-abstract-translation-text")).to_be_visible()
-    expect(page.locator(".full-abstract")).to_be_visible()
-    expect(page.locator(".paired-abstract")).to_be_hidden()
+    expect(page.locator(".bilingual-abstract")).to_be_visible()
+    expect(page.locator(".abstract-language-block")).to_have_count(2)
+    expect(chinese).to_contain_text("合并成一句的译文。")
+    expect(english).to_contain_text("retrieval augmented")
     page.keyboard.press("Escape")
     assert not errors, errors
     context.close()
-    print("PASS 对照 pairs sentences only when counts match")
+    print(f"PASS 对照 uses complete language blocks at {widths}px widths without sentence alignment")
 
 
 def check_translation_task_recovery(browser, url):
@@ -1179,7 +1201,7 @@ def check_translation_upload_reuse(browser, url):
     version = json.loads((Path(__file__).resolve().parents[1] / "data-version.json").read_text())
     origin = f"{urlsplit(url).scheme}://{urlsplit(url).netloc}"
     now = datetime.now(UTC)
-    state = {"uploads": [], "submitted": [], "deleted": [],
+    state = {"uploads": [], "submitted": [], "deleted": [], "tasks": {},
              "expire_first": False, "fail_upload": False, "sequence": 0}
 
     def task(task_id, upload_id):
@@ -1238,8 +1260,14 @@ def check_translation_upload_reuse(browser, url):
                     {"error": {"code": "UPLOAD_EXPIRED", "message": "expired"}}))
                 return
             state["submitted"].append(body)
-            route.fulfill(status=200, headers=headers, body=json.dumps(
-                task(f"task-{len(state['submitted'])}", body["source"]["upload_id"])))
+            created = task(f"task-{len(state['submitted'])}", body["source"]["upload_id"])
+            state["tasks"][created["id"]] = created
+            route.fulfill(status=200, headers=headers, body=json.dumps(created))
+            return
+        if path.startswith("/v1/translations/") and request.method == "GET":
+            task_id = path.rsplit("/", 1)[-1]
+            assert task_id in state["tasks"], f"unknown task {task_id}"
+            route.fulfill(status=200, headers=headers, body=json.dumps(state["tasks"][task_id]))
             return
         payloads = {
             "/v1/capabilities": {

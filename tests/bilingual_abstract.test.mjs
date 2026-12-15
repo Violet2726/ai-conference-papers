@@ -40,21 +40,29 @@ for (const value of ["zh", "en", "both"]) {
   check(`language switch offers ${value}`,
     section.includes(`name="abstract-lang" value="${value}"`));
 }
-check("Chinese abstract precedes the original in the section",
-  section.indexOf("reader-abstract-translation-text") < section.indexOf("full-abstract"));
+check("Chinese view, bilingual blocks, and original stay in one section",
+  section.indexOf("reader-abstract-translation-text") < section.indexOf("bilingual-abstract") &&
+  section.indexOf("bilingual-abstract") < section.indexOf("full-abstract"));
 check("switch starts hidden until a translation exists",
   /abstract-lang" role="radiogroup"[^>]*hidden/.test(section));
 check("applyAbstractLang hides the unchosen language",
-  paperView.includes('$("#reader-abstract-translation-text", body).hidden = lang === "en"') &&
-  paperView.includes('$(".full-abstract", body).hidden = lang === "zh"'));
+  paperView.includes('$("#reader-abstract-translation-text", body).hidden = lang === "en" || showingBilingual') &&
+  paperView.includes('$(".full-abstract", body).hidden = lang === "zh" || showingBilingual'));
+check("对照 keeps intact language blocks without sentence-count pairing",
+  paperView.includes('class="abstract-language-block" lang="zh-CN"') &&
+  paperView.includes('class="abstract-language-block" lang="en"') &&
+  !paperView.includes("pairedSentences") && !paperView.includes("abstract-pair"));
 check("language choice persists through the storage key",
   storage.includes('abstractLang: "acp-abstract-lang-v1"') &&
   appJs.includes("getAbstractLang") && appJs.includes("setAbstractLang") &&
   paperView.includes("setAbstractLang(input.value)"));
 check("default language is Chinese",
   appJs.includes(': "zh"') && paperView.includes('|| "zh"'));
-check("对照 stacks with a separating rule",
-  css.includes('.reader-abstract[data-lang="both"] .full-abstract'));
+check("对照 separates complete language blocks and adds columns at wide widths",
+  css.includes(".bilingual-abstract { display: grid;") &&
+  css.includes(".abstract-language-block + .abstract-language-block { border-top: 1px solid") &&
+  css.includes("@media (min-width: 58.01rem)") &&
+  css.includes("grid-template-columns: repeat(2, minmax(0, 1fr))"));
 
 // --- cards and comparison carry the Chinese title --------------------------
 check("cards paint Chinese title and 已译 mark",

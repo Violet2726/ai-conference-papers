@@ -685,14 +685,12 @@ summary::-webkit-details-marker { display: none; }
 .reader-abstract-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s2) var(--s4); }
 .reader-abstract-head h3 { margin-bottom: var(--s3); }
 .abstract-lang { margin-bottom: var(--s3); }
-.reader-abstract[data-lang="both"] .full-abstract { margin-top: var(--s5); padding-top: var(--s5); border-top: 1px solid var(--line); }
-.full-abstract, .translated-abstract, .paired-abstract { color: var(--text); font-family: var(--reader-font); font-size: var(--reader-size); line-height: var(--leading-abstract); max-width: var(--line-length); white-space: pre-line; }
-/* Sentence-paired 对照： the Chinese sentence leads, its original follows
-   as the reference line; pairs breathe, sentences within a pair stay close. */
-.paired-abstract { margin-top: var(--s3); }
-.abstract-pair + .abstract-pair { margin-top: var(--s4); }
-.abstract-pair p { margin: 0; }
-.abstract-pair-original { margin-top: var(--s1); color: var(--secondary); }
+.full-abstract, .translated-abstract, .bilingual-abstract { color: var(--text); font-family: var(--reader-font); font-size: var(--reader-size); line-height: var(--leading-abstract); max-width: var(--line-length); white-space: pre-line; }
+.bilingual-abstract { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s5); margin-top: var(--s3); }
+.abstract-language-block { min-width: 0; }
+.abstract-language-block + .abstract-language-block { border-top: 1px solid var(--line); padding-top: var(--s4); }
+.abstract-language-label { margin: 0 0 var(--s2); color: var(--secondary); font-family: var(--font); font-size: var(--sm); line-height: var(--leading-body); font-weight: 600; }
+.abstract-language-text { overflow-wrap: anywhere; }
 .reader-title-translation { margin: var(--s2) 0 0; color: var(--secondary); font-size: var(--md); line-height: var(--leading-reader); font-weight: 550; }
 .reader-translation-controls { margin-top: var(--s4); }
 .reader-translation-controls summary { min-height: var(--control-height); padding: var(--s2) 0; color: var(--accent); font-weight: 600; cursor: pointer; }
@@ -706,6 +704,10 @@ summary::-webkit-details-marker { display: none; }
 .reader-note-conflict .row { margin-top: var(--s3); }
 .reader-translation-status[data-kind="error"] { color: var(--error); }
 .reader-content > :not(.reader-heading, .reader-section) { margin-top: var(--s3); }
+@media (min-width: 58.01rem) {
+  .bilingual-abstract { grid-template-columns: repeat(2, minmax(0, 1fr)); max-width: none; }
+  .abstract-language-block + .abstract-language-block { border-top: 0; border-left: 1px solid var(--line); padding: 0 0 0 var(--s5); }
+}
 .reader-content pre { overflow: auto; margin: var(--s2) 0 0; padding: var(--s3); border-radius: var(--r-sm); background: var(--field); border: 1px solid var(--line); font-size: var(--xs); }
 .reader-content .citation + .citation { border-top: 1px solid var(--line); }
 .reader-content .citation summary { min-height: var(--control-height); padding: var(--s2) 0; font-weight: 600; }
