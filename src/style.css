@@ -821,6 +821,10 @@ summary::-webkit-details-marker { display: none; }
   .top-search-wrap { grid-column: 1 / -1; grid-row: 2; }
   .top-tools { grid-column: 2; grid-row: 1; }
   #rail-toggle { display: none; }
+  /* Five top-bar tools plus the brand cannot fit a narrow viewport at
+     large text sizes; the repository link yields here and stays
+     reachable from the footer. */
+  #github-link { display: none; }
   .workspace { display: block; }
   .rail { position: static; height: auto; padding: var(--s2) max(var(--page-pad), env(safe-area-inset-right)) var(--s2) max(var(--page-pad), env(safe-area-inset-left)); border-inline-end: 0; border-bottom: 1px solid var(--line); }
   .rail-scope, .rail-label, .rail-saved { display: none; }
