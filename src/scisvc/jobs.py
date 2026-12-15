@@ -87,6 +87,17 @@ def _provider_host(provider: ProviderInput) -> str:
     return (urlsplit(provider.base_url).hostname or "").lower()
 
 
+def _provider_worker_payload(provider: ProviderInput) -> dict:
+    # Derived from the model so a future field cannot be silently
+    # forgotten here (supports_reasoning_effort was, which left full
+    # PDF translation running without the declared reasoning effort).
+    # The secret is injected explicitly because model_dump masks it.
+    payload = provider.model_dump(mode="json")
+    payload["base_url"] = provider.base_url.rstrip("/")
+    payload["api_key"] = provider.api_key.get_secret_value()
+    return payload
+
+
 def _usage_with_price(provider: ProviderInput, raw: dict) -> dict:
     usage = public_usage(
         provider,
@@ -1274,22 +1285,7 @@ class TaskManager:
             "start_page": None,
             "end_page": None,
             "outputs": [],
-            "provider": {
-                "base_url": provider.base_url.rstrip("/"),
-                "api_key": provider.api_key.get_secret_value(),
-                "model": provider.model,
-                "timeout_seconds": provider.timeout_seconds,
-                "input_usd_per_million_tokens": provider.input_usd_per_million_tokens,
-                "output_usd_per_million_tokens": provider.output_usd_per_million_tokens,
-                "max_model_requests": provider.max_model_requests,
-                "max_requests_per_minute": provider.max_requests_per_minute,
-                "max_tokens_per_minute": provider.max_tokens_per_minute,
-                "max_parallel_requests": provider.max_parallel_requests,
-                "max_prompt_tokens": provider.max_prompt_tokens,
-                "max_completion_tokens": provider.max_completion_tokens,
-                "max_output_tokens_per_request": provider.max_output_tokens_per_request,
-                "max_cost_usd": provider.max_cost_usd,
-            },
+            "provider": _provider_worker_payload(provider),
         }
         job = self.database.get_job_any_owner(job_id)
         if job is None:

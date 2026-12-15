@@ -54,7 +54,12 @@ from scisvc.content_classification import (
 from scisvc.database import Database
 from scisvc.errors import ServiceError
 from scisvc.glossary import _glossary_adherence, _supported_glossary_terms
-from scisvc.jobs import TaskManager, _asset_warmup_environment, _normalize_no_proxy
+from scisvc.jobs import (
+    TaskManager,
+    _asset_warmup_environment,
+    _normalize_no_proxy,
+    _provider_worker_payload,
+)
 from scisvc.models import PaperSource, ProviderInput, TranslationRequest, UploadSource, Usage
 from scisvc.output_inspection import (
     _page_text_searchable,
@@ -4524,6 +4529,38 @@ def test_request_fingerprint_covers_every_provider_field():
     # The API key itself is not part of the identity: rotating it on a
     # retry of the same request stays the same request.
     assert TaskManager._request_hash(request(api_key="rotated-key"), "upload:x") == base
+
+
+def test_worker_provider_payload_round_trips_every_field():
+    # The full-PDF worker rebuilds ProviderInput from this payload; a
+    # field dropped here silently reverts to its default in the worker
+    # (supports_reasoning_effort did, so declared reasoning effort
+    # never reached full-text translation). Non-default values for
+    # every field make any future omission fail this test.
+    provider = ProviderInput(
+        base_url="https://model.example.test/v1/",
+        api_key="fixture-key",
+        model="fixture-model",
+        timeout_seconds=42,
+        input_usd_per_million_tokens=1.5,
+        output_usd_per_million_tokens=2.5,
+        max_model_requests=123,
+        max_requests_per_minute=45,
+        max_tokens_per_minute=67890,
+        max_parallel_requests=3,
+        max_prompt_tokens=111111,
+        max_completion_tokens=22222,
+        max_output_tokens_per_request=3333,
+        max_cost_usd=4.5,
+        supports_reasoning_effort=True,
+    )
+    payload = _provider_worker_payload(provider)
+    rebuilt = ProviderInput.model_validate(payload)
+    assert rebuilt.supports_reasoning_effort is True
+    assert rebuilt.api_key.get_secret_value() == "fixture-key"
+    expected = provider.model_dump(mode="json", exclude={"api_key"})
+    expected["base_url"] = "https://model.example.test/v1"
+    assert rebuilt.model_dump(mode="json", exclude={"api_key"}) == expected
 
 
 def test_failed_upload_never_evicts_retained_cache(settings, clients):
