@@ -129,7 +129,7 @@ class TaskManager:
         self.pending: deque[str] = deque()
         self.wakeup = asyncio.Event()
         self.runtime: dict[str, ProviderInput] = {}
-        self.processes: dict[str, asyncio.subprocess.Process] = {}
+        self.processes: dict[str, subprocess.Popen] = {}
         self.admissions: dict[tuple[str, str], Admission] = {}
         self.admission_clients: dict[str, tuple[str, str]] = {}
         self.leased_uploads: dict[str, int] = {}
@@ -1303,14 +1303,14 @@ class TaskManager:
                 if os.name != "nt"
                 else {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
             )
-            process = await asyncio.create_subprocess_exec(
-                sys.executable,
-                "-m",
-                "scisvc.worker",
-                stdin=asyncio.subprocess.PIPE,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-                limit=_MAX_WORKER_EVENT_BYTES,
+            # Popen, not asyncio subprocess: uvicorn forces the selector
+            # event loop on Windows, whose subprocess transport raises
+            # NotImplementedError, so worker IO runs on threads instead.
+            process = subprocess.Popen(
+                [sys.executable, "-m", "scisvc.worker"],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
                 cwd=Path(__file__).resolve().parents[2],
                 env=self.worker_environment(),
                 **process_kwargs,
@@ -1323,13 +1323,30 @@ class TaskManager:
                 "total_storage_peak_bytes": 0,
             }
         assert process.stdin and process.stdout and process.stderr
-        stderr_task = asyncio.create_task(self._drain(process.stderr))
+        loop = asyncio.get_running_loop()
+        events: asyncio.Queue[bytes | None] = asyncio.Queue()
+
+        def _pump_stdout() -> None:
+            assert process.stdout
+            try:
+                while True:
+                    line = process.stdout.readline(_MAX_WORKER_EVENT_BYTES + 1)
+                    if not line:
+                        break
+                    loop.call_soon_threadsafe(events.put_nowait, line)
+                    if len(line) > _MAX_WORKER_EVENT_BYTES:
+                        break
+            except (OSError, ValueError):
+                pass
+            loop.call_soon_threadsafe(events.put_nowait, None)
+
+        threading.Thread(target=_pump_stdout, daemon=True).start()
+        stderr_task = asyncio.create_task(asyncio.to_thread(self._drain, process.stderr))
         monitor_task = asyncio.create_task(self._monitor_process(job_id, process, job_dir))
         result: dict | None = None
         sampled_resources: dict[str, int | float] = {}
         try:
             process.stdin.write(json.dumps(payload, ensure_ascii=False).encode("utf-8") + b"\n")
-            await process.stdin.drain()
             process.stdin.close()
             payload["provider"]["api_key"] = ""
             del payload
@@ -1337,20 +1354,7 @@ class TaskManager:
             last_progress_percent = -1.0
             last_progress_write = 0.0
             while True:
-                try:
-                    line = await process.stdout.readline()
-                except ValueError:
-                    logger.error(
-                        "Worker emitted an event larger than the %d-byte limit.",
-                        _MAX_WORKER_EVENT_BYTES,
-                    )
-                    result = {
-                        "type": "failed",
-                        "code": "ENGINE_WORKER_FAILED",
-                        "metrics": {"worker_event_limit_bytes": _MAX_WORKER_EVENT_BYTES},
-                    }
-                    await self._terminate(process)
-                    break
+                line = await events.get()
                 if not line:
                     break
                 if len(line) > 65536:
@@ -1393,9 +1397,9 @@ class TaskManager:
                 elif event.get("type") in {"complete", "failed"}:
                     result = event
                     break
-            await process.wait()
+            await asyncio.to_thread(process.wait)
         finally:
-            if process.returncode is None:
+            if process.poll() is None:
                 await self._terminate(process)
             self.database.finish_abandoned_model_requests(job_id)
             self.processes.pop(job_id, None)
@@ -1446,18 +1450,16 @@ class TaskManager:
                 return {"type": "failed", "code": "OUTPUT_TOO_LARGE", "metrics": sampled_resources}
         return result
 
-    async def _monitor_process(
-        self, job_id: str, process: asyncio.subprocess.Process, job_dir: Path
-    ) -> None:
+    async def _monitor_process(self, job_id: str, process: subprocess.Popen, job_dir: Path) -> None:
         import psutil
 
         workspace_bytes = 0
         total_storage_bytes = 0
         last_workspace_scan = 0.0
         last_storage_scan = 0.0
-        while process.returncode is None:
+        while process.poll() is None:
             await asyncio.sleep(0.5)
-            if process.returncode is not None:
+            if process.poll() is not None:
                 return
             try:
                 processes = [psutil.Process(process.pid)]
@@ -1525,11 +1527,15 @@ class TaskManager:
     def _get_job_any_owner(self, job_id: str) -> dict | None:
         return self.database.get_job_any_owner(job_id)
 
-    async def _drain(self, stream: asyncio.StreamReader) -> None:
-        while await stream.read(65536):
+    @staticmethod
+    def _drain(stream) -> None:
+        try:
+            while stream.read(65536):
+                pass
+        except (OSError, ValueError):
             pass
 
-    async def _terminate(self, process: asyncio.subprocess.Process) -> None:
+    async def _terminate(self, process: subprocess.Popen) -> None:
         import psutil
 
         if os.name == "nt":
@@ -1549,23 +1555,23 @@ class TaskManager:
                     pass
             if alive:
                 psutil.wait_procs(alive, timeout=3)
-            if process.returncode is None:
-                await process.wait()
+            if process.poll() is None:
+                await asyncio.to_thread(process.wait)
             return
 
-        if process.returncode is None:
+        if process.poll() is None:
             try:
                 os.killpg(process.pid, signal.SIGTERM)
             except ProcessLookupError:
                 pass
         try:
-            await asyncio.wait_for(process.wait(), timeout=3)
+            await asyncio.wait_for(asyncio.to_thread(process.wait), timeout=3)
         except TimeoutError:
             try:
                 os.killpg(process.pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass
-            await process.wait()
+            await asyncio.to_thread(process.wait)
         else:
             try:
                 os.killpg(process.pid, signal.SIGKILL)

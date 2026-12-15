@@ -5093,15 +5093,13 @@ async def test_cancel_terminates_the_worker_process_tree(settings, clients):
         if sys.platform != "win32"
         else {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
     )
-    process = await asyncio.create_subprocess_exec(
-        sys.executable,
-        "-c",
-        launch_script,
-        stdout=asyncio.subprocess.PIPE,
+    process = subprocess.Popen(
+        [sys.executable, "-c", launch_script],
+        stdout=subprocess.PIPE,
         **process_options,
     )
     assert process.stdout
-    child_pid = int(await process.stdout.readline())
+    child_pid = int(process.stdout.readline())
     manager = TaskManager(settings, clients)
     manager.processes[job_id] = process
     cancelled = await manager.cancel("researcher-one", job_id)
