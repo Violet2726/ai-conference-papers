@@ -2,7 +2,11 @@
 
 [中文](README.md) | English
 
-[Open the website](https://ai-conference-papers-web.vercel.app/)
+[Open the website](https://ai-conference-papers-web.vercel.app/) · [Quickstart](https://github.com/Violet2726/ai-conference-papers/blob/main/docs/quickstart.en.md) (local run and translation setup)
+
+![AI Conference Papers home](docs/images/home.png)
+
+Search 97,155 main-track papers from 11 CCF-A conferences, 2023–2026: load by venue and year, keyword search, filtering, comparison, reading lists and notes, citation export — all in your browser, no account needed.
 
 Search paper metadata and abstracts, filter results, compare papers, build a reading list and export references. The browser loads data by venue and year on demand. Your reading list and comparison selections survive reloads and are shared across tabs. Search and reading work independently of the optional translation service.
 

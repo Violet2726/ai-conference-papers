@@ -2,7 +2,11 @@
 
 中文 | [English](README.en.md)
 
-[打开网站](https://ai-conference-papers-web.vercel.app/)
+[打开网站](https://ai-conference-papers-web.vercel.app/) · [快速开始](https://github.com/Violet2726/ai-conference-papers/blob/main/docs/quickstart.md)（含本地运行与翻译服务连接）
+
+![AI Conference Papers 首页](docs/images/home.png)
+
+检索 2023–2026 年 11 个 CCF-A 会议主会论文 97,155 篇：按会议年份加载、关键词检索、筛选比较、阅读清单与笔记、引用导出，全部在浏览器本地完成，无需注册。
 
 面向 AI 研究人员的论文检索与阅读产品。浏览器端按需读取论文分片，支持论文元数据与摘要检索、筛选、比较、阅读清单和格式导出；比较选择与阅读清单一样保存在本机，刷新或新开标签页不丢失。论文翻译是可选的外部科研服务，服务不可用时不影响检索与阅读。
 
