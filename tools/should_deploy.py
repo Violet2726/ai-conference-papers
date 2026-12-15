@@ -9,6 +9,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 EXCLUDED_PATHS = (
     ":(exclude)README.md",
+    ":(exclude)README.en.md",
     ":(exclude).gitignore",
     ":(exclude)docs/**",
     ":(exclude)tests/**",

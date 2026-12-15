@@ -40,6 +40,9 @@ def test_non_product_commit_skips_but_product_build_and_config_deploy(tmp_path):
     docs_only = commit(tmp_path, "docs/notes.md", "notes")
     assert not should_deploy("frontend", previous, docs_only, tmp_path)
 
+    english = commit(tmp_path, "README.en.md", "English")
+    assert not should_deploy("frontend", docs_only, english, tmp_path)
+
     data_pin = commit(tmp_path, "data-version.json", '{"revision":"new"}')
     assert should_deploy("frontend", docs_only, data_pin, tmp_path)
 

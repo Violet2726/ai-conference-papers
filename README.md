@@ -1,6 +1,10 @@
 # AI Conference Papers
 
-面向 AI 研究人员的论文检索与阅读产品。浏览器端按需读取论文分片，支持全文检索、筛选、比较、阅读清单和格式导出；比较选择与阅读清单一样保存在本机，刷新或新开标签页不丢失。论文翻译是可选的外部科研服务，服务不可用时不影响检索与阅读。
+中文 | [English](README.en.md)
+
+[打开网站](https://ai-conference-papers-web.vercel.app/)
+
+面向 AI 研究人员的论文检索与阅读产品。浏览器端按需读取论文分片，支持论文元数据与摘要检索、筛选、比较、阅读清单和格式导出；比较选择与阅读清单一样保存在本机，刷新或新开标签页不丢失。论文翻译是可选的外部科研服务，服务不可用时不影响检索与阅读。
 
 阅读器可就地显示标题与摘要译文，并在本机按论文 ID 和原文内容缓存；切换论文后返回不会再次请求模型。对照阅读在译文与原文句数相等时按位置逐句并排呈现，句数不等时整块上下对照；等句数只是展示规则，不代表逐句语义对应已验证。个人笔记与译文同为一等阅读内容，只存本机、永不自动淘汰，全部清除前先确认篇数；笔记与译文都不进入普通论文检索的匹配、筛选、计数与排序，检索以原始学术元数据和英文术语为基础。PDF 任务从对应论文阅读页找回；重新连接同一 Services 后，最近记录可按论文恢复。失败任务「按原设置再次翻译」只带回任务记录中保存的产物、页码范围、来源类型与模型名，来源文件必须重新选择，服务地址、限额与 API Key 以当前表单为准并在提交前确认。产物文件名含论文、范围和格式；任务及文件按 Services 的保留期保存。服务令牌与模型 API Key 仅保存在当前标签页内存中。
 
@@ -23,16 +27,13 @@ python -m http.server 8765 --bind 127.0.0.1 --directory .
 
 打开 <http://127.0.0.1:8765/>。`tools/update_data.py` 读取 `data-version.json` 中固定的 main commit 和 manifest SHA-256，验证 manifest、42 个左右的数据分片及记录数后生成静态 gzip 分片。生成的 `assets/data/` 和 `assets/manifest.json` 是本地构建产物，不提交到 Git。
 
-当前快照身份：
-
-```text
-main@a54803bba32eff0c5230cb953b3340271b71ea9a
-manifest SHA-256: 907c30c2c61aa3df3a669b078ce9e3e7c10ab637587926e617172dab97ab4d8f
-```
+当前快照见 [data-version.json](data-version.json)。
 
 更新只从 main 读取不可变快照。[main 的 `sync-from-main` 工作流](https://github.com/Violet2726/ai-conference-papers/blob/main/.github/workflows/sync-from-main.yml)先固定一个 main commit，再验证受影响的消费者，分别更新 frontend 的 `data-version.json` 和 services 的默认 pin。manifest digest 未变时不构建、不产生消费者提交。网页不维护另一份论文数据库或 Schema。
 
 ## 开发与验收
+
+运行浏览器检查时，请在单独的终端保持 HTTP 服务运行。
 
 ```bash
 python -m pip install -r requirements-dev.txt
