@@ -1,57 +1,71 @@
 # AI Conference Papers services
 
-An optional, self-hosted research service for on-demand paper translation through a caller-owned model endpoint and API key. It provides no platform model credits, public translation cache, or shared translation database.
+中文 | [English](README.en.md)
 
-## Local start
+供个人和可信实验室自部署的论文翻译服务。调用方提供模型端点和 API Key。服务不提供平台额度、公共翻译缓存或共享译文数据库。
 
-Python 3.12 and `uv` are the verified development path:
+## 本地运行
+
+开发环境使用 Python 3.12 和 `uv`。创建客户端时，令牌只显示一次，请妥善保管。每位研究人员应使用独立令牌。
 
 ```powershell
-uv sync --group dev
+uv sync --locked --group dev
 uv run scisvc create-client --label researcher
 $env:SCISVC_CLIENT_TOKEN = "<token printed once by the command>"
 uv run uvicorn scisvc.app:app --reload
 ```
 
-The service supports one ASGI process per `DATA_DIR`; a process lock rejects a second instance. It binds to loopback when using the supplied Compose file. Use separate client tokens for separate researchers.
+每个 `DATA_DIR` 只允许一个 ASGI 进程运行。进程锁会拒绝第二个实例。
 
-For self-hosted deployment, copy `.env.example` to `.env` and run:
+使用 Docker 自部署时，先将 `.env.example` 复制为 `.env`，再执行以下命令。
 
 ```sh
 docker compose up --build -d
 docker compose exec services scisvc create-client --label lab-member
 ```
 
-The Compose service runs as a non-root user with a read-only root filesystem, explicit CORS origins, a persistent private data volume, and memory, CPU, PID, task, and storage limits. Public multi-tenant hosting is not supported in this release.
+默认 Compose 配置仅绑定本机回环地址，以非 root 用户运行，根文件系统只读。配置明确指定 CORS 来源，使用私有持久卷，并限制内存、CPU、进程数、任务数和存储空间。当前版本不支持公开多租户托管。
 
 ## API
 
-- `GET /healthz` is a liveness check. `GET /readyz` stays false until the task/cleanup loops, database, installed engine, and verified BabelDOC assets are ready.
-- `GET /v1/capabilities` lists enabled features, source-data manifest identity, and limits.
-- `POST /v1/providers/check` sends a real short translation request; a model list is not treated as proof of translation capability.
-- `POST /v1/translations/text` translates a paper title and abstract.
-- `POST /v1/uploads` accepts a PDF after the caller confirms translation rights.
-- `POST /v1/translations` queues a full or page-range PDF translation from an upload or the pinned paper dataset.
-- `GET /v1/translations/{id}` reports state, progress, usage completeness, structural validation, and semantic-review status.
-- `GET /v1/translations/{id}/artifacts/{kind}` downloads the bilingual or monolingual PDF.
-- `POST /v1/translations/{id}/cancel` cancels queued or running work.
-- `DELETE /v1/translations/{id}` removes the task and files; `DELETE /v1/uploads/{id}` removes a retained upload source.
+- `GET /healthz` 检查进程存活状态。`GET /readyz` 在任务与清理循环、数据库、翻译引擎和经过校验的 BabelDOC 资源均可用后才报告就绪。
+- `GET /v1/capabilities` 返回启用的功能、数据清单标识和资源限制。
+- `POST /v1/providers/check` 发起真实的短文本翻译请求，可能产生费用。仅列出模型无法证明翻译可用。
+- `POST /v1/translations/text` 翻译论文标题与摘要。
+- `POST /v1/uploads` 在调用方确认翻译权限后接收 PDF。
+- `POST /v1/translations` 将上传文件或固定快照中的论文加入队列，翻译全文或指定页。
+- `GET /v1/translations` 查询当前客户端的任务，可按 `paper_id` 筛选。向前翻页时同时提供 `before_created_at` 和 `before_id`。使用同一客户端令牌重新连接即可恢复历史。
+- `GET /v1/translations/{id}` 返回任务状态、进度、用量完整性、结构校验和语义审核状态。
+- `GET /v1/translations/{id}/artifacts/{kind}` 下载双语或单语 PDF。
+- `POST /v1/translations/{id}/cancel` 取消排队中或运行中的任务。
+- `DELETE /v1/translations/{id}` 删除任务和文件。`DELETE /v1/uploads/{id}` 删除保留的上传源文件。
 
-The running service publishes its OpenAPI schema at `/openapi.json`. See the [frontend contract](docs/frontend-integration.md) for complete requests, error handling, snapshot checks, and browser-network requirements.
+运行中的服务在 `/openapi.json` 提供 OpenAPI 定义。请求格式、错误处理、快照校验和浏览器网络要求见[前端接口契约](docs/frontend-integration.md)。
 
-## Current architecture and limits
+## 架构与限制
 
-FastAPI, SQLite, private files, one database-backed admission path, one supervised task runner, and one fresh BabelDOC subprocess per PDF. The service owns auth, source selection, BYOK handling, task state, budgets, progress, and cleanup. BabelDOC 0.8.1 owns document layout and PDF reconstruction. One `ModelGateway` owns all provider requests, including the consolidated glossary, batches, targeted repairs, and fallbacks; caller-selected RPM, optional TPM, concurrency, request, token, and cost limits apply at that boundary. Metrics split request counts, token usage, latency, rate wait, and failures by call kind. The custom translator protects formula, numeric, unit, identifier, citation, URL, code, and rich-text spans and disables shared translation-text caching and SDK retries.
+服务使用 FastAPI、SQLite 和私有文件存储。所有任务经同一数据库入口检查资源配额，由受监控的执行器调度。每个 PDF 使用独立的 BabelDOC 0.8.1 子进程处理版面和重建文档。服务负责鉴权、来源选择、密钥管理、任务状态、预算、进度和清理。
 
-The process entry point in `worker.py` handles preflight, progress, and cancellation boundaries. `babeldoc_adapter.py` isolates the pinned upstream prompt/paragraph contract and translation execution; `paragraph_validation.py` holds the one paragraph check shared by execution and inspection; `output_inspection.py` owns post-run verification -- the engine tracking record and the rendered PDF (unchanged-English runs, searchable text layer, embedded CJK fonts); `content_classification.py` is the single authority on what each extracted row is -- retention evidence, model routing, translation requirement, and bibliography-region membership derived from document structure; `glossary.py` owns supported-term filtering and adherence measurement; `translation_quality.py` holds the deterministic content checks shared with provider text translation. `jobs.py` remains the single task, admission, storage, and cleanup owner.
+所有模型请求都经过 `ModelGateway`，包括术语表、批量翻译、定向修复和回退请求。调用方可限制每分钟请求数、并发数、请求总数、输入和输出 Token，并按需设置每分钟 Token 和估算费用上限。指标按请求类型记录次数、用量、延迟、限流等待与失败。请求已发出但超时且未返回用量时，服务标记为未报告，不记为零。翻译器保护公式、数字、单位、标识符、引用、网址、代码和富文本，禁用共享译文缓存及 SDK 自动重试。
 
-The caller supplies request, rate, prompt, completion, and optional estimated-cost budgets. A started request that times out without provider usage is reported as unreported; the service never invents zero usage. Every successful task has passed final-PDF validity, page mapping, bilingual original-region, embedded CJK font, searchable-text, and translation-coverage checks. `quality_status` remains `not_semantically_verified`; users still need to check technical meaning and terminology. External HTTP(S) links are restored only when source positions map unambiguously to output anchors. Page-mapped internal links are restored in the preserved source area of bilingual PDFs when both pages are included; monolingual PDFs, out-of-range targets, and unresolved links remain reported limitations in `quality_flags`.
+| 模块 | 职责 |
+|---|---|
+| `jobs.py` | 任务、资源准入、存储与清理 |
+| `worker.py` | 子进程预检、进度与取消 |
+| `babeldoc_adapter.py` | 对接固定版本的提示词和段落接口，执行翻译 |
+| `content_classification.py` | 根据文档结构判定原文保留依据、模型路由、翻译需求和参考文献区域 |
+| `paragraph_validation.py` | 执行与验收共用的段落校验 |
+| `output_inspection.py` | 检查引擎跟踪记录、成品英文残留、可搜索文本层和嵌入字体 |
+| `glossary.py` | 筛选术语并测量使用一致性 |
+| `translation_quality.py` | 与文本翻译共用的确定性内容检查 |
 
-Paper selection requires a stable `paper_id` plus the frontend's snapshot revision and `manifest_sha256`. The service verifies the manifest digest and each data-shard hash before resolving the paper, then restricts PDF downloads to approved HTTPS publisher hosts and revalidates redirects. Uploads and paper downloads enter the same queue after resource admission.
+成功任务已通过 PDF 有效性、页码映射、双语原文区域、CJK 字体、可搜索文本和翻译覆盖检查。`quality_status` 仍为 `not_semantically_verified`，技术含义和术语需要人工核对。只有原文位置能明确映射到输出锚点时才恢复 HTTP(S) 外链。双语版在起始页和目标页都入选时恢复原文区域的页间链接。单语版内链、范围外目标和无法定位的链接等限制见 `quality_flags`。
 
-See the [frontend integration contract](docs/frontend-integration.md), [security boundaries](docs/security.md), [operations](docs/operations.md), and [third-party notices](docs/third-party-notices.md).
+从论文库选取 PDF 时，需提交稳定的 `paper_id`、前端快照版本和 `manifest_sha256`。服务先校验清单摘要和分片哈希，再解析论文。下载仅允许获准的 HTTPS 出版方主机，每次重定向都会重新校验。上传与论文库下载通过资源检查后进入同一队列。
 
-## Checks
+另见[安全边界](docs/security.md)、[部署与运维](docs/operations.md)和[第三方声明](docs/third-party-notices.md)。
+
+## 检查
 
 ```sh
 uv run ruff check .
@@ -60,8 +74,8 @@ uv run pytest -q -m "not real_source"
 uv run python -m build
 ```
 
-The deterministic suite uses fixed reference strings and the real BabelDOC engine. These checks establish protocol, PDF-engine, and structural behavior only; they do not establish semantic translation quality. The `real_source` marker fetches a licensed paper from the pinned main snapshot and verifies source resolution and PDF processing. Use `uv run python scripts/real_translation_acceptance.py --help` for staged calls to an authorized provider; actual model quality requires a separately reviewed translation.
+确定性测试使用固定参考文本和真实 BabelDOC 引擎，验证协议、PDF 处理和结构行为。`real_source` 测试会从固定的 main 快照中获取许可允许的论文，验证来源解析与 PDF 处理。使用 `uv run python scripts/real_translation_acceptance.py --help` 查看如何分阶段调用获授权的模型。翻译质量需另行审阅真实译文。
 
-## License
+## 许可
 
-This branch is licensed under AGPL-3.0-only because the selected PDF engine and PyMuPDF use AGPL terms. Paper content, generated outputs, fonts, and other upstream resources remain under their own licenses and rights. See [third-party notices](docs/third-party-notices.md).
+所用 PDF 引擎和 PyMuPDF 采用 AGPL 条款，本分支使用 AGPL-3.0-only。论文内容、生成产物、字体及其他上游资源各自保留原有许可与权利，详见[第三方声明](docs/third-party-notices.md)。
