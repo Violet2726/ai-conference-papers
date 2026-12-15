@@ -21,7 +21,7 @@ import pymupdf
 import pytest
 from fastapi.testclient import TestClient
 from scripts.real_translation_acceptance import output_page_numbers, wait_for_service_ready
-from scripts.test_support import LocalOpenAIModel
+from scripts.test_support import LocalOpenAIModel, reference_papers
 
 from scisvc import catalog as catalog_module
 from scisvc.app import create_app
@@ -134,6 +134,19 @@ def test_formula_number_identifier_and_citation_markers_restore_exactly():
     assert "3 ms" not in protected
     assert "1.25 J" not in protected
     assert restore(protected, markers) == source
+
+
+def test_local_reference_model_preserves_publication_and_license_footers():
+    papers = reference_papers()
+    model = LocalOpenAIModel(reference_papers=papers)
+    try:
+        for paper in papers:
+            footer = f"{paper['publication_line']} Source: {paper['source_url']}"
+            protected, _markers = protect(footer, "a1b2c3d4e5f60718")
+            assert model._reference_translation(protected) == protected
+        assert model.unmatched_sources == []
+    finally:
+        model.close()
 
 
 def test_engine_protects_signed_decimals_across_rich_style_runs():

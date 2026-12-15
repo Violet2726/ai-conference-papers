@@ -110,6 +110,20 @@ def run(output_dir: Path) -> dict:
                     )
                 if task["metrics"].get("translation_coverage_status") != "passed":
                     raise RuntimeError(f"Paragraph coverage did not pass: {task['metrics']}")
+                if task["usage"]["status"] != "complete":
+                    raise RuntimeError(
+                        f"Reference provider usage is incomplete for {paper['paper_id']}: "
+                        f"{json.dumps(task['usage'], ensure_ascii=False)}; "
+                        f"unmatched_reference_inputs="
+                        f"{json.dumps(model.unmatched_sources, ensure_ascii=False)}"
+                    )
+                if task["metrics"].get("translator_errors") or model.unmatched_sources:
+                    raise RuntimeError(
+                        f"Reference translation had provider errors for {paper['paper_id']}: "
+                        f"{json.dumps(task['metrics'], ensure_ascii=False)}; "
+                        f"unmatched_reference_inputs="
+                        f"{json.dumps(model.unmatched_sources, ensure_ascii=False)}"
+                    )
                 fallback_calls = (
                     task["metrics"]
                     .get("model_request_profile", {})

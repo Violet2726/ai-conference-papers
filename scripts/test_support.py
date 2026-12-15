@@ -179,6 +179,13 @@ class LocalOpenAIModel:
             self._register_reference(paper["title"], paper["title_zh"])
             self._register_reference("Abstract", "摘要")
             self._register_reference(paper["abstract"], paper["abstract_zh"])
+            if paper.get("publication_line"):
+                footer = paper["publication_line"]
+                if paper.get("source_url"):
+                    footer += f" Source: {paper['source_url']}"
+                # Publication and rights lines are preserved verbatim in the
+                # fixed-reference PDF; they are not translation samples.
+                self._register_reference(footer, footer)
         self.active_requests = 0
         self.peak_active_requests = 0
         owner = self
