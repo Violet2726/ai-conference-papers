@@ -263,6 +263,7 @@ _MATH_PROSE_WORDS = frozenset(
         "be",
         "by",
         "each",
+        "all",
         "every",
         "for",
         "from",
@@ -284,7 +285,12 @@ _MATH_PROSE_WORDS = frozenset(
         "these",
         "this",
         "those",
+        "therefore",
         "to",
+        "thus",
+        "hence",
+        "truncation",
+        "normalization",
         "when",
         "where",
         "which",
@@ -411,6 +417,7 @@ def is_affiliation_line(text: str) -> bool:
     plain = re.sub(r"(?:\{[^}]*\}|[\w.+-]+(?:\s*,\s*[\w.+-]+)+)\s*@[\w.-]+", " ", plain)
     plain = re.sub(r"\b[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}\b", " ", plain)
     plain = re.sub(r"\{[vf]\d+\}", " ", plain)
+    plain = plain.strip().removesuffix(".").rstrip()
     plain = re.sub(r"\b([A-Z])\.", r"\1", plain)
     if re.search(r"[.!?;:]|@|https?://", plain):
         return False
@@ -572,11 +579,17 @@ def _is_author_affiliation_row(plain: str) -> bool:
 
 
 def _is_math_only_fragment(text: str) -> bool:
-    plain = re.sub(r"<[^>]*>|\{\s*[vf]\s*\d+\s*\}", " ", text)
-    if not re.search(r"[←=<>≤≥∈∑∏∫±×÷/^_]", plain) or re.search(r"[.!?;]", plain):
+    plain = re.sub(r"<[^>]*>|\{\s*[vf]\s*\d+\s*\}", " ", text).strip()
+    if plain.endswith("."):
+        plain = plain[:-1].rstrip()
+    if not re.search(r"[←=<>≤≥∈∑∏∫±×÷/^_−ˆ]", plain) or re.search(r"[!?;]|(?<!\d)\.(?!\d)", plain):
         return False
     words = re.findall(r"[A-Za-z]{2,}", plain)
-    return len(words) <= 8 and not any(word.casefold() in _MATH_PROSE_WORDS for word in words)
+    return (
+        len(words) <= 8
+        and not _FORMULA_PROSE_CONNECTORS.search(plain)
+        and not any(word.casefold() in _MATH_PROSE_WORDS for word in words)
+    )
 
 
 def _is_prompt_schema_example(text: str) -> bool:
@@ -668,6 +681,8 @@ def _retention_evidence(text: str, layout_label: str = "") -> str | None:
         if layout_label in TITLE_LABELS and re.match(r"^(?:[A-Z]\.)?\d+(?:\.\d+)*\.?\s+", plain):
             return None
         marker_free_source = re.sub(r"\{[vf]\d+\}", " ", plain)
+        if is_affiliation_line(marker_free_source):
+            return "affiliation"
         author_words = _SINGLE_EMAIL.sub(" ", marker_free_source)
         marker_free_words = re.findall(r"[^\W\d_]+", author_words, flags=re.UNICODE)
         author_shape = is_author_line(author_words, allow_single=True) or (

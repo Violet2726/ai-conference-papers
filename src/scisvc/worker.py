@@ -76,6 +76,12 @@ def fail(
     return 2
 
 
+def _translation_coverage_status(parse_only: bool, possible_untranslated_pages: list[int]) -> str:
+    if parse_only:
+        return "not_run"
+    return "partial" if possible_untranslated_pages else "passed"
+
+
 def within(parent: Path, child: Path) -> bool:
     try:
         child.resolve().relative_to(parent.resolve())
@@ -852,7 +858,7 @@ async def run(payload: dict) -> int:
             set(tracking_flags) | ({"pdf_links_not_fully_preserved"} if links_incomplete else set())
         ),
         "output_pages": expected_output_pages,
-        "translation_coverage_status": "not_run" if parse_only else "passed",
+        "translation_coverage_status": _translation_coverage_status(parse_only, untranslated_pages),
         "glossary_status": translator.glossary_status if translator else "not_run",
         "glossary_terms": translator.glossary_terms if translator else 0,
         "glossary_adherence": translator.glossary_adherence() if translator else None,

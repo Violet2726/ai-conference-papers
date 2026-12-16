@@ -96,7 +96,7 @@ from scisvc.translation_quality import (
     source_was_echoed,
     space_rich_boundaries,
 )
-from scisvc.worker import restore_source_links
+from scisvc.worker import _translation_coverage_status, restore_source_links
 
 TOKEN_ONE = "client-token-one-not-a-provider-key"
 TOKEN_TWO = "client-token-two-not-a-provider-key"
@@ -1050,6 +1050,64 @@ def test_pseudocode_block_is_retained_not_reflowed():
         assert _retention_evidence(prose) != "code"
         assert not _preserve_source_content(prose)
         assert _should_translate(prose)
+
+
+@pytest.mark.parametrize(
+    "source",
+    (
+        "μi − maxj,k vijk.",
+        "min{ 2 3 nbi, ˆvi(j | Ai)}",
+        "x_i = 3.14 × y_i.",
+    ),
+)
+def test_math_only_fragments_with_unicode_operators_are_not_reported_as_untranslated(source):
+    classification = classify_row(source)
+    assert classification.evidence == "no_prose"
+    assert not classification.should_translate
+
+
+def test_math_with_prose_connectors_remains_required_translation():
+    classification = classify_row("Therefore, for every i, x_i ≤ max_j y_j.")
+    assert classification.evidence is None
+    assert classification.should_translate
+
+
+def test_algorithm_comment_with_all_is_translated_not_retained_as_math():
+    classification = classify_row("// all remaining agent-good pairs", "fallback_line")
+    assert classification.evidence is None
+    assert classification.should_translate
+
+
+def test_algorithm_step_label_with_formula_is_translated():
+    classification = classify_row("2 Truncation: ˆvi := vi↓nbi", "fallback_line")
+    assert classification.evidence is None
+    assert classification.should_translate
+
+
+@pytest.mark.parametrize(
+    "source",
+    (
+        "∗University of Illinois at Urbana-Champaign",
+        "†University of Illinois at Urbana-Champaign.",
+        "{v1}University of Illinois at Urbana-Champaign",
+    ),
+)
+def test_affiliation_superscripts_do_not_make_unit_lines_translatable(source):
+    classification = classify_row(source, "abandon")
+    assert classification.evidence == "affiliation"
+    assert not classification.should_translate
+
+
+@pytest.mark.parametrize(
+    ("parse_only", "possible_pages", "expected"),
+    (
+        (True, [], "not_run"),
+        (False, [], "passed"),
+        (False, [11, 13], "partial"),
+    ),
+)
+def test_translation_coverage_status_reports_suspected_pages(parse_only, possible_pages, expected):
+    assert _translation_coverage_status(parse_only, possible_pages) == expected
 
 
 def test_numbered_pseudocode_continuation_split_by_pdf_blocks_is_retained():
