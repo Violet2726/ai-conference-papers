@@ -20,6 +20,7 @@ from scisvc.content_classification import (
     classify_row,
     has_readable_prose,
     is_author_line,
+    plain_text,
 )
 from scisvc.errors import ServiceError
 from scisvc.glossary import (
@@ -592,6 +593,24 @@ def _fill_contents_entries(source: str, translated: str) -> str:
     return "".join(rebuilt)
 
 
+def _preserve_document_label(text: str, layout_label: str, labels: set[str]) -> bool:
+    plain = plain_text(text)
+    normalized = normalize_term_text(plain)
+    if layout_label == "title":
+        author_name = re.sub(r"[0-9¹²³⁴⁵⁶⁷⁸⁹∗*†‡§¶]+$", "", normalized).strip()
+        return author_name in labels and is_author_line(text, allow_single=True)
+    return normalized in labels
+
+
+def _translated_fixed_label(text: str) -> str | None:
+    translations = {
+        "abstract": "摘要",
+        "keywords": "关键词",
+        "0 - no dp": "0 - 无欺骗性模式",
+    }
+    return translations.get(normalize_term_text(plain_text(text)))
+
+
 def _document_labels(document) -> set[str]:
     authors: set[str] = set()
     page_occurrences: dict[str, set[int]] = {}
@@ -616,8 +635,6 @@ def _document_labels(document) -> set[str]:
             key = normalize_term_text(text)
             if len(key) < 8 or len(key) > 160 or not has_readable_prose(text):
                 continue
-            # A paper title can recur verbatim as a running head. A text-only
-            # exemption would also suppress the title in the body.
             if block[3] <= height * 0.08 or block[1] >= height * 0.92:
                 page_occurrences.setdefault(key, set()).add(page_number)
             else:
@@ -1025,12 +1042,15 @@ class BoundedOpenAITranslator(OpenAITranslator):
     def do_translate(self, text, rate_limit_params=None):
         if text is None:
             return None
-        if normalize_term_text(text) in self.document_labels:
+        label = self._batch_row_labels.get(text, "")
+        fixed_label = _translated_fixed_label(text)
+        if fixed_label is not None:
+            return fixed_label
+        if _preserve_document_label(text, label, self.document_labels):
             return text
         title_translation = self._title_fragment_cache.get(_title_fragment_cache_key(text))
         if title_translation is not None:
             return title_translation
-        label = self._batch_row_labels.get(text, "")
         if self._retained_by_bibliography_selection(label):
             return text
         classification = classify_row(text, label)
@@ -1708,7 +1728,11 @@ class BoundedOpenAITranslator(OpenAITranslator):
                 label = _layout_label(source_row)
                 if label and len(self._batch_row_labels) < 20000:
                     self._batch_row_labels[source] = label
-                if normalize_term_text(source) in self.document_labels:
+                fixed_label = _translated_fixed_label(source)
+                if fixed_label is not None:
+                    cached_translations[row_id] = fixed_label
+                    continue
+                if _preserve_document_label(source, label, self.document_labels):
                     preserved_rows.add(row_id)
                     continue
                 if row_id in region_row_ids:

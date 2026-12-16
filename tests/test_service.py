@@ -32,6 +32,7 @@ from scisvc.babeldoc_adapter import (
     _drop_literal_marker_duplicates,
     _duplicated_literals,
     _paragraph_input,
+    _preserve_document_label,
     _render_dotted_leaders,
     _title_fragment_context,
 )
@@ -4323,13 +4324,113 @@ def test_email_addresses_are_protected_markers():
     assert restore(protected, markers) == source
 
 
-def test_title_repeated_as_running_head_is_not_exempt():
+def test_title_repeated_as_running_head_is_not_preserved_by_text_alone():
     title = "Evaluating new methods on historical data"
     with pymupdf.open() as document:
         document.new_page().insert_text((72, 120), title)
         for _ in range(2):
             document.new_page().insert_text((72, 28), title)
-        assert title.lower() not in _document_labels(document)
+        labels = _document_labels(document)
+        assert title.lower() not in labels
+        assert not _preserve_document_label(title, "title", labels)
+        assert not _preserve_document_label(title, "plain text", labels)
+
+
+def test_repeated_running_header_without_body_copy_is_preserved():
+    header = "Do BNNs Actually Behave Like Bayesian Models?"
+    with pymupdf.open() as document:
+        for _ in range(3):
+            page = document.new_page()
+            page.insert_text((72, 28), header)
+            page.insert_text((72, 120), "We study Bayesian models.")
+        labels = _document_labels(document)
+    assert header.lower() in labels
+    assert _preserve_document_label(header, "plain text", labels)
+
+
+def test_author_row_mislabeled_as_title_is_still_preserved():
+    author = "Feng Liu"
+    with pymupdf.open() as document:
+        document.new_page().insert_text((72, 120), f"{author}\nThe University of Melbourne")
+        labels = _document_labels(document)
+
+    assert author.lower() in labels
+    assert _preserve_document_label(f"<style id='1'>{author}</style>{{v1}}", "title", labels)
+
+
+def test_title_labeled_author_does_not_fail_translation_coverage(tmp_path):
+    author = "Feng Liu"
+    prompt = "Role block.\n\n## Structure Rules\nKeep IDs.\n## Here is the input:\n\n" + json.dumps(
+        [{"id": 0, "input": author, "layout_label": "title"}]
+    )
+    record = {
+        "page": [
+            {
+                "paragraph": [
+                    {
+                        "pdf_unicode": author,
+                        "input": author,
+                        "output": author,
+                        "multi_paragraph_index": 0,
+                        "llm_translate_trackers": [{"input": prompt}],
+                    }
+                ]
+            }
+        ]
+    }
+    work_dir = tmp_path / "title-labeled-author"
+    work_dir.mkdir()
+    (work_dir / "translate_tracking.json").write_text(json.dumps(record), encoding="utf-8")
+
+    metrics, flags, error = inspect_translation_tracking(
+        work_dir,
+        required=True,
+        expected_pages=1,
+        final_translation_pages={"monolingual": [author]},
+        document_labels={author.lower()},
+    )
+
+    assert error is None, flags
+    assert "translation_coverage_failed" not in flags
+    assert metrics["preserved_document_label_paragraphs"] == 1
+
+
+@pytest.mark.parametrize("layout_label", ["title", "plain text", "fallback_line"])
+@pytest.mark.parametrize(
+    ("source", "translation"),
+    [
+        ("Abstract", "摘要"),
+        ("Keywords", "关键词"),
+        ("0 - No DP", "0 - 无欺骗性模式"),
+    ],
+)
+def test_fixed_labels_are_translated_without_model_retry(
+    monkeypatch, layout_label, source, translation
+):
+    prompt = "Role block.\n\n## Structure Rules\nKeep IDs.\n## Here is the input:\n\n" + json.dumps(
+        [
+            {
+                "id": 0,
+                "input": f"<style id='1'>{source}</style>",
+                "layout_label": layout_label,
+            }
+        ]
+    )
+    calls = 0
+
+    def completion(_messages, *, json_mode=False):
+        nonlocal calls
+        calls += 1
+        raise AssertionError("A standard heading should not need a model request.")
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    try:
+        result = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
+    finally:
+        translator.client.close()
+
+    assert result == [{"id": 0, "output": translation}]
+    assert calls == 0
 
 
 def test_document_labels_are_preserved_and_excluded_from_translation_coverage(

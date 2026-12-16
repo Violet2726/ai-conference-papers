@@ -23,6 +23,7 @@ from pathlib import Path
 from scisvc.babeldoc_adapter import (
     _layout_label,
     _paragraph_input,
+    _preserve_document_label,
     _terminal_formula_prose_source,
     _title_fragment_context,
 )
@@ -437,7 +438,7 @@ def inspect_translation_tracking(
                             minimum_han_source = _terminal_formula_prose_source(source)
                             cross_page_duplicate_outputs_reused += 1
                     preserved_document_label = (
-                        normalize_term_text(source) in document_labels
+                        _preserve_document_label(source, label, document_labels)
                         and checked_output.strip() == source.strip()
                     )
                     classification = classify_row(source, label)
