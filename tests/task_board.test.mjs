@@ -76,6 +76,13 @@ test("downloads follow per-kind availability, missing kinds are named", () => {
   assert.ok(html.includes("双语 PDF 文件已不可用"));
 });
 
+test("a translation fallback is visible in the completed task quality note", () => {
+  const { board } = makeBoard();
+  const html = board.renderTask(task({ quality_flags: ["upstream_fallback_used"] }));
+  assert.ok(html.includes("服务端记录到段落回退处理"));
+  assert.ok(html.includes("译文语义仍未核验，请对照原文审阅"));
+});
+
 test("artifact filename carries venue, scope, and task prefix", () => {
   const { board } = makeBoard();
   const name = board.artifactFilename(task({

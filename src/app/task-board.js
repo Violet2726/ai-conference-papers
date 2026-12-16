@@ -125,8 +125,15 @@ export function createTaskBoard({
       if (missing.length) {
         actions.push(`<p class="muted translation-task-quality">${missing.map((output) => (output === "bilingual" ? "双语" : "中文")).join("、")} PDF 文件已不可用${available.length ? "；其余产物仍可下载。" : "。"}</p>`);
       }
-      const retainedOnly = Array.isArray(task.quality_flags) && task.quality_flags.includes("no_translatable_content");
-      actions.push(`<p class="muted translation-task-quality">${task.pdf_validation_status === "passed" ? "PDF 结构与页数检查通过。" : "PDF 自动检查未通过。"}${retainedOnly ? "所选页均为按政策保留原文的内容（如参考文献），未产生中文译文。" : "语义忠实度尚未验证；请对照原文审阅。"}</p>`);
+      const qualityFlags = Array.isArray(task.quality_flags) ? task.quality_flags : [];
+      const retainedOnly = qualityFlags.includes("no_translatable_content");
+      const fallbackUsed = qualityFlags.includes("upstream_fallback_used");
+      const reviewNote = retainedOnly
+        ? "所选页均为按政策保留原文的内容（如参考文献），未产生中文译文。"
+        : fallbackUsed
+          ? "服务端记录到段落回退处理；译文语义仍未核验，请对照原文审阅。"
+          : "语义忠实度尚未验证；请对照原文审阅。";
+      actions.push(`<p class="muted translation-task-quality">${task.pdf_validation_status === "passed" ? "PDF 结构与页数检查通过。" : "PDF 自动检查未通过。"}${reviewNote}</p>`);
     }
     if (!isLiveTask(task)) {
       if (task.status !== "succeeded") actions.push(`<button class="btn" type="button" data-task-retry="${escapeHTML(task.id)}">按原设置再次翻译</button>`);
