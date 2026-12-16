@@ -1279,7 +1279,8 @@ def _is_bibliographic_reference(text: str, layout_label: str = "") -> bool:
         len(re.findall(r"\b(?:18|19|20)\d{2}[a-z]?\b", dehyphenated)) >= 4
         and len(
             re.findall(
-                r"\b(?:proceedings|conference|journal|arxiv|preprint|pages|advances in)\b",
+                r"\b(?:proceedings|conference|journal|arxiv|preprint|pages|advances in"
+                r"|(?-i:In [A-Z]{2,10}, (?:19|20)\d{2}))\b",
                 dehyphenated,
                 re.IGNORECASE,
             )

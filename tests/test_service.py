@@ -6646,3 +6646,14 @@ def test_acm_recommended_citation_requires_complete_block():
     assert _unchanged_english_run([citation], [title])[0] == 0
     assert _unchanged_english_run([citation + "\nMore prose"], [title])[0] > 0
     assert _unchanged_english_run([title, citation], [title])[0] > 0
+
+
+def test_bibliography_column_with_abbreviated_venues():
+    column = " ".join(
+        f"[{n}] Jane Doe, Alan Smith, and John Lee. Scene parsing. In {venue}, 2020."
+        for n, venue in enumerate(["CVPR", "MMSP", "ECCV", "ICCV"], start=1)
+    )
+    assert _is_bibliographic_reference(column)
+    assert not _is_bibliographic_reference(
+        "In CVPR, 2020, the authors introduced a new method for scene parsing."
+    )
