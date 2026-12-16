@@ -24,6 +24,7 @@ retained rows fed to the final-PDF check cover the whole region
 rather than only the rows a pattern happened to match.
 """
 
+import json
 import re
 import secrets
 import unicodedata
@@ -567,6 +568,26 @@ def _is_math_only_fragment(text: str) -> bool:
     return len(words) <= 8 and not any(word.casefold() in _MATH_PROSE_WORDS for word in words)
 
 
+def _is_prompt_schema_example(text: str) -> bool:
+    try:
+        value = json.loads(text)
+    except (json.JSONDecodeError, TypeError):
+        return False
+    if not isinstance(value, dict) or set(value) != {
+        "Search Query",
+        "Intent Inference",
+        "User Tag",
+    }:
+        return False
+    return (
+        isinstance(value["Search Query"], list)
+        and all(isinstance(item, str) and item == "xxx" for item in value["Search Query"])
+        and value["Intent Inference"] == "xxx"
+        and isinstance(value["User Tag"], str)
+        and re.fullmatch(r"x{3,}", value["User Tag"]) is not None
+    )
+
+
 def _retention_evidence(text: str, layout_label: str = "") -> str | None:
     """Positive evidence that a row may legitimately stay in the source language.
 
@@ -585,11 +606,18 @@ def _retention_evidence(text: str, layout_label: str = "") -> str | None:
         return "code"
     if _is_figure_annotation(text):
         return "annotation"
-    # Architecture tuples and numbered dataset/model pairs in plot legends.
+    if _is_prompt_schema_example(plain_text(text)):
+        return "no_prose"
+    # Plot legends contain labels, not sentence fragments.
+    if _is_prompt_schema_example(plain_text(text)):
+        return "no_prose"
     if layout_label == "fallback_line" and re.fullmatch(
         r"\[[A-Z][A-Z0-9]+(?:,\s*[A-Z][A-Z0-9]+)+\]"
-        r"|\([a-z]\)\s+[A-Z][A-Za-z0-9]+(?:-[a-z0-9]+)+\s+&\s+[A-Z][A-Z0-9]+",
+        r"|\([a-z]\)\s+[A-Z][A-Za-z0-9]+(?:-[a-z0-9]+)+\s*&\s*[A-Z][A-Z0-9]+"
+        r"|(?:\([a-z]\)\s*)?(?:ogbn-(?:arxiv|products|papers)|reddit)"
+        r"(?:\s*&(?:\s*[A-Z][A-Z0-9]*)?)?",
         plain_text(text),
+        re.IGNORECASE,
     ):
         return "no_prose"
     if layout_label == "fallback_line" and _CITED_METHOD_TABLE_LABEL.fullmatch(plain_text(text)):

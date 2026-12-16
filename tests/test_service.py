@@ -6703,3 +6703,23 @@ def test_dataset_modifier_is_translatable_without_changing_identifier():
     _validate_preserved_numbers(source, "我们在 ImageNet-1K 上训练的模型")
     with pytest.raises(ServiceError):
         _validate_preserved_numbers(source, "我们在 ImageNet-2K 上训练的模型")
+
+
+def test_prompt_json_schema_example_is_retained_but_json_prose_translates():
+    example = '{"Search Query": ["xxx"], "Intent Inference": "xxx", "User Tag": "xxxx"}'
+    row = classify_row(example, "fallback_line")
+    assert row.preserve
+    assert row.evidence == "no_prose"
+    prose = (
+        '{"Search Query": ["find a cat"], "Intent Inference": '
+        '"user seeks animals", "User Tag": "pet"}'
+    )
+    assert classify_row(prose, "fallback_line").should_translate
+
+
+def test_split_dataset_model_legend_tail_is_retained():
+    assert classify_row("ogbn-arxiv &", "fallback_line").preserve
+    assert classify_row("(b) Ogbn-arxiv &", "fallback_line").preserve
+    assert classify_row(
+        "ogbn-arxiv & because the dataset is large", "fallback_line"
+    ).should_translate
