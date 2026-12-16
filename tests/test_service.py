@@ -28,6 +28,7 @@ from scripts.real_translation_acceptance import (
 from scripts.test_support import LocalOpenAIModel, reference_papers
 
 from scisvc import catalog as catalog_module
+from scisvc import providers as providers_module
 from scisvc.app import create_app
 from scisvc.babeldoc_adapter import (
     BoundedOpenAITranslator,
@@ -994,6 +995,85 @@ def test_token_level_title_qualifier_uses_one_targeted_repair():
 
     assert title == "用于序列到序列学习的词元级自我演化训练"
     assert [kind for kind, _ in calls] == ["title_abstract", "title_abstract_repair"]
+
+
+def test_title_and_abstract_repairs_fit_after_marker_recovery(monkeypatch):
+    calls = []
+    title_source = "Token-Level Methods for Robust Reasoning"
+    abstract_source = (
+        "First work studies models. Second work tests methods. Third work reports 95% gains."
+    )
+
+    class StubGateway:
+        def __init__(self, provider, budget, base_url):
+            self.budget = budget
+            self.base_url = base_url
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return None
+
+        def complete(self, messages, request_kind, json_mode=False):
+            calls.append((request_kind, messages))
+            ticket = self.budget.begin(messages, request_kind)
+            if request_kind == "title_abstract":
+                result = json.dumps(
+                    {
+                        "title": "稳健推理的方法",
+                        "abstract": "目前摘要仅译出第一句，其余两句内容被遗漏。95%",
+                    },
+                    ensure_ascii=False,
+                )
+            elif request_kind == "marker_repair":
+                payload = json.loads(messages[1]["content"])
+                marker = re.search(r"⟪SVC[^⟫]+⟫", payload["source"]["abstract"]).group()
+                result = json.dumps(
+                    {
+                        "title": payload["candidate"]["title"],
+                        "abstract": "目前摘要仅译出第一句，其余两句内容被遗漏。" + marker,
+                    },
+                    ensure_ascii=False,
+                )
+            else:
+                assert request_kind == "title_abstract_repair"
+                payload = json.loads(messages[1]["content"])
+                if payload["details"].get("missing_title_qualifiers"):
+                    result = "用于稳健推理的词元级方法"
+                else:
+                    assert payload["details"] == {
+                        "source_sentences": 3,
+                        "translated_sentences": 1,
+                    }
+                    marker = re.search(r"⟪SVC[^⟫]+⟫", payload["source"]).group()
+                    result = (
+                        "第一项研究考察模型。第二项研究测试方法。第三项研究报告了 "
+                        + marker
+                        + " 的提升。"
+                    )
+            self.budget.complete(ticket, CompletionUsage(1, 1))
+            return result, None
+
+    monkeypatch.setattr(providers_module, "ModelGateway", StubGateway)
+    provider = ProviderInput(
+        base_url="https://models.example/v1",
+        api_key="unit-test-key",
+        model="unit-test-model",
+    )
+    title, abstract, usage = providers_module.translate_title_abstract(
+        provider, provider.base_url, title_source, abstract_source
+    )
+
+    assert title == "用于稳健推理的词元级方法"
+    assert abstract == "第一项研究考察模型。第二项研究测试方法。第三项研究报告了 95% 的提升。"
+    assert [kind for kind, _ in calls] == [
+        "title_abstract",
+        "marker_repair",
+        "title_abstract_repair",
+        "title_abstract_repair",
+    ]
+    assert usage.model_requests == 4
 
 
 @pytest.mark.parametrize(
@@ -6583,6 +6663,76 @@ def test_language_mismatch_repair_names_the_echo(monkeypatch):
     assert "批大小" in repaired
     assert "left the source untranslated" in systems[0]
     assert "glued together by extraction" in systems[0]
+
+
+@pytest.mark.parametrize(
+    ("source", "candidate", "fragments"),
+    [
+        (
+            "The chance is .10 versus .20.",
+            "该概率为 .10 versus .20。",
+            ["versus"],
+        ),
+        (
+            "Our score is .10 below the previous baseline.",
+            "我们的得分为 .10 below previous baseline。",
+            ["below"],
+        ),
+        (
+            "Predict 2.25 and observe 1.50.",
+            "预测值为 2.25，andobserve 1.50。",
+            ["and observe"],
+        ),
+        (
+            "The editor returned 39,896 usable revisions.",
+            "编辑器 returned 39,896 份可用修订。",
+            ["returned"],
+        ),
+    ],
+)
+def test_short_untranslated_english_prose_is_rejected(source, candidate, fragments):
+    with pytest.raises(ServiceError) as error:
+        validate_paragraph(source, candidate, required=True)
+    assert error.value.code == "MODEL_OUTPUT_INCOMPLETE"
+    assert error.value.details == {"untranslated_english_fragments": fragments}
+
+
+def test_short_untranslated_fragment_enters_bounded_repair_flow(monkeypatch):
+    request_kinds = []
+
+    def completion(messages, *, json_mode=False):
+        content = messages[-1]["content"]
+        if not json_mode:
+            markers = re.findall(r"⟪SVC[^⟫]+⟫", content)
+            assert len(markers) == 2
+            request_kinds.append("paragraph_fallback")
+            return f"该概率为 {markers[0]} versus {markers[1]}。"
+        request = json.loads(content)
+        markers = re.findall(r"⟪SVC[^⟫]+⟫", request["protected_source"])
+        request_kinds.append("paragraph_repair")
+        assert len(markers) == 2
+        assert "versus" in messages[0]["content"]
+        return json.dumps(
+            {"translation": f"该概率为 {markers[0]} 与 {markers[1]}。"},
+            ensure_ascii=False,
+        )
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    try:
+        translated = translator.do_translate("The chance is .10 versus .20.")
+    finally:
+        translator.client.close()
+
+    assert request_kinds == ["paragraph_fallback", "paragraph_repair"]
+    assert translated == "该概率为 .10 与 .20。"
+
+
+def test_short_residue_check_ignores_identifiers_and_math_terms():
+    validate_paragraph(
+        "The Qwen3.5 baseline uses log(U) and reports .95.",
+        "Qwen3.5 基线使用 log(U)，报告值为 .95。",
+        required=True,
+    )
 
 
 def test_formula_placeholder_keeps_definition_prose_translatable(monkeypatch):

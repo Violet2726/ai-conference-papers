@@ -28,6 +28,53 @@ from scisvc.translation_quality import (
     source_was_echoed,
 )
 
+# High-confidence ordinary prose words that have repeatedly survived in
+# otherwise-Chinese paragraphs. The check is intentionally narrow: names,
+# identifiers, citations, and math are removed before comparison.
+_RESIDUAL_ENGLISH_WORDS = frozenset(
+    {
+        "below",
+        "observe",
+        "returned",
+        "versus",
+    }
+)
+_RESIDUAL_JOINERS = frozenset({"and"})
+
+
+def _untranslated_english_fragments(source: str, translated: str) -> list[str]:
+    def prose_words(text: str) -> list[str]:
+        protected, _ = protect(text, secrets.token_hex(8))
+        protected = re.sub(r"<code\b[^>]*>[\s\S]*?</code\s*>", " ", protected, flags=re.IGNORECASE)
+        protected = re.sub(r"<[^>]*>|\{\s*v\s*\d+\s*\}", " ", protected)
+        return [word.casefold() for word in re.findall(r"[A-Za-z]{2,}", protected)]
+
+    source_words = set(prose_words(source))
+    output_words = set(prose_words(translated))
+    fragments = set(_RESIDUAL_ENGLISH_WORDS & source_words & output_words)
+
+    # Layout extraction can glue a short connective to an ordinary word
+    # (for example, “andobserve”). Recognize only a two-word split that
+    # is present in the source and contains a known English prose word.
+    for token in output_words - source_words:
+        if len(token) > 32:
+            continue
+        for boundary in range(2, len(token) - 1):
+            left, right = token[:boundary], token[boundary:]
+            if (
+                left in source_words
+                and right in source_words
+                and (
+                    left in _RESIDUAL_JOINERS
+                    and right in _RESIDUAL_ENGLISH_WORDS
+                    or right in _RESIDUAL_JOINERS
+                    and left in _RESIDUAL_ENGLISH_WORDS
+                )
+            ):
+                fragments.add(f"{left} {right}")
+                break
+    return sorted(fragments)
+
 
 def validate_paragraph(
     source: str,
@@ -73,6 +120,14 @@ def validate_paragraph(
             "The model returned a paragraph mostly unchanged.",
             422,
             details={"language_mismatch": True},
+        )
+    residual_english = _untranslated_english_fragments(source, translated)
+    if residual_english:
+        raise ServiceError(
+            "MODEL_OUTPUT_INCOMPLETE",
+            "The translated paragraph contains untranslated English prose.",
+            422,
+            details={"untranslated_english_fragments": residual_english},
         )
     han_count = _han_count(translated)
     minimum_han = required_han_count(

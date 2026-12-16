@@ -799,7 +799,7 @@ def translate_title_abstract(
 ) -> tuple[str, str, CompletionUsage]:
     budget = RequestBudget(
         provider,
-        request_limit=3,
+        request_limit=4,
         rate_limit_database=rate_limit_database,
         rate_limit_owner=rate_limit_owner,
     )
@@ -882,13 +882,12 @@ def _translate_title_abstract_with_gateway(
         ("title", title, protected_title, translated_title, title_tokens),
         ("abstract", abstract, protected_abstract, translated_abstract, abstract_tokens),
     ]
-    repaired_field = False
     repaired_values: dict[str, str] = {}
     for field, source, protected_source, candidate, markers in fields:
         try:
             _validate_translation_field(source, candidate, field)
         except ServiceError as error:
-            if repaired_field or error.code not in {
+            if error.code not in {
                 "MODEL_OUTPUT_INCOMPLETE",
                 "MODEL_LANGUAGE_MISMATCH",
                 "PROTECTED_CONTENT_MISMATCH",
@@ -928,7 +927,6 @@ def _translate_title_abstract_with_gateway(
             repaired = restore(repaired.strip(), markers)
             _validate_translation_field(source, repaired, field)
             repaired_values[field] = repaired
-            repaired_field = True
     translated_title = repaired_values.get("title", translated_title)
     translated_abstract = repaired_values.get("abstract", translated_abstract)
     return translated_title, translated_abstract, gateway.budget.usage()

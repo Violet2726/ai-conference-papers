@@ -1486,6 +1486,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
         # the candidate's own text, so naming them leaks nothing
         # behind markers; missing values are named only as counts.
         details = validation_details or {}
+        untranslated_fragments = sorted(set(details.get("untranslated_english_fragments") or []))
         added_values = sorted(
             set(details.get("unexpected_numeric_tokens") or {})
             | set(details.get("unexpected_identifiers") or {})
@@ -1527,6 +1528,13 @@ class BoundedOpenAITranslator(OpenAITranslator):
                 "and words glued together by extraction are still ordinary "
                 "prose, not names or identifiers to echo."
                 if validation_details and validation_details.get("language_mismatch")
+                else ""
+            )
+            + (
+                " The candidate left ordinary English prose untranslated: "
+                + ", ".join(untranslated_fragments)
+                + ". Translate each fragment in context; do not leave it in English or delete it."
+                if untranslated_fragments
                 else ""
             )
             + (
