@@ -1058,6 +1058,7 @@ def test_pseudocode_block_is_retained_not_reflowed():
         "μi − maxj,k vijk.",
         "min{ 2 3 nbi, ˆvi(j | Ai)}",
         "x_i = 3.14 × y_i.",
+        "r (cid:0)Lg[s], Ksg[a](cid:1) = Is,ag [r(s, a)] , o (Lg[s]) =",
     ),
 )
 def test_math_only_fragments_with_unicode_operators_are_not_reported_as_untranslated(source):
@@ -1067,9 +1068,13 @@ def test_math_only_fragments_with_unicode_operators_are_not_reported_as_untransl
 
 
 def test_math_with_prose_connectors_remains_required_translation():
-    classification = classify_row("Therefore, for every i, x_i ≤ max_j y_j.")
-    assert classification.evidence is None
-    assert classification.should_translate
+    for source in (
+        "Therefore, for every i, x_i ≤ max_j y_j.",
+        "The value x_i = 3.14.",
+    ):
+        classification = classify_row(source)
+        assert classification.evidence is None
+        assert classification.should_translate
 
 
 def test_algorithm_comment_with_all_is_translated_not_retained_as_math():

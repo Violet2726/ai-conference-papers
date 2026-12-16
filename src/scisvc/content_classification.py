@@ -578,8 +578,28 @@ def _is_author_affiliation_row(plain: str) -> bool:
     return multi_token == 1 and len(segments[0].split()) <= 4
 
 
+def _has_math_prose_word(text: str) -> bool:
+    for match in re.finditer(r"[A-Za-z]{2,}", text):
+        word = match.group()
+        if word.casefold() not in _MATH_PROSE_WORDS:
+            continue
+        if word.islower():
+            return True
+        before = text[match.start() - 1] if match.start() else " "
+        after = text[match.end() :]
+        prose_boundary = (
+            not after
+            or after[0].isspace()
+            or (after[0] in ",.:;" and len(after) > 1 and after[1].isspace())
+        )
+        if before.isspace() and prose_boundary:
+            return True
+    return False
+
+
 def _is_math_only_fragment(text: str) -> bool:
-    plain = re.sub(r"<[^>]*>|\{\s*[vf]\s*\d+\s*\}", " ", text).strip()
+    plain = re.sub(r"\(\s*cid:\s*\d+\s*\)", " ", text, flags=re.IGNORECASE)
+    plain = re.sub(r"<[^>]*>|\{\s*[vf]\s*\d+\s*\}", " ", plain).strip()
     if plain.endswith("."):
         plain = plain[:-1].rstrip()
     if not re.search(r"[←=<>≤≥∈∑∏∫±×÷/^_−ˆ]", plain) or re.search(r"[!?;]|(?<!\d)\.(?!\d)", plain):
@@ -588,7 +608,7 @@ def _is_math_only_fragment(text: str) -> bool:
     return (
         len(words) <= 8
         and not _FORMULA_PROSE_CONNECTORS.search(plain)
-        and not any(word.casefold() in _MATH_PROSE_WORDS for word in words)
+        and not _has_math_prose_word(plain)
     )
 
 
