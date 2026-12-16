@@ -606,8 +606,6 @@ def _retention_evidence(text: str, layout_label: str = "") -> str | None:
         return "code"
     if _is_figure_annotation(text):
         return "annotation"
-    if _is_prompt_schema_example(plain_text(text)):
-        return "no_prose"
     # Plot legends contain labels, not sentence fragments.
     if _is_prompt_schema_example(plain_text(text)):
         return "no_prose"
