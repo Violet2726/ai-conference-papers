@@ -6658,6 +6658,12 @@ def test_acm_recommended_citation_requires_complete_block():
         f"ACM Reference Format:\nA. Author. 2024. {title}. In Proceedings of the Conference "
         "on Information Retrieval. ACM, New York, 12 pages. https:\n//doi.org/10.1145/123.456"
     )
+    detached = citation.replace(
+        "ACM Reference Format:\nA. Author.", "Jane Doe, Lee Wu, and Sam Kim∗."
+    ).replace("123.456", "123. 456")
+    assert classify_row(detached, "plain text").preserve
+    assert _unchanged_english_run([detached], [title])[0] == 0
+    assert _unchanged_english_run([detached + " More prose"], [title])[0] > 0
     assert _unchanged_english_run([citation], [title])[0] == 0
     assert _unchanged_english_run([citation + "\nMore prose"], [title])[0] > 0
     assert _unchanged_english_run([title, citation], [title])[0] > 0

@@ -1238,8 +1238,22 @@ def _is_reference_title_fragment(plain: str, layout_label: str = "") -> bool:
     return False
 
 
+def is_acm_citation(text: str) -> bool:
+    """ACM may set the citation heading separately and wrap the DOI."""
+    return bool(
+        re.fullmatch(
+            r"(?:ACM Reference Format: .+?|[A-Z][\w.-]+ [\w∗*.-]+, .+?, and [^:]+?)"
+            r"\b(?:19|20)\d{2}\. .+?\bIn Proceedings of .+?"
+            r"\d+ pages\. https?:\s*//doi\.org/10\.1145/\d+\.\s*\d+",
+            " ".join(text.split()),
+        )
+    )
+
+
 def _is_bibliographic_reference(text: str, layout_label: str = "") -> bool:
     plain = plain_text(text)
+    if is_acm_citation(plain):
+        return True
     # Extraction glues the author conjunction to its neighbours
     # ("ZhuandYuanzhi", ", andNandodeFreitas"); restore it so the
     # author-segment shapes below see the same entry in the batch
