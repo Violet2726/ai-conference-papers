@@ -240,7 +240,7 @@ def inspect_translation_tracking(
     required: bool,
     expected_pages: int | None = None,
     final_translation_pages: dict[str, list[str]] | None = None,
-    repeated_running_headers: set[str] | None = None,
+    document_labels: set[str] | None = None,
     source_pages: list[str] | None = None,
     retained_texts: dict[int, list[str]] | None = None,
     bibliography_initial_inside: bool = False,
@@ -255,7 +255,7 @@ def inspect_translation_tracking(
     # pass was missing from that registry in a full-paper run, and
     # its kept-English title failed the final check). The texts are
     # returned in memory only, never persisted in metrics.
-    repeated_running_headers = repeated_running_headers or set()
+    document_labels = document_labels or set()
 
     def tracking_order(path: Path) -> tuple:
         values = []
@@ -346,7 +346,7 @@ def inspect_translation_tracking(
     translatable_pages: list[int] = []
     any_row_needs_translation = False
     translated_han_by_page: list[str] = []
-    preserved_running_header_count = 0
+    preserved_document_label_count = 0
     retained_source_rows: dict[str, int] = {}
     numeric_checks_deferred_to_final_pdf = 0
     cross_page_duplicate_outputs_reused = 0
@@ -435,8 +435,8 @@ def inspect_translation_tracking(
                             validation_output = checked_output
                             minimum_han_source = _terminal_formula_prose_source(source)
                             cross_page_duplicate_outputs_reused += 1
-                    preserved_running_header = (
-                        normalize_term_text(source) in repeated_running_headers
+                    preserved_document_label = (
+                        normalize_term_text(source) in document_labels
                         and checked_output.strip() == source.strip()
                     )
                     classification = classify_row(source, label)
@@ -464,16 +464,16 @@ def inspect_translation_tracking(
                         if isinstance(structured_source, str) and structured_source != source:
                             retained.append(structured_source)
                     unchanged = checked_output.strip() == source.strip()
-                    preserved_source = (evidence or preserved_running_header) and unchanged
-                    if preserved_running_header:
-                        preserved_running_header_count += 1
+                    preserved_source = (evidence or preserved_document_label) and unchanged
+                    if preserved_document_label:
+                        preserved_document_label_count += 1
                     if section == "page" and unchanged and evidence:
                         retained_source_rows[evidence] = retained_source_rows.get(evidence, 0) + 1
                     # The gate does not reuse the routing classifier as its
                     # sole arbiter: a row the model left unchanged needs
                     # positive retention evidence, whatever any classifier
                     # thought of it, or it is checked as untranslated prose.
-                    needs_translation = not preserved_running_header and (
+                    needs_translation = not preserved_document_label and (
                         forced_title_fragment
                         or (
                             not in_bibliography
@@ -647,7 +647,7 @@ def inspect_translation_tracking(
             "placeholder_errors": placeholder_errors,
             "upstream_fallbacks": total_fallback_count,
             "preserved_source_fallbacks": preserved_source_fallbacks,
-            "preserved_running_header_paragraphs": preserved_running_header_count,
+            "preserved_document_label_paragraphs": preserved_document_label_count,
             "retained_source_rows": dict(sorted(retained_source_rows.items())),
             "bibliography_region_rows": bibliography_region_rows,
             "reference_evidence_outside_bibliography_region": (reference_evidence_outside_region),

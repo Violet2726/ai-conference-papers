@@ -18,7 +18,7 @@ from scisvc.babeldoc_adapter import (
     TitleBoxLayoutModel,
     TrackingTranslationConfig,
     _bibliography_spans,
-    _repeated_running_headers,
+    _document_labels,
 )
 from scisvc.content_classification import bibliography_selection_state
 from scisvc.errors import classify_engine_error
@@ -371,7 +371,7 @@ async def run(payload: dict) -> int:
         return failed("INVALID_PDF")
 
     preflight_started = time.perf_counter()
-    running_headers: set[str] = set()
+    document_labels: set[str] = set()
     bibliography_spans: list[tuple[int, int | None]] = []
     try:
         with pymupdf.open(source_path) as document:
@@ -383,7 +383,7 @@ async def run(payload: dict) -> int:
             start, end = payload.get("start_page"), payload.get("end_page")
             if start is not None and (start < 1 or end > page_count):
                 return failed("PAGE_RANGE_OUT_OF_BOUNDS")
-            running_headers = _repeated_running_headers(document)
+            document_labels = _document_labels(document)
             try:
                 bibliography_spans = _bibliography_spans(document)
             except Exception:
@@ -455,7 +455,7 @@ async def run(payload: dict) -> int:
             rate_limit_owner=payload.get("rate_limit_owner"),
         )
         translator = BoundedOpenAITranslator(provider, lang_in, lang_out, budget)
-        translator.repeated_running_headers = running_headers
+        translator.document_labels = document_labels
         translator.bibliography_only_selection = bibliography_only_selection
 
     import cv2
@@ -705,7 +705,7 @@ async def run(payload: dict) -> int:
             required=True,
             expected_pages=expected_output_pages,
             final_translation_pages=final_translation_pages,
-            repeated_running_headers=translator.repeated_running_headers,
+            document_labels=translator.document_labels,
             source_pages=source_text_by_page,
             retained_texts=tracking_retained_texts,
             bibliography_initial_inside=bibliography_initial_inside,

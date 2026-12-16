@@ -28,11 +28,11 @@ from scisvc.app import create_app
 from scisvc.babeldoc_adapter import (
     BoundedOpenAITranslator,
     TitleBoxLayoutModel,
+    _document_labels,
     _drop_literal_marker_duplicates,
     _duplicated_literals,
     _paragraph_input,
     _render_dotted_leaders,
-    _repeated_running_headers,
     _title_fragment_context,
 )
 from scisvc.catalog import PaperCatalog
@@ -4317,10 +4317,10 @@ def test_title_repeated_as_running_head_is_not_exempt():
         document.new_page().insert_text((72, 120), title)
         for _ in range(2):
             document.new_page().insert_text((72, 28), title)
-        assert title.lower() not in _repeated_running_headers(document)
+        assert title.lower() not in _document_labels(document)
 
 
-def test_repeated_running_headers_are_preserved_and_excluded_from_translation_coverage(
+def test_document_labels_are_preserved_and_excluded_from_translation_coverage(
     monkeypatch, tmp_path
 ):
     header = "Do BNNs Actually Behave Like Bayesian Models?"
@@ -4329,9 +4329,9 @@ def test_repeated_running_headers_are_preserved_and_excluded_from_translation_co
         page = document.new_page()
         page.insert_text((72, 28), header)
         page.insert_text((72, 120), "We study Bayesian models.")
-    running_headers = _repeated_running_headers(document)
+    document_labels = _document_labels(document)
     document.close()
-    assert "do bnns actually behave like bayesian models?" in running_headers
+    assert "do bnns actually behave like bayesian models?" in document_labels
 
     prompt = "Role block.\n\n## Structure Rules\nKeep IDs.\n## Here is the input:\n\n" + json.dumps(
         [
@@ -4350,7 +4350,7 @@ def test_repeated_running_headers_are_preserved_and_excluded_from_translation_co
         return json.dumps([{"id": 1, "output": "我们研究贝叶斯模型。"}], ensure_ascii=False)
 
     translator = _translator_with_completion(monkeypatch, completion)
-    translator.repeated_running_headers = running_headers
+    translator.document_labels = document_labels
     try:
         result = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
         assert translator.do_translate(header) == header
@@ -4395,11 +4395,11 @@ def test_repeated_running_headers_are_preserved_and_excluded_from_translation_co
             "monolingual": ["Do BNNs Actually Behave Like Bayesian Models? 我们研究贝叶斯模型。"],
             "bilingual": ["Do BNNs Actually Behave Like Bayesian Models? 我们研究贝叶斯模型。"],
         },
-        repeated_running_headers=running_headers,
+        document_labels=document_labels,
     )
     assert error is None
     assert flags == []
-    assert metrics["preserved_running_header_paragraphs"] == 1
+    assert metrics["preserved_document_label_paragraphs"] == 1
 
 
 def test_split_title_is_translated_as_a_unit_and_distributed_by_fragment(monkeypatch):
@@ -6657,3 +6657,12 @@ def test_bibliography_column_with_abbreviated_venues():
     assert not _is_bibliographic_reference(
         "In CVPR, 2020, the authors introduced a new method for scene parsing."
     )
+
+
+def test_detached_author_requires_affiliation_in_original_block():
+    with pymupdf.open() as document:
+        page = document.new_page()
+        page.insert_text((60, 100), "Feng Liu\nThe University of Melbourne")
+        page.insert_text((60, 210), "Related Work\nThe University of Melbourne")
+        page.insert_text((60, 310), "John Doe")
+        assert _document_labels(document) == {"feng liu"}

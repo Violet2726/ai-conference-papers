@@ -19,6 +19,7 @@ from scisvc.content_classification import (
     bibliography_spans,
     classify_row,
     has_readable_prose,
+    is_author_line,
 )
 from scisvc.errors import ServiceError
 from scisvc.glossary import (
@@ -591,7 +592,8 @@ def _fill_contents_entries(source: str, translated: str) -> str:
     return "".join(rebuilt)
 
 
-def _repeated_running_headers(document) -> set[str]:
+def _document_labels(document) -> set[str]:
+    authors: set[str] = set()
     page_occurrences: dict[str, set[int]] = {}
     body_text: set[str] = set()
     for page_number, page in enumerate(document):
@@ -600,6 +602,17 @@ def _repeated_running_headers(document) -> set[str]:
             if len(block) < 5:
                 continue
             text = str(block[4]).strip()
+            # Layout detection can detach an author from the affiliation
+            # printed immediately beneath it in the original PDF block.
+            if page_number == 0 and block[1] < height / 2:
+                name, _, affiliation = text.partition("\n")
+                if (
+                    affiliation
+                    and is_author_line(name, allow_single=True)
+                    and not classify_row(name, "plain text").should_translate
+                    and classify_row(affiliation, "plain text").evidence == "affiliation"
+                ):
+                    authors.add(normalize_term_text(name))
             key = normalize_term_text(text)
             if len(key) < 8 or len(key) > 160 or not has_readable_prose(text):
                 continue
@@ -609,7 +622,7 @@ def _repeated_running_headers(document) -> set[str]:
                 page_occurrences.setdefault(key, set()).add(page_number)
             else:
                 body_text.add(key)
-    return {
+    return authors | {
         text
         for text, pages in page_occurrences.items()
         if len(pages) >= 2 and text not in body_text
@@ -786,7 +799,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
         # task. Remembering the label keeps classification identical
         # across the batch and fallback paths.
         self._batch_row_labels: dict[str, str] = {}
-        self.repeated_running_headers: set[str] = set()
+        self.document_labels: set[str] = set()
         # Set by the worker when the requested page selection lies
         # entirely inside the bibliography (heading on an earlier,
         # unselected page): every non-heading row of the task is a
@@ -1012,7 +1025,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
     def do_translate(self, text, rate_limit_params=None):
         if text is None:
             return None
-        if normalize_term_text(text) in self.repeated_running_headers:
+        if normalize_term_text(text) in self.document_labels:
             return text
         title_translation = self._title_fragment_cache.get(_title_fragment_cache_key(text))
         if title_translation is not None:
@@ -1695,7 +1708,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
                 label = _layout_label(source_row)
                 if label and len(self._batch_row_labels) < 20000:
                     self._batch_row_labels[source] = label
-                if normalize_term_text(source) in self.repeated_running_headers:
+                if normalize_term_text(source) in self.document_labels:
                     preserved_rows.add(row_id)
                     continue
                 if row_id in region_row_ids:
