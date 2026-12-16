@@ -1,4 +1,4 @@
-"""Run one explicitly budgeted stage against the authenticated production API."""
+"""Run one real-translation acceptance stage against an authenticated Services API."""
 
 from __future__ import annotations
 
@@ -62,32 +62,29 @@ def parse_args() -> argparse.Namespace:
         help="declare that the model accepts reasoning_effort; the gateway "
         "then sets it per request kind instead of omitting it",
     )
-    parser.add_argument("--rpm", type=int, default=30)
+    parser.add_argument("--rpm", type=int, default=6000)
     parser.add_argument("--tpm", type=int)
-    parser.add_argument("--parallel", type=int, default=1)
-    parser.add_argument("--max-requests", type=int, default=24)
-    parser.add_argument("--max-prompt-tokens", type=int, default=50000)
-    parser.add_argument("--max-completion-tokens", type=int, default=8000)
-    parser.add_argument("--max-output-tokens", type=int, default=1024)
+    parser.add_argument("--parallel", type=int, default=16)
+    parser.add_argument("--max-requests", type=int, default=10000)
+    parser.add_argument("--max-prompt-tokens", type=int, default=5000000)
+    parser.add_argument("--max-completion-tokens", type=int, default=1000000)
+    parser.add_argument("--max-output-tokens", type=int, default=16384)
     parser.add_argument(
         "--input-price",
         type=float,
-        required=True,
-        help="USD per million input tokens; use 0 for a free local model",
+        help="Optional USD per million input tokens for a caller-priced estimate",
     )
     parser.add_argument(
         "--output-price",
         type=float,
-        required=True,
-        help="USD per million output tokens; use 0 for a free local model",
+        help="Optional USD per million output tokens for a caller-priced estimate",
     )
     parser.add_argument(
         "--max-cost-usd",
         type=float,
-        required=True,
-        help="hard estimated-cost cap for this single stage",
+        help="Optional hard cost cap; requires both caller-supplied token prices",
     )
-    parser.add_argument("--timeout-seconds", type=int, default=90)
+    parser.add_argument("--timeout-seconds", type=int, default=180)
     parser.add_argument("--ready-timeout-seconds", type=int, default=360)
     parser.add_argument("--task-timeout-seconds", type=int, default=2100)
     parser.add_argument(
@@ -111,9 +108,13 @@ def parse_args() -> argparse.Namespace:
     if args.render_page is None:
         args.render_page = [args.start_page or 1]
 
-    if args.max_cost_usd <= 0:
+    if args.max_cost_usd is not None and args.max_cost_usd <= 0:
         parser.error("--max-cost-usd must be greater than zero")
-    if args.input_price < 0 or args.output_price < 0:
+    if (args.input_price is None) != (args.output_price is None):
+        parser.error("--input-price and --output-price must be supplied together")
+    if args.max_cost_usd is not None and args.input_price is None:
+        parser.error("--max-cost-usd requires both token prices")
+    if args.input_price is not None and (args.input_price < 0 or args.output_price < 0):
         parser.error("token prices cannot be negative")
     if (args.start_page is None) != (args.end_page is None):
         parser.error("--start-page and --end-page must be supplied together")
@@ -310,7 +311,8 @@ def main() -> int:
         },
         "stop_conditions": [
             "This invocation runs one acceptance stage only.",
-            "The Services API enforces request, token, and caller-priced cost caps.",
+            "The Services API enforces configured request and token budgets, plus an optional "
+            "caller-priced cost cap.",
             "A task timeout requests cancellation and stops the run.",
             "A failed stage is not automatically resubmitted with a new idempotency key.",
             "Unknown or partial provider usage is recorded and blocks "
