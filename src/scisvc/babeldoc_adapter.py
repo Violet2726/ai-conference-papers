@@ -1487,6 +1487,13 @@ class BoundedOpenAITranslator(OpenAITranslator):
         # behind markers; missing values are named only as counts.
         details = validation_details or {}
         untranslated_fragments = sorted(set(details.get("untranslated_english_fragments") or []))
+        source_words = re.findall(
+            r"[A-Za-z]+",
+            re.sub(r"<[^>]*>", " ", _MARKER_PATTERN.sub(" ", source_request)),
+        )
+        split_residual_source = (
+            len(source_words) == 2 and "".join(source_words).casefold() in untranslated_fragments
+        )
         added_values = sorted(
             set(details.get("unexpected_numeric_tokens") or {})
             | set(details.get("unexpected_identifiers") or {})
@@ -1533,8 +1540,17 @@ class BoundedOpenAITranslator(OpenAITranslator):
             + (
                 " The candidate left ordinary English prose untranslated: "
                 + ", ".join(untranslated_fragments)
-                + ". Translate each fragment in context; do not leave it in English or delete it."
+                + ". Translate each fragment in context; do not leave it in English or delete it. "
+                "A protected marker or adjacent identifier does not turn the fragment into a "
+                "name; translate the prose and keep the marker or identifier separate."
                 if untranslated_fragments
+                else ""
+            )
+            + (
+                " The source row contains two layout-split glyphs that form one short English "
+                "word. Rejoin them before translating; do not translate one as an article or "
+                "variable and leave the other in English."
+                if split_residual_source
                 else ""
             )
             + (

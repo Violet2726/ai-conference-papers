@@ -34,6 +34,7 @@ from dataclasses import dataclass
 from scisvc.translation_quality import (
     _CODE,
     _FUNCTION_WORDS,
+    _RESIDUAL_ENGLISH_WORDS,
     is_uppercase_heading,
     protect,
     strip_urls,
@@ -93,6 +94,23 @@ def plain_text(text: str) -> str:
     plain = re.sub(r"<[^>]*>", " ", plain)
     plain = re.sub(r"\{[vf]\d+\}", " ", plain)
     return re.sub(r"\s+", " ", plain).strip()
+
+
+def _is_split_residual_fragment(text: str) -> bool:
+    words = re.findall(r"[A-Za-z]+", plain_text(text))
+    return len(words) == 2 and "".join(words).casefold() in _RESIDUAL_ENGLISH_WORDS
+
+
+def _has_residual_word_joined_to_identifier(text: str) -> bool:
+    plain = strip_urls(_CODE.sub(" ", plain_text(text)))
+    return any(
+        re.search(
+            rf"(?<![A-Za-z]){re.escape(word)}\s*\d+[A-Za-z]?(?![A-Za-z])",
+            plain,
+            re.IGNORECASE,
+        )
+        for word in _RESIDUAL_ENGLISH_WORDS
+    )
 
 
 def _is_legal_notice(text: str) -> bool:
@@ -673,7 +691,13 @@ def _retention_evidence(text: str, layout_label: str = "") -> str | None:
         return "no_prose"
     if _is_math_only_fragment(text):
         return "no_prose"
-    if not has_readable_prose(text) and not is_uppercase_heading(text):
+    if _has_residual_word_joined_to_identifier(text):
+        return "short_fragment"
+    if (
+        not has_readable_prose(text)
+        and not is_uppercase_heading(text)
+        and not _is_split_residual_fragment(text)
+    ):
         return "no_prose"
     if _is_venue_line(text):
         return "venue"
@@ -1478,6 +1502,14 @@ def _should_translate(source: str, layout_label: str = "", evidence=_UNSET) -> b
         # not outrank a heading reading: "3 Model Architecture" and
         # all-caps section headings remain required below.
         return False
+    if evidence == "short_fragment":
+        if _is_split_residual_fragment(source):
+            return True
+        if _has_residual_word_joined_to_identifier(source):
+            return True
+        words = re.findall(r"[A-Za-z]{2,}", plain_text(source))
+        if len(words) == 1 and words[0].casefold() in _RESIDUAL_ENGLISH_WORDS:
+            return True
     if (
         evidence is None
         and re.search(r"\{\s*v\s*\d+\s*\}", source)

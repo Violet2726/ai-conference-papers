@@ -91,6 +91,7 @@ from scisvc.translation_quality import (
     TITLE_COMPLETENESS_GUIDANCE,
     _han_count,
     _is_refusal,
+    _untranslated_english_fragments,
     _validate_preserved_numbers,
     _validate_rich_tags,
     _validate_translation_field,
@@ -6739,6 +6740,21 @@ def test_language_mismatch_repair_names_the_echo(monkeypatch):
             "编辑器 returned 39,896 份可用修订。",
             ["returned"],
         ),
+        (
+            "The embedding is fused with the corresponding2D representation.",
+            "嵌入与 corresponding2D 表示融合。",
+            ["corresponding"],
+        ),
+        (
+            "The camera is at this location.",
+            "相机位于 a t 位置。",
+            ["at"],
+        ),
+        (
+            "a t",
+            "一个 t",
+            ["at"],
+        ),
     ],
 )
 def test_short_untranslated_english_prose_is_rejected(source, candidate, fragments):
@@ -6763,6 +6779,7 @@ def test_short_untranslated_fragment_enters_bounded_repair_flow(monkeypatch):
         request_kinds.append("paragraph_repair")
         assert len(markers) == 2
         assert "versus" in messages[0]["content"]
+        assert "A protected marker or adjacent identifier" in messages[0]["content"]
         return json.dumps(
             {"translation": f"该概率为 {markers[0]} 与 {markers[1]}。"},
             ensure_ascii=False,
@@ -6784,6 +6801,100 @@ def test_short_residue_check_ignores_identifiers_and_math_terms():
         "Qwen3.5 基线使用 log(U)，报告值为 .95。",
         required=True,
     )
+
+
+@pytest.mark.parametrize(
+    "source", ["at", "below", "corresponding", "corresponding2D", "corresponding 2D", "versus"]
+)
+def test_confirmed_short_prose_fragments_are_required(source):
+    assert classify_row(source, "plain text").should_translate
+
+
+def test_residual_checker_sees_prose_next_to_protected_numeric_text():
+    assert _untranslated_english_fragments(
+        "The corresponding 2D representations are fused.",
+        "这些表征与 corresponding2D 表征融合。",
+    ) == ["corresponding"]
+
+
+def test_residual_checker_flattens_style_split_words():
+    assert _untranslated_english_fragments(
+        "Our project is available at https://example.com.",
+        '我们的项目可通过 a<style id="1">t</style> https://example.com。',
+    ) == ["at"]
+
+
+def test_protection_keeps_residual_prose_prefix_visible():
+    protected, markers = protect("corresponding2D representation", "test-marker")
+
+    assert "corresponding" in protected
+    assert "corresponding" not in " ".join(markers.values())
+    assert "2" in markers.values()
+
+
+def test_split_residual_fragment_is_not_classified_as_nonprose():
+    classification = classify_row("a t", "plain text")
+
+    assert not classification.preserve
+    assert classification.should_translate
+
+
+def test_split_residual_fragment_reaches_translation_fallback(monkeypatch):
+    calls = []
+
+    def completion(_messages, *, json_mode=False):
+        calls.append(json_mode)
+        return "在。"
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    try:
+        translated = translator.do_translate("a t")
+    finally:
+        translator.client.close()
+
+    assert translated == "在。"
+    assert calls == [False]
+
+
+def test_partial_translation_of_split_word_gets_whole_row_repair(monkeypatch):
+    calls = []
+    repair_prompts = []
+
+    def completion(messages, *, json_mode=False):
+        calls.append(json_mode)
+        if not json_mode:
+            return "一个 t"
+        repair_prompts.append(messages[0]["content"])
+        return json.dumps({"translation": "在"}, ensure_ascii=False)
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    try:
+        translated = translator.do_translate("a t")
+    finally:
+        translator.client.close()
+
+    assert translated == "在"
+    assert calls == [False, True]
+    assert "two layout-split glyphs" in repair_prompts[0]
+
+
+def test_orphaned_short_prose_word_is_repaired_instead_of_retained(monkeypatch):
+    calls = []
+
+    def completion(messages, *, json_mode=False):
+        calls.append(messages)
+        if json_mode:
+            return json.dumps({"translation": "在。"}, ensure_ascii=False)
+        return "at"
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    try:
+        translated = translator.do_translate("at")
+    finally:
+        translator.client.close()
+
+    assert translated == "在。"
+    assert len(calls) == 2
 
 
 def test_formula_placeholder_keeps_definition_prose_translatable(monkeypatch):

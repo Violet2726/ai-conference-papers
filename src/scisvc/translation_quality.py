@@ -49,6 +49,100 @@ TITLE_COMPLETENESS_GUIDANCE = (
 _TOKEN_LEVEL_TITLE = re.compile(r"\btoken[-\s]level\b", re.IGNORECASE)
 _TOKEN_LEVEL_TITLE_TRANSLATION = re.compile(r"(?:词元(?:级|层级)|token[-\s]level)", re.IGNORECASE)
 
+# Confirmed short prose residues from real PDF and summary translations.
+_RESIDUAL_ENGLISH_WORDS = frozenset(
+    {"at", "below", "corresponding", "observe", "returned", "versus"}
+)
+_RESIDUAL_JOINERS = frozenset({"and"})
+
+
+def _untranslated_english_fragments(source: str, translated: str) -> list[str]:
+    def prose_words(text: str) -> list[str]:
+        text = flatten_rich_text(text)
+        protected, _ = protect(text, secrets.token_hex(8))
+        protected = re.sub(r"<code\b[^>]*>[\s\S]*?</code\s*>", " ", protected, flags=re.IGNORECASE)
+        protected = re.sub(r"<[^>]*>|\{\s*v\s*\d+\s*\}", " ", protected)
+        words = [word.casefold() for word in re.findall(r"[A-Za-z]+", protected)]
+        ordinary = flatten_rich_text(text)
+        ordinary = _CODE.sub(" ", ordinary)
+        ordinary = _URL.sub(" ", ordinary)
+        ordinary = _FORMULA.sub(" ", ordinary)
+        ordinary = re.sub(r"<[^>]*>", " ", ordinary)
+        words.extend(
+            word
+            for word in _RESIDUAL_ENGLISH_WORDS
+            if re.search(
+                rf"(?<![A-Za-z]){re.escape(word)}\s*\d+[A-Za-z]?(?![A-Za-z])",
+                ordinary,
+                re.IGNORECASE,
+            )
+        )
+        return words
+
+    source_words = prose_words(source)
+    output_words = prose_words(translated)
+    source_set = set(source_words)
+    output_set = set(output_words)
+
+    def joined_words(words: list[str]) -> set[str]:
+        return {left + right for left, right in zip(words, words[1:], strict=False)}
+
+    source_joined = joined_words(source_words)
+    output_joined = joined_words(output_words)
+    fragments = set(
+        _RESIDUAL_ENGLISH_WORDS
+        & (
+            (source_set & output_set)
+            | (source_joined & output_set)
+            | (output_joined & source_set)
+            | (source_joined & output_joined)
+        )
+    )
+
+    # Layout extraction can glue a short connective to an ordinary word
+    # ("andobserve") or split a word such as "at" into adjacent glyphs.
+    for token in output_set - source_set:
+        if len(token) > 32:
+            continue
+        for boundary in range(2, len(token) - 1):
+            left, right = token[:boundary], token[boundary:]
+            if (
+                left in source_set
+                and right in source_set
+                and (
+                    left in _RESIDUAL_JOINERS
+                    and right in _RESIDUAL_ENGLISH_WORDS
+                    or right in _RESIDUAL_JOINERS
+                    and left in _RESIDUAL_ENGLISH_WORDS
+                )
+            ):
+                fragments.add(f"{left} {right}")
+                break
+    for left, right in zip(output_words, output_words[1:], strict=False):
+        joined = left + right
+        if joined in _RESIDUAL_ENGLISH_WORDS and joined in source_set:
+            fragments.add(joined)
+
+    def visible_words(text: str) -> list[str]:
+        text = _CODE.sub(" ", text)
+        text = _URL.sub(" ", text)
+        text = _FORMULA.sub(" ", text)
+        text = re.sub(r"<[^>]*>|\{\s*v\s*\d+\s*\}", " ", text)
+        text = MARKER_PATTERN.sub(" ", text)
+        return [word.casefold() for word in re.findall(r"[A-Za-z]+", text)]
+
+    split_source_words = visible_words(source)
+    if (
+        len(split_source_words) == 2
+        and (split_residual := "".join(split_source_words)) in _RESIDUAL_ENGLISH_WORDS
+        and set(split_source_words) & set(visible_words(translated))
+    ):
+        # If a layout-split word was translated only in part, retain the
+        # failure signal. For example, "a t" -> "一个 t" is not complete.
+        fragments.add(split_residual)
+    return sorted(fragments)
+
+
 FORMULA_PROSE_GUIDANCE = (
     "When a row mixes mathematical notation with ordinary prose, preserve the "
     "notation and translate every ordinary word on both sides. Keep complete "
@@ -513,7 +607,23 @@ def _separate_model_name(text: str) -> str:
     text = re.sub(r"\b([A-Za-z][A-Za-z0-9]*)-\s*(\d+[A-Z]?)-trained\b", r"\1-\2 trained", text)
     # PDF extraction can join a clause ending in "by" to a digit-led
     # model name. Split only at this boundary, retaining the multiplier.
-    return re.sub(r"\b([a-z]{8,}by)(?=\d+x[A-Z][a-z])", r"\1 ", text)
+    text = re.sub(r"\b([a-z]{8,}by)(?=\d+x[A-Z][a-z])", r"\1 ", text)
+    # A prose word glued to a numeric identifier ("corresponding2D") is
+    # not one indivisible identifier. Keep its readable prefix visible to
+    # translation and protect only the numeric part.
+    return _separate_residual_identifier_prefixes(text)
+
+
+def _separate_residual_identifier_prefixes(text: str) -> str:
+    residual_prefix = "|".join(
+        re.escape(word) for word in sorted(_RESIDUAL_ENGLISH_WORDS, key=len, reverse=True)
+    )
+    return re.sub(
+        rf"(?<![A-Za-z])({residual_prefix})(?=\d+[A-Za-z]?(?![A-Za-z]))",
+        r"\1 ",
+        text,
+        flags=re.IGNORECASE,
+    )
 
 
 def protect(text: str, marker_seed: str) -> tuple[str, dict[str, str]]:
@@ -668,7 +778,9 @@ def numeric_tokens(text: str) -> list[str]:
 
 def _validate_preserved_numbers(source: str, translated: str) -> None:
     source_text = _separate_model_name(_DOTTED_LEADERS.sub(" ", flatten_rich_text(source)))
-    translated_text = _DOTTED_LEADERS.sub(" ", flatten_rich_text(translated))
+    translated_text = _separate_residual_identifier_prefixes(
+        _DOTTED_LEADERS.sub(" ", flatten_rich_text(translated))
+    )
     # A footnote marker glued to the first word ("3Analogously") is
     # layout, not a value: exclude it from both sides symmetrically.
     # A glued quantity ("3tasks") stays a value that must be preserved.
