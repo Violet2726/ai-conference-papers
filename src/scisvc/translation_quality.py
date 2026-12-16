@@ -924,6 +924,8 @@ def required_han_count(source: str, *, field: str = "paragraph", layout_label: s
     if layout_label in {"figure_caption", "fallback_line"}:
         return 2 if letters <= 50 else max(4, ceil(letters * 0.2))
     if layout_label == "title":
+        if uppercase_prose:
+            return 2
         return 2 if letters <= 20 else max(2, ceil(letters * 0.15))
     if letters < 20:
         return 1

@@ -6733,3 +6733,9 @@ def test_research_institute_author_row_is_preserved_as_affiliation():
         "CSIRO’s Data61 has introduced a new security framework.",
         "plain text",
     ).should_translate
+
+
+def test_uppercase_title_accepts_concise_chinese_acronym_heading():
+    source = "B.2 IMPLEMENTATION OFGCNII"
+    assert required_han_count(source, layout_label="title") == 2
+    validate_paragraph(source, "B.2 GCNII 的实现", layout_label="title")
