@@ -611,15 +611,24 @@ def _separate_model_name(text: str) -> str:
     # A prose word glued to a numeric identifier ("corresponding2D") is
     # not one indivisible identifier. Keep its readable prefix visible to
     # translation and protect only the numeric part.
-    return _separate_residual_identifier_prefixes(text)
+    return _separate_residual_prose_prefixes(text)
 
 
-def _separate_residual_identifier_prefixes(text: str) -> str:
+def _separate_residual_prose_prefixes(text: str) -> str:
     residual_prefix = "|".join(
         re.escape(word) for word in sorted(_RESIDUAL_ENGLISH_WORDS, key=len, reverse=True)
     )
-    return re.sub(
+    text = re.sub(
         rf"(?<![A-Za-z])({residual_prefix})(?=\d+[A-Za-z]?(?![A-Za-z]))",
+        r"\1 ",
+        text,
+        flags=re.IGNORECASE,
+    )
+    # PDF style runs can touch the URL directly; keep the prose word out of
+    # the digit-bearing identifier span that URL would otherwise create.
+    rich_tags = rf"(?:{_RICH_TAG.pattern}\s*)*"
+    return re.sub(
+        rf"(?<![A-Za-z])({residual_prefix})(?={rich_tags}(?:https?://|doi:\s*10\.))",
         r"\1 ",
         text,
         flags=re.IGNORECASE,
@@ -778,7 +787,7 @@ def numeric_tokens(text: str) -> list[str]:
 
 def _validate_preserved_numbers(source: str, translated: str) -> None:
     source_text = _separate_model_name(_DOTTED_LEADERS.sub(" ", flatten_rich_text(source)))
-    translated_text = _separate_residual_identifier_prefixes(
+    translated_text = _separate_residual_prose_prefixes(
         _DOTTED_LEADERS.sub(" ", flatten_rich_text(translated))
     )
     # A footnote marker glued to the first word ("3Analogously") is

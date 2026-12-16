@@ -6824,6 +6824,13 @@ def test_residual_checker_flattens_style_split_words():
     ) == ["at"]
 
 
+def test_residual_checker_separates_prose_glued_to_url_after_style_flattening():
+    assert _untranslated_english_fragments(
+        "Our project homepage is available at https://example.com.",
+        '我们的项目主页见at<style id="9">https://example.com</style>。',
+    ) == ["at"]
+
+
 def test_protection_keeps_residual_prose_prefix_visible():
     protected, markers = protect("corresponding2D representation", "test-marker")
 
@@ -6876,6 +6883,20 @@ def test_partial_translation_of_split_word_gets_whole_row_repair(monkeypatch):
     assert translated == "在"
     assert calls == [False, True]
     assert "two layout-split glyphs" in repair_prompts[0]
+
+
+def test_protection_keeps_url_introducing_prose_outside_styled_url_marker(monkeypatch):
+    translator = _translator_with_completion(monkeypatch, lambda *_args, **_kwargs: "")
+    source = "Our project homepage is available at<style id='11'>https://example.com</style>."
+    try:
+        protected, markers = translator._protect_engine_input(source)
+    finally:
+        translator.client.close()
+
+    url_marker = next(marker for marker, value in markers.items() if "https://" in value)
+
+    assert protected[: protected.index(url_marker)].endswith("available at ")
+    assert markers[url_marker].startswith("<style id='11'>https://")
 
 
 def test_orphaned_short_prose_word_is_repaired_instead_of_retained(monkeypatch):
