@@ -1567,7 +1567,8 @@ def test_provider_request_budgets_record_unknown_and_partial_usage():
     first = budget.begin([{"role": "user", "content": "Translate this sentence."}])
     budget.complete(first, CompletionUsage(11, 7))
     second = budget.begin([{"role": "user", "content": "A request that may time out."}])
-    budget.unresolved(second)
+    budget.unresolved(second, error_code="PROVIDER_TIMEOUT")
+    assert sum(row.get("timeouts", 0) for row in budget.request_profile().values()) == 1
     usage = budget.usage()
     assert usage.status == "partial"
     assert usage.model_requests == 2
@@ -1744,15 +1745,26 @@ def test_model_gateway_applies_one_rpm_gate_and_reports_call_categories():
     budget = RequestBudget(provider)
     gateway = ModelGateway(provider, budget)
     try:
-        started = time.monotonic()
-        gateway.complete([{"role": "user", "content": "One."}], request_kind="glossary")
-        gateway.complete([{"role": "user", "content": "Two."}], request_kind="paragraph_batch")
+        # Queue both calls together. Waiting for the first HTTP response
+        # would subtract its variable latency from the second gate wait.
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            started = time.monotonic()
+            calls = [
+                pool.submit(
+                    gateway.complete,
+                    [{"role": "user", "content": text}],
+                    request_kind=kind,
+                )
+                for kind, text in [("glossary", "One."), ("paragraph_batch", "Two.")]
+            ]
+            for call in calls:
+                call.result(timeout=10)
         elapsed = time.monotonic() - started
         profile = budget.request_profile()
         assert elapsed >= 0.9
         assert profile["glossary"]["requests"] == 1
         assert profile["paragraph_batch"]["requests"] == 1
-        assert profile["paragraph_batch"]["rate_wait_seconds"] >= 0.8
+        assert max(row["rate_wait_seconds"] for row in profile.values()) >= 0.8
         assert len(model.requests) == 2
     finally:
         gateway.close()

@@ -226,6 +226,7 @@ class RequestBudget:
         self,
         ticket: int,
         *,
+        error_code: str,
         elapsed_seconds: float = 0,
         rate_wait_seconds: float = 0,
     ) -> None:
@@ -237,6 +238,15 @@ class RequestBudget:
             request_kind = reservation[3]
             profile = self._request_profile[request_kind]
             profile["failed_requests"] += 1
+            # Store only stable categories, never upstream bodies or exception text.
+            category = {
+                "PROVIDER_TIMEOUT": "timeouts",
+                "PROVIDER_RATE_LIMITED": "rate_limits",
+                "PROVIDER_UNREACHABLE": "connection_errors",
+                "PROVIDER_AUTHENTICATION_FAILED": "authentication_errors",
+                "PROVIDER_REQUEST_REJECTED": "rejected_requests",
+            }.get(error_code, "other_errors")
+            profile[category] = profile.get(category, 0) + 1
             profile["latency_seconds"] += elapsed_seconds
             profile["rate_wait_seconds"] += rate_wait_seconds
             usage = self._usage_locked()
@@ -615,9 +625,11 @@ class ModelGateway:
                 )
             return content, request_usage
         except BaseException as exc:
+            error = classify_provider_error(exc) if isinstance(exc, Exception) else None
             if ticket is not None:
                 self.budget.unresolved(
                     ticket,
+                    error_code=error.code if error else "INTERRUPTED",
                     elapsed_seconds=time.perf_counter() - started_at,
                     rate_wait_seconds=wait_seconds,
                 )
@@ -629,9 +641,9 @@ class ModelGateway:
                         self._gate.finish(reservation, None)
                 except Exception:
                     pass
-            if isinstance(exc, (ServiceError, KeyboardInterrupt, SystemExit)):
+            if error is None or error is exc:
                 raise
-            raise classify_provider_error(exc) from None
+            raise error from None
 
     def close(self) -> None:
         try:
