@@ -551,7 +551,7 @@ def _contents_entries(
         title = runs[index].group(2)
         page = runs[index + 1].group(2).strip()
         if (
-            page.isdigit()
+            page.isdecimal()
             and re.search(r"[A-Za-z\u3400-\u9fff]", title)
             and (maximum_title_em is None or _em_width(title) <= maximum_title_em)
             and "。" not in title

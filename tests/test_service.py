@@ -4329,6 +4329,21 @@ def test_mathematical_ellipses_are_not_expanded_as_contents_leaders():
     assert _render_dotted_leaders(source, translated) == translated
 
 
+def test_circled_stage_numbers_are_not_parsed_as_contents_page_numbers():
+    source = (
+        "<style id='1'>2.1 Method</style><style id='3'>❶</style>"
+        "<style id='5'>2.2 Stage</style><style id='7'>2</style>"
+        "<style id='9'>2.3 Training</style><style id='11'>3</style>"
+    )
+    translated = (
+        source.replace("2.1 Method", "2.1 方法")
+        .replace("2.2 Stage", "2.2 阶段")
+        .replace("2.3 Training", "2.3 训练")
+    )
+
+    assert _render_dotted_leaders(source, translated) == translated
+
+
 def test_contents_entries_without_leaders_render_as_line_fill():
     # Real GPT-3 appendix contents: entries carry no dotted leaders,
     # the gap to the page number is layout whitespace, and the
