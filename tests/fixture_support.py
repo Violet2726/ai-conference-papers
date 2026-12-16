@@ -66,6 +66,7 @@ def shard(route):
 FIXTURE_INIT_SCRIPT = """
 window.__ACP_FIXTURE__ = true;
 for (const [name, value] of Object.entries({
+  manifest: undefined, manifestLoading: true,
   batch: {}, loaded: new Set(), failedLoads: new Set(),
   lastPage: { total: 0, papers: [] }, successfulSearch: null,
 })) Object.defineProperty(window, name, { configurable: true, value });

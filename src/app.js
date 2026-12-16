@@ -609,7 +609,11 @@ if (window.__ACP_FIXTURE__ === true) {
 }
 applyAppearance();
 if (typeof ResizeObserver !== "undefined") {
-  new ResizeObserver(([entry]) => document.documentElement.style.setProperty("--header-height", entry.target.offsetHeight + "px")).observe($(".topbar"));
+  new ResizeObserver(([entry]) => {
+    const root = document.documentElement;
+    const height = `${entry.target.offsetHeight}px`;
+    if (root.style.getPropertyValue("--header-height") !== height) root.style.setProperty("--header-height", height);
+  }).observe($(".topbar"));
 }
 initialState();
 library.render();
