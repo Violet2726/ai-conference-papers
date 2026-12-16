@@ -6602,3 +6602,16 @@ def test_pdf_download_transport_errors_are_safe_and_remove_partial_files(tmp_pat
     assert error.value.code == code
     assert "private transport detail" not in str(error.value)
     assert not destination.exists()
+
+
+def test_digit_led_model_name_after_glued_caption_prose():
+    source = (
+        "Figure 1: The originaltextiscompressedby500xCom- pressor "
+        "and utilized for downstream tasks."
+    )
+    visible, markers = protect(source, "abcd")
+    assert "originaltextiscompressedby" in visible
+    assert "500xCom- pressor" in markers.values()
+    _validate_preserved_numbers(source, "图 1：原文由 500xCompressor 压缩后用于下游任务。")
+    with pytest.raises(ServiceError):
+        _validate_preserved_numbers(source, "图 1：原文由 500xComputer 压缩后用于下游任务。")

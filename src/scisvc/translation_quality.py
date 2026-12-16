@@ -117,6 +117,7 @@ def strip_urls(text: str) -> str:
 
 
 _IDENTIFIER_WITH_DIGIT = re.compile(
+    r"(?<![A-Za-z0-9_])\d+x[A-Z][A-Za-z0-9]*|"
     r"(?<![A-Za-z0-9_])(?:[A-Za-z][A-Za-z0-9_./:+-]*\d[A-Za-z0-9_./:+-]*)(?![A-Za-z0-9_])"
 )
 # A line break can split a numbered identifier at its hyphen
@@ -128,6 +129,7 @@ _IDENTIFIER_WITH_DIGIT = re.compile(
 # protected value. A hyphen-broken ordinary word ("informa- tion",
 # "pre- trained") has no digit in its tail and stays translatable.
 _SPLIT_IDENTIFIER = re.compile(
+    r"(?<![A-Za-z0-9_])\d+x[A-Z][A-Za-z]+-\s+[a-z]+|"
     r"(?<![A-Za-z0-9_])[A-Za-z][A-Za-z0-9]*-\s+"
     r"[A-Za-z0-9][A-Za-z0-9_./:+-]*\d[A-Za-z0-9_./:+-]*(?![A-Za-z0-9_])"
 )
@@ -500,7 +502,14 @@ def _protected_spans(text: str) -> list[tuple[int, int]]:
     return merged
 
 
+def _separate_model_name(text: str) -> str:
+    # PDF extraction can join a clause ending in "by" to a digit-led
+    # model name. Split only at this boundary, retaining the multiplier.
+    return re.sub(r"\b([a-z]{8,}by)(?=\d+x[A-Z][a-z])", r"\1 ", text)
+
+
 def protect(text: str, marker_seed: str) -> tuple[str, dict[str, str]]:
+    text = _separate_model_name(text)
     spans = _protected_spans(text)
     tokens: dict[str, str] = {}
     parts: list[str] = []
@@ -650,7 +659,7 @@ def numeric_tokens(text: str) -> list[str]:
 
 
 def _validate_preserved_numbers(source: str, translated: str) -> None:
-    source_text = _DOTTED_LEADERS.sub(" ", flatten_rich_text(source))
+    source_text = _separate_model_name(_DOTTED_LEADERS.sub(" ", flatten_rich_text(source)))
     translated_text = _DOTTED_LEADERS.sub(" ", flatten_rich_text(translated))
     # A footnote marker glued to the first word ("3Analogously") is
     # layout, not a value: exclude it from both sides symmetrically.
