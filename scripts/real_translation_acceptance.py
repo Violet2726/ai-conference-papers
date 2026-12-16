@@ -94,7 +94,10 @@ def parse_args() -> argparse.Namespace:
         "--render-page",
         type=int,
         action="append",
-        help="PDF page to render for review; repeat for complex pages (default: page 1)",
+        help=(
+            "PDF page to render for review; repeat for complex pages "
+            "(default: first requested page)"
+        ),
     )
     parser.add_argument(
         "--confirm-rights",
@@ -105,6 +108,8 @@ def parse_args() -> argparse.Namespace:
         "--idempotency-key", help="reuse this key after an uncertain network result"
     )
     args = parser.parse_args()
+    if args.render_page is None:
+        args.render_page = [args.start_page or 1]
 
     if args.max_cost_usd <= 0:
         parser.error("--max-cost-usd must be greater than zero")

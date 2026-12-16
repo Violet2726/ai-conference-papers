@@ -20,7 +20,11 @@ import pydantic
 import pymupdf
 import pytest
 from fastapi.testclient import TestClient
-from scripts.real_translation_acceptance import output_page_numbers, wait_for_service_ready
+from scripts.real_translation_acceptance import (
+    output_page_numbers,
+    parse_args,
+    wait_for_service_ready,
+)
 from scripts.test_support import LocalOpenAIModel, reference_papers
 
 from scisvc import catalog as catalog_module
@@ -1402,6 +1406,31 @@ def test_acceptance_page_range_maps_source_pages_to_output_pages():
     assert output_page_numbers([2], 2) == [1]
     assert output_page_numbers([2, 3], 2) == [1, 2]
     assert output_page_numbers([1, 2], None) == [1, 2]
+
+
+def test_real_acceptance_render_page_defaults_to_requested_page_range(monkeypatch):
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "real_translation_acceptance.py",
+            "--mode",
+            "pdf",
+            "--start-page",
+            "8",
+            "--end-page",
+            "8",
+            "--input-price",
+            "0.1",
+            "--output-price",
+            "0.5",
+            "--max-cost-usd",
+            "10000",
+            "--confirm-rights",
+        ],
+    )
+
+    assert parse_args().render_page == [8]
 
 
 def test_acceptance_readiness_retries_connection_refused(monkeypatch):
