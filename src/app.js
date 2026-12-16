@@ -609,11 +609,17 @@ if (window.__ACP_FIXTURE__ === true) {
 }
 applyAppearance();
 if (typeof ResizeObserver !== "undefined") {
-  new ResizeObserver(([entry]) => {
-    const root = document.documentElement;
-    const height = `${entry.target.offsetHeight}px`;
-    if (root.style.getPropertyValue("--header-height") !== height) root.style.setProperty("--header-height", height);
-  }).observe($(".topbar"));
+  const root = document.documentElement;
+  const topbar = $(".topbar");
+  let headerHeightFrame = 0;
+  new ResizeObserver(() => {
+    if (headerHeightFrame) return;
+    headerHeightFrame = requestAnimationFrame(() => {
+      headerHeightFrame = 0;
+      const height = `${topbar.offsetHeight}px`;
+      if (root.style.getPropertyValue("--header-height") !== height) root.style.setProperty("--header-height", height);
+    });
+  }).observe(topbar);
 }
 initialState();
 library.render();
