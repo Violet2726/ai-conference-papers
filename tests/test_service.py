@@ -4311,6 +4311,15 @@ def test_email_addresses_are_protected_markers():
     assert restore(protected, markers) == source
 
 
+def test_title_repeated_as_running_head_is_not_exempt():
+    title = "Evaluating new methods on historical data"
+    with pymupdf.open() as document:
+        document.new_page().insert_text((72, 120), title)
+        for _ in range(2):
+            document.new_page().insert_text((72, 28), title)
+        assert title.lower() not in _repeated_running_headers(document)
+
+
 def test_repeated_running_headers_are_preserved_and_excluded_from_translation_coverage(
     monkeypatch, tmp_path
 ):

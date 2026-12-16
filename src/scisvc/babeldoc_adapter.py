@@ -593,17 +593,27 @@ def _fill_contents_entries(source: str, translated: str) -> str:
 
 def _repeated_running_headers(document) -> set[str]:
     page_occurrences: dict[str, set[int]] = {}
+    body_text: set[str] = set()
     for page_number, page in enumerate(document):
         height = page.rect.height
         for block in page.get_text("blocks"):
-            if len(block) < 5 or not (block[3] <= height * 0.08 or block[1] >= height * 0.92):
+            if len(block) < 5:
                 continue
             text = str(block[4]).strip()
             key = normalize_term_text(text)
             if len(key) < 8 or len(key) > 160 or not has_readable_prose(text):
                 continue
-            page_occurrences.setdefault(key, set()).add(page_number)
-    return {text for text, pages in page_occurrences.items() if len(pages) >= 2}
+            # A paper title can recur verbatim as a running head. A text-only
+            # exemption would also suppress the title in the body.
+            if block[3] <= height * 0.08 or block[1] >= height * 0.92:
+                page_occurrences.setdefault(key, set()).add(page_number)
+            else:
+                body_text.add(key)
+    return {
+        text
+        for text, pages in page_occurrences.items()
+        if len(pages) >= 2 and text not in body_text
+    }
 
 
 def _bibliography_spans(document) -> list[tuple[int, int | None]]:
