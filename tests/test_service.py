@@ -6632,3 +6632,17 @@ def test_numbered_heading_with_superscript_is_not_an_author():
     row = classify_row("B.2. <style id='1'>S</style>{v3}-Symmetric MGs", "title")
     assert row.evidence is None
     assert row.should_translate
+
+
+def test_acm_recommended_citation_requires_complete_block():
+    title = (
+        "In-Context Learning or How I learned to stop worrying "
+        "and love Applied Information Retrieval"
+    )
+    citation = (
+        f"ACM Reference Format:\nA. Author. 2024. {title}. In Proceedings of the Conference "
+        "on Information Retrieval. ACM, New York, 12 pages. https:\n//doi.org/10.1145/123.456"
+    )
+    assert _unchanged_english_run([citation], [title])[0] == 0
+    assert _unchanged_english_run([citation + "\nMore prose"], [title])[0] > 0
+    assert _unchanged_english_run([title, citation], [title])[0] > 0

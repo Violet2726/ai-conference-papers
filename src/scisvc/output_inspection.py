@@ -858,7 +858,13 @@ def _unchanged_english_run(
 
     source_windows: dict[tuple[str, ...], tuple[int, int]] = {}
     for block_index, block in enumerate(source_blocks):
-        if block_index in reference_blocks:
+        # ACM prints a recommended citation on the first page, outside
+        # the bibliography. Require the complete block through its DOI.
+        if block_index in reference_blocks or re.fullmatch(
+            r"ACM Reference Format:\s+.+?\b(?:19|20)\d{2}\. .+?\bIn Proceedings of .+?"
+            r"\d+ pages\. https?:\s*//doi\.org/10\.1145/\d+\.\d+",
+            " ".join(block.split()),
+        ):
             continue
         # Pseudocode/algorithm blocks stay in the source language by
         # policy; their comments are not untranslated prose.
