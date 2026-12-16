@@ -6637,6 +6637,9 @@ def test_repeated_affiliation_with_detached_final_superscript():
 
 def test_figure_architecture_tuple_does_not_hide_legend_prose():
     assert classify_row("[SEGNN,SEGNN]", "fallback_line").preserve
+    assert classify_row("(b) Ogbn-arxiv & GAT", "fallback_line").preserve
+    assert classify_row("(c) Ogbn-products & SAGE", "fallback_line").preserve
+    assert classify_row("(c) Ogbn-products & SAGE results", "fallback_line").should_translate
     assert classify_row("[SEGNN,SEGNN] with transfer learning", "fallback_line").should_translate
 
 

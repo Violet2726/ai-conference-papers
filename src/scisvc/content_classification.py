@@ -585,9 +585,11 @@ def _retention_evidence(text: str, layout_label: str = "") -> str | None:
         return "code"
     if _is_figure_annotation(text):
         return "annotation"
-    # Bracketed architecture tuples in figure legends contain only identifiers.
+    # Architecture tuples and numbered dataset/model pairs in plot legends.
     if layout_label == "fallback_line" and re.fullmatch(
-        r"\[[A-Z][A-Z0-9]+(?:,\s*[A-Z][A-Z0-9]+)+\]", plain_text(text)
+        r"\[[A-Z][A-Z0-9]+(?:,\s*[A-Z][A-Z0-9]+)+\]"
+        r"|\([a-z]\)\s+[A-Z][A-Za-z0-9]+(?:-[a-z0-9]+)+\s+&\s+[A-Z][A-Z0-9]+",
+        plain_text(text),
     ):
         return "no_prose"
     if layout_label == "fallback_line" and _CITED_METHOD_TABLE_LABEL.fullmatch(plain_text(text)):
