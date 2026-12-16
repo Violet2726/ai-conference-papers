@@ -585,6 +585,11 @@ def _retention_evidence(text: str, layout_label: str = "") -> str | None:
         return "code"
     if _is_figure_annotation(text):
         return "annotation"
+    # Bracketed architecture tuples in figure legends contain only identifiers.
+    if layout_label == "fallback_line" and re.fullmatch(
+        r"\[[A-Z][A-Z0-9]+(?:,\s*[A-Z][A-Z0-9]+)+\]", plain_text(text)
+    ):
+        return "no_prose"
     if layout_label == "fallback_line" and _CITED_METHOD_TABLE_LABEL.fullmatch(plain_text(text)):
         # Results-table method labels such as `+ Freq-Exponential
         # (Gu et al., 2020)` have no translatable sentence. BabelDOC
@@ -616,6 +621,8 @@ def _retention_evidence(text: str, layout_label: str = "") -> str | None:
         # disagrees with the PDF's formula-restored text (for example,
         # "where {v1}and {v2}." versus "where i ∈ D and j ∈ N \\ D.").
         prose_connectors = _FORMULA_PROSE_CONNECTORS.search(plain)
+        if layout_label in TITLE_LABELS and re.match(r"^(?:[A-Z]\.)?\d+(?:\.\d+)*\.?\s+", plain):
+            return None
         if prose_connectors or (
             layout_label == "fallback_line" and not is_author_line(text, allow_single=True)
         ):
@@ -664,6 +671,14 @@ def _retention_evidence(text: str, layout_label: str = "") -> str | None:
         # Heading-shaped rows stay accountable: heading and function
         # words disqualify, as do digits (section/page numbers).
         return "marked_name"
+    # An affiliation number can be attached to one surname and
+    # separated from the next. Only accept a repeated final marker.
+    if layout_label in TITLE_LABELS:
+        plain = re.sub(
+            r"([A-Za-z])(\d{1,2})\s+([A-Z][a-z]+\s+[A-Z][a-z]+)\s+\2$",
+            r"\1\2 \3\2",
+            plain,
+        )
     if (
         layout_label in TITLE_LABELS
         and is_author_line(text)

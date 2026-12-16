@@ -6615,3 +6615,20 @@ def test_digit_led_model_name_after_glued_caption_prose():
     _validate_preserved_numbers(source, "图 1：原文由 500xCompressor 压缩后用于下游任务。")
     with pytest.raises(ServiceError):
         _validate_preserved_numbers(source, "图 1：原文由 500xComputer 压缩后用于下游任务。")
+
+
+def test_repeated_affiliation_with_detached_final_superscript():
+    assert classify_row("Dingyang Chen1 Qi Zhang 1", "title").evidence == "marked_name"
+    assert classify_row("Dingyang Chen1 Qi Zhang 39", "title").should_translate
+    assert classify_row("7 Related Work 39", "title").should_translate
+
+
+def test_figure_architecture_tuple_does_not_hide_legend_prose():
+    assert classify_row("[SEGNN,SEGNN]", "fallback_line").preserve
+    assert classify_row("[SEGNN,SEGNN] with transfer learning", "fallback_line").should_translate
+
+
+def test_numbered_heading_with_superscript_is_not_an_author():
+    row = classify_row("B.2. <style id='1'>S</style>{v3}-Symmetric MGs", "title")
+    assert row.evidence is None
+    assert row.should_translate
