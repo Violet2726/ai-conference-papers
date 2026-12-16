@@ -58,6 +58,7 @@ _CITED_METHOD_TABLE_LABEL = re.compile(
     r"(?:\s+(?:et\s+al\.?|and\s+[A-Z][A-Za-z'’.-]*))?"
     r",\s*(?:19|20)\d{2}[a-z]?\s*\)\s*"
 )
+_HYPHENATED_ACRONYM_LABEL = re.compile(r"[A-Z][A-Z0-9]*(?:-[A-Z][A-Z0-9]*){1,3}")
 _PROCEEDINGS_MASTHEAD = re.compile(
     r"^Proceedings of the\s*(?:\d{1,3}(?:st|nd|rd|th)?\s+)?"
     r"(?:[\w&'’.-]+\s+){0,10}(?:Annual\s+Meeting|Conference|Workshop|Symposium)\b"
@@ -452,7 +453,7 @@ def is_code_fragment(text: str) -> bool:
             r"(?:const|let|var)\s+[A-Za-z_$][\w$]*\s*=|"
             r"(?:if|for|while)\s*\([^)]*\)\s*\{?.*|"
             r"(?:for\s+\w+\s+in\s+[^:]+|(?:if|elif|while)\s+[^:]+)\s*:|"
-            r"[A-Za-z_$][\w.$]*\s*\([^()\n]*\)\s*;?|"
+            r"[A-Za-z_$][\w.$]*\([^()\n]*\)\s*;?|"
             r"[A-Za-z_$][\w$]*\s*(?:=|:=|<-)\s*.+)$",
             plain,
         )
@@ -484,6 +485,16 @@ def _is_pseudocode_block(text: str) -> bool:
     captured real rows only the three true algorithm bodies matched.
     """
     plain = re.sub(r"<[^>]*>", " ", _MARKER_PATTERN.sub(" ", text))
+    lines = [line.strip() for line in plain.splitlines() if line.strip()]
+    numbered_lines = sum(bool(re.match(r"\d{1,2}\s*:", line)) for line in lines)
+    repeated_terminators = sum(
+        len(re.findall(r"\bend\s+(?:while|for|if)\b", line, re.IGNORECASE)) for line in lines
+    )
+    if numbered_lines >= 3 and repeated_terminators >= 2:
+        # PDF extraction can split one algorithm across adjacent blocks
+        # at equations. A numbered continuation with repeated control
+        # terminators is still pseudocode without its opening labels.
+        return True
     labels = len(_PSEUDOCODE_LABEL.findall(plain))
     controls = [len(pattern.findall(plain)) for pattern in _PSEUDOCODE_CONTROL]
     anchors = labels + sum(controls)
@@ -606,13 +617,16 @@ def _retention_evidence(text: str, layout_label: str = "") -> str | None:
         return "code"
     if _is_figure_annotation(text):
         return "annotation"
+    if layout_label == "fallback_line" and _HYPHENATED_ACRONYM_LABEL.fullmatch(plain_text(text)):
+        return "no_prose"
     # Plot legends contain labels, not sentence fragments.
     if _is_prompt_schema_example(plain_text(text)):
         return "no_prose"
     if layout_label == "fallback_line" and re.fullmatch(
         r"\[[A-Z][A-Z0-9]+(?:,\s*[A-Z][A-Z0-9]+)+\]"
         r"|\([a-z]\)\s+[A-Z][A-Za-z0-9]+(?:-[a-z0-9]+)+\s*&\s*[A-Z][A-Z0-9]+"
-        r"|(?:\([a-z]\)\s*)?(?:ogbn-(?:arxiv|products|papers)|reddit)"
+        r"|(?:\([a-z]\)\s*)?(?:ogbn-(?:arxiv|products|papers)|reddit|"
+        r"amazon-ratings|roman-empire|minesweeper|tolokers|questions|flickr|yelp)"
         r"(?:\s*&(?:\s*[A-Z][A-Z0-9]*)?)?",
         plain_text(text),
         re.IGNORECASE,
@@ -645,16 +659,27 @@ def _retention_evidence(text: str, layout_label: str = "") -> str | None:
     )
     if affiliation_markers:
         # BabelDOC uses the same {vN} spelling for formula placeholders
-        # and affiliation superscripts in every layout. Only treat them
-        # as author markers when the surrounding words have an author-
-        # line shape; otherwise classification of the protected input
-        # disagrees with the PDF's formula-restored text (for example,
-        # "where {v1}and {v2}." versus "where i ∈ D and j ∈ N \\ D.").
+        # and affiliation superscripts in every layout. They count as
+        # author markers only when the surrounding words form an author
+        # line; otherwise protected formulas with prose (for example,
+        # "Therefore, H{v1}H{v2}with probability one.") can be returned
+        # unchanged and fail the final coverage check.
         prose_connectors = _FORMULA_PROSE_CONNECTORS.search(plain)
         if layout_label in TITLE_LABELS and re.match(r"^(?:[A-Z]\.)?\d+(?:\.\d+)*\.?\s+", plain):
             return None
-        if prose_connectors or (
-            layout_label == "fallback_line" and not is_author_line(text, allow_single=True)
+        marker_free_source = re.sub(r"\{[vf]\d+\}", " ", plain)
+        author_words = _SINGLE_EMAIL.sub(" ", marker_free_source)
+        marker_free_words = re.findall(r"[^\W\d_]+", author_words, flags=re.UNICODE)
+        author_shape = is_author_line(author_words, allow_single=True) or (
+            _is_author_affiliation_row(author_words)
+        )
+        contact_affiliation_shape = "@" in plain and any(
+            _fold_word(word) in _ORGANIZATION_WORDS for word in marker_free_words
+        )
+        if (
+            (prose_connectors and not contact_affiliation_shape)
+            or (not author_shape and not contact_affiliation_shape)
+            or any(word.casefold() in _HEADING_WORDS for word in marker_free_words)
         ):
             return None
     plain = re.sub(r"\{[vf]\d+\}", " ", plain)

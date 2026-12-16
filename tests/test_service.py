@@ -27,7 +27,7 @@ from scisvc import catalog as catalog_module
 from scisvc.app import create_app
 from scisvc.babeldoc_adapter import (
     BoundedOpenAITranslator,
-    TitleBoxLayoutModel,
+    TextBoxLayoutModel,
     _document_labels,
     _drop_literal_marker_duplicates,
     _duplicated_literals,
@@ -667,30 +667,56 @@ def test_standalone_section_title_is_an_ordinary_batch_row():
     assert _should_translate(source, "title")
 
 
-def test_title_layout_boxes_widen_without_touching_other_labels():
-    # A layout box narrower than the typeset title line clips its edge
-    # glyphs out of the paragraph, leaving orphaned letters around the
-    # translation. Only title boxes widen, and never past the page edge.
+def test_text_boxes_widen_only_for_titles_captions_and_single_column_prose():
+    # Narrow title/caption and single-column prose boxes clip edge
+    # glyphs. Narrow body boxes in multi-column pages stay unchanged.
     class Box:
         def __init__(self, xyxy, cls):
             self.xyxy = list(xyxy)
             self.cls = cls
 
     class Result:
-        names = {0: "title", 1: "plain text"}
-        boxes = [Box([114.7, 88.3, 485.4, 105.3], 0), Box([10.0, 200.0, 300.0, 400.0], 1)]
+        names = {
+            0: "title",
+            1: "table_caption",
+            2: "figure_caption",
+            3: "plain text",
+            4: "plain text",
+        }
+        boxes = [
+            Box([114.7, 88.3, 485.4, 105.3], 0),
+            Box([108.0, 90.9, 504.0, 112.1], 1),
+            Box([108.0, 120.0, 504.0, 141.2], 2),
+            Box([107.0, 150.0, 505.0, 180.0], 3),
+            Box([200.0, 200.0, 400.0, 220.0], 4),
+        ]
 
     class Model:
         stride = 32
 
         def handle_document(self, pages, doc, config, save_debug):
-            yield pages[0], Result()
+            page = type("Page", (), {"page_number": 1})()
+            yield page, Result()
 
-    model = TitleBoxLayoutModel(Model())
+    class DocumentPage:
+        rect = type("Rect", (), {"width": 612.0})()
+
+    class Document:
+        def __len__(self):
+            return 1
+
+        def __getitem__(self, index):
+            assert index == 0
+            return DocumentPage()
+
+    model = TextBoxLayoutModel(Model())
     assert model.stride == 32
-    _page, result = next(model.handle_document(["p"], None, None, False))
+    _page, result = next(model.handle_document(["p"], Document(), None, False))
     assert result.boxes[0].xyxy == [90.7, 88.3, 509.4, 105.3]
-    assert result.boxes[1].xyxy == [10.0, 200.0, 300.0, 400.0]
+    assert result.boxes[1].xyxy == [84.0, 90.9, 528.0, 112.1]
+    assert result.boxes[2].xyxy == [84.0, 120.0, 528.0, 141.2]
+    assert result.boxes[3].xyxy == [83.0, 150.0, 529.0, 180.0]
+    assert result.boxes[4].xyxy == [200.0, 200.0, 400.0, 220.0]
 
 
 def test_author_name_mislabeled_as_title_has_retention_evidence():
@@ -983,6 +1009,7 @@ def test_inline_code_does_not_preserve_the_surrounding_research_paragraph(source
 def test_a_paragraph_that_is_only_code_remains_protected():
     assert is_code_fragment("<code>def score(x): return x.argmax()</code>")
     assert is_code_fragment("def score(x): return x.argmax()")
+    assert is_code_fragment("score(x)")
     assert is_code_fragment("import numpy as np")
     assert is_code_fragment("for (let i = 0; i < n; i++) { score(x[i]); }")
     for control in ("end if", "end for", "end while"):
@@ -1023,6 +1050,18 @@ def test_pseudocode_block_is_retained_not_reflowed():
         assert _retention_evidence(prose) != "code"
         assert not _preserve_source_content(prose)
         assert _should_translate(prose)
+
+
+def test_numbered_pseudocode_continuation_split_by_pdf_blocks_is_retained():
+    continuation = (
+        "Bi))W(l))\n7:\nend for\n8:\nCompute the mini-batch loss\n"
+        "9:\nUpdate parameters by backward propagation\n10: end for"
+    )
+
+    assert _retention_evidence(continuation) == "code"
+    assert _preserve_source_content(continuation)
+    assert not _should_translate(continuation)
+    assert _unchanged_english_run([continuation], [continuation])[0] == 0
 
 
 def test_latexit_figure_annotation_is_retained_not_translated():
@@ -1179,6 +1218,96 @@ def test_final_pdf_check_exempts_figure_label_windows():
     assert _unchanged_english_run([title_prose], [title_prose])[0] == 10
     two_lower = "Jonas Pfeiffer Aishwarya Kamath Andreas uckl Kyunghyun Cho and iryna Gurevych"
     assert _unchanged_english_run([two_lower], [two_lower])[0] == 10
+
+
+def test_final_pdf_check_exempts_table_labels_split_across_retained_rows():
+    rows = [
+        "Ogbn-arxiv",
+        "Flickr",
+        "Ogbn-products",
+        "Ogbn-papers",
+        "acc↑",
+        "acc↑",
+        "acc↑",
+        "acc↑",
+    ]
+    retained_rows = [(row,) for row in rows if not classify_row(row, "plain text").should_translate]
+    source = "Method\n" + "\n".join(rows)
+    translated = "方法\n" + "\n".join(rows)
+
+    assert _unchanged_english_run([source], [translated], retained_texts=retained_rows)[0] == 0
+    prose = "the " + source
+    assert _unchanged_english_run([prose], [prose], retained_texts=retained_rows)[0] == 10
+
+
+def test_final_pdf_check_classifies_untracked_rows_in_dense_table_blocks():
+    table = "Method\nOgbn-arxiv\nFlickr\nOgbn-products\nOgbn-papers\nacc↑\nacc↑\nacc↑\nacc↑"
+    translated_table = table.replace("Method", "方法", 1)
+
+    assert _unchanged_english_run([table], [translated_table])[0] == 0
+
+    prose = "The method improves accuracy and generalizes across unseen graph datasets."
+    run = _unchanged_english_run([table, prose], [translated_table, prose])
+    assert run[0] == 10
+    assert run[2] == 1
+
+
+def test_tracking_does_not_register_translatable_short_fragments_as_retained(tmp_path):
+    rows = [
+        ("Method", "方法"),
+        ("Ogbn-arxiv", "Ogbn-arxiv"),
+        ("Flickr", "Flickr"),
+        ("Ogbn-products", "Ogbn-products"),
+        ("Ogbn-papers", "Ogbn-papers"),
+        ("acc↑", "acc↑"),
+        ("acc↑", "acc↑"),
+        ("acc↑", "acc↑"),
+        ("acc↑", "acc↑"),
+    ]
+    prompt_rows = [
+        {"id": index, "input": source, "layout_label": "plain text"}
+        for index, (source, _output) in enumerate(rows)
+    ]
+    prompt = "Role block.\n\n## Structure Rules\nKeep IDs.\n## Here is the input:\n\n" + json.dumps(
+        prompt_rows, ensure_ascii=False
+    )
+    paragraphs = [
+        {
+            "pdf_unicode": source,
+            "input": source,
+            "output": output,
+            "multi_paragraph_index": index,
+            "llm_translate_trackers": [{"input": prompt}],
+        }
+        for index, (source, output) in enumerate(rows)
+    ]
+    work_dir = tmp_path / "tracking-retained-table-labels"
+    work_dir.mkdir()
+    (work_dir / "translate_tracking.json").write_text(
+        json.dumps({"page": [{"paragraph": paragraphs}]}), encoding="utf-8"
+    )
+    retained: dict[int, list[tuple[str, ...]]] = {}
+
+    _metrics, _flags, error = inspect_translation_tracking(
+        work_dir, required=True, expected_pages=1, retained_texts=retained
+    )
+
+    assert error is None
+    retained_rows = retained[1]
+    assert all("Method" not in row for row in retained_rows)
+    assert all(any(label in row for row in retained_rows) for label in ("Ogbn-arxiv", "Flickr"))
+    source = "Method\n" + "\n".join(source for source, _output in rows[1:])
+    translated = "方法\n" + "\n".join(source for source, _output in rows[1:])
+    assert _unchanged_english_run([source], [translated], retained_texts=retained_rows)[0] == 0
+
+    paragraphs[0]["output"] = "Method"
+    (work_dir / "translate_tracking.json").write_text(
+        json.dumps({"page": [{"paragraph": paragraphs}]}), encoding="utf-8"
+    )
+    _metrics, _flags, error = inspect_translation_tracking(
+        work_dir, required=True, expected_pages=1
+    )
+    assert error == "TRANSLATION_COVERAGE_FAILED"
 
 
 def test_multi_entry_bibliography_column_is_retained_as_reference():
@@ -2626,6 +2755,7 @@ def test_non_formula_fragment_does_not_infer_a_terminal_quantifier(monkeypatch):
         "{v1} for every",
         "{v1}<style id='2'>,</style>{v4}. If {v5}({v6}), n",
         "where {v1}and {v2}.",
+        "Therefore, <style id='1'>H</style>{v3}<style id='4'>H</style>{v6}with probability one.",
     ],
 )
 def test_formula_placeholders_in_prose_are_not_affiliation_markers(source, layout_label):
@@ -2641,6 +2771,40 @@ def test_author_name_with_formula_style_marker_is_still_retainable_in_fallback(l
 
     assert row.evidence == "marked_name"
     assert not row.should_translate
+
+
+def test_formula_markers_in_theorem_prose_trigger_repair_after_echo(monkeypatch):
+    source = (
+        "Therefore, <style id='1'>H</style>{v3}<style id='4'>H</style>{v6}with probability one."
+    )
+    prompt = "Role block.\n\n## Structure Rules\nKeep IDs.\n## Here is the input:\n\n" + json.dumps(
+        [{"id": 0, "input": source, "layout_label": "plain text"}]
+    )
+    calls = []
+
+    def completion(messages, *, json_mode=False):
+        if json_mode:
+            request = json.loads(messages[-1]["content"])
+            translated = (
+                request["protected_source"]
+                .replace("Therefore,", "因此，")
+                .replace("with probability one.", "以概率一成立。")
+            )
+            return json.dumps({"translation": translated}, ensure_ascii=False)
+        row = _paragraph_input(messages[-1]["content"])[1][0]
+        calls.append(row["input"])
+        return json.dumps([{"id": row["id"], "output": row["input"]}], ensure_ascii=False)
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    try:
+        translated = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
+    finally:
+        translator.client.close()
+
+    assert len(calls) == 1
+    assert "因此" in translated[0]["output"]
+    assert "以概率一成立" in translated[0]["output"]
+    assert "with probability one" not in translated[0]["output"]
 
 
 def test_math_only_fallback_rows_are_preserved_but_math_prose_is_translated():
@@ -3283,13 +3447,13 @@ def test_tracking_retained_texts_feed_final_pdf_exemption(tmp_path):
     paragraphs = record["page"][0]["paragraph"]
     record["page"] = [{"paragraph": [paragraphs[1]]}, {"paragraph": [paragraphs[0]]}]
     (work_dir / "translate_tracking.json").write_text(json.dumps(record), encoding="utf-8")
-    retained: dict[int, list[str]] = {}
+    retained: dict[int, list[tuple[str, ...]]] = {}
     metrics, _flags, error = inspect_translation_tracking(
         work_dir, required=True, expected_pages=2, retained_texts=retained
     )
     assert error is None
-    assert reference in retained[2]
-    assert all(prose not in texts for texts in retained.values())
+    assert any(reference in row for row in retained[2])
+    assert all(prose not in row for rows in retained.values() for row in rows)
     assert 1 not in retained
     shared = (
         "Training multi billion parameter language models using model parallelism on many devices"
@@ -3753,14 +3917,14 @@ def test_coverage_gate_uses_bibliography_region_as_independent_evidence(tmp_path
         ]
     }
     (tmp_path / "translate_tracking.json").write_text(json.dumps(record), encoding="utf-8")
-    retained: dict[int, list[str]] = {}
+    retained: dict[int, list[tuple[str, ...]]] = {}
     metrics, _flags, error = inspect_translation_tracking(
         tmp_path, required=True, expected_pages=1, retained_texts=retained
     )
     assert error is None
     assert metrics["bibliography_region_rows"] == 1
     assert metrics["retained_source_rows"] == {"reference_region": 1}
-    assert fragment in retained[1]
+    assert any(fragment in row for row in retained[1])
 
     # The same fragment before the heading is untranslated prose.
     record["page"][0]["paragraph"][0]["pdf_unicode"] = fragment
@@ -4064,6 +4228,13 @@ def test_contents_leaders_render_as_line_fill():
     assert "．．．" in rendered_long
     # No leaders, no change; an ellipsis is content, not leaders.
     assert _render_dotted_leaders("plain", "纯文本……") == "纯文本……"
+
+
+def test_mathematical_ellipses_are_not_expanded_as_contents_leaders():
+    source = "Let X = (x1, x2, . . . , xn) and H = (h1, h2, . . . , hn)."
+    translated = "令 X = (x1, x2, . . . , xn)，H = (h1, h2, . . . , hn)。"
+
+    assert _render_dotted_leaders(source, translated) == translated
 
 
 def test_contents_entries_without_leaders_render_as_line_fill():
@@ -6824,6 +6995,49 @@ def test_split_dataset_model_legend_tail_is_retained():
     assert classify_row(
         "ogbn-arxiv & because the dataset is large", "fallback_line"
     ).should_translate
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "amazon-ratings",
+        "roman-empire",
+        "minesweeper",
+        "tolokers",
+        "questions",
+        "flickr",
+        "yelp",
+    ],
+)
+def test_benchmark_name_stays_an_identifier(source):
+    row = classify_row(source, "fallback_line")
+
+    assert row.evidence == "no_prose"
+    assert row.preserve
+    assert not row.should_translate
+    assert classify_row(f"We evaluate {source} on the benchmark.", "fallback_line").should_translate
+
+
+def test_hyphenated_acronym_method_label_is_not_sent_as_prose():
+    row = classify_row("CLUSTER-GCNII", "fallback_line")
+
+    assert row.evidence == "no_prose"
+    assert row.preserve
+    assert not row.should_translate
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "TOP (remove valid and test nodes)",
+        "CLUSTER (remove valid and test nodes)",
+    ],
+)
+def test_plot_legend_explanation_is_not_misclassified_as_a_function_call(source):
+    row = classify_row(source, "fallback_line")
+
+    assert not row.preserve
+    assert row.should_translate
 
 
 def test_research_institute_author_row_is_preserved_as_affiliation():

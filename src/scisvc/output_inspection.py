@@ -244,7 +244,7 @@ def inspect_translation_tracking(
     final_translation_pages: dict[str, list[str]] | None = None,
     document_labels: set[str] | None = None,
     source_pages: list[str] | None = None,
-    retained_texts: dict[int, list[str]] | None = None,
+    retained_texts: dict[int, list[tuple[str, ...]]] | None = None,
     bibliography_initial_inside: bool = False,
 ) -> tuple[dict[str, object], list[str], str | None]:
     # ``retained_texts``, when given, collects the source text of
@@ -460,16 +460,26 @@ def inspect_translation_tracking(
                         # classification stays auditable instead of
                         # silently self-certifying.
                         reference_evidence_outside_region += 1
-                    if section == "page" and evidence and retained_texts is not None:
-                        retained = retained_texts.setdefault(absolute_page, [])
-                        retained.append(source)
-                        if isinstance(structured_source, str) and structured_source != source:
-                            retained.append(structured_source)
                     unchanged = checked_output.strip() == source.strip()
-                    preserved_source = (evidence or preserved_document_label) and unchanged
+                    english_retention_allowed = (
+                        preserved_document_label
+                        or in_bibliography
+                        or (evidence is not None and not classification.should_translate)
+                    )
+                    if (
+                        section == "page"
+                        and unchanged
+                        and english_retention_allowed
+                        and retained_texts is not None
+                    ):
+                        variants = [source]
+                        if isinstance(structured_source, str) and structured_source != source:
+                            variants.append(structured_source)
+                        retained_texts.setdefault(absolute_page, []).append(tuple(variants))
+                    preserved_source = english_retention_allowed and unchanged
                     if preserved_document_label:
                         preserved_document_label_count += 1
-                    if section == "page" and unchanged and evidence:
+                    if section == "page" and unchanged and evidence and english_retention_allowed:
                         retained_source_rows[evidence] = retained_source_rows.get(evidence, 0) + 1
                     # The gate does not reuse the routing classifier as its
                     # sole arbiter: a row the model left unchanged needs
@@ -791,7 +801,7 @@ def _unchanged_english_run(
     output_blocks: list[str],
     *,
     minimum_words: int = 10,
-    retained_texts: Iterable[str] = (),
+    retained_texts: Iterable[str | tuple[str, ...]] = (),
     reference_blocks: frozenset[int] | set[int] = frozenset(),
 ) -> tuple[int, str, int, int]:
     # Returns (unchanged_words, excerpt, source_block_index,
@@ -828,16 +838,18 @@ def _unchanged_english_run(
     # bibliography cost tens of seconds per output PDF after the
     # engine had already finished).
     retained_runs: set[str] = set()
-    for text in retained_texts:
-        words = _english_words(str(text), retained=True)
-        stream = "".join(words)
-        retained_runs.update(
-            stream[index : index + 28] for index in range(max(0, len(stream) - 27))
-        )
-        exempt_windows.update(
-            tuple(words[index : index + exempt_span])
-            for index in range(max(0, len(words) - exempt_span + 1))
-        )
+    for row in retained_texts:
+        variants = row if isinstance(row, tuple) else (str(row),)
+        for text in variants:
+            words = _english_words(str(text), retained=True)
+            stream = "".join(words)
+            retained_runs.update(
+                stream[index : index + 28] for index in range(max(0, len(stream) - 27))
+            )
+            exempt_windows.update(
+                tuple(words[index : index + exempt_span])
+                for index in range(max(0, len(words) - exempt_span + 1))
+            )
 
     retained_cache: dict[tuple[str, ...], bool] = {}
 
@@ -857,6 +869,22 @@ def _unchanged_english_run(
             )
         retained_cache[window] = result
         return result
+
+    untracked_label_word_counts: dict[int, Counter[str]] = {}
+    for block_index, block in enumerate(source_blocks):
+        lines = [line.strip() for line in block.splitlines() if line.strip()]
+        if len(lines) < 5 or any(
+            len(line) > 40 or len(_english_words(line)) > 5 or re.search(r"[.!?;]", line)
+            for line in lines
+        ):
+            continue
+        row_counts: Counter[str] = Counter()
+        for line in lines:
+            classification = classify_row(line, "fallback_line")
+            if classification.evidence and not classification.should_translate:
+                row_counts.update(_english_words(line, retained=True))
+        if row_counts:
+            untracked_label_word_counts[block_index] = row_counts
 
     source_windows: dict[tuple[str, ...], tuple[int, int]] = {}
     for block_index, block in enumerate(source_blocks):
@@ -878,6 +906,9 @@ def _unchanged_english_run(
             if window in labels:
                 continue
             if (exempt_windows or retained_runs) and _retained(window):
+                continue
+            local_retained = untracked_label_word_counts.get(block_index, Counter())
+            if not (Counter(window) - local_retained):
                 continue
             source_windows.setdefault(window, (block_index, index))
     if not source_windows:

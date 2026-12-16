@@ -498,6 +498,16 @@ def _render_dotted_leaders(source: str, translated: str) -> str:
     is near the source layout rather than exact.
     """
     source_leaders = list(_DOTTED_LEADERS.finditer(source))
+    dotted_entries = _contents_entries(source, minimum_entries=2, maximum_title_em=None)
+    if source_leaders and not (
+        len(dotted_entries) >= 2
+        and all(_DOTTED_LEADERS.search(title) for _index, title, _page in dotted_entries)
+    ):
+        # Mathematical ellipses use the same spaced-dot spelling, but
+        # lack the alternating styled title/page-number structure of
+        # a contents row. Preserve them exactly instead of stretching
+        # them into line fill.
+        return _fill_contents_entries(source, translated)
     translated_leaders = list(_DOTTED_LEADERS.finditer(translated))
     if not translated_leaders:
         return _fill_contents_entries(source, translated)
@@ -523,7 +533,9 @@ def _render_dotted_leaders(source: str, translated: str) -> str:
 _STYLE_RUN = re.compile(r"(<style[^>]*>)(.*?)(</style>)", re.S)
 
 
-def _contents_entries(text: str) -> list[tuple[int, str, str]]:
+def _contents_entries(
+    text: str, *, minimum_entries: int = 3, maximum_title_em: float | None = 32.0
+) -> list[tuple[int, str, str]]:
     """Alternating title / page-number style runs of a contents block.
 
     BabelDOC groups a contents block into one paragraph whose style
@@ -541,14 +553,14 @@ def _contents_entries(text: str) -> list[tuple[int, str, str]]:
         if (
             page.isdigit()
             and re.search(r"[A-Za-z\u3400-\u9fff]", title)
-            and _em_width(title) <= 32
+            and (maximum_title_em is None or _em_width(title) <= maximum_title_em)
             and "。" not in title
         ):
             entries.append((index, title, page))
             index += 2
         else:
             index += 1
-    if len(entries) < 3:
+    if len(entries) < minimum_entries:
         return []
     pages = [int(page) for _index, _title, page in entries]
     return entries if pages == sorted(pages) else []
@@ -1945,16 +1957,19 @@ class BoundedOpenAITranslator(OpenAITranslator):
         return translated
 
 
-class TitleBoxLayoutModel:
-    """Widen title layout boxes so edge glyphs join the title paragraph.
+class TextBoxLayoutModel:
+    """Recover clipped text at page edges without merging columns.
 
     The layout model can return a title box narrower than the typeset
     title line: on a real manuscript the box [114.7, 485.4] clipped a
     title spanning 100.9-496.0, so BabelDOC built the paragraph from
     "valuating ... Revision" and the orphaned first/last glyphs stayed
-    in the translated PDF around the translation. Title boxes own
-    their line, so a bounded horizontal widening only recovers glyphs
-    of the same line; other labels keep the model's boxes untouched.
+    in the translated PDF around the translation. A real table caption
+    was split into "le 6" and "ond best result", leaving "Tab", "e",
+    and "sec" as orphaned source text. A single-column body paragraph
+    also lost "To", "mes", "Defi", and "e-" at its left and right
+    edges. Widen full-width prose boxes and captions; narrow body boxes
+    in multi-column layouts keep their original boundaries.
     """
 
     _WIDEN_POINTS = 24.0
@@ -1970,10 +1985,25 @@ class TitleBoxLayoutModel:
         for page, result in self._model.handle_document(
             pages, mupdf_doc, translate_config, save_debug_image
         ):
+            page_width = 0.0
+            page_number = getattr(page, "page_number", None)
+            if isinstance(page_number, int) and 1 <= page_number <= len(mupdf_doc):
+                page_width = float(mupdf_doc[page_number - 1].rect.width)
             for box in result.boxes:
-                if result.names.get(int(box.cls)) == "title":
+                label = result.names.get(int(box.cls), "")
+                is_caption_or_title = label == "title" or label.endswith("_caption")
+                is_single_column_text = (
+                    label == "plain text"
+                    and page_width > 0
+                    and float(box.xyxy[2] - box.xyxy[0]) >= page_width * 0.6
+                )
+                if is_caption_or_title or is_single_column_text:
                     box.xyxy[0] = max(0.0, float(box.xyxy[0]) - self._WIDEN_POINTS)
-                    box.xyxy[2] = float(box.xyxy[2]) + self._WIDEN_POINTS
+                    box.xyxy[2] = (
+                        min(page_width, float(box.xyxy[2]) + self._WIDEN_POINTS)
+                        if page_width > 0
+                        else float(box.xyxy[2]) + self._WIDEN_POINTS
+                    )
             yield page, result
 
 

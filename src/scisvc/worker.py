@@ -15,7 +15,7 @@ from babeldoc.format.pdf.high_level import async_translate
 from scisvc.babeldoc_adapter import (
     ACADEMIC_TRANSLATION_PROMPT,
     BoundedOpenAITranslator,
-    TitleBoxLayoutModel,
+    TextBoxLayoutModel,
     TrackingTranslationConfig,
     _bibliography_spans,
     _document_labels,
@@ -484,7 +484,7 @@ async def run(payload: dict) -> int:
             input_file=source_path,
             lang_in=lang_in,
             lang_out=lang_out,
-            doc_layout_model=TitleBoxLayoutModel(layout_model),
+            doc_layout_model=TextBoxLayoutModel(layout_model),
             pages=(
                 f"{payload['start_page']}-{payload['end_page']}"
                 if payload.get("start_page") is not None
@@ -692,7 +692,7 @@ async def run(payload: dict) -> int:
 
     tracking_metrics: dict[str, object] = {}
     tracking_flags: list[str] = []
-    tracking_retained_texts: dict[int, list[str]] = {}
+    tracking_retained_texts: dict[int, list[tuple[str, ...]]] = {}
     if not parse_only:
         tracking_validation_started = time.perf_counter()
         final_translation_pages = {}
