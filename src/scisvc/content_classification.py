@@ -634,6 +634,8 @@ def _retention_evidence(text: str, layout_label: str = "") -> str | None:
         return "venue"
     if _is_proceedings_masthead(text):
         return "proceedings_masthead"
+    if re.match(r"^[A-Z][a-z]+(?:[- ][A-Z][a-z]+){1,2}\s+CSIRO[’']s?\s+Data61\b", plain_text(text)):
+        return "affiliation"
     if _is_legal_notice(text):
         # Copyright and license blocks are publication metadata, like
         # references; they may stay in the source language.

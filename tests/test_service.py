@@ -6723,3 +6723,13 @@ def test_split_dataset_model_legend_tail_is_retained():
     assert classify_row(
         "ogbn-arxiv & because the dataset is large", "fallback_line"
     ).should_translate
+
+
+def test_research_institute_author_row_is_preserved_as_affiliation():
+    row = classify_row("Ruoxi Sun CSIRO’s Data61 Adelaide, SA, Australia", "plain text")
+    assert row.evidence == "affiliation"
+    assert not row.should_translate
+    assert classify_row(
+        "CSIRO’s Data61 has introduced a new security framework.",
+        "plain text",
+    ).should_translate
