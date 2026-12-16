@@ -83,6 +83,16 @@ test("a translation fallback is visible in the completed task quality note", () 
   assert.ok(html.includes("译文语义仍未核验，请对照原文审阅"));
 });
 
+test("suspected untranslated pages are named in the completed task quality note", () => {
+  const { board } = makeBoard();
+  const html = board.renderTask(task({
+    quality_flags: ["possible_untranslated_pages"],
+    metrics: { possible_untranslated_pages: [11, 13], translation_coverage_status: "partial" },
+  }));
+  assert.ok(html.includes("自动检查标记疑似未译页：11、13"));
+  assert.ok(html.includes("请对照原文复核"));
+});
+
 test("artifact filename carries venue, scope, and task prefix", () => {
   const { board } = makeBoard();
   const name = board.artifactFilename(task({
