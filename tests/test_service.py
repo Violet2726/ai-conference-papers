@@ -6666,3 +6666,19 @@ def test_detached_author_requires_affiliation_in_original_block():
         page.insert_text((60, 210), "Related Work\nThe University of Melbourne")
         page.insert_text((60, 310), "John Doe")
         assert _document_labels(document) == {"feng liu"}
+
+
+def test_split_decimal_after_styled_conjunction_is_one_marker():
+    source = "<style id='1'>and</style><style id='2'>29</style><style id='3'>.</style>7"
+    _, markers = protect(source, "abcd")
+    assert any("29</style><style id='3'>.</style>7" in token for token in markers.values())
+
+
+def test_dataset_modifier_is_translatable_without_changing_identifier():
+    source = "our ImageNet- 1K-trained model"
+    visible, markers = protect(source, "abcd")
+    assert "trained" in visible
+    assert "ImageNet-1K" in markers.values()
+    _validate_preserved_numbers(source, "我们在 ImageNet-1K 上训练的模型")
+    with pytest.raises(ServiceError):
+        _validate_preserved_numbers(source, "我们在 ImageNet-2K 上训练的模型")

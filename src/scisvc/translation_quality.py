@@ -435,6 +435,12 @@ def _protected_spans(text: str) -> list[tuple[int, int]]:
         )
     ]
     if visible_offsets:
+        # A style boundary can glue "and" to 29.7 in the visible stream.
+        # Keep the decimal point inside the marker even in that case.
+        for decimal in re.finditer(r"\d+\.\d+", visible_text):
+            start, end = decimal.span()
+            if visible_offsets[end - 1] - visible_offsets[start] > end - start - 1:
+                spans.append((visible_offsets[start], visible_offsets[end - 1] + 1))
         visible_formula_spans = [match.span() for match in _FORMULA.finditer(visible_text)]
         for pattern in (
             _FORMULA,
@@ -503,6 +509,8 @@ def _protected_spans(text: str) -> list[tuple[int, int]]:
 
 
 def _separate_model_name(text: str) -> str:
+    # Keep the dataset identifier intact, but expose its English modifier.
+    text = re.sub(r"\b([A-Za-z][A-Za-z0-9]*)-\s*(\d+[A-Z]?)-trained\b", r"\1-\2 trained", text)
     # PDF extraction can join a clause ending in "by" to a digit-led
     # model name. Split only at this boundary, retaining the multiplier.
     return re.sub(r"\b([a-z]{8,}by)(?=\d+x[A-Z][a-z])", r"\1 ", text)
