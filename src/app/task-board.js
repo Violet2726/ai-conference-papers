@@ -131,13 +131,24 @@ export function createTaskBoard({
       const untranslatedPages = Array.isArray(task.metrics?.possible_untranslated_pages)
         ? task.metrics.possible_untranslated_pages.filter(Number.isInteger)
         : [];
+      const pageMapping = new Map(
+        (Array.isArray(task.metrics?.page_mapping) ? task.metrics.page_mapping : [])
+          .filter((page) => Number.isInteger(page.output_page) && Number.isInteger(page.source_page))
+          .map((page) => [page.output_page, page.source_page]),
+      );
       const untranslatedPagesFlag = qualityFlags.includes("possible_untranslated_pages");
       let reviewNote = "语义忠实度尚未验证；请对照原文审阅。";
       if (fallbackUsed) {
         reviewNote = "服务端记录到段落回退处理；译文语义仍未核验，请对照原文审阅。";
       }
       if (untranslatedPagesFlag) {
-        const pageList = untranslatedPages.length ? `：${untranslatedPages.join("、")}` : "";
+        const pageLabels = untranslatedPages.map((outputPage) => {
+          const sourcePage = pageMapping.get(outputPage);
+          return Number.isInteger(sourcePage) && sourcePage !== outputPage
+            ? `原文第 ${sourcePage} 页（输出 PDF 第 ${outputPage} 页）`
+            : `${sourcePage ?? outputPage}`;
+        });
+        const pageList = pageLabels.length ? `：${pageLabels.join("、")}` : "";
         const fallbackNote = fallbackUsed ? "另有段落回退处理记录。" : "";
         reviewNote = `自动检查标记疑似未译页${pageList}；请对照原文复核。${fallbackNote}`;
       }

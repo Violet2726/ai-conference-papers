@@ -93,6 +93,20 @@ test("suspected untranslated pages are named in the completed task quality note"
   assert.ok(html.includes("请对照原文复核"));
 });
 
+test("selected-page quality notes map output pages back to the source paper", () => {
+  const { board } = makeBoard();
+  const html = board.renderTask(task({
+    quality_flags: ["possible_untranslated_pages"],
+    metrics: {
+      possible_untranslated_pages: [1],
+      page_mapping: [{ output_page: 1, source_page: 19 }],
+      translation_coverage_status: "partial",
+    },
+  }));
+  assert.ok(html.includes("原文第 19 页（输出 PDF 第 1 页）"));
+  assert.ok(html.includes("请对照原文复核"));
+});
+
 test("artifact filename carries venue, scope, and task prefix", () => {
   const { board } = makeBoard();
   const name = board.artifactFilename(task({
