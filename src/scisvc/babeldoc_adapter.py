@@ -15,6 +15,7 @@ from babeldoc.utils.atomic_integer import AtomicInteger
 
 from scisvc.content_classification import (
     TITLE_LABELS,
+    _has_residual_english_comment,
     bibliography_region,
     bibliography_spans,
     classify_row,
@@ -1051,6 +1052,43 @@ class BoundedOpenAITranslator(OpenAITranslator):
             and not label.endswith("_caption")
         )
 
+    @staticmethod
+    def _inline_residual_comment_parts(source: str):
+        code, delimiter, suffix = source.rpartition("//")
+        if not delimiter:
+            raise ServiceError(
+                "MODEL_OUTPUT_INVALID", "The inline pseudocode comment could not be isolated.", 422
+            )
+        leading_space = suffix[: len(suffix) - len(suffix.lstrip())]
+        trailing_space = suffix[len(suffix.rstrip()) :]
+        comment = suffix.strip()
+        if not comment:
+            raise ServiceError("MODEL_OUTPUT_INCOMPLETE", "The inline comment was empty.", 422)
+        return code, delimiter, leading_space, comment, trailing_space
+
+    def _assemble_inline_residual_comment(
+        self, source: str, translated_comment: str, label: str
+    ) -> str:
+        code, delimiter, leading_space, comment, trailing_space = (
+            self._inline_residual_comment_parts(source)
+        )
+        translated_comment = translated_comment.strip()
+        validate_paragraph(comment, translated_comment, layout_label=label, required=True)
+
+        translated = code + delimiter + leading_space + translated_comment + trailing_space
+        validate_paragraph(source, translated, layout_label=label, required=True)
+        return space_rich_boundaries(translated)
+
+    def _translate_inline_residual_comment(self, source: str, label: str) -> str:
+        _code, _delimiter, _leading_space, comment, _trailing_space = (
+            self._inline_residual_comment_parts(source)
+        )
+
+        protected, markers = self._protect_engine_input(comment)
+        candidate = self._completion(self.prompt(protected), request_kind="paragraph_fallback")
+        translated_comment, _candidate = self._restore_model_text(candidate, protected, markers)
+        return self._assemble_inline_residual_comment(source, translated_comment, label)
+
     def do_translate(self, text, rate_limit_params=None):
         if text is None:
             return None
@@ -1077,6 +1115,10 @@ class BoundedOpenAITranslator(OpenAITranslator):
         cached = self._cached_row_translation(text, label)
         if cached is not None:
             return cached
+        if _has_residual_english_comment(text):
+            translated = self._translate_inline_residual_comment(text, label)
+            self._remember_row_translation(text, label, translated)
+            return translated
         protected, markers = self._protect_engine_input(text)
         candidate = self._completion(self.prompt(protected), request_kind="paragraph_fallback")
         translated = self._restore_and_validate_paragraph(
@@ -1736,6 +1778,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
             # translation of its representative.
             duplicate_of: dict[int, int] = {}
             representative_by_key: dict[tuple[str, str], int] = {}
+            inline_comment_row_ids: set[int] = set()
             title_row_ids = {
                 row_id for context in title_contexts for row_id in context["ids_in_reading_order"]
             }
@@ -1791,6 +1834,16 @@ class BoundedOpenAITranslator(OpenAITranslator):
                     duplicate_of[row_id] = representative_by_key[key]
                     continue
                 representative_by_key[key] = row_id
+                if _has_residual_english_comment(source):
+                    inline_comment_row_ids.add(row_id)
+                    _code, _delimiter, _leading_space, comment, _trailing_space = (
+                        self._inline_residual_comment_parts(source)
+                    )
+                    row = dict(source_row)
+                    row["input"], marker_maps[row_id] = self._protect_engine_input(comment)
+                    protected_inputs[row_id] = row["input"]
+                    model_rows.append(row)
+                    continue
                 row = dict(source_row)
                 row["input"], marker_maps[row_id] = self._protect_engine_input(source)
                 protected_inputs[row_id] = row["input"]
@@ -1872,13 +1925,26 @@ class BoundedOpenAITranslator(OpenAITranslator):
                     source = source_row["input"]
                     label = _layout_label(source_row)
                     try:
-                        translated = self._restore_and_validate_paragraph(
-                            source,
-                            protected_inputs[row_id],
-                            model_row["output"],
-                            marker_maps[row_id],
-                            layout_label=label,
-                        )
+                        if row_id in inline_comment_row_ids:
+                            _code, _delimiter, _leading_space, comment, _trailing_space = (
+                                self._inline_residual_comment_parts(source)
+                            )
+                            translated_comment, _candidate = self._restore_model_text(
+                                model_row["output"],
+                                protected_inputs[row_id],
+                                marker_maps[row_id],
+                            )
+                            translated = self._assemble_inline_residual_comment(
+                                source, translated_comment, label
+                            )
+                        else:
+                            translated = self._restore_and_validate_paragraph(
+                                source,
+                                protected_inputs[row_id],
+                                model_row["output"],
+                                marker_maps[row_id],
+                                layout_label=label,
+                            )
                     except ServiceError as error:
                         if first_error is None:
                             first_error = error

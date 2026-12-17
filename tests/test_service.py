@@ -2728,6 +2728,31 @@ def _translator_with_completion(monkeypatch, completion):
     return translator
 
 
+def test_batched_pseudocode_comment_is_sent_without_code_expression(monkeypatch):
+    source = "max_confidence ← confidence // Keep track"
+    prompt = "Role block.\n\n## Structure Rules\nKeep IDs.\n## Here is the input:\n\n" + json.dumps(
+        [{"id": 0, "input": source, "layout_label": "fallback_line"}], ensure_ascii=False
+    )
+    requests = []
+
+    def completion(messages, *, json_mode=False):
+        request = messages[-1]["content"]
+        requests.append(request)
+        input_rows = json.loads(request.split("## Here is the input:\n\n", 1)[1])
+        assert input_rows == [{"id": 0, "input": "Keep track", "layout_label": "fallback_line"}]
+        return json.dumps([{"id": 0, "output": "持续跟踪"}], ensure_ascii=False)
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    translator._glossary = []
+    try:
+        response = translator.do_llm_translate(prompt, {"request_json_mode": True})
+    finally:
+        translator.client.close()
+
+    assert len(requests) == 1
+    assert json.loads(response) == [{"id": 0, "output": "max_confidence ← confidence // 持续跟踪"}]
+
+
 def test_batched_translation_reorders_protected_values_without_repair(monkeypatch):
     source = "We measure 95% accuracy for method A and 30% for method B."
     prompt = "Role block.\n\n## Structure Rules\nKeep IDs.\n## Here is the input:\n\n" + json.dumps(
@@ -6866,6 +6891,53 @@ def test_layout_split_versus_before_decimal_is_translatable_and_rejected_if_unch
     with pytest.raises(ServiceError) as error:
         validate_paragraph(source, source, layout_label="plain text")
     assert error.value.code == "MODEL_OUTPUT_INCOMPLETE"
+
+
+@pytest.mark.parametrize(
+    ("source", "partial", "translated", "residual"),
+    [
+        (
+            "Δp ← LLM k-shot predictions(x,j) // Call",
+            "Δp ← LLM k-shot predictions(x,j) // Call",
+            "Δp ← LLM k-shot predictions(x,j) // 调用",
+            "call",
+        ),
+        (
+            "max_confidence ← confidence // Keep track",
+            "max_confidence ← confidence // Keep 跟踪",
+            "max_confidence ← confidence // 跟踪",
+            "keep",
+        ),
+        (
+            "max_confidence ← confidence // Keep track",
+            "max_confidence ← confidence // 保持 track",
+            "max_confidence ← confidence // 持续跟踪",
+            "track",
+        ),
+    ],
+)
+def test_inline_pseudocode_comment_residue_is_translated_without_changing_code(
+    source, partial, translated, residual
+):
+    classification = classify_row(source, "fallback_line")
+
+    assert classification.evidence == "short_fragment"
+    assert classification.should_translate
+    with pytest.raises(ServiceError):
+        validate_paragraph(source, source, layout_label="fallback_line")
+    assert _untranslated_english_fragments(source, partial) == [residual]
+    with pytest.raises(ServiceError):
+        validate_paragraph(source, partial, layout_label="fallback_line")
+    validate_paragraph(source, translated, layout_label="fallback_line")
+
+
+def test_translating_inline_comment_preserves_pseudocode_expression():
+    source = "max_confidence ← confidence // Keep track"
+    changed_expression = "max_confidence ← confidence + 1 // 跟踪"
+
+    with pytest.raises(ServiceError) as error:
+        validate_paragraph(source, changed_expression, layout_label="fallback_line")
+    assert error.value.code == "PROTECTED_CONTENT_MISMATCH"
 
 
 def test_residual_checker_sees_prose_next_to_protected_numeric_text():

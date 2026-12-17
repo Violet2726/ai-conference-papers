@@ -113,6 +113,16 @@ def _has_residual_word_joined_to_identifier(text: str) -> bool:
     )
 
 
+def _has_residual_english_comment(text: str) -> bool:
+    plain = _CODE.sub(" ", plain_text(text))
+    comments = re.findall(r"(?m)(?:^|\s)//\s*([^\n/]+)", plain)
+    return any(
+        word.casefold() in _RESIDUAL_ENGLISH_WORDS
+        for comment in comments
+        for word in re.findall(r"[A-Za-z]+", comment)
+    )
+
+
 def _is_legal_notice(text: str) -> bool:
     plain = plain_text(text)
     if re.search(r"\bCopyright\b.{0,32}\bby\b|\bAll rights reserved\b", plain, re.I):
@@ -689,6 +699,8 @@ def _retention_evidence(text: str, layout_label: str = "") -> str | None:
         # extracts these cells as fallback lines; sending them to the
         # model produced empty output and failed whole-paper coverage.
         return "no_prose"
+    if _has_residual_english_comment(text):
+        return "short_fragment"
     if _is_math_only_fragment(text):
         return "no_prose"
     if _has_residual_word_joined_to_identifier(text):
@@ -1503,6 +1515,8 @@ def _should_translate(source: str, layout_label: str = "", evidence=_UNSET) -> b
         # all-caps section headings remain required below.
         return False
     if evidence == "short_fragment":
+        if _has_residual_english_comment(source):
+            return True
         if _is_split_residual_fragment(source):
             return True
         if _has_residual_word_joined_to_identifier(source):

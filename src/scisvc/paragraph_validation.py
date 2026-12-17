@@ -10,7 +10,12 @@ instead of inside the engine adapter.
 import re
 import secrets
 
-from scisvc.content_classification import _should_translate as should_translate_row
+from scisvc.content_classification import (
+    _has_residual_english_comment,
+)
+from scisvc.content_classification import (
+    _should_translate as should_translate_row,
+)
 from scisvc.errors import ServiceError
 from scisvc.translation_quality import (
     MARKER_PATTERN,
@@ -68,14 +73,40 @@ def validate_paragraph(
         )
     if not (required or should_translate_row(source, layout_label)):
         return
-    if source_was_echoed(source, translated):
-        raise ServiceError(
-            "MODEL_LANGUAGE_MISMATCH",
-            "The model returned a paragraph mostly unchanged.",
-            422,
-            details={"language_mismatch": True},
-        )
-    residual_english = _untranslated_english_fragments(source, translated)
+    if _has_residual_english_comment(source):
+        source_code, source_comment = source.rsplit("//", 1)
+        if "//" not in translated:
+            raise ServiceError(
+                "MODEL_OUTPUT_INCOMPLETE",
+                "The model removed an inline pseudocode comment.",
+                422,
+            )
+        translated_code, translated_comment = translated.rsplit("//", 1)
+        if re.sub(r"\s+", "", source_code) != re.sub(r"\s+", "", translated_code):
+            raise ServiceError(
+                "MODEL_OUTPUT_INCOMPLETE",
+                "The model changed pseudocode before an inline comment.",
+                422,
+            )
+        if source_was_echoed(source_comment, translated_comment) or not _has_han(
+            translated_comment
+        ):
+            raise ServiceError(
+                "MODEL_LANGUAGE_MISMATCH",
+                "The model did not translate the inline pseudocode comment.",
+                422,
+                details={"language_mismatch": True},
+            )
+        residual_english = _untranslated_english_fragments(source_comment, translated_comment)
+    else:
+        if source_was_echoed(source, translated):
+            raise ServiceError(
+                "MODEL_LANGUAGE_MISMATCH",
+                "The model returned a paragraph mostly unchanged.",
+                422,
+                details={"language_mismatch": True},
+            )
+        residual_english = _untranslated_english_fragments(source, translated)
     if residual_english:
         raise ServiceError(
             "MODEL_OUTPUT_INCOMPLETE",

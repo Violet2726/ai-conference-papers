@@ -58,7 +58,7 @@ _TOKEN_LEVEL_TITLE_TRANSLATION = re.compile(r"(?:词元(?:级|层级)|token[-\s]
 
 # Confirmed short prose residues from real PDF and summary translations.
 _RESIDUAL_ENGLISH_WORDS = frozenset(
-    {"at", "below", "corresponding", "observe", "returned", "versus"}
+    {"at", "below", "call", "corresponding", "keep", "observe", "returned", "track", "versus"}
 )
 _RESIDUAL_JOINERS = frozenset({"and"})
 
