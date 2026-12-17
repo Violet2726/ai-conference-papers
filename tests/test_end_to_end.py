@@ -446,6 +446,73 @@ def test_page_preview_can_continue_as_full_task_without_reupload(tmp_path):
         model.close()
 
 
+def test_provider_authentication_failure_stops_after_one_request(tmp_path):
+    model = LocalOpenAIModel(authentication_error=True)
+    settings = Settings(data_dir=tmp_path / "provider-authentication-failure")
+    database = Database(settings.database_path)
+    database.initialize()
+    database.create_client(
+        "auth-client",
+        "Authentication failure E2E",
+        hashlib.sha256(CLIENT_TOKEN.encode()).hexdigest(),
+    )
+    app = create_app(settings)
+    headers = {"Authorization": f"Bearer {CLIENT_TOKEN}"}
+    provider = {
+        "base_url": model.base_url,
+        "api_key": "rejected-provider-key",
+        "model": "local-controlled-model",
+        "timeout_seconds": 30,
+        "max_model_requests": 80,
+        "max_prompt_tokens": 200000,
+        "max_completion_tokens": 20000,
+        "max_output_tokens_per_request": 1024,
+    }
+    try:
+        with TestClient(app) as http:
+            _wait_ready(http)
+            upload = http.post(
+                "/v1/uploads",
+                headers={
+                    **headers,
+                    "Content-Type": "application/pdf",
+                    "X-Upload-Idempotency-Key": str(uuid4()),
+                },
+                content=paper_pdf(),
+            )
+            assert upload.status_code == 200, upload.text
+            submitted = http.post(
+                "/v1/translations",
+                headers=headers,
+                json={
+                    "source": {"type": "upload", "upload_id": upload.json()["upload_id"]},
+                    "provider": provider,
+                    "idempotency_key": str(uuid4()),
+                    "rights_confirmed": True,
+                },
+            )
+            assert submitted.status_code == 202, submitted.text
+            task_id = submitted.json()["id"]
+            deadline = time.monotonic() + 90
+            while time.monotonic() < deadline:
+                task = http.get(f"/v1/translations/{task_id}", headers=headers).json()
+                if task["status"] in {"succeeded", "failed", "cancelled"}:
+                    break
+                time.sleep(0.25)
+
+        assert task["status"] == "failed"
+        assert task["error"]["code"] == "PROVIDER_AUTHENTICATION_FAILED"
+        assert len(model.requests) == 1
+        assert task["usage"]["model_requests"] == 1
+        assert task["usage"]["unreported_requests"] == 1
+        profile = task["metrics"]["model_request_profile"]
+        assert sum(item["requests"] for item in profile.values()) == 1
+        assert sum(item.get("authentication_errors", 0) for item in profile.values()) == 1
+        assert b"rejected-provider-key" not in settings.database_path.read_bytes()
+    finally:
+        model.close()
+
+
 def test_fixed_reference_papers_run_through_the_production_api_and_pdf_engine(tmp_path):
     report = run_reference_api_acceptance(tmp_path / "reference-artifacts")
     assert (

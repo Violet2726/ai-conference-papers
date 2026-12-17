@@ -830,6 +830,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
         # across the batch and fallback paths.
         self._batch_row_labels: dict[str, str] = {}
         self._batch_row_preceding_context: dict[tuple[str, str], str] = {}
+        self.fatal_provider_error: ServiceError | None = None
         self.document_labels: set[str] = set()
         # Set by the worker when the requested page selection lies
         # entirely inside the bibliography (heading on an earlier,
@@ -1055,11 +1056,16 @@ class BoundedOpenAITranslator(OpenAITranslator):
     def _completion(
         self, messages, *, json_mode: bool = False, request_kind: str = "paragraph_batch"
     ):
+        if self.fatal_provider_error is not None:
+            raise self.fatal_provider_error
         try:
             output, usage = self.gateway.complete(
                 messages, request_kind=request_kind, json_mode=json_mode
             )
         except ServiceError as error:
+            if error.code == "PROVIDER_AUTHENTICATION_FAILED":
+                self.fatal_provider_error = error
+                raise
             status_code = (error.details or {}).get("provider_status_code")
             if error.code != "PROVIDER_ERROR" or not (
                 isinstance(status_code, int) and 500 <= status_code < 600

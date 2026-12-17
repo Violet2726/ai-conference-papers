@@ -538,6 +538,8 @@ async def run(payload: dict) -> int:
                     progress = 0.0
                 emit({"type": "progress", "stage": stage, "percent": min(99.9, max(0, progress))})
             elif event_type == "error":
+                if translator and translator.fatal_provider_error is not None:
+                    return failed(translator.fatal_provider_error.code)
                 return failed(classify_engine_error(str(event.get("error", ""))))
             elif event_type == "finish":
                 result = event.get("translate_result")
@@ -551,6 +553,8 @@ async def run(payload: dict) -> int:
         }
         phase_metrics["worker_cpu_seconds"] = round(time.process_time() - worker_cpu_started, 3)
     except Exception as exc:
+        if translator and translator.fatal_provider_error is not None:
+            return failed(translator.fatal_provider_error.code, type(exc).__name__)
         return failed(classify_engine_error(exc), type(exc).__name__)
     finally:
         if translator is not None:
@@ -565,6 +569,8 @@ async def run(payload: dict) -> int:
             phase_metrics["glossary_adherence"] = translator.glossary_adherence()
             translator.client.close()
 
+    if translator and translator.fatal_provider_error is not None:
+        return failed(translator.fatal_provider_error.code)
     if result is None:
         return failed("TRANSLATION_FAILED")
 

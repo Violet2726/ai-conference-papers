@@ -167,6 +167,7 @@ class LocalOpenAIModel:
         advertised_host: str | None = None,
         echo_source: bool = False,
         reference_papers: list[dict] | None = None,
+        authentication_error: bool = False,
     ):
         self.requests: list[dict] = []
         self.responses: list[str] = []
@@ -174,6 +175,7 @@ class LocalOpenAIModel:
         self.unmatched_sources: list[str] = []
         self.delay_seconds = delay_seconds
         self.echo_source = echo_source
+        self.authentication_error = authentication_error
         self.reference_translations = dict(self._REFERENCE_TRANSLATIONS)
         for paper in reference_papers or []:
             self._register_reference(paper["title"], paper["title_zh"])
@@ -202,6 +204,22 @@ class LocalOpenAIModel:
                 try:
                     if owner.delay_seconds:
                         time.sleep(owner.delay_seconds)
+                    if owner.authentication_error:
+                        data = json.dumps(
+                            {
+                                "error": {
+                                    "message": "Invalid API key",
+                                    "type": "authentication_error",
+                                    "code": "invalid_api_key",
+                                }
+                            }
+                        ).encode()
+                        self.send_response(401)
+                        self.send_header("Content-Type", "application/json")
+                        self.send_header("Content-Length", str(len(data)))
+                        self.end_headers()
+                        self.wfile.write(data)
+                        return
                     answer = owner.answer(request)
                     with owner.lock:
                         owner.responses.append(answer)
