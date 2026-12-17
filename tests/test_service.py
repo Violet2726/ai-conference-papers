@@ -2750,6 +2750,64 @@ def _translator_with_completion(monkeypatch, completion):
     return translator
 
 
+def test_fallback_translation_uses_preceding_context_for_split_prose(monkeypatch):
+    preceding = "The regularization term r is proper"
+    fragment = "lower-semicontinuous, and \u03bc-convex on X, \u03bc \u2265 0."
+    expected = (
+        "\u4e0b\u534a\u8fde\u7eed\u7684\uff0c\u4e14\u5728 X \u4e0a\u4e3a \u03bc-\u51f8\uff0c\u03bc "
+        "\u2265 0\u3002"
+    )
+    request = (
+        "Role block.\n\n## Structure Rules\nKeep IDs.\n## Here is the input:\n\n"
+        + json.dumps(
+            [
+                {"id": 0, "input": preceding, "layout_label": "plain text"},
+                {"id": 1, "input": fragment, "layout_label": "plain text"},
+            ],
+            ensure_ascii=False,
+        )
+    )
+    prompts = []
+
+    def completion(messages, *, json_mode=False):
+        content = messages[-1]["content"]
+        prompts.append(content)
+        if "## Here is the input:\n\n" in content:
+            rows = json.loads(content.split("## Here is the input:\n\n", 1)[1])
+            return json.dumps(
+                [
+                    {"id": 0, "output": "正则化项 r 是适当的"},
+                    {"id": 1, "output": rows[1]["input"]},
+                ],
+                ensure_ascii=False,
+            )
+        if "preceding_context" not in content:
+            return json.dumps({"output": ""}, ensure_ascii=False)
+        assert "preceding_context" in content
+        assert preceding in content
+        assert "lower-semicontinuous" in content
+        request_data = json.loads(content.split("\n\n", 1)[1])
+        marker = re.search(r"⟪SVC[^⟫]+⟫", request_data["target_fragment"]).group()
+        translated = (
+            "\u4e0b\u534a\u8fde\u7eed\u7684\uff0c\u4e14\u5728 X \u4e0a\u4e3a "
+            "\u03bc-\u51f8\uff0c\u03bc \u2265 "
+        )
+        return f"{translated}{marker}\u3002"
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    translator._glossary = []
+    try:
+        with pytest.raises(ServiceError):
+            translator.do_llm_translate(request, {"request_json_mode": True})
+        translated = translator.do_translate(fragment)
+    finally:
+        translator.client.close()
+
+    assert translated == expected
+    assert len(prompts) >= 2
+    assert "preceding_context" in prompts[-1]
+
+
 def test_batched_pseudocode_comment_is_sent_without_code_expression(monkeypatch):
     source = "max_confidence ← confidence // Keep track"
     prompt = "Role block.\n\n## Structure Rules\nKeep IDs.\n## Here is the input:\n\n" + json.dumps(

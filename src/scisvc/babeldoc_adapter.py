@@ -829,6 +829,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
         # task. Remembering the label keeps classification identical
         # across the batch and fallback paths.
         self._batch_row_labels: dict[str, str] = {}
+        self._batch_row_preceding_context: dict[tuple[str, str], str] = {}
         self.document_labels: set[str] = set()
         # Set by the worker when the requested page selection lies
         # entirely inside the bibliography (heading on an earlier,
@@ -1002,21 +1003,54 @@ class BoundedOpenAITranslator(OpenAITranslator):
         self.translate_call_count += 1
         return self.do_llm_translate(text, rate_limit_params)
 
-    def prompt(self, text):
+    def prompt(self, text, *, preceding_context: str | None = None):
+        if preceding_context:
+            user_content = (
+                "Translate only the target fragment below. Use preceding paper text only "
+                "to understand its continuation; do not translate or include that context. "
+                "Return only the translated target fragment.\n\n"
+                + json.dumps(
+                    {"preceding_context": preceding_context, "target_fragment": text},
+                    ensure_ascii=False,
+                )
+            )
+            glossary_source = f"{preceding_context}\n{text}"
+        else:
+            user_content = (
+                f"Translate this academic text from {self.lang_in} into {self.lang_out}. "
+                "Translate prose and headings only. Keep names and identifiers unchanged. "
+                "Return only the translated content.\n\n" + text
+            )
+            glossary_source = text
         return [
             {
                 "role": "system",
-                "content": self.SYSTEM + " " + _MARKER_CONTRACT + self._glossary_instruction(text),
-            },
-            {
-                "role": "user",
                 "content": (
-                    f"Translate this academic text from {self.lang_in} into {self.lang_out}. "
-                    "Translate prose and headings only. Keep names and identifiers unchanged. "
-                    "Return only the translated content.\n\n" + text
+                    self.SYSTEM
+                    + " "
+                    + _MARKER_CONTRACT
+                    + self._glossary_instruction(glossary_source)
                 ),
             },
+            {"role": "user", "content": user_content},
         ]
+
+    @staticmethod
+    def _preceding_fragment_context(source_rows: list[dict], row_index: int) -> str | None:
+        """Recover an unfinished prose fragment's preceding sentence during fallback."""
+        if row_index == 0:
+            return None
+        source = source_rows[row_index].get("input") or ""
+        previous = source_rows[row_index - 1].get("input") or ""
+        source_text = plain_text(source)
+        previous_text = plain_text(previous)
+        if not source_text or not source_text[0].islower() or not previous_text:
+            return None
+        if re.search(r"[.!?]\s*$", previous_text):
+            return None
+        if not classify_row(previous, _layout_label(source_rows[row_index - 1])).should_translate:
+            return None
+        return previous_text
 
     def _completion(
         self, messages, *, json_mode: bool = False, request_kind: str = "paragraph_batch"
@@ -1120,11 +1154,17 @@ class BoundedOpenAITranslator(OpenAITranslator):
             self._remember_row_translation(text, label, translated)
             return translated
         protected, markers = self._protect_engine_input(text)
-        candidate = self._completion(self.prompt(protected), request_kind="paragraph_fallback")
+        context_key = (text, label)
+        preceding_context = self._batch_row_preceding_context.get(context_key)
+        candidate = self._completion(
+            self.prompt(protected, preceding_context=preceding_context),
+            request_kind="paragraph_fallback",
+        )
         translated = self._restore_and_validate_paragraph(
             text, protected, candidate, markers, layout_label=label
         )
         self._remember_row_translation(text, label, translated)
+        self._batch_row_preceding_context.pop(context_key, None)
         return translated
 
     def _restore_and_validate_paragraph(
@@ -1809,12 +1849,15 @@ class BoundedOpenAITranslator(OpenAITranslator):
             region_row_ids = {
                 row["id"] for row, member in zip(source_rows, batch_region, strict=True) if member
             }
-            for source_row in source_rows:
+            for row_index, source_row in enumerate(source_rows):
                 row_id = source_row["id"]
                 source = source_row["input"]
                 label = _layout_label(source_row)
                 if label and len(self._batch_row_labels) < 20000:
                     self._batch_row_labels[source] = label
+                context = self._preceding_fragment_context(source_rows, row_index)
+                if context and len(self._batch_row_preceding_context) < 20000:
+                    self._batch_row_preceding_context.setdefault((source, label), context)
                 fixed_label = _translated_fixed_label(source)
                 if fixed_label is not None:
                     cached_translations[row_id] = fixed_label
