@@ -785,6 +785,79 @@ def test_text_box_layout_prefers_source_prose_over_an_overlapping_formula_box():
     ]
 
 
+def test_document_keyword_rows_uses_the_field_heading_as_context():
+    from scisvc.babeldoc_adapter import _document_keyword_rows
+    from scisvc.content_classification import keyword_row_key
+
+    source = (
+        "Large Language Models, In-Context Learning, Ranking Models, Query Performance Prediction"
+    )
+    babeldoc_row = (
+        "Large Language Models, In-Context Learning, Ranking Models, Query PerformancePrediction"
+    )
+
+    class Page:
+        def __init__(self, blocks):
+            self.blocks = blocks
+
+        def get_text(self, kind):
+            assert kind == "blocks"
+            return self.blocks
+
+    class Document:
+        def __init__(self, page):
+            self.page = page
+
+        def __iter__(self):
+            return iter((self.page,))
+
+    blocks = [
+        (52.0, 537.0, 110.0, 548.0, "KEYWORDS", 0, 0),
+        (53.0, 552.0, 295.0, 572.0, source, 0, 0),
+    ]
+    keyword_rows = _document_keyword_rows(Document(Page(blocks)))
+    assert keyword_rows == {keyword_row_key(source)}
+    assert keyword_row_key(babeldoc_row) in keyword_rows
+    assert not _document_keyword_rows(Document(Page([blocks[1]])))
+
+
+def test_keyword_list_is_translated_instead_of_retained_as_author_names(monkeypatch):
+    source = (
+        "Large Language Models, In-Context Learning, Ranking Models, Query PerformancePrediction"
+    )
+    calls = []
+
+    def completion(messages, *, json_mode=False):
+        calls.append(json_mode)
+        if not json_mode:
+            assert "paper keyword list" in messages[0]["content"]
+            return "Large Language Models, In-Context Learning, Ranking Models, 查询性能预测"
+        assert (
+            "keyword list still contains untranslated descriptive phrases" in messages[0]["content"]
+        )
+        return json.dumps(
+            {"translation": "大型语言模型、上下文学习、排序模型、查询性能预测"},
+            ensure_ascii=False,
+        )
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    from scisvc.content_classification import keyword_row_key
+
+    translator.keyword_rows = {
+        keyword_row_key(
+            "Large Language Models, In-Context Learning, "
+            "Ranking Models, Query Performance Prediction"
+        )
+    }
+    try:
+        translated = translator.do_translate(source)
+    finally:
+        translator.client.close()
+
+    assert calls == [False, True]
+    assert translated == "大型语言模型、上下文学习、排序模型、查询性能预测"
+
+
 def test_author_name_mislabeled_as_title_has_retention_evidence():
     # BabelDOC labels single author names with affiliation markers as
     # "title" on some first pages. Such rows reach the model like any

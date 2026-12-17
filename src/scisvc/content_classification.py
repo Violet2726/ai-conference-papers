@@ -50,6 +50,7 @@ from scisvc.translation_quality import (
 )
 
 TITLE_LABELS = {"title"}
+KEYWORD_LIST_LABEL = "keyword_list"
 _ENGINE_PLACEHOLDER = re.compile(r"\{[vf]\d+\}", re.IGNORECASE)
 _CITED_METHOD_TABLE_LABEL = re.compile(
     r"\+\s*(?:"
@@ -95,6 +96,10 @@ def plain_text(text: str) -> str:
     plain = re.sub(r"<[^>]*>", " ", plain)
     plain = _ENGINE_PLACEHOLDER.sub(" ", plain)
     return re.sub(r"\s+", " ", plain).strip()
+
+
+def keyword_row_key(text: str) -> str:
+    return re.sub(r"\W+", "", plain_text(text).casefold())
 
 
 def _is_split_residual_fragment(text: str) -> bool:
@@ -673,6 +678,8 @@ def _retention_evidence(text: str, layout_label: str = "") -> str | None:
     instead of being silently retained and excluded from the gate by
     the same classifier that skipped it.
     """
+    if layout_label == KEYWORD_LIST_LABEL:
+        return None
     if _is_bibliographic_reference(text, layout_label):
         return "reference"
     if is_code_fragment(text) or _is_pseudocode_block(text):
@@ -1511,6 +1518,8 @@ def _is_section_heading(plain: str) -> bool:
 
 
 def _should_translate(source: str, layout_label: str = "", evidence=_UNSET) -> bool:
+    if layout_label == KEYWORD_LIST_LABEL:
+        return True
     if evidence is _UNSET:
         evidence = _retention_evidence(source, layout_label)
     if evidence in _PRESERVE_EVIDENCE:

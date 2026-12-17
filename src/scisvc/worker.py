@@ -18,6 +18,7 @@ from scisvc.babeldoc_adapter import (
     TextBoxLayoutModel,
     TrackingTranslationConfig,
     _bibliography_spans,
+    _document_keyword_rows,
     _document_labels,
 )
 from scisvc.content_classification import bibliography_selection_state
@@ -379,6 +380,7 @@ async def run(payload: dict) -> int:
 
     preflight_started = time.perf_counter()
     document_labels: set[str] = set()
+    document_keyword_rows: set[str] = set()
     bibliography_spans: list[tuple[int, int | None]] = []
     try:
         with pymupdf.open(source_path) as document:
@@ -391,6 +393,7 @@ async def run(payload: dict) -> int:
             if start is not None and (start < 1 or end > page_count):
                 return failed("PAGE_RANGE_OUT_OF_BOUNDS")
             document_labels = _document_labels(document)
+            document_keyword_rows = _document_keyword_rows(document)
             try:
                 bibliography_spans = _bibliography_spans(document)
             except Exception:
@@ -463,6 +466,7 @@ async def run(payload: dict) -> int:
         )
         translator = BoundedOpenAITranslator(provider, lang_in, lang_out, budget)
         translator.document_labels = document_labels
+        translator.keyword_rows = document_keyword_rows
         translator.bibliography_only_selection = bibliography_only_selection
 
     import cv2
@@ -722,6 +726,7 @@ async def run(payload: dict) -> int:
             expected_pages=expected_output_pages,
             final_translation_pages=final_translation_pages,
             document_labels=translator.document_labels,
+            keyword_rows=translator.keyword_rows,
             source_pages=source_text_by_page,
             retained_texts=tracking_retained_texts,
             bibliography_initial_inside=bibliography_initial_inside,

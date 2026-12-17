@@ -28,6 +28,7 @@ from scisvc.babeldoc_adapter import (
     _title_fragment_context,
 )
 from scisvc.content_classification import (
+    KEYWORD_LIST_LABEL,
     _is_pseudocode_block,
     _retention_evidence,
     bibliography_region,
@@ -35,6 +36,7 @@ from scisvc.content_classification import (
     is_acm_citation,
     is_bibliography_heading,
     is_section_heading_row,
+    keyword_row_key,
 )
 from scisvc.errors import ServiceError
 from scisvc.glossary import normalize_term_text
@@ -247,6 +249,7 @@ def inspect_translation_tracking(
     source_pages: list[str] | None = None,
     retained_texts: dict[int, list[tuple[str, ...]]] | None = None,
     bibliography_initial_inside: bool = False,
+    keyword_rows: set[str] | None = None,
 ) -> tuple[dict[str, object], list[str], str | None]:
     # ``retained_texts``, when given, collects the source text of
     # retained page rows by one-based output page. Cross-page groups
@@ -259,6 +262,7 @@ def inspect_translation_tracking(
     # its kept-English title failed the final check). The texts are
     # returned in memory only, never persisted in metrics.
     document_labels = document_labels or set()
+    keyword_rows = keyword_rows or set()
 
     def tracking_order(path: Path) -> tuple:
         values = []
@@ -323,6 +327,9 @@ def inspect_translation_tracking(
             if not isinstance(trackers, list):
                 trackers = []
             layout = _tracking_layout(paragraph, trackers)
+            source = paragraph.get("input") or paragraph.get("pdf_unicode") or ""
+            if keyword_row_key(source) in keyword_rows:
+                layout = (KEYWORD_LIST_LABEL, False)
             page_layout[id(paragraph)] = layout
             page_rows.append((paragraph.get("pdf_unicode") or "", layout[0]))
             page_paragraph_ids.append(id(paragraph))

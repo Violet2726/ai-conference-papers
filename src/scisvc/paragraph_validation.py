@@ -11,7 +11,9 @@ import re
 import secrets
 
 from scisvc.content_classification import (
+    KEYWORD_LIST_LABEL,
     _has_residual_english_comment,
+    plain_text,
 )
 from scisvc.content_classification import (
     _should_translate as should_translate_row,
@@ -33,6 +35,15 @@ from scisvc.translation_quality import (
     retained_name_credit,
     source_was_echoed,
 )
+
+
+def _untranslated_keyword_terms(translated: str) -> list[str]:
+    terms = re.split(r"[,，;；]\s*", plain_text(translated))
+    return [
+        term.strip()
+        for term in terms
+        if len(re.findall(r"[A-Za-z]{2,}", term)) >= 2 and not _has_han(term)
+    ]
 
 
 def validate_paragraph(
@@ -114,6 +125,15 @@ def validate_paragraph(
             422,
             details={"untranslated_english_fragments": residual_english},
         )
+    if layout_label == KEYWORD_LIST_LABEL:
+        untranslated_keywords = _untranslated_keyword_terms(translated)
+        if untranslated_keywords:
+            raise ServiceError(
+                "MODEL_OUTPUT_INCOMPLETE",
+                "The keyword list retains untranslated English phrases.",
+                422,
+                details={"untranslated_keyword_terms": untranslated_keywords},
+            )
     han_count = _han_count(translated)
     minimum_han = required_han_count(
         source if minimum_han_source is None else minimum_han_source,
@@ -151,5 +171,5 @@ def validate_paragraph(
                 "retained_name_credit": credit,
             },
         )
-    if layout_label not in {"title", "fallback_line"}:
+    if layout_label not in {"title", "fallback_line", KEYWORD_LIST_LABEL}:
         _validate_sentence_completeness(source, translated, "paragraph")
