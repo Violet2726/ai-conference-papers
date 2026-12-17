@@ -369,7 +369,7 @@ def create_app(
             limitations=[
                 "Only English to Simplified Chinese is enabled.",
                 "Image-only scanned PDFs may be rejected by the engine's scan gate.",
-                "Table-cell text translation is disabled (the upstream option is experimental).",
+                "Text in figure images or image-only table cells may remain untranslated.",
                 "Visible citations remain. Bilingual PDFs restore a page-mapped internal link "
                 "when both pages are included; monolingual PDFs and page-range previews may omit "
                 "internal links.",

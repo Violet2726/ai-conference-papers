@@ -5337,6 +5337,10 @@ def test_capabilities_are_public_and_auth_is_required_for_private_operations(set
         assert capabilities.json()["translations"]["full_pdf"] is True
         assert capabilities.json()["translations"]["reasoning_effort_declaration"] is True
         assert capabilities.json()["limits"]["max_parallel_model_requests"] == 16
+        assert (
+            "Text in figure images or image-only table cells may remain untranslated."
+            in capabilities.json()["limitations"]
+        )
         assert http.get("/v1/translations/00000000-0000-0000-0000-000000000000").status_code == 401
         assert (
             http.get(
@@ -6904,7 +6908,21 @@ def test_short_residue_check_ignores_identifiers_and_math_terms():
 
 
 @pytest.mark.parametrize(
-    "source", ["at", "below", "corresponding", "corresponding2D", "corresponding 2D", "versus"]
+    "source",
+    [
+        "at",
+        "below",
+        "corresponding",
+        "corresponding2D",
+        "corresponding 2D",
+        "Existing",
+        "from",
+        "From",
+        "new",
+        "New",
+        "Samples",
+        "versus",
+    ],
 )
 def test_confirmed_short_prose_fragments_are_required(source):
     assert classify_row(source, "plain text").should_translate

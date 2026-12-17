@@ -508,6 +508,9 @@ async def run(payload: dict) -> int:
             auto_extract_glossary=glossary_enabled,
             report_interval=0.5,
             ocr_mode="auto",
+            # Admit short prose labels; the row classifier and completeness
+            # gate still preserve identifiers and reject untranslated words.
+            min_text_length=3,
             split_strategy=TrackingTranslationConfig.create_max_pages_per_part_split_strategy(20),
             only_parse_generate_pdf=parse_only,
             custom_system_prompt=ACADEMIC_TRANSLATION_PROMPT,
