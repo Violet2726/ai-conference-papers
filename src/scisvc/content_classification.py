@@ -50,6 +50,7 @@ from scisvc.translation_quality import (
 )
 
 TITLE_LABELS = {"title"}
+_ENGINE_PLACEHOLDER = re.compile(r"\{[vf]\d+\}", re.IGNORECASE)
 _CITED_METHOD_TABLE_LABEL = re.compile(
     r"\+\s*(?:"
     r"[A-Z][a-z0-9]+(?:[A-Z][A-Za-z0-9]*|[-+][A-Za-z0-9]+)+"
@@ -92,7 +93,7 @@ def plain_text(text: str) -> str:
     )
     plain = _MARKER_PATTERN.sub(" ", plain)
     plain = re.sub(r"<[^>]*>", " ", plain)
-    plain = re.sub(r"\{[vf]\d+\}", " ", plain)
+    plain = _ENGINE_PLACEHOLDER.sub(" ", plain)
     return re.sub(r"\s+", " ", plain).strip()
 
 
@@ -1286,7 +1287,7 @@ def _is_reference_continuation_fragment(plain: str, layout_label: str = "") -> b
     return boundary > 0 and _is_author_list(plain[:boundary])
 
 
-def _is_reference_title_fragment(plain: str, layout_label: str = "") -> bool:
+def _is_reference_title_fragment(text: str, layout_label: str = "") -> bool:
     """Bibliography row truncated inside the title, before any tail.
 
     The continuation-fragment shapes above need publication
@@ -1307,6 +1308,7 @@ def _is_reference_title_fragment(plain: str, layout_label: str = "") -> bool:
     """
     if layout_label in TITLE_LABELS or layout_label.endswith("_caption"):
         return False
+    plain = plain_text(text)
     if not 20 <= len(plain) <= 110 or "?" in plain:
         return False
     if re.search(r"\b(?:we|our)\b", plain, re.IGNORECASE):
@@ -1315,8 +1317,19 @@ def _is_reference_title_fragment(plain: str, layout_label: str = "") -> bool:
     if first_word and first_word.group(1).casefold() in _BODY_SEGMENT_OPENERS | {"where", "see"}:
         return False
     # Title stump with the year hidden behind a marker: ", ." / ", a."
-    if plain[:1].islower() or plain.startswith("-"):
-        if re.search(r",\s*(?:[a-z]\s*)?\.$", plain):
+    if (plain[:1].islower() or plain.startswith("-")) and re.search(r",\s*(?:[a-z]\s*)?\.$", plain):
+        # Stripping engine placeholders can create the same `, .` shell
+        # as a hidden bibliography year. Trust that shell only when the
+        # source contains no placeholders, or exactly one trailing value;
+        # interior formula placeholders make this weak reference cue
+        # ambiguous and the row must remain accountable as prose.
+        source_without_style = re.sub(r"<[^>]*>", " ", text)
+        placeholders = list(_ENGINE_PLACEHOLDER.finditer(source_without_style))
+        if not placeholders:
+            return True
+        if len(placeholders) == 1 and re.search(
+            r",\s*\{[vf]\d+\}\s*\.$", source_without_style, re.IGNORECASE
+        ):
             return True
     for boundary in re.finditer(r"\.\s+", plain):
         authors = plain[: boundary.start()]
@@ -1392,7 +1405,7 @@ def _is_bibliographic_reference(text: str, layout_label: str = "") -> bool:
         return True
     if _is_reference_continuation_fragment(plain, layout_label):
         return True
-    if _is_reference_title_fragment(plain, layout_label):
+    if _is_reference_title_fragment(text, layout_label):
         return True
     if len(plain) < 50:
         return False

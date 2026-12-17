@@ -1082,6 +1082,14 @@ class BoundedOpenAITranslator(OpenAITranslator):
             self.completion_token_count.inc(usage.completion_tokens)
         return output
 
+    def _completion_with_empty_retry(self, messages) -> str:
+        response = self._completion(messages, request_kind="paragraph_fallback")
+        return (
+            response
+            if response.strip()
+            else self._completion(messages, request_kind="paragraph_fallback")
+        )
+
     def _retained_by_bibliography_selection(self, label: str) -> bool:
         # Headings and captions are prose wherever they sit; every
         # other row of a bibliography-only selection is a reference
@@ -1125,7 +1133,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
         )
 
         protected, markers = self._protect_engine_input(comment)
-        candidate = self._completion(self.prompt(protected), request_kind="paragraph_fallback")
+        candidate = self._completion_with_empty_retry(self.prompt(protected))
         translated_comment, _candidate = self._restore_model_text(candidate, protected, markers)
         return self._assemble_inline_residual_comment(source, translated_comment, label)
 
@@ -1162,9 +1170,8 @@ class BoundedOpenAITranslator(OpenAITranslator):
         protected, markers = self._protect_engine_input(text)
         context_key = (text, label)
         preceding_context = self._batch_row_preceding_context.get(context_key)
-        candidate = self._completion(
-            self.prompt(protected, preceding_context=preceding_context),
-            request_kind="paragraph_fallback",
+        candidate = self._completion_with_empty_retry(
+            self.prompt(protected, preceding_context=preceding_context)
         )
         translated = self._restore_and_validate_paragraph(
             text, protected, candidate, markers, layout_label=label
@@ -2085,18 +2092,15 @@ class BoundedOpenAITranslator(OpenAITranslator):
             return cached
         protected_source, markers = self._protect_engine_input(source)
         user_prompt = user_content[:newline_end] + protected_source
-        response = self._completion(
-            [
-                {
-                    "role": "system",
-                    "content": _system_with_paper_boundary(system_prompt, markers=True)
-                    + self._glossary_instruction(source),
-                },
-                {"role": "user", "content": user_prompt},
-            ],
-            json_mode=False,
-            request_kind="paragraph_fallback",
-        )
+        messages = [
+            {
+                "role": "system",
+                "content": _system_with_paper_boundary(system_prompt, markers=True)
+                + self._glossary_instruction(source),
+            },
+            {"role": "user", "content": user_prompt},
+        ]
+        response = self._completion_with_empty_retry(messages)
         translated = self._restore_and_validate_paragraph(
             source, protected_source, response, markers, layout_label=label
         )
@@ -2121,6 +2125,14 @@ class TextBoxLayoutModel:
 
     _WIDEN_POINTS = 24.0
 
+    @staticmethod
+    def _overlap_area(left, right) -> float:
+        x0 = max(float(left[0]), float(right[0]))
+        y0 = max(float(left[1]), float(right[1]))
+        x1 = min(float(left[2]), float(right[2]))
+        y1 = min(float(left[3]), float(right[3]))
+        return max(0.0, x1 - x0) * max(0.0, y1 - y0)
+
     def __init__(self, model):
         self._model = model
 
@@ -2134,8 +2146,75 @@ class TextBoxLayoutModel:
         ):
             page_width = 0.0
             page_number = getattr(page, "page_number", None)
-            if isinstance(page_number, int) and 1 <= page_number <= len(mupdf_doc):
-                page_width = float(mupdf_doc[page_number - 1].rect.width)
+            source_page = None
+            if isinstance(page_number, int) and 0 <= page_number < len(mupdf_doc):
+                source_page = mupdf_doc[page_number]
+                page_width = float(source_page.rect.width)
+
+            # BabelDOC's detector can return the same region as both an
+            # isolated formula and plain text. Its higher-confidence formula
+            # box wins, so theorem conditions and other prose beside equations
+            # never reach the translator. Keep the prose classification only
+            # when the source PDF has readable text inside that overlap; pure
+            # equations remain isolated.
+            formula_label_ids = {
+                int(class_id)
+                for class_id, label in result.names.items()
+                if label == "isolate_formula"
+            }
+            text_label_ids = {
+                int(class_id)
+                for class_id, label in result.names.items()
+                if label in {"plain text", "title", "figure_caption", "table_caption"}
+            }
+            remove_formula_boxes: set[int] = set()
+            if source_page is not None and formula_label_ids and text_label_ids:
+                source_blocks = [
+                    block
+                    for block in source_page.get_text("blocks")
+                    if len(block) >= 5 and (len(block) < 7 or block[6] == 0) and block[4].strip()
+                ]
+                for formula_box in result.boxes:
+                    if int(formula_box.cls) not in formula_label_ids:
+                        continue
+                    for text_box in result.boxes:
+                        if int(text_box.cls) not in text_label_ids:
+                            continue
+                        formula_area = max(
+                            0.0,
+                            (float(formula_box.xyxy[2]) - float(formula_box.xyxy[0]))
+                            * (float(formula_box.xyxy[3]) - float(formula_box.xyxy[1])),
+                        )
+                        text_area = max(
+                            0.0,
+                            (float(text_box.xyxy[2]) - float(text_box.xyxy[0]))
+                            * (float(text_box.xyxy[3]) - float(text_box.xyxy[1])),
+                        )
+                        overlap = self._overlap_area(formula_box.xyxy, text_box.xyxy)
+                        if (
+                            not min(formula_area, text_area)
+                            or overlap / min(formula_area, text_area) < 0.8
+                        ):
+                            continue
+                        label = result.names[int(text_box.cls)]
+                        for block in source_blocks:
+                            block_area = max(
+                                0.0,
+                                (float(block[2]) - float(block[0]))
+                                * (float(block[3]) - float(block[1])),
+                            )
+                            if (
+                                not block_area
+                                or self._overlap_area(text_box.xyxy, block[:4]) / block_area < 0.8
+                            ):
+                                continue
+                            if classify_row(block[4], label).should_translate:
+                                remove_formula_boxes.add(id(formula_box))
+                                break
+                        if id(formula_box) in remove_formula_boxes:
+                            break
+            if remove_formula_boxes:
+                result.boxes = [box for box in result.boxes if id(box) not in remove_formula_boxes]
             for box in result.boxes:
                 label = result.names.get(int(box.cls), "")
                 is_caption_or_title = label == "title" or label.endswith("_caption")

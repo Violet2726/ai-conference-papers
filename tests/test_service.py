@@ -702,7 +702,7 @@ def test_text_boxes_widen_only_for_titles_captions_and_single_column_prose():
         stride = 32
 
         def handle_document(self, pages, doc, config, save_debug):
-            page = type("Page", (), {"page_number": 1})()
+            page = type("Page", (), {"page_number": 0})()
             yield page, Result()
 
     class DocumentPage:
@@ -724,6 +724,65 @@ def test_text_boxes_widen_only_for_titles_captions_and_single_column_prose():
     assert result.boxes[2].xyxy == [84.0, 120.0, 528.0, 141.2]
     assert result.boxes[3].xyxy == [83.0, 150.0, 529.0, 180.0]
     assert result.boxes[4].xyxy == [200.0, 200.0, 400.0, 220.0]
+
+
+def test_text_box_layout_prefers_source_prose_over_an_overlapping_formula_box():
+    class Box:
+        def __init__(self, cls):
+            self.xyxy = [90.0, 90.0, 410.0, 150.0]
+            self.cls = cls
+
+    class Result:
+        names = {0: "isolate_formula", 1: "plain text"}
+
+        def __init__(self):
+            self.boxes = [Box(0), Box(1)]
+
+    class Model:
+        stride = 32
+
+        def __init__(self):
+            self.result = Result()
+
+        def handle_document(self, pages, doc, config, save_debug):
+            page = type("Page", (), {"page_number": 0})()
+            yield page, self.result
+
+    class DocumentPage:
+        rect = type("Rect", (), {"width": 612.0})()
+
+        def __init__(self, text):
+            self.text = text
+
+        def get_text(self, kind):
+            assert kind == "blocks"
+            return [(110.0, 105.0, 390.0, 130.0, self.text, 0, 0)]
+
+    class Document:
+        def __init__(self, text):
+            self.page = DocumentPage(text)
+
+        def __len__(self):
+            return 1
+
+        def __getitem__(self, index):
+            assert index == 0
+            return self.page
+
+    source_sentence = (
+        "• (ii) If gi is non-smooth, ALEXR with the same setting of eta, "
+        "tau, and theta leads to iteration complexity."
+    )
+    model = Model()
+    next(TextBoxLayoutModel(model).handle_document([], Document(source_sentence), None, False))
+    assert [model.result.names[int(box.cls)] for box in model.result.boxes] == ["plain text"]
+
+    model = Model()
+    next(TextBoxLayoutModel(model).handle_document([], Document("x = 1"), None, False))
+    assert [model.result.names[int(box.cls)] for box in model.result.boxes] == [
+        "isolate_formula",
+        "plain text",
+    ]
 
 
 def test_author_name_mislabeled_as_title_has_retention_evidence():
@@ -6812,6 +6871,23 @@ def test_reference_title_fragments_are_retained():
         assert _should_translate(body, "plain text")
 
 
+def test_formula_placeholders_do_not_create_a_hidden_year_reference():
+    source = "lower-semicontinuous, and {v1}-convex on {v2},{v3}."
+    rendered = "lower-semicontinuous, and \u03bc-convex on X, \u03bc \u2265 0."
+    engine_row = classify_row(source, "plain text")
+    rendered_row = classify_row(rendered, "plain text")
+
+    assert not _is_bibliographic_reference(source, "plain text")
+    assert engine_row.should_translate
+    assert rendered_row.should_translate
+    assert not engine_row.preserve and not rendered_row.preserve
+
+    # A lone terminal placeholder can still represent a hidden reference
+    # year; placeholders inside the sentence invalidate that weak cue.
+    hidden_year = "-efficient fine-tuning for transformer-based masked language-models, {v1}."
+    assert _is_bibliographic_reference(hidden_year, "plain text")
+
+
 def test_repair_names_added_and_missing_values(monkeypatch):
     # A candidate that enumerates a list with a "1" the source never
     # contained, or completes a fragment with an identifier from
@@ -7133,6 +7209,31 @@ def test_split_residual_fragment_reaches_translation_fallback(monkeypatch):
 
     assert translated == "在。"
     assert calls == [False]
+
+
+def test_empty_paragraph_fallback_retries_the_same_row_once(monkeypatch):
+    source = "F.2. GDRO with χ2- divergence"
+    calls = 0
+
+    def completion(messages, *, json_mode=False):
+        nonlocal calls
+        assert json_mode is False
+        calls += 1
+        if calls == 1:
+            return ""
+        markers = re.findall(r"⟪SVC[^⟫]+⟫", messages[-1]["content"])
+        assert len(markers) == 3
+        return f"{markers[0]} {markers[1]} 与 χ{markers[2]} 散度"
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    translator._batch_row_labels[source] = "fallback_line"
+    try:
+        translated = translator.do_translate(source)
+    finally:
+        translator.client.close()
+
+    assert calls == 2
+    assert translated == "F.2. GDRO 与 χ2 散度"
 
 
 def test_partial_translation_of_split_word_gets_whole_row_repair(monkeypatch):
