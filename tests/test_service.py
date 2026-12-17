@@ -2572,8 +2572,55 @@ def test_title_abstract_prompt_states_marker_contract_and_repairs_value_duplicat
     assert abstract == "该方法将误差降低了 17.5%。"
     assert [kind for kind, _ in calls] == ["title_abstract", "title_abstract_repair"]
     assert "protected-content markers" in calls[0][1][0]["content"]
+    assert "do not leave English prose untranslated" in calls[0][1][0]["content"]
     assert DISTRIBUTIONAL_TERM_GUIDANCE in calls[0][1][0]["content"]
     assert TITLE_COMPLETENESS_GUIDANCE in calls[0][1][0]["content"]
+    assert "Translate modifier relations, not just words" in calls[0][1][0]["content"]
+    assert "Actor-Critic' into natural Chinese (演员—评论家)" in calls[0][1][0]["content"]
+
+
+def test_title_abstract_retries_a_new_english_word_in_chinese_prose():
+    calls = []
+
+    class StubBudget:
+        def usage(self):
+            return CompletionUsage(prompt_tokens=2, completion_tokens=2)
+
+    class StubGateway:
+        budget = StubBudget()
+
+        def complete(self, messages, request_kind, json_mode=False):
+            calls.append(request_kind)
+            if request_kind == "title_abstract":
+                return json.dumps(
+                    {
+                        "title": "评估新语言模型",
+                        "abstract": "物理学中引力定律的 formulization 影响了后续科学思想。",
+                    },
+                    ensure_ascii=False,
+                ), None
+            assert request_kind == "title_abstract_repair"
+            request = json.loads(messages[1]["content"])
+            assert request["details"]["unexpected_english_tokens"] == ["formulization"]
+            return "物理学中对引力定律的表述影响了后续科学思想。", None
+
+    title, abstract, _usage = _translate_title_abstract_with_gateway(
+        StubGateway(),
+        "Evaluation of New Language Models",
+        "The formulation of gravitational laws in physics shaped later scientific thought.",
+    )
+
+    assert title == "评估新语言模型"
+    assert abstract == "物理学中对引力定律的表述影响了后续科学思想。"
+    assert calls == ["title_abstract", "title_abstract_repair"]
+
+
+def test_title_abstract_validation_allows_source_acronyms_and_method_names():
+    _validate_translation_field(
+        "SERAL improves PVR and uses the Actor-Critic method.",
+        "SERAL 可提升 PVR，并采用 Actor-Critic 方法。",
+        "abstract",
+    )
 
 
 def test_source_echo_detector_rejects_chinese_prefix_plus_unchanged_academic_text():

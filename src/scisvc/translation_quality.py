@@ -43,7 +43,14 @@ DISTRIBUTIONAL_TERM_GUIDANCE = (
 
 TITLE_COMPLETENESS_GUIDANCE = (
     "Translate every part of a title. Preserve its scope, granularity, comparison, "
-    "task, and method qualifiers; do not omit them to make the title more concise."
+    "task, and method qualifiers; do not omit them to make the title more concise. "
+    "Translate modifier relations, not just words: reorder task or domain phrases into "
+    "natural Chinese and keep each technical qualifier next to the method it describes. "
+    "For a title beginning with a protected symbol and a hyphenated property, followed by "
+    "'for [task]', put the task phrase before the method and keep the symbol with its "
+    "property; do not leave a dangling hyphen before '用于'. Translate common method "
+    "labels such as 'Actor-Critic' into natural Chinese (演员—评论家) instead of preserving "
+    "their English hyphen structure."
 )
 
 _TOKEN_LEVEL_TITLE = re.compile(r"\btoken[-\s]level\b", re.IGNORECASE)
@@ -1221,6 +1228,14 @@ def _validate_translation_field(source: str, translated: str, field: str) -> Non
         )
     if not translated or _is_refusal(translated, source):
         raise ServiceError("MODEL_REFUSED", f"The model did not translate the {field} field.", 422)
+    unexpected_english = _unexpected_english_tokens(source, translated)
+    if unexpected_english:
+        raise ServiceError(
+            "MODEL_OUTPUT_INCOMPLETE",
+            f"The translated {field} introduced English prose absent from the source.",
+            422,
+            details={"unexpected_english_tokens": unexpected_english},
+        )
     if (
         field == "title"
         and _TOKEN_LEVEL_TITLE.search(source)
@@ -1273,3 +1288,19 @@ def _validate_translation_field(source: str, translated: str, field: str) -> Non
         )
     if field in {"paragraph", "abstract"}:
         _validate_sentence_completeness(source, translated, field)
+
+
+def _unexpected_english_tokens(source: str, translated: str) -> list[str]:
+    """Catch English words invented in Chinese output without rejecting retained source terms."""
+
+    def prose_tokens(text: str) -> set[str]:
+        text = flatten_rich_text(text)
+        text = _CODE.sub(" ", text)
+        text = _URL.sub(" ", text)
+        text = _FORMULA.sub(" ", text)
+        text = re.sub(r"<[^>]*>", " ", text)
+        protected, _markers = protect(text, secrets.token_hex(6))
+        protected = MARKER_PATTERN.sub(" ", protected)
+        return {word.casefold() for word in re.findall(r"[A-Za-z]{2,}", protected)}
+
+    return sorted(prose_tokens(translated) - prose_tokens(source))
