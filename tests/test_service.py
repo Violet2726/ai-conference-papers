@@ -1219,6 +1219,21 @@ def test_numbered_pseudocode_continuation_split_by_pdf_blocks_is_retained():
     assert not _has_untranslated_pseudocode([continuation], [translated])
 
 
+def test_short_formula_bearing_algorithm_action_is_detected():
+    source = (
+        "1: Input: Mini-batches {Bi}m\n"
+        "2: for i=1,...,N do\n"
+        "3: Randomly sample Bi from {Bi}m\n"
+        "4: end for"
+    )
+
+    assert _has_untranslated_pseudocode([source], [source])
+    translated = source.replace("Input: Mini-batches {Bi}m", "输入：小批量 {Bi}m").replace(
+        "Randomly sample Bi from {Bi}m", "从 {Bi}m 中随机采样 Bi"
+    )
+    assert not _has_untranslated_pseudocode([source], [translated])
+
+
 def test_latexit_figure_annotation_is_retained_not_translated():
     # LaTeXit embeds equation source between latexit markers inside
     # figures; extraction surfaces glyph fragments as a fallback row.

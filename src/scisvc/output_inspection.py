@@ -798,7 +798,9 @@ def _has_untranslated_pseudocode(source_blocks: list[str], output_blocks: list[s
     for block in source_blocks:
         for line in _pseudocode_prose_lines(block):
             words = _english_words(line, retained=True)
-            if len(words) >= 4:
+            # Formula identifiers are filtered above; a three-word phrase
+            # can still be a complete natural-language step.
+            if len(words) >= 3:
                 candidates.append(words)
     if not candidates:
         return False
