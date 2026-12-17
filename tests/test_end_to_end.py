@@ -75,6 +75,26 @@ def _wait_ready(http: TestClient, timeout_seconds: int = 300) -> None:
     )
 
 
+def _paper_pdf_with_retained_algorithm_on_page_two() -> bytes:
+    document = pymupdf.open(stream=paper_pdf(), filetype="pdf")
+    document.new_page(pno=0)
+    page = document[1]
+    page.insert_textbox(
+        (40, 500, 280, 680),
+        "Bi))W(l))\n"
+        "7: for each mini-batch do\n"
+        "Compute the mini-batch loss\n"
+        "for each parameter do\n"
+        "Update parameters by backward propagation\n"
+        "end for\n"
+        "end for",
+        fontsize=8,
+    )
+    payload = document.tobytes()
+    document.close()
+    return payload
+
+
 def test_upload_and_paper_catalog_requests_run_through_real_pdf_worker(tmp_path):
     pdf = paper_pdf()
     for source_kind in ("upload", "paper"):
@@ -362,7 +382,7 @@ def test_page_preview_can_continue_as_full_task_without_reupload(tmp_path):
                     "Content-Type": "application/pdf",
                     "X-Upload-Idempotency-Key": str(uuid4()),
                 },
-                content=paper_pdf(),
+                content=_paper_pdf_with_retained_algorithm_on_page_two(),
             )
             assert upload.status_code == 200, upload.text
             upload_id = upload.json()["upload_id"]
@@ -375,8 +395,8 @@ def test_page_preview_can_continue_as_full_task_without_reupload(tmp_path):
                     "source": source,
                     "provider": provider,
                     "idempotency_key": str(uuid4()),
-                    "start_page": 1,
-                    "end_page": 1,
+                    "start_page": 2,
+                    "end_page": 2,
                     "rights_confirmed": True,
                 },
             )
@@ -388,7 +408,14 @@ def test_page_preview_can_continue_as_full_task_without_reupload(tmp_path):
                 if preview_task["status"] in {"succeeded", "failed", "cancelled"}:
                     break
                 time.sleep(0.25)
-            assert preview_task["status"] == "succeeded", preview_task
+            assert preview_task["status"] == "succeeded", {
+                "task": preview_task,
+                "unmatched_sources": model.unmatched_sources,
+            }
+            assert preview_task["metrics"]["possible_untranslated_pages"] == [1]
+            assert preview_task["metrics"]["translation_coverage_status"] == "partial"
+            assert "possible_untranslated_pages" in preview_task["quality_flags"]
+            assert preview_task["metrics"]["page_mapping"] == [{"output_page": 1, "source_page": 2}]
             assert (settings.upload_root / upload_id / "source.pdf").is_file()
 
             full = http.post(

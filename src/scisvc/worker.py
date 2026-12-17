@@ -880,8 +880,9 @@ async def run(payload: dict) -> int:
     phase_metrics["artifact_validation_seconds"] = round(
         time.perf_counter() - artifact_validation_started, 3
     )
-    metrics.update(phase_metrics)
-    metrics.update(tracking_metrics)
+    # Tracking adds diagnostics; final coverage also includes retained text
+    # found in the rendered PDFs, so those final page results must win.
+    metrics = {**tracking_metrics, **phase_metrics, **metrics}
     emit(
         {
             "type": "complete",
