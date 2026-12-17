@@ -6857,6 +6857,17 @@ def test_confirmed_short_prose_fragments_are_required(source):
     assert classify_row(source, "plain text").should_translate
 
 
+def test_layout_split_versus_before_decimal_is_translatable_and_rejected_if_unchanged():
+    source = "versus .93"
+    classification = classify_row(source, "plain text")
+
+    assert classification.evidence == "short_fragment"
+    assert classification.should_translate
+    with pytest.raises(ServiceError) as error:
+        validate_paragraph(source, source, layout_label="plain text")
+    assert error.value.code == "MODEL_OUTPUT_INCOMPLETE"
+
+
 def test_residual_checker_sees_prose_next_to_protected_numeric_text():
     assert _untranslated_english_fragments(
         "The corresponding 2D representations are fused.",
