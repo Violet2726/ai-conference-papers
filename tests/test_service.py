@@ -69,6 +69,7 @@ from scisvc.jobs import (
 )
 from scisvc.models import PaperSource, ProviderInput, TranslationRequest, UploadSource, Usage
 from scisvc.output_inspection import (
+    _has_untranslated_pseudocode,
     _page_text_searchable,
     _restore_babeldoc_placeholders,
     _split_reference_blocks,
@@ -1124,6 +1125,7 @@ def test_pseudocode_block_is_retained_not_reflowed():
         assert _retention_evidence(source) == "code"
         assert _preserve_source_content(source)
         assert not _should_translate(source)
+        assert _has_untranslated_pseudocode([source], [source])
     for prose in (
         "Algorithm 1: Adam, our proposed algorithm for stochastic "
         "optimization. See section 2 for details.",
@@ -1210,6 +1212,11 @@ def test_numbered_pseudocode_continuation_split_by_pdf_blocks_is_retained():
     assert _preserve_source_content(continuation)
     assert not _should_translate(continuation)
     assert _unchanged_english_run([continuation], [continuation])[0] == 0
+    assert _has_untranslated_pseudocode([continuation], [continuation])
+    translated = continuation.replace("Compute the mini-batch loss", "计算小批次损失").replace(
+        "Update parameters by backward propagation", "通过反向传播更新参数"
+    )
+    assert not _has_untranslated_pseudocode([continuation], [translated])
 
 
 def test_latexit_figure_annotation_is_retained_not_translated():
@@ -5339,6 +5346,10 @@ def test_capabilities_are_public_and_auth_is_required_for_private_operations(set
         assert capabilities.json()["limits"]["max_parallel_model_requests"] == 16
         assert (
             "Text in figure images or image-only table cells may remain untranslated."
+            in capabilities.json()["limitations"]
+        )
+        assert (
+            "Natural-language pseudocode may remain in English to preserve its layout."
             in capabilities.json()["limitations"]
         )
         assert http.get("/v1/translations/00000000-0000-0000-0000-000000000000").status_code == 401

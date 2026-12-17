@@ -28,6 +28,7 @@ from scisvc.babeldoc_adapter import (
     _title_fragment_context,
 )
 from scisvc.content_classification import (
+    _is_pseudocode_block,
     _retention_evidence,
     bibliography_region,
     classify_row,
@@ -765,6 +766,57 @@ def _label_windows(block: str, minimum_words: int) -> set[tuple[str, ...]]:
         ):
             windows.add(tuple(word.casefold() for word in window))
     return windows
+
+
+_NUMBERED_PSEUDOCODE_STEP = re.compile(r"(?m)^\s*\d{1,2}\s*:")
+_PSEUDOCODE_STRUCTURE = re.compile(
+    r"\b(?:require|input|output|ensure|return)\s*:|"
+    r"\b(?:for|while)\b[^\n]{0,80}\bdo\b|"
+    r"\bend\s+(?:for|while|if)\b",
+    re.IGNORECASE,
+)
+
+
+def _pseudocode_prose_lines(block: str) -> list[str]:
+    lines = [line.strip() for line in block.splitlines() if line.strip()]
+    pseudocode_block = _is_pseudocode_block(block)
+    numbered_algorithm = (
+        len(_NUMBERED_PSEUDOCODE_STEP.findall(block)) >= 2
+        and _PSEUDOCODE_STRUCTURE.search(block) is not None
+    )
+    if not pseudocode_block and not numbered_algorithm:
+        return []
+    prose_lines = [line for line in lines if classify_row(line, "fallback_line").should_translate]
+    if prose_lines:
+        return prose_lines
+    return [block] if pseudocode_block else []
+
+
+def _has_untranslated_pseudocode(source_blocks: list[str], output_blocks: list[str]) -> bool:
+    """Detect exact English prose steps still present in a retained algorithm."""
+    candidates = []
+    for block in source_blocks:
+        for line in _pseudocode_prose_lines(block):
+            words = _english_words(line, retained=True)
+            if len(words) >= 4:
+                candidates.append(words)
+    if not candidates:
+        return False
+
+    output_words = [
+        word
+        for block in output_blocks
+        for line in _pseudocode_prose_lines(block)
+        for word in _english_words(line, retained=True)
+    ]
+    for candidate in candidates:
+        width = len(candidate)
+        if any(
+            output_words[index : index + width] == candidate
+            for index in range(len(output_words) - width + 1)
+        ):
+            return True
+    return False
 
 
 def _split_reference_blocks(

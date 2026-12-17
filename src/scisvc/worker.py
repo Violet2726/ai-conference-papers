@@ -25,6 +25,7 @@ from scisvc.errors import classify_engine_error
 from scisvc.models import ProviderInput
 from scisvc.output_inspection import (
     _embedded_cjk_fonts,
+    _has_untranslated_pseudocode,
     _page_text_searchable,
     _split_reference_blocks,
     _token_coverage,
@@ -823,6 +824,14 @@ async def run(payload: dict) -> int:
     # without Han" heuristic here flagged retained reference pages and
     # failed selections that legitimately contain only references.
     untranslated_pages: list[int] = list(tracking_metrics.get("possible_untranslated_pages") or [])
+    if not parse_only:
+        for local_index, source_blocks in enumerate(source_text_blocks_by_page):
+            if any(
+                _has_untranslated_pseudocode(source_blocks, output_pages[local_index])
+                for output_pages in final_text_blocks.values()
+            ):
+                untranslated_pages.append(local_index + 1)
+    untranslated_pages = sorted(set(untranslated_pages))
 
     usage_snapshot = budget.usage() if budget is not None else CompletionUsage(None, None)
     usage = {
@@ -858,7 +867,9 @@ async def run(payload: dict) -> int:
         "searchable_text_pages": searchable_pages_by_output,
         "hyperlinks": hyperlink_metrics,
         "quality_flags": sorted(
-            set(tracking_flags) | ({"pdf_links_not_fully_preserved"} if links_incomplete else set())
+            set(tracking_flags)
+            | ({"pdf_links_not_fully_preserved"} if links_incomplete else set())
+            | ({"possible_untranslated_pages"} if untranslated_pages else set())
         ),
         "output_pages": expected_output_pages,
         "translation_coverage_status": _translation_coverage_status(parse_only, untranslated_pages),
