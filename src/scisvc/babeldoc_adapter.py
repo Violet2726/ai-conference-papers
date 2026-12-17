@@ -1589,6 +1589,14 @@ class BoundedOpenAITranslator(OpenAITranslator):
                 else ""
             )
             + (
+                " In this heading, RankCutoff means the descriptive method term ‘rank cutoff’, "
+                "not a proper name. Translate it as ‘排序截断’; do not retain its CamelCase "
+                "English spelling."
+                if "rankcutoff" in untranslated_fragments
+                and re.search(r"\bSupervised\b", source_request, re.IGNORECASE)
+                else ""
+            )
+            + (
                 " The source row contains two layout-split glyphs that form one short English "
                 "word. Rejoin them before translating; do not translate one as an article or "
                 "variable and leave the other in English."

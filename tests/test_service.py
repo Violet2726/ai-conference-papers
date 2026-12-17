@@ -6867,6 +6867,34 @@ def test_short_untranslated_fragment_enters_bounded_repair_flow(monkeypatch):
     assert translated == "该概率为 .10 与 .20。"
 
 
+def test_rank_cutoff_heading_repair_translates_camelcase_term(monkeypatch):
+    request_kinds = []
+
+    def completion(messages, *, json_mode=False):
+        content = messages[-1]["content"]
+        if not json_mode:
+            markers = re.findall(r"⟪SVC[^⟫]+⟫", content)
+            assert len(markers) == 1
+            request_kinds.append("paragraph_fallback")
+            return f"{markers[0]} 监督式 RankCutoff"
+        request = json.loads(content)
+        markers = re.findall(r"⟪SVC[^⟫]+⟫", request["protected_source"])
+        assert len(markers) == 1
+        assert "RankCutoff means the descriptive method term" in messages[0]["content"]
+        request_kinds.append("paragraph_repair")
+        return json.dumps({"translation": f"{markers[0]} 监督式排序截断"}, ensure_ascii=False)
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    translator._glossary = []
+    try:
+        translated = translator.do_translate("3.3 Supervised Rank Cutoff")
+    finally:
+        translator.client.close()
+
+    assert request_kinds == ["paragraph_fallback", "paragraph_repair"]
+    assert translated == "3.3 监督式排序截断"
+
+
 def test_short_residue_check_ignores_identifiers_and_math_terms():
     validate_paragraph(
         "The Qwen3.5 baseline uses log(U) and reports .95.",
@@ -6880,6 +6908,18 @@ def test_short_residue_check_ignores_identifiers_and_math_terms():
 )
 def test_confirmed_short_prose_fragments_are_required(source):
     assert classify_row(source, "plain text").should_translate
+
+
+def test_untranslated_camelcase_rank_cutoff_heading_is_rejected():
+    source = "Supervised Rank Cutoff"
+    classification = classify_row(source, "title")
+
+    assert classification.should_translate
+    with pytest.raises(ServiceError) as error:
+        validate_paragraph(source, "监督式 RankCutoff", layout_label="title")
+    assert error.value.code == "MODEL_OUTPUT_INCOMPLETE"
+    assert error.value.details == {"untranslated_english_fragments": ["rankcutoff"]}
+    validate_paragraph(source, "监督式排序截断", layout_label="title")
 
 
 def test_layout_split_versus_before_decimal_is_translatable_and_rejected_if_unchanged():
