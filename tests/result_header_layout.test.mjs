@@ -25,7 +25,7 @@
 //       from \"正在检索…\" (72.5px) to the longest stable result count
 //       (\"已检索 1/42 届 · 97,155 篇结果\", 207.5px), which tipped the
 //       flex wrap in the result phase only (Firefox 1280px: +37.1px).
-//       Narrow widths override the floor (7.5rem at 58rem, 0 at 36rem),
+//       Narrow widths override the floor (7.5rem from 24rem to 58rem, 0 below 24rem),
 //       where the grid places every item explicitly.
 // The failure and guard paths still hide the freshness line exactly as
 // before — that behaviour is unchanged and is covered by the fixture, not
@@ -110,12 +110,10 @@ check("#retry-search keeps its plain .text-btn height (failure toolbar untouched
 // --- (4) narrow widths: explicit summary grid, no duplicate pending span --
 // #result-pending duplicated #result-count ("正在检索…" twice, two live
 // regions) and tipped the flex wrap at 768px; the span is removed, not
-// hidden. The summary is an explicit grid below 58rem — two columns
-// (count + scope on row 1, freshness on row 2) from 36rem to 58rem, one
-// column below 36rem — because a wrapping flex row cannot hold the
-// geometry: the count text changes length between the pending and result
-// phases, so which item wraps depends on the phase (390px: the scope
-// button fell into a 42px column and grew into a 232px tower).
+// hidden. The summary uses two columns from 24rem to 58rem, with count and
+// compact scope on row 1 and freshness on row 2. Below 24rem it uses one
+// column. The shorter visible scope label fits beside the count, while the
+// explicit rows keep pending and result geometry stable.
 check("no #result-pending element in the markup",
   !html.includes("result-pending"), "the duplicate status span is still in index.html");
 check("no #result-pending reference in search.js",
@@ -147,6 +145,15 @@ const wideScope = /\.result-scope\s*{[^}]*}/.exec(wideBlock?.body ?? "")?.[0];
 check("58rem: the scope button sits in column 2, row 1",
   (wideScope?.includes("grid-column: 2") ?? false) && (wideScope?.includes("grid-row: 1") ?? false),
   `got ${wideScope}`);
+const wideExpansion = /#result-expansion\s*{[^}]*}/.exec(wideBlock?.body ?? "")?.[0];
+check("58rem: query expansion owns full-width row 3",
+  (wideExpansion?.includes("grid-column: 1 / -1") ?? false)
+  && (wideExpansion?.includes("grid-row: 3") ?? false), `got ${wideExpansion}`);
+const wideStale = /#result-stale\s*{[^}]*}/.exec(wideBlock?.body ?? "")?.[0];
+const wideRetry = /#retry-search\s*{[^}]*}/.exec(wideBlock?.body ?? "")?.[0];
+check("58rem: progress and retry follow the expansion row",
+  (wideStale?.includes("grid-row: 4") ?? false)
+  && (wideRetry?.includes("grid-row: 5") ?? false), `got ${wideStale}; ${wideRetry}`);
 const smallSummary = /\.result-summary\s*{[^}]*}/.exec(smallBlock?.body ?? "")?.[0];
 check("36rem: the summary is a single column (two columns would starve the count track below its text)",
   (smallSummary?.includes("grid-template-columns: minmax(0, 1fr)") ?? false)
@@ -157,9 +164,50 @@ const smallScope = /\.result-scope\s*{[^}]*}/.exec(smallBlock?.body ?? "")?.[0];
 check("36rem: the scope button moves to row 3, first column, left-aligned",
   (smallScope?.includes("grid-column: 1") ?? false) && (smallScope?.includes("grid-row: 3") ?? false)
   && (smallScope?.includes("justify-self: start") ?? false), `got ${smallScope}`);
+const smallExpansion = /#result-expansion\s*{[^}]*}/.exec(smallBlock?.body ?? "")?.[0];
+check("36rem: expansion spans row 4 after scope",
+  (smallExpansion?.includes("grid-column: 1") ?? false)
+  && (smallExpansion?.includes("grid-row: 4") ?? false), `got ${smallExpansion}`);
+const smallStale = /#result-stale\s*{[^}]*}/.exec(smallBlock?.body ?? "")?.[0];
+const smallRetry = /#retry-search\s*{[^}]*}/.exec(smallBlock?.body ?? "")?.[0];
+check("36rem: progress and retry follow the expansion row",
+  (smallStale?.includes("grid-row: 5") ?? false)
+  && (smallRetry?.includes("grid-row: 6") ?? false), `got ${smallStale}; ${smallRetry}`);
+const compactBlock = mediaBlock("@media (min-width: 24rem) and (max-width: 36rem)");
+const compactSummary = /\.result-summary\s*{[^}]*}/.exec(compactBlock?.body ?? "")?.[0];
+check("24–36rem: compact summary keeps a text-aware two-column grid",
+  compactSummary?.includes("grid-template-columns: minmax(calc(7.5rem * var(--text-scale)), .7fr) minmax(0, 1fr)") ?? false,
+  `got ${compactSummary}`);
+const compactCount = /#result-count\s*{[^}]*}/.exec(compactBlock?.body ?? "")?.[0];
+check("24–36rem: the count retains its scaled floor in column 1, row 1",
+  (compactCount?.includes("min-width: calc(7.5rem * var(--text-scale))") ?? false)
+  && (compactCount?.includes("grid-column: 1") ?? false)
+  && (compactCount?.includes("grid-row: 1") ?? false), `got ${compactCount}`);
+check("24–36rem: the count reserves two body lines for long results",
+  compactCount?.includes("min-height: calc(2 * var(--base) * var(--leading-body))") ?? false,
+  `got ${compactCount}`);
+const compactFresh = /#result-freshness\s*{[^}]*}/.exec(compactBlock?.body ?? "")?.[0];
+check("24–36rem: freshness owns row 2 across both columns",
+  (compactFresh?.includes("grid-column: 1 / -1") ?? false)
+  && (compactFresh?.includes("grid-row: 2") ?? false), `got ${compactFresh}`);
+const compactScope = /\.result-scope\s*{[^}]*}/.exec(compactBlock?.body ?? "")?.[0];
+check("24–36rem: the compact scope keeps icon and label inline in row 1, column 2",
+  (compactScope?.includes("grid-column: 2") ?? false)
+  && (compactScope?.includes("grid-row: 1") ?? false)
+  && (compactScope?.includes("justify-self: end") ?? false)
+  && (compactScope?.includes("flex-wrap: nowrap") ?? false), `got ${compactScope}`);
+const compactExpansion = /#result-expansion\s*{[^}]*}/.exec(compactBlock?.body ?? "")?.[0];
+check("24–36rem: expansion owns full-width row 3",
+  (compactExpansion?.includes("grid-column: 1 / -1") ?? false)
+  && (compactExpansion?.includes("grid-row: 3") ?? false), `got ${compactExpansion}`);
+const compactStale = /#result-stale\s*{[^}]*}/.exec(compactBlock?.body ?? "")?.[0];
+const compactRetry = /#retry-search\s*{[^}]*}/.exec(compactBlock?.body ?? "")?.[0];
+check("24–36rem: progress and retry follow the expansion row",
+  (compactStale?.includes("grid-row: 4") ?? false)
+  && (compactRetry?.includes("grid-row: 5") ?? false), `got ${compactStale}; ${compactRetry}`);
 const tinyStart = css.indexOf("@media (max-width: 24rem)");
 const tinyBlock = tinyStart === -1 ? null : extractBlock(css, tinyStart);
-check("24rem: no dead summary/scope overrides left (the 36rem block owns both)",
+check("below 24rem: no redundant summary/scope overrides in the narrowest block",
   !(tinyBlock?.body.includes(".result-summary") ?? true)
   && !(tinyBlock?.body.includes(".result-scope") ?? true),
   "remove the redundant 24rem .result-summary / .result-scope rules");

@@ -843,18 +843,12 @@ summary::-webkit-details-marker { display: none; }
   .result-navigation .pager { margin-inline: auto; }
   .filter-dialog .facet-list { max-height: 15rem; }
   .filter-dialog .facet-opt { min-height: var(--control-height-touch); }
-  /* Narrow screens pin the summary to an explicit grid instead of a
-     wrapping flex row: the count and the scope button share row 1, the
-     freshness line owns row 2, and the stale / retry lines
-     own rows 3-4. A wrapping flex row cannot hold this geometry: the
-     count text changes length between the pending ("正在检索…") and
-     result ("1,016 篇 · 1–20") phases, so which item wraps depends on
-     the phase — at 390px the scope button fell into a 42px-wide column
-     and grew into a 232px tower, and near 768px the wrap tipped the
-     other way. Explicit rows make the header identical in both phases.
-     The single-column rule below (36rem) overrides the columns and the
-     row numbers for the narrowest screens; it must stay later in the
-     file than this block. */
+  /* Narrow widths pin the summary to explicit rows: the count and compact
+     scope share row 1, freshness owns row 2, expansion row 3, and stale / retry rows 4–5.
+     A wrapping flex row once let the verbose scope label collapse to 42px
+     and grow into a 232px tower at 390px. Explicit rows keep pending and
+     result phases stable. The 36rem rule below defaults to one column; the
+     later 24–36rem rule restores two columns for the compact scope label. */
   .result-summary { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0 var(--s2); flex-shrink: 0; }
   /* The count gets a minimum width so the summary is exactly as wide in
      the pending phase as in the result phase: without it the summary
@@ -865,13 +859,14 @@ summary::-webkit-details-marker { display: none; }
      and covers the longest standard count ("97,155 篇 · 1–20"); the
      longer partial-progress text is transient and not covered. The
      summary must not shrink below this width either, or the count would
-     overflow its track — the 36rem rule below restores shrinking for
+     overflow its track — the 24rem rule below restores shrinking for
      the single-column layout, where the count is full-width. */
   #result-count { grid-column: 1; grid-row: 1; min-width: calc(7.5rem * var(--text-scale)); white-space: normal; overflow-wrap: anywhere; }
   #result-freshness { grid-column: 1 / -1; grid-row: 2; }
   .result-scope { grid-column: 2; grid-row: 1; justify-self: end; }
-  #result-stale { grid-column: 1 / -1; grid-row: 3; }
-  #retry-search { grid-column: 1 / -1; grid-row: 4; }
+  #result-expansion { grid-column: 1 / -1; grid-row: 3; }
+  #result-stale { grid-column: 1 / -1; grid-row: 4; }
+  #retry-search { grid-column: 1 / -1; grid-row: 5; }
 }
 @media (max-width: 38rem) {
   .translation-grid { grid-template-columns: minmax(0, 1fr); }
@@ -912,21 +907,18 @@ summary::-webkit-details-marker { display: none; }
   /* The top pager never shows on small screens, so no row is reserved. */
   .result-navigation { min-height: 0; }
   .result-toolbar { gap: var(--s1) var(--s2); padding-block: var(--s2); }
-  /* The narrowest screens use one column, not two: with two columns the
-     count track shrinks below the result-count text ("1,016 篇 · 1–20")
-     at 390px, so the count wraps to two lines in the result phase only
-     and the header still moves 2.5px. One column gives every item the
-     full width, so each row's height depends only on its own content
-     and is identical in the pending and result phases. Rows are
-     re-numbered here because the scope button moves from row 1 (the
-     two-column layout above) to row 3. */
+  /* Below 24rem, one column keeps the scaled count and scope readable
+     without horizontal pressure. From 24rem through 36rem, a later rule
+     restores a text-aware two-column layout because the shortened scope
+     label fits beside the count. */
   .result-summary { display: grid; grid-template-columns: minmax(0, 1fr); align-items: center; gap: 0 var(--s2); flex-shrink: 1; }
   #result-count { grid-column: 1; grid-row: 1; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
   #result-freshness { grid-column: 1; grid-row: 2; }
   .result-scope { grid-column: 1; grid-row: 3; justify-self: start; max-width: 100%; min-width: 0; flex-wrap: wrap; white-space: normal; }
   .result-scope > span { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
-  #result-stale { grid-column: 1; grid-row: 4; }
-  #retry-search { grid-column: 1; grid-row: 5; }
+  #result-expansion { grid-column: 1; grid-row: 4; }
+  #result-stale { grid-column: 1; grid-row: 5; }
+  #retry-search { grid-column: 1; grid-row: 6; }
   .menu-panel { max-width: calc(100vw - 2 * var(--page-pad)); }
   .paper-abstract:not(.expanded) { -webkit-line-clamp: 3; }
   .paper-tools { margin-inline-start: 0; }
@@ -965,6 +957,15 @@ summary::-webkit-details-marker { display: none; }
   .matrix-table { font-size: var(--xs); }
   .matrix-table th:first-child { padding-inline: var(--s1); }
   .matrix-cell .icon { margin-inline-start: 0; }
+}
+@media (min-width: 24rem) and (max-width: 36rem) {
+  .result-summary { grid-template-columns: minmax(calc(7.5rem * var(--text-scale)), .7fr) minmax(0, 1fr); }
+  #result-count { grid-column: 1; grid-row: 1; min-width: calc(7.5rem * var(--text-scale)); min-height: calc(2 * var(--base) * var(--leading-body)); }
+  #result-freshness { grid-column: 1 / -1; grid-row: 2; }
+  .result-scope { grid-column: 2; grid-row: 1; justify-self: end; flex-wrap: nowrap; }
+  #result-expansion { grid-column: 1 / -1; grid-row: 3; }
+  #result-stale { grid-column: 1 / -1; grid-row: 4; }
+  #retry-search { grid-column: 1 / -1; grid-row: 5; }
 }
 @media (pointer: coarse) {
   /* The pager buttons grow to the touch target here, so the reserved row

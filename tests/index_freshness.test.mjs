@@ -10,21 +10,21 @@ const { indexFreshnessText } = await import("../src/paper-format.js");
 // 2026-12-08 12:00 CST == 04:00 UTC. All "now" values below are explicit so
 // the age wording cannot drift with the clock.
 const NOW = Date.UTC(2026, 11, 8, 4, 0, 0);
-assert.equal(indexFreshnessText("2026-12-06", NOW), "索引更新于 2026-12-06（2 天前）。");
-assert.equal(indexFreshnessText("2026-12-08", NOW), "索引更新于 2026-12-08（今天）。");
-assert.equal(indexFreshnessText("2026-12-07", NOW), "索引更新于 2026-12-07（昨天）。");
+assert.equal(indexFreshnessText("2026-12-06", NOW), "索引 2026-12-06 · 2 天前");
+assert.equal(indexFreshnessText("2026-12-08", NOW), "索引 2026-12-08 · 今天");
+assert.equal(indexFreshnessText("2026-12-07", NOW), "索引 2026-12-07 · 昨天");
 assert.equal(
   indexFreshnessText("2026-11-20", NOW),
-  "索引更新于 2026-11-20（18 天前），新论文可能缺失。",
+  "索引 2026-11-20 · 18 天前 · 可能缺新论文",
 );
 // The 7-day boundary: exactly 7 days is not stale, 8 days is.
-assert.equal(indexFreshnessText("2026-12-01", NOW), "索引更新于 2026-12-01（7 天前）。");
+assert.equal(indexFreshnessText("2026-12-01", NOW), "索引 2026-12-01 · 7 天前");
 assert.equal(
   indexFreshnessText("2026-11-30", NOW),
-  "索引更新于 2026-11-30（8 天前），新论文可能缺失。",
+  "索引 2026-11-30 · 8 天前 · 可能缺新论文",
 );
 // A directory timestamp with a time part shows the date only.
-assert.equal(indexFreshnessText("2026-12-06T18:00:00Z", NOW), "索引更新于 2026-12-06（2 天前）。");
+assert.equal(indexFreshnessText("2026-12-06T18:00:00Z", NOW), "索引 2026-12-06 · 2 天前");
 // No date, or a date that cannot be parsed (the fixture manifest uses the
 // sentinel "fixture"): no line at all, never a garbage date in the header.
 assert.equal(indexFreshnessText(undefined, NOW), "");
@@ -32,6 +32,6 @@ assert.equal(indexFreshnessText("", NOW), "");
 assert.equal(indexFreshnessText("fixture", NOW), "");
 assert.equal(indexFreshnessText("not-a-date", NOW), "");
 // A future date (clock skew) reads as today, not a negative age.
-assert.equal(indexFreshnessText("2026-12-09", NOW), "索引更新于 2026-12-09（今天）。");
+assert.equal(indexFreshnessText("2026-12-09", NOW), "索引 2026-12-09 · 今天");
 
 console.log("index_freshness: 14 assertions passed");

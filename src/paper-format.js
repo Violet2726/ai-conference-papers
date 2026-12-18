@@ -487,6 +487,6 @@ export function indexFreshnessText(updated, now = Date.now()) {
   if (Number.isNaN(stamp)) return "";
   const days = Math.floor((now - stamp) / 86400000);
   const age = days <= 0 ? "今天" : days === 1 ? "昨天" : `${days} 天前`;
-  const stale = days > INDEX_STALE_DAYS ? "，新论文可能缺失" : "";
-  return `索引更新于 ${date}（${age}）${stale}。`;
+  const stale = days > INDEX_STALE_DAYS ? " · 可能缺新论文" : "";
+  return `索引 ${date} · ${age}${stale}`;
 }

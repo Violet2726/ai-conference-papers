@@ -1019,8 +1019,8 @@ def check_index_freshness(browser, url):
     page.goto(url + "?q=scope-sentinel&scope=neurips%2F2026")
     page.wait_for_function("() => !batch && successfulSearch?.filters.q === 'scope-sentinel' && lastPage.total === 1")
     expect(page.locator("#result-freshness")).to_be_visible()
-    expect(page.locator("#result-freshness")).to_contain_text(f"索引更新于 {today}（今天）")
-    assert "新论文可能缺失" not in page.locator("#result-freshness").inner_text()
+    expect(page.locator("#result-freshness")).to_contain_text(f"索引 {today} · 今天")
+    assert "可能缺新论文" not in page.locator("#result-freshness").inner_text()
     page.close()
     context.close()
 
@@ -1030,8 +1030,8 @@ def check_index_freshness(browser, url):
     page.goto(url + "?q=scope-sentinel&scope=neurips%2F2026")
     page.wait_for_function("() => !batch && successfulSearch?.filters.q === 'scope-sentinel' && lastPage.total === 1")
     expect(page.locator("#result-freshness")).to_be_visible()
-    expect(page.locator("#result-freshness")).to_contain_text(f"索引更新于 {old}")
-    expect(page.locator("#result-freshness")).to_contain_text("新论文可能缺失")
+    expect(page.locator("#result-freshness")).to_contain_text(f"索引 {old}")
+    expect(page.locator("#result-freshness")).to_contain_text("可能缺新论文")
     page.close()
     context.close()
 

@@ -172,7 +172,7 @@ function updateScope() {
   const names = catalog.scope ? [...catalog.scope].map(catalog.rangeKeyLabel) : [];
   const rangeName = catalog.scope ? names.length <= 2 ? names.join("、") : `${names.length} 个会议年份` : "全部已加载";
   const rangeLong = `当前检索范围 · ${rangeName} · 范围内收录 ${fmt(rangeTotal)} 篇`;
-  $("#result-scope").textContent = narrow.matches ? `范围 · ${rangeName} · 收录 ${fmt(rangeTotal)} 篇` : rangeLong;
+  $("#result-scope").textContent = narrow.matches ? `${rangeName} · ${fmt(rangeTotal)} 篇` : rangeLong;
   $("#result-scope").parentElement.setAttribute("aria-label", rangeLong);
   if (catalog.batch && getSearch().successfulSearch && getSearch().lastPage.total) {
     const pendingKeys = new Set(catalog.scope || [...catalog.loaded, ...catalog.batch.keys]);
