@@ -707,6 +707,11 @@ def test_text_boxes_widen_only_for_titles_captions_and_single_column_prose():
 
     class DocumentPage:
         rect = type("Rect", (), {"width": 612.0})()
+        cropbox = type("Rect", (), {"width": 612.0})()
+
+        def get_text(self, kind):
+            assert kind == "blocks"
+            return []
 
     class Document:
         def __len__(self):
@@ -724,6 +729,112 @@ def test_text_boxes_widen_only_for_titles_captions_and_single_column_prose():
     assert result.boxes[2].xyxy == [84.0, 120.0, 528.0, 141.2]
     assert result.boxes[3].xyxy == [83.0, 150.0, 529.0, 180.0]
     assert result.boxes[4].xyxy == [200.0, 200.0, 400.0, 220.0]
+
+
+def test_rotated_page_boxes_use_unrotated_cropbox_width():
+    class Box:
+        def __init__(self, xyxy, cls):
+            self.xyxy = list(xyxy)
+            self.cls = cls
+
+    class Result:
+        names = {0: "title", 1: "plain text"}
+        boxes = [
+            Box([400.0, 100.0, 600.0, 120.0], 0),
+            Box([100.0, 150.0, 500.0, 162.0], 1),
+        ]
+
+    class Model:
+        stride = 32
+
+        def handle_document(self, pages, doc, config, save_debug):
+            yield type("Page", (), {"page_number": 0})(), Result()
+
+    class DocumentPage:
+        rect = type("Rect", (), {"width": 792.0})()
+        cropbox = type("Rect", (), {"width": 612.0})()
+
+        def get_text(self, kind):
+            assert kind == "blocks"
+            return []
+
+    class Document:
+        def __len__(self):
+            return 1
+
+        def __getitem__(self, index):
+            assert index == 0
+            return DocumentPage()
+
+    _page, result = next(TextBoxLayoutModel(Model()).handle_document([], Document(), None, False))
+
+    assert result.boxes[0].xyxy == [376.0, 100.0, 612.0, 120.0]
+    assert result.boxes[1].xyxy == [76.0, 150.0, 524.0, 162.0]
+
+
+def test_multicolumn_body_boxes_extend_to_source_bounds_without_crossing_columns_or_page():
+    class Box:
+        def __init__(self, xyxy):
+            self.xyxy = list(xyxy)
+            self.cls = 0
+
+    class Result:
+        names = {0: "plain text"}
+
+        def __init__(self):
+            self.boxes = [
+                Box([100.0, 100.0, 296.0, 112.0]),
+                Box([330.0, 100.0, 496.0, 112.0]),
+                Box([100.0, 150.0, 200.0, 162.0]),
+                Box([300.0, 200.0, 600.0, 212.0]),
+            ]
+
+    class Model:
+        stride = 32
+
+        def __init__(self):
+            self.result = Result()
+
+        def handle_document(self, pages, doc, config, save_debug):
+            yield type("Page", (), {"page_number": 0})(), self.result
+
+    class DocumentPage:
+        rect = type("Rect", (), {"width": 600.0})()
+        cropbox = type("Rect", (), {"width": 600.0})()
+
+        def get_text(self, kind):
+            assert kind == "blocks"
+            return [
+                (100.0, 100.0, 300.0, 112.0, "This left-column body sentence continues.", 0, 0),
+                (330.0, 100.0, 500.0, 112.0, "This right-column body sentence continues.", 1, 0),
+                (
+                    100.0,
+                    150.0,
+                    270.0,
+                    162.0,
+                    "A wider source paragraph is not a detector-edge correction.",
+                    2,
+                    0,
+                ),
+                (280.0, 200.0, 600.98, 212.0, "This right-edge body sentence continues.", 3, 0),
+            ]
+
+    class Document:
+        def __len__(self):
+            return 1
+
+        def __getitem__(self, index):
+            assert index == 0
+            return DocumentPage()
+
+    model = Model()
+    _page, result = next(TextBoxLayoutModel(model).handle_document([], Document(), None, False))
+
+    assert result.boxes[0].xyxy == [100.0, 100.0, 300.0, 112.0]
+    assert result.boxes[1].xyxy == [330.0, 100.0, 500.0, 112.0]
+    assert result.boxes[2].xyxy == [100.0, 150.0, 200.0, 162.0]
+    assert result.boxes[3].xyxy == [280.0, 200.0, 600.0, 212.0]
+    assert result.boxes[0].xyxy[2] < result.boxes[1].xyxy[0]
 
 
 def test_text_box_layout_prefers_source_prose_over_an_overlapping_formula_box():
@@ -750,6 +861,7 @@ def test_text_box_layout_prefers_source_prose_over_an_overlapping_formula_box():
 
     class DocumentPage:
         rect = type("Rect", (), {"width": 612.0})()
+        cropbox = type("Rect", (), {"width": 612.0})()
 
         def __init__(self, text):
             self.text = text
@@ -783,6 +895,54 @@ def test_text_box_layout_prefers_source_prose_over_an_overlapping_formula_box():
         "isolate_formula",
         "plain text",
     ]
+
+
+def test_multicolumn_widening_prunes_a_new_formula_overlap():
+    class Box:
+        def __init__(self, xyxy, cls):
+            self.xyxy = list(xyxy)
+            self.cls = cls
+
+    class Result:
+        names = {0: "isolate_formula", 1: "plain text"}
+
+        def __init__(self):
+            self.boxes = [
+                Box([80.0, 100.0, 100.0, 112.0], 0),
+                Box([100.0, 100.0, 296.0, 112.0], 1),
+            ]
+
+    class Model:
+        stride = 32
+
+        def __init__(self):
+            self.result = Result()
+
+        def handle_document(self, pages, doc, config, save_debug):
+            yield type("Page", (), {"page_number": 0})(), self.result
+
+    class DocumentPage:
+        rect = type("Rect", (), {"width": 612.0})()
+        cropbox = type("Rect", (), {"width": 612.0})()
+
+        def get_text(self, kind):
+            assert kind == "blocks"
+            return [(80.0, 100.0, 300.0, 112.0, "This left-column body sentence continues.", 0, 0)]
+
+    class Document:
+        def __len__(self):
+            return 1
+
+        def __getitem__(self, index):
+            assert index == 0
+            return DocumentPage()
+
+    model = Model()
+    _page, result = next(TextBoxLayoutModel(model).handle_document([], Document(), None, False))
+
+    assert len(result.boxes) == 1
+    assert result.boxes[0].cls == 1
+    assert result.boxes[0].xyxy == [80.0, 100.0, 300.0, 112.0]
 
 
 def test_document_keyword_rows_uses_the_field_heading_as_context():

@@ -2184,8 +2184,8 @@ class TextBoxLayoutModel:
     was split into "le 6" and "ond best result", leaving "Tab", "e",
     and "sec" as orphaned source text. A single-column body paragraph
     also lost "To", "mes", "Defi", and "e-" at its left and right
-    edges. Widen full-width prose boxes and captions; narrow body boxes
-    in multi-column layouts keep their original boundaries.
+    edges. Widen full-width prose boxes and captions; for multi-column
+    prose, correct narrow edges only when the source text block confirms them.
     """
 
     _WIDEN_POINTS = 24.0
@@ -2214,7 +2214,7 @@ class TextBoxLayoutModel:
             source_page = None
             if isinstance(page_number, int) and 0 <= page_number < len(mupdf_doc):
                 source_page = mupdf_doc[page_number]
-                page_width = float(source_page.rect.width)
+                page_width = float(source_page.cropbox.width)
 
             # BabelDOC's detector can return the same region as both an
             # isolated formula and plain text. Its higher-confidence formula
@@ -2233,12 +2233,66 @@ class TextBoxLayoutModel:
                 if label in {"plain text", "title", "figure_caption", "table_caption"}
             }
             remove_formula_boxes: set[int] = set()
-            if source_page is not None and formula_label_ids and text_label_ids:
-                source_blocks = [
+            source_blocks = (
+                [
                     block
                     for block in source_page.get_text("blocks")
                     if len(block) >= 5 and (len(block) < 7 or block[6] == 0) and block[4].strip()
                 ]
+                if source_page is not None
+                else []
+            )
+            single_column_text_box_ids = {
+                id(box)
+                for box in result.boxes
+                if page_width > 0
+                and result.names.get(int(box.cls), "") == "plain text"
+                and float(box.xyxy[2] - box.xyxy[0]) >= page_width * 0.6
+            }
+            if page_width > 0 and source_blocks:
+                for box in result.boxes:
+                    if (
+                        result.names.get(int(box.cls), "") != "plain text"
+                        or id(box) in single_column_text_box_ids
+                    ):
+                        continue
+                    original = tuple(float(value) for value in box.xyxy[:4])
+                    box_area = max(
+                        0.0,
+                        (original[2] - original[0]) * (original[3] - original[1]),
+                    )
+                    if not box_area:
+                        continue
+                    left, right = original[0], original[2]
+                    matched_source_block = False
+                    for block in source_blocks:
+                        if not classify_row(block[4], "plain text").should_translate:
+                            continue
+                        block_box = tuple(float(value) for value in block[:4])
+                        block_area = max(
+                            0.0,
+                            (block_box[2] - block_box[0]) * (block_box[3] - block_box[1]),
+                        )
+                        if (
+                            not block_area
+                            or self._overlap_area(original, block_box) / min(box_area, block_area)
+                            < 0.8
+                        ):
+                            continue
+                        candidate_left = min(original[0], block_box[0])
+                        candidate_right = max(original[2], block_box[2])
+                        if (
+                            original[0] - candidate_left > self._WIDEN_POINTS
+                            or candidate_right - original[2] > self._WIDEN_POINTS
+                        ):
+                            continue
+                        matched_source_block = True
+                        left = min(left, candidate_left)
+                        right = max(right, candidate_right)
+                    if matched_source_block:
+                        box.xyxy[0] = min(page_width, max(0.0, left))
+                        box.xyxy[2] = min(page_width, max(0.0, right))
+            if source_page is not None and formula_label_ids and text_label_ids:
                 for formula_box in result.boxes:
                     if int(formula_box.cls) not in formula_label_ids:
                         continue
@@ -2283,11 +2337,7 @@ class TextBoxLayoutModel:
             for box in result.boxes:
                 label = result.names.get(int(box.cls), "")
                 is_caption_or_title = label == "title" or label.endswith("_caption")
-                is_single_column_text = (
-                    label == "plain text"
-                    and page_width > 0
-                    and float(box.xyxy[2] - box.xyxy[0]) >= page_width * 0.6
-                )
+                is_single_column_text = id(box) in single_column_text_box_ids
                 if is_caption_or_title or is_single_column_text:
                     box.xyxy[0] = max(0.0, float(box.xyxy[0]) - self._WIDEN_POINTS)
                     box.xyxy[2] = (
