@@ -160,6 +160,25 @@ def check_result_arrow_keys_and_reader_focus(browser, url):
     page.wait_for_function("() => !document.querySelector('#modal').open")
     page.wait_for_function("(id) => location.hash === '#main' && document.activeElement?.dataset?.detail === id", arg=ids[0])
     assert page.evaluate("() => document.activeElement.dataset.detail") == ids[0]
+    # A result can be replaced by a progressive search refresh while the reader is open.
+    page.locator("#results .paper-title a").nth(1).focus()
+    page.evaluate("() => { window.oldOpener = document.activeElement; }")
+    page.keyboard.press("Enter")
+    page.wait_for_function("() => document.querySelector('#modal').open")
+    page.evaluate("() => { lastPage.total += 1; renderResults(20); }")
+    assert page.evaluate("() => !window.oldOpener.isConnected")
+    page.keyboard.press("Escape")
+    page.wait_for_function("(id) => document.activeElement.dataset?.detail === id", arg=ids[1], timeout=5000)
+    # Browser Back also restores a replaced result after fragment navigation.
+    page.locator("#results .paper-title a").nth(1).focus()
+    page.evaluate("() => { window.oldOpener = document.activeElement; }")
+    page.keyboard.press("Enter")
+    page.wait_for_function("() => document.querySelector('#modal').open")
+    page.evaluate("() => { lastPage.total += 1; renderResults(20); }")
+    assert page.evaluate("() => !window.oldOpener.isConnected")
+    page.go_back()
+    page.wait_for_function("(id) => location.hash === '#main' && document.activeElement?.dataset?.detail === id", arg=ids[1], timeout=5000)
+
     context.close()
     print("PASS result arrow keys and reader focus return")
 

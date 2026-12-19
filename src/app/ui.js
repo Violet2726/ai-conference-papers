@@ -27,6 +27,7 @@ export function makeButton(text, callback, className = "btn") {
 }
 
 export const dialogOrigins = new Map();
+const originResolvers = new WeakMap();
 let toastTimer;
 
 // A toast may carry one action (undoing a deletion). The action makes
@@ -51,8 +52,10 @@ export function announce(message, kind = "", action = null) {
   toastTimer = setTimeout(() => { toast.textContent = ""; toast.className = "toast"; }, action ? 10000 : 3800);
 }
 
-export function openDialog(dialog, origin = document.activeElement) {
+export function openDialog(dialog, origin = document.activeElement, resolveOrigin = null) {
   if (dialog.open) return;
+  if (origin) originResolvers.delete(origin);
+  if (origin && resolveOrigin) originResolvers.set(origin, resolveOrigin);
   dialogOrigins.set(dialog, origin);
   dialog.showModal();
   document.body.classList.add("dialog-open");
@@ -71,13 +74,14 @@ export function openDialog(dialog, origin = document.activeElement) {
 export function restoreDialogFocus(dialog, origin, getView, focusAtClose = null) {
   requestAnimationFrame(() => requestAnimationFrame(() => {
     if (dialogOrigins.size) return;
+    const target = origin?.isConnected ? origin : (origin && originResolvers.get(origin)?.());
     const current = document.activeElement;
     const nativeFallback = !current || current === document.body ||
       current === dialog || current.matches?.(":disabled") || dialog.contains(current);
     if (focusAtClose) {
       if (!nativeFallback && current !== focusAtClose && current !== origin) return;
     } else if (!nativeFallback && current !== $("#main") && current !== origin) return;
-    if (origin?.isConnected && origin.getClientRects().length && !origin.disabled) origin.focus({ preventScroll: true });
+    if (target?.isConnected && target.getClientRects().length && !target.disabled) target.focus({ preventScroll: true });
     else $(`#${getView()}-title`)?.focus({ preventScroll: true });
   }));
 }

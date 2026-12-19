@@ -484,7 +484,9 @@ function openReader(id, { from = readerFrom, seed = null, sync = true, origin } 
   // Record the opener: ui.js drops its origin entry before our close
   // listener runs. In-dialog navigation keeps the original opener.
   if (!dialog.open) readerOrigin = origin ?? document.activeElement;
-  openDialog(dialog, origin);
+  const resultOriginId = !dialog.open && readerOrigin?.matches?.("[data-detail]") && $("#results")?.contains(readerOrigin) ? readerOrigin.dataset.detail : null;
+  const resolveOrigin = resultOriginId ? () => getView() === "search" ? $$("#results [data-detail]").find((link) => link.dataset.detail === resultOriginId) : null : null;
+  openDialog(dialog, readerOrigin, resolveOrigin);
   applyReaderFocus();
   // renderReader restores the saved place once content is on screen.
   refreshReader();
