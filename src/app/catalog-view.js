@@ -171,8 +171,22 @@ function updateScope() {
   $("#rail-scope-note").textContent = catalog.manifest ? `全库 ${fmt(catalog.manifest.totals.papers)} 篇 · ${catalog.loaded.size}/${catalog.entries.length} 个会议年份` : "按会议和年份加载";
   const names = catalog.scope ? [...catalog.scope].map(catalog.rangeKeyLabel) : [];
   const rangeName = catalog.scope ? names.length <= 2 ? names.join("、") : `${names.length} 个会议年份` : "全部已加载";
-  const rangeLong = `当前检索范围 · ${rangeName} · 范围内收录 ${fmt(rangeTotal)} 篇`;
-  $("#result-scope").textContent = narrow.matches ? `${rangeName} · ${fmt(rangeTotal)} 篇` : rangeLong;
+  // Three scope states, kept distinct wherever the scope is named:
+  // what is being searched now, what this browser already holds, and
+  // what is still loading toward a switch.
+  const loadingCount = catalog.batch ? [...catalog.batch.keys].filter((key) => !catalog.loaded.has(key)).length : 0;
+  const scopeStates = [
+    `此刻在搜 ${rangeName} · ${fmt(rangeTotal)} 篇`,
+    catalog.manifest && `本机已有 ${catalog.loaded.size}/${catalog.entries.length} 届`,
+    loadingCount && `准备切换：载入中 ${loadingCount} 届`,
+  ].filter(Boolean);
+  const rangeLong = scopeStates.join(" · ");
+  const loadedStat = $("#stat-loaded");
+  if (loadedStat && catalog.manifest) {
+    loadedStat.hidden = false;
+    loadedStat.innerHTML = `本机已载入 <strong>${catalog.loaded.size}/${catalog.entries.length}</strong> 届`;
+  }
+  $("#result-scope").textContent = narrow.matches ? scopeStates[0] : rangeLong;
   $("#result-scope").parentElement.setAttribute("aria-label", rangeLong);
   if (catalog.batch && getSearch().successfulSearch && getSearch().lastPage.total) {
     const pendingKeys = new Set(catalog.scope || [...catalog.loaded, ...catalog.batch.keys]);

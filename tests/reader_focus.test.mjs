@@ -76,7 +76,7 @@ check("applyReaderFocus syncs aria-pressed and the label",
 check("toggle flips the stored preference",
   /setReaderFocus\(!getReaderFocus\(\)\)/.test(paperView));
 check("openReader re-applies the stored focus mode on every open",
-  /openDialog\(dialog, readerOrigin, resolveOrigin\);\n  applyReaderFocus\(\);/.test(paperView));
+  /openDialog\(dialog, readerOrigin, resolveOrigin, \{ pane: wide\.matches \}\);\n  applyReaderFocus\(\);/.test(paperView));
 check("toggle button is wired once",
   /\$\("#modal-focus"\)\.onclick = toggleReaderFocus;/.test(paperView));
 

@@ -1000,3 +1000,22 @@ summary::-webkit-details-marker { display: none; }
   .brand-mark { color: CanvasText; border: 1px solid CanvasText; }
   mark { background: Highlight; color: HighlightText; }
 }
+
+/* Three-pane workbench (wide screens): rail | result stream | inspector.
+   The reader docks as the third column instead of covering the results,
+   so scanning position and judgment context survive opening a paper.
+   Below the breakpoint the reader is the full-screen modal it was. */
+@media (min-width: 80rem) {
+  .workspace:has(> #modal[open]) { grid-template-columns: var(--rail) minmax(0, 1fr) 30rem; }
+  .workspace > #modal[open] {
+    position: sticky; top: var(--header-height); align-self: start;
+    width: auto; height: calc(100dvh - var(--header-height)); max-height: none;
+    margin: 0; border: 0; border-inline-start: 1px solid var(--line);
+    border-radius: 0; box-shadow: none; background: var(--content);
+  }
+  .workspace > #modal .reader-content { padding: var(--s5) var(--s5) var(--s8); }
+  .workspace > #modal .reader-heading h2 { font-size: var(--title); }
+  /* Result rows tighten while the inspector is docked: the stream is a
+     scanning surface, the inspector carries the reading. */
+  .workspace:has(> #modal[open]) .card { padding: var(--s4); margin-block-end: var(--s2); }
+}

@@ -49,7 +49,7 @@ export function createNavigation({
     const changed = view !== next;
     view = next;
     queryField.setAttribute("aria-label", next === "search" ? "搜索论文" : "搜索论文并前往检索");
-    queryField.placeholder = next === "search" ? "搜索标题、作者、摘要或研究方向" : "搜索论文并前往检索";
+    queryField.placeholder = next === "search" ? "搜索英文标题、作者、摘要或研究方向" : "搜索论文并前往检索";
     for (const [name, element] of Object.entries(views)) element.hidden = name !== next;
     for (const link of $$("[data-view]")) {
       if (link.closest("nav") && link.dataset.view === next) link.setAttribute("aria-current", "page");

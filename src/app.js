@@ -2,7 +2,6 @@ import { parsePaperId, queryHasNoSearchTerms } from "./corpus.js";
 import { escapeHTML as esc, safeHref } from "./paper-format.js";
 import { connectCorpus } from "./app/corpus-client.js";
 import { createLocalStore, parseReaderPositions, updateReaderPositions } from "./app/storage.js";
-import { createExporter } from "./app/export.js";
 import { createComparison } from "./app/comparison.js";
 import { createReadingList } from "./app/reading-list.js";
 import { createPaperViews } from "./app/paper-view.js";
@@ -13,7 +12,7 @@ import { createSearch, sortOptions, state } from "./app/search.js";
 import { createNavigation } from "./app/navigation.js";
 import { createFilters, filters, filterKeys } from "./app/filters.js";
 import { displayCategoryValue } from "./app/paper-sources.js";
-import { $, $$, announce, dialogOrigins, enableLocalScroll, fmt, icon, installDialogControls, makeButton, narrow, openDialog, plainClick, scrollToView } from "./app/ui.js";
+import { $, $$, announce, copyText, csvCell, dialogOrigins, download, enableLocalScroll, fmt, icon, installDialogControls, makeButton, narrow, openDialog, plainClick, scrollToView } from "./app/ui.js";
 
 /* Static page composition root. Feature modules own their workflow state; the
    corpus worker owns loaded paper records. */
@@ -346,17 +345,17 @@ function paintToggle(button, pressed, type) {
   if (button.dataset.paperTitle) button.setAttribute("aria-label", label + "：" + button.dataset.paperTitle);
 }
 $("#save-search-btn").onclick = async () => {
-  exporter.closeMenu();
+  closeResultsMenu();
   const { duplicate, written } = await search.saveCurrentSearch();
   if (duplicate) announce("此搜索已保存");
   else if (written) announce("已保存当前搜索");
 };
 $("#share-search-btn").onclick = () => {
-  exporter.closeMenu();
+  closeResultsMenu();
   // The link reproduces the search as shown: snapshot() records the range
   // actually searched, not the editions still loading (see P1-6).
   const scope = new Set(search.snapshot().scope);
-  exporter.copyText(new URL(navigation.stateUrl("search", scope, ""), location.href).href, "已复制检索链接");
+  copyText(new URL(navigation.stateUrl("search", scope, ""), location.href).href, "已复制检索链接");
 };
 
 function editing(target) {
@@ -379,10 +378,17 @@ document.addEventListener("keydown", (event) => {
       event.preventDefault();
       menu.open = false;
       $("summary", menu).focus();
+      return;
+    }
+    // A docked inspector is not modal, so Esc does not reach it
+    // natively: close it here and let focus return to the source row.
+    if ($("#modal").open && !$("#modal").matches(":modal")) {
+      event.preventDefault();
+      $("#modal").close();
     }
     return;
   }
-  if (dialogOrigins.size) {
+  if ([...dialogOrigins.keys()].some((d) => d.open && d.matches(":modal"))) {
     const readerText = $("#modal").open && !!target.closest(".reader-content") &&
       !target.closest("a, button, input, select, textarea, summary, pre, code, .katex, [contenteditable]");
     const unmodified = !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey;
@@ -452,8 +458,16 @@ document.addEventListener("keydown", (event) => {
     if (at < 0 || next < 0 || next >= controls.length) return;
     event.preventDefault();
     controls[next].focus({ preventScroll: true });
-  } else if (key === "s" || key === "c") {
-    // One-key triage from anywhere in the card: S saves, C compares.
+  } else if (key === " " && !target.closest("button, summary") && (!target.closest("a") || target.closest(".paper-title"))) {
+    // Space previews in the inspector pane; focus stays in the stream
+    // so J/K keeps scanning. Pressing it on the previewed paper closes.
+    const id = row.dataset.id;
+    const state = paperViews.readerState();
+    event.preventDefault();
+    if (state.open && state.id === id) $("#modal").close();
+    else paperViews.open(id, { from: navigation.view, peek: true, origin: target });
+  } else if (key === "s" || key === "x") {
+    // One-key triage from anywhere in the card: S saves, X compares.
     // Reaching those buttons with Left/Right costs one press per author
     // link in between, which is exactly the repeated cost of judging a
     // page of candidates.
@@ -491,7 +505,7 @@ search = createSearch({
   store: localStore,
   renderCard: (paper, query) => paperViews.paperCard(paper, query),
   isCorpusInstanceFailed: () => corpusInstanceFailed,
-  closeResultsMenu: () => exporter.closeMenu(),
+  closeResultsMenu,
   renderLoadState: () => catalogView.renderLoadState(),
   updateCatalogView: () => catalogView.updateScope(),
   applyFacetCounts: (facets) => filtersUI.applyFacetCounts(facets),
@@ -504,7 +518,14 @@ search = createSearch({
 // comparison so the two reading surfaces never disagree.
 const getAbstractLang = () => ["zh", "en", "both"].includes(getLocal(keys.abstractLang)) ? getLocal(keys.abstractLang) : "zh";
 const setAbstractLang = (lang) => setLocal(keys.abstractLang, lang);
-const exporter = createExporter({
+function closeResultsMenu() {
+  $("#results-menu").open = false;
+  $("#results-menu summary").focus({ preventScroll: true });
+}
+// Export is an occasional act; its module loads on first use, like
+// translation, instead of riding the first load.
+let exporterModule = null;
+const loadExporter = () => exporterModule ??= import("./app/export.js").then(({ createExporter }) => createExporter({
   corpus,
   getReadingList: () => library.visiblePapers(),
   getListFilter: () => library.filterLabel(),
@@ -522,7 +543,23 @@ const exporter = createExporter({
   getTranslationCount: summaryCacheCount,
   getNote: (id) => notes.get(id),
   getNoteCount: () => notes.count(),
-});
+}));
+let loadedExporter = null;
+const exporter = {
+  open: (isList) => { void loadExporter().then((loaded) => { loadedExporter = loaded; loaded.open(isList); }); },
+  cancel: () => loadedExporter?.cancel(),
+  closeMenu: closeResultsMenu,
+  copyText,
+  csvCell,
+  download,
+  formatPapers: (...args) => loadedExporter?.formatPapers(...args),
+  fixture: Object.freeze({
+    get selection() { return loadedExporter?.fixture.selection ?? null; },
+    get task() { return loadedExporter?.fixture.task ?? null; },
+  }),
+};
+$("#export-results-btn").onclick = () => { closeResultsMenu(); exporter.open(false); };
+$("#export-list-btn").onclick = () => exporter.open(true);
 const comparison = createComparison({
   store: localStore,
   getView: () => navigation.view,
@@ -597,7 +634,7 @@ library = createReadingList({
   requestSearch: (...args) => search.requestSearch(...args),
   openReader: paperViews.open,
   isRead: (id) => search.isRead(id),
-  getSummaryTranslations: summaryTranslations,
+  getSummaryTranslation,
   getNotes: () => notes.snapshot(),
   applyAppearance,
   settingsStatus,

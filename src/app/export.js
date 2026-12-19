@@ -1,26 +1,6 @@
 import { bibtex, provenanceHeader, ris } from "../paper-format.js";
-import { $, announce, fmt, openDialog } from "./ui.js";
+import { $, announce, copyText, csvCell, download, fmt, openDialog } from "./ui.js";
 import { sourceLinks } from "./paper-sources.js";
-
-export const csvCell = (value) => '"' + String(value ?? "").replace(/"/g, '""') + '"';
-
-export function download(name, value, type = "text/plain;charset=utf-8") {
-  try {
-    const link = document.createElement("a");
-    const url = URL.createObjectURL(new Blob(Array.isArray(value) ? value : [value], { type }));
-    link.href = url;
-    link.download = name;
-    document.body.append(link);
-    try { link.click(); }
-    finally {
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
-      link.remove();
-    }
-    announce(`已发起下载 ${name}`);
-  } catch {
-    announce("无法创建下载文件，请重试。", "error");
-  }
-}
 
 export function createExporter({
   corpus,
@@ -43,19 +23,6 @@ export function createExporter({
 }) {
   let selection = null;
   let activeTask = null;
-
-  async function copyText(value, feedback) {
-    try {
-      await navigator.clipboard.writeText(value);
-      announce(feedback);
-    } catch {
-      const field = $("#copy-value");
-      field.value = value;
-      openDialog($("#copy-dialog"));
-      field.focus();
-      field.select();
-    }
-  }
 
   // The facts that make an export reproducible: when it was made, from
   // which query, against which index version, and how many papers it holds.
@@ -123,11 +90,6 @@ export function createExporter({
     }
   }
 
-  function closeMenu() {
-    $("#results-menu").open = false;
-    $("#results-menu summary").focus({ preventScroll: true });
-  }
-
   function release(task) {
     if (!task.snapshotId || task.released) return;
     task.released = true;
@@ -187,8 +149,6 @@ export function createExporter({
     openDialog($("#export-dialog"));
   }
 
-  $("#export-results-btn").onclick = () => { closeMenu(); open(false); };
-  $("#export-list-btn").onclick = () => open(true);
   $("#export-form").onsubmit = async (event) => {
     event.preventDefault();
     const fixedSelection = selection;
@@ -272,11 +232,8 @@ export function createExporter({
 
   return Object.freeze({
     open,
-    cancel: () => { if (activeTask) { activeTask.cancelled = true; release(activeTask); activeTask = null; } },
-    closeMenu,
     copyText,
-    csvCell,
-    download,
+    cancel: () => { if (activeTask) { activeTask.cancelled = true; release(activeTask); activeTask = null; } },
     formatPapers,
     fixture: Object.freeze({ get selection() { return selection; }, get task() { return activeTask; } }),
   });

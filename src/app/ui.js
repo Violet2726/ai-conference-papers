@@ -15,6 +15,9 @@ export const formatBytes = (bytes) => {
 export const icon = (name, small = false) => `<svg class="icon${small ? " icon-sm" : ""}" aria-hidden="true"><use href="assets/icons.svg#${name}"/></svg>`;
 export const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
 export const narrow = matchMedia("(max-width: 58rem)");
+// Wide enough for the third column: the reader docks as an inspector
+// pane instead of covering the results it was opened from.
+export const wide = matchMedia("(min-width: 80rem)");
 export const plainClick = (event) => event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
 
 export function makeButton(text, callback, className = "btn") {
@@ -52,13 +55,18 @@ export function announce(message, kind = "", action = null) {
   toastTimer = setTimeout(() => { toast.textContent = ""; toast.className = "toast"; }, action ? 10000 : 3800);
 }
 
-export function openDialog(dialog, origin = document.activeElement, resolveOrigin = null) {
+export function openDialog(dialog, origin = document.activeElement, resolveOrigin = null, { pane = false } = {}) {
   if (dialog.open) return;
   if (origin) originResolvers.delete(origin);
   if (origin && resolveOrigin) originResolvers.set(origin, resolveOrigin);
   dialogOrigins.set(dialog, origin);
-  dialog.showModal();
-  document.body.classList.add("dialog-open");
+  // A pane dialog stays in the layout: results remain visible and
+  // keyboard-operable beside it, and the page keeps scrolling.
+  if (pane) dialog.show();
+  else {
+    dialog.showModal();
+    document.body.classList.add("dialog-open");
+  }
 }
 
 // Return focus to the element that opened the dialog, unless focus has
@@ -104,7 +112,7 @@ export function installDialogControls(getView) {
       if (dialog.open) return;
       const origin = dialogOrigins.get(dialog);
       dialogOrigins.delete(dialog);
-      document.body.classList.toggle("dialog-open", dialogOrigins.size > 0);
+      document.body.classList.toggle("dialog-open", [...dialogOrigins.keys()].some((d) => d.open && d.matches(":modal")));
       const toast = $("#toast");
       if (toast.parentElement === dialog) {
         toast.textContent = "";
@@ -135,5 +143,38 @@ export function enableLocalScroll(root) {
       formula.clientWidth && formula.scrollWidth > formula.clientWidth + 1;
     if (!formula.closest("a") && scrollable) formula.tabIndex = 0;
     else formula.removeAttribute("tabindex");
+  }
+}
+
+export const csvCell = (value) => '"' + String(value ?? "").replace(/"/g, '""') + '"';
+
+export function download(name, value, type = "text/plain;charset=utf-8") {
+  try {
+    const link = document.createElement("a");
+    const url = URL.createObjectURL(new Blob(Array.isArray(value) ? value : [value], { type }));
+    link.href = url;
+    link.download = name;
+    document.body.append(link);
+    try { link.click(); }
+    finally {
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      link.remove();
+    }
+    announce(`已发起下载 ${name}`);
+  } catch {
+    announce("无法创建下载文件，请重试。", "error");
+  }
+}
+
+export async function copyText(value, feedback) {
+  try {
+    await navigator.clipboard.writeText(value);
+    announce(feedback);
+  } catch {
+    const field = $("#copy-value");
+    field.value = value;
+    openDialog($("#copy-dialog"));
+    field.focus();
+    field.select();
   }
 }

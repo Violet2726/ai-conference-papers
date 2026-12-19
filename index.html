@@ -35,7 +35,7 @@ try {
     <div class="top-search-wrap">
       <form class="top-search" id="search-form" role="search">
         <svg class="icon search-icon" aria-hidden="true"><use href="assets/icons.svg#search"/></svg>
-        <input id="top-search" type="search" placeholder="搜索标题、作者、摘要或研究方向" autocomplete="off" aria-label="搜索论文">
+        <input id="top-search" type="search" placeholder="搜索英文标题、作者、摘要或研究方向" autocomplete="off" aria-label="搜索论文（英文原文）">
         <button class="icon-btn" id="search-clear" type="button" aria-label="清除关键词" title="清除关键词" hidden><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#close"/></svg></button>
         <kbd id="kbd-hint" aria-hidden="true">Ctrl K</kbd>
         <button class="btn primary search-btn" type="submit">搜索</button>
@@ -51,9 +51,9 @@ try {
     </div>
   </div>
 <div id="compare-tray" class="compare-tray" hidden>
-  <span><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#compare"/></svg>已选 <strong id="compare-count">0</strong> / 5 篇</span>
+  <span><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#compare"/></svg>已选 <strong id="compare-count">0</strong> / 5 篇<span id="compare-page-count" class="muted"></span></span>
   <button id="compare-clear-btn" class="btn quiet" type="button">清空</button>
-  <button id="compare-open-btn" class="btn primary" type="button" disabled>比较论文</button>
+  <button id="compare-open-btn" class="btn primary" type="button" disabled>查看全部已选</button>
 </div>
 </header>
 
@@ -88,7 +88,7 @@ try {
         <h1 id="search-title" tabindex="-1">检索 AI 顶会论文</h1>
         <p id="welcome-summary">查找论文、阅读摘要，整理你的研究资料。</p>
         <div id="catalog-stats" class="catalog-stats" hidden>
-          <span><strong id="stat-total"></strong> 篇论文</span>
+          <span>目录共 <strong id="stat-total"></strong> 篇</span><span id="stat-loaded" hidden></span>
           <span><strong id="stat-venues"></strong> 个会议</span>
           <span id="stat-years"></span>
         </div>
@@ -199,6 +199,13 @@ try {
       <span><a class="text-btn" href="https://github.com/Violet2726/ai-conference-papers" target="_blank" rel="noopener noreferrer">GitHub 仓库</a><button class="text-btn" id="privacy-btn" type="button">本机数据与隐私</button></span>
     </footer>
   </main>
+<dialog id="modal" class="dialog reader" aria-labelledby="paper-title">
+  <div class="dialog-bar reader-bar">
+    <div class="row"><button id="modal-close" class="icon-btn" data-close type="button" aria-label="返回列表" title="返回列表"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#close"/></svg></button><span class="muted" id="reader-context">论文详情</span></div>
+    <div class="row"><button id="modal-focus" class="icon-btn" type="button" aria-label="专注阅读" title="专注阅读" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#eye"/></svg></button><button id="modal-prev" class="icon-btn" type="button" aria-label="上一篇" title="上一篇" disabled><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#left"/></svg></button><button id="modal-next" class="icon-btn" type="button" aria-label="下一篇" title="下一篇" disabled><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#right"/></svg></button></div>
+  </div>
+  <article id="modal-body" class="dialog-content reader-content"></article>
+</dialog>
 </div>
 
 <dialog id="scope-dialog" class="dialog" aria-labelledby="scope-title">
@@ -246,13 +253,6 @@ try {
   </section>
 </template>
 
-<dialog id="modal" class="dialog reader" aria-labelledby="paper-title">
-  <div class="dialog-bar reader-bar">
-    <div class="row"><button id="modal-close" class="icon-btn" data-close type="button" aria-label="返回列表" title="返回列表"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#close"/></svg></button><span class="muted" id="reader-context">论文详情</span></div>
-    <div class="row"><button id="modal-focus" class="icon-btn" type="button" aria-label="专注阅读" title="专注阅读" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#eye"/></svg></button><button id="modal-prev" class="icon-btn" type="button" aria-label="上一篇" title="上一篇" disabled><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#left"/></svg></button><button id="modal-next" class="icon-btn" type="button" aria-label="下一篇" title="下一篇" disabled><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#right"/></svg></button></div>
-  </div>
-  <article id="modal-body" class="dialog-content reader-content"></article>
-</dialog>
 
 <dialog id="translation-dialog" class="dialog translation-dialog" aria-labelledby="translation-title">
   <div class="dialog-bar">
@@ -401,13 +401,14 @@ try {
   <div class="dialog-content">
     <dl class="kv">
       <dt><kbd>/</kbd> 或 <kbd id="help-key">Ctrl K</kbd></dt><dd>在未选择正文文字时聚焦搜索；输入框、按钮和链接中保留原有按键行为</dd>
-      <dt><kbd>Esc</kbd></dt><dd>关闭浮层</dd>
+      <dt><kbd>Esc</kbd></dt><dd>关闭浮层；无浮层时关闭检视器并回到来源论文行</dd>
       <dt><kbd>J</kbd> / <kbd>K</kbd> 或 <kbd>↑</kbd> / <kbd>↓</kbd></dt><dd>焦点位于论文卡片内时移动到下一张或上一张卡片</dd>
       <dt><kbd>Home</kbd> / <kbd>End</kbd></dt><dd>焦点位于论文卡片内时跳到第一张或最后一张卡片</dd>
       <dt><kbd>Enter</kbd></dt><dd>打开当前聚焦的论文标题</dd>
       <dt><kbd>S</kbd></dt><dd>焦点位于论文卡片内时收藏或移除该论文</dd>
       <dt><kbd>E</kbd></dt><dd>焦点位于论文卡片内时展开或收起该论文摘要，不打开阅读器</dd>
-      <dt><kbd>C</kbd></dt><dd>焦点位于论文卡片内时将该论文加入或移出比较</dd>
+      <dt><kbd>Space</kbd></dt><dd>焦点位于论文卡片内时在右侧检视器预览该论文，焦点留在结果流；再次按下关闭预览</dd>
+      <dt><kbd>X</kbd></dt><dd>焦点位于论文卡片内时将该论文加入或移出比较</dd>
       <dt><kbd>←</kbd> / <kbd>→</kbd></dt><dd>焦点位于论文卡片内时在卡片内移动（标题、作者、摘要开关、链接、收藏、比较、更多操作）；阅读器正文获得焦点且未选择文字时切换上一篇或下一篇；带 Shift 或聚焦控件时保留浏览器行为</dd>
     </dl>
     <p>默认匹配所有词。<code>diffusion OR flow</code> 匹配任一组（大写 OR 分隔，组内仍须全部命中），<code>title:diffusion</code>、<code>author:vaswani</code>、<code>abstract:"flow matching"</code> 把词或短语限定在标题、作者、摘要（另有 <code>topic:</code> 研究方向），<code>agent*</code> 匹配以该词开头的词项，<code>"in-context learning"</code> 匹配完整短语，<code>-survey</code> 或 <code>-"image generation"</code> 排除含该词或短语的论文。</p>

@@ -1,5 +1,4 @@
-import { csvCell, download } from "./export.js";
-import { $, $$, announce, dialogOrigins, enableLocalScroll, icon, openDialog, plainClick } from "./ui.js";
+import { $, $$, announce, csvCell, dialogOrigins, download, enableLocalScroll, icon, openDialog, plainClick } from "./ui.js";
 import { escapeHTML as esc, cleanLatex, firstSentence, renderRichText } from "../paper-format.js";
 import { externalLink, sourceLinks, displayCategoryValue } from "./paper-sources.js";
 import { validStoredPaper as validPaper } from "./storage.js";
@@ -223,9 +222,14 @@ export function createComparison({ store, getView, onChange, openReader, getSumm
     renderTray();
   }
 
+  document.addEventListener("acp:results-rendered", () => renderTray());
   function renderTray() {
     $("#compare-tray").hidden = selected.size === 0;
     $("#compare-count").textContent = selected.size;
+    // Selection survives paging; say how much of it is on this page so
+    // the set never feels lost between pages.
+    const onPage = $$("#results .card").filter((card) => selected.has(card.dataset.id)).length;
+    $("#compare-page-count").textContent = selected.size ? ` · 本页 ${onPage} 篇` : "";
     $("#compare-open-btn").disabled = selected.size < 2;
   }
 

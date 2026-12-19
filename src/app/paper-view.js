@@ -1,6 +1,6 @@
 import { parsePaperId } from "../corpus.js";
 import { bibtex, cleanLatex, escapeHTML as esc, highlight, renderRichText, ris } from "../paper-format.js";
-import { $, $$, announce, enableLocalScroll, fmt, icon, makeButton, openDialog, plainClick, restoreDialogFocus, scrollToView } from "./ui.js";
+import { $, $$, announce, enableLocalScroll, fmt, icon, makeButton, openDialog, plainClick, wide, restoreDialogFocus, scrollToView } from "./ui.js";
 import { displayCategoryValue, externalLink, metadata, sourceLinks } from "./paper-sources.js";
 
 function readerSelectionOffsets(root) {
@@ -279,7 +279,7 @@ function paperCard(paper, q) {
   return card;
 }
 
-let readerId = null, readerFrom = "search", readerSeed = null, readerVersion = 0, readerNeighbors = {}, readerSearch = null;
+let readerId = null, readerPeek = false, readerFrom = "search", readerSeed = null, readerVersion = 0, readerNeighbors = {}, readerSearch = null;
 let readerRenderedPaper = null, readerOrigin = null;
 let readerSummaryLookupRevision = 0;
 // Each paper opened in the reader is its own history entry (Back retraces
@@ -446,7 +446,8 @@ function syncReaderFromHash() {
     openReader(id, { from: $("#modal").open ? readerFrom : getView(), sync: false });
   else if (id === null && $("#modal").open) $("#modal").close();
 }
-function openReader(id, { from = readerFrom, seed = null, sync = true, origin } = {}) {
+function openReader(id, { from = readerFrom, seed = null, sync = true, origin, peek = false } = {}) {
+  readerPeek = peek && wide.matches;
   const dialog = $("#modal");
   if (!dialog.open) readerSearch = getSuccessfulSearch() || getStaleSearch();
   // The reader body is replaced with the loading placeholder below, so a
@@ -486,7 +487,7 @@ function openReader(id, { from = readerFrom, seed = null, sync = true, origin } 
   if (!dialog.open) readerOrigin = origin ?? document.activeElement;
   const resultOriginId = !dialog.open && readerOrigin?.matches?.("[data-detail]") && $("#results")?.contains(readerOrigin) ? readerOrigin.dataset.detail : null;
   const resolveOrigin = resultOriginId ? () => getView() === "search" ? $$("#results [data-detail]").find((link) => link.dataset.detail === resultOriginId) : null : null;
-  openDialog(dialog, readerOrigin, resolveOrigin);
+  openDialog(dialog, readerOrigin, resolveOrigin, { pane: wide.matches });
   applyReaderFocus();
   // renderReader restores the saved place once content is on screen.
   refreshReader();
@@ -561,7 +562,7 @@ async function refreshReader() {
     updateReaderNavigation(result);
     return;
   }
-  renderReader(result, { focusTitle: readerRenderedPaper?.id !== id });
+  renderReader(result, { focusTitle: !readerPeek && readerRenderedPaper?.id !== id });
 }
 function showMissingReader(id, engineError = "") {
   const entry = shardForId(id);
@@ -941,6 +942,11 @@ function renderReader({ paper, position, length, previous, next, related }, { fo
   readerRenderedPaper = paper;
   document.dispatchEvent(new CustomEvent("acp:reader-paper-rendered", { detail: { paper } }));
   lookupReaderSummaryTranslation(paper);
+  if (!focusTitle && readerPeek && readerOrigin?.isConnected &&
+      (document.activeElement === dialog || dialog.contains(document.activeElement) || document.activeElement === document.body)) {
+    // Peek: the stream keeps the keyboard; the pane only shows.
+    readerOrigin.focus({ preventScroll: true });
+  }
   if (focusTitle) {
     $("#paper-title").focus({ preventScroll: true });
     // A fresh render of a paper read before returns to its saved place;
@@ -1147,6 +1153,7 @@ $("#modal-next").onclick = () => { if (readerNeighbors.next) openReader(readerNe
     shardForId,
     syncFromHash: syncReaderFromHash,
     open: openReader,
+    readerState: () => ({ id: readerId, peek: readerPeek, open: $("#modal").open }),
     refresh: refreshReader,
     render: renderReader,
     updateRecoveryNotice: updateReaderRecoveryNotice,

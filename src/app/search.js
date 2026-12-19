@@ -295,9 +295,14 @@ function renderResults(per) {
   const expansions = queryExpansions(q);
   const exclusions = queryExclusions(q);
   const expansionNote = $("#result-expansion");
+  const fields = [...q.matchAll(/\b(title|author|abstract|topic):/g)].map((m) => ({ title: "标题", author: "作者", abstract: "摘要", topic: "研究方向" })[m[1]]);
   const notes = [
     expansions.length && `含同义扩展 ${expansions.map(({ acronym, phrase }) => `${acronym} ↔ ${phrase}`).join("、")}；加引号只搜原文`,
     exclusions.length && `已排除 ${exclusions.join("、")}`,
+    fields.length && `字段限定：${[...new Set(fields)].join("、")}`,
+    /\bOR\b/.test(q) && "OR 两侧任一组命中即可，组内须全部命中",
+    q.includes('"') && "引号内按完整短语匹配",
+    /\w\*/.test(q) && "星号匹配以该词开头的词项",
   ].filter(Boolean);
   expansionNote.hidden = !notes.length;
   expansionNote.textContent = notes.join("；");
@@ -316,6 +321,7 @@ function renderResults(per) {
     enableLocalScroll($("#results"));
   }
   else renderEmptyResults();
+  document.dispatchEvent(new CustomEvent("acp:results-rendered"));
 }
 function renderPager(element, per) {
   const page = lastPage.page;
