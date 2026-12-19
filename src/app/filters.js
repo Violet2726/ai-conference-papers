@@ -54,9 +54,13 @@ function facetEntries(key) {
 }
 function applyFacetCounts(facets) {
   searchFacets = facets;
+  // A newly loaded shard can change staged counts too.
+  if (staged) scheduleDrawerCount();
   syncFacetGroups();
 }
-function syncFacetGroups() {
+  function syncFacetGroups(forceKey = null) {
+    let pending = false;
+    const freeze = $("#filter-dialog").open;
   for (const [key, prior] of Object.entries(facetSets)) {
     const box = $(`#facet-${key}`);
     const selected = effectiveFilters()[key];
@@ -69,7 +73,9 @@ function syncFacetGroups() {
     if (selected && !visible.some(([value]) => value === selected)) visible.push([selected, counts.get(selected)]);
     // Counts and disabled state update in place; only structural changes rebuild targets.
     const signature = JSON.stringify([visible.map(([value]) => value), ordered.length > limit ? ordered.length : 0, showingAll, !visible.length && !!catalog.scopedCount()]);
-    if (box.dataset.signature !== signature) {
+    // Keep drawer targets still until explicit refresh or group expansion; counts still update below.
+    if (box.dataset.signature !== signature && freeze && forceKey !== true && forceKey !== key) pending = true;
+    else if (box.dataset.signature !== signature) {
       const focusLabel = document.activeElement?.dataset.facetValue;
       const hadFocus = box.contains(document.activeElement);
       box.dataset.signature = signature;
@@ -92,7 +98,7 @@ function syncFacetGroups() {
       if (ordered.length > limit) {
         const more = makeButton(showingAll ? "收起" : `查看全部 ${ordered.length} 项`, () => {
           box.dataset.all = String(!showingAll);
-          syncFacetGroups();
+          syncFacetGroups(key);
           box.querySelector(".facet-more")?.focus({ preventScroll: true });
         }, "text-btn facet-more");
         more.setAttribute("aria-expanded", String(showingAll));
@@ -106,17 +112,22 @@ function syncFacetGroups() {
     }
     for (const [value, button] of prior) {
       button.setAttribute("aria-pressed", String(selected === value));
-      button.querySelector(".facet-count").textContent = fmt(counts.get(value));
+      button.querySelector(".facet-count").textContent = fmt(counts.get(value) ?? 0);
       // A zero count means selecting this value under the current query
       // yields nothing; the selected value itself stays enabled so it can
       // always be removed.
-      button.disabled = counts.get(value) === 0 && selected !== value;
+      button.disabled = (counts.get(value) ?? 0) === 0 && selected !== value;
       if (button.disabled && document.activeElement === button) {
         box.previousElementSibling.focus({ preventScroll: true });
       }
     }
+      }
+    const refresh = $("#drawer-refresh");
+    refresh.setAttribute("aria-disabled", String(!pending));
+    const notice = pending ? "筛选选项有更新" : "";
+    if ($("#drawer-refresh-status").textContent !== notice) $("#drawer-refresh-status").textContent = notice;
   }
-}
+  $("#drawer-refresh").onclick = () => syncFacetGroups(true);
 function updateFiltersVisibility() {
   const visible = getView() === "search" && catalog.scopedCount() > 0;
   $("#filters-slot").hidden = !visible || narrow.matches || sidebarCollapsed;

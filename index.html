@@ -231,7 +231,7 @@ try {
 </dialog>
 
 <dialog id="filter-dialog" class="dialog filter-dialog" aria-labelledby="filter-dialog-title">
-  <div class="dialog-bar"><h2 id="filter-dialog-title">筛选论文</h2><button class="icon-btn" data-close type="button" aria-label="取消筛选"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#close"/></svg></button></div>
+  <div class="dialog-bar"><h2 id="filter-dialog-title">筛选论文</h2><span id="drawer-refresh-status" class="sr-only" role="status"></span><button id="drawer-refresh" class="text-btn" type="button" aria-disabled="true">更新选项</button><button class="icon-btn" data-close type="button" aria-label="取消筛选"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#close"/></svg></button></div>
   <div id="drawer-slot" class="dialog-content"></div>
   <div class="dialog-actions"><button id="drawer-clear" class="btn" type="button">清除</button><button class="btn" data-close type="button">取消</button><button id="drawer-apply" class="btn primary" type="button">查看结果</button></div>
 </dialog>
