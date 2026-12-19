@@ -250,7 +250,10 @@ def test_upload_and_paper_catalog_requests_run_through_real_pdf_worker(tmp_path)
                 }
                 assert task["pdf_validation_status"] == "passed"
                 assert task["quality_status"] == "not_semantically_verified"
-                assert task["metrics"]["translation_coverage_status"] == "passed"
+                assert task["metrics"]["translation_coverage_status"] == "passed", {
+                    "metrics": task["metrics"],
+                    "unmatched_reference_inputs": model.unmatched_sources,
+                }
                 assert task["metrics"]["tracked_pages"] == task["metrics"]["expected_pages"] == 1
                 assert task["metrics"]["glossary_status"] == "complete"
                 assert task["metrics"]["glossary_terms"] >= 1

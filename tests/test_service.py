@@ -3560,6 +3560,33 @@ def test_final_pdf_check_reports_partial_alignment_when_a_source_block_is_missin
     assert alignment_status["unverified_source_block_indices"] == [0]
 
 
+def test_final_pdf_check_anchors_a_translated_title_with_shrunk_geometry():
+    source = "A Bayesian Method for Robust Classification"
+    translated = "一种用于稳健分类的贝叶斯方法"
+    alignment_status = {}
+
+    count, excerpt, block_index, _word_offset = _unchanged_english_run(
+        [(source, 40.0, 27.8, 355.7, 49.8)],
+        [(translated, 40.2, 29.9, 264.2, 52.9)],
+        alignment_status=alignment_status,
+    )
+
+    assert (count, excerpt, block_index) == (0, "", -1)
+    assert alignment_status["geometry_anchor_count"] == 1
+    assert not alignment_status["alignment_unverified"]
+
+    heading_status = {}
+    count, excerpt, block_index, _word_offset = _unchanged_english_run(
+        [("Abstract", 42.0, 150.0, 90.7, 166.5)],
+        [("摘要", 42.2, 152.4, 66.2, 169.7)],
+        alignment_status=heading_status,
+    )
+
+    assert (count, excerpt, block_index) == (0, "", -1)
+    assert heading_status["geometry_anchor_count"] == 1
+    assert not heading_status["alignment_unverified"]
+
+
 def test_final_pdf_check_detects_an_unanchored_short_residue_in_either_order():
     long_source = (
         "We optimize the model parameters using stochastic gradient descent across "

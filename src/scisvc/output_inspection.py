@@ -1173,6 +1173,12 @@ def _unchanged_english_run(
     # establish a complete page mapping when some boxes lack candidates.
     geometry_candidates_by_source: dict[int, list[int]] = {}
     geometry_candidates_by_output: dict[int, list[int]] = {}
+    short_source_indices = {
+        source_index
+        for source_index, block in enumerate(source_blocks)
+        if source_classes[source_index]
+        and 0 < len(re.findall(r"[A-Za-z]+", plain_text(block))) < minimum_words
+    }
     for source_index, source_box in enumerate(source_geometries):
         if source_box is None or not source_blocks[source_index].strip():
             continue
@@ -1188,7 +1194,15 @@ def _unchanged_english_run(
             ox1 += output_x_offset
             overlap_width = max(0.0, min(sx1, ox1) - max(sx0, ox0))
             overlap_height = max(0.0, min(sy1, oy1) - max(sy0, oy0))
-            if overlap_width * overlap_height / source_area >= 0.8:
+            translated_row = _has_han(output_blocks[output_index])
+            minimum_coverage = (
+                0.35
+                if translated_row and source_index in short_source_indices
+                else 0.5
+                if translated_row
+                else 0.8
+            )
+            if overlap_width * overlap_height / source_area >= minimum_coverage:
                 geometry_candidates_by_source.setdefault(source_index, []).append(output_index)
                 geometry_candidates_by_output.setdefault(output_index, []).append(source_index)
     anchored_output_indices = set(anchor_pairs.values())

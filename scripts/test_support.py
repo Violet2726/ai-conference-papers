@@ -148,6 +148,8 @@ class LocalOpenAIModel:
                 or _is_legal_notice(source)
                 or not has_readable_prose(source)
             ):
+                if is_author_line(source):
+                    return f"作者：{source.strip()}"
                 return source
             with self.lock:
                 self.unmatched_sources.append(key)
