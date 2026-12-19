@@ -1,12 +1,11 @@
 import json
-from types import SimpleNamespace
 
 import pymupdf
 import pytest
 
 from scisvc.babeldoc_adapter import (
     BoundedOpenAITranslator,
-    TextBoxLayoutModel,
+    _document_bibliography_rows,
     _document_labels,
 )
 from scisvc.content_classification import (
@@ -158,18 +157,13 @@ def test_document_reference_lines_route_only_exact_unique_provenance(monkeypatch
     page.insert_text((72, 72), "Limitations", fontsize=16)
     page.insert_text((72, 110), "We report further experiments after this section.")
 
-    class EmptyLayoutModel:
-        def handle_document(self, pages, mupdf_doc, translate_config, save_debug_image):
-            return []
-
     try:
-        # The adapter seeds exact line provenance from the complete PDF
-        # before the first layout page is yielded.
-        list(
-            TextBoxLayoutModel(EmptyLayoutModel()).handle_document(
-                [], document, SimpleNamespace(translator=translator), None
-            )
-        )
+        # The worker seeds exact line provenance from the complete PDF
+        # before translation starts. (Seeding via the layout model was
+        # dead code: BabelDOC passes it a ModelConfig wrapper with no
+        # translator attribute, which a SimpleNamespace test double
+        # here used to mask.)
+        translator.document_bibliography_rows = _document_bibliography_rows(document)
         assert translator.document_bibliography_rows
         assert translator._is_document_bibliography_row(reference_one, "plain text")
         assert translator._is_document_bibliography_row(reference_two, "plain text")
@@ -239,16 +233,8 @@ def test_duplicate_body_and_bibliography_rows_fail_open_to_translation(monkeypat
     page.insert_text((72, 72), author_fragment, fontsize=9)
     page.insert_text((72, 90), duplicate_prose, fontsize=9)
 
-    class EmptyLayoutModel:
-        def handle_document(self, pages, mupdf_doc, translate_config, save_debug_image):
-            return []
-
     try:
-        list(
-            TextBoxLayoutModel(EmptyLayoutModel()).handle_document(
-                [], document, SimpleNamespace(translator=translator), None
-            )
-        )
+        translator.document_bibliography_rows = _document_bibliography_rows(document)
         # Exact author-shaped and prose rows occur both before and after
         # the heading, so content alone cannot prove which is a reference.
         for row in ambiguous_rows:
@@ -374,7 +360,7 @@ def test_source_surface_restores_heading_numbering_and_name_separation():
     )
 
 
-def test_merged_reference_row_provenance_and_split_appendix_heading():
+def test_merged_reference_row_provenance_and_split_appendix_heading(monkeypatch):
     # Real DPO paper: BabelDOC merged four extracted author lines
     # into one 457-character callback row that matched no single
     # line, reached the model, and its empty reply failed the
@@ -383,11 +369,7 @@ def test_merged_reference_row_provenance_and_split_appendix_heading():
     # region never closed. Provenance must cover merged rows and
     # the split heading must close the region -- appendix prose
     # after it is not reference content.
-    from scisvc.babeldoc_adapter import (
-        _bibliography_row_key,
-        _bibliography_spans,
-        _document_bibliography_rows,
-    )
+    from scisvc.babeldoc_adapter import _bibliography_row_key, _bibliography_spans
 
     author_lines = [
         "[1] Y. Bai, A. Jones, K. Ndousse, A. Askell, A. Chen,",
@@ -416,5 +398,19 @@ def test_merged_reference_row_provenance_and_split_appendix_heading():
         assert _bibliography_row_key(merged) in provenance
         assert _bibliography_row_key(middle) in provenance
         assert _bibliography_row_key(appendix_body) not in provenance
+        # The worker seeds provenance on the translator from the full
+        # document before translation; a merged reference row then
+        # routes to retention without a model request. (Seeding from
+        # the layout model silently never happened -- BabelDOC passes
+        # it a ModelConfig wrapper with no translator -- so this
+        # retention path was dead on every real paper.)
+        translator = _translator_with_completion(
+            monkeypatch,
+            lambda messages, json_mode=False: (_ for _ in ()).throw(
+                AssertionError("merged reference row reached the model")
+            ),
+        )
+        translator.document_bibliography_rows = provenance
+        assert translator.do_translate(merged) == merged
     finally:
         document.close()

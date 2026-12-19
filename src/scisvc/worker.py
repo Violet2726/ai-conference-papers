@@ -14,10 +14,12 @@ from babeldoc.format.pdf.high_level import async_translate
 
 from scisvc.babeldoc_adapter import (
     ACADEMIC_TRANSLATION_PROMPT,
+    BibliographyProvenance,
     BoundedOpenAITranslator,
     TextBoxLayoutModel,
     TrackingTranslationConfig,
     _bibliography_spans,
+    _document_bibliography_rows,
     _document_keyword_rows,
     _document_labels,
 )
@@ -402,6 +404,7 @@ async def run(payload: dict) -> int:
     preflight_started = time.perf_counter()
     document_labels: set[str] = set()
     document_keyword_rows: set[str] = set()
+    document_bibliography_rows = BibliographyProvenance(frozenset(), "", ())
     bibliography_spans: list[tuple[int, int | None]] = []
     try:
         with pymupdf.open(source_path) as document:
@@ -415,6 +418,13 @@ async def run(payload: dict) -> int:
                 return failed("PAGE_RANGE_OUT_OF_BOUNDS")
             document_labels = _document_labels(document)
             document_keyword_rows = _document_keyword_rows(document)
+            try:
+                document_bibliography_rows = _document_bibliography_rows(document)
+            except Exception:
+                # Auxiliary routing evidence: losing it falls back to
+                # per-row and same-batch classification, never to a
+                # failed task.
+                document_bibliography_rows = BibliographyProvenance(frozenset(), "", ())
             try:
                 bibliography_spans = _bibliography_spans(document)
             except Exception:
@@ -488,6 +498,12 @@ async def run(payload: dict) -> int:
         translator = BoundedOpenAITranslator(provider, lang_in, lang_out, budget)
         translator.document_labels = document_labels
         translator.keyword_rows = document_keyword_rows
+        # Seeded here, from the full document, like labels and keyword
+        # rows. Seeding from the layout model never worked: BabelDOC
+        # hands it a ModelConfig wrapper with no translator attribute,
+        # so provenance stayed empty and merged reference rows reached
+        # the model on every real paper.
+        translator.document_bibliography_rows = document_bibliography_rows
         translator.bibliography_only_selection = bibliography_only_selection
 
     import cv2

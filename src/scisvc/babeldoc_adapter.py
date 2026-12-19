@@ -705,7 +705,10 @@ class BibliographyProvenance:
     translation.
     """
 
-    _SPAN_MINIMUM = 80
+    # Alphanumeric characters (the key form): a two-line author-list
+    # fragment is ~75, and 48 contiguous letters/digits with no
+    # occurrence outside the bibliography is already unique content.
+    _SPAN_MINIMUM = 48
 
     def __init__(
         self,
@@ -756,7 +759,7 @@ def _document_bibliography_rows(document) -> BibliographyProvenance:
                 non_reference_lines.setdefault(page_number, []).append(key)
         index += 1
     non_reference_text = tuple(
-        " ".join(page_lines) for page_lines in non_reference_lines.values()
+        "".join(page_lines) for page_lines in non_reference_lines.values()
     )
     exact = frozenset(
         row
@@ -764,15 +767,24 @@ def _document_bibliography_rows(document) -> BibliographyProvenance:
         if not any(row in page_text for page_text in non_reference_text)
     )
     return BibliographyProvenance(
-        exact, " ".join(reference_lines), non_reference_text
+        exact, "".join(reference_lines), non_reference_text
     )
 
 
 def _bibliography_row_key(text: str) -> str:
-    # Whole-row matching tolerates case and spacing only. In particular,
-    # do not collapse hyphens or compare substrings: extraction variants
-    # without matching coordinates fail open to translation.
-    return " ".join(plain_text(text).casefold().split())
+    # The alphanumeric sequence only. The same reference row extracted
+    # by PyMuPDF (provenance side) and merged by BabelDOC (callback
+    # side) disagrees on spacing and punctuation -- "M.Suzgun" vs
+    # "M. Suzgun", "urlhttps" vs "url https", "paper files" vs
+    # "paper-files", a trailing period present on one side only --
+    # and exact-span matching on the punctuated form missed most
+    # long reference rows of a real paper. Letters and digits are
+    # what both extractions agree on; the outside-bibliography veto
+    # uses the same key, so content that also appears in the body
+    # still fails open to translation.
+    return "".join(
+        character for character in plain_text(text).casefold() if character.isalnum()
+    )
 
 
 def _document_keyword_rows(document) -> set[str]:
@@ -2407,18 +2419,11 @@ class TextBoxLayoutModel:
         return self._model.stride
 
     def handle_document(self, pages, mupdf_doc, translate_config, save_debug_image):
-        # Seed per-job bibliography membership from the full PDF before
-        # yielding any pages to BabelDOC. Translation batches may run
-        # concurrently and can start after the References heading, so
-        # they cannot safely inherit a mutable "inside references" flag.
-        translator = getattr(translate_config, "translator", None)
-        if translator is not None and hasattr(translator, "document_bibliography_rows"):
-            try:
-                translator.document_bibliography_rows = _document_bibliography_rows(mupdf_doc)
-            except Exception:
-                # This is auxiliary routing evidence. If text extraction
-                # fails, per-row and same-batch classification still apply.
-                translator.document_bibliography_rows = BibliographyProvenance(frozenset(), "", ())
+        # Bibliography provenance is seeded by the worker from the full
+        # document before translation starts. It cannot be seeded here:
+        # BabelDOC passes a ModelConfig wrapper (no translator
+        # attribute), so any seeding attempt in this method silently
+        # does nothing.
         for page, result in self._model.handle_document(
             pages, mupdf_doc, translate_config, save_debug_image
         ):
