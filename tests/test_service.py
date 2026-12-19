@@ -5290,6 +5290,54 @@ def test_title_abstract_validation_allows_source_acronyms_and_method_names():
         "SERAL 可提升 PVR，并采用 Actor-Critic 方法。",
         "abstract",
     )
+    # Number is not identity: writing the singular of a source plural
+    # retained the term (a real abstract's "大语言模型（LLM）" against a
+    # source spelling only "LLMs" cost a repair round, and the repair
+    # could fail the field), while a genuinely invented word is
+    # still rejected.
+    _validate_translation_field(
+        "Multi-agent LLMs outperform single models across categories.",
+        "多智能体大语言模型（LLM）在各 category 上优于单个 model。",
+        "abstract",
+    )
+    # A retained benchmark name inside Chinese prose is the same word
+    # as in the source, however identifier masking would treat the
+    # two contexts.
+    _validate_translation_field(
+        "We introduce HIDDENBENCH, a 65-task benchmark for collective reasoning.",
+        "我们提出 HIDDENBENCH，这是一个用于集体推理的 65 任务基准。",
+        "abstract",
+    )
+    with pytest.raises(ServiceError) as error:
+        _validate_translation_field(
+            "The formulation of gravitational laws shaped later thought.",
+            "引力定律的 formulization 影响了后续思想。",
+            "abstract",
+        )
+    assert error.value.details["unexpected_english_tokens"] == ["formulization"]
+
+
+def test_multi_affiliation_footnote_with_markers_has_retention_evidence():
+    # A first-page affiliation footnote (several institutions plus a
+    # correspondence line) whose superscripts and email arrive as
+    # markers is not an author line, and marker presence alone must
+    # not disqualify it: on a real ICML paper the model's mostly
+    # proper-noun rendering failed language validation, repair echoed,
+    # and the whole task failed coverage. The same marker on prose or
+    # a heading stays accountable.
+    footnote = (
+        "⟪SVCfzfbxxvpujky⟫School of Computer Science, Carnegie Mellon University, "
+        "Pittsburgh, ⟪SVC324b05be571799a2-0000⟫ ⟪SVCdrzmmtvlxgof⟫School of "
+        "Environment and Society, Institute of Science Tokyo, Tokyo, Japan "
+        "⟪SVCcvrxtxtwjogk⟫Japan Society for the Promo- tion of Science, Tokyo, "
+        "Japan. Correspondence to: Yuxuan Li⟪SVCgviuxcedsqmh⟫"
+        "⟪SVC324b05be571799a2-0001⟫⟪SVCzyfaupicedxp⟫."
+    )
+    assert _retention_evidence(footnote, "abandon") == "affiliation"
+    assert not _retention_evidence("Therefore, H{v1}H{v2}with probability one.", "plain text")
+    assert not _retention_evidence("Related Work{v1}", "title")
+    assert not _retention_evidence("3 University Partnerships {v1}", "title")
+    assert _retention_evidence("Llion Jones{v1}", "title") == "marked_name"
 
 
 def test_source_echo_detector_rejects_chinese_prefix_plus_unchanged_academic_text():

@@ -1861,16 +1861,38 @@ def _validate_translation_field(source: str, translated: str, field: str) -> Non
 
 
 def _unexpected_english_tokens(source: str, translated: str) -> list[str]:
-    """Catch English words invented in Chinese output without rejecting retained source terms."""
+    """Catch English words invented in Chinese output without rejecting retained source terms.
+
+    Number is not identity: a translation that writes the singular of
+    a source plural (or the reverse) retained the term, it did not
+    invent prose -- "大语言模型（LLM）" for a source that only spells
+    "LLMs" cost a repair round on a real abstract, and the repair
+    itself could fail the whole field. Both sides therefore compare
+    by a light singular form; genuinely new words still differ.
+    """
+
+    def singular(word: str) -> str:
+        if len(word) > 4 and word.endswith("ies"):
+            return word[:-3] + "y"
+        if len(word) > 4 and word.endswith(("sses", "xes", "zes", "ches", "shes")):
+            return word[:-2]
+        if len(word) > 3 and word.endswith("s") and not word.endswith("ss"):
+            return word[:-1]
+        return word
 
     def prose_tokens(text: str) -> set[str]:
+        # No protect() here: it masks identifiers by surrounding
+        # context, so the same retained name (HIDDENBENCH) was masked
+        # in the English source but not inside Chinese prose, and the
+        # comparison then reported it as invented. Markers are
+        # stripped directly; both sides count the same words.
         text = flatten_rich_text(text)
         text = _CODE.sub(" ", text)
         text = _URL.sub(" ", text)
         text = _FORMULA.sub(" ", text)
         text = re.sub(r"<[^>]*>", " ", text)
-        protected, _markers = protect(text, secrets.token_hex(6))
-        protected = MARKER_PATTERN.sub(" ", protected)
-        return {word.casefold() for word in re.findall(r"[A-Za-z]{2,}", protected)}
+        text = MARKER_PATTERN.sub(" ", text)
+        return {word.casefold() for word in re.findall(r"[A-Za-z]{2,}", text)}
 
-    return sorted(prose_tokens(translated) - prose_tokens(source))
+    source_forms = {singular(word) for word in prose_tokens(source)}
+    return sorted(word for word in prose_tokens(translated) if singular(word) not in source_forms)
