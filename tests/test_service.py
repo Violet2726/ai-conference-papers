@@ -10242,6 +10242,23 @@ def test_partial_title_case_paper_title_cannot_be_left_untranslated(source, tran
     assert error.value.code == "MODEL_LANGUAGE_MISMATCH"
 
 
+def test_paper_title_checker_allows_a_retained_dataset_name_in_a_heading():
+    # Real CVPR 2026 heading: the only prose is "Results on"; the
+    # dataset identifier must stay in English, so the faithful
+    # translation was rejected as a copied suffix and the whole
+    # 11-page paper failed the coverage gate.
+    for source, translated in [
+        ("4.3. Results on ImageNet-LT", "4.3. ImageNet-LT上的结果"),
+        ("4.4. Results on Places-LT", "4.4. Places-LT 上的结果"),
+    ]:
+        assert not _paper_title_echoed(source, translated)
+        validate_paragraph(source, translated, layout_label="title", required=True)
+    # The unchanged heading is still an echo.
+    assert _paper_title_echoed(
+        "4.3. Results on ImageNet-LT", "4.3. Results on ImageNet-LT"
+    )
+
+
 def test_paper_title_checker_allows_a_retained_entity_in_a_translated_longer_title():
     source = "A New Approach Improves Retrieval from The New York Times"
     translated = "一种新方法改进检索，并与 The New York Times 相关。"

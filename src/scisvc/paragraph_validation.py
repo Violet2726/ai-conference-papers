@@ -26,6 +26,7 @@ from scisvc.text_shape import FUNCTION_WORDS, HEADING_WORDS, MARKER_PATTERN
 from scisvc.translation_quality import (
     _han_count,
     _has_han,
+    _is_identifier_word,
     _is_refusal,
     _looks_like_repeated_placeholder,
     _repeated_cjk_term_before_enumeration,
@@ -55,22 +56,35 @@ def _section_heading_span_echoed(source: str, translated: str) -> bool:
 
 
 def _paper_title_echoed(source: str, translated: str) -> bool:
-    def title_words(value: str) -> tuple[str, ...]:
-        text = plain_text(value)
+    def title_words(value: str) -> tuple[tuple[str, bool], ...]:
         # Keep identifiers such as SQuAD v1.1 intact rather than turning
         # their numeric suffix into a false two-word title fragment.
-        text = re.sub(
-            r"(?<![A-Za-z0-9])[A-Za-z0-9]+(?:[.-][A-Za-z0-9]+)*(?![A-Za-z0-9])",
-            lambda match: " " if any(char.isdigit() for char in match.group()) else match.group(),
-            text,
-        )
-        return tuple(word.casefold() for word in re.findall(r"[A-Za-z]+", text))
+        # Each word also carries whether it is an identifier (internal
+        # capital, acronym, short abbreviation): a retained dataset or
+        # method name in a translated heading ("4.3. ImageNet-LT上的结果")
+        # is faithful output, not copied prose, so identifier words do
+        # not count toward the copied-content evidence below.
+        words = []
+        for token in re.findall(
+            r"[A-Za-z0-9]+(?:[.-][A-Za-z0-9]+)*", plain_text(value)
+        ):
+            if any(char.isdigit() for char in token):
+                continue
+            for part in re.split(r"[.-]", token):
+                if part:
+                    words.append((part.casefold(), _is_identifier_word(part)))
+        return tuple(words)
 
-    source_words = title_words(source)
-    if len(source_words) < 2:
+    source_pairs = title_words(source)
+    if len(source_pairs) < 2:
         return False
-    output_words = title_words(translated)
-    source_content = [word for word in source_words if word not in FUNCTION_WORDS]
+    source_words = tuple(word for word, _identifier in source_pairs)
+    output_words = tuple(word for word, _identifier in title_words(translated))
+    source_content = [
+        word
+        for word, identifier in source_pairs
+        if word not in FUNCTION_WORDS and not identifier
+    ]
     display_words = re.findall(r"[A-Za-z]+", plain_text(source))
     retained_entity_suffix_length = 0
     for start, word in enumerate(display_words):
@@ -99,7 +113,11 @@ def _paper_title_echoed(source: str, translated: str) -> bool:
         return True
     for source_start in range(1, len(source_words)):
         suffix = source_words[source_start:]
-        content_suffix = [word for word in suffix if word not in FUNCTION_WORDS]
+        content_suffix = [
+            word
+            for word, identifier in source_pairs[source_start:]
+            if word not in FUNCTION_WORDS and not identifier
+        ]
         if len(content_suffix) < 2:
             continue
         # A terminal "The <proper name>" entity is allowed to remain in
