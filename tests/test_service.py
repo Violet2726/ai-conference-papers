@@ -6915,12 +6915,10 @@ def test_formal_bibliography_entries_stay_verifiable_but_body_citations_translat
     assert _should_translate(body)
 
 
-def test_author_list_fragments_and_title_year_references_are_retained():
-    # Extraction can split a bibliography entry mid-name, leaving a
-    # row of author names truncated at an edge. Names stay unchanged
-    # by policy, so demanding Han from such a row fails coverage for
-    # the whole document; the row is reference debris, withheld from
-    # the model like a whole entry.
+def test_author_shaped_fragments_require_structural_provenance():
+    # Without document-level bibliography provenance, author-shaped rows
+    # are ambiguous with title-cased concept lists and must be translated.
+    # Exact whole-line bibliography evidence is handled by the adapter.
     fragments = [
         "Jacob Devlin, Ming-Wei Chang, Kenton Lee, and K",
         "eet Singh, Julian Michael, Felix Hill, Ome",
