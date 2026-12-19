@@ -7,6 +7,18 @@ export function stemSearchWord(word) {
   return word;
 }
 
+// Indexing a shard tokenizes every title, abstract and topic; building a
+// {text, start, end} object per token only to keep the text measurably
+// slows that down, so the load path uses this strings-only form. It must
+// stay token-for-token identical to searchTokens(text).map(t => t.text):
+// same NFKC normalization, same boundaries, and lowercasing per token —
+// lowercasing the whole string first would change final-sigma handling
+// at token boundaries.
+export function tokenTexts(text) {
+  return (String(text || "").normalize("NFKC").match(/[\p{L}\p{M}\p{N}]+/gu) || [])
+    .map((token) => token.toLowerCase());
+}
+
 // NFKC and Unicode letter/number boundaries are shared by search and highlighting.
 export function searchTokens(text, withPositions = false) {
   const original = String(text || "");
@@ -474,8 +486,8 @@ const RELATED_STOPWORDS = new Set((
   "it its can than then if but so no yes"
 ).split(" "));
 export function relatedPapers(paper, records, limit = 8) {
-  const stemsOf = (text) => new Set(searchTokens(text || "")
-    .map((token) => stemSearchWord(token.text))
+  const stemsOf = (text) => new Set(tokenTexts(text || "")
+    .map((token) => stemSearchWord(token))
     .filter((stem) => !RELATED_STOPWORDS.has(stem)));
   const titleStems = stemsOf(paper.title);
   const authors = new Set(paper.authors || []);
@@ -562,7 +574,7 @@ export function createCorpus() {
     // remainder being genuine token namesakes (Ting Wei Li, LI WEI).
     // Clicking an author therefore lists that author's papers, and a typed
     // surname still works on its own.
-    const authorTokens = searchTokens(filters.author).map((token) => token.text);
+    const authorTokens = tokenTexts(filters.author);
     // "Unread only" is the reader's own state, passed in as the ids read
     // so far; the corpus itself knows nothing about reading. An exact
     // identifier lookup bypasses it — asking for that paper by ID, DOI or
@@ -760,8 +772,8 @@ export function createCorpus() {
       const paper = { id, venue, year, title, authors, abstract, track, topic, presentation, url, pdf_url, doi, openreview_id };
       // Keep author phrase boundaries while sharing one ordinary-term stem
       // set, so matching stays bounded by fields rather than author count.
-      const fields = SEARCH_FIELDS.map((field) => searchTokens(paper[field] || "").map((token) => token.text));
-      const authorTokens = authors.map((author) => searchTokens(author).map((token) => token.text));
+      const fields = SEARCH_FIELDS.map((field) => tokenTexts(paper[field] || ""));
+      const authorTokens = authors.map((author) => tokenTexts(author));
       const authorStems = new Set(authorTokens.flat().map(stemSearchWord));
       records.push({ key, paper, fields, stems: fields.map((field) => new Set(field.map(stemSearchWord))), authorTokens, authorStems, titleKey: titleSortKey(paper.title) });
     }
