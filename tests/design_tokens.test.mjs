@@ -191,7 +191,7 @@ const sizeTokens = {
   "card-title": "clamp(calc(1.08rem * var(--text-scale)), calc(1.65vw * var(--text-scale)), calc(1.29rem * var(--text-scale)))",
   "page-h1": "clamp(calc(1.65rem * var(--text-scale)), calc(3.45vw * var(--text-scale)), calc(2.45rem * var(--text-scale)))",
   "reader-h1": "clamp(calc(1.65rem * var(--text-scale)), calc(4vw * var(--text-scale)), calc(2.65rem * var(--text-scale)))",
-  "display": "clamp(calc(2.35rem * var(--text-scale)), calc(5vw * var(--text-scale)), calc(4rem * var(--text-scale)))",
+  "display": "clamp(calc(1.9rem * var(--text-scale)), calc(3.6vw * var(--text-scale)), calc(2.75rem * var(--text-scale)))",
 };
 for (const [token, value] of Object.entries(sizeTokens)) {
   check(`type ramp --${token} == ${value}`,
@@ -293,7 +293,7 @@ const smallScreen = css.indexOf("@media (max-width: 36rem)");
 const smallBlock = smallScreen === -1 ? null : extractBlock(css, smallScreen);
 check("small-screen --display override also scales with --text-scale",
   smallBlock !== null
-    && smallBlock.body.includes("--display: clamp(calc(2rem * var(--text-scale)), calc(8vw * var(--text-scale)), calc(2.7rem * var(--text-scale)))"));
+    && smallBlock.body.includes("--display: clamp(calc(1.75rem * var(--text-scale)), calc(6.5vw * var(--text-scale)), calc(2.2rem * var(--text-scale)))"));
 
 // --- rule 8: reader line-spacing preference scales the abstract only ------
 // Compact 1.5 / Standard 1.75 (the shipped :root value, no override rule)
