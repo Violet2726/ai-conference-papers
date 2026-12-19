@@ -482,6 +482,7 @@ def main() -> int:
                     "error": task.get("error"),
                     "usage": task.get("usage"),
                     "quality_status": task.get("quality_status"),
+                    "quality_review": task.get("quality_review"),
                     "pdf_validation_status": task.get("pdf_validation_status"),
                     "metrics": task.get("metrics"),
                     "quality_flags": task.get("quality_flags"),
