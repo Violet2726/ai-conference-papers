@@ -952,12 +952,19 @@ def check_compact_results_view(browser, url):
     expect(card.locator(".authors")).to_be_visible()
     expect(card.locator(".paper-abstract")).to_be_visible()
     card_height = card.evaluate("(row) => row.getBoundingClientRect().height")
+    # Loading rows must share the result surface in both density modes.
+    box = '(el) => { const s = getComputedStyle(el); return [s.paddingTop, s.paddingRight, s.paddingBottom, s.paddingLeft, s.borderTopWidth, s.borderRightWidth, s.borderBottomWidth, s.borderLeftWidth, s.borderRadius, s.backgroundColor, s.marginBottom]; }'
+    skeleton = page.locator('#search-skeleton .card').first
+    assert card.evaluate(box) == skeleton.evaluate(box)
+    assert card.evaluate(box)[8] != '0px'
 
     page.locator("#results-view-btn").click()
     expect(page.locator("#results-view-btn")).to_have_attribute("aria-pressed", "true")
     expect(card.locator(".authors")).to_be_hidden()
     expect(card.locator(".paper-abstract")).to_be_hidden()
     assert card.evaluate("(row) => row.getBoundingClientRect().height") < card_height
+    assert card.evaluate(box) == skeleton.evaluate(box)
+    assert card.evaluate(box)[8] == '0px'
     assert page.evaluate("() => localStorage.getItem('acp-results-view-v1')") == "compact"
 
     # E still previews the abstract in place; Left/Right skips the hidden

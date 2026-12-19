@@ -535,14 +535,15 @@ summary::-webkit-details-marker { display: none; }
 .skeleton-actions span:last-child { width: 13rem; }
 
 .paper-list { min-width: 0; }
-.card { padding: var(--s5) 0 var(--s3); border-bottom: 1px solid var(--line); }
-.card:first-child { border-top: 1px solid var(--line); }
+/* Result surfaces share their geometry with the loading skeleton. */
+.card { margin-block-end: var(--s3); padding: var(--s5); border: 1px solid var(--line); border-radius: var(--r); background: var(--content); }
+.card:focus-within { border-color: var(--control); }
 .paper-title { font-size: var(--card-title); letter-spacing: -.018em; line-height: var(--leading-title); scroll-margin-block-start: calc(var(--header-height) + var(--s4)); }
 .paper-title a { display: inline; color: var(--text); text-decoration: none; overflow-wrap: anywhere; }
 .paper-title a:hover { color: var(--accent); text-decoration: underline; }
 .card:focus-within .paper-title a:focus-visible { color: var(--accent); }
 .paper-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1) var(--s3); color: var(--muted); font-size: var(--sm); margin-top: var(--s2); overflow-wrap: anywhere; }
-.venue-tag { font-weight: 700; color: var(--secondary); font-variant-numeric: tabular-nums; }
+.venue-tag { padding-inline: .45em; border-radius: var(--r-xs); background: var(--field); font-weight: 700; color: var(--secondary); font-variant-numeric: tabular-nums; }
 /* Read papers recede while scanning: the title takes the muted rung
    (like a visited link) and the meta line names the state, so the mark
    does not rely on color alone. Hover/focus still accent. */
@@ -581,7 +582,8 @@ summary::-webkit-details-marker { display: none; }
    back in place; authors are in the reader). The preference is the
    toolbar toggle, persisted and applied before first paint like the
    other appearance choices; it covers both paper lists. */
-[data-results-view="compact"] .paper-list .card { padding: var(--s3) 0 var(--s2); }
+[data-results-view="compact"] :is(.paper-list, .search-skeleton) .card { margin: 0; padding: var(--s3) 0 var(--s2); border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: transparent; }
+[data-results-view="compact"] :is(.paper-list, .search-skeleton) .card:first-child { border-top: 1px solid var(--line); }
 [data-results-view="compact"] .paper-list .paper-title { font-size: var(--md); }
 [data-results-view="compact"] .paper-list :is(.authors, .paper-abstract:not(.expanded)) { display: none; }
 [data-results-view="compact"] .paper-list .paper-meta { margin-top: var(--s1); }
