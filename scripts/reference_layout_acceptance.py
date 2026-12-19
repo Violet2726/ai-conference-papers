@@ -19,9 +19,10 @@ from babeldoc.format.pdf.translation_config import TranslationConfig
 from babeldoc.translator.translator import BaseTranslator, OpenAITranslator
 from babeldoc.utils.atomic_integer import AtomicInteger
 
-from scisvc.babeldoc_adapter import ACADEMIC_TRANSLATION_PROMPT, _layout_label, _paragraph_input
+from scisvc.babeldoc_adapter import ACADEMIC_TRANSLATION_PROMPT
 from scisvc.catalog import PaperCatalog
 from scisvc.config import Settings
+from scisvc.content_classification import layout_label, paragraph_input
 
 REFERENCE_PATH = (
     Path(__file__).resolve().parents[1]
@@ -78,7 +79,7 @@ class FixedReferenceTranslator(OpenAITranslator):
             return None
         if "Return ONLY a valid JSON array." in text and "Input Text:" in text:
             return "[]"
-        parsed = _paragraph_input(text)
+        parsed = paragraph_input(text)
         if parsed is None:
             delimiter = "Now translate the following text:"
             position = text.find(delimiter)
@@ -92,7 +93,7 @@ class FixedReferenceTranslator(OpenAITranslator):
             translated.append(
                 {
                     "id": row["id"],
-                    "output": self._translate(row["input"], _layout_label(row)),
+                    "output": self._translate(row["input"], layout_label(row)),
                 }
             )
         return json.dumps(translated, ensure_ascii=False)

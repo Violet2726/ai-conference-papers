@@ -8,9 +8,8 @@ from scisvc.babeldoc_adapter import (
     BoundedOpenAITranslator,
     TextBoxLayoutModel,
     _document_labels,
-    _paragraph_input,
 )
-from scisvc.content_classification import classify_row
+from scisvc.content_classification import classify_row, paragraph_input
 from scisvc.models import ProviderInput
 from scisvc.providers import RequestBudget
 
@@ -93,9 +92,9 @@ def test_document_reference_lines_route_only_exact_unique_provenance(monkeypatch
     sent_rows = []
 
     def completion(messages, *, json_mode=False):
-        paragraph_input = _paragraph_input(messages[-1]["content"])
-        assert paragraph_input is not None
-        rows = paragraph_input[1]
+        parsed_input = paragraph_input(messages[-1]["content"])
+        assert parsed_input is not None
+        rows = parsed_input[1]
         sent_rows.extend(row["input"] for row in rows)
         return json.dumps(
             [
@@ -184,9 +183,9 @@ def test_duplicate_body_and_bibliography_rows_fail_open_to_translation(monkeypat
     sent_rows = []
 
     def completion(messages, *, json_mode=False):
-        paragraph_input = _paragraph_input(messages[-1]["content"])
-        assert paragraph_input is not None
-        rows = paragraph_input[1]
+        parsed_input = paragraph_input(messages[-1]["content"])
+        assert parsed_input is not None
+        rows = parsed_input[1]
         sent_rows.extend(row["input"] for row in rows)
         return json.dumps(
             [{"id": row["id"], "output": "我们评估了未见条件下的贝叶斯推断。"} for row in rows],

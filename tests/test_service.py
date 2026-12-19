@@ -38,10 +38,7 @@ from scisvc.babeldoc_adapter import (
     _document_labels,
     _drop_literal_marker_duplicates,
     _duplicated_literals,
-    _paragraph_input,
-    _preserve_document_label,
     _render_dotted_leaders,
-    _title_fragment_context,
 )
 from scisvc.catalog import PaperCatalog
 from scisvc.cli import _engine_smoke
@@ -59,6 +56,9 @@ from scisvc.content_classification import (
     is_author_line,
     is_code_fragment,
     is_uppercase_heading,
+    paragraph_input,
+    preserve_document_label,
+    title_fragment_context,
 )
 from scisvc.database import Database
 from scisvc.errors import ServiceError
@@ -761,7 +761,7 @@ def test_standalone_section_title_is_an_ordinary_batch_row():
     # (31 of 146 requests on the BERT full-paper run); the coverage
     # gate still requires it via _should_translate.
     source = "C. Martingale Posteriors: A Review"
-    contexts, required_ids = _title_fragment_context(
+    contexts, required_ids = title_fragment_context(
         [{"id": 3, "input": source, "layout_label": "title"}]
     )
 
@@ -2729,7 +2729,7 @@ def test_author_name_mislabeled_as_title_has_retention_evidence():
         "plain text",
     )
     assert not _preserve_source_content("Llion Jones{v1}", "title")
-    contexts, required_ids = _title_fragment_context(
+    contexts, required_ids = title_fragment_context(
         [{"id": 1, "input": "Llion Jones∗", "layout_label": "title"}]
     )
     assert contexts == []
@@ -2739,7 +2739,7 @@ def test_author_name_mislabeled_as_title_has_retention_evidence():
     # heading, not an author row (GPT-3 table of contents, real rows):
     # it is required prose for the gate and an ordinary batch row.
     heading = "<style id='1'>7 Related Work </style><style id='3'>39</style>"
-    contexts, required_ids = _title_fragment_context(
+    contexts, required_ids = title_fragment_context(
         [{"id": 7, "input": heading, "layout_label": "title"}]
     )
     assert contexts == []
@@ -5490,7 +5490,7 @@ def test_batched_translation_reorders_protected_values_without_repair(monkeypatc
     def completion(messages, *, json_mode=False):
         calls.append(json_mode)
         assert json_mode is False
-        rows = _paragraph_input(messages[-1]["content"])[1]
+        rows = paragraph_input(messages[-1]["content"])[1]
         markers = re.findall(r"⟪SVC[^⟫]+⟫", rows[0]["input"])
         assert len(markers) == 2
         return json.dumps(
@@ -5533,7 +5533,7 @@ def test_marker_contract_reaches_batch_and_repair_prompts(monkeypatch):
                 {"translation": f"该方法在 {markers[1]} 年达到 {markers[0]}。"},
                 ensure_ascii=False,
             )
-        rows = _paragraph_input(messages[-1]["content"])[1]
+        rows = paragraph_input(messages[-1]["content"])[1]
         markers = re.findall(r"⟪SVC[^⟫]+⟫", rows[0]["input"])
         return json.dumps(
             [{"id": 0, "output": f"该方法在 {markers[1]} 年达到 {markers[0]}。"}],
@@ -5722,7 +5722,7 @@ def test_batched_formula_placeholders_keep_short_fallback_prose_translatable(mon
 
     def completion(messages, *, json_mode=False):
         assert json_mode is False
-        rows = _paragraph_input(messages[-1]["content"])[1]
+        rows = paragraph_input(messages[-1]["content"])[1]
         assert len(rows) == 1
         protected = rows[0]["input"]
         assert re.search(r"⟪SVC[a-z]{12}⟫", protected)
@@ -5814,7 +5814,7 @@ def test_formula_markers_in_theorem_prose_trigger_repair_after_echo(monkeypatch)
                 .replace("with probability one.", "以概率一成立。")
             )
             return json.dumps({"translation": translated}, ensure_ascii=False)
-        row = _paragraph_input(messages[-1]["content"])[1][0]
+        row = paragraph_input(messages[-1]["content"])[1][0]
         calls.append(row["input"])
         return json.dumps([{"id": row["id"], "output": row["input"]}], ensure_ascii=False)
 
@@ -5910,7 +5910,7 @@ def test_structured_json_is_parsed_before_quoted_latex_and_rich_text_restore(mon
     def completion(messages, *, json_mode=False):
         calls.append((json_mode, messages))
         content = messages[-1]["content"]
-        _prefix, rows, _space = _paragraph_input(content)
+        _prefix, rows, _space = paragraph_input(content)
         tokens = re.findall(r"⟪SVC(?:[0-9a-f]+-\d{4}|[a-z]{12})⟫", rows[0]["input"])
         assert len(tokens) >= 3
         return json.dumps(
@@ -5969,7 +5969,7 @@ def test_structured_placeholders_moved_between_rows_are_repaired_in_place(monkey
             return json.dumps(
                 {"translation": f"{prefix} {' '.join(markers)}{suffix}"}, ensure_ascii=False
             )
-        _prefix, rows, _space = _paragraph_input(messages[-1]["content"])
+        _prefix, rows, _space = paragraph_input(messages[-1]["content"])
         first = re.findall(r"⟪SVC(?:[0-9a-f]+-\d{4}|[a-z]{12})⟫", rows[0]["input"])
         second = re.findall(r"⟪SVC(?:[0-9a-f]+-\d{4}|[a-z]{12})⟫", rows[1]["input"])
         return json.dumps(
@@ -6004,7 +6004,7 @@ def test_incomplete_paragraph_uses_one_targeted_repair(monkeypatch):
             return json.dumps(
                 {"translation": "我们研究不确定性，结果不能证明因果效应。"}, ensure_ascii=False
             )
-        rows = _paragraph_input(messages[-1]["content"])[1]
+        rows = paragraph_input(messages[-1]["content"])[1]
         return json.dumps([{"id": rows[0]["id"], "output": source}])
 
     translator = _translator_with_completion(monkeypatch, completion)
@@ -6028,7 +6028,7 @@ def test_empty_batch_paragraph_is_repaired_from_the_complete_source(monkeypatch)
 
     def completion(messages, *, json_mode=False):
         if not json_mode:
-            rows = _paragraph_input(messages[-1]["content"])[1]
+            rows = paragraph_input(messages[-1]["content"])[1]
             return json.dumps([{"id": rows[0]["id"], "output": ""}], ensure_ascii=False)
         repair_prompt = messages[0]["content"]
         repairs.append(repair_prompt)
@@ -6063,7 +6063,7 @@ def test_failed_paragraph_repair_falls_back_to_sentence_decomposition(monkeypatc
 
     def completion(messages, *, json_mode=False):
         if not json_mode:
-            rows = _paragraph_input(messages[-1]["content"])[1]
+            rows = paragraph_input(messages[-1]["content"])[1]
             return json.dumps([{"id": rows[0]["id"], "output": ""}], ensure_ascii=False)
         if "only the part in protected_source" not in messages[0]["content"]:
             return json.dumps({"translation": ""}, ensure_ascii=False)
@@ -6113,7 +6113,7 @@ def test_dense_list_paragraph_decomposes_by_clause_not_sentence(monkeypatch):
 
     def completion(messages, *, json_mode=False):
         if not json_mode:
-            rows = _paragraph_input(messages[-1]["content"])[1]
+            rows = paragraph_input(messages[-1]["content"])[1]
             return json.dumps([{"id": rows[0]["id"], "output": ""}], ensure_ascii=False)
         if "only the part in protected_source" not in messages[0]["content"]:
             return json.dumps({"translation": ""}, ensure_ascii=False)
@@ -6159,7 +6159,7 @@ def test_glued_marker_spacing_is_restored_from_source_layout(monkeypatch):
 
     def completion(messages, *, json_mode=False):
         assert not json_mode
-        rows = _paragraph_input(messages[-1]["content"])[1]
+        rows = paragraph_input(messages[-1]["content"])[1]
         markers = re.findall(r"⟪SVC[^⟫]+⟫", rows[0]["input"])
         return json.dumps(
             [
@@ -6188,7 +6188,7 @@ def test_paragraph_repair_missing_marker_uses_marker_repair(monkeypatch):
 
     def completion(messages, *, json_mode=False):
         if not json_mode:
-            rows = _paragraph_input(messages[-1]["content"])[1]
+            rows = paragraph_input(messages[-1]["content"])[1]
             return json.dumps([{"id": rows[0]["id"], "output": ""}], ensure_ascii=False)
         if "Repair protected markers only" in messages[0]["content"]:
             request = json.loads(messages[-1]["content"])
@@ -6222,7 +6222,7 @@ def test_single_sentence_repair_failure_still_fails_closed(monkeypatch):
 
     def completion(messages, *, json_mode=False):
         if not json_mode:
-            rows = _paragraph_input(messages[-1]["content"])[1]
+            rows = paragraph_input(messages[-1]["content"])[1]
             return json.dumps([{"id": rows[0]["id"], "output": ""}], ensure_ascii=False)
         if "only the part in protected_source" in messages[0]["content"]:
             sentence_calls.append(messages)
@@ -6804,7 +6804,7 @@ def test_bibliographic_rows_reach_the_model_and_may_stay_unchanged(monkeypatch):
     observed = {}
 
     def completion(messages, *, json_mode=False):
-        _prefix, rows, _space = _paragraph_input(messages[-1]["content"])
+        _prefix, rows, _space = paragraph_input(messages[-1]["content"])
         observed["rows"] = rows
         year_marker = re.search(r"⟪SVC[^⟫]+⟫", rows[1]["input"]).group()
         outputs = {
@@ -7180,7 +7180,7 @@ def test_batch_bibliography_rows_are_retained_not_sent(monkeypatch):
     outputs = {0: "我们提出一种方法。", 1: "参考文献", 3: "A 附录", 4: "我们报告进一步结果。"}
 
     def completion(messages, *, json_mode=False):
-        sent_rows = _paragraph_input(messages[-1]["content"])[1]
+        sent_rows = paragraph_input(messages[-1]["content"])[1]
         sent.append([row["id"] for row in sent_rows])
         return json.dumps(
             [{"id": row["id"], "output": outputs[row["id"]]} for row in sent_rows],
@@ -7394,7 +7394,7 @@ def test_duplicate_and_repeated_rows_cost_one_model_row(monkeypatch):
     sent = []
 
     def completion(messages, *, json_mode=False):
-        sent_rows = _paragraph_input(messages[-1]["content"])[1]
+        sent_rows = paragraph_input(messages[-1]["content"])[1]
         sent.append([row["id"] for row in sent_rows])
         outputs = {0: "我们研究贝叶斯模型。", 2: "该方法提高了准确率。"}
         return json.dumps(
@@ -7581,8 +7581,8 @@ def test_title_repeated_as_running_head_is_not_preserved_by_text_alone():
             document.new_page().insert_text((72, 28), title)
         labels = _document_labels(document)
         assert title.lower() not in labels
-        assert not _preserve_document_label(title, "title", labels)
-        assert not _preserve_document_label(title, "plain text", labels)
+        assert not preserve_document_label(title, "title", labels)
+        assert not preserve_document_label(title, "plain text", labels)
 
 
 def test_repeated_running_header_without_body_copy_is_preserved():
@@ -7594,7 +7594,7 @@ def test_repeated_running_header_without_body_copy_is_preserved():
             page.insert_text((72, 120), "We study Bayesian models.")
         labels = _document_labels(document)
     assert header.lower() in labels
-    assert _preserve_document_label(header, "plain text", labels)
+    assert preserve_document_label(header, "plain text", labels)
 
 
 def test_author_row_mislabeled_as_title_is_still_preserved():
@@ -7604,7 +7604,7 @@ def test_author_row_mislabeled_as_title_is_still_preserved():
         labels = _document_labels(document)
 
     assert author.lower() in labels
-    assert _preserve_document_label(f"<style id='1'>{author}</style>{{v1}}", "title", labels)
+    assert preserve_document_label(f"<style id='1'>{author}</style>{{v1}}", "title", labels)
 
 
 def test_title_labeled_author_does_not_fail_translation_coverage(tmp_path):
@@ -7706,7 +7706,7 @@ def test_document_labels_are_preserved_and_excluded_from_translation_coverage(
     def completion(messages, *, json_mode=False):
         nonlocal completion_calls
         completion_calls += 1
-        rows = _paragraph_input(messages[-1]["content"])[1]
+        rows = paragraph_input(messages[-1]["content"])[1]
         observed_rows.extend(rows)
         return json.dumps([{"id": 1, "output": "我们研究贝叶斯模型。"}], ensure_ascii=False)
 
@@ -7797,7 +7797,7 @@ def test_split_title_is_translated_as_a_unit_and_distributed_by_fragment(monkeyp
                 ensure_ascii=False,
             )
         calls.append("paragraphs")
-        rows = _paragraph_input(messages[-1]["content"])[1]
+        rows = paragraph_input(messages[-1]["content"])[1]
         assert [row["id"] for row in rows] == [2]
         return json.dumps([{"id": 2, "output": "我们将模型与基线进行比较。"}], ensure_ascii=False)
 
@@ -7907,7 +7907,7 @@ def test_layout_labels_do_not_suppress_readable_prose_translation(monkeypatch, l
     observed = {}
 
     def completion(messages, *, json_mode=False):
-        rows = _paragraph_input(messages[-1]["content"])[1]
+        rows = paragraph_input(messages[-1]["content"])[1]
         observed["row"] = rows[0]
         return json.dumps(
             [{"id": rows[0]["id"], "output": "我们评估该情境下的预测不确定性。"}],
@@ -10357,7 +10357,7 @@ def test_formula_placeholder_keeps_definition_prose_translatable(monkeypatch):
     observed = {}
 
     def completion(messages, *, json_mode=False):
-        rows = _paragraph_input(messages[-1]["content"])[1]
+        rows = paragraph_input(messages[-1]["content"])[1]
         markers = re.findall(r"⟪SVC[^⟫]+⟫", rows[0]["input"])
         observed["markers"] = markers
         return json.dumps([{"id": 0, "output": f"预测准确率为{markers[0]}。"}], ensure_ascii=False)

@@ -26,7 +26,13 @@ from scisvc.content_classification import (
     is_bibliography_heading,
     is_section_heading_row,
     keyword_row_key,
+    layout_label,
+    normalize_text,
+    paragraph_input,
     plain_text,
+    preserve_document_label,
+    terminal_formula_prose_source,
+    title_fragment_context,
 )
 from scisvc.errors import ServiceError
 from scisvc.glossary import (
@@ -34,7 +40,6 @@ from scisvc.glossary import (
     _supported_glossary_terms,
     _term_extraction_source,
     _term_occurs,
-    normalize_term_text,
 )
 from scisvc.models import ProviderInput
 from scisvc.paragraph_validation import validate_paragraph
@@ -117,39 +122,6 @@ def _json_value(text: str) -> object:
         ) from None
 
 
-def _paragraph_input(prompt: str) -> tuple[str, list[dict], str] | None:
-    """Read BabelDOC's trailing paragraph array by schema, not its prose instructions."""
-    positions = []
-    cursor = 0
-    while (position := prompt.find(_INPUT_ROWS_DELIMITER, cursor)) >= 0:
-        positions.append(position)
-        cursor = position + len(_INPUT_ROWS_DELIMITER)
-    for position in reversed(positions):
-        suffix = prompt[position + len(_INPUT_ROWS_DELIMITER) :]
-        candidate = suffix.lstrip()
-        leading = len(suffix) - len(candidate)
-        try:
-            rows, consumed = json.JSONDecoder().raw_decode(candidate)
-        except json.JSONDecodeError:
-            continue
-        if candidate[consumed:].strip() or not isinstance(rows, list) or not rows:
-            continue
-        ids = []
-        for row in rows:
-            if (
-                not isinstance(row, dict)
-                or type(row.get("id")) is not int
-                or row["id"] < 0
-                or not isinstance(row.get("input"), str)
-            ):
-                break
-            ids.append(row["id"])
-        else:
-            if len(ids) == len(set(ids)):
-                return prompt[:position], rows, suffix[:leading]
-    return None
-
-
 def _split_babeldoc_prompt(prompt: str) -> tuple[str, str] | None:
     """Separate BabelDOC 0.8.1's role block from its paper-data/user payload."""
     value = prompt.lstrip()
@@ -178,25 +150,6 @@ def _system_with_paper_boundary(system: str, *, markers: bool = False) -> str:
     if markers:
         parts.append(_MARKER_CONTRACT)
     return "\n\n".join(parts)
-
-
-def _layout_label(row: dict) -> str:
-    value = row.get("layout_label")
-    return value.strip().casefold() if isinstance(value, str) else ""
-
-
-def _terminal_formula_prose_source(source: str) -> str | None:
-    """Return prose before BabelDOC's terminal formula block, if it has one."""
-    markers = list(_FORMULA_PLACEHOLDER.finditer(source))
-    if not markers:
-        return None
-    suffix = source[markers[-1].end() :]
-    suffix = re.sub(r"<[^>]*>", " ", _FORMULA_PLACEHOLDER.sub(" ", suffix))
-    if re.search(r"[A-Za-z]{2,}", suffix):
-        return None
-    prefix = source[: markers[0].start()]
-    prefix = re.sub(r"<[^>]*>", " ", _FORMULA_PLACEHOLDER.sub(" ", prefix))
-    return prefix if re.search(r"[A-Za-z]{2,}", prefix) else None
 
 
 def _complete_terminal_math_quantifier(source: str, translated: str) -> str:
@@ -616,21 +569,12 @@ def _fill_contents_entries(source: str, translated: str) -> str:
     return "".join(rebuilt)
 
 
-def _preserve_document_label(text: str, layout_label: str, labels: set[str]) -> bool:
-    plain = plain_text(text)
-    normalized = normalize_term_text(plain)
-    if layout_label == "title":
-        author_name = re.sub(r"[0-9¹²³⁴⁵⁶⁷⁸⁹∗*†‡§¶]+$", "", normalized).strip()
-        return author_name in labels and is_author_line(text, allow_single=True)
-    return normalized in labels
-
-
 def _translated_fixed_label(text: str) -> str | None:
     translations = {
         "abstract": "摘要",
         "keywords": "关键词",
     }
-    return translations.get(normalize_term_text(plain_text(text)))
+    return translations.get(normalize_text(plain_text(text)))
 
 
 def _document_labels(document) -> set[str]:
@@ -655,8 +599,8 @@ def _document_labels(document) -> set[str]:
                     and not classify_row(name, "plain text").should_translate
                     and classify_row(affiliation, "plain text").evidence == "affiliation"
                 ):
-                    authors.add(normalize_term_text(name))
-            key = normalize_term_text(text)
+                    authors.add(normalize_text(name))
+            key = normalize_text(text)
             if len(key) < 8 or len(key) > 160 or not has_readable_prose(text):
                 continue
             if block[3] <= height * 0.08 or block[1] >= height * 0.92:
@@ -772,51 +716,6 @@ def _bibliography_spans(document) -> list[tuple[int, int | None]]:
     full-matches the heading, while the heading line does.
     """
     return bibliography_spans(_document_text_lines(document))
-
-
-def _title_fragment_context(rows: list[dict]) -> tuple[list[dict], set[int]]:
-    """Contexts for titles BabelDOC split across two visual rows.
-
-    Only a split title needs unit translation: its fragments must be
-    translated together and the result distributed back across the
-    layout. A single title-labelled row (the paper title, a section
-    heading) is an ordinary batch row -- it shares the paragraph
-    request with its neighbouring prose, which also gives it the
-    context and glossary terms the isolated request lacked. Sending
-    every heading as its own title/abstract-shaped request cost 31 of
-    146 requests on the BERT full-paper run, and its field-level Han
-    heuristic rejected faithful concise headings ("5 Ablation Studies"
-    -> "5 消融研究") that the title-label paragraph rule accepts, so
-    failures fell back to the paragraph path anyway. The coverage gate
-    is unchanged: ``_should_translate`` requires title-labelled rows
-    independently of this routing.
-    """
-    contexts = []
-    required_ids: set[int] = set()
-    for prefix_row, title_row in zip(rows, rows[1:], strict=False):
-        if _layout_label(prefix_row) != "fallback_line" or _layout_label(title_row) != "title":
-            continue
-        prefix = prefix_row["input"]
-        continuation = title_row["input"]
-        if _ENGINE_LAYOUT_PLACEHOLDER.search(prefix) or _ENGINE_LAYOUT_PLACEHOLDER.search(
-            continuation
-        ):
-            continue
-        if re.search(r"\s$", prefix) or not re.match(r"[a-z]", continuation):
-            continue
-        if not re.search(r"[A-Za-z]{2,}$", prefix):
-            continue
-        _, markers = protect(prefix + continuation, secrets.token_hex(8))
-        if markers:
-            continue
-        contexts.append(
-            {
-                "ids_in_reading_order": [prefix_row["id"], title_row["id"]],
-                "source_title": prefix + continuation,
-            }
-        )
-        required_ids.update((prefix_row["id"], title_row["id"]))
-    return contexts, required_ids
 
 
 def _title_fragment_cache_key(text: str) -> str:
@@ -1151,7 +1050,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
             return None
         if re.search(r"[.!?]\s*$", previous_text):
             return None
-        if not classify_row(previous, _layout_label(source_rows[row_index - 1])).should_translate:
+        if not classify_row(previous, layout_label(source_rows[row_index - 1])).should_translate:
             return None
         return previous_text
 
@@ -1258,7 +1157,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
         fixed_label = _translated_fixed_label(text)
         if fixed_label is not None:
             return fixed_label
-        if _preserve_document_label(text, label, self.document_labels):
+        if preserve_document_label(text, label, self.document_labels):
             return text
         if self._is_document_bibliography_row(text, label):
             return text
@@ -1306,7 +1205,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
         *,
         layout_label: str = "",
     ) -> str:
-        minimum_han_source = _terminal_formula_prose_source(source)
+        minimum_han_source = terminal_formula_prose_source(source)
         classification = classify_row(source, layout_label)
         evidence = classification.evidence
         required = classification.should_translate
@@ -2036,25 +1935,22 @@ class BoundedOpenAITranslator(OpenAITranslator):
             self._title_fragment_cache[_title_fragment_cache_key(source)] = translated
         return title_parts
 
-    def _title_fragment_context(self, rows: list[dict]) -> tuple[list[dict], set[int]]:
-        return _title_fragment_context(rows)
-
     def do_llm_translate(self, text, rate_limit_params=None):
         if text is None:
             return None
         params = rate_limit_params or {}
         json_request = bool(params.get("request_json_mode"))
-        paragraph_input = _paragraph_input(text) if json_request else None
+        parsed_input = paragraph_input(text) if json_request else None
 
-        if paragraph_input is not None:
-            prefix, source_rows, leading_space = paragraph_input
+        if parsed_input is not None:
+            prefix, source_rows, leading_space = parsed_input
             prompt_parts = _split_babeldoc_prompt(prefix)
             if prompt_parts is None:
                 raise ServiceError(
                     "MODEL_OUTPUT_INVALID", "BabelDOC sent an unknown paragraph prompt.", 422
                 )
             system_prompt, user_prefix = prompt_parts
-            title_contexts, title_fragment_ids = self._title_fragment_context(source_rows)
+            title_contexts, title_fragment_ids = title_fragment_context(source_rows)
             source_rows_by_id = {row["id"]: row for row in source_rows}
             model_rows: list[dict] = []
             marker_maps: dict[int, dict[str, str]] = {}
@@ -2083,7 +1979,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
             # selection lying entirely inside the bibliography
             # carries initial_inside from the worker instead.
             batch_region = bibliography_region(
-                [(row["input"], _layout_label(row)) for row in source_rows],
+                [(row["input"], layout_label(row)) for row in source_rows],
                 initial_inside=self.bibliography_only_selection,
             )
             region_row_ids = {
@@ -2092,7 +1988,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
             for row_index, source_row in enumerate(source_rows):
                 row_id = source_row["id"]
                 source = source_row["input"]
-                label = _layout_label(source_row)
+                label = layout_label(source_row)
                 if self._is_keyword_row(source):
                     label = KEYWORD_LIST_LABEL
                     source_row["layout_label"] = label
@@ -2108,7 +2004,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
                 if self._is_document_bibliography_row(source, label):
                     preserved_rows.add(row_id)
                     continue
-                if _preserve_document_label(source, label, self.document_labels):
+                if preserve_document_label(source, label, self.document_labels):
                     preserved_rows.add(row_id)
                     continue
                 if row_id in region_row_ids:
@@ -2187,7 +2083,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
                         "content": _system_with_paper_boundary(system_prompt, markers=True)
                         + (
                             _KEYWORD_LIST_GUIDANCE
-                            if any(_layout_label(row) == KEYWORD_LIST_LABEL for row in model_rows)
+                            if any(layout_label(row) == KEYWORD_LIST_LABEL for row in model_rows)
                             else ""
                         )
                         + self._glossary_instruction("\n".join(row["input"] for row in model_rows)),
@@ -2225,7 +2121,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
                     row_id = model_row["id"]
                     source_row = source_rows_by_id[row_id]
                     source = source_row["input"]
-                    label = _layout_label(source_row)
+                    label = layout_label(source_row)
                     try:
                         if row_id in inline_comment_row_ids:
                             _code, _delimiter, _leading_space, comment, _trailing_space = (

@@ -9,13 +9,13 @@ adapter owns when terms are requested and injected.
 """
 
 import re
-import unicodedata
 
 from scisvc.content_classification import (
     _is_legal_notice,
     is_affiliation_line,
     is_author_line,
     is_code_fragment,
+    normalize_text,
 )
 from scisvc.translation_quality import (
     MARKER_PATTERN,
@@ -38,10 +38,6 @@ def _term_extraction_source(user_prompt: str) -> str:
             return content[: closing.start()].strip()
     ending = re.search(r"(?im)^\s*(?:Return JSON|Output Format)\b", remainder)
     return remainder[: ending.start()].strip() if ending else remainder.strip()
-
-
-def normalize_term_text(value: str) -> str:
-    return re.sub(r"\s+", " ", unicodedata.normalize("NFKC", value)).strip().casefold()
 
 
 _HAN = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]")
@@ -68,8 +64,8 @@ def _canonical_rendering(tgt: str, *, keep_slash: bool = False) -> str:
 
 
 def _term_occurs(source: str, term: str) -> bool:
-    normalized_source = normalize_term_text(source)
-    normalized_term = normalize_term_text(term)
+    normalized_source = normalize_text(source)
+    normalized_term = normalize_text(term)
     if _HAN.search(normalized_term):
         # Chinese typesetting drops or inserts spaces around Latin
         # fragments freely ("RoBERTa 模型" vs "RoBERTa模型"), and a
@@ -77,7 +73,7 @@ def _term_occurs(source: str, term: str) -> bool:
         # difference is a terminology inconsistency, so neither may
         # count as a miss. The Han characters themselves must match
         # exactly -- a synonym still counts as not rendered.
-        core = normalize_term_text(_canonical_rendering(term))
+        core = normalize_text(_canonical_rendering(term))
         compact_source = re.sub(r"\s+", "", normalized_source)
         compact_core = re.sub(r"\s+", "", core)
         return bool(compact_core) and compact_core in compact_source
@@ -109,7 +105,7 @@ def _supported_glossary_terms(
         tgt = _canonical_rendering(
             re.sub(r"\s+", " ", candidate["tgt"]).strip(), keep_slash="/" in src
         )
-        key = normalize_term_text(src)
+        key = normalize_text(src)
         if (
             not key
             or len(src) > 160
@@ -139,9 +135,7 @@ def _supported_glossary_terms(
         ):
             continue
         previous = accepted.get(key)
-        if previous is not None and normalize_term_text(previous["tgt"]) != normalize_term_text(
-            tgt
-        ):
+        if previous is not None and normalize_text(previous["tgt"]) != normalize_text(tgt):
             conflicts.add(key)
             continue
         accepted.setdefault(key, {"src": src, "tgt": tgt})

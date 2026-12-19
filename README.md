@@ -53,7 +53,7 @@ CORS 默认只允许线上站（`https://ai-conference-papers-web.vercel.app`）
 | `jobs.py` | 任务、资源准入、存储与清理 |
 | `worker.py` | 子进程预检、进度与取消 |
 | `babeldoc_adapter.py` | 对接固定版本的提示词和段落接口，执行翻译 |
-| `content_classification.py` | 根据文档结构判定原文保留依据、模型路由、翻译需求和参考文献区域 |
+| `content_classification.py` | 引擎行协议解析；根据文档结构判定原文保留依据、模型路由、翻译需求和参考文献区域 |
 | `paragraph_validation.py` | 执行与验收共用的段落校验 |
 | `output_inspection.py` | 检查引擎跟踪记录、成品英文残留、可搜索文本层和嵌入字体 |
 | `glossary.py` | 筛选术语并测量使用一致性 |

@@ -20,13 +20,6 @@ from collections import Counter
 from collections.abc import Iterable
 from pathlib import Path
 
-from scisvc.babeldoc_adapter import (
-    _layout_label,
-    _paragraph_input,
-    _preserve_document_label,
-    _terminal_formula_prose_source,
-    _title_fragment_context,
-)
 from scisvc.content_classification import (
     KEYWORD_LIST_LABEL,
     _is_pseudocode_block,
@@ -38,10 +31,15 @@ from scisvc.content_classification import (
     is_bibliography_heading,
     is_section_heading_row,
     keyword_row_key,
+    layout_label,
+    normalize_text,
+    paragraph_input,
     plain_text,
+    preserve_document_label,
+    terminal_formula_prose_source,
+    title_fragment_context,
 )
 from scisvc.errors import ServiceError
-from scisvc.glossary import normalize_term_text
 from scisvc.paragraph_validation import validate_paragraph
 from scisvc.translation_quality import (
     _FUNCTION_WORDS,
@@ -107,15 +105,15 @@ def _tracking_layout(paragraph: dict, trackers: list[dict]) -> tuple[str, bool]:
         prompt = tracker.get("input")
         if not isinstance(prompt, str):
             continue
-        input_rows = _paragraph_input(prompt)
+        input_rows = paragraph_input(prompt)
         if input_rows is None:
             continue
         _prefix, rows, _space = input_rows
         if position >= len(rows):
             continue
-        _contexts, forced_ids = _title_fragment_context(rows)
+        _contexts, forced_ids = title_fragment_context(rows)
         row = rows[position]
-        return _layout_label(row), row.get("id") in forced_ids
+        return layout_label(row), row.get("id") in forced_ids
     return "", False
 
 
@@ -126,8 +124,8 @@ def _final_pdf_preserves_source_numbers(
 ) -> bool:
     if not source_pages or not final_translation_pages:
         return False
-    source_text = normalize_term_text(source)
-    normalized_pages = [normalize_term_text(page) for page in source_pages]
+    source_text = normalize_text(source)
+    normalized_pages = [normalize_text(page) for page in source_pages]
     page_window = next(
         ([index] for index, page in enumerate(normalized_pages) if source_text in page),
         None,
@@ -433,7 +431,7 @@ def inspect_translation_tracking(
                             and output.count(item["placeholder"]) == 1
                             for item in formula_placeholders
                         ):
-                            minimum_han_source = _terminal_formula_prose_source(structured_source)
+                            minimum_han_source = terminal_formula_prose_source(structured_source)
                     if (
                         section == "cross_page"
                         and not checked_output.strip()
@@ -449,10 +447,10 @@ def inspect_translation_tracking(
                             checked_output = page_translation
                             validation_source = source
                             validation_output = checked_output
-                            minimum_han_source = _terminal_formula_prose_source(source)
+                            minimum_han_source = terminal_formula_prose_source(source)
                             cross_page_duplicate_outputs_reused += 1
                     preserved_document_label = (
-                        _preserve_document_label(source, label, document_labels)
+                        preserve_document_label(source, label, document_labels)
                         and checked_output.strip() == source.strip()
                     )
                     classification = classify_row(source, label)
