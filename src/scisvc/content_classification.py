@@ -1208,9 +1208,24 @@ def _retention_evidence(text: str, layout_label: str = "") -> str | None:
     # Sentence prose must be translated even when it shares a row with
     # an email or affiliation (contribution and availability footnotes).
     # Contact rows whose only lowercase words are connectors ("Department
-    # of Statistics ... Correspondence to:") remain retainable.
-    if len(lowercase_content) >= 3 or (
-        len(lowercase) - len(lowercase_content) >= 2 and lowercase_content
+    # of Statistics ... Correspondence to:") remain retainable. The
+    # screen does not apply to non-sentence abandon/author rows: the
+    # layout engine's structural verdict is decided below, and
+    # returning None here for lowercase-shaped abandon text (a
+    # footnote URL fragment split across lines) made that verdict
+    # unreachable, so an empty model result failed the whole paper.
+    # Sentence prose in an abandon row (lowercase function words:
+    # "is visiting ... from ...") stays accountable, and specific
+    # evidence below (contact, affiliation, marked name) still wins
+    # over the generic abandon verdict.
+    sentence_like = any(
+        word.islower() and word.casefold() in FUNCTION_WORDS for word in words
+    )
+    if not (
+        layout_label in {"abandon", "author", "authors"} and not sentence_like
+    ) and (
+        len(lowercase_content) >= 3
+        or (len(lowercase) - len(lowercase_content) >= 2 and lowercase_content)
     ):
         return None
     if has_email:

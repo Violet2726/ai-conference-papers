@@ -699,6 +699,16 @@ def test_abandon_figure_legend_is_not_required_prose():
     assert classify_row(
         "DPO (Ours) Unlikelihood PPO (Our impl.)", "plain text"
     ).should_translate
+    # A footnote URL fragment split across lines is lowercase-shaped,
+    # so the lowercase-prose screen used to return no evidence before
+    # the abandon verdict was reached; the model's empty result then
+    # failed a whole 27-page paper at the coverage gate.
+    fragment = classify_row("gingface.co/CarperAI/openai_summarize_tld", "abandon")
+    assert fragment.evidence == "layout_abandon"
+    assert not fragment.should_translate
+    assert classify_row(
+        "gingface.co/CarperAI/openai_summarize_tld", "plain text"
+    ).should_translate
 
 
 def test_bibliography_region_is_document_structure_not_row_shape():
