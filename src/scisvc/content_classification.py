@@ -78,6 +78,21 @@ _PROCEEDINGS_MASTHEAD = re.compile(
 )
 
 
+def _dehyphenate(text: str) -> str:
+    """Rejoin words split at line breaks by PDF extraction.
+
+    "Promo- tion", "Salakhut- dinov", "Technical re- port": the
+    hyphen-space is layout apparatus, and the lowercase fragment it
+    leaves ("tion") otherwise reads as prose content -- on a real
+    first page that single fragment disqualified a multi-affiliation
+    footnote from retention and failed the whole task's coverage.
+    A capital after the break keeps the hyphen ("HIDDEN- BENCH" is a
+    compound name, not a split word).
+    """
+    text = re.sub(r"([A-Za-z])- ([a-z])", r"\1\2", text)
+    return re.sub(r"([A-Z])- ([A-Z])", r"\1-\2", text)
+
+
 def plain_text(text: str) -> str:
     """Row text with engine markup removed, whitespace collapsed.
 
@@ -100,7 +115,7 @@ def plain_text(text: str) -> str:
     plain = _MARKER_PATTERN.sub(" ", plain)
     plain = re.sub(r"<[^>]*>", " ", plain)
     plain = _ENGINE_PLACEHOLDER.sub(" ", plain)
-    return re.sub(r"\s+", " ", plain).strip()
+    return _dehyphenate(re.sub(r"\s+", " ", plain).strip())
 
 
 def keyword_row_key(text: str) -> str:
@@ -1094,36 +1109,25 @@ def _retention_evidence(text: str, layout_label: str = "") -> str | None:
     )
     if affiliation_markers:
         # BabelDOC uses the same {vN} spelling for formula placeholders
-        # and affiliation superscripts in every layout. They count as
-        # author markers only when the surrounding words form an author
-        # line; otherwise protected formulas with prose (for example,
-        # "Therefore, H{v1}H{v2}with probability one.") can be returned
-        # unchanged and fail the final coverage check.
-        prose_connectors = _FORMULA_PROSE_CONNECTORS.search(plain)
+        # and affiliation superscripts in every layout, so a marker is
+        # neither evidence for nor against retention by itself: the
+        # shared checks below judge the words, exactly as for a row
+        # without markers. Protected formulas with prose (for example,
+        # "Therefore, H{v1}H{v2}with probability one.") fail the
+        # lowercase-prose gate there, while a multi-affiliation
+        # footnote whose superscripts and correspondence email arrive
+        # as markers reaches the organization check instead of being
+        # disqualified for not being an author line.
         if layout_label in TITLE_LABELS and re.match(r"^(?:[A-Z]\.)?\d+(?:\.\d+)*\.?\s+", plain):
             return None
         marker_free_source = re.sub(r"\{[vf]\d+\}", " ", plain)
         if is_affiliation_line(marker_free_source):
             return "affiliation"
-        author_words = _SINGLE_EMAIL.sub(" ", marker_free_source)
-        marker_free_words = re.findall(r"[^\W\d_]+", author_words, flags=re.UNICODE)
-        author_shape = is_author_line(author_words, allow_single=True) or (
-            _is_author_affiliation_row(author_words)
-        )
-        contact_affiliation_shape = "@" in plain and any(
-            _fold_word(word) in _ORGANIZATION_WORDS for word in marker_free_words
-        )
-        if (
-            (prose_connectors and not contact_affiliation_shape)
-            or (not author_shape and not contact_affiliation_shape)
-            or any(word.casefold() in _HEADING_WORDS for word in marker_free_words)
-        ):
-            return None
     plain = re.sub(r"\{[vf]\d+\}", " ", plain)
     has_email = "@" in plain
     plain = _EMAIL_LIKE.sub(" ", plain)
     plain = _SINGLE_EMAIL.sub(" ", plain)
-    plain = strip_urls(plain)
+    plain = _dehyphenate(strip_urls(plain))
     words = re.findall(r"[^\W\d_]+", plain, flags=re.UNICODE)
     if not words:
         return "no_prose"
@@ -1143,7 +1147,17 @@ def _retention_evidence(text: str, layout_label: str = "") -> str | None:
         return "contact"
     if any(_fold_word(word) in _ORGANIZATION_WORDS for word in words):
         return "affiliation"
-    if affiliation_markers:
+    if (
+        affiliation_markers
+        and all(word[:1].isupper() or word.casefold() in _NAME_PARTICLES for word in words)
+        and not any(
+            word.casefold() in _HEADING_WORDS or word.casefold() in _FUNCTION_WORDS
+            for word in words
+        )
+    ):
+        # A superscript marker on a name-shaped row is an affiliation
+        # marker; the same marker on prose or a heading (a formula
+        # placeholder, "Related Work{v1}") is not.
         return "marked_name"
     if (
         re.search(r"⟪SVC[a-z]{12}⟫", text)
@@ -1199,10 +1213,12 @@ def _retention_evidence(text: str, layout_label: str = "") -> str | None:
         return None
     if layout_label in {"abandon", "author", "authors"}:
         return "layout_abandon"
-    if len(words) <= 4 and len(lowercase_content) <= 1:
+    if not affiliation_markers and len(words) <= 4 and len(lowercase_content) <= 1:
         # Figure labels and single names ("identity", "Sam McCandlish").
         # A short sentence ("The rate is 3 ms.") has more lowercase
-        # content words and stays required prose.
+        # content words and stays required prose, as does a short
+        # formula fragment whose markers hide the mathematics
+        # ("{v1} for every", "where {v1}and {v2}.").
         return "short_fragment"
     digit_tokens = re.findall(r"\d+(?:\.\d+)*", plain)
     if (
@@ -1783,10 +1799,8 @@ def _is_bibliographic_reference(text: str, layout_label: str = "") -> bool:
         return True
     if len(plain) < 50:
         return False
-    # PDF extraction splits surnames and venue words at line breaks
-    # ("Salakhut- dinov", "Technical re- port"); rejoin for detection.
-    dehyphenated = re.sub(r"([A-Za-z])- ([a-z])", r"\1\2", plain)
-    dehyphenated = re.sub(r"([A-Z])- ([A-Z])", r"\1-\2", dehyphenated)
+    # plain_text already rejoined line-break hyphenation.
+    dehyphenated = plain
     if _is_author_list_year_reference(dehyphenated):
         return True
     if _is_author_title_venue_reference(dehyphenated):
