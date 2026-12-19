@@ -1209,7 +1209,10 @@ def check_translation_task_recovery(browser, url):
         # Reference-only selection: succeeds with no Chinese and says why.
         "retained-task": task(
             "retained-task", "succeeded", 100,
-            quality_flags=["no_translatable_content"]),
+            quality_flags=["no_translatable_content"],
+            quality_review={"level": "retained_only",
+                            "reasons": [{"code": "no_translatable_content",
+                                         "source_pages": [], "output_pages": []}]}),
         # One output file lost server-side: only the surviving kind is
         # offered for download and the missing kind is named.
         "partial-task": task(

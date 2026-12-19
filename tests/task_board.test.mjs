@@ -78,33 +78,46 @@ test("downloads follow per-kind availability, missing kinds are named", () => {
 
 test("a translation fallback is visible in the completed task quality note", () => {
   const { board } = makeBoard();
-  const html = board.renderTask(task({ quality_flags: ["upstream_fallback_used"] }));
-  assert.ok(html.includes("服务端记录到段落回退处理"));
-  assert.ok(html.includes("译文语义仍未核验，请对照原文审阅"));
+  const html = board.renderTask(task({
+    quality_review: { level: "review", reasons: [{ code: "upstream_fallback_used" }] },
+  }));
+  assert.ok(html.includes("有段落经回退处理"));
+  assert.ok(html.includes("语义忠实度尚未验证"));
 });
 
 test("suspected untranslated pages are named in the completed task quality note", () => {
   const { board } = makeBoard();
   const html = board.renderTask(task({
-    quality_flags: ["possible_untranslated_pages"],
-    metrics: { possible_untranslated_pages: [11, 13], translation_coverage_status: "partial" },
+    quality_review: { level: "review", reasons: [
+      { code: "possible_untranslated", source_pages: [11, 13], output_pages: [11, 13] },
+    ] },
   }));
-  assert.ok(html.includes("自动检查标记疑似未译页：11、13"));
+  assert.ok(html.includes("自动检查标记疑似未译页：第 11 页、第 13 页"));
   assert.ok(html.includes("请对照原文复核"));
 });
 
 test("selected-page quality notes map output pages back to the source paper", () => {
   const { board } = makeBoard();
   const html = board.renderTask(task({
-    quality_flags: ["possible_untranslated_pages"],
-    metrics: {
-      possible_untranslated_pages: [1],
-      page_mapping: [{ output_page: 1, source_page: 19 }],
-      translation_coverage_status: "partial",
-    },
+    quality_review: { level: "review", reasons: [
+      { code: "possible_untranslated", source_pages: [19], output_pages: [1] },
+      { code: "alignment_unverified", source_pages: [20], output_pages: [2] },
+    ] },
   }));
   assert.ok(html.includes("原文第 19 页（输出 PDF 第 1 页）"));
   assert.ok(html.includes("请对照原文复核"));
+  // Alignment is its own note; it neither hides nor is hidden by the
+  // untranslated-page note.
+  assert.ok(html.includes("对齐未经自动验证：原文第 20 页（输出 PDF 第 2 页）"));
+});
+
+test("retained-only tasks say no Chinese was produced, without a review nag", () => {
+  const { board } = makeBoard();
+  const html = board.renderTask(task({
+    quality_review: { level: "retained_only", reasons: [{ code: "no_translatable_content" }] },
+  }));
+  assert.ok(html.includes("未产生中文译文"));
+  assert.ok(!html.includes("语义忠实度尚未验证"));
 });
 
 test("artifact filename carries venue, scope, and task prefix", () => {

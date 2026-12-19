@@ -125,36 +125,29 @@ export function createTaskBoard({
       if (missing.length) {
         actions.push(`<p class="muted translation-task-quality">${missing.map((output) => (output === "bilingual" ? "双语" : "中文")).join("、")} PDF 文件已不可用${available.length ? "；其余产物仍可下载。" : "。"}</p>`);
       }
-      const qualityFlags = Array.isArray(task.quality_flags) ? task.quality_flags : [];
-      const retainedOnly = qualityFlags.includes("no_translatable_content");
-      const fallbackUsed = qualityFlags.includes("upstream_fallback_used");
-      const untranslatedPages = Array.isArray(task.metrics?.possible_untranslated_pages)
-        ? task.metrics.possible_untranslated_pages.filter(Number.isInteger)
-        : [];
-      const pageMapping = new Map(
-        (Array.isArray(task.metrics?.page_mapping) ? task.metrics.page_mapping : [])
-          .filter((page) => Number.isInteger(page.output_page) && Number.isInteger(page.source_page))
-          .map((page) => [page.output_page, page.source_page]),
-      );
-      const untranslatedPagesFlag = qualityFlags.includes("possible_untranslated_pages");
-      let reviewNote = "语义忠实度尚未验证；请对照原文审阅。";
-      if (fallbackUsed) {
-        reviewNote = "服务端记录到段落回退处理；译文语义仍未核验，请对照原文审阅。";
+      // One quality state from the service; reasons accumulate instead of
+      // overwriting each other, and page numbers arrive already mapped to
+      // the source paper.
+      const review = task.quality_review || {};
+      const reasons = Array.isArray(review.reasons) ? review.reasons : [];
+      const pageList = (reason) => {
+        const source = (reason.source_pages || []).filter(Number.isInteger);
+        const output = (reason.output_pages || []).filter(Number.isInteger);
+        const labels = source.map((page, i) => output[i] && output[i] !== page
+          ? `原文第 ${page} 页（输出 PDF 第 ${output[i]} 页）` : `第 ${page} 页`);
+        return labels.length ? `：${labels.join("、")}` : "";
+      };
+      const notes = reasons.map((reason) => ({
+        possible_untranslated: `自动检查标记疑似未译页${pageList(reason)}，请对照原文复核。`,
+        alignment_unverified: `对齐未经自动验证${pageList(reason)}，建议抽查该页排版与对应关系。`,
+        upstream_fallback_used: "有段落经回退处理，请对照原文审阅。",
+        pdf_links_not_fully_preserved: "部分 PDF 链接未能保留。",
+        no_translatable_content: "所选页均为按政策保留原文的内容（如参考文献），未产生中文译文。",
+      }[reason.code])).filter(Boolean);
+      if (review.level !== "retained_only") {
+        notes.push("语义忠实度尚未验证；请对照原文审阅。");
       }
-      if (untranslatedPagesFlag) {
-        const pageLabels = untranslatedPages.map((outputPage) => {
-          const sourcePage = pageMapping.get(outputPage);
-          return Number.isInteger(sourcePage) && sourcePage !== outputPage
-            ? `原文第 ${sourcePage} 页（输出 PDF 第 ${outputPage} 页）`
-            : `${sourcePage ?? outputPage}`;
-        });
-        const pageList = pageLabels.length ? `：${pageLabels.join("、")}` : "";
-        const fallbackNote = fallbackUsed ? "另有段落回退处理记录。" : "";
-        reviewNote = `自动检查标记疑似未译页${pageList}；请对照原文复核。${fallbackNote}`;
-      }
-      if (retainedOnly) {
-        reviewNote = "所选页均为按政策保留原文的内容（如参考文献），未产生中文译文。";
-      }
+      const reviewNote = notes.join("");
       actions.push(`<p class="muted translation-task-quality">${task.pdf_validation_status === "passed" ? "PDF 结构与页数检查通过。" : "PDF 自动检查未通过。"}${reviewNote}</p>`);
     }
     if (!isLiveTask(task)) {
