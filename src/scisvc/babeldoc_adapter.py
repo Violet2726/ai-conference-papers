@@ -459,16 +459,35 @@ def _restore_source_surface(source: str, translated: str) -> str:
         if first + second in plain:
             continue
         # Style runs may sit inside the glue ("Machine</style>
-        # <style>Learning"); they are layout, kept in place. The
-        # separation is a non-breaking space before any tags: the
-        # model returns "Machine Learning" correctly, but a plain
-        # space at the source line-break position is stripped by
-        # BabelDOC typesetting and the finished PDF prints
-        # "MachineLearning". Inside a proper name the non-breaking
-        # space is also the correct typesetting.
+        # <style>Learning"); they are layout, kept in place. Repair
+        # only actual damage: the pair glued in the translation, or
+        # separated by a plain space sitting at a source layout
+        # break, which BabelDOC typesetting strips so the finished
+        # PDF prints "MachineLearning" even though the model
+        # returned "Machine Learning" correctly. The separation is
+        # then a non-breaking space before any tags. A plain space
+        # the source also writes plainly is correct as it stands:
+        # rewriting it would change retained rows (author lines
+        # echoed unchanged) from the source text they must keep.
+        break_in_source = re.search(
+            re.escape(first) + r"(?:(?:\s*<[^>]*>)+\s*|\s*\n\s*|\s{2,})" + re.escape(second),
+            source,
+        )
+
+        def repair(
+            match: re.Match[str],
+            first: str = first,
+            second: str = second,
+            at_break: bool = bool(break_in_source),
+        ) -> str:
+            tags, space = match.group(1), match.group(2)
+            if space and not at_break:
+                return match.group(0)
+            return first + chr(0xA0) + tags + second
+
         translated = re.sub(
-            re.escape(first) + r"((?:\s*<[^>]*>)*)\s*" + re.escape(second),
-            lambda m, first=first, second=second: first + chr(0xA0) + m.group(1) + second,
+            re.escape(first) + r"((?:\s*<[^>]*>)*)(\s*)" + re.escape(second),
+            repair,
             translated,
         )
     return translated

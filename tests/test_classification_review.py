@@ -315,13 +315,25 @@ def test_source_surface_restores_heading_numbering_and_name_separation():
         _restore_source_surface("We study MachineLearning models.", "MachineLearning模型")
         == "MachineLearning模型"
     )
-    # An echoed optional row loses its line-break split too.
+    # An echoed optional row loses its line-break split too, and
+    # plain spaces the source writes plainly stay plain: retained
+    # rows keep the source text, not a respaced variant of it.
     assert (
         _restore_source_surface(
             "Japan Society for the Promotion of Science",
             "Japan Society for the Promo- tion of Science",
         )
-        == "Japan" + chr(0xA0) + "Society for the Promotion of Science"
+        == "Japan Society for the Promotion of Science"
+    )
+    # A plain space at a source layout break is stripped by
+    # typesetting; only there does the separation become
+    # non-breaking even though the model returned it correctly.
+    assert (
+        _restore_source_surface(
+            "Conference on Machine</style> <style>Learning, Seoul.",
+            "Machine Learning国际会议，首尔。",
+        )
+        == "Machine" + chr(0xA0) + "Learning国际会议，首尔。"
     )
     # A year opening a sentence is not a section number.
     assert (
