@@ -670,11 +670,9 @@ function renderSummaryTranslation(paper, translation) {
     section.dataset.translated = "false";
     abstract.textContent = "";
     $(".bilingual-abstract", body).replaceChildren();
-    quality.textContent = translation?.stale === "both"
-      ? "原文标题与摘要已更新，旧译文已失效；重新翻译将按当前原文生成。"
-      : translation?.stale === "abstract"
-        ? "原文摘要已更新，旧摘要译文已失效；中文标题仍与当前标题对应。"
-        : "";
+    quality.textContent = translation?.stale
+      ? "原文已更新，旧译文已失效；重新翻译将按当前原文生成。"
+      : "";
     if (button) {
       button.textContent = translation?.stale
         ? "重新翻译"
@@ -700,9 +698,8 @@ function renderSummaryTranslation(paper, translation) {
       <h4 class="abstract-language-label">英文原文</h4>
       <div class="abstract-language-text">${paper.abstract ? renderRichText(paper.abstract, "", false) : '<p class="muted">数据源未提供摘要。</p>'}</div>
     </section>`;
-  quality.textContent = translation.stale === "title"
-    ? "原文标题已更新，旧标题译文已失效；摘要译文仍与当前摘要对应。"
-    : translation.review_note || "机器完整性检查通过；语义忠实度仍需对照原文审阅。";
+  quality.textContent =
+    translation.review_note || "机器完整性检查通过；语义忠实度仍需对照原文审阅。";
   section.dataset.translated = "true";
   if (button) {
     button.textContent = "重新翻译";
@@ -1097,7 +1094,6 @@ document.addEventListener("acp:translation-tasks-updated", (event) => {
 document.addEventListener("acp:translation-summary-state", (event) => {
   const {
     paperId, sourceTitle, sourceAbstract, message = "", busy = false, error = false,
-    retryRequiresConfirmation = false,
   } = event.detail || {};
   if (!readerRenderedPaper || readerRenderedPaper.id !== paperId ||
       readerRenderedPaper.title !== sourceTitle ||
@@ -1110,10 +1106,6 @@ document.addEventListener("acp:translation-summary-state", (event) => {
   button.disabled = busy;
   if (busy) button.setAttribute("aria-busy", "true");
   else button.removeAttribute("aria-busy");
-  if (retryRequiresConfirmation) {
-    button.dataset.summaryForce = "true";
-    button.textContent = "确认重新提交（可能重复计费）";
-  }
   if (error) status.dataset.kind = "error";
   else if (busy) status.dataset.kind = "busy";
   else if (message) status.dataset.kind = "success";
