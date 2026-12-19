@@ -483,9 +483,13 @@ function openReader(id, { from = readerFrom, seed = null, sync = true, origin, p
   $("#reader-context").textContent = "论文详情";
   $("#modal-body").innerHTML = '<h2 id="paper-title" tabindex="-1">正在打开论文…</h2>';
   // Record the opener: ui.js drops its origin entry before our close
-  // listener runs. In-dialog navigation keeps the original opener.
-  if (!dialog.open) readerOrigin = origin ?? document.activeElement;
-  const resultOriginId = !dialog.open && readerOrigin?.matches?.("[data-detail]") && $("#results")?.contains(readerOrigin) ? readerOrigin.dataset.detail : null;
+  // listener runs. In-dialog navigation passes no origin and keeps the
+  // original opener; an explicit external opener (card click, peek,
+  // comparison) re-anchors the return target even when the pane is
+  // already open beside the results.
+  if (origin) readerOrigin = origin;
+  else if (!dialog.open) readerOrigin = document.activeElement;
+  const resultOriginId = readerOrigin?.matches?.("[data-detail]") && $("#results")?.contains(readerOrigin) ? readerOrigin.dataset.detail : null;
   const resolveOrigin = resultOriginId ? () => getView() === "search" ? $$("#results [data-detail]").find((link) => link.dataset.detail === resultOriginId) : null : null;
   openDialog(dialog, readerOrigin, resolveOrigin, { pane: wide.matches });
   applyReaderFocus();
@@ -529,7 +533,7 @@ $("#modal").addEventListener("close", () => {
       clearTimeout(restoreTimer);
       window.removeEventListener("hashchange", restoreAfterTraversal);
       delete dialog.dataset.deferFocusRestore;
-      restoreDialogFocus(dialog, origin, getView);
+      restoreDialogFocus(dialog, origin, getView, null, { force: true });
     };
     window.addEventListener("popstate", () => {
       if (location.hash !== previousHash) {

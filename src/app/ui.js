@@ -56,10 +56,12 @@ export function announce(message, kind = "", action = null) {
 }
 
 export function openDialog(dialog, origin = document.activeElement, resolveOrigin = null, { pane = false } = {}) {
-  if (dialog.open) return;
+  // Re-anchoring an already-open dialog (the reader pane beside the
+  // results) updates where focus returns; only showing is skipped.
   if (origin) originResolvers.delete(origin);
   if (origin && resolveOrigin) originResolvers.set(origin, resolveOrigin);
-  dialogOrigins.set(dialog, origin);
+  if (origin) dialogOrigins.set(dialog, origin);
+  if (dialog.open) return;
   // A pane dialog stays in the layout: results remain visible and
   // keyboard-operable beside it, and the page keeps scrolling.
   if (pane) dialog.show();
@@ -79,17 +81,32 @@ export function openDialog(dialog, origin = document.activeElement, resolveOrigi
 // intermittent CI Firefox help-shortcut failures. The reader's history
 // traversal passes no snapshot: there the browser itself moves focus
 // to the fragment target, and re-asserting the origin is the point.
-export function restoreDialogFocus(dialog, origin, getView, focusAtClose = null) {
+export function restoreDialogFocus(dialog, origin, getView, focusAtClose = null, { force = false } = {}) {
   requestAnimationFrame(() => requestAnimationFrame(() => {
     if (dialogOrigins.size) return;
     const target = origin?.isConnected ? origin : (origin && originResolvers.get(origin)?.());
     const current = document.activeElement;
     const nativeFallback = !current || current === document.body ||
       current === dialog || current.matches?.(":disabled") || dialog.contains(current);
-    if (focusAtClose) {
-      if (!nativeFallback && current !== focusAtClose && current !== origin) return;
-    } else if (!nativeFallback && current !== $("#main") && current !== origin) return;
-    if (target?.isConnected && target.getClientRects().length && !target.disabled) target.focus({ preventScroll: true });
+    // force: the reader's history traversal re-asserts its opener after
+    // the browser's own close-time focus restore, which points at
+    // whatever was focused when the pane first opened (a peeked card,
+    // not necessarily the card the reader was finally opened from).
+    if (!force) {
+      if (focusAtClose) {
+        if (!nativeFallback && current !== focusAtClose && current !== origin) return;
+      } else if (!nativeFallback && current !== $("#main") && current !== origin) return;
+    }
+    if (target?.isConnected && target.getClientRects().length && !target.disabled) {
+      target.focus({ preventScroll: true });
+      // History traversal restores the scroll of the entry it lands on,
+      // which is not always where the opener sits (peek, then open
+      // another card). The opener must be visible, not just focused;
+      // when it already is, leave the restored scroll untouched.
+      const rect = target.getBoundingClientRect();
+      if (rect.bottom < 0 || rect.top > innerHeight)
+        target.scrollIntoView({ block: "nearest", behavior: "instant" });
+    }
     else $(`#${getView()}-title`)?.focus({ preventScroll: true });
   }));
 }
