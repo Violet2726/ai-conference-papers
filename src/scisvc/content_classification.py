@@ -78,7 +78,7 @@ _PROCEEDINGS_MASTHEAD = re.compile(
 )
 
 
-def _dehyphenate(text: str) -> str:
+def rejoin_line_break_hyphens(text: str) -> str:
     """Rejoin words split at line breaks by PDF extraction.
 
     "Promo- tion", "Salakhut- dinov", "Technical re- port": the
@@ -88,9 +88,24 @@ def _dehyphenate(text: str) -> str:
     footnote from retention and failed the whole task's coverage.
     A capital after the break keeps the hyphen ("HIDDEN- BENCH" is a
     compound name, not a split word).
+
+    The same rejoined form is what the model receives: asking the
+    model to rejoin in the prompt still left a real "ev" fragment in
+    a finished translation, so the split is undone deterministically
+    before protection instead. Style tags may sit inside the break
+    ("ev-</style> idence"); they are layout, preserved in place
+    while the hyphen and the break whitespace go.
     """
-    text = re.sub(r"([A-Za-z])- ([a-z])", r"\1\2", text)
-    return re.sub(r"([A-Z])- ([A-Z])", r"\1-\2", text)
+    text = re.sub(
+        r"([A-Za-z])[-\u00ad]((?:<[^>]*>)*)\s+((?:<[^>]*>)*)([a-z])",
+        r"\1\2\3\4",
+        text,
+    )
+    return re.sub(
+        r"([A-Z])-((?:<[^>]*>)*)\s+((?:<[^>]*>)*)([A-Z])",
+        r"\1-\2\3\4",
+        text,
+    )
 
 
 def plain_text(text: str) -> str:
@@ -115,7 +130,7 @@ def plain_text(text: str) -> str:
     plain = _MARKER_PATTERN.sub(" ", plain)
     plain = re.sub(r"<[^>]*>", " ", plain)
     plain = _ENGINE_PLACEHOLDER.sub(" ", plain)
-    return _dehyphenate(re.sub(r"\s+", " ", plain).strip())
+    return rejoin_line_break_hyphens(re.sub(r"\s+", " ", plain).strip())
 
 
 def keyword_row_key(text: str) -> str:
@@ -1127,7 +1142,7 @@ def _retention_evidence(text: str, layout_label: str = "") -> str | None:
     has_email = "@" in plain
     plain = _EMAIL_LIKE.sub(" ", plain)
     plain = _SINGLE_EMAIL.sub(" ", plain)
-    plain = _dehyphenate(strip_urls(plain))
+    plain = rejoin_line_break_hyphens(strip_urls(plain))
     words = re.findall(r"[^\W\d_]+", plain, flags=re.UNICODE)
     if not words:
         return "no_prose"

@@ -9,7 +9,11 @@ from scisvc.babeldoc_adapter import (
     TextBoxLayoutModel,
     _document_labels,
 )
-from scisvc.content_classification import classify_row, paragraph_input
+from scisvc.content_classification import (
+    classify_row,
+    paragraph_input,
+    rejoin_line_break_hyphens,
+)
 from scisvc.models import ProviderInput
 from scisvc.providers import RequestBudget
 
@@ -237,3 +241,26 @@ def test_duplicate_body_and_bibliography_rows_fail_open_to_translation(monkeypat
         {"id": 0, "output": "我们评估了未见条件下的贝叶斯推断。"},
         {"id": 1, "output": "我们评估了未见条件下的贝叶斯推断。"},
     ]
+
+
+def test_line_break_hyphens_rejoin_before_the_model_sees_the_row():
+    # Real ICML 2026 p1: "ev- idence" reached the model split and the
+    # finished translation kept a bare "ev" fragment, despite a prompt
+    # sentence asking the model to rejoin. The split is undone in the
+    # input instead; genuine compounds keep their hyphen.
+    assert rejoin_line_break_hyphens("shared ev- idence") == "shared evidence"
+    assert rejoin_line_break_hyphens("Promo- tion of Science") == "Promotion of Science"
+    assert rejoin_line_break_hyphens("HIDDEN- BENCH") == "HIDDEN-BENCH"
+    assert rejoin_line_break_hyphens("ViT- L/16") == "ViT-L/16"
+    assert rejoin_line_break_hyphens("pages 10- 20") == "pages 10- 20"
+    # Style tags inside the break are layout: preserved, break removed.
+    assert (
+        rejoin_line_break_hyphens("ev-</style> <style id='1'>idence")
+        == "ev</style><style id='1'>idence"
+    )
+    translator = object.__new__(BoundedOpenAITranslator)
+    protected, _markers = translator._protect_engine_input(
+        "we provide shared ev- idence that pre- trained models work"
+    )
+    assert "evidence" in protected and "pretrained" in protected
+    assert "ev-" not in protected

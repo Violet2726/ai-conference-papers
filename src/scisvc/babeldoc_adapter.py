@@ -31,6 +31,7 @@ from scisvc.content_classification import (
     paragraph_input,
     plain_text,
     preserve_document_label,
+    rejoin_line_break_hyphens,
     terminal_formula_prose_source,
     title_fragment_context,
 )
@@ -76,10 +77,7 @@ ACADEMIC_TRANSLATION_PROMPT = (
     "extraction may glue words together or typeset headings in all capitals, "
     "but such rows are still ordinary prose: mentally separate glued words "
     "and translate them, and never echo a row because its spacing or "
-    "capitalization looks unusual. PDF line breaks may split an ordinary "
-    "word after a hyphen (for example, 'pa- per' or 'informa- tion'); "
-    "rejoin that word before translating, while preserving genuine "
-    "hyphenated terms and identifiers. "
+    "capitalization looks unusual. "
     "in table-of-contents entries keep section numbers, dotted leaders, page "
     "numbers, and the spaces around them exactly. "
     "A row that contains only names, affiliations, or contact details may be "
@@ -895,6 +893,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
         return _glossary_adherence(self._glossary or [], list(rows.items()))
 
     def _collect_term_chunk(self, source_text: str) -> None:
+        source_text = rejoin_line_break_hyphens(source_text)
         digest = hashlib.sha256(source_text.encode("utf-8")).hexdigest()
         with self._glossary_lock:
             if digest not in self._term_chunk_hashes and self._glossary is None:
@@ -1562,6 +1561,10 @@ class BoundedOpenAITranslator(OpenAITranslator):
         return translated
 
     def _protect_engine_input(self, value: str) -> tuple[str, dict[str, str]]:
+        # Undo line-break hyphenation before anything else reads the
+        # row: classification, protection, and the model all see the
+        # rejoined word, never a bare fragment like "ev".
+        value = rejoin_line_break_hyphens(value)
         # Protect visible numbers before replacing BabelDOC's style tags so a decimal
         # split across font runs remains one immutable value in the model request.
         engine_markers: dict[str, str] = {}
