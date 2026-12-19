@@ -1713,7 +1713,10 @@ def _is_reference_title_fragment(text: str, layout_label: str = "") -> bool:
     """
     if layout_label in TITLE_LABELS or layout_label.endswith("_caption"):
         return False
-    plain = plain_text(text)
+    # Same numbered-entry label the caller strips: pdf_unicode keeps
+    # "[1]" literal where the structured input hides it behind a
+    # placeholder, and the author segment must read identically.
+    plain = re.sub(r"^\[\d{1,4}\]\s+", "", plain_text(text))
     if not 20 <= len(plain) <= 110 or "?" in plain:
         return False
     if re.search(r"\b(?:we|our)\b", plain, re.IGNORECASE):
@@ -1802,6 +1805,16 @@ def _is_bibliographic_reference(text: str, layout_label: str = "") -> bool:
     # input and in the flattened pdf_unicode, whose spacing differs.
     plain = re.sub(r"([a-z])and([A-Z])", r"\1 and \2", plain)
     plain = re.sub(r"(?<=[,\s])and([A-Z])", r"and \1", plain)
+    # A numbered entry's "[12]" label is bibliography apparatus, and
+    # the two serializations disagree on it: the structured input
+    # hides it behind a formula placeholder (stripped above) while
+    # pdf_unicode keeps it literal. Without stripping, the same
+    # author-list line is a reference in routing and prose at the
+    # coverage gate, which then fails the whole paper for the echo
+    # routing itself produced. The shapes below still require an
+    # exclusively name-shaped segment plus publication evidence, so
+    # a bracketed citation opening body prose stays translatable.
+    plain = re.sub(r"^\[\d{1,4}\]\s+", "", plain)
     if _is_reference_continuation_fragment(plain, layout_label):
         return True
     if _is_reference_title_fragment(text, layout_label):

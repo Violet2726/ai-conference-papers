@@ -43,6 +43,38 @@ def test_unverified_author_and_concept_lists_are_required_translation():
         ).should_translate
 
 
+def test_numbered_entry_label_reads_the_same_in_both_serializations():
+    # A numbered bibliography entry cut at line grain: the structured
+    # input hides "[1]" behind a formula placeholder while
+    # pdf_unicode keeps it literal. Both forms must classify as the
+    # same reference row, or routing retains the echo and the
+    # coverage gate fails the whole paper for it.
+    literal = (
+        "[1] Y. Bai, A. Jones, K. Ndousse, A. Askell, A. Chen, "
+        "N. DasSarma,D. Drain, S. Fort, D. Ganguli, T"
+    )
+    structured = (
+        "{v1}Y. Bai, A. Jones, K. Ndousse, A. Askell, A. Chen, "
+        "N. DasSarma, D. Drain, S. Fort, D. Ganguli, T"
+    )
+    for row in (literal, structured):
+        classification = classify_row(row, "plain text")
+        assert classification.evidence == "reference"
+        assert not classification.should_translate
+
+    # A bracketed citation opening body prose, and a concept list
+    # behind a bracket number, stay required translation.
+    for row in (
+        "[1] We show that the method improves accuracy on every "
+        "benchmark we evaluated in this study.",
+        "[2] Precision, Recall, and Accuracy are reported for each "
+        "configuration in the table below.",
+    ):
+        classification = classify_row(row, "plain text")
+        assert classification.evidence != "reference"
+        assert classification.should_translate
+
+
 @pytest.mark.parametrize("rotation", [90, 270])
 def test_document_labels_use_unrotated_crop_box_coordinates(rotation):
     header = "Proceedings of the Machine Learning Conference"
