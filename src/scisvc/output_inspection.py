@@ -320,8 +320,8 @@ def inspect_translation_tracking(
     # fragment no pattern recognizes is still accounted for, and
     # the retained rows handed to the final-PDF check cover the
     # whole region instead of only pattern-matched rows. Cross-page
-    # and cross-column groups duplicate page rows and carry no
-    # region of their own.
+    # and cross-column groups duplicate consecutive page rows and
+    # inherit the region of the rows they duplicate (below).
     page_rows: list[tuple[str, str]] = []
     page_paragraph_ids: list[int] = []
     page_layout: dict[int, tuple[str, bool]] = {}
@@ -345,6 +345,48 @@ def inspect_translation_tracking(
         )
     )
     bibliography_region_rows = sum(bibliography_by_paragraph.values())
+
+    # Cross-page and cross-column groups duplicate consecutive page
+    # paragraphs, so they inherit the bibliography region of the page
+    # rows they duplicate: a reference entry split across a page
+    # boundary is retained by routing, and judging its cross-page
+    # copy as body prose fails the whole paper at this gate. The
+    # inheritance requires an exact consecutive match whose every
+    # page row sits inside the region, and no competing match
+    # outside it, so a prose paragraph that merely resembles a
+    # reference row gains nothing.
+    flat_page_rows = [
+        (
+            _translation_source_key(paragraph.get("pdf_unicode") or ""),
+            bibliography_by_paragraph.get(id(paragraph), False),
+        )
+        for _page_number, paragraphs in page_translation_groups
+        for paragraph in paragraphs
+    ]
+
+    def cross_group_in_bibliography(source: str) -> bool:
+        source_key = _translation_source_key(source)
+        if not source_key:
+            return False
+        matched_inside = False
+        for start in range(len(flat_page_rows)):
+            parts = []
+            for key, inside in flat_page_rows[start : start + 16]:
+                if not key:
+                    break
+                parts.append(key)
+                combined = " ".join(parts)
+                if combined == source_key:
+                    if inside and all(
+                        flag for _key, flag in flat_page_rows[start : start + len(parts)]
+                    ):
+                        matched_inside = True
+                    else:
+                        return False
+                    break
+                if len(combined) > len(source_key) or not source_key.startswith(combined):
+                    break
+        return matched_inside
     reference_evidence_outside_region = 0
 
     translator_errors = 0
@@ -455,8 +497,10 @@ def inspect_translation_tracking(
                     )
                     classification = classify_row(source, label)
                     evidence = classification.evidence
-                    in_bibliography = section == "page" and bibliography_by_paragraph.get(
-                        id(paragraph), False
+                    in_bibliography = (
+                        bibliography_by_paragraph.get(id(paragraph), False)
+                        if section == "page"
+                        else cross_group_in_bibliography(source)
                     )
                     if in_bibliography and evidence is None:
                         evidence = "reference_region"

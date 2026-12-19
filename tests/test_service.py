@@ -6741,6 +6741,43 @@ def test_cross_page_empty_output_reuses_only_a_validated_page_translation(tmp_pa
     assert error == "TRANSLATION_COVERAGE_FAILED"
 
 
+def test_cross_page_reference_entry_inherits_the_bibliography_region(tmp_path):
+    # A reference entry split across a page boundary also appears as a
+    # cross_page paragraph. Routing retains it on bibliography
+    # provenance; the gate must inherit the region of the page rows
+    # it duplicates instead of judging the copy as body prose.
+    part_one = "J. Smith, A. Doe, and B. Lee. A study of dialogue systems"
+    part_two = "for open-domain conversation with large models, 2022."
+    entry = f"{part_one} {part_two}"
+    body = "We study dialogue systems."
+
+    def record(with_heading):
+        page_one = [{"pdf_unicode": body, "output": "我们研究对话系统。"}]
+        if with_heading:
+            page_one.append({"pdf_unicode": "References", "output": "参考文献"})
+        page_one.append({"pdf_unicode": part_one, "output": part_one})
+        return {
+            "cross_page": [
+                {"paragraph": [{"pdf_unicode": entry, "output": entry}]}
+            ],
+            "page": [
+                {"paragraph": page_one},
+                {"paragraph": [{"pdf_unicode": part_two, "output": part_two}]},
+            ],
+        }
+
+    for with_heading, expected_error in [(True, None), (False, "TRANSLATION_COVERAGE_FAILED")]:
+        work_dir = tmp_path / f"cross-page-reference-{with_heading}"
+        work_dir.mkdir()
+        (work_dir / "translate_tracking.json").write_text(
+            json.dumps(record(with_heading)), encoding="utf-8"
+        )
+        _metrics, _flags, error = inspect_translation_tracking(
+            work_dir, required=True, expected_pages=2
+        )
+        assert error == expected_error
+
+
 def test_document_task_fails_if_tracking_is_missing(tmp_path):
     work_dir = tmp_path / "no-tracking"
     work_dir.mkdir()
