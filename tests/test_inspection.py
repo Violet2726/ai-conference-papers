@@ -870,6 +870,7 @@ def test_tracking_does_not_flag_a_page_for_a_preserved_math_expression(tmp_path)
 
     assert error is None
     assert "possible_untranslated_pages" not in flags
+    assert "possible_untranslated_pages" not in _metrics
 
 
 def test_final_english_check_exempts_only_blocks_inside_reference_span():
@@ -1265,7 +1266,7 @@ def test_retained_only_selection_passes_tracking_without_han(tmp_path):
     assert error is None
     assert flags == ["no_translatable_content"]
     assert metrics["translatable_pages"] == []
-    assert metrics["possible_untranslated_pages"] == []
+    assert "possible_untranslated_pages" not in metrics
     assert metrics["retained_source_rows"] == {"reference": 1}
 
     prose = "We study translation quality in depth across every benchmark."

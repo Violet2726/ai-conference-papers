@@ -901,13 +901,13 @@ async def run(payload: dict) -> int:
         {"output_page": index + 1, "source_page": source_index + 1}
         for index, source_index in enumerate(source_page_indexes)
     ]
-    # Untranslated-page suspicion and absent-translation failure are
-    # decided once, by tracking inspection: it knows which rows needed
-    # translation, which stood on retention evidence, and whether the
-    # final PDF carries the tracked Han. A second crude "Latin page
-    # without Han" heuristic here flagged retained reference pages and
-    # failed selections that legitimately contain only references.
-    untranslated_pages: list[int] = list(tracking_metrics.get("possible_untranslated_pages") or [])
+    # possible_untranslated_pages has exactly one source: retained
+    # natural-language pseudocode steps still in English in the final
+    # PDF, which policy keeps for layout and a reader should review.
+    # Tracking inspection no longer contributes pages: a zero-Han row
+    # that passed validation is one judged to need no Han, and flagging
+    # it contradicted the coverage gate.
+    untranslated_pages: list[int] = []
     if not parse_only:
         for local_index, source_blocks in enumerate(source_text_blocks_by_page):
             if any(

@@ -395,7 +395,6 @@ def inspect_translation_tracking(
     total_fallback_count = 0
     fallback_reason_counts: Counter[str] = Counter()
     warning_count = 0
-    untranslated_pages: list[int] = []
     translatable_pages: list[int] = []
     any_row_needs_translation = False
     translated_han_by_page: list[str] = []
@@ -415,11 +414,8 @@ def inspect_translation_tracking(
                     return {}, ["translation_tracking_invalid"], "TRANSLATION_TRACKING_INVALID"
                 if section == "page":
                     absolute_page += 1
-                    page_untranslated = False
                     page_requires_translation = False
                     page_translated_han = []
-                else:
-                    page_untranslated = False
                 for paragraph_index, paragraph in enumerate(group["paragraph"]):
                     if not isinstance(paragraph, dict):
                         return {}, ["translation_tracking_invalid"], "TRANSLATION_TRACKING_INVALID"
@@ -615,8 +611,6 @@ def inspect_translation_tracking(
                                     ["translation_coverage_failed"],
                                     "TRANSLATION_COVERAGE_FAILED",
                                 )
-                        if not _has_han(checked_output):
-                            page_untranslated = True
                     for tracker in trackers:
                         if tracker.get("has_error") or tracker.get("error_message"):
                             message = str(tracker.get("error_message") or "").casefold()
@@ -647,8 +641,6 @@ def inspect_translation_tracking(
                     translated_han_by_page.append("".join(page_translated_han))
                     if page_requires_translation:
                         translatable_pages.append(absolute_page)
-                    if page_untranslated:
-                        untranslated_pages.append(absolute_page)
 
     if placeholder_errors:
         return (
@@ -699,9 +691,14 @@ def inspect_translation_tracking(
                     )
             final_pdf_translation_coverage[kind] = page_coverage
 
+    # No possible_untranslated flag here: a row that passed
+    # validate_paragraph with zero Han is one the validator judged to
+    # need no Han (identifier, numeric, or retained row), so flagging
+    # its page contradicted the gate and buried real signals. The one
+    # retained-English case a reader should review -- natural-language
+    # pseudocode steps kept for layout -- is detected from the final
+    # PDF in the worker, which owns possible_untranslated_pages.
     flags = []
-    if untranslated_pages:
-        flags.append("possible_untranslated_pages")
     if not any_row_needs_translation:
         # Every row stood on retention evidence (references, code,
         # non-prose): the selection legitimately contains nothing to
@@ -729,7 +726,6 @@ def inspect_translation_tracking(
             "tracked_pages": tracked_pages,
             "expected_pages": expected_pages,
             "translatable_pages": translatable_pages,
-            "possible_untranslated_pages": untranslated_pages,
             "translated_han_characters_by_page": [len(text) for text in translated_han_by_page],
             "final_pdf_translation_coverage": final_pdf_translation_coverage,
         },
