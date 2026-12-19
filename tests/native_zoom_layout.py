@@ -1,6 +1,9 @@
 """Manual Chromium acceptance check for real browser zoom (not CSS scaling).
 
 Run with ``python tests/native_zoom_layout.py`` from the repository root.
+Evidence (screenshots and the run record) goes to ``$ACP_EVIDENCE_DIR``
+when set, otherwise to a fresh directory under the system temp dir; it
+must stay outside the worktree so a run never dirties the source.
 """
 
 import hashlib
@@ -16,7 +19,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import sys
 import struct
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, gettempdir
 from threading import Thread
 from urllib.parse import unquote, urlsplit
 
@@ -24,8 +27,7 @@ from playwright.sync_api import sync_playwright
 
 
 ROOT = Path(__file__).resolve().parents[1]
-EVIDENCE_ROOT = Path(r"C:\Users\27269\AppData\Local\Temp\opencode")
-REQUIRED_PLAYWRIGHT_VERSION = "1.66.1"
+EVIDENCE_ROOT = Path(os.environ.get("ACP_EVIDENCE_DIR") or Path(gettempdir()) / "acp-evidence")
 CAPTURE_CORPUS_KEYS = ("icml/2025",)
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")
@@ -198,11 +200,9 @@ def main():
     run_started = datetime.now(timezone.utc)
     source_identity = worktree_identity()
     assert Path(source_identity["canonical_root"]) == ROOT.resolve(), source_identity
+    # Record the actual version in the evidence; requirements-dev.txt is
+    # the pin, and a second hard-coded version here only drifted from it.
     playwright_version = importlib.metadata.version("playwright")
-    assert playwright_version == REQUIRED_PLAYWRIGHT_VERSION, (
-        f"expected prescribed global Playwright {REQUIRED_PLAYWRIGHT_VERSION}, "
-        f"found {playwright_version} at {sys.executable}"
-    )
     corpus_before = corpus_identity()
     evidence_dir = reserve_evidence_dir(run_started)
     with TemporaryDirectory(prefix="acp-native-zoom-") as temporary:
