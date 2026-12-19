@@ -7612,7 +7612,6 @@ def test_title_labeled_author_does_not_fail_translation_coverage(tmp_path):
     [
         ("Abstract", "摘要"),
         ("Keywords", "关键词"),
-        ("0 - No DP", "0 - 无欺骗性模式"),
     ],
 )
 def test_fixed_labels_are_translated_without_model_retry(
@@ -9619,7 +9618,7 @@ def test_short_untranslated_fragment_enters_bounded_repair_flow(monkeypatch):
     assert translated == "该概率为 .10 与 .20。"
 
 
-def test_rank_cutoff_heading_repair_translates_camelcase_term(monkeypatch):
+def test_untranslated_camelcase_fragment_enters_generic_repair_flow(monkeypatch):
     request_kinds = []
 
     def completion(messages, *, json_mode=False):
@@ -9632,7 +9631,10 @@ def test_rank_cutoff_heading_repair_translates_camelcase_term(monkeypatch):
         request = json.loads(content)
         markers = re.findall(r"⟪SVC[^⟫]+⟫", request["protected_source"])
         assert len(markers) == 1
-        assert "RankCutoff means the descriptive method term" in messages[0]["content"]
+        # No sample-specific gloss: the generic fragment instruction names
+        # the untranslated fragment and requires translating it in context.
+        assert "rankcutoff" in messages[0]["content"]
+        assert "RankCutoff means" not in messages[0]["content"]
         request_kinds.append("paragraph_repair")
         return json.dumps({"translation": f"{markers[0]} 监督式排序截断"}, ensure_ascii=False)
 

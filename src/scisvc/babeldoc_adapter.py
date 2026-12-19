@@ -629,7 +629,6 @@ def _translated_fixed_label(text: str) -> str | None:
     translations = {
         "abstract": "摘要",
         "keywords": "关键词",
-        "0 - no dp": "0 - 无欺骗性模式",
     }
     return translations.get(normalize_term_text(plain_text(text)))
 
@@ -1765,14 +1764,6 @@ class BoundedOpenAITranslator(OpenAITranslator):
                 "every keyword phrase into Simplified Chinese; retain only established "
                 "acronyms, proper names, and identifiers in English."
                 if untranslated_keyword_terms
-                else ""
-            )
-            + (
-                " In this heading, RankCutoff means the descriptive method term ‘rank cutoff’, "
-                "not a proper name. Translate it as ‘排序截断’; do not retain its CamelCase "
-                "English spelling."
-                if "rankcutoff" in untranslated_fragments
-                and re.search(r"\bSupervised\b", source_request, re.IGNORECASE)
                 else ""
             )
             + (
