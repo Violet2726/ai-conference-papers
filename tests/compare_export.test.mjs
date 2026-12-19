@@ -60,11 +60,11 @@ test("five comparison columns fit the dialog instead of hiding two papers", () =
   assert.ok(!table.includes("28vw"), "column floor must not scale past the dialog");
 });
 
-test("summary translation cache is bounded at reading-list scale, eviction announced", () => {
+test("summary translations are never evicted to make room", () => {
   const translation = readFileSync(new URL("../src/app/translation.js", import.meta.url), "utf8")
     + readFileSync(new URL("../src/app/summary-cache.js", import.meta.url), "utf8")
     + readFileSync(new URL("../src/app/summary-translation.js", import.meta.url), "utf8");
-  assert.ok(translation.includes("SUMMARY_TRANSLATION_LIMIT = 500"));
+  assert.ok(!translation.includes("SUMMARY_TRANSLATION_LIMIT"), "no eviction bound may return");
   assert.ok(!translation.includes("slice(0, 80)"), "silent 80-paper eviction must not return");
-  assert.ok(translation.includes("最早的 ${entry.evicted} 篇译文已被移除"));
+  assert.ok(!translation.includes("已被移除"), "eviction announcement must not return");
 });

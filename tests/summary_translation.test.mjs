@@ -143,15 +143,14 @@ test("corrupt stored value reads as empty but stays clearable", async () => {
   assert.equal(cache.hasEntries(), false);
 });
 
-test("eviction past the bound is reported", async () => {
+test("translations are never evicted to make room", async () => {
   const cache = createCache();
-  let last;
   for (let i = 0; i < 501; i += 1) {
     const entry = { id: `p${i}`, title: `Title ${i}`, abstract: "" };
-    last = await saveEntry(cache, entry, { title: `标题${i}`, abstract: "" });
+    await saveEntry(cache, entry, { title: `标题${i}`, abstract: "" });
   }
-  assert.equal(last.evicted, 1);
-  assert.equal(cache.count(), 500);
+  assert.equal(cache.count(), 501);
+  assert.equal((await cache.get({ id: "p0", title: "Title 0", abstract: "" })).title, "标题0");
 });
 
 // --- translation lifecycle -------------------------------------------------

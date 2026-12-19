@@ -17,7 +17,7 @@ export const READING_LIST_PAGE = 50;
 
 export function createReadingList({
   store, corpus, comparison, shardForId, syncPaperActions, paintToggle,
-  paperCard, getView, setView, requestSearch, openReader, isRead, getSummaryTranslations, getNotes,
+  paperCard, getView, setView, requestSearch, openReader, isRead, getSummaryTranslation, getNotes,
   applyAppearance, settingsStatus,
 }) {
   const { keys, readArray, writeArray } = store;
@@ -199,16 +199,29 @@ function setListNotedOnly(on) {
   renderReadingList();
   if (on) announce(`只看有笔记：显示 ${fmt(visiblePapers().length)} 篇，共 ${fmt(readingList.size)} 篇。`);
 }
-// 已译 counts only titles still matching the paper's current title.
-const translatedIds = () => {
-  const byId = new Map((getSummaryTranslations?.() || []).map((entry) => [entry.id, entry]));
-  return new Set([...readingList.values()]
-    .filter((paper) => {
-      const entry = byId.get(paper.id);
-      return entry && entry.sourceTitle === paper.title;
-    })
-    .map((paper) => paper.id));
-};
+// 已译 uses the same full-fingerprint validity as the card mark and
+// the reader (summary-cache get): an abstract correction invalidates
+// the entry everywhere, not just in the reader. Validation is async,
+// so the count paints from the last verified set and re-renders when
+// a fresh verification lands.
+let verifiedTranslated = new Set();
+let verifyRevision = 0;
+async function verifyTranslated() {
+  const revision = ++verifyRevision;
+  const papers = [...readingList.values()];
+  const results = await Promise.all(papers.map(async (paper) => {
+    try {
+      const entry = await getSummaryTranslation?.(paper);
+      return entry && !entry.stale && entry.title ? paper.id : null;
+    } catch { return null; }
+  }));
+  if (revision !== verifyRevision) return;
+  const next = new Set(results.filter(Boolean));
+  if (next.size !== verifiedTranslated.size || [...next].some((id) => !verifiedTranslated.has(id))) {
+    verifiedTranslated = next;
+    renderReadingList();
+  }
+}
 function resetListFilters() {
   listReveal = READING_LIST_PAGE;
   listFilter = "";
@@ -258,8 +271,8 @@ function renderReadingList() {
   const visible = visiblePapers();
   const filtering = !!listFilter.trim() || listUnreadOnly || listNotedOnly;
   const unreadCount = [...readingList.keys()].filter((id) => !isRead(id)).length;
-  const translatedSet = translatedIds();
-  const translatedCount = [...readingList.keys()].filter((id) => translatedSet.has(id)).length;
+  void verifyTranslated();
+  const translatedCount = [...readingList.keys()].filter((id) => verifiedTranslated.has(id)).length;
   const notedSet = notedIds();
   const notedCount = [...readingList.keys()].filter((id) => notedSet.has(id)).length;
   $("#list-count").textContent = readingList.size;

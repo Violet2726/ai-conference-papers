@@ -97,14 +97,11 @@ export function createSummaryTranslation({
         dispatch("acp:summary-translation-ready", {
           paperId: paper.id, translation: entry,
         });
-        const evictionNote = entry.evicted
-          ? `本机译文已达上限，最早的 ${entry.evicted} 篇译文已被移除。`
-          : "";
         state(
           paper,
           entry.persisted
-            ? `译文已保存到本机。${evictionNote}${entry.review_note}`
-            : `译文仅保留在当前页面；本机存储不可用。${evictionNote}${entry.review_note}`,
+            ? `译文已保存到本机。${entry.review_note}`
+            : `译文仅保留在当前页面；本机存储不可用。${entry.review_note}`,
         );
       };
       try {

@@ -16,8 +16,6 @@
 //   Locks the write still happens; the worst case is one tab's entry
 //   overwriting another's, which a re-translation repairs.
 
-const SUMMARY_TRANSLATION_LIMIT = 500;
-
 export function createSummaryCache({ store, usageText }) {
   const key = store?.keys.translationSummaries;
   // Entries whose persist failed live only in this tab, tagged with
@@ -110,7 +108,7 @@ export function createSummaryCache({ store, usageText }) {
     if (!store) {
       if (expectedGeneration !== memoryGeneration) return null;
       sessionOnly.set(paper.id, { entry, generation: expectedGeneration });
-      return { ...entry, persisted: false, evicted: 0 };
+      return { ...entry, persisted: false };
     }
     const committed = await store.lock(key, () => {
       store.forget(key);
@@ -118,15 +116,13 @@ export function createSummaryCache({ store, usageText }) {
       if (!cache || cache.generation !== expectedGeneration) return null;
       cache.items = cache.items.filter((item) => item.paper_id !== paper.id);
       cache.items.unshift(entry);
-      const evicted = cache.items.splice(SUMMARY_TRANSLATION_LIMIT);
+      // Translations are paid-for reading content: never evicted to
+      // make room. If the browser store is full the entry lives in
+      // this tab's session and the caller says so plainly.
       const persisted = store.set(key, JSON.stringify(cache));
-      if (persisted) {
-        sessionOnly.delete(paper.id);
-        for (const item of evicted) sessionOnly.delete(item.paper_id);
-      } else {
-        sessionOnly.set(paper.id, { entry, generation: expectedGeneration });
-      }
-      return { ...entry, persisted, evicted: persisted ? evicted.length : 0 };
+      if (persisted) sessionOnly.delete(paper.id);
+      else sessionOnly.set(paper.id, { entry, generation: expectedGeneration });
+      return { ...entry, persisted };
     });
     return committed ?? null;
   }
@@ -149,7 +145,7 @@ export function createSummaryCache({ store, usageText }) {
         });
       }
     }
-    return [...byId.values()].slice(0, SUMMARY_TRANSLATION_LIMIT);
+    return [...byId.values()];
   }
 
   function count() {
