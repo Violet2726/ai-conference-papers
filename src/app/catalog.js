@@ -22,7 +22,6 @@ let manifestFetchedAt = 0;
 let manifestRefresh = null;
 const MANIFEST_MAX_AGE_MS = 30 * 60 * 1000;
 const loaded = new Set();
-const loadedHashes = new Map();
 // Shard failures are { message, status }; the status — never the
 // message wording — decides whether a shard is gone (404).
 const failedLoads = new Map();
@@ -464,7 +463,6 @@ async function refreshManifest() {
       try {
         stats = await corpus("unload", { key });
         loaded.delete(key);
-        loadedHashes.delete(key);
         evicted.push(key);
       } catch {
         // Unload failed (the worker is gone): keep the edition marked
@@ -494,41 +492,6 @@ function requestManifestRefresh() {
     manifestRefresh = shared;
   }
   return manifestRefresh;
-}
-async function resolvePaperForTranslation(paper, { fresh = false } = {}) {
-  if (!paper?.id || !manifest) return { status: "unknown" };
-  if (manifestRefresh) await manifestRefresh;
-  else if (fresh || manifestStale || manifestIsStale()) await requestManifestRefresh();
-  if (!manifest || manifestLoading || manifestStale || manifestRefresh) {
-    return { status: "unknown" };
-  }
-  const entry = shardForId(paper.id);
-  if (!entry || !loaded.has(entry.key) || loadedHashes.get(entry.key) !== entry.hash) {
-    return { status: "unknown" };
-  }
-  let current;
-  try {
-    current = await corpus("paper", { id: paper.id });
-  } catch {
-    return { status: "unknown" };
-  }
-  if (manifestRefresh || manifestLoading || manifestStale ||
-      manifestByKey.get(entry.key)?.hash !== entry.hash ||
-      loadedHashes.get(entry.key) !== entry.hash || !current) {
-    return { status: "unknown" };
-  }
-  const sameSource = current.title === paper.title &&
-    (current.abstract || "") === (paper.abstract || "");
-  return {
-    status: sameSource ? "current" : "changed",
-    paper: current,
-    source: { key: entry.key, hash: entry.hash },
-  };
-}
-function isTranslationSourceCurrent(source) {
-  if (!source || manifestLoading || manifestRefresh || manifestStale || manifestIsStale()) return false;
-  return manifestByKey.get(source.key)?.hash === source.hash &&
-    loaded.has(source.key) && loadedHashes.get(source.key) === source.hash;
 }
 function startBatch(requested, label) {
   // Loading data is the intent signal for the lazy KaTeX renderer: it
@@ -589,13 +552,11 @@ async function runBatch() {
       stats = await corpus("load", entry);
       if (manifestByKey.get(key)?.hash === entry.hash) {
         loaded.add(key);
-        loadedHashes.set(key, entry.hash);
       } else {
         // The manifest can change while a shard request is in flight. Never
         // mark those old bytes as belonging to the new manifest version.
         stats = await corpus("unload", { key });
         loaded.delete(key);
-        loadedHashes.delete(key);
         const currentEntry = manifestByKey.get(key);
         if (currentEntry && !batch.keys.slice(batch.completed + 1).includes(key)) {
           batch.keys.push(key);
@@ -749,7 +710,6 @@ async function retryFailedLoads() {
     // old build's rows. The exporter refuses while this is true.
     get refreshInFlight() { return !!manifestRefresh; },
     loaded,
-    loadedHashes,
     failedLoads,
     get stats() { return stats; },
     get batch() { return batch; },
@@ -773,8 +733,6 @@ async function retryFailedLoads() {
     unavailableRangeFilter,
     suggestedEdition,
     shardForId,
-    resolvePaperForTranslation,
-    isTranslationSourceCurrent,
     validateManifest,
     loadManifest,
     setOptions,

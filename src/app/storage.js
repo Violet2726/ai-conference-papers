@@ -16,7 +16,6 @@ const KEYS = Object.freeze({
   positions: "acp-reader-positions-v1",
   abstractLang: "acp-abstract-lang-v1",
   translationSummaries: "acp-translation-summaries-v1",
-  translationSummaryRequests: "acp-translation-summary-requests-v1",
   translationPending: "acp-translation-pending-v1",
   notes: "acp-notes-v1",
   compare: "acp-compare-v1",
@@ -93,11 +92,6 @@ export function createLocalStore(announce) {
     }
   }
 
-  function setTemporary(key, value) {
-    memory.set(key, value);
-    temporaryArrays.add(key);
-  }
-
   function readArray(key, accept) {
     const text = get(key);
     if (text === null) return [];
@@ -148,10 +142,10 @@ export function createLocalStore(announce) {
   // tabs editing different papers can read the same old value and the
   // later write silently drops the earlier tab's entry. Inside the
   // task, forget(key) first so the read sees the last committed value,
-  // not this tab's cached copy. Callers may require a real Web Lock when
-  // an unlocked write could lose another tab's update, then safely
-  // degrade to tab-local state.
-  async function lock(key, task, { durable = false, requireLock = false } = {}) {
+  // not this tab's cached copy. Without Web Locks the task runs
+  // unlocked; the worst case is a lost cross-tab update, never a
+  // refused operation.
+  async function lock(key, task, { durable = false } = {}) {
     // Paid submissions must see the committed record, even if an earlier
     // write failed locally. Never run these transactions without the lock.
     if (durable) {
@@ -165,19 +159,6 @@ export function createLocalStore(announce) {
         });
       } catch {
         return null;
-      }
-    }
-    if (requireLock) {
-      if (typeof navigator === "undefined" || !navigator.locks) return undefined;
-      let started = false;
-      try {
-        return await navigator.locks.request(key, async () => {
-          started = true;
-          return task();
-        });
-      } catch (error) {
-        if (started) throw error;
-        return undefined;
       }
     }
     if (typeof navigator !== "undefined" && navigator.locks) {
@@ -222,7 +203,6 @@ export function createLocalStore(announce) {
     get,
     readPersisted,
     set,
-    setTemporary,
     readArray,
     writeArray,
     readRange: () => readArray(KEYS.range, (entry) => typeof entry === "string" && /^[a-z0-9]+\/\d{4}$/.test(entry)),

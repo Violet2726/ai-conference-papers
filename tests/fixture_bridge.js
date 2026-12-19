@@ -122,8 +122,6 @@ export function installFixtureBridge({ app, modules, ui, format }) {
     rangePrompt: catalog.rangePrompt, continueWithAvailableRange: catalog.continueWithAvailableRange,
     renderScopeIntent: catalog.renderScopeIntent, startBatch: catalog.startBatch, runBatch: catalog.runBatch,
     totalDownloadBytes: catalog.totalDownloadBytes, batchDownloadedBytes: catalog.batchDownloadedBytes,
-    resolvePaperForTranslation: catalog.resolvePaperForTranslation,
-    isTranslationSourceCurrent: catalog.isTranslationSourceCurrent,
     scheduleCorpusRefresh: catalog.scheduleCorpusRefresh, retryFailedLoads: catalog.retryFailedLoads,
     renderLoadState: modules.catalogView.renderLoadState, renderLoadedEntries: modules.catalogView.renderLoadedEntries,
     classifyEditionSource: modules.catalogView.classifyEditionSource, editionSourceLabel: modules.catalogView.editionSourceLabel,

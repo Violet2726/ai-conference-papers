@@ -47,17 +47,11 @@ const hasStoredTranslationState = (key) => {
   return typeof raw === "string" && raw.length > 0;
 };
 const hasStoredSummaryState = () =>
-  hasStoredTranslationState(keys.translationSummaries) ||
-  hasStoredTranslationState(keys.translationSummaryRequests);
+  hasStoredTranslationState(keys.translationSummaries);
 function loadTranslation() {
   translationLoad ??= import("./app/translation.js")
     .then(({ createTranslation }) => {
-      translation = createTranslation({
-        store: localStore,
-        resolveCurrentPaper: (paper, options) =>
-          catalog.resolvePaperForTranslation(paper, options),
-        isCurrentSource: (source) => catalog.isTranslationSourceCurrent(source),
-      });
+      translation = createTranslation({ store: localStore });
       document.dispatchEvent(new CustomEvent("acp:summary-translations-synced"));
       return translation;
     })
@@ -93,24 +87,12 @@ const summaryTranslations = () => {
 };
 const summaryCacheCount = () => translation?.summaryCacheCount() || 0;
 const summaryCacheHasEntries = () => translation?.summaryCacheHasEntries() || false;
+// A cached translation is displayable only for the exact source it
+// was translated from; the cache's fingerprint check is that single
+// guarantee, so no catalog revalidation happens here.
 const getSummaryTranslation = async (paper) => {
   if (!translation && !hasStoredTranslationState(keys.translationSummaries)) return null;
-  // Cached text is only displayable for a source whose loaded shard still
-  // matches a freshly revalidated manifest. Card lookups share the catalog's
-  // in-flight refresh, so a result page causes one manifest request, not one
-  // request per visible paper. Unknown/stale sources fail closed.
-  try {
-    const entry = catalog?.shardForId(paper?.id);
-    if (!entry || !catalog.loaded.has(entry.key) ||
-        catalog.loadedHashes.get(entry.key) !== entry.hash) return null;
-    const resolved = await catalog.resolvePaperForTranslation(paper, { fresh: true });
-    if (resolved?.status !== "current" || !resolved.paper ||
-        resolved.paper.title !== paper.title ||
-        (resolved.paper.abstract || "") !== (paper.abstract || "") ||
-        !catalog.isTranslationSourceCurrent(resolved.source)) return null;
-    const translation = await (await loadTranslation()).getSummaryTranslation(resolved.paper);
-    return catalog.isTranslationSourceCurrent(resolved.source) ? translation : null;
-  }
+  try { return await (await loadTranslation()).getSummaryTranslation(paper); }
   catch { return null; }
 };
 // Task history lives on the service; only a persisted unconfirmed
@@ -122,19 +104,10 @@ if (hasStoredTranslationState(keys.translationPending)) {
 // Another tab's first translation or task must paint here without a
 // reload; once loaded, the module's own storage listener takes over.
 window.addEventListener("storage", (event) => {
-  if (event.key === keys.translationSummaryRequests) {
-    localStore.forget(keys.translationSummaryRequests, { force: true });
-    if (translation) {
-      if ($("#settings-dialog").open) settingsStatus();
-      return;
-    }
-  }
   if (translation) return;
   if (event.key !== keys.translationSummaries &&
-      event.key !== keys.translationSummaryRequests &&
       event.key !== keys.translationPending && event.key !== null) return;
   localStore.forget(keys.translationSummaries);
-  localStore.forget(keys.translationSummaryRequests);
   localStore.forget(keys.translationPending);
   if (hasStoredSummaryState() ||
       hasStoredTranslationState(keys.translationPending)) {
@@ -272,7 +245,7 @@ function settingsStatus() {
   $("#translation-cache-status").textContent = translationCount
     ? `本机存有 ${fmt(translationCount)} 篇摘要译文缓存；打开论文时会核验原文版本。`
     : hasTranslationEntries
-      ? "本机仍有待核验的译文或请求记录；可清除缓存。"
+      ? "本机仍有待核验的译文记录；可清除缓存。"
       : "尚无本机摘要译文。";
   $("#settings-clear-translations").disabled = !hasTranslationEntries;
   const noteCount = notes.count();
