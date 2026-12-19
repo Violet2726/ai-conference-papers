@@ -2157,3 +2157,95 @@ def test_engine_error_capture_keeps_babeldoc_error_records():
     finally:
         logger.removeHandler(capture)
     assert capture.records == ["Error merging monolingual PDFs: boom"]
+
+
+def _run_worker_with_engine_error(tmp_path, monkeypatch, capsys, *, with_parts):
+    # Controlled engine: yields the merge-stage error event the real
+    # DPO run produced at Save PDF 99.1%, after logging through the
+    # babeldoc logger. parse_only keeps provider/translator out; the
+    # recovery and evidence paths under test are shared.
+    import asyncio
+    import json
+    import logging
+
+    import scisvc.worker as worker
+
+    job = tmp_path / "job"
+    (job / "output").mkdir(parents=True)
+    (job / "work").mkdir()
+    with pymupdf.open() as document:
+        for _ in range(3):
+            page = document.new_page()
+            page.insert_text((60, 100), "Source page text for the worker test.")
+        document.save(job / "source.pdf")
+    if with_parts:
+        for index, pages in ((0, 2), (1, 1)):
+            part_dir = job / "work" / "source" / f"part_{index}_output"
+            part_dir.mkdir(parents=True)
+            with pymupdf.open() as document:
+                for _ in range(pages):
+                    page = document.new_page()
+                    page.insert_text((60, 100), "Translated part page.")
+                document.save(part_dir / f"input.part{index}.zh-CN.mono.pdf")
+
+    class FakeConfig:
+        def __init__(self, **kwargs):
+            pass
+
+        @staticmethod
+        def create_max_pages_per_part_split_strategy(pages):
+            return None
+
+    async def fake_translate(config):
+        logging.getLogger("babeldoc").error("Error merging monolingual PDFs: boom")
+        yield {"type": "error", "error": "merge failed"}
+
+    monkeypatch.setattr(worker, "TrackingTranslationConfig", FakeConfig)
+    monkeypatch.setattr(
+        worker.DocLayoutModel, "load_onnx", staticmethod(lambda: object())
+    )
+    monkeypatch.setattr(worker, "async_translate", fake_translate)
+    payload = {
+        "job_dir": str(job),
+        "source_path": str(job / "source.pdf"),
+        "output_dir": str(job / "output"),
+        "work_dir": str(job / "work"),
+        "max_pdf_bytes": 10_000_000,
+        "max_pdf_pages": 100,
+        "max_output_bytes": 10_000_000,
+        "source_language": "en",
+        "target_language": "zh-CN",
+        "outputs": ["monolingual"],
+        "parse_only": True,
+    }
+    exit_code = asyncio.run(worker.run(payload))
+    events = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    return exit_code, events[-1]
+
+
+def test_engine_error_recovers_from_complete_part_outputs(tmp_path, monkeypatch, capsys):
+    exit_code, event = _run_worker_with_engine_error(
+        tmp_path, monkeypatch, capsys, with_parts=True
+    )
+    assert exit_code == 0
+    assert event["type"] == "complete"
+    metrics = event["metrics"]
+    assert metrics["output_recovered_from_parts"] == ["monolingual"]
+    assert metrics["recovered_after_engine_failure"] == "TRANSLATION_FAILED"
+    assert metrics["engine_error"] == "merge failed"
+    assert metrics["engine_error_log"] == ["Error merging monolingual PDFs: boom"]
+
+
+def test_engine_error_without_parts_keeps_error_evidence(tmp_path, monkeypatch, capsys):
+    exit_code, event = _run_worker_with_engine_error(
+        tmp_path, monkeypatch, capsys, with_parts=False
+    )
+    assert exit_code == 2
+    assert event["type"] == "failed"
+    assert event["code"] == "TRANSLATION_FAILED"
+    # Evidence collected inside the engine try must reach the failure
+    # event; collecting only in finally lost it to the snapshot order.
+    assert event["metrics"]["engine_error"] == "merge failed"
+    assert event["metrics"]["engine_error_log"] == [
+        "Error merging monolingual PDFs: boom"
+    ]

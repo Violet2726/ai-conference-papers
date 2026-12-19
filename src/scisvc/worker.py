@@ -454,8 +454,18 @@ async def run(payload: dict) -> int:
     worker_cpu_started = time.process_time()
     budget: RequestBudget | None = None
     phase_metrics: dict[str, object] = {}
+    # Evidence that only exists once the engine/translator are running
+    # (engine error log, repair diagnostics, glossary adherence) is
+    # collected through this holder, registered when those objects
+    # exist. failed() must collect before snapshotting phase_metrics:
+    # collecting in the engine try's finally is too late for failures
+    # raised inside the try, because the return value (and its metrics
+    # snapshot) is built before finally runs.
+    collect_evidence: list = []
 
     def failed(code: str, error_type: str | None = None, metrics: dict | None = None) -> int:
+        for collect in collect_evidence:
+            collect()
         phase_metrics["worker_cpu_seconds"] = round(time.process_time() - worker_cpu_started, 3)
         return fail(code, error_type, budget, started_at, {**phase_metrics, **(metrics or {})})
 
@@ -589,6 +599,29 @@ async def run(payload: dict) -> int:
     layout_init_started = time.perf_counter()
     engine_errors = _EngineErrorCapture()
     logging.getLogger("babeldoc").addHandler(engine_errors)
+    evidence_collected = False
+
+    def collect_engine_evidence() -> None:
+        nonlocal evidence_collected
+        if evidence_collected:
+            return
+        evidence_collected = True
+        if engine_errors.records:
+            phase_metrics["engine_error_log"] = engine_errors.records
+        if translator is not None:
+            if translator.repair_diagnostics:
+                phase_metrics["paragraph_repair_diagnostics"] = translator.repair_diagnostics
+            # Glossary measurement must survive task failure: a run
+            # that spent its budget and then failed coverage is
+            # exactly where adherence evidence matters, and the
+            # success-path metrics below never execute for it.
+            phase_metrics["glossary_status"] = translator.glossary_status
+            phase_metrics["glossary_terms"] = translator.glossary_terms
+            phase_metrics["glossary_adherence"] = translator.glossary_adherence()
+
+    collect_evidence.append(collect_engine_evidence)
+    result = None
+    engine_failure: tuple[str, dict] | None = None
     try:
         layout_model = DocLayoutModel.load_onnx()
         phase_metrics["layout_model_init_seconds"] = round(
@@ -626,7 +659,6 @@ async def run(payload: dict) -> int:
             only_parse_generate_pdf=parse_only,
             custom_system_prompt=ACADEMIC_TRANSLATION_PROMPT,
         )
-        result = None
         engine_started = time.perf_counter()
         stage_started: dict[str, float] = {}
         stage_seconds: dict[str, float] = {}
@@ -650,7 +682,16 @@ async def run(payload: dict) -> int:
             elif event_type == "error":
                 if translator and translator.fatal_provider_error is not None:
                     return failed(translator.fatal_provider_error.code)
-                return failed(classify_engine_error(str(event.get("error", ""))))
+                # Do not fail yet: the split merge can fail after every
+                # part PDF is complete, surfacing either as a None
+                # output path on a normal result or as this error
+                # event. Both forms get the same part-output recovery
+                # below, verified by the page-count and coverage gates.
+                engine_failure = (
+                    classify_engine_error(str(event.get("error", ""))),
+                    {"engine_error": str(event.get("error", ""))[:400]},
+                )
+                break
             elif event_type == "finish":
                 result = event.get("translate_result")
                 break
@@ -665,26 +706,22 @@ async def run(payload: dict) -> int:
     except Exception as exc:
         if translator and translator.fatal_provider_error is not None:
             return failed(translator.fatal_provider_error.code, type(exc).__name__)
-        return failed(classify_engine_error(exc), type(exc).__name__)
+        engine_failure = (
+            classify_engine_error(exc),
+            {
+                "engine_error": f"{type(exc).__name__}: {exc}"[:400],
+                "engine_error_type": type(exc).__name__,
+            },
+        )
     finally:
         logging.getLogger("babeldoc").removeHandler(engine_errors)
-        if engine_errors.records:
-            phase_metrics["engine_error_log"] = engine_errors.records
+        collect_engine_evidence()
         if translator is not None:
-            if translator.repair_diagnostics:
-                phase_metrics["paragraph_repair_diagnostics"] = translator.repair_diagnostics
-            # Glossary measurement must survive task failure: a run
-            # that spent its budget and then failed coverage is
-            # exactly where adherence evidence matters, and the
-            # success-path metrics below never execute for it.
-            phase_metrics["glossary_status"] = translator.glossary_status
-            phase_metrics["glossary_terms"] = translator.glossary_terms
-            phase_metrics["glossary_adherence"] = translator.glossary_adherence()
             translator.client.close()
 
     if translator and translator.fatal_provider_error is not None:
         return failed(translator.fatal_provider_error.code)
-    if result is None:
+    if result is None and engine_failure is None:
         return failed("TRANSLATION_FAILED")
 
     source_page_indexes = (
@@ -699,19 +736,30 @@ async def run(payload: dict) -> int:
     }
     resolved_paths: dict[str, Path] = {}
     for kind in payload.get("outputs", []):
-        raw_path = getattr(result, path_fields[kind], None)
+        raw_path = getattr(result, path_fields[kind], None) if result is not None else None
         if raw_path is None:
-            # A failed split merge returns None here although every
-            # part PDF is complete; rebuild the merged output from
-            # the parts instead of discarding the whole translation.
+            # A failed split merge leaves no merged output although
+            # every part PDF is complete; rebuild it from the parts
+            # instead of discarding the whole translation. The
+            # page-count and coverage gates below still verify the
+            # recovered output, so an engine failure that left parts
+            # incomplete cannot pass as success.
             recovered = _merge_part_outputs(
                 work_dir, output_dir, kind, source_path.stem, lang_out
             )
             if recovered is None:
+                if engine_failure is not None:
+                    code, detail = engine_failure
+                    return failed(code, metrics={"pdf_output": kind, **detail})
                 return failed("OUTPUT_MISSING", metrics={"pdf_output": kind})
             phase_metrics.setdefault("output_recovered_from_parts", []).append(kind)
             raw_path = recovered
         resolved_paths[kind] = Path(raw_path).resolve()
+    if engine_failure is not None:
+        # Recovered despite the engine error; keep the failure on the
+        # record so the success does not read as a clean engine run.
+        phase_metrics["recovered_after_engine_failure"] = engine_failure[0]
+        phase_metrics.update(engine_failure[1])
     link_candidates = {
         kind: path
         for kind, path in resolved_paths.items()
