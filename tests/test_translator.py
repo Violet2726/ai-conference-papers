@@ -1952,3 +1952,47 @@ def test_glossary_build_retries_until_term_chunks_arrive(monkeypatch):
         assert translator.glossary_status == "complete"
     finally:
         translator.client.close()
+
+
+def test_engine_enospc_classifies_as_insufficient_disk_space():
+    from scisvc.errors import classify_engine_error
+
+    assert (
+        classify_engine_error("code=2: cannot fwrite: No space left on device")
+        == "INSUFFICIENT_DISK_SPACE"
+    )
+
+
+def test_required_disk_bytes_scales_with_document():
+    from scisvc.worker import _required_disk_bytes
+
+    mib = 1024 * 1024
+    assert _required_disk_bytes(1024, 1) == 256 * mib
+    assert _required_disk_bytes(1024, 27) == 270 * mib
+    assert _required_disk_bytes(50 * mib, 1) == 500 * mib
+
+
+def test_batch_validation_failure_is_counted_for_repair_attribution(monkeypatch):
+    source = "We find strong evidence that the method improves accuracy."
+    prompt = "Role block.\n\n## Structure Rules\nKeep IDs.\n## Here is the input:\n\n" + json.dumps(
+        [{"id": 0, "input": source, "layout_label": "plain text"}]
+    )
+
+    def completion(messages, *, json_mode=False):
+        if not json_mode:
+            rows = paragraph_input(messages[-1]["content"])[1]
+            return json.dumps(
+                [{"id": rows[0]["id"], "output": source}], ensure_ascii=False
+            )
+        return json.dumps(
+            {"translation": "我们发现有力证据表明该方法提高了准确率。"},
+            ensure_ascii=False,
+        )
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    try:
+        result = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
+    finally:
+        translator.client.close()
+    assert result == [{"id": 0, "output": "我们发现有力证据表明该方法提高了准确率。"}]
+    assert translator.batch_validation_failures == {"MODEL_LANGUAGE_MISMATCH": 1}

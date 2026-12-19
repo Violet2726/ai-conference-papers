@@ -903,6 +903,10 @@ class BoundedOpenAITranslator(OpenAITranslator):
         # never paper text) so a coverage failure remains diagnosable after
         # the task workspace is cleaned up.
         self.repair_diagnostics: list[dict[str, object]] = []
+        # Why first-pass batch candidates failed validation, aggregated
+        # by error code: repair-request share is only attributable if
+        # the failure that triggered each repair is on the record.
+        self.batch_validation_failures: dict[str, int] = {}
         # BabelDOC's term-extraction stage sends one request per text
         # chunk (68 chunks for a 16-page paper, median 474 source
         # characters, ~1.3k characters of template each). Answering
@@ -1317,6 +1321,9 @@ class BoundedOpenAITranslator(OpenAITranslator):
                 }:
                     raise
                 validation_details = error.details
+                self.batch_validation_failures[error.code] = (
+                    self.batch_validation_failures.get(error.code, 0) + 1
+                )
                 translated = ""
 
         if not translated:

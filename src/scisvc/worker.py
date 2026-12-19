@@ -3,6 +3,7 @@ import json
 import logging
 import os
 import re
+import shutil
 import sys
 import threading
 import time
@@ -105,6 +106,15 @@ def _translation_coverage_status(
     if parse_only:
         return "not_run"
     return "partial" if possible_untranslated_pages else "passed"
+
+
+def _required_disk_bytes(source_bytes: int, page_count: int) -> int:
+    # The engine keeps per-part PDFs, merged outputs, and font-subset
+    # intermediates alive at once; a 27-page paper peaked near 150 MB
+    # of workspace. Failing here, before any model spend, beats an
+    # engine ENOSPC at the final merge after the full translation.
+    mib = 1024 * 1024
+    return max(256 * mib, source_bytes * 10, page_count * 10 * mib)
 
 
 class _EngineErrorCapture(logging.Handler):
@@ -530,6 +540,13 @@ async def run(payload: dict) -> int:
         phase_metrics["bibliography_only_selection"] = bibliography_only_selection
     phase_metrics["pdf_preflight_seconds"] = round(time.perf_counter() - preflight_started, 3)
 
+    disk_required = _required_disk_bytes(source_path.stat().st_size, page_count)
+    disk_free = shutil.disk_usage(job_dir).free
+    phase_metrics["disk_free_bytes"] = disk_free
+    phase_metrics["disk_required_bytes"] = disk_required
+    if disk_free < disk_required:
+        return failed("INSUFFICIENT_DISK_SPACE")
+
     emit({"type": "preflight", "source_pages": page_count})
     output_dir.mkdir(parents=True, exist_ok=True)
     work_dir.mkdir(parents=True, exist_ok=True)
@@ -611,6 +628,10 @@ async def run(payload: dict) -> int:
         if translator is not None:
             if translator.repair_diagnostics:
                 phase_metrics["paragraph_repair_diagnostics"] = translator.repair_diagnostics
+            if translator.batch_validation_failures:
+                phase_metrics["batch_validation_failures"] = (
+                    translator.batch_validation_failures
+                )
             # Glossary measurement must survive task failure: a run
             # that spent its budget and then failed coverage is
             # exactly where adherence evidence matters, and the

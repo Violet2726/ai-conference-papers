@@ -14,6 +14,10 @@ SAFE_ERRORS = {
     "ARTIFACT_STORAGE_LIMIT": ("The service or client artifact-storage quota is full.", 507),
     "INPUT_STORAGE_LIMIT": ("The service or client input-storage quota is full.", 429),
     "TOTAL_STORAGE_LIMIT": ("The service storage budget is full.", 507),
+    "INSUFFICIENT_DISK_SPACE": (
+        "The service does not have enough free disk space to translate this PDF.",
+        507,
+    ),
     "SERVICE_NOT_READY": ("The translation service is not ready to accept PDF tasks.", 503),
     "OUTPUT_TOO_LARGE": ("The requested PDF outputs exceed the configured output limit.", 413),
     "PAGE_RANGE_OUT_OF_BOUNDS": ("The requested page range is outside the document.", 422),
@@ -147,6 +151,8 @@ def classify_engine_error(exc: Exception | str) -> str:
         text = str(exc).lower()
     else:
         text = exc.lower()
+    if "no space left" in text:
+        return "INSUFFICIENT_DISK_SPACE"
     if "scanned" in text or "ocr" in text:
         return "UNSUPPORTED_SCANNED_PDF"
     if "rate limit" in text or "ratelimit" in text or "429" in text:
