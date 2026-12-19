@@ -67,7 +67,8 @@ function syncFacetGroups() {
     const limit = key === "venue" ? 7 : 8;
     const visible = showingAll ? ordered : ordered.slice(0, limit);
     if (selected && !visible.some(([value]) => value === selected)) visible.push([selected, counts.get(selected)]);
-    const signature = JSON.stringify([visible, ordered.length > limit, showingAll]);
+    // Counts and disabled state update in place; only structural changes rebuild targets.
+    const signature = JSON.stringify([visible.map(([value]) => value), ordered.length > limit ? ordered.length : 0, showingAll, !visible.length && !!catalog.scopedCount()]);
     if (box.dataset.signature !== signature) {
       const focusLabel = document.activeElement?.dataset.facetValue;
       const hadFocus = box.contains(document.activeElement);
@@ -105,6 +106,7 @@ function syncFacetGroups() {
     }
     for (const [value, button] of prior) {
       button.setAttribute("aria-pressed", String(selected === value));
+      button.querySelector(".facet-count").textContent = fmt(counts.get(value));
       // A zero count means selecting this value under the current query
       // yields nothing; the selected value itself stays enabled so it can
       // always be removed.

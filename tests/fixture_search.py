@@ -564,9 +564,13 @@ def check_facet_counts_follow_query(browser, url):
     assert expect_count("topic", "Agents", "2")
 
     # Query narrows every group.
+    assert expect_count("year", "2026", "4")["disabled"] is False
+    page.evaluate("window.yearBefore = document.querySelector('#facet-year .facet-opt')")
     page.locator("#top-search").fill("diffusion")
     page.locator("#top-search").press("Enter")
     page.wait_for_function("() => lastPage.q === 'diffusion' && lastPage.total === 3 && !batch")
+    expect_count("year", "2026", "3")
+    assert page.evaluate("window.yearBefore === document.querySelector('#facet-year .facet-opt')")
     assert expect_count("presentation", "Poster", "2")
     assert expect_count("presentation", "Oral", "1")
     assert expect_count("topic", "Generative", "2")
@@ -607,6 +611,20 @@ def check_facet_counts_follow_query(browser, url):
     assert expect_count("presentation", "Poster", "3")["disabled"] is False
     assert expect_count("presentation", "Oral", "1")["disabled"] is False
     assert "计数为已加载范围内的篇数" not in page.locator("#filters").inner_text()
+    # A staged mobile count update keeps an unchanged year target connected.
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.locator("#filter-btn").click()
+    expect(page.locator("#filter-dialog")).to_be_visible()
+    expect_count("year", "2026", "4")
+    page.evaluate("window.mobileYear = document.querySelector('#facet-year .facet-opt')")
+    page.evaluate("window.mobileYear.focus()")
+    page.locator('#facet-presentation .facet-opt[data-facet-value="Poster"]').dispatch_event("click")
+    expect_count("year", "2026", "3")
+    assert page.evaluate("window.mobileYear === document.querySelector('#facet-year .facet-opt')")
+    assert page.evaluate("document.activeElement === window.mobileYear")
+    page.keyboard.press("Space")
+    page.locator("#drawer-apply").click()
+    page.wait_for_function("() => lastPage.total === 3 && !batch")
     context.close()
     print("PASS facet counts follow the query, switch-to within group, zero disabled")
 
