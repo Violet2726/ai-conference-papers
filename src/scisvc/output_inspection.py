@@ -22,10 +22,13 @@ from pathlib import Path
 
 from scisvc.content_classification import (
     KEYWORD_LIST_LABEL,
+    TITLE_LABELS,
+    BibliographyProvenance,
     _is_pseudocode_block,
     _is_section_heading,
     _retention_evidence,
     bibliography_region,
+    bibliography_row_key,
     classify_row,
     is_acm_citation,
     is_bibliography_heading,
@@ -254,6 +257,7 @@ def inspect_translation_tracking(
     retained_texts: dict[int, list[tuple[str, ...]]] | None = None,
     bibliography_initial_inside: bool = False,
     keyword_rows: set[str] | None = None,
+    bibliography_provenance: BibliographyProvenance | None = None,
 ) -> tuple[dict[str, object], list[str], str | None]:
     # ``retained_texts``, when given, collects the source text of
     # retained page rows by one-based output page. Cross-page groups
@@ -495,6 +499,26 @@ def inspect_translation_tracking(
                         if section == "page"
                         else cross_group_in_bibliography(source)
                     )
+                    if (
+                        not in_bibliography
+                        and bibliography_provenance
+                        and label != KEYWORD_LIST_LABEL
+                        and label not in TITLE_LABELS
+                        and not label.endswith("_caption")
+                        and bibliography_row_key(source) in bibliography_provenance
+                    ):
+                        # The entry can exist only as a cross-page
+                        # paragraph, with no page-row copy for the
+                        # region text above to inherit from (a real
+                        # 457-character entry failed a whole paper
+                        # that way). Provenance is the same document
+                        # structure -- between the References heading
+                        # and its close in the original PDF, nowhere
+                        # outside it -- read from the source lines
+                        # rather than the tracking rows, so routing
+                        # and the gate judge one evidence base instead
+                        # of two serializations of it.
+                        in_bibliography = True
                     if in_bibliography and evidence is None:
                         evidence = "reference_region"
                     elif (

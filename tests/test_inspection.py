@@ -2,7 +2,12 @@ import json
 
 import pytest
 
-from scisvc.content_classification import _retention_evidence, classify_row
+from scisvc.content_classification import (
+    BibliographyProvenance,
+    _retention_evidence,
+    bibliography_row_key,
+    classify_row,
+)
 from scisvc.output_inspection import (
     _has_untranslated_pseudocode,
     _page_text_searchable,
@@ -1218,6 +1223,58 @@ def test_cross_page_reference_entry_inherits_the_bibliography_region(tmp_path):
         )
         _metrics, _flags, error = inspect_translation_tracking(
             work_dir, required=True, expected_pages=1
+        )
+        assert error == expected_error
+
+    # The entry can also exist only as a cross-page paragraph, with
+    # no page-row copy at all: region inheritance then has nothing
+    # to inherit, and a real 457-character entry failed a whole
+    # paper at this gate while routing had retained it. Document
+    # provenance -- the entry between the References heading and
+    # its close in the original PDF, nowhere outside it -- is the
+    # same structure read from the source lines; a competing
+    # occurrence outside the bibliography still vetoes it.
+    long_entry = (
+        "[1] Y. Bai, A. Jones, K. Ndousse, A. Askell, A. Chen, N. DasSarma, "
+        "D. Drain, S. Fort, D. Ganguli, T. Henighan, N. Joseph, S. Kadavath, "
+        "J. Kernion, T. Conerly, S. El-Showk, N. Elhage, Z. Hatfield-Dodds, "
+        "D. Hernandez, T. Hume, S. Johnston, S. Kravec, L. Lovitt, N. Nanda, "
+        "C. Olsson, D. Amodei, T. Brown, J. Clark, S. McCandlish, C. Olah, "
+        "B. Mann, and J. Kaplan. Training a helpful and harmless assistant "
+        "with reinforcement learning from human feedback, 2022."
+    )
+
+    def provenance_record(outside):
+        return {
+            "cross_page": [
+                {"paragraph": [{"pdf_unicode": long_entry, "output": long_entry}]}
+            ],
+            "page": [
+                {
+                    "paragraph": [
+                        {"pdf_unicode": body, "output": "我们研究对话系统。"},
+                        {"pdf_unicode": "References", "output": "参考文献"},
+                    ]
+                }
+            ],
+        }, BibliographyProvenance(
+            frozenset(),
+            bibliography_row_key(long_entry),
+            (bibliography_row_key(long_entry),) if outside else (),
+        )
+
+    for outside, expected_error in [(False, None), (True, "TRANSLATION_COVERAGE_FAILED")]:
+        record, provenance = provenance_record(outside)
+        work_dir = tmp_path / f"cross-page-provenance-{outside}"
+        work_dir.mkdir()
+        (work_dir / "translate_tracking.json").write_text(
+            json.dumps(record), encoding="utf-8"
+        )
+        _metrics, _flags, error = inspect_translation_tracking(
+            work_dir,
+            required=True,
+            expected_pages=1,
+            bibliography_provenance=provenance,
         )
         assert error == expected_error
 

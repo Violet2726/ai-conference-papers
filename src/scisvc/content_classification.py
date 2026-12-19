@@ -127,6 +127,67 @@ def plain_text(text: str) -> str:
     return rejoin_line_break_hyphens(re.sub(r"\s+", " ", plain).strip())
 
 
+class BibliographyProvenance:
+    """Which callback rows the full document proves are references.
+
+    Callback rows carry no page/line coordinates, and BabelDOC
+    merges and splits extracted lines freely: a 457-character
+    author-list row spanning four extracted lines matched no
+    single line, reached the model, and its empty reply failed a
+    whole real paper at the coverage gate. Provenance is therefore
+    two-tier: an exact extracted line, or -- for rows long enough
+    to be unique -- a contiguous span of the bibliography region
+    text. Either way, any occurrence outside a bibliography
+    vetoes retention: content that also appears in the body
+    cannot prove which copy a callback row is, and fails open to
+    translation.
+    """
+
+    # Alphanumeric characters (the key form): a two-line author-list
+    # fragment is ~75, and 48 contiguous letters/digits with no
+    # occurrence outside the bibliography is already unique content.
+    _SPAN_MINIMUM = 48
+
+    def __init__(
+        self,
+        lines: frozenset[str],
+        region_text: str,
+        outside_text: tuple[str, ...],
+    ) -> None:
+        self._lines = lines
+        self._region_text = region_text
+        self._outside_text = outside_text
+
+    def __bool__(self) -> bool:
+        return bool(self._lines or self._region_text)
+
+    def __contains__(self, key: str) -> bool:
+        if not key:
+            return False
+        if key in self._lines:
+            return True
+        if len(key) < self._SPAN_MINIMUM or key not in self._region_text:
+            return False
+        return not any(key in page_text for page_text in self._outside_text)
+
+
+def bibliography_row_key(text: str) -> str:
+    # The alphanumeric sequence only. The same reference row extracted
+    # by PyMuPDF (provenance side) and merged by BabelDOC (callback
+    # side) disagrees on spacing and punctuation -- "M.Suzgun" vs
+    # "M. Suzgun", "urlhttps" vs "url https", "paper files" vs
+    # "paper-files", a trailing period present on one side only --
+    # and exact-span matching on the punctuated form missed most
+    # long reference rows of a real paper. Letters and digits are
+    # what both extractions agree on; the outside-bibliography veto
+    # uses the same key, so content that also appears in the body
+    # still fails open to translation.
+    return "".join(
+        character for character in plain_text(text).casefold() if character.isalnum()
+    )
+
+
+
 def keyword_row_key(text: str) -> str:
     return re.sub(r"\W+", "", plain_text(text).casefold())
 

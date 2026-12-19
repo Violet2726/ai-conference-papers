@@ -785,6 +785,7 @@ async def run(payload: dict) -> int:
             source_pages=source_text_by_page,
             retained_texts=tracking_retained_texts,
             bibliography_initial_inside=bibliography_initial_inside,
+            bibliography_provenance=document_bibliography_rows,
         )
         phase_metrics["tracking_validation_seconds"] = round(
             time.perf_counter() - tracking_validation_started, 3

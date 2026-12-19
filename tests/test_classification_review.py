@@ -369,7 +369,8 @@ def test_merged_reference_row_provenance_and_split_appendix_heading(monkeypatch)
     # region never closed. Provenance must cover merged rows and
     # the split heading must close the region -- appendix prose
     # after it is not reference content.
-    from scisvc.babeldoc_adapter import _bibliography_row_key, _bibliography_spans
+    from scisvc.babeldoc_adapter import _bibliography_spans
+    from scisvc.content_classification import bibliography_row_key
 
     author_lines = [
         "[1] Y. Bai, A. Jones, K. Ndousse, A. Askell, A. Chen,",
@@ -395,9 +396,9 @@ def test_merged_reference_row_provenance_and_split_appendix_heading(monkeypatch)
         provenance = _document_bibliography_rows(document)
         merged = " ".join(author_lines)
         middle = " ".join(author_lines[1:3])
-        assert _bibliography_row_key(merged) in provenance
-        assert _bibliography_row_key(middle) in provenance
-        assert _bibliography_row_key(appendix_body) not in provenance
+        assert bibliography_row_key(merged) in provenance
+        assert bibliography_row_key(middle) in provenance
+        assert bibliography_row_key(appendix_body) not in provenance
         # The worker seeds provenance on the translator from the full
         # document before translation; a merged reference row then
         # routes to retention without a model request. (Seeding from
