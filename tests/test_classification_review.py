@@ -264,3 +264,67 @@ def test_line_break_hyphens_rejoin_before_the_model_sees_the_row():
     )
     assert "evidence" in protected and "pretrained" in protected
     assert "ev-" not in protected
+
+
+def test_retained_rows_output_rejoined_surface():
+    # Rows retained without reaching the model (affiliation footnote,
+    # references) kept the extraction's line-break split verbatim:
+    # a real first page printed "Promo- tion of Science" in the
+    # finished PDF. Retention keeps the source words, not its layout
+    # breaks.
+    translator = object.__new__(BoundedOpenAITranslator)
+    translator.keyword_rows = set()
+    translator.document_labels = set()
+    translator.document_bibliography_rows = frozenset()
+    translator._title_fragment_cache = {}
+    translator.bibliography_only_selection = False
+    footnote = (
+        "3Japan Society for the Promo- tion of Science, Tokyo, Japan. "
+        "Correspondence to: Yuxuan Li <yuxuanll@andrew.cmu.edu>."
+    )
+    translator._batch_row_labels = {footnote: "abandon"}
+    output = translator.do_translate(footnote)
+    assert "Promotion of Science" in output
+    assert "Promo- tion" not in output
+
+
+def test_source_surface_restores_heading_numbering_and_name_separation():
+    from scisvc.babeldoc_adapter import _restore_source_surface
+
+    # Real ICML 2026 p1 defects: "1. Introduction" came back as
+    # "1。引言" and the venue footer glued "MachineLearning".
+    assert _restore_source_surface("1. Introduction", "1。引言") == "1. 引言"
+    assert _restore_source_surface("1. Introduction", "1引言") == "1. 引言"
+    assert _restore_source_surface("3.2 Method Overview", "3.2 方法概述") == "3.2 方法概述"
+    assert _restore_source_surface("A.1 Proof Details", "A.1。证明细节") == "A.1 证明细节"
+    footer = (
+        "Proceedings of the 43rd International Conference on Machine "
+        "Learning, Seoul, South Korea. PMLR 306, 2026."
+    )
+    fixed = _restore_source_surface(footer, "MachineLearning国际会议，SouthKorea。")
+    assert fixed == "Machine" + chr(0xA0) + "Learning国际会议，South" + chr(0xA0) + "Korea。"
+    # Style tags inside the glue do not hide it.
+    assert (
+        _restore_source_surface(
+            footer, "Machine</style><style id='2'>Learning，首尔。"
+        )
+        == "Machine" + chr(0xA0) + "</style><style id='2'>Learning，首尔。"
+    )
+    # A glued form the source itself uses is content, not damage.
+    assert (
+        _restore_source_surface("We study MachineLearning models.", "MachineLearning模型")
+        == "MachineLearning模型"
+    )
+    # An echoed optional row loses its line-break split too.
+    assert (
+        _restore_source_surface(
+            "Japan Society for the Promotion of Science",
+            "Japan Society for the Promo- tion of Science",
+        )
+        == "Japan" + chr(0xA0) + "Society for the Promotion of Science"
+    )
+    # A year opening a sentence is not a section number.
+    assert (
+        _restore_source_surface("2026. Copyright by the author(s).", "2026。作者版权所有。")
+        == "2026。作者版权所有。"
+    )

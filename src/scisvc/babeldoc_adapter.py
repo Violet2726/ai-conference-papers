@@ -427,6 +427,53 @@ def _space_glued_markers(candidate: str, protected_source: str, markers: dict[st
     return "".join(rebuilt)
 
 
+def _restore_source_surface(source: str, translated: str) -> str:
+    """Restore source surface forms the model routinely mangles.
+
+    Two deterministic repairs, both keyed to the source layout rather
+    than to any paper: a section heading's numbering punctuation
+    ("1. Introduction" rendered "1。引言" or "1引言" keeps the source
+    "1. " form), and separation inside a capitalized name the source
+    writes as separate words ("Machine Learning" glued to
+    "MachineLearning" in a half-translated venue footer). Neither is
+    content the model may reinterpret, so neither should cost a
+    repair request or reach the reader mangled.
+    """
+    # An optional row the model echoes back (affiliation footnote)
+    # still carries the extraction's line-break split; the finished
+    # surface never should.
+    translated = rejoin_line_break_hyphens(translated)
+    plain = plain_text(source)
+    heading = re.match(
+        r"^(\d{1,2}(?:\.\d{1,2})*|[A-Z](?:\.\d{1,2})*)(\.?)(\s+)\S", plain
+    )
+    if heading and len(plain) <= 120 and ". " not in plain[heading.end() - 1 :]:
+        token, dot = heading.group(1), heading.group(2)
+        translated = re.sub(
+            r"^((?:<[^>]*>)*)" + re.escape(token) + r"[。．、.]?\s*",
+            lambda m: m.group(1) + token + (". " if dot else " "),
+            translated,
+            count=1,
+        )
+    for first, second in re.findall(r"(?=([A-Z][a-z]+) ([A-Z][a-z]+))", plain):
+        if first + second in plain:
+            continue
+        # Style runs may sit inside the glue ("Machine</style>
+        # <style>Learning"); they are layout, kept in place. The
+        # separation is a non-breaking space before any tags: the
+        # model returns "Machine Learning" correctly, but a plain
+        # space at the source line-break position is stripped by
+        # BabelDOC typesetting and the finished PDF prints
+        # "MachineLearning". Inside a proper name the non-breaking
+        # space is also the correct typesetting.
+        translated = re.sub(
+            re.escape(first) + r"((?:\s*<[^>]*>)*)\s*" + re.escape(second),
+            lambda m, first=first, second=second: first + chr(0xA0) + m.group(1) + second,
+            translated,
+        )
+    return translated
+
+
 def _em_width(text: str) -> float:
     """Rough rendered width in em, for layout fill estimation only."""
     visible = _ENGINE_LAYOUT_PLACEHOLDER.sub("", text)
@@ -1135,7 +1182,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
 
         translated = code + delimiter + leading_space + translated_comment + trailing_space
         validate_paragraph(source, translated, layout_label=label, required=True)
-        return space_rich_boundaries(translated)
+        return _restore_source_surface(source, space_rich_boundaries(translated))
 
     def _translate_inline_residual_comment(self, source: str, label: str) -> str:
         _code, _delimiter, _leading_space, comment, _trailing_space = (
@@ -1157,23 +1204,23 @@ class BoundedOpenAITranslator(OpenAITranslator):
         if fixed_label is not None:
             return fixed_label
         if preserve_document_label(text, label, self.document_labels):
-            return text
+            return rejoin_line_break_hyphens(text)
         if self._is_document_bibliography_row(text, label):
-            return text
+            return rejoin_line_break_hyphens(text)
         title_translation = self._title_fragment_cache.get(_title_fragment_cache_key(text))
         if title_translation is not None:
             return title_translation
         if self._retained_by_bibliography_selection(label):
-            return text
+            return rejoin_line_break_hyphens(text)
         classification = classify_row(text, label)
         if classification.preserve:
-            return text
+            return rejoin_line_break_hyphens(text)
         if classification.evidence and not classification.should_translate:
             # BabelDOC retries unchanged batch rows one by one. A
             # bibliographic row already offered to the model in the
             # batch and retained on positive evidence must not cost a
             # redundant fallback request.
-            return text
+            return rejoin_line_break_hyphens(text)
         cached = self._cached_row_translation(text, label)
         if cached is not None:
             return cached
@@ -1213,13 +1260,13 @@ class BoundedOpenAITranslator(OpenAITranslator):
             # request: an empty, echoed, or marker-damaged result simply
             # retains the source row.
             if candidate.strip() in {"", protected_source.strip(), source.strip()}:
-                return source
+                return rejoin_line_break_hyphens(source)
             try:
                 translated = restore(
                     _space_glued_markers(candidate, protected_source, markers), markers
                 ).strip()
             except ServiceError:
-                return source
+                return rejoin_line_break_hyphens(source)
             try:
                 validate_paragraph(
                     source,
@@ -1234,8 +1281,8 @@ class BoundedOpenAITranslator(OpenAITranslator):
                     "PROTECTED_CONTENT_MISMATCH",
                 }:
                     raise
-                return source
-            return space_rich_boundaries(translated)
+                return rejoin_line_break_hyphens(source)
+            return _restore_source_surface(source, space_rich_boundaries(translated))
         try:
             translated, candidate = self._restore_model_text(candidate, protected_source, markers)
         except ServiceError as error:
@@ -1352,7 +1399,9 @@ class BoundedOpenAITranslator(OpenAITranslator):
                         "marker_count": len(markers),
                     }
                 )
-        return _render_dotted_leaders(source, space_rich_boundaries(translated))
+        return _restore_source_surface(
+            source, _render_dotted_leaders(source, space_rich_boundaries(translated))
+        )
 
     def _repair_short_line(
         self,
@@ -2164,7 +2213,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
                 translated = (
                     title_translations[row_id]
                     if row_id in title_translations
-                    else source_row["input"]
+                    else rejoin_line_break_hyphens(source_row["input"])
                     if row_id in preserved_rows
                     else model_translations[row_id]
                 )
@@ -2218,16 +2267,16 @@ class BoundedOpenAITranslator(OpenAITranslator):
         if self._is_keyword_row(source):
             label = KEYWORD_LIST_LABEL
         if self._retained_by_bibliography_selection(label):
-            return source
+            return rejoin_line_break_hyphens(source)
         if self._is_document_bibliography_row(source, label):
-            return source
+            return rejoin_line_break_hyphens(source)
         classification = classify_row(source, label)
         if classification.preserve:
-            return source
+            return rejoin_line_break_hyphens(source)
         if classification.evidence and not classification.should_translate:
             # Same redundant-retry guard as the single-paragraph path:
             # retained bibliographic rows cost no fallback request.
-            return source
+            return rejoin_line_break_hyphens(source)
         cached = self._cached_row_translation(source, label)
         if cached is not None:
             return cached
