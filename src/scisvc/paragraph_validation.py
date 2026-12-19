@@ -11,8 +11,11 @@ import re
 import secrets
 
 from scisvc.content_classification import (
+    _HEADING_WORDS,
     KEYWORD_LIST_LABEL,
     _has_residual_english_comment,
+    _is_section_heading,
+    is_author_line,
     plain_text,
 )
 from scisvc.content_classification import (
@@ -20,11 +23,13 @@ from scisvc.content_classification import (
 )
 from scisvc.errors import ServiceError
 from scisvc.translation_quality import (
+    _FUNCTION_WORDS,
     MARKER_PATTERN,
     _han_count,
     _has_han,
     _is_refusal,
     _looks_like_repeated_placeholder,
+    _repeated_cjk_term_before_enumeration,
     _untranslated_english_fragments,
     _validate_preserved_numbers,
     _validate_rich_tags,
@@ -37,13 +42,118 @@ from scisvc.translation_quality import (
 )
 
 
-def _untranslated_keyword_terms(translated: str) -> list[str]:
-    terms = re.split(r"[,，;；]\s*", plain_text(translated))
-    return [
-        term.strip()
-        for term in terms
-        if len(re.findall(r"[A-Za-z]{2,}", term)) >= 2 and not _has_han(term)
-    ]
+def _section_heading_span_echoed(source: str, translated: str) -> bool:
+    source_text = plain_text(source)
+    if not _is_section_heading(source_text):
+        return False
+    source_words = tuple(word.casefold() for word in re.findall(r"[A-Za-z][A-Za-z-]*", source_text))
+    output_words = tuple(
+        word.casefold() for word in re.findall(r"[A-Za-z][A-Za-z-]*", plain_text(translated))
+    )
+    return bool(source_words) and any(
+        output_words[start : start + len(source_words)] == source_words
+        for start in range(len(output_words) - len(source_words) + 1)
+    )
+
+
+def _paper_title_echoed(source: str, translated: str) -> bool:
+    def title_words(value: str) -> tuple[str, ...]:
+        text = plain_text(value)
+        # Keep identifiers such as SQuAD v1.1 intact rather than turning
+        # their numeric suffix into a false two-word title fragment.
+        text = re.sub(
+            r"(?<![A-Za-z0-9])[A-Za-z0-9]+(?:[.-][A-Za-z0-9]+)*(?![A-Za-z0-9])",
+            lambda match: " " if any(char.isdigit() for char in match.group()) else match.group(),
+            text,
+        )
+        return tuple(word.casefold() for word in re.findall(r"[A-Za-z]+", text))
+
+    source_words = title_words(source)
+    if len(source_words) < 2:
+        return False
+    output_words = title_words(translated)
+    source_content = [word for word in source_words if word not in _FUNCTION_WORDS]
+    display_words = re.findall(r"[A-Za-z]+", plain_text(source))
+    retained_entity_suffix_length = 0
+    for start, word in enumerate(display_words):
+        suffix = display_words[start:]
+        if (
+            word.casefold() == "the"
+            and len(suffix) == 4
+            and all(token.istitle() or token.isupper() for token in suffix[1:])
+            and all(token.casefold() not in _FUNCTION_WORDS for token in suffix[1:])
+        ):
+            retained_entity_suffix_length = len(suffix)
+            break
+    if not source_content:
+        return False
+
+    def appears(phrase: tuple[str, ...]) -> bool:
+        return any(
+            output_words[index : index + len(phrase)] == phrase
+            for index in range(len(output_words) - len(phrase) + 1)
+        )
+
+    # A complete echoed title is always a failure. In a longer title,
+    # only meaningful copied suffixes are evidence: a short named entity
+    # embedded in the translated title is allowed to remain unchanged.
+    if appears(source_words):
+        return True
+    for source_start in range(1, len(source_words)):
+        suffix = source_words[source_start:]
+        content_suffix = [word for word in suffix if word not in _FUNCTION_WORDS]
+        if len(content_suffix) < 2:
+            continue
+        # A terminal "The <proper name>" entity is allowed to remain in
+        # English. Also exempt its shorter nested suffixes, not just the
+        # complete entity phrase.
+        if retained_entity_suffix_length and source_start >= (
+            len(source_words) - retained_entity_suffix_length
+        ):
+            continue
+        coverage = len(content_suffix) / len(source_content)
+        if len(content_suffix) == 2:
+            meaningful = coverage >= 0.4 and len(source_content) <= 5
+        else:
+            meaningful = coverage > 0.5
+        if meaningful and appears(suffix):
+            return True
+    return False
+
+
+def _untranslated_keyword_terms(source: str, translated: str) -> list[str]:
+    source_terms = re.split(r"[,，;；]\s*", plain_text(source))
+    output_terms = re.split(r"[,，;；]\s*", plain_text(translated))
+    source_by_folded = {term.strip().casefold(): term.strip() for term in source_terms}
+    untranslated = []
+    for output_term in output_terms:
+        term = output_term.strip()
+        words = re.findall(r"[A-Za-z0-9]+", term)
+        if not words:
+            continue
+        source_term = source_by_folded.get(term.casefold())
+        untranslated_words = [
+            word
+            for word in words
+            if not (
+                (word.isalpha() and word.isupper())
+                or any(character.isdigit() for character in word)
+            )
+        ]
+        if not untranslated_words:
+            continue
+        unchanged_person_name = (
+            source_term == term
+            and is_author_line(source_term, allow_single=True)
+            and not any(
+                word.casefold() in _HEADING_WORDS
+                or word.casefold().removesuffix("s") in _HEADING_WORDS
+                for word in words
+            )
+        )
+        if not unchanged_person_name:
+            untranslated.append(term)
+    return untranslated
 
 
 def validate_paragraph(
@@ -53,6 +163,7 @@ def validate_paragraph(
     layout_label: str = "",
     required: bool = False,
     minimum_han_source: str | None = None,
+    integrity_only: bool = False,
 ) -> None:
     translated = translated.strip()
     if not translated:
@@ -76,6 +187,8 @@ def validate_paragraph(
     # to rows that must be translated.
     _validate_preserved_numbers(source, translated)
     _validate_rich_tags(source, translated)
+    if integrity_only:
+        return
     if _looks_like_repeated_placeholder(source, translated):
         raise ServiceError(
             "MODEL_OUTPUT_INCOMPLETE",
@@ -84,6 +197,12 @@ def validate_paragraph(
         )
     if not (required or should_translate_row(source, layout_label)):
         return
+    if _repeated_cjk_term_before_enumeration(source, translated):
+        raise ServiceError(
+            "MODEL_OUTPUT_INCOMPLETE",
+            "The model duplicated a translated term before an enumeration.",
+            422,
+        )
     if _has_residual_english_comment(source):
         source_code, source_comment = source.rsplit("//", 1)
         if "//" not in translated:
@@ -110,7 +229,11 @@ def validate_paragraph(
             )
         residual_english = _untranslated_english_fragments(source_comment, translated_comment)
     else:
-        if source_was_echoed(source, translated):
+        if layout_label != KEYWORD_LIST_LABEL and (
+            source_was_echoed(source, translated)
+            or _section_heading_span_echoed(source, translated)
+            or (layout_label == "title" and _paper_title_echoed(source, translated))
+        ):
             raise ServiceError(
                 "MODEL_LANGUAGE_MISMATCH",
                 "The model returned a paragraph mostly unchanged.",
@@ -118,15 +241,8 @@ def validate_paragraph(
                 details={"language_mismatch": True},
             )
         residual_english = _untranslated_english_fragments(source, translated)
-    if residual_english:
-        raise ServiceError(
-            "MODEL_OUTPUT_INCOMPLETE",
-            "The translated paragraph contains untranslated English prose.",
-            422,
-            details={"untranslated_english_fragments": residual_english},
-        )
     if layout_label == KEYWORD_LIST_LABEL:
-        untranslated_keywords = _untranslated_keyword_terms(translated)
+        untranslated_keywords = _untranslated_keyword_terms(source, translated)
         if untranslated_keywords:
             raise ServiceError(
                 "MODEL_OUTPUT_INCOMPLETE",
@@ -134,6 +250,18 @@ def validate_paragraph(
                 422,
                 details={"untranslated_keyword_terms": untranslated_keywords},
             )
+        # Keyword rows have a term-aware completeness check above. The
+        # generic prose residual checker has no comma-term context and
+        # can mistake a retained proper name (for example "New York")
+        # for an untranslated common word.
+        residual_english = []
+    if residual_english:
+        raise ServiceError(
+            "MODEL_OUTPUT_INCOMPLETE",
+            "The translated paragraph contains untranslated English prose.",
+            422,
+            details={"untranslated_english_fragments": residual_english},
+        )
     han_count = _han_count(translated)
     minimum_han = required_han_count(
         source if minimum_han_source is None else minimum_han_source,

@@ -28,7 +28,9 @@ from scripts.real_translation_acceptance import (
 from scripts.test_support import LocalOpenAIModel, reference_papers
 
 from scisvc import catalog as catalog_module
+from scisvc import output_inspection
 from scisvc import providers as providers_module
+from scisvc import translation_quality as translation_quality_module
 from scisvc.app import create_app
 from scisvc.babeldoc_adapter import (
     BoundedOpenAITranslator,
@@ -76,7 +78,7 @@ from scisvc.output_inspection import (
     _unchanged_english_run,
     inspect_translation_tracking,
 )
-from scisvc.paragraph_validation import validate_paragraph
+from scisvc.paragraph_validation import _paper_title_echoed, validate_paragraph
 from scisvc.providers import (
     CompletionUsage,
     ModelGateway,
@@ -92,6 +94,7 @@ from scisvc.translation_quality import (
     TITLE_COMPLETENESS_GUIDANCE,
     _han_count,
     _is_refusal,
+    _repeated_cjk_term_before_enumeration,
     _untranslated_english_fragments,
     _validate_preserved_numbers,
     _validate_rich_tags,
@@ -103,7 +106,12 @@ from scisvc.translation_quality import (
     source_was_echoed,
     space_rich_boundaries,
 )
-from scisvc.worker import _translation_coverage_status, restore_source_links
+from scisvc.worker import (
+    _pdf_text_block_with_geometry,
+    _translation_coverage_status,
+    _unrotated_page_width,
+    restore_source_links,
+)
 
 TOKEN_ONE = "client-token-one-not-a-provider-key"
 TOKEN_TWO = "client-token-two-not-a-provider-key"
@@ -334,6 +342,87 @@ def test_balanced_rich_text_markers_can_move_with_translated_phrases():
         f"{open_two}斜体文本{close_two}，再看{open_one}粗体文本{close_one}。", markers
     )
     _validate_rich_tags(source, restored)
+
+
+def test_integrity_only_validation_rejects_deleted_balanced_rich_tags():
+    with pytest.raises(ServiceError) as error:
+        validate_paragraph(
+            "Proceedings of the <style>conference</style> in 2025.",
+            "Proceedings of the conference in 2025.",
+            layout_label="venue",
+            required=False,
+            integrity_only=True,
+        )
+    assert error.value.code == "PROTECTED_CONTENT_MISMATCH"
+
+
+@pytest.mark.parametrize(
+    "translated",
+    (
+        "Proceedings of the important conference in 2025.",
+        "Proceedings of the <span class='strong'>important</span> conference in 2025.",
+    ),
+)
+def test_integrity_only_validation_preserves_rich_tags_with_arbitrary_attributes(translated):
+    with pytest.raises(ServiceError) as error:
+        validate_paragraph(
+            "Proceedings of the <span class='emphasis'>important</span> conference in 2025.",
+            translated,
+            layout_label="venue",
+            required=False,
+            integrity_only=True,
+        )
+    assert error.value.code == "PROTECTED_CONTENT_MISMATCH"
+
+
+@pytest.mark.parametrize(
+    "translated",
+    (
+        "<SPAN CLASS = 'Foo Bar' DATA-ID='A'>important</span>",
+        '<span data-id="A" class="Foo Bar">important</SPAN>',
+    ),
+)
+def test_rich_tag_integrity_ignores_markup_formatting_not_attribute_values(translated):
+    _validate_rich_tags(
+        "<span class='Foo Bar' data-id='A'>important</span>",
+        translated,
+    )
+
+
+@pytest.mark.parametrize(
+    "translated",
+    (
+        "<span class='FooBar'>important</span>",
+        "<span class='foo bar'>important</span>",
+    ),
+)
+def test_rich_tag_integrity_preserves_attribute_value_whitespace_and_case(translated):
+    with pytest.raises(ServiceError) as error:
+        _validate_rich_tags(
+            "<span class='Foo Bar'>important</span>",
+            translated,
+        )
+    assert error.value.code == "PROTECTED_CONTENT_MISMATCH"
+
+
+def test_rich_tag_integrity_compares_greater_than_inside_quoted_attributes():
+    _validate_rich_tags(
+        '<span title="A > B">important</span>',
+        "<span title='A > B'>important</span>",
+    )
+    with pytest.raises(ServiceError) as error:
+        _validate_rich_tags(
+            '<span title="A > B">important</span>',
+            '<span title="A > C">important</span>',
+        )
+    assert error.value.code == "PROTECTED_CONTENT_MISMATCH"
+
+
+def test_rich_tag_integrity_allows_balanced_generated_tags_without_source_tags():
+    _validate_rich_tags(
+        "We evaluate the model output and report the result.",
+        "<style id='1'>处理模型输出</style><style id='3'>并报告结果</style>",
+    )
 
 
 def test_marker_mismatch_is_reported_as_a_quality_error():
@@ -674,9 +763,9 @@ def test_standalone_section_title_is_an_ordinary_batch_row():
     assert _should_translate(source, "title")
 
 
-def test_text_boxes_widen_only_for_titles_captions_and_single_column_prose():
-    # Narrow title/caption and single-column prose boxes clip edge
-    # glyphs. Narrow body boxes in multi-column pages stay unchanged.
+def test_text_boxes_widen_only_when_source_text_supports_edge_correction():
+    # Source text geometry justifies title/caption/prose corrections.
+    # Missing or unrelated source blocks must never trigger blind widening.
     class Box:
         def __init__(self, xyxy, cls):
             self.xyxy = list(xyxy)
@@ -691,8 +780,8 @@ def test_text_boxes_widen_only_for_titles_captions_and_single_column_prose():
             4: "plain text",
         }
         boxes = [
-            Box([114.7, 88.3, 485.4, 105.3], 0),
-            Box([108.0, 90.9, 504.0, 112.1], 1),
+            Box([114.7, 40.0, 485.4, 57.0], 0),
+            Box([108.0, 80.0, 504.0, 102.0], 1),
             Box([108.0, 120.0, 504.0, 141.2], 2),
             Box([107.0, 150.0, 505.0, 180.0], 3),
             Box([200.0, 200.0, 400.0, 220.0], 4),
@@ -711,7 +800,20 @@ def test_text_boxes_widen_only_for_titles_captions_and_single_column_prose():
 
         def get_text(self, kind):
             assert kind == "blocks"
-            return []
+            return [
+                (100.9, 40.0, 496.0, 57.0, "A complete title line", 0, 0),
+                (100.0, 80.0, 512.0, 102.0, "Table 1: Relevant samples", 1, 0),
+                (100.0, 120.0, 512.0, 141.2, "Figure 2: Model overview", 2, 0),
+                (
+                    100.0,
+                    150.0,
+                    512.0,
+                    180.0,
+                    "This full-width source paragraph has edge text.",
+                    3,
+                    0,
+                ),
+            ]
 
     class Document:
         def __len__(self):
@@ -724,11 +826,100 @@ def test_text_boxes_widen_only_for_titles_captions_and_single_column_prose():
     model = TextBoxLayoutModel(Model())
     assert model.stride == 32
     _page, result = next(model.handle_document(["p"], Document(), None, False))
-    assert result.boxes[0].xyxy == [90.7, 88.3, 509.4, 105.3]
-    assert result.boxes[1].xyxy == [84.0, 90.9, 528.0, 112.1]
-    assert result.boxes[2].xyxy == [84.0, 120.0, 528.0, 141.2]
-    assert result.boxes[3].xyxy == [83.0, 150.0, 529.0, 180.0]
+    assert result.boxes[0].xyxy == [100.9, 40.0, 496.0, 57.0]
+    assert result.boxes[1].xyxy == [100.0, 80.0, 512.0, 102.0]
+    assert result.boxes[2].xyxy == [100.0, 120.0, 512.0, 141.2]
+    assert result.boxes[3].xyxy == [100.0, 150.0, 512.0, 180.0]
     assert result.boxes[4].xyxy == [200.0, 200.0, 400.0, 220.0]
+
+
+def test_multicolumn_title_box_does_not_expand_into_neighboring_prose():
+    class Box:
+        def __init__(self, xyxy, cls):
+            self.xyxy = list(xyxy)
+            self.cls = cls
+
+    class Result:
+        names = {0: "plain text", 1: "title"}
+        boxes = [
+            Box([52.0, 279.0, 296.0, 292.0], 0),
+            Box([317.0, 279.0, 446.0, 292.0], 1),
+        ]
+
+    class Model:
+        stride = 32
+
+        def handle_document(self, pages, doc, config, save_debug):
+            yield type("Page", (), {"page_number": 0})(), Result()
+
+    class SourcePage:
+        cropbox = type("Rect", (), {"width": 612.0})()
+
+        def get_text(self, kind):
+            assert kind == "blocks"
+            # A body line ends at x=294 while the adjacent-column heading
+            # starts at x=318. Detector boxes and PyMuPDF blocks share the
+            # same top-left point coordinate frame inside this wrapper.
+            return [
+                (53.0, 282.0, 294.0, 291.0, "where the prediction ... the", 0, 0),
+                (318.0, 279.0, 421.0, 291.0, "1 INTRODUCTION", 1, 0),
+            ]
+
+    class Document:
+        def __len__(self):
+            return 1
+
+        def __getitem__(self, index):
+            assert index == 0
+            return SourcePage()
+
+    _page, result = next(TextBoxLayoutModel(Model()).handle_document([], Document(), None, False))
+
+    assert result.boxes[0].xyxy == [52.0, 279.0, 296.0, 292.0]
+    assert result.boxes[1].xyxy == [317.0, 279.0, 446.0, 292.0]
+    assert result.boxes[1].xyxy[0] > 294.0
+
+
+def test_wide_multicolumn_text_box_does_not_expand_without_full_span_source():
+    class Box:
+        def __init__(self, xyxy):
+            self.xyxy = list(xyxy)
+            self.cls = 0
+
+    class Result:
+        names = {0: "plain text"}
+        boxes = [Box([90.0, 100.0, 510.0, 112.0])]
+
+    class Model:
+        stride = 32
+
+        def handle_document(self, pages, doc, config, save_debug):
+            yield type("Page", (), {"page_number": 0})(), Result()
+
+    class SourcePage:
+        cropbox = type("Rect", (), {"width": 600.0})()
+
+        def get_text(self, kind):
+            assert kind == "blocks"
+            # Two adjacent columns cover the wide detector box only in two
+            # separate halves. Neither is evidence that this is one full-width
+            # text block eligible for an edge correction.
+            return [
+                (90.0, 100.0, 300.0, 112.0, "Left-column source text.", 0, 0),
+                (330.0, 100.0, 510.0, 112.0, "Right-column source text.", 1, 0),
+            ]
+
+    class Document:
+        def __len__(self):
+            return 1
+
+        def __getitem__(self, index):
+            assert index == 0
+            return SourcePage()
+
+    _page, result = next(TextBoxLayoutModel(Model()).handle_document([], Document(), None, False))
+
+    assert result.boxes[0].xyxy == [90.0, 100.0, 510.0, 112.0]
 
 
 def test_rotated_page_boxes_use_unrotated_cropbox_width():
@@ -756,7 +947,10 @@ def test_rotated_page_boxes_use_unrotated_cropbox_width():
 
         def get_text(self, kind):
             assert kind == "blocks"
-            return []
+            return [
+                (390.0, 100.0, 620.0, 120.0, "A wide section heading", 0, 0),
+                (76.0, 150.0, 524.0, 162.0, "Source text at unrotated page edges.", 1, 0),
+            ]
 
     class Document:
         def __len__(self):
@@ -768,8 +962,67 @@ def test_rotated_page_boxes_use_unrotated_cropbox_width():
 
     _page, result = next(TextBoxLayoutModel(Model()).handle_document([], Document(), None, False))
 
-    assert result.boxes[0].xyxy == [376.0, 100.0, 612.0, 120.0]
+    assert result.boxes[0].xyxy == [390.0, 100.0, 612.0, 120.0]
     assert result.boxes[1].xyxy == [76.0, 150.0, 524.0, 162.0]
+
+
+def test_rotated_pymupdf_page_keeps_source_blocks_in_unrotated_frame():
+    document = pymupdf.open()
+    page = document.new_page(width=612, height=792)
+    page.insert_text((460, 162), "Source text near right edge.")
+    page.set_rotation(90)
+    source_block = page.get_text("blocks")[0]
+    rotated_page_width = page.rect.width
+    assert page.rect.width == 792
+    assert page.cropbox.width == 612
+    assert source_block[2] < page.cropbox.width
+    detector_right = source_block[2] + 20
+    assert page.cropbox.width < detector_right < page.rect.width
+
+    class Box:
+        def __init__(self, xyxy):
+            self.xyxy = list(xyxy)
+            self.cls = 0
+
+    class Result:
+        names = {0: "title"}
+
+        def __init__(self):
+            self.boxes = [
+                Box(
+                    [
+                        source_block[0],
+                        source_block[1],
+                        detector_right,
+                        source_block[3],
+                    ]
+                )
+            ]
+
+    class Model:
+        stride = 32
+
+        def handle_document(self, pages, doc, config, save_debug):
+            yield type("Page", (), {"page_number": 0})(), Result()
+
+    class SourceDocument:
+        def __len__(self):
+            return 1
+
+        def __getitem__(self, index):
+            assert index == 0
+            return page
+
+    try:
+        _page, result = next(
+            TextBoxLayoutModel(Model()).handle_document([], SourceDocument(), None, False)
+        )
+    finally:
+        document.close()
+
+    assert result.boxes[0].xyxy[:2] == pytest.approx(source_block[:2])
+    assert result.boxes[0].xyxy[2] == 612
+    assert result.boxes[0].xyxy[2] < rotated_page_width
 
 
 def test_multicolumn_body_boxes_extend_to_source_bounds_without_crossing_columns_or_page():
@@ -867,8 +1120,10 @@ def test_text_box_layout_prefers_source_prose_over_an_overlapping_formula_box():
             self.text = text
 
         def get_text(self, kind):
-            assert kind == "blocks"
-            return [(110.0, 105.0, 390.0, 130.0, self.text, 0, 0)]
+            if kind == "blocks":
+                return [(110.0, 105.0, 390.0, 130.0, self.text, 0, 0)]
+            assert kind == "words"
+            return [(110.0, 105.0, 390.0, 130.0, self.text, 0, 0, 0)]
 
     class Document:
         def __init__(self, text):
@@ -885,9 +1140,33 @@ def test_text_box_layout_prefers_source_prose_over_an_overlapping_formula_box():
         "• (ii) If gi is non-smooth, ALEXR with the same setting of eta, "
         "tau, and theta leads to iteration complexity."
     )
-    model = Model()
-    next(TextBoxLayoutModel(model).handle_document([], Document(source_sentence), None, False))
-    assert [model.result.names[int(box.cls)] for box in model.result.boxes] == ["plain text"]
+
+    def assert_prose_owns_only_its_source_region(text):
+        model = Model()
+        next(TextBoxLayoutModel(model).handle_document([], Document(text), None, False))
+        text_boxes = [
+            box for box in model.result.boxes if model.result.names[int(box.cls)] == "plain text"
+        ]
+        formula_boxes = [
+            box
+            for box in model.result.boxes
+            if model.result.names[int(box.cls)] == "isolate_formula"
+        ]
+        assert len(text_boxes) == 1
+        assert text_boxes[0].xyxy == [109.5, 104.5, 390.5, 130.5]
+        assert formula_boxes
+        assert all(
+            TextBoxLayoutModel._overlap_area(box.xyxy, text_boxes[0].xyxy) == 0
+            for box in formula_boxes
+        )
+
+    assert_prose_owns_only_its_source_region(source_sentence)
+
+    mixed_math_sentence = (
+        "• (ii) If gi is non-smooth, ALEXR with the same setting of η, τ, "
+        "and θ = 1 − O(ε) leads to iteration complexity."
+    )
+    assert_prose_owns_only_its_source_region(mixed_math_sentence)
 
     model = Model()
     next(TextBoxLayoutModel(model).handle_document([], Document("x = 1"), None, False))
@@ -895,6 +1174,1331 @@ def test_text_box_layout_prefers_source_prose_over_an_overlapping_formula_box():
         "isolate_formula",
         "plain text",
     ]
+
+
+def test_source_prose_box_does_not_erase_a_separate_formula_block():
+    class Box:
+        def __init__(self, cls):
+            self.xyxy = [316.38, 427.47, 543.71, 517.63]
+            self.cls = cls
+
+    class Result:
+        names = {0: "isolate_formula", 1: "plain text"}
+
+        def __init__(self):
+            self.boxes = [Box(0), Box(1)]
+
+    class Model:
+        stride = 32
+
+        def __init__(self):
+            self.result = Result()
+
+        def handle_document(self, pages, doc, config, save_debug):
+            yield type("Page", (), {"page_number": 0})(), self.result
+
+    prose = (
+        "• (ii) If gi is non-smooth, ALEXR with the same setting of η, τ, "
+        "and θ = 1 − O(ε) leads to iteration complexity."
+    )
+
+    class DocumentPage:
+        cropbox = type("Rect", (), {"width": 612.0})()
+
+        def get_text(self, kind):
+            if kind == "blocks":
+                return [
+                    (318.9, 480.2, 541.44, 502.18, prose, 45, 0, 0),
+                    (330.0, 440.0, 530.0, 460.0, "argmax(x)", 46, 0, 0),
+                ]
+            assert kind == "words"
+            return [
+                (370.0, 480.0, 420.0, 490.0, "non-smooth,", 45, 0, 0),
+                (490.0, 480.0, 511.0, 490.0, "setting", 45, 0, 1),
+                (463.0, 492.0, 497.0, 502.0, "iteration", 45, 1, 0),
+                (499.0, 492.0, 541.0, 502.0, "complexity", 45, 1, 1),
+                (330.0, 440.0, 390.0, 450.0, "argmax(x)", 46, 0, 0),
+            ]
+
+    class Document:
+        def __len__(self):
+            return 1
+
+        def __getitem__(self, index):
+            assert index == 0
+            return DocumentPage()
+
+    model = Model()
+    next(TextBoxLayoutModel(model).handle_document([], Document(), None, False))
+    formula_boxes = [
+        box for box in model.result.boxes if model.result.names[int(box.cls)] == "isolate_formula"
+    ]
+    text_boxes = [
+        box for box in model.result.boxes if model.result.names[int(box.cls)] == "plain text"
+    ]
+    assert formula_boxes
+    assert len(text_boxes) == 1
+    prose_bounds = [318.9 - 0.5, 480.2 - 0.5, 541.44 + 0.5, 502.18 + 0.5]
+    separate_formula_bounds = [330.0, 440.0, 390.0, 450.0]
+    assert text_boxes[0].xyxy == prose_bounds
+    assert all(
+        TextBoxLayoutModel._overlap_area(box.xyxy, prose_bounds) == 0 for box in formula_boxes
+    )
+    assert any(
+        TextBoxLayoutModel._overlap_area(box.xyxy, separate_formula_bounds) > 0
+        for box in formula_boxes
+    )
+
+
+def test_short_source_prose_words_can_own_text_without_erasing_adjacent_formula():
+    class Box:
+        def __init__(self, label_id, bounds):
+            self.cls = label_id
+            self.xyxy = list(bounds)
+
+    class Result:
+        names = {0: "isolate_formula", 1: "plain text"}
+
+        def __init__(self):
+            self.boxes = [
+                Box(0, (100.0, 100.0, 180.0, 120.0)),
+                Box(1, (99.0, 99.0, 151.0, 121.0)),
+            ]
+
+    class Model:
+        stride = 32
+
+        def __init__(self):
+            self.result = Result()
+
+        def handle_document(self, pages, doc, config, save_debug):
+            yield type("Page", (), {"page_number": 0})(), self.result
+
+    class Rect:
+        width = 612.0
+
+    class DocumentPage:
+        rect = Rect()
+        cropbox = Rect()
+
+        def get_text(self, kind):
+            if kind == "blocks":
+                return [
+                    (100.0, 100.0, 150.0, 120.0, "For all x,", 0, 0),
+                    (150.0, 100.0, 180.0, 120.0, "x ≤ 1", 1, 0),
+                ]
+            assert kind == "words"
+            return [
+                (100.0, 102.0, 118.0, 115.0, "For", 0, 0, 0),
+                (120.0, 102.0, 135.0, 115.0, "all", 0, 1, 0),
+                (140.0, 102.0, 145.0, 115.0, "x", 0, 2, 0),
+                (152.0, 102.0, 158.0, 115.0, "x", 1, 0, 0),
+                (160.0, 102.0, 164.0, 115.0, "≤", 1, 1, 0),
+                (166.0, 102.0, 170.0, 115.0, "1", 1, 2, 0),
+            ]
+
+    class Document:
+        def __len__(self):
+            return 1
+
+        def __getitem__(self, index):
+            assert index == 0
+            return DocumentPage()
+
+    model = Model()
+    next(TextBoxLayoutModel(model).handle_document([], Document(), None, False))
+
+    text_boxes = [
+        box for box in model.result.boxes if model.result.names[int(box.cls)] == "plain text"
+    ]
+    formula_boxes = [
+        box for box in model.result.boxes if model.result.names[int(box.cls)] == "isolate_formula"
+    ]
+    assert len(text_boxes) == 1
+    assert text_boxes[0].xyxy == [99.5, 99.5, 150.5, 120.5]
+    assert formula_boxes
+    assert all(
+        TextBoxLayoutModel._overlap_area(box.xyxy, text_boxes[0].xyxy) == 0 for box in formula_boxes
+    )
+    assert any(
+        TextBoxLayoutModel._overlap_area(box.xyxy, (152.0, 102.0, 170.0, 115.0)) > 0
+        for box in formula_boxes
+    )
+
+
+@pytest.mark.parametrize(
+    "text_bounds",
+    [
+        pytest.param([180.0, 180.0, 280.0, 220.0], id="small-nested"),
+        pytest.param([100.0, 100.0, 420.0, 300.0], id="exactly-eighty-percent"),
+    ],
+)
+def test_nested_prose_bounds_text_and_carves_formula_by_source_block(text_bounds):
+    class Box:
+        def __init__(self, bounds, cls):
+            self.xyxy = list(bounds)
+            self.cls = cls
+
+    class Result:
+        names = {0: "isolate_formula", 1: "plain text"}
+        boxes = [
+            Box([100.0, 100.0, 500.0, 300.0], 0),
+            Box(text_bounds, 1),
+        ]
+
+    class Model:
+        stride = 32
+
+        def handle_document(self, pages, doc, config, save_debug):
+            yield type("Page", (), {"page_number": 0})(), Result()
+
+    class DocumentPage:
+        cropbox = type("Rect", (), {"width": 612.0})()
+
+        def get_text(self, kind):
+            if kind == "blocks":
+                return [
+                    (180.0, 180.0, 280.0, 220.0, "Readable meaning persists.", 0, 0),
+                    (440.0, 120.0, 460.0, 140.0, "argmax(x) = y", 1, 0),
+                ]
+            assert kind == "words"
+            return [
+                (185.0, 190.0, 220.0, 200.0, "Readable", 0, 0, 0),
+                (225.0, 190.0, 255.0, 200.0, "meaning", 0, 0, 1),
+                (258.0, 190.0, 275.0, 200.0, "persists.", 0, 0, 2),
+                (440.0, 120.0, 450.0, 130.0, "argmax(x)", 1, 0, 0),
+                (452.0, 120.0, 455.0, 130.0, "=", 1, 0, 1),
+                (457.0, 120.0, 460.0, 130.0, "y", 1, 0, 2),
+            ]
+
+    class Document:
+        def __len__(self):
+            return 1
+
+        def __getitem__(self, index):
+            assert index == 0
+            return DocumentPage()
+
+    result = next(TextBoxLayoutModel(Model()).handle_document([], Document(), None, False))[1]
+    formula_boxes = [box for box in result.boxes if result.names[int(box.cls)] == "isolate_formula"]
+    text_boxes = [box for box in result.boxes if result.names[int(box.cls)] == "plain text"]
+    assert text_boxes == [result.boxes[-1]]
+    prose_bounds = [179.5, 179.5, 280.5, 220.5]
+    assert text_boxes[0].xyxy == prose_bounds
+    assert formula_boxes
+    assert all(
+        TextBoxLayoutModel._overlap_area(box.xyxy, prose_bounds) == 0 for box in formula_boxes
+    )
+    assert any(
+        TextBoxLayoutModel._overlap_area(box.xyxy, [440.0, 120.0, 460.0, 140.0]) > 0
+        for box in formula_boxes
+    )
+
+
+def test_inline_formula_inside_oversized_prose_detection_uses_prose_region():
+    document = pymupdf.open()
+    source_page = document.new_page(width=612.0, height=792.0)
+    source_page.insert_text(
+        (80.0, 200.0),
+        "We evaluate log(x) for each parameter.",
+        fontsize=12.0,
+        render_mode=3,  # Simulate an OCR text layer over a scanned page.
+    )
+    block = next(
+        block for block in source_page.get_text("blocks") if "We evaluate log(x)" in block[4]
+    )
+    function = next(word for word in source_page.get_text("words") if word[4] == "log(x)")
+
+    class Box:
+        def __init__(self, bounds, cls):
+            self.xyxy = list(bounds)
+            self.cls = cls
+
+    class Result:
+        names = {0: "isolate_formula", 1: "plain text"}
+
+        def __init__(self):
+            # Both detector classes cover the complete prose sentence.
+            self.boxes = [Box(block[:4], 0), Box(block[:4], 1)]
+
+    class Model:
+        stride = 32
+
+        def handle_document(self, pages, doc, config, save_debug):
+            yield type("Page", (), {"page_number": 0})(), Result()
+
+    class Document:
+        def __len__(self):
+            return 1
+
+        def __getitem__(self, index):
+            assert index == 0
+            return source_page
+
+    try:
+        _page, result = next(
+            TextBoxLayoutModel(Model()).handle_document([], Document(), None, False)
+        )
+    finally:
+        document.close()
+
+    formulas = [box for box in result.boxes if result.names[int(box.cls)] == "isolate_formula"]
+    prose = [box for box in result.boxes if result.names[int(box.cls)] == "plain text"]
+    assert formulas == []
+    assert len(prose) == 1
+    assert prose[0].xyxy == [
+        float(block[0]) - 0.5,
+        float(block[1]) - 0.5,
+        float(block[2]) + 0.5,
+        float(block[3]) + 0.5,
+    ]
+    # The inline expression stays in its source-backed prose paragraph rather
+    # than being separately overlaid by an intersecting formula detector.
+    assert TextBoxLayoutModel._overlap_area(prose[0].xyxy, function[:4]) >= (
+        (function[2] - function[0]) * (function[3] - function[1])
+    )
+
+
+def test_partial_source_word_overlap_is_not_enough_to_carve_formula_box():
+    document = pymupdf.open()
+    source_page = document.new_page(width=612.0, height=792.0)
+    source_page.insert_text(
+        (80.0, 200.0),
+        "This prose sentence includes log(x) and more context.",
+        fontsize=12.0,
+    )
+    block = next(
+        block
+        for block in source_page.get_text("blocks")
+        if "This prose sentence includes" in block[4]
+    )
+    first_word = next(word for word in source_page.get_text("words") if word[4] == "This")
+    formula_bounds = [float(value) for value in block[:4]]
+    text_bounds = [
+        float(first_word[0]),
+        float(first_word[1]),
+        float(first_word[0]) + (float(first_word[2]) - float(first_word[0])) * 0.25,
+        float(first_word[3]),
+    ]
+
+    class Box:
+        def __init__(self, bounds, cls):
+            self.xyxy = list(bounds)
+            self.cls = cls
+
+    class Result:
+        names = {0: "isolate_formula", 1: "plain text"}
+
+        def __init__(self):
+            self.boxes = [Box(formula_bounds, 0), Box(text_bounds, 1)]
+
+    class Model:
+        stride = 32
+
+        def handle_document(self, pages, doc, config, save_debug):
+            yield type("Page", (), {"page_number": 0})(), Result()
+
+    class Document:
+        def __len__(self):
+            return 1
+
+        def __getitem__(self, index):
+            assert index == 0
+            return source_page
+
+    try:
+        _page, result = next(
+            TextBoxLayoutModel(Model()).handle_document([], Document(), None, False)
+        )
+    finally:
+        document.close()
+
+    formulas = [box for box in result.boxes if result.names[int(box.cls)] == "isolate_formula"]
+    prose = [box for box in result.boxes if result.names[int(box.cls)] == "plain text"]
+    assert len(formulas) == len(prose) == 1
+    assert formulas[0].xyxy == formula_bounds
+    assert prose[0].xyxy == text_bounds
+
+
+def test_image_only_page_without_ocr_words_keeps_detector_boxes_unchanged():
+    document = pymupdf.open()
+    source_page = document.new_page(width=612.0, height=792.0)
+    image = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 612, 792), False)
+    image.clear_with(255)
+    source_page.insert_image(source_page.rect, pixmap=image)
+    formula_bounds = [100.0, 100.0, 500.0, 300.0]
+    text_bounds = [180.0, 180.0, 280.0, 220.0]
+
+    class Box:
+        def __init__(self, bounds, cls):
+            self.xyxy = list(bounds)
+            self.cls = cls
+
+    class Result:
+        names = {0: "isolate_formula", 1: "plain text"}
+
+        def __init__(self):
+            self.boxes = [Box(formula_bounds, 0), Box(text_bounds, 1)]
+
+    class Model:
+        stride = 32
+
+        def handle_document(self, pages, doc, config, save_debug):
+            yield type("Page", (), {"page_number": 0})(), Result()
+
+    class Document:
+        def __len__(self):
+            return 1
+
+        def __getitem__(self, index):
+            assert index == 0
+            return source_page
+
+    try:
+        assert source_page.get_text("words") == []
+        _page, result = next(
+            TextBoxLayoutModel(Model()).handle_document([], Document(), None, False)
+        )
+    finally:
+        document.close()
+
+    assert [box.xyxy for box in result.boxes] == [formula_bounds, text_bounds]
+    assert [result.names[int(box.cls)] for box in result.boxes] == [
+        "isolate_formula",
+        "plain text",
+    ]
+
+
+def test_source_prose_elsewhere_in_oversized_text_box_does_not_remove_formula():
+    class Box:
+        def __init__(self, xyxy, cls):
+            self.xyxy = list(xyxy)
+            self.cls = cls
+
+    class Result:
+        names = {0: "isolate_formula", 1: "plain text"}
+
+        def __init__(self):
+            self.boxes = [
+                Box([100.0, 100.0, 140.0, 120.0], 0),
+                Box([80.0, 80.0, 300.0, 150.0], 1),
+            ]
+
+    class Model:
+        stride = 32
+
+        def handle_document(self, pages, doc, config, save_debug):
+            yield type("Page", (), {"page_number": 0})(), Result()
+
+    class DocumentPage:
+        cropbox = type("Rect", (), {"width": 612.0})()
+
+        def get_text(self, kind):
+            if kind == "blocks":
+                # The broad block rectangle covers the formula, but its only
+                # word geometry is elsewhere inside the text detector box.
+                return [(80.0, 80.0, 300.0, 150.0, "A separate prose sentence.", 0, 0)]
+            assert kind == "words"
+            return [(200.0, 110.0, 290.0, 125.0, "separate", 0, 0, 0)]
+
+    class Document:
+        def __len__(self):
+            return 1
+
+        def __getitem__(self, index):
+            assert index == 0
+            return DocumentPage()
+
+    _page, result = next(TextBoxLayoutModel(Model()).handle_document([], Document(), None, False))
+
+    assert [result.names[int(box.cls)] for box in result.boxes] == [
+        "isolate_formula",
+        "plain text",
+    ]
+
+
+def test_formula_carving_keeps_other_translatable_blocks_in_a_broad_text_detection():
+    class Box:
+        def __init__(self, xyxy, cls):
+            self.xyxy = list(xyxy)
+            self.cls = cls
+
+    class Result:
+        names = {0: "isolate_formula", 1: "plain text"}
+
+        def __init__(self):
+            self.boxes = [
+                Box([130.0, 100.0, 180.0, 120.0], 0),
+                Box([80.0, 80.0, 300.0, 150.0], 1),
+            ]
+
+    class Model:
+        stride = 32
+
+        def handle_document(self, pages, doc, config, save_debug):
+            yield type("Page", (), {"page_number": 0})(), Result()
+
+    class DocumentPage:
+        cropbox = type("Rect", (), {"width": 612.0})()
+
+        def get_text(self, kind):
+            if kind == "blocks":
+                return [
+                    (80.0, 80.0, 150.0, 150.0, "The theorem statement gives x.", 0, 0),
+                    (200.0, 80.0, 300.0, 150.0, "A second prose passage.", 1, 0),
+                ]
+            assert kind == "words"
+            return [
+                (135.0, 105.0, 145.0, 115.0, "states", 0, 0, 0),
+                (210.0, 105.0, 230.0, 115.0, "second", 1, 0, 0),
+            ]
+
+    class Document:
+        def __len__(self):
+            return 1
+
+        def __getitem__(self, index):
+            assert index == 0
+            return DocumentPage()
+
+    _page, result = next(TextBoxLayoutModel(Model()).handle_document([], Document(), None, False))
+    text_boxes = [box for box in result.boxes if result.names[int(box.cls)] == "plain text"]
+    formula_boxes = [box for box in result.boxes if result.names[int(box.cls)] == "isolate_formula"]
+    expected_prose_regions = {
+        (79.5, 79.5, 150.5, 150.5),
+        (199.5, 79.5, 300.5, 150.5),
+    }
+
+    assert {tuple(box.xyxy) for box in text_boxes} == expected_prose_regions
+    assert formula_boxes
+    assert all(
+        TextBoxLayoutModel._overlap_area(box.xyxy, (79.5, 79.5, 150.5, 150.5)) == 0
+        for box in formula_boxes
+    )
+
+
+def test_formula_suppression_requires_source_words_under_both_detector_boxes():
+    class Box:
+        def __init__(self, xyxy, cls):
+            self.xyxy = list(xyxy)
+            self.cls = cls
+
+    class Result:
+        names = {0: "isolate_formula", 1: "plain text"}
+
+        def __init__(self):
+            self.boxes = [
+                Box([100.0, 100.0, 140.0, 120.0], 0),
+                Box([80.0, 80.0, 300.0, 150.0], 1),
+                Box([350.0, 100.0, 450.0, 150.0], 0),
+                Box([380.0, 105.0, 420.0, 130.0], 1),
+            ]
+
+    class Model:
+        stride = 32
+
+        def handle_document(self, pages, doc, config, save_debug):
+            yield type("Page", (), {"page_number": 0})(), Result()
+
+    class DocumentPage:
+        cropbox = type("Rect", (), {"width": 612.0})()
+
+        def get_text(self, kind):
+            if kind == "blocks":
+                return [
+                    (80.0, 80.0, 300.0, 150.0, "A prose block surrounding another region.", 0, 0),
+                    (
+                        350.0,
+                        100.0,
+                        450.0,
+                        150.0,
+                        "Text elsewhere inside a large formula box.",
+                        1,
+                        0,
+                    ),
+                ]
+            assert kind == "words"
+            # First block text is away from its formula. The second has a
+            # word under the formula, but outside the detector's prose box.
+            return [
+                (200.0, 110.0, 290.0, 125.0, "surrounding", 0, 0, 0),
+                (430.0, 110.0, 445.0, 120.0, "elsewhere", 1, 0, 0),
+            ]
+
+    class Document:
+        def __len__(self):
+            return 1
+
+        def __getitem__(self, index):
+            assert index == 0
+            return DocumentPage()
+
+    _page, result = next(TextBoxLayoutModel(Model()).handle_document([], Document(), None, False))
+
+    assert [result.names[int(box.cls)] for box in result.boxes] == [
+        "isolate_formula",
+        "plain text",
+        "isolate_formula",
+        "plain text",
+    ]
+
+
+def test_formula_suppression_uses_real_pymupdf_word_geometry():
+    document = pymupdf.open()
+    source_page = document.new_page(width=612.0, height=792.0)
+    source_page.insert_text(
+        (80.0, 110.0),
+        "Readable prose continues as ordinary language.",
+        fontsize=12.0,
+    )
+    source_page.insert_text(
+        (80.0, 160.0),
+        "Let x be the parameter in this expression.",
+        fontsize=12.0,
+    )
+    words = source_page.get_text("words")
+    readable_word = next(word for word in words if word[4] == "Readable")
+    first_block = next(
+        block for block in source_page.get_text("blocks") if "Readable prose" in block[4]
+    )
+    second_block = next(
+        block for block in source_page.get_text("blocks") if "Let x be the parameter" in block[4]
+    )
+    line_words = sorted(
+        (word for word in words if word[5] == readable_word[5] and word[6] == readable_word[6]),
+        key=lambda word: word[7],
+    )
+    gap_pair = max(
+        zip(line_words[:-1], line_words[1:], strict=True),
+        key=lambda pair: float(pair[1][0]) - float(pair[0][2]),
+    )
+    gap_width = float(gap_pair[1][0]) - float(gap_pair[0][2])
+    assert gap_width > 2.0
+    gap_middle = (float(gap_pair[0][2]) + float(gap_pair[1][0])) / 2
+    gap_formula_box = [
+        gap_middle - 1.0,
+        float(readable_word[1]),
+        gap_middle + 1.0,
+        float(readable_word[3]),
+    ]
+    variable_word = next(word for word in words if word[4] == "x")
+    # The first detector pair overlaps an actual prose word and should
+    # suppress a duplicate formula label. The gap formula lies inside the
+    # real text block's bounds, but no word occupies the gap. The final
+    # variable is part of a source-backed prose paragraph and belongs to that
+    # text region rather than an overlapping formula detector.
+    word_box = [
+        float(readable_word[0]) - 0.5,
+        float(readable_word[1]) - 0.5,
+        float(readable_word[2]) + 0.5,
+        float(readable_word[3]) + 0.5,
+    ]
+
+    class Box:
+        def __init__(self, xyxy, cls):
+            self.xyxy = list(xyxy)
+            self.cls = cls
+
+    class Result:
+        names = {0: "isolate_formula", 1: "plain text"}
+
+        def __init__(self):
+            self.boxes = [
+                Box(word_box, 0),
+                Box(word_box, 1),
+                Box(gap_formula_box, 0),
+                Box(first_block[:4], 1),
+                Box(
+                    [
+                        float(variable_word[0]) - 0.5,
+                        float(variable_word[1]) - 0.5,
+                        float(variable_word[2]) + 0.5,
+                        float(variable_word[3]) + 0.5,
+                    ],
+                    0,
+                ),
+                Box(second_block[:4], 1),
+            ]
+
+    class Model:
+        stride = 32
+
+        def handle_document(self, pages, doc, config, save_debug):
+            yield type("Page", (), {"page_number": 0})(), Result()
+
+    class Document:
+        def __len__(self):
+            return len(document)
+
+        def __getitem__(self, index):
+            return document[index]
+
+    try:
+        _page, result = next(
+            TextBoxLayoutModel(Model()).handle_document([], Document(), None, False)
+        )
+    finally:
+        document.close()
+
+    assert [result.names[int(box.cls)] for box in result.boxes] == [
+        "plain text",
+        "isolate_formula",
+        "plain text",
+        "plain text",
+    ]
+
+
+def test_inline_math_inside_source_prose_stays_in_text_regions():
+    document = pymupdf.open()
+    source_page = document.new_page(width=612.0, height=792.0)
+    font_candidates = [
+        os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts", "cambria.ttc"),
+        os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts", "arial.ttf"),
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/truetype/liberation2/LiberationSans-Regular.ttf",
+    ]
+    math_font = next(
+        (
+            path
+            for path in font_candidates
+            if os.path.isfile(path)
+            and all(
+                pymupdf.Font(fontfile=path).has_glyph(codepoint)
+                for codepoint in (0x2212, 0x2264, 0x2260, 0x2297, 0x2081, 0x00B2)
+            )
+        ),
+        None,
+    )
+    if not math_font:
+        pytest.skip(
+            "A system font containing the required Unicode math glyphs is required "
+            "for this PDF geometry case."
+        )
+    source_page.insert_text(
+        (80.0, 200.0),
+        "We compute log p(y|x) before comparison.",
+        fontsize=12.0,
+    )
+    source_page.insert_text(
+        (80.0, 240.0),
+        "We compare log x − y with baseline.",
+        fontsize=12.0,
+        fontname="MinusFont",
+        fontfile=math_font,
+    )
+    source_page.insert_text(
+        (80.0, 280.0),
+        "We compare log x ≤ y with baseline.",
+        fontsize=12.0,
+        fontname="MinusFont",
+        fontfile=math_font,
+    )
+    source_page.insert_text(
+        (80.0, 320.0),
+        "We compare log x ≠ y with baseline.",
+        fontsize=12.0,
+        fontname="MinusFont",
+        fontfile=math_font,
+    )
+    source_page.insert_text(
+        (80.0, 360.0),
+        "I earned an A+ grade on the test.",
+        fontsize=12.0,
+    )
+    source_page.insert_text(
+        (80.0, 400.0),
+        "We compare log x ≤ −y with baseline.",
+        fontsize=12.0,
+        fontname="MinusFont",
+        fontfile=math_font,
+    )
+    source_page.insert_text(
+        (80.0, 440.0),
+        "We compare log x ⊗ (y) with baseline.",
+        fontsize=12.0,
+        fontname="MathFont",
+        fontfile=math_font,
+    )
+    source_page.insert_text(
+        (80.0, 480.0),
+        "We compare log (x) ⊗ y with baseline.",
+        fontsize=12.0,
+        fontname="MathFont",
+        fontfile=math_font,
+    )
+    source_page.insert_text(
+        (80.0, 520.0),
+        f"We compare log x{chr(0x2081)} {chr(0x2297)} y with baseline.",
+        fontsize=12.0,
+        fontname="MathFont",
+        fontfile=math_font,
+    )
+    source_page.insert_text(
+        (80.0, 560.0),
+        f"We compare log x1 {chr(0x2297)} y with baseline.",
+        fontsize=12.0,
+        fontname="MathFont",
+        fontfile=math_font,
+    )
+    source_page.insert_text(
+        (80.0, 600.0),
+        f"We compare log x{chr(0x00B2)} {chr(0x2297)} y with baseline.",
+        fontsize=12.0,
+        fontname="MathFont",
+        fontfile=math_font,
+    )
+    source_page.insert_text(
+        (80.0, 640.0),
+        f"A {chr(0x2212)}3 {chr(0x00B0)}C change was observed.",
+        fontsize=12.0,
+        fontname="MathFont",
+        fontfile=math_font,
+    )
+    source_page.insert_text(
+        (80.0, 680.0),
+        f"The temperature was {chr(0x2212)}3 {chr(0x00B0)}C, and it changes seasonally.",
+        fontsize=12.0,
+        fontname="MathFont",
+        fontfile=math_font,
+    )
+    source_page.insert_text(
+        (80.0, 720.0),
+        f"We compare log x{chr(0x2212)}y with baseline.",
+        fontsize=12.0,
+        fontname="MinusFont",
+        fontfile=math_font,
+    )
+    words = source_page.get_text("words")
+    blocks = source_page.get_text("blocks")
+    expression_block = next(block for block in blocks if "We compute log" in block[4])
+    minus_block = next(
+        block for block in blocks if "We compare log" in block[4].replace("\u00a0", " ")
+    )
+    inequality_block = next(block for block in blocks if "≤" in block[4])
+    not_equal_block = next(block for block in blocks if "≠" in block[4])
+    grade_block = next(block for block in blocks if "A+ grade" in block[4])
+    signed_inequality_block = next(block for block in blocks if "−y" in block[4])
+    grouped_operator_block = next(block for block in blocks if "⊗" in block[4])
+    grouped_left_operator_block = next(
+        block for block in blocks if "(x) ⊗ y" in block[4].replace("\u00a0", " ")
+    )
+    subscript_operator_block = next(
+        block
+        for block in blocks
+        if f"x{chr(0x2081)} {chr(0x2297)} y" in block[4].replace("\u00a0", " ")
+    )
+    ascii_index_operator_block = next(
+        block for block in blocks if f"x1 {chr(0x2297)} y" in block[4].replace("\u00a0", " ")
+    )
+    superscript_operator_block = next(
+        block
+        for block in blocks
+        if f"x{chr(0x00B2)} {chr(0x2297)} y" in block[4].replace("\u00a0", " ")
+    )
+    article_negative_block = next(
+        block for block in blocks if f"A {chr(0x2212)}3" in block[4].replace("\u00a0", " ")
+    )
+    prose_negative_block = next(
+        block for block in blocks if "temperature was" in block[4].replace("\u00a0", " ")
+    )
+    compact_minus_block = next(
+        block for block in blocks if f"x{chr(0x2212)}y" in block[4].replace("\u00a0", " ")
+    )
+    expression_words = [word for word in words if word[5] == expression_block[5]]
+    minus_words = [word for word in words if word[5] == minus_block[5]]
+    operator = next(word for word in expression_words if word[4] == "log")
+    expression = next(word for word in expression_words if word[4] == "p(y|x)")
+    minus_operator = next(word for word in minus_words if word[4] == "log")
+    minus_expression_words = [word for word in minus_words if word[4] in {"x", "−", "y"}]
+    assert [word[4] for word in minus_expression_words] == ["x", "−", "y"]
+    inequality_words = [word for word in words if word[5] == inequality_block[5]]
+    inequality_operator = next(word for word in inequality_words if word[4] == "log")
+    inequality_expression_words = [word for word in inequality_words if word[4] in {"x", "≤", "y"}]
+    assert [word[4] for word in inequality_expression_words] == ["x", "≤", "y"]
+    not_equal_words = [word for word in words if word[5] == not_equal_block[5]]
+    not_equal_operator = next(word for word in not_equal_words if word[4] == "log")
+    not_equal_expression_words = [word for word in not_equal_words if word[4] in {"x", "≠", "y"}]
+    assert [word[4] for word in not_equal_expression_words] == ["x", "≠", "y"]
+    grade_words = [word for word in words if word[5] == grade_block[5]]
+    grade_start = next(word for word in grade_words if word[4] == "A+")
+    grade_end = next(word for word in grade_words if word[4] == "grade")
+    signed_inequality_words = [word for word in words if word[5] == signed_inequality_block[5]]
+    signed_inequality_operator = next(word for word in signed_inequality_words if word[4] == "log")
+    signed_inequality_expression = [
+        word for word in signed_inequality_words if word[4] in {"x", "≤", "−y"}
+    ]
+    assert [word[4] for word in signed_inequality_expression] == ["x", "≤", "−y"]
+    grouped_operator_words = [word for word in words if word[5] == grouped_operator_block[5]]
+    grouped_operator = next(word for word in grouped_operator_words if word[4] == "log")
+    grouped_expression = [word for word in grouped_operator_words if word[4] in {"x", "⊗", "(y)"}]
+    assert [word[4] for word in grouped_expression] == ["x", "⊗", "(y)"]
+    grouped_left_words = [word for word in words if word[5] == grouped_left_operator_block[5]]
+    grouped_left_operator = next(word for word in grouped_left_words if word[4] == "log")
+    grouped_left_expression = [word for word in grouped_left_words if word[4] in {"(x)", "⊗", "y"}]
+    assert [word[4] for word in grouped_left_expression] == ["(x)", "⊗", "y"]
+    subscript_words = [word for word in words if word[5] == subscript_operator_block[5]]
+    subscript_operator = next(word for word in subscript_words if word[4] == "log")
+    subscript_expression = [
+        word for word in subscript_words if word[4] in {f"x{chr(0x2081)}", "⊗", "y"}
+    ]
+    assert [word[4] for word in subscript_expression] == [f"x{chr(0x2081)}", "⊗", "y"]
+    ascii_index_words = [word for word in words if word[5] == ascii_index_operator_block[5]]
+    ascii_index_operator = next(word for word in ascii_index_words if word[4] == "log")
+    ascii_index_expression = [word for word in ascii_index_words if word[4] in {"x1", "⊗", "y"}]
+    assert [word[4] for word in ascii_index_expression] == ["x1", "⊗", "y"]
+    superscript_words = [word for word in words if word[5] == superscript_operator_block[5]]
+    superscript_operator = next(word for word in superscript_words if word[4] == "log")
+    superscript_expression = [
+        word for word in superscript_words if word[4] in {f"x{chr(0x00B2)}", "⊗", "y"}
+    ]
+    assert [word[4] for word in superscript_expression] == [f"x{chr(0x00B2)}", "⊗", "y"]
+    article_negative_words = [word for word in words if word[5] == article_negative_block[5]]
+    article_word = next(word for word in article_negative_words if word[4] == "A")
+    article_negative_value = next(
+        word for word in article_negative_words if word[4].startswith(chr(0x2212))
+    )
+    prose_negative_words = [word for word in words if word[5] == prose_negative_block[5]]
+    prose_negative_left = next(word for word in prose_negative_words if word[4] == "was")
+    prose_negative_value = next(
+        word for word in prose_negative_words if word[4].startswith(chr(0x2212))
+    )
+    compact_minus_words = [word for word in words if word[5] == compact_minus_block[5]]
+    compact_minus_operator = next(word for word in compact_minus_words if word[4] == "log")
+    compact_minus_expression = next(
+        word for word in compact_minus_words if word[4] == f"x{chr(0x2212)}y"
+    )
+    formula_boxes = [
+        [
+            float(operator[0]),
+            float(operator[1]),
+            float(expression[2]),
+            float(expression[3]),
+        ],
+        [
+            float(minus_operator[0]),
+            float(minus_operator[1]),
+            float(minus_expression_words[-1][2]),
+            float(minus_expression_words[-1][3]),
+        ],
+        [
+            float(inequality_operator[0]),
+            float(inequality_operator[1]),
+            float(inequality_expression_words[-1][2]),
+            float(inequality_expression_words[-1][3]),
+        ],
+        [
+            float(not_equal_operator[0]),
+            float(not_equal_operator[1]),
+            float(not_equal_expression_words[-1][2]),
+            float(not_equal_expression_words[-1][3]),
+        ],
+        [
+            float(grade_start[0]),
+            float(grade_start[1]),
+            float(grade_end[2]),
+            float(grade_end[3]),
+        ],
+        [
+            float(signed_inequality_operator[0]),
+            float(signed_inequality_operator[1]),
+            float(signed_inequality_expression[-1][2]),
+            float(signed_inequality_expression[-1][3]),
+        ],
+        [
+            float(grouped_operator[0]),
+            float(grouped_operator[1]),
+            float(grouped_expression[-1][2]),
+            float(grouped_expression[-1][3]),
+        ],
+        [
+            float(grouped_left_operator[0]),
+            float(grouped_left_operator[1]),
+            float(grouped_left_expression[-1][2]),
+            float(grouped_left_expression[-1][3]),
+        ],
+        [
+            float(subscript_operator[0]),
+            float(subscript_operator[1]),
+            float(subscript_expression[-1][2]),
+            float(subscript_expression[-1][3]),
+        ],
+        [
+            float(ascii_index_operator[0]),
+            float(ascii_index_operator[1]),
+            float(ascii_index_expression[-1][2]),
+            float(ascii_index_expression[-1][3]),
+        ],
+        [
+            float(superscript_operator[0]),
+            float(superscript_operator[1]),
+            float(superscript_expression[-1][2]),
+            float(superscript_expression[-1][3]),
+        ],
+        [
+            float(article_word[0]),
+            float(article_word[1]),
+            float(article_negative_value[2]),
+            float(article_negative_value[3]),
+        ],
+        [
+            float(prose_negative_left[0]),
+            float(prose_negative_left[1]),
+            float(prose_negative_value[2]),
+            float(prose_negative_value[3]),
+        ],
+        [
+            float(compact_minus_operator[0]),
+            float(compact_minus_operator[1]),
+            float(compact_minus_expression[2]),
+            float(compact_minus_expression[3]),
+        ],
+    ]
+
+    class Box:
+        def __init__(self, bounds, cls):
+            self.xyxy = list(bounds)
+            self.cls = cls
+
+    class Result:
+        names = {0: "isolate_formula", 1: "plain text"}
+
+        def __init__(self):
+            self.boxes = [
+                Box(formula_boxes[0], 0),
+                Box(expression_block[:4], 1),
+                Box(formula_boxes[1], 0),
+                Box(minus_block[:4], 1),
+                Box(formula_boxes[2], 0),
+                Box(inequality_block[:4], 1),
+                Box(formula_boxes[3], 0),
+                Box(not_equal_block[:4], 1),
+                Box(formula_boxes[4], 0),
+                Box(grade_block[:4], 1),
+                Box(formula_boxes[5], 0),
+                Box(signed_inequality_block[:4], 1),
+                Box(formula_boxes[6], 0),
+                Box(grouped_operator_block[:4], 1),
+                Box(formula_boxes[7], 0),
+                Box(grouped_left_operator_block[:4], 1),
+                Box(formula_boxes[8], 0),
+                Box(subscript_operator_block[:4], 1),
+                Box(formula_boxes[9], 0),
+                Box(ascii_index_operator_block[:4], 1),
+                Box(formula_boxes[10], 0),
+                Box(superscript_operator_block[:4], 1),
+                Box(formula_boxes[11], 0),
+                Box(article_negative_block[:4], 1),
+                Box(formula_boxes[12], 0),
+                Box(prose_negative_block[:4], 1),
+                Box(formula_boxes[13], 0),
+                Box(compact_minus_block[:4], 1),
+            ]
+
+    class Model:
+        stride = 32
+
+        def handle_document(self, pages, doc, config, save_debug):
+            yield type("Page", (), {"page_number": 0})(), Result()
+
+    class Document:
+        def __len__(self):
+            return 1
+
+        def __getitem__(self, index):
+            assert index == 0
+            return source_page
+
+    try:
+        _page, result = next(
+            TextBoxLayoutModel(Model()).handle_document([], Document(), None, False)
+        )
+    finally:
+        document.close()
+
+    assert len(result.boxes) == 14
+    assert all(result.names[int(box.cls)] == "plain text" for box in result.boxes)
+
+
+def test_compact_unicode_minus_does_not_hide_surrounding_prose():
+    prose = f"offset along x{chr(0x2212)}y"
+    one_letter_start = f"A variable x{chr(0x2212)}y"
+    expression = f"x{chr(0x2212)}y"
+    function_difference = f"log p {chr(0x2212)} log q"
+    prose_around_function_difference = f"We compare log p {chr(0x2212)} log q with baseline."
+    function_application_difference = f"log p(x) {chr(0x2212)} log q(x)"
+    prose_around_function_application = f"Offset {function_application_difference}"
+    nested_function_difference = f"log p(f(x)) {chr(0x2212)} log q(f(x))"
+    prose_around_nested_function = f"Offset {nested_function_difference}"
+    parenthetical_difference = f"p(x) {chr(0x2212)} q(x)"
+    labeled_parenthetical_difference = f"Difference: {parenthetical_difference}"
+    wrapped_difference = f"({parenthetical_difference})"
+    labeled_wrapped_difference = f"Difference: {wrapped_difference}"
+    unary_right_difference = f"theta {chr(0x2212)} {chr(0x2212)}theta"
+    nested_unary_right_difference = f"p(f(x)) {chr(0x2212)} {chr(0x2212)}q(g(x))"
+    parenthesized_unary_difference = f"theta {chr(0x2212)} ({chr(0x2212)}theta)"
+    unary_left_difference = f"{chr(0x2212)}theta {chr(0x2212)} phi"
+    symbol_labeled_difference = f"f: {wrapped_difference}"
+    symbol_labeled_function_difference = f"f: log p(x) {chr(0x2212)} log q(x)"
+    colonless_prose_label = f"Difference (x+y) {chr(0x2212)} (z+w)"
+    imperative_formula = f"Compute x{chr(0x2212)}y"
+    additive_expression = f"x + y {chr(0x2212)} z + w"
+    prose_additive_expression = f"Compute {additive_expression}"
+    addition_only_functions = "max(x) + min(y)"
+    prose_addition = "Compute x+y"
+    temperature_difference = f"temperature {chr(0x2212)} baseline"
+    temperature_addition = "temperature + baseline"
+    mixed_operator_temperature_expression = f"temperature + baseline {chr(0x2212)} reference"
+    prose_mixed_operator_expression = f"Compute temperature + baseline {chr(0x2212)} reference"
+
+    assert classify_row(prose, "plain text").should_translate
+    assert classify_row(one_letter_start, "plain text").should_translate
+    assert classify_row(expression, "plain text").evidence == "no_prose"
+    assert not classify_row(expression, "plain text").should_translate
+    formula_classification = classify_row(function_difference, "plain text")
+    assert formula_classification.evidence == "no_prose"
+    assert not formula_classification.should_translate
+    assert classify_row(prose_around_function_difference, "plain text").should_translate
+    application_classification = classify_row(function_application_difference, "plain text")
+    assert application_classification.evidence == "no_prose"
+    assert not application_classification.should_translate
+    assert classify_row(prose_around_function_application, "plain text").should_translate
+    nested_classification = classify_row(nested_function_difference, "plain text")
+    assert nested_classification.evidence == "no_prose"
+    assert not nested_classification.should_translate
+    assert classify_row(prose_around_nested_function, "plain text").should_translate
+    assert classify_row(parenthetical_difference, "plain text").evidence == "no_prose"
+    assert classify_row(labeled_parenthetical_difference, "plain text").should_translate
+    assert classify_row(wrapped_difference, "plain text").evidence == "no_prose"
+    assert classify_row(labeled_wrapped_difference, "plain text").should_translate
+    assert classify_row(colonless_prose_label, "plain text").should_translate
+    for formula in (
+        unary_right_difference,
+        nested_unary_right_difference,
+        parenthesized_unary_difference,
+        unary_left_difference,
+        symbol_labeled_difference,
+        symbol_labeled_function_difference,
+        additive_expression,
+        f"log x + y {chr(0x2212)} z + w",
+    ):
+        classification = classify_row(formula, "plain text")
+        assert classification.evidence == "no_prose", (formula, classification)
+        assert not classification.should_translate, (formula, classification)
+    assert classify_row(imperative_formula, "plain text").should_translate
+    assert classify_row(prose_additive_expression, "plain text").should_translate
+    addition_formula_classification = classify_row(addition_only_functions, "plain text")
+    assert addition_formula_classification.evidence == "no_prose"
+    assert not addition_formula_classification.should_translate
+    assert classify_row(prose_addition, "plain text").should_translate
+    for formula in (
+        temperature_difference,
+        temperature_addition,
+        mixed_operator_temperature_expression,
+    ):
+        classification = classify_row(formula, "plain text")
+        assert classification.evidence == "no_prose", (formula, classification)
+        assert not classification.should_translate, (formula, classification)
+    assert classify_row(prose_mixed_operator_expression, "plain text").should_translate
+
+
+def test_unicode_negative_values_in_prose_are_translated():
+    compact_negative = f"A {chr(0x2212)}3 {chr(0x00B0)}C change"
+    spaced_negative = f"The temperature was {chr(0x2212)} 3 {chr(0x00B0)}C."
+    single_word_temperature = f"temperature {chr(0x2212)}3 {chr(0x00B0)}C"
+    imperative = f"Use {chr(0x2212)}3."
+    temperature_equality = f"temperature = {chr(0x2212)}3 {chr(0x00B0)}C"
+    prose_equality = f"We observed temperature = {chr(0x2212)}3 {chr(0x00B0)}C."
+    code_temperature_literal = f'temperature = "{chr(0x2212)}3 {chr(0x00B0)}C"'
+    backtick_temperature_literal = f"temperature = `{chr(0x2212)}3 {chr(0x00B0)}C`"
+    const_backtick_temperature_literal = f"const temperature = `{chr(0x2212)}3 {chr(0x00B0)}C`"
+    const_temperature_assignment = f"const temperature = {chr(0x2212)}3 {chr(0x00B0)}C"
+    quoted_value_with_prose_continuation = (
+        f'temperature = "{chr(0x2212)}3 {chr(0x00B0)}C" was observed at baseline'
+    )
+    formula_equality = f"x = {chr(0x2212)}3 {chr(0x00B0)}C"
+    uppercase_symbol_equality = f"Is = {chr(0x2212)}3 {chr(0x00B0)}C"
+
+    for source in (
+        compact_negative,
+        spaced_negative,
+        single_word_temperature,
+        imperative,
+        temperature_equality,
+        prose_equality,
+        quoted_value_with_prose_continuation,
+    ):
+        assert classify_row(source, "plain text").should_translate
+    for formula in (
+        f"max {chr(0x2212)} 3",
+        f"max {chr(0x2212)} 3 {chr(0x00B0)}C",
+        f"A {chr(0x2212)} 3 {chr(0x00B0)}C",
+        f"max value {chr(0x220F)} {chr(0x2212)} 3",
+        formula_equality,
+        uppercase_symbol_equality,
+    ):
+        classification = classify_row(formula, "plain text")
+        assert not classification.should_translate, (formula, classification)
+    for code in (
+        code_temperature_literal,
+        backtick_temperature_literal,
+        const_backtick_temperature_literal,
+        const_temperature_assignment,
+    ):
+        code_classification = classify_row(code, "plain text")
+        assert code_classification.evidence == "code", (code, code_classification)
+    assert not code_classification.should_translate
+
+
+def test_ascii_negative_temperature_assignment_is_not_routed_as_code():
+    prose = "temperature = -3 °C"
+    prose_sentence = "We observed temperature = -3 °C."
+    formula = "x = -3 °C"
+    code = 'temperature = "-3 °C"'
+
+    assert classify_row(prose, "plain text").should_translate
+    assert classify_row(prose_sentence, "plain text").should_translate
+    assert not classify_row(formula, "plain text").should_translate
+    code_classification = classify_row(code, "plain text")
+    assert code_classification.evidence == "code"
+    assert not code_classification.should_translate
+
+
+def test_parenthetical_plural_does_not_count_as_formula_syntax():
+    document = pymupdf.open()
+    source_page = document.new_page(width=612.0, height=792.0)
+    source_page.insert_text(
+        (80.0, 200.0),
+        "The method(s) in this section use the same settings.",
+        fontsize=12.0,
+    )
+    source_page.insert_text(
+        (80.0, 240.0),
+        "We verify the address(es) for each case.",
+        fontsize=12.0,
+    )
+    source_page.insert_text(
+        (80.0, 280.0),
+        "We group the category(ies) by topic.",
+        fontsize=12.0,
+    )
+    words = source_page.get_text("words")
+    method_block = next(
+        block for block in source_page.get_text("blocks") if "The method(s)" in block[4]
+    )
+    address_block = next(
+        block for block in source_page.get_text("blocks") if "address(es)" in block[4]
+    )
+    category_block = next(
+        block for block in source_page.get_text("blocks") if "category(ies)" in block[4]
+    )
+    method = next(word for word in words if word[4] == "method(s)")
+    address = next(word for word in words if word[4] == "address(es)")
+    category = next(word for word in words if word[4] == "category(ies)")
+    formula_boxes = [
+        [float(method[0]), float(method[1]), float(method[2]), float(method[3])],
+        [float(address[0]), float(address[1]), float(address[2]), float(address[3])],
+        [float(category[0]), float(category[1]), float(category[2]), float(category[3])],
+    ]
+
+    class Box:
+        def __init__(self, bounds, cls):
+            self.xyxy = list(bounds)
+            self.cls = cls
+
+    class Result:
+        names = {0: "isolate_formula", 1: "plain text"}
+
+        def __init__(self):
+            self.boxes = [
+                Box(formula_boxes[0], 0),
+                Box(method_block[:4], 1),
+                Box(formula_boxes[1], 0),
+                Box(address_block[:4], 1),
+                Box(formula_boxes[2], 0),
+                Box(category_block[:4], 1),
+            ]
+
+    class Model:
+        stride = 32
+
+        def handle_document(self, pages, doc, config, save_debug):
+            yield type("Page", (), {"page_number": 0})(), Result()
+
+    class Document:
+        def __len__(self):
+            return 1
+
+        def __getitem__(self, index):
+            assert index == 0
+            return source_page
+
+    try:
+        _page, result = next(
+            TextBoxLayoutModel(Model()).handle_document([], Document(), None, False)
+        )
+    finally:
+        document.close()
+
+    assert [result.names[int(box.cls)] for box in result.boxes] == [
+        "plain text",
+        "plain text",
+        "plain text",
+    ]
+
+
+def test_inline_function_call_is_not_overlaid_on_its_source_prose():
+    document = pymupdf.open()
+    source_page = document.new_page(width=612.0, height=792.0)
+    source_page.insert_text(
+        (80.0, 200.0),
+        "We evaluate log(x) for each parameter.",
+        fontsize=12.0,
+    )
+    words = source_page.get_text("words")
+    block = next(
+        block for block in source_page.get_text("blocks") if "We evaluate log(x)" in block[4]
+    )
+    function = next(word for word in words if word[4] == "log(x)")
+    formula_box = [
+        float(function[0]),
+        float(function[1]),
+        float(function[2]),
+        float(function[3]),
+    ]
+
+    class Box:
+        def __init__(self, bounds, cls):
+            self.xyxy = list(bounds)
+            self.cls = cls
+
+    class Result:
+        names = {0: "isolate_formula", 1: "plain text"}
+
+        def __init__(self):
+            self.boxes = [Box(formula_box, 0), Box(block[:4], 1)]
+
+    class Model:
+        stride = 32
+
+        def handle_document(self, pages, doc, config, save_debug):
+            yield type("Page", (), {"page_number": 0})(), Result()
+
+    class Document:
+        def __len__(self):
+            return 1
+
+        def __getitem__(self, index):
+            assert index == 0
+            return source_page
+
+    try:
+        _page, result = next(
+            TextBoxLayoutModel(Model()).handle_document([], Document(), None, False)
+        )
+    finally:
+        document.close()
+
+    assert [result.names[int(box.cls)] for box in result.boxes] == ["plain text"]
 
 
 def test_multicolumn_widening_prunes_a_new_formula_overlap():
@@ -926,8 +2530,12 @@ def test_multicolumn_widening_prunes_a_new_formula_overlap():
         cropbox = type("Rect", (), {"width": 612.0})()
 
         def get_text(self, kind):
-            assert kind == "blocks"
-            return [(80.0, 100.0, 300.0, 112.0, "This left-column body sentence continues.", 0, 0)]
+            if kind == "blocks":
+                return [
+                    (80.0, 100.0, 300.0, 112.0, "This left-column body sentence continues.", 0, 0)
+                ]
+            assert kind == "words"
+            return [(80.0, 100.0, 98.0, 112.0, "This", 0, 0, 0)]
 
     class Document:
         def __len__(self):
@@ -942,7 +2550,7 @@ def test_multicolumn_widening_prunes_a_new_formula_overlap():
 
     assert len(result.boxes) == 1
     assert result.boxes[0].cls == 1
-    assert result.boxes[0].xyxy == [80.0, 100.0, 300.0, 112.0]
+    assert result.boxes[0].xyxy == pytest.approx([79.5, 99.5, 300.5, 112.5])
 
 
 def test_document_keyword_rows_uses_the_field_heading_as_context():
@@ -991,7 +2599,7 @@ def test_keyword_list_is_translated_instead_of_retained_as_author_names(monkeypa
         calls.append(json_mode)
         if not json_mode:
             assert "paper keyword list" in messages[0]["content"]
-            return "Large Language Models, In-Context Learning, Ranking Models, 查询性能预测"
+            return "large language models, in-context learning, ranking models, 查询性能预测"
         assert (
             "keyword list still contains untranslated descriptive phrases" in messages[0]["content"]
         )
@@ -1016,6 +2624,50 @@ def test_keyword_list_is_translated_instead_of_retained_as_author_names(monkeypa
 
     assert calls == [False, True]
     assert translated == "大型语言模型、上下文学习、排序模型、查询性能预测"
+
+
+def test_keyword_validation_allows_an_unchanged_proper_name():
+    validate_paragraph(
+        "New York, GPT-4, Ranking Models, Optimization, Retrieval",
+        "New York，GPT-4，排序模型，优化，检索",
+        layout_label="keyword_list",
+        required=True,
+    )
+    with pytest.raises(ServiceError) as error:
+        validate_paragraph(
+            "New York, Ranking Models, Optimization, Retrieval",
+            "New York，Ranking Models，优化，检索",
+            layout_label="keyword_list",
+            required=True,
+        )
+    assert error.value.code == "MODEL_OUTPUT_INCOMPLETE"
+    with pytest.raises(ServiceError) as single_term_error:
+        validate_paragraph(
+            "Optimization",
+            "Optimization",
+            layout_label="keyword_list",
+            required=True,
+        )
+    assert single_term_error.value.code == "MODEL_OUTPUT_INCOMPLETE"
+
+
+@pytest.mark.parametrize(
+    ("source", "translated"),
+    (
+        (
+            "Retrieval Models, Optimization, Graph Learning",
+            "检索 models，优化，图学习",
+        ),
+        (
+            "GPT-4 Models, Optimization, Graph Learning",
+            "GPT-4 Models，优化，图学习",
+        ),
+    ),
+)
+def test_keyword_validation_does_not_exempt_mixed_script_or_acronym_prose(source, translated):
+    with pytest.raises(ServiceError) as error:
+        validate_paragraph(source, translated, layout_label="keyword_list", required=True)
+    assert error.value.code == "MODEL_OUTPUT_INCOMPLETE"
 
 
 def test_author_name_mislabeled_as_title_has_retention_evidence():
@@ -1203,6 +2855,24 @@ def test_repeated_placeholder_text_is_rejected_as_incomplete():
     assert error.value.code == "MODEL_OUTPUT_INCOMPLETE"
 
 
+def test_duplicated_chinese_term_before_enumeration_is_rejected_but_reduplication_is_allowed():
+    source = "Theorem 1. Suppose Assumptions 1, 2, 3, and 4 hold."
+    duplicated = "定理1。假设假设1、2、3、4均成立。"
+
+    assert _repeated_cjk_term_before_enumeration(source, duplicated) == "假设"
+    with pytest.raises(ServiceError) as error:
+        validate_paragraph(source, duplicated, required=True)
+    assert error.value.code == "MODEL_OUTPUT_INCOMPLETE"
+
+    assert _repeated_cjk_term_before_enumeration(source, "定理1。假设1、2、3、4均成立。") is None
+    assert (
+        _repeated_cjk_term_before_enumeration(
+            "The method converges slowly.", "该方法可以慢慢收敛。"
+        )
+        is None
+    )
+
+
 def test_footnote_rows_with_emails_and_urls_translate_concisely():
     # Real ViT first-page footnotes: a few prose words mixed with
     # affiliation, email usernames, and a split URL. A faithful
@@ -1387,6 +3057,7 @@ def test_inline_code_does_not_preserve_the_surrounding_research_paragraph(source
 def test_a_paragraph_that_is_only_code_remains_protected():
     assert is_code_fragment("<code>def score(x): return x.argmax()</code>")
     assert is_code_fragment("def score(x): return x.argmax()")
+    assert is_code_fragment("const temperature = -3 °C")
     assert is_code_fragment("score(x)")
     assert is_code_fragment("import numpy as np")
     assert is_code_fragment("for (let i = 0; i < n; i++) { score(x[i]); }")
@@ -1655,6 +3326,574 @@ def test_final_pdf_check_detects_long_unchanged_source_prose():
     )
 
 
+def test_final_pdf_check_detects_short_unchanged_prose_when_pdf_glues_words():
+    source = "To derive a bound of the objective gap E[F(x_T) - F(x*)]"
+    output = "为了推导目标间隙 Toderiveaboundoftheobjectivegap E[F(x_T) - F(x*)]"
+
+    count, excerpt, block_index, word_offset = _unchanged_english_run([source], [output])
+
+    assert count >= 5
+    assert excerpt == "to derive a bound of the objective gap"
+    assert (block_index, word_offset) == (0, 0)
+
+
+def test_final_pdf_check_detects_one_common_residual_word_but_exempts_a_retained_title():
+    source = "The model uses a robust estimator."
+    output = "该模型 uses 鲁棒估计器。"
+
+    assert _unchanged_english_run([source], [output]) == (1, "uses", 0, 2)
+    assert _unchanged_english_run(
+        [source, "The system uses another estimator."],
+        [output, "该系统采用另一种估计器。"],
+    ) == (1, "uses", 0, 2)
+    assert _unchanged_english_run(
+        ["The study follows A New Hope."],
+        ["该研究遵循 A New Hope。"],
+    ) == (0, "", -1, -1)
+
+
+def test_final_pdf_check_detects_short_residual_in_a_han_free_output_block():
+    source = "The model uses a robust estimator."
+
+    assert _unchanged_english_run(
+        [source],
+        ["uses", "该模型采用了鲁棒估计器。"],
+    ) == (1, "uses", 0, 2)
+
+    # A retained title may occupy its own Han-free block. Math and acronym
+    # blocks are also retained by policy and do not create tracked prose.
+    assert _unchanged_english_run(
+        ["The study follows A New Hope."],
+        ["A New Hope", "该研究遵循这一作品。"],
+    ) == (0, "", -1, -1)
+    assert _unchanged_english_run(
+        ["The AT method uses a robust estimator."],
+        ["AT", "该方法采用了鲁棒估计器。"],
+    ) == (0, "", -1, -1)
+    assert _unchanged_english_run(
+        ["The value at the index $M_{at}$ is 1."],
+        ["$M_{at}$", "索引处的值为1。"],
+    ) == (0, "", -1, -1)
+    assert _unchanged_english_run(["x = 1", "SGD"], ["x = 1", "SGD"]) == (
+        0,
+        "",
+        -1,
+        -1,
+    )
+
+
+def test_final_pdf_check_does_not_borrow_a_residual_from_an_unrelated_title():
+    source_blocks = ["The new model is effective.", "The New York Times"]
+    output_blocks = ["该模型有效。", "The New York Times"]
+
+    assert _unchanged_english_run(source_blocks, output_blocks) == (0, "", -1, -1)
+
+
+def test_final_pdf_check_does_not_borrow_a_residual_from_a_title_merged_into_one_block():
+    source_blocks = ["The new model is effective.", "The New York Times"]
+    output_blocks = ["该模型有效。 The New York Times"]
+
+    assert _unchanged_english_run(source_blocks, output_blocks) == (0, "", -1, -1)
+
+
+def test_final_pdf_check_detects_a_known_residual_split_across_output_blocks():
+    source = (
+        "The model uses a robust estimator across all benchmark settings and multiple datasets."
+    )
+
+    unchanged_words, excerpt, block_index, word_offset = _unchanged_english_run(
+        [source],
+        ["该模型使用鲁棒估计器。", "use", "s†"],
+    )
+
+    assert unchanged_words == 1
+    assert excerpt == "uses"
+    assert (block_index, word_offset) == (0, 2)
+
+
+def test_final_pdf_check_detects_short_prose_split_across_output_blocks():
+    source = "The model predicts graph labels"
+    count, excerpt, block_index, word_offset = _unchanged_english_run(
+        [source],
+        ["The model predicts", "graph labels"],
+    )
+    assert count >= 4
+    assert "predicts" in excerpt
+    assert (block_index, word_offset) == (0, 0)
+
+    # None of these content words is in the short-residue vocabulary; the
+    # source-backed phrase, rather than an allowlisted word, is the signal.
+    assert (
+        _unchanged_english_run(
+            ["The model predicts graph labels"],
+            ["The model predicts graph labels"],
+        )[0]
+        > 0
+    )
+
+
+def test_final_pdf_check_aligns_a_skewed_two_to_five_block_split():
+    source_blocks = [
+        (
+            "The model predicts graph labels accurately across every benchmark dataset "
+            "and generalizes well."
+        ),
+        "The New York Times",
+    ]
+    output_blocks = [
+        "该模型准确预测图表标签。",
+        "该模型适用于多个任务。",
+        "所有基准数据集均能获得良好结果。",
+        "predicts graph labels accurately across every benchmark dataset and generalizes well",
+        "The New York Times",
+    ]
+
+    count, excerpt, block_index, word_offset = _unchanged_english_run(
+        source_blocks,
+        output_blocks,
+    )
+
+    assert count == 10
+    assert excerpt == (
+        "predicts graph labels accurately across every benchmark dataset and generalizes"
+    )
+    assert (block_index, word_offset) == (0, 2)
+
+
+def test_final_pdf_check_caches_windows_for_one_output_block_mapped_to_many_sources(monkeypatch):
+    source_blocks = [
+        "The model predicts graph labels accurately across every benchmark dataset.",
+        "The method improves retrieval quality across each difficult evaluation dataset.",
+    ]
+    merged_output = "这段文字准确描述了第一个模型的预测结果。该方法也提升了检索质量。"
+    original_english_words = output_inspection._english_words
+    output_scans = []
+
+    def count_output_scans(block, *, retained=False):
+        if block == merged_output and not retained:
+            output_scans.append(block)
+        return original_english_words(block, retained=retained)
+
+    monkeypatch.setattr(output_inspection, "_english_words", count_output_scans)
+
+    assert _unchanged_english_run(source_blocks, [merged_output]) == (0, "", -1, -1)
+    assert output_scans == [merged_output]
+
+
+def test_final_pdf_check_uses_source_backed_residue_when_reordered_spans_overlap():
+    prose = (
+        "The model predicts graph labels accurately across every benchmark dataset "
+        "and generalizes well to unseen examples."
+    )
+    retained_title = "The New York Times"
+
+    count, excerpt, block_index, word_offset = _unchanged_english_run(
+        [prose, retained_title],
+        [retained_title, "predicts graph"],
+        reference_blocks={1},
+    )
+
+    assert (count, excerpt, block_index, word_offset) == (2, "predicts graph", 0, 2)
+
+
+def test_final_pdf_check_finds_a_reordered_short_unchanged_body_block():
+    prose = (
+        "The model learns useful representations from labeled examples and improves "
+        "performance across diverse benchmark datasets by selecting an optimization "
+        "strategy that generalizes reliably to unseen examples."
+    )
+    short_body = "The model uses SGD."
+    translated_prose = (
+        "该模型从有标签的训练样本中学习有效表示，并通过选择合适的优化策略提升多种基准数据集上的性能，"
+        "从而可靠地泛化到未见样本并改善最终实验结果。"
+    )
+
+    count, excerpt, block_index, _word_offset = _unchanged_english_run(
+        [prose, short_body],
+        [short_body, translated_prose],
+    )
+
+    assert count > 0
+    assert "uses" in excerpt
+    assert block_index == 1
+
+
+def test_final_pdf_check_uses_exact_anchors_when_an_output_block_was_inserted():
+    prose = (
+        "The model learns useful representations from labeled examples and improves "
+        "performance across diverse benchmark datasets by selecting an optimization "
+        "strategy that generalizes reliably to unseen examples."
+    )
+    short_body = "The model uses SGD."
+    translated_prose = (
+        "该模型从有标签的训练样本中学习有效表示，并通过选择合适的优化策略提升多种基准数据集上的性能，"
+        "从而可靠地泛化到未见样本并改善最终实验结果。"
+    )
+
+    count, excerpt, block_index, _word_offset = _unchanged_english_run(
+        [prose, short_body],
+        ["额外的版面文字。", short_body, translated_prose],
+    )
+
+    assert count > 0
+    assert "uses" in excerpt
+    assert block_index == 1
+
+
+def test_final_pdf_check_reports_partial_alignment_when_a_source_block_is_missing():
+    prose = (
+        "The model learns useful representations from labeled examples and improves "
+        "performance across diverse benchmark datasets by selecting an optimization "
+        "strategy that generalizes reliably to unseen examples."
+    )
+    retained_title = "The New York Times"
+    alignment_status = {}
+
+    count, _excerpt, block_index, _word_offset = _unchanged_english_run(
+        [prose, retained_title],
+        [retained_title],
+        alignment_status=alignment_status,
+    )
+
+    assert (count, block_index) == (0, -1)
+    assert alignment_status["alignment_unverified"]
+    assert alignment_status["unverified_source_block_indices"] == [0]
+
+
+def test_final_pdf_check_detects_an_unanchored_short_residue_in_either_order():
+    long_source = (
+        "We optimize the model parameters using stochastic gradient descent across "
+        "diverse training datasets."
+    )
+    short_source = "The result is good."
+    short_residue = "\u7ed3\u679c is good\u3002"
+    translated_long_source = (
+        "\u6211\u4eec\u4f7f\u7528\u968f\u673a\u68af"
+        "\u5ea6\u4e0b\u964d\u4f18\u5316\u6a21\u578b\u53c2\u6570\u3002"
+    )
+
+    assert output_inspection._english_words(short_source, retained=True) != (
+        output_inspection._english_words(short_residue, retained=True)
+    )
+    assert not any(
+        re.match(r"^\s*(?:[A-Z]\.)?\d+(?:\.\d+)*[.)]?\s+", block)
+        for block in (long_source, short_source, short_residue, translated_long_source)
+    )
+    assert not any(
+        output_inspection._english_words(source, retained=True)
+        == output_inspection._english_words(output, retained=True)
+        for source in (long_source, short_source)
+        for output in (short_residue, translated_long_source)
+    )
+
+    count, excerpt, source_index, _word_offset = _unchanged_english_run(
+        [long_source, short_source],
+        [translated_long_source, short_residue],
+    )
+    assert (count, excerpt, source_index) == (2, "is good", 1)
+    count, excerpt, source_index, _word_offset = _unchanged_english_run(
+        [long_source, short_source],
+        [short_residue, translated_long_source],
+    )
+    assert (count, excerpt, source_index) == (2, "is good", 1)
+
+
+def test_final_pdf_check_detects_short_residue_with_count_preserving_insert_delete():
+    long_source = (
+        "We optimize the model parameters using stochastic gradient descent across "
+        "diverse training datasets."
+    )
+    short_source = "The result is good."
+    short_residue = "\u7ed3\u679c is good\u3002"
+    inserted_block = (
+        "\u6b64\u5916\uff0c\u6211\u4eec\u8865\u5145\u4e86\u4e00\u6bb5\u7248\u9762\u8bf4\u660e\u3002"
+    )
+
+    count, excerpt, source_index, _word_offset = _unchanged_english_run(
+        [long_source, short_source],
+        [inserted_block, short_residue],
+    )
+
+    assert (count, excerpt, source_index) == (2, "is good", 1)
+
+
+def test_final_pdf_check_detects_a_long_source_residue_after_unanchored_reordering():
+    source_with_residue = (
+        "The model predicts graph labels accurately across every benchmark dataset "
+        "and generalizes well to unseen examples."
+    )
+    other_source = (
+        "We optimize parameters with stochastic gradient descent across multiple "
+        "training datasets and report stable results."
+    )
+    translated_other = (
+        "\u6211\u4eec\u4f7f\u7528\u968f\u673a\u68af"
+        "\u5ea6\u4e0b\u964d\u4f18\u5316\u53c2\u6570\u5e76\u62a5"
+        "\u544a\u7ed3\u679c\u3002"
+    )
+    output_with_residue = (
+        "\u8be5\u6a21\u578b\u51c6\u786e\u9884\u6d4b\u56fe\u8868\u6807\u7b7e\u3002 predicts graph"
+    )
+    status = {}
+
+    count, excerpt, source_index, _word_offset = _unchanged_english_run(
+        [source_with_residue, other_source],
+        [translated_other, output_with_residue],
+        alignment_status=status,
+    )
+
+    assert (count, excerpt, source_index) == (2, "predicts graph", 0)
+    assert status["alignment_unverified"]
+
+
+def test_final_pdf_check_detects_long_residue_after_count_preserving_insert_delete():
+    source_with_residue = (
+        "The model predicts graph labels accurately across every benchmark dataset "
+        "and generalizes well to unseen examples."
+    )
+    other_source = (
+        "We optimize parameters with stochastic gradient descent across multiple "
+        "training datasets and report stable results."
+    )
+    inserted_block = "\u8fd9\u662f\u4e00\u4e2a\u65b0\u589e\u7684\u7248\u9762\u7247\u6bb5\u3002"
+    output_with_residue = (
+        "\u8be5\u6a21\u578b\u51c6\u786e\u9884\u6d4b\u56fe\u8868\u6807\u7b7e\u3002 predicts graph"
+    )
+
+    count, excerpt, source_index, _word_offset = _unchanged_english_run(
+        [source_with_residue, other_source],
+        [inserted_block, output_with_residue],
+    )
+
+    assert (count, excerpt, source_index) == (2, "predicts graph", 0)
+
+
+def test_final_pdf_check_finds_singleton_at_across_an_unanchored_mapping():
+    source = "The method runs at scale."
+    other_source = "We optimize model parameters."
+    output_with_residue = "\u8be5\u65b9\u6cd5 at \u89c4\u6a21\u4e0a\u8fd0\u884c\u3002"
+    translated_other = "\u6211\u4eec\u4f18\u5316\u6a21\u578b\u53c2\u6570\u3002"
+
+    count, excerpt, source_index, word_offset = _unchanged_english_run(
+        [source, other_source],
+        [translated_other, output_with_residue],
+    )
+
+    assert (count, excerpt, source_index, word_offset) == (1, "at", 0, 3)
+
+
+def test_correct_unanchored_two_source_three_output_layout_is_partial_not_failed():
+    sources = [
+        "The model improves graph prediction quality across several datasets.",
+        "We optimize the network using stochastic gradient descent for stability.",
+    ]
+    outputs = [
+        "\u6a21\u578b\u5728\u591a\u4e2a\u6570\u636e\u96c6\u4e0a\u63d0\u9ad8\u4e86\u56fe\u8868\u9884\u6d4b\u8d28\u91cf\u3002",
+        "\u6211\u4eec\u4f7f\u7528\u968f\u673a\u68af\u5ea6\u4e0b\u964d\u6765\u4f18\u5316\u7f51\u7edc\u5e76\u4fdd\u6301\u7a33\u5b9a\u3002",
+        "\u8fd9\u662f\u4e00\u4e2a\u989d\u5916\u7684\u7ffb\u8bd1\u5e03\u5c40\u7247\u6bb5\u3002",
+    ]
+    status = {}
+
+    assert _unchanged_english_run(sources, outputs, alignment_status=status) == (
+        0,
+        "",
+        -1,
+        -1,
+    )
+    assert status["alignment_unverified"]
+    assert _translation_coverage_status(False, [], [1]) == "partial"
+
+
+def test_geometry_anchors_reordered_blocks_and_bilingual_half_page_offset():
+    source_long = (
+        "We optimize parameters using stochastic gradient descent across diverse training datasets."
+    )
+    source_short = "The result is good."
+    translated_long = (
+        "\u6211\u4eec\u4f7f\u7528\u968f\u673a\u68af\u5ea6\u4e0b\u964d\u4f18\u5316\u53c2\u6570\u3002"
+    )
+    short_residue = "\u7ed3\u679c is good\u3002"
+    source_blocks = [
+        _pdf_text_block_with_geometry((40, 20, 300, 55, source_long, 0, 0)),
+        _pdf_text_block_with_geometry((40, 80, 220, 110, source_short, 0, 0)),
+    ]
+    bilingual_translation_blocks = [
+        _pdf_text_block_with_geometry((652, 80, 832, 110, short_residue, 0, 0)),
+        _pdf_text_block_with_geometry((652, 20, 912, 55, translated_long, 0, 0)),
+    ]
+    status = {}
+
+    assert _unchanged_english_run(
+        source_blocks,
+        bilingual_translation_blocks,
+        output_x_offset=-612,
+        alignment_status=status,
+    ) == (2, "is good", 1, 2)
+    assert status["geometry_anchor_count"] == 2
+    assert not status["alignment_unverified"]
+
+
+def test_geometry_anchors_preserve_a_correct_two_to_three_split_with_extra_output():
+    source_blocks = [
+        _pdf_text_block_with_geometry(
+            (
+                40,
+                20,
+                300,
+                55,
+                "The model improves graph prediction quality across several datasets.",
+                0,
+                0,
+            )
+        ),
+        _pdf_text_block_with_geometry(
+            (
+                40,
+                80,
+                300,
+                115,
+                "We optimize the network using stochastic gradient descent for stability.",
+                0,
+                0,
+            )
+        ),
+    ]
+    output_blocks = [
+        _pdf_text_block_with_geometry(
+            (
+                40,
+                20,
+                300,
+                55,
+                "\u56fe\u8868\u9884\u6d4b\u8d28\u91cf\u5f97\u5230\u4e86\u6539\u5584\u3002",
+                0,
+                0,
+            )
+        ),
+        _pdf_text_block_with_geometry(
+            (
+                40,
+                80,
+                300,
+                115,
+                "\u6211\u4eec\u4f7f\u7528\u968f\u673a\u68af\u5ea6\u4e0b\u964d\u4f18\u5316\u7f51\u7edc\u3002",
+                0,
+                0,
+            )
+        ),
+        _pdf_text_block_with_geometry(
+            (40, 150, 280, 175, "\u989d\u5916\u7684\u7248\u9762\u7247\u6bb5\u3002", 0, 0)
+        ),
+    ]
+    status = {}
+
+    assert _unchanged_english_run(
+        source_blocks,
+        output_blocks,
+        alignment_status=status,
+    ) == (0, "", -1, -1)
+    assert status["geometry_anchor_count"] == 2
+    assert status["alignment_unverified"]
+
+
+@pytest.mark.parametrize("rotation", [90, 270])
+def test_rotated_bilingual_pdf_uses_unrotated_text_coordinates_for_geometry(rotation):
+    source_doc = pymupdf.open()
+    source_page = source_doc.new_page(width=612, height=792)
+    source_page.insert_text((40, 50), "The result is good.")
+    source_page.set_rotation(rotation)
+
+    bilingual_doc = pymupdf.open()
+    bilingual_page = bilingual_doc.new_page(width=1224, height=792)
+    bilingual_page.insert_text((40, 120), "The result is good.")
+    bilingual_page.insert_text(
+        (652, 50),
+        "\u8be5\u7ed3\u679c\u8868\u73b0\u51fa\u7a33\u5b9a\u4e14\u826f\u597d\u7684\u6574\u4f53\u6027\u80fd\u5e76\u5728\u5b9e\u9a8c\u4e2d\u53d6\u5f97\u6210\u529f\u3002",
+        fontname="china-s",
+    )
+    bilingual_page.set_rotation(rotation)
+
+    assert source_page.rect.width == 792
+    assert bilingual_page.rect.width == 792
+    assert _unrotated_page_width(source_page) == 612
+    assert _unrotated_page_width(bilingual_page) == 1224
+
+    midpoint = _unrotated_page_width(bilingual_page) / 2
+    translation_blocks = [
+        block
+        for block in bilingual_page.get_text("blocks")
+        if (block[0] + block[2]) / 2 >= midpoint
+    ]
+    status = {}
+
+    assert _unchanged_english_run(
+        [_pdf_text_block_with_geometry(block) for block in source_page.get_text("blocks")],
+        [_pdf_text_block_with_geometry(block) for block in translation_blocks],
+        output_x_offset=-midpoint,
+        alignment_status=status,
+    ) == (0, "", -1, -1)
+    assert status["geometry_anchor_count"] == 1
+    assert not status["alignment_unverified"]
+
+    source_doc.close()
+    bilingual_doc.close()
+
+
+def test_final_pdf_check_indexes_many_retained_titles_once_for_a_merged_block(monkeypatch):
+    body = "The new model is effective."
+    title = "The New York Times"
+    source_blocks = [body, *([title] * 24)]
+    merged_output = "该模型有效。" + " ".join([title] * 24)
+    original_title_matches = output_inspection._retained_title_matches
+    match_scans = []
+
+    def count_title_match_scans(text, title_patterns):
+        match_scans.append(text)
+        return original_title_matches(text, title_patterns)
+
+    monkeypatch.setattr(output_inspection, "_retained_title_matches", count_title_match_scans)
+
+    assert _unchanged_english_run(source_blocks, [merged_output]) == (0, "", -1, -1)
+    assert match_scans == [merged_output]
+
+
+def test_final_pdf_heading_check_does_not_borrow_a_later_prose_phrase():
+    source_blocks = [
+        "3 Model Architecture",
+        (
+            "The method improves retrieval across benchmark tasks and uses the Model "
+            "Architecture label for validation."
+        ),
+    ]
+    output_blocks = [
+        "3 模型架构",
+        "该方法提高检索性能。",
+        "The Model Architecture label",
+        "适用于多种基准任务。",
+        "并完成验证。",
+    ]
+
+    assert _unchanged_english_run(source_blocks, output_blocks) == (0, "", -1, -1)
+
+
+def test_final_pdf_check_rejects_an_unchanged_short_numbered_heading():
+    count, excerpt, block_index, word_offset = _unchanged_english_run(
+        ["3 Model Architecture"],
+        ["3 Model Architecture"],
+    )
+
+    assert count > 0
+    assert excerpt == "3 Model Architecture"
+    assert (block_index, word_offset) == (0, 0)
+
+
+def test_final_pdf_check_does_not_flag_a_retained_title_in_its_own_block():
+    assert _unchanged_english_run(
+        ["We cite The Lord of the Rings."],
+        ["The Lord of the Rings", "我们引用这部作品。"],
+    ) == (0, "", -1, -1)
+
+
 def test_final_pdf_check_exempts_figure_label_windows():
     labels = "Image Encoder ResNet Vision Transformer Text Encoder CBOW Text Transformer"
     assert _unchanged_english_run([labels], [labels])[0] == 0
@@ -1680,6 +3919,57 @@ def test_final_pdf_check_exempts_figure_label_windows():
     assert _unchanged_english_run([title_prose], [title_prose])[0] == 10
     two_lower = "Jonas Pfeiffer Aishwarya Kamath Andreas uckl Kyunghyun Cho and iryna Gurevych"
     assert _unchanged_english_run([two_lower], [two_lower])[0] == 10
+
+
+def test_final_pdf_check_detects_unchanged_natural_prose_set_in_title_case():
+    source = "Results On The Benchmark Improve Every Model And Generalize To Domains"
+
+    count, excerpt, block_index, word_offset = _unchanged_english_run([source], [source])
+
+    assert count > 0
+    assert excerpt == source
+    assert (block_index, word_offset) == (0, 0)
+    assert (
+        _unchanged_english_run(
+            ["Attention Is All You Need"],
+            ["Attention Is All You Need"],
+        )[0]
+        == 0
+    )
+    assert (
+        _unchanged_english_run(
+            ["Image Encoder ResNet Vision Transformer Text Encoder CBOW Text Transformer"],
+            ["Image Encoder ResNet Vision Transformer Text Encoder CBOW Text Transformer"],
+        )[0]
+        == 0
+    )
+
+
+def test_final_pdf_check_detects_title_case_prose_with_three_connectors_and_partial_echo():
+    source = "The Model Improves Robust Estimators Across Every Dataset."
+
+    assert _unchanged_english_run([source], [source])[0] > 0
+    assert (
+        _unchanged_english_run(
+            [source],
+            ["该模型能够改进鲁棒估计器，并在每个数据集上保持良好表现。Improves Robust"],
+        )[0]
+        > 0
+    )
+
+
+def test_unpunctuated_title_case_sentence_with_an_inflected_predicate_is_prose():
+    source = "The Model Learns From Graph Data"
+    partial = "该模型能够从图数据中学习。Learns From Graph Data"
+
+    assert required_han_count(source) > 0
+    with pytest.raises(ServiceError) as unchanged_error:
+        validate_paragraph(source, source, required=True)
+    assert unchanged_error.value.code == "MODEL_OUTPUT_INCOMPLETE"
+    with pytest.raises(ServiceError) as partial_error:
+        validate_paragraph(source, partial, required=True)
+    assert partial_error.value.code == "MODEL_OUTPUT_INCOMPLETE"
+    assert _unchanged_english_run([source], [source])[0] > 0
 
 
 def test_final_pdf_check_exempts_table_labels_split_across_retained_rows():
@@ -3764,8 +6054,19 @@ def test_dense_list_paragraph_decomposes_by_clause_not_sentence(monkeypatch):
             return json.dumps({"translation": ""}, ensure_ascii=False)
         request = json.loads(messages[-1]["content"])
         piece_calls.append(request)
+
+        def translate_words(part: str) -> str:
+            counter = 0
+
+            def translate_word(_match):
+                nonlocal counter
+                counter += 1
+                return f"参数{chr(0x4E00 + counter)}"
+
+            return re.sub(r"[A-Za-z]+", translate_word, part)
+
         translated = "".join(
-            part if part.startswith("⟪") else re.sub(r"[A-Za-z]+", "参数", part)
+            part if part.startswith("⟪") else translate_words(part)
             for part in re.split(r"(⟪SVC[^⟫]+⟫)", request["protected_source"])
         )
         return json.dumps({"translation": translated}, ensure_ascii=False)
@@ -3920,6 +6221,35 @@ def test_tracking_fails_when_a_readable_paragraph_is_missing_or_untranslated(tmp
     # source or translation text excerpts.
     assert not any("excerpt" in key for key in metrics)
     assert "failed_tracker_diagnostics" not in metrics
+
+
+def test_tracking_checks_numbers_in_a_changed_optional_venue_row(tmp_path):
+    source = "Proceedings of the 42nd International Conference on Machine Learning, PMLR 267, 2025."
+    changed = source.replace("2025.", "2024.")
+    assert _retention_evidence(source) == "venue"
+
+    work_dir = tmp_path / "tracking-changed-venue"
+    work_dir.mkdir()
+    record = {
+        "page": [
+            {
+                "paragraph": [
+                    {
+                        "pdf_unicode": source,
+                        "input": source,
+                        "output": changed,
+                        "llm_translate_trackers": [],
+                    }
+                ]
+            }
+        ]
+    }
+    (work_dir / "translate_tracking.json").write_text(json.dumps(record), encoding="utf-8")
+
+    metrics, _flags, error = inspect_translation_tracking(work_dir, required=True, expected_pages=1)
+
+    assert error == "TRANSLATION_COVERAGE_FAILED"
+    assert metrics["failed_error_code"] == "PROTECTED_CONTENT_MISMATCH"
 
 
 def test_tracking_rejects_an_untranslated_formula_placeholder_fragment(tmp_path):
@@ -6926,9 +9256,9 @@ def test_author_shaped_fragments_require_structural_provenance():
         "asimhan, Tim Salimans, and Ilya Sutskeve",
     ]
     for fragment in fragments:
-        assert _is_bibliographic_reference(fragment, "plain text")
-        assert _preserve_source_content(fragment, "plain text")
-        assert not _should_translate(fragment, "plain text")
+        assert not _is_bibliographic_reference(fragment, "plain text")
+        assert not _preserve_source_content(fragment, "plain text")
+        assert _should_translate(fragment, "plain text")
     # A comma list of single-word concepts is not an author list, a
     # lowercase prose word after the names makes the row body text,
     # and a title-labelled heading still translates.
@@ -7195,7 +9525,7 @@ def test_language_mismatch_repair_names_the_echo(monkeypatch):
         (
             "Our score is .10 below the previous baseline.",
             "我们的得分为 .10 below previous baseline。",
-            ["below"],
+            ["below", "previous baseline"],
         ),
         (
             "Predict 2.25 and observe 1.50.",
@@ -7408,6 +9738,362 @@ def test_residual_checker_separates_prose_glued_to_url_after_style_flattening():
         "Our project homepage is available at https://example.com.",
         '我们的项目主页见at<style id="9">https://example.com</style>。',
     ) == ["at"]
+
+
+def test_residual_checker_detects_a_glued_unchanged_source_clause():
+    source = "To derive a bound of the objective gap E[F(x_T) - F(x*)]"
+    translated = "为了推导目标间隙 Toderiveaboundoftheobjectivegap E[F(x_T) - F(x*)]"
+
+    assert _untranslated_english_fragments(source, translated) == [
+        "to derive a bound of the objective gap"
+    ]
+    with pytest.raises(ServiceError) as error:
+        validate_paragraph(source, translated, required=True)
+    assert error.value.code == "MODEL_OUTPUT_INCOMPLETE"
+
+
+def test_residual_checker_does_not_treat_proper_names_as_glued_prose():
+    assert (
+        _untranslated_english_fragments(
+            "The ALEXR model uses SGD for graph optimization.",
+            "ALEXR 模型使用 SGD 进行图优化。",
+        )
+        == []
+    )
+
+
+def test_residual_checker_allows_retained_title_case_names_and_titles():
+    source = "We compare our method with Attention Is All You Need."
+    translated = "我们将方法与 Attention Is All You Need 进行比较。"
+
+    assert _untranslated_english_fragments(source, translated) == []
+    validate_paragraph(source, translated, required=True)
+
+    source = "The study follows A New Hope."
+    translated = "该研究遵循 A New Hope。"
+    assert _untranslated_english_fragments(source, translated) == []
+    validate_paragraph(source, translated, required=True)
+
+    source = "We compare A New Hope, a new hope."
+    translated = "我们比较 A New Hope，a new hope。"
+    assert _untranslated_english_fragments(source, translated) == ["new"]
+
+
+def test_residual_checker_allows_a_retained_entity_fragment_but_not_a_partial_paper_title():
+    source = "The New York Times Annotated Corpus is used."
+    translated = "实验中使用了 The New York Times 注释语料库。"
+
+    assert _untranslated_english_fragments(source, translated) == []
+    validate_paragraph(source, translated, required=True)
+
+    title = "Robust Methods Improve Image Recognition"
+    partial_title = "鲁棒方法能够提升图像识别能力：Improve Image Recognition"
+    with pytest.raises(ServiceError) as error:
+        validate_paragraph(title, partial_title, layout_label="title", required=True)
+    assert error.value.code == "MODEL_LANGUAGE_MISMATCH"
+
+
+def test_residual_checker_rejects_copied_ordinary_title_case_prose():
+    source = "The Model Uses A Robust Estimator And Improves Accuracy Across Tasks"
+    translated = f"模型的效果如下：{source}。"
+    residuals = _untranslated_english_fragments(source, translated)
+
+    assert residuals
+    assert "uses" in residuals
+    with pytest.raises(ServiceError) as error:
+        validate_paragraph(source, translated, required=True)
+    assert error.value.code == "MODEL_OUTPUT_INCOMPLETE"
+
+
+def test_residual_checker_rejects_an_isolated_common_english_verb():
+    source = "The model uses a robust estimator."
+    translated = "该模型 uses 鲁棒估计器。"
+
+    assert _untranslated_english_fragments(source, translated) == ["uses"]
+    with pytest.raises(ServiceError) as error:
+        validate_paragraph(source, translated, required=True)
+    assert error.value.code == "MODEL_OUTPUT_INCOMPLETE"
+
+
+def test_residual_checker_catches_an_unlisted_adverb_without_flagging_a_noun_term():
+    source = "The model is highly accurate."
+    translated = "该模型 highly 准确。"
+
+    assert _untranslated_english_fragments(source, translated) == ["highly"]
+    with pytest.raises(ServiceError) as error:
+        validate_paragraph(source, translated, required=True)
+    assert error.value.code == "MODEL_OUTPUT_INCOMPLETE"
+    assert _unchanged_english_run([source], [translated])[0] > 0
+
+    assert (
+        _untranslated_english_fragments(
+            "The package supports assembly.",
+            "该软件包支持 assembly。",
+        )
+        == []
+    )
+    assert (
+        _untranslated_english_fragments(
+            "The software is assembly driven.",
+            "该软件由 assembly 驱动。",
+        )
+        == []
+    )
+
+
+def test_residual_checker_rejects_a_source_backed_copula_adjective_tail():
+    source = "The result is good."
+    translated = "结果 is good。"
+
+    assert _untranslated_english_fragments(source, translated) == ["is good"]
+    with pytest.raises(ServiceError) as error:
+        validate_paragraph(source, translated, required=True)
+    assert error.value.code == "MODEL_OUTPUT_INCOMPLETE"
+    assert _unchanged_english_run([source], [translated]) == (2, "is good", 0, 2)
+
+
+def test_direct_parenthetical_source_term_gloss_is_valid_but_generic_residue_is_not():
+    source = "We train a random forest on the available samples."
+    translated = "我们在可用样本上训练随机森林（random forest）。"
+
+    assert _untranslated_english_fragments(source, translated) == []
+    validate_paragraph(source, translated, required=True)
+    assert _unchanged_english_run([source], [translated]) == (0, "", -1, -1)
+
+    expanded_gloss = "我们在可用样本上训练随机森林（random forest method）。"
+    assert _untranslated_english_fragments(source, expanded_gloss)
+    with pytest.raises(ServiceError) as error:
+        validate_paragraph(source, expanded_gloss, required=True)
+    assert error.value.code == "MODEL_OUTPUT_INCOMPLETE"
+    assert _unchanged_english_run([source], [expanded_gloss])[0] > 0
+
+
+def test_parenthetical_clause_is_not_accepted_as_a_technical_term_gloss():
+    source = "The result is highly accurate."
+    translated = "\u7ed3\u679c\u9ad8\u5ea6\u51c6\u786e\uff08highly accurate\uff09\u3002"
+
+    assert "highly accurate" in _untranslated_english_fragments(source, translated)
+    with pytest.raises(ServiceError) as error:
+        validate_paragraph(source, translated, required=True)
+    assert error.value.code == "MODEL_OUTPUT_INCOMPLETE"
+    assert _unchanged_english_run([source], [translated])[0] > 0
+
+    clause_source = "We train a random forest."
+    clause_translation = (
+        "\u6211\u4eec\u8bad\u7ec3\u968f\u673a\u68ee\u6797\uff08we train a random forest\uff09\u3002"
+    )
+    assert "we train a random forest" in _untranslated_english_fragments(
+        clause_source, clause_translation
+    )
+
+
+def test_parenthetical_gloss_requires_adjacent_chinese_and_balanced_parens():
+    source = "We train a random forest on the available samples."
+
+    without_nearby_han = "We train a random forest on available samples (random forest)."
+    unbalanced = "我们训练随机森林（random forest。"
+
+    assert _untranslated_english_fragments(source, without_nearby_han)
+    assert _untranslated_english_fragments(source, unbalanced)
+
+
+def test_long_titlecase_run_generates_only_bounded_source_phrases(monkeypatch):
+    original = translation_quality_module._bounded_titlecase_phrases
+    inspected_runs = []
+
+    def record_bounded_work(run, *, maximum_words=12):
+        phrases = original(run, maximum_words=maximum_words)
+        inspected_runs.append((len(run), len(phrases)))
+        return phrases
+
+    monkeypatch.setattr(
+        translation_quality_module,
+        "_bounded_titlecase_phrases",
+        record_bounded_work,
+    )
+
+    def title_word(index):
+        suffix = ""
+        while True:
+            suffix = chr(ord("a") + index % 26) + suffix
+            index //= 26
+            if index == 0:
+                return f"Term{suffix}"
+
+    title_run = " ".join(title_word(index) for index in range(1000))
+    source = f"We evaluate The {title_run} Corpus carefully."
+
+    assert _untranslated_english_fragments(source, "我们评估了相关语料库。") == []
+    assert inspected_runs
+    assert all(phrase_count <= run_length * 11 for run_length, phrase_count in inspected_runs)
+
+
+def test_runon_phrase_lookup_has_a_fixed_token_length_work_bound():
+    class CountingPhraseIndex(dict):
+        lookups = 0
+
+        def get(self, key, default=None):
+            self.lookups += 1
+            return super().get(key, default)
+
+    source_phrases = CountingPhraseIndex(
+        {f"{index:05d}" + "b" * 8: "a source phrase" for index in range(5000)}
+    )
+    expected = "the model predicts graph labels accurately"
+    source_phrases["a" * 120] = expected
+
+    assert (
+        translation_quality_module._best_joined_source_phrase("a" * 128, source_phrases) == expected
+    )
+    assert source_phrases.lookups <= 128 * 129 // 2
+
+
+def test_source_phrase_containment_uses_bounded_ngrams_not_pairwise_scans():
+    independent = {f"term{index} noun{index} method{index} result{index}" for index in range(1000)}
+    phrases = independent | {
+        "the model predicts graph",
+        "the model predicts graph labels accurately",
+    }
+
+    leaves = translation_quality_module._maximal_source_phrase_leaves(phrases)
+
+    assert independent <= leaves
+    assert "the model predicts graph labels accurately" in leaves
+    assert "the model predicts graph" not in leaves
+
+
+def test_residual_checker_rejects_an_unchanged_source_backed_two_word_phrase():
+    source = "The model predicts labels accurately."
+    translated = "该模型准确预测标签。predicts labels"
+
+    assert _untranslated_english_fragments(source, translated) == ["predicts labels"]
+    with pytest.raises(ServiceError) as error:
+        validate_paragraph(source, translated, required=True)
+    assert error.value.code == "MODEL_OUTPUT_INCOMPLETE"
+    assert _unchanged_english_run(
+        [source],
+        ["predicts labels", "该模型准确预测标签。"],
+    ) == (2, "predicts labels", 0, 2)
+
+
+def test_final_pdf_check_finds_a_generic_two_word_residue_in_long_source_prose():
+    source = (
+        "The model predicts graph labels accurately across every benchmark dataset "
+        "and generalizes well to unseen examples."
+    )
+    output = "该模型准确预测图表标签，并在各基准数据集上表现良好。predicts graph"
+
+    assert _unchanged_english_run([source], [output]) == (
+        2,
+        "predicts graph",
+        0,
+        2,
+    )
+
+
+def test_final_pdf_check_does_not_borrow_a_body_phrase_from_a_later_reference():
+    source = (
+        "The model predicts graph labels accurately across every benchmark dataset "
+        "and generalizes well to unseen examples."
+    )
+    reference = (
+        "Smith et al. (2020). A study of predicts graph on benchmark datasets. "
+        "Journal of Graph Learning, 12(3), 44-58."
+    )
+    translated = (
+        "该模型能够准确预测图表标签，并在每个基准数据集上表现良好，"
+        "还可以很好地泛化到未见过的其他样例中。"
+    )
+
+    assert _unchanged_english_run(
+        [source, reference],
+        [translated, reference],
+        reference_blocks={1},
+    ) == (0, "", -1, -1)
+
+
+def test_residual_checker_rejects_a_title_cased_clause_left_in_chinese_prose():
+    source = "The method then predicts graph labels accurately."
+    translated = "该方法能够准确预测图表标签。Predicts Graph Labels Accurately"
+
+    residuals = _untranslated_english_fragments(source, translated)
+    assert any("predicts graph labels accurately" in residual for residual in residuals)
+    with pytest.raises(ServiceError) as error:
+        validate_paragraph(source, translated, required=True)
+    assert error.value.code == "MODEL_OUTPUT_INCOMPLETE"
+
+
+def test_title_case_paper_title_cannot_be_echoed_after_a_chinese_translation():
+    source = "Robust Methods Improve Image Recognition"
+    translated = "鲁棒方法能够提升图像识别能力：Robust Methods Improve Image Recognition"
+
+    with pytest.raises(ServiceError) as error:
+        validate_paragraph(source, translated, layout_label="title", required=True)
+
+    assert error.value.code == "MODEL_LANGUAGE_MISMATCH"
+
+
+@pytest.mark.parametrize(
+    ("source", "translated"),
+    [
+        (
+            "Robust Methods Improve Image Recognition",
+            "鲁棒方法能够提升图像识别能力：Improve Image Recognition",
+        ),
+        (
+            "Robust Methods Improve Visual Recognition",
+            "鲁棒方法提升 Visual Recognition",
+        ),
+        ("Graph Learning", "图表示学习：Graph Learning"),
+    ],
+)
+def test_partial_title_case_paper_title_cannot_be_left_untranslated(source, translated):
+    with pytest.raises(ServiceError) as error:
+        validate_paragraph(source, translated, layout_label="title", required=True)
+
+    assert error.value.code == "MODEL_LANGUAGE_MISMATCH"
+
+
+def test_paper_title_checker_allows_a_retained_entity_in_a_translated_longer_title():
+    source = "A New Approach Improves Retrieval from The New York Times"
+    translated = "一种新方法改进检索，并与 The New York Times 相关。"
+
+    assert not _paper_title_echoed(source, translated)
+    validate_paragraph(source, translated, layout_label="title", required=True)
+
+
+def test_paper_title_checker_allows_a_proper_name_suffix_without_flagging_its_tail():
+    source = "A Survey of The New York Times"
+    translated = "一项关于 The New York Times 的调查"
+
+    assert not _paper_title_echoed(source, translated)
+    validate_paragraph(source, translated, layout_label="title", required=True)
+
+
+def test_title_case_natural_prose_requires_translation_and_rejects_partial_echoes():
+    source = "The Model Improves Robust Estimators Across Every Dataset."
+    translated = "该模型能够提升鲁棒估计器的效果，并在每个数据集上表现良好。Improves Robust"
+
+    assert source_was_echoed(source, source)
+    assert required_han_count(source) > 0
+    with pytest.raises(ServiceError) as unchanged_error:
+        validate_paragraph(source, source, required=True)
+    assert unchanged_error.value.code == "MODEL_LANGUAGE_MISMATCH"
+
+    assert _untranslated_english_fragments(source, translated) == ["improves robust"]
+    with pytest.raises(ServiceError) as partial_error:
+        validate_paragraph(source, translated, required=True)
+    assert partial_error.value.code == "MODEL_OUTPUT_INCOMPLETE"
+
+
+def test_required_numbered_title_case_heading_cannot_be_returned_unchanged():
+    heading = "3 Model Architecture"
+
+    assert classify_row(heading).should_translate
+    assert required_han_count(heading) == 0
+    with pytest.raises(ServiceError) as error:
+        validate_paragraph(heading, heading)
+    assert error.value.code == "MODEL_LANGUAGE_MISMATCH"
 
 
 def test_protection_keeps_residual_prose_prefix_visible():

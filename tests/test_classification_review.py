@@ -1,0 +1,240 @@
+import json
+from types import SimpleNamespace
+
+import pymupdf
+import pytest
+
+from scisvc.babeldoc_adapter import (
+    BoundedOpenAITranslator,
+    TextBoxLayoutModel,
+    _document_labels,
+    _paragraph_input,
+)
+from scisvc.content_classification import classify_row
+from scisvc.models import ProviderInput
+from scisvc.providers import RequestBudget
+
+
+def test_unverified_author_and_concept_lists_are_required_translation():
+    unverified_lists = (
+        "Jacob Devlin, Ming-Wei Chang, Kenton Lee, and K",
+        "eet Singh, Julian Michael, Felix Hill, Ome",
+        "Natural Language, Computer Vision, Reinforcement Learning",
+        "Machine Learning, Deep Learning, Transfer Learning",
+        "Bayesian Inference, Causal Discovery, Robust Optimization",
+        "Jacob Devlin Ming-Wei Chang Kenton Lee Kristina Toutanova",
+    )
+    for row in unverified_lists:
+        classification = classify_row(row, "fallback_line")
+        assert classification.evidence != "reference"
+        assert not classification.preserve
+        assert classification.should_translate
+
+    # The same title-cased phrase list is prose in title/abstract
+    # summaries too; no author-list shape may short-circuit it.
+    phrase_list = "Bayesian Inference, Causal Discovery, Robust Optimization"
+    for label in ("title", "abstract", "summary"):
+        assert classify_row(phrase_list, label).should_translate
+        assert classify_row(
+            "We study causal discovery under distribution shift.", label
+        ).should_translate
+
+
+@pytest.mark.parametrize("rotation", [90, 270])
+def test_document_labels_use_unrotated_crop_box_coordinates(rotation):
+    header = "Proceedings of the Machine Learning Conference"
+    body = "The method remains consistently active during evaluation."
+    footer = "Proceedings volume 12 page 345"
+    with pymupdf.open() as document:
+        for _ in range(3):
+            page = document.new_page(width=612, height=792)
+            page.set_rotation(rotation)
+            page.insert_text((72, 28), header)
+            page.insert_text((72, 600), body)
+            page.insert_text((72, 760), footer)
+        assert document[0].rect.height == 612
+        assert document[0].cropbox.height == 792
+        labels = _document_labels(document)
+
+    assert header.casefold() in labels
+    assert footer.casefold() in labels
+    assert body.casefold() not in labels
+
+
+def _translator_with_completion(monkeypatch, completion):
+    provider = ProviderInput(
+        base_url="http://127.0.0.1:11434/v1",
+        api_key="unit-test-key",
+        model="unit-test-model",
+        max_model_requests=20,
+        max_prompt_tokens=50000,
+        max_completion_tokens=10000,
+        max_output_tokens_per_request=2048,
+    )
+    translator = BoundedOpenAITranslator(provider, "en", "zh-CN", RequestBudget(provider))
+
+    def with_request_kind(messages, *, json_mode=False, request_kind="paragraph_batch"):
+        return completion(messages, json_mode=json_mode)
+
+    monkeypatch.setattr(translator, "_completion", with_request_kind)
+    return translator
+
+
+def _batch_prompt(rows):
+    return "Role block.\n\n## Structure Rules\nKeep IDs.\n## Here is the input:\n\n" + json.dumps(
+        rows, ensure_ascii=False
+    )
+
+
+def test_document_reference_lines_route_only_exact_unique_provenance(monkeypatch):
+    reference_one = "Jacob Devlin, Ming-Wei Chang, Kenton Lee, and K"
+    reference_two = "eet Singh, Julian Michael, Felix Hill, Ome"
+    appendix_body = "Bayesian Inference, Causal Discovery, Robust Optimization"
+    sent_rows = []
+
+    def completion(messages, *, json_mode=False):
+        paragraph_input = _paragraph_input(messages[-1]["content"])
+        assert paragraph_input is not None
+        rows = paragraph_input[1]
+        sent_rows.extend(row["input"] for row in rows)
+        return json.dumps(
+            [
+                {"id": row["id"], "output": "我们在此之后使用新选择的实验评估这些方法。"}
+                for row in rows
+            ],
+            ensure_ascii=False,
+        )
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    document = pymupdf.open()
+    page = document.new_page(width=612, height=792)
+    page.insert_text((72, 72), "REFERENCES", fontsize=12)
+    page = document.new_page(width=612, height=792)
+    page.insert_text((72, 72), reference_one, fontsize=9)
+    page = document.new_page(width=612, height=792)
+    # A smaller closing heading still closes the document region.
+    page.insert_text((72, 72), "A.1. Additional Results", fontsize=8)
+    page.insert_text((72, 110), appendix_body)
+    page = document.new_page(width=612, height=792)
+    page.insert_text((72, 72), "REFERENCES", fontsize=14)
+    page = document.new_page(width=612, height=792)
+    page.insert_text((72, 72), reference_two, fontsize=9)
+    page = document.new_page(width=612, height=792)
+    page.insert_text((72, 72), "Limitations", fontsize=16)
+    page.insert_text((72, 110), "We report further experiments after this section.")
+
+    class EmptyLayoutModel:
+        def handle_document(self, pages, mupdf_doc, translate_config, save_debug_image):
+            return []
+
+    try:
+        # The adapter seeds exact line provenance from the complete PDF
+        # before the first layout page is yielded.
+        list(
+            TextBoxLayoutModel(EmptyLayoutModel()).handle_document(
+                [], document, SimpleNamespace(translator=translator), None
+            )
+        )
+        assert translator.document_bibliography_rows
+        assert translator._is_document_bibliography_row(reference_one, "plain text")
+        assert translator._is_document_bibliography_row(reference_two, "plain text")
+        assert not translator._is_document_bibliography_row(appendix_body, "plain text")
+        assert translator.do_translate(reference_one) == reference_one
+
+        first_reference_result = json.loads(
+            translator.do_llm_translate(
+                _batch_prompt([{"id": 0, "input": reference_one, "layout_label": "plain text"}]),
+                {"request_json_mode": True},
+            )
+        )
+        second_reference_result = json.loads(
+            translator.do_llm_translate(
+                _batch_prompt([{"id": 0, "input": reference_two, "layout_label": "plain text"}]),
+                {"request_json_mode": True},
+            )
+        )
+        body_result = json.loads(
+            translator.do_llm_translate(
+                _batch_prompt([{"id": 0, "input": appendix_body, "layout_label": "plain text"}]),
+                {"request_json_mode": True},
+            )
+        )
+    finally:
+        document.close()
+        translator.client.close()
+
+    assert first_reference_result == [{"id": 0, "output": reference_one}]
+    assert second_reference_result == [{"id": 0, "output": reference_two}]
+    assert body_result == [{"id": 0, "output": "我们在此之后使用新选择的实验评估这些方法。"}]
+    assert sent_rows == [appendix_body]
+
+    # A separate translator/job starts with no prior document evidence.
+    next_job = _translator_with_completion(monkeypatch, completion)
+    try:
+        assert not next_job.document_bibliography_rows
+        assert not next_job._is_document_bibliography_row(reference_one, "plain text")
+    finally:
+        next_job.client.close()
+
+
+def test_duplicate_body_and_bibliography_rows_fail_open_to_translation(monkeypatch):
+    author_fragment = "Jacob Devlin, Ming-Wei Chang, Kenton Lee, and K"
+    duplicate_prose = "We evaluate Bayesian inference for unseen conditions."
+    ambiguous_rows = (author_fragment, duplicate_prose)
+    sent_rows = []
+
+    def completion(messages, *, json_mode=False):
+        paragraph_input = _paragraph_input(messages[-1]["content"])
+        assert paragraph_input is not None
+        rows = paragraph_input[1]
+        sent_rows.extend(row["input"] for row in rows)
+        return json.dumps(
+            [{"id": row["id"], "output": "我们评估了未见条件下的贝叶斯推断。"} for row in rows],
+            ensure_ascii=False,
+        )
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    document = pymupdf.open()
+    page = document.new_page(width=612, height=792)
+    page.insert_text((72, 72), author_fragment, fontsize=9)
+    page.insert_text((72, 90), f"In body: {duplicate_prose}", fontsize=9)
+    page = document.new_page(width=612, height=792)
+    page.insert_text((72, 72), "REFERENCES")
+    page = document.new_page(width=612, height=792)
+    page.insert_text((72, 72), author_fragment, fontsize=9)
+    page.insert_text((72, 90), duplicate_prose, fontsize=9)
+
+    class EmptyLayoutModel:
+        def handle_document(self, pages, mupdf_doc, translate_config, save_debug_image):
+            return []
+
+    try:
+        list(
+            TextBoxLayoutModel(EmptyLayoutModel()).handle_document(
+                [], document, SimpleNamespace(translator=translator), None
+            )
+        )
+        # Exact author-shaped and prose rows occur both before and after
+        # the heading, so content alone cannot prove which is a reference.
+        for row in ambiguous_rows:
+            assert not translator._is_document_bibliography_row(row, "fallback_line")
+        result = json.loads(
+            translator.do_llm_translate(
+                _batch_prompt(
+                    [
+                        {"id": index, "input": row, "layout_label": "fallback_line"}
+                        for index, row in enumerate(ambiguous_rows)
+                    ]
+                ),
+                {"request_json_mode": True},
+            )
+        )
+    finally:
+        document.close()
+        translator.client.close()
+
+    assert sent_rows == list(ambiguous_rows)
+    assert result == [
+        {"id": 0, "output": "我们评估了未见条件下的贝叶斯推断。"},
+        {"id": 1, "output": "我们评估了未见条件下的贝叶斯推断。"},
+    ]

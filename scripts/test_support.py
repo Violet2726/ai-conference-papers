@@ -50,7 +50,7 @@ def reference_paper_pdf(paper: dict) -> bytes:
     document = pymupdf.open()
     page = document.new_page(width=612, height=792)
     page.insert_textbox(
-        (42, 34, 570, 102), paper["title"], fontsize=18, align=pymupdf.TEXT_ALIGN_CENTER
+        (20, 34, 592, 102), paper["title"], fontsize=12, align=pymupdf.TEXT_ALIGN_CENTER
     )
     page.insert_textbox(
         (42, 108, 570, 132),

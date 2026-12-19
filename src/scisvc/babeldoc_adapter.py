@@ -6,6 +6,7 @@ import shutil
 import threading
 import unicodedata
 from collections import Counter
+from copy import copy
 from math import ceil
 from pathlib import Path
 
@@ -22,6 +23,8 @@ from scisvc.content_classification import (
     classify_row,
     has_readable_prose,
     is_author_line,
+    is_bibliography_heading,
+    is_section_heading_row,
     keyword_row_key,
     plain_text,
 )
@@ -636,7 +639,9 @@ def _document_labels(document) -> set[str]:
     page_occurrences: dict[str, set[int]] = {}
     body_text: set[str] = set()
     for page_number, page in enumerate(document):
-        height = page.rect.height
+        # Text blocks use PyMuPDF's unrotated crop-box coordinates;
+        # page.rect is rotation-aware and swaps width/height at 90/270°.
+        height = float(page.cropbox.height)
         for block in page.get_text("blocks"):
             if len(block) < 5:
                 continue
@@ -664,6 +669,67 @@ def _document_labels(document) -> set[str]:
         for text, pages in page_occurrences.items()
         if len(pages) >= 2 and text not in body_text
     }
+
+
+def _document_text_lines(document) -> list[tuple[int, str, float]]:
+    lines: list[tuple[int, str, float]] = []
+    for page_number, page in enumerate(document):
+        for block in page.get_text("dict")["blocks"]:
+            if block.get("type") != 0:
+                continue
+            for line in block["lines"]:
+                spans = line.get("spans", [])
+                text = " ".join(span["text"] for span in spans).strip()
+                if text and spans:
+                    lines.append(
+                        (page_number + 1, text, max(float(span["size"]) for span in spans))
+                    )
+    return lines
+
+
+def _document_bibliography_rows(document) -> frozenset[str]:
+    """Exact source lines uniquely attributable to bibliography regions.
+
+    Callback rows do not carry page/line coordinates. Use only complete
+    extracted lines from the full PDF, and reject a line key if the same
+    text also occurs outside a bibliography. Never treat a substring as
+    provenance: rows merged or split differently by BabelDOC fail open
+    to translation unless another structural path identifies them.
+    """
+    reference_rows: set[str] = set()
+    non_reference_lines: dict[int, list[str]] = {}
+    inside = False
+    for page_number, text, _size in _document_text_lines(document):
+        if is_bibliography_heading(text):
+            inside = True
+            continue
+        if inside and is_section_heading_row(text):
+            inside = False
+            continue
+        key = _bibliography_row_key(text)
+        if not key:
+            continue
+        if inside:
+            reference_rows.add(key)
+        else:
+            non_reference_lines.setdefault(page_number, []).append(key)
+    # A callback carries no page/line identity. Exact whole-line matches
+    # establish positive bibliography provenance; a substring occurrence
+    # outside References only marks the row ambiguous and vetoes retention.
+    # This deliberately fails open when body text repeats a citation inline.
+    non_reference_text = tuple(" ".join(lines) for lines in non_reference_lines.values())
+    return frozenset(
+        row
+        for row in reference_rows
+        if not any(row in page_text for page_text in non_reference_text)
+    )
+
+
+def _bibliography_row_key(text: str) -> str:
+    # Whole-row matching tolerates case and spacing only. In particular,
+    # do not collapse hyphens or compare substrings: extraction variants
+    # without matching coordinates fail open to translation.
+    return " ".join(plain_text(text).casefold().split())
 
 
 def _document_keyword_rows(document) -> set[str]:
@@ -706,18 +772,7 @@ def _bibliography_spans(document) -> list[tuple[int, int | None]]:
     its block with the first entries, so block text never
     full-matches the heading, while the heading line does.
     """
-    lines: list[tuple[int, str, float]] = []
-    for page_number, page in enumerate(document):
-        for block in page.get_text("dict")["blocks"]:
-            if block.get("type") != 0:
-                continue
-            for line in block["lines"]:
-                text = " ".join(span["text"] for span in line["spans"]).strip()
-                if text:
-                    lines.append(
-                        (page_number + 1, text, max(span["size"] for span in line["spans"]))
-                    )
-    return bibliography_spans(lines)
+    return bibliography_spans(_document_text_lines(document))
 
 
 def _title_fragment_context(rows: list[dict]) -> tuple[list[dict], set[int]]:
@@ -888,6 +943,10 @@ class BoundedOpenAITranslator(OpenAITranslator):
         # word windows from exactly these rows; without that, a
         # correctly retained reference list fails the final check even
         # though every paragraph gate accepted it.
+        # Exact, unambiguous source-line keys from the complete PDF.
+        # Set before page translation begins; callbacks read this
+        # immutable per-job snapshot instead of a concurrent heading flag.
+        self.document_bibliography_rows: frozenset[str] = frozenset()
         # Structural repair diagnostics (sizes, counts, error codes only --
         # never paper text) so a coverage failure remains diagnosable after
         # the task workspace is cleaned up.
@@ -1144,6 +1203,16 @@ class BoundedOpenAITranslator(OpenAITranslator):
             and not label.endswith("_caption")
         )
 
+    def _is_document_bibliography_row(self, source: str, label: str) -> bool:
+        if (
+            not self.document_bibliography_rows
+            or label == KEYWORD_LIST_LABEL
+            or label in TITLE_LABELS
+            or label.endswith("_caption")
+        ):
+            return False
+        return _bibliography_row_key(source) in self.document_bibliography_rows
+
     @staticmethod
     def _inline_residual_comment_parts(source: str):
         code, delimiter, suffix = source.rpartition("//")
@@ -1191,6 +1260,8 @@ class BoundedOpenAITranslator(OpenAITranslator):
         if fixed_label is not None:
             return fixed_label
         if _preserve_document_label(text, label, self.document_labels):
+            return text
+        if self._is_document_bibliography_row(text, label):
             return text
         title_translation = self._title_fragment_cache.get(_title_fragment_cache_key(text))
         if title_translation is not None:
@@ -1933,6 +2004,9 @@ class BoundedOpenAITranslator(OpenAITranslator):
                 if fixed_label is not None:
                     cached_translations[row_id] = fixed_label
                     continue
+                if self._is_document_bibliography_row(source, label):
+                    preserved_rows.add(row_id)
+                    continue
                 if _preserve_document_label(source, label, self.document_labels):
                     preserved_rows.add(row_id)
                     continue
@@ -2145,6 +2219,8 @@ class BoundedOpenAITranslator(OpenAITranslator):
             label = KEYWORD_LIST_LABEL
         if self._retained_by_bibliography_selection(label):
             return source
+        if self._is_document_bibliography_row(source, label):
+            return source
         classification = classify_row(source, label)
         if classification.preserve:
             return source
@@ -2184,8 +2260,9 @@ class TextBoxLayoutModel:
     was split into "le 6" and "ond best result", leaving "Tab", "e",
     and "sec" as orphaned source text. A single-column body paragraph
     also lost "To", "mes", "Defi", and "e-" at its left and right
-    edges. Widen full-width prose boxes and captions; for multi-column
-    prose, correct narrow edges only when the source text block confirms them.
+    edges. Correct narrow edges only when source text geometry confirms
+    them; unconditional title widening can capture text from an adjacent
+    column and change its layout role.
     """
 
     _WIDEN_POINTS = 24.0
@@ -2198,6 +2275,26 @@ class TextBoxLayoutModel:
         y1 = min(float(left[3]), float(right[3]))
         return max(0.0, x1 - x0) * max(0.0, y1 - y0)
 
+    @staticmethod
+    def _subtract_box(box, cut) -> list[tuple[float, float, float, float]]:
+        """Return non-overlapping rectangles covering box minus cut."""
+        x0, y0, x1, y1 = (float(value) for value in box)
+        cut_x0, cut_y0, cut_x1, cut_y1 = (float(value) for value in cut)
+        ix0, iy0 = max(x0, cut_x0), max(y0, cut_y0)
+        ix1, iy1 = min(x1, cut_x1), min(y1, cut_y1)
+        if ix1 <= ix0 or iy1 <= iy0:
+            return [(x0, y0, x1, y1)]
+        return [
+            fragment
+            for fragment in (
+                (x0, y0, x1, iy0),
+                (x0, iy1, x1, y1),
+                (x0, iy0, ix0, iy1),
+                (ix1, iy0, x1, iy1),
+            )
+            if fragment[2] > fragment[0] and fragment[3] > fragment[1]
+        ]
+
     def __init__(self, model):
         self._model = model
 
@@ -2206,6 +2303,18 @@ class TextBoxLayoutModel:
         return self._model.stride
 
     def handle_document(self, pages, mupdf_doc, translate_config, save_debug_image):
+        # Seed per-job bibliography membership from the full PDF before
+        # yielding any pages to BabelDOC. Translation batches may run
+        # concurrently and can start after the References heading, so
+        # they cannot safely inherit a mutable "inside references" flag.
+        translator = getattr(translate_config, "translator", None)
+        if translator is not None and hasattr(translator, "document_bibliography_rows"):
+            try:
+                translator.document_bibliography_rows = _document_bibliography_rows(mupdf_doc)
+            except Exception:
+                # This is auxiliary routing evidence. If text extraction
+                # fails, per-row and same-batch classification still apply.
+                translator.document_bibliography_rows = frozenset()
         for page, result in self._model.handle_document(
             pages, mupdf_doc, translate_config, save_debug_image
         ):
@@ -2216,12 +2325,10 @@ class TextBoxLayoutModel:
                 source_page = mupdf_doc[page_number]
                 page_width = float(source_page.cropbox.width)
 
-            # BabelDOC's detector can return the same region as both an
-            # isolated formula and plain text. Its higher-confidence formula
-            # box wins, so theorem conditions and other prose beside equations
-            # never reach the translator. Keep the prose classification only
-            # when the source PDF has readable text inside that overlap; pure
-            # equations remain isolated.
+            # BabelDOC may return overlapping formula and prose detections.
+            # Source-word geometry bounds text to its translatable block and
+            # removes only that block from a larger formula detection. Without
+            # extracted words, classifications stay fail-closed.
             formula_label_ids = {
                 int(class_id)
                 for class_id, label in result.names.items()
@@ -2232,7 +2339,10 @@ class TextBoxLayoutModel:
                 for class_id, label in result.names.items()
                 if label in {"plain text", "title", "figure_caption", "table_caption"}
             }
-            remove_formula_boxes: set[int] = set()
+            formula_box_replacements: dict[int, list] = {}
+            # DocLayoutModel's point boxes and PyMuPDF text blocks both use
+            # the unrotated, top-left page frame. Keep them in that shared
+            # frame while checking source-supported edge corrections.
             source_blocks = (
                 [
                     block
@@ -2242,19 +2352,18 @@ class TextBoxLayoutModel:
                 if source_page is not None
                 else []
             )
-            single_column_text_box_ids = {
-                id(box)
-                for box in result.boxes
-                if page_width > 0
-                and result.names.get(int(box.cls), "") == "plain text"
-                and float(box.xyxy[2] - box.xyxy[0]) >= page_width * 0.6
+            source_blocks_by_number = {
+                int(block[5]): block for block in source_blocks if len(block) >= 6
             }
+            source_words = (
+                source_page.get_text("words")
+                if source_page is not None and formula_label_ids and text_label_ids
+                else []
+            )
+            text_box_source_regions: dict[int, set[tuple[str, tuple[float, ...]]]] = {}
             if page_width > 0 and source_blocks:
                 for box in result.boxes:
-                    if (
-                        result.names.get(int(box.cls), "") != "plain text"
-                        or id(box) in single_column_text_box_ids
-                    ):
+                    if result.names.get(int(box.cls), "") != "plain text":
                         continue
                     original = tuple(float(value) for value in box.xyxy[:4])
                     box_area = max(
@@ -2273,11 +2382,8 @@ class TextBoxLayoutModel:
                             0.0,
                             (block_box[2] - block_box[0]) * (block_box[3] - block_box[1]),
                         )
-                        if (
-                            not block_area
-                            or self._overlap_area(original, block_box) / min(box_area, block_area)
-                            < 0.8
-                        ):
+                        overlap = self._overlap_area(original, block_box)
+                        if not block_area or overlap / box_area < 0.8 or overlap / block_area < 0.8:
                             continue
                         candidate_left = min(original[0], block_box[0])
                         candidate_right = max(original[2], block_box[2])
@@ -2293,9 +2399,59 @@ class TextBoxLayoutModel:
                         box.xyxy[0] = min(page_width, max(0.0, left))
                         box.xyxy[2] = min(page_width, max(0.0, right))
             if source_page is not None and formula_label_ids and text_label_ids:
+                for text_box in result.boxes:
+                    if int(text_box.cls) not in text_label_ids:
+                        continue
+                    text_bounds = tuple(float(value) for value in text_box.xyxy[:4])
+                    text_area = max(
+                        0.0,
+                        (text_bounds[2] - text_bounds[0]) * (text_bounds[3] - text_bounds[1]),
+                    )
+                    if not text_area:
+                        continue
+                    label = result.names[int(text_box.cls)]
+                    for word in source_words:
+                        if not isinstance(word[4], str) or not word[4].strip():
+                            continue
+                        word_bounds = tuple(float(value) for value in word[:4])
+                        word_area = max(
+                            0.0,
+                            (word_bounds[2] - word_bounds[0]) * (word_bounds[3] - word_bounds[1]),
+                        )
+                        if (
+                            not word_area
+                            or self._overlap_area(text_bounds, word_bounds) / word_area < 0.8
+                        ):
+                            continue
+                        block = source_blocks_by_number.get(int(word[5]))
+                        if not block or not classify_row(block[4], label).should_translate:
+                            continue
+                        block_bounds = tuple(float(value) for value in block[:4])
+                        block_area = max(
+                            0.0,
+                            (block_bounds[2] - block_bounds[0])
+                            * (block_bounds[3] - block_bounds[1]),
+                        )
+                        if (
+                            not block_area
+                            or self._overlap_area(text_bounds, block_bounds) / block_area < 0.8
+                        ):
+                            continue
+                        text_box_source_regions.setdefault(id(text_box), set()).add(
+                            (
+                                label,
+                                (
+                                    block_bounds[0] - 0.5,
+                                    block_bounds[1] - 0.5,
+                                    block_bounds[2] + 0.5,
+                                    block_bounds[3] + 0.5,
+                                ),
+                            )
+                        )
                 for formula_box in result.boxes:
                     if int(formula_box.cls) not in formula_label_ids:
                         continue
+                    prose_regions = set()
                     for text_box in result.boxes:
                         if int(text_box.cls) not in text_label_ids:
                             continue
@@ -2309,42 +2465,129 @@ class TextBoxLayoutModel:
                             (float(text_box.xyxy[2]) - float(text_box.xyxy[0]))
                             * (float(text_box.xyxy[3]) - float(text_box.xyxy[1])),
                         )
-                        overlap = self._overlap_area(formula_box.xyxy, text_box.xyxy)
+                        formula_bounds = tuple(float(value) for value in formula_box.xyxy[:4])
+                        text_bounds = tuple(float(value) for value in text_box.xyxy[:4])
                         if (
-                            not min(formula_area, text_area)
-                            or overlap / min(formula_area, text_area) < 0.8
+                            not formula_area
+                            or not text_area
+                            or not self._overlap_area(formula_bounds, text_bounds)
                         ):
                             continue
                         label = result.names[int(text_box.cls)]
-                        for block in source_blocks:
+                        for word in source_words:
+                            if not isinstance(word[4], str) or not word[4].strip():
+                                continue
+                            word_box = tuple(float(value) for value in word[:4])
+                            word_area = max(
+                                0.0,
+                                (word_box[2] - word_box[0]) * (word_box[3] - word_box[1]),
+                            )
+                            if (
+                                not word_area
+                                or self._overlap_area(formula_bounds, word_box) / word_area < 0.8
+                                or self._overlap_area(text_bounds, word_box) / word_area < 0.8
+                            ):
+                                continue
+                            block = source_blocks_by_number.get(int(word[5]))
+                            if not block:
+                                continue
+                            if not classify_row(block[4], label).should_translate:
+                                continue
+                            block_bounds = tuple(float(value) for value in block[:4])
                             block_area = max(
                                 0.0,
-                                (float(block[2]) - float(block[0]))
-                                * (float(block[3]) - float(block[1])),
+                                (block_bounds[2] - block_bounds[0])
+                                * (block_bounds[3] - block_bounds[1]),
                             )
                             if (
                                 not block_area
-                                or self._overlap_area(text_box.xyxy, block[:4]) / block_area < 0.8
+                                or self._overlap_area(text_bounds, block_bounds) / block_area < 0.8
                             ):
                                 continue
-                            if classify_row(block[4], label).should_translate:
-                                remove_formula_boxes.add(id(formula_box))
-                                break
-                        if id(formula_box) in remove_formula_boxes:
-                            break
-            if remove_formula_boxes:
-                result.boxes = [box for box in result.boxes if id(box) not in remove_formula_boxes]
+                            # The detector rectangle may span a neighboring
+                            # equation as well as prose. Assign only the
+                            # source-backed prose block to text; subtracting
+                            # the broad detector box would erase that equation's
+                            # formula ownership.
+                            prose_regions.add(
+                                (
+                                    block_bounds[0] - 0.5,
+                                    block_bounds[1] - 0.5,
+                                    block_bounds[2] + 0.5,
+                                    block_bounds[3] + 0.5,
+                                )
+                            )
+                    if prose_regions:
+                        formula_fragments = [formula_bounds]
+                        for prose_region in sorted(prose_regions):
+                            formula_fragments = [
+                                fragment
+                                for current in formula_fragments
+                                for fragment in self._subtract_box(current, prose_region)
+                            ]
+                        replacements = []
+                        for fragment in formula_fragments:
+                            replacement = copy(formula_box)
+                            replacement.xyxy = list(fragment)
+                            replacements.append(replacement)
+                        formula_box_replacements[id(formula_box)] = replacements
+            if formula_box_replacements or text_box_source_regions:
+                box_replacements = dict(formula_box_replacements)
+                for box in result.boxes:
+                    if id(box) in box_replacements:
+                        continue
+                    source_regions = text_box_source_regions.get(id(box))
+                    if not source_regions:
+                        continue
+                    replacements = []
+                    for _label, bounds in sorted(source_regions):
+                        replacement = copy(box)
+                        replacement.xyxy = list(bounds)
+                        replacements.append(replacement)
+                    box_replacements[id(box)] = replacements
+                result.boxes = [
+                    replacement
+                    for box in result.boxes
+                    for replacement in box_replacements.get(id(box), [box])
+                ]
             for box in result.boxes:
                 label = result.names.get(int(box.cls), "")
                 is_caption_or_title = label == "title" or label.endswith("_caption")
-                is_single_column_text = id(box) in single_column_text_box_ids
-                if is_caption_or_title or is_single_column_text:
-                    box.xyxy[0] = max(0.0, float(box.xyxy[0]) - self._WIDEN_POINTS)
-                    box.xyxy[2] = (
-                        min(page_width, float(box.xyxy[2]) + self._WIDEN_POINTS)
-                        if page_width > 0
-                        else float(box.xyxy[2]) + self._WIDEN_POINTS
+                if is_caption_or_title and source_blocks:
+                    original = tuple(float(value) for value in box.xyxy[:4])
+                    box_area = max(
+                        0.0,
+                        (original[2] - original[0]) * (original[3] - original[1]),
                     )
+                    if box_area:
+                        left, right = original[0], original[2]
+                        matched_source_block = False
+                        for block in source_blocks:
+                            block_box = tuple(float(value) for value in block[:4])
+                            block_area = max(
+                                0.0,
+                                (block_box[2] - block_box[0]) * (block_box[3] - block_box[1]),
+                            )
+                            overlap = self._overlap_area(original, block_box)
+                            if (
+                                not block_area
+                                or overlap / box_area < 0.8
+                                or overlap / block_area < 0.8
+                            ):
+                                continue
+                            candidate_left = min(original[0], block_box[0])
+                            candidate_right = max(original[2], block_box[2])
+                            if (
+                                original[0] - candidate_left > self._WIDEN_POINTS
+                                or candidate_right - original[2] > self._WIDEN_POINTS
+                            ):
+                                continue
+                            matched_source_block = True
+                            left = min(left, candidate_left)
+                            right = max(right, candidate_right)
+                        if matched_source_block:
+                            box.xyxy[0] = min(page_width, max(0.0, left))
+                            box.xyxy[2] = min(page_width, max(0.0, right))
             yield page, result
 
 

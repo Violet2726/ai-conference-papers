@@ -9,7 +9,9 @@ returned translation is validated.
 import re
 import secrets
 import unicodedata
+from bisect import bisect_left
 from collections import Counter
+from html.parser import HTMLParser
 from math import ceil
 
 from scisvc.errors import ServiceError
@@ -72,13 +74,184 @@ _RESIDUAL_ENGLISH_WORDS = frozenset(
         "returned",
         "samples",
         "track",
+        "uses",
         "versus",
     }
 )
 _RESIDUAL_JOINERS = frozenset({"and"})
+_PARENTHETICAL_TERM = re.compile(
+    r"(?P<open>\(|（)\s*(?P<term>[A-Za-z]+(?:[-‐‑][A-Za-z]+)*"
+    r"(?:\s+[A-Za-z]+(?:[-‐‑][A-Za-z]+)*){1,4})\s*(?P<close>\)|）)"
+)
+_HAN_CHARACTER = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]")
+_PARENTHETICAL_GLOSS_HEADS = frozenset(
+    {
+        "algorithm",
+        "architecture",
+        "attention",
+        "classifier",
+        "classification",
+        "corpus",
+        "dataset",
+        "decoder",
+        "descent",
+        "distribution",
+        "embedding",
+        "encoder",
+        "estimator",
+        "feature",
+        "forest",
+        "framework",
+        "gradient",
+        "graph",
+        "kernel",
+        "language",
+        "learning",
+        "loss",
+        "machine",
+        "matrix",
+        "model",
+        "network",
+        "objective",
+        "optimization",
+        "optimizer",
+        "parameter",
+        "pipeline",
+        "policy",
+        "predictor",
+        "processing",
+        "representation",
+        "retrieval",
+        "reward",
+        "sequence",
+        "solver",
+        "system",
+        "task",
+        "technique",
+        "tensor",
+        "token",
+        "transformer",
+        "tree",
+        "vector",
+        "vision",
+        "word",
+    }
+)
+_PARENTHETICAL_GLOSS_CLAUSE_STARTS = frozenset(
+    {
+        "a",
+        "an",
+        "he",
+        "here",
+        "how",
+        "i",
+        "it",
+        "she",
+        "that",
+        "the",
+        "these",
+        "they",
+        "this",
+        "those",
+        "we",
+        "what",
+        "which",
+        "who",
+        "you",
+    }
+)
+
+
+def _without_valid_parenthetical_glosses(source: str, translated: str) -> str:
+    source_words = tuple(word.casefold() for word in re.findall(r"[A-Za-z]+", source))
+    source_phrases = {
+        source_words[start : start + length]
+        for length in range(2, 6)
+        for start in range(len(source_words) - length + 1)
+    }
+    replacements = []
+    balanced_pairs = {
+        ("(", ")"): translated.count("(") == translated.count(")"),
+        ("（", "）"): translated.count("（") == translated.count("）"),
+    }
+    for match in _PARENTHETICAL_TERM.finditer(translated):
+        pair = (match.group("open"), match.group("close"))
+        if pair not in balanced_pairs or not balanced_pairs[pair]:
+            continue
+        term_words = tuple(
+            word.casefold() for word in re.findall(r"[A-Za-z]+", match.group("term"))
+        )
+        if (
+            term_words not in source_phrases
+            or sum(word not in _FUNCTION_WORDS for word in term_words) < 2
+            or term_words[-1].removesuffix("s") not in _PARENTHETICAL_GLOSS_HEADS
+            or any(word.endswith("ly") for word in term_words)
+            or term_words[0] in _PARENTHETICAL_GLOSS_CLAUSE_STARTS
+        ):
+            continue
+        prefix = translated[max(0, match.start() - 12) : match.start()]
+        preceding_han = list(_HAN_CHARACTER.finditer(prefix))
+        if not preceding_han:
+            continue
+        between_han_and_gloss = prefix[preceding_han[-1].end() :]
+        if re.search(r"[A-Za-z0-9.!?。！？;；,，:：]", between_han_and_gloss):
+            continue
+        replacements.append((match.start(), match.end()))
+    if not replacements:
+        return translated
+    pieces = []
+    cursor = 0
+    for start, end in replacements:
+        pieces.extend((translated[cursor:start], " "))
+        cursor = end
+    pieces.append(translated[cursor:])
+    return "".join(pieces)
+
+
+def _best_joined_source_phrase(token: str, joined_phrases: dict[str, str]) -> str | None:
+    """Find the longest source phrase in one bounded-length run-on token."""
+    best_phrase = None
+    best_word_count = 0
+    token_end = min(len(token), 128)
+    for start in range(token_end):
+        for end in range(start + 8, token_end + 1):
+            phrase = joined_phrases.get(token[start:end])
+            if phrase is None:
+                continue
+            word_count = len(phrase.split())
+            if word_count > best_word_count:
+                best_phrase = phrase
+                best_word_count = word_count
+    return best_phrase
+
+
+def _maximal_source_phrase_leaves(phrases: set[str]) -> set[str]:
+    """Remove matched phrases contained in longer matched source windows.
+
+    Each source window has at most 12 words, so indexing its contiguous
+    subphrases costs at most 36 insertions instead of pairwise comparisons.
+    """
+    words_by_phrase = {phrase: tuple(phrase.split()) for phrase in phrases}
+    contained: set[tuple[str, ...]] = set()
+    for words in words_by_phrase.values():
+        for start in range(len(words)):
+            for end in range(start + 4, min(len(words), start + 12) + 1):
+                if end - start < len(words):
+                    contained.add(words[start:end])
+    return {phrase for phrase, words in words_by_phrase.items() if words not in contained}
 
 
 def _untranslated_english_fragments(source: str, translated: str) -> list[str]:
+    translated = _without_valid_parenthetical_glosses(source, translated)
+
+    def titlecase_text(text: str) -> str:
+        text = flatten_rich_text(text)
+        text = _CODE.sub(" ", text)
+        text = _URL.sub(" ", text)
+        text = _FORMULA.sub(" ", text)
+        text = re.sub(r"<[^>]*>|\{\s*v\s*\d+\s*\}", " ", text)
+        return MARKER_PATTERN.sub(" ", text)
+
     def prose_words(text: str) -> list[str]:
         text = flatten_rich_text(text)
         protected, _ = protect(text, secrets.token_hex(8))
@@ -101,13 +274,134 @@ def _untranslated_english_fragments(source: str, translated: str) -> list[str]:
         )
         return words
 
+    def titlecase_runs(text: str) -> list[tuple[tuple[str, ...], tuple[int, ...]]]:
+        text = titlecase_text(text)
+        runs: list[tuple[tuple[str, ...], tuple[int, ...]]] = []
+        current: list[str] = []
+        current_positions: list[int] = []
+
+        def flush() -> None:
+            if len(current) >= 2 and any(item not in _FUNCTION_WORDS for item in current):
+                runs.append((tuple(current), tuple(current_positions)))
+            current.clear()
+            current_positions.clear()
+
+        previous_end = 0
+        for word_index, match in enumerate(re.finditer(r"[A-Za-z]+", text)):
+            if current and re.search(r"[,;:!?。，；：]", text[previous_end : match.start()]):
+                flush()
+            word = match.group()
+            if word[0].isupper() and word[1:].islower():
+                current.append(word.casefold())
+                current_positions.append(word_index)
+            else:
+                flush()
+            previous_end = match.end()
+        flush()
+        return runs
+
     source_words = prose_words(source)
     output_words = prose_words(translated)
+    source_title_text = titlecase_text(source)
+    source_visible_words = list(re.finditer(r"[A-Za-z]+", source_title_text))
+    source_is_all_title_case = bool(source_visible_words) and all(
+        match.group()[0].isupper() and (match.group()[1:].islower() or match.group().isupper())
+        for match in source_visible_words
+    )
+    source_is_natural_title_case_prose = _is_natural_title_case_prose(source_title_text)
+    # Preserve retained multiword proper names and titles. Exact title-case
+    # runs embedded in sentence-case source are evidence of names or titles.
+    # A whole all-title-case source is not evidence by itself: it may be
+    # ordinary prose whose words were capitalized by a copied title style.
+    output_title_runs = titlecase_runs(translated)
+    output_visible_words = [
+        match.group().casefold() for match in re.finditer(r"[A-Za-z]+", titlecase_text(translated))
+    ]
+
+    # A translator can leave a sentence fragment in English while
+    # title-casing it ("... predicts graph labels accurately"). It is not
+    # a retained title when every corresponding source word was ordinary
+    # lowercase prose. Keep this check phrase-based instead of extending
+    # the short-residue vocabulary with individual content words.
+    def lowercase_runs(text: str) -> list[tuple[str, ...]]:
+        runs: list[tuple[str, ...]] = []
+        current: list[str] = []
+        previous_end = 0
+        for match in re.finditer(r"[A-Za-z]+", text):
+            if current and re.search(
+                r"[.!?;:,，。；：_=←<>±×÷/^ˆ+*()\[\]{}\-‐‑–—]",
+                text[previous_end : match.start()],
+            ):
+                runs.append(tuple(current))
+                current.clear()
+            word = match.group()
+            if word.islower():
+                current.append(word.casefold())
+            elif current:
+                runs.append(tuple(current))
+                current.clear()
+            previous_end = match.end()
+        if current:
+            runs.append(tuple(current))
+        return runs
+
+    source_lower_runs = lowercase_runs(source_title_text)
+    # A code/comment delimiter marks its left side as pseudocode, not
+    # natural-language phrase evidence. Function calls are likewise removed
+    # before looking for source-backed two-word prose remnants.
+    source_pair_text = (
+        source_title_text.rsplit("//", 1)[-1] if "//" in source_title_text else source_title_text
+    )
+    source_pair_text = re.sub(r"\b[A-Za-z_]\w*\s*\([^)]*\)", " ", source_pair_text)
+    source_pair_runs = lowercase_runs(source_pair_text)
+    source_titlecase_prose_runs = (
+        titlecase_runs(source_pair_text) if source_is_natural_title_case_prose else []
+    )
+
+    source_title_phrases = set()
+    if not source_is_all_title_case:
+        for source_run, _positions in titlecase_runs(source):
+            source_title_phrases.update(_bounded_titlecase_phrases(source_run))
+
+    def phrase_positions(words: list[str]) -> dict[tuple[str, ...], list[int]]:
+        positions: dict[tuple[str, ...], list[int]] = {}
+        for start in range(len(words)):
+            for end in range(start + 2, min(len(words), start + 12) + 1):
+                positions.setdefault(tuple(words[start:end]), []).append(start)
+        return positions
+
+    output_word_positions = phrase_positions(output_words)
+    output_visible_positions = phrase_positions(output_visible_words)
+    output_title_positions: dict[tuple[str, ...], list[int]] = {}
+    for run, run_positions in output_title_runs:
+        for start in range(len(run)):
+            for end in range(start + 2, min(len(run), start + 12) + 1):
+                output_title_positions.setdefault(run[start:end], []).append(run_positions[start])
+    output_starts = {
+        title: output_word_positions[title]
+        for title in source_title_phrases
+        if title in output_title_positions and title in output_word_positions
+    }
+    masked_start_lengths: dict[int, int] = {}
+    for source_title, candidates in output_starts.items():
+        visible_occurrences = output_visible_positions.get(source_title, [])
+        for target_position in output_title_positions[source_title]:
+            occurrence = bisect_left(visible_occurrences, target_position)
+            if occurrence < len(candidates):
+                start = candidates[occurrence]
+                masked_start_lengths[start] = max(
+                    len(source_title),
+                    masked_start_lengths.get(start, 0),
+                )
+    for start, title_length in masked_start_lengths.items():
+        output_words[start : start + title_length] = [""] * title_length
     source_set = set(source_words)
-    output_set = set(output_words)
+    output_set = {word for word in output_words if word}
 
     def joined_words(words: list[str]) -> set[str]:
-        return {left + right for left, right in zip(words, words[1:], strict=False)}
+        return {
+            left + right for left, right in zip(words, words[1:], strict=False) if left and right
+        }
 
     source_joined = joined_words(source_words)
     output_joined = joined_words(output_words)
@@ -120,6 +414,58 @@ def _untranslated_english_fragments(source: str, translated: str) -> list[str]:
             | (source_joined & output_joined)
         )
     )
+
+    output_title_phrases = {phrase for phrase in output_title_positions if len(phrase) >= 3}
+    for source_run in source_lower_runs:
+        for start in range(len(source_run)):
+            for end in range(start + 3, min(len(source_run), start + 12) + 1):
+                phrase = source_run[start:end]
+                content_words = [word for word in phrase if word not in _FUNCTION_WORDS]
+                if (
+                    phrase in output_title_phrases
+                    and len(content_words) >= 2
+                    and sum(len(word) for word in content_words) >= 8
+                ):
+                    fragments.add(" ".join(phrase))
+    for source_run in source_pair_runs:
+        for start in range(len(source_run) - 1):
+            phrase = source_run[start : start + 2]
+            content_words = [word for word in phrase if word not in _FUNCTION_WORDS]
+            if (
+                len(content_words) == 2
+                and sum(len(word) for word in content_words) >= 8
+                and phrase in output_word_positions
+            ):
+                # A short unchanged phrase need not contain one of the
+                # common-residue words: two source-backed content words
+                # in ordinary lowercase prose are sufficient evidence.
+                fragments.add(" ".join(phrase))
+    for source_run in source_lower_runs:
+        for index, word in enumerate(source_run):
+            if (
+                len(word) >= 6
+                and word.endswith("ly")
+                and 0 < index < len(source_run) - 1
+                and source_run[index - 1] in _COPULA_WORDS
+                and source_run[index + 1].endswith(_ADJECTIVE_SUFFIXES)
+                and word in output_set
+            ):
+                fragments.add(word)
+    for predicate_tail in _source_predicate_tails(source_words):
+        if predicate_tail in output_word_positions and _han_is_near_output_phrase(
+            translated, predicate_tail
+        ):
+            fragments.add(" ".join(predicate_tail))
+    for source_run, _positions in source_titlecase_prose_runs:
+        for start in range(len(source_run) - 1):
+            phrase = source_run[start : start + 2]
+            content_words = [word for word in phrase if word not in _FUNCTION_WORDS]
+            if (
+                len(content_words) == 2
+                and sum(len(word) for word in content_words) >= 8
+                and phrase in output_word_positions
+            ):
+                fragments.add(" ".join(phrase))
 
     # Layout extraction can glue a short connective to an ordinary word
     # ("andobserve") or split a word such as "at" into adjacent glyphs.
@@ -141,9 +487,45 @@ def _untranslated_english_fragments(source: str, translated: str) -> list[str]:
                 fragments.add(f"{left} {right}")
                 break
     for left, right in zip(output_words, output_words[1:], strict=False):
+        if not left or not right:
+            continue
         joined = left + right
         if joined in _RESIDUAL_ENGLISH_WORDS and joined in source_set:
             fragments.add(joined)
+
+    # A run-on PDF span can collapse a whole unchanged clause into one
+    # extracted token ("Toderiveaboundoftheobjectivegap"). Match only a
+    # contiguous source phrase with several words, ordinary function words,
+    # and enough content to distinguish it from names or identifiers.
+    source_prose_windows: dict[tuple[str, ...], str] = {}
+    joined_source_prose: dict[str, str] = {}
+    for start in range(len(source_words)):
+        for end in range(start + 4, min(len(source_words), start + 12) + 1):
+            window = tuple(source_words[start:end])
+            joined = "".join(window)
+            if (
+                len(joined) < 8
+                or not any(word in _FUNCTION_WORDS for word in window)
+                or sum(len(word) >= 4 and word not in _FUNCTION_WORDS for word in window) < 2
+            ):
+                continue
+            phrase = " ".join(window)
+            source_prose_windows[window] = phrase
+            joined_source_prose[joined] = phrase
+    if source_prose_windows and not source_is_all_title_case:
+        matched_source_phrases = set()
+        for start in range(len(output_words)):
+            for end in range(start + 4, min(len(output_words), start + 12) + 1):
+                window = tuple(output_words[start:end])
+                if phrase := source_prose_windows.get(window):
+                    matched_source_phrases.add(phrase)
+        for token in output_set - source_set:
+            if len(token) > 128:
+                continue
+            if phrase := _best_joined_source_phrase(token, joined_source_prose):
+                matched_source_phrases.add(phrase)
+
+        fragments.update(_maximal_source_phrase_leaves(matched_source_phrases))
 
     def visible_words(text: str) -> list[str]:
         text = _CODE.sub(" ", text)
@@ -163,6 +545,35 @@ def _untranslated_english_fragments(source: str, translated: str) -> list[str]:
         # failure signal. For example, "a t" -> "一个 t" is not complete.
         fragments.add(split_residual)
     return sorted(fragments)
+
+
+def _repeated_cjk_term_before_enumeration(source: str, translated: str) -> str | None:
+    """Catch a duplicated translated term before a numbered assumptions list.
+
+    Character-level reduplication ("慢慢", "看看") is valid Chinese and does
+    not match this multi-character-term pattern. The enumeration context is
+    an additional guard against rejecting ordinary Chinese repetition.
+    """
+    clean_source = flatten_rich_text(source)
+    clean_source = MARKER_PATTERN.sub(" ", clean_source)
+    clean_source = re.sub(r"<[^>]*>|\{\s*v\s*\d+\s*\}", " ", clean_source)
+    clean_output = flatten_rich_text(translated)
+    clean_output = MARKER_PATTERN.sub(" ", clean_output)
+    clean_output = re.sub(r"<[^>]*>|\{\s*v\s*\d+\s*\}", " ", clean_output)
+    pattern = re.compile(
+        r"(?P<term>[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]{2,})\s*"
+        r"(?P=term)(?=\s*[0-9一二三四五六七八九十]+[、，,])"
+    )
+    for match in pattern.finditer(clean_output):
+        term = match.group("term")
+        if len(set(term)) < 2:
+            continue
+        if any(
+            source_match.group("term") == term for source_match in pattern.finditer(clean_source)
+        ):
+            continue
+        return term
+    return None
 
 
 FORMULA_PROSE_GUIDANCE = (
@@ -198,7 +609,10 @@ _RICH_TAG = re.compile(
     r"</?(?:b|i|u|em|strong|span|a|sup|sub|style)\d*(?:\s+id\s*=\s*['\"]\s*\d+\s*['\"])?\s*>",
     re.IGNORECASE,
 )
-_PAIRED_TAG = re.compile(r"</?(b|i|u|em|strong|span|a|sup|sub|style)\d*\b[^>]*>", re.IGNORECASE)
+_PAIRED_TAG = re.compile(
+    r"</?(b|i|u|em|strong|span|a|sup|sub|style)\d*\b(?:[^>\"']+|\"[^\"]*\"|'[^']*')*>",
+    re.IGNORECASE,
+)
 _CODE = re.compile(r"`[^`\n]+`|<code\b[^>]*>[\s\S]*?</code\s*>", re.IGNORECASE)
 # Braces terminate a URL: PDF extraction glues the next layout
 # placeholder and word onto it ("...attention.html{v3}In all cases"),
@@ -397,6 +811,109 @@ _FUNCTION_WORDS = frozenset(
         "not",
     }
 )
+
+_TITLE_CASE_PROSE_CONNECTORS = _FUNCTION_WORDS | {
+    "across",
+    "all",
+    "any",
+    "both",
+    "each",
+    "every",
+    "than",
+    "then",
+    "when",
+    "where",
+    "while",
+    "which",
+    "who",
+    "whose",
+    "you",
+}
+_COPULA_WORDS = frozenset({"am", "are", "be", "been", "being", "is", "was", "were"})
+_ADJECTIVE_SUFFIXES = ("able", "al", "ate", "ful", "ible", "ic", "ive", "less", "ous")
+_COMMON_PREDICATE_ADJECTIVES = frozenset(
+    {"bad", "better", "best", "good", "high", "low", "near", "valid", "well", "worse", "worst"}
+)
+
+
+def _bounded_titlecase_phrases(
+    run: tuple[str, ...],
+    *,
+    maximum_words: int = 12,
+) -> set[tuple[str, ...]]:
+    """Return only title phrases the output matcher can actually consider."""
+    return {
+        run[start:end]
+        for start in range(len(run))
+        for end in range(start + 2, min(len(run), start + maximum_words) + 1)
+    }
+
+
+def _source_predicate_tails(source_words: list[str]) -> set[tuple[str, str]]:
+    tails = set()
+    for index in range(1, len(source_words) - 1):
+        copula, adjective = source_words[index : index + 2]
+        if copula not in _COPULA_WORDS:
+            continue
+        if adjective not in _COMMON_PREDICATE_ADJECTIVES and not adjective.endswith(
+            _ADJECTIVE_SUFFIXES
+        ):
+            continue
+        if any(word not in _FUNCTION_WORDS for word in source_words[max(0, index - 4) : index]):
+            tails.add((copula, adjective))
+    return tails
+
+
+def _han_is_near_output_phrase(text: str, phrase: tuple[str, ...]) -> bool:
+    pattern = re.compile(
+        r"(?<![A-Za-z])" + r"\s+".join(re.escape(word) for word in phrase) + r"(?![A-Za-z])",
+        re.IGNORECASE,
+    )
+    for match in pattern.finditer(text):
+        prefix = text[max(0, match.start() - 12) : match.start()]
+        preceding_han = list(_HAN_CHARACTER.finditer(prefix))
+        if preceding_han and not re.search(
+            r"[A-Za-z0-9.!?。！？;；,，:：]", prefix[preceding_han[-1].end() :]
+        ):
+            return True
+    return False
+
+
+def _is_natural_title_case_prose(
+    text: str,
+    *,
+    require_sentence_punctuation: bool = False,
+) -> bool:
+    """Recognize sentence-like prose whose words were all title-cased."""
+    visible = flatten_rich_text(text)
+    visible = _CODE.sub(" ", visible)
+    visible = _URL.sub(" ", visible)
+    visible = _FORMULA.sub(" ", visible)
+    visible = re.sub(r"<[^>]*>|\{\s*v\s*\d+\s*\}", " ", visible)
+    visible = MARKER_PATTERN.sub(" ", visible)
+    words = re.findall(r"[A-Za-z]+", visible)
+    if len(words) < 6 or not all(word.istitle() or word.isupper() for word in words):
+        return False
+    connectors = [
+        word.casefold() for word in words if word.casefold() in _TITLE_CASE_PROSE_CONNECTORS
+    ]
+    distinct_connectors = len(set(connectors))
+    if require_sentence_punctuation:
+        return distinct_connectors >= 2 and bool(re.search(r"[.!?]\s*$", visible))
+    if distinct_connectors >= 3:
+        return True
+    has_inflected_predicate = any(
+        1 <= index <= len(words) - 3
+        and len(word) >= 6
+        and (
+            word.casefold().endswith(("ed", "ing"))
+            or (word.casefold().endswith("s") and not word.casefold().endswith(("ss", "us", "is")))
+        )
+        for index, word in enumerate(words)
+    )
+    return (distinct_connectors >= 2 and bool(re.search(r"[.!?]\s*$", visible))) or (
+        distinct_connectors >= 1 and has_inflected_predicate
+    )
 
 
 def _uppercase_styled_ranges(visible_text: str) -> list[tuple[int, int]]:
@@ -921,9 +1438,43 @@ def _rich_tags_balanced(text: str) -> bool:
     return not stack
 
 
+class _RichTagTokenParser(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.tokens: list[tuple] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        normalized_attrs = tuple(
+            sorted(attrs, key=lambda item: (item[0], item[1] is not None, item[1] or ""))
+        )
+        self.tokens.append(("start", tag.casefold(), normalized_attrs))
+
+    def handle_endtag(self, tag: str) -> None:
+        self.tokens.append(("end", tag.casefold()))
+
+    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        normalized_attrs = tuple(
+            sorted(attrs, key=lambda item: (item[0], item[1] is not None, item[1] or ""))
+        )
+        self.tokens.append(("empty", tag.casefold(), normalized_attrs))
+
+
 def _validate_rich_tags(source: str, translated: str) -> None:
-    if _RICH_TAG.search(source) and (
-        not _rich_tags_balanced(source) or not _rich_tags_balanced(translated)
+    def normalize(match: re.Match) -> tuple:
+        parser = _RichTagTokenParser()
+        try:
+            parser.feed(match.group(0))
+            parser.close()
+        except Exception:
+            return ("invalid", match.group(0))
+        return parser.tokens[0] if len(parser.tokens) == 1 else ("invalid", match.group(0))
+
+    source_tags = Counter(normalize(match) for match in _PAIRED_TAG.finditer(source))
+    translated_tags = Counter(normalize(match) for match in _PAIRED_TAG.finditer(translated))
+    if (source_tags or translated_tags) and (
+        not _rich_tags_balanced(source)
+        or not _rich_tags_balanced(translated)
+        or (source_tags and source_tags != translated_tags)
     ):
         raise ServiceError(
             "PROTECTED_CONTENT_MISMATCH",
@@ -953,6 +1504,8 @@ def source_was_echoed(source: str, translated: str) -> bool:
         for word in re.findall(r"[A-Za-z]{3,}", plain_source)
         if word.islower() or word.isupper()
     ]
+    if _is_natural_title_case_prose(plain_source, require_sentence_punctuation=True):
+        source_words = [word.casefold() for word in re.findall(r"[A-Za-z]{3,}", plain_source)]
     if len(source_words) < 3:
         return False
     plain_translated = re.sub(r"<code\b[^>]*>[\s\S]*?</code\s*>", " ", translated, flags=re.I)
@@ -1058,6 +1611,8 @@ def required_han_count(source: str, *, field: str = "paragraph", layout_label: s
     if letters == 0 and uppercase_prose:
         visible_source = re.sub(r"<[^>]*>|\{\s*v\s*\d+\s*\}", " ", source)
         letters = sum(char.isascii() and char.isalpha() for char in visible_source)
+    if letters == 0 and _is_natural_title_case_prose(plain):
+        letters = sum(char.isascii() and char.isalpha() for char in plain)
     if letters == 0:
         return 0
     if field == "title":

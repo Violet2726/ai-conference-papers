@@ -30,6 +30,7 @@ from scisvc.babeldoc_adapter import (
 from scisvc.content_classification import (
     KEYWORD_LIST_LABEL,
     _is_pseudocode_block,
+    _is_section_heading,
     _retention_evidence,
     bibliography_region,
     classify_row,
@@ -37,15 +38,20 @@ from scisvc.content_classification import (
     is_bibliography_heading,
     is_section_heading_row,
     keyword_row_key,
+    plain_text,
 )
 from scisvc.errors import ServiceError
 from scisvc.glossary import normalize_term_text
 from scisvc.paragraph_validation import validate_paragraph
 from scisvc.translation_quality import (
     _FUNCTION_WORDS,
+    _RESIDUAL_ENGLISH_WORDS,
     MARKER_PATTERN,
     _has_han,
+    _is_natural_title_case_prose,
+    _untranslated_english_fragments,
     numeric_tokens,
+    strip_urls,
 )
 
 _MARKER_PATTERN = MARKER_PATTERN
@@ -507,18 +513,23 @@ def inspect_translation_tracking(
                             )
                         )
                     )
+                    integrity_check = needs_translation or (
+                        bool(checked_output.strip()) and not unchanged
+                    )
                     if needs_translation:
                         any_row_needs_translation = True
                         if section == "page":
                             page_requires_translation = True
                             page_translated_han.append(han_sequence(checked_output))
+                    if integrity_check:
                         try:
                             validate_paragraph(
                                 validation_source,
                                 validation_output,
                                 layout_label=label,
-                                required=True,
+                                required=needs_translation,
                                 minimum_han_source=minimum_han_source,
+                                integrity_only=not needs_translation,
                             )
                         except ServiceError as error:
                             numeric_mismatch = (
@@ -775,6 +786,17 @@ def _label_windows(block: str, minimum_words: int) -> set[tuple[str, ...]]:
     return windows
 
 
+def _retained_title_matches(
+    text: str,
+    title_patterns: tuple[tuple[int, re.Pattern[str]], ...],
+) -> tuple[tuple[int, int, int], ...]:
+    return tuple(
+        (source_index, match.start(), match.end())
+        for source_index, pattern in title_patterns
+        for match in pattern.finditer(text)
+    )
+
+
 _NUMBERED_PSEUDOCODE_STEP = re.compile(r"(?m)^\s*\d{1,2}\s*:")
 _PSEUDOCODE_STRUCTURE = re.compile(
     r"\b(?:require|input|output|ensure|return)\s*:|"
@@ -858,13 +880,44 @@ def _split_reference_blocks(
 
 
 def _unchanged_english_run(
-    source_blocks: list[str],
-    output_blocks: list[str],
+    source_blocks: list[str | tuple[str, float, float, float, float]],
+    output_blocks: list[str | tuple[str, float, float, float, float]],
     *,
     minimum_words: int = 10,
     retained_texts: Iterable[str | tuple[str, ...]] = (),
     reference_blocks: frozenset[int] | set[int] = frozenset(),
+    output_x_offset: float = 0.0,
+    alignment_status: dict[str, object] | None = None,
 ) -> tuple[int, str, int, int]:
+    if alignment_status is not None:
+        alignment_status.clear()
+        alignment_status.update(
+            alignment_unverified=False,
+            geometry_anchor_count=0,
+            unverified_source_block_indices=[],
+            unverified_output_block_indices=[],
+            candidate_scan_truncated=False,
+        )
+
+    def unpack_block(
+        block: str | tuple[str, float, float, float, float],
+    ) -> tuple[str, tuple[float, float, float, float] | None]:
+        if isinstance(block, str):
+            return block, None
+        if len(block) >= 5 and isinstance(block[0], str):
+            try:
+                return block[0], tuple(float(value) for value in block[1:5])
+            except (TypeError, ValueError):
+                return block[0], None
+        return str(block), None
+
+    source_records = [unpack_block(block) for block in source_blocks]
+    output_records = [unpack_block(block) for block in output_blocks]
+    source_geometries = [geometry for _text, geometry in source_records]
+    output_geometries = [geometry for _text, geometry in output_records]
+    source_blocks = [text for text, _geometry in source_records]
+    output_blocks = [text for text, _geometry in output_records]
+
     # Returns (unchanged_words, excerpt, source_block_index,
     # window_word_offset). The excerpt stays in memory for offline
     # diagnosis; metrics carry only the structural position, never
@@ -899,10 +952,13 @@ def _unchanged_english_run(
     # bibliography cost tens of seconds per output PDF after the
     # engine had already finished).
     retained_runs: set[str] = set()
+    retained_word_signatures: set[tuple[str, ...]] = set()
     for row in retained_texts:
         variants = row if isinstance(row, tuple) else (str(row),)
         for text in variants:
             words = _english_words(str(text), retained=True)
+            if words:
+                retained_word_signatures.add(tuple(words))
             stream = "".join(words)
             retained_runs.update(
                 stream[index : index + 28] for index in range(max(0, len(stream) - 27))
@@ -913,6 +969,18 @@ def _unchanged_english_run(
             )
 
     retained_cache: dict[tuple[str, ...], bool] = {}
+
+    def residual_words(text: str) -> list[str]:
+        normalized = unicodedata.normalize("NFKC", text)
+        normalized = re.sub(r"<code\b[^>]*>[\s\S]*?</code\s*>|`[^`\n]+`", " ", normalized)
+        normalized = strip_urls(normalized)
+        normalized = re.sub(r"<[^>]*>|\{\s*v\s*\d+\s*\}", " ", normalized)
+        normalized = MARKER_PATTERN.sub(" ", normalized)
+        return [
+            match.group().casefold()
+            for match in re.finditer(r"[A-Za-z]+", normalized)
+            if not match.group().isupper()
+        ]
 
     def _retained(window: tuple[str, ...]) -> bool:
         cached = retained_cache.get(window)
@@ -947,7 +1015,14 @@ def _unchanged_english_run(
         if row_counts:
             untracked_label_word_counts[block_index] = row_counts
 
-    source_windows: dict[tuple[str, ...], tuple[int, int]] = {}
+    source_windows_by_block: dict[int, dict[tuple[str, ...], int]] = {}
+    short_source_runs: dict[str, tuple[int, int, int, str]] = {}
+    residual_source_words_by_block: dict[int, dict[str, int]] = {}
+    short_translatable_blocks: list[tuple[int, str, int]] = []
+    phrase_source_blocks: list[tuple[int, str, int]] = []
+    section_heading_blocks: list[tuple[int, str, int]] = []
+    titlecase_prose_blocks: list[tuple[int, str, int]] = []
+    translatable_source_blocks: set[int] = set()
     for block_index, block in enumerate(source_blocks):
         if block_index in reference_blocks or is_acm_citation(block):
             continue
@@ -962,25 +1037,616 @@ def _unchanged_english_run(
             continue
         labels = _label_windows(block, minimum_words)
         words = _english_words(block)
+        translatable = classify_row(block).should_translate
+        titlecase_prose = translatable and _is_natural_title_case_prose(block)
+        if translatable:
+            translatable_source_blocks.add(block_index)
+            lowercase_source_words = sum(
+                word.islower() for word in re.findall(r"[A-Za-z]+", plain_text(block))
+            )
+            if lowercase_source_words >= 2 or titlecase_prose:
+                phrase_source_blocks.append((block_index, block, len(words)))
+            if words and len(words) < minimum_words:
+                short_translatable_blocks.append((block_index, block, len(words)))
+            if _is_section_heading(plain_text(block)):
+                section_heading_blocks.append((block_index, block, len(words)))
+            if titlecase_prose:
+                titlecase_prose_blocks.append((block_index, block, len(words)))
+            for word_offset, word in enumerate(residual_words(block)):
+                if word in _RESIDUAL_ENGLISH_WORDS:
+                    residual_source_words_by_block.setdefault(block_index, {}).setdefault(
+                        word, word_offset
+                    )
+        if words and len(words) < minimum_words and translatable:
+            normalized = unicodedata.normalize("NFKC", block)
+            normalized = re.sub(r"<code\b[^>]*>[\s\S]*?</code\s*>|`[^`\n]+`", " ", normalized)
+            normalized = strip_urls(normalized)
+            normalized = re.sub(r"<[^>]*>|\{\s*v\s*\d+\s*\}", " ", normalized)
+            normalized = MARKER_PATTERN.sub(" ", normalized)
+            normalized = re.sub(
+                r"\b[A-Z]\s*\[[^\]]*[\d=±−+*/^_∑∏∫<>][^\]]*\]",
+                " ",
+                normalized,
+            )
+            short_words = [word.casefold() for word in re.findall(r"[A-Za-z]+", normalized)]
+            for start in range(len(short_words)):
+                for end in range(start + 4, min(len(short_words), start + 12) + 1):
+                    window = tuple(short_words[start:end])
+                    joined = "".join(window)
+                    content_words = [
+                        word for word in window if len(word) >= 4 and word not in _FUNCTION_WORDS
+                    ]
+                    if (
+                        len(joined) < 8
+                        or not any(word in _FUNCTION_WORDS for word in window)
+                        or len(content_words) < 2
+                    ):
+                        continue
+                    label_words = tuple(word for word in window if len(word) >= 3)
+                    if len(label_words) >= 4 and label_words in _label_windows(
+                        block, len(label_words)
+                    ):
+                        continue
+                    short_source_runs.setdefault(
+                        joined,
+                        (
+                            block_index,
+                            sum(len(word) >= 3 for word in short_words[:start]),
+                            len(window),
+                            " ".join(window),
+                        ),
+                    )
         for index in range(max(0, len(words) - minimum_words + 1)):
             window = tuple(words[index : index + minimum_words])
-            if window in labels:
+            if window in labels and not titlecase_prose:
                 continue
             if (exempt_windows or retained_runs) and _retained(window):
                 continue
             local_retained = untracked_label_word_counts.get(block_index, Counter())
             if not (Counter(window) - local_retained):
                 continue
-            source_windows.setdefault(window, (block_index, index))
-    if not source_windows:
+            source_windows_by_block.setdefault(block_index, {}).setdefault(window, index)
+    if not source_windows_by_block and not short_source_runs and not residual_source_words_by_block:
+        if (
+            not short_translatable_blocks
+            and not section_heading_blocks
+            and not titlecase_prose_blocks
+        ):
+            return 0, "", -1, -1
+
+    # PyMuPDF can split one source row into many blocks or merge several
+    # rows into one. Exact text signatures provide identity anchors; remaining
+    # one-to-one/split/merge assignments use block order and anchor intervals.
+    # String-only inputs cannot prove identity for every translated block,
+    # so structural ambiguity is surfaced as partial coverage unless a
+    # source-backed residue provides evidence for a translation failure.
+    output_text_by_mapping: dict[tuple[int, ...], str] = {}
+    output_words_by_mapping: dict[tuple[int, ...], list[str]] = {}
+    output_windows_by_mapping: dict[tuple[int, ...], set[tuple[str, ...]]] = {}
+    output_indices_by_source: list[list[int]] = [[] for _ in source_blocks]
+    alignment_unverified_sources: set[int] = set()
+    geometry_anchor_count = 0
+
+    def output_mapping(block_index: int) -> tuple[int, ...]:
+        return tuple(output_indices_by_source[block_index])
+
+    def output_for_source(block_index: int) -> str:
+        if not source_blocks or not output_blocks:
+            return ""
+        mapping = output_mapping(block_index)
+        if mapping not in output_text_by_mapping:
+            output_text_by_mapping[mapping] = "\n".join(output_blocks[index] for index in mapping)
+        return output_text_by_mapping[mapping]
+
+    def output_words_for_source(block_index: int) -> list[str]:
+        mapping = output_mapping(block_index)
+        if mapping not in output_words_by_mapping:
+            output_words_by_mapping[mapping] = _english_words(output_for_source(block_index))
+        return output_words_by_mapping[mapping]
+
+    source_alignment_words = [_english_words(block, retained=True) for block in source_blocks]
+    output_alignment_words = [_english_words(block, retained=True) for block in output_blocks]
+
+    source_classes = [classify_row(block).should_translate for block in source_blocks]
+    output_classes = [classify_row(block).should_translate for block in output_blocks]
+    source_signature_counts = Counter(
+        (source_classes[index], tuple(source_alignment_words[index]))
+        for index in range(len(source_blocks))
+        if len(source_alignment_words[index]) >= 3
+    )
+    output_indices_by_signature: dict[tuple[bool, tuple[str, ...]], list[int]] = {}
+    for output_index, words in enumerate(output_alignment_words):
+        signature = (output_classes[output_index], tuple(words))
+        if len(words) >= 3:
+            output_indices_by_signature.setdefault(signature, []).append(output_index)
+
+    anchor_pairs: dict[int, int] = {}
+    for source_index, words in enumerate(source_alignment_words):
+        signature = (source_classes[source_index], tuple(words))
+        output_matches = output_indices_by_signature.get(signature, [])
+        if len(words) >= 3 and source_signature_counts[signature] == 1 and len(output_matches) == 1:
+            anchor_pairs[source_index] = output_matches[0]
+            output_indices_by_source[source_index] = [output_matches[0]]
+
+    # Geometry is only a partial anchor: require a unique output with at
+    # least 80% source-box coverage and no competing source box. It does not
+    # establish a complete page mapping when some boxes lack candidates.
+    geometry_candidates_by_source: dict[int, list[int]] = {}
+    geometry_candidates_by_output: dict[int, list[int]] = {}
+    for source_index, source_box in enumerate(source_geometries):
+        if source_box is None or not source_blocks[source_index].strip():
+            continue
+        sx0, sy0, sx1, sy1 = source_box
+        source_area = max(0.0, sx1 - sx0) * max(0.0, sy1 - sy0)
+        if source_area <= 0:
+            continue
+        for output_index, output_box in enumerate(output_geometries):
+            if output_box is None or not output_blocks[output_index].strip():
+                continue
+            ox0, oy0, ox1, oy1 = output_box
+            ox0 += output_x_offset
+            ox1 += output_x_offset
+            overlap_width = max(0.0, min(sx1, ox1) - max(sx0, ox0))
+            overlap_height = max(0.0, min(sy1, oy1) - max(sy0, oy0))
+            if overlap_width * overlap_height / source_area >= 0.8:
+                geometry_candidates_by_source.setdefault(source_index, []).append(output_index)
+                geometry_candidates_by_output.setdefault(output_index, []).append(source_index)
+    anchored_output_indices = set(anchor_pairs.values())
+    for source_index, candidates in geometry_candidates_by_source.items():
+        if source_index in anchor_pairs or len(candidates) != 1:
+            continue
+        output_index = candidates[0]
+        if output_index not in anchored_output_indices and geometry_candidates_by_output[
+            output_index
+        ] == [source_index]:
+            anchor_pairs[source_index] = output_index
+            output_indices_by_source[source_index] = [output_index]
+            anchored_output_indices.add(output_index)
+            geometry_anchor_count += 1
+
+    def numbered_heading(text: str) -> str | None:
+        if not _is_section_heading(plain_text(text)):
+            return None
+        match = re.match(r"^\s*((?:[A-Z]\.)?\d+(?:\.\d+)*[.)]?)\s+", plain_text(text))
+        return match.group(1) if match else None
+
+    source_heading_numbers = Counter(numbered_heading(block) for block in source_blocks)
+    output_heading_numbers: dict[str, list[int]] = {}
+    for output_index, block in enumerate(output_blocks):
+        number_match = re.match(
+            r"^\s*((?:[A-Z]\.)?\d+(?:\.\d+)*[.)]?)\s+",
+            plain_text(block),
+        )
+        if number_match and _has_han(block):
+            output_heading_numbers.setdefault(number_match.group(1), []).append(output_index)
+    for source_index, block in enumerate(source_blocks):
+        number = numbered_heading(block)
+        output_matches = output_heading_numbers.get(number, []) if number else []
+        if (
+            source_index not in anchor_pairs
+            and number
+            and source_heading_numbers[number] == 1
+            and len(output_matches) == 1
+            and output_matches[0] not in anchor_pairs.values()
+        ):
+            anchor_pairs[source_index] = output_matches[0]
+            output_indices_by_source[source_index] = [output_matches[0]]
+
+    # A PDF text span can merge a retained title with a translated
+    # neighboring row. If the exact retained-title anchor shares a block
+    # with Han text, reuse that block for its sole adjacent translatable
+    # source row; the title masker below removes only the retained phrase.
+    for source_index, output_index in tuple(anchor_pairs.items()):
+        if source_classes[source_index] or not _has_han(output_blocks[output_index]):
+            continue
+        adjacent_sources = [
+            neighbor
+            for neighbor in (source_index - 1, source_index + 1)
+            if neighbor in translatable_source_blocks
+        ]
+        if len(adjacent_sources) == 1:
+            output_indices_by_source[adjacent_sources[0]] = [output_index]
+
+    unmatched_sources = [index for index in range(len(source_blocks)) if index not in anchor_pairs]
+    unmatched_sources = [
+        index for index in unmatched_sources if not output_indices_by_source[index]
+    ]
+    anchored_outputs = set(anchor_pairs.values())
+    # Unanchored English-only non-translatable blocks are not candidates
+    # for a body mapping (notably, a later bibliography entry).
+    unmatched_outputs = [
+        index
+        for index, block in enumerate(output_blocks)
+        if index not in anchored_outputs and (output_classes[index] or _has_han(block))
+    ]
+
+    # Exact text and unique geometry signatures are identity anchors.
+    # Remaining order/split/merge assignments are provisional, not identity.
+    if len(unmatched_sources) == len(unmatched_outputs):
+        for source_index, output_index in zip(unmatched_sources, unmatched_outputs, strict=True):
+            output_indices_by_source[source_index] = [output_index]
+        alignment_unverified_sources.update(
+            source_index
+            for source_index in unmatched_sources
+            if source_index in translatable_source_blocks
+        )
+    else:
+        ordered_anchors = sorted(anchor_pairs.items())
+        anchors_are_ordered = all(
+            earlier_output < later_output
+            for (_earlier_source, earlier_output), (_later_source, later_output) in zip(
+                ordered_anchors,
+                ordered_anchors[1:],
+                strict=False,
+            )
+        )
+        mapping_is_unambiguous = anchors_are_ordered
+        if mapping_is_unambiguous:
+            source_boundaries = [
+                -1,
+                *[source for source, _output in ordered_anchors],
+                len(source_blocks),
+            ]
+            output_boundaries = [
+                -1,
+                *[output for _source, output in ordered_anchors],
+                len(output_blocks),
+            ]
+            for interval in range(len(source_boundaries) - 1):
+                source_rows = list(
+                    range(source_boundaries[interval] + 1, source_boundaries[interval + 1])
+                )
+                output_rows = list(
+                    range(output_boundaries[interval] + 1, output_boundaries[interval + 1])
+                )
+                source_count = len(source_rows)
+                output_count = len(output_rows)
+                if source_count == output_count:
+                    for source_index, output_index in zip(source_rows, output_rows, strict=True):
+                        output_indices_by_source[source_index] = [output_index]
+                    alignment_unverified_sources.update(
+                        source_index
+                        for source_index in source_rows
+                        if source_index in translatable_source_blocks
+                    )
+                elif source_count == 1 and output_count > 0:
+                    output_indices_by_source[source_rows[0]] = output_rows
+                    if source_rows[0] in translatable_source_blocks:
+                        alignment_unverified_sources.add(source_rows[0])
+                elif output_count == 1 and source_count > 0:
+                    for source_index in source_rows:
+                        output_indices_by_source[source_index] = output_rows
+                    alignment_unverified_sources.update(
+                        source_index
+                        for source_index in source_rows
+                        if source_index in translatable_source_blocks
+                    )
+                elif source_count or output_count:
+                    mapping_is_unambiguous = False
+                    break
+        if not mapping_is_unambiguous:
+            for source_index in unmatched_sources:
+                output_indices_by_source[source_index] = []
+                if source_index in translatable_source_blocks:
+                    alignment_unverified_sources.add(source_index)
+
+    assigned_output_indices = {
+        output_index for mapping in output_indices_by_source for output_index in mapping
+    }
+    unverified_output_indices = set(unmatched_outputs) - assigned_output_indices
+    if alignment_status is not None:
+        alignment_status.update(
+            alignment_unverified=bool(alignment_unverified_sources or unverified_output_indices),
+            geometry_anchor_count=geometry_anchor_count,
+            unverified_source_block_indices=sorted(alignment_unverified_sources),
+            unverified_output_block_indices=sorted(unverified_output_indices),
+        )
+
+    def output_windows_for_source(block_index: int) -> set[tuple[str, ...]]:
+        mapping = output_mapping(block_index)
+        if mapping not in output_windows_by_mapping:
+            words = output_words_for_source(block_index)
+            output_windows_by_mapping[mapping] = {
+                tuple(words[index : index + minimum_words])
+                for index in range(max(0, len(words) - minimum_words + 1))
+            }
+        return output_windows_by_mapping[mapping]
+
+    # Index title patterns only under overlapping output blocks, then reuse
+    # their matches for every source row sharing the same mapped stream.
+    retained_title_patterns_by_output: dict[int, list[tuple[int, re.Pattern[str]]]] = {}
+    for source_index, source in enumerate(source_blocks):
+        words = re.findall(r"[A-Za-z]+", plain_text(source))
+        if len(words) < 2 or not all(
+            word.isupper() or (word[0].isupper() and word[1:].islower()) for word in words
+        ):
+            continue
+        pattern = re.compile(
+            r"(?<![A-Za-z])" + r"\s+".join(re.escape(word) for word in words) + r"(?![A-Za-z])"
+        )
+        for output_index in output_indices_by_source[source_index]:
+            retained_title_patterns_by_output.setdefault(output_index, []).append(
+                (source_index, pattern)
+            )
+
+    retained_title_matches_by_stream: dict[
+        tuple[tuple[int, ...], str], tuple[tuple[int, int, int], ...]
+    ] = {}
+    retained_title_matches_by_text: dict[str, tuple[tuple[int, int, int], ...]] = {}
+
+    def without_other_retained_titles(block_index: int, text: str) -> str:
+        # PyMuPDF can merge a running title/name with an adjacent translated
+        # prose block. If that title belongs to a different source block,
+        # don't attribute its shared words (e.g. "new") to this paragraph.
+        # Keep the same phrase visible when checking its own source block.
+        mapping = output_mapping(block_index)
+        cache_key = (mapping, text)
+        if cache_key not in retained_title_matches_by_stream:
+            relevant_patterns = {
+                (source_index, pattern.pattern): (source_index, pattern)
+                for output_index in mapping
+                for source_index, pattern in retained_title_patterns_by_output.get(output_index, ())
+            }
+            if text in retained_title_matches_by_text:
+                retained_title_matches_by_stream[cache_key] = retained_title_matches_by_text[text]
+            else:
+                retained_title_matches_by_stream[cache_key] = _retained_title_matches(
+                    text,
+                    tuple(relevant_patterns.values()),
+                )
+        matches = [
+            (start, end)
+            for source_index, start, end in retained_title_matches_by_stream[cache_key]
+            if source_index != block_index
+        ]
+        if not matches:
+            return text
+        matches.sort()
+        merged_matches: list[tuple[int, int]] = []
+        for start, end in matches:
+            if merged_matches and start <= merged_matches[-1][1]:
+                merged_matches[-1] = (merged_matches[-1][0], max(end, merged_matches[-1][1]))
+            else:
+                merged_matches.append((start, end))
+        parts = []
+        cursor = 0
+        for start, end in merged_matches:
+            parts.extend((text[cursor:start], " "))
+            cursor = end
+        parts.append(text[cursor:])
+        return "".join(parts)
+
+    def prose_output_for_source(block_index: int) -> str:
+        if block_index in prose_output_cache:
+            return prose_output_cache[block_index]
+        output = "\n".join(
+            re.sub(r"\b[A-Z]{2,}\b", " ", block)
+            for block in output_for_source(block_index).splitlines()
+        )
+        output = without_other_retained_titles(block_index, output)
+        prose_output_cache[block_index] = output
+        return output
+
+    prose_output_cache: dict[int, str] = {}
+
+    anchor_source_by_output = {
+        output_index: source_index for source_index, output_index in anchor_pairs.items()
+    }
+    reference_output_indices = {
+        output_index
+        for source_index, output_index in anchor_pairs.items()
+        if source_index in reference_blocks or is_acm_citation(source_blocks[source_index])
+    }
+    candidate_retained_title_patterns: dict[str, tuple[int, re.Pattern[str]]] = {}
+    for source_index, source in enumerate(source_blocks):
+        words = re.findall(r"[A-Za-z]+", plain_text(source))
+        if (
+            source_classes[source_index]
+            or len(words) < 2
+            or not all(
+                word.isupper() or (word[0].isupper() and word[1:].islower()) for word in words
+            )
+        ):
+            continue
+        pattern = re.compile(
+            r"(?<![A-Za-z])" + r"\s+".join(re.escape(word) for word in words) + r"(?![A-Za-z])"
+        )
+        candidate_retained_title_patterns.setdefault(pattern.pattern, (source_index, pattern))
+    retained_title_patterns = tuple(candidate_retained_title_patterns.values())
+
+    def without_retained_candidate_titles(text: str) -> str:
+        if not retained_title_patterns:
+            return text
+        if text not in retained_title_matches_by_text:
+            retained_title_matches_by_text[text] = _retained_title_matches(
+                text, retained_title_patterns
+            )
+        matches = retained_title_matches_by_text[text]
+        if not matches:
+            return text
+        spans = sorted((start, end) for _source_index, start, end in matches)
+        merged_spans: list[tuple[int, int]] = []
+        for start, end in spans:
+            if merged_spans and start <= merged_spans[-1][1]:
+                merged_spans[-1] = (merged_spans[-1][0], max(end, merged_spans[-1][1]))
+            else:
+                merged_spans.append((start, end))
+        parts = []
+        cursor = 0
+        for start, end in merged_spans:
+            parts.extend((text[cursor:start], " "))
+            cursor = end
+        parts.append(text[cursor:])
+        return "".join(parts)
+
+    output_indices_by_word: dict[str, set[int]] = {}
+    output_residual_word_sets: list[set[str]] = []
+    output_candidate_blocks: list[str] = []
+    for output_index, block in enumerate(output_blocks):
+        candidate_block = without_retained_candidate_titles(block)
+        output_candidate_blocks.append(candidate_block)
+        words = set(residual_words(candidate_block))
+        output_residual_word_sets.append(words)
+        if (
+            output_index in reference_output_indices
+            or is_acm_citation(output_blocks[output_index])
+            or not _has_han(candidate_block)
+            or not words
+            or tuple(_english_words(candidate_block, retained=True)) in retained_word_signatures
+            or _is_pseudocode_block(candidate_block)
+        ):
+            continue
+        for word in words:
+            output_indices_by_word.setdefault(word, set()).add(output_index)
+
+    # Order and geometry are partial evidence. Search a bounded set of
+    # source/output candidates for source-backed mixed-language residue,
+    # including long prose and short function words absent from _english_words.
+    maximum_candidate_outputs = 32
+    candidate_scan_conflict = False
+    for block_index in sorted(alignment_unverified_sources):
+        block = source_blocks[block_index]
+        source_token_counts = Counter(residual_words(block))
+        source_token_counts.subtract(untracked_label_word_counts.get(block_index, Counter()))
+        source_tokens = {word for word, count in source_token_counts.items() if count > 0}
+        if not source_tokens:
+            continue
+        candidates = set().union(
+            *(output_indices_by_word.get(word, set()) for word in source_tokens)
+        )
+        ranked_candidates = sorted(
+            candidates,
+            key=lambda output_index: (
+                -len(source_tokens & output_residual_word_sets[output_index]),
+                output_index,
+            ),
+        )
+        if len(ranked_candidates) > maximum_candidate_outputs:
+            ranked_candidates = ranked_candidates[:maximum_candidate_outputs]
+            if alignment_status is not None:
+                alignment_status["candidate_scan_truncated"] = True
+        for output_index in ranked_candidates:
+            anchor_owner = anchor_source_by_output.get(output_index)
+            if anchor_owner == block_index:
+                continue
+            residuals = _untranslated_english_fragments(
+                block, output_candidate_blocks[output_index]
+            )
+            if not residuals:
+                continue
+            if anchor_owner is not None:
+                candidate_scan_conflict = True
+                alignment_unverified_sources.update((block_index, anchor_owner))
+                if alignment_status is not None:
+                    alignment_status.update(
+                        alignment_unverified=True,
+                        unverified_source_block_indices=sorted(alignment_unverified_sources),
+                        unverified_output_block_indices=sorted(
+                            set(alignment_status.get("unverified_output_block_indices", []))
+                            | {output_index}
+                        ),
+                    )
+                continue
+            excerpt = max(residuals, key=lambda item: (len(item.split()), len(item)))
+            source_words = residual_words(block)
+            first_word = excerpt.split()[0].casefold()
+            word_offset = next(
+                (index for index, word in enumerate(source_words) if word == first_word),
+                0,
+            )
+            return max(len(excerpt.split()), 1), excerpt, block_index, word_offset
+
+    for block_index, block, word_count in section_heading_blocks:
+        local_output = without_other_retained_titles(block_index, output_for_source(block_index))
+        heading_stream = "".join(
+            word.casefold()
+            for word in re.findall(r"[A-Za-z0-9]+", unicodedata.normalize("NFKC", block))
+        )
+        output_stream = "".join(
+            word.casefold()
+            for word in re.findall(r"[A-Za-z0-9]+", unicodedata.normalize("NFKC", local_output))
+        )
+        if heading_stream and heading_stream in output_stream:
+            return max(word_count, 1), plain_text(block).strip(), block_index, 0
+    for block_index, block, word_count in titlecase_prose_blocks:
+        local_output = without_other_retained_titles(block_index, output_for_source(block_index))
+        source_stream = "".join(
+            word.casefold()
+            for word in re.findall(r"[A-Za-z0-9]+", unicodedata.normalize("NFKC", block))
+        )
+        output_stream = "".join(
+            word.casefold()
+            for word in re.findall(r"[A-Za-z0-9]+", unicodedata.normalize("NFKC", local_output))
+        )
+        if source_stream and source_stream in output_stream:
+            return max(word_count, 1), plain_text(block).strip(), block_index, 0
+    for block_index, block, _word_count in short_translatable_blocks:
+        residuals = _untranslated_english_fragments(block, prose_output_for_source(block_index))
+        if residuals:
+            excerpt = max(residuals, key=lambda item: (len(item.split()), len(item)))
+            source_words = residual_words(block)
+            first_word = excerpt.split()[0].casefold()
+            word_offset = next(
+                (index for index, word in enumerate(source_words) if word == first_word),
+                0,
+            )
+            return max(len(excerpt.split()), 1), excerpt, block_index, word_offset
+
+    for joined, position in short_source_runs.items():
+        block_index = position[0]
+        normalized = unicodedata.normalize("NFKC", output_for_source(block_index))
+        normalized = re.sub(r"<code\b[^>]*>[\s\S]*?</code\s*>|`[^`\n]+`", " ", normalized)
+        normalized = strip_urls(normalized)
+        output_stream = "".join(word.casefold() for word in re.findall(r"[A-Za-z]+", normalized))
+        if joined not in output_stream:
+            continue
+        # This older glued-word fallback is useful when extraction collapses
+        # a short source sentence into one token. Keep the source-backed phrase
+        # local so an unrelated title elsewhere on the page cannot trigger it.
+        residuals = _untranslated_english_fragments(
+            source_blocks[block_index], prose_output_for_source(block_index)
+        )
+        if residuals:
+            excerpt = max(residuals, key=lambda item: (len(item.split()), len(item)))
+            first_word = excerpt.split()[0].casefold()
+            source_words = residual_words(source_blocks[block_index])
+            word_offset = next(
+                (index for index, word in enumerate(source_words) if word == first_word),
+                position[1],
+            )
+            return max(len(excerpt.split()), 1), excerpt, block_index, word_offset
+
+    for source_index, source_block in enumerate(source_blocks):
+        source_windows = source_windows_by_block.get(source_index, {})
+        source_residuals = residual_source_words_by_block.get(source_index, {})
+        if not source_windows and not source_residuals:
+            continue
+        if source_residuals:
+            residuals = set(
+                _untranslated_english_fragments(source_block, prose_output_for_source(source_index))
+            )
+            for word, word_offset in source_residuals.items():
+                if word in residuals:
+                    return 1, word, source_index, word_offset
+        output_windows = output_windows_for_source(source_index)
+        for window, word_offset in source_windows.items():
+            if window in output_windows:
+                return minimum_words, " ".join(window), source_index, word_offset
+    for block_index, block, word_count in phrase_source_blocks:
+        if word_count < minimum_words:
+            continue
+        residuals = _untranslated_english_fragments(block, prose_output_for_source(block_index))
+        if residuals:
+            excerpt = max(residuals, key=lambda item: (len(item.split()), len(item)))
+            source_words = residual_words(block)
+            first_word = excerpt.split()[0].casefold()
+            word_offset = next(
+                (index for index, word in enumerate(source_words) if word == first_word),
+                0,
+            )
+            return max(len(excerpt.split()), 1), excerpt, block_index, word_offset
+    if candidate_scan_conflict:
         return 0, "", -1, -1
-    for block in output_blocks:
-        words = _english_words(block)
-        for index in range(max(0, len(words) - minimum_words + 1)):
-            window = tuple(words[index : index + minimum_words])
-            position = source_windows.get(window)
-            if position is not None:
-                return minimum_words, " ".join(window), position[0], position[1]
     return 0, "", -1, -1
 
 

@@ -39,6 +39,21 @@ from scisvc.providers import CompletionUsage, RequestBudget
 _stdout_lock = threading.Lock()
 
 
+def _pdf_text_block_with_geometry(block) -> tuple[str, float, float, float, float]:
+    return (
+        str(block[4]),
+        float(block[0]),
+        float(block[1]),
+        float(block[2]),
+        float(block[3]),
+    )
+
+
+def _unrotated_page_width(page) -> float:
+    """Text-block coordinates use the unrotated crop-box coordinate frame."""
+    return float(page.cropbox.width)
+
+
 def emit(event: dict) -> None:
     with _stdout_lock:
         sys.stdout.write(json.dumps(event, ensure_ascii=False, separators=(",", ":")) + "\n")
@@ -78,10 +93,14 @@ def fail(
     return 2
 
 
-def _translation_coverage_status(parse_only: bool, possible_untranslated_pages: list[int]) -> str:
+def _translation_coverage_status(
+    parse_only: bool,
+    possible_untranslated_pages: list[int],
+    alignment_unverified_pages: list[int] | None = None,
+) -> str:
     if parse_only:
         return "not_run"
-    return "partial" if possible_untranslated_pages else "passed"
+    return "partial" if possible_untranslated_pages or alignment_unverified_pages else "passed"
 
 
 def within(parent: Path, child: Path) -> bool:
@@ -616,9 +635,13 @@ async def run(payload: dict) -> int:
     )
     output_text_by_page: list[str] | None = None
     output_text_blocks_by_page: list[list[str]] | None = None
+    output_geometry_blocks_by_page: list[list[tuple[str, float, float, float, float]]] | None = None
     bilingual_original_text_by_page: list[str] | None = None
     bilingual_translation_text_by_page: list[str] | None = None
     bilingual_translation_blocks_by_page: list[list[str]] | None = None
+    bilingual_translation_geometry_blocks_by_page: (
+        list[list[tuple[str, float, float, float, float]]] | None
+    ) = None
     bilingual_page_widths: list[float] | None = None
     embedded_cjk_font_names: dict[str, list[str]] = {}
     searchable_pages_by_output: dict[str, int] = {}
@@ -638,16 +661,22 @@ async def run(payload: dict) -> int:
                 page_texts = [page.get_text("text") for page in translated]
                 if kind == "monolingual":
                     output_text_by_page = page_texts
+                    output_pdf_blocks = [page.get_text("blocks") for page in translated]
                     output_text_blocks_by_page = [
-                        [str(block[4]) for block in page.get_text("blocks")] for page in translated
+                        [str(block[4]) for block in blocks] for blocks in output_pdf_blocks
+                    ]
+                    output_geometry_blocks_by_page = [
+                        [_pdf_text_block_with_geometry(block) for block in blocks]
+                        for blocks in output_pdf_blocks
                     ]
                 elif kind == "bilingual":
-                    bilingual_page_widths = [page.rect.width for page in translated]
+                    bilingual_page_widths = [_unrotated_page_width(page) for page in translated]
                     bilingual_original_text_by_page = []
                     bilingual_translation_text_by_page = []
                     bilingual_translation_blocks_by_page = []
+                    bilingual_translation_geometry_blocks_by_page = []
                     for page in translated:
-                        midpoint = page.rect.width / 2
+                        midpoint = _unrotated_page_width(page) / 2
                         words = page.get_text("words")
                         bilingual_original_text_by_page.append(
                             " ".join(
@@ -659,12 +688,16 @@ async def run(payload: dict) -> int:
                                 word[4] for word in words if (word[0] + word[2]) / 2 >= midpoint
                             )
                         )
+                        translation_blocks = [
+                            block
+                            for block in page.get_text("blocks")
+                            if (block[0] + block[2]) / 2 >= midpoint
+                        ]
                         bilingual_translation_blocks_by_page.append(
-                            [
-                                str(block[4])
-                                for block in page.get_text("blocks")
-                                if (block[0] + block[2]) / 2 >= midpoint
-                            ]
+                            [str(block[4]) for block in translation_blocks]
+                        )
+                        bilingual_translation_geometry_blocks_by_page.append(
+                            [_pdf_text_block_with_geometry(block) for block in translation_blocks]
                         )
                 if not parse_only and any(han_sequence(text) for text in page_texts):
                     embedded_cjk_font_names[kind] = _embedded_cjk_fonts(translated)
@@ -697,6 +730,7 @@ async def run(payload: dict) -> int:
 
     source_text_by_page: list[str] = []
     source_text_blocks_by_page: list[list[str]] = []
+    source_geometry_blocks_by_page: list[list[tuple[str, float, float, float, float]]] = []
     reference_blocks_by_page: list[set[int]] = []
     source_page_widths: list[float] = []
     with pymupdf.open(source_path) as original:
@@ -705,10 +739,13 @@ async def run(payload: dict) -> int:
             source_text_by_page.append(source_page.get_text("text"))
             blocks = source_page.get_text("blocks")
             source_text_blocks_by_page.append([str(block[4]) for block in blocks])
+            source_geometry_blocks_by_page.append(
+                [_pdf_text_block_with_geometry(block) for block in blocks]
+            )
             reference_blocks_by_page.append(
                 _split_reference_blocks(blocks, index + 1, bibliography_spans)
             )
-            source_page_widths.append(source_page.rect.width)
+            source_page_widths.append(_unrotated_page_width(source_page))
 
     tracking_metrics: dict[str, object] = {}
     tracking_flags: list[str] = []
@@ -784,27 +821,61 @@ async def run(payload: dict) -> int:
                 )
 
     final_text_blocks = {}
+    final_geometry_blocks = {}
     if output_text_blocks_by_page is not None:
         final_text_blocks["monolingual"] = output_text_blocks_by_page
+        final_geometry_blocks["monolingual"] = output_geometry_blocks_by_page
     if bilingual_translation_blocks_by_page is not None:
         final_text_blocks["bilingual"] = bilingual_translation_blocks_by_page
+        final_geometry_blocks["bilingual"] = bilingual_translation_geometry_blocks_by_page
     # Parse-only runs reconstruct the source without translating it,
     # so unchanged English is the expected output, not a coverage
     # failure; every other coverage check above already skips them.
     untranslated_english_runs = []
+    alignment_unverified_pages: set[int] = set()
+    alignment_unverified_records = []
     for kind, output_pages in () if parse_only else final_text_blocks.items():
         for local_index, output_blocks in enumerate(output_pages):
+            geometry_pages = final_geometry_blocks[kind]
+            output_geometry_blocks = (
+                geometry_pages[local_index] if geometry_pages else output_blocks
+            )
+            output_x_offset = (
+                -bilingual_page_widths[local_index] / 2 if kind == "bilingual" else 0.0
+            )
+            alignment_status = {}
             (
                 unchanged_words,
                 _unchanged_excerpt,
                 unchanged_block_index,
                 unchanged_word_offset,
             ) = _unchanged_english_run(
-                source_text_blocks_by_page[local_index],
-                output_blocks,
+                source_geometry_blocks_by_page[local_index],
+                output_geometry_blocks,
                 retained_texts=tracking_retained_texts.get(local_index + 1, ()),
                 reference_blocks=reference_blocks_by_page[local_index],
+                output_x_offset=output_x_offset,
+                alignment_status=alignment_status,
             )
+            if alignment_status.get("alignment_unverified"):
+                alignment_unverified_pages.add(local_index + 1)
+                alignment_unverified_records.append(
+                    {
+                        "pdf_output": kind,
+                        "output_page": local_index + 1,
+                        "source_page": source_page_indexes[local_index] + 1,
+                        "geometry_anchor_count": alignment_status.get("geometry_anchor_count", 0),
+                        "unverified_source_block_indices": alignment_status.get(
+                            "unverified_source_block_indices", []
+                        ),
+                        "unverified_output_block_indices": alignment_status.get(
+                            "unverified_output_block_indices", []
+                        ),
+                        "candidate_scan_truncated": alignment_status.get(
+                            "candidate_scan_truncated", False
+                        ),
+                    }
+                )
             if unchanged_words:
                 untranslated_english_runs.append(
                     {
@@ -871,6 +942,8 @@ async def run(payload: dict) -> int:
         "source_text_characters": sum(len(text) for text in source_text_by_page),
         "mono_text_characters": sum(len(text) for text in (output_text_by_page or [])),
         "possible_untranslated_pages": untranslated_pages,
+        "alignment_unverified_pages": sorted(alignment_unverified_pages),
+        "final_pdf_alignment_unverified": alignment_unverified_records,
         "page_mapping": page_mapping,
         "bilingual_original_region_token_coverage": bilingual_original_coverage,
         "bilingual_page_width_ratio": bilingual_page_width_ratios,
@@ -881,9 +954,14 @@ async def run(payload: dict) -> int:
             set(tracking_flags)
             | ({"pdf_links_not_fully_preserved"} if links_incomplete else set())
             | ({"possible_untranslated_pages"} if untranslated_pages else set())
+            | ({"alignment_unverified"} if alignment_unverified_pages else set())
         ),
         "output_pages": expected_output_pages,
-        "translation_coverage_status": _translation_coverage_status(parse_only, untranslated_pages),
+        "translation_coverage_status": _translation_coverage_status(
+            parse_only,
+            untranslated_pages,
+            sorted(alignment_unverified_pages),
+        ),
         "glossary_status": translator.glossary_status if translator else "not_run",
         "glossary_terms": translator.glossary_terms if translator else 0,
         "glossary_adherence": translator.glossary_adherence() if translator else None,
