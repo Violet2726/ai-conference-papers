@@ -175,6 +175,49 @@ test("a disconnected history request cannot block or replace the next session", 
   assert.deepEqual([...board.values()].map(({ id }) => id), ["new"]);
 });
 
+test("progress bar belongs to live tasks only; terminal state is not a percent", () => {
+  const { board } = makeBoard();
+  const live = board.renderTask(task({
+    status: "running", progress: { percent: 42, stage: "Translate Paragraphs", page: 3, page_count: 8 },
+  }));
+  assert.ok(live.includes('role="progressbar"'));
+  assert.ok(live.includes("正在翻译段落 · 第 3 / 8 页"));
+  for (const status of ["succeeded", "failed", "cancelled"]) {
+    const html = board.renderTask(task({
+      status, progress: { percent: 99, page_count: 8 },
+      ...(status === "failed" ? { error: { code: "TRANSLATION_COVERAGE_FAILED", message: "x" } } : {}),
+    }));
+    assert.ok(!html.includes('role="progressbar"'), `${status} must not show a progress bar`);
+  }
+});
+
+test("losing contact states the last confirmed update, not a failure", () => {
+  const { board } = makeBoard();
+  const html = board.renderTask(task({
+    status: "running", _reconnect_needed: true,
+    progress: { percent: 42, stage: "Translate Paragraphs" },
+  }));
+  assert.ok(html.includes("与服务连接中断，进度截至"));
+  assert.ok(html.includes("任务仍在服务端运行"));
+  assert.ok(!html.includes("notice error"));
+});
+
+test("structural check states only what ran; unknown review codes stay visible", () => {
+  const { board } = makeBoard();
+  const notRun = board.renderTask(task({
+    pdf_validation_status: "not_run",
+    quality_review: { level: "ok", reasons: [] },
+  }));
+  assert.ok(notRun.includes("未运行 PDF 结构自动检查"));
+  assert.ok(!notRun.includes("检查未通过"));
+  assert.ok(notRun.includes("自动检查未发现需复核项"));
+  const unknown = board.renderTask(task({
+    pdf_validation_status: "passed",
+    quality_review: { level: "review", reasons: [{ code: "future_flag", source_pages: [2] }] },
+  }));
+  assert.ok(unknown.includes("需复核项（future_flag）：第 2 页"));
+});
+
 test("no available artifacts means no download or promise of a remaining file", () => {
   const { board } = makeBoard();
   for (const available_outputs of [[], undefined]) {

@@ -96,10 +96,12 @@ export function createTaskBoard({
     const sourceLink = sourceHref
       ? `<a href="${escapeHTML(sourceHref)}" target="_blank" rel="noopener noreferrer">原论文来源</a>`
       : "";
+    // Losing contact is not a task failure: say when the shown progress
+    // was last confirmed and that the task keeps running server-side.
     const error = task.error
       ? `<p class="notice error">${escapeHTML(serviceErrorText(task.error.code, task.error.message))}</p>`
       : task._reconnect_needed && isLiveTask(task)
-        ? `<p class="notice error">连接中断，进度可能过期；任务仍在服务端运行。</p>` : "";
+        ? `<p class="notice">与服务连接中断，进度截至${updated ? ` ${escapeHTML(updated)}` : "上次刷新"}；任务仍在服务端运行，连接恢复后自动刷新。</p>` : "";
     const completedPages = task.progress?.page_count;
     const progressStage = task.status === "succeeded" && completedPages
       ? "全部页面已完成"
@@ -137,18 +139,31 @@ export function createTaskBoard({
           ? `原文第 ${page} 页（输出 PDF 第 ${output[i]} 页）` : `第 ${page} 页`);
         return labels.length ? `：${labels.join("、")}` : "";
       };
+      // An unrecognized reason code is still a review flag from the
+      // service; name it generically instead of silently dropping it.
       const notes = reasons.map((reason) => ({
         possible_untranslated: `自动检查标记疑似未译页${pageList(reason)}，请对照原文复核。`,
         alignment_unverified: `对齐未经自动验证${pageList(reason)}，建议抽查该页排版与对应关系。`,
         upstream_fallback_used: "有段落经回退处理，请对照原文审阅。",
         pdf_links_not_fully_preserved: "部分 PDF 链接未能保留。",
         no_translatable_content: "所选页均为按政策保留原文的内容（如参考文献），未产生中文译文。",
-      }[reason.code])).filter(Boolean);
+      }[reason.code] || `自动检查标记了需复核项（${escapeHTML(String(reason.code || "未知"))}）${pageList(reason)}，请对照原文复核。`));
+      if (review.level === "ok" && !reasons.length) {
+        notes.push("自动检查未发现需复核项。");
+      }
       if (review.level !== "retained_only") {
         notes.push("语义忠实度尚未验证；请对照原文审阅。");
       }
       const reviewNote = notes.join("");
-      actions.push(`<p class="muted translation-task-quality">${task.pdf_validation_status === "passed" ? "PDF 结构与页数检查通过。" : "PDF 自动检查未通过。"}${reviewNote}</p>`);
+      // File readiness and human review are separate lines: the
+      // structural check states only what actually ran.
+      const validationNote = {
+        passed: "PDF 结构与页数检查通过。",
+        failed: "PDF 结构与页数检查未通过。",
+        not_run: "未运行 PDF 结构自动检查。",
+        pending: "PDF 结构检查尚未完成。",
+      }[task.pdf_validation_status] || "";
+      actions.push(`<p class="muted translation-task-quality">${validationNote}${reviewNote}</p>`);
     }
     if (!isLiveTask(task)) {
       if (task.status !== "succeeded") actions.push(`<button class="btn" type="button" data-task-retry="${escapeHTML(task.id)}">按原设置再次翻译</button>`);
@@ -157,8 +172,8 @@ export function createTaskBoard({
     return `<article class="translation-task" data-task="${escapeHTML(task.id)}">
       <div class="translation-heading"><h4>${escapeHTML(sourceName)} · ${escapeHTML(range)}</h4><span>${escapeHTML(taskLabel(task.status))}</span></div>
       <p class="muted translation-task-source">${escapeHTML(sourceType)}${venueYear ? ` · ${escapeHTML(venueYear)}` : ""}${readerContext}${sourceLink ? ` · ${sourceLink}` : ""}</p>
-      <div class="translation-task-progress" role="progressbar" aria-label="翻译进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${percent.toFixed(0)}"><span style="width:${percent}%"></span></div>
-      ${isLiveTask(task) ? `<p class="muted">${escapeHTML(progress)}${updated ? ` · 更新于 ${escapeHTML(updated)}` : ""}</p>` : ""}
+      ${isLiveTask(task) ? `<div class="translation-task-progress" role="progressbar" aria-label="翻译进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${percent.toFixed(0)}"><span style="width:${percent}%"></span></div>
+      <p class="muted">${escapeHTML(progress)}${updated ? ` · 更新于 ${escapeHTML(updated)}` : ""}</p>` : ""}
       ${expires ? `<p class="muted">文件保留至 ${escapeHTML(expires)}。</p>` : ""}
       <details class="translation-task-usage"><summary>用量与质量记录</summary><p class="muted">${escapeHTML(usage)}${updated ? ` · 更新于 ${escapeHTML(updated)}` : ""}</p><p class="muted">源文件 SHA-256：${escapeHTML(task.source_sha256 || "未提供")}</p></details>${error}
       <div class="translation-task-actions">${actions.join("")}</div>
@@ -315,7 +330,7 @@ export function createTaskBoard({
           }
           if (failures >= 6) {
             status(servicesStatus, "任务仍在服务端运行；连接恢复后可刷新进度。", "error");
-            announce("连接中断，进度可能过期；任务仍在服务端运行。", "error");
+            announce("与服务连接中断，进度可能过期；任务仍在服务端运行。");
             break;
           }
           waitMs = Math.min(15000, 1000 * 2 ** failures);
