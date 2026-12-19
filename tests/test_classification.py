@@ -682,6 +682,25 @@ def test_formal_proceedings_masthead_is_preserved_but_body_prose_is_translated()
     assert not prose_row.preserve
 
 
+def test_abandon_figure_legend_is_not_required_prose():
+    # Figure-interior legends are capitalized phrase lists, which the
+    # phrase-list heuristic reads as required prose; the layout
+    # engine's abandon verdict is the stronger structural evidence.
+    # The row still reaches the model, but an empty or echoed result
+    # retains the source instead of failing the whole paper.
+    for legend in (
+        "TL;DR Summarization Win Rate vs Reference",
+        "DPO (Ours) Unlikelihood PPO (Our impl.)",
+    ):
+        row = classify_row(legend, "abandon")
+        assert row.evidence == "layout_abandon"
+        assert not row.should_translate
+    # The same text as body prose stays required.
+    assert classify_row(
+        "DPO (Ours) Unlikelihood PPO (Our impl.)", "plain text"
+    ).should_translate
+
+
 def test_bibliography_region_is_document_structure_not_row_shape():
     rows = [
         ("1 Introduction", "title"),

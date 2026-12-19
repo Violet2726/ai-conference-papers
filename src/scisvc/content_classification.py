@@ -2000,6 +2000,16 @@ def _should_translate(source: str, layout_label: str = "", evidence=_UNSET) -> b
         # not outrank a heading reading: "3 Model Architecture" and
         # all-caps section headings remain required below.
         return False
+    if evidence == "layout_abandon":
+        # The layout engine already discarded this region (figure
+        # interior, running head): its rows are legends and labels,
+        # not prose the paper stands on. A capitalized legend
+        # ("TL;DR Summarization Win Rate vs Reference") must not
+        # outrank that structural evidence via the phrase-list
+        # heuristic below and fail the whole paper when the model
+        # returns it empty. The row still reaches the model; a valid
+        # translation is used, an empty or echoed one retains source.
+        return False
     plain = plain_text(source)
     if _is_author_list_fragment(plain) or _is_capitalized_phrase_list(plain):
         return True
