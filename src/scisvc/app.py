@@ -96,7 +96,11 @@ def _task_response(row: dict) -> TaskResponse:
         status=row["status"],
         pdf_validation_status=pdf_validation_status,
         quality_flags=metrics.get("quality_flags", []),
-        quality_review=quality_review_from_metrics(metrics),
+        quality_review=(
+            quality_review_from_metrics(metrics)
+            if row["status"] == "succeeded"
+            else None
+        ),
         created_at=row["created_at"],
         updated_at=row["updated_at"],
         expires_at=row["expires_at"],

@@ -346,47 +346,44 @@ def inspect_translation_tracking(
     )
     bibliography_region_rows = sum(bibliography_by_paragraph.values())
 
-    # Cross-page and cross-column groups duplicate consecutive page
-    # paragraphs, so they inherit the bibliography region of the page
-    # rows they duplicate: a reference entry split across a page
-    # boundary is retained by routing, and judging its cross-page
-    # copy as body prose fails the whole paper at this gate. The
-    # inheritance requires an exact consecutive match whose every
-    # page row sits inside the region, and no competing match
-    # outside it, so a prose paragraph that merely resembles a
-    # reference row gains nothing.
-    flat_page_rows = [
-        (
-            _translation_source_key(paragraph.get("pdf_unicode") or ""),
-            bibliography_by_paragraph.get(id(paragraph), False),
-        )
-        for _page_number, paragraphs in page_translation_groups
-        for paragraph in paragraphs
-    ]
+    # Cross-page and cross-column groups duplicate page content, so
+    # they inherit the bibliography region of the page rows they
+    # duplicate: a reference entry split across a page boundary is
+    # retained by routing, and judging its cross-page copy as body
+    # prose fails the whole paper at this gate. The copy is not
+    # always whole rows -- extraction also cuts it at line grain, so
+    # it can be a fragment of one entry (an author list line) or a
+    # join of consecutive rows. Inheritance therefore asks whether
+    # the copy appears verbatim in the region's consecutive-row text
+    # and nowhere in the text outside it: a genuine prose copy
+    # always matches its own page row outside the region, so it
+    # gains nothing, while a reference fragment matches only inside.
+    def region_text(want_inside: bool) -> str:
+        runs: list[str] = []
+        run: list[str] = []
+        for _page_number, paragraphs in page_translation_groups:
+            for paragraph in paragraphs:
+                inside = bibliography_by_paragraph.get(id(paragraph), False)
+                key = _translation_source_key(paragraph.get("pdf_unicode") or "")
+                if inside == want_inside and key:
+                    run.append(key)
+                elif run:
+                    runs.append(" ".join(run))
+                    run = []
+        if run:
+            runs.append(" ".join(run))
+        return "\n".join(runs)
+
+    bibliography_text = region_text(True)
+    outside_text = region_text(False)
 
     def cross_group_in_bibliography(source: str) -> bool:
         source_key = _translation_source_key(source)
-        if not source_key:
-            return False
-        matched_inside = False
-        for start in range(len(flat_page_rows)):
-            parts = []
-            for key, inside in flat_page_rows[start : start + 16]:
-                if not key:
-                    break
-                parts.append(key)
-                combined = " ".join(parts)
-                if combined == source_key:
-                    if inside and all(
-                        flag for _key, flag in flat_page_rows[start : start + len(parts)]
-                    ):
-                        matched_inside = True
-                    else:
-                        return False
-                    break
-                if len(combined) > len(source_key) or not source_key.startswith(combined):
-                    break
-        return matched_inside
+        return bool(
+            source_key
+            and source_key in bibliography_text
+            and source_key not in outside_text
+        )
     reference_evidence_outside_region = 0
 
     translator_errors = 0

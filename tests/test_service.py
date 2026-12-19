@@ -31,7 +31,7 @@ from scisvc import catalog as catalog_module
 from scisvc import output_inspection
 from scisvc import providers as providers_module
 from scisvc import translation_quality as translation_quality_module
-from scisvc.app import create_app
+from scisvc.app import _task_response, create_app
 from scisvc.babeldoc_adapter import (
     BoundedOpenAITranslator,
     TextBoxLayoutModel,
@@ -3199,6 +3199,33 @@ def test_quality_review_ok_and_retained_only():
     retained = quality_review_from_metrics({"quality_flags": ["no_translatable_content"]})
     assert retained.level == "retained_only"
     assert [r.code for r in retained.reasons] == ["no_translatable_content"]
+
+
+def test_quality_review_is_null_until_the_task_succeeds():
+    row = {
+        "id": str(uuid4()),
+        "status": "failed",
+        "error_code": "TRANSLATION_COVERAGE_FAILED",
+        "error_message": "not translated completely",
+        "metrics": {"quality_flags": []},
+        "created_at": "2026-12-20T00:00:00Z",
+        "updated_at": "2026-12-20T00:00:00Z",
+        "expires_at": "2026-12-27T00:00:00Z",
+        "source_sha256": "0" * 64,
+        "source_pages": 27,
+        "source_type": "upload",
+        "source_ref": "paper.pdf",
+        "provider_model": "model",
+        "provider_host": "api.example.com",
+        "target_language": "zh-CN",
+        "outputs": ["monolingual"],
+    }
+    # A failed task has no output to judge; level "ok" would be a lie.
+    assert _task_response(row).quality_review is None
+    assert _task_response({**row, "status": "running"}).quality_review is None
+    succeeded = _task_response({**row, "status": "succeeded", "artifacts": {}})
+    assert succeeded.quality_review is not None
+    assert succeeded.quality_review.level == "ok"
 
 
 def test_numbered_pseudocode_continuation_split_by_pdf_blocks_is_retained():
@@ -6774,6 +6801,41 @@ def test_cross_page_reference_entry_inherits_the_bibliography_region(tmp_path):
         )
         _metrics, _flags, error = inspect_translation_tracking(
             work_dir, required=True, expected_pages=2
+        )
+        assert error == expected_error
+
+    # Extraction also cuts the cross-page copy at line grain: the
+    # author-list first line of an entry whose page row is the whole
+    # entry. The fragment inherits the region; the same fragment
+    # appearing as body prose outside the region does not.
+    authors = "Y. Bai, A. Jones, K. Ndousse, A. Askell, A. Chen, and N. DasSarma."
+    fragment = (
+        "Training a helpful and harmless assistant with reinforcement "
+        "learning from human feedback"
+    )
+    whole_entry = f"{authors} {fragment}, 2022."
+
+    def fragment_record(body_also_has_fragment):
+        page_one = [{"pdf_unicode": body, "output": "我们研究对话系统。"}]
+        if body_also_has_fragment:
+            page_one.append({"pdf_unicode": fragment, "output": fragment})
+        page_one.append({"pdf_unicode": "References", "output": "参考文献"})
+        page_one.append({"pdf_unicode": whole_entry, "output": whole_entry})
+        return {
+            "cross_page": [
+                {"paragraph": [{"pdf_unicode": fragment, "output": fragment}]}
+            ],
+            "page": [{"paragraph": page_one}],
+        }
+
+    for competing, expected_error in [(False, None), (True, "TRANSLATION_COVERAGE_FAILED")]:
+        work_dir = tmp_path / f"cross-page-fragment-{competing}"
+        work_dir.mkdir()
+        (work_dir / "translate_tracking.json").write_text(
+            json.dumps(fragment_record(competing)), encoding="utf-8"
+        )
+        _metrics, _flags, error = inspect_translation_tracking(
+            work_dir, required=True, expected_pages=1
         )
         assert error == expected_error
 

@@ -190,7 +190,12 @@ class QualityReviewReason(ApiModel):
 
 
 class QualityReview(ApiModel):
-    """The single user-facing quality state of a finished task.
+    """The single user-facing quality state of a succeeded task.
+
+    Present only when the task succeeded; a queued, running, failed,
+    cancelled or expired task carries ``quality_review: null`` rather
+    than a level that could be read as a verdict on output that does
+    not exist.
 
     ``ok`` means no automatic check flagged anything; it never claims
     semantic equivalence (see ``quality_status``). ``review`` lists every
@@ -247,7 +252,7 @@ class TaskResponse(ApiModel):
     quality_status: Literal["not_semantically_verified"] = "not_semantically_verified"
     pdf_validation_status: Literal["pending", "passed", "failed", "not_run"]
     quality_flags: list[str] = []
-    quality_review: QualityReview = QualityReview()
+    quality_review: QualityReview | None = None
     created_at: str
     updated_at: str
     expires_at: str
