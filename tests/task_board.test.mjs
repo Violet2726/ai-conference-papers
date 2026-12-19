@@ -85,14 +85,14 @@ test("a translation fallback is visible in the completed task quality note", () 
   assert.ok(html.includes("语义忠实度尚未验证"));
 });
 
-test("suspected untranslated pages are named in the completed task quality note", () => {
+test("retained pseudocode pages are named in the completed task quality note", () => {
   const { board } = makeBoard();
   const html = board.renderTask(task({
     quality_review: { level: "review", reasons: [
       { code: "possible_untranslated", source_pages: [11, 13], output_pages: [11, 13] },
     ] },
   }));
-  assert.ok(html.includes("自动检查标记疑似未译页：第 11 页、第 13 页"));
+  assert.ok(html.includes("算法伪代码可能保留英文：第 11 页、第 13 页"));
   assert.ok(html.includes("请对照原文复核"));
 });
 

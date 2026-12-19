@@ -142,7 +142,7 @@ export function createTaskBoard({
       // An unrecognized reason code is still a review flag from the
       // service; name it generically instead of silently dropping it.
       const notes = reasons.map((reason) => ({
-        possible_untranslated: `自动检查标记疑似未译页${pageList(reason)}，请对照原文复核。`,
+        possible_untranslated: `算法伪代码可能保留英文${pageList(reason)}，请对照原文复核。`,
         alignment_unverified: `对齐未经自动验证${pageList(reason)}，建议抽查该页排版与对应关系。`,
         upstream_fallback_used: "有段落经回退处理，请对照原文审阅。",
         pdf_links_not_fully_preserved: "部分 PDF 链接未能保留。",
