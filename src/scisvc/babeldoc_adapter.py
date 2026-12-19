@@ -18,13 +18,13 @@ from scisvc.content_classification import (
     KEYWORD_LIST_LABEL,
     TITLE_LABELS,
     _has_residual_english_comment,
+    bibliography_close_at,
     bibliography_region,
     bibliography_spans,
     classify_row,
     has_readable_prose,
     is_author_line,
     is_bibliography_heading,
-    is_section_heading_row,
     keyword_row_key,
     layout_label,
     normalize_text,
@@ -689,41 +689,82 @@ def _document_text_lines(document) -> list[tuple[int, str, float]]:
     return lines
 
 
-def _document_bibliography_rows(document) -> frozenset[str]:
-    """Exact source lines uniquely attributable to bibliography regions.
+class BibliographyProvenance:
+    """Which callback rows the full document proves are references.
 
-    Callback rows do not carry page/line coordinates. Use only complete
-    extracted lines from the full PDF, and reject a line key if the same
-    text also occurs outside a bibliography. Never treat a substring as
-    provenance: rows merged or split differently by BabelDOC fail open
-    to translation unless another structural path identifies them.
+    Callback rows carry no page/line coordinates, and BabelDOC
+    merges and splits extracted lines freely: a 457-character
+    author-list row spanning four extracted lines matched no
+    single line, reached the model, and its empty reply failed a
+    whole real paper at the coverage gate. Provenance is therefore
+    two-tier: an exact extracted line, or -- for rows long enough
+    to be unique -- a contiguous span of the bibliography region
+    text. Either way, any occurrence outside a bibliography
+    vetoes retention: content that also appears in the body
+    cannot prove which copy a callback row is, and fails open to
+    translation.
     """
-    reference_rows: set[str] = set()
+
+    _SPAN_MINIMUM = 80
+
+    def __init__(
+        self,
+        lines: frozenset[str],
+        region_text: str,
+        outside_text: tuple[str, ...],
+    ) -> None:
+        self._lines = lines
+        self._region_text = region_text
+        self._outside_text = outside_text
+
+    def __bool__(self) -> bool:
+        return bool(self._lines)
+
+    def __contains__(self, key: str) -> bool:
+        if not key:
+            return False
+        if key in self._lines:
+            return True
+        if len(key) < self._SPAN_MINIMUM or key not in self._region_text:
+            return False
+        return not any(key in page_text for page_text in self._outside_text)
+
+
+def _document_bibliography_rows(document) -> BibliographyProvenance:
+    reference_lines: list[str] = []
     non_reference_lines: dict[int, list[str]] = {}
+    lines = _document_text_lines(document)
     inside = False
-    for page_number, text, _size in _document_text_lines(document):
+    index = 0
+    while index < len(lines):
+        page_number, text, _size = lines[index]
         if is_bibliography_heading(text):
             inside = True
-            continue
-        if inside and is_section_heading_row(text):
-            inside = False
-            continue
-        key = _bibliography_row_key(text)
-        if not key:
+            index += 1
             continue
         if inside:
-            reference_rows.add(key)
-        else:
-            non_reference_lines.setdefault(page_number, []).append(key)
-    # A callback carries no page/line identity. Exact whole-line matches
-    # establish positive bibliography provenance; a substring occurrence
-    # outside References only marks the row ambiguous and vetoes retention.
-    # This deliberately fails open when body text repeats a citation inline.
-    non_reference_text = tuple(" ".join(lines) for lines in non_reference_lines.values())
-    return frozenset(
+            consumed = bibliography_close_at(lines, index)
+            if consumed:
+                inside = False
+                index += consumed
+                continue
+        key = _bibliography_row_key(text)
+        if key:
+            if inside:
+                reference_lines.append(key)
+            else:
+                non_reference_lines.setdefault(page_number, []).append(key)
+        index += 1
+    non_reference_text = tuple(
+        " ".join(page_lines) for page_lines in non_reference_lines.values()
+    )
+    exact = frozenset(
         row
-        for row in reference_rows
+        for row in reference_lines
         if not any(row in page_text for page_text in non_reference_text)
+    )
+    return BibliographyProvenance(
+        exact, " ".join(reference_lines), non_reference_text
     )
 
 
@@ -903,7 +944,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
         # Exact, unambiguous source-line keys from the complete PDF.
         # Set before page translation begins; callbacks read this
         # immutable per-job snapshot instead of a concurrent heading flag.
-        self.document_bibliography_rows: frozenset[str] = frozenset()
+        self.document_bibliography_rows = BibliographyProvenance(frozenset(), "", ())
         # Structural repair diagnostics (sizes, counts, error codes only --
         # never paper text) so a coverage failure remains diagnosable after
         # the task workspace is cleaned up.
@@ -2377,7 +2418,7 @@ class TextBoxLayoutModel:
             except Exception:
                 # This is auxiliary routing evidence. If text extraction
                 # fails, per-row and same-batch classification still apply.
-                translator.document_bibliography_rows = frozenset()
+                translator.document_bibliography_rows = BibliographyProvenance(frozenset(), "", ())
         for page, result in self._model.handle_document(
             pages, mupdf_doc, translate_config, save_debug_image
         ):

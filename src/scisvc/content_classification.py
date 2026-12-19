@@ -2069,6 +2069,10 @@ def is_section_heading_row(text: str, layout_label: str = "") -> bool:
     squashed = re.sub(r"\s+", "", plain)
     if _SECTION_HEADING_WORDS.match(plain) or _SECTION_HEADING_WORDS.match(squashed):
         return True
+    # Back-matter headings that are whole phrases, not prefixes: a
+    # reference title merely starting with the word must not close.
+    if plain.casefold() in {"author contributions", "contributions", "funding"}:
+        return True
     if not _SECTION_HEADING_NUMBERED.match(plain):
         return False
     # A bare letter prefix needs a real heading behind it: at
@@ -2078,6 +2082,35 @@ def is_section_heading_row(text: str, layout_label: str = "") -> bool:
     if re.search(r"\b(?:19|20)\d{2}\b", plain) or plain.count(",") >= 2:
         return False
     return classify_row(text, layout_label).evidence != "reference"
+
+
+_BARE_SECTION_PREFIX = re.compile(r"(?:[A-Z]|\d+(?:\.\d+)*)\.?")
+
+
+def bibliography_close_at(
+    lines: Sequence[tuple[int, str, float]], index: int
+) -> int:
+    """Lines consumed by a section heading at ``index``, else 0.
+
+    Extraction can split a lettered appendix heading into a bare
+    prefix line and a title line at the same font size ("A" /
+    "Mathematical Derivations", both 12pt on a real paper whose
+    References heading is also 12pt); neither line alone is
+    heading-shaped, so the region never closed and swallowed the
+    appendix. The pair, read as one heading, is.
+    """
+    _page, text, size = lines[index]
+    if is_section_heading_row(text):
+        return 1
+    if not _BARE_SECTION_PREFIX.fullmatch(plain_text(text)):
+        return 0
+    if index + 1 >= len(lines):
+        return 0
+    next_page, next_text, next_size = lines[index + 1]
+    if next_page != _page or abs(next_size - size) > 1.0:
+        return 0
+    combined = f"{plain_text(text)} {plain_text(next_text)}"
+    return 2 if is_section_heading_row(combined) else 0
 
 
 def bibliography_region(
@@ -2144,13 +2177,17 @@ def bibliography_spans(
     """
     spans: list[tuple[int, int | None]] = []
     opened: tuple[int, float] | None = None
-    for page, text, size in lines:
+    for index, (page, text, size) in enumerate(lines):
         if is_bibliography_heading(text):
             if opened is not None:
                 spans.append((opened[0], page))
             opened = (page, size)
             continue
-        if opened is not None and size >= opened[1] - 1.0 and is_section_heading_row(text):
+        if (
+            opened is not None
+            and size >= opened[1] - 1.0
+            and bibliography_close_at(lines, index)
+        ):
             spans.append((opened[0], page))
             opened = None
     if opened is not None:

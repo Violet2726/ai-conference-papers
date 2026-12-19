@@ -372,3 +372,49 @@ def test_source_surface_restores_heading_numbering_and_name_separation():
         _restore_source_surface("2026. Copyright by the author(s).", "2026。作者版权所有。")
         == "2026。作者版权所有。"
     )
+
+
+def test_merged_reference_row_provenance_and_split_appendix_heading():
+    # Real DPO paper: BabelDOC merged four extracted author lines
+    # into one 457-character callback row that matched no single
+    # line, reached the model, and its empty reply failed the
+    # whole paper. The appendix heading also extracted split
+    # ("A" / "Mathematical Derivations", same size), so the
+    # region never closed. Provenance must cover merged rows and
+    # the split heading must close the region -- appendix prose
+    # after it is not reference content.
+    from scisvc.babeldoc_adapter import (
+        _bibliography_row_key,
+        _bibliography_spans,
+        _document_bibliography_rows,
+    )
+
+    author_lines = [
+        "[1] Y. Bai, A. Jones, K. Ndousse, A. Askell, A. Chen,",
+        "N. DasSarma, D. Drain, S. Fort, D. Ganguli, T. Henighan,",
+        "N. Joseph, S. Kadavath, J. Kernion, T. Conerly, S. El-Showk,",
+        "and J. Kaplan. Training a helpful assistant, 2022.",
+    ]
+    appendix_body = (
+        "We derive the closed form objective and report additional "
+        "experiments with different sampling temperatures here."
+    )
+    document = pymupdf.open()
+    page = document.new_page(width=612, height=792)
+    page.insert_text((72, 72), "References", fontsize=12)
+    for offset, line in enumerate(author_lines):
+        page.insert_text((72, 100 + offset * 16), line, fontsize=9)
+    page = document.new_page(width=612, height=792)
+    page.insert_text((72, 72), "A", fontsize=12)
+    page.insert_text((72, 92), "Mathematical Derivations", fontsize=12)
+    page.insert_text((72, 130), appendix_body, fontsize=9)
+    try:
+        assert _bibliography_spans(document) == [(1, 2)]
+        provenance = _document_bibliography_rows(document)
+        merged = " ".join(author_lines)
+        middle = " ".join(author_lines[1:3])
+        assert _bibliography_row_key(merged) in provenance
+        assert _bibliography_row_key(middle) in provenance
+        assert _bibliography_row_key(appendix_body) not in provenance
+    finally:
+        document.close()
