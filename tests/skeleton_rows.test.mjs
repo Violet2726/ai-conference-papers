@@ -133,14 +133,15 @@ check("skeleton container has no gap",
 
 // --- CSS: .card still defines the geometry the rows rely on --------------
 const cardBody = ruleBody(".card");
-check(".card padding is s5 top / s3 bottom",
-  declaration(cardBody, "padding") === "var(--s5) 0 var(--s3)",
+check(".card padding is s5 on all sides",
+  declaration(cardBody, "padding") === "var(--s5)",
   declaration(cardBody, "padding"));
-check(".card has bottom separator",
-  declaration(cardBody, "border-bottom") === "1px solid var(--line)",
-  declaration(cardBody, "border-bottom"));
-check(".card first child has top separator",
-  declaration(ruleBody(".card:first-child"), "border-top") === "1px solid var(--line)");
+check(".card is a boxed surface",
+  declaration(cardBody, "border") === "1px solid var(--line)",
+  declaration(cardBody, "border"));
+check(".card rows are separated by margin",
+  declaration(cardBody, "margin-block-end") === "var(--s3)",
+  declaration(cardBody, "margin-block-end"));
 
 if (failed) { console.log(`${failed} failed`); process.exit(1); }
 console.log(`${total} passed`);
