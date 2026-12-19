@@ -1415,7 +1415,38 @@ class BoundedOpenAITranslator(OpenAITranslator):
                     minimum_han_source=minimum_han_source,
                 )
                 if translated is None:
-                    raise repair_error from None
+                    # A single-sentence short line cannot be decomposed,
+                    # so an echoed repair leaves it with no fallback at
+                    # all: one 21-character heading once failed a whole
+                    # 30-page paper at the coverage gate. One bounded
+                    # second repair, without feeding the echoed candidate
+                    # back, is the final stage for this class only. Any
+                    # failure still raises the original repair error.
+                    # The same untranslated short line surfaces as
+                    # MODEL_LANGUAGE_MISMATCH when the model expands the
+                    # English and as MODEL_OUTPUT_INCOMPLETE with
+                    # untranslated fragments when it echoes verbatim.
+                    still_untranslated = repair_error.code == "MODEL_LANGUAGE_MISMATCH" or (
+                        repair_error.code == "MODEL_OUTPUT_INCOMPLETE"
+                        and bool(
+                            (repair_error.details or {}).get("language_mismatch")
+                            or (repair_error.details or {}).get("untranslated_english_fragments")
+                        )
+                    )
+                    if (
+                        still_untranslated
+                        and len(source) <= 80
+                        and len(_split_pieces(protected_source)) < 2
+                    ):
+                        translated = self._repair_short_line(
+                            source,
+                            protected_source,
+                            markers,
+                            layout_label=layout_label,
+                            minimum_han_source=minimum_han_source,
+                        )
+                    if translated is None:
+                        raise repair_error from None
                 self._record_repair_diagnostic(
                     {
                         "stage": "sentence_decomposition_succeeded",
@@ -1424,6 +1455,85 @@ class BoundedOpenAITranslator(OpenAITranslator):
                     }
                 )
         return _render_dotted_leaders(source, space_rich_boundaries(translated))
+
+    def _repair_short_line(
+        self,
+        source: str,
+        protected_source: str,
+        markers: dict[str, str],
+        *,
+        layout_label: str = "",
+        minimum_han_source: str | None = None,
+    ) -> str | None:
+        # The echoed candidate is deliberately not sent: anchoring on it
+        # is what made the first repair echo again. The request carries
+        # only the protected source and an explicit Han requirement.
+        response = self._completion(
+            [
+                {
+                    "role": "system",
+                    "content": _system_with_paper_boundary(
+                        f"Translate academic writing faithfully from {self.lang_in} "
+                        f"to {self.lang_out}. " + ACADEMIC_TRANSLATION_PROMPT + " "
+                        "Translate only this one short line, such as a heading or "
+                        "label. The output must be Simplified Chinese and must "
+                        "contain Han characters; never return the English source "
+                        "unchanged. "
+                        + _MARKER_CONTRACT
+                        + self._glossary_instruction(protected_source)
+                        + " Return a JSON "
+                        'object with one string field named "translation".'
+                    ),
+                },
+                {
+                    "role": "user",
+                    "content": json.dumps(
+                        {
+                            "protected_source": protected_source,
+                            "expected_markers": list(markers),
+                        },
+                        ensure_ascii=False,
+                    ),
+                },
+            ],
+            json_mode=True,
+            request_kind="paragraph_short_line_repair",
+        )
+        parsed = _json_value(response)
+        if (
+            not isinstance(parsed, dict)
+            or set(parsed) != {"translation"}
+            or not isinstance(parsed["translation"], str)
+        ):
+            self._record_repair_diagnostic(
+                {"stage": "short_line_repair_structure_invalid", "source_characters": len(source)}
+            )
+            return None
+        try:
+            translated, _candidate = self._restore_model_text(
+                parsed["translation"], protected_source, markers
+            )
+            translated = _complete_terminal_math_quantifier(source, translated.strip())
+            validate_paragraph(
+                source,
+                translated,
+                layout_label=layout_label,
+                minimum_han_source=minimum_han_source,
+            )
+        except ServiceError as error:
+            self._record_repair_diagnostic(
+                {
+                    "stage": "short_line_repair_failed",
+                    "error_code": error.code,
+                    "error_details": error.details,
+                    "source_characters": len(source),
+                }
+            )
+            return None
+        self._record_repair_diagnostic(
+            {"stage": "short_line_repair_succeeded", "source_characters": len(source)}
+        )
+        return translated
 
     def _translate_by_sentence(
         self,

@@ -9649,6 +9649,80 @@ def test_untranslated_camelcase_fragment_enters_generic_repair_flow(monkeypatch)
     assert translated == "3.3 监督式排序截断"
 
 
+def test_short_heading_echo_gets_bounded_second_repair_without_candidate(monkeypatch):
+    requests = []
+
+    def completion(messages, *, json_mode=False):
+        requests.append((json_mode, messages))
+        if not json_mode:
+            return "Scope of the converse."
+        if len(requests) == 2:
+            return json.dumps({"translation": "Scope of the converse."})
+        return json.dumps({"translation": "逆命题的适用范围。"}, ensure_ascii=False)
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    translator._glossary = []
+    try:
+        translated = translator.do_translate("Scope of the converse.")
+    finally:
+        translator.client.close()
+
+    assert translated == "逆命题的适用范围。"
+    assert len(requests) == 3
+    third_request = json.loads(requests[2][1][-1]["content"])
+    assert "candidate" not in third_request
+    assert "must contain Han characters" in requests[2][1][0]["content"]
+
+
+def test_short_heading_triple_echo_still_fails_closed(monkeypatch):
+    calls = 0
+
+    def completion(messages, *, json_mode=False):
+        nonlocal calls
+        calls += 1
+        if not json_mode:
+            return "Scope of the converse."
+        return json.dumps({"translation": "Scope of the converse."})
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    translator._glossary = []
+    try:
+        with pytest.raises(ServiceError) as error:
+            translator.do_translate("Scope of the converse.")
+    finally:
+        translator.client.close()
+
+    assert error.value.code == "MODEL_OUTPUT_INCOMPLETE"
+    assert calls == 3
+
+
+def test_long_paragraph_language_mismatch_skips_short_line_repair(monkeypatch):
+    source = (
+        "The proposed method improves the estimation accuracy under "
+        "distribution shift in every evaluated setting"
+    )
+    assert len(source) > 80
+    calls = 0
+
+    def completion(messages, *, json_mode=False):
+        nonlocal calls
+        calls += 1
+        if not json_mode:
+            return source
+        return json.dumps({"translation": source})
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    translator._glossary = []
+    try:
+        with pytest.raises(ServiceError) as error:
+            translator.do_translate(source)
+    finally:
+        translator.client.close()
+
+    assert error.value.code == "MODEL_LANGUAGE_MISMATCH"
+    assert calls == 2
+
+
 def test_short_residue_check_ignores_identifiers_and_math_terms():
     validate_paragraph(
         "The Qwen3.5 baseline uses log(U) and reports .95.",

@@ -112,6 +112,7 @@ class RequestBudget:
                 "paragraph_fallback",
                 "paragraph_repair",
                 "paragraph_sentence_repair",
+                "paragraph_short_line_repair",
             }
             else 1024
         )
@@ -586,6 +587,7 @@ class ModelGateway:
                         "paragraph_fallback",
                         "paragraph_repair",
                         "paragraph_sentence_repair",
+                        "paragraph_short_line_repair",
                     }
                     else "low"
                     if request_kind in {"marker_repair", "glossary", "title_fragment"}
