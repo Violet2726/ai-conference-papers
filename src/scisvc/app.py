@@ -40,6 +40,7 @@ from scisvc.models import (
     UploadResponse,
     UploadSource,
     Usage,
+    quality_review_from_metrics,
 )
 from scisvc.providers import check_provider, public_usage, translate_title_abstract
 from scisvc.security import validate_provider_url
@@ -95,6 +96,7 @@ def _task_response(row: dict) -> TaskResponse:
         status=row["status"],
         pdf_validation_status=pdf_validation_status,
         quality_flags=metrics.get("quality_flags", []),
+        quality_review=quality_review_from_metrics(metrics),
         created_at=row["created_at"],
         updated_at=row["updated_at"],
         expires_at=row["expires_at"],

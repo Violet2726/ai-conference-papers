@@ -69,7 +69,14 @@ from scisvc.jobs import (
     _normalize_no_proxy,
     _provider_worker_payload,
 )
-from scisvc.models import PaperSource, ProviderInput, TranslationRequest, UploadSource, Usage
+from scisvc.models import (
+    PaperSource,
+    ProviderInput,
+    TranslationRequest,
+    UploadSource,
+    Usage,
+    quality_review_from_metrics,
+)
 from scisvc.output_inspection import (
     _has_untranslated_pseudocode,
     _page_text_searchable,
@@ -3164,6 +3171,36 @@ def test_affiliation_superscripts_do_not_make_unit_lines_translatable(source):
 def test_translation_coverage_status_reports_suspected_pages(parse_only, possible_pages, expected):
     assert _translation_coverage_status(parse_only, possible_pages) == expected
 
+def test_quality_review_names_every_reason_with_source_pages():
+    review = quality_review_from_metrics(
+        {
+            "quality_flags": [
+                "possible_untranslated_pages",
+                "alignment_unverified",
+                "upstream_fallback_used",
+            ],
+            "possible_untranslated_pages": [2],
+            "alignment_unverified_pages": [1, 2],
+            "page_mapping": [
+                {"output_page": 1, "source_page": 19},
+                {"output_page": 2, "source_page": 20},
+            ],
+        }
+    )
+    assert review.level == "review"
+    assert [(r.code, r.source_pages, r.output_pages) for r in review.reasons] == [
+        ("possible_untranslated", [20], [2]),
+        ("alignment_unverified", [19, 20], [1, 2]),
+        ("upstream_fallback_used", [], []),
+    ]
+
+
+def test_quality_review_ok_and_retained_only():
+    assert quality_review_from_metrics({}).level == "ok"
+    retained = quality_review_from_metrics({"quality_flags": ["no_translatable_content"]})
+    assert retained.level == "retained_only"
+    assert [r.code for r in retained.reasons] == ["no_translatable_content"]
+
 
 def test_numbered_pseudocode_continuation_split_by_pdf_blocks_is_retained():
     continuation = (
@@ -3728,7 +3765,8 @@ def test_correct_unanchored_two_source_three_output_layout_is_partial_not_failed
         -1,
     )
     assert status["alignment_unverified"]
-    assert _translation_coverage_status(False, [], [1]) == "partial"
+    # Alignment alone is a checker limit, not partial content coverage.
+    assert _translation_coverage_status(False, []) == "passed"
 
 
 def test_geometry_anchors_reordered_blocks_and_bilingual_half_page_offset():

@@ -96,11 +96,13 @@ def fail(
 def _translation_coverage_status(
     parse_only: bool,
     possible_untranslated_pages: list[int],
-    alignment_unverified_pages: list[int] | None = None,
 ) -> str:
+    # Content completeness only. Alignment-unverified is a checker limit,
+    # reported separately in quality_review; it must not make a complete
+    # translation read as partial coverage.
     if parse_only:
         return "not_run"
-    return "partial" if possible_untranslated_pages or alignment_unverified_pages else "passed"
+    return "partial" if possible_untranslated_pages else "passed"
 
 
 def within(parent: Path, child: Path) -> bool:
@@ -960,7 +962,6 @@ async def run(payload: dict) -> int:
         "translation_coverage_status": _translation_coverage_status(
             parse_only,
             untranslated_pages,
-            sorted(alignment_unverified_pages),
         ),
         "glossary_status": translator.glossary_status if translator else "not_run",
         "glossary_terms": translator.glossary_terms if translator else 0,

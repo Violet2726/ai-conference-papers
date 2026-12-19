@@ -174,12 +174,80 @@ class TaskError(ApiModel):
     message: str
 
 
+class QualityReviewReason(ApiModel):
+    code: Literal[
+        "possible_untranslated",
+        "alignment_unverified",
+        "upstream_fallback_used",
+        "no_translatable_content",
+        "pdf_links_not_fully_preserved",
+    ]
+    # One-based pages in the source paper and in the output PDF. Both are
+    # named so a reader can find the page in either document; the mapping
+    # is resolved here, once, instead of in every client.
+    source_pages: list[int] = []
+    output_pages: list[int] = []
+
+
+class QualityReview(ApiModel):
+    """The single user-facing quality state of a finished task.
+
+    ``ok`` means no automatic check flagged anything; it never claims
+    semantic equivalence (see ``quality_status``). ``review`` lists every
+    reason a human should look, without one reason hiding another.
+    ``retained_only`` means the selection contained only content retained
+    by policy, so no Chinese was produced at all.
+    """
+
+    level: Literal["ok", "review", "retained_only"] = "ok"
+    reasons: list[QualityReviewReason] = []
+
+
+def quality_review_from_metrics(metrics: dict) -> QualityReview:
+    flags = set(metrics.get("quality_flags") or [])
+    mapping = {
+        entry["output_page"]: entry["source_page"]
+        for entry in metrics.get("page_mapping") or []
+        if isinstance(entry, dict)
+        and isinstance(entry.get("output_page"), int)
+        and isinstance(entry.get("source_page"), int)
+    }
+
+    def reason(code: str, output_pages: list) -> QualityReviewReason:
+        pages = sorted({page for page in output_pages if isinstance(page, int) and page >= 1})
+        return QualityReviewReason(
+            code=code,
+            output_pages=pages,
+            source_pages=sorted({mapping.get(page, page) for page in pages}),
+        )
+
+    reasons = []
+    if metrics.get("possible_untranslated_pages"):
+        reasons.append(reason("possible_untranslated", metrics["possible_untranslated_pages"]))
+    if metrics.get("alignment_unverified_pages"):
+        # Alignment unverified is a limit of the checker (geometry anchors
+        # could not prove block correspondence), not evidence of missing
+        # translation; it stays its own reason and never downgrades the
+        # content-coverage status.
+        reasons.append(reason("alignment_unverified", metrics["alignment_unverified_pages"]))
+    for code in ("upstream_fallback_used", "pdf_links_not_fully_preserved"):
+        if code in flags:
+            reasons.append(QualityReviewReason(code=code))
+    if "no_translatable_content" in flags:
+        return QualityReview(
+            level="retained_only",
+            reasons=[QualityReviewReason(code="no_translatable_content"), *reasons],
+        )
+    return QualityReview(level="review" if reasons else "ok", reasons=reasons)
+
+
 class TaskResponse(ApiModel):
     id: UUID
     status: Literal["queued", "running", "succeeded", "failed", "cancelled", "expired"]
     quality_status: Literal["not_semantically_verified"] = "not_semantically_verified"
     pdf_validation_status: Literal["pending", "passed", "failed", "not_run"]
     quality_flags: list[str] = []
+    quality_review: QualityReview = QualityReview()
     created_at: str
     updated_at: str
     expires_at: str
