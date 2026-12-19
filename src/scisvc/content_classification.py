@@ -570,6 +570,20 @@ def has_readable_prose(text: str) -> bool:
     return bool(re.search(r"[A-Za-z]{2,}|[\u3400-\u9fff]{2,}", plain))
 
 
+_CODE_SHAPE = re.compile(
+    r"^\s*(?:import\s+[\w.]+(?:\s+as\s+\w+)?|"
+    r"from\s+[\w.]+\s+import\s+[\w.*]+(?:\s+as\s+\w+)?|"
+    r"def\s+[A-Za-z_$][\w$]*(?:\([^)]*\))?\s*:.*|"
+    r"class\s+[A-Za-z_$][\w$]*(?:\([^)]*\))?\s*[:{].*|"
+    r"function\s+[A-Za-z_$][\w$]*\s*\([^)]*\)\s*\{?.*|"
+    r"(?:const|let|var)\s+[A-Za-z_$][\w$]*\s*=\s*.*|"
+    r"(?:if|for|while)\s*\([^)]*\)\s*\{?.*|"
+    r"(?:for\s+\w+\s+in\s+[^:]+|(?:if|elif|while)\s+[^:]+)\s*:|"
+    r"[A-Za-z_$][\w.$]*\([^()\n]*\)\s*;?|"
+    r"[A-Za-z_$][\w$]*\s*(?:=|:=|<-)\s*.+)$"
+)
+
+
 def is_code_fragment(text: str) -> bool:
     source = MARKER_PATTERN.sub(" ", text).strip()
     has_inline_code = bool(CODE_PATTERN.search(source))
@@ -582,21 +596,31 @@ def is_code_fragment(text: str) -> bool:
         return True
     if re.search(r"[!?。！？](?:\s|$)|\.(?:\s|$)", plain):
         return False
-    return bool(
-        re.match(
-            r"^\s*(?:import\s+[\w.]+(?:\s+as\s+\w+)?|"
-            r"from\s+[\w.]+\s+import\s+[\w.*]+(?:\s+as\s+\w+)?|"
-            r"def\s+[A-Za-z_$][\w$]*(?:\([^)]*\))?\s*:.*|"
-            r"class\s+[A-Za-z_$][\w$]*(?:\([^)]*\))?\s*[:{].*|"
-            r"function\s+[A-Za-z_$][\w$]*\s*\([^)]*\)\s*\{?.*|"
-            r"(?:const|let|var)\s+[A-Za-z_$][\w$]*\s*=\s*.*|"
-            r"(?:if|for|while)\s*\([^)]*\)\s*\{?.*|"
-            r"(?:for\s+\w+\s+in\s+[^:]+|(?:if|elif|while)\s+[^:]+)\s*:|"
-            r"[A-Za-z_$][\w.$]*\([^()\n]*\)\s*;?|"
-            r"[A-Za-z_$][\w$]*\s*(?:=|:=|<-)\s*.+)$",
-            plain,
-        )
-    )
+    if _CODE_SHAPE.match(plain):
+        return True
+    # BabelDOC hides styled runs behind {vN} placeholders, and in a
+    # code listing those runs are exactly the identifier glue and
+    # operators the shape above reads: "def dpo{v1}loss(pi{v2}logps,
+    # ...)" and "pi{v1}logratios {v2}pi{v3}yw{v4}logps - ..." match
+    # no code shape as written, so the rows were sent as required
+    # prose, the model correctly echoed the code, and validation
+    # rejected the echo through the whole repair chain (DPO
+    # appendix listing). Read the placeholders in the two roles
+    # they play in code -- identifier glue between word characters,
+    # an operator elsewhere -- and match the same shape. The
+    # operator reading is only trusted for placeholder-dense rows
+    # with no lowercase function words: a formula-dense prose
+    # sentence ("Each pair of (yw{v1}idxs...) represents the")
+    # carries the sentence apparatus code never has.
+    if len(re.findall(r"\{[vf]\d+\}", plain)) < 3:
+        return False
+    glued = re.sub(r"(?<=\w)\{[vf]\d+\}(?=\w)", "_", plain)
+    if _CODE_SHAPE.match(glued):
+        return True
+    words = re.findall(r"[A-Za-z]+", glued)
+    if any(word.islower() and word.casefold() in FUNCTION_WORDS for word in words):
+        return False
+    return bool(_CODE_SHAPE.match(re.sub(r"\{[vf]\d+\}", " = ", glued)))
 
 
 _PSEUDOCODE_LABEL = re.compile(r"(?<![A-Za-z])(?:Require|Input|Output|Ensure|Return):")

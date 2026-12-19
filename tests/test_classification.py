@@ -350,6 +350,34 @@ def test_a_paragraph_that_is_only_code_remains_protected():
         assert _retention_evidence(control) == "code"
 
 
+def test_code_listing_rows_with_engine_placeholders_are_code():
+    # BabelDOC hides the styled runs of a code listing behind {vN}
+    # placeholders -- identifier glue and operators -- so the rows
+    # match no code shape as written. Sent as required prose, the
+    # model's correct echo of the code was rejected as a language
+    # mismatch through the whole repair chain and failed the paper
+    # at the coverage gate (DPO appendix listing).
+    for source in (
+        'def dpo{v1}loss(pi{v2}logps, ref{v3}logps, yw{v4}idxs, yl{v5}idxs, beta): """',
+        "pi{v1}logratios {v2}pi{v3}yw{v4}logps - pi{v5}yl{v6}logps "
+        "ref{v7}logratios {v8}ref{v9}yw{v10}logps - ref{v11}yl{v12}logps",
+        "losses {v1}-F.logsigmoid(beta * (pi{v2}logratios - ref{v3}logratios)) "
+        "rewards {v4}beta* (pi{v5}logps - ref{v6}logps).detach()",
+    ):
+        assert is_code_fragment(source)
+        assert _retention_evidence(source, "plain text") == "code"
+        assert _preserve_source_content(source, "plain text")
+    # The docstring prose inside the same listing, and formula-dense
+    # prose generally, carries the sentence apparatus code never
+    # has and stays required translation.
+    for source in (
+        "Each pair of (yw{v1}idxs{v2}i{v3}yl{v4}idxs{v5}i{v6}) represents the",
+        "The loss {v1} where {v2} denotes the reference policy and {v3} the reward",
+    ):
+        assert not is_code_fragment(source)
+        assert _should_translate(source, "plain text")
+
+
 def test_pseudocode_block_is_retained_not_reflowed():
     # A whole algorithm body arrives as one glued paragraph row; its
     # line boundaries are style markers only, so translating it
