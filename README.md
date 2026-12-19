@@ -59,7 +59,7 @@ CORS 默认只允许线上站（`https://ai-conference-papers-web.vercel.app`）
 | `glossary.py` | 筛选术语并测量使用一致性 |
 | `translation_quality.py` | 与文本翻译共用的确定性内容检查 |
 
-`succeeded` 表示 PDF 产物已生成并通过结构校验；`metrics.translation_coverage_status` 另行报告翻译覆盖门禁：`passed` 表示门禁通过，`partial` 表示仍有疑似未译页，页码见 `metrics.possible_untranslated_pages`。`quality_status` 始终为 `not_semantically_verified`，技术含义和术语仍需人工核对。只有原文位置能明确映射到输出锚点时才恢复 HTTP(S) 外链。双语版在起始页和目标页都入选时恢复原文区域的页间链接。单语版内链、范围外目标和无法定位的链接等限制见 `quality_flags`。
+`succeeded` 表示 PDF 产物已生成并通过结构校验。客户端的质量反馈只读顶层 `quality_review`：`level` 为 `ok`、`review` 或 `retained_only`，`reasons` 逐项给出疑似未译、对齐未验证、回退处理、链接未完全保留等原因及原文/输出页码，原因互不遮蔽。`metrics.translation_coverage_status`（`passed`/`partial`）与 `metrics.possible_untranslated_pages` 是服务端覆盖门禁的内部记录，不需要客户端再组合推断。`quality_status` 始终为 `not_semantically_verified`，技术含义和术语仍需人工核对。只有原文位置能明确映射到输出锚点时才恢复 HTTP(S) 外链。双语版在起始页和目标页都入选时恢复原文区域的页间链接。单语版内链、范围外目标和无法定位的链接等限制见 `quality_flags`。
 
 从论文库选取 PDF 时，需提交稳定的 `paper_id`、前端快照版本和 `manifest_sha256`。服务先校验清单摘要和分片哈希，再解析论文。下载仅允许获准的 HTTPS 出版方主机，每次重定向都会重新校验。上传与论文库下载通过资源检查后进入同一队列。
 
