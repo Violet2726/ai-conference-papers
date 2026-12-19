@@ -574,6 +574,9 @@ summary::-webkit-details-marker { display: none; }
 .abstract-toggle .icon, .compare-abstract-toggle .icon { transition: transform var(--normal) var(--ease); }
 .abstract-toggle[aria-expanded="true"] .icon, .compare-abstract-toggle[aria-expanded="true"] .icon { transform: rotate(180deg); }
 .paper-tools { margin-inline-start: auto; }
+/* Keep quiet actions subdued, but make their persistent state visible. */
+.paper-tools .btn.quiet[aria-pressed="false"] { color: var(--secondary); }
+.paper-tools .btn.quiet[aria-pressed="true"] { background: var(--selected); color: var(--accent); }
 .paper-tools [data-list] { min-width: 5.1rem; }
 .paper-tools [data-compare] { min-width: 6.1rem; }
 /* Compact list view: title + venue/year/topic is the scan unit when

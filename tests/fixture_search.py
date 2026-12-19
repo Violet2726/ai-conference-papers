@@ -952,6 +952,22 @@ def check_compact_results_view(browser, url):
     expect(card.locator(".authors")).to_be_visible()
     expect(card.locator(".paper-abstract")).to_be_visible()
     card_height = card.evaluate("(row) => row.getBoundingClientRect().height")
+    # Selected quiet actions retain a visible surface after the pointer leaves.
+    page.add_style_tag(content="* { transition: none !important; }")
+    for theme in ("light", "dark"):
+        page.emulate_media(color_scheme=theme)
+        for selector in ("[data-list]", "[data-compare]"):
+            button = card.locator(selector)
+            expect(button).to_have_attribute("aria-pressed", "false")
+            page.mouse.move(0, 0)
+            idle = button.evaluate("(el) => getComputedStyle(el).backgroundColor")
+            button.click()
+            expect(button).to_have_attribute("aria-pressed", "true")
+            page.mouse.move(0, 0)
+            assert button.evaluate("(el) => getComputedStyle(el).backgroundColor") != idle
+            button.click()
+            expect(button).to_have_attribute("aria-pressed", "false")
+    page.emulate_media(color_scheme="light")
     # Loading rows must share the result surface in both density modes.
     box = '(el) => { const s = getComputedStyle(el); return [s.paddingTop, s.paddingRight, s.paddingBottom, s.paddingLeft, s.borderTopWidth, s.borderRightWidth, s.borderBottomWidth, s.borderLeftWidth, s.borderRadius, s.backgroundColor, s.marginBottom]; }'
     skeleton = page.locator('#search-skeleton .card').first
