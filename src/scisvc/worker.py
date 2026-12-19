@@ -107,6 +107,73 @@ def _translation_coverage_status(
     return "partial" if possible_untranslated_pages else "passed"
 
 
+class _EngineErrorCapture(logging.Handler):
+    """Keep BabelDOC's own error records for the task metrics.
+
+    The engine reports some failures only through its logger and then
+    returns a result with a missing output path (the split-result
+    merger logs the merge exception and substitutes None). The worker
+    runs the root logger at CRITICAL so the stdout protocol stays
+    clean, which would otherwise destroy that evidence entirely.
+    """
+
+    def __init__(self) -> None:
+        super().__init__(level=logging.ERROR)
+        self.records: list[str] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        if len(self.records) < 8:
+            self.records.append(record.getMessage()[:400])
+
+
+def _merge_part_outputs(
+    work_dir: Path, output_dir: Path, kind: str, stem: str, lang_out: str
+) -> Path | None:
+    """Rebuild a merged output from the engine's per-part PDFs.
+
+    Documents over the split threshold are translated in parts and
+    merged by BabelDOC; when that merge fails it logs the error and
+    returns None for the output even though every part PDF is complete
+    on disk under ``part_<i>_output``. Concatenating the parts is the
+    whole merge (the upstream step only adds font subsetting), and the
+    caller's page-count and coverage gates still verify the result.
+    Returns None when the parts are not all present.
+    """
+    import pymupdf
+
+    suffix = ".mono.pdf" if kind == "monolingual" else ".dual.pdf"
+    part_dirs = sorted(
+        work_dir.glob("**/part_*_output"),
+        key=lambda path: int(path.name.removeprefix("part_").removesuffix("_output")),
+    )
+    if len(part_dirs) < 2:
+        return None
+    parts: list[Path] = []
+    for part_dir in part_dirs:
+        candidates = [
+            path
+            for path in part_dir.glob(f"*{suffix}")
+            if path.is_file() and path.stat().st_size >= 8
+        ]
+        if len(candidates) != 1:
+            return None
+        parts.append(candidates[0])
+    output_dir.mkdir(parents=True, exist_ok=True)
+    merged_path = output_dir / f"{stem}.{lang_out}{suffix}"
+    merged = pymupdf.open()
+    try:
+        for part in parts:
+            with pymupdf.open(part) as document:
+                merged.insert_pdf(document)
+        merged.save(merged_path, garbage=1, deflate=True)
+    except Exception:
+        merged_path.unlink(missing_ok=True)
+        return None
+    finally:
+        merged.close()
+    return merged_path
+
+
 def within(parent: Path, child: Path) -> bool:
     try:
         child.resolve().relative_to(parent.resolve())
@@ -520,6 +587,8 @@ async def run(payload: dict) -> int:
     phase_metrics["opencv_threads"] = int(cv2.getNumThreads())
 
     layout_init_started = time.perf_counter()
+    engine_errors = _EngineErrorCapture()
+    logging.getLogger("babeldoc").addHandler(engine_errors)
     try:
         layout_model = DocLayoutModel.load_onnx()
         phase_metrics["layout_model_init_seconds"] = round(
@@ -598,6 +667,9 @@ async def run(payload: dict) -> int:
             return failed(translator.fatal_provider_error.code, type(exc).__name__)
         return failed(classify_engine_error(exc), type(exc).__name__)
     finally:
+        logging.getLogger("babeldoc").removeHandler(engine_errors)
+        if engine_errors.records:
+            phase_metrics["engine_error_log"] = engine_errors.records
         if translator is not None:
             if translator.repair_diagnostics:
                 phase_metrics["paragraph_repair_diagnostics"] = translator.repair_diagnostics
@@ -625,14 +697,26 @@ async def run(payload: dict) -> int:
         "bilingual": "dual_pdf_path",
         "monolingual": "mono_pdf_path",
     }
-    link_candidates = {}
+    resolved_paths: dict[str, Path] = {}
     for kind in payload.get("outputs", []):
         raw_path = getattr(result, path_fields[kind], None)
         if raw_path is None:
-            continue
-        candidate = Path(raw_path).resolve()
-        if within(output_dir, candidate) and candidate.is_file():
-            link_candidates[kind] = candidate
+            # A failed split merge returns None here although every
+            # part PDF is complete; rebuild the merged output from
+            # the parts instead of discarding the whole translation.
+            recovered = _merge_part_outputs(
+                work_dir, output_dir, kind, source_path.stem, lang_out
+            )
+            if recovered is None:
+                return failed("OUTPUT_MISSING", metrics={"pdf_output": kind})
+            phase_metrics.setdefault("output_recovered_from_parts", []).append(kind)
+            raw_path = recovered
+        resolved_paths[kind] = Path(raw_path).resolve()
+    link_candidates = {
+        kind: path
+        for kind, path in resolved_paths.items()
+        if within(output_dir, path) and path.is_file()
+    }
     hyperlink_metrics = restore_source_links(
         source_path,
         link_candidates,
@@ -664,12 +748,9 @@ async def run(payload: dict) -> int:
     embedded_cjk_font_names: dict[str, list[str]] = {}
     searchable_pages_by_output: dict[str, int] = {}
     for kind in payload.get("outputs", []):
-        raw_path = getattr(result, path_fields[kind], None)
-        if raw_path is None:
-            return failed("OUTPUT_MISSING")
-        path = Path(raw_path).resolve()
+        path = resolved_paths[kind]
         if not within(output_dir, path) or not path.is_file() or path.stat().st_size < 8:
-            return failed("OUTPUT_INVALID")
+            return failed("OUTPUT_INVALID", metrics={"pdf_output": kind})
         try:
             with pymupdf.open(path) as translated:
                 if not translated.is_pdf or translated.is_encrypted:
@@ -744,7 +825,14 @@ async def run(payload: dict) -> int:
         artifacts[kind] = str(path.relative_to(job_dir))
 
     if set(artifacts) != set(payload.get("outputs", [])):
-        return failed("OUTPUT_MISSING")
+        return failed(
+            "OUTPUT_MISSING",
+            metrics={
+                "missing_outputs": sorted(
+                    set(payload.get("outputs", [])) - set(artifacts)
+                )
+            },
+        )
 
     source_text_by_page: list[str] = []
     source_text_blocks_by_page: list[list[str]] = []

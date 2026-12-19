@@ -15,6 +15,8 @@ from scisvc.output_inspection import _unchanged_english_run
 from scisvc.protection import restore
 from scisvc.translation_quality import _validate_preserved_numbers
 from scisvc.worker import (
+    _EngineErrorCapture,
+    _merge_part_outputs,
     _pdf_text_block_with_geometry,
     _translation_coverage_status,
     _unrotated_page_width,
@@ -2103,3 +2105,55 @@ def test_detached_author_requires_affiliation_in_original_block():
         page.insert_text((60, 210), "Related Work\nThe University of Melbourne")
         page.insert_text((60, 310), "John Doe")
         assert _document_labels(document) == {"feng liu"}
+
+
+def test_failed_split_merge_recovers_from_part_outputs(tmp_path):
+    # Real DPO run: BabelDOC's split merger logged its exception and
+    # returned None for one output after a complete 27-page
+    # translation, and the task failed OUTPUT_MISSING with no
+    # evidence. The part PDFs are complete on disk; concatenating
+    # them rebuilds the merged output.
+    work = tmp_path / "work" / "source"
+    for index, pages in ((0, 20), (1, 7)):
+        part_dir = work / f"part_{index}_output"
+        part_dir.mkdir(parents=True)
+        name = (
+            f"input.part{index}.zh-CN.mono.pdf"
+            if index == 0
+            else f"input.part{index}.no_watermark.zh-CN.mono.pdf"
+        )
+        with pymupdf.open() as document:
+            for page_number in range(pages):
+                page = document.new_page()
+                page.insert_text((60, 100), f"part {index} page {page_number}")
+            document.save(part_dir / name)
+    merged = _merge_part_outputs(
+        tmp_path / "work", tmp_path / "output", "monolingual", "source", "zh-CN"
+    )
+    assert merged is not None and merged.name == "source.zh-CN.mono.pdf"
+    with pymupdf.open(merged) as document:
+        assert document.page_count == 27
+        assert "part 0 page 0" in document[0].get_text()
+        assert "part 1 page 6" in document[26].get_text()
+    # A kind with no part files, and a single-part layout, do not
+    # fabricate an output.
+    assert (
+        _merge_part_outputs(
+            tmp_path / "work", tmp_path / "output", "bilingual", "source", "zh-CN"
+        )
+        is None
+    )
+
+
+def test_engine_error_capture_keeps_babeldoc_error_records():
+    import logging
+
+    capture = _EngineErrorCapture()
+    logger = logging.getLogger("babeldoc.test_capture")
+    logger.addHandler(capture)
+    try:
+        logger.error("Error merging monolingual PDFs: boom")
+        logger.warning("not an error")
+    finally:
+        logger.removeHandler(capture)
+    assert capture.records == ["Error merging monolingual PDFs: boom"]
