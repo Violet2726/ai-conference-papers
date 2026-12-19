@@ -673,9 +673,6 @@ summary::-webkit-details-marker { display: none; }
 .kv dd { margin: 0; }
 .filter-dialog { margin: auto auto 0; border-radius: var(--r-lg) var(--r-lg) 0 0; max-height: min(82dvh, calc(var(--viewport-height) - .5rem)); }
 .filter-dialog .facet-head { display: none; }
-#drawer-refresh-status { position: absolute; width: 1px; height: 1px; padding: 0; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-#drawer-refresh { margin-left: auto; white-space: nowrap; }
-#drawer-refresh[aria-disabled="true"] { color: var(--muted); background: transparent; cursor: default; }
 #drawer-apply { flex: 1; min-width: 0; white-space: nowrap; }
 
 /* The reader is a full-height sheet: its geometry must not depend on

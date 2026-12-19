@@ -58,76 +58,71 @@ function applyFacetCounts(facets) {
   if (staged) scheduleDrawerCount();
   syncFacetGroups();
 }
-  function syncFacetGroups(forceKey = null) {
-    let pending = false;
-    const freeze = $("#filter-dialog").open;
+function syncFacetGroups(forceKey = null) {
+  const freeze = $("#filter-dialog").open;
   for (const [key, prior] of Object.entries(facetSets)) {
-    const box = $(`#facet-${key}`);
-    const selected = effectiveFilters()[key];
-    const ordered = facetEntries(key);
-    const counts = new Map(ordered);
-    if (selected && !counts.has(selected)) counts.set(selected, 0);
-    const showingAll = box.dataset.all === "true";
-    const limit = key === "venue" ? 7 : 8;
-    const visible = showingAll ? ordered : ordered.slice(0, limit);
-    if (selected && !visible.some(([value]) => value === selected)) visible.push([selected, counts.get(selected)]);
-    // Counts and disabled state update in place; only structural changes rebuild targets.
-    const signature = JSON.stringify([visible.map(([value]) => value), ordered.length > limit ? ordered.length : 0, showingAll, !visible.length && !!catalog.scopedCount()]);
-    // Keep drawer targets still until explicit refresh or group expansion; counts still update below.
-    if (box.dataset.signature !== signature && freeze && forceKey !== true && forceKey !== key) pending = true;
-    else if (box.dataset.signature !== signature) {
-      const focusLabel = document.activeElement?.dataset.facetValue;
-      const hadFocus = box.contains(document.activeElement);
-      box.dataset.signature = signature;
-      prior.clear();
-      const fragment = document.createDocumentFragment();
-      if (!visible.length) {
-        const message = document.createElement("p");
-        message.className = "facet-note";
-        message.textContent = catalog.scopedCount() ? "当前范围无可用项" : "加载论文后可筛选";
-        fragment.append(message);
-      }
-      for (const [value, count] of visible) {
-        const button = makeButton("", () => updateFilter(key, effectiveFilters()[key] === value ? "" : value), "facet-opt");
-        button.dataset.facetValue = value;
-        button.disabled = count === 0 && selected !== value;
-        button.innerHTML = `<span>${esc(displayCategoryValue(value))}</span><span class="facet-count">${fmt(count)}</span>`;
-        prior.set(value, button);
-        fragment.append(button);
-      }
-      if (ordered.length > limit) {
-        const more = makeButton(showingAll ? "收起" : `查看全部 ${ordered.length} 项`, () => {
-          box.dataset.all = String(!showingAll);
-          syncFacetGroups(key);
-          box.querySelector(".facet-more")?.focus({ preventScroll: true });
-        }, "text-btn facet-more");
-        more.setAttribute("aria-expanded", String(showingAll));
-        fragment.append(more);
-      }
-      box.replaceChildren(fragment);
-      if (hadFocus) {
-        const restore = prior.get(focusLabel);
-        (restore && !restore.disabled ? restore : $(".facet-more", box) || box.previousElementSibling).focus({ preventScroll: true });
-      }
+  const box = $(`#facet-${key}`);
+  const selected = effectiveFilters()[key];
+  const ordered = facetEntries(key);
+  const counts = new Map(ordered);
+  if (selected && !counts.has(selected)) counts.set(selected, 0);
+  const showingAll = box.dataset.all === "true";
+  const limit = key === "venue" ? 7 : 8;
+  const visible = showingAll ? ordered : ordered.slice(0, limit);
+  if (selected && !visible.some(([value]) => value === selected)) visible.push([selected, counts.get(selected)]);
+  // Counts and disabled state update in place; only structural changes rebuild targets.
+  const signature = JSON.stringify([visible.map(([value]) => value), ordered.length > limit ? ordered.length : 0, showingAll, !visible.length && !!catalog.scopedCount()]);
+  // While the drawer is open, targets stay still: counts update in
+  // place, structural changes apply when it closes (or a group expands).
+  if (box.dataset.signature !== signature && freeze && forceKey !== key) { /* deferred to close */ }
+  else if (box.dataset.signature !== signature) {
+    const focusLabel = document.activeElement?.dataset.facetValue;
+    const hadFocus = box.contains(document.activeElement);
+    box.dataset.signature = signature;
+    prior.clear();
+    const fragment = document.createDocumentFragment();
+    if (!visible.length) {
+      const message = document.createElement("p");
+      message.className = "facet-note";
+      message.textContent = catalog.scopedCount() ? "当前范围无可用项" : "加载论文后可筛选";
+      fragment.append(message);
     }
-    for (const [value, button] of prior) {
-      button.setAttribute("aria-pressed", String(selected === value));
-      button.querySelector(".facet-count").textContent = fmt(counts.get(value) ?? 0);
-      // A zero count means selecting this value under the current query
-      // yields nothing; the selected value itself stays enabled so it can
-      // always be removed.
-      button.disabled = (counts.get(value) ?? 0) === 0 && selected !== value;
-      if (button.disabled && document.activeElement === button) {
-        box.previousElementSibling.focus({ preventScroll: true });
-      }
+    for (const [value, count] of visible) {
+      const button = makeButton("", () => updateFilter(key, effectiveFilters()[key] === value ? "" : value), "facet-opt");
+      button.dataset.facetValue = value;
+      button.disabled = count === 0 && selected !== value;
+      button.innerHTML = `<span>${esc(displayCategoryValue(value))}</span><span class="facet-count">${fmt(count)}</span>`;
+      prior.set(value, button);
+      fragment.append(button);
     }
-      }
-    const refresh = $("#drawer-refresh");
-    refresh.setAttribute("aria-disabled", String(!pending));
-    const notice = pending ? "筛选选项有更新" : "";
-    if ($("#drawer-refresh-status").textContent !== notice) $("#drawer-refresh-status").textContent = notice;
+    if (ordered.length > limit) {
+      const more = makeButton(showingAll ? "收起" : `查看全部 ${ordered.length} 项`, () => {
+        box.dataset.all = String(!showingAll);
+        syncFacetGroups(key);
+        box.querySelector(".facet-more")?.focus({ preventScroll: true });
+      }, "text-btn facet-more");
+      more.setAttribute("aria-expanded", String(showingAll));
+      fragment.append(more);
+    }
+    box.replaceChildren(fragment);
+    if (hadFocus) {
+      const restore = prior.get(focusLabel);
+      (restore && !restore.disabled ? restore : $(".facet-more", box) || box.previousElementSibling).focus({ preventScroll: true });
+    }
   }
-  $("#drawer-refresh").onclick = () => syncFacetGroups(true);
+  for (const [value, button] of prior) {
+    button.setAttribute("aria-pressed", String(selected === value));
+    button.querySelector(".facet-count").textContent = fmt(counts.get(value) ?? 0);
+    // A zero count means selecting this value under the current query
+    // yields nothing; the selected value itself stays enabled so it can
+    // always be removed.
+    button.disabled = (counts.get(value) ?? 0) === 0 && selected !== value;
+    if (button.disabled && document.activeElement === button) {
+      box.previousElementSibling.focus({ preventScroll: true });
+    }
+  }
+  }
+}
 function updateFiltersVisibility() {
   const visible = getView() === "search" && catalog.scopedCount() > 0;
   $("#filters-slot").hidden = !visible || narrow.matches || sidebarCollapsed;

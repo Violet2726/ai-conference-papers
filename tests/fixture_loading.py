@@ -739,7 +739,8 @@ def check_incremental_scope(browser, url):
           window.Worker = ControlledWorker;
         })();""".replace("MODE", json.dumps(mode)))
         return context
-    # A late shard must not move a mobile drawer target until an explicit refresh.
+    # A late shard must not move a mobile drawer target while it is open;
+    # structural changes apply on close, with no refresh button to find.
     stable = controlled_context("success")
     mobile = stable.new_page()
     mobile.goto(scope_url)
@@ -752,13 +753,12 @@ def check_incremental_scope(browser, url):
     before_y = year.bounding_box()["y"]
     mobile.evaluate("window.__releaseShard(false)")
     mobile.wait_for_function("() => loaded.has('icml/2025') && lastPage.total === 2")
-    refresh = mobile.locator("#drawer-refresh")
-    expect(refresh).to_have_attribute("aria-disabled", "false")
+    assert mobile.locator("#drawer-refresh").count() == 0
     assert mobile.evaluate("window.__yearNode === document.querySelector('#facet-year .facet-opt')")
     assert abs(year.bounding_box()["y"] - before_y) < 1, (before_y, year.bounding_box())
     assert mobile.locator('#facet-year .facet-opt[data-facet-value="2025"]').count() == 0
-    refresh.focus()
-    mobile.keyboard.press("Enter")
+    mobile.keyboard.press("Escape")
+    mobile.locator("#filter-btn").click()
     new_year = mobile.locator('#facet-year .facet-opt[data-facet-value="2025"]')
     expect(new_year).to_be_visible()
     new_year.click()
