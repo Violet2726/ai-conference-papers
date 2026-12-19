@@ -1,0 +1,2105 @@
+import os
+
+import pymupdf
+import pytest
+
+from scisvc.babeldoc_adapter import (
+    TextBoxLayoutModel,
+    _document_labels,
+    _drop_literal_marker_duplicates,
+    _duplicated_literals,
+    _render_dotted_leaders,
+)
+from scisvc.errors import ServiceError
+from scisvc.output_inspection import _unchanged_english_run
+from scisvc.protection import restore
+from scisvc.translation_quality import _validate_preserved_numbers
+from scisvc.worker import (
+    _pdf_text_block_with_geometry,
+    _translation_coverage_status,
+    _unrotated_page_width,
+    restore_source_links,
+)
+
+
+def test_text_boxes_widen_only_when_source_text_supports_edge_correction():
+    # Source text geometry justifies title/caption/prose corrections.
+    # Missing or unrelated source blocks must never trigger blind widening.
+    class Box:
+        def __init__(self, xyxy, cls):
+            self.xyxy = list(xyxy)
+            self.cls = cls
+
+    class Result:
+        names = {
+            0: "title",
+            1: "table_caption",
+            2: "figure_caption",
+            3: "plain text",
+            4: "plain text",
+        }
+        boxes = [
+            Box([114.7, 40.0, 485.4, 57.0], 0),
+            Box([108.0, 80.0, 504.0, 102.0], 1),
+            Box([108.0, 120.0, 504.0, 141.2], 2),
+            Box([107.0, 150.0, 505.0, 180.0], 3),
+            Box([200.0, 200.0, 400.0, 220.0], 4),
+        ]
+
+    class Model:
+        stride = 32
+
+        def handle_document(self, pages, doc, config, save_debug):
+            page = type("Page", (), {"page_number": 0})()
+            yield page, Result()
+
+    class DocumentPage:
+        rect = type("Rect", (), {"width": 612.0})()
+        cropbox = type("Rect", (), {"width": 612.0})()
+
+        def get_text(self, kind):
+            assert kind == "blocks"
+            return [
+                (100.9, 40.0, 496.0, 57.0, "A complete title line", 0, 0),
+                (100.0, 80.0, 512.0, 102.0, "Table 1: Relevant samples", 1, 0),
+                (100.0, 120.0, 512.0, 141.2, "Figure 2: Model overview", 2, 0),
+                (
+                    100.0,
+                    150.0,
+                    512.0,
+                    180.0,
+                    "This full-width source paragraph has edge text.",
+                    3,
+                    0,
+                ),
+            ]
+
+    class Document:
+        def __len__(self):
+            return 1
+
+        def __getitem__(self, index):
+            assert index == 0
+            return DocumentPage()
+
+    model = TextBoxLayoutModel(Model())
+    assert model.stride == 32
+    _page, result = next(model.handle_document(["p"], Document(), None, False))
+    assert result.boxes[0].xyxy == [100.9, 40.0, 496.0, 57.0]
+    assert result.boxes[1].xyxy == [100.0, 80.0, 512.0, 102.0]
+    assert result.boxes[2].xyxy == [100.0, 120.0, 512.0, 141.2]
+    assert result.boxes[3].xyxy == [100.0, 150.0, 512.0, 180.0]
+    assert result.boxes[4].xyxy == [200.0, 200.0, 400.0, 220.0]
+
+
+def test_multicolumn_title_box_does_not_expand_into_neighboring_prose():
+    class Box:
+        def __init__(self, xyxy, cls):
+            self.xyxy = list(xyxy)
+            self.cls = cls
+
+    class Result:
+        names = {0: "plain text", 1: "title"}
+        boxes = [
+            Box([52.0, 279.0, 296.0, 292.0], 0),
+            Box([317.0, 279.0, 446.0, 292.0], 1),
+        ]
+
+    class Model:
+        stride = 32
+
+        def handle_document(self, pages, doc, config, save_debug):
+            yield type("Page", (), {"page_number": 0})(), Result()
+
+    class SourcePage:
+        cropbox = type("Rect", (), {"width": 612.0})()
+
+        def get_text(self, kind):
+            assert kind == "blocks"
+            # A body line ends at x=294 while the adjacent-column heading
+            # starts at x=318. Detector boxes and PyMuPDF blocks share the
+            # same top-left point coordinate frame inside this wrapper.
+            return [
+                (53.0, 282.0, 294.0, 291.0, "where the prediction ... the", 0, 0),
+                (318.0, 279.0, 421.0, 291.0, "1 INTRODUCTION", 1, 0),
+            ]
+
+    class Document:
+        def __len__(self):
+            return 1
+
+        def __getitem__(self, index):
+            assert index == 0
+            return SourcePage()
+
+    _page, result = next(TextBoxLayoutModel(Model()).handle_document([], Document(), None, False))
+
+    assert result.boxes[0].xyxy == [52.0, 279.0, 296.0, 292.0]
+    assert result.boxes[1].xyxy == [317.0, 279.0, 446.0, 292.0]
+    assert result.boxes[1].xyxy[0] > 294.0
+
+
+def test_wide_multicolumn_text_box_does_not_expand_without_full_span_source():
+    class Box:
+        def __init__(self, xyxy):
+            self.xyxy = list(xyxy)
+            self.cls = 0
+
+    class Result:
+        names = {0: "plain text"}
+        boxes = [Box([90.0, 100.0, 510.0, 112.0])]
+
+    class Model:
+        stride = 32
+
+        def handle_document(self, pages, doc, config, save_debug):
+            yield type("Page", (), {"page_number": 0})(), Result()
+
+    class SourcePage:
+        cropbox = type("Rect", (), {"width": 600.0})()
+
+        def get_text(self, kind):
+            assert kind == "blocks"
+            # Two adjacent columns cover the wide detector box only in two
+            # separate halves. Neither is evidence that this is one full-width
+            # text block eligible for an edge correction.
+            return [
+                (90.0, 100.0, 300.0, 112.0, "Left-column source text.", 0, 0),
+                (330.0, 100.0, 510.0, 112.0, "Right-column source text.", 1, 0),
+            ]
+
+    class Document:
+        def __len__(self):
+            return 1
+
+        def __getitem__(self, index):
+            assert index == 0
+            return SourcePage()
+
+    _page, result = next(TextBoxLayoutModel(Model()).handle_document([], Document(), None, False))
+
+    assert result.boxes[0].xyxy == [90.0, 100.0, 510.0, 112.0]
+
+
+def test_rotated_page_boxes_use_unrotated_cropbox_width():
+    class Box:
+        def __init__(self, xyxy, cls):
+            self.xyxy = list(xyxy)
+            self.cls = cls
+
+    class Result:
+        names = {0: "title", 1: "plain text"}
+        boxes = [
+            Box([400.0, 100.0, 600.0, 120.0], 0),
+            Box([100.0, 150.0, 500.0, 162.0], 1),
+        ]
+
+    class Model:
+        stride = 32
+
+        def handle_document(self, pages, doc, config, save_debug):
+            yield type("Page", (), {"page_number": 0})(), Result()
+
+    class DocumentPage:
+        rect = type("Rect", (), {"width": 792.0})()
+        cropbox = type("Rect", (), {"width": 612.0})()
+
+        def get_text(self, kind):
+            assert kind == "blocks"
+            return [
+                (390.0, 100.0, 620.0, 120.0, "A wide section heading", 0, 0),
+                (76.0, 150.0, 524.0, 162.0, "Source text at unrotated page edges.", 1, 0),
+            ]
+
+    class Document:
+        def __len__(self):
+            return 1
+
+        def __getitem__(self, index):
+            assert index == 0
+            return DocumentPage()
+
+    _page, result = next(TextBoxLayoutModel(Model()).handle_document([], Document(), None, False))
+
+    assert result.boxes[0].xyxy == [390.0, 100.0, 612.0, 120.0]
+    assert result.boxes[1].xyxy == [76.0, 150.0, 524.0, 162.0]
+
+
+def test_rotated_pymupdf_page_keeps_source_blocks_in_unrotated_frame():
+    document = pymupdf.open()
+    page = document.new_page(width=612, height=792)
+    page.insert_text((460, 162), "Source text near right edge.")
+    page.set_rotation(90)
+    source_block = page.get_text("blocks")[0]
+    rotated_page_width = page.rect.width
+    assert page.rect.width == 792
+    assert page.cropbox.width == 612
+    assert source_block[2] < page.cropbox.width
+    detector_right = source_block[2] + 20
+    assert page.cropbox.width < detector_right < page.rect.width
+
+    class Box:
+        def __init__(self, xyxy):
+            self.xyxy = list(xyxy)
+            self.cls = 0
+
+    class Result:
+        names = {0: "title"}
+
+        def __init__(self):
+            self.boxes = [
+                Box(
+                    [
+                        source_block[0],
+                        source_block[1],
+                        detector_right,
+                        source_block[3],
+                    ]
+                )
+            ]
+
+    class Model:
+        stride = 32
+
+        def handle_document(self, pages, doc, config, save_debug):
+            yield type("Page", (), {"page_number": 0})(), Result()
+
+    class SourceDocument:
+        def __len__(self):
+            return 1
+
+        def __getitem__(self, index):
+            assert index == 0
+            return page
+
+    try:
+        _page, result = next(
+            TextBoxLayoutModel(Model()).handle_document([], SourceDocument(), None, False)
+        )
+    finally:
+        document.close()
+
+    assert result.boxes[0].xyxy[:2] == pytest.approx(source_block[:2])
+    assert result.boxes[0].xyxy[2] == 612
+    assert result.boxes[0].xyxy[2] < rotated_page_width
+
+
+def test_multicolumn_body_boxes_extend_to_source_bounds_without_crossing_columns_or_page():
+    class Box:
+        def __init__(self, xyxy):
+            self.xyxy = list(xyxy)
+            self.cls = 0
+
+    class Result:
+        names = {0: "plain text"}
+
+        def __init__(self):
+            self.boxes = [
+                Box([100.0, 100.0, 296.0, 112.0]),
+                Box([330.0, 100.0, 496.0, 112.0]),
+                Box([100.0, 150.0, 200.0, 162.0]),
+                Box([300.0, 200.0, 600.0, 212.0]),
+            ]
+
+    class Model:
+        stride = 32
+
+        def __init__(self):
+            self.result = Result()
+
+        def handle_document(self, pages, doc, config, save_debug):
+            yield type("Page", (), {"page_number": 0})(), self.result
+
+    class DocumentPage:
+        rect = type("Rect", (), {"width": 600.0})()
+        cropbox = type("Rect", (), {"width": 600.0})()
+
+        def get_text(self, kind):
+            assert kind == "blocks"
+            return [
+                (100.0, 100.0, 300.0, 112.0, "This left-column body sentence continues.", 0, 0),
+                (330.0, 100.0, 500.0, 112.0, "This right-column body sentence continues.", 1, 0),
+                (
+                    100.0,
+                    150.0,
+                    270.0,
+                    162.0,
+                    "A wider source paragraph is not a detector-edge correction.",
+                    2,
+                    0,
+                ),
+                (280.0, 200.0, 600.98, 212.0, "This right-edge body sentence continues.", 3, 0),
+            ]
+
+    class Document:
+        def __len__(self):
+            return 1
+
+        def __getitem__(self, index):
+            assert index == 0
+            return DocumentPage()
+
+    model = Model()
+    _page, result = next(TextBoxLayoutModel(model).handle_document([], Document(), None, False))
+
+    assert result.boxes[0].xyxy == [100.0, 100.0, 300.0, 112.0]
+    assert result.boxes[1].xyxy == [330.0, 100.0, 500.0, 112.0]
+    assert result.boxes[2].xyxy == [100.0, 150.0, 200.0, 162.0]
+    assert result.boxes[3].xyxy == [280.0, 200.0, 600.0, 212.0]
+    assert result.boxes[0].xyxy[2] < result.boxes[1].xyxy[0]
+
+
+def test_text_box_layout_prefers_source_prose_over_an_overlapping_formula_box():
+    class Box:
+        def __init__(self, cls):
+            self.xyxy = [90.0, 90.0, 410.0, 150.0]
+            self.cls = cls
+
+    class Result:
+        names = {0: "isolate_formula", 1: "plain text"}
+
+        def __init__(self):
+            self.boxes = [Box(0), Box(1)]
+
+    class Model:
+        stride = 32
+
+        def __init__(self):
+            self.result = Result()
+
+        def handle_document(self, pages, doc, config, save_debug):
+            page = type("Page", (), {"page_number": 0})()
+            yield page, self.result
+
+    class DocumentPage:
+        rect = type("Rect", (), {"width": 612.0})()
+        cropbox = type("Rect", (), {"width": 612.0})()
+
+        def __init__(self, text):
+            self.text = text
+
+        def get_text(self, kind):
+            if kind == "blocks":
+                return [(110.0, 105.0, 390.0, 130.0, self.text, 0, 0)]
+            assert kind == "words"
+            return [(110.0, 105.0, 390.0, 130.0, self.text, 0, 0, 0)]
+
+    class Document:
+        def __init__(self, text):
+            self.page = DocumentPage(text)
+
+        def __len__(self):
+            return 1
+
+        def __getitem__(self, index):
+            assert index == 0
+            return self.page
+
+    source_sentence = (
+        "• (ii) If gi is non-smooth, ALEXR with the same setting of eta, "
+        "tau, and theta leads to iteration complexity."
+    )
+
+    def assert_prose_owns_only_its_source_region(text):
+        model = Model()
+        next(TextBoxLayoutModel(model).handle_document([], Document(text), None, False))
+        text_boxes = [
+            box for box in model.result.boxes if model.result.names[int(box.cls)] == "plain text"
+        ]
+        formula_boxes = [
+            box
+            for box in model.result.boxes
+            if model.result.names[int(box.cls)] == "isolate_formula"
+        ]
+        assert len(text_boxes) == 1
+        assert text_boxes[0].xyxy == [109.5, 104.5, 390.5, 130.5]
+        assert formula_boxes
+        assert all(
+            TextBoxLayoutModel._overlap_area(box.xyxy, text_boxes[0].xyxy) == 0
+            for box in formula_boxes
+        )
+
+    assert_prose_owns_only_its_source_region(source_sentence)
+
+    mixed_math_sentence = (
+        "• (ii) If gi is non-smooth, ALEXR with the same setting of η, τ, "
+        "and θ = 1 − O(ε) leads to iteration complexity."
+    )
+    assert_prose_owns_only_its_source_region(mixed_math_sentence)
+
+    model = Model()
+    next(TextBoxLayoutModel(model).handle_document([], Document("x = 1"), None, False))
+    assert [model.result.names[int(box.cls)] for box in model.result.boxes] == [
+        "isolate_formula",
+        "plain text",
+    ]
+
+
+def test_source_prose_box_does_not_erase_a_separate_formula_block():
+    class Box:
+        def __init__(self, cls):
+            self.xyxy = [316.38, 427.47, 543.71, 517.63]
+            self.cls = cls
+
+    class Result:
+        names = {0: "isolate_formula", 1: "plain text"}
+
+        def __init__(self):
+            self.boxes = [Box(0), Box(1)]
+
+    class Model:
+        stride = 32
+
+        def __init__(self):
+            self.result = Result()
+
+        def handle_document(self, pages, doc, config, save_debug):
+            yield type("Page", (), {"page_number": 0})(), self.result
+
+    prose = (
+        "• (ii) If gi is non-smooth, ALEXR with the same setting of η, τ, "
+        "and θ = 1 − O(ε) leads to iteration complexity."
+    )
+
+    class DocumentPage:
+        cropbox = type("Rect", (), {"width": 612.0})()
+
+        def get_text(self, kind):
+            if kind == "blocks":
+                return [
+                    (318.9, 480.2, 541.44, 502.18, prose, 45, 0, 0),
+                    (330.0, 440.0, 530.0, 460.0, "argmax(x)", 46, 0, 0),
+                ]
+            assert kind == "words"
+            return [
+                (370.0, 480.0, 420.0, 490.0, "non-smooth,", 45, 0, 0),
+                (490.0, 480.0, 511.0, 490.0, "setting", 45, 0, 1),
+                (463.0, 492.0, 497.0, 502.0, "iteration", 45, 1, 0),
+                (499.0, 492.0, 541.0, 502.0, "complexity", 45, 1, 1),
+                (330.0, 440.0, 390.0, 450.0, "argmax(x)", 46, 0, 0),
+            ]
+
+    class Document:
+        def __len__(self):
+            return 1
+
+        def __getitem__(self, index):
+            assert index == 0
+            return DocumentPage()
+
+    model = Model()
+    next(TextBoxLayoutModel(model).handle_document([], Document(), None, False))
+    formula_boxes = [
+        box for box in model.result.boxes if model.result.names[int(box.cls)] == "isolate_formula"
+    ]
+    text_boxes = [
+        box for box in model.result.boxes if model.result.names[int(box.cls)] == "plain text"
+    ]
+    assert formula_boxes
+    assert len(text_boxes) == 1
+    prose_bounds = [318.9 - 0.5, 480.2 - 0.5, 541.44 + 0.5, 502.18 + 0.5]
+    separate_formula_bounds = [330.0, 440.0, 390.0, 450.0]
+    assert text_boxes[0].xyxy == prose_bounds
+    assert all(
+        TextBoxLayoutModel._overlap_area(box.xyxy, prose_bounds) == 0 for box in formula_boxes
+    )
+    assert any(
+        TextBoxLayoutModel._overlap_area(box.xyxy, separate_formula_bounds) > 0
+        for box in formula_boxes
+    )
+
+
+def test_short_source_prose_words_can_own_text_without_erasing_adjacent_formula():
+    class Box:
+        def __init__(self, label_id, bounds):
+            self.cls = label_id
+            self.xyxy = list(bounds)
+
+    class Result:
+        names = {0: "isolate_formula", 1: "plain text"}
+
+        def __init__(self):
+            self.boxes = [
+                Box(0, (100.0, 100.0, 180.0, 120.0)),
+                Box(1, (99.0, 99.0, 151.0, 121.0)),
+            ]
+
+    class Model:
+        stride = 32
+
+        def __init__(self):
+            self.result = Result()
+
+        def handle_document(self, pages, doc, config, save_debug):
+            yield type("Page", (), {"page_number": 0})(), self.result
+
+    class Rect:
+        width = 612.0
+
+    class DocumentPage:
+        rect = Rect()
+        cropbox = Rect()
+
+        def get_text(self, kind):
+            if kind == "blocks":
+                return [
+                    (100.0, 100.0, 150.0, 120.0, "For all x,", 0, 0),
+                    (150.0, 100.0, 180.0, 120.0, "x ≤ 1", 1, 0),
+                ]
+            assert kind == "words"
+            return [
+                (100.0, 102.0, 118.0, 115.0, "For", 0, 0, 0),
+                (120.0, 102.0, 135.0, 115.0, "all", 0, 1, 0),
+                (140.0, 102.0, 145.0, 115.0, "x", 0, 2, 0),
+                (152.0, 102.0, 158.0, 115.0, "x", 1, 0, 0),
+                (160.0, 102.0, 164.0, 115.0, "≤", 1, 1, 0),
+                (166.0, 102.0, 170.0, 115.0, "1", 1, 2, 0),
+            ]
+
+    class Document:
+        def __len__(self):
+            return 1
+
+        def __getitem__(self, index):
+            assert index == 0
+            return DocumentPage()
+
+    model = Model()
+    next(TextBoxLayoutModel(model).handle_document([], Document(), None, False))
+
+    text_boxes = [
+        box for box in model.result.boxes if model.result.names[int(box.cls)] == "plain text"
+    ]
+    formula_boxes = [
+        box for box in model.result.boxes if model.result.names[int(box.cls)] == "isolate_formula"
+    ]
+    assert len(text_boxes) == 1
+    assert text_boxes[0].xyxy == [99.5, 99.5, 150.5, 120.5]
+    assert formula_boxes
+    assert all(
+        TextBoxLayoutModel._overlap_area(box.xyxy, text_boxes[0].xyxy) == 0 for box in formula_boxes
+    )
+    assert any(
+        TextBoxLayoutModel._overlap_area(box.xyxy, (152.0, 102.0, 170.0, 115.0)) > 0
+        for box in formula_boxes
+    )
+
+
+@pytest.mark.parametrize(
+    "text_bounds",
+    [
+        pytest.param([180.0, 180.0, 280.0, 220.0], id="small-nested"),
+        pytest.param([100.0, 100.0, 420.0, 300.0], id="exactly-eighty-percent"),
+    ],
+)
+def test_nested_prose_bounds_text_and_carves_formula_by_source_block(text_bounds):
+    class Box:
+        def __init__(self, bounds, cls):
+            self.xyxy = list(bounds)
+            self.cls = cls
+
+    class Result:
+        names = {0: "isolate_formula", 1: "plain text"}
+        boxes = [
+            Box([100.0, 100.0, 500.0, 300.0], 0),
+            Box(text_bounds, 1),
+        ]
+
+    class Model:
+        stride = 32
+
+        def handle_document(self, pages, doc, config, save_debug):
+            yield type("Page", (), {"page_number": 0})(), Result()
+
+    class DocumentPage:
+        cropbox = type("Rect", (), {"width": 612.0})()
+
+        def get_text(self, kind):
+            if kind == "blocks":
+                return [
+                    (180.0, 180.0, 280.0, 220.0, "Readable meaning persists.", 0, 0),
+                    (440.0, 120.0, 460.0, 140.0, "argmax(x) = y", 1, 0),
+                ]
+            assert kind == "words"
+            return [
+                (185.0, 190.0, 220.0, 200.0, "Readable", 0, 0, 0),
+                (225.0, 190.0, 255.0, 200.0, "meaning", 0, 0, 1),
+                (258.0, 190.0, 275.0, 200.0, "persists.", 0, 0, 2),
+                (440.0, 120.0, 450.0, 130.0, "argmax(x)", 1, 0, 0),
+                (452.0, 120.0, 455.0, 130.0, "=", 1, 0, 1),
+                (457.0, 120.0, 460.0, 130.0, "y", 1, 0, 2),
+            ]
+
+    class Document:
+        def __len__(self):
+            return 1
+
+        def __getitem__(self, index):
+            assert index == 0
+            return DocumentPage()
+
+    result = next(TextBoxLayoutModel(Model()).handle_document([], Document(), None, False))[1]
+    formula_boxes = [box for box in result.boxes if result.names[int(box.cls)] == "isolate_formula"]
+    text_boxes = [box for box in result.boxes if result.names[int(box.cls)] == "plain text"]
+    assert text_boxes == [result.boxes[-1]]
+    prose_bounds = [179.5, 179.5, 280.5, 220.5]
+    assert text_boxes[0].xyxy == prose_bounds
+    assert formula_boxes
+    assert all(
+        TextBoxLayoutModel._overlap_area(box.xyxy, prose_bounds) == 0 for box in formula_boxes
+    )
+    assert any(
+        TextBoxLayoutModel._overlap_area(box.xyxy, [440.0, 120.0, 460.0, 140.0]) > 0
+        for box in formula_boxes
+    )
+
+
+def test_inline_formula_inside_oversized_prose_detection_uses_prose_region():
+    document = pymupdf.open()
+    source_page = document.new_page(width=612.0, height=792.0)
+    source_page.insert_text(
+        (80.0, 200.0),
+        "We evaluate log(x) for each parameter.",
+        fontsize=12.0,
+        render_mode=3,  # Simulate an OCR text layer over a scanned page.
+    )
+    block = next(
+        block for block in source_page.get_text("blocks") if "We evaluate log(x)" in block[4]
+    )
+    function = next(word for word in source_page.get_text("words") if word[4] == "log(x)")
+
+    class Box:
+        def __init__(self, bounds, cls):
+            self.xyxy = list(bounds)
+            self.cls = cls
+
+    class Result:
+        names = {0: "isolate_formula", 1: "plain text"}
+
+        def __init__(self):
+            # Both detector classes cover the complete prose sentence.
+            self.boxes = [Box(block[:4], 0), Box(block[:4], 1)]
+
+    class Model:
+        stride = 32
+
+        def handle_document(self, pages, doc, config, save_debug):
+            yield type("Page", (), {"page_number": 0})(), Result()
+
+    class Document:
+        def __len__(self):
+            return 1
+
+        def __getitem__(self, index):
+            assert index == 0
+            return source_page
+
+    try:
+        _page, result = next(
+            TextBoxLayoutModel(Model()).handle_document([], Document(), None, False)
+        )
+    finally:
+        document.close()
+
+    formulas = [box for box in result.boxes if result.names[int(box.cls)] == "isolate_formula"]
+    prose = [box for box in result.boxes if result.names[int(box.cls)] == "plain text"]
+    assert formulas == []
+    assert len(prose) == 1
+    assert prose[0].xyxy == [
+        float(block[0]) - 0.5,
+        float(block[1]) - 0.5,
+        float(block[2]) + 0.5,
+        float(block[3]) + 0.5,
+    ]
+    # The inline expression stays in its source-backed prose paragraph rather
+    # than being separately overlaid by an intersecting formula detector.
+    assert TextBoxLayoutModel._overlap_area(prose[0].xyxy, function[:4]) >= (
+        (function[2] - function[0]) * (function[3] - function[1])
+    )
+
+
+def test_partial_source_word_overlap_is_not_enough_to_carve_formula_box():
+    document = pymupdf.open()
+    source_page = document.new_page(width=612.0, height=792.0)
+    source_page.insert_text(
+        (80.0, 200.0),
+        "This prose sentence includes log(x) and more context.",
+        fontsize=12.0,
+    )
+    block = next(
+        block
+        for block in source_page.get_text("blocks")
+        if "This prose sentence includes" in block[4]
+    )
+    first_word = next(word for word in source_page.get_text("words") if word[4] == "This")
+    formula_bounds = [float(value) for value in block[:4]]
+    text_bounds = [
+        float(first_word[0]),
+        float(first_word[1]),
+        float(first_word[0]) + (float(first_word[2]) - float(first_word[0])) * 0.25,
+        float(first_word[3]),
+    ]
+
+    class Box:
+        def __init__(self, bounds, cls):
+            self.xyxy = list(bounds)
+            self.cls = cls
+
+    class Result:
+        names = {0: "isolate_formula", 1: "plain text"}
+
+        def __init__(self):
+            self.boxes = [Box(formula_bounds, 0), Box(text_bounds, 1)]
+
+    class Model:
+        stride = 32
+
+        def handle_document(self, pages, doc, config, save_debug):
+            yield type("Page", (), {"page_number": 0})(), Result()
+
+    class Document:
+        def __len__(self):
+            return 1
+
+        def __getitem__(self, index):
+            assert index == 0
+            return source_page
+
+    try:
+        _page, result = next(
+            TextBoxLayoutModel(Model()).handle_document([], Document(), None, False)
+        )
+    finally:
+        document.close()
+
+    formulas = [box for box in result.boxes if result.names[int(box.cls)] == "isolate_formula"]
+    prose = [box for box in result.boxes if result.names[int(box.cls)] == "plain text"]
+    assert len(formulas) == len(prose) == 1
+    assert formulas[0].xyxy == formula_bounds
+    assert prose[0].xyxy == text_bounds
+
+
+def test_image_only_page_without_ocr_words_keeps_detector_boxes_unchanged():
+    document = pymupdf.open()
+    source_page = document.new_page(width=612.0, height=792.0)
+    image = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 612, 792), False)
+    image.clear_with(255)
+    source_page.insert_image(source_page.rect, pixmap=image)
+    formula_bounds = [100.0, 100.0, 500.0, 300.0]
+    text_bounds = [180.0, 180.0, 280.0, 220.0]
+
+    class Box:
+        def __init__(self, bounds, cls):
+            self.xyxy = list(bounds)
+            self.cls = cls
+
+    class Result:
+        names = {0: "isolate_formula", 1: "plain text"}
+
+        def __init__(self):
+            self.boxes = [Box(formula_bounds, 0), Box(text_bounds, 1)]
+
+    class Model:
+        stride = 32
+
+        def handle_document(self, pages, doc, config, save_debug):
+            yield type("Page", (), {"page_number": 0})(), Result()
+
+    class Document:
+        def __len__(self):
+            return 1
+
+        def __getitem__(self, index):
+            assert index == 0
+            return source_page
+
+    try:
+        assert source_page.get_text("words") == []
+        _page, result = next(
+            TextBoxLayoutModel(Model()).handle_document([], Document(), None, False)
+        )
+    finally:
+        document.close()
+
+    assert [box.xyxy for box in result.boxes] == [formula_bounds, text_bounds]
+    assert [result.names[int(box.cls)] for box in result.boxes] == [
+        "isolate_formula",
+        "plain text",
+    ]
+
+
+def test_source_prose_elsewhere_in_oversized_text_box_does_not_remove_formula():
+    class Box:
+        def __init__(self, xyxy, cls):
+            self.xyxy = list(xyxy)
+            self.cls = cls
+
+    class Result:
+        names = {0: "isolate_formula", 1: "plain text"}
+
+        def __init__(self):
+            self.boxes = [
+                Box([100.0, 100.0, 140.0, 120.0], 0),
+                Box([80.0, 80.0, 300.0, 150.0], 1),
+            ]
+
+    class Model:
+        stride = 32
+
+        def handle_document(self, pages, doc, config, save_debug):
+            yield type("Page", (), {"page_number": 0})(), Result()
+
+    class DocumentPage:
+        cropbox = type("Rect", (), {"width": 612.0})()
+
+        def get_text(self, kind):
+            if kind == "blocks":
+                # The broad block rectangle covers the formula, but its only
+                # word geometry is elsewhere inside the text detector box.
+                return [(80.0, 80.0, 300.0, 150.0, "A separate prose sentence.", 0, 0)]
+            assert kind == "words"
+            return [(200.0, 110.0, 290.0, 125.0, "separate", 0, 0, 0)]
+
+    class Document:
+        def __len__(self):
+            return 1
+
+        def __getitem__(self, index):
+            assert index == 0
+            return DocumentPage()
+
+    _page, result = next(TextBoxLayoutModel(Model()).handle_document([], Document(), None, False))
+
+    assert [result.names[int(box.cls)] for box in result.boxes] == [
+        "isolate_formula",
+        "plain text",
+    ]
+
+
+def test_formula_carving_keeps_other_translatable_blocks_in_a_broad_text_detection():
+    class Box:
+        def __init__(self, xyxy, cls):
+            self.xyxy = list(xyxy)
+            self.cls = cls
+
+    class Result:
+        names = {0: "isolate_formula", 1: "plain text"}
+
+        def __init__(self):
+            self.boxes = [
+                Box([130.0, 100.0, 180.0, 120.0], 0),
+                Box([80.0, 80.0, 300.0, 150.0], 1),
+            ]
+
+    class Model:
+        stride = 32
+
+        def handle_document(self, pages, doc, config, save_debug):
+            yield type("Page", (), {"page_number": 0})(), Result()
+
+    class DocumentPage:
+        cropbox = type("Rect", (), {"width": 612.0})()
+
+        def get_text(self, kind):
+            if kind == "blocks":
+                return [
+                    (80.0, 80.0, 150.0, 150.0, "The theorem statement gives x.", 0, 0),
+                    (200.0, 80.0, 300.0, 150.0, "A second prose passage.", 1, 0),
+                ]
+            assert kind == "words"
+            return [
+                (135.0, 105.0, 145.0, 115.0, "states", 0, 0, 0),
+                (210.0, 105.0, 230.0, 115.0, "second", 1, 0, 0),
+            ]
+
+    class Document:
+        def __len__(self):
+            return 1
+
+        def __getitem__(self, index):
+            assert index == 0
+            return DocumentPage()
+
+    _page, result = next(TextBoxLayoutModel(Model()).handle_document([], Document(), None, False))
+    text_boxes = [box for box in result.boxes if result.names[int(box.cls)] == "plain text"]
+    formula_boxes = [box for box in result.boxes if result.names[int(box.cls)] == "isolate_formula"]
+    expected_prose_regions = {
+        (79.5, 79.5, 150.5, 150.5),
+        (199.5, 79.5, 300.5, 150.5),
+    }
+
+    assert {tuple(box.xyxy) for box in text_boxes} == expected_prose_regions
+    assert formula_boxes
+    assert all(
+        TextBoxLayoutModel._overlap_area(box.xyxy, (79.5, 79.5, 150.5, 150.5)) == 0
+        for box in formula_boxes
+    )
+
+
+def test_formula_suppression_requires_source_words_under_both_detector_boxes():
+    class Box:
+        def __init__(self, xyxy, cls):
+            self.xyxy = list(xyxy)
+            self.cls = cls
+
+    class Result:
+        names = {0: "isolate_formula", 1: "plain text"}
+
+        def __init__(self):
+            self.boxes = [
+                Box([100.0, 100.0, 140.0, 120.0], 0),
+                Box([80.0, 80.0, 300.0, 150.0], 1),
+                Box([350.0, 100.0, 450.0, 150.0], 0),
+                Box([380.0, 105.0, 420.0, 130.0], 1),
+            ]
+
+    class Model:
+        stride = 32
+
+        def handle_document(self, pages, doc, config, save_debug):
+            yield type("Page", (), {"page_number": 0})(), Result()
+
+    class DocumentPage:
+        cropbox = type("Rect", (), {"width": 612.0})()
+
+        def get_text(self, kind):
+            if kind == "blocks":
+                return [
+                    (80.0, 80.0, 300.0, 150.0, "A prose block surrounding another region.", 0, 0),
+                    (
+                        350.0,
+                        100.0,
+                        450.0,
+                        150.0,
+                        "Text elsewhere inside a large formula box.",
+                        1,
+                        0,
+                    ),
+                ]
+            assert kind == "words"
+            # First block text is away from its formula. The second has a
+            # word under the formula, but outside the detector's prose box.
+            return [
+                (200.0, 110.0, 290.0, 125.0, "surrounding", 0, 0, 0),
+                (430.0, 110.0, 445.0, 120.0, "elsewhere", 1, 0, 0),
+            ]
+
+    class Document:
+        def __len__(self):
+            return 1
+
+        def __getitem__(self, index):
+            assert index == 0
+            return DocumentPage()
+
+    _page, result = next(TextBoxLayoutModel(Model()).handle_document([], Document(), None, False))
+
+    assert [result.names[int(box.cls)] for box in result.boxes] == [
+        "isolate_formula",
+        "plain text",
+        "isolate_formula",
+        "plain text",
+    ]
+
+
+def test_formula_suppression_uses_real_pymupdf_word_geometry():
+    document = pymupdf.open()
+    source_page = document.new_page(width=612.0, height=792.0)
+    source_page.insert_text(
+        (80.0, 110.0),
+        "Readable prose continues as ordinary language.",
+        fontsize=12.0,
+    )
+    source_page.insert_text(
+        (80.0, 160.0),
+        "Let x be the parameter in this expression.",
+        fontsize=12.0,
+    )
+    words = source_page.get_text("words")
+    readable_word = next(word for word in words if word[4] == "Readable")
+    first_block = next(
+        block for block in source_page.get_text("blocks") if "Readable prose" in block[4]
+    )
+    second_block = next(
+        block for block in source_page.get_text("blocks") if "Let x be the parameter" in block[4]
+    )
+    line_words = sorted(
+        (word for word in words if word[5] == readable_word[5] and word[6] == readable_word[6]),
+        key=lambda word: word[7],
+    )
+    gap_pair = max(
+        zip(line_words[:-1], line_words[1:], strict=True),
+        key=lambda pair: float(pair[1][0]) - float(pair[0][2]),
+    )
+    gap_width = float(gap_pair[1][0]) - float(gap_pair[0][2])
+    assert gap_width > 2.0
+    gap_middle = (float(gap_pair[0][2]) + float(gap_pair[1][0])) / 2
+    gap_formula_box = [
+        gap_middle - 1.0,
+        float(readable_word[1]),
+        gap_middle + 1.0,
+        float(readable_word[3]),
+    ]
+    variable_word = next(word for word in words if word[4] == "x")
+    # The first detector pair overlaps an actual prose word and should
+    # suppress a duplicate formula label. The gap formula lies inside the
+    # real text block's bounds, but no word occupies the gap. The final
+    # variable is part of a source-backed prose paragraph and belongs to that
+    # text region rather than an overlapping formula detector.
+    word_box = [
+        float(readable_word[0]) - 0.5,
+        float(readable_word[1]) - 0.5,
+        float(readable_word[2]) + 0.5,
+        float(readable_word[3]) + 0.5,
+    ]
+
+    class Box:
+        def __init__(self, xyxy, cls):
+            self.xyxy = list(xyxy)
+            self.cls = cls
+
+    class Result:
+        names = {0: "isolate_formula", 1: "plain text"}
+
+        def __init__(self):
+            self.boxes = [
+                Box(word_box, 0),
+                Box(word_box, 1),
+                Box(gap_formula_box, 0),
+                Box(first_block[:4], 1),
+                Box(
+                    [
+                        float(variable_word[0]) - 0.5,
+                        float(variable_word[1]) - 0.5,
+                        float(variable_word[2]) + 0.5,
+                        float(variable_word[3]) + 0.5,
+                    ],
+                    0,
+                ),
+                Box(second_block[:4], 1),
+            ]
+
+    class Model:
+        stride = 32
+
+        def handle_document(self, pages, doc, config, save_debug):
+            yield type("Page", (), {"page_number": 0})(), Result()
+
+    class Document:
+        def __len__(self):
+            return len(document)
+
+        def __getitem__(self, index):
+            return document[index]
+
+    try:
+        _page, result = next(
+            TextBoxLayoutModel(Model()).handle_document([], Document(), None, False)
+        )
+    finally:
+        document.close()
+
+    assert [result.names[int(box.cls)] for box in result.boxes] == [
+        "plain text",
+        "isolate_formula",
+        "plain text",
+        "plain text",
+    ]
+
+
+def test_inline_math_inside_source_prose_stays_in_text_regions():
+    document = pymupdf.open()
+    source_page = document.new_page(width=612.0, height=792.0)
+    font_candidates = [
+        os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts", "cambria.ttc"),
+        os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts", "arial.ttf"),
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/truetype/liberation2/LiberationSans-Regular.ttf",
+    ]
+    math_font = next(
+        (
+            path
+            for path in font_candidates
+            if os.path.isfile(path)
+            and all(
+                pymupdf.Font(fontfile=path).has_glyph(codepoint)
+                for codepoint in (0x2212, 0x2264, 0x2260, 0x2297, 0x2081, 0x00B2)
+            )
+        ),
+        None,
+    )
+    if not math_font:
+        pytest.skip(
+            "A system font containing the required Unicode math glyphs is required "
+            "for this PDF geometry case."
+        )
+    source_page.insert_text(
+        (80.0, 200.0),
+        "We compute log p(y|x) before comparison.",
+        fontsize=12.0,
+    )
+    source_page.insert_text(
+        (80.0, 240.0),
+        "We compare log x − y with baseline.",
+        fontsize=12.0,
+        fontname="MinusFont",
+        fontfile=math_font,
+    )
+    source_page.insert_text(
+        (80.0, 280.0),
+        "We compare log x ≤ y with baseline.",
+        fontsize=12.0,
+        fontname="MinusFont",
+        fontfile=math_font,
+    )
+    source_page.insert_text(
+        (80.0, 320.0),
+        "We compare log x ≠ y with baseline.",
+        fontsize=12.0,
+        fontname="MinusFont",
+        fontfile=math_font,
+    )
+    source_page.insert_text(
+        (80.0, 360.0),
+        "I earned an A+ grade on the test.",
+        fontsize=12.0,
+    )
+    source_page.insert_text(
+        (80.0, 400.0),
+        "We compare log x ≤ −y with baseline.",
+        fontsize=12.0,
+        fontname="MinusFont",
+        fontfile=math_font,
+    )
+    source_page.insert_text(
+        (80.0, 440.0),
+        "We compare log x ⊗ (y) with baseline.",
+        fontsize=12.0,
+        fontname="MathFont",
+        fontfile=math_font,
+    )
+    source_page.insert_text(
+        (80.0, 480.0),
+        "We compare log (x) ⊗ y with baseline.",
+        fontsize=12.0,
+        fontname="MathFont",
+        fontfile=math_font,
+    )
+    source_page.insert_text(
+        (80.0, 520.0),
+        f"We compare log x{chr(0x2081)} {chr(0x2297)} y with baseline.",
+        fontsize=12.0,
+        fontname="MathFont",
+        fontfile=math_font,
+    )
+    source_page.insert_text(
+        (80.0, 560.0),
+        f"We compare log x1 {chr(0x2297)} y with baseline.",
+        fontsize=12.0,
+        fontname="MathFont",
+        fontfile=math_font,
+    )
+    source_page.insert_text(
+        (80.0, 600.0),
+        f"We compare log x{chr(0x00B2)} {chr(0x2297)} y with baseline.",
+        fontsize=12.0,
+        fontname="MathFont",
+        fontfile=math_font,
+    )
+    source_page.insert_text(
+        (80.0, 640.0),
+        f"A {chr(0x2212)}3 {chr(0x00B0)}C change was observed.",
+        fontsize=12.0,
+        fontname="MathFont",
+        fontfile=math_font,
+    )
+    source_page.insert_text(
+        (80.0, 680.0),
+        f"The temperature was {chr(0x2212)}3 {chr(0x00B0)}C, and it changes seasonally.",
+        fontsize=12.0,
+        fontname="MathFont",
+        fontfile=math_font,
+    )
+    source_page.insert_text(
+        (80.0, 720.0),
+        f"We compare log x{chr(0x2212)}y with baseline.",
+        fontsize=12.0,
+        fontname="MinusFont",
+        fontfile=math_font,
+    )
+    words = source_page.get_text("words")
+    blocks = source_page.get_text("blocks")
+    expression_block = next(block for block in blocks if "We compute log" in block[4])
+    minus_block = next(
+        block for block in blocks if "We compare log" in block[4].replace("\u00a0", " ")
+    )
+    inequality_block = next(block for block in blocks if "≤" in block[4])
+    not_equal_block = next(block for block in blocks if "≠" in block[4])
+    grade_block = next(block for block in blocks if "A+ grade" in block[4])
+    signed_inequality_block = next(block for block in blocks if "−y" in block[4])
+    grouped_operator_block = next(block for block in blocks if "⊗" in block[4])
+    grouped_left_operator_block = next(
+        block for block in blocks if "(x) ⊗ y" in block[4].replace("\u00a0", " ")
+    )
+    subscript_operator_block = next(
+        block
+        for block in blocks
+        if f"x{chr(0x2081)} {chr(0x2297)} y" in block[4].replace("\u00a0", " ")
+    )
+    ascii_index_operator_block = next(
+        block for block in blocks if f"x1 {chr(0x2297)} y" in block[4].replace("\u00a0", " ")
+    )
+    superscript_operator_block = next(
+        block
+        for block in blocks
+        if f"x{chr(0x00B2)} {chr(0x2297)} y" in block[4].replace("\u00a0", " ")
+    )
+    article_negative_block = next(
+        block for block in blocks if f"A {chr(0x2212)}3" in block[4].replace("\u00a0", " ")
+    )
+    prose_negative_block = next(
+        block for block in blocks if "temperature was" in block[4].replace("\u00a0", " ")
+    )
+    compact_minus_block = next(
+        block for block in blocks if f"x{chr(0x2212)}y" in block[4].replace("\u00a0", " ")
+    )
+    expression_words = [word for word in words if word[5] == expression_block[5]]
+    minus_words = [word for word in words if word[5] == minus_block[5]]
+    operator = next(word for word in expression_words if word[4] == "log")
+    expression = next(word for word in expression_words if word[4] == "p(y|x)")
+    minus_operator = next(word for word in minus_words if word[4] == "log")
+    minus_expression_words = [word for word in minus_words if word[4] in {"x", "−", "y"}]
+    assert [word[4] for word in minus_expression_words] == ["x", "−", "y"]
+    inequality_words = [word for word in words if word[5] == inequality_block[5]]
+    inequality_operator = next(word for word in inequality_words if word[4] == "log")
+    inequality_expression_words = [word for word in inequality_words if word[4] in {"x", "≤", "y"}]
+    assert [word[4] for word in inequality_expression_words] == ["x", "≤", "y"]
+    not_equal_words = [word for word in words if word[5] == not_equal_block[5]]
+    not_equal_operator = next(word for word in not_equal_words if word[4] == "log")
+    not_equal_expression_words = [word for word in not_equal_words if word[4] in {"x", "≠", "y"}]
+    assert [word[4] for word in not_equal_expression_words] == ["x", "≠", "y"]
+    grade_words = [word for word in words if word[5] == grade_block[5]]
+    grade_start = next(word for word in grade_words if word[4] == "A+")
+    grade_end = next(word for word in grade_words if word[4] == "grade")
+    signed_inequality_words = [word for word in words if word[5] == signed_inequality_block[5]]
+    signed_inequality_operator = next(word for word in signed_inequality_words if word[4] == "log")
+    signed_inequality_expression = [
+        word for word in signed_inequality_words if word[4] in {"x", "≤", "−y"}
+    ]
+    assert [word[4] for word in signed_inequality_expression] == ["x", "≤", "−y"]
+    grouped_operator_words = [word for word in words if word[5] == grouped_operator_block[5]]
+    grouped_operator = next(word for word in grouped_operator_words if word[4] == "log")
+    grouped_expression = [word for word in grouped_operator_words if word[4] in {"x", "⊗", "(y)"}]
+    assert [word[4] for word in grouped_expression] == ["x", "⊗", "(y)"]
+    grouped_left_words = [word for word in words if word[5] == grouped_left_operator_block[5]]
+    grouped_left_operator = next(word for word in grouped_left_words if word[4] == "log")
+    grouped_left_expression = [word for word in grouped_left_words if word[4] in {"(x)", "⊗", "y"}]
+    assert [word[4] for word in grouped_left_expression] == ["(x)", "⊗", "y"]
+    subscript_words = [word for word in words if word[5] == subscript_operator_block[5]]
+    subscript_operator = next(word for word in subscript_words if word[4] == "log")
+    subscript_expression = [
+        word for word in subscript_words if word[4] in {f"x{chr(0x2081)}", "⊗", "y"}
+    ]
+    assert [word[4] for word in subscript_expression] == [f"x{chr(0x2081)}", "⊗", "y"]
+    ascii_index_words = [word for word in words if word[5] == ascii_index_operator_block[5]]
+    ascii_index_operator = next(word for word in ascii_index_words if word[4] == "log")
+    ascii_index_expression = [word for word in ascii_index_words if word[4] in {"x1", "⊗", "y"}]
+    assert [word[4] for word in ascii_index_expression] == ["x1", "⊗", "y"]
+    superscript_words = [word for word in words if word[5] == superscript_operator_block[5]]
+    superscript_operator = next(word for word in superscript_words if word[4] == "log")
+    superscript_expression = [
+        word for word in superscript_words if word[4] in {f"x{chr(0x00B2)}", "⊗", "y"}
+    ]
+    assert [word[4] for word in superscript_expression] == [f"x{chr(0x00B2)}", "⊗", "y"]
+    article_negative_words = [word for word in words if word[5] == article_negative_block[5]]
+    article_word = next(word for word in article_negative_words if word[4] == "A")
+    article_negative_value = next(
+        word for word in article_negative_words if word[4].startswith(chr(0x2212))
+    )
+    prose_negative_words = [word for word in words if word[5] == prose_negative_block[5]]
+    prose_negative_left = next(word for word in prose_negative_words if word[4] == "was")
+    prose_negative_value = next(
+        word for word in prose_negative_words if word[4].startswith(chr(0x2212))
+    )
+    compact_minus_words = [word for word in words if word[5] == compact_minus_block[5]]
+    compact_minus_operator = next(word for word in compact_minus_words if word[4] == "log")
+    compact_minus_expression = next(
+        word for word in compact_minus_words if word[4] == f"x{chr(0x2212)}y"
+    )
+    formula_boxes = [
+        [
+            float(operator[0]),
+            float(operator[1]),
+            float(expression[2]),
+            float(expression[3]),
+        ],
+        [
+            float(minus_operator[0]),
+            float(minus_operator[1]),
+            float(minus_expression_words[-1][2]),
+            float(minus_expression_words[-1][3]),
+        ],
+        [
+            float(inequality_operator[0]),
+            float(inequality_operator[1]),
+            float(inequality_expression_words[-1][2]),
+            float(inequality_expression_words[-1][3]),
+        ],
+        [
+            float(not_equal_operator[0]),
+            float(not_equal_operator[1]),
+            float(not_equal_expression_words[-1][2]),
+            float(not_equal_expression_words[-1][3]),
+        ],
+        [
+            float(grade_start[0]),
+            float(grade_start[1]),
+            float(grade_end[2]),
+            float(grade_end[3]),
+        ],
+        [
+            float(signed_inequality_operator[0]),
+            float(signed_inequality_operator[1]),
+            float(signed_inequality_expression[-1][2]),
+            float(signed_inequality_expression[-1][3]),
+        ],
+        [
+            float(grouped_operator[0]),
+            float(grouped_operator[1]),
+            float(grouped_expression[-1][2]),
+            float(grouped_expression[-1][3]),
+        ],
+        [
+            float(grouped_left_operator[0]),
+            float(grouped_left_operator[1]),
+            float(grouped_left_expression[-1][2]),
+            float(grouped_left_expression[-1][3]),
+        ],
+        [
+            float(subscript_operator[0]),
+            float(subscript_operator[1]),
+            float(subscript_expression[-1][2]),
+            float(subscript_expression[-1][3]),
+        ],
+        [
+            float(ascii_index_operator[0]),
+            float(ascii_index_operator[1]),
+            float(ascii_index_expression[-1][2]),
+            float(ascii_index_expression[-1][3]),
+        ],
+        [
+            float(superscript_operator[0]),
+            float(superscript_operator[1]),
+            float(superscript_expression[-1][2]),
+            float(superscript_expression[-1][3]),
+        ],
+        [
+            float(article_word[0]),
+            float(article_word[1]),
+            float(article_negative_value[2]),
+            float(article_negative_value[3]),
+        ],
+        [
+            float(prose_negative_left[0]),
+            float(prose_negative_left[1]),
+            float(prose_negative_value[2]),
+            float(prose_negative_value[3]),
+        ],
+        [
+            float(compact_minus_operator[0]),
+            float(compact_minus_operator[1]),
+            float(compact_minus_expression[2]),
+            float(compact_minus_expression[3]),
+        ],
+    ]
+
+    class Box:
+        def __init__(self, bounds, cls):
+            self.xyxy = list(bounds)
+            self.cls = cls
+
+    class Result:
+        names = {0: "isolate_formula", 1: "plain text"}
+
+        def __init__(self):
+            self.boxes = [
+                Box(formula_boxes[0], 0),
+                Box(expression_block[:4], 1),
+                Box(formula_boxes[1], 0),
+                Box(minus_block[:4], 1),
+                Box(formula_boxes[2], 0),
+                Box(inequality_block[:4], 1),
+                Box(formula_boxes[3], 0),
+                Box(not_equal_block[:4], 1),
+                Box(formula_boxes[4], 0),
+                Box(grade_block[:4], 1),
+                Box(formula_boxes[5], 0),
+                Box(signed_inequality_block[:4], 1),
+                Box(formula_boxes[6], 0),
+                Box(grouped_operator_block[:4], 1),
+                Box(formula_boxes[7], 0),
+                Box(grouped_left_operator_block[:4], 1),
+                Box(formula_boxes[8], 0),
+                Box(subscript_operator_block[:4], 1),
+                Box(formula_boxes[9], 0),
+                Box(ascii_index_operator_block[:4], 1),
+                Box(formula_boxes[10], 0),
+                Box(superscript_operator_block[:4], 1),
+                Box(formula_boxes[11], 0),
+                Box(article_negative_block[:4], 1),
+                Box(formula_boxes[12], 0),
+                Box(prose_negative_block[:4], 1),
+                Box(formula_boxes[13], 0),
+                Box(compact_minus_block[:4], 1),
+            ]
+
+    class Model:
+        stride = 32
+
+        def handle_document(self, pages, doc, config, save_debug):
+            yield type("Page", (), {"page_number": 0})(), Result()
+
+    class Document:
+        def __len__(self):
+            return 1
+
+        def __getitem__(self, index):
+            assert index == 0
+            return source_page
+
+    try:
+        _page, result = next(
+            TextBoxLayoutModel(Model()).handle_document([], Document(), None, False)
+        )
+    finally:
+        document.close()
+
+    assert len(result.boxes) == 14
+    assert all(result.names[int(box.cls)] == "plain text" for box in result.boxes)
+
+
+def test_parenthetical_plural_does_not_count_as_formula_syntax():
+    document = pymupdf.open()
+    source_page = document.new_page(width=612.0, height=792.0)
+    source_page.insert_text(
+        (80.0, 200.0),
+        "The method(s) in this section use the same settings.",
+        fontsize=12.0,
+    )
+    source_page.insert_text(
+        (80.0, 240.0),
+        "We verify the address(es) for each case.",
+        fontsize=12.0,
+    )
+    source_page.insert_text(
+        (80.0, 280.0),
+        "We group the category(ies) by topic.",
+        fontsize=12.0,
+    )
+    words = source_page.get_text("words")
+    method_block = next(
+        block for block in source_page.get_text("blocks") if "The method(s)" in block[4]
+    )
+    address_block = next(
+        block for block in source_page.get_text("blocks") if "address(es)" in block[4]
+    )
+    category_block = next(
+        block for block in source_page.get_text("blocks") if "category(ies)" in block[4]
+    )
+    method = next(word for word in words if word[4] == "method(s)")
+    address = next(word for word in words if word[4] == "address(es)")
+    category = next(word for word in words if word[4] == "category(ies)")
+    formula_boxes = [
+        [float(method[0]), float(method[1]), float(method[2]), float(method[3])],
+        [float(address[0]), float(address[1]), float(address[2]), float(address[3])],
+        [float(category[0]), float(category[1]), float(category[2]), float(category[3])],
+    ]
+
+    class Box:
+        def __init__(self, bounds, cls):
+            self.xyxy = list(bounds)
+            self.cls = cls
+
+    class Result:
+        names = {0: "isolate_formula", 1: "plain text"}
+
+        def __init__(self):
+            self.boxes = [
+                Box(formula_boxes[0], 0),
+                Box(method_block[:4], 1),
+                Box(formula_boxes[1], 0),
+                Box(address_block[:4], 1),
+                Box(formula_boxes[2], 0),
+                Box(category_block[:4], 1),
+            ]
+
+    class Model:
+        stride = 32
+
+        def handle_document(self, pages, doc, config, save_debug):
+            yield type("Page", (), {"page_number": 0})(), Result()
+
+    class Document:
+        def __len__(self):
+            return 1
+
+        def __getitem__(self, index):
+            assert index == 0
+            return source_page
+
+    try:
+        _page, result = next(
+            TextBoxLayoutModel(Model()).handle_document([], Document(), None, False)
+        )
+    finally:
+        document.close()
+
+    assert [result.names[int(box.cls)] for box in result.boxes] == [
+        "plain text",
+        "plain text",
+        "plain text",
+    ]
+
+
+def test_inline_function_call_is_not_overlaid_on_its_source_prose():
+    document = pymupdf.open()
+    source_page = document.new_page(width=612.0, height=792.0)
+    source_page.insert_text(
+        (80.0, 200.0),
+        "We evaluate log(x) for each parameter.",
+        fontsize=12.0,
+    )
+    words = source_page.get_text("words")
+    block = next(
+        block for block in source_page.get_text("blocks") if "We evaluate log(x)" in block[4]
+    )
+    function = next(word for word in words if word[4] == "log(x)")
+    formula_box = [
+        float(function[0]),
+        float(function[1]),
+        float(function[2]),
+        float(function[3]),
+    ]
+
+    class Box:
+        def __init__(self, bounds, cls):
+            self.xyxy = list(bounds)
+            self.cls = cls
+
+    class Result:
+        names = {0: "isolate_formula", 1: "plain text"}
+
+        def __init__(self):
+            self.boxes = [Box(formula_box, 0), Box(block[:4], 1)]
+
+    class Model:
+        stride = 32
+
+        def handle_document(self, pages, doc, config, save_debug):
+            yield type("Page", (), {"page_number": 0})(), Result()
+
+    class Document:
+        def __len__(self):
+            return 1
+
+        def __getitem__(self, index):
+            assert index == 0
+            return source_page
+
+    try:
+        _page, result = next(
+            TextBoxLayoutModel(Model()).handle_document([], Document(), None, False)
+        )
+    finally:
+        document.close()
+
+    assert [result.names[int(box.cls)] for box in result.boxes] == ["plain text"]
+
+
+def test_multicolumn_widening_prunes_a_new_formula_overlap():
+    class Box:
+        def __init__(self, xyxy, cls):
+            self.xyxy = list(xyxy)
+            self.cls = cls
+
+    class Result:
+        names = {0: "isolate_formula", 1: "plain text"}
+
+        def __init__(self):
+            self.boxes = [
+                Box([80.0, 100.0, 100.0, 112.0], 0),
+                Box([100.0, 100.0, 296.0, 112.0], 1),
+            ]
+
+    class Model:
+        stride = 32
+
+        def __init__(self):
+            self.result = Result()
+
+        def handle_document(self, pages, doc, config, save_debug):
+            yield type("Page", (), {"page_number": 0})(), self.result
+
+    class DocumentPage:
+        rect = type("Rect", (), {"width": 612.0})()
+        cropbox = type("Rect", (), {"width": 612.0})()
+
+        def get_text(self, kind):
+            if kind == "blocks":
+                return [
+                    (80.0, 100.0, 300.0, 112.0, "This left-column body sentence continues.", 0, 0)
+                ]
+            assert kind == "words"
+            return [(80.0, 100.0, 98.0, 112.0, "This", 0, 0, 0)]
+
+    class Document:
+        def __len__(self):
+            return 1
+
+        def __getitem__(self, index):
+            assert index == 0
+            return DocumentPage()
+
+    model = Model()
+    _page, result = next(TextBoxLayoutModel(model).handle_document([], Document(), None, False))
+
+    assert len(result.boxes) == 1
+    assert result.boxes[0].cls == 1
+    assert result.boxes[0].xyxy == pytest.approx([79.5, 99.5, 300.5, 112.5])
+
+
+@pytest.mark.parametrize(
+    ("parse_only", "possible_pages", "expected"),
+    (
+        (True, [], "not_run"),
+        (False, [], "passed"),
+        (False, [11, 13], "partial"),
+    ),
+)
+def test_translation_coverage_status_reports_suspected_pages(parse_only, possible_pages, expected):
+    assert _translation_coverage_status(parse_only, possible_pages) == expected
+
+
+def test_correct_unanchored_two_source_three_output_layout_is_partial_not_failed():
+    sources = [
+        "The model improves graph prediction quality across several datasets.",
+        "We optimize the network using stochastic gradient descent for stability.",
+    ]
+    outputs = [
+        "\u6a21\u578b\u5728\u591a\u4e2a\u6570\u636e\u96c6\u4e0a\u63d0\u9ad8\u4e86\u56fe\u8868\u9884\u6d4b\u8d28\u91cf\u3002",
+        "\u6211\u4eec\u4f7f\u7528\u968f\u673a\u68af\u5ea6\u4e0b\u964d\u6765\u4f18\u5316\u7f51\u7edc\u5e76\u4fdd\u6301\u7a33\u5b9a\u3002",
+        "\u8fd9\u662f\u4e00\u4e2a\u989d\u5916\u7684\u7ffb\u8bd1\u5e03\u5c40\u7247\u6bb5\u3002",
+    ]
+    status = {}
+
+    assert _unchanged_english_run(sources, outputs, alignment_status=status) == (
+        0,
+        "",
+        -1,
+        -1,
+    )
+    assert status["alignment_unverified"]
+    # Alignment alone is a checker limit, not partial content coverage.
+    assert _translation_coverage_status(False, []) == "passed"
+
+
+def test_geometry_anchors_reordered_blocks_and_bilingual_half_page_offset():
+    source_long = (
+        "We optimize parameters using stochastic gradient descent across diverse training datasets."
+    )
+    source_short = "The result is good."
+    translated_long = (
+        "\u6211\u4eec\u4f7f\u7528\u968f\u673a\u68af\u5ea6\u4e0b\u964d\u4f18\u5316\u53c2\u6570\u3002"
+    )
+    short_residue = "\u7ed3\u679c is good\u3002"
+    source_blocks = [
+        _pdf_text_block_with_geometry((40, 20, 300, 55, source_long, 0, 0)),
+        _pdf_text_block_with_geometry((40, 80, 220, 110, source_short, 0, 0)),
+    ]
+    bilingual_translation_blocks = [
+        _pdf_text_block_with_geometry((652, 80, 832, 110, short_residue, 0, 0)),
+        _pdf_text_block_with_geometry((652, 20, 912, 55, translated_long, 0, 0)),
+    ]
+    status = {}
+
+    assert _unchanged_english_run(
+        source_blocks,
+        bilingual_translation_blocks,
+        output_x_offset=-612,
+        alignment_status=status,
+    ) == (2, "is good", 1, 2)
+    assert status["geometry_anchor_count"] == 2
+    assert not status["alignment_unverified"]
+
+
+def test_geometry_anchors_preserve_a_correct_two_to_three_split_with_extra_output():
+    source_blocks = [
+        _pdf_text_block_with_geometry(
+            (
+                40,
+                20,
+                300,
+                55,
+                "The model improves graph prediction quality across several datasets.",
+                0,
+                0,
+            )
+        ),
+        _pdf_text_block_with_geometry(
+            (
+                40,
+                80,
+                300,
+                115,
+                "We optimize the network using stochastic gradient descent for stability.",
+                0,
+                0,
+            )
+        ),
+    ]
+    output_blocks = [
+        _pdf_text_block_with_geometry(
+            (
+                40,
+                20,
+                300,
+                55,
+                "\u56fe\u8868\u9884\u6d4b\u8d28\u91cf\u5f97\u5230\u4e86\u6539\u5584\u3002",
+                0,
+                0,
+            )
+        ),
+        _pdf_text_block_with_geometry(
+            (
+                40,
+                80,
+                300,
+                115,
+                "\u6211\u4eec\u4f7f\u7528\u968f\u673a\u68af\u5ea6\u4e0b\u964d\u4f18\u5316\u7f51\u7edc\u3002",
+                0,
+                0,
+            )
+        ),
+        _pdf_text_block_with_geometry(
+            (40, 150, 280, 175, "\u989d\u5916\u7684\u7248\u9762\u7247\u6bb5\u3002", 0, 0)
+        ),
+    ]
+    status = {}
+
+    assert _unchanged_english_run(
+        source_blocks,
+        output_blocks,
+        alignment_status=status,
+    ) == (0, "", -1, -1)
+    assert status["geometry_anchor_count"] == 2
+    assert status["alignment_unverified"]
+
+
+@pytest.mark.parametrize("rotation", [90, 270])
+def test_rotated_bilingual_pdf_uses_unrotated_text_coordinates_for_geometry(rotation):
+    source_doc = pymupdf.open()
+    source_page = source_doc.new_page(width=612, height=792)
+    source_page.insert_text((40, 50), "The result is good.")
+    source_page.set_rotation(rotation)
+
+    bilingual_doc = pymupdf.open()
+    bilingual_page = bilingual_doc.new_page(width=1224, height=792)
+    bilingual_page.insert_text((40, 120), "The result is good.")
+    bilingual_page.insert_text(
+        (652, 50),
+        "\u8be5\u7ed3\u679c\u8868\u73b0\u51fa\u7a33\u5b9a\u4e14\u826f\u597d\u7684\u6574\u4f53\u6027\u80fd\u5e76\u5728\u5b9e\u9a8c\u4e2d\u53d6\u5f97\u6210\u529f\u3002",
+        fontname="china-s",
+    )
+    bilingual_page.set_rotation(rotation)
+
+    assert source_page.rect.width == 792
+    assert bilingual_page.rect.width == 792
+    assert _unrotated_page_width(source_page) == 612
+    assert _unrotated_page_width(bilingual_page) == 1224
+
+    midpoint = _unrotated_page_width(bilingual_page) / 2
+    translation_blocks = [
+        block
+        for block in bilingual_page.get_text("blocks")
+        if (block[0] + block[2]) / 2 >= midpoint
+    ]
+    status = {}
+
+    assert _unchanged_english_run(
+        [_pdf_text_block_with_geometry(block) for block in source_page.get_text("blocks")],
+        [_pdf_text_block_with_geometry(block) for block in translation_blocks],
+        output_x_offset=-midpoint,
+        alignment_status=status,
+    ) == (0, "", -1, -1)
+    assert status["geometry_anchor_count"] == 1
+    assert not status["alignment_unverified"]
+
+    source_doc.close()
+    bilingual_doc.close()
+
+
+def test_pdf_link_restore_maps_duplicate_anchor_text_to_source_positions(tmp_path):
+    source = pymupdf.open()
+    source.new_page()
+    source.new_page()
+    first = source[0]
+    first.insert_text((72, 72), "See paper and paper.")
+    first.insert_text((72, 100), "Appendix A")
+    first_paper, second_paper = first.search_for("paper")
+    first.insert_link(
+        {"kind": pymupdf.LINK_URI, "from": first_paper, "uri": "https://a.example/paper"}
+    )
+    first.insert_link(
+        {"kind": pymupdf.LINK_URI, "from": second_paper, "uri": "https://b.example/paper"}
+    )
+    source[1].insert_text((72, 72), "Appendix A")
+    appendix = first.search_for("Appendix A")[0]
+    first.insert_link(
+        {"kind": pymupdf.LINK_GOTO, "from": appendix, "page": 1, "to": pymupdf.Point(72, 72)}
+    )
+    source_path = tmp_path / "source-links.pdf"
+    source.save(source_path)
+    source.close()
+
+    output = pymupdf.open()
+    page = output.new_page()
+    page.insert_text((72, 72), "See paper and paper.")
+    page.insert_text((72, 120), "查看论文并查看论文。")
+    page.insert_link(
+        {
+            "kind": pymupdf.LINK_URI,
+            "from": page.search_for("paper")[0],
+            "uri": "https://a.example/paper",
+        }
+    )
+    output_path = tmp_path / "output-links.pdf"
+    output.save(output_path)
+    output.close()
+
+    metrics = restore_source_links(
+        source_path,
+        {"bilingual": output_path},
+        first_source_page=0,
+    )["bilingual"]
+    with pymupdf.open(output_path) as restored:
+        links = sorted(restored[0].get_links(), key=lambda link: link["from"].x0)
+    assert [link["uri"] for link in links] == [
+        "https://a.example/paper",
+        "https://b.example/paper",
+    ]
+    assert metrics["restored_links"] == 2
+    assert metrics["internal_links_not_restored"] == 1
+    assert metrics["skipped_links"] == 1
+    assert metrics["unmatched_links"] == 0
+
+
+def test_bilingual_pdf_restores_page_mapped_internal_links(tmp_path):
+    source = pymupdf.open()
+    source.new_page(width=612, height=792)
+    source.new_page(width=612, height=792)
+    source[0].insert_text((72, 72), "Cover")
+    source[1].insert_text((72, 72), "See Appendix A")
+    source.new_page(width=612, height=792)
+    source[2].insert_text((72, 72), "Appendix A")
+    source[1].insert_link(
+        {
+            "kind": pymupdf.LINK_GOTO,
+            "from": source[1].search_for("Appendix A")[0],
+            "page": 2,
+            "to": pymupdf.Point(72, 72),
+        }
+    )
+    source_path = tmp_path / "internal-link-source.pdf"
+    source.save(source_path)
+    source.close()
+
+    output = pymupdf.open()
+    output.new_page(width=1224, height=792)
+    output.new_page(width=1224, height=792)
+    first, second = output[0], output[1]
+    first.insert_text((72, 72), "See Appendix A")
+    first.insert_text((684, 72), "查看附录 A")
+    second.insert_text((72, 72), "Appendix A")
+    second.insert_text((684, 72), "附录 A")
+    output_path = tmp_path / "internal-link-bilingual.pdf"
+    output.save(output_path)
+    output.close()
+    monolingual = pymupdf.open()
+    monolingual.new_page(width=612, height=792)
+    monolingual.new_page(width=612, height=792)
+    monolingual[0].insert_text((72, 72), "参见附录 A")
+    monolingual[1].insert_text((72, 72), "附录 A")
+    monolingual_path = tmp_path / "internal-link-monolingual.pdf"
+    monolingual.save(monolingual_path)
+    monolingual.close()
+
+    metrics = restore_source_links(
+        source_path,
+        {"bilingual": output_path, "monolingual": monolingual_path},
+        first_source_page=1,
+    )
+    with pymupdf.open(output_path) as restored:
+        links = restored[0].get_links()
+    with pymupdf.open(monolingual_path) as translated:
+        monolingual_links = translated[0].get_links()
+
+    assert len(links) == 1
+    assert links[0]["kind"] == pymupdf.LINK_GOTO
+    assert links[0]["page"] == 1
+    assert tuple(links[0]["to"]) == (72.0, 72.0)
+    assert not monolingual_links
+    assert metrics["bilingual"]["internal_links_restored"] == 1
+    assert metrics["bilingual"]["internal_links_not_restored"] == 0
+    assert metrics["monolingual"]["internal_links_restored"] == 0
+    assert metrics["monolingual"]["internal_links_not_restored"] == 1
+    assert metrics["monolingual"]["skipped_links"] == 1
+
+
+def test_pdf_link_restore_does_not_spread_one_link_over_all_matching_text(tmp_path):
+    source = pymupdf.open()
+    source_page = source.new_page()
+    source_page.insert_text((72, 72), "See paper and paper.")
+    source_page.insert_link(
+        {
+            "kind": pymupdf.LINK_URI,
+            "from": source_page.search_for("paper")[0],
+            "uri": "https://example.org/paper",
+        }
+    )
+    source_path = tmp_path / "one-source-link.pdf"
+    source.save(source_path)
+    source.close()
+
+    output = pymupdf.open()
+    output_page = output.new_page()
+    output_page.insert_text((72, 72), "See paper and paper.")
+    output_path = tmp_path / "two-visible-anchors.pdf"
+    output.save(output_path)
+    output.close()
+
+    metrics = restore_source_links(
+        source_path,
+        {"monolingual": output_path},
+        first_source_page=0,
+    )["monolingual"]
+    with pymupdf.open(output_path) as restored:
+        links = restored[0].get_links()
+    assert [link["uri"] for link in links] == ["https://example.org/paper"]
+    assert metrics["restored_links"] == 1
+    assert metrics["unmatched_links"] == 0
+
+
+def test_pdf_link_restore_anchor_ignores_text_outside_link_rect(tmp_path):
+    # Real link rects can overlap the line above; the anchor text must
+    # come from inside the rect only, or the search in the translated
+    # PDF (where that neighbouring text differs) never matches.
+    source = pymupdf.open()
+    source_page = source.new_page()
+    source_page.insert_text((72, 72), "Previous line words here")
+    source_page.insert_text((72, 100), "See https://example.com/faq now")
+    url_rect = source_page.search_for("https://example.com/faq")[0]
+    tall_rect = pymupdf.Rect(url_rect.x0, url_rect.y0 - 15, url_rect.x1, url_rect.y1)
+    source_page.insert_link(
+        {"kind": pymupdf.LINK_URI, "from": tall_rect, "uri": "https://example.com/faq"}
+    )
+    source_path = tmp_path / "tall-link-source.pdf"
+    source.save(source_path)
+    source.close()
+
+    output = pymupdf.open()
+    output_page = output.new_page()
+    output_page.insert_text((72, 72), "完全不同的上一行文字")
+    output_page.insert_text((72, 100), "见 https://example.com/faq 说明")
+    output_path = tmp_path / "tall-link-output.pdf"
+    output.save(output_path)
+    output.close()
+
+    metrics = restore_source_links(
+        source_path,
+        {"monolingual": output_path},
+        first_source_page=0,
+    )["monolingual"]
+    with pymupdf.open(output_path) as restored:
+        links = restored[0].get_links()
+    assert [link["uri"] for link in links] == ["https://example.com/faq"]
+    assert metrics["restored_links"] == 1
+    assert metrics["unmatched_links"] == 0
+
+
+def test_literal_duplicate_beside_marker_is_dropped_not_repaired():
+    markers = {"⟪SVC1⟫": "ResNet-50", "⟪SVC2⟫": "4"}
+    # A literal copy glued to its marker occupies the slot the marker
+    # restores, so removing it cannot change the sentence. This used
+    # to fail the identifier gate and burn repair requests on dense
+    # paragraphs (CLIP generalization).
+    assert _drop_literal_marker_duplicates("使用 ResNet-50⟪SVC1⟫ 模型", markers) == (
+        "使用 ⟪SVC1⟫ 模型"
+    )
+    assert _drop_literal_marker_duplicates("使用⟪SVC1⟫ ResNet-50 模型", markers) == (
+        "使用⟪SVC1⟫ 模型"
+    )
+    assert _drop_literal_marker_duplicates("第⟪SVC2⟫4 页", markers) == "第⟪SVC2⟫ 页"
+    # Parenthesised copies beside the marker are the same slot too,
+    # including hyphen-free spellings and multiplier suffixes.
+    assert _drop_literal_marker_duplicates("训练⟪SVC1⟫（ResNet-50）模型", markers) == (
+        "训练⟪SVC1⟫模型"
+    )
+    assert _drop_literal_marker_duplicates("训练 ResNet50（⟪SVC1⟫）模型", markers) == (
+        "训练 ⟪SVC1⟫模型"
+    )
+    assert _drop_literal_marker_duplicates("效率提升⟪SVC2⟫（4x）", markers) == "效率提升⟪SVC2⟫"
+    # A distant copy carries its own semantic role: deleting it to
+    # satisfy a count check leaves a dangling fragment ("即  的四倍
+    # 模型", "效率提升 x") while the gate passes. It stays in place,
+    # the numeric/identifier gate rejects the restored text, and the
+    # bounded repair is told which literals to remove by rewriting.
+    distant = "训练⟪SVC1⟫，即 ResNet-50 的四倍模型"
+    assert _drop_literal_marker_duplicates(distant, markers, "train ⟪SVC1⟫") == distant
+    assert _duplicated_literals(distant, markers, "train ⟪SVC1⟫") == ["ResNet-50"]
+    with pytest.raises(ServiceError):
+        _validate_preserved_numbers(
+            "train the ResNet-50 model",
+            restore(distant, markers),
+        )
+    multiplier = "⟪SVC2⟫X 效率提升 4x"
+    assert _drop_literal_marker_duplicates(multiplier, markers, "⟪SVC2⟫X efficiency") == multiplier
+    assert _duplicated_literals(multiplier, markers, "⟪SVC2⟫X efficiency") == ["4x"]
+    # An unprotected literal in the source is real text: never
+    # dropped and never named as duplication.
+    kept = "ResNet-50 与⟪SVC1⟫"
+    assert _drop_literal_marker_duplicates(kept, markers, "ResNet-50 and ⟪SVC1⟫") == kept
+    assert _duplicated_literals(kept, markers, "ResNet-50 and ⟪SVC1⟫") == []
+    # Tagged originals are layout, never stripped as literals.
+    tagged = {"⟪SVC3⟫": "<style>ResNet-50</style>"}
+    assert _drop_literal_marker_duplicates("⟪SVC3⟫ResNet-50", tagged) == "⟪SVC3⟫ResNet-50"
+
+
+def test_mathematical_ellipses_are_not_expanded_as_contents_leaders():
+    source = "Let X = (x1, x2, . . . , xn) and H = (h1, h2, . . . , hn)."
+    translated = "令 X = (x1, x2, . . . , xn)，H = (h1, h2, . . . , hn)。"
+
+    assert _render_dotted_leaders(source, translated) == translated
+
+
+def test_circled_stage_numbers_are_not_parsed_as_contents_page_numbers():
+    source = (
+        "<style id='1'>2.1 Method</style><style id='3'>❶</style>"
+        "<style id='5'>2.2 Stage</style><style id='7'>2</style>"
+        "<style id='9'>2.3 Training</style><style id='11'>3</style>"
+    )
+    translated = (
+        source.replace("2.1 Method", "2.1 方法")
+        .replace("2.2 Stage", "2.2 阶段")
+        .replace("2.3 Training", "2.3 训练")
+    )
+
+    assert _render_dotted_leaders(source, translated) == translated
+
+
+def test_detached_author_requires_affiliation_in_original_block():
+    with pymupdf.open() as document:
+        page = document.new_page()
+        page.insert_text((60, 100), "Feng Liu\nThe University of Melbourne")
+        page.insert_text((60, 210), "Related Work\nThe University of Melbourne")
+        page.insert_text((60, 310), "John Doe")
+        assert _document_labels(document) == {"feng liu"}

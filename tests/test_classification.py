@@ -1,0 +1,1436 @@
+import pymupdf
+import pytest
+
+from scisvc.babeldoc_adapter import _document_labels
+from scisvc.content_classification import (
+    _is_bibliographic_reference,
+    _is_proceedings_masthead,
+    _preserve_source_content,
+    _retention_evidence,
+    _should_translate,
+    bibliography_region,
+    bibliography_selection_state,
+    bibliography_spans,
+    classify_row,
+    is_author_line,
+    is_code_fragment,
+    preserve_document_label,
+    title_fragment_context,
+)
+from scisvc.errors import ServiceError
+from scisvc.output_inspection import _has_untranslated_pseudocode, _unchanged_english_run
+from scisvc.paragraph_validation import validate_paragraph
+from scisvc.protection import protect
+from scisvc.text_shape import is_uppercase_heading
+from scisvc.translation_quality import _is_refusal
+
+
+def test_standalone_section_title_is_an_ordinary_batch_row():
+    # Only a title split across two visual rows needs unit translation.
+    # A standalone heading shares the paragraph batch request with its
+    # neighbouring prose instead of costing its own title request
+    # (31 of 146 requests on the BERT full-paper run); the coverage
+    # gate still requires it via _should_translate.
+    source = "C. Martingale Posteriors: A Review"
+    contexts, required_ids = title_fragment_context(
+        [{"id": 3, "input": source, "layout_label": "title"}]
+    )
+
+    assert contexts == []
+    assert required_ids == set()
+    assert _should_translate(source, "title")
+
+
+def test_compact_unicode_minus_does_not_hide_surrounding_prose():
+    prose = f"offset along x{chr(0x2212)}y"
+    one_letter_start = f"A variable x{chr(0x2212)}y"
+    expression = f"x{chr(0x2212)}y"
+    function_difference = f"log p {chr(0x2212)} log q"
+    prose_around_function_difference = f"We compare log p {chr(0x2212)} log q with baseline."
+    function_application_difference = f"log p(x) {chr(0x2212)} log q(x)"
+    prose_around_function_application = f"Offset {function_application_difference}"
+    nested_function_difference = f"log p(f(x)) {chr(0x2212)} log q(f(x))"
+    prose_around_nested_function = f"Offset {nested_function_difference}"
+    parenthetical_difference = f"p(x) {chr(0x2212)} q(x)"
+    labeled_parenthetical_difference = f"Difference: {parenthetical_difference}"
+    wrapped_difference = f"({parenthetical_difference})"
+    labeled_wrapped_difference = f"Difference: {wrapped_difference}"
+    unary_right_difference = f"theta {chr(0x2212)} {chr(0x2212)}theta"
+    nested_unary_right_difference = f"p(f(x)) {chr(0x2212)} {chr(0x2212)}q(g(x))"
+    parenthesized_unary_difference = f"theta {chr(0x2212)} ({chr(0x2212)}theta)"
+    unary_left_difference = f"{chr(0x2212)}theta {chr(0x2212)} phi"
+    symbol_labeled_difference = f"f: {wrapped_difference}"
+    symbol_labeled_function_difference = f"f: log p(x) {chr(0x2212)} log q(x)"
+    colonless_prose_label = f"Difference (x+y) {chr(0x2212)} (z+w)"
+    imperative_formula = f"Compute x{chr(0x2212)}y"
+    additive_expression = f"x + y {chr(0x2212)} z + w"
+    prose_additive_expression = f"Compute {additive_expression}"
+    addition_only_functions = "max(x) + min(y)"
+    prose_addition = "Compute x+y"
+    temperature_difference = f"temperature {chr(0x2212)} baseline"
+    temperature_addition = "temperature + baseline"
+    mixed_operator_temperature_expression = f"temperature + baseline {chr(0x2212)} reference"
+    prose_mixed_operator_expression = f"Compute temperature + baseline {chr(0x2212)} reference"
+
+    assert classify_row(prose, "plain text").should_translate
+    assert classify_row(one_letter_start, "plain text").should_translate
+    assert classify_row(expression, "plain text").evidence == "no_prose"
+    assert not classify_row(expression, "plain text").should_translate
+    formula_classification = classify_row(function_difference, "plain text")
+    assert formula_classification.evidence == "no_prose"
+    assert not formula_classification.should_translate
+    assert classify_row(prose_around_function_difference, "plain text").should_translate
+    application_classification = classify_row(function_application_difference, "plain text")
+    assert application_classification.evidence == "no_prose"
+    assert not application_classification.should_translate
+    assert classify_row(prose_around_function_application, "plain text").should_translate
+    nested_classification = classify_row(nested_function_difference, "plain text")
+    assert nested_classification.evidence == "no_prose"
+    assert not nested_classification.should_translate
+    assert classify_row(prose_around_nested_function, "plain text").should_translate
+    assert classify_row(parenthetical_difference, "plain text").evidence == "no_prose"
+    assert classify_row(labeled_parenthetical_difference, "plain text").should_translate
+    assert classify_row(wrapped_difference, "plain text").evidence == "no_prose"
+    assert classify_row(labeled_wrapped_difference, "plain text").should_translate
+    assert classify_row(colonless_prose_label, "plain text").should_translate
+    for formula in (
+        unary_right_difference,
+        nested_unary_right_difference,
+        parenthesized_unary_difference,
+        unary_left_difference,
+        symbol_labeled_difference,
+        symbol_labeled_function_difference,
+        additive_expression,
+        f"log x + y {chr(0x2212)} z + w",
+    ):
+        classification = classify_row(formula, "plain text")
+        assert classification.evidence == "no_prose", (formula, classification)
+        assert not classification.should_translate, (formula, classification)
+    assert classify_row(imperative_formula, "plain text").should_translate
+    assert classify_row(prose_additive_expression, "plain text").should_translate
+    addition_formula_classification = classify_row(addition_only_functions, "plain text")
+    assert addition_formula_classification.evidence == "no_prose"
+    assert not addition_formula_classification.should_translate
+    assert classify_row(prose_addition, "plain text").should_translate
+    for formula in (
+        temperature_difference,
+        temperature_addition,
+        mixed_operator_temperature_expression,
+    ):
+        classification = classify_row(formula, "plain text")
+        assert classification.evidence == "no_prose", (formula, classification)
+        assert not classification.should_translate, (formula, classification)
+    assert classify_row(prose_mixed_operator_expression, "plain text").should_translate
+
+
+def test_unicode_negative_values_in_prose_are_translated():
+    compact_negative = f"A {chr(0x2212)}3 {chr(0x00B0)}C change"
+    spaced_negative = f"The temperature was {chr(0x2212)} 3 {chr(0x00B0)}C."
+    single_word_temperature = f"temperature {chr(0x2212)}3 {chr(0x00B0)}C"
+    imperative = f"Use {chr(0x2212)}3."
+    temperature_equality = f"temperature = {chr(0x2212)}3 {chr(0x00B0)}C"
+    prose_equality = f"We observed temperature = {chr(0x2212)}3 {chr(0x00B0)}C."
+    code_temperature_literal = f'temperature = "{chr(0x2212)}3 {chr(0x00B0)}C"'
+    backtick_temperature_literal = f"temperature = `{chr(0x2212)}3 {chr(0x00B0)}C`"
+    const_backtick_temperature_literal = f"const temperature = `{chr(0x2212)}3 {chr(0x00B0)}C`"
+    const_temperature_assignment = f"const temperature = {chr(0x2212)}3 {chr(0x00B0)}C"
+    quoted_value_with_prose_continuation = (
+        f'temperature = "{chr(0x2212)}3 {chr(0x00B0)}C" was observed at baseline'
+    )
+    formula_equality = f"x = {chr(0x2212)}3 {chr(0x00B0)}C"
+    uppercase_symbol_equality = f"Is = {chr(0x2212)}3 {chr(0x00B0)}C"
+
+    for source in (
+        compact_negative,
+        spaced_negative,
+        single_word_temperature,
+        imperative,
+        temperature_equality,
+        prose_equality,
+        quoted_value_with_prose_continuation,
+    ):
+        assert classify_row(source, "plain text").should_translate
+    for formula in (
+        f"max {chr(0x2212)} 3",
+        f"max {chr(0x2212)} 3 {chr(0x00B0)}C",
+        f"A {chr(0x2212)} 3 {chr(0x00B0)}C",
+        f"max value {chr(0x220F)} {chr(0x2212)} 3",
+        formula_equality,
+        uppercase_symbol_equality,
+    ):
+        classification = classify_row(formula, "plain text")
+        assert not classification.should_translate, (formula, classification)
+    for code in (
+        code_temperature_literal,
+        backtick_temperature_literal,
+        const_backtick_temperature_literal,
+        const_temperature_assignment,
+    ):
+        code_classification = classify_row(code, "plain text")
+        assert code_classification.evidence == "code", (code, code_classification)
+    assert not code_classification.should_translate
+
+
+def test_ascii_negative_temperature_assignment_is_not_routed_as_code():
+    prose = "temperature = -3 °C"
+    prose_sentence = "We observed temperature = -3 °C."
+    formula = "x = -3 °C"
+    code = 'temperature = "-3 °C"'
+
+    assert classify_row(prose, "plain text").should_translate
+    assert classify_row(prose_sentence, "plain text").should_translate
+    assert not classify_row(formula, "plain text").should_translate
+    code_classification = classify_row(code, "plain text")
+    assert code_classification.evidence == "code"
+    assert not code_classification.should_translate
+
+
+def test_author_name_mislabeled_as_title_has_retention_evidence():
+    # BabelDOC labels single author names with affiliation markers as
+    # "title" on some first pages. Such rows reach the model like any
+    # other row; retention evidence is what lets an unchanged result
+    # stand, instead of a classifier withholding them beforehand.
+    assert _retention_evidence("Llion Jones∗", "title")
+    # BabelDOC passes the superscript marker as a {vN} placeholder.
+    assert _retention_evidence("Llion Jones{v1}", "title")
+    # ...or as an engine placeholder marker hiding the superscript
+    # entirely (real96 Attention full run: the model's correct echo
+    # of the name failed coverage as untranslated prose).
+    assert _retention_evidence("Llion Jones⟪SVCilufgmqpaqfz⟫", "title") == "marked_name"
+    # A styled heading carrying the same marker shape stays required
+    # prose: heading words disqualify the name reading.
+    assert not _retention_evidence("Related Work⟪SVCilufgmqpaqfz⟫", "title")
+    assert not _retention_evidence("Model Architecture⟪SVCilufgmqpaqfz⟫", "title")
+    # Evidence outranks the title label in the requirement decision
+    # too: an author name mislabelled "title" is not required prose,
+    # while a heading carrying the same marker shape still is.
+    assert not _should_translate("Llion Jones⟪SVCilufgmqpaqfz⟫", "title")
+    assert not _should_translate("Llion Jones∗", "title")
+    # The affiliation superscript flattened into the text is the same
+    # marker in another serialization: an anonymized submission's
+    # author row labelled "title" is retainable, not required prose
+    # (the model's correct echo failed coverage as a language
+    # mismatch on a 27-page anonymous manuscript).
+    assert _retention_evidence("Anonymous Authors1", "title") == "marked_name"
+    assert not _should_translate("Anonymous Authors1", "title")
+    assert _retention_evidence("John Smith1, Jane Doe2", "title") == "marked_name"
+    assert not _should_translate("Ashish Vaswani1 Noam Shazeer1", "title")
+    # Headings stay required: standalone section/page numbers are not
+    # glued superscripts, and heading words disqualify the name
+    # reading even with a glued digit.
+    assert _should_translate("7 Related Work 39", "title")
+    assert _should_translate("3 Model Architecture", "title")
+    assert _should_translate("Related Work1", "title")
+    assert _should_translate("Related Work⟪SVCilufgmqpaqfz⟫", "title")
+    assert _should_translate("Attention Is All You Need", "title")
+    # Author blocks combine name, affiliation, and email in one row.
+    assert _retention_evidence("Google Research llion@google.com", "plain text")
+    assert _retention_evidence(
+        "<style id='1'>Aidan N. Gomez</style>{v3}University of Toronto aidan@cs.toronto.edu",
+        "plain text",
+    )
+    assert _retention_evidence(
+        "Jacob Devlin Ming-Wei Chang Kenton Lee Kristina Toutanova"
+        "<style id='1'>GoogleAI Language</style>{v3}"
+        "<style id='4'>jacobdevlin,mingweichang,kentonl,kristout</style>{v6}"
+        "<style id='7'>@google.com</style>",
+        "plain text",
+    )
+    assert not _preserve_source_content("Llion Jones{v1}", "title")
+    contexts, required_ids = title_fragment_context(
+        [{"id": 1, "input": "Llion Jones∗", "layout_label": "title"}]
+    )
+    assert contexts == []
+    assert required_ids == set()
+    assert not _retention_evidence("Attention Is All You Need", "title")
+    # A title-labelled heading without contact/marker evidence is a
+    # heading, not an author row (GPT-3 table of contents, real rows):
+    # it is required prose for the gate and an ordinary batch row.
+    heading = "<style id='1'>7 Related Work </style><style id='3'>39</style>"
+    contexts, required_ids = title_fragment_context(
+        [{"id": 7, "input": heading, "layout_label": "title"}]
+    )
+    assert contexts == []
+    assert required_ids == set()
+    assert _should_translate(heading, "title")
+    # Author list glued to a non-English affiliation in one row
+    # (real104 GAN first page): the affiliation's lowercase words
+    # tripped the prose gate, so the institution was translated
+    # with accent fragments while the names were kept. Accented
+    # letters arrive hidden in stacked markers, splitting the
+    # affiliation words into single-letter fragments.
+    gan_row = (
+        "Ian J. Goodfellow, Jean Pouget-Abadie⟪SVCwaqwhicwrxnf⟫, "
+        "Mehdi Mirza, Bing Xu, David Warde-Farley, "
+        "Sherjil Ozair⟪SVCbjrpcxbyoras⟫, Aaron Courville, "
+        "Yoshua Bengio⟪SVCylixwhhkljej⟫⟪SVCd3ffde8e66d715c1-0000⟫"
+        "D⟪SVCd3ffde8e66d715c1-0001⟫⟪SVCnaxwuopxvwyv⟫"
+        "⟪SVCd3ffde8e66d715c1-0002⟫epartement d’informatique et de "
+        "recherche op⟪SVCd3ffde8e66d715c1-0003⟫⟪SVCnetcrdbnqhxw⟫"
+        "⟪SVCd3ffde8e66d715c1-0004⟫erationnelle "
+        "Universit⟪SVCd3ffde8e66d715c1-0005⟫⟪SVCoaydbwrspwbe⟫"
+        "⟪SVCd3ffde8e66d715c1-0006⟫e de Montr⟪SVCd3ffde8e66d715c1-0007⟫"
+        "⟪SVCbjcavkaestkm⟫⟪SVCd3ffde8e66d715c1-0008⟫eal "
+        "Montr⟪SVCd3ffde8e66d715c1-0009⟫⟪SVCzarsdgoxctdn⟫"
+        "⟪SVCd3ffde8e66d715c1-0010⟫eal, ⟪SVCd3ffde8e66d715c1-0011⟫ "
+        "⟪SVCd3ffde8e66d715c1-0012⟫ ⟪SVCd3ffde8e66d715c1-0013⟫7"
+        "⟪SVCd3ffde8e66d715c1-0014⟫"
+    )
+    assert _retention_evidence(gan_row, "plain text") == "affiliation"
+    assert not _should_translate(gan_row, "plain text")
+    # Output inspection classifies the flattened PDF text instead,
+    # where the accented letters are present rather than hidden in
+    # markers; both serializations must reach the same evidence or
+    # the gate rejects the echo the routing accepted (real105).
+    assert (
+        _retention_evidence(
+            "Ian J. Goodfellow, Jean Pouget-Abadie∗, Mehdi Mirza, Bing Xu, "
+            "David Warde-Farley, Sherjil Ozair†, Aaron Courville, "
+            "Yoshua Bengio‡ D ́epartement d’informatique et de recherche "
+            "op ́erationnelle Universit ́e de Montr ́eal Montr ́eal, "
+            "QC H3C 3J7",
+            "plain text",
+        )
+        == "affiliation"
+    )
+    # A single author with the same affiliation shape.
+    assert (
+        _retention_evidence(
+            "Yoshua Bengio Departement d'informatique et de recherche "
+            "operationnelle Universite de Montreal",
+            "plain text",
+        )
+        == "affiliation"
+    )
+    # Sentence prose sharing a row with an affiliation stays
+    # translatable: contribution footnotes and body sentences carry
+    # English sentence apparatus the noun phrase never does.
+    assert not _retention_evidence(
+        "Jean Pouget-Abadie is visiting Universite de Montreal from Ecole Polytechnique.",
+        "abandon",
+    )
+    assert not _retention_evidence(
+        "John Smith, Mary Lee, Department of Statistics, show that the method improves accuracy",
+        "plain text",
+    )
+    # Venue footers are bibliographic metadata with retention evidence.
+    assert (
+        _retention_evidence(
+            "31st Conference on Neural Information Processing Systems "
+            "(NIPS 2017), Long Beach, CA, USA.",
+            "abandon",
+        )
+        == "venue"
+    )
+
+
+@pytest.mark.parametrize(
+    "source",
+    (
+        "The model uses `torch.matmul` to compute attention scores.",
+        "Set `num_workers` to 4 before training the classifier.",
+        "We compare `AdamW` with `SGD` under the same learning schedule.",
+    ),
+)
+def test_inline_code_does_not_preserve_the_surrounding_research_paragraph(source):
+    assert not is_code_fragment(source)
+    assert not _preserve_source_content(source)
+    assert _should_translate(source)
+
+
+def test_a_paragraph_that_is_only_code_remains_protected():
+    assert is_code_fragment("<code>def score(x): return x.argmax()</code>")
+    assert is_code_fragment("def score(x): return x.argmax()")
+    assert is_code_fragment("const temperature = -3 °C")
+    assert is_code_fragment("score(x)")
+    assert is_code_fragment("import numpy as np")
+    assert is_code_fragment("for (let i = 0; i < n; i++) { score(x[i]); }")
+    for control in ("end if", "end for", "end while"):
+        assert is_code_fragment(control)
+        assert _retention_evidence(control) == "code"
+
+
+def test_pseudocode_block_is_retained_not_reflowed():
+    # A whole algorithm body arrives as one glued paragraph row; its
+    # line boundaries are style markers only, so translating it
+    # reflows every line together (Adam real111). It is retained by
+    # the same policy the final-PDF check assumes for pseudocode,
+    # while the caption and prose about the algorithm still
+    # translate.
+    adam = (
+        "Require: α: Stepsize Require: β1, β2: Exponential decay rates "
+        "Require: f(θ): Stochastic objective function "
+        "(Initialize moment vector) while θ not converged do "
+        "(Get gradients) (Update parameters) end while return θ"
+    )
+    batchnorm = (
+        "Input: Network N with trainable parameters Output: "
+        "Batch-normalized network for inference // Training network: "
+        "for each mini-batch do Add transformation end for return N"
+    )
+    for source in (adam, batchnorm):
+        assert _retention_evidence(source) == "code"
+        assert _preserve_source_content(source)
+        assert not _should_translate(source)
+        assert _has_untranslated_pseudocode([source], [source])
+    for prose in (
+        "Algorithm 1: Adam, our proposed algorithm for stochastic "
+        "optimization. See section 2 for details.",
+        "The input: a minibatch of examples. The output: class "
+        "probabilities, which we return to the caller for scoring.",
+        "We require that the stepsize decays while training proceeds, "
+        "and return the final parameters when the loss converges.",
+    ):
+        assert _retention_evidence(prose) != "code"
+        assert not _preserve_source_content(prose)
+        assert _should_translate(prose)
+
+
+@pytest.mark.parametrize(
+    "source",
+    (
+        "μi − maxj,k vijk.",
+        "min{ 2 3 nbi, ˆvi(j | Ai)}",
+        "x_i = 3.14 × y_i.",
+        "r (cid:0)Lg[s], Ksg[a](cid:1) = Is,ag [r(s, a)] , o (Lg[s]) =",
+    ),
+)
+def test_math_only_fragments_with_unicode_operators_are_not_reported_as_untranslated(source):
+    classification = classify_row(source)
+    assert classification.evidence == "no_prose"
+    assert not classification.should_translate
+
+
+def test_math_with_prose_connectors_remains_required_translation():
+    for source in (
+        "Therefore, for every i, x_i ≤ max_j y_j.",
+        "The value x_i = 3.14.",
+    ):
+        classification = classify_row(source)
+        assert classification.evidence is None
+        assert classification.should_translate
+
+
+def test_algorithm_comment_with_all_is_translated_not_retained_as_math():
+    classification = classify_row("// all remaining agent-good pairs", "fallback_line")
+    assert classification.evidence is None
+    assert classification.should_translate
+
+
+def test_algorithm_step_label_with_formula_is_translated():
+    classification = classify_row("2 Truncation: ˆvi := vi↓nbi", "fallback_line")
+    assert classification.evidence is None
+    assert classification.should_translate
+
+
+@pytest.mark.parametrize(
+    "source",
+    (
+        "∗University of Illinois at Urbana-Champaign",
+        "†University of Illinois at Urbana-Champaign.",
+        "{v1}University of Illinois at Urbana-Champaign",
+    ),
+)
+def test_affiliation_superscripts_do_not_make_unit_lines_translatable(source):
+    classification = classify_row(source, "abandon")
+    assert classification.evidence == "affiliation"
+    assert not classification.should_translate
+
+
+def test_numbered_pseudocode_continuation_split_by_pdf_blocks_is_retained():
+    continuation = (
+        "Bi))W(l))\n7:\nend for\n8:\nCompute the mini-batch loss\n"
+        "9:\nUpdate parameters by backward propagation\n10: end for"
+    )
+
+    assert _retention_evidence(continuation) == "code"
+    assert _preserve_source_content(continuation)
+    assert not _should_translate(continuation)
+    assert _unchanged_english_run([continuation], [continuation])[0] == 0
+    assert _has_untranslated_pseudocode([continuation], [continuation])
+    translated = continuation.replace("Compute the mini-batch loss", "计算小批次损失").replace(
+        "Update parameters by backward propagation", "通过反向传播更新参数"
+    )
+    assert not _has_untranslated_pseudocode([continuation], [translated])
+
+
+def test_latexit_figure_annotation_is_retained_not_translated():
+    # LaTeXit embeds equation source between latexit markers inside
+    # figures; extraction surfaces glyph fragments as a fallback row.
+    # There is no prose to translate, so the row is withheld like code
+    # instead of failing coverage when the model echoes the fragments.
+    for source in (
+        '{v1}latexit sha1_base{v2}"l4LvSgM7PR7I/kkuy5soikK4gpU{v3}"{v4}'
+        "AAAEoXictVLditNAFE7XqGv92a5eejOYLexKLU0VFKRQ9EYvhCrb3YUklOlk2g6"
+        "dnzBzYrcb8zK{v5}lU/gazhJK6atuiB4YODM{v6}T/n{v7}YJZwY6nW{v8}vRvuzVu"
+        "{v9}/U7967/{v10}CgcfjwzKhUEzokiit9McaGcibpEBhwepFoisWY0/Px/G3hP"
+        "{v17}/latexit{v18}",
+        'latexit " " T/n vRvuzVu / eJc /latexit',
+        'latexit " " sd /latexit',
+    ):
+        assert _retention_evidence(source, "fallback_line") == "annotation"
+        assert _preserve_source_content(source, "fallback_line")
+        assert not _should_translate(source, "fallback_line")
+        validate_paragraph(source, source, layout_label="fallback_line")
+
+
+def test_prose_mentioning_latexit_still_translates():
+    source = (
+        "We typeset the figure equations with latexit and export each "
+        "annotation as /latexit-delimited metadata for later editing."
+    )
+    assert not _preserve_source_content(source)
+    assert _should_translate(source)
+    with pytest.raises(ServiceError):
+        validate_paragraph(source, source)
+
+
+def test_technical_prose_with_control_words_and_math_is_not_code():
+    source = (
+        "for ‘temperatures’ T < 1, and demonstrate that approximate tempered "
+        "posteriors outperform the Bayes posterior"
+    )
+    assert not is_code_fragment(source)
+    assert not _preserve_source_content(source)
+    assert _should_translate(source)
+
+
+def test_all_caps_section_and_table_headings_are_translated():
+    assert is_uppercase_heading("K.1.2. EXISTING EVIDENCE")
+    assert is_uppercase_heading("LAPLACE PRIOR")
+    assert not is_uppercase_heading("CIFAR-100 VI")
+    assert not is_uppercase_heading("MAP")
+    assert _should_translate("K.1.2. EXISTING EVIDENCE", "plain text")
+    assert _should_translate("LAPLACE PRIOR", "plain text")
+    assert not _should_translate("CIFAR-100 VI", "plain text")
+    assert not _should_translate("MAP", "plain text")
+    protected, markers = protect("HUMAN EVAL.", "0123456789abcdef")
+    assert protected == "HUMAN EVAL."
+    assert markers == {}
+    assert protect("BLEU", "0123456789abcdef")[1]
+
+
+def test_multi_entry_bibliography_column_is_retained_as_reference():
+    column = (
+        "Yuntian Deng, Anton Bakhtin, Myle Ott, Arthur Szlam, and Marc Ranzato. "
+        "2020. Residual energy-based models for text generation. arXiv preprint "
+        "arXiv:2004.12195. Laurent Dinh, David Krueger, and Yoshua Bengio. 2014. "
+        "NICE: Non-linear independent components estimation. arXiv preprint "
+        "arXiv:1410.8516. Laurent Dinh, Jascha Sohl-Dickstein, and Samy Bengio. "
+        "2016. Density estimation using Real NVP. In International Conference on "
+        "Learning Representations. Yilun Du and Igor Mordatch. 2019. Implicit "
+        "generation and modeling with energy based models. In Advances in "
+        "Neural Information Processing Systems, pages 3608-3618."
+    )
+    assert _is_bibliographic_reference(column)
+    assert _preserve_source_content(column, "plain text")
+    assert not _should_translate(column, "plain text")
+    # Body prose citing two papers is not a bibliography column.
+    prose = (
+        "Deng, Bakhtin, and Szlam proposed residual energy models in 2020, "
+        "while Dinh, Krueger, and Bengio introduced NICE in 2014; we build "
+        "on both lines of work and compare against them in the experiments."
+    )
+    assert not _is_bibliographic_reference(prose)
+    assert _should_translate(prose)
+
+
+def test_multi_affiliation_footnote_with_markers_has_retention_evidence():
+    # A first-page affiliation footnote (several institutions plus a
+    # correspondence line) whose superscripts and email arrive as
+    # markers is not an author line, and marker presence alone must
+    # not disqualify it: on a real ICML paper the model's mostly
+    # proper-noun rendering failed language validation, repair echoed,
+    # and the whole task failed coverage. The same marker on prose or
+    # a heading stays accountable.
+    footnote = (
+        "⟪SVCfzfbxxvpujky⟫School of Computer Science, Carnegie Mellon University, "
+        "Pittsburgh, ⟪SVC324b05be571799a2-0000⟫ ⟪SVCdrzmmtvlxgof⟫School of "
+        "Environment and Society, Institute of Science Tokyo, Tokyo, Japan "
+        "⟪SVCcvrxtxtwjogk⟫Japan Society for the Promo- tion of Science, Tokyo, "
+        "Japan. Correspondence to: Yuxuan Li⟪SVCgviuxcedsqmh⟫"
+        "⟪SVC324b05be571799a2-0001⟫⟪SVCzyfaupicedxp⟫."
+    )
+    assert _retention_evidence(footnote, "abandon") == "affiliation"
+    assert not _retention_evidence("Therefore, H{v1}H{v2}with probability one.", "plain text")
+    assert not _retention_evidence("Related Work{v1}", "title")
+    assert not _retention_evidence("3 University Partnerships {v1}", "title")
+    assert _retention_evidence("Llion Jones{v1}", "title") == "marked_name"
+
+
+def test_author_lines_with_superscript_markers_and_bare_name_sequences_are_preserved():
+    attention_authors = (
+        "Ashish Vaswani∗ Noam Shazeer∗ Niki Parmar∗ Jakob Uszkiewicz∗ "
+        "Llion Jones∗ Aidan N. Gomez∗ Łukasz Kaiser∗ Illia Polosukhin∗"
+    )
+    bert_authors = "Jacob Devlin Ming-Wei Chang Kenton Lee Kristina Toutanova"
+    assert is_author_line(attention_authors)
+    assert is_author_line(bert_authors)
+    assert _retention_evidence(attention_authors, "plain text")
+    assert _retention_evidence(bert_authors, "plain text") == "name_sequence"
+    assert not _preserve_source_content(bert_authors, "plain text")
+    assert not _should_translate(bert_authors, "plain text")
+    # A title-case heading is not an author line and must be translated.
+    assert not is_author_line("Model Architecture")
+    assert _should_translate("3 Model Architecture", "plain text")
+    assert _should_translate("3.1 Encoder and Decoder Stacks", "plain text")
+    assert _should_translate("Experimental Setup", "plain text")
+    assert _should_translate("Ablation Studies", "plain text")
+
+
+def test_refusal_detection_is_source_aware_and_author_lines_are_preserved():
+    assert _is_refusal("我无法翻译这段内容。", "Please translate this paragraph.")
+    assert not _is_refusal(
+        "本文讨论模型回答‘我无法帮助’的情形。",
+        "The paper quotes the reply, 'I cannot help.'",
+    )
+    assert is_author_line("Gábor Pituk 1 Vik Shirvaikar 1 Tom Rainforth 1")
+    assert is_author_line("J. R. Smith, G. T. Jones")
+    contact_line = (
+        "1Department of Statistics, University of Oxford, Oxford, UK.\n"
+        "Correspondence to: Gábor Pituk <pitukgabor@gmail.com>."
+    )
+    assert is_author_line(contact_line, allow_single=True)
+    assert _retention_evidence(contact_line, "abandon")
+
+
+@pytest.mark.parametrize("layout_label", ["fallback_line", "plain text"])
+@pytest.mark.parametrize(
+    "source",
+    [
+        "{v1} for every",
+        "{v1}<style id='2'>,</style>{v4}. If {v5}({v6}), n",
+        "where {v1}and {v2}.",
+        "Therefore, <style id='1'>H</style>{v3}<style id='4'>H</style>{v6}with probability one.",
+    ],
+)
+def test_formula_placeholders_in_prose_are_not_affiliation_markers(source, layout_label):
+    row = classify_row(source, layout_label)
+
+    assert row.evidence is None
+    assert row.should_translate
+
+
+@pytest.mark.parametrize("layout_label", ["fallback_line", "plain text"])
+def test_author_name_with_formula_style_marker_is_still_retainable_in_fallback(layout_label):
+    row = classify_row("John Smith{v1}", layout_label)
+
+    assert row.evidence == "marked_name"
+    assert not row.should_translate
+
+
+def test_math_only_fallback_rows_are_preserved_but_math_prose_is_translated():
+    formula = "δ ← min{g, (Aj − τ)/k, mina:ca>0 Ra/ca}"
+    prose = "If J < D(Ew), no sufficiently small alternative can exist."
+
+    formula_row = classify_row(formula, "fallback_line")
+    prose_row = classify_row(prose, "fallback_line")
+
+    assert formula_row.evidence == "no_prose"
+    assert not formula_row.should_translate
+    assert prose_row.evidence is None
+    assert prose_row.should_translate
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "+ Freq-Exponential (Gu et al., 2020)",
+        "+ Freq-Chi-Square (Gu et al., 2020)",
+        "+ BMI-adaptive (Xu et al., 2021)",
+        "+ MixCrossEntropy (Li and Lu, 2021)",
+        "+ CBMI-adaptive (Zhang et al., 2022a)",
+        "+ SPL (Wan et al., 2020)",
+    ],
+)
+def test_cited_method_table_labels_are_retained_in_fallback_rows(source):
+    row = classify_row(source, "fallback_line")
+
+    assert row.evidence == "no_prose"
+    assert row.preserve
+    assert not row.should_translate
+
+
+def test_prose_mentioning_a_cited_method_is_still_translated():
+    source = "We compare + Freq-Exponential (Gu et al., 2020) with our method."
+    row = classify_row(source, "fallback_line")
+
+    assert row.evidence is None
+    assert not row.preserve
+    assert row.should_translate
+
+
+def test_formal_proceedings_masthead_is_preserved_but_body_prose_is_translated():
+    masthead = (
+        "Proceedings of the61st Annual Meeting of the Association for Computational Linguistics "
+        "Volume 2: Short Papers, pages 841–850 July9-14, 2023©2023 Association for Computational "
+        "Linguistics"
+    )
+    row = classify_row(masthead, "abandon")
+
+    assert row.evidence == "proceedings_masthead"
+    assert row.preserve
+    assert not row.should_translate
+
+    prose = (
+        "Proceedings of the annual meeting, which span several research areas and report "
+        "findings from 2023, also illustrate how these methods generalize."
+    )
+    prose_row = classify_row(prose, "abandon")
+
+    assert not _is_proceedings_masthead(prose)
+    assert not prose_row.preserve
+
+
+def test_bibliography_region_is_document_structure_not_row_shape():
+    rows = [
+        ("1 Introduction", "title"),
+        ("We propose a method and evaluate it.", "plain text"),
+        ("REFERENCES", "title"),
+        ("Smith, J. A paper title. In Proceedings of ACL, 2020.", "plain text"),
+        ("insic Dimensionality and Subspace Regularization", "plain text"),
+        ("Figure 1: Overview of the method.", "figure_caption"),
+        ("A Additional Experiments", "title"),
+        ("We report further results here.", "plain text"),
+        ("7 Bibliography", "plain text"),
+        ("Doe, J. Another title. Journal of Examples, 2021.", "plain text"),
+    ]
+    assert bibliography_region(rows) == [
+        False,
+        False,
+        False,
+        True,
+        True,
+        False,
+        False,
+        False,
+        False,
+        True,
+    ]
+    # A selection starting inside the bibliography has no heading to
+    # open a region; per-row evidence remains the only authority.
+    assert bibliography_region(rows[3:5]) == [False, False]
+
+
+def test_bibliography_region_closes_on_mislabelled_appendix_heading():
+    # The layout engine does not always label an appendix heading
+    # as a title. Closing only on title labels swallowed the
+    # appendix into the region and the gate excused its
+    # untranslated prose; heading shape closes it instead, while
+    # author fragments and numbered entries never do.
+    rows = [
+        ("R EFERENCES", "plain text"),
+        ("Smith, J. A paper title. In Proceedings of ACL, 2020.", "plain text"),
+        ("J. Smith", "plain text"),
+        ("1. Doe, J., et al. Another title. Journal of Examples, 2021.", "plain text"),
+        ("A PPENDIX", "plain text"),
+        ("We report further results here.", "plain text"),
+        ("7 Bibliography", "plain text"),
+        ("Roe, K. A third title. In Proceedings of EMNLP, 2022.", "plain text"),
+        ("A.1. Datasets", "fallback_line"),
+        ("The appendix prose continues.", "plain text"),
+    ]
+    assert bibliography_region(rows) == [
+        False,
+        True,
+        True,
+        True,
+        False,
+        False,
+        False,
+        True,
+        False,
+        False,
+    ]
+    # A selection starting inside the bibliography carries the
+    # region state in; the same rows without it are body prose.
+    fragment = [("insic Dimensionality and Subspace Regularization", "plain text")]
+    assert bibliography_region(fragment, initial_inside=True) == [True]
+    assert bibliography_region(fragment) == [False]
+
+
+def test_bibliography_spans_from_document_lines():
+    lines = [
+        (1, "Attention Is All You Need", 17.0),
+        (9, "We conclude the paper here.", 10.0),
+        (9, "R EFERENCES", 12.0),
+        (10, "Smith, J. A paper title. 2020.", 9.0),
+        (10, "Limitations of the approach are discussed in the appendix.", 9.0),
+        (12, "A PPENDIX", 12.0),
+        (12, "We report further results.", 10.0),
+    ]
+    assert bibliography_spans(lines) == [(9, 12)]
+    assert bibliography_spans(lines[:4]) == [(9, None)]
+    assert bibliography_spans(lines[:2]) == []
+    # A merged supplement carries its own References after the
+    # appendix: the second bibliography is a second span, and a
+    # selection starting inside it carries the region state just
+    # like the first -- while appendix prose between the spans
+    # carries nothing.
+    supplement = lines + [
+        (14, "A.1 Additional Results", 12.0),
+        (15, "REFERENCES", 12.0),
+        (16, "Doe, J. Another paper title. 2021.", 9.0),
+    ]
+    spans = bibliography_spans(supplement)
+    assert spans == [(9, 12), (15, None)]
+    assert bibliography_selection_state(spans, 16, 16) == (True, True)
+    assert bibliography_selection_state(spans, 13, 14) == (False, False)
+    assert bibliography_selection_state(spans, 10, 11) == (True, True)
+    # Crossing the closing heading keeps the carry, not the
+    # bibliography-only routing fact; starting on a heading page
+    # needs no carry at all.
+    assert bibliography_selection_state(spans, 10, 13) == (True, False)
+    assert bibliography_selection_state(spans, 9, 10) == (False, False)
+    assert bibliography_selection_state(spans, 15, 16) == (False, False)
+
+
+def test_legal_notice_row_has_retention_evidence():
+    row = (
+        "Proceedings of the 42nd International Conference on Machine Learning, "
+        "PMLR 267, 2025. Copyright 2025 by the author(s). License: CC BY 4.0."
+    )
+    assert _retention_evidence(row, "abandon") == "legal"
+    assert not _should_translate(row, "abandon")
+
+
+def test_title_repeated_as_running_head_is_not_preserved_by_text_alone():
+    title = "Evaluating new methods on historical data"
+    with pymupdf.open() as document:
+        document.new_page().insert_text((72, 120), title)
+        for _ in range(2):
+            document.new_page().insert_text((72, 28), title)
+        labels = _document_labels(document)
+        assert title.lower() not in labels
+        assert not preserve_document_label(title, "title", labels)
+        assert not preserve_document_label(title, "plain text", labels)
+
+
+def test_repeated_running_header_without_body_copy_is_preserved():
+    header = "Do BNNs Actually Behave Like Bayesian Models?"
+    with pymupdf.open() as document:
+        for _ in range(3):
+            page = document.new_page()
+            page.insert_text((72, 28), header)
+            page.insert_text((72, 120), "We study Bayesian models.")
+        labels = _document_labels(document)
+    assert header.lower() in labels
+    assert preserve_document_label(header, "plain text", labels)
+
+
+def test_author_row_mislabeled_as_title_is_still_preserved():
+    author = "Feng Liu"
+    with pymupdf.open() as document:
+        document.new_page().insert_text((72, 120), f"{author}\nThe University of Melbourne")
+        labels = _document_labels(document)
+
+    assert author.lower() in labels
+    assert preserve_document_label(f"<style id='1'>{author}</style>{{v1}}", "title", labels)
+
+
+def test_formal_bibliography_entries_stay_verifiable_but_body_citations_translate():
+    reference = (
+        "Fragoso, T. M., Bertoli, W., and Louzada, F. "
+        "Bayesian model averaging: A systematic review "
+        "and conceptual classification. International Statistical Review, 86(1): 1–28, 2018."
+    )
+    reference_with_doi = (
+        "Rainforth, T., Foster, A., Ivanova, D. R., and Smith, F. B. "
+        "Modern Bayesian Experimental Design. Statistical Science, 39(1):100–114, 2024. "
+        "doi: 10.1214/23-STS915."
+    )
+    reference_column_fragment = (
+        "Blundell, C., Cornebise, J., Kavukcuoglu, K., and Wierstra, D. "
+        "Weight uncertainty in neural network. In Proceedings of the 32nd International "
+        "Conference on Machine Learning"
+    )
+    reference_column_continuation = (
+        "Learning, volume 37 of Proceedings of Machine Learning Research, pp. 1613–1622, "
+        "Lille, France, 07–09 Jul 2015. PMLR. Chen, P.-H., Wei, W., Hsieh, C.-J., and Dai, B. "
+        "Overcoming catastrophic forgetting by Bayesian generative regularization."
+    )
+    reference_compound_surname = (
+        "Bickford Smith, F., Kirsch, A., Farquhar, S., Gal, Y., Foster, A., and Rainforth, T. "
+        "Prediction-oriented Bayesian active learning. In Proceedings of The 26th International "
+        "Conference on Artificial Intelligence and Statistics, volume 206 of Proceedings of "
+        "Machine Learning Research, pp. 7331–7348. PMLR, 25–27 Apr 2023."
+    )
+    body = "Fragoso et al. (2018) discuss Bayesian model averaging in our analysis."
+    # Author-list + year shape (ACL/NAACL/NeurIPS bibliographies): no
+    # surname-initial pattern, hyphen-split surnames, venue acronyms,
+    # and technical reports must still be recognized, or every entry
+    # reaches the model, stays English, and fails the Han gate, repair,
+    # and sentence decomposition in turn.
+    author_list = (
+        "Yukun Zhu, Ryan Kiros, Rich Zemel, Ruslan Salakhut- dinov, Raquel Urtasun, "
+        "Antonio Torralba, and Sanja Fidler. 2015. Aligning books and movies: Towards "
+        "story-like visual explanations by watching movies and reading books. In "
+        "Proceedings of the IEEE international conference on computer vision, pages 19–27."
+    )
+    author_list_venue_acronym = (
+        "Minjoon Seo, Aniruddha Kembhavi, Ali Farhadi, and Hannaneh Hajishirzi. 2017. "
+        "Bidirectional attention flow for machine comprehension. In ICLR."
+    )
+    author_list_technical_report = (
+        "Alec Radford, Karthik Narasimhan, Tim Salimans, and Ilya Sutskever. 2018. "
+        "Improving language understanding with unsupervised learning. "
+        "Technical report, OpenAI."
+    )
+    author_list_body = (
+        "Jacob Devlin, Ming-Wei Chang, Kenton Lee, and Kristina Toutanova. 2019. "
+        "introduced BERT in this paper and we build on their findings throughout "
+        "the following sections of our analysis."
+    )
+
+    assert _is_bibliographic_reference(author_list)
+    assert _preserve_source_content(author_list)
+    assert not _should_translate(author_list)
+    # Author-title-venue-year shape (ICLR bibliography): the year
+    # closes the entry, and venue/year may hide behind protection
+    # markers. Unrecognized, these entries reached the model while
+    # their neighbours were retained, then failed the final
+    # unchanged-English check on the kept author names.
+    author_title_venue = (
+        "Qiang Wang, Bei Li, Tong Xiao, Jingbo Zhu, Changliang Li, Derek F. "
+        "Wong, and Lidia S. Chao. Learning deep transformer models for "
+        "machine translation. In ACL, 2019."
+    )
+    author_title_arxiv = (
+        "Huiyu Wang, Yukun Zhu, Bradley Green, Hartwig Adam, Alan Yuille, "
+        "and Liang-Chieh Chen. Axial-deeplab: Stand-alone axial-attention "
+        "for panoptic segmentation. arXiv preprint arXiv:2003.07853, 2020b."
+    )
+    author_title_marker_venue = (
+        "Xiaolong Wang, Ross Girshick, Abhinav Gupta, and Kaiming He. "
+        "Non-local neural networks. In , ."
+    )
+    # The same entry cut mid-surname with the venue and year visible
+    # (the pdf_unicode serialization) must agree with the
+    # marker-hidden form above: retained, not sent to the model.
+    # In the ViT full-paper run only this entry on the bibliography
+    # page was translated, over its retained neighbours. A longer
+    # lowercase opener is prose, not surname debris, and translates.
+    author_title_leading_debris = "ta, and Kaiming He. Non-local neural networks. In CVPR, 2018."
+    leading_debris_body = "accuracy, and Kaiming He. Non-local neural networks. In CVPR, 2018."
+    assert _is_bibliographic_reference(author_title_leading_debris, "plain text")
+    assert _preserve_source_content(author_title_leading_debris, "plain text")
+    assert not _should_translate(author_title_leading_debris, "plain text")
+    assert not _is_bibliographic_reference(leading_debris_body, "plain text")
+    assert _should_translate(leading_debris_body, "plain text")
+    assert _is_bibliographic_reference(author_title_venue)
+    assert _preserve_source_content(author_title_venue)
+    assert not _should_translate(author_title_venue)
+    # Question-mark title plus a full-version tail, and the same
+    # entry with extraction-glued author conjunction and names (the
+    # flattened pdf_unicode spacing): both representations must be
+    # retained, or the model echoes the entry and the language gate
+    # fails the whole document (LoRA full-paper run, page 13).
+    author_title_question_full_version = (
+        "Zeyuan Allen-Zhu and Yuanzhi Li. What Can ResNet Learn "
+        "Efficiently, Going Beyond Kernels? In NeurIPS, 2019. "
+        "Full version available at http://arxiv.org/abs/1905.10337."
+    )
+    author_title_question_glued = (
+        "ZeyuanAllen-ZhuandYuanzhiLi. WhatCanResNetLearnEfficiently, "
+        "GoingBeyondKernels? InNeurIPS, 2019. "
+        "Fullversionavailableat http://arxiv.org/abs/1905.10337."
+    )
+    # Glued conjunction before the last author ("andNandodeFreitas")
+    # in an otherwise ordinary title-year entry.
+    author_title_year_glued_conjunction = (
+        "MishaDenil, BabakShakibi, Laurent Dinh, Marc’Aurelio Ranzato, "
+        "andNandodeFreitas. Predicting parameters in deep learning, 2014."
+    )
+    for entry in (
+        author_title_question_full_version,
+        author_title_question_glued,
+        author_title_year_glued_conjunction,
+    ):
+        assert _is_bibliographic_reference(entry, "plain text")
+        assert _preserve_source_content(entry, "plain text")
+        assert not _should_translate(entry, "plain text")
+    # A question title and full-version mention in body prose after
+    # an author mention still translate: the author segment is not
+    # exclusively name-shaped.
+    question_body = (
+        "We thank Smith and Lee. What can models learn? In this "
+        "paper, 2024. Full version available at our website."
+    )
+    assert not _is_bibliographic_reference(question_body, "plain text")
+    assert _should_translate(question_body, "plain text")
+    # Continuation fragments whose tail is an arXiv identifier, a
+    # URL, or page numbers: the entry was split before its author
+    # segment, so only the publication tail remains. Unrecognized,
+    # the model echoes the fragment and the language gate fails the
+    # whole document (LoRA full-paper run, page 13 paragraph 3).
+    continuation_fragments = [
+        "insic Dimensionality Explains the Effectiveness of Language "
+        "Model Fine-Tuning. arXiv:2012.13255 [cs], December 2020. "
+        "URL http://arxiv.org/abs/2012.13255.",
+        "ms deep learning. arXiv preprint arXiv:2001.04413, 2020a.",
+        "mohammadi, and San- jeev Khudanpur. Semi-orthogonal low-rank "
+        "matrix factorization for deep neural networks. In "
+        "Interspeech, pp.3743–3747,2018.",
+        "ks. In 2016 IEEE International Conference on Acoustics, "
+        "Speech and Signal Processing (ICASSP), pp. 5005–5009.IEEE,2016.",
+    ]
+    for fragment in continuation_fragments:
+        assert _is_bibliographic_reference(fragment, "plain text")
+        assert _preserve_source_content(fragment, "plain text")
+    # Journal-on venue with volume(issue):pages tail, and a backtick
+    # accent fragment inside a surname.
+    journal_on_entry = (
+        "Jian-Feng Cai, Emmanuel J Cand`es, and Zuowei Shen. A "
+        "singular value thresholding algorithm for matrix completion. "
+        "SIAM Journal on optimization, 20(4):1956–1982, 2010."
+    )
+    assert _is_bibliographic_reference(journal_on_entry, "plain text")
+    assert _preserve_source_content(journal_on_entry, "plain text")
+    # A lowercase body continuation that merely cites an arXiv
+    # identifier still translates.
+    citing_body = (
+        "results improve over the baseline. arXiv:2012.13255 is "
+        "cited for the dataset split we follow in our experiments here."
+    )
+    assert not _is_bibliographic_reference(citing_body, "plain text")
+    assert _should_translate(citing_body, "plain text")
+    assert _is_bibliographic_reference(author_title_arxiv)
+    assert _is_bibliographic_reference(author_title_marker_venue)
+    # Body prose after an author mention is not a reference entry.
+    author_mention_body = (
+        "John Smith, Jane Doe, and Richard Roe. We study translation "
+        "quality in depth. In this paper we show improvements across "
+        "every benchmark we evaluate."
+    )
+    assert not _is_bibliographic_reference(author_mention_body)
+    assert _should_translate(author_mention_body)
+    assert _is_bibliographic_reference(author_list_venue_acronym)
+    assert _is_bibliographic_reference(author_list_technical_report)
+    assert not _is_bibliographic_reference(author_list_body)
+    # Inverted bibliography names ("Surname, Given, Surname, Given")
+    # split into single-token pairs; unrecognized, their titles were
+    # translated while neighbouring entries stayed English. The
+    # marker-split surname ("Schl⟪SVC…⟫uter") and the marker-hidden
+    # volume(issue):pages shell are the same entry shapes.
+    inverted = (
+        "Srivastava, Nitish, Hinton, Geoffrey, Krizhevsky, Alex, "
+        "Sutskever, Ilya, and Salakhutdinov, Ruslan. Dropout: A simple "
+        "way to prevent neural networks from overfitting. J. Mach. "
+        "Learn. Res., ( ): – , January ."
+    )
+    inverted_marker_surname = (
+        "Wiesler, Simon, Richard, Alexander, Schl⟪SVCvnjqppocxbdn⟫uter, "
+        "Ralf, and Ney, Hermann. Mean-normalized stochastic gradient "
+        "for large-scale deep learning. In International Conference on "
+        "Acoustics, Speech, and Signal Processing, pp. – , Florence, "
+        "Italy, May ."
+    )
+    inverted_title_stump = (
+        "Duchi, John, Hazan, Elad, and Singer, Yoram. Adaptive "
+        "subgradient methods for online learning and stochastic"
+    )
+    assert _is_bibliographic_reference(inverted)
+    assert _is_bibliographic_reference(inverted_marker_surname)
+    assert _is_bibliographic_reference(inverted_title_stump)
+    # An issue range ("13(5-6):69-117") is the same volume(issue):
+    # pages apparatus in both serializations: marker-hidden it
+    # leaves the "( - ): –" skeleton, in pdf_unicode the numbers
+    # stay. Either form unrecognized sends the entry to the model,
+    # which translates the title while neighbours stay English
+    # (BatchNorm full-paper run).
+    issue_range = (
+        "Hyvärinen, A. and Oja, E. Independent component analysis: "
+        "Algorithms and applications. Neural Netw., 13(5-6):69–117, "
+        "May 2000."
+    )
+    issue_range_skeleton = (
+        "Hyvarinen, A. and Oja, E. Independent component analysis: "
+        "Algorithms and applications. Neural Netw., ( - ): – , May ."
+    )
+    assert _is_bibliographic_reference(issue_range, "plain text")
+    assert _preserve_source_content(issue_range, "plain text")
+    assert _is_bibliographic_reference(issue_range_skeleton, "plain text")
+    assert _preserve_source_content(issue_range_skeleton, "plain text")
+    # A bare ratio after a heading-shaped segment is body prose,
+    # not volume:pages apparatus.
+    ratio_body = (
+        "Practical Benefits and Limitations. The most significant "
+        "benefit comes from the reduction in memory and storage "
+        "usage. For a large Transformer trained with Adam, we "
+        "reduce that usage by up to 12:30 in practice."
+    )
+    assert not _is_bibliographic_reference(ratio_body, "plain text")
+    assert _should_translate(ratio_body, "plain text")
+    # The same entry split before its author segment leaves only
+    # the hidden volume:pages skeleton as a continuation fragment;
+    # body prose carrying the skeleton shape still translates.
+    volume_pages_fragment = "optimization. J. Mach. Learn. Res., : – ,July . - ."
+    assert _is_bibliographic_reference(volume_pages_fragment, "plain text")
+    assert _preserve_source_content(volume_pages_fragment, "plain text")
+    skeleton_body = (
+        "We sweep the ratio, : – , and report the best setting for "
+        "each model in the table that follows here."
+    )
+    assert not _is_bibliographic_reference(skeleton_body, "plain text")
+    assert _should_translate(skeleton_body, "plain text")
+    # An odd single-word concept list is not an inverted author
+    # list, and a complete body sentence after paired names (no
+    # publication apparatus, proper ending) stays translatable.
+    concept_list_body = (
+        "Precision, Recall, and Accuracy. We report all three metrics "
+        "for every model in the comparison that follows here."
+    )
+    paired_names_body = (
+        "Smith, John, Doe, Jane. Translation quality improves across "
+        "every benchmark we evaluate in this study."
+    )
+    assert not _is_bibliographic_reference(concept_list_body)
+    assert _should_translate(concept_list_body)
+    assert not _is_bibliographic_reference(paired_names_body)
+    assert _should_translate(paired_names_body)
+    assert _is_bibliographic_reference(reference)
+    assert _is_bibliographic_reference(reference_with_doi)
+    assert _is_bibliographic_reference(reference_column_fragment)
+    assert _is_bibliographic_reference(reference_column_continuation)
+    assert _is_bibliographic_reference(reference_compound_surname)
+    assert _preserve_source_content(reference_column_continuation)
+    assert not _should_translate(reference_column_continuation)
+    assert _preserve_source_content(reference)
+    assert not _is_bibliographic_reference(body)
+    assert _should_translate(body)
+
+
+def test_author_shaped_fragments_require_structural_provenance():
+    # Without document-level bibliography provenance, author-shaped rows
+    # are ambiguous with title-cased concept lists and must be translated.
+    # Exact whole-line bibliography evidence is handled by the adapter.
+    fragments = [
+        "Jacob Devlin, Ming-Wei Chang, Kenton Lee, and K",
+        "eet Singh, Julian Michael, Felix Hill, Ome",
+        "Elad Ben Zaken, Shauli Ravfogel, and Yoav Goldbe",
+        "asimhan, Tim Salimans, and Ilya Sutskeve",
+    ]
+    for fragment in fragments:
+        assert not _is_bibliographic_reference(fragment, "plain text")
+        assert not _preserve_source_content(fragment, "plain text")
+        assert _should_translate(fragment, "plain text")
+    # A comma list of single-word concepts is not an author list, a
+    # lowercase prose word after the names makes the row body text,
+    # and a title-labelled heading still translates.
+    assert not _is_bibliographic_reference("Precision, Recall, and Accuracy", "plain text")
+    body = "Jacob Devlin, Ming-Wei Chang, and Kenton Lee introduced BERT in this work"
+    assert not _is_bibliographic_reference(body, "plain text")
+    assert _should_translate(body, "plain text")
+    heading = "Input Embeddings, Output Embeddings, and Attention Layers"
+    assert not _is_bibliographic_reference(heading, "title")
+    assert _should_translate(heading, "title")
+
+    # Authors. Title, YEAR. entries (plain natbib) match neither the
+    # author-year nor the author-title-venue shape. Unrecognized,
+    # the model translates the title and may complete the entry from
+    # memory with an identifier the source never contained.
+    title_year = (
+        "Levy, and Samuel R. Bowman. Superglue: A stickier benchmark for "
+        "general-purpose language understanding systems, 2019."
+    )
+    title_year_marker_hidden = (
+        "Levy, and Samuel R. Bowman. Superglue: A stickier benchmark for "
+        "general-purpose language understanding systems, ."
+    )
+    short_title_year = (
+        "Jimmy Lei Ba, Jamie Ryan Kiros, and Geoffrey E. Hinton. Layer normalization, 2016."
+    )
+    for entry in (title_year, title_year_marker_hidden, short_title_year):
+        assert _is_bibliographic_reference(entry, "plain text")
+        assert _preserve_source_content(entry, "plain text")
+        assert not _should_translate(entry, "plain text")
+    # Body prose after an author mention stays translatable even
+    # when it ends in a comma-year.
+    mention = "John Smith, Jane Doe, and Richard Roe. We study translation quality in depth, 2019."
+    assert not _is_bibliographic_reference(mention, "plain text")
+    assert _should_translate(mention, "plain text")
+
+    # Authors. Title. <publication tail> entries continue past the
+    # venue with pages, a DOI, a URL, or an arXiv identifier, so the
+    # venue-anchored shape misses them; the model then translates
+    # the title and can write a protected identifier literally
+    # beside its marker, failing the identifier gate.
+    publication_tails = [
+        "Greg Yang and Edward J. Hu. Feature Learning in Infinite-Width "
+        "Neural Networks. arXiv:2011.14522 [cond-mat] May 2021. "
+        "URL http://arxiv.org/abs/2011.14522. arXiv: 2011.14522.",
+        "Ashish Vaswani, Noam Shazeer, Niki Parmar, Jakob Uszkoreit, "
+        "Llion Jones, Aidan N Gomez, Łukasz Kaiser, and Illia "
+        "Polosukhin. Attention is all you need. In Proceedings of the "
+        "31st International Conference on Neural Information "
+        "Processing Systems, pp. 6000-6010, 2017.",
+        "Victor Zhong, Caiming Xiong, and Richard Socher. Seq2sql: "
+        "Generating structured queries from natural language using "
+        "reinforcement learning. CoRR, abs/1709.00103, 2017.",
+    ]
+    for entry in publication_tails:
+        assert _is_bibliographic_reference(entry, "plain text")
+        assert _preserve_source_content(entry, "plain text")
+        assert not _should_translate(entry, "plain text")
+    # Body prose after an author mention has no publication
+    # apparatus in its tail and stays translatable.
+    # A long collaboration's author segment exceeds the old length
+    # cap (22 authors, 331 characters) while remaining exclusively
+    # name-shaped; the entry must still be retained whole instead
+    # of partially translated.
+    long_authors = (
+        "Thomas Wolf, Lysandre Debut, Victor Sanh, Julien Chaumond, "
+        "Clement Delangue, Anthony Moi, Pierric Cistac, Tim Rault, "
+        "Remi Louf, Morgan Funtowicz, Joe Davison, Sam Shleifer, "
+        "Patrick von Platen, Clara Ma, Yacine Jernite, Julien Plu, "
+        "Canwen Xu, Teven Le Scao, Sylvain Gugger, Mariama Drame, "
+        "Quentin Lhoest, and Alexander M. Rush. Transformers: "
+        "State-of-the-art natural language processing. In Proceedings "
+        "of the 2020 Conference on Empirical Methods in Natural "
+        "Language Processing: System Demonstrations, pp. 38-45, "
+        "Online, October 2020. Association for Computational "
+        "Linguistics. URL https://www.aclweb.org/anthology/"
+        "2020.emnlp-demos.6."
+    )
+    assert _is_bibliographic_reference(long_authors, "plain text")
+    assert _preserve_source_content(long_authors, "plain text")
+    assert not _should_translate(long_authors, "plain text")
+    for body_tail in (
+        "John Smith, Jane Doe, and Richard Roe. Translation quality "
+        "improves steadily. In this paper we evaluate every benchmark.",
+        "John Smith, Jane Doe, and Richard Roe. Translation quality "
+        "improves steadily. In Section 3 we describe the procedure.",
+    ):
+        assert not _is_bibliographic_reference(body_tail, "plain text")
+        assert _should_translate(body_tail, "plain text")
+
+
+def test_reference_continuation_fragments_are_retained():
+    # Extraction splits bibliography entries across rows, leaving a
+    # continuation row that begins mid-surname or mid-title and ends
+    # in publication apparatus, with no author segment for the
+    # whole-entry shapes to recognize. Sent to the model, the
+    # fragment invites completion from memory (an arXiv identifier
+    # the source never contained), the identifier gate rejects it,
+    # and repair and sentence decomposition fail the same way.
+    continuations = [
+        "achini. The webnlg challenge: Generating text from rdf data. "
+        "In Proceedings of International Conference on Natural "
+        "Language Generation , pp. – , .",
+        "obust deep learning. arXiv preprint , b.",
+        "cond-mat May . : .",
+        "aining of Deep Bidirectional Transformers for Language Understanding. cs May b. : .",
+        "eit, Llion Jones, Aidan N Gomez, and Illia Polosukhin. "
+        "Attention is all you need. In Proceedings of the st "
+        "International Conference on Neural Information Processing "
+        "Systems , pp. – , .",
+        "mohammadi, and Sanjeev Khudanpur. Semi-orthogonal low-rank "
+        "matrix factorization for deep neural networks. "
+        "In Interspeech , – , .",
+        # Author segment present, but the journal volume/pages shell
+        # matches no whole-entry tail shape.
+        "Jian-Feng Cai, Emmanuel J Candes, and Zuowei Shen. "
+        "A singular value thresholding algorithm for matrix "
+        "completion. Journal on optimization , ( ): – , .",
+    ]
+    for fragment in continuations:
+        assert _is_bibliographic_reference(fragment, "plain text")
+        assert _preserve_source_content(fragment, "plain text")
+        assert not _should_translate(fragment, "plain text")
+    # Body prose that cites a proceedings volume opens like prose
+    # and stays translatable, as do headings and captions carrying
+    # the same apparatus.
+    body_rows = [
+        "We evaluate on the benchmark described in Proceedings of "
+        "the workshop, pp. 10–20, and report accuracy.",
+        "accuracy improves over the baseline. In Proceedings of the "
+        "workshop, pp. – , we describe the method in detail.",
+        "The method was published in Proceedings of the conference, "
+        "pp. – , and improves accuracy on every dataset we tried.",
+    ]
+    for body in body_rows:
+        assert not _is_bibliographic_reference(body, "plain text")
+        assert _should_translate(body, "plain text")
+    heading = "deep learning. arXiv preprint , a."
+    assert not _is_bibliographic_reference(heading, "title")
+    assert not _is_bibliographic_reference(heading, "figure_caption")
+
+
+def test_reference_title_fragments_are_retained():
+    # A bibliography row cut inside the title carries no publication
+    # apparatus: only an author segment and a title stump, or a
+    # title stump ending in the hidden-year shell. The model echoes
+    # the stump as names and one stump fails whole-document coverage.
+    fragments = [
+        "Zeyuan Allen-Zhu and Yuanzhi Li. Backwa",
+        "Adina Williams, Nikita Nangia, and Samuel Bowman. A b",
+        "William B. Dolan and Ch",
+        "t and Jason Weston. A unified a",
+        "-efficient fine-tuning for transformer-based masked language-models, .",
+        "aining of deep bidirectional transformers for language understanding, a.",
+        "- standing by Generative Pre-Training. pp. , a.",
+    ]
+    for fragment in fragments:
+        assert _is_bibliographic_reference(fragment, "plain text")
+        assert _preserve_source_content(fragment, "plain text")
+        assert not _should_translate(fragment, "plain text")
+    # Body sentences after a name, and lowercase body continuations,
+    # stay translatable.
+    body_rows = [
+        "John Smith. Translation quality improves steadily on every benchmark.",
+        "where represents the columns of corresponding to the top- singular vectors.",
+        "attention to the effect of",
+        "We make an important observation from Figure .",
+    ]
+    for body in body_rows:
+        assert not _is_bibliographic_reference(body, "plain text")
+        assert _should_translate(body, "plain text")
+
+
+def test_formula_placeholders_do_not_create_a_hidden_year_reference():
+    source = "lower-semicontinuous, and {v1}-convex on {v2},{v3}."
+    rendered = "lower-semicontinuous, and \u03bc-convex on X, \u03bc \u2265 0."
+    engine_row = classify_row(source, "plain text")
+    rendered_row = classify_row(rendered, "plain text")
+
+    assert not _is_bibliographic_reference(source, "plain text")
+    assert engine_row.should_translate
+    assert rendered_row.should_translate
+    assert not engine_row.preserve and not rendered_row.preserve
+
+    # A lone terminal placeholder can still represent a hidden reference
+    # year; placeholders inside the sentence invalidate that weak cue.
+    hidden_year = "-efficient fine-tuning for transformer-based masked language-models, {v1}."
+    assert _is_bibliographic_reference(hidden_year, "plain text")
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "at",
+        "below",
+        "corresponding",
+        "corresponding2D",
+        "corresponding 2D",
+        "Existing",
+        "from",
+        "From",
+        "new",
+        "New",
+        "Samples",
+        "versus",
+    ],
+)
+def test_confirmed_short_prose_fragments_are_required(source):
+    assert classify_row(source, "plain text").should_translate
+
+
+def test_split_residual_fragment_is_not_classified_as_nonprose():
+    classification = classify_row("a t", "plain text")
+
+    assert not classification.preserve
+    assert classification.should_translate
+
+
+def test_repeated_affiliation_with_detached_final_superscript():
+    assert classify_row("Dingyang Chen1 Qi Zhang 1", "title").evidence == "marked_name"
+    assert classify_row("Dingyang Chen1 Qi Zhang 39", "title").should_translate
+    assert classify_row("7 Related Work 39", "title").should_translate
+
+
+def test_figure_architecture_tuple_does_not_hide_legend_prose():
+    assert classify_row("[SEGNN,SEGNN]", "fallback_line").preserve
+    assert classify_row("(b) Ogbn-arxiv & GAT", "fallback_line").preserve
+    assert classify_row("(c) Ogbn-products & SAGE", "fallback_line").preserve
+    assert classify_row("(c) Ogbn-products & SAGE results", "fallback_line").should_translate
+    assert classify_row("[SEGNN,SEGNN] with transfer learning", "fallback_line").should_translate
+
+
+def test_numbered_heading_with_superscript_is_not_an_author():
+    row = classify_row("B.2. <style id='1'>S</style>{v3}-Symmetric MGs", "title")
+    assert row.evidence is None
+    assert row.should_translate
+
+
+def test_bibliography_column_with_abbreviated_venues():
+    column = " ".join(
+        f"[{n}] Jane Doe, Alan Smith, and John Lee. Scene parsing. In {venue}, 2020."
+        for n, venue in enumerate(["CVPR", "MMSP", "ECCV", "ICCV"], start=1)
+    )
+    assert _is_bibliographic_reference(column)
+    assert not _is_bibliographic_reference(
+        "In CVPR, 2020, the authors introduced a new method for scene parsing."
+    )
+
+
+def test_prompt_json_schema_example_is_retained_but_json_prose_translates():
+    example = '{"Search Query": ["xxx"], "Intent Inference": "xxx", "User Tag": "xxxx"}'
+    row = classify_row(example, "fallback_line")
+    assert row.preserve
+    assert row.evidence == "no_prose"
+    prose = (
+        '{"Search Query": ["find a cat"], "Intent Inference": '
+        '"user seeks animals", "User Tag": "pet"}'
+    )
+    assert classify_row(prose, "fallback_line").should_translate
+
+
+def test_split_dataset_model_legend_tail_is_retained():
+    assert classify_row("ogbn-arxiv &", "fallback_line").preserve
+    assert classify_row("(b) Ogbn-arxiv &", "fallback_line").preserve
+    assert classify_row(
+        "ogbn-arxiv & because the dataset is large", "fallback_line"
+    ).should_translate
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "amazon-ratings",
+        "roman-empire",
+        "minesweeper",
+        "tolokers",
+        "questions",
+        "flickr",
+        "yelp",
+    ],
+)
+def test_benchmark_name_stays_an_identifier(source):
+    row = classify_row(source, "fallback_line")
+
+    assert row.evidence == "no_prose"
+    assert row.preserve
+    assert not row.should_translate
+    assert classify_row(f"We evaluate {source} on the benchmark.", "fallback_line").should_translate
+
+
+def test_hyphenated_acronym_method_label_is_not_sent_as_prose():
+    row = classify_row("CLUSTER-GCNII", "fallback_line")
+
+    assert row.evidence == "no_prose"
+    assert row.preserve
+    assert not row.should_translate
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "TOP (remove valid and test nodes)",
+        "CLUSTER (remove valid and test nodes)",
+    ],
+)
+def test_plot_legend_explanation_is_not_misclassified_as_a_function_call(source):
+    row = classify_row(source, "fallback_line")
+
+    assert not row.preserve
+    assert row.should_translate
+
+
+def test_research_institute_author_row_is_preserved_as_affiliation():
+    row = classify_row("Ruoxi Sun CSIRO’s Data61 Adelaide, SA, Australia", "plain text")
+    assert row.evidence == "affiliation"
+    assert not row.should_translate
+    assert classify_row(
+        "CSIRO’s Data61 has introduced a new security framework.",
+        "plain text",
+    ).should_translate

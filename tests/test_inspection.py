@@ -1,0 +1,1614 @@
+import json
+
+import pytest
+
+from scisvc.content_classification import _retention_evidence, classify_row
+from scisvc.output_inspection import (
+    _has_untranslated_pseudocode,
+    _page_text_searchable,
+    _restore_babeldoc_placeholders,
+    _split_reference_blocks,
+    _unchanged_english_run,
+    inspect_translation_tracking,
+)
+from scisvc.translation_quality import _validate_preserved_numbers
+
+
+def test_tracking_uses_formula_placeholders_before_flat_numeric_check(tmp_path):
+    formula_source = "E(x*,y*) log p(y* | x*, D) = N−21test (cid:80)N i=1log p(y*i | x*i , D);"
+    source = (
+        "2. (normalized) log-likelihood is E(x*,y*) log p(y* | x*, D) = "
+        "N−21test (cid:80)N i=1 log p(y*i | x*i , D);"
+    )
+    structured_source = "2. (normalized) log-likelihood is {v1}"
+    output = "2. （归一化）对数似然为{v1}"
+    placeholders = [{"type": "formula", "placeholder": "{v1}", "formula_chars": formula_source}]
+    restored = _restore_babeldoc_placeholders(output, placeholders)
+    # Glued formula digits ("i=1log", "N−21test") count symmetrically
+    # on both sides instead of producing a flattened numeric mismatch.
+    _validate_preserved_numbers(source, restored)
+
+    work_dir = tmp_path / "formula-tracking"
+    work_dir.mkdir()
+    short_formula_source = "1. The predictive accuracy is E(x*) arg max p(y | x*, D)"
+    short_formula_input = "1. The predictive accuracy is {v1}arg max{v2}"
+    short_formula_output = "1. 预测准确率为{v1}arg max{v2}"
+    record = {
+        "cross_page": [
+            {
+                "paragraph": [
+                    {
+                        "pdf_unicode": source,
+                        "input": structured_source,
+                        "output": output,
+                        "placeholders": placeholders,
+                        "multi_paragraph_id": 13,
+                        "multi_paragraph_index": 0,
+                        "llm_translate_trackers": [],
+                    },
+                    {
+                        "pdf_unicode": short_formula_source,
+                        "input": short_formula_input,
+                        "output": short_formula_output,
+                        "placeholders": [
+                            {"type": "formula", "placeholder": "{v1}", "formula_chars": "E(x*)"},
+                            {
+                                "type": "formula",
+                                "placeholder": "{v2}",
+                                "formula_chars": "p(y | x*, D)",
+                            },
+                        ],
+                        "multi_paragraph_id": 14,
+                        "multi_paragraph_index": 1,
+                        "llm_translate_trackers": [],
+                    },
+                ]
+            }
+        ],
+        "page": [{"paragraph": []}],
+    }
+    (work_dir / "translate_tracking.json").write_text(json.dumps(record), encoding="utf-8")
+    metrics, flags, error = inspect_translation_tracking(work_dir, required=True, expected_pages=1)
+    assert error is None, metrics
+    assert flags == []
+
+
+def test_short_formula_bearing_algorithm_action_is_detected():
+    source = (
+        "1: Input: Mini-batches {Bi}m\n"
+        "2: for i=1,...,N do\n"
+        "3: Randomly sample Bi from {Bi}m\n"
+        "4: end for"
+    )
+
+    assert _has_untranslated_pseudocode([source], [source])
+    translated = source.replace("Input: Mini-batches {Bi}m", "输入：小批量 {Bi}m").replace(
+        "Randomly sample Bi from {Bi}m", "从 {Bi}m 中随机采样 Bi"
+    )
+    assert not _has_untranslated_pseudocode([source], [translated])
+
+
+def test_final_pdf_check_detects_long_unchanged_source_prose():
+    source = (
+        "for ‘temperatures’ T < 1, and demonstrate that approximate tempered "
+        "posteriors outperform the Bayes posterior"
+    )
+    count, excerpt, block_index, word_offset = _unchanged_english_run([source], [source])
+    assert (block_index, word_offset) == (0, 0)
+    assert count == 10 and excerpt.startswith("for temperatures")
+    assert (
+        _unchanged_english_run(
+            [source],
+            ["对于温度 T < 1，研究表明，近似幂后验优于贝叶斯后验。"],
+        )[0]
+        == 0
+    )
+    # A retained bibliography entry stays English by policy. PyMuPDF
+    # splits it into author/body blocks with no retention evidence on
+    # either block, so the exemption comes from the retained row text;
+    # uncovered prose on the same page still fails.
+    reference = (
+        "Alan Akbik, Duncan Blythe, and Roland Vollgraf. 2018. Contextual "
+        "string embeddings for sequence labeling. In Proceedings of the "
+        "27th International Conference on Computational Linguistics, "
+        "pages 1638–1649."
+    )
+    body_block = (
+        "2018. Contextual string embeddings for sequence labeling. In "
+        "Proceedings of the 27th International Conference on Computational"
+    )
+    assert _unchanged_english_run([body_block], [body_block])[0] == 10
+    assert _unchanged_english_run([body_block], [body_block], retained_texts={reference})[0] == 0
+    assert (
+        _unchanged_english_run(
+            [body_block, source], [body_block, source], retained_texts={reference}
+        )[0]
+        == 10
+    )
+    # Glued retained rows ("Proceedingsof") share no 8-word window
+    # with the spaced PDF block; the 36-character stream run still
+    # exempts them, and only them.
+    glued = reference.replace("Proceedings of", "Proceedingsof").replace(
+        "Conference on", "Conferenceon"
+    )
+    assert _unchanged_english_run([body_block], [body_block], retained_texts={glued})[0] == 0
+    assert (
+        _unchanged_english_run([body_block, source], [body_block, source], retained_texts={glued})[
+            0
+        ]
+        == 10
+    )
+    # Accent debris differs between the retained row and the PDF
+    # block ("Rücklé" -> "ckl" vs "uckl"), breaking both the 8-word
+    # window and the long shared stream; the author run is still
+    # retained reference text (LoRA full-paper run, page 15). The
+    # tracking layer can also fragment such an entry so no retained
+    # row carries the whole author sequence at all; a name run with
+    # one short lowercase debris fragment is not prose either way.
+    author_reference = (
+        "Jonas Pfeiffer, Aishwarya Kamath, Andreas Rücklé, Kyunghyun "
+        "Cho, and Iryna Gurevych. AdapterFusion: Non-destructive task "
+        "composition for transfer learning, 2021."
+    )
+    author_block = (
+        "Jonas Pfeiffer, Aishwarya Kamath, Andreas uckl, Kyunghyun "
+        "Cho, and Iryna Gurevych. AdapterFusion"
+    )
+    assert _unchanged_english_run([author_block], [author_block])[0] == 0
+    assert (
+        _unchanged_english_run([author_block], [author_block], retained_texts={author_reference})[0]
+        == 0
+    )
+
+
+def test_final_pdf_check_detects_short_unchanged_prose_when_pdf_glues_words():
+    source = "To derive a bound of the objective gap E[F(x_T) - F(x*)]"
+    output = "为了推导目标间隙 Toderiveaboundoftheobjectivegap E[F(x_T) - F(x*)]"
+
+    count, excerpt, block_index, word_offset = _unchanged_english_run([source], [output])
+
+    assert count >= 5
+    assert excerpt == "to derive a bound of the objective gap"
+    assert (block_index, word_offset) == (0, 0)
+
+
+def test_final_pdf_check_detects_one_common_residual_word_but_exempts_a_retained_title():
+    source = "The model uses a robust estimator."
+    output = "该模型 uses 鲁棒估计器。"
+
+    assert _unchanged_english_run([source], [output]) == (1, "uses", 0, 2)
+    assert _unchanged_english_run(
+        [source, "The system uses another estimator."],
+        [output, "该系统采用另一种估计器。"],
+    ) == (1, "uses", 0, 2)
+    assert _unchanged_english_run(
+        ["The study follows A New Hope."],
+        ["该研究遵循 A New Hope。"],
+    ) == (0, "", -1, -1)
+
+
+def test_final_pdf_check_detects_short_residual_in_a_han_free_output_block():
+    source = "The model uses a robust estimator."
+
+    assert _unchanged_english_run(
+        [source],
+        ["uses", "该模型采用了鲁棒估计器。"],
+    ) == (1, "uses", 0, 2)
+
+    # A retained title may occupy its own Han-free block. Math and acronym
+    # blocks are also retained by policy and do not create tracked prose.
+    assert _unchanged_english_run(
+        ["The study follows A New Hope."],
+        ["A New Hope", "该研究遵循这一作品。"],
+    ) == (0, "", -1, -1)
+    assert _unchanged_english_run(
+        ["The AT method uses a robust estimator."],
+        ["AT", "该方法采用了鲁棒估计器。"],
+    ) == (0, "", -1, -1)
+    assert _unchanged_english_run(
+        ["The value at the index $M_{at}$ is 1."],
+        ["$M_{at}$", "索引处的值为1。"],
+    ) == (0, "", -1, -1)
+    assert _unchanged_english_run(["x = 1", "SGD"], ["x = 1", "SGD"]) == (
+        0,
+        "",
+        -1,
+        -1,
+    )
+
+
+def test_final_pdf_check_does_not_borrow_a_residual_from_an_unrelated_title():
+    source_blocks = ["The new model is effective.", "The New York Times"]
+    output_blocks = ["该模型有效。", "The New York Times"]
+
+    assert _unchanged_english_run(source_blocks, output_blocks) == (0, "", -1, -1)
+
+
+def test_final_pdf_check_does_not_borrow_a_residual_from_a_title_merged_into_one_block():
+    source_blocks = ["The new model is effective.", "The New York Times"]
+    output_blocks = ["该模型有效。 The New York Times"]
+
+    assert _unchanged_english_run(source_blocks, output_blocks) == (0, "", -1, -1)
+
+
+def test_final_pdf_check_detects_a_known_residual_split_across_output_blocks():
+    source = (
+        "The model uses a robust estimator across all benchmark settings and multiple datasets."
+    )
+
+    unchanged_words, excerpt, block_index, word_offset = _unchanged_english_run(
+        [source],
+        ["该模型使用鲁棒估计器。", "use", "s†"],
+    )
+
+    assert unchanged_words == 1
+    assert excerpt == "uses"
+    assert (block_index, word_offset) == (0, 2)
+
+
+def test_final_pdf_check_detects_short_prose_split_across_output_blocks():
+    source = "The model predicts graph labels"
+    count, excerpt, block_index, word_offset = _unchanged_english_run(
+        [source],
+        ["The model predicts", "graph labels"],
+    )
+    assert count >= 4
+    assert "predicts" in excerpt
+    assert (block_index, word_offset) == (0, 0)
+
+    # None of these content words is in the short-residue vocabulary; the
+    # source-backed phrase, rather than an allowlisted word, is the signal.
+    assert (
+        _unchanged_english_run(
+            ["The model predicts graph labels"],
+            ["The model predicts graph labels"],
+        )[0]
+        > 0
+    )
+
+
+def test_final_pdf_check_aligns_a_skewed_two_to_five_block_split():
+    source_blocks = [
+        (
+            "The model predicts graph labels accurately across every benchmark dataset "
+            "and generalizes well."
+        ),
+        "The New York Times",
+    ]
+    output_blocks = [
+        "该模型准确预测图表标签。",
+        "该模型适用于多个任务。",
+        "所有基准数据集均能获得良好结果。",
+        "predicts graph labels accurately across every benchmark dataset and generalizes well",
+        "The New York Times",
+    ]
+
+    count, excerpt, block_index, word_offset = _unchanged_english_run(
+        source_blocks,
+        output_blocks,
+    )
+
+    assert count == 10
+    assert excerpt == (
+        "predicts graph labels accurately across every benchmark dataset and generalizes"
+    )
+    assert (block_index, word_offset) == (0, 2)
+
+
+def test_final_pdf_check_uses_source_backed_residue_when_reordered_spans_overlap():
+    prose = (
+        "The model predicts graph labels accurately across every benchmark dataset "
+        "and generalizes well to unseen examples."
+    )
+    retained_title = "The New York Times"
+
+    count, excerpt, block_index, word_offset = _unchanged_english_run(
+        [prose, retained_title],
+        [retained_title, "predicts graph"],
+        reference_blocks={1},
+    )
+
+    assert (count, excerpt, block_index, word_offset) == (2, "predicts graph", 0, 2)
+
+
+def test_final_pdf_check_finds_a_reordered_short_unchanged_body_block():
+    prose = (
+        "The model learns useful representations from labeled examples and improves "
+        "performance across diverse benchmark datasets by selecting an optimization "
+        "strategy that generalizes reliably to unseen examples."
+    )
+    short_body = "The model uses SGD."
+    translated_prose = (
+        "该模型从有标签的训练样本中学习有效表示，并通过选择合适的优化策略提升多种基准数据集上的性能，"
+        "从而可靠地泛化到未见样本并改善最终实验结果。"
+    )
+
+    count, excerpt, block_index, _word_offset = _unchanged_english_run(
+        [prose, short_body],
+        [short_body, translated_prose],
+    )
+
+    assert count > 0
+    assert "uses" in excerpt
+    assert block_index == 1
+
+
+def test_final_pdf_check_uses_exact_anchors_when_an_output_block_was_inserted():
+    prose = (
+        "The model learns useful representations from labeled examples and improves "
+        "performance across diverse benchmark datasets by selecting an optimization "
+        "strategy that generalizes reliably to unseen examples."
+    )
+    short_body = "The model uses SGD."
+    translated_prose = (
+        "该模型从有标签的训练样本中学习有效表示，并通过选择合适的优化策略提升多种基准数据集上的性能，"
+        "从而可靠地泛化到未见样本并改善最终实验结果。"
+    )
+
+    count, excerpt, block_index, _word_offset = _unchanged_english_run(
+        [prose, short_body],
+        ["额外的版面文字。", short_body, translated_prose],
+    )
+
+    assert count > 0
+    assert "uses" in excerpt
+    assert block_index == 1
+
+
+def test_final_pdf_check_reports_partial_alignment_when_a_source_block_is_missing():
+    prose = (
+        "The model learns useful representations from labeled examples and improves "
+        "performance across diverse benchmark datasets by selecting an optimization "
+        "strategy that generalizes reliably to unseen examples."
+    )
+    retained_title = "The New York Times"
+    alignment_status = {}
+
+    count, _excerpt, block_index, _word_offset = _unchanged_english_run(
+        [prose, retained_title],
+        [retained_title],
+        alignment_status=alignment_status,
+    )
+
+    assert (count, block_index) == (0, -1)
+    assert alignment_status["alignment_unverified"]
+    assert alignment_status["unverified_source_block_indices"] == [0]
+
+
+def test_final_pdf_check_anchors_a_translated_title_with_shrunk_geometry():
+    source = "A Bayesian Method for Robust Classification"
+    translated = "一种用于稳健分类的贝叶斯方法"
+    alignment_status = {}
+
+    count, excerpt, block_index, _word_offset = _unchanged_english_run(
+        [(source, 40.0, 27.8, 355.7, 49.8)],
+        [(translated, 40.2, 29.9, 264.2, 52.9)],
+        alignment_status=alignment_status,
+    )
+
+    assert (count, excerpt, block_index) == (0, "", -1)
+    assert alignment_status["geometry_anchor_count"] == 1
+    assert not alignment_status["alignment_unverified"]
+
+    heading_status = {}
+    count, excerpt, block_index, _word_offset = _unchanged_english_run(
+        [("Abstract", 42.0, 150.0, 90.7, 166.5)],
+        [("摘要", 42.2, 152.4, 66.2, 169.7)],
+        alignment_status=heading_status,
+    )
+
+    assert (count, excerpt, block_index) == (0, "", -1)
+    assert heading_status["geometry_anchor_count"] == 1
+    assert not heading_status["alignment_unverified"]
+
+
+def test_final_pdf_check_detects_short_residue_with_count_preserving_insert_delete():
+    long_source = (
+        "We optimize the model parameters using stochastic gradient descent across "
+        "diverse training datasets."
+    )
+    short_source = "The result is good."
+    short_residue = "\u7ed3\u679c is good\u3002"
+    inserted_block = (
+        "\u6b64\u5916\uff0c\u6211\u4eec\u8865\u5145\u4e86\u4e00\u6bb5\u7248\u9762\u8bf4\u660e\u3002"
+    )
+
+    count, excerpt, source_index, _word_offset = _unchanged_english_run(
+        [long_source, short_source],
+        [inserted_block, short_residue],
+    )
+
+    assert (count, excerpt, source_index) == (2, "is good", 1)
+
+
+def test_final_pdf_check_detects_a_long_source_residue_after_unanchored_reordering():
+    source_with_residue = (
+        "The model predicts graph labels accurately across every benchmark dataset "
+        "and generalizes well to unseen examples."
+    )
+    other_source = (
+        "We optimize parameters with stochastic gradient descent across multiple "
+        "training datasets and report stable results."
+    )
+    translated_other = (
+        "\u6211\u4eec\u4f7f\u7528\u968f\u673a\u68af"
+        "\u5ea6\u4e0b\u964d\u4f18\u5316\u53c2\u6570\u5e76\u62a5"
+        "\u544a\u7ed3\u679c\u3002"
+    )
+    output_with_residue = (
+        "\u8be5\u6a21\u578b\u51c6\u786e\u9884\u6d4b\u56fe\u8868\u6807\u7b7e\u3002 predicts graph"
+    )
+    status = {}
+
+    count, excerpt, source_index, _word_offset = _unchanged_english_run(
+        [source_with_residue, other_source],
+        [translated_other, output_with_residue],
+        alignment_status=status,
+    )
+
+    assert (count, excerpt, source_index) == (2, "predicts graph", 0)
+    assert status["alignment_unverified"]
+
+
+def test_final_pdf_check_detects_long_residue_after_count_preserving_insert_delete():
+    source_with_residue = (
+        "The model predicts graph labels accurately across every benchmark dataset "
+        "and generalizes well to unseen examples."
+    )
+    other_source = (
+        "We optimize parameters with stochastic gradient descent across multiple "
+        "training datasets and report stable results."
+    )
+    inserted_block = "\u8fd9\u662f\u4e00\u4e2a\u65b0\u589e\u7684\u7248\u9762\u7247\u6bb5\u3002"
+    output_with_residue = (
+        "\u8be5\u6a21\u578b\u51c6\u786e\u9884\u6d4b\u56fe\u8868\u6807\u7b7e\u3002 predicts graph"
+    )
+
+    count, excerpt, source_index, _word_offset = _unchanged_english_run(
+        [source_with_residue, other_source],
+        [inserted_block, output_with_residue],
+    )
+
+    assert (count, excerpt, source_index) == (2, "predicts graph", 0)
+
+
+def test_final_pdf_check_finds_singleton_at_across_an_unanchored_mapping():
+    source = "The method runs at scale."
+    other_source = "We optimize model parameters."
+    output_with_residue = "\u8be5\u65b9\u6cd5 at \u89c4\u6a21\u4e0a\u8fd0\u884c\u3002"
+    translated_other = "\u6211\u4eec\u4f18\u5316\u6a21\u578b\u53c2\u6570\u3002"
+
+    count, excerpt, source_index, word_offset = _unchanged_english_run(
+        [source, other_source],
+        [translated_other, output_with_residue],
+    )
+
+    assert (count, excerpt, source_index, word_offset) == (1, "at", 0, 3)
+
+
+def test_final_pdf_heading_check_does_not_borrow_a_later_prose_phrase():
+    source_blocks = [
+        "3 Model Architecture",
+        (
+            "The method improves retrieval across benchmark tasks and uses the Model "
+            "Architecture label for validation."
+        ),
+    ]
+    output_blocks = [
+        "3 模型架构",
+        "该方法提高检索性能。",
+        "The Model Architecture label",
+        "适用于多种基准任务。",
+        "并完成验证。",
+    ]
+
+    assert _unchanged_english_run(source_blocks, output_blocks) == (0, "", -1, -1)
+
+
+def test_final_pdf_check_rejects_an_unchanged_short_numbered_heading():
+    count, excerpt, block_index, word_offset = _unchanged_english_run(
+        ["3 Model Architecture"],
+        ["3 Model Architecture"],
+    )
+
+    assert count > 0
+    assert excerpt == "3 Model Architecture"
+    assert (block_index, word_offset) == (0, 0)
+
+
+def test_final_pdf_check_does_not_flag_a_retained_title_in_its_own_block():
+    assert _unchanged_english_run(
+        ["We cite The Lord of the Rings."],
+        ["The Lord of the Rings", "我们引用这部作品。"],
+    ) == (0, "", -1, -1)
+
+
+def test_final_pdf_check_exempts_figure_label_windows():
+    labels = "Image Encoder ResNet Vision Transformer Text Encoder CBOW Text Transformer"
+    assert _unchanged_english_run([labels], [labels])[0] == 0
+    prose = "the image encoder and the vision transformer feed the text encoder during training"
+    assert _unchanged_english_run([prose], [prose])[0] == 10
+    # A flattened table row mixes lowercase qualifiers into the label
+    # sequence; with no function words it is still not prose.
+    table = "Diffusion original Gated PixelCNN Sparse Transformer PixelIQN EBM NCSNv NCSN"
+    assert _unchanged_english_run([table], [table])[0] == 0
+    # An author-name run kept by instruction inside a translated row
+    # is capitalized but for the connector; it is not untranslated
+    # prose, while a prose window with the same connector still is.
+    authors = "Qiang Wang Bei Tong Xiao Jingbo Zhu Changliang Derek Wong and Lidia Chao"
+    assert _unchanged_english_run([authors], [authors])[0] == 0
+    prose_and = (
+        "the authors and the reviewers agree that the method improves "
+        "translation quality substantially"
+    )
+    assert _unchanged_english_run([prose_and], [prose_and])[0] == 10
+    # Title-case prose is not a name run: a lowercase function word
+    # is never accent debris, and two lowercase words break the run.
+    title_prose = "Results on the Benchmark Improve Every Model and Generalize to New Domains"
+    assert _unchanged_english_run([title_prose], [title_prose])[0] == 10
+    two_lower = "Jonas Pfeiffer Aishwarya Kamath Andreas uckl Kyunghyun Cho and iryna Gurevych"
+    assert _unchanged_english_run([two_lower], [two_lower])[0] == 10
+
+
+def test_final_pdf_check_detects_unchanged_natural_prose_set_in_title_case():
+    source = "Results On The Benchmark Improve Every Model And Generalize To Domains"
+
+    count, excerpt, block_index, word_offset = _unchanged_english_run([source], [source])
+
+    assert count > 0
+    assert excerpt == source
+    assert (block_index, word_offset) == (0, 0)
+    assert (
+        _unchanged_english_run(
+            ["Attention Is All You Need"],
+            ["Attention Is All You Need"],
+        )[0]
+        == 0
+    )
+    assert (
+        _unchanged_english_run(
+            ["Image Encoder ResNet Vision Transformer Text Encoder CBOW Text Transformer"],
+            ["Image Encoder ResNet Vision Transformer Text Encoder CBOW Text Transformer"],
+        )[0]
+        == 0
+    )
+
+
+def test_final_pdf_check_detects_title_case_prose_with_three_connectors_and_partial_echo():
+    source = "The Model Improves Robust Estimators Across Every Dataset."
+
+    assert _unchanged_english_run([source], [source])[0] > 0
+    assert (
+        _unchanged_english_run(
+            [source],
+            ["该模型能够改进鲁棒估计器，并在每个数据集上保持良好表现。Improves Robust"],
+        )[0]
+        > 0
+    )
+
+
+def test_final_pdf_check_exempts_table_labels_split_across_retained_rows():
+    rows = [
+        "Ogbn-arxiv",
+        "Flickr",
+        "Ogbn-products",
+        "Ogbn-papers",
+        "acc↑",
+        "acc↑",
+        "acc↑",
+        "acc↑",
+    ]
+    retained_rows = [(row,) for row in rows if not classify_row(row, "plain text").should_translate]
+    source = "Method\n" + "\n".join(rows)
+    translated = "方法\n" + "\n".join(rows)
+
+    assert _unchanged_english_run([source], [translated], retained_texts=retained_rows)[0] == 0
+    prose = "the " + source
+    assert _unchanged_english_run([prose], [prose], retained_texts=retained_rows)[0] == 10
+
+
+def test_final_pdf_check_classifies_untracked_rows_in_dense_table_blocks():
+    table = "Method\nOgbn-arxiv\nFlickr\nOgbn-products\nOgbn-papers\nacc↑\nacc↑\nacc↑\nacc↑"
+    translated_table = table.replace("Method", "方法", 1)
+
+    assert _unchanged_english_run([table], [translated_table])[0] == 0
+
+    prose = "The method improves accuracy and generalizes across unseen graph datasets."
+    run = _unchanged_english_run([table, prose], [translated_table, prose])
+    assert run[0] == 10
+    assert run[2] == 1
+
+
+def test_tracking_does_not_register_translatable_short_fragments_as_retained(tmp_path):
+    rows = [
+        ("Method", "方法"),
+        ("Ogbn-arxiv", "Ogbn-arxiv"),
+        ("Flickr", "Flickr"),
+        ("Ogbn-products", "Ogbn-products"),
+        ("Ogbn-papers", "Ogbn-papers"),
+        ("acc↑", "acc↑"),
+        ("acc↑", "acc↑"),
+        ("acc↑", "acc↑"),
+        ("acc↑", "acc↑"),
+    ]
+    prompt_rows = [
+        {"id": index, "input": source, "layout_label": "plain text"}
+        for index, (source, _output) in enumerate(rows)
+    ]
+    prompt = "Role block.\n\n## Structure Rules\nKeep IDs.\n## Here is the input:\n\n" + json.dumps(
+        prompt_rows, ensure_ascii=False
+    )
+    paragraphs = [
+        {
+            "pdf_unicode": source,
+            "input": source,
+            "output": output,
+            "multi_paragraph_index": index,
+            "llm_translate_trackers": [{"input": prompt}],
+        }
+        for index, (source, output) in enumerate(rows)
+    ]
+    work_dir = tmp_path / "tracking-retained-table-labels"
+    work_dir.mkdir()
+    (work_dir / "translate_tracking.json").write_text(
+        json.dumps({"page": [{"paragraph": paragraphs}]}), encoding="utf-8"
+    )
+    retained: dict[int, list[tuple[str, ...]]] = {}
+
+    _metrics, _flags, error = inspect_translation_tracking(
+        work_dir, required=True, expected_pages=1, retained_texts=retained
+    )
+
+    assert error is None
+    retained_rows = retained[1]
+    assert all("Method" not in row for row in retained_rows)
+    assert all(any(label in row for row in retained_rows) for label in ("Ogbn-arxiv", "Flickr"))
+    source = "Method\n" + "\n".join(source for source, _output in rows[1:])
+    translated = "方法\n" + "\n".join(source for source, _output in rows[1:])
+    assert _unchanged_english_run([source], [translated], retained_texts=retained_rows)[0] == 0
+
+    paragraphs[0]["output"] = "Method"
+    (work_dir / "translate_tracking.json").write_text(
+        json.dumps({"page": [{"paragraph": paragraphs}]}), encoding="utf-8"
+    )
+    _metrics, _flags, error = inspect_translation_tracking(
+        work_dir, required=True, expected_pages=1
+    )
+    assert error == "TRANSLATION_COVERAGE_FAILED"
+
+
+def test_searchable_check_samples_han_runs_across_the_page():
+    class FakePage:
+        def search_for(self, text):
+            return [object()] if text == "注意力机制"[:3] else []
+
+    page_text = "词 元 问 题 段 落 " + " ".join(f"标签{index}" for index in range(30))
+    page_text += " 注意力机制使模型能够关注不同位置的信息并完成翻译任务"
+    assert _page_text_searchable(FakePage(), page_text)
+
+    class UnsearchablePage:
+        def search_for(self, text):
+            return []
+
+    assert not _page_text_searchable(UnsearchablePage(), page_text)
+
+
+@pytest.mark.parametrize(
+    "output",
+    [
+        None,
+        "Although the evidence remains uncertain, the result does not establish causality "
+        "across the data distribution.",
+    ],
+    ids=["missing-output", "source-fallback"],
+)
+def test_tracking_fails_when_a_readable_paragraph_is_missing_or_untranslated(tmp_path, output):
+    source = (
+        "Although the evidence remains uncertain, the result does not establish causality "
+        "across the data distribution."
+    )
+    work_dir = tmp_path / "tracking"
+    work_dir.mkdir()
+    record = {
+        "page": [
+            {
+                "paragraph": [
+                    {
+                        "pdf_unicode": source,
+                        "input": "input prompt",
+                        "output": output,
+                        "multi_paragraph_id": 1,
+                        "multi_paragraph_index": 0,
+                        "llm_translate_trackers": [
+                            {
+                                "input": "input prompt",
+                                "output": output or "",
+                                "has_error": output is None,
+                                "error_message": "fallback to translate" if output is None else "",
+                                "placeholder_full_match": True,
+                                "fallback_to_translate": output is None,
+                            }
+                        ],
+                    }
+                ]
+            }
+        ]
+    }
+    (work_dir / "translate_tracking.json").write_text(json.dumps(record), encoding="utf-8")
+    metrics, _flags, error = inspect_translation_tracking(work_dir, required=True, expected_pages=1)
+    assert error == "TRANSLATION_COVERAGE_FAILED"
+    # Metrics persist with the job record: structure only, never
+    # source or translation text excerpts.
+    assert not any("excerpt" in key for key in metrics)
+    assert "failed_tracker_diagnostics" not in metrics
+
+
+def test_tracking_checks_numbers_in_a_changed_optional_venue_row(tmp_path):
+    source = "Proceedings of the 42nd International Conference on Machine Learning, PMLR 267, 2025."
+    changed = source.replace("2025.", "2024.")
+    assert _retention_evidence(source) == "venue"
+
+    work_dir = tmp_path / "tracking-changed-venue"
+    work_dir.mkdir()
+    record = {
+        "page": [
+            {
+                "paragraph": [
+                    {
+                        "pdf_unicode": source,
+                        "input": source,
+                        "output": changed,
+                        "llm_translate_trackers": [],
+                    }
+                ]
+            }
+        ]
+    }
+    (work_dir / "translate_tracking.json").write_text(json.dumps(record), encoding="utf-8")
+
+    metrics, _flags, error = inspect_translation_tracking(work_dir, required=True, expected_pages=1)
+
+    assert error == "TRANSLATION_COVERAGE_FAILED"
+    assert metrics["failed_error_code"] == "PROTECTED_CONTENT_MISMATCH"
+
+
+def test_tracking_rejects_an_untranslated_formula_placeholder_fragment(tmp_path):
+    source = "t ht(xt)/nt for every"
+    structured_source = "{v1} for every"
+    work_dir = tmp_path / "tracking-math-fragment"
+    work_dir.mkdir()
+    record = {
+        "page": [
+            {
+                "paragraph": [
+                    {
+                        "pdf_unicode": source,
+                        "input": structured_source,
+                        "output": structured_source,
+                        "multi_paragraph_id": 115,
+                        "llm_translate_trackers": [],
+                    }
+                ]
+            }
+        ]
+    }
+    (work_dir / "translate_tracking.json").write_text(json.dumps(record), encoding="utf-8")
+
+    _metrics, _flags, error = inspect_translation_tracking(
+        work_dir, required=True, expected_pages=1
+    )
+
+    assert error == "TRANSLATION_COVERAGE_FAILED"
+
+
+def test_tracking_does_not_complete_an_empty_math_translation(tmp_path):
+    source = "t ht(xt)/nt for every"
+    structured_source = "{v1} for every"
+    work_dir = tmp_path / "tracking-empty-math-fragment"
+    work_dir.mkdir()
+    record = {
+        "page": [
+            {
+                "paragraph": [
+                    {
+                        "pdf_unicode": source,
+                        "input": source,
+                        "output": "",
+                        "multi_paragraph_id": 115,
+                        "llm_translate_trackers": [
+                            {
+                                "input": structured_source,
+                                "output": "",
+                                "has_error": True,
+                                "error_message": "fallback to translate",
+                                "placeholder_full_match": True,
+                                "fallback_to_translate": True,
+                            }
+                        ],
+                    }
+                ]
+            }
+        ]
+    }
+    (work_dir / "translate_tracking.json").write_text(json.dumps(record), encoding="utf-8")
+
+    _metrics, _flags, error = inspect_translation_tracking(
+        work_dir, required=True, expected_pages=1
+    )
+
+    assert error == "TRANSLATION_COVERAGE_FAILED"
+
+
+def test_tracking_does_not_flag_a_page_for_a_preserved_math_expression(tmp_path):
+    formula = "δ ← min{g, (Aj − τ)/k, mina:ca>0 Ra/ca}"
+    prose = "The proof follows from independence along every path."
+    work_dir = tmp_path / "tracking-math-only-row"
+    work_dir.mkdir()
+    record = {
+        "page": [
+            {
+                "paragraph": [
+                    {
+                        "pdf_unicode": formula,
+                        "input": formula,
+                        "output": formula,
+                        "llm_translate_trackers": [],
+                    },
+                    {
+                        "pdf_unicode": prose,
+                        "input": prose,
+                        "output": "证明来自沿每条路径的独立性。",
+                        "llm_translate_trackers": [],
+                    },
+                ]
+            }
+        ]
+    }
+    (work_dir / "translate_tracking.json").write_text(json.dumps(record), encoding="utf-8")
+
+    _metrics, flags, error = inspect_translation_tracking(work_dir, required=True, expected_pages=1)
+
+    assert error is None
+    assert "possible_untranslated_pages" not in flags
+
+
+def test_final_english_check_exempts_only_blocks_inside_reference_span():
+    prose = "This method does not establish causality under realistic data distributions."
+    author = "He, H., Liu, Y., Shen, Z., and Wang, Z."
+    reference = (
+        "Fundamental limits of statistical watermarking for LLMs with fixed and optimizable "
+        "common randomness, 2026. arXiv:2611.19305."
+    )
+    opening_page = [
+        (30, 0, 210, 18, prose),
+        (30, 20, 210, 32, "References"),
+        (30, 40, 210, 52, author),
+        (40, 54, 210, 80, reference),
+    ]
+    reference_blocks = _split_reference_blocks(opening_page, 9, [(9, 11)])
+    assert reference_blocks == {2, 3}
+    assert _split_reference_blocks(opening_page[1:], 10, [(9, 11)]) == {0, 1, 2}
+    assert _split_reference_blocks(opening_page, 12, [(9, 11)]) == set()
+
+    unchanged = _unchanged_english_run(
+        [block[4] for block in opening_page],
+        [prose, reference],
+        reference_blocks=reference_blocks,
+    )
+    assert unchanged[0] == 10
+    assert unchanged[2] == 0
+
+
+def test_final_english_check_exempts_references_before_appendix_on_closing_page():
+    author = "Changtong Zan and Keqin Peng."
+    reference = "Vega-mt: The jd explore academy machine translation system for wmt22. In WMT."
+    appendix_heading = "A\nAppendix"
+    appendix_prose = (
+        "This parameter analysis describes how the model behaves under several settings."
+    )
+    closing_page = [
+        (30, 0, 210, 18, author),
+        (30, 20, 210, 32, reference),
+        (30, 40, 210, 52, appendix_heading),
+        (30, 60, 210, 72, appendix_prose),
+    ]
+
+    reference_blocks = _split_reference_blocks(closing_page, 11, [(9, 11)])
+    unchanged = _unchanged_english_run(
+        [block[4] for block in closing_page],
+        [author, reference],
+        reference_blocks=reference_blocks,
+    )
+
+    assert reference_blocks == {0, 1}
+    assert unchanged[0] == 0
+
+
+def test_tracking_retained_texts_feed_final_pdf_exemption(tmp_path):
+    # The final-PDF unchanged-English check exempts rows that stand
+    # on retention evidence. Tracking inspection is the authority:
+    # it returns those rows' source texts in memory (never in
+    # metrics), so the exemption cannot depend on which rows the
+    # translator happened to register while routing.
+    reference = (
+        "Mohammad Shoeybi, Mostofa Patwary, Raul Puri, Patrick "
+        "LeGresley, Jared Casper, and Bryan Catanzaro. Megatron-LM: "
+        "Training multi-billion parameter language models using "
+        "model parallelism, 2020."
+    )
+    prose = (
+        "Although the evidence remains uncertain, the result does "
+        "not establish causality across the data distribution."
+    )
+    work_dir = tmp_path / "tracking-retained"
+    work_dir.mkdir()
+    record = {
+        "page": [
+            {
+                "paragraph": [
+                    {
+                        "pdf_unicode": reference,
+                        "input": reference,
+                        "output": reference,
+                        "llm_translate_trackers": [],
+                    },
+                    {
+                        "pdf_unicode": prose,
+                        "input": prose,
+                        "output": "尽管证据仍不确定，该结果并不能确立数据分布上的因果关系。",
+                        "llm_translate_trackers": [],
+                    },
+                ]
+            }
+        ]
+    }
+    paragraphs = record["page"][0]["paragraph"]
+    record["page"] = [{"paragraph": [paragraphs[1]]}, {"paragraph": [paragraphs[0]]}]
+    (work_dir / "translate_tracking.json").write_text(json.dumps(record), encoding="utf-8")
+    retained: dict[int, list[tuple[str, ...]]] = {}
+    metrics, _flags, error = inspect_translation_tracking(
+        work_dir, required=True, expected_pages=2, retained_texts=retained
+    )
+    assert error is None
+    assert any(reference in row for row in retained[2])
+    assert all(prose not in row for rows in retained.values() for row in rows)
+    assert 1 not in retained
+    shared = (
+        "Training multi billion parameter language models using model parallelism on many devices"
+    )
+    for page, expected in [(1, 10), (2, 0)]:
+        run = _unchanged_english_run([shared], [shared], retained_texts=retained.get(page, ()))
+        assert run[0] == expected
+    assert not any(reference[:20] in str(value) for value in metrics.values())
+
+
+def test_cross_page_numbers_are_checked_against_final_pdf_text(tmp_path):
+    source = "We observe Yi | xi ~ N(0.5, 0.052) and compare the posterior."
+    body = "We study Bayesian models."
+    prompt = "Role block.\n\n## Structure Rules\nKeep IDs.\n## Here is the input:\n\n" + json.dumps(
+        [{"id": 0, "input": source, "layout_label": "plain text"}]
+    )
+    work_dir = tmp_path / "cross-page-number-tracking"
+    work_dir.mkdir()
+    record = {
+        "cross_page": [
+            {
+                "paragraph": [
+                    {
+                        "pdf_unicode": source,
+                        "output": "我们观测该分布并比较后验。",
+                        "multi_paragraph_index": 0,
+                        "llm_translate_trackers": [{"input": prompt}],
+                    }
+                ]
+            }
+        ],
+        "page": [
+            {
+                "paragraph": [
+                    {
+                        "pdf_unicode": body,
+                        "output": "我们研究贝叶斯模型。",
+                        "multi_paragraph_index": 0,
+                        "llm_translate_trackers": [
+                            {
+                                "input": (
+                                    "Role block.\n\n## Structure Rules\nKeep IDs.\n"
+                                    "## Here is the input:\n\n"
+                                    + json.dumps(
+                                        [{"id": 0, "input": body, "layout_label": "plain text"}]
+                                    )
+                                )
+                            }
+                        ],
+                    }
+                ]
+            }
+        ],
+    }
+    (work_dir / "translate_tracking.json").write_text(json.dumps(record), encoding="utf-8")
+    source_pages = [source.replace("N(0.5, 0.052)", "N(0.5) 0.052") + " " + body]
+    final_pages = {
+        "monolingual": ["我们观测该分布 0.5, 0.052。我们研究贝叶斯模型。"],
+        "bilingual": ["我们观测该分布 0.5, 0.052。我们研究贝叶斯模型。"],
+    }
+    metrics, flags, error = inspect_translation_tracking(
+        work_dir,
+        required=True,
+        expected_pages=1,
+        final_translation_pages=final_pages,
+        source_pages=source_pages,
+    )
+    assert error is None
+    assert flags == []
+    assert metrics["tracking_numeric_checks_deferred_to_final_pdf"] == 1
+
+    missing_value_pages = {
+        kind: ["我们观测该分布 0.5。我们研究贝叶斯模型。"] for kind in final_pages
+    }
+    _metrics, _flags, error = inspect_translation_tracking(
+        work_dir,
+        required=True,
+        expected_pages=1,
+        final_translation_pages=missing_value_pages,
+        source_pages=source_pages,
+    )
+    assert error == "TRANSLATION_COVERAGE_FAILED"
+
+
+def test_cross_page_empty_output_reuses_only_a_validated_page_translation(tmp_path):
+    source = (
+        "In this section we briefly discuss the martingale posterior framework of Fong et al. "
+        "(2023), and provide more context on how we apply its ideas to test for Bayesian behavior."
+    )
+    translated = (
+        "本节中，我们简要讨论 Fong 等人（2023）的鞅后验框架，并进一步说明"
+        "我们如何应用其思想来检验贝叶斯行为。"
+    )
+    prompt = "Role block.\n\n## Structure Rules\nKeep IDs.\n## Here is the input:\n\n" + json.dumps(
+        [{"id": 0, "input": source, "layout_label": "plain text"}], ensure_ascii=False
+    )
+    split_at = source.index(", and")
+    source_parts = [source[: split_at + 1], source[split_at + 2 :]]
+    output_split_at = translated.index("并进一步")
+    output_parts = [translated[:output_split_at], translated[output_split_at:]]
+    page_prompt = (
+        "Role block.\n\n## Structure Rules\nKeep IDs.\n## Here is the input:\n\n"
+        + json.dumps(
+            [
+                {"id": index, "input": part, "layout_label": "plain text"}
+                for index, part in enumerate(source_parts)
+            ],
+            ensure_ascii=False,
+        )
+    )
+    work_dir = tmp_path / "cross-page-duplicate-translation"
+    work_dir.mkdir()
+    record = {
+        "cross_page": [
+            {
+                "paragraph": [
+                    {
+                        "pdf_unicode": source,
+                        "output": "",
+                        "multi_paragraph_index": 0,
+                        "llm_translate_trackers": [
+                            {
+                                "input": prompt,
+                                "output": "",
+                                "has_error": True,
+                                "error_message": "fallback to translate",
+                                "fallback_to_translate": True,
+                            }
+                        ],
+                    }
+                ]
+            }
+        ],
+        "page": [
+            {
+                "paragraph": [
+                    {
+                        "pdf_unicode": source_part,
+                        "output": output_part,
+                        "multi_paragraph_index": index,
+                        "llm_translate_trackers": [{"input": page_prompt}],
+                    }
+                    for index, (source_part, output_part) in enumerate(
+                        zip(source_parts, output_parts, strict=True)
+                    )
+                ]
+            }
+        ],
+    }
+    (work_dir / "translate_tracking.json").write_text(json.dumps(record), encoding="utf-8")
+    final_pages = {"monolingual": [translated], "bilingual": [translated]}
+
+    metrics, _flags, error = inspect_translation_tracking(
+        work_dir,
+        required=True,
+        expected_pages=1,
+        final_translation_pages=final_pages,
+        source_pages=[source],
+    )
+
+    assert error is None
+    assert metrics["cross_page_duplicate_outputs_reused"] == 1
+
+    missing_translation_pages = {
+        "monolingual": ["未包含该段落。"],
+        "bilingual": ["未包含该段落。"],
+    }
+    _metrics, _flags, error = inspect_translation_tracking(
+        work_dir,
+        required=True,
+        expected_pages=1,
+        final_translation_pages=missing_translation_pages,
+        source_pages=[source],
+    )
+    assert error == "TRANSLATION_COVERAGE_FAILED"
+
+
+def test_cross_page_reference_entry_inherits_the_bibliography_region(tmp_path):
+    # A reference entry split across a page boundary also appears as a
+    # cross_page paragraph. Routing retains it on bibliography
+    # provenance; the gate must inherit the region of the page rows
+    # it duplicates instead of judging the copy as body prose.
+    part_one = "J. Smith, A. Doe, and B. Lee. A study of dialogue systems"
+    part_two = "for open-domain conversation with large models, 2022."
+    entry = f"{part_one} {part_two}"
+    body = "We study dialogue systems."
+
+    def record(with_heading):
+        page_one = [{"pdf_unicode": body, "output": "我们研究对话系统。"}]
+        if with_heading:
+            page_one.append({"pdf_unicode": "References", "output": "参考文献"})
+        page_one.append({"pdf_unicode": part_one, "output": part_one})
+        return {
+            "cross_page": [
+                {"paragraph": [{"pdf_unicode": entry, "output": entry}]}
+            ],
+            "page": [
+                {"paragraph": page_one},
+                {"paragraph": [{"pdf_unicode": part_two, "output": part_two}]},
+            ],
+        }
+
+    for with_heading, expected_error in [(True, None), (False, "TRANSLATION_COVERAGE_FAILED")]:
+        work_dir = tmp_path / f"cross-page-reference-{with_heading}"
+        work_dir.mkdir()
+        (work_dir / "translate_tracking.json").write_text(
+            json.dumps(record(with_heading)), encoding="utf-8"
+        )
+        _metrics, _flags, error = inspect_translation_tracking(
+            work_dir, required=True, expected_pages=2
+        )
+        assert error == expected_error
+
+    # Extraction also cuts the cross-page copy at line grain: the
+    # author-list first line of an entry whose page row is the whole
+    # entry. The fragment inherits the region; the same fragment
+    # appearing as body prose outside the region does not.
+    authors = "Y. Bai, A. Jones, K. Ndousse, A. Askell, A. Chen, and N. DasSarma."
+    fragment = (
+        "Training a helpful and harmless assistant with reinforcement "
+        "learning from human feedback"
+    )
+    whole_entry = f"{authors} {fragment}, 2022."
+
+    def fragment_record(body_also_has_fragment):
+        page_one = [{"pdf_unicode": body, "output": "我们研究对话系统。"}]
+        if body_also_has_fragment:
+            page_one.append({"pdf_unicode": fragment, "output": fragment})
+        page_one.append({"pdf_unicode": "References", "output": "参考文献"})
+        page_one.append({"pdf_unicode": whole_entry, "output": whole_entry})
+        return {
+            "cross_page": [
+                {"paragraph": [{"pdf_unicode": fragment, "output": fragment}]}
+            ],
+            "page": [{"paragraph": page_one}],
+        }
+
+    for competing, expected_error in [(False, None), (True, "TRANSLATION_COVERAGE_FAILED")]:
+        work_dir = tmp_path / f"cross-page-fragment-{competing}"
+        work_dir.mkdir()
+        (work_dir / "translate_tracking.json").write_text(
+            json.dumps(fragment_record(competing)), encoding="utf-8"
+        )
+        _metrics, _flags, error = inspect_translation_tracking(
+            work_dir, required=True, expected_pages=1
+        )
+        assert error == expected_error
+
+
+def test_document_task_fails_if_tracking_is_missing(tmp_path):
+    work_dir = tmp_path / "no-tracking"
+    work_dir.mkdir()
+    _metrics, flags, error = inspect_translation_tracking(work_dir, required=True, expected_pages=1)
+    assert error == "TRANSLATION_TRACKING_MISSING"
+    assert flags == ["translation_tracking_unavailable"]
+
+
+def test_retained_only_selection_passes_tracking_without_han(tmp_path):
+    # Selecting only reference pages legitimately yields no Chinese:
+    # every row stands on retention evidence, so tracking passes and
+    # reports no_translatable_content instead of a missing-translation
+    # failure. Unchanged prose without evidence still fails.
+    reference = (
+        "Qiang Wang, Bei Li, Tong Xiao, Jingbo Zhu, Changliang Li, Derek F. "
+        "Wong, and Lidia S. Chao. Learning deep transformer models for "
+        "machine translation. In ACL, 2019."
+    )
+    work_dir = tmp_path / "references-only"
+    work_dir.mkdir()
+    record = {
+        "page": [
+            {
+                "paragraph": [
+                    {
+                        "pdf_unicode": reference,
+                        "output": reference,
+                        "llm_translate_trackers": [],
+                    }
+                ]
+            }
+        ]
+    }
+    (work_dir / "translate_tracking.json").write_text(json.dumps(record), encoding="utf-8")
+    metrics, flags, error = inspect_translation_tracking(
+        work_dir,
+        required=True,
+        expected_pages=1,
+        final_translation_pages={"monolingual": [reference], "bilingual": [reference]},
+        source_pages=[reference],
+    )
+    assert error is None
+    assert flags == ["no_translatable_content"]
+    assert metrics["translatable_pages"] == []
+    assert metrics["possible_untranslated_pages"] == []
+    assert metrics["retained_source_rows"] == {"reference": 1}
+
+    prose = "We study translation quality in depth across every benchmark."
+    record["page"][0]["paragraph"][0].update(pdf_unicode=prose, output=prose)
+    (work_dir / "translate_tracking.json").write_text(json.dumps(record), encoding="utf-8")
+    _metrics, _flags, error = inspect_translation_tracking(
+        work_dir,
+        required=True,
+        expected_pages=1,
+        final_translation_pages={"monolingual": [prose]},
+        source_pages=[prose],
+    )
+    assert error == "TRANSLATION_COVERAGE_FAILED"
+
+
+def test_tracking_does_not_fail_a_synonym_glossary_rendering(tmp_path):
+    # The glossary guides the model; it is not an exact-string gate.
+    # A faithful synonym rendering ("贝叶斯方法" for a glossary entry
+    # "贝叶斯推理") must not fail the whole task.
+    work_dir = tmp_path / "term-consistency"
+    work_dir.mkdir()
+    record = {
+        "page": [
+            {
+                "paragraph": [
+                    {
+                        "pdf_unicode": "Bayesian inference estimates posterior uncertainty.",
+                        "output": "贝叶斯方法估计后验不确定性。",
+                        "llm_translate_trackers": [],
+                    }
+                ]
+            }
+        ]
+    }
+    (work_dir / "translate_tracking.json").write_text(json.dumps(record), encoding="utf-8")
+
+    _metrics, _flags, error = inspect_translation_tracking(
+        work_dir, required=True, expected_pages=1
+    )
+
+    assert error is None
+
+
+def test_coverage_gate_rejects_unchanged_row_without_retention_evidence(tmp_path):
+    # The gate must not reuse the routing classifier as its sole
+    # arbiter: an unchanged row without positive retention evidence is
+    # untranslated prose, while a retained author row is counted.
+    author = "Jacob Devlin Ming-Wei Chang Kenton Lee Kristina Toutanova"
+    toc = "3.1 Language Modeling, Cloze, and Completion Tasks . . . . . . . . 10"
+    prompt = "Role block.\n\n## Structure Rules\nKeep IDs.\n## Here is the input:\n\n" + json.dumps(
+        [
+            {"id": 0, "input": author, "layout_label": "plain text"},
+            {"id": 1, "input": toc, "layout_label": "plain text"},
+        ]
+    )
+    record = {
+        "page": [
+            {
+                "paragraph": [
+                    {
+                        "pdf_unicode": author,
+                        "output": author,
+                        "multi_paragraph_index": 0,
+                        "llm_translate_trackers": [{"input": prompt}],
+                    },
+                    {
+                        "pdf_unicode": toc,
+                        "output": toc,
+                        "multi_paragraph_index": 1,
+                        "llm_translate_trackers": [{"input": prompt}],
+                    },
+                ]
+            }
+        ]
+    }
+    (tmp_path / "translate_tracking.json").write_text(json.dumps(record), encoding="utf-8")
+    metrics, _flags, error = inspect_translation_tracking(tmp_path, required=True, expected_pages=1)
+    assert error == "TRANSLATION_COVERAGE_FAILED"
+    assert metrics["failed_paragraph_index"] == 1
+
+
+def test_coverage_gate_uses_bibliography_region_as_independent_evidence(tmp_path):
+    # A reference fragment whose text shape no pattern recognizes is
+    # retained inside the bibliography region and rejected outside
+    # it: region membership, not the routing classifier, decides.
+    fragment = "insic Dimensionality and Subspace Regularization for Low-Rank"
+    assert classify_row(fragment, "plain text").evidence is None
+    rows = [
+        {"id": 0, "input": "We propose a method.", "layout_label": "plain text"},
+        {"id": 1, "input": "REFERENCES", "layout_label": "title"},
+        {"id": 2, "input": fragment, "layout_label": "plain text"},
+        {"id": 3, "input": "A Appendix", "layout_label": "title"},
+        {"id": 4, "input": "We report further results.", "layout_label": "plain text"},
+    ]
+    prompt = "Role block.\n\n## Structure Rules\nKeep IDs.\n## Here is the input:\n\n" + json.dumps(
+        rows
+    )
+    outputs = ["我们提出一种方法。", "参考文献", fragment, "A 附录", "我们报告进一步结果。"]
+    record = {
+        "page": [
+            {
+                "paragraph": [
+                    {
+                        "pdf_unicode": row["input"],
+                        "output": output,
+                        "multi_paragraph_index": row["id"],
+                        "llm_translate_trackers": [{"input": prompt}],
+                    }
+                    for row, output in zip(rows, outputs, strict=True)
+                ]
+            }
+        ]
+    }
+    (tmp_path / "translate_tracking.json").write_text(json.dumps(record), encoding="utf-8")
+    retained: dict[int, list[tuple[str, ...]]] = {}
+    metrics, _flags, error = inspect_translation_tracking(
+        tmp_path, required=True, expected_pages=1, retained_texts=retained
+    )
+    assert error is None
+    assert metrics["bibliography_region_rows"] == 1
+    assert metrics["retained_source_rows"] == {"reference_region": 1}
+    assert any(fragment in row for row in retained[1])
+
+    # The same fragment before the heading is untranslated prose.
+    record["page"][0]["paragraph"][0]["pdf_unicode"] = fragment
+    record["page"][0]["paragraph"][0]["output"] = fragment
+    (tmp_path / "translate_tracking.json").write_text(json.dumps(record), encoding="utf-8")
+    _metrics, _flags, error = inspect_translation_tracking(
+        tmp_path, required=True, expected_pages=1
+    )
+    assert error == "TRANSLATION_COVERAGE_FAILED"
+
+
+def test_coverage_gate_rejects_untranslated_appendix_after_mislabelled_heading(tmp_path):
+    # Correct output passes and wrong output is rejected under the
+    # same region rule: retained references, translated appendix.
+    rows = [
+        {"id": 0, "input": "REFERENCES", "layout_label": "title"},
+        {
+            "id": 1,
+            "input": "insic Dimensionality and Subspace Regularization for Low-Rank",
+            "layout_label": "plain text",
+        },
+        {"id": 2, "input": "A PPENDIX", "layout_label": "plain text"},
+        {
+            "id": 3,
+            "input": "We report further results and ablations here.",
+            "layout_label": "plain text",
+        },
+    ]
+    prompt = "Role block.\n\n## Structure Rules\nKeep IDs.\n## Here is the input:\n\n" + json.dumps(
+        rows
+    )
+
+    def record(outputs):
+        return {
+            "page": [
+                {
+                    "paragraph": [
+                        {
+                            "pdf_unicode": row["input"],
+                            "output": output,
+                            "multi_paragraph_index": row["id"],
+                            "llm_translate_trackers": [{"input": prompt}],
+                        }
+                        for row, output in zip(rows, outputs, strict=True)
+                    ]
+                }
+            ]
+        }
+
+    fragment = rows[1]["input"]
+    translated = ["参考文献", fragment, "附录", "我们在此报告进一步结果与消融实验。"]
+    (tmp_path / "translate_tracking.json").write_text(
+        json.dumps(record(translated)), encoding="utf-8"
+    )
+    _metrics, _flags, error = inspect_translation_tracking(
+        tmp_path, required=True, expected_pages=1
+    )
+    assert error is None
+
+    untranslated = ["参考文献", fragment, "A PPENDIX", rows[3]["input"]]
+    (tmp_path / "translate_tracking.json").write_text(
+        json.dumps(record(untranslated)), encoding="utf-8"
+    )
+    _metrics, _flags, error = inspect_translation_tracking(
+        tmp_path, required=True, expected_pages=1
+    )
+    assert error == "TRANSLATION_COVERAGE_FAILED"
+
+    # The same fragment as a selection starting inside the
+    # bibliography is retained only with the carried-in state.
+    selection_prompt = (
+        "Role block.\n\n## Structure Rules\nKeep IDs.\n## Here is the input:\n\n"
+        + json.dumps([{"id": 0, "input": fragment, "layout_label": "plain text"}])
+    )
+    selection = {
+        "page": [
+            {
+                "paragraph": [
+                    {
+                        "pdf_unicode": fragment,
+                        "output": fragment,
+                        "multi_paragraph_index": 0,
+                        "llm_translate_trackers": [{"input": selection_prompt}],
+                    }
+                ]
+            }
+        ]
+    }
+    (tmp_path / "translate_tracking.json").write_text(json.dumps(selection), encoding="utf-8")
+    _metrics, _flags, error = inspect_translation_tracking(
+        tmp_path, required=True, expected_pages=1, bibliography_initial_inside=True
+    )
+    assert error is None
+    _metrics, _flags, error = inspect_translation_tracking(
+        tmp_path, required=True, expected_pages=1
+    )
+    assert error == "TRANSLATION_COVERAGE_FAILED"
+
+
+def test_coverage_gate_validates_the_row_the_model_was_given(tmp_path):
+    # The structured row fragments a table-of-contents entry across
+    # style runs; pdf_unicode serializes the same entry with spaces.
+    # The gate must check the output against the row the model saw,
+    # exactly as the adapter did, not against a second serialization.
+    structured = (
+        "<style id='1'>6</style><style id='3'>2.1 Model and Architectures "
+        ". . . . . . . . . . 8</style>"
+    )
+    record = {
+        "page": [
+            {
+                "paragraph": [
+                    {
+                        "pdf_unicode": "6 2.1 Model and Architectures . . . . . . . . . . 8",
+                        "input": structured,
+                        "output": (
+                            "<style id='1'>6</style><style id='3'>2.1 模型与架构 "
+                            ". . . . . . . . . . 8</style>"
+                        ),
+                        "multi_paragraph_index": 0,
+                        "llm_translate_trackers": [],
+                    }
+                ]
+            }
+        ]
+    }
+    (tmp_path / "translate_tracking.json").write_text(json.dumps(record), encoding="utf-8")
+    _metrics, _flags, error = inspect_translation_tracking(
+        tmp_path, required=True, expected_pages=1
+    )
+    assert error is None
+
+
+def test_title_labeled_author_does_not_fail_translation_coverage(tmp_path):
+    author = "Feng Liu"
+    prompt = "Role block.\n\n## Structure Rules\nKeep IDs.\n## Here is the input:\n\n" + json.dumps(
+        [{"id": 0, "input": author, "layout_label": "title"}]
+    )
+    record = {
+        "page": [
+            {
+                "paragraph": [
+                    {
+                        "pdf_unicode": author,
+                        "input": author,
+                        "output": author,
+                        "multi_paragraph_index": 0,
+                        "llm_translate_trackers": [{"input": prompt}],
+                    }
+                ]
+            }
+        ]
+    }
+    work_dir = tmp_path / "title-labeled-author"
+    work_dir.mkdir()
+    (work_dir / "translate_tracking.json").write_text(json.dumps(record), encoding="utf-8")
+
+    metrics, flags, error = inspect_translation_tracking(
+        work_dir,
+        required=True,
+        expected_pages=1,
+        final_translation_pages={"monolingual": [author]},
+        document_labels={author.lower()},
+    )
+
+    assert error is None, flags
+    assert "translation_coverage_failed" not in flags
+    assert metrics["preserved_document_label_paragraphs"] == 1
+
+
+def test_final_pdf_check_finds_a_generic_two_word_residue_in_long_source_prose():
+    source = (
+        "The model predicts graph labels accurately across every benchmark dataset "
+        "and generalizes well to unseen examples."
+    )
+    output = "该模型准确预测图表标签，并在各基准数据集上表现良好。predicts graph"
+
+    assert _unchanged_english_run([source], [output]) == (
+        2,
+        "predicts graph",
+        0,
+        2,
+    )
+
+
+def test_final_pdf_check_does_not_borrow_a_body_phrase_from_a_later_reference():
+    source = (
+        "The model predicts graph labels accurately across every benchmark dataset "
+        "and generalizes well to unseen examples."
+    )
+    reference = (
+        "Smith et al. (2020). A study of predicts graph on benchmark datasets. "
+        "Journal of Graph Learning, 12(3), 44-58."
+    )
+    translated = (
+        "该模型能够准确预测图表标签，并在每个基准数据集上表现良好，"
+        "还可以很好地泛化到未见过的其他样例中。"
+    )
+
+    assert _unchanged_english_run(
+        [source, reference],
+        [translated, reference],
+        reference_blocks={1},
+    ) == (0, "", -1, -1)
+
+
+def test_acm_recommended_citation_requires_complete_block():
+    title = (
+        "In-Context Learning or How I learned to stop worrying "
+        "and love Applied Information Retrieval"
+    )
+    citation = (
+        f"ACM Reference Format:\nA. Author. 2024. {title}. In Proceedings of the Conference "
+        "on Information Retrieval. ACM, New York, 12 pages. https:\n//doi.org/10.1145/123.456"
+    )
+    detached = citation.replace(
+        "ACM Reference Format:\nA. Author.", "Jane Doe, Lee Wu, and Sam Kim∗."
+    ).replace("123.456", "123. 456")
+    assert classify_row(detached, "plain text").preserve
+    assert _unchanged_english_run([detached], [title])[0] == 0
+    assert _unchanged_english_run([detached + " More prose"], [title])[0] > 0
+    assert _unchanged_english_run([citation], [title])[0] == 0
+    assert _unchanged_english_run([citation + "\nMore prose"], [title])[0] > 0
+    assert _unchanged_english_run([title, citation], [title])[0] > 0
