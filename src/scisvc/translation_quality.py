@@ -1080,6 +1080,26 @@ def required_han_count(source: str, *, field: str = "paragraph", layout_label: s
         # than a faithful translation of the prose can contain.
         plain = re.sub(r"(?:[\w.+-]+,\s*)*[\w.+-]+(?:\{\s*\})?\s*@[\w.-]+", " ", plain)
         plain = re.sub(r"\S*/\S*", " ", plain)
+        # Word fragments touching a {vN} placeholder are parts of a
+        # styled identifier or formula run, not standalone prose:
+        # "Each pair of (yw{v1}idxs{v2}i{v3}yl{v4}idxs{v5}i{v6})
+        # represents the" counted yw/idxs/i/yl as prose letters and
+        # demanded 7 Han where a faithful rendering has 6, failing
+        # batch, repair, and short-line repair alike (DPO docstring).
+        # The placeholder form is read from the source because the
+        # plain form above has already stripped the placeholders.
+        # protect() rewrites {vN} as {<marker>}; adjacency is read
+        # in that form, before the markers themselves are stripped.
+        fragments = re.sub(r"<[^>]*>", " ", protect(source, secrets.token_hex(8))[0])
+        fragments = re.sub(
+            r"(\{⟪[^⟫]+⟫\})[A-Za-z]+|[A-Za-z]+(?=\{⟪[^⟫]+⟫\})",
+            lambda match: (match.group(1) or "") + " ",
+            fragments,
+        )
+        plain = MARKER_PATTERN.sub(" ", fragments)
+        plain = CODE_PATTERN.sub(" ", plain)
+        plain = re.sub(r"(?:[\w.+-]+,\s*)*[\w.+-]+(?:\{\s*\})?\s*@[\w.-]+", " ", plain)
+        plain = re.sub(r"\S*/\S*", " ", plain)
         letters = sum(
             len(word.replace("-", ""))
             for word in re.findall(r"[A-Za-z][A-Za-z-]*", plain)

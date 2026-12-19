@@ -455,6 +455,17 @@ def test_translation_length_check_allows_natural_shorter_chinese_fragments():
     validate_paragraph(source, translated, required=True)
 
 
+def test_identifier_fragments_do_not_raise_the_han_floor():
+    # Word fragments glued to {vN} placeholders are parts of a
+    # styled identifier, not prose: counting yw/idxs/i/yl demanded
+    # 7 Han where a faithful rendering of the docstring line has 6,
+    # failing batch, repair, and short-line repair alike (DPO).
+    source = "Each pair of (yw{v1}idxs{v2}i{v3}yl{v4}idxs{v5}i{v6}) represents the"
+    translated = "每对 (yw{v1}idxs{v2}i{v3}yl{v4}idxs{v5}i{v6}) 表示"
+    assert required_han_count(source, layout_label="plain text") <= _han_count(translated)
+    validate_paragraph(source, translated, layout_label="plain text", required=True)
+
+
 def test_short_section_title_can_keep_acronym_and_heading_number():
     source = "E.2. IMDB Experiment"
     translated = "E.2. IMDB 实验"
