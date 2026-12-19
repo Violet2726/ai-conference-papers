@@ -26,7 +26,8 @@ test("translation intent and stored state are the load triggers", () => {
   for (const trigger of [
     '"acp:translate-open"', '"acp:translate-summary"',
     '"#translation-btn"', '"#translation-mobile-btn"',
-    "keys.translationSummaries", "keys.translationPending",
+    "keys.translationSummaries", "keys.translationSummaryRequests",
+    "keys.translationPending",
   ]) {
     assert.ok(app.includes(trigger), `missing load trigger ${trigger}`);
   }

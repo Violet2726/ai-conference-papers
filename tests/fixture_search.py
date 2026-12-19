@@ -194,6 +194,7 @@ def check_identifier_cold_start(browser, url):
         context.route("**/assets/data/**", lambda route: route.fulfill(json=[record]))
         page = context.new_page()
         page.goto(url)
+        page.wait_for_function("() => typeof window.manifest !== \"undefined\" && !window.manifestLoading")
         expect(page.locator("#start-load")).to_be_enabled()
         page.locator("#top-search").fill(paper_id)
         if submit:

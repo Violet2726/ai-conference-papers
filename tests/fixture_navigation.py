@@ -64,7 +64,10 @@ def check_navigation_state(browser, url):
         expect(page.locator("#toast")).to_contain_text("已复制检索链接")
     target = context.new_page()
     target.goto(copied)
-    target.wait_for_function("() => !batch && lastPage.q === 'retrieval augmented generation' && lastPage.total === 1")
+    target.wait_for_function("""() => window.__ACP_FIXTURE__ === true &&
+      typeof window.batch !== 'undefined' && !window.batch &&
+      window.lastPage?.q === 'retrieval augmented generation' &&
+      window.lastPage.total === 1""", timeout=60_000)
     assert target.evaluate("lastPage.papers.map(paper => paper.id)") == expected
     assert target.evaluate("sharedKeys.size === 1 && sharedKeys.has('acl/2024')")
     context.close()
@@ -152,9 +155,9 @@ def check_type_scale(browser, url):
             "(name) => getComputedStyle(document.documentElement)"
             ".getPropertyValue(name).trim()", name)
 
-    # Welcome view, before any load: display size is at its clamp cap
-    # (5vw of 1280px = 64px = 4rem), section headings are --md.
-    assert px(".welcome h1") == "64px", px(".welcome h1")
+    # Welcome view, before any load: the compact display scale caps at
+    # 2.75rem (44px), section headings remain --md.
+    assert px(".welcome h1") == "44px", px(".welcome h1")
     assert px(".discover h2") == "16px", px(".discover h2")
     assert px(".brand") == "16px", px(".brand")
     assert px("#top-search") == "16px", px("#top-search")
@@ -182,7 +185,7 @@ def check_type_scale(browser, url):
         assert root_rem(token) == value, (token, root_rem(token))
     for token, (lo, hi) in {
         "--card-title": (1.08, 1.29), "--page-h1": (1.65, 2.45),
-        "--reader-h1": (1.65, 2.65), "--display": (2.35, 4),
+        "--reader-h1": (1.65, 2.65), "--display": (1.9, 2.75),
     }.items():
         rems = root_clamp_rems(token)
         assert rems[0] == lo and rems[-1] == hi, (token, rems)
@@ -222,8 +225,8 @@ def check_type_scale(browser, url):
     assert not page_errors, page_errors
     context.close()
 
-    # 360px (inside the 24rem breakpoint): the display token shrinks
-    # (8vw of 360px = 28.8px < the 2rem floor of 32px) and the nav count
+    # 360px (inside the 24rem breakpoint): the display token stays at its
+    # 1.75rem floor (6.5vw of 360px is below 28px) and the nav count
     # drops to --xxs (11.2px).
     small = fixture_context(browser, viewport={"width": 360, "height": 800})
     route_fixture(small)
@@ -233,7 +236,7 @@ def check_type_scale(browser, url):
     expect(small_page.locator(".welcome h1")).to_be_visible()
     assert small_page.evaluate(
         "() => getComputedStyle(document.querySelector('.welcome h1')).fontSize"
-    ) == "32px"
+    ) == "28px"
     small_page.locator("#start-load").click()
     small_page.wait_for_function("() => lastPage.total === 6 && !batch")
     assert small_page.evaluate(
@@ -375,8 +378,10 @@ def check_cjk_typography(browser, url):
             [selector, prop])
 
     assert "Noto Sans CJK SC" in style("body", "fontFamily"), style("body", "fontFamily")
-    # Welcome heading: 64px display cap x 1.3 leading, no tracking.
-    assert abs(float(style(".welcome h1", "lineHeight").removesuffix("px")) - 83.2) < 0.01, \
+    # Welcome heading: 44px display cap x 1.3 leading, no tracking.
+    assert abs(float(style(".welcome h1", "fontSize").removesuffix("px")) - 44.0) < 0.01, \
+        style(".welcome h1", "fontSize")
+    assert abs(float(style(".welcome h1", "lineHeight").removesuffix("px")) - 57.2) < 0.01, \
         style(".welcome h1", "lineHeight")
     assert style(".welcome h1", "letterSpacing") == "normal", style(".welcome h1", "letterSpacing")
     # Page headings are Chinese ("会议浏览", "阅读清单"): no tracking.
@@ -402,7 +407,7 @@ def check_cjk_typography(browser, url):
     context.close()
 
     # 320px: the heading still fits on one line (it only wraps below
-    # ~270px); the line box is 41.6px at the 1.3 leading, not 34.56px.
+    # ~270px); the 28px mobile floor yields a 36.4px line box at 1.3 leading.
     small = fixture_context(browser, viewport={"width": 320, "height": 800})
     route_fixture(small)
     small_page = small.new_page()
@@ -417,8 +422,8 @@ def check_cjk_typography(browser, url):
         " height: el.getBoundingClientRect().height,"
         " lh: cs.lineHeight, ls: cs.letterSpacing }; }")
     assert box["lines"] == 1, box
-    assert abs(box["height"] - 41.6) < 1, box
-    assert abs(float(box["lh"].removesuffix("px")) - 41.6) < 0.01, box
+    assert abs(box["height"] - 36.4) < 1, box
+    assert abs(float(box["lh"].removesuffix("px")) - 36.4) < 0.01, box
     assert box["ls"] == "normal", box
     assert not page_errors, page_errors
     small.close()
@@ -544,6 +549,9 @@ def check_start_paths_side_by_side(browser, url):
     assert abs(geo["chip"]["width"] - geo["topics"]["width"]) <= 2, geo
     assert geo["label"] == "diffusion", geo
     assert not geo["overflow"], geo
+    note = page.locator("#topic-scope-note")
+    expect(note).to_be_visible()
+    expect(note).to_contain_text("当前加载或选中的会议与年份")
     page.locator("#topics [data-q='diffusion']").click()
     page.wait_for_function("() => !batch && lastPage.q === 'diffusion'")
     loaded = page.evaluate("""() => {
@@ -551,11 +559,25 @@ def check_start_paths_side_by_side(browser, url):
         return { x: b.x, width: b.width }; };
       return { section: r('#search-view'), card: r('#query-workspace'),
                panelHidden: document.querySelector('#start-panel').hidden,
-               topicsHidden: document.querySelector('#topics').hidden };
+               topicsHidden: document.querySelector('#topics').hidden,
+               query: lastPage.q, scope: [...sharedKeys] };
     }""")
     assert loaded["panelHidden"] and loaded["topicsHidden"], loaded
     assert abs(loaded["card"]["x"] - loaded["section"]["x"]) <= 2, loaded
     assert loaded["card"]["width"] > 1200, loaded
+    assert loaded["query"] == "diffusion" and loaded["scope"] == ["neurips/2026"], loaded
+    page.locator(".rail-scope [data-open-scope]").click()
+    expect(page.locator("#scope-dialog")).to_be_visible()
+    page.locator("#load-venue").select_option("ICML")
+    page.locator("#load-year").select_option("2025")
+    page.locator("#load-one-btn").click()
+    page.wait_for_function(
+        "() => !batch && loaded.has('icml/2025') && lastPage.q === 'diffusion'",
+        timeout=60000,
+    )
+    expanded = page.evaluate("() => ({ query: lastPage.q, scope: [...sharedKeys] })")
+    assert expanded["query"] == "diffusion", expanded
+    assert set(expanded["scope"]) == {"neurips/2026", "icml/2025"}, expanded
     context.close()
     # Below the breakpoint the stacked order returns: topics under the panel.
     context = fixture_context(browser, viewport={"width": 1024, "height": 900})

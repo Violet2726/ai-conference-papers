@@ -205,7 +205,7 @@ const translatedIds = () => {
   return new Set([...readingList.values()]
     .filter((paper) => {
       const entry = byId.get(paper.id);
-      return entry && (entry.sourceTitle === null || entry.sourceTitle === paper.title);
+      return entry && entry.sourceTitle === paper.title;
     })
     .map((paper) => paper.id));
 };

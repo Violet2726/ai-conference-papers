@@ -45,9 +45,15 @@ check("verified legacy entries upgrade in place",
 check("sync snapshot carries the source title for label checks",
   translation.includes("sourceTitle:"));
 check("continue and history labels refuse a corrected source title",
-  (search.match(/entry\.sourceTitle === null \|\| entry\.sourceTitle ===/g) || []).length === 2);
+  (search.match(/entry\.sourceTitle === title/g) || []).length === 1 &&
+  search.includes("entry.sourceTitle === item.title") &&
+  !search.includes("entry.sourceTitle === null"));
 check("reading-list 已译 count uses the same source-title validity",
-  readingList.includes("entry.sourceTitle === null || entry.sourceTitle === paper.title"));
+  readingList.includes("entry.sourceTitle === paper.title") &&
+  !readingList.includes("entry.sourceTitle === null"));
+check("unverified legacy translations are withheld from display snapshots",
+  translation.includes('typeof item.source_title === "string"') &&
+  translation.includes('typeof entry.source_title === "string"'));
 check("reader names the stale field instead of silently reverting",
   paperView.includes("旧译文已失效") &&
   paperView.includes("原文摘要已更新") &&

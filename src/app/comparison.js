@@ -11,6 +11,45 @@ const FIELDS = Object.freeze([
   ["报告形式", "presentation"], ["研究方向", "topic"], ["作者", "authors"],
 ]);
 
+function comparisonSourceSnapshot(paper) {
+  return {
+    id: paper.id,
+    title: paper.title || "",
+    abstract: paper.abstract || "",
+  };
+}
+
+function beginComparisonTranslationLookup(revisions, paperId) {
+  const revision = (revisions.get(paperId) || 0) + 1;
+  revisions.set(paperId, revision);
+  return revision;
+}
+
+function refreshComparisonPaper(selected, revisions, translations, paper) {
+  if (!selected.has(paper.id)) return false;
+  selected.set(paper.id, paper);
+  beginComparisonTranslationLookup(revisions, paper.id);
+  translations.delete(paper.id);
+  return true;
+}
+
+function lookupComparisonTranslation({
+  paper, source, revision, selected, revisions, getTranslation, apply,
+}) {
+  return Promise.resolve()
+    .then(() => getTranslation?.(paper))
+    .then((translation) => {
+      if (revisions.get(source.id) !== revision ||
+          selected.get(source.id) !== paper ||
+          paper.id !== source.id || (paper.title || "") !== source.title ||
+          (paper.abstract || "") !== source.abstract) return null;
+      const current = translation || null;
+      apply(current);
+      return current;
+    })
+    .catch(() => null);
+}
+
 export function createComparison({ store, getView, onChange, openReader, getSummaryTranslation, getAbstractLang, setAbstractLang, getNote }) {
   // A working set assembled across searches, like the reading list: it
   // persists as paper snapshots (at most five, ~10 KB), so a reload or
@@ -19,6 +58,7 @@ export function createComparison({ store, getView, onChange, openReader, getSumm
   const selected = new Map(store.readArray(key, validPaper)
     .slice(0, COMPARE_LIMIT).map((paper) => [paper.id, paper]));
   const expandedAbstracts = new Set();
+  const translationLookupRevisions = new Map();
   // Digest-verified cached translations, filled as they resolve. The
   // comparison abstract is the same bilingual reading surface as the
   // reader's — same 中文 / 原文 / 对照 choice, persisted in one place —
@@ -39,24 +79,88 @@ export function createComparison({ store, getView, onChange, openReader, getSumm
     const zh = translated && abstractLang !== "en"
       ? `<div class="compare-abstract-text" lang="zh-CN">${renderRichText(translated, "", opened)}</div>` : "";
     const en = paper.abstract && (!translated || abstractLang !== "zh")
-      ? `<div class="compare-abstract-text">${renderRichText(paper.abstract, "", opened)}</div>` : "";
+      ? `<div class="compare-abstract-text" lang="en">${renderRichText(paper.abstract, "", opened)}</div>` : "";
     return zh + en;
   }
 
   // Repaint abstracts in place: language switches and late-arriving
   // translations must not reset scroll, focus, or expanded state.
-  function paintAbstracts() {
+  function paintAbstracts(paperId = null) {
     const region = $("#compare-body");
+    const oldScroll = [region.scrollLeft, region.scrollTop];
+    const focused = document.activeElement;
+    let focusRestore = null;
     for (const paper of selected.values()) {
+      if (paperId && paper.id !== paperId) continue;
       const opened = expandedAbstracts.has(paper.id);
       for (const element of $$(`.compare-abstract[data-paper-id="${CSS.escape(paper.id)}"], .compare-mobile-abstract-text[data-paper-id="${CSS.escape(paper.id)}"]`, region)) {
+        const localScroll = [element.scrollLeft, element.scrollTop];
+        if (!focusRestore && element.contains(focused)) {
+          const link = focused.closest?.("a");
+          if (link) {
+            focusRestore = {
+              element,
+              href: link.getAttribute("href"),
+              target: link.getAttribute("target"),
+            };
+          }
+        }
         element.innerHTML = abstractBlocks(paper, opened);
         enableLocalScroll(element);
+        element.scrollTo(localScroll[0], localScroll[1]);
       }
     }
     const anyTranslated = [...selected.keys()].some((id) => translations.get(id)?.abstract);
     $(".compare-abstract-lang").hidden = !anyTranslated;
     for (const input of $$("[name=compare-abstract-lang]")) input.checked = input.value === abstractLang;
+    if (focusRestore && !focused.isConnected) {
+      const replacement = $$("a", focusRestore.element).find((link) =>
+        link.getAttribute("href") === focusRestore.href &&
+        link.getAttribute("target") === focusRestore.target);
+      replacement?.focus({ preventScroll: true });
+    }
+    region.scrollTo(oldScroll[0], oldScroll[1]);
+  }
+
+  function applyComparisonTranslation(paper, translation) {
+    if (selected.get(paper.id) !== paper) return;
+    const oldAbstract = translations.get(paper.id)?.abstract || "";
+    const oldScroll = [$("#compare-body").scrollLeft, $("#compare-body").scrollTop];
+    if (translation?.abstract || translation?.title) translations.set(paper.id, translation);
+    else translations.delete(paper.id);
+    const region = $("#compare-body");
+    for (const link of $$(`.compare-paper-title[data-compare-reader="${CSS.escape(paper.id)}"]`, region)) {
+      let line = link.nextElementSibling;
+      if (!line?.classList.contains("compare-title-translation")) line = null;
+      if (!translation?.title) {
+        line?.remove();
+        continue;
+      }
+      if (!line) {
+        line = document.createElement("p");
+        line.className = "compare-title-translation";
+        line.lang = "zh-CN";
+        line.dataset.paperId = paper.id;
+        link.after(line);
+      }
+      line.innerHTML = renderRichText(translation.title, "", false);
+    }
+    if (oldAbstract !== (translation?.abstract || "")) paintAbstracts(paper.id);
+    region.scrollTo(oldScroll[0], oldScroll[1]);
+  }
+
+  function refreshComparisonTranslations(papers) {
+    for (const paper of papers) {
+      const source = comparisonSourceSnapshot(paper);
+      const revision = beginComparisonTranslationLookup(
+        translationLookupRevisions, paper.id,
+      );
+      lookupComparisonTranslation({
+        paper, source, revision, selected, revisions: translationLookupRevisions,
+        getTranslation: getSummaryTranslation,
+        apply: (translation) => applyComparisonTranslation(paper, translation),
+      });
+    }
   }
 
   // Mutations are intents applied to the last committed value under
@@ -141,7 +245,7 @@ export function createComparison({ store, getView, onChange, openReader, getSumm
       ? `<p class="compare-shared">共同信息：${sharedFields.map(([label, field]) => `${label} ${esc(values(papers[0], field))}`).join(" · ")}</p>` : "";
     const renderCells = (label, cells, same = false) => `<tr${same ? ' class="same-attribute"' : ""}><th scope="row">${label}</th>${cells.map((value) => `<td>${value || '<span class="muted">未提供</span>'}</td>`).join("")}</tr>`;
     region.innerHTML = `${sharedContext}<table class="compare-table" style="--columns:${papers.length}">
-      <thead><tr><th scope="col">论文</th>${papers.map((paper) => `<th scope="col"><a class="compare-paper-title" data-compare-reader="${esc(paper.id)}" href="#paper=${encodeURIComponent(paper.id)}" title="在阅读器中打开">${renderRichText(paper.title, "", false)}</a><button class="text-btn" type="button" data-drop="${esc(paper.id)}" aria-label="移出比较：${esc(cleanLatex(paper.title))}">移出比较</button></th>`).join("")}</tr></thead>
+       <thead><tr><th scope="col">论文</th>${papers.map((paper) => `<th scope="col"><a class="compare-paper-title" lang="en" data-compare-reader="${esc(paper.id)}" href="#paper=${encodeURIComponent(paper.id)}" title="在阅读器中打开">${renderRichText(paper.title, "", false)}</a><button class="text-btn" type="button" data-drop="${esc(paper.id)}" aria-label="移出比较：${esc(cleanLatex(paper.title))}">移出比较</button></th>`).join("")}</tr></thead>
       <tbody>${FIELDS.map(([label, field]) => {
         const same = sameFields.some(([, key]) => key === field);
         return same && !showIdentical ? "" : renderCells(label, papers.map((paper) => esc(displayCategoryValue(values(paper, field, 12)))), same);
@@ -165,7 +269,7 @@ export function createComparison({ store, getView, onChange, openReader, getSumm
         <section class="compare-mobile-field compare-mobile-papers"><h3>摘要</h3>${papers.map((paper, index) => {
           const opened = expandedAbstracts.has(paper.id);
           const abstractId = `compare-mobile-abstract-${paper.id}`;
-          return `<article class="compare-mobile-abstract" data-paper-id="${esc(paper.id)}"><div class="compare-mobile-paper-head"><p class="compare-mobile-paper-index">论文 ${index + 1}</p><button class="icon-btn compare-mobile-remove" type="button" data-drop="${esc(paper.id)}" aria-label="移出比较：${esc(cleanLatex(paper.title))}" title="移出比较">${icon("close")}</button></div><a class="compare-mobile-title compare-paper-title" data-compare-reader="${esc(paper.id)}" href="#paper=${encodeURIComponent(paper.id)}" title="在阅读器中打开">${renderRichText(paper.title, "", false)}</a><div id="${esc(abstractId)}" class="compare-mobile-abstract-text${opened ? " expanded" : ""}" data-paper-id="${esc(paper.id)}">${paper.abstract ? abstractBlocks(paper, opened) : '<span class="muted">未提供摘要。</span>'}</div>${paper.abstract ? `<button class="text-btn compare-mobile-abstract-toggle" type="button" data-paper-id="${esc(paper.id)}" aria-expanded="${opened}" aria-controls="${esc(abstractId)}">${opened ? "收起" : "展开全文"}${icon("down", true)}</button>` : ""}</article>`;
+           return `<article class="compare-mobile-abstract" data-paper-id="${esc(paper.id)}"><div class="compare-mobile-paper-head"><p class="compare-mobile-paper-index">论文 ${index + 1}</p><button class="icon-btn compare-mobile-remove" type="button" data-drop="${esc(paper.id)}" aria-label="移出比较：${esc(cleanLatex(paper.title))}" title="移出比较">${icon("close")}</button></div><a class="compare-mobile-title compare-paper-title" lang="en" data-compare-reader="${esc(paper.id)}" href="#paper=${encodeURIComponent(paper.id)}" title="在阅读器中打开">${renderRichText(paper.title, "", false)}</a><div id="${esc(abstractId)}" class="compare-mobile-abstract-text${opened ? " expanded" : ""}" data-paper-id="${esc(paper.id)}">${paper.abstract ? abstractBlocks(paper, opened) : '<span class="muted">未提供摘要。</span>'}</div>${paper.abstract ? `<button class="text-btn compare-mobile-abstract-toggle" type="button" data-paper-id="${esc(paper.id)}" aria-expanded="${opened}" aria-controls="${esc(abstractId)}">${opened ? "收起" : "展开全文"}${icon("down", true)}</button>` : ""}</article>`;
         }).join("")}</section>
         ${FIELDS.map(([label, field]) => {
           const same = sameFields.some(([, key]) => key === field);
@@ -191,24 +295,7 @@ export function createComparison({ store, getView, onChange, openReader, getSumm
     });
     // Cached translations title each column in Chinese too, matching the
     // cards and reader; digest-verified, so changed source text never paints.
-    for (const paper of papers) {
-      Promise.resolve(getSummaryTranslation?.(paper)).then((translation) => {
-        if (translation?.abstract || translation?.title) translations.set(paper.id, translation);
-        else translations.delete(paper.id);
-        if (translation?.title) {
-          for (const link of $$(`.compare-paper-title[data-compare-reader="${CSS.escape(paper.id)}"]`, region)) {
-            if (link.nextElementSibling?.classList.contains("compare-title-translation")) continue;
-            const line = document.createElement("p");
-            line.className = "compare-title-translation";
-            line.lang = "zh-CN";
-            line.dataset.paperId = paper.id;
-            line.innerHTML = renderRichText(translation.title, "", false);
-            link.after(line);
-          }
-        }
-        paintAbstracts();
-      }).catch(() => {});
-    }
+    refreshComparisonTranslations(papers);
     paintAbstracts();
     region.scrollTo(oldScroll[0], oldScroll[1]);
     if ($("#compare-modal").open) enableLocalScroll(region);
@@ -283,8 +370,21 @@ export function createComparison({ store, getView, onChange, openReader, getSumm
   $("#show-identical").onchange = render;
   document.addEventListener("acp:summary-translations-cleared", () => {
     translations.clear();
+    for (const paperId of selected.keys()) {
+      beginComparisonTranslationLookup(translationLookupRevisions, paperId);
+    }
     for (const line of $$(".compare-title-translation")) line.remove();
     paintAbstracts();
+  });
+  document.addEventListener("acp:summary-translation-ready", (event) => {
+    if (!$("#compare-modal").open) return;
+    const paper = selected.get(event.detail?.paperId);
+    if (paper) refreshComparisonTranslations([paper]);
+  });
+  document.addEventListener("acp:summary-translations-synced", () => {
+    if ($("#compare-modal").open) {
+      refreshComparisonTranslations([...selected.values()]);
+    }
   });
   for (const input of $$("[name=compare-abstract-lang]")) {
     input.onchange = () => {
@@ -328,7 +428,11 @@ export function createComparison({ store, getView, onChange, openReader, getSumm
     refresh: (papers) => {
       const updates = papers.filter((paper) => selected.has(paper.id));
       if (!updates.length) return;
-      for (const paper of updates) selected.set(paper.id, paper);
+      for (const paper of updates) {
+        refreshComparisonPaper(
+          selected, translationLookupRevisions, translations, paper,
+        );
+      }
       // Persist corrected snapshots too, or the next session restores
       // the stale metadata. Mapping over the committed set cannot
       // resurrect a paper another tab removed meanwhile.

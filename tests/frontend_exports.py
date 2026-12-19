@@ -14,7 +14,7 @@ def export_and_tabs(browser, url):
     ids = first.locator("#results .card").evaluate_all("(rows) => rows.slice(0, 2).map(row => row.dataset.id)")
     # Hold the cross-tab lock until both updates have been queued.
     first.evaluate("""() => { window.releaseListLock = null;
-      navigator.locks.request('acp-reading-list-v1', () => new Promise(resolve => { window.releaseListLock = resolve; }));
+      void navigator.locks.request('acp-reading-list-v1', () => new Promise(resolve => { window.releaseListLock = resolve; }));
     }""")
     first.wait_for_function("() => !!window.releaseListLock")
     for page in (first, second):

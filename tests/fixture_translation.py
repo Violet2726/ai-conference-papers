@@ -21,11 +21,15 @@ def check_translation_session_isolation(browser, url):
     origin = f"{urlsplit(url).scheme}://{urlsplit(url).netloc}"
     old_text_started = threading.Event()
     release_old_text = threading.Event()
+    duplicate_text_started = threading.Event()
+    release_duplicate_text = threading.Event()
+    title_only_text_started = threading.Event()
     upload_started = threading.Event()
     release_upload = threading.Event()
     requests = []
     jobs = {}
     uploads = {}
+    title_only_text_count = [0]
     recent_enabled = True
     papers = {
         "icml-2025-paper-a": {
@@ -39,6 +43,19 @@ def check_translation_session_isolation(browser, url):
             "title": "Paper B", "authors": ["Author B"], "abstract": "Abstract for Paper B",
             "track": "Main", "topic": None, "presentation": "Poster",
             "url": "https://papers.example.test/paper-b", "pdf_url": "https://papers.example.test/paper-b.pdf",
+        },
+        "icml-2025-paper-c": {
+            "id": "icml-2025-paper-c", "venue": "ICML", "year": 2025,
+            "title": "Paper C", "authors": ["Author C"], "abstract": "Abstract for Paper C",
+            "track": "Main", "topic": None, "presentation": "Poster",
+            "url": "https://papers.example.test/paper-c", "pdf_url": "https://papers.example.test/paper-c.pdf",
+        },
+        "icml-2025-paper-title-only": {
+            "id": "icml-2025-paper-title-only", "venue": "ICML", "year": 2025,
+            "title": "Paper Without Abstract", "authors": ["Author D"], "abstract": "",
+            "track": "Main", "topic": None, "presentation": "Poster",
+            "url": "https://papers.example.test/paper-title-only",
+            "pdf_url": "https://papers.example.test/paper-title-only.pdf",
         },
     }
 
@@ -125,12 +142,25 @@ def check_translation_session_isolation(browser, url):
             requests.append((self.client_id, "POST", self.path, payload))
             if self.path == "/v1/translations/text":
                 title = payload["title"]
+                translated_title = f"Translated: {title}"
                 if title == "Paper A":
                     old_text_started.set()
                     release_old_text.wait(10)
+                elif title == "Paper C":
+                    duplicate_text_started.set()
+                    release_duplicate_text.wait(10)
+                elif title == "Paper Without Abstract":
+                    title_only_text_count[0] += 1
+                    title_only_text_started.set()
+                    translated_title = (
+                        f"Translated title {title_only_text_count[0]}: {title}"
+                    )
                 self._json({
-                    "title": f"Translated: {title}",
-                    "abstract": f"Translated abstract: {payload['abstract']}",
+                    "title": translated_title,
+                    "abstract": (
+                        f"Translated abstract: {payload['abstract']}"
+                        if payload["abstract"] else ""
+                    ),
                     "usage": {"status": "complete", "model_requests": 1, "prompt_tokens": 8, "completion_tokens": 5},
                     "quality_checks": ["title_integrity", "abstract_integrity"],
                 })
@@ -201,9 +231,9 @@ def check_translation_session_isolation(browser, url):
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
 
-    def open_paper(paper):
-        page.evaluate("paper => openReader(paper.id, {from:'search', seed:paper, sync:false})", paper)
-        expect(page.locator("#paper-title")).to_have_text(paper["title"])
+    def open_paper(paper, target=page):
+        target.evaluate("paper => openReader(paper.id, {from:'search', seed:paper, sync:false})", paper)
+        expect(target.locator("#paper-title")).to_have_text(paper["title"])
 
     try:
         page.goto(url)
@@ -216,16 +246,137 @@ def check_translation_session_isolation(browser, url):
         page.locator("#provider-model").fill("fixture-model")
         page.locator("#provider-key").fill("fixture-key-one")
         page.keyboard.press("Escape")
+        # Two same-origin tabs may open the same paper and submit before
+        # either translation returns. The per-paper Web Lock must serialize
+        # the paid request and let the waiting tab reuse the committed entry.
+        paper_c = papers["icml-2025-paper-c"]
+        open_paper(paper_c)
+        page.locator(".reader-translation-controls summary").click()
+        page.locator("[data-summary-rights]").check()
+        page.locator("[data-translate-summary]").click()
+        assert duplicate_text_started.wait(5), "the first Paper C request did not reach Services"
+
+        duplicate_tab = context.new_page()
+        duplicate_tab.goto(url)
+        duplicate_tab.locator("#translation-btn").click()
+        duplicate_tab.locator("#services-url").fill("http://127.0.0.1:8000")
+        duplicate_tab.locator("#services-token").fill("token-one")
+        duplicate_tab.locator("#services-connect").click()
+        expect(duplicate_tab.locator("#translation-workbench")).to_be_visible()
+        duplicate_tab.locator("#provider-url").fill("https://model.example.test/v1")
+        duplicate_tab.locator("#provider-model").fill("fixture-model")
+        duplicate_tab.locator("#provider-key").fill("fixture-key-one")
+        duplicate_tab.keyboard.press("Escape")
+        open_paper(paper_c, duplicate_tab)
+        duplicate_tab.locator(".reader-translation-controls summary").click()
+        duplicate_tab.locator("[data-summary-rights]").check()
+        duplicate_tab.locator("[data-translate-summary]").click()
+        expect(duplicate_tab.locator("[data-summary-status]")).to_contain_text("正在翻译")
+        release_duplicate_text.set()
+        expect(page.locator("#paper-title-translation")).to_have_text("Translated: Paper C")
+        expect(duplicate_tab.locator("#paper-title-translation")).to_have_text("Translated: Paper C")
+        assert sum(
+            request[2] == "/v1/translations/text" and request[3]["title"] == "Paper C"
+            for request in requests
+        ) == 1
+        page.locator(".reader-translation-controls summary").click()
+        page.locator("[data-summary-rights]").check()
+        page.locator("[data-translate-summary]").click()
+        expect(page.locator("[data-summary-status]")).to_contain_text("译文已保存到本机")
+        assert sum(
+            request[2] == "/v1/translations/text" and request[3]["title"] == "Paper C"
+            for request in requests
+        ) == 2, "the explicit 重新翻译 action should issue a fresh provider request"
+        duplicate_tab.close()
+
+        title_only_paper = papers["icml-2025-paper-title-only"]
+        open_paper(title_only_paper)
+        page.locator(".reader-translation-controls summary").click()
+        page.locator("[data-summary-rights]").check()
+        page.locator("[data-translate-summary]").click()
+        expect(page.locator("#paper-title-translation")).to_have_text(
+            "Translated title 1: Paper Without Abstract"
+        )
+        expect(page.locator("#reader-abstract-translation-text")).to_be_hidden()
+        assert title_only_text_started.wait(5), "the first title-only request did not reach Services"
+        assert sum(
+            request[2] == "/v1/translations/text"
+            and request[3]["title"] == "Paper Without Abstract"
+            for request in requests
+        ) == 1
+        open_paper(papers["icml-2025-paper-b"])
+        page.reload(wait_until="domcontentloaded")
+        page.wait_for_function("() => typeof manifest !== 'undefined' && !manifestLoading")
+        page.locator("#translation-btn").click()
+        page.locator("#services-url").fill("http://127.0.0.1:8000")
+        page.locator("#services-token").fill("token-one")
+        page.locator("#services-connect").click()
+        expect(page.locator("#translation-workbench")).to_be_visible()
+        page.locator("#provider-url").fill("https://model.example.test/v1")
+        page.locator("#provider-model").fill("fixture-model")
+        page.locator("#provider-key").fill("fixture-key-one")
+        page.keyboard.press("Escape")
+        open_paper(title_only_paper)
+        expect(page.locator("#paper-title-translation")).to_have_text(
+            "Translated title 1: Paper Without Abstract"
+        )
+        title_only_button = page.locator("[data-translate-summary]")
+        expect(title_only_button).to_have_text("重新翻译标题")
+        expect(title_only_button).to_have_attribute("data-summary-force", "true")
+        if not page.locator(".reader-translation-controls").evaluate("(node) => node.open"):
+            page.locator(".reader-translation-controls summary").click()
+        page.locator("[data-summary-rights]").check()
+        title_only_text_started.clear()
+        title_only_button.click()
+        assert title_only_text_started.wait(5), \
+            "the cached title-only translation did not start a new provider request"
+        expect(page.locator("#paper-title-translation")).to_have_text(
+            "Translated title 2: Paper Without Abstract"
+        )
+        assert sum(
+            request[2] == "/v1/translations/text"
+            and request[3]["title"] == "Paper Without Abstract"
+            for request in requests
+        ) == 2, "title-only retranslation must issue a fresh provider request"
+
         open_paper(papers["icml-2025-paper-a"])
         expect(page.locator("[data-translate-paper]")).to_be_visible()
         # Saving is the reader's primary action; translation (which needs a
         # self-deployed service) is secondary, and the summary-translation
-        # consent controls stay behind a disclosure until asked for.
+        # consent controls stay behind a disclosure until asked for. That
+        # disclosure sits beside the abstract heading, not after the full
+        # source abstract where readers would have to scroll to discover it.
         expect(page.locator(".reader-actions .btn.primary")).to_have_attribute("data-list", papers["icml-2025-paper-a"]["id"])
         expect(page.locator("[data-translate-paper]")).not_to_have_class("btn primary")
         expect(page.locator("[data-summary-rights]")).to_be_hidden()
+        controls = page.locator(".reader-translation-controls")
+        assert controls.evaluate("(node) => node.closest('.reader-abstract-head') !== null")
+        assert controls.bounding_box()["y"] < page.locator(".full-abstract").bounding_box()["y"]
+        heading_box = page.locator("#abstract-title").bounding_box()
+        disclosure_box = controls.bounding_box()
+        assert (heading_box["y"] < disclosure_box["y"] + disclosure_box["height"]
+                and disclosure_box["y"] < heading_box["y"] + heading_box["height"])
         page.locator(".reader-translation-controls summary").click()
+        for width in (1440, 768, 390, 320):
+            page.set_viewport_size({"width": width, "height": 900})
+            box = controls.bounding_box()
+            max_width = controls.evaluate("""(node) => {
+              const parentWidth = node.parentElement.clientWidth;
+              const pixels = getComputedStyle(node).maxWidth.match(/[0-9.]+px/);
+              return Math.min(parentWidth, pixels ? parseFloat(pixels[0]) : parentWidth);
+            }""")
+            parent_width = controls.evaluate("(node) => node.parentElement.clientWidth")
+            assert box["width"] <= max_width + 1, (width, box, max_width)
+            assert box["width"] <= parent_width + 1, (width, box, parent_width)
+        page.set_viewport_size({"width": 1440, "height": 900})
+        expect(page.locator("[data-summary-rights]")).to_be_visible()
         expect(page.locator("#reader-translation-tasks-section")).to_be_hidden()
+        summary_requests_before_consent = sum(
+            request[2] == "/v1/translations/text" for request in requests)
+        page.locator("[data-translate-summary]").click()
+        expect(page.locator("[data-summary-status]")).to_contain_text("请先确认")
+        assert not page.locator("[data-summary-rights]").is_checked()
+        assert sum(request[2] == "/v1/translations/text" for request in requests) == summary_requests_before_consent
         page.locator("[data-summary-rights]").check()
         page.locator("[data-translate-summary]").click()
         assert old_text_started.wait(5), "the Paper A summary request did not reach Services"
@@ -236,24 +387,81 @@ def check_translation_session_isolation(browser, url):
         page.locator("[data-translate-summary]").click()
         expect(page.locator("#paper-title-translation")).to_have_text("Translated: Paper B")
         expect(page.locator("#reader-abstract-translation-text")).to_have_text("Translated abstract: Abstract for Paper B")
-        release_old_text.set()
+        expect(page.locator("[data-summary-status]")).to_be_visible()
+        expect(page.locator("[data-summary-status]")).to_contain_text("译文已保存到本机")
+        current_status = page.locator("[data-summary-status]").inner_text()
+        page.evaluate("""(stale) => document.dispatchEvent(new CustomEvent(
+          "acp:translation-summary-state", {detail: {
+            ...stale, message:"旧论文版本的迟到状态", busy:true, error:true,
+          }}))""", {
+            "paperId": papers["icml-2025-paper-b"]["id"],
+            "sourceTitle": "Paper B, corrected title",
+            "sourceAbstract": papers["icml-2025-paper-b"]["abstract"],
+        })
+        expect(page.locator("[data-summary-status]")).to_have_text(current_status)
+        expect(page.locator("[data-translate-summary]")).to_be_enabled()
 
-        # Paper A finishes while B is open. It must update A's cache without appearing in B.
-        expect(page.locator("#paper-title-translation")).to_have_text("Translated: Paper B")
+        # A real second tab clearing the cache must remove the stale success
+        # status and translated text, and invalidate Paper A's pending write.
+        other_tab = context.new_page()
+        other_tab.goto(url)
+        other_tab.wait_for_function(
+            "() => typeof window.manifest !== \"undefined\" && !window.manifestLoading")
+        other_tab.evaluate("""() => localStorage.setItem(
+          'acp-translation-summaries-v1', JSON.stringify({
+            version:2, clear_id:'fixture-clear', items:[]}))""")
+        expect(page.locator("[data-summary-status]")).to_be_hidden()
+        expect(page.locator("#paper-title-translation")).to_be_hidden()
+        expect(page.locator("#reader-abstract-translation-text")).to_be_hidden()
+        other_tab.close()
+
+        # The old Paper A operation must not repopulate the cleared cache.
+        page.evaluate("""(paperId) => {
+          window.__summaryClearRejected = false;
+          document.addEventListener("acp:translation-summary-state", (event) => {
+            if (event.detail?.paperId === paperId &&
+                event.detail.message.includes("另一标签页清除")) {
+              window.__summaryClearRejected = true;
+            }
+          });
+        }""", papers["icml-2025-paper-a"]["id"])
+        release_old_text.set()
+        page.wait_for_function("() => window.__summaryClearRejected")
+        expect(page.locator("#paper-title-translation")).to_be_hidden()
+        page.wait_for_function("""() => {
+          const cache = JSON.parse(localStorage.getItem('acp-translation-summaries-v1'));
+          return cache.clear_id === 'fixture-clear' && cache.items.length === 0;
+        }""")
         open_paper(papers["icml-2025-paper-a"])
-        expect(page.locator("#paper-title-translation")).to_have_text("Translated: Paper A")
-        expect(page.locator("#reader-abstract-translation-text")).to_have_text("Translated abstract: Abstract for Paper A")
+        expect(page.locator("#paper-title-translation")).to_be_hidden()
+        expect(page.locator("#reader-abstract-translation-text")).to_be_hidden()
+
+        open_paper(papers["icml-2025-paper-b"])
+        page.locator(".reader-translation-controls summary").click()
+        page.locator("[data-summary-rights]").check()
+        page.locator("[data-translate-summary]").click()
+        expect(page.locator("#paper-title-translation")).to_have_text("Translated: Paper B")
+
+        # Reopening another paper must leave B's translated text attached to B.
+        expect(page.locator("#paper-title-translation")).to_have_text("Translated: Paper B")
+        assert page.evaluate("""() => JSON.parse(
+          localStorage.getItem('acp-translation-summaries-v1')).items
+          .every((item) => item.paper_id !== 'icml-2025-paper-a')""")
         text_requests = [request for request in requests if request[2] == "/v1/translations/text"]
-        assert [request[3]["title"] for request in text_requests] == ["Paper A", "Paper B"]
+        assert [request[3]["title"] for request in text_requests] == [
+            "Paper C", "Paper C", "Paper Without Abstract", "Paper Without Abstract",
+            "Paper A", "Paper B", "Paper B",
+        ]
         # Reasoning effort is a declared capability (default on, matching
         # the default model), never inferred from the model name.
         assert all(request[3]["provider"]["supports_reasoning_effort"] is True
                    for request in text_requests)
         cached = page.evaluate("localStorage.getItem('acp-translation-summaries-v1')")
         assert "fixture-key-one" not in cached and "api_key" not in cached
+        open_paper(papers["icml-2025-paper-a"])
         page.locator("#modal-focus").click()
-        expect(page.locator("#reader-abstract-translation-text")).to_be_visible()
-        expect(page.locator(".full-abstract")).to_be_hidden()
+        expect(page.locator("#reader-abstract-translation-text")).to_be_hidden()
+        expect(page.locator(".full-abstract")).to_be_visible()
         expect(page.locator("#paper-links-title").locator("xpath=..")).to_be_hidden()
         page.locator("#modal-focus").click()
 
@@ -334,6 +542,36 @@ def check_translation_session_isolation(browser, url):
         expect(page.locator("#translation-task-error")).to_contain_text("原 Services 身份")
         assert not any(client == "client-two" and method == "POST" and path in {"/v1/uploads", "/v1/translations"}
                        for client, method, path, _payload in requests)
+
+        # A stale record that cannot be pruned without Web Locks remains
+        # user-clearable from Settings even though it no longer counts as a
+        # current translation.
+        context.add_init_script(
+            "Object.defineProperty(navigator, 'locks', {configurable:true, value:undefined});"
+        )
+        page.evaluate("""() => localStorage.setItem(
+          'acp-translation-summaries-v1', JSON.stringify({
+            version:2, clear_id:'fixture-clear', items:[{
+              paper_id:'icml-2025-paper-b',
+              title_digest:'0000000000000000000000000000000000000000000000000000000000000000',
+              abstract_digest:'1111111111111111111111111111111111111111111111111111111111111111',
+              source_title:'Paper B, old title', title:'旧标题译文', abstract:'旧摘要译文',
+              created_at:'2026-01-01T00:00:00.000Z',
+            }],
+          }))""")
+        page.reload()
+        open_paper(papers["icml-2025-paper-b"])
+        page.keyboard.press("Escape")
+        expect(page.locator("#modal")).to_be_hidden()
+        page.locator("#settings-btn").click()
+        expect(page.locator("#translation-cache-status")).to_contain_text("待核验")
+        expect(page.locator("#settings-clear-translations")).to_be_enabled()
+        page.locator("#settings-clear-translations").click()
+        page.wait_for_function("""() => {
+          const cache = JSON.parse(localStorage.getItem('acp-translation-summaries-v1'));
+          return cache.items.length === 0;
+        }""")
+        expect(page.locator("#translation-cache-status")).to_have_text("本机摘要译文已清除。")
         assert not errors, errors
     finally:
         release_old_text.set()
@@ -342,6 +580,128 @@ def check_translation_session_isolation(browser, url):
         server.shutdown()
         server.server_close()
         server_thread.join(timeout=3)
+
+
+def check_translation_request_claims_clearable_after_reload(browser, url):
+    """Orphaned paid-request claims stay visible and clearable after reload."""
+    from .fixture_support import route_fixture
+
+    context = fixture_context(browser, viewport={"width": 1280, "height": 900})
+    route_fixture(context)
+    page = context.new_page()
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.goto(url)
+    page.wait_for_function("() => typeof manifest !== 'undefined' && !manifestLoading")
+    page.evaluate("""() => {
+      localStorage.removeItem('acp-translation-summaries-v1');
+      localStorage.setItem('acp-translation-summary-requests-v1', JSON.stringify({
+        version: 1,
+        items: [{
+          request_key: 'abandoned-request',
+          clear_id: 'abandoned-generation',
+          paper_id: 'icml-2025-paper-a',
+          title_digest: 'a'.repeat(64),
+          abstract_digest: 'b'.repeat(64),
+          created_at: '2026-12-19T00:00:00.000Z',
+        }],
+      }));
+    }""")
+    page.reload(wait_until="domcontentloaded")
+    page.wait_for_function("() => typeof manifest !== 'undefined' && !manifestLoading")
+    page.locator("#settings-btn").click()
+    expect(page.locator("#settings-dialog")).to_be_visible()
+    expect(page.locator("#translation-cache-status")).to_contain_text("待核验")
+    expect(page.locator("#settings-clear-translations")).to_be_enabled()
+    page.locator("#settings-clear-translations").click()
+    page.wait_for_function("""() => {
+      const claims = JSON.parse(
+        localStorage.getItem('acp-translation-summary-requests-v1') || 'null'
+      );
+      return claims?.version === 1 && claims.items.length === 0;
+    }""")
+    expect(page.locator("#translation-cache-status")).to_have_text("本机摘要译文已清除。")
+    assert not errors, errors
+    context.close()
+    print("PASS orphaned summary request claims remain clearable after reload")
+
+
+def check_short_corrupt_summary_cache_is_clearable(browser, url):
+    """A short malformed cache must not strand its Settings clear action."""
+    from .fixture_support import route_fixture
+
+    context = fixture_context(browser, viewport={"width": 1280, "height": 900})
+    route_fixture(context)
+    page = context.new_page()
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.goto(url)
+    page.wait_for_function("() => typeof manifest !== 'undefined' && !manifestLoading")
+    page.evaluate("""() => {
+      localStorage.setItem('acp-translation-summaries-v1', 'x');
+      localStorage.removeItem('acp-translation-summary-requests-v1');
+    }""")
+    page.reload(wait_until="domcontentloaded")
+    page.wait_for_function("() => typeof manifest !== 'undefined' && !manifestLoading")
+    page.locator("#settings-btn").click()
+    expect(page.locator("#translation-cache-status")).to_contain_text("待核验")
+    expect(page.locator("#settings-clear-translations")).to_be_enabled()
+    page.locator("#settings-clear-translations").click()
+    page.wait_for_function("""() => {
+      const cache = JSON.parse(localStorage.getItem('acp-translation-summaries-v1'));
+      return cache.version === 2 && Array.isArray(cache.items) && cache.items.length === 0;
+    }""")
+    expect(page.locator("#translation-cache-status")).to_have_text("本机摘要译文已清除。")
+    assert not errors, errors
+    context.close()
+    print("PASS short corrupt summary cache remains clearable")
+
+
+def check_translation_request_claims_sync_while_settings_is_open(browser, url):
+    """A claim added or cleared elsewhere updates already-open lazy Settings."""
+    from .fixture_support import route_fixture
+
+    context = fixture_context(browser, viewport={"width": 1280, "height": 900})
+    route_fixture(context)
+    page = context.new_page()
+    other_tab = context.new_page()
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.goto(url)
+    page.wait_for_function("() => typeof manifest !== 'undefined' && !manifestLoading")
+    assert not page.evaluate("""() => performance.getEntriesByType('resource')
+      .some(({name}) => name.includes('/app/translation.js'))"""), (
+        "the translation module should remain lazy before claim state arrives"
+    )
+    page.locator("#settings-btn").click()
+    expect(page.locator("#settings-dialog")).to_be_visible()
+    other_tab.goto(url)
+    other_tab.wait_for_function("() => typeof manifest !== 'undefined' && !manifestLoading")
+    other_tab.evaluate("""() => localStorage.setItem(
+      'acp-translation-summary-requests-v1',
+      JSON.stringify({
+        version: 1,
+        items: [{
+          request_key: 'cross-tab-orphan',
+          clear_id: 'cross-tab-generation',
+          paper_id: 'icml-2025-paper-a',
+          title_digest: 'c'.repeat(64),
+          abstract_digest: 'd'.repeat(64),
+          created_at: '2026-12-19T00:00:00.000Z',
+        }],
+      })
+    )""")
+    expect(page.locator("#translation-cache-status")).to_contain_text("待核验")
+    expect(page.locator("#settings-clear-translations")).to_be_enabled()
+    other_tab.evaluate("""() => localStorage.setItem(
+      'acp-translation-summary-requests-v1',
+      JSON.stringify({ version: 1, items: [] })
+    )""")
+    expect(page.locator("#translation-cache-status")).to_have_text("尚无本机摘要译文。")
+    expect(page.locator("#settings-clear-translations")).to_be_disabled()
+    assert not errors, errors
+    context.close()
+    print("PASS cross-tab request claims sync in already-open Settings")
 
 
 def check_translation_connect_form(browser, url):
@@ -480,6 +840,7 @@ def check_translation_text_only_service(browser, url):
     expect(page.locator("#reader-abstract-translation-text")).to_contain_text("译后摘要")
     expect(page.locator("#paper-title-translation")).to_contain_text("译后标题")
     assert ("POST", "/v1/translations/text") in seen, seen
+    expect(page.locator("[data-summary-status]")).to_be_visible()
     expect(page.locator("[data-summary-status]")).to_contain_text("最早的 1 篇译文已被移除")
     cache_ids = page.evaluate(
         "() => JSON.parse(localStorage.getItem('acp-translation-summaries-v1')).items.map(i => i.paper_id)")
@@ -608,6 +969,169 @@ def check_translation_text_only_service(browser, url):
     assert not errors, errors
     context.close()
     print("PASS text-only service connects; PDF disabled with reason; summary translates")
+
+
+def check_translation_revalidates_catalog_before_reuse(browser, url):
+    """A just-published shard revision blocks reuse/paid work on a stale loaded row."""
+    from .fixture_support import MANIFEST, ROWS, route_fixture
+
+    version = json.loads((Path(__file__).resolve().parents[1] / "data-version.json").read_text())
+    origin = f"{urlsplit(url).scheme}://{urlsplit(url).netloc}"
+    manifest_state = {
+        "changed": False,
+        "requests": 0,
+        "translation_posts": [],
+    }
+    current_manifest = json.loads(json.dumps(MANIFEST))
+    revised_manifest = json.loads(json.dumps(MANIFEST))
+    revised_manifest["files"][0]["hash"] = "d" * 64
+    revised_manifest["updated"] = "fixture revision with changed source"
+
+    def serve_manifest(route):
+        manifest_state["requests"] += 1
+        route.fulfill(
+            json=revised_manifest if manifest_state["changed"] else current_manifest
+        )
+
+    def serve_service(route):
+        request = route.request
+        path = urlsplit(request.url).path
+        headers = {
+            "Access-Control-Allow-Origin": origin,
+            "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
+            "Access-Control-Allow-Headers": "Authorization, Content-Type",
+            "Content-Type": "application/json",
+        }
+        if request.method == "OPTIONS":
+            route.fulfill(status=204, headers=headers)
+            return
+        payloads = {
+            "/v1/capabilities": {
+                "service": {"ready": True, "database": True, "engine": True,
+                            "worker": True, "assets": True},
+                "translations": {"title_abstract": True, "full_pdf": True},
+                "source_options": {"manifest_sha256": version["manifest_sha256"]},
+                "limits": {"max_pdf_bytes": 1024 * 1024, "artifact_retention_hours": 24},
+            },
+            "/readyz": {"status": "ready"},
+            "/v1/session": {"client_id": "catalog-freshness-client", "label": "catalog-freshness"},
+            "/v1/translations": [],
+            "/v1/providers/check": {
+                "usage": {"status": "complete", "model_requests": 1,
+                          "prompt_tokens": 8, "completion_tokens": 5},
+            },
+        }
+        if path == "/v1/translations/text":
+            manifest_state["translation_posts"].append(request.post_data_json)
+            route.fulfill(
+                status=200,
+                headers=headers,
+                body=json.dumps({
+                    "title": "译后标题",
+                    "abstract": "译后摘要",
+                    "usage": {"status": "complete", "model_requests": 1,
+                              "prompt_tokens": 8, "completion_tokens": 5},
+                }),
+            )
+            return
+        assert path in payloads, f"unexpected service request {request.method} {path}"
+        route.fulfill(status=200, headers=headers, body=json.dumps(payloads[path]))
+
+    context = fixture_context(browser, viewport={"width": 1280, "height": 900})
+    route_fixture(context)
+    # This route is registered last and therefore supersedes the static
+    # fixture route while preserving the actual app and worker code.
+    context.route("**/assets/manifest.json", serve_manifest)
+    context.route("http://127.0.0.1:8000/**", serve_service)
+    page = context.new_page()
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    try:
+        page.goto(url + "?scope=neurips%2F2026")
+        page.wait_for_function(
+            "() => !batch && loaded.has('neurips/2026') && lastPage.total > 0"
+        )
+        paper_id = page.locator("#results .card").first.get_attribute("data-id")
+        paper_card = page.locator(f"#results .card[data-id='{paper_id}']")
+        paper_card.locator("[data-detail]").click()
+        expect(page.locator("#paper-title")).not_to_have_text("正在打开论文…")
+        page.locator("[data-translate-paper]").click()
+        page.locator("#services-url").fill("http://127.0.0.1:8000")
+        page.locator("#services-token").fill("fixture-token")
+        page.locator("#services-connect").click()
+        expect(page.locator("#translation-workbench")).to_be_visible()
+        page.locator("#provider-url").fill("https://model.example.test/v1")
+        page.locator("#provider-model").fill("fixture-model")
+        page.locator("#provider-key").fill("fixture-key")
+        page.locator("#provider-check").click()
+        expect(page.locator("#provider-status")).to_contain_text("模型可用")
+        page.keyboard.press("Escape")
+        page.locator(".reader-translation-controls summary").click()
+        page.locator("[data-summary-rights]").check()
+        page.locator("[data-translate-summary]").click()
+        expect(page.locator("#paper-title-translation")).to_contain_text("译后标题")
+        assert len(manifest_state["translation_posts"]) == 1
+
+        # The directory is still inside its ordinary 30-minute freshness
+        # window. Reopening a paper with a cached translation must force a
+        # shared manifest check and withdraw the old display if its shard hash
+        # changed, before the explicit paid action can reuse it.
+        page.keyboard.press("Escape")
+        expect(page.locator("#modal")).to_be_hidden()
+        page.wait_for_function("() => !location.hash")
+        manifest_state["changed"] = True
+        paper_card.locator("[data-detail]").click()
+        expect(page.locator("#paper-title")).to_have_text(paper_card.locator(".paper-title").inner_text())
+        page.wait_for_function("() => !loaded.has('neurips/2026')")
+        expect(page.locator("#paper-title-translation")).to_be_hidden()
+        expect(page.locator(".reader-abstract")).to_have_attribute("data-translated", "false")
+        expect(paper_card.locator(".translated-mark")).to_have_count(0)
+
+        controls = page.locator(".reader-translation-controls")
+        if not controls.evaluate("(details) => details.open"):
+            controls.locator("summary").click()
+        page.locator("[data-summary-rights]").check()
+        page.locator("[data-translate-summary]").click()
+        expect(page.locator("[data-summary-status]")).to_contain_text("未提交翻译")
+        assert len(manifest_state["translation_posts"]) == 1, manifest_state
+        assert manifest_state["requests"] >= 5, manifest_state["requests"]
+        assert not errors, errors
+    finally:
+        context.close()
+    print("PASS fresh catalog revision prevents stale translation reuse or spending")
+
+
+def check_catalog_freshness_validation_is_shared(browser, url):
+    """Concurrent cached-card checks share one forced manifest request."""
+    from .fixture_support import MANIFEST, route_fixture
+
+    state = {"manifest_requests": 0}
+
+    def serve_manifest(route):
+        state["manifest_requests"] += 1
+        route.fulfill(json=MANIFEST)
+
+    context = fixture_context(browser, viewport={"width": 1280, "height": 900})
+    route_fixture(context)
+    context.route("**/assets/manifest.json", serve_manifest)
+    page = context.new_page()
+    page.goto(url + "?scope=neurips%2F2026")
+    page.wait_for_function(
+        "() => !batch && loaded.has('neurips/2026') && lastPage.papers.length > 1"
+    )
+    assert state["manifest_requests"] == 1
+
+    resolved = page.evaluate("""async () => Promise.all(
+      lastPage.papers.map((paper) =>
+        resolvePaperForTranslation(paper, {fresh:true}))
+    )""")
+    assert all(result["status"] == "current" for result in resolved), resolved
+    assert state["manifest_requests"] == 2, (
+        "one forced manifest request should serve every concurrent card lookup",
+        state["manifest_requests"],
+    )
+    context.close()
+    print("PASS cached-card freshness checks share one manifest request")
 
 
 def check_translation_paper_source_default(browser, url):
@@ -826,7 +1350,7 @@ def check_translation_stale_validity(browser, url):
       const digest = async (value) => [...new Uint8Array(await crypto.subtle.digest(
         'SHA-256', new TextEncoder().encode(JSON.stringify(value))))]
         .map((byte) => byte.toString(16).padStart(2, '0')).join('');
-      const [stale, partial, legacy] = lastPage.papers.slice(0, 3);
+      const [stale, partial, legacy, staleLegacy] = lastPage.papers.slice(0, 4);
       const entry = async (paper, titleText, abstractText, title, abstract) => ({
         paper_id: paper.id,
         title_digest: await digest([paper.id, 'title', titleText]),
@@ -841,27 +1365,60 @@ def check_translation_stale_validity(browser, url):
                     '部分有效中文标题', '过期摘要译文'),
         {paper_id: legacy.id,
          source_digest: await digest([legacy.id, legacy.title || '', legacy.abstract || '']),
-         title: '旧格式中文标题', abstract: '旧格式中文摘要',
+          title: '旧格式中文标题', abstract: '旧格式中文摘要',
+          created_at: new Date().toISOString()},
+        {paper_id: staleLegacy.id,
+         source_digest: await digest([staleLegacy.id, 'Old legacy title', 'Old legacy abstract']),
+         title: '不可验证的旧格式译文', abstract: '不可验证的旧格式摘要',
          created_at: new Date().toISOString()},
       ];
       localStorage.setItem('acp-translation-summaries-v1',
         JSON.stringify({version: 2, items}));
-      localStorage.setItem('acp-reading-list-v1', JSON.stringify([stale, partial]));
+      localStorage.setItem('acp-reading-list-v1', JSON.stringify([stale, partial, staleLegacy]));
       localStorage.setItem('acp-viewed-v1', JSON.stringify([
-        {id: stale.id, title: stale.title, venue: stale.venue, year: stale.year}]));
-      return [stale.id, partial.id, legacy.id];
+        {id: stale.id, title: stale.title, venue: stale.venue, year: stale.year},
+        {id: staleLegacy.id, title: staleLegacy.title, venue: staleLegacy.venue, year: staleLegacy.year},
+      ]));
+      return [stale.id, partial.id, legacy.id, staleLegacy.id, staleLegacy.title];
     }""")
-    page.reload(wait_until="domcontentloaded")
+    # Keep the whole-cache lock while the first page uses the stored
+    # recent-reading and reading-list snapshots. An unverified v1 title
+    # must not leak into either surface while paper-specific validation waits.
+    blocker = context.new_page()
+    # Hold the Web Lock from a same-origin static document, not another app
+    # instance that would race the page's own lazy cache validation.
+    blocker.goto(url + "data-version.json")
+    blocker.evaluate("""() => { void navigator.locks.request(
+      'acp-translation-summaries-v1', () => {
+        window.__summaryLockAcquired = true;
+        return new Promise(resolve => { window.__releaseSummaryLock = resolve; });
+      }); }""")
+    blocker.wait_for_function("() => window.__summaryLockAcquired")
+    page.goto(url)
+    expect(page.locator("#continue")).to_be_visible()
+    continue_titles = page.locator("#continue .continue-item-title").all_inner_texts()
+    assert any(ids[4] in title for title in continue_titles), continue_titles
+    assert all("不可验证的旧格式译文" not in title for title in continue_titles), continue_titles
+    page.goto(url + "?scope=neurips%2F2026")
     page.wait_for_function("() => !batch && loaded.has('neurips/2026') && lastPage.total > 2")
     stale_card = page.locator(f"#results .card[data-id='{ids[0]}']")
     partial_card = page.locator(f"#results .card[data-id='{ids[1]}']")
     legacy_card = page.locator(f"#results .card[data-id='{ids[2]}']")
     expect(partial_card.locator(".translated-mark")).to_have_text("已译")
     expect(partial_card.locator(".card-title-translation")).to_have_text("部分有效中文标题")
-    expect(legacy_card.locator(".translated-mark")).to_have_text("已译")
     expect(stale_card.locator(".translated-mark")).to_have_count(0)
     expect(stale_card.locator(".card-title-translation")).to_have_count(0)
-    # The fully stale entry is pruned; the legacy entry upgraded in place.
+    # Reading-list 已译 counts only verified current titles, even while the
+    # stale v1 record is blocked from paper-specific validation by another tab.
+    page.locator("[data-view='list']").first.click()
+    expect(page.locator("#reading-summary")).to_contain_text("已译 1 篇")
+    blocker.evaluate("() => window.__releaseSummaryLock()")
+    blocker.close()
+    page.locator("[data-view='search']").first.click()
+    page.wait_for_function("() => lastPage.total > 2")
+    expect(legacy_card.locator(".translated-mark")).to_have_text("已译")
+    # Once the lock is released, the fully stale entry is pruned and the
+    # verified legacy entry upgrades in place.
     page.wait_for_function("""(ids) => {
       const items = JSON.parse(localStorage.getItem('acp-translation-summaries-v1')).items;
       const legacy = items.find((item) => item.paper_id === ids[2]);
@@ -869,11 +1426,6 @@ def check_translation_stale_validity(browser, url):
         items.some((item) => item.paper_id === ids[1]) &&
         legacy && legacy.title_digest && legacy.source_title && !legacy.source_digest;
     }""", arg=ids)
-    # Reading-list 已译 counts only the still-valid title translation.
-    page.locator("[data-view='list']").first.click()
-    expect(page.locator("#reading-summary")).to_contain_text("已译 1 篇")
-    page.locator("[data-view='search']").first.click()
-    page.wait_for_function("() => lastPage.total > 2")
     # Reader: partial keeps the Chinese title and names the stale field;
     # fully stale explains itself instead of silently reverting.
     partial_card.locator("[data-detail]").click()
@@ -884,6 +1436,11 @@ def check_translation_stale_validity(browser, url):
     expect(page.locator("#modal")).to_be_hidden()
     stale_card.locator("[data-detail]").click()
     expect(page.locator("#reader-translation-quality")).to_contain_text("旧译文已失效")
+    expect(page.locator("#paper-title-translation")).to_be_hidden()
+    page.evaluate("""(paperId) => document.dispatchEvent(new CustomEvent(
+      'acp:summary-translation-ready', {detail: {
+        paperId, translation: {title:'不应出现的迟到译文', abstract:'旧来源摘要'}
+      }}))""", ids[0])
     expect(page.locator("#paper-title-translation")).to_be_hidden()
     page.keyboard.press("Escape")
     expect(page.locator("#modal")).to_be_hidden()
@@ -930,7 +1487,11 @@ def check_bilingual_abstract_blocks(browser, url):
     paper_id = page.evaluate(seed, "第一句译文。第二句译文。")
     page.reload(wait_until="domcontentloaded")
     page.wait_for_function("() => !batch && loaded.has('acl/2024') && lastPage.total >= 1")
-    page.locator(f"#results .card[data-id='{paper_id}'] [data-detail]").click()
+    result_card = page.locator(f"#results .card[data-id='{paper_id}']")
+    expect(result_card.locator(".paper-title")).to_have_attribute("lang", "en")
+    expect(result_card.locator(".paper-abstract")).to_have_attribute("lang", "en")
+    result_card.locator("[data-detail]").click()
+    expect(page.locator("#paper-title")).to_have_attribute("lang", "en")
     expect(page.locator(".bilingual-abstract")).to_be_visible()
     expect(page.locator(".abstract-language-block")).to_have_count(2)
     chinese = page.locator('.abstract-language-block[lang="zh-CN"]')
@@ -940,6 +1501,12 @@ def check_bilingual_abstract_blocks(browser, url):
     expect(page.locator(".abstract-sentence-pair")).to_have_count(0)
     expect(page.locator("#reader-abstract-translation-text")).to_be_hidden()
     expect(page.locator(".full-abstract")).to_be_hidden()
+    expect(page.locator(".full-abstract")).to_have_attribute("lang", "en")
+    page.locator("[name=abstract-lang][value=en]").check()
+    expect(page.locator(".full-abstract")).to_be_visible()
+    expect(page.locator(".full-abstract")).to_have_attribute("lang", "en")
+    page.locator("[name=abstract-lang][value=both]").check()
+    expect(english).to_be_visible()
     page.screenshot(
         path=str(Path(tempfile.gettempdir()) / "acp-reader-bilingual-fixture-after.png")
     )

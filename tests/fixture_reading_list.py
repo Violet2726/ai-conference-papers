@@ -296,7 +296,7 @@ def check_reading_list_causality(browser, url):
     x, y = first.locator("#results .card").evaluate_all("rows=>rows.slice(0,2).map(row=>row.dataset.id)")
     same = first.locator("#results .card").nth(2).get_attribute("data-id")
     first.evaluate("""() => {
-      navigator.locks.request('acp-reading-list-v1', () => new Promise(resolve => { window.releaseListLock = resolve; }));
+      void navigator.locks.request('acp-reading-list-v1', () => new Promise(resolve => { window.releaseListLock = resolve; }));
     }""")
     first.wait_for_function("() => !!window.releaseListLock")
     first.locator("#results [data-list='" + same + "']").click()

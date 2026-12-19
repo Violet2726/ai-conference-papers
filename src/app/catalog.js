@@ -22,6 +22,7 @@ let manifestFetchedAt = 0;
 let manifestRefresh = null;
 const MANIFEST_MAX_AGE_MS = 30 * 60 * 1000;
 const loaded = new Set();
+const loadedHashes = new Map();
 // Shard failures are { message, status }; the status — never the
 // message wording — decides whether a shard is gone (404).
 const failedLoads = new Map();
@@ -444,7 +445,10 @@ async function refreshManifest() {
   try {
     const { text, data, entries } = await fetchManifest();
     const changed = (data.revision && data.revision !== manifest?.revision) || manifestEntriesChanged(entries, manifestByKey);
-    if (!changed) return [];
+    if (!changed) {
+      manifestStale = false;
+      return [];
+    }
     const previousByKey = manifestByKey;
     applyManifest(data);
     store.set(store.keys.manifest, text);
@@ -460,6 +464,7 @@ async function refreshManifest() {
       try {
         stats = await corpus("unload", { key });
         loaded.delete(key);
+        loadedHashes.delete(key);
         evicted.push(key);
       } catch {
         // Unload failed (the worker is gone): keep the edition marked
@@ -469,20 +474,79 @@ async function refreshManifest() {
     }
     renderLoadState();
     updateScope();
+    document.dispatchEvent(new CustomEvent("acp:catalog-source-changed"));
     if (evicted.length) {
       if (getReaderId() !== null && evicted.some((key) => getReaderShard()?.key === key)) refreshReader();
       announce(`论文目录已更新，${evicted.map(rangeKeyLabel).join("、")}的旧数据已移除。`);
     }
     return evicted;
   } catch {
+    manifestStale = true;
     return [];
   }
+}
+function requestManifestRefresh() {
+  if (!manifestRefresh) {
+    const pending = refreshManifest();
+    const shared = pending.finally(() => {
+      if (manifestRefresh === shared) manifestRefresh = null;
+    });
+    manifestRefresh = shared;
+  }
+  return manifestRefresh;
+}
+async function resolvePaperForTranslation(paper, { fresh = false } = {}) {
+  if (!paper?.id || !manifest) return { status: "unknown" };
+  if (manifestRefresh) await manifestRefresh;
+  else if (fresh || manifestStale || manifestIsStale()) await requestManifestRefresh();
+  if (!manifest || manifestLoading || manifestStale || manifestRefresh) {
+    return { status: "unknown" };
+  }
+  const entry = shardForId(paper.id);
+  if (!entry || !loaded.has(entry.key) || loadedHashes.get(entry.key) !== entry.hash) {
+    return { status: "unknown" };
+  }
+  let current;
+  try {
+    current = await corpus("paper", { id: paper.id });
+  } catch {
+    return { status: "unknown" };
+  }
+  if (manifestRefresh || manifestLoading || manifestStale ||
+      manifestByKey.get(entry.key)?.hash !== entry.hash ||
+      loadedHashes.get(entry.key) !== entry.hash || !current) {
+    return { status: "unknown" };
+  }
+  const sameSource = current.title === paper.title &&
+    (current.abstract || "") === (paper.abstract || "");
+  return {
+    status: sameSource ? "current" : "changed",
+    paper: current,
+    source: { key: entry.key, hash: entry.hash },
+  };
+}
+function isTranslationSourceCurrent(source) {
+  if (!source || manifestLoading || manifestRefresh || manifestStale || manifestIsStale()) return false;
+  return manifestByKey.get(source.key)?.hash === source.hash &&
+    loaded.has(source.key) && loadedHashes.get(source.key) === source.hash;
 }
 function startBatch(requested, label) {
   // Loading data is the intent signal for the lazy KaTeX renderer: it
   // downloads alongside the shards, so formulas are ready with the first
   // cards instead of swapping in afterwards.
   ensureMathRenderer();
+  if (manifestRefresh) {
+    const scopeBefore = searchScopeKeys();
+    const waitForRefresh = manifestRefresh;
+    waitForRefresh.then(
+      (evicted) => startBatch(
+        [...requested, ...(evicted || []).filter((key) => scopeBefore.includes(key))],
+        label,
+      ),
+      () => startBatch(requested, label),
+    );
+    return;
+  }
   // A tab left open across a deployment holds shard URLs that no longer
   // exist. Before starting a new batch, revalidate a directory older than
   // the threshold so the batch loads from current URLs instead of 404ing
@@ -492,8 +556,7 @@ function startBatch(requested, label) {
   // the scope the user is working in stays complete on the new directory.
   if (!batch && manifestIsStale()) {
     const scopeBefore = searchScopeKeys();
-    if (!manifestRefresh) manifestRefresh = refreshManifest().finally(() => { manifestRefresh = null; });
-    manifestRefresh.then((evicted) => startBatch([...requested, ...(evicted || []).filter((key) => scopeBefore.includes(key))], label), () => startBatch(requested, label));
+    requestManifestRefresh().then((evicted) => startBatch([...requested, ...(evicted || []).filter((key) => scopeBefore.includes(key))], label), () => startBatch(requested, label));
     return;
   }
   const available = requested.filter((key) => manifestByKey.has(key) && !loaded.has(key));
@@ -512,6 +575,11 @@ async function runBatch() {
   if (running || !batch) return;
   running = true;
   while (!batch.paused && batch.completed < batch.keys.length) {
+    if (manifestRefresh) {
+      const waitingForRefresh = manifestRefresh;
+      await waitingForRefresh;
+      if (!batch || batch.paused) break;
+    }
     const key = batch.keys[batch.completed];
     const entry = manifestByKey.get(key);
     batch.current = entry;
@@ -519,7 +587,25 @@ async function runBatch() {
     renderLoadState();
     try {
       stats = await corpus("load", entry);
-      loaded.add(key);
+      if (manifestByKey.get(key)?.hash === entry.hash) {
+        loaded.add(key);
+        loadedHashes.set(key, entry.hash);
+      } else {
+        // The manifest can change while a shard request is in flight. Never
+        // mark those old bytes as belonging to the new manifest version.
+        stats = await corpus("unload", { key });
+        loaded.delete(key);
+        loadedHashes.delete(key);
+        const currentEntry = manifestByKey.get(key);
+        if (currentEntry && !batch.keys.slice(batch.completed + 1).includes(key)) {
+          batch.keys.push(key);
+        }
+      }
+      if (!loaded.has(key)) {
+        batch.completed++;
+        batch.current = null;
+        continue;
+      }
       await refreshReadingListForShard(key);
       persistRange();
       updateScope();
@@ -663,6 +749,7 @@ async function retryFailedLoads() {
     // old build's rows. The exporter refuses while this is true.
     get refreshInFlight() { return !!manifestRefresh; },
     loaded,
+    loadedHashes,
     failedLoads,
     get stats() { return stats; },
     get batch() { return batch; },
@@ -686,6 +773,8 @@ async function retryFailedLoads() {
     unavailableRangeFilter,
     suggestedEdition,
     shardForId,
+    resolvePaperForTranslation,
+    isTranslationSourceCurrent,
     validateManifest,
     loadManifest,
     setOptions,

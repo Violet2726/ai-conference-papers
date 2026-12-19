@@ -47,7 +47,9 @@ function readProviderSettings(capabilities) {
   });
 }
 
-export function createTranslation({ store } = {}) {
+export function createTranslation({
+  store, resolveCurrentPaper, isCurrentSource,
+} = {}) {
   const dialog = $("#translation-dialog");
   const context = $("#translation-paper-context");
   const servicesStatus = $("#services-status");
@@ -101,6 +103,8 @@ export function createTranslation({ store } = {}) {
     link, summaryCache,
     readProviderSettings,
     modelRequestErrorMessage,
+    resolveCurrentPaper,
+    isCurrentSource,
     openWorkbench: open,
     onProviderError: (error) => status($("#provider-status"), error.message, "error"),
     dispatch: (name, detail) => document.dispatchEvent(new CustomEvent(name, { detail })),
@@ -539,7 +543,7 @@ export function createTranslation({ store } = {}) {
       "已放弃未确认提交的本机记录。若任务已在 Services 创建，它仍会继续运行，可在最近任务中查看或取消。");
   });
   $("#settings-clear-translations").addEventListener("click", async () => {
-    const persisted = await summaryCache.clear();
+    const { persisted, claimsCleared } = await summaryCache.clearDetailed();
     if (readerPaper) {
       document.dispatchEvent(new CustomEvent("acp:summary-translation-ready", {
         detail: { paperId: readerPaper.id, translation: null },
@@ -547,9 +551,18 @@ export function createTranslation({ store } = {}) {
     }
     document.dispatchEvent(new CustomEvent("acp:summary-translations-cleared"));
     $("#translation-cache-status").textContent = persisted
-      ? "本机摘要译文已清除。"
-      : "已清除当前页面中的译文；浏览器存储不可写，刷新后旧缓存可能恢复。";
-    announce(persisted ? "已清除本机摘要译文" : "本机存储不可写，已清除当前页面译文", persisted ? "" : "error");
+      ? claimsCleared
+        ? "本机摘要译文已清除。"
+        : "本机摘要译文已清除；防重复请求记录未能完全清理。"
+      : "已清除当前页面中的译文；摘要译文清除未能保存，刷新后缓存可能恢复。";
+    announce(
+      persisted
+        ? claimsCleared
+          ? "已清除本机摘要译文"
+          : "已清除本机摘要译文；防重复请求记录未能完全清理"
+        : "本机存储不可写，已清除当前页面译文",
+      persisted ? "" : "error",
+    );
   });
   $("#services-url").addEventListener("change", () => { if (link.connected) disconnect(); });
   $("#translation-upload-delete").addEventListener("click", async () => {
@@ -572,7 +585,11 @@ export function createTranslation({ store } = {}) {
   });
   document.addEventListener("acp:translate-open", (event) => open(event.detail?.paper, event.detail?.origin));
   document.addEventListener("acp:translate-summary", (event) => {
-    void summaryTranslation.translateText(event.detail?.paper, event.detail?.origin);
+    void summaryTranslation.translateText(
+      event.detail?.paper,
+      event.detail?.origin,
+      { force: event.detail?.force === true },
+    );
   });
   document.addEventListener("acp:reader-paper-rendered", (event) => {
     readerPaper = event.detail?.paper || null;
@@ -610,6 +627,7 @@ export function createTranslation({ store } = {}) {
     getSummaryTranslation: summaryCache.get,
     summaryTranslations: summaryCache.list,
     summaryCacheCount: summaryCache.count,
+    summaryCacheHasEntries: summaryCache.hasEntries,
     clearSummaryTranslations: summaryCache.clear,
   });
 }

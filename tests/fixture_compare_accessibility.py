@@ -408,9 +408,188 @@ def check_compare_abstract_collapsed(browser, url):
     card = page.locator("#results .card[data-id='neurips-2026-fixture4'] .paper-abstract")
     assert "expanded" in (card.get_attribute("class") or "")
     assert page.locator("#results .card[data-id='neurips-2026-fixture4'] .abstract-toggle").inner_text().startswith("收起摘要")
+
+    # A comparison that is already open must repaint when a summary cache is
+    # saved in this tab or another one, without replacing the focused control
+    # or changing the comparison body's scroll position. Use valid, source-
+    # fingerprinted cache entries directly; no provider is involved.
+    page.locator("#compare-open-btn").click()
+    expect(page.locator("#compare-modal")).to_be_visible()
+    page.evaluate("""() => {
+      window.__summaryEventTrace = [];
+      for (const type of [
+        'acp:summary-translation-ready',
+        'acp:summary-translations-synced'
+      ]) document.addEventListener(type, event => {
+        window.__summaryEventTrace.push({
+          type, paperId: event.detail?.paperId,
+          modalOpen: document.querySelector('#compare-modal').open
+        });
+      });
+    }""")
+    paper_ids = page.evaluate("() => [...compare.keys()]")
+    assert paper_ids == ["neurips-2026-fixture4", "neurips-2026-fixture0"], paper_ids
+    sources = page.evaluate(
+        "(ids) => ids.map((id) => ({id, ...compare.get(id)}))", paper_ids)
+
+    def save_translation(target, paper, title, abstract, signal_ready=False):
+        return target.evaluate(
+            """async ({paper, title, abstract, signalReady}) => {
+              const digest = async (value) => {
+                const bytes = new TextEncoder().encode(value);
+                const hash = await crypto.subtle.digest('SHA-256', bytes);
+                return [...new Uint8Array(hash)]
+                  .map((byte) => byte.toString(16).padStart(2, '0')).join('');
+              };
+              const cacheKey = 'acp-translation-summaries-v1';
+              const cache = JSON.parse(localStorage.getItem(cacheKey) ||
+                '{"version":2,"clear_id":"","items":[]}');
+              const entry = {
+                paper_id: paper.id,
+                title_digest: await digest(JSON.stringify([
+                  paper.id, 'title', paper.title || ''
+                ])),
+                abstract_digest: await digest(JSON.stringify([
+                  paper.id, 'abstract', paper.abstract || ''
+                ])),
+                source_title: paper.title,
+                title, abstract,
+                created_at: new Date().toISOString(),
+                request_order: {
+                  started_at: Date.now(),
+                  request_id: `fixture-${paper.id}-${title}`
+                }
+              };
+              cache.version = 2;
+              cache.items = [
+                ...cache.items.filter((item) => item.paper_id !== paper.id),
+                entry
+              ];
+              if (signalReady) localStore.set(cacheKey, JSON.stringify(cache));
+              else localStorage.setItem(cacheKey, JSON.stringify(cache));
+              if (signalReady) {
+                document.dispatchEvent(new CustomEvent(
+                  'acp:summary-translation-ready',
+                  {detail: {paperId: paper.id, translation: entry}}
+                ));
+              }
+              return entry;
+            }""",
+            {
+                "paper": paper,
+                "title": title,
+                "abstract": abstract,
+                "signalReady": signal_ready,
+            },
+        )
+
+    def focus_and_scroll_state():
+        return page.evaluate("""() => {
+          const body = document.querySelector('#compare-body');
+          const active = document.activeElement;
+          return {
+            scrollTop: body.scrollTop,
+            focusClass: active.className,
+            focusPaper: active.dataset.paperId,
+            focusExpanded: active.getAttribute('aria-expanded')
+          };
+        }""")
+
+    page.evaluate("""() => {
+      const body = document.querySelector('#compare-body');
+      body.style.height = '130px';
+      body.style.maxHeight = '130px';
+      body.style.overflow = 'auto';
+      body.scrollTop = 34;
+      document.querySelector(
+        '.compare-table .compare-abstract-toggle'
+      ).focus({preventScroll: true});
+    }""")
+    before_ready = focus_and_scroll_state()
+    assert before_ready["scrollTop"] > 0, before_ready
+    ready_entry = save_translation(
+        page, sources[0], "本页事件标题", "本页事件摘要", signal_ready=True)
+    try:
+        page.wait_for_function(
+            """({id, title, abstract}) => {
+              const titleLine = [...document.querySelectorAll(
+                '.compare-title-translation'
+              )].find((line) => line.dataset.paperId === id);
+              const abstractText = [...document.querySelectorAll(
+                '.compare-abstract[data-paper-id]'
+              )].find((item) => item.dataset.paperId === id)
+                ?.querySelector('.compare-abstract-text[lang="zh-CN"]');
+              return titleLine?.textContent.includes(title) &&
+                abstractText?.textContent.includes(abstract);
+            }""",
+            arg={
+                "id": sources[0]["id"],
+                "title": ready_entry["title"],
+                "abstract": ready_entry["abstract"],
+            },
+            timeout=5000,
+        )
+    except Exception:
+        print("Comparison translation event state", page.evaluate("""() => ({
+          trace: window.__summaryEventTrace,
+          modalOpen: document.querySelector('#compare-modal').open,
+          cache: localStorage.getItem('acp-translation-summaries-v1'),
+          compareIds: [...compare.keys()],
+          titleLines: [...document.querySelectorAll('.compare-title-translation')]
+            .map((line) => [line.dataset.paperId, line.textContent]),
+          languageHidden: document.querySelector('.compare-abstract-lang').hidden
+        })"""), flush=True)
+        raise
+    page.locator('[name="compare-abstract-lang"][value="zh"]').check()
+    assert page.evaluate("""() => window.__summaryEventTrace.some((event) =>
+      event.type === 'acp:summary-translation-ready' &&
+      event.paperId === 'neurips-2026-fixture4' && event.modalOpen
+    )"""), page.evaluate("() => window.__summaryEventTrace")
+    after_ready = focus_and_scroll_state()
+    assert after_ready == before_ready, (before_ready, after_ready)
+
+    second = context.new_page()
+    second.on("pageerror", lambda error: page_errors.append(str(error)))
+    second.goto(url)
+    second.wait_for_selector("#top-search")
+    page.evaluate("""() => {
+      const body = document.querySelector('#compare-body');
+      body.scrollTop = 47;
+      document.querySelector(
+        '.compare-table .compare-abstract-toggle'
+      ).focus({preventScroll: true});
+    }""")
+    before_sync = focus_and_scroll_state()
+    assert before_sync["scrollTop"] > 0, before_sync
+    synced_entry = save_translation(
+        second, sources[1], "跨标签事件标题", "跨标签事件摘要")
+    page.wait_for_function(
+        """({id, title, abstract}) => {
+          const titleLine = [...document.querySelectorAll(
+            '.compare-title-translation'
+          )].find((line) => line.dataset.paperId === id);
+          const abstractText = [...document.querySelectorAll(
+            '.compare-abstract[data-paper-id]'
+          )].find((item) => item.dataset.paperId === id)
+            ?.querySelector('.compare-abstract-text[lang="zh-CN"]');
+          return titleLine?.textContent.includes(title) &&
+            abstractText?.textContent.includes(abstract);
+        }""",
+        arg={
+            "id": sources[1]["id"],
+            "title": synced_entry["title"],
+            "abstract": synced_entry["abstract"],
+        },
+    )
+    after_sync = focus_and_scroll_state()
+    assert after_sync == before_sync, (before_sync, after_sync)
+    assert page.evaluate("""() => window.__summaryEventTrace.some((event) =>
+      event.type === 'acp:summary-translations-synced' && event.modalOpen
+    )"""), page.evaluate("() => window.__summaryEventTrace")
+    second.close()
     assert not page_errors, page_errors
     context.close()
-    print("PASS compare abstract collapsed")
+    print("PASS comparison abstracts, ready/synced translation events, focus and scroll")
 
 def check_document_title_clean_latex(browser, url):
     # document.title is announced by screen readers on navigation, so it

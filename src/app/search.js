@@ -735,7 +735,7 @@ function renderContinue() {
   // A cached Chinese title labels the paper only while its source
   // title still matches the current one.
   const paperTitle = (id, title) => translations.find((entry) =>
-    entry.id === id && (entry.sourceTitle === null || entry.sourceTitle === title))?.title ||
+    entry.id === id && entry.sourceTitle === title)?.title ||
     cleanLatex(title);
   const item = (title, meta, activate) => {
     const button = makeButton("", activate, "continue-item");
@@ -815,7 +815,7 @@ function renderHistory(origin = historyOrigin || queryField) {
       (item) => {
         const chinese = (getSummaryTranslations?.() || []).find((entry) =>
           entry.id === item.id &&
-          (entry.sourceTitle === null || entry.sourceTitle === item.title))?.title;
+          entry.sourceTitle === item.title)?.title;
         return [chinese || cleanLatex(item.title), item.venue && item.year ? `${item.venue} ${item.year}` : item.venue || item.year].filter(Boolean).join(" · ");
       },
       (item) => { closeHistory(); openPaper(item.id); },

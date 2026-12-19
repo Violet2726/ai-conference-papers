@@ -298,6 +298,36 @@ def check_stale_manifest_refresh_before_load(browser, url):
             route.fulfill(json=ROWS if "/neurips/" in path else ACL_ROW if "/acl/" in path else OTHER)
         return manifest_route, data_route
 
+    # Two batch requests can arrive while the first stale-directory refresh
+    # is pending. Neither may start a shard request using the old map.
+    version = {"name": "old"}
+    counts = {"manifest": 0}
+    data_urls = []
+    manifest_route, data_route = make_routes(version, counts, data_urls)
+    context = fixture_context(browser, viewport={"width": 390, "height": 844})
+    context.route("**/assets/manifest.json", manifest_route)
+    context.route("**/assets/data/**", data_route)
+    page = context.new_page()
+    page.goto(url + "?q=scope-sentinel")
+    page.wait_for_function("() => typeof manifest !== 'undefined' && !manifestLoading")
+    version["name"] = "new"
+    page.evaluate("""() => {
+        manifestFetchedAt = Date.now() - 31 * 60 * 1000;
+        startBatch(["neurips/2026"], "fixture concurrent refresh first");
+        startBatch(["acl/2024"], "fixture concurrent refresh second");
+    }""")
+    page.wait_for_function(
+        "() => !batch && loaded.has('neurips/2026') && loaded.has('acl/2024')"
+    )
+    assert counts["manifest"] == 2
+    assert page.evaluate("manifest.revision") == "b" * 40
+    assert any("d" * 64 in data_url and "/neurips/" in data_url for data_url in data_urls)
+    assert any("f" * 64 in data_url and "/acl/" in data_url for data_url in data_urls)
+    assert not any(
+        any(char * 64 in data_url for char in "abc") for data_url in data_urls
+    )
+    context.close()
+
     # Stale directory: the batch revalidates, applies the new directory and
     # loads the new-hash shard; the old hash is never requested.
     version = {"name": "old"}

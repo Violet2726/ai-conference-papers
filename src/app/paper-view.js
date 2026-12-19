@@ -183,6 +183,26 @@ function unpaintNote(card) {
 // Card element -> paper, so a translation synced from another tab
 // repaints through the same digest-verified lookup.
 const cardPapers = new WeakMap();
+const cardSummaryLookupRevisions = new WeakMap();
+function summaryLookupIsCurrent(revision, currentRevision, paper, currentPaper) {
+  return revision === currentRevision && currentPaper === paper;
+}
+function lookupCardSummaryTranslation(card, paper) {
+  const revision = (cardSummaryLookupRevisions.get(card) || 0) + 1;
+  cardSummaryLookupRevisions.set(card, revision);
+  Promise.resolve(getSummaryTranslation?.(paper))
+    .then((translation) => {
+      if (summaryLookupIsCurrent(
+        revision, cardSummaryLookupRevisions.get(card), paper, cardPapers.get(card),
+      ) && card.isConnected) {
+        paintTranslated(card, translation || null);
+      }
+    })
+    .catch(() => {});
+}
+function invalidateCardSummaryLookup(card) {
+  cardSummaryLookupRevisions.set(card, (cardSummaryLookupRevisions.get(card) || 0) + 1);
+}
 function paperCard(paper, q) {
   const card = document.createElement("article");
   card.className = "card";
@@ -193,9 +213,9 @@ function paperCard(paper, q) {
   const links = sourceLinks(paper);
   const pdf = links.find(([label]) => label === "PDF");
   const extra = links.filter(([label]) => label !== "PDF");
-  card.innerHTML = `<h2 class="paper-title">${localPaperLink(paper, q)}</h2>
+  card.innerHTML = `<h2 class="paper-title" lang="en">${localPaperLink(paper, q)}</h2>
     <div class="paper-meta">${metadata(paper)}</div>
-    ${paper.abstract ? `<div id="${id}" class="paper-abstract${opened ? " expanded" : ""}">${renderRichText(paper.abstract, q, opened, 0, "abstract")}</div>` : ""}
+    ${paper.abstract ? `<div id="${id}" class="paper-abstract${opened ? " expanded" : ""}" lang="en">${renderRichText(paper.abstract, q, opened, 0, "abstract")}</div>` : ""}
     <div class="card-actions">
       <div class="row">${paper.abstract ? `<button class="text-btn abstract-toggle" type="button" aria-expanded="${opened}" aria-controls="${id}">${opened ? "收起摘要" : "展开摘要"}${icon("down", true)}</button>` : ""}
         ${pdf ? externalLink(...pdf) : ""}
@@ -212,11 +232,8 @@ function paperCard(paper, q) {
   paintNote(card, getNote?.(paper.id));
   if (paper.authors.length) $(".paper-title", card).after(authorLine(paper, 5));
   // Digest-verified lookup; a translation for changed source text never
-  // paints. The card may be discarded before this resolves — painting a
-  // detached card is harmless.
-  Promise.resolve(getSummaryTranslation?.(paper))
-    .then((translation) => { if (translation) paintTranslated(card, translation); })
-    .catch(() => {});
+  // paints. A newer lookup supersedes an earlier one for this card.
+  lookupCardSummaryTranslation(card, paper);
   $("[data-detail]", card).onclick = (event) => {
     if (!plainClick(event)) return;
     event.preventDefault();
@@ -264,6 +281,7 @@ function paperCard(paper, q) {
 
 let readerId = null, readerFrom = "search", readerSeed = null, readerVersion = 0, readerNeighbors = {}, readerSearch = null;
 let readerRenderedPaper = null, readerOrigin = null;
+let readerSummaryLookupRevision = 0;
 // Each paper opened in the reader is its own history entry (Back retraces
 // a related chain); readerDepth counts entries above the pre-reader page,
 // 0 for a deep-link root. Seeds ride in readerUiState for unloaded shards.
@@ -626,7 +644,7 @@ function applyAbstractLang(body) {
 }
 
 function renderSummaryTranslation(paper, translation) {
-  if (!readerRenderedPaper || readerRenderedPaper.id !== paper.id) return;
+  if (readerRenderedPaper !== paper) return;
   const body = $("#modal-body");
   const title = $("#paper-title-translation", body);
   const section = $(".reader-abstract", body);
@@ -634,11 +652,19 @@ function renderSummaryTranslation(paper, translation) {
   const quality = $("#reader-translation-quality", body);
   const button = $("[data-translate-summary]", body);
   const summary = $(".reader-translation-controls summary", body);
+  const hasTitleOnlyTranslation = Boolean(translation?.title?.trim()) &&
+    !paper.abstract?.trim();
   // Title/abstract verify independently; stale fields are named, not
   // silently reverted to 开始翻译.
   title.innerHTML = translation?.title ? renderRichText(translation.title, "", false) : "";
   title.hidden = !translation?.title;
   if (!translation?.abstract) {
+    const status = $("[data-summary-status]", body);
+    if (status?.dataset.kind === "success" && !button?.disabled) {
+      status.textContent = "";
+      status.hidden = true;
+      delete status.dataset.kind;
+    }
     section.dataset.translated = "false";
     abstract.textContent = "";
     $(".bilingual-abstract", body).replaceChildren();
@@ -647,8 +673,17 @@ function renderSummaryTranslation(paper, translation) {
       : translation?.stale === "abstract"
         ? "原文摘要已更新，旧摘要译文已失效；中文标题仍与当前标题对应。"
         : "";
-    if (button) button.textContent = translation?.stale ? "重新翻译" : "开始翻译";
-    if (summary) summary.textContent = translation?.stale ? "重新翻译标题与摘要" : "翻译标题与摘要";
+    if (button) {
+      button.textContent = translation?.stale
+        ? "重新翻译"
+        : hasTitleOnlyTranslation ? "重新翻译标题" : "开始翻译";
+      button.dataset.summaryForce = String(hasTitleOnlyTranslation);
+    }
+    if (summary) {
+      summary.textContent = translation?.stale
+        ? "重新翻译标题与摘要"
+        : hasTitleOnlyTranslation ? "重新翻译标题" : "翻译标题与摘要";
+    }
     applyAbstractLang(body);
     quality.hidden = !quality.textContent;
     return;
@@ -667,13 +702,29 @@ function renderSummaryTranslation(paper, translation) {
     ? "原文标题已更新，旧标题译文已失效；摘要译文仍与当前摘要对应。"
     : translation.review_note || "机器完整性检查通过；语义忠实度仍需对照原文审阅。";
   section.dataset.translated = "true";
-  if (button) button.textContent = "重新翻译";
+  if (button) {
+    button.textContent = "重新翻译";
+    button.dataset.summaryForce = "true";
+  }
   if (summary) summary.textContent = "重新翻译标题与摘要";
   // The request that opened the controls is done; fold them away so the
   // reading surface is the translation, not the form that produced it.
   $(".reader-translation-controls", body).open = false;
   applyAbstractLang(body);
   enableLocalScroll(abstract);
+}
+
+function lookupReaderSummaryTranslation(paper) {
+  const revision = ++readerSummaryLookupRevision;
+  Promise.resolve(getSummaryTranslation?.(paper))
+    .then((translation) => {
+      if (summaryLookupIsCurrent(
+        revision, readerSummaryLookupRevision, paper, readerRenderedPaper,
+      )) {
+        renderSummaryTranslation(paper, translation || null);
+      }
+    })
+    .catch(() => {});
 }
 
 function renderReader({ paper, position, length, previous, next, related }, { focusTitle = true } = {}) {
@@ -710,29 +761,29 @@ function renderReader({ paper, position, length, previous, next, related }, { fo
   const additionalLinks = links.slice(1);
   const directoryMayBeStale = [...getFailedLoads().values()].some((failure) => failure.status === 404);
   body.innerHTML = `<header class="reader-heading">
-    <h2 id="paper-title" tabindex="-1">${renderRichText(paper.title, "", false)}</h2>
+     <h2 id="paper-title" lang="en" tabindex="-1">${renderRichText(paper.title, "", false)}</h2>
     <p id="paper-title-translation" class="reader-title-translation" hidden></p>
     <div class="paper-meta">${metadata(paper)}</div>
     <div class="row reader-actions"><button class="btn primary" type="button" data-list="${esc(paper.id)}"></button><button class="btn" type="button" data-compare="${esc(paper.id)}"></button><button class="btn" type="button" data-translate-paper>翻译 PDF</button>${links[0] ? externalLink(...links[0]) : ""}</div>
   </header>
   <section class="reader-section reader-abstract" aria-labelledby="abstract-title" data-translated="false" data-lang="en">
     <div class="reader-abstract-head"><h3 id="abstract-title">摘要</h3>
+      <details class="reader-translation-controls">
+        <summary>翻译标题与摘要</summary>
+        <label class="checkbox"><input type="checkbox" data-summary-rights> 我有权将此论文标题与摘要提交到你连接的翻译服务和所选模型服务。</label>
+        <button class="btn" type="button" data-translate-summary>开始翻译</button>
+      </details>
       <div class="segmented abstract-lang" role="radiogroup" aria-label="摘要语言" hidden>
         <label><input type="radio" name="abstract-lang" value="zh">中文</label>
         <label><input type="radio" name="abstract-lang" value="en">原文</label>
         <label><input type="radio" name="abstract-lang" value="both">对照</label>
       </div>
     </div>
+    <p class="muted reader-translation-status" data-summary-status role="status" aria-live="polite" hidden></p>
     <div id="reader-abstract-translation-text" class="translated-abstract" lang="zh-CN" hidden></div>
     <p id="reader-translation-quality" class="muted reader-translation-quality" hidden></p>
     <div class="bilingual-abstract" hidden></div>
-    <div class="full-abstract">${paper.abstract ? renderRichText(paper.abstract) : '<p class="muted">数据源未提供摘要。</p>'}</div>
-    <details class="reader-translation-controls">
-      <summary>翻译标题与摘要</summary>
-      <label class="checkbox"><input type="checkbox" data-summary-rights> 我有权将此论文标题与摘要提交到你连接的翻译服务和所选模型服务。</label>
-      <button class="btn" type="button" data-translate-summary>开始翻译</button>
-    </details>
-    <p class="muted reader-translation-status" data-summary-status role="status" aria-live="polite" hidden></p>
+    <div class="full-abstract"${paper.abstract ? ' lang="en"' : ""}>${paper.abstract ? renderRichText(paper.abstract) : '<p class="muted">数据源未提供摘要。</p>'}</div>
   </section>
   <section class="reader-section reader-note" aria-labelledby="reader-note-title">
     <h3 id="reader-note-title">我的笔记</h3>
@@ -774,13 +825,19 @@ function renderReader({ paper, position, length, previous, next, related }, { fo
   };
   $("[data-translate-summary]", body).onclick = (event) => {
     if (!$("[data-summary-rights]", body).checked) {
-      $("[data-summary-status]", body).textContent = "请先确认你有权提交此论文标题与摘要。";
-      $("[data-summary-status]", body).hidden = false;
+      const status = $("[data-summary-status]", body);
+      status.textContent = "请先确认你有权提交此论文标题与摘要。";
+      status.hidden = false;
+      status.dataset.kind = "error";
       return;
     }
-    document.dispatchEvent(
-      new CustomEvent("acp:translate-summary", { detail: { paper, origin: event.currentTarget } }),
-    );
+    document.dispatchEvent(new CustomEvent("acp:translate-summary", {
+      detail: {
+        paper,
+        origin: event.currentTarget,
+        force: event.currentTarget.dataset.summaryForce === "true",
+      },
+    }));
     $(`[data-summary-rights]`, body).checked = false;
   };
   for (const input of $$("[name=abstract-lang]", body)) {
@@ -884,9 +941,7 @@ function renderReader({ paper, position, length, previous, next, related }, { fo
   });
   readerRenderedPaper = paper;
   document.dispatchEvent(new CustomEvent("acp:reader-paper-rendered", { detail: { paper } }));
-  Promise.resolve(getSummaryTranslation?.(paper))
-    .then((translation) => renderSummaryTranslation(paper, translation))
-    .catch(() => {});
+  lookupReaderSummaryTranslation(paper);
   if (focusTitle) {
     $("#paper-title").focus({ preventScroll: true });
     // A fresh render of a paper read before returns to its saved place;
@@ -936,12 +991,33 @@ function renderReader({ paper, position, length, previous, next, related }, { fo
     restoreReaderSelection($(".full-abstract", body), selectionOffsets);
   }
 }
-document.addEventListener("acp:summary-translation-ready", (event) => {
-  const { paperId, translation } = event.detail || {};
-  if (readerRenderedPaper?.id === paperId) renderSummaryTranslation(readerRenderedPaper, translation || null);
-  for (const card of $$(".card").filter((element) => element.dataset.id === paperId)) {
-    paintTranslated(card, translation || null);
+function repaintSummaryTranslations(paperId = null) {
+  const readerPaper = readerRenderedPaper;
+  if (readerPaper && (!paperId || readerPaper.id === paperId)) {
+    lookupReaderSummaryTranslation(readerPaper);
   }
+  for (const card of $$(".card").filter((element) =>
+    !paperId || element.dataset.id === paperId)) {
+    const paper = cardPapers.get(card);
+    if (!paper) continue;
+    lookupCardSummaryTranslation(card, paper);
+  }
+}
+document.addEventListener("acp:summary-translation-ready", (event) => {
+  // Re-read by the current source fingerprints. A result for an older
+  // version of the same paper ID must not be painted as current.
+  repaintSummaryTranslations(event.detail?.paperId);
+});
+document.addEventListener("acp:catalog-source-changed", () => {
+  // A fresh directory can invalidate a still-young loaded shard. Withdraw
+  // cached labels immediately, then repaint only sources that revalidate.
+  readerSummaryLookupRevision++;
+  for (const card of $$(".card")) {
+    invalidateCardSummaryLookup(card);
+    unpaintTranslated(card);
+  }
+  if (readerRenderedPaper) renderSummaryTranslation(readerRenderedPaper, null);
+  repaintSummaryTranslations();
 });
 // Read marks changed in another tab: repaint every visible card from
 // the refreshed set (a clear there unpaints here too).
@@ -992,25 +1068,18 @@ document.addEventListener("acp:notes-changed", (event) => {
   enterNoteConflict(stored);
 });
 document.addEventListener("acp:summary-translations-cleared", () => {
-  for (const card of $$(".card")) unpaintTranslated(card);
+  readerSummaryLookupRevision++;
+  for (const card of $$(".card")) {
+    invalidateCardSummaryLookup(card);
+    unpaintTranslated(card);
+  }
+  if (readerRenderedPaper) renderSummaryTranslation(readerRenderedPaper, null);
 });
 // Another tab changed the summary-translation cache: repaint cards and
 // the open reader from the fresh cache instead of showing this tab's
 // stale 已译 state (or missing a translation already paid for there).
 document.addEventListener("acp:summary-translations-synced", () => {
-  for (const card of $$(".card")) {
-    const paper = cardPapers.get(card);
-    if (!paper) continue;
-    Promise.resolve(getSummaryTranslation?.(paper))
-      .then((translation) => paintTranslated(card, translation || null))
-      .catch(() => {});
-  }
-  if (readerRenderedPaper) {
-    const paper = readerRenderedPaper;
-    Promise.resolve(getSummaryTranslation?.(paper))
-      .then((translation) => renderSummaryTranslation(paper, translation || null))
-      .catch(() => {});
-  }
+  repaintSummaryTranslations();
 });
 document.addEventListener("acp:translation-tasks-updated", (event) => {
   const { paperId, html = "" } = event.detail || {};
@@ -1024,8 +1093,13 @@ document.addEventListener("acp:translation-tasks-updated", (event) => {
 });
 
 document.addEventListener("acp:translation-summary-state", (event) => {
-  const { paperId, message = "", busy = false, error = false } = event.detail || {};
-  if (!readerRenderedPaper || readerRenderedPaper.id !== paperId) return;
+  const {
+    paperId, sourceTitle, sourceAbstract, message = "", busy = false, error = false,
+    retryRequiresConfirmation = false,
+  } = event.detail || {};
+  if (!readerRenderedPaper || readerRenderedPaper.id !== paperId ||
+      readerRenderedPaper.title !== sourceTitle ||
+      (readerRenderedPaper.abstract || "") !== sourceAbstract) return;
   const status = $("[data-summary-status]", $("#modal-body"));
   const button = $("[data-translate-summary]", $("#modal-body"));
   if (!status || !button) return;
@@ -1034,7 +1108,13 @@ document.addEventListener("acp:translation-summary-state", (event) => {
   button.disabled = busy;
   if (busy) button.setAttribute("aria-busy", "true");
   else button.removeAttribute("aria-busy");
+  if (retryRequiresConfirmation) {
+    button.dataset.summaryForce = "true";
+    button.textContent = "确认重新提交（可能重复计费）";
+  }
   if (error) status.dataset.kind = "error";
+  else if (busy) status.dataset.kind = "busy";
+  else if (message) status.dataset.kind = "success";
   else delete status.dataset.kind;
 });
 $("#modal-focus").onclick = toggleReaderFocus;

@@ -16,6 +16,7 @@ const KEYS = Object.freeze({
   positions: "acp-reader-positions-v1",
   abstractLang: "acp-abstract-lang-v1",
   translationSummaries: "acp-translation-summaries-v1",
+  translationSummaryRequests: "acp-translation-summary-requests-v1",
   translationPending: "acp-translation-pending-v1",
   notes: "acp-notes-v1",
   compare: "acp-compare-v1",
@@ -73,6 +74,14 @@ export function createLocalStore(announce) {
     return value;
   }
 
+  function readPersisted(key) {
+    try { return { available: true, value: localStorage.getItem(key) }; }
+    catch {
+      problem = "无法读取浏览器存储中的最新版本。";
+      return { available: false, value: null };
+    }
+  }
+
   function set(key, value) {
     memory.set(key, value);
     try { localStorage.setItem(key, value); temporaryArrays.delete(key); return true; }
@@ -82,6 +91,11 @@ export function createLocalStore(announce) {
       announce(problem, "error");
       return false;
     }
+  }
+
+  function setTemporary(key, value) {
+    memory.set(key, value);
+    temporaryArrays.add(key);
   }
 
   function readArray(key, accept) {
@@ -115,8 +129,11 @@ export function createLocalStore(announce) {
     return set(key, JSON.stringify([...value, ...(unreadable || [])]));
   }
 
-  function forget(key) {
-    if (!temporaryArrays.has(key)) memory.delete(key);
+  function forget(key, { force = false } = {}) {
+    if (force || !temporaryArrays.has(key)) {
+      memory.delete(key);
+      temporaryArrays.delete(key);
+    }
     unreadableArrays.delete(key);
   }
 
@@ -131,11 +148,10 @@ export function createLocalStore(announce) {
   // tabs editing different papers can read the same old value and the
   // later write silently drops the earlier tab's entry. Inside the
   // task, forget(key) first so the read sees the last committed value,
-  // not this tab's cached copy. Where Web Locks are unavailable the
-  // task still runs (a fresh re-read narrows the race); a lock request
-  // that fails before the task starts also falls through to running it,
-  // because not saving authored content is worse than saving unlocked.
-  async function lock(key, task, { durable = false } = {}) {
+  // not this tab's cached copy. Callers may require a real Web Lock when
+  // an unlocked write could lose another tab's update, then safely
+  // degrade to tab-local state.
+  async function lock(key, task, { durable = false, requireLock = false } = {}) {
     // Paid submissions must see the committed record, even if an earlier
     // write failed locally. Never run these transactions without the lock.
     if (durable) {
@@ -149,6 +165,19 @@ export function createLocalStore(announce) {
         });
       } catch {
         return null;
+      }
+    }
+    if (requireLock) {
+      if (typeof navigator === "undefined" || !navigator.locks) return undefined;
+      let started = false;
+      try {
+        return await navigator.locks.request(key, async () => {
+          started = true;
+          return task();
+        });
+      } catch (error) {
+        if (started) throw error;
+        return undefined;
       }
     }
     if (typeof navigator !== "undefined" && navigator.locks) {
@@ -191,7 +220,9 @@ export function createLocalStore(announce) {
   return Object.freeze({
     keys: KEYS,
     get,
+    readPersisted,
     set,
+    setTemporary,
     readArray,
     writeArray,
     readRange: () => readArray(KEYS.range, (entry) => typeof entry === "string" && /^[a-z0-9]+\/\d{4}$/.test(entry)),
