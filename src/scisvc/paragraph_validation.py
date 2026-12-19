@@ -11,7 +11,6 @@ import re
 import secrets
 
 from scisvc.content_classification import (
-    _HEADING_WORDS,
     KEYWORD_LIST_LABEL,
     _has_residual_english_comment,
     _is_section_heading,
@@ -22,9 +21,9 @@ from scisvc.content_classification import (
     _should_translate as should_translate_row,
 )
 from scisvc.errors import ServiceError
+from scisvc.protection import protect
+from scisvc.text_shape import FUNCTION_WORDS, HEADING_WORDS, MARKER_PATTERN
 from scisvc.translation_quality import (
-    _FUNCTION_WORDS,
-    MARKER_PATTERN,
     _han_count,
     _has_han,
     _is_refusal,
@@ -35,7 +34,6 @@ from scisvc.translation_quality import (
     _validate_rich_tags,
     _validate_sentence_completeness,
     has_unwanted_translation_prefix,
-    protect,
     required_han_count,
     retained_name_credit,
     source_was_echoed,
@@ -72,7 +70,7 @@ def _paper_title_echoed(source: str, translated: str) -> bool:
     if len(source_words) < 2:
         return False
     output_words = title_words(translated)
-    source_content = [word for word in source_words if word not in _FUNCTION_WORDS]
+    source_content = [word for word in source_words if word not in FUNCTION_WORDS]
     display_words = re.findall(r"[A-Za-z]+", plain_text(source))
     retained_entity_suffix_length = 0
     for start, word in enumerate(display_words):
@@ -81,7 +79,7 @@ def _paper_title_echoed(source: str, translated: str) -> bool:
             word.casefold() == "the"
             and len(suffix) == 4
             and all(token.istitle() or token.isupper() for token in suffix[1:])
-            and all(token.casefold() not in _FUNCTION_WORDS for token in suffix[1:])
+            and all(token.casefold() not in FUNCTION_WORDS for token in suffix[1:])
         ):
             retained_entity_suffix_length = len(suffix)
             break
@@ -101,7 +99,7 @@ def _paper_title_echoed(source: str, translated: str) -> bool:
         return True
     for source_start in range(1, len(source_words)):
         suffix = source_words[source_start:]
-        content_suffix = [word for word in suffix if word not in _FUNCTION_WORDS]
+        content_suffix = [word for word in suffix if word not in FUNCTION_WORDS]
         if len(content_suffix) < 2:
             continue
         # A terminal "The <proper name>" entity is allowed to remain in
@@ -146,8 +144,8 @@ def _untranslated_keyword_terms(source: str, translated: str) -> list[str]:
             source_term == term
             and is_author_line(source_term, allow_single=True)
             and not any(
-                word.casefold() in _HEADING_WORDS
-                or word.casefold().removesuffix("s") in _HEADING_WORDS
+                word.casefold() in HEADING_WORDS
+                or word.casefold().removesuffix("s") in HEADING_WORDS
                 for word in words
             )
         )

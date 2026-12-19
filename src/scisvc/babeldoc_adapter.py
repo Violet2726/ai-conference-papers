@@ -44,23 +44,18 @@ from scisvc.glossary import (
 )
 from scisvc.models import ProviderInput
 from scisvc.paragraph_validation import validate_paragraph
+from scisvc.protection import MARKER_CONTRACT, protect, restore
 from scisvc.providers import ModelGateway, RequestBudget
+from scisvc.text_shape import DOTTED_LEADERS_PATTERN, MARKER_PATTERN
 from scisvc.translation_quality import (
-    _DOTTED_LEADERS,
     DISTRIBUTIONAL_TERM_GUIDANCE,
     FORMULA_PROSE_GUIDANCE,
-    MARKER_CONTRACT,
     TITLE_COMPLETENESS_GUIDANCE,
     _has_han,
     _validate_preserved_numbers,
     _validate_rich_tags,
     _validate_translation_field,
-    protect,
-    restore,
     space_rich_boundaries,
-)
-from scisvc.translation_quality import (
-    MARKER_PATTERN as _MARKER_PATTERN,
 )
 
 ACADEMIC_TRANSLATION_PROMPT = (
@@ -227,7 +222,7 @@ _CLAUSE_BOUNDARY = re.compile(r"(?<=[;:,])\s+")
 
 def _piece_is_dense(piece: str) -> bool:
     return (
-        len(_MARKER_PATTERN.findall(piece)) > _MAX_PIECE_MARKERS
+        len(MARKER_PATTERN.findall(piece)) > _MAX_PIECE_MARKERS
         or len(piece) > _MAX_PIECE_CHARACTERS
     )
 
@@ -246,7 +241,7 @@ def _split_dense_piece(piece: str) -> list[str]:
     if not _piece_is_dense(piece):
         return [piece]
     boundaries = [match.end() for match in _CLAUSE_BOUNDARY.finditer(piece)]
-    total_markers = len(_MARKER_PATTERN.findall(piece))
+    total_markers = len(MARKER_PATTERN.findall(piece))
     best: tuple[int, int] | None = None
     for boundary in boundaries:
         left, right = piece[:boundary].strip(), piece[boundary:].strip()
@@ -255,7 +250,7 @@ def _split_dense_piece(piece: str) -> list[str]:
             or len(re.findall(r"[A-Za-z]{2,}", right)) < 2
         ):
             continue
-        left_markers = len(_MARKER_PATTERN.findall(left))
+        left_markers = len(MARKER_PATTERN.findall(left))
         imbalance = abs(total_markers - 2 * left_markers)
         if best is None or imbalance < best[0]:
             best = (imbalance, boundary)
@@ -401,7 +396,7 @@ def _space_glued_markers(candidate: str, protected_source: str, markers: dict[st
         return candidate
     rebuilt: list[str] = []
     cursor = 0
-    for match in _MARKER_PATTERN.finditer(candidate):
+    for match in MARKER_PATTERN.finditer(candidate):
         marker = match.group()
         if marker not in separated:
             continue
@@ -525,18 +520,18 @@ def _render_dotted_leaders(source: str, translated: str) -> str:
     source layout. The width model is approximate, so alignment
     is near the source layout rather than exact.
     """
-    source_leaders = list(_DOTTED_LEADERS.finditer(source))
+    source_leaders = list(DOTTED_LEADERS_PATTERN.finditer(source))
     dotted_entries = _contents_entries(source, minimum_entries=2, maximum_title_em=None)
     if source_leaders and not (
         len(dotted_entries) >= 2
-        and all(_DOTTED_LEADERS.search(title) for _index, title, _page in dotted_entries)
+        and all(DOTTED_LEADERS_PATTERN.search(title) for _index, title, _page in dotted_entries)
     ):
         # Mathematical ellipses use the same spaced-dot spelling, but
         # lack the alternating styled title/page-number structure of
         # a contents row. Preserve them exactly instead of stretching
         # them into line fill.
         return _fill_contents_entries(source, translated)
-    translated_leaders = list(_DOTTED_LEADERS.finditer(translated))
+    translated_leaders = list(DOTTED_LEADERS_PATTERN.finditer(translated))
     if not translated_leaders:
         return _fill_contents_entries(source, translated)
     rebuilt: list[str] = []
@@ -623,7 +618,7 @@ def _fill_contents_entries(source: str, translated: str) -> str:
     for index, match in enumerate(runs):
         rebuilt.append(translated[cursor : match.start()])
         title = match.group(2)
-        if index in fill_at and "．．．" not in title and not _DOTTED_LEADERS.search(title):
+        if index in fill_at and "．．．" not in title and not DOTTED_LEADERS_PATTERN.search(title):
             width = _em_width(title) + _em_width(fill_at[index])
             dots = max(3, min(48, round((40.0 - width) / 0.82)))
             title = title.rstrip() + " " + "．" * dots + " "
@@ -796,10 +791,10 @@ def _split_title_translation(
     if len(ids) == 1:
         return [translated]
     weights = [
-        max(1, len(_MARKER_PATTERN.sub("", source_rows_by_id[row_id]["input"]))) for row_id in ids
+        max(1, len(MARKER_PATTERN.sub("", source_rows_by_id[row_id]["input"]))) for row_id in ids
     ]
     total_weight = sum(weights)
-    spans = {match.group(): match.span() for match in _MARKER_PATTERN.finditer(translated)}
+    spans = {match.group(): match.span() for match in MARKER_PATTERN.finditer(translated)}
     cuts: list[int] = []
     previous = 0
     cumulative_weight = 0
@@ -1050,7 +1045,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
         glossary = self._ensure_glossary()
         if not glossary or not source_text:
             return ""
-        plain = _MARKER_PATTERN.sub(" ", re.sub(r"<[^>]*>", " ", source_text))
+        plain = MARKER_PATTERN.sub(" ", re.sub(r"<[^>]*>", " ", source_text))
         matched = [term for term in glossary if _term_occurs(plain, term["src"])]
         if not matched:
             return ""
@@ -1700,7 +1695,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
                 ) from None
 
             def marker_free_surface(value: str) -> str:
-                surface = _MARKER_PATTERN.sub("", value)
+                surface = MARKER_PATTERN.sub("", value)
                 for original in markers.values():
                     surface = surface.replace(original, "")
                 return re.sub(r"[^\w]", "", surface)
@@ -1734,7 +1729,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
             try:
                 restored = restore(parsed["output"], markers)
             except ServiceError:
-                actual_markers = _MARKER_PATTERN.findall(parsed["output"])
+                actual_markers = MARKER_PATTERN.findall(parsed["output"])
                 expected = Counter(markers.keys())
                 actual = Counter(actual_markers)
                 missing = expected - actual
@@ -1782,7 +1777,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
         untranslated_keyword_terms = details.get("untranslated_keyword_terms") or []
         source_words = re.findall(
             r"[A-Za-z]+",
-            re.sub(r"<[^>]*>", " ", _MARKER_PATTERN.sub(" ", source_request)),
+            re.sub(r"<[^>]*>", " ", MARKER_PATTERN.sub(" ", source_request)),
         )
         split_residual_source = (
             len(source_words) == 2 and "".join(source_words).casefold() in untranslated_fragments
@@ -1994,7 +1989,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
                 raise ServiceError(
                     "MODEL_OUTPUT_INCOMPLETE", "The model left a title fragment empty.", 422
                 )
-            plain_source = _MARKER_PATTERN.sub(" ", protected_inputs[row_id])
+            plain_source = MARKER_PATTERN.sub(" ", protected_inputs[row_id])
             if re.search(r"[A-Za-z]{2,}", plain_source) and not _has_han(translated):
                 raise ServiceError(
                     "MODEL_LANGUAGE_MISMATCH",

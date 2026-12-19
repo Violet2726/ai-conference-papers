@@ -36,22 +36,16 @@ import unicodedata
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from scisvc.translation_quality import (
-    _CODE,
-    _FUNCTION_WORDS,
-    _RESIDUAL_ENGLISH_WORDS,
+from scisvc.protection import protect
+from scisvc.text_shape import (
+    CODE_PATTERN,
+    COMMON_HEADINGS,
+    FUNCTION_WORDS,
+    HEADING_WORDS,
+    MARKER_PATTERN,
+    RESIDUAL_ENGLISH_WORDS,
     is_uppercase_heading,
-    protect,
     strip_urls,
-)
-from scisvc.translation_quality import (
-    COMMON_HEADINGS as _COMMON_HEADINGS,
-)
-from scisvc.translation_quality import (
-    HEADING_WORDS as _HEADING_WORDS,
-)
-from scisvc.translation_quality import (
-    MARKER_PATTERN as _MARKER_PATTERN,
 )
 
 TITLE_LABELS = {"title"}
@@ -127,7 +121,7 @@ def plain_text(text: str) -> str:
         "",
         text,
     )
-    plain = _MARKER_PATTERN.sub(" ", plain)
+    plain = MARKER_PATTERN.sub(" ", plain)
     plain = re.sub(r"<[^>]*>", " ", plain)
     plain = _ENGINE_PLACEHOLDER.sub(" ", plain)
     return rejoin_line_break_hyphens(re.sub(r"\s+", " ", plain).strip())
@@ -139,26 +133,26 @@ def keyword_row_key(text: str) -> str:
 
 def _is_split_residual_fragment(text: str) -> bool:
     words = re.findall(r"[A-Za-z]+", plain_text(text))
-    return len(words) == 2 and "".join(words).casefold() in _RESIDUAL_ENGLISH_WORDS
+    return len(words) == 2 and "".join(words).casefold() in RESIDUAL_ENGLISH_WORDS
 
 
 def _has_residual_word_joined_to_identifier(text: str) -> bool:
-    plain = strip_urls(_CODE.sub(" ", plain_text(text)))
+    plain = strip_urls(CODE_PATTERN.sub(" ", plain_text(text)))
     return any(
         re.search(
             rf"(?<![A-Za-z]){re.escape(word)}\s*\d+[A-Za-z]?(?![A-Za-z])",
             plain,
             re.IGNORECASE,
         )
-        for word in _RESIDUAL_ENGLISH_WORDS
+        for word in RESIDUAL_ENGLISH_WORDS
     )
 
 
 def _has_residual_english_comment(text: str) -> bool:
-    plain = _CODE.sub(" ", plain_text(text))
+    plain = CODE_PATTERN.sub(" ", plain_text(text))
     comments = re.findall(r"(?m)(?:^|\s)//\s*([^\n/]+)", plain)
     return any(
-        word.casefold() in _RESIDUAL_ENGLISH_WORDS
+        word.casefold() in RESIDUAL_ENGLISH_WORDS
         for comment in comments
         for word in re.findall(r"[A-Za-z]+", comment)
     )
@@ -212,7 +206,7 @@ def _is_figure_annotation(text: str) -> bool:
     paragraph that merely discusses LaTeXit still translates.
     """
     plain = re.sub(r"<[^>]*>|\{\s*v\s*\d+\s*\}", "", text)
-    plain = _MARKER_PATTERN.sub("", plain).strip()
+    plain = MARKER_PATTERN.sub("", plain).strip()
     if re.fullmatch(r'latexit\s+sha1_base"[^"\s]+".*/latexit', plain, flags=re.DOTALL):
         return " " not in plain.split('"', 2)[-1]
     # The same row after protected values were replaced by markers (or
@@ -399,7 +393,7 @@ def is_author_line(text: str, *, allow_single: bool = False) -> bool:
     ):
         return True
     plain = re.sub(r"<[^>]*>", " ", text)
-    plain = _MARKER_PATTERN.sub(" ", plain)
+    plain = MARKER_PATTERN.sub(" ", plain)
     # BabelDOC placeholders ({v1} for a superscript affiliation marker,
     # {f1} for a formula) are not name words; a {vN} placeholder counts
     # as the affiliation marker it stands for.
@@ -460,7 +454,7 @@ def is_author_line(text: str, *, allow_single: bool = False) -> bool:
     # FOR ...") is a sequence of uppercase words just like an author
     # row, but function words and a subtitle colon never occur in a
     # list of personal names.
-    title_like = ":" in plain or any(word.casefold() in _FUNCTION_WORDS for word in words)
+    title_like = ":" in plain or any(word.casefold() in FUNCTION_WORDS for word in words)
     if (
         len(words) >= 6
         and affiliation_markers >= 2
@@ -482,12 +476,12 @@ def is_author_line(text: str, *, allow_single: bool = False) -> bool:
             word.istitle() or word.isupper() or (word[:1].isupper() and word.isalpha())
             for word in words
         )
-        and not any(word.casefold() in _HEADING_WORDS for word in words)
+        and not any(word.casefold() in HEADING_WORDS for word in words)
     )
 
 
 def is_affiliation_line(text: str) -> bool:
-    plain = _MARKER_PATTERN.sub(" ", re.sub(r"<[^>]*>", " ", text))
+    plain = MARKER_PATTERN.sub(" ", re.sub(r"<[^>]*>", " ", text))
     # Author blocks combine name, affiliation, and email in one row, with
     # BabelDOC placeholders for superscript markers. Emails and
     # placeholders are not prose and must not disqualify the row.
@@ -509,16 +503,16 @@ def is_affiliation_line(text: str) -> bool:
 
 def has_readable_prose(text: str) -> bool:
     protected, _ = protect(text, secrets.token_hex(8))
-    plain = _MARKER_PATTERN.sub(" ", protected)
-    plain = _CODE.sub(" ", plain)
+    plain = MARKER_PATTERN.sub(" ", protected)
+    plain = CODE_PATTERN.sub(" ", plain)
     plain = re.sub(r"<[^>]*>|\{\s*v\s*\d+\s*\}", " ", plain)
     return bool(re.search(r"[A-Za-z]{2,}|[\u3400-\u9fff]{2,}", plain))
 
 
 def is_code_fragment(text: str) -> bool:
-    source = _MARKER_PATTERN.sub(" ", text).strip()
-    has_inline_code = bool(_CODE.search(source))
-    plain = _CODE.sub(" ", source).strip()
+    source = MARKER_PATTERN.sub(" ", text).strip()
+    has_inline_code = bool(CODE_PATTERN.search(source))
+    plain = CODE_PATTERN.sub(" ", source).strip()
     if has_inline_code and not plain:
         return True
     if not plain:
@@ -568,7 +562,7 @@ def _is_pseudocode_block(text: str) -> bool:
     prose discussing an algorithm does not accumulate: across 3,572
     captured real rows only the three true algorithm bodies matched.
     """
-    plain = re.sub(r"<[^>]*>", " ", _MARKER_PATTERN.sub(" ", text))
+    plain = re.sub(r"<[^>]*>", " ", MARKER_PATTERN.sub(" ", text))
     lines = [line.strip() for line in plain.splitlines() if line.strip()]
     numbered_lines = sum(bool(re.match(r"\d{1,2}\s*:", line)) for line in lines)
     repeated_terminators = sum(
@@ -644,7 +638,7 @@ def _is_author_affiliation_row(plain: str) -> bool:
             segments.append(segment)
     if not segments or not all(_author_segment_ok(segment) for segment in segments):
         return False
-    if any(word.casefold() in _HEADING_WORDS for segment in segments for word in segment.split()):
+    if any(word.casefold() in HEADING_WORDS for segment in segments for word in segment.split()):
         return False
     multi_token = sum(len(segment.split()) >= 2 for segment in segments)
     if len(segments) >= 2:
@@ -1118,7 +1112,7 @@ def _retention_evidence(text: str, layout_label: str = "") -> str | None:
         # references; they may stay in the source language.
         return "legal"
     plain = re.sub(r"<[^>]*>", " ", text)
-    plain = _MARKER_PATTERN.sub(" ", plain)
+    plain = MARKER_PATTERN.sub(" ", plain)
     affiliation_markers = len(re.findall(r"\{v\d+\}", plain)) + sum(
         char in "∗*†‡§¶" for char in plain
     )
@@ -1149,7 +1143,7 @@ def _retention_evidence(text: str, layout_label: str = "") -> str | None:
     if _is_author_affiliation_row(plain):
         return "affiliation"
     lowercase = [word for word in words if word.islower()]
-    lowercase_content = [word for word in lowercase if word.casefold() not in _FUNCTION_WORDS]
+    lowercase_content = [word for word in lowercase if word.casefold() not in FUNCTION_WORDS]
     # Sentence prose must be translated even when it shares a row with
     # an email or affiliation (contribution and availability footnotes).
     # Contact rows whose only lowercase words are connectors ("Department
@@ -1166,7 +1160,7 @@ def _retention_evidence(text: str, layout_label: str = "") -> str | None:
         affiliation_markers
         and all(word[:1].isupper() or word.casefold() in _NAME_PARTICLES for word in words)
         and not any(
-            word.casefold() in _HEADING_WORDS or word.casefold() in _FUNCTION_WORDS
+            word.casefold() in HEADING_WORDS or word.casefold() in FUNCTION_WORDS
             for word in words
         )
     ):
@@ -1180,7 +1174,7 @@ def _retention_evidence(text: str, layout_label: str = "") -> str | None:
         and not re.search(r"\d", plain)
         and all(word[:1].isupper() for word in words)
         and not any(
-            word.casefold() in _HEADING_WORDS or word.casefold() in _FUNCTION_WORDS
+            word.casefold() in HEADING_WORDS or word.casefold() in FUNCTION_WORDS
             for word in words
         )
     ):
@@ -1207,7 +1201,7 @@ def _retention_evidence(text: str, layout_label: str = "") -> str | None:
         and not re.search(r"(?:^|\s)\d", plain)
         and ":" not in plain
         and not any(
-            word.casefold() in _HEADING_WORDS or word.casefold() in _FUNCTION_WORDS
+            word.casefold() in HEADING_WORDS or word.casefold() in FUNCTION_WORDS
             for word in words
         )
     ):
@@ -1245,7 +1239,7 @@ def _retention_evidence(text: str, layout_label: str = "") -> str | None:
         and not plain.lstrip()[:1].isdigit()
         and ". ." not in plain
         and all(word[:1].isupper() for word in words)
-        and not any(word.casefold() in _FUNCTION_WORDS for word in words)
+        and not any(word.casefold() in FUNCTION_WORDS for word in words)
     ):
         return "name_sequence"
     return None
@@ -1910,7 +1904,7 @@ def _is_section_heading(plain: str) -> bool:
             word.istitle() or word.isupper() or word.casefold() in _HEADING_CONNECTORS
             for word in words
         )
-    return all(word.casefold() in _HEADING_WORDS for word in content_words)
+    return all(word.casefold() in HEADING_WORDS for word in content_words)
 
 
 def _should_translate(source: str, layout_label: str = "", evidence=_UNSET) -> bool:
@@ -1952,7 +1946,7 @@ def _should_translate(source: str, layout_label: str = "", evidence=_UNSET) -> b
         if _has_residual_word_joined_to_identifier(source):
             return True
         words = re.findall(r"[A-Za-z]{2,}", plain_text(source))
-        if len(words) == 1 and words[0].casefold() in _RESIDUAL_ENGLISH_WORDS:
+        if len(words) == 1 and words[0].casefold() in RESIDUAL_ENGLISH_WORDS:
             return True
     if (
         evidence is None
@@ -1968,7 +1962,7 @@ def _should_translate(source: str, layout_label: str = "", evidence=_UNSET) -> b
     if is_uppercase_heading(source):
         return True
     heading = re.sub(r"^[\s\d.()]+|[\s\d.()]+$", "", plain).casefold()
-    if heading in _COMMON_HEADINGS:
+    if heading in COMMON_HEADINGS:
         return True
     if _is_section_heading(plain):
         return True

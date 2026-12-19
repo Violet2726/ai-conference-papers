@@ -55,7 +55,6 @@ from scisvc.content_classification import (
     classify_row,
     is_author_line,
     is_code_fragment,
-    is_uppercase_heading,
     paragraph_input,
     preserve_document_label,
     title_fragment_context,
@@ -86,6 +85,7 @@ from scisvc.output_inspection import (
     inspect_translation_tracking,
 )
 from scisvc.paragraph_validation import _paper_title_echoed, validate_paragraph
+from scisvc.protection import protect, restore
 from scisvc.providers import (
     CompletionUsage,
     ModelGateway,
@@ -95,6 +95,7 @@ from scisvc.providers import (
     check_provider,
 )
 from scisvc.security import validate_download_url, validate_provider_url
+from scisvc.text_shape import is_uppercase_heading
 from scisvc.translation_quality import (
     DISTRIBUTIONAL_TERM_GUIDANCE,
     FORMULA_PROSE_GUIDANCE,
@@ -107,9 +108,7 @@ from scisvc.translation_quality import (
     _validate_rich_tags,
     _validate_translation_field,
     has_unwanted_translation_prefix,
-    protect,
     required_han_count,
-    restore,
     source_was_echoed,
     space_rich_boundaries,
 )

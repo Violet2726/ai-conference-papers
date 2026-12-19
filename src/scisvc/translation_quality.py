@@ -1,9 +1,12 @@
-"""Protection markers and deterministic checks on translation output.
+"""Deterministic checks on translation output.
 
 What a source row is (author, affiliation, code, heading, prose) is
-classification and lives in ``content_classification``; this module
-owns how protected values are hidden from the model and how a
-returned translation is validated.
+classification and lives in ``content_classification``; how protected
+values are hidden from the model lives in ``protection``; the surface
+vocabulary and token patterns both read live in ``text_shape``. This
+module owns only the judgment on a returned translation: residual
+English, preserved numbers, rich-tag balance, sentence completeness,
+and the guidance text that states those expectations to the model.
 """
 
 import re
@@ -15,25 +18,27 @@ from html.parser import HTMLParser
 from math import ceil
 
 from scisvc.errors import ServiceError
-
-# Protected-content markers (see protect()) are invisible to the model
-# unless the prompt explains them: without the contract the model
-# guesses, writes the value a marker represents literally beside it,
-# and restoration doubles every number (2015 becomes 20152015), so
-# validation rejects a translation the user already paid for. Every
-# request that carries markers must state this contract.
-MARKER_CONTRACT = (
-    "Tokens of the form ⟪SVC...⟫ are protected-content markers: each one "
-    "stands for a value (a number, citation, formula, or identifier) that "
-    "is restored automatically after translation. Copy every marker into "
-    "the output exactly once, unchanged, at the position where its value "
-    "belongs. Never write the value a marker represents and never add "
-    "digits or other characters inside a marker. Keep a space between a "
-    "marker and an adjacent word or marker when they are separate in "
-    "the source; do not glue them together. Never invent, drop, "
-    "duplicate, or reorder markers. This holds even when a glossary, "
-    "another row, or surrounding context shows the value a marker "
-    "represents: in this output the marker is its only representation."
+from scisvc.protection import (
+    precedes_quantity,
+    protect,
+    separate_model_name,
+    separate_residual_prose_prefixes,
+)
+from scisvc.text_shape import (
+    CODE_PATTERN,
+    COMMON_HEADINGS,
+    DOTTED_LEADERS_PATTERN,
+    FORMULA_PATTERN,
+    FUNCTION_WORDS,
+    IDENTIFIER_WITH_DIGIT_PATTERN,
+    MARKER_PATTERN,
+    NUMBER_PATTERN,
+    PAIRED_TAG_PATTERN,
+    RESIDUAL_ENGLISH_WORDS,
+    RICH_TAG_PATTERN,
+    URL_PATTERN,
+    is_uppercase_heading,
+    uppercase_styled_ranges,
 )
 
 DISTRIBUTIONAL_TERM_GUIDANCE = (
@@ -58,26 +63,6 @@ TITLE_COMPLETENESS_GUIDANCE = (
 _TOKEN_LEVEL_TITLE = re.compile(r"\btoken[-\s]level\b", re.IGNORECASE)
 _TOKEN_LEVEL_TITLE_TRANSLATION = re.compile(r"(?:词元(?:级|层级)|token[-\s]level)", re.IGNORECASE)
 
-# Confirmed short prose residues from real PDF and summary translations.
-_RESIDUAL_ENGLISH_WORDS = frozenset(
-    {
-        "at",
-        "below",
-        "call",
-        "corresponding",
-        "existing",
-        "from",
-        "keep",
-        "new",
-        "observe",
-        "rankcutoff",
-        "returned",
-        "samples",
-        "track",
-        "uses",
-        "versus",
-    }
-)
 _RESIDUAL_JOINERS = frozenset({"and"})
 _PARENTHETICAL_TERM = re.compile(
     r"(?P<open>\(|（)\s*(?P<term>[A-Za-z]+(?:[-‐‑][A-Za-z]+)*"
@@ -183,7 +168,7 @@ def _without_valid_parenthetical_glosses(source: str, translated: str) -> str:
         )
         if (
             term_words not in source_phrases
-            or sum(word not in _FUNCTION_WORDS for word in term_words) < 2
+            or sum(word not in FUNCTION_WORDS for word in term_words) < 2
             or term_words[-1].removesuffix("s") not in _PARENTHETICAL_GLOSS_HEADS
             or any(word.endswith("ly") for word in term_words)
             or term_words[0] in _PARENTHETICAL_GLOSS_CLAUSE_STARTS
@@ -246,9 +231,9 @@ def _untranslated_english_fragments(source: str, translated: str) -> list[str]:
 
     def titlecase_text(text: str) -> str:
         text = flatten_rich_text(text)
-        text = _CODE.sub(" ", text)
-        text = _URL.sub(" ", text)
-        text = _FORMULA.sub(" ", text)
+        text = CODE_PATTERN.sub(" ", text)
+        text = URL_PATTERN.sub(" ", text)
+        text = FORMULA_PATTERN.sub(" ", text)
         text = re.sub(r"<[^>]*>|\{\s*v\s*\d+\s*\}", " ", text)
         return MARKER_PATTERN.sub(" ", text)
 
@@ -259,13 +244,13 @@ def _untranslated_english_fragments(source: str, translated: str) -> list[str]:
         protected = re.sub(r"<[^>]*>|\{\s*v\s*\d+\s*\}", " ", protected)
         words = [word.casefold() for word in re.findall(r"[A-Za-z]+", protected)]
         ordinary = flatten_rich_text(text)
-        ordinary = _CODE.sub(" ", ordinary)
-        ordinary = _URL.sub(" ", ordinary)
-        ordinary = _FORMULA.sub(" ", ordinary)
+        ordinary = CODE_PATTERN.sub(" ", ordinary)
+        ordinary = URL_PATTERN.sub(" ", ordinary)
+        ordinary = FORMULA_PATTERN.sub(" ", ordinary)
         ordinary = re.sub(r"<[^>]*>", " ", ordinary)
         words.extend(
             word
-            for word in _RESIDUAL_ENGLISH_WORDS
+            for word in RESIDUAL_ENGLISH_WORDS
             if re.search(
                 rf"(?<![A-Za-z]){re.escape(word)}\s*\d+[A-Za-z]?(?![A-Za-z])",
                 ordinary,
@@ -281,7 +266,7 @@ def _untranslated_english_fragments(source: str, translated: str) -> list[str]:
         current_positions: list[int] = []
 
         def flush() -> None:
-            if len(current) >= 2 and any(item not in _FUNCTION_WORDS for item in current):
+            if len(current) >= 2 and any(item not in FUNCTION_WORDS for item in current):
                 runs.append((tuple(current), tuple(current_positions)))
             current.clear()
             current_positions.clear()
@@ -406,7 +391,7 @@ def _untranslated_english_fragments(source: str, translated: str) -> list[str]:
     source_joined = joined_words(source_words)
     output_joined = joined_words(output_words)
     fragments = set(
-        _RESIDUAL_ENGLISH_WORDS
+        RESIDUAL_ENGLISH_WORDS
         & (
             (source_set & output_set)
             | (source_joined & output_set)
@@ -420,7 +405,7 @@ def _untranslated_english_fragments(source: str, translated: str) -> list[str]:
         for start in range(len(source_run)):
             for end in range(start + 3, min(len(source_run), start + 12) + 1):
                 phrase = source_run[start:end]
-                content_words = [word for word in phrase if word not in _FUNCTION_WORDS]
+                content_words = [word for word in phrase if word not in FUNCTION_WORDS]
                 if (
                     phrase in output_title_phrases
                     and len(content_words) >= 2
@@ -430,7 +415,7 @@ def _untranslated_english_fragments(source: str, translated: str) -> list[str]:
     for source_run in source_pair_runs:
         for start in range(len(source_run) - 1):
             phrase = source_run[start : start + 2]
-            content_words = [word for word in phrase if word not in _FUNCTION_WORDS]
+            content_words = [word for word in phrase if word not in FUNCTION_WORDS]
             if (
                 len(content_words) == 2
                 and sum(len(word) for word in content_words) >= 8
@@ -459,7 +444,7 @@ def _untranslated_english_fragments(source: str, translated: str) -> list[str]:
     for source_run, _positions in source_titlecase_prose_runs:
         for start in range(len(source_run) - 1):
             phrase = source_run[start : start + 2]
-            content_words = [word for word in phrase if word not in _FUNCTION_WORDS]
+            content_words = [word for word in phrase if word not in FUNCTION_WORDS]
             if (
                 len(content_words) == 2
                 and sum(len(word) for word in content_words) >= 8
@@ -479,9 +464,9 @@ def _untranslated_english_fragments(source: str, translated: str) -> list[str]:
                 and right in source_set
                 and (
                     left in _RESIDUAL_JOINERS
-                    and right in _RESIDUAL_ENGLISH_WORDS
+                    and right in RESIDUAL_ENGLISH_WORDS
                     or right in _RESIDUAL_JOINERS
-                    and left in _RESIDUAL_ENGLISH_WORDS
+                    and left in RESIDUAL_ENGLISH_WORDS
                 )
             ):
                 fragments.add(f"{left} {right}")
@@ -490,7 +475,7 @@ def _untranslated_english_fragments(source: str, translated: str) -> list[str]:
         if not left or not right:
             continue
         joined = left + right
-        if joined in _RESIDUAL_ENGLISH_WORDS and joined in source_set:
+        if joined in RESIDUAL_ENGLISH_WORDS and joined in source_set:
             fragments.add(joined)
 
     # A run-on PDF span can collapse a whole unchanged clause into one
@@ -505,8 +490,8 @@ def _untranslated_english_fragments(source: str, translated: str) -> list[str]:
             joined = "".join(window)
             if (
                 len(joined) < 8
-                or not any(word in _FUNCTION_WORDS for word in window)
-                or sum(len(word) >= 4 and word not in _FUNCTION_WORDS for word in window) < 2
+                or not any(word in FUNCTION_WORDS for word in window)
+                or sum(len(word) >= 4 and word not in FUNCTION_WORDS for word in window) < 2
             ):
                 continue
             phrase = " ".join(window)
@@ -528,9 +513,9 @@ def _untranslated_english_fragments(source: str, translated: str) -> list[str]:
         fragments.update(_maximal_source_phrase_leaves(matched_source_phrases))
 
     def visible_words(text: str) -> list[str]:
-        text = _CODE.sub(" ", text)
-        text = _URL.sub(" ", text)
-        text = _FORMULA.sub(" ", text)
+        text = CODE_PATTERN.sub(" ", text)
+        text = URL_PATTERN.sub(" ", text)
+        text = FORMULA_PATTERN.sub(" ", text)
         text = re.sub(r"<[^>]*>|\{\s*v\s*\d+\s*\}", " ", text)
         text = MARKER_PATTERN.sub(" ", text)
         return [word.casefold() for word in re.findall(r"[A-Za-z]+", text)]
@@ -538,7 +523,7 @@ def _untranslated_english_fragments(source: str, translated: str) -> list[str]:
     split_source_words = visible_words(source)
     if (
         len(split_source_words) == 2
-        and (split_residual := "".join(split_source_words)) in _RESIDUAL_ENGLISH_WORDS
+        and (split_residual := "".join(split_source_words)) in RESIDUAL_ENGLISH_WORDS
         and set(split_source_words) & set(visible_words(translated))
     ):
         # If a layout-split word was translated only in part, retain the
@@ -575,7 +560,6 @@ def _repeated_cjk_term_before_enumeration(source: str, translated: str) -> str |
         return term
     return None
 
-
 FORMULA_PROSE_GUIDANCE = (
     "When a row mixes mathematical notation with ordinary prose, preserve the "
     "notation and translate every ordinary word on both sides. Keep complete "
@@ -585,111 +569,7 @@ FORMULA_PROSE_GUIDANCE = (
     "qualifier in English."
 )
 
-_FORMULA = re.compile(
-    r"\$\$[\s\S]*?\$\$|\\\[[\s\S]*?\\\]|\\\([\s\S]*?\\\)|"
-    r"\\begin\{(?:equation|align|gather|multline|split|cases|array)\*?\}[\s\S]*?"
-    r"\\end\{(?:equation|align|gather|multline|split|cases|array)\*?\}|"
-    r"(?<!\\)\$(?!\s)[^$\n]+?\$"
-)
-_LATEX_REF = re.compile(
-    r"\\(?:cite[a-zA-Z*]*|ref|eqref|autoref|label)\*?(?:\[[^\]]*\]){0,2}\{[^{}]*\}"
-)
-_AUTHOR = r"[A-Z][\w'’.-]+(?:\s+(?:et al\.|(?:&|and)\s+[A-Z][\w'’.-]+))*(?:\s+[A-Z][\w'’.-]+)?"
-_YEAR = r"(?:19|20)\d{2}[a-z]?"
-_AUTHOR_YEAR_ENTRY = rf"{_AUTHOR}\s*,\s*{_YEAR}"
-_AUTHOR_YEAR_CITATION = re.compile(rf"\({_AUTHOR_YEAR_ENTRY}(?:\s*;\s*{_AUTHOR_YEAR_ENTRY})*\)")
-_NARRATIVE_AUTHOR_YEAR_CITATION = re.compile(
-    rf"\b{_AUTHOR}\s+\({_YEAR}(?:\s*;\s*(?:[a-z]|{_YEAR}))*\)"
-)
-_NUMERIC_CITATION = re.compile(r"\[(?:\d+)(?:\s*[,;–-]\s*\d+)*\]")
-_ACRONYM = re.compile(r"(?<![A-Za-z])[A-Z]{2,}(?:-[A-Z0-9]+)*(?:-)?(?![A-Za-z])")
 
-
-_RICH_TAG = re.compile(
-    r"</?(?:b|i|u|em|strong|span|a|sup|sub|style)\d*(?:\s+id\s*=\s*['\"]\s*\d+\s*['\"])?\s*>",
-    re.IGNORECASE,
-)
-_PAIRED_TAG = re.compile(
-    r"</?(b|i|u|em|strong|span|a|sup|sub|style)\d*\b(?:[^>\"']+|\"[^\"]*\"|'[^']*')*>",
-    re.IGNORECASE,
-)
-_CODE = re.compile(r"`[^`\n]+`|<code\b[^>]*>[\s\S]*?</code\s*>", re.IGNORECASE)
-# Braces terminate a URL: PDF extraction glues the next layout
-# placeholder and word onto it ("...attention.html{v3}In all cases"),
-# and swallowing them into the protected URL hides prose from the model.
-# Extraction also splits a URL with a space ("gluebenchmark.com/
-# leaderboard", "blog. openai.com/language-unsupervised",
-# "github.com/ google-research/bert"): protecting only the first
-# fragment leaves the rest visible, and the model "repairs" the URL
-# by rewriting it, dropping the marker. When the fragment ends in
-# "/" or "." the span therefore extends across one space to a
-# continuation that itself looks like a path/domain segment, or that
-# ends the styled run -- never to a following prose word
-# (".../2015/ and the" stays split). A slug broken at a hyphen
-# (".../Cloud- TPU-now-offers-...-global- availability.html") extends
-# the same way, repeatedly, while each continuation still carries a
-# slug separator; otherwise the visible slug words make the row
-# impossible: echoing them fails the language gate and translating
-# them breaks the identifier gate. CJK sentence punctuation terminates a
-# URL too; otherwise a restored link followed by `。` looks like a changed URL.
-_URL = re.compile(
-    r"(?:https?://|doi:\s*10\.)[^\s<>\]\[(){}\u3001\u3002\uff0c\uff0e\uff1b\uff1a\uff01\uff1f\u2026]+"
-    r"(?:(?<=[/.-])\s(?:[a-z0-9][\w.-]*[-./][\w./?=&%-]*"
-    r"|[a-z0-9][\w.-]*(?=<|$|[).,;:])))*",
-    re.IGNORECASE,
-)
-_EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
-
-
-def strip_urls(text: str) -> str:
-    """Remove URLs whole, including space-split slug continuations."""
-    return _URL.sub(" ", text)
-
-
-_IDENTIFIER_WITH_DIGIT = re.compile(
-    r"(?<![A-Za-z0-9_])\d+x[A-Z][A-Za-z0-9]*|"
-    r"(?<![A-Za-z0-9_])(?:[A-Za-z][A-Za-z0-9_./:+-]*\d[A-Za-z0-9_./:+-]*)(?![A-Za-z0-9_])"
-)
-# A line break can split a numbered identifier at its hyphen
-# ("ViT- L/16", "Kinet- ics700", "JFT- 300M"). Protecting only the
-# digit-bearing tail leaves the head visible prose: the model drops
-# or translates it, the marker restores just the tail, and the
-# identifier gate -- which joins hyphen breaks -- then rejects every
-# candidate, repair included. The whole split identifier is one
-# protected value. A hyphen-broken ordinary word ("informa- tion",
-# "pre- trained") has no digit in its tail and stays translatable.
-_SPLIT_IDENTIFIER = re.compile(
-    r"(?<![A-Za-z0-9_])\d+x[A-Z][A-Za-z]+-\s+[a-z]+|"
-    r"(?<![A-Za-z0-9_])[A-Za-z][A-Za-z0-9]*-\s+"
-    r"[A-Za-z0-9][A-Za-z0-9_./:+-]*\d[A-Za-z0-9_./:+-]*(?![A-Za-z0-9_])"
-)
-# PDF text extraction routinely glues a value to the following word
-# ("(5.1point absolute improvement)"), so a number may be followed
-# directly by letters; the whole value still counts, never just its
-# integer part. The (?<!\d\.) guard keeps the fractional tail of an
-# identifier such as v1.1 from counting as a standalone value. A
-# leading-dot fraction may not follow a run of dots: dotted leaders
-# in a table of contents ("Tasks ...... 10") carry the page value
-# 10, not the decimal .10, on both the source and translation sides.
-# A single stray dot before a fraction ("..05" after marker restore)
-# still reads as the fraction.
-_NUMBER = re.compile(
-    r"(?<![A-Za-z0-9_])(?<!\d\.)[-+−]?"
-    r"(?:\d+(?:\.\d+){2,}|\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+\.\d+|(?<!\.\.)\.\d+|\d+)"
-    r"(?:[eE][-+−]?\d+)?(?:%|‰)?(?![0-9_])"
-)
-# Fractions and their named approximation guarantees (for example,
-# `1/3-MMS`) are single protected values, not separate number and acronym
-# markers. Splitting them made real abstracts more fragile to translate.
-_FRACTION = re.compile(
-    r"(?<![A-Za-z0-9_])[-+−]?\d+(?:\.\d+)?/\d+(?:\.\d+)?"
-    r"(?:-[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*)?(?![A-Za-z0-9_])"
-)
-_UNIT = re.compile(
-    r"(?<![A-Za-z_])(?:°[CF]|μs|ns|ms|s|min|h|Hz|kHz|MHz|GHz|Pa|kPa|MPa|eV|keV|MeV|GeV|"
-    r"mW|kW|W|mJ|kJ|J|mm|cm|km|m|kg|mg|μg|g|mL|L|MB|GB|KB|dB)(?![A-Za-z_])",
-    re.IGNORECASE,
-)
 _SOURCE_REFUSAL = re.compile(
     r"\b(?:i\s+(?:cannot|can't|am unable to)|as an ai|unable to help|"
     r"cannot translate|can't translate)\b|(?:无法|不能)(?:帮助|协助|翻译|满足|处理)|违反使用政策",
@@ -706,113 +586,9 @@ _UNWANTED_TRANSLATION_PREFIX = re.compile(
     r"^\s*(?:简体中文译文|中文翻译|翻译结果|以下是(?:翻译|译文)|译文)\s*[:：]",
     re.IGNORECASE,
 )
-MARKER_PATTERN = re.compile(r"⟪SVC(?:[0-9a-f]+-\d{4}|[a-z]{12})⟫")
-COMMON_HEADINGS = frozenset(
-    {
-        "abstract",
-        "introduction",
-        "background",
-        "related work",
-        "method",
-        "methods",
-        "approach",
-        "experiments",
-        "results",
-        "discussion",
-        "conclusion",
-        "limitations",
-        "acknowledgements",
-        "references",
-        "appendix",
-    }
-)
-HEADING_WORDS = frozenset(
-    {
-        "ablation",
-        "abstract",
-        "acknowledgements",
-        "algorithm",
-        "analysis",
-        "appendix",
-        "approach",
-        "architecture",
-        "background",
-        "conclusion",
-        "conclusions",
-        "dataset",
-        "datasets",
-        "details",
-        "discussion",
-        "encoder",
-        "decoder",
-        "evaluation",
-        "experiment",
-        "experimental",
-        "experiments",
-        "framework",
-        "generation",
-        "implementation",
-        "inference",
-        "introduction",
-        "limitations",
-        "method",
-        "methodology",
-        "methods",
-        "model",
-        "optimization",
-        "overview",
-        "preliminaries",
-        "pretraining",
-        "references",
-        "related",
-        "results",
-        "setup",
-        "stack",
-        "stacks",
-        "studies",
-        "study",
-        "training",
-        "work",
-    }
-)
-# Function words are never acronyms; their presence inside a run of
-# uppercase words proves the run is typeset prose (a title or heading
-# set in capitals), not a list of acronyms.
-_FUNCTION_WORDS = frozenset(
-    {
-        "a",
-        "an",
-        "the",
-        "and",
-        "or",
-        "of",
-        "for",
-        "to",
-        "in",
-        "on",
-        "at",
-        "by",
-        "with",
-        "from",
-        "as",
-        "is",
-        "are",
-        "be",
-        "via",
-        "into",
-        "over",
-        "under",
-        "between",
-        "through",
-        "without",
-        "within",
-        "upon",
-        "per",
-        "not",
-    }
-)
 
-_TITLE_CASE_PROSE_CONNECTORS = _FUNCTION_WORDS | {
+
+_TITLE_CASE_PROSE_CONNECTORS = FUNCTION_WORDS | {
     "across",
     "all",
     "any",
@@ -859,7 +635,7 @@ def _source_predicate_tails(source_words: list[str]) -> set[tuple[str, str]]:
             _ADJECTIVE_SUFFIXES
         ):
             continue
-        if any(word not in _FUNCTION_WORDS for word in source_words[max(0, index - 4) : index]):
+        if any(word not in FUNCTION_WORDS for word in source_words[max(0, index - 4) : index]):
             tails.add((copula, adjective))
     return tails
 
@@ -886,9 +662,9 @@ def _is_natural_title_case_prose(
 ) -> bool:
     """Recognize sentence-like prose whose words were all title-cased."""
     visible = flatten_rich_text(text)
-    visible = _CODE.sub(" ", visible)
-    visible = _URL.sub(" ", visible)
-    visible = _FORMULA.sub(" ", visible)
+    visible = CODE_PATTERN.sub(" ", visible)
+    visible = URL_PATTERN.sub(" ", visible)
+    visible = FORMULA_PATTERN.sub(" ", visible)
     visible = re.sub(r"<[^>]*>|\{\s*v\s*\d+\s*\}", " ", visible)
     visible = MARKER_PATTERN.sub(" ", visible)
     words = re.findall(r"[A-Za-z]+", visible)
@@ -915,298 +691,6 @@ def _is_natural_title_case_prose(
         distinct_connectors >= 1 and has_inflected_predicate
     )
 
-
-def _uppercase_styled_ranges(visible_text: str) -> list[tuple[int, int]]:
-    """Ranges of visible text typeset in capitals as ordinary prose.
-
-    Acronym protection must not hide such prose from the model: a
-    title like "AN IMAGE IS WORTH ..." would otherwise reach the
-    model as a row of markers, come back unchanged, and pass every
-    completeness check because the protected source has no letters
-    left to demand a translation of. A run of uppercase words is
-    styled prose when it contains a function word, a long ordinary
-    word, or only heading vocabulary; a bare acronym list such as
-    "CNN RNN LSTM" matches none of these and stays protected.
-    """
-    masked = MARKER_PATTERN.sub(lambda match: " " * len(match.group()), visible_text)
-    words = [(match.group(), match.span()) for match in re.finditer(r"[A-Za-z]+", masked)]
-    ranges: list[tuple[int, int]] = []
-    run: list[tuple[str, tuple[int, int]]] = []
-
-    def flush() -> None:
-        if not run:
-            return
-        folded = [word.casefold() for word, _span in run]
-        styled = (
-            " ".join(folded) in COMMON_HEADINGS
-            or all(word in HEADING_WORDS or word in _FUNCTION_WORDS for word in folded)
-            or (len(run) >= 3 and any(word in _FUNCTION_WORDS for word in folded))
-            or (len(run) >= 2 and any(len(word) >= 8 for word in folded))
-            or (
-                len(run) == 2
-                and sum(len(word) for word in folded) >= 10
-                and min(len(word) for word in folded) >= 4
-            )
-            or (len(run) >= 3 and sum(len(word) for word in folded) >= 5 * len(run))
-        )
-        if styled:
-            ranges.append((run[0][1][0], run[-1][1][1]))
-        run.clear()
-
-    for word, span in words:
-        if word.isupper():
-            run.append((word, span))
-        else:
-            flush()
-    flush()
-    return ranges
-
-
-def is_uppercase_heading(text: str) -> bool:
-    plain = re.sub(r"<[^>]*>", " ", text)
-    plain = re.sub(r"^\s*(?:[A-Z]\.)?\d+(?:\.\d+)*[.)]?\s*", "", plain).strip()
-    words = re.findall(r"[A-Za-z]{2,}", plain)
-    return bool(
-        len(words) >= 2
-        and all(word.isupper() for word in words)
-        and any(len(word) >= 4 for word in words)
-        and not re.search(r"\d", plain)
-        and (_uppercase_styled_ranges(plain) or re.search(r"[.!?;:]\s*$", plain))
-    )
-
-
-# Dotted leaders ("Tasks . . . . 10", "任务......10") are layout
-# punctuation filling the gap to a page number. When the last leader
-# dot glues to the number it must not turn the page value into a
-# decimal (.10). An ellipsis is three unspaced dots and stays content;
-# leaders are spaced dots or a longer unspaced run. Leaders are also
-# protected markers: left as plain text the model drops them and the
-# contents entry collapses onto its page number.
-_DOTTED_LEADERS = re.compile(r"(?:\.\s+){2,}\.\s*|\.{4,}")
-
-
-# A labelled cross-reference styled separately from its number is prose.
-# Preserve the number without freezing the label or the next word as an ID.
-_REFERENCE_LABEL = re.compile(
-    r"\b(?:figures?|tables?|sections?|equations?|appendix|algorithms?|theorems?|lemmas?)$",
-    re.IGNORECASE,
-)
-
-
-def _precedes_quantity(text: str) -> bool:
-    # A number in a new style run after a preposition is a quantity.
-    # Keep case significant: a capitalized scientific symbol can be an ID.
-    return bool(_REFERENCE_LABEL.search(text)) or text.rsplit(maxsplit=1)[-1] in _FUNCTION_WORDS
-
-
-def _protected_spans(text: str) -> list[tuple[int, int]]:
-    existing_markers = [match.span() for match in MARKER_PATTERN.finditer(text)]
-    # Single-letter units can also be prose or variables in a markerized formula.
-    formula_spans = [match.span() for match in _FORMULA.finditer(text)]
-    visible_chars = []
-    visible_offsets = []
-    cursor = 0
-    for tag in _RICH_TAG.finditer(text):
-        for offset in range(cursor, tag.start()):
-            visible_chars.append(text[offset])
-            visible_offsets.append(offset)
-        cursor = tag.end()
-    for offset in range(cursor, len(text)):
-        visible_chars.append(text[offset])
-        visible_offsets.append(offset)
-    visible_text = "".join(visible_chars)
-    styled_visible = _uppercase_styled_ranges(visible_text)
-    uppercase_prose = is_uppercase_heading(text)
-    styled_raw = [
-        (visible_offsets[start], visible_offsets[end - 1] + 1) for start, end in styled_visible
-    ]
-    spans = [
-        match.span()
-        for pattern in (
-            _FORMULA,
-            _LATEX_REF,
-            _AUTHOR_YEAR_CITATION,
-            _NARRATIVE_AUTHOR_YEAR_CITATION,
-            _NUMERIC_CITATION,
-            _ACRONYM,
-            _RICH_TAG,
-            _CODE,
-            _URL,
-            _EMAIL,
-            _SPLIT_IDENTIFIER,
-            _IDENTIFIER_WITH_DIGIT,
-            _FRACTION,
-            _NUMBER,
-            _UNIT,
-            _DOTTED_LEADERS,
-        )
-        for match in pattern.finditer(text)
-        if not (
-            pattern is _UNIT
-            and len(match.group()) == 1
-            and not (
-                re.search(r"\d\s*$", text[: match.start()])
-                or any(
-                    formula_start <= match.start() and match.end() <= formula_end
-                    for formula_start, formula_end in formula_spans
-                )
-            )
-        )
-        if not any(
-            match.start() < marker_end and match.end() > marker_start
-            for marker_start, marker_end in existing_markers
-        )
-        if not (
-            pattern is _ACRONYM
-            and (
-                uppercase_prose
-                or any(
-                    match.start() < styled_end and match.end() > styled_start
-                    for styled_start, styled_end in styled_raw
-                )
-            )
-        )
-    ]
-    if visible_offsets:
-        # A style boundary can glue "and" to 29.7 in the visible stream.
-        # Keep the decimal point inside the marker even in that case.
-        for decimal in re.finditer(r"\d+\.\d+", visible_text):
-            start, end = decimal.span()
-            if visible_offsets[end - 1] - visible_offsets[start] > end - start - 1:
-                spans.append((visible_offsets[start], visible_offsets[end - 1] + 1))
-        visible_formula_spans = [match.span() for match in _FORMULA.finditer(visible_text)]
-        for pattern in (
-            _FORMULA,
-            _LATEX_REF,
-            _AUTHOR_YEAR_CITATION,
-            _NARRATIVE_AUTHOR_YEAR_CITATION,
-            _NUMERIC_CITATION,
-            _ACRONYM,
-            _URL,
-            _EMAIL,
-            _SPLIT_IDENTIFIER,
-            _IDENTIFIER_WITH_DIGIT,
-            _NUMBER,
-            _UNIT,
-        ):
-            for match in pattern.finditer(visible_text):
-                if pattern is _IDENTIFIER_WITH_DIGIT:
-                    number = re.search(r"\d", match.group())
-                    boundary = match.start() + number.start()
-                    split_run = visible_offsets[boundary] > visible_offsets[boundary - 1] + 1
-                    if split_run and _precedes_quantity(visible_text[:boundary]):
-                        continue
-                if pattern is _ACRONYM and (
-                    uppercase_prose
-                    or any(
-                        match.start() < styled_end and match.end() > styled_start
-                        for styled_start, styled_end in styled_visible
-                    )
-                ):
-                    continue
-                if (
-                    pattern is _UNIT
-                    and len(match.group()) == 1
-                    and not (
-                        re.search(r"\d\s*$", visible_text[: match.start()])
-                        or any(
-                            formula_start <= match.start() and match.end() <= formula_end
-                            for formula_start, formula_end in visible_formula_spans
-                        )
-                    )
-                ):
-                    continue
-                start = visible_offsets[match.start()]
-                end = visible_offsets[match.end() - 1] + 1
-                if any(
-                    start < marker_end and end > marker_start
-                    for marker_start, marker_end in existing_markers
-                ):
-                    continue
-                spans.append((start, end))
-    spans.sort()
-    merged: list[tuple[int, int]] = []
-    for start, end in spans:
-        # Touching spans merge into one marker: a style tag directly
-        # against a URL or acronym is one layout unit, and asking the
-        # model to reproduce each back-to-back marker separately is
-        # what makes dense paragraphs drop or glue them (26 markers
-        # for one BERT paragraph, 22% of all markers in the paper
-        # were zero-gap neighbours). Nothing visible is hidden by
-        # the merge -- there is no text between the spans.
-        if merged and start <= merged[-1][1]:
-            merged[-1] = (merged[-1][0], max(end, merged[-1][1]))
-        else:
-            merged.append((start, end))
-    return merged
-
-
-def _separate_model_name(text: str) -> str:
-    # Keep the dataset identifier intact, but expose its English modifier.
-    text = re.sub(r"\b([A-Za-z][A-Za-z0-9]*)-\s*(\d+[A-Z]?)-trained\b", r"\1-\2 trained", text)
-    # PDF extraction can join a clause ending in "by" to a digit-led
-    # model name. Split only at this boundary, retaining the multiplier.
-    text = re.sub(r"\b([a-z]{8,}by)(?=\d+x[A-Z][a-z])", r"\1 ", text)
-    # A prose word glued to a numeric identifier ("corresponding2D") is
-    # not one indivisible identifier. Keep its readable prefix visible to
-    # translation and protect only the numeric part.
-    return _separate_residual_prose_prefixes(text)
-
-
-def _separate_residual_prose_prefixes(text: str) -> str:
-    residual_prefix = "|".join(
-        re.escape(word) for word in sorted(_RESIDUAL_ENGLISH_WORDS, key=len, reverse=True)
-    )
-    text = re.sub(
-        rf"(?<![A-Za-z])({residual_prefix})(?=\d+[A-Za-z]?(?![A-Za-z]))",
-        r"\1 ",
-        text,
-        flags=re.IGNORECASE,
-    )
-    # PDF style runs can touch the URL directly; keep the prose word out of
-    # the digit-bearing identifier span that URL would otherwise create.
-    rich_tags = rf"(?:{_RICH_TAG.pattern}\s*)*"
-    return re.sub(
-        rf"(?<![A-Za-z])({residual_prefix})(?={rich_tags}(?:https?://|doi:\s*10\.))",
-        r"\1 ",
-        text,
-        flags=re.IGNORECASE,
-    )
-
-
-def protect(text: str, marker_seed: str) -> tuple[str, dict[str, str]]:
-    text = _separate_model_name(text)
-    spans = _protected_spans(text)
-    tokens: dict[str, str] = {}
-    parts: list[str] = []
-    cursor = 0
-    for index, (start, end) in enumerate(spans):
-        token = f"⟪SVC{marker_seed}-{index:04d}⟫"
-        parts.extend((text[cursor:start], token))
-        tokens[token] = text[start:end]
-        cursor = end
-    parts.append(text[cursor:])
-    return "".join(parts), tokens
-
-
-def restore(text: str, tokens: dict[str, str]) -> str:
-    for token, original in tokens.items():
-        if text.count(token) != 1:
-            raise ServiceError(
-                "PROTECTED_CONTENT_MISMATCH",
-                "The model changed a protected formula, number, or citation marker.",
-                422,
-            )
-        text = text.replace(token, original)
-    if MARKER_PATTERN.search(text):
-        raise ServiceError(
-            "PROTECTED_CONTENT_MISMATCH",
-            "The model returned an unexpected protected-content marker.",
-            422,
-        )
-    return text
-
-
 def flatten_rich_text(text: str) -> str:
     """Visible text of rich-tagged content, respecting run boundaries.
 
@@ -1222,7 +706,7 @@ def flatten_rich_text(text: str) -> str:
     different values again; both sides now flatten by the same
     boundary rules.
     """
-    segments = _RICH_TAG.split(text)
+    segments = RICH_TAG_PATTERN.split(text)
     flattened = segments[0]
     for segment in segments[1:]:
         if not flattened or not segment or flattened[-1].isspace() or segment[0].isspace():
@@ -1240,7 +724,7 @@ def _boundary_joins(visible_before: str, segment: str) -> bool:
     which the rendered page separates.
     """
     left, right = visible_before[-1], segment[0]
-    if right.isdigit() and _precedes_quantity(visible_before):
+    if right.isdigit() and precedes_quantity(visible_before):
         return False
     return (
         (left.isascii() and left.isalpha() and right.isascii() and right.isalpha())
@@ -1271,8 +755,8 @@ def space_rich_boundaries(text: str) -> str:
     is stripped by its typesetting. Token fragments keep joining
     directly.
     """
-    parts = _RICH_TAG.split(text)
-    tags = _RICH_TAG.findall(text)
+    parts = RICH_TAG_PATTERN.split(text)
+    tags = RICH_TAG_PATTERN.findall(text)
     rebuilt = parts[0]
     visible = parts[0]
     for tag, segment in zip(tags, parts[1:], strict=True):
@@ -1321,13 +805,13 @@ _MONTH_NUMBERS = {
 
 def numeric_tokens(text: str) -> list[str]:
     """Numeric values in rich-tagged text, by rendered value."""
-    return _NUMBER.findall(_DOTTED_LEADERS.sub(" ", flatten_rich_text(text)))
+    return NUMBER_PATTERN.findall(DOTTED_LEADERS_PATTERN.sub(" ", flatten_rich_text(text)))
 
 
 def _validate_preserved_numbers(source: str, translated: str) -> None:
-    source_text = _separate_model_name(_DOTTED_LEADERS.sub(" ", flatten_rich_text(source)))
-    translated_text = _separate_residual_prose_prefixes(
-        _DOTTED_LEADERS.sub(" ", flatten_rich_text(translated))
+    source_text = separate_model_name(DOTTED_LEADERS_PATTERN.sub(" ", flatten_rich_text(source)))
+    translated_text = separate_residual_prose_prefixes(
+        DOTTED_LEADERS_PATTERN.sub(" ", flatten_rich_text(translated))
     )
     # A footnote marker glued to the first word ("3Analogously") is
     # layout, not a value: exclude it from both sides symmetrically.
@@ -1347,7 +831,7 @@ def _validate_preserved_numbers(source: str, translated: str) -> None:
             start, end = translated_marker.span(2)
             translated_text = translated_text[:start] + translated_text[end:]
 
-    for identifier in set(_IDENTIFIER_WITH_DIGIT.findall(source_text)):
+    for identifier in set(IDENTIFIER_WITH_DIGIT_PATTERN.findall(source_text)):
         identifier = identifier.rstrip(".")
         digit_suffix = re.search(r"\d+$", identifier)
         if digit_suffix is None or digit_suffix.start() == 0:
@@ -1360,8 +844,8 @@ def _validate_preserved_numbers(source: str, translated: str) -> None:
         )
         translated_text = spaced_suffix.sub(identifier, translated_text)
 
-    source_numbers = Counter(_NUMBER.findall(source_text))
-    translated_numbers = Counter(_NUMBER.findall(translated_text))
+    source_numbers = Counter(NUMBER_PATTERN.findall(source_text))
+    translated_numbers = Counter(NUMBER_PATTERN.findall(translated_text))
     # A month name localized as a number ("Dec 10th" -> "12月10日") is
     # faithful translation, not an invented value. Only the explicit
     # "<number>月" form is excused, and only beyond the source count.
@@ -1397,7 +881,7 @@ def _validate_preserved_numbers(source: str, translated: str) -> None:
         joined = re.sub(r"(?<=[A-Za-z])-\s+(?=[A-Za-z0-9])", "", text)
         return Counter(
             identifier.rstrip(".").replace("-", "")
-            for identifier in _IDENTIFIER_WITH_DIGIT.findall(joined)
+            for identifier in IDENTIFIER_WITH_DIGIT_PATTERN.findall(joined)
         )
 
     source_identifiers = identifiers(source_text)
@@ -1417,7 +901,7 @@ def _validate_preserved_numbers(source: str, translated: str) -> None:
             ),
         }
         raise error
-    if Counter(_URL.findall(source)) != Counter(_URL.findall(translated)):
+    if Counter(URL_PATTERN.findall(source)) != Counter(URL_PATTERN.findall(translated)):
         raise ServiceError(
             "PROTECTED_CONTENT_MISMATCH",
             "The translation changed or added a URL or DOI.",
@@ -1427,7 +911,7 @@ def _validate_preserved_numbers(source: str, translated: str) -> None:
 
 def _rich_tags_balanced(text: str) -> bool:
     stack: list[str] = []
-    for match in _PAIRED_TAG.finditer(text):
+    for match in PAIRED_TAG_PATTERN.finditer(text):
         token = match.group(0)
         name = match.group(1).casefold()
         if token.startswith("</"):
@@ -1469,8 +953,8 @@ def _validate_rich_tags(source: str, translated: str) -> None:
             return ("invalid", match.group(0))
         return parser.tokens[0] if len(parser.tokens) == 1 else ("invalid", match.group(0))
 
-    source_tags = Counter(normalize(match) for match in _PAIRED_TAG.finditer(source))
-    translated_tags = Counter(normalize(match) for match in _PAIRED_TAG.finditer(translated))
+    source_tags = Counter(normalize(match) for match in PAIRED_TAG_PATTERN.finditer(source))
+    translated_tags = Counter(normalize(match) for match in PAIRED_TAG_PATTERN.finditer(translated))
     if (source_tags or translated_tags) and (
         not _rich_tags_balanced(source)
         or not _rich_tags_balanced(translated)
@@ -1558,7 +1042,7 @@ def required_han_count(source: str, *, field: str = "paragraph", layout_label: s
     plain, _ = protect(source, secrets.token_hex(8))
     plain = MARKER_PATTERN.sub(" ", plain)
     plain = re.sub(r"<[^>]*>|\{\s*v\s*\d+\s*\}", " ", plain)
-    plain = _CODE.sub(" ", plain)
+    plain = CODE_PATTERN.sub(" ", plain)
     heading = re.sub(r"^[\s\d.()]+|[\s\d.()]+$", "", plain).casefold()
     if heading in COMMON_HEADINGS:
         return 1
@@ -1568,7 +1052,7 @@ def required_han_count(source: str, *, field: str = "paragraph", layout_label: s
     # words; a table header's ranges are short acronyms only.
     styled_prose = any(
         len(word) >= 5
-        for start, end in _uppercase_styled_ranges(plain)
+        for start, end in uppercase_styled_ranges(plain)
         for word in re.findall(r"[A-Za-z]+", plain[start:end])
     )
     uppercase_prose = is_uppercase_heading(source)
@@ -1654,7 +1138,7 @@ def retained_name_credit(source: str, translated: str, minimum_han: int) -> int:
     source_words = Counter(
         word.casefold()
         for word in re.findall(r"[A-Za-z][A-Za-z-]*", plain)
-        if len(word) >= 4 and word.casefold() not in _FUNCTION_WORDS
+        if len(word) >= 4 and word.casefold() not in FUNCTION_WORDS
     )
     if not source_words:
         return 0
@@ -1721,7 +1205,7 @@ def _source_prose_sentence_count(source: str) -> int:
     plain, _ = protect(source, secrets.token_hex(8))
     plain = MARKER_PATTERN.sub(" ", plain)
     plain = re.sub(r"<[^>]*>|\{\s*v\s*\d+\s*\}", " ", plain)
-    plain = _CODE.sub(" ", plain)
+    plain = CODE_PATTERN.sub(" ", plain)
     pieces = [piece.strip() for piece in _PROSE_SENTENCE_BOUNDARY.split(plain.strip())]
     merged: list[str] = []
     for piece in pieces:
@@ -1887,9 +1371,9 @@ def _unexpected_english_tokens(source: str, translated: str) -> list[str]:
         # comparison then reported it as invented. Markers are
         # stripped directly; both sides count the same words.
         text = flatten_rich_text(text)
-        text = _CODE.sub(" ", text)
-        text = _URL.sub(" ", text)
-        text = _FORMULA.sub(" ", text)
+        text = CODE_PATTERN.sub(" ", text)
+        text = URL_PATTERN.sub(" ", text)
+        text = FORMULA_PATTERN.sub(" ", text)
         text = re.sub(r"<[^>]*>", " ", text)
         text = MARKER_PATTERN.sub(" ", text)
         return {word.casefold() for word in re.findall(r"[A-Za-z]{2,}", text)}

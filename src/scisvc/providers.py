@@ -15,15 +15,13 @@ from openai import OpenAI
 from scisvc.database import MODEL_RATE_SCHEMA
 from scisvc.errors import ServiceError, classify_provider_error
 from scisvc.models import ProviderInput, Usage
+from scisvc.protection import MARKER_CONTRACT, protect, restore
 from scisvc.translation_quality import (
     DISTRIBUTIONAL_TERM_GUIDANCE,
-    MARKER_CONTRACT,
     TITLE_COMPLETENESS_GUIDANCE,
     _check_translation_content,
     _is_refusal,
     _validate_translation_field,
-    protect,
-    restore,
 )
 
 

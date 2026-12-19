@@ -41,18 +41,18 @@ from scisvc.content_classification import (
 )
 from scisvc.errors import ServiceError
 from scisvc.paragraph_validation import validate_paragraph
-from scisvc.translation_quality import (
-    _FUNCTION_WORDS,
-    _RESIDUAL_ENGLISH_WORDS,
+from scisvc.text_shape import (
+    FUNCTION_WORDS,
     MARKER_PATTERN,
+    RESIDUAL_ENGLISH_WORDS,
+    strip_urls,
+)
+from scisvc.translation_quality import (
     _has_han,
     _is_natural_title_case_prose,
     _untranslated_english_fragments,
     numeric_tokens,
-    strip_urls,
 )
-
-_MARKER_PATTERN = MARKER_PATTERN
 
 
 def _tracker_error_category(message: str) -> str:
@@ -588,7 +588,7 @@ def inspect_translation_tracking(
                                 error_counts[category] += 1
                         if (
                             tracker.get("input")
-                            and _MARKER_PATTERN.search(str(tracker.get("input")))
+                            and MARKER_PATTERN.search(str(tracker.get("input")))
                             and tracker.get("placeholder_full_match") is False
                         ):
                             placeholder_errors += 1
@@ -769,7 +769,7 @@ def _label_windows(block: str, minimum_words: int) -> set[tuple[str, ...]]:
             or (
                 len(debris) == 1
                 and len(debris[0]) <= 4
-                and debris[0].casefold() not in _FUNCTION_WORDS
+                and debris[0].casefold() not in FUNCTION_WORDS
             )
         )
         if (
@@ -777,7 +777,7 @@ def _label_windows(block: str, minimum_words: int) -> set[tuple[str, ...]]:
             or capitalized == len(window)
             or (
                 capitalized * 2 >= len(window)
-                and not any(word.casefold() in _FUNCTION_WORDS for word in window)
+                and not any(word.casefold() in FUNCTION_WORDS for word in window)
             )
         ):
             windows.add(tuple(word.casefold() for word in window))
@@ -1051,7 +1051,7 @@ def _unchanged_english_run(
             if titlecase_prose:
                 titlecase_prose_blocks.append((block_index, block, len(words)))
             for word_offset, word in enumerate(residual_words(block)):
-                if word in _RESIDUAL_ENGLISH_WORDS:
+                if word in RESIDUAL_ENGLISH_WORDS:
                     residual_source_words_by_block.setdefault(block_index, {}).setdefault(
                         word, word_offset
                     )
@@ -1072,11 +1072,11 @@ def _unchanged_english_run(
                     window = tuple(short_words[start:end])
                     joined = "".join(window)
                     content_words = [
-                        word for word in window if len(word) >= 4 and word not in _FUNCTION_WORDS
+                        word for word in window if len(word) >= 4 and word not in FUNCTION_WORDS
                     ]
                     if (
                         len(joined) < 8
-                        or not any(word in _FUNCTION_WORDS for word in window)
+                        or not any(word in FUNCTION_WORDS for word in window)
                         or len(content_words) < 2
                     ):
                         continue

@@ -1,0 +1,311 @@
+"""Protected-content markers: hide values from the model, restore them after.
+
+Formulas, citations, numbers, URLs, identifiers and similar values
+are replaced by markers before translation and restored verbatim
+afterwards, so the model translates prose around them without ever
+rewriting the values themselves. This module owns that mechanism --
+which spans are protected, the marker contract every request carrying
+markers must state, and restoration -- and nothing about whether a
+row should be translated (``content_classification``) or whether a
+returned translation is acceptable (``translation_quality``).
+"""
+
+import re
+
+from scisvc.errors import ServiceError
+from scisvc.text_shape import (
+    CODE_PATTERN,
+    DOTTED_LEADERS_PATTERN,
+    EMAIL_PATTERN,
+    FORMULA_PATTERN,
+    FUNCTION_WORDS,
+    IDENTIFIER_WITH_DIGIT_PATTERN,
+    MARKER_PATTERN,
+    NUMBER_PATTERN,
+    RESIDUAL_ENGLISH_WORDS,
+    RICH_TAG_PATTERN,
+    URL_PATTERN,
+    is_uppercase_heading,
+    uppercase_styled_ranges,
+)
+
+# Protected-content markers (see protect()) are invisible to the model
+# unless the prompt explains them: without the contract the model
+# guesses, writes the value a marker represents literally beside it,
+# and restoration doubles every number (2015 becomes 20152015), so
+# validation rejects a translation the user already paid for. Every
+# request that carries markers must state this contract.
+MARKER_CONTRACT = (
+    "Tokens of the form ⟪SVC...⟫ are protected-content markers: each one "
+    "stands for a value (a number, citation, formula, or identifier) that "
+    "is restored automatically after translation. Copy every marker into "
+    "the output exactly once, unchanged, at the position where its value "
+    "belongs. Never write the value a marker represents and never add "
+    "digits or other characters inside a marker. Keep a space between a "
+    "marker and an adjacent word or marker when they are separate in "
+    "the source; do not glue them together. Never invent, drop, "
+    "duplicate, or reorder markers. This holds even when a glossary, "
+    "another row, or surrounding context shows the value a marker "
+    "represents: in this output the marker is its only representation."
+)
+
+_LATEX_REF = re.compile(
+    r"\\(?:cite[a-zA-Z*]*|ref|eqref|autoref|label)\*?(?:\[[^\]]*\]){0,2}\{[^{}]*\}"
+)
+_AUTHOR = r"[A-Z][\w'’.-]+(?:\s+(?:et al\.|(?:&|and)\s+[A-Z][\w'’.-]+))*(?:\s+[A-Z][\w'’.-]+)?"
+_YEAR = r"(?:19|20)\d{2}[a-z]?"
+_AUTHOR_YEAR_ENTRY = rf"{_AUTHOR}\s*,\s*{_YEAR}"
+_AUTHOR_YEAR_CITATION = re.compile(rf"\({_AUTHOR_YEAR_ENTRY}(?:\s*;\s*{_AUTHOR_YEAR_ENTRY})*\)")
+_NARRATIVE_AUTHOR_YEAR_CITATION = re.compile(
+    rf"\b{_AUTHOR}\s+\({_YEAR}(?:\s*;\s*(?:[a-z]|{_YEAR}))*\)"
+)
+_NUMERIC_CITATION = re.compile(r"\[(?:\d+)(?:\s*[,;–-]\s*\d+)*\]")
+_ACRONYM = re.compile(r"(?<![A-Za-z])[A-Z]{2,}(?:-[A-Z0-9]+)*(?:-)?(?![A-Za-z])")
+
+# A line break can split a numbered identifier at its hyphen
+# ("ViT- L/16", "Kinet- ics700", "JFT- 300M"). Protecting only the
+# digit-bearing tail leaves the head visible prose: the model drops
+# or translates it, the marker restores just the tail, and the
+# identifier gate -- which joins hyphen breaks -- then rejects every
+# candidate, repair included. The whole split identifier is one
+# protected value. A hyphen-broken ordinary word ("informa- tion",
+# "pre- trained") has no digit in its tail and stays translatable.
+_SPLIT_IDENTIFIER = re.compile(
+    r"(?<![A-Za-z0-9_])\d+x[A-Z][A-Za-z]+-\s+[a-z]+|"
+    r"(?<![A-Za-z0-9_])[A-Za-z][A-Za-z0-9]*-\s+"
+    r"[A-Za-z0-9][A-Za-z0-9_./:+-]*\d[A-Za-z0-9_./:+-]*(?![A-Za-z0-9_])"
+)
+
+# Fractions and their named approximation guarantees (for example,
+# `1/3-MMS`) are single protected values, not separate number and acronym
+# markers. Splitting them made real abstracts more fragile to translate.
+_FRACTION = re.compile(
+    r"(?<![A-Za-z0-9_])[-+−]?\d+(?:\.\d+)?/\d+(?:\.\d+)?"
+    r"(?:-[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*)?(?![A-Za-z0-9_])"
+)
+_UNIT = re.compile(
+    r"(?<![A-Za-z_])(?:°[CF]|μs|ns|ms|s|min|h|Hz|kHz|MHz|GHz|Pa|kPa|MPa|eV|keV|MeV|GeV|"
+    r"mW|kW|W|mJ|kJ|J|mm|cm|km|m|kg|mg|μg|g|mL|L|MB|GB|KB|dB)(?![A-Za-z_])",
+    re.IGNORECASE,
+)
+
+# A labelled cross-reference styled separately from its number is prose.
+# Preserve the number without freezing the label or the next word as an ID.
+_REFERENCE_LABEL = re.compile(
+    r"\b(?:figures?|tables?|sections?|equations?|appendix|algorithms?|theorems?|lemmas?)$",
+    re.IGNORECASE,
+)
+
+
+def precedes_quantity(text: str) -> bool:
+    # A number in a new style run after a preposition is a quantity.
+    # Keep case significant: a capitalized scientific symbol can be an ID.
+    return bool(_REFERENCE_LABEL.search(text)) or text.rsplit(maxsplit=1)[-1] in FUNCTION_WORDS
+
+
+def _protected_spans(text: str) -> list[tuple[int, int]]:
+    existing_markers = [match.span() for match in MARKER_PATTERN.finditer(text)]
+    # Single-letter units can also be prose or variables in a markerized formula.
+    formula_spans = [match.span() for match in FORMULA_PATTERN.finditer(text)]
+    visible_chars = []
+    visible_offsets = []
+    cursor = 0
+    for tag in RICH_TAG_PATTERN.finditer(text):
+        for offset in range(cursor, tag.start()):
+            visible_chars.append(text[offset])
+            visible_offsets.append(offset)
+        cursor = tag.end()
+    for offset in range(cursor, len(text)):
+        visible_chars.append(text[offset])
+        visible_offsets.append(offset)
+    visible_text = "".join(visible_chars)
+    styled_visible = uppercase_styled_ranges(visible_text)
+    uppercase_prose = is_uppercase_heading(text)
+    styled_raw = [
+        (visible_offsets[start], visible_offsets[end - 1] + 1) for start, end in styled_visible
+    ]
+    spans = [
+        match.span()
+        for pattern in (
+            FORMULA_PATTERN,
+            _LATEX_REF,
+            _AUTHOR_YEAR_CITATION,
+            _NARRATIVE_AUTHOR_YEAR_CITATION,
+            _NUMERIC_CITATION,
+            _ACRONYM,
+            RICH_TAG_PATTERN,
+            CODE_PATTERN,
+            URL_PATTERN,
+            EMAIL_PATTERN,
+            _SPLIT_IDENTIFIER,
+            IDENTIFIER_WITH_DIGIT_PATTERN,
+            _FRACTION,
+            NUMBER_PATTERN,
+            _UNIT,
+            DOTTED_LEADERS_PATTERN,
+        )
+        for match in pattern.finditer(text)
+        if not (
+            pattern is _UNIT
+            and len(match.group()) == 1
+            and not (
+                re.search(r"\d\s*$", text[: match.start()])
+                or any(
+                    formula_start <= match.start() and match.end() <= formula_end
+                    for formula_start, formula_end in formula_spans
+                )
+            )
+        )
+        if not any(
+            match.start() < marker_end and match.end() > marker_start
+            for marker_start, marker_end in existing_markers
+        )
+        if not (
+            pattern is _ACRONYM
+            and (
+                uppercase_prose
+                or any(
+                    match.start() < styled_end and match.end() > styled_start
+                    for styled_start, styled_end in styled_raw
+                )
+            )
+        )
+    ]
+    if visible_offsets:
+        # A style boundary can glue "and" to 29.7 in the visible stream.
+        # Keep the decimal point inside the marker even in that case.
+        for decimal in re.finditer(r"\d+\.\d+", visible_text):
+            start, end = decimal.span()
+            if visible_offsets[end - 1] - visible_offsets[start] > end - start - 1:
+                spans.append((visible_offsets[start], visible_offsets[end - 1] + 1))
+        visible_formula_spans = [match.span() for match in FORMULA_PATTERN.finditer(visible_text)]
+        for pattern in (
+            FORMULA_PATTERN,
+            _LATEX_REF,
+            _AUTHOR_YEAR_CITATION,
+            _NARRATIVE_AUTHOR_YEAR_CITATION,
+            _NUMERIC_CITATION,
+            _ACRONYM,
+            URL_PATTERN,
+            EMAIL_PATTERN,
+            _SPLIT_IDENTIFIER,
+            IDENTIFIER_WITH_DIGIT_PATTERN,
+            NUMBER_PATTERN,
+            _UNIT,
+        ):
+            for match in pattern.finditer(visible_text):
+                if pattern is IDENTIFIER_WITH_DIGIT_PATTERN:
+                    number = re.search(r"\d", match.group())
+                    boundary = match.start() + number.start()
+                    split_run = visible_offsets[boundary] > visible_offsets[boundary - 1] + 1
+                    if split_run and precedes_quantity(visible_text[:boundary]):
+                        continue
+                if pattern is _ACRONYM and (
+                    uppercase_prose
+                    or any(
+                        match.start() < styled_end and match.end() > styled_start
+                        for styled_start, styled_end in styled_visible
+                    )
+                ):
+                    continue
+                if (
+                    pattern is _UNIT
+                    and len(match.group()) == 1
+                    and not (
+                        re.search(r"\d\s*$", visible_text[: match.start()])
+                        or any(
+                            formula_start <= match.start() and match.end() <= formula_end
+                            for formula_start, formula_end in visible_formula_spans
+                        )
+                    )
+                ):
+                    continue
+                start = visible_offsets[match.start()]
+                end = visible_offsets[match.end() - 1] + 1
+                if any(
+                    start < marker_end and end > marker_start
+                    for marker_start, marker_end in existing_markers
+                ):
+                    continue
+                spans.append((start, end))
+    spans.sort()
+    merged: list[tuple[int, int]] = []
+    for start, end in spans:
+        # Touching spans merge into one marker: a style tag directly
+        # against a URL or acronym is one layout unit, and asking the
+        # model to reproduce each back-to-back marker separately is
+        # what makes dense paragraphs drop or glue them (26 markers
+        # for one BERT paragraph, 22% of all markers in the paper
+        # were zero-gap neighbours). Nothing visible is hidden by
+        # the merge -- there is no text between the spans.
+        if merged and start <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(end, merged[-1][1]))
+        else:
+            merged.append((start, end))
+    return merged
+
+
+def separate_model_name(text: str) -> str:
+    # Keep the dataset identifier intact, but expose its English modifier.
+    text = re.sub(r"\b([A-Za-z][A-Za-z0-9]*)-\s*(\d+[A-Z]?)-trained\b", r"\1-\2 trained", text)
+    # PDF extraction can join a clause ending in "by" to a digit-led
+    # model name. Split only at this boundary, retaining the multiplier.
+    text = re.sub(r"\b([a-z]{8,}by)(?=\d+x[A-Z][a-z])", r"\1 ", text)
+    # A prose word glued to a numeric identifier ("corresponding2D") is
+    # not one indivisible identifier. Keep its readable prefix visible to
+    # translation and protect only the numeric part.
+    return separate_residual_prose_prefixes(text)
+
+
+def separate_residual_prose_prefixes(text: str) -> str:
+    residual_prefix = "|".join(
+        re.escape(word) for word in sorted(RESIDUAL_ENGLISH_WORDS, key=len, reverse=True)
+    )
+    text = re.sub(
+        rf"(?<![A-Za-z])({residual_prefix})(?=\d+[A-Za-z]?(?![A-Za-z]))",
+        r"\1 ",
+        text,
+        flags=re.IGNORECASE,
+    )
+    # PDF style runs can touch the URL directly; keep the prose word out of
+    # the digit-bearing identifier span that URL would otherwise create.
+    rich_tags = rf"(?:{RICH_TAG_PATTERN.pattern}\s*)*"
+    return re.sub(
+        rf"(?<![A-Za-z])({residual_prefix})(?={rich_tags}(?:https?://|doi:\s*10\.))",
+        r"\1 ",
+        text,
+        flags=re.IGNORECASE,
+    )
+
+
+def protect(text: str, marker_seed: str) -> tuple[str, dict[str, str]]:
+    text = separate_model_name(text)
+    spans = _protected_spans(text)
+    tokens: dict[str, str] = {}
+    parts: list[str] = []
+    cursor = 0
+    for index, (start, end) in enumerate(spans):
+        token = f"⟪SVC{marker_seed}-{index:04d}⟫"
+        parts.extend((text[cursor:start], token))
+        tokens[token] = text[start:end]
+        cursor = end
+    parts.append(text[cursor:])
+    return "".join(parts), tokens
+
+
+def restore(text: str, tokens: dict[str, str]) -> str:
+    for token, original in tokens.items():
+        if text.count(token) != 1:
+            raise ServiceError(
+                "PROTECTED_CONTENT_MISMATCH",
+                "The model changed a protected formula, number, or citation marker.",
+                422,
+            )
+        text = text.replace(token, original)
+    if MARKER_PATTERN.search(text):
+        raise ServiceError(
+            "PROTECTED_CONTENT_MISMATCH",
+            "The model returned an unexpected protected-content marker.",
+            422,
+        )
+    return text

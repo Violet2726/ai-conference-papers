@@ -16,7 +16,7 @@ from scisvc.content_classification import (
     is_author_line,
     is_code_fragment,
 )
-from scisvc.translation_quality import protect
+from scisvc.protection import protect
 
 
 def paper_pdf() -> bytes:

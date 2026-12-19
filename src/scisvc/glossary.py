@@ -17,12 +17,9 @@ from scisvc.content_classification import (
     is_code_fragment,
     normalize_text,
 )
-from scisvc.translation_quality import (
-    MARKER_PATTERN,
-    _is_refusal,
-    has_unwanted_translation_prefix,
-    protect,
-)
+from scisvc.protection import protect
+from scisvc.text_shape import MARKER_PATTERN
+from scisvc.translation_quality import _is_refusal, has_unwanted_translation_prefix
 
 
 def _term_extraction_source(user_prompt: str) -> str:
