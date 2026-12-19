@@ -1780,6 +1780,37 @@ def test_short_heading_triple_echo_still_fails_closed(monkeypatch):
     assert calls == 3
 
 
+def test_short_line_empty_returns_get_bounded_second_repair(monkeypatch):
+    # A readable fragment the model keeps answering with nothing (a
+    # docstring line inside a code listing) is the same class as an
+    # echoed short heading: one bounded repair without the candidate,
+    # then fail closed. Empty batch + empty repair (+ its empty retry)
+    # must not skip the short-line stage.
+    requests = []
+
+    def completion(messages, *, json_mode=False):
+        requests.append(json_mode)
+        if not json_mode:
+            return ""
+        if len(requests) <= 3:
+            return json.dumps({"translation": ""})
+        return json.dumps(
+            {"translation": "每一对索引代表一个偏好对。"}, ensure_ascii=False
+        )
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    translator._glossary = []
+    try:
+        translated = translator.do_translate(
+            "Each pair of indices represents the preference pair."
+        )
+    finally:
+        translator.client.close()
+
+    assert translated == "每一对索引代表一个偏好对。"
+    assert requests == [False, False, True, True]
+
+
 def test_long_paragraph_language_mismatch_skips_short_line_repair(monkeypatch):
     source = (
         "The proposed method improves the estimation accuracy under "

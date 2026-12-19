@@ -1385,15 +1385,16 @@ class BoundedOpenAITranslator(OpenAITranslator):
                     # failure still raises the original repair error.
                     # The same untranslated short line surfaces as
                     # MODEL_LANGUAGE_MISMATCH when the model expands the
-                    # English and as MODEL_OUTPUT_INCOMPLETE with
-                    # untranslated fragments when it echoes verbatim.
-                    still_untranslated = repair_error.code == "MODEL_LANGUAGE_MISMATCH" or (
-                        repair_error.code == "MODEL_OUTPUT_INCOMPLETE"
-                        and bool(
-                            (repair_error.details or {}).get("language_mismatch")
-                            or (repair_error.details or {}).get("untranslated_english_fragments")
-                        )
-                    )
+                    # English, as MODEL_OUTPUT_INCOMPLETE with
+                    # untranslated fragments when it echoes verbatim, and
+                    # as a bare MODEL_OUTPUT_INCOMPLETE when the model
+                    # returns nothing at all (a docstring fragment inside
+                    # a code listing, DPO p.20). All three are the same
+                    # class: no usable translation of one short line.
+                    still_untranslated = repair_error.code in {
+                        "MODEL_LANGUAGE_MISMATCH",
+                        "MODEL_OUTPUT_INCOMPLETE",
+                    }
                     if (
                         still_untranslated
                         and len(source) <= 80
