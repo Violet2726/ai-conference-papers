@@ -150,11 +150,32 @@ export function createTaskBoard({
           ? `原文第 ${page} 页（输出 PDF 第 ${output[i]} 页）` : `第 ${page} 页`);
         return labels.length ? `：${labels.join("、")}` : "";
       };
+      // Alignment wording follows the magnitude the service measured:
+      // a few blocks on part of a page is not a broadly unproven page,
+      // and a broadly unproven page must not read like a fragment.
+      // Missing magnitude (an older service) keeps the plain wording
+      // rather than guessing a size.
+      const alignmentNote = (reason) => {
+        const count = reason.unverified_block_count;
+        const share = reason.unverified_source_char_share;
+        if (!Number.isInteger(count) || typeof share !== "number") {
+          return `对齐未经自动验证${pageList(reason)}，建议抽查该页排版与对应关系。`;
+        }
+        // The share is the worst listed page's; below half a percent
+        // the reason was driven by the output side, so naming a
+        // source share would mislead.
+        const shareText = share >= 0.005
+          ? `，单页最高约占原文 ${Math.max(1, Math.round(share * 100))}%` : "";
+        if (share >= 0.2 || count >= 20) {
+          return `大面积对齐未经自动验证${pageList(reason)}（共 ${count} 个文本块${shareText}），建议逐页抽查排版与对应关系。`;
+        }
+        return `部分内容对齐未经自动验证${pageList(reason)}（共 ${count} 个文本块${shareText}），建议抽查该页排版与对应关系。`;
+      };
       // An unrecognized reason code is still a review flag from the
       // service; name it generically instead of silently dropping it.
       const notes = reasons.map((reason) => ({
         possible_untranslated: `图轴、公式标注或算法伪代码等短文本可能保留英文${pageList(reason)}。`,
-        alignment_unverified: `对齐未经自动验证${pageList(reason)}，建议抽查该页排版与对应关系。`,
+        alignment_unverified: alignmentNote(reason),
         upstream_fallback_used: "有段落经回退处理。",
         pdf_links_not_fully_preserved: "部分 PDF 链接未能保留。",
         pdf_text_not_fully_searchable: `部分页面的中文无法通过 PDF 搜索定位${pageList(reason)}，阅读不受影响。`,

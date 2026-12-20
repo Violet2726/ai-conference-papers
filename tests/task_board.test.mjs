@@ -122,6 +122,37 @@ test("whole-paper quality notes compress page runs into ranges", () => {
   assert.ok(html.includes("对齐未经自动验证：第 1–9 页、第 11–14 页"));
 });
 
+test("alignment notes are worded by the magnitude the service measured", () => {
+  const { board } = makeBoard();
+  // A few blocks covering part of a page: named as partial, with size.
+  const partial = board.renderTask(task({
+    quality_review: { level: "review", reasons: [
+      { code: "alignment_unverified", source_pages: [12, 13], output_pages: [12, 13],
+        unverified_block_count: 7, unverified_source_char_share: 0.0596 },
+    ] },
+  }));
+  assert.ok(partial.includes("部分内容对齐未经自动验证：第 12 页、第 13 页（共 7 个文本块，单页最高约占原文 6%）"));
+  assert.ok(!partial.includes("大面积"));
+  // A broadly unproven page must not read like a fragment.
+  const broad = board.renderTask(task({
+    quality_review: { level: "review", reasons: [
+      { code: "alignment_unverified", source_pages: [4, 5], output_pages: [4, 5],
+        unverified_block_count: 38, unverified_source_char_share: 0.5702 },
+    ] },
+  }));
+  assert.ok(broad.includes("大面积对齐未经自动验证：第 4 页、第 5 页（共 38 个文本块，单页最高约占原文 57%），建议逐页抽查"));
+  // Output-driven reasons carry a near-zero source share; naming it
+  // would mislead, so only the block count is shown.
+  const outputSide = board.renderTask(task({
+    quality_review: { level: "review", reasons: [
+      { code: "alignment_unverified", source_pages: [12], output_pages: [12],
+        unverified_block_count: 2, unverified_source_char_share: 0 },
+    ] },
+  }));
+  assert.ok(outputSide.includes("部分内容对齐未经自动验证：第 12 页（共 2 个文本块）"));
+  assert.ok(!outputSide.includes("约占原文"));
+});
+
 test("unsearchable-text pages are named without failing the task", () => {
   const { board } = makeBoard();
   const html = board.renderTask(task({
