@@ -364,17 +364,105 @@ def test_reference_line_fragments_retained_by_provenance_and_batch(monkeypatch):
             )
         )
         assert title_result[0]["output"] != "Query"
+        # Same registry, same label: a reference line's "Model" slice
+        # must not retain the body table header "Model", a residual
+        # English word classification requires translated (real
+        # DDPM coverage failure, via the registry, batch voting, and
+        # the fragment proof in turn). No neighbour proof retains a
+        # row that requires translation.
+        assert batch(["ng an", "Model"])[1]["output"] != "Model"
+        assert batch(["Model"])[0]["output"] != "Model"
+        assert translator.do_translate("Model") != "Model"
         body_labels = ["Rule-based questions", "general questions"]
         body_result = batch(body_labels)
     finally:
         document.close()
         translator.client.close()
 
-    assert sent_rows == ["Query", *body_labels]
+    assert sent_rows == ["Query", "Model", *body_labels]
     assert all(
         row["output"] != source
         for row, source in zip(body_result, body_labels, strict=True)
     )
+
+
+def test_pure_fragment_batch_from_venue_name_is_retained(monkeypatch):
+    # Real DDPM references: a venue name arrived as a batch of pure
+    # mid-word slices ("vances"/"eura"/"ormat"/"rocess"), each also
+    # occurring inside body words so the fragment proof vetoed every
+    # one, and no neighbour was long enough to prove the batch.
+    # The slices were translated and Han fragments interleaved
+    # inside the retained English entry. A batch of nothing but
+    # short fallback slices occurring in the bibliography region is
+    # a reference line; a body table batch carries its caption and
+    # still translates its headers.
+    sent_rows = []
+
+    def completion(messages, *, json_mode=False):
+        parsed_input = paragraph_input(messages[-1]["content"])
+        assert parsed_input is not None
+        rows = parsed_input[1]
+        sent_rows.extend(row["input"] for row in rows)
+        return json.dumps(
+            [{"id": row["id"], "output": "条件"} for row in rows],
+            ensure_ascii=False,
+        )
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    document = pymupdf.open()
+    page = document.new_page(width=612, height=792)
+    page.insert_text(
+        (72, 72),
+        "We advance neural information processing with conditional models.",
+        fontsize=9,
+    )
+    page = document.new_page(width=612, height=792)
+    page.insert_text((72, 72), "REFERENCES", fontsize=12)
+    page.insert_text(
+        (72, 110),
+        "A Author. A paper. In Advances in Neural Information "
+        "Processing Systems, pages 1-9, 2020.",
+        fontsize=9,
+    )
+    try:
+        translator.document_bibliography_rows = _document_bibliography_rows(document)
+        slices = ["vances", "eura", "ormat", "rocess"]
+        result = json.loads(
+            translator.do_llm_translate(
+                _batch_prompt(
+                    [
+                        {"id": index, "input": row, "layout_label": "fallback_line"}
+                        for index, row in enumerate(slices)
+                    ]
+                ),
+                {"request_json_mode": True},
+            )
+        )
+        assert result == [
+            {"id": index, "output": row} for index, row in enumerate(slices)
+        ]
+        table = json.loads(
+            translator.do_llm_translate(
+                _batch_prompt(
+                    [
+                        {
+                            "id": 0,
+                            "input": "Table 1: Conditional results.",
+                            "layout_label": "table_caption",
+                        },
+                        {"id": 1, "input": "Conditional", "layout_label": "fallback_line"},
+                    ]
+                ),
+                {"request_json_mode": True},
+            )
+        )
+        assert table[1]["output"] == "条件"
+    finally:
+        document.close()
+        translator.client.close()
+
+    assert "vances" not in sent_rows
+    assert "Conditional" in sent_rows
 
 
 def test_line_break_hyphens_rejoin_before_the_model_sees_the_row():

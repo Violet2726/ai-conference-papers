@@ -191,6 +191,9 @@ class BibliographyProvenance:
             and not any(key in page_text for page_text in self._outside_text)
         )
 
+    def occurs_in_region(self, key: str) -> bool:
+        return len(key) >= self._FRAGMENT_MINIMUM and key in self._region_text
+
     def proves_body_row(self, key: str) -> bool:
         # The mirror image, for batch voting: a row long enough to
         # be unique that occurs outside the bibliography and not
