@@ -445,6 +445,74 @@ export function scorePaper(record, parts) {
   return combineScores(partScores(record, parts), parts);
 }
 
+// Within one field-weight tier, scorePaper cannot tell papers apart:
+// every title match for one term scores 6, so relevance fell through
+// to year, then title A–Z — "vision transformer" led with a title
+// containing both words far apart, and an author search buried the
+// paper that author led under newer co-authored ones. This bounded
+// refinement (under 1, never overturning a field weight) orders inside
+// the tier by title coverage/adjacency/position, abstract centrality,
+// and byline position.
+export function relevanceRefinement(record, parts) {
+  const positive = parts.filter((part) => !part.exclude);
+  if (!positive.length) return 0;
+  const stemsFor = (part) => part.phrase ? part.stems
+    : [part.text, ...(part.expansion || [])];
+  const wantedFor = (field) => {
+    const wanted = new Set();
+    const prefixes = [];
+    for (const part of positive) {
+      if (part.field && part.field !== field) continue;
+      if (part.prefix) prefixes.push(part.text);
+      else for (const stem of stemsFor(part)) wanted.add(stem);
+    }
+    return (token) => wanted.has(stemSearchWord(token))
+      || prefixes.some((prefix) => token.startsWith(prefix));
+  };
+  let refine = 0;
+  const titleTokens = record.fields[0];
+  if (titleTokens.length) {
+    const matches = wantedFor("title");
+    let matched = 0, first = -1;
+    titleTokens.forEach((token, index) => {
+      if (!matches(token)) return;
+      matched++;
+      if (first < 0) first = index;
+    });
+    refine += 0.35 * matched / titleTokens.length;
+    if (first >= 0) refine += 0.15 / (1 + first);
+    // Adjacency of the typed sequence; an acronym part reads as its
+    // expansion, so "ViT" ranks like "vision transformer".
+    const sequence = positive
+      .filter((part) => !part.field || part.field === "title")
+      .flatMap((part) => part.phrase ? part.stems
+        : part.expansion ? part.expansion : [part.text]);
+    if (sequence.length > 1) {
+      const titleStems = titleTokens.map(stemSearchWord);
+      const adjacent = new Set();
+      for (let i = 0; i + 1 < titleStems.length; i++) {
+        adjacent.add(titleStems[i] + " " + titleStems[i + 1]);
+      }
+      let pairs = 0;
+      for (let i = 0; i + 1 < sequence.length; i++) {
+        if (adjacent.has(sequence[i] + " " + sequence[i + 1])) pairs++;
+      }
+      refine += 0.3 * pairs / (sequence.length - 1);
+    }
+  }
+  const abstractMatches = wantedFor("abstract");
+  let hits = 0;
+  for (const token of record.fields[1]) {
+    if (abstractMatches(token) && ++hits >= 10) break;
+  }
+  refine += 0.1 * Math.min(1, Math.log1p(hits) / Math.log1p(10));
+  const authorMatches = wantedFor("author");
+  const authorIndex = record.authorTokens
+    .findIndex((tokens) => tokens.some(authorMatches));
+  if (authorIndex >= 0) refine += 0.2 / (1 + authorIndex);
+  return Math.min(0.95, refine);
+}
+
 // The key title A–Z sorts by: the title's own words, in order. Sorting by
 // the raw title sorted by its markup instead — 540 of 97,155 titles start
 // with a non-letter and 156 with LaTeX ("\texttt{FEROM}: …", "$k$-Means …",
@@ -620,7 +688,8 @@ export function createCorpus() {
         const text = String(value);
         counts.set(text, (counts.get(text) || 0) + 1);
       }
-      if (!failed) rows.push({ paper, score, titleKey: record.titleKey });
+      if (!failed) rows.push({ paper, score, titleKey: record.titleKey,
+        refine: parts.length ? relevanceRefinement(record, parts) : 0 });
     }
     return { rows, facets: facetValues(facetCounts) };
   }
@@ -636,7 +705,8 @@ export function createCorpus() {
       case "title": rows.sort(title); break;
       case "year-desc": rows.sort(newest); break;
       case "year-asc": rows.sort((a, b) => a.paper.year - b.paper.year || title(a, b)); break;
-      default: rows.sort((a, b) => b.score - a.score || newest(a, b));
+      default: rows.sort((a, b) => b.score - a.score
+        || b.refine - a.refine || newest(a, b));
     }
     const result = { rows, facets };
     cached = { key, result };
