@@ -60,6 +60,17 @@ _NARRATIVE_AUTHOR_YEAR_CITATION = re.compile(
     rf"\b{_AUTHOR}\s+\({_YEAR}(?:\s*;\s*(?:[a-z]|{_YEAR}))*\)"
 )
 _NUMERIC_CITATION = re.compile(r"\[(?:\d+)(?:\s*[,;–-]\s*\d+)*\]")
+# BabelDOC hides formula/citation runs behind {vN}/{fN} placeholders.
+# The placeholder is one protected value, never its inner "v1" alone:
+# protecting only the identifier inside the braces left the braces and
+# the notation fragments around them as visible prose punctuation.
+_ENGINE_PLACEHOLDER = re.compile(r"\{[vf]\d+\}", re.IGNORECASE)
+# Dimensions ("256x256", "3×3") are one notation unit; the number
+# pattern alone protects only the first side, leaving "x256" visible
+# for the model to drop or re-space ("256x256" beside "256 × 256").
+_DIMENSION = re.compile(
+    r"(?<![A-Za-z0-9_])\d+(?:\.\d+)?(?:\s*[x×]\s*\d+(?:\.\d+)?)+(?![A-Za-z0-9_])"
+)
 _ACRONYM = re.compile(r"(?<![A-Za-z])[A-Z]{2,}(?:-[A-Z0-9]+)*(?:-)?(?![A-Za-z])")
 
 # A line break can split a numbered identifier at its hyphen
@@ -127,6 +138,8 @@ def _protected_spans(text: str) -> list[tuple[int, int]]:
     spans = [
         match.span()
         for pattern in (
+            _ENGINE_PLACEHOLDER,
+            _DIMENSION,
             FORMULA_PATTERN,
             _LATEX_REF,
             _AUTHOR_YEAR_CITATION,
@@ -180,6 +193,8 @@ def _protected_spans(text: str) -> list[tuple[int, int]]:
                 spans.append((visible_offsets[start], visible_offsets[end - 1] + 1))
         visible_formula_spans = [match.span() for match in FORMULA_PATTERN.finditer(visible_text)]
         for pattern in (
+            _ENGINE_PLACEHOLDER,
+            _DIMENSION,
             FORMULA_PATTERN,
             _LATEX_REF,
             _AUTHOR_YEAR_CITATION,
@@ -238,11 +253,36 @@ def _protected_spans(text: str) -> list[tuple[int, int]]:
         # for one BERT paragraph, 22% of all markers in the paper
         # were zero-gap neighbours). Nothing visible is hidden by
         # the merge -- there is no text between the spans.
-        if merged and start <= merged[-1][1]:
+        # Spans separated only by notation glue merge too. The engine
+        # fragments one notation unit across placeholders and plain
+        # fragments -- "mAP@[.5, .95]" reaches the callback as
+        # "mAP@{v1}.5, .{v2}", the brackets and trailing digits
+        # hidden, ".5, ." left visible -- and the model reads the
+        # exposed comma as a clause boundary and restructures the
+        # sentence through the middle of the interval. One marker
+        # for the whole unit moves it intact. Glue is punctuation
+        # and operators only, never letters, and a full stop counts
+        # only as the last glue character (the leading decimal point
+        # of a fragment whose digits sit in the next span), so a
+        # sentence boundary between two values never merges them.
+        if merged and (
+            start <= merged[-1][1] or _is_notation_glue(text[merged[-1][1] : start])
+        ):
             merged[-1] = (merged[-1][0], max(end, merged[-1][1]))
         else:
             merged.append((start, end))
     return merged
+
+
+_NOTATION_GLUE_CHARS = frozenset(",;:×·/@^_+-–—=<>)]}%° ")
+
+
+def _is_notation_glue(gap: str) -> bool:
+    if not gap or len(gap) > 5 or not gap.strip():
+        return False
+    if gap.endswith("."):
+        gap = gap[:-1]
+    return bool(gap.strip()) and all(char in _NOTATION_GLUE_CHARS for char in gap)
 
 
 def separate_model_name(text: str) -> str:

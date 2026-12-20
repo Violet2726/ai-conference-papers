@@ -117,7 +117,7 @@ def plain_text(text: str) -> str:
     # Markers stack when style and formula placeholders coincide
     # ("D⟪SVC…⟫⟪SVC…⟫epartement"), so a whole run rejoins.
     plain = re.sub(
-        r"(?<=[^\W\d_])(?:⟪SVC(?:[0-9a-f]+-\d{4}|[a-z]{12})⟫)+(?=[a-zà-ÿ])",
+        r"(?<=[^\W\d_])(?:⟪SVC[0-9a-z]+-\d{4}⟫)+(?=[a-zà-ÿ])",
         "",
         text,
     )
@@ -1454,7 +1454,7 @@ def _retention_evidence(text: str, layout_label: str = "") -> str | None:
         # placeholder, "Related Work{v1}") is not.
         return "marked_name"
     if (
-        re.search(r"⟪SVC[a-z]{12}⟫", text)
+        MARKER_PATTERN.search(text)
         and 2 <= len(words) <= 4
         and not re.search(r"\d", plain)
         and all(word[:1].isupper() for word in words)

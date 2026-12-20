@@ -435,7 +435,11 @@ def test_numbered_identifier_check_ignores_sentence_period():
 def test_url_protection_stops_at_glued_layout_placeholder():
     source = "http://example.edu/2018/04/03/attention.html{v3}In all cases we set the size."
     protected, markers = protect(source, "a1b2c3")
-    assert "http://example.edu/2018/04/03/attention.html" in markers.values()
+    # The URL and its glued placeholder are one marker; the prose
+    # after the placeholder is never swallowed into it.
+    assert list(markers.values()) == [
+        "http://example.edu/2018/04/03/attention.html{v3}"
+    ]
     assert "In all cases" in protected
     assert restore(protected, markers) == source
 

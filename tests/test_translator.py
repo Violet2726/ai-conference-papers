@@ -61,10 +61,35 @@ def test_engine_protects_signed_decimals_across_rich_style_runs():
     protected, markers = translator._protect_engine_input(source)
     visible_values = [re.sub(r"</?style\b[^>]*>", "", value) for value in markers.values()]
 
-    assert visible_values.count("0.5") == 1
-    assert visible_values.count("0.052") == 2
-    assert visible_values.count("−0.5") == 1
-    assert "{v10}" in markers.values()
+    # Each distribution's parameter pair is one notation unit, so the
+    # comma between the values never reaches the model as prose.
+    assert visible_values == ["0.5, 0.052", "−0.5, 0.052", "{v10}"]
+    assert restore(protected, markers) == source
+
+
+def test_notation_fragmented_across_placeholders_is_one_marker():
+    # ResNet gen-1655: "mAP@[.5, .95]" reaches the callback as
+    # "mAP@{v1}.5, .{v2}"; the exposed ", ." read as a clause comma
+    # and the model restructured the sentence through the interval.
+    source = (
+        "ResNet-101 has a 6% increase of mAP@{v1}.5, .{v2}over VGG-16, "
+        "which is a 28% relative improvement. The metric (mAP @ IoU "
+        "{v3}.5:.05:.95) uses 256x256 images, 60×10{v4} iterations, "
+        "10^4 steps, and citations [14], [15]. It improved in 2015. "
+        "BERT reached 95% in 2018."
+    )
+    protected, markers = protect(source, "abcd1234")
+
+    assert "{v1}.5, .{v2}" in markers.values()
+    assert "{v3}.5:.05:.95" in markers.values()
+    assert "256x256" in markers.values()
+    assert "60×10{v4}" in markers.values()
+    assert "10^4" in markers.values()
+    assert "[14], [15]" in markers.values()
+    # A sentence boundary between values never merges them.
+    assert "2015" in markers.values()
+    assert "BERT" in markers.values()
+    assert ", ." not in protected
     assert restore(protected, markers) == source
 
 
@@ -558,7 +583,7 @@ def test_math_fragment_completes_a_split_terminal_universal_quantifier(monkeypat
 
     def completion(messages, *, json_mode=False):
         assert json_mode is False
-        marker = re.search(r"⟪SVC[a-z]{12}⟫", messages[-1]["content"])
+        marker = re.search(r"⟪SVC[0-9a-z]+-\d{4}⟫", messages[-1]["content"])
         assert marker
         return f"{marker.group()} 对"
 
@@ -584,7 +609,7 @@ def test_batched_formula_placeholders_keep_short_fallback_prose_translatable(mon
         rows = paragraph_input(messages[-1]["content"])[1]
         assert len(rows) == 1
         protected = rows[0]["input"]
-        assert re.search(r"⟪SVC[a-z]{12}⟫", protected)
+        assert re.search(r"⟪SVC[0-9a-z]+-\d{4}⟫", protected)
         translated = protected.replace("If ", "如果 ")
         return json.dumps([{"id": 7, "output": translated}], ensure_ascii=False)
 
@@ -668,7 +693,7 @@ def test_structured_json_is_parsed_before_quoted_latex_and_rich_text_restore(mon
         calls.append((json_mode, messages))
         content = messages[-1]["content"]
         _prefix, rows, _space = paragraph_input(content)
-        tokens = re.findall(r"⟪SVC(?:[0-9a-f]+-\d{4}|[a-z]{12})⟫", rows[0]["input"])
+        tokens = re.findall(r"⟪SVC[0-9a-z]+-\d{4}⟫", rows[0]["input"])
         assert len(tokens) >= 3
         return json.dumps(
             [
@@ -720,15 +745,15 @@ def test_structured_placeholders_moved_between_rows_are_repaired_in_place(monkey
             request = json.loads(messages[-1]["content"])
             if "source_request" in request:
                 return json.dumps({"output": request["candidate"]}, ensure_ascii=False)
-            markers = re.findall(r"⟪SVC(?:[0-9a-f]+-\d{4}|[a-z]{12})⟫", request["protected_source"])
+            markers = re.findall(r"⟪SVC[0-9a-z]+-\d{4}⟫", request["protected_source"])
             prefix = "第一段" if "We use" in request["protected_source"] else "第二段"
             suffix = " 这里" if prefix == "第一段" else ""
             return json.dumps(
                 {"translation": f"{prefix} {' '.join(markers)}{suffix}"}, ensure_ascii=False
             )
         _prefix, rows, _space = paragraph_input(messages[-1]["content"])
-        first = re.findall(r"⟪SVC(?:[0-9a-f]+-\d{4}|[a-z]{12})⟫", rows[0]["input"])
-        second = re.findall(r"⟪SVC(?:[0-9a-f]+-\d{4}|[a-z]{12})⟫", rows[1]["input"])
+        first = re.findall(r"⟪SVC[0-9a-z]+-\d{4}⟫", rows[0]["input"])
+        second = re.findall(r"⟪SVC[0-9a-z]+-\d{4}⟫", rows[1]["input"])
         return json.dumps(
             [
                 {"id": rows[0]["id"], "output": "第一段 " + " ".join(second)},

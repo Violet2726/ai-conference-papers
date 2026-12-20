@@ -81,14 +81,12 @@ ACADEMIC_TRANSLATION_PROMPT = (
     "Do not add enumeration numbers, identifiers, or values that are not in "
     "the source, and do not complete a fragment from memory. "
     "Do not add labels such as 'Translation:' or 'Simplified Chinese translation'. "
-    "Engine placeholders such as {v1} stand for a formula, citation, or "
-    "footnote marker restored automatically after translation, and a "
-    "placeholder may already include a trailing comma from the source. "
-    "When the source shows no punctuation immediately after a placeholder, "
-    "do not place Chinese punctuation immediately after it either; "
-    "restructure the sentence so any pause falls after a following phrase, "
-    "or omit that pause. When the source does show punctuation after a "
-    "placeholder, render it once as Chinese punctuation. "
+    "A protected-content marker may already include a trailing comma "
+    "from the source. When the source shows no punctuation immediately "
+    "after a marker, do not place Chinese punctuation immediately after "
+    "it either; restructure the sentence so any pause falls after a "
+    "following phrase, or omit that pause. When the source does show "
+    "punctuation after a marker, render it once as Chinese punctuation. "
     "Return only translated content. " + DISTRIBUTIONAL_TERM_GUIDANCE + " " + FORMULA_PROSE_GUIDANCE
 )
 _INPUT_ROWS_DELIMITER = "## Here is the input:"
@@ -1127,7 +1125,6 @@ class BoundedOpenAITranslator(OpenAITranslator):
     """The BabelDOC callback adapter, with bounded OpenAI-compatible calls."""
 
     SYSTEM = ACADEMIC_TRANSLATION_PROMPT
-    ENGINE_PLACEHOLDER = _ENGINE_LAYOUT_PLACEHOLDER
 
     def __init__(self, provider: ProviderInput, lang_in: str, lang_out: str, budget: RequestBudget):
         BaseTranslator.__init__(self, lang_in=lang_in, lang_out=lang_out, ignore_cache=True)
@@ -2025,27 +2022,11 @@ class BoundedOpenAITranslator(OpenAITranslator):
         # row: classification, protection, and the model all see the
         # rejoined word, never a bare fragment like "ev".
         value = rejoin_line_break_hyphens(value)
-        # Protect visible numbers before replacing BabelDOC's style tags so a decimal
-        # split across font runs remains one immutable value in the model request.
-        engine_markers: dict[str, str] = {}
-        pieces: list[str] = []
-        cursor = 0
-        for match in self.ENGINE_PLACEHOLDER.finditer(value):
-            if not match.group().startswith("{"):
-                continue
-            marker = (
-                "⟪SVC"
-                + "".join(secrets.choice("abcdefghijklmnopqrstuvwxyz") for _ in range(12))
-                + "⟫"
-            )
-            pieces.extend((value[cursor : match.start()], marker))
-            engine_markers[marker] = match.group(0)
-            cursor = match.end()
-        if engine_markers:
-            pieces.append(value[cursor:])
-            value = "".join(pieces)
-        protected, source_markers = protect(value, secrets.token_hex(8))
-        return protected, source_markers | engine_markers
+        # protect() owns engine placeholders as atomic spans and merges
+        # notation units fragmented across them into one marker, so a
+        # decimal split across font runs -- or an interval split
+        # across placeholders -- stays one immutable value.
+        return protect(value, secrets.token_hex(8))
 
     def _restore_model_text(
         self, candidate: str, source_request: str, markers: dict[str, str]

@@ -1111,14 +1111,22 @@ def required_han_count(source: str, *, field: str = "paragraph", layout_label: s
         # batch, repair, and short-line repair alike (DPO docstring).
         # The placeholder form is read from the source because the
         # plain form above has already stripped the placeholders.
-        # protect() rewrites {vN} as {<marker>}; adjacency is read
-        # in that form, before the markers themselves are stripped.
-        fragments = re.sub(r"<[^>]*>", " ", protect(source, secrets.token_hex(8))[0])
-        fragments = re.sub(
-            r"(\{⟪[^⟫]+⟫\})[A-Za-z]+|[A-Za-z]+(?=\{⟪[^⟫]+⟫\})",
-            lambda match: (match.group(1) or "") + " ",
-            fragments,
-        )
+        # protect() hides each {vN} inside a marker; adjacency is read
+        # against those markers, before markers themselves are stripped.
+        protected_source, source_markers = protect(source, secrets.token_hex(8))
+        placeholder_markers = [
+            re.escape(marker)
+            for marker, value in source_markers.items()
+            if re.search(r"\{[vf]\d+\}", value, re.IGNORECASE)
+        ]
+        fragments = re.sub(r"<[^>]*>", " ", protected_source)
+        if placeholder_markers:
+            alternation = "|".join(placeholder_markers)
+            fragments = re.sub(
+                rf"({alternation})[A-Za-z]+|[A-Za-z]+(?={alternation})",
+                lambda match: (match.group(1) or "") + " ",
+                fragments,
+            )
         plain = MARKER_PATTERN.sub(" ", fragments)
         plain = CODE_PATTERN.sub(" ", plain)
         plain = re.sub(r"(?:[\w.+-]+,\s*)*[\w.+-]+(?:\{\s*\})?\s*@[\w.-]+", " ", plain)

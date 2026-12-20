@@ -34,7 +34,7 @@ RESIDUAL_ENGLISH_WORDS = frozenset(
     }
 )
 
-MARKER_PATTERN = re.compile(r"⟪SVC(?:[0-9a-f]+-\d{4}|[a-z]{12})⟫")
+MARKER_PATTERN = re.compile(r"⟪SVC[0-9a-z]+-\d{4}⟫")
 COMMON_HEADINGS = frozenset(
     {
         "abstract",

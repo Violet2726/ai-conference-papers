@@ -198,15 +198,15 @@ def test_author_name_mislabeled_as_title_has_retention_evidence():
     # ...or as an engine placeholder marker hiding the superscript
     # entirely (real96 Attention full run: the model's correct echo
     # of the name failed coverage as untranslated prose).
-    assert _retention_evidence("Llion Jones⟪SVCilufgmqpaqfz⟫", "title") == "marked_name"
+    assert _retention_evidence("Llion Jones⟪SVCabcdef000001-0000⟫", "title") == "marked_name"
     # A styled heading carrying the same marker shape stays required
     # prose: heading words disqualify the name reading.
-    assert not _retention_evidence("Related Work⟪SVCilufgmqpaqfz⟫", "title")
-    assert not _retention_evidence("Model Architecture⟪SVCilufgmqpaqfz⟫", "title")
+    assert not _retention_evidence("Related Work⟪SVCabcdef000002-0000⟫", "title")
+    assert not _retention_evidence("Model Architecture⟪SVCabcdef000003-0000⟫", "title")
     # Evidence outranks the title label in the requirement decision
     # too: an author name mislabelled "title" is not required prose,
     # while a heading carrying the same marker shape still is.
-    assert not _should_translate("Llion Jones⟪SVCilufgmqpaqfz⟫", "title")
+    assert not _should_translate("Llion Jones⟪SVCabcdef000004-0000⟫", "title")
     assert not _should_translate("Llion Jones∗", "title")
     # The affiliation superscript flattened into the text is the same
     # marker in another serialization: an anonymized submission's
@@ -223,7 +223,7 @@ def test_author_name_mislabeled_as_title_has_retention_evidence():
     assert _should_translate("7 Related Work 39", "title")
     assert _should_translate("3 Model Architecture", "title")
     assert _should_translate("Related Work1", "title")
-    assert _should_translate("Related Work⟪SVCilufgmqpaqfz⟫", "title")
+    assert _should_translate("Related Work⟪SVCabcdef000005-0000⟫", "title")
     assert _should_translate("Attention Is All You Need", "title")
     # Author blocks combine name, affiliation, and email in one row.
     assert _retention_evidence("Google Research llion@google.com", "plain text")
@@ -262,18 +262,18 @@ def test_author_name_mislabeled_as_title_has_retention_evidence():
     # letters arrive hidden in stacked markers, splitting the
     # affiliation words into single-letter fragments.
     gan_row = (
-        "Ian J. Goodfellow, Jean Pouget-Abadie⟪SVCwaqwhicwrxnf⟫, "
+        "Ian J. Goodfellow, Jean Pouget-Abadie⟪SVCabcdef000006-0000⟫, "
         "Mehdi Mirza, Bing Xu, David Warde-Farley, "
-        "Sherjil Ozair⟪SVCbjrpcxbyoras⟫, Aaron Courville, "
-        "Yoshua Bengio⟪SVCylixwhhkljej⟫⟪SVCd3ffde8e66d715c1-0000⟫"
-        "D⟪SVCd3ffde8e66d715c1-0001⟫⟪SVCnaxwuopxvwyv⟫"
+        "Sherjil Ozair⟪SVCabcdef000007-0000⟫, Aaron Courville, "
+        "Yoshua Bengio⟪SVCabcdef000008-0000⟫⟪SVCd3ffde8e66d715c1-0000⟫"
+        "D⟪SVCd3ffde8e66d715c1-0001⟫⟪SVCabcdef000009-0000⟫"
         "⟪SVCd3ffde8e66d715c1-0002⟫epartement d’informatique et de "
-        "recherche op⟪SVCd3ffde8e66d715c1-0003⟫⟪SVCnetcrdbnqhxw⟫"
+        "recherche op⟪SVCd3ffde8e66d715c1-0003⟫⟪SVCabcdef000010-0000⟫"
         "⟪SVCd3ffde8e66d715c1-0004⟫erationnelle "
-        "Universit⟪SVCd3ffde8e66d715c1-0005⟫⟪SVCoaydbwrspwbe⟫"
+        "Universit⟪SVCd3ffde8e66d715c1-0005⟫⟪SVCabcdef000011-0000⟫"
         "⟪SVCd3ffde8e66d715c1-0006⟫e de Montr⟪SVCd3ffde8e66d715c1-0007⟫"
-        "⟪SVCbjcavkaestkm⟫⟪SVCd3ffde8e66d715c1-0008⟫eal "
-        "Montr⟪SVCd3ffde8e66d715c1-0009⟫⟪SVCzarsdgoxctdn⟫"
+        "⟪SVCabcdef000012-0000⟫⟪SVCd3ffde8e66d715c1-0008⟫eal "
+        "Montr⟪SVCd3ffde8e66d715c1-0009⟫⟪SVCabcdef000013-0000⟫"
         "⟪SVCd3ffde8e66d715c1-0010⟫eal, ⟪SVCd3ffde8e66d715c1-0011⟫ "
         "⟪SVCd3ffde8e66d715c1-0012⟫ ⟪SVCd3ffde8e66d715c1-0013⟫7"
         "⟪SVCd3ffde8e66d715c1-0014⟫"
@@ -626,12 +626,12 @@ def test_multi_affiliation_footnote_with_markers_has_retention_evidence():
     # and the whole task failed coverage. The same marker on prose or
     # a heading stays accountable.
     footnote = (
-        "⟪SVCfzfbxxvpujky⟫School of Computer Science, Carnegie Mellon University, "
-        "Pittsburgh, ⟪SVC324b05be571799a2-0000⟫ ⟪SVCdrzmmtvlxgof⟫School of "
+        "⟪SVCabcdef000014-0000⟫School of Computer Science, Carnegie Mellon University, "
+        "Pittsburgh, ⟪SVC324b05be571799a2-0000⟫ ⟪SVCabcdef000015-0000⟫School of "
         "Environment and Society, Institute of Science Tokyo, Tokyo, Japan "
-        "⟪SVCcvrxtxtwjogk⟫Japan Society for the Promo- tion of Science, Tokyo, "
-        "Japan. Correspondence to: Yuxuan Li⟪SVCgviuxcedsqmh⟫"
-        "⟪SVC324b05be571799a2-0001⟫⟪SVCzyfaupicedxp⟫."
+        "⟪SVCabcdef000016-0000⟫Japan Society for the Promo- tion of Science, Tokyo, "
+        "Japan. Correspondence to: Yuxuan Li⟪SVCabcdef000017-0000⟫"
+        "⟪SVC324b05be571799a2-0001⟫⟪SVCabcdef000018-0000⟫."
     )
     assert _retention_evidence(footnote, "abandon") == "affiliation"
     assert not _retention_evidence("Therefore, H{v1}H{v2}with probability one.", "plain text")
@@ -1260,7 +1260,7 @@ def test_formal_bibliography_entries_stay_verifiable_but_body_citations_translat
         "Learn. Res., ( ): – , January ."
     )
     inverted_marker_surname = (
-        "Wiesler, Simon, Richard, Alexander, Schl⟪SVCvnjqppocxbdn⟫uter, "
+        "Wiesler, Simon, Richard, Alexander, Schl⟪SVCabcdef000019-0000⟫uter, "
         "Ralf, and Ney, Hermann. Mean-normalized stochastic gradient "
         "for large-scale deep learning. In International Conference on "
         "Acoustics, Speech, and Signal Processing, pp. – , Florence, "
