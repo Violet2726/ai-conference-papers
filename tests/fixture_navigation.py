@@ -214,13 +214,14 @@ def check_type_scale(browser, url):
           probe.remove();
           return size;
         }""") == "13.2px"
-    # Reader: abstract is --reader-size (17px), heading is at the
-    # reader-h1 cap (4vw of 1280px = 51.2px > 2.65rem = 42.4px).
+    # Reader: abstract is --reader-size (17px). At 1280px the reader
+    # docks in the workbench inspector, whose heading is --title
+    # (19px) by design; the --reader-h1 clamp itself is asserted via
+    # the root tokens above and governs the modal reader.
     page.locator("#results .card").first.locator("[data-detail]").click()
     expect(page.locator(".full-abstract")).to_be_visible()
     assert px(".full-abstract") == "17px", px(".full-abstract")
-    assert abs(float(px(".reader-heading h2").removesuffix("px")) - 42.4) < 0.01, \
-        px(".reader-heading h2")
+    assert px(".reader-heading h2") == "19px", px(".reader-heading h2")
     page.keyboard.press("Escape")
     assert not page_errors, page_errors
     context.close()

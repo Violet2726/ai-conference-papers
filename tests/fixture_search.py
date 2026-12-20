@@ -1222,15 +1222,16 @@ def check_cross_tab_notes_and_translations(browser, url):
           JSON.stringify([paper.id, paper.title || '', paper.abstract || '']))))]
         .map((byte) => byte.toString(16).padStart(2, '0')).join('');
       localStorage.setItem('acp-translation-summaries-v1', JSON.stringify({
-        version: 1,
-        items: [{paper_id: paper.id, source_digest: digest, title: '译题',
+        generation: 1,
+        items: [{paper_id: paper.id, source_digest: digest,
+                 source_title: paper.title, title: '译题',
                  abstract: '译文摘要', created_at: new Date().toISOString()}],
       }));
     }""")
     card = first.locator(f"#results .card[data-id='{ids[0]}']")
     expect(card.locator(".translated-mark")).to_have_text("已译")
     second.evaluate(
-        "() => localStorage.setItem('acp-translation-summaries-v1', JSON.stringify({version: 1, items: []}))")
+        "() => localStorage.setItem('acp-translation-summaries-v1', JSON.stringify({generation: 2, items: []}))")
     expect(card.locator(".translated-mark")).to_have_count(0)
     context.close()
     print("PASS cross-tab notes adopt or conflict by choice, translations sync")
@@ -1391,7 +1392,11 @@ def check_acronym_expansion(browser, url):
     page.locator("#top-search").fill('"RAG"')
     page.locator("#top-search").press("Enter")
     page.wait_for_function("() => !batch && lastPage.q === '\"RAG\"' && lastPage.total === 0")
-    expect(page.locator("#result-expansion")).to_be_hidden()
+    # The note now discloses the quoted-phrase syntax instead; the
+    # synonym pair must not be disclosed for an exact-only query.
+    expect(page.locator("#result-expansion")).to_be_visible()
+    expect(page.locator("#result-expansion")).to_contain_text("引号内按完整短语匹配")
+    expect(page.locator("#result-expansion")).not_to_contain_text("RAG ↔")
     # The typed expansion discloses the same synonym pair.
     page.locator("#top-search").fill("retrieval augmented generation")
     page.locator("#top-search").press("Enter")

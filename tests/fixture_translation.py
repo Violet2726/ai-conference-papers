@@ -407,9 +407,13 @@ def check_translation_session_isolation(browser, url):
         other_tab.goto(url)
         other_tab.wait_for_function(
             "() => typeof window.manifest !== \"undefined\" && !window.manifestLoading")
-        other_tab.evaluate("""() => localStorage.setItem(
-          'acp-translation-summaries-v1', JSON.stringify({
-            version:2, clear_id:'fixture-clear', items:[]}))""")
+        cleared_generation = other_tab.evaluate("""() => {
+          const raw = localStorage.getItem('acp-translation-summaries-v1');
+          const generation = (JSON.parse(raw || '{}').generation || 0) + 1;
+          localStorage.setItem('acp-translation-summaries-v1',
+            JSON.stringify({generation, items: []}));
+          return generation;
+        }""")
         expect(page.locator("[data-summary-status]")).to_be_hidden()
         expect(page.locator("#paper-title-translation")).to_be_hidden()
         expect(page.locator("#reader-abstract-translation-text")).to_be_hidden()
@@ -420,7 +424,7 @@ def check_translation_session_isolation(browser, url):
           window.__summaryClearRejected = false;
           document.addEventListener("acp:translation-summary-state", (event) => {
             if (event.detail?.paperId === paperId &&
-                event.detail.message.includes("另一标签页清除")) {
+                event.detail.message.includes("摘要译文已清除")) {
               window.__summaryClearRejected = true;
             }
           });
@@ -428,10 +432,10 @@ def check_translation_session_isolation(browser, url):
         release_old_text.set()
         page.wait_for_function("() => window.__summaryClearRejected")
         expect(page.locator("#paper-title-translation")).to_be_hidden()
-        page.wait_for_function("""() => {
+        page.wait_for_function("""(generation) => {
           const cache = JSON.parse(localStorage.getItem('acp-translation-summaries-v1'));
-          return cache.clear_id === 'fixture-clear' && cache.items.length === 0;
-        }""")
+          return cache.generation === generation && cache.items.length === 0;
+        }""", arg=cleared_generation)
         open_paper(papers["icml-2025-paper-a"])
         expect(page.locator("#paper-title-translation")).to_be_hidden()
         expect(page.locator("#reader-abstract-translation-text")).to_be_hidden()
@@ -551,20 +555,23 @@ def check_translation_session_isolation(browser, url):
         )
         page.evaluate("""() => localStorage.setItem(
           'acp-translation-summaries-v1', JSON.stringify({
-            version:2, clear_id:'fixture-clear', items:[{
+            generation: 3, items:[{
               paper_id:'icml-2025-paper-b',
-              title_digest:'0000000000000000000000000000000000000000000000000000000000000000',
-              abstract_digest:'1111111111111111111111111111111111111111111111111111111111111111',
+              source_digest:'0000000000000000000000000000000000000000000000000000000000000000',
               source_title:'Paper B, old title', title:'旧标题译文', abstract:'旧摘要译文',
               created_at:'2026-01-01T00:00:00.000Z',
             }],
           }))""")
         page.reload()
         open_paper(papers["icml-2025-paper-b"])
+        expect(page.locator("#paper-title-translation")).to_be_hidden()
         page.keyboard.press("Escape")
         expect(page.locator("#modal")).to_be_hidden()
         page.locator("#settings-btn").click()
-        expect(page.locator("#translation-cache-status")).to_contain_text("待核验")
+        # The stale entry still counts as a stored record (its source
+        # version is verified on open, where it does not paint), and
+        # Settings can clear it.
+        expect(page.locator("#translation-cache-status")).to_contain_text("存有 1 篇摘要译文缓存")
         expect(page.locator("#settings-clear-translations")).to_be_enabled()
         page.locator("#settings-clear-translations").click()
         page.wait_for_function("""() => {
@@ -701,11 +708,11 @@ def check_translation_text_only_service(browser, url):
     context = fixture_context(browser, viewport={"width": 1280, "height": 900})
     route_fixture(context)
     context.route("http://127.0.0.1:8000/**", fulfill)
-    # Seed the summary cache at its 500-paper bound: saving one more
-    # translation must evict the oldest entry and say so, never silently
-    # drop a paid-for translation (the old bound was 80, unannounced).
-    seeded = {"version": 1, "items": [
+    # Seed 500 cached translations: saving one more must keep every
+    # paid-for entry — user content is never auto-evicted to make room.
+    seeded = {"generation": 0, "items": [
         {"paper_id": f"seed-{index}", "source_digest": "a" * 64,
+         "source_title": f"Seed {index}",
          "title": f"种子译文 {index}", "abstract": "种子摘要",
          "created_at": "2026-01-01T00:00:00.000Z"} for index in range(500)]}
     context.add_init_script(
@@ -749,10 +756,11 @@ def check_translation_text_only_service(browser, url):
     expect(page.locator("#paper-title-translation")).to_contain_text("译后标题")
     assert ("POST", "/v1/translations/text") in seen, seen
     expect(page.locator("[data-summary-status]")).to_be_visible()
-    expect(page.locator("[data-summary-status]")).to_contain_text("最早的 1 篇译文已被移除")
+    expect(page.locator("[data-summary-status]")).to_contain_text("译文已保存到本机")
+    expect(page.locator("[data-summary-status]")).not_to_contain_text("已被移除")
     cache_ids = page.evaluate(
         "() => JSON.parse(localStorage.getItem('acp-translation-summaries-v1')).items.map(i => i.paper_id)")
-    assert len(cache_ids) == 500 and "seed-499" not in cache_ids and "seed-0" in cache_ids, cache_ids[:3]
+    assert len(cache_ids) == 501 and "seed-499" in cache_ids and "seed-0" in cache_ids, cache_ids[:3]
 
     # The translation leads the abstract: Chinese by default, the switch
     # reaches the original and the complete bilingual blocks, and persists.
@@ -1095,10 +1103,9 @@ def check_bilingual_abstract_blocks(browser, url):
         'SHA-256', new TextEncoder().encode(JSON.stringify(value))))]
         .map((byte) => byte.toString(16).padStart(2, '0')).join('');
       const paper = lastPage.papers[0];
-      localStorage.setItem('acp-translation-summaries-v1', JSON.stringify({version: 2, items: [{
+      localStorage.setItem('acp-translation-summaries-v1', JSON.stringify({generation: 0, items: [{
         paper_id: paper.id,
-        title_digest: await digest([paper.id, 'title', paper.title]),
-        abstract_digest: await digest([paper.id, 'abstract', paper.abstract]),
+        source_digest: await digest([paper.id, paper.title, paper.abstract]),
         source_title: paper.title, title: '中文标题', abstract,
         created_at: new Date().toISOString(),
       }]}));
@@ -1132,18 +1139,31 @@ def check_bilingual_abstract_blocks(browser, url):
         path=str(Path(tempfile.gettempdir()) / "acp-reader-bilingual-fixture-after.png")
     )
     widths = [320, 375, 390, 640, 768, 1024, 1280, 1440, 1920]
+    seen_columns = set()
     for width in widths:
         page.set_viewport_size({"width": width, "height": 900})
         layout = page.evaluate("""() => ({
           pageWidth: document.documentElement.scrollWidth,
+          containerWidth: (() => {
+            const el = document.querySelector('.reader-content');
+            const style = getComputedStyle(el);
+            return el.clientWidth - parseFloat(style.paddingLeft)
+              - parseFloat(style.paddingRight);
+          })(),
           abstractColumns: getComputedStyle(document.querySelector('.bilingual-abstract'))
             .gridTemplateColumns.split(' ').length,
         })""")
-        expected_columns = 2 if width >= 929 else 1
+        # Columns follow the reader container (44rem container query),
+        # not the viewport: the docked inspector is 30rem wide at any
+        # wide viewport, so 对照 stacks there and splits only in the
+        # wide modal reader.
+        expected_columns = 2 if layout["containerWidth"] >= 44 * 16 else 1
+        seen_columns.add(layout["abstractColumns"])
         assert layout["pageWidth"] <= width, f"horizontal overflow at {width}px: {layout}"
         assert layout["abstractColumns"] == expected_columns, (
             f"unexpected bilingual layout at {width}px: {layout}"
         )
+    assert seen_columns == {1, 2}, seen_columns
     # 中文 alone still shows the whole translation block.
     page.locator("[name=abstract-lang][value=zh]").check()
     expect(page.locator("#reader-abstract-translation-text")).to_be_visible()

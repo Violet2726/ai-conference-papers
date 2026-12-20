@@ -462,24 +462,16 @@ def check_compare_abstract_collapsed(browser, url):
               };
               const cacheKey = 'acp-translation-summaries-v1';
               const cache = JSON.parse(localStorage.getItem(cacheKey) ||
-                '{"version":2,"clear_id":"","items":[]}');
+                '{"generation":0,"items":[]}');
               const entry = {
                 paper_id: paper.id,
-                title_digest: await digest(JSON.stringify([
-                  paper.id, 'title', paper.title || ''
-                ])),
-                abstract_digest: await digest(JSON.stringify([
-                  paper.id, 'abstract', paper.abstract || ''
+                source_digest: await digest(JSON.stringify([
+                  paper.id, paper.title || '', paper.abstract || ''
                 ])),
                 source_title: paper.title,
                 title, abstract,
                 created_at: new Date().toISOString(),
-                request_order: {
-                  started_at: Date.now(),
-                  request_id: `fixture-${paper.id}-${title}`
-                }
               };
-              cache.version = 2;
               cache.items = [
                 ...cache.items.filter((item) => item.paper_id !== paper.id),
                 entry
