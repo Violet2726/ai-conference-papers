@@ -1059,6 +1059,141 @@ def check_reader_position_saved(browser, url):
     context.close()
     print("PASS reader position saved")
 
+def check_reader_resize_mode(browser, url):
+    # The reader's form follows the current viewport, not the width at
+    # open time. Regression: opening in the wide three-pane workbench
+    # and narrowing left a non-modal dialog whose pane CSS had vanished
+    # (covering the results, then below them entirely); opening narrow
+    # and widening left a full-width modal over an inert page. Crossing
+    # the breakpoint in either direction converts the form, keeping
+    # the reading place, focus and close path; a modal above the
+    # reader defers conversion (and owns Esc) until it closes, while
+    # the comparison below it does not.
+    context = fixture_context(browser, viewport={"width": 1440, "height": 900})
+    route_fixture(context)
+    page = context.new_page()
+    page_errors = []
+    page.on("pageerror", lambda error: page_errors.append(str(error)))
+    page.goto(url)
+    page.locator("#start-load").click()
+    page.wait_for_function("() => !batch && loaded.has('neurips/2026')")
+    page.locator("#top-search").fill("debate")
+    page.locator("#top-search").press("Enter")
+    page.wait_for_function("() => successfulSearch && lastPage.total >= 2")
+
+    def reader_state():
+        return page.evaluate("""() => {
+          const dlg = document.querySelector('#modal');
+          const rect = dlg.getBoundingClientRect();
+          return { open: dlg.open, modal: dlg.matches(':modal'),
+            x: rect.x, y: rect.y, width: rect.width, height: rect.height,
+            scrollTop: dlg.scrollTop,
+            activeInReader: dlg.contains(document.activeElement),
+            activeId: document.activeElement?.id || '',
+            activeDetail: document.activeElement?.dataset?.detail || '',
+            bodyDialogOpen: document.body.classList.contains('dialog-open'),
+            settingsOpen: document.querySelector('#settings-dialog').open,
+            compareOpen: document.querySelector('#compare-modal').open };
+        }""")
+
+    def open_first():
+        page.locator("#results .card .paper-title a").first.focus()
+        page.keyboard.press("Enter")
+        page.wait_for_function("() => document.querySelector('#modal').open && document.querySelector('.full-abstract')")
+        page.wait_for_timeout(300)  # opening animation
+        return page.evaluate("() => readerId")
+
+    def close_reader():
+        page.keyboard.press("Escape")
+        page.wait_for_function("() => !document.querySelector('#modal').open && !location.hash.includes('#paper=')")
+
+    # Wide open docks as a pane; narrowing converts to a modal in the
+    # viewport, reading place and focus intact, Esc returns to the card.
+    first_id = open_first()
+    state = reader_state()
+    assert state["open"] and not state["modal"] and state["x"] >= 900, state
+    page.evaluate("() => { document.querySelector('#modal').scrollTop = 200; }")
+    page.wait_for_function("() => document.querySelector('#modal').scrollTop === 200")
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.wait_for_function("() => document.querySelector('#modal').matches(':modal')")
+    page.wait_for_timeout(300)  # entrance animation settles
+    state = reader_state()
+    assert state["x"] >= 0 and state["y"] >= 0 and state["x"] + state["width"] <= 390 \
+        and state["y"] + state["height"] <= 844, state
+    assert state["scrollTop"] == 200 and state["activeInReader"] and state["bodyDialogOpen"], state
+    close_reader()
+    page.wait_for_function(
+        "(id) => document.activeElement?.dataset?.detail === id", arg=first_id)
+
+    # Narrow open is modal; widening docks it and the results beside
+    # it are operable again (not inert under a leftover modal).
+    open_first()
+    assert reader_state()["modal"]
+    page.set_viewport_size({"width": 1440, "height": 900})
+    page.wait_for_function("() => document.querySelector('#modal').open && !document.querySelector('#modal').matches(':modal')")
+    state = reader_state()
+    assert state["x"] >= 900 and not state["bodyDialogOpen"], state
+    page.locator("#results .card .paper-title a").nth(1).click()
+    page.wait_for_function("(id) => readerId !== id", arg=first_id)
+    close_reader()
+
+    # Peek keeps focus in the stream while docked; narrowing makes the
+    # reader modal and moves focus to its title, Esc returns to the card.
+    peek_id = page.evaluate("() => document.querySelector('#results .card').dataset.id")
+    page.locator("#results .card .paper-title a").first.focus()
+    page.keyboard.press(" ")
+    page.wait_for_function("() => document.querySelector('#modal').open && document.querySelector('.full-abstract')")
+    page.wait_for_timeout(300)
+    state = reader_state()
+    assert not state["modal"] and state["activeDetail"] == peek_id, state
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.wait_for_function("() => document.querySelector('#modal').matches(':modal')")
+    state = reader_state()
+    assert state["activeId"] == "paper-title", state
+    close_reader()
+    page.wait_for_function(
+        "(id) => document.activeElement?.dataset?.detail === id", arg=peek_id)
+    page.set_viewport_size({"width": 1440, "height": 900})
+    page.wait_for_timeout(300)
+
+    # A modal above the reader owns Esc and defers conversion: shrink
+    # with settings open, Esc closes settings only, then the reader
+    # becomes modal; a second Esc closes the reader.
+    open_first()
+    page.locator("#settings-btn").click()
+    page.wait_for_function("() => document.querySelector('#settings-dialog').open")
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.wait_for_timeout(500)
+    state = reader_state()
+    assert state["settingsOpen"] and state["open"] and not state["modal"], state
+    page.keyboard.press("Escape")
+    page.wait_for_function("() => !document.querySelector('#settings-dialog').open && document.querySelector('#modal').matches(':modal')")
+    close_reader()
+    page.set_viewport_size({"width": 1440, "height": 900})
+    page.wait_for_timeout(300)
+
+    # The comparison sits below the reader: shrinking converts the
+    # reader to a modal above it, Esc closes the reader first and
+    # reveals the comparison, a second Esc closes the comparison.
+    page.locator("#results .card [data-compare]").nth(0).click()
+    page.locator("#results .card [data-compare]").nth(1).click()
+    page.locator("#compare-open-btn").click()
+    page.wait_for_function("() => document.querySelector('#compare-modal').open")
+    page.locator(".compare-paper-title").first.click()
+    page.wait_for_function("() => document.querySelector('#modal').open && document.querySelector('.full-abstract')")
+    page.wait_for_timeout(300)
+    state = reader_state()
+    assert state["compareOpen"] and not state["modal"], state
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.wait_for_function("() => document.querySelector('#modal').matches(':modal')")
+    close_reader()
+    assert reader_state()["compareOpen"]
+    page.keyboard.press("Escape")
+    page.wait_for_function("() => !document.querySelector('#compare-modal').open")
+    assert not page_errors, page_errors
+    context.close()
+    print("PASS reader resize mode")
+
 def check_mobile_compare_and_shortcuts(browser, url):
     context = fixture_context(browser, viewport={"width":390,"height":844}, has_touch=True)
     route_fixture(context)

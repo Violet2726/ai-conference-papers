@@ -55,6 +55,11 @@ export function announce(message, kind = "", action = null) {
   toastTimer = setTimeout(() => { toast.textContent = ""; toast.className = "toast"; }, action ? 10000 : 3800);
 }
 
+function syncDialogOpenClass() {
+  document.body.classList.toggle("dialog-open",
+    $$("dialog").some((dialog) => dialog.open && dialog.matches(":modal")));
+}
+
 export function openDialog(dialog, origin = document.activeElement, resolveOrigin = null, { pane = false } = {}) {
   // Re-anchoring an already-open dialog (the reader pane beside the
   // results) updates where focus returns; only showing is skipped.
@@ -65,10 +70,52 @@ export function openDialog(dialog, origin = document.activeElement, resolveOrigi
   // A pane dialog stays in the layout: results remain visible and
   // keyboard-operable beside it, and the page keeps scrolling.
   if (pane) dialog.show();
-  else {
-    dialog.showModal();
-    document.body.classList.add("dialog-open");
+  else dialog.showModal();
+  syncDialogOpenClass();
+}
+
+// Dialogs stack in open order (dialogOrigins insertion order; every
+// dialog opens through openDialog). A modal dialog opened after this
+// one sits above it; one opened before (comparison under the reader)
+// stays below.
+export function hasModalAbove(dialog) {
+  const stack = [...dialogOrigins.keys()];
+  return stack.slice(stack.indexOf(dialog) + 1)
+    .some((above) => above.open && above.matches(":modal"));
+}
+
+// A dialog's modality is fixed when it is shown, but the reader's form
+// follows the current viewport: docked pane on wide screens, modal
+// below. Crossing the breakpoint while it is open therefore re-shows
+// it in the other mode. The close/reopen pair is synchronous, so the
+// queued close event lands after the dialog is open again and the
+// close handlers' already-open guard keeps the session (origin, note
+// draft, history) intact; only scroll and focus need carrying over.
+// Returns false when a modal dialog opened after this one sits above
+// it: re-showing would leapfrog that dialog (and re-showing the one
+// above instead would fire its close handlers), so the caller defers
+// until it closes. A modal opened before this one (comparison under
+// the reader) stays below, as it was when the reader opened.
+export function setDialogPane(dialog, pane) {
+  if (!dialog.open || dialog.matches(":modal") === !pane) return true;
+  if (hasModalAbove(dialog)) return false;
+  const scrollTop = dialog.scrollTop;
+  const focus = document.activeElement;
+  const focusInDialog = dialog.contains(focus);
+  const selection = focusInDialog && typeof focus.selectionStart === "number"
+    ? [focus.selectionStart, focus.selectionEnd] : null;
+  dialog.close();
+  if (pane) dialog.show();
+  else dialog.showModal();
+  syncDialogOpenClass();
+  if (focusInDialog && focus.isConnected) {
+    focus.focus({ preventScroll: true });
+    if (selection) {
+      try { focus.setSelectionRange(selection[0], selection[1]); } catch { /* not a text field after all */ }
+    }
   }
+  dialog.scrollTop = scrollTop;
+  return true;
 }
 
 // Return focus to the element that opened the dialog, unless focus has
@@ -129,7 +176,7 @@ export function installDialogControls(getView) {
       if (dialog.open) return;
       const origin = dialogOrigins.get(dialog);
       dialogOrigins.delete(dialog);
-      document.body.classList.toggle("dialog-open", [...dialogOrigins.keys()].some((d) => d.open && d.matches(":modal")));
+      syncDialogOpenClass();
       const toast = $("#toast");
       if (toast.parentElement === dialog) {
         toast.textContent = "";

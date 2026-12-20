@@ -1,6 +1,6 @@
 import { parsePaperId } from "../corpus.js";
 import { bibtex, cleanLatex, escapeHTML as esc, highlight, renderRichText, ris } from "../paper-format.js";
-import { $, $$, announce, enableLocalScroll, fmt, icon, makeButton, openDialog, plainClick, wide, restoreDialogFocus, scrollToView } from "./ui.js";
+import { $, $$, announce, enableLocalScroll, fmt, icon, makeButton, openDialog, plainClick, setDialogPane, wide, restoreDialogFocus, scrollToView } from "./ui.js";
 import { displayCategoryValue, externalLink, metadata, sourceLinks } from "./paper-sources.js";
 
 function readerSelectionOffsets(root) {
@@ -439,6 +439,38 @@ function paperHash() {
     return parsePaperId(raw)?.id || raw;
   } catch { return ""; }
 }
+// The reader's form follows the current viewport, not the width at
+// open time: widening past the breakpoint docks the modal as the
+// inspector pane, narrowing below it makes the pane modal again.
+// Without this the pane's CSS vanished on shrink while the dialog
+// stayed non-modal — an absolutely positioned sheet below the results
+// (or covering them, page still scrolling behind) — and a modal
+// opened narrow stayed modal, full-width and inert-backed, on wide
+// screens. When another modal sits above the reader (translation,
+// settings), conversion defers until it closes rather than jumping
+// over the dialog in use.
+let readerModeDeferred = false;
+function syncReaderMode() {
+  const dialog = $("#modal");
+  if (!dialog.open || readerId === null) { readerModeDeferred = false; return; }
+  const focusInReader = dialog.contains(document.activeElement);
+  if (!setDialogPane(dialog, wide.matches)) { readerModeDeferred = true; return; }
+  readerModeDeferred = false;
+  if (!wide.matches) {
+    // A peek keeps focus in the stream only while the pane is docked;
+    // as a modal the reader owns focus, starting at the title when
+    // focus was outside, as on a fresh open.
+    readerPeek = false;
+    if (!focusInReader)
+      ($("#paper-title") || $("#modal-close"))?.focus({ preventScroll: true });
+  }
+}
+wide.addEventListener("change", syncReaderMode);
+// Close does not bubble; capture sees every dialog close, including
+// the one that was deferring the reader's conversion.
+document.addEventListener("close", () => {
+  if (readerModeDeferred) syncReaderMode();
+}, true);
 function syncReaderFromHash() {
   const id = paperHash();
   // Traversal inside the open reader keeps its origin context.
@@ -493,6 +525,9 @@ function openReader(id, { from = readerFrom, seed = null, sync = true, origin, p
   const resolveOrigin = resultOriginId ? () => getView() === "search" ? $$("#results [data-detail]").find((link) => link.dataset.detail === resultOriginId) : null : null;
   openDialog(dialog, readerOrigin, resolveOrigin, { pane: wide.matches });
   applyReaderFocus();
+  // Already open in the other form (viewport crossed while a modal
+  // above deferred conversion): opening a paper re-syncs the form.
+  syncReaderMode();
   // renderReader restores the saved place once content is on screen.
   refreshReader();
 }

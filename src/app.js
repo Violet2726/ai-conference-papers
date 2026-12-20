@@ -12,7 +12,7 @@ import { createSearch, sortOptions, state } from "./app/search.js";
 import { createNavigation } from "./app/navigation.js";
 import { createFilters, filters, filterKeys } from "./app/filters.js";
 import { displayCategoryValue } from "./app/paper-sources.js";
-import { $, $$, announce, copyText, csvCell, dialogOrigins, download, enableLocalScroll, fmt, icon, installDialogControls, makeButton, narrow, openDialog, plainClick, scrollToView } from "./app/ui.js";
+import { $, $$, announce, copyText, csvCell, dialogOrigins, download, enableLocalScroll, fmt, hasModalAbove, icon, installDialogControls, makeButton, narrow, openDialog, plainClick, scrollToView } from "./app/ui.js";
 
 /* Static page composition root. Feature modules own their workflow state; the
    corpus worker owns loaded paper records. */
@@ -382,7 +382,9 @@ document.addEventListener("keydown", (event) => {
     }
     // A docked inspector is not modal, so Esc does not reach it
     // natively: close it here and let focus return to the source row.
-    if ($("#modal").open && !$("#modal").matches(":modal")) {
+    // A modal dialog above it (settings, translation) owns Esc first;
+    // the comparison below it does not.
+    if ($("#modal").open && !$("#modal").matches(":modal") && !hasModalAbove($("#modal"))) {
       event.preventDefault();
       $("#modal").close();
     }
