@@ -12,7 +12,13 @@ from scisvc.babeldoc_adapter import (
     _drop_absorbed_placeholder_punctuation,
     _translated_fixed_label,
 )
-from scisvc.content_classification import _retention_evidence, _should_translate, paragraph_input
+from scisvc.content_classification import (
+    FigureTextProvenance,
+    _retention_evidence,
+    _should_translate,
+    bibliography_row_key,
+    paragraph_input,
+)
 from scisvc.errors import ServiceError
 from scisvc.models import ProviderInput
 from scisvc.output_inspection import inspect_translation_tracking
@@ -2298,3 +2304,65 @@ def test_absorbed_comma_proof_survives_repeated_context_word():
         "LSUN samples [72] and Appendix D for more"
     )
     assert _drop_absorbed_placeholder_punctuation(source, translated, ambiguous) == translated
+
+
+def test_figure_rows_retain_while_caption_and_prose_translate(monkeypatch):
+    # Adam gen-1925: legend lines reached the model alone and came
+    # back in six inconsistent forms overprinting the figure,
+    # while the caption translated normally. Geometry-proven
+    # figure rows now retain whole in both routing paths; the
+    # caption, body prose, and a sentence-shaped figure annotation
+    # still reach the model.
+    legend = "Adam{v1}dropout"
+    caption = "Figure 1: Training cost on the full dataset."
+    body = "We evaluate the optimizer on the full training set."
+    annotation = "The red curve shows the training loss over the full run."
+    document_lines = ["Adam+dropout", caption, body, annotation]
+    keys = [bibliography_row_key(line) for line in document_lines]
+    provenance = FigureTextProvenance(keys, "\n".join(keys))
+    provenance.register_page(5, ["Adam+dropout", annotation])
+
+    sent = []
+
+    def completion(messages, *, json_mode=False):
+        rows = paragraph_input(messages[-1]["content"])[1]
+        sent.extend(row["input"] for row in rows)
+        return json.dumps(
+            [
+                {
+                    "id": row["id"],
+                    "output": "译文内容段落研究方法实验结果分析模型数据。"
+                    + " ".join(re.findall(r"⟪SVC[^⟫]+⟫", row["input"])),
+                }
+                for row in rows
+            ],
+            ensure_ascii=False,
+        )
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    translator.figure_rows = provenance
+    try:
+        prompt = (
+            "Role block.\n\n## Structure Rules\nKeep IDs.\n## Here is the input:\n\n"
+            + json.dumps(
+                [
+                    {"id": 0, "input": legend, "layout_label": "fallback_line"},
+                    {"id": 1, "input": caption, "layout_label": "figure_caption"},
+                    {"id": 2, "input": body, "layout_label": "plain text"},
+                    {"id": 3, "input": annotation, "layout_label": "fallback_line"},
+                ]
+            )
+        )
+        translated = json.loads(
+            translator.do_llm_translate(prompt, {"request_json_mode": True})
+        )
+        # The single-row fallback path retains the same row without
+        # a model call, so a batch retry cannot re-send it alone.
+        assert translator.do_translate(legend) == legend
+    finally:
+        translator.client.close()
+
+    assert translated[0] == {"id": 0, "output": legend}
+    assert all("译文内容段落" in row["output"] for row in translated[1:])
+    assert len(sent) == 3
+    assert not any("dropout" in row for row in sent)

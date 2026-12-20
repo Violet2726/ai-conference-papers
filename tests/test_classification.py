@@ -4,6 +4,7 @@ import pytest
 from scisvc.babeldoc_adapter import _document_labels
 from scisvc.content_classification import (
     BibliographyProvenance,
+    FigureTextProvenance,
     _is_bibliographic_reference,
     _is_proceedings_masthead,
     _preserve_source_content,
@@ -11,9 +12,11 @@ from scisvc.content_classification import (
     _should_translate,
     bibliography_line_regions,
     bibliography_region,
+    bibliography_row_key,
     bibliography_selection_state,
     bibliography_spans,
     classify_row,
+    figure_retention_applies,
     is_author_line,
     is_code_fragment,
     preserve_document_label,
@@ -1736,3 +1739,83 @@ def test_research_institute_author_row_is_preserved_as_affiliation():
         "CSIRO’s Data61 has introduced a new security framework.",
         "plain text",
     ).should_translate
+
+
+def _figure_provenance(document_lines, figure_pages):
+    keys = [bibliography_row_key(line) for line in document_lines]
+    provenance = FigureTextProvenance(keys, "\n".join(keys))
+    for page, lines in figure_pages.items():
+        provenance.register_page(page, lines)
+    return provenance
+
+
+def test_figure_provenance_proves_only_figure_only_occurrences():
+    # Adam gen-1925: legend lines occur only inside figures and
+    # retain whole; a word that also occurs as its own body line
+    # cannot prove which copy a callback row is and fails open.
+    document = [
+        "Adam+dropout",
+        "iterations over entire dataset",
+        "Adam",
+        "Adam",
+        "We evaluate the optimizer on the full training set.",
+    ]
+    provenance = _figure_provenance(
+        document, {5: ["Adam+dropout", "iterations over entire dataset", "Adam"]}
+    )
+
+    assert provenance.proves_figure_row("Adam{v1}dropout")
+    assert provenance.proves_figure_row("iterations over entire dataset")
+    assert not provenance.proves_figure_row("Adam")
+    assert not provenance.proves_figure_row(
+        "We evaluate the optimizer on the full training set."
+    )
+    assert provenance.registered_rows == 3
+    assert provenance.retained_lines_by_page() == {
+        5: ["Adam+dropout", "iterations over entire dataset", "Adam"]
+    }
+
+
+def test_figure_provenance_span_proof_across_protected_segments():
+    # Protection hides "MNIST" and "+" behind markers, so the row
+    # key cannot equal the source line; the visible segment is
+    # unique to the figure and proves the row the same way.
+    document = [
+        "MNIST Multilayer Neural Network + dropout",
+        "The network is trained on the full dataset for evaluation.",
+    ]
+    provenance = _figure_provenance(
+        document, {6: ["MNIST Multilayer Neural Network + dropout"]}
+    )
+
+    assert provenance.proves_figure_row(
+        "{v1} Multilayer Neural Network {v2}dropout"
+    )
+    # A segment that also occurs in body text vetoes the proof.
+    quoting = _figure_provenance(
+        document + ["Multilayer Neural Network dropout results follow."],
+        {6: ["MNIST Multilayer Neural Network + dropout"]},
+    )
+    assert not quoting.proves_figure_row(
+        "{v1} Multilayer Neural Network {v2}dropout"
+    )
+
+
+def test_figure_retention_sentence_bound_and_caption_label():
+    # Sentence-shaped prose inside a figure box (annotation, or
+    # body text a misdetected box swallowed) still translates, and
+    # captions are prose wherever they sit.
+    annotation = "The red curve shows the training loss over the full run."
+    caption = "Figure 1: Training cost on the full dataset."
+    document = [annotation, caption, "training cost"]
+    provenance = _figure_provenance(document, {5: [annotation, "training cost"]})
+
+    assert not provenance.proves_figure_row(annotation)
+    assert figure_retention_applies("training cost", "fallback_line", provenance)
+    assert not figure_retention_applies(caption, "figure_caption", provenance)
+    assert not figure_retention_applies("training cost", "title", provenance)
+    # Nothing registered yet (layout has not reached the page):
+    # no proof, the row fails open to translation.
+    assert not figure_retention_applies(
+        "training cost", "fallback_line", FigureTextProvenance()
+    )

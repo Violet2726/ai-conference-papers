@@ -882,7 +882,8 @@ def test_capabilities_are_public_and_auth_is_required_for_private_operations(set
         assert capabilities.json()["translations"]["reasoning_effort_declaration"] is True
         assert capabilities.json()["limits"]["max_parallel_model_requests"] == 16
         assert (
-            "Text in figure images or image-only table cells may remain untranslated."
+            "Text inside figures may remain untranslated; figure captions "
+            "are translated. Image-only table cells may remain untranslated."
             in capabilities.json()["limitations"]
         )
         assert (

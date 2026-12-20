@@ -4,6 +4,7 @@ import pytest
 
 from scisvc.content_classification import (
     BibliographyProvenance,
+    FigureTextProvenance,
     _retention_evidence,
     bibliography_row_key,
     classify_row,
@@ -1864,3 +1865,90 @@ def test_acm_recommended_citation_requires_complete_block():
     assert _unchanged_english_run([citation], [title])[0] == 0
     assert _unchanged_english_run([citation + "\nMore prose"], [title])[0] > 0
     assert _unchanged_english_run([title, citation], [title])[0] > 0
+
+
+def test_figure_region_rows_pass_coverage_and_are_counted(tmp_path):
+    # Routing retains geometry-proven figure rows; the gate exempts
+    # them on the same detector evidence and counts them under
+    # figure_region, while the caption must still be translated.
+    # Without the registry the unchanged legend is untranslated
+    # prose and fails, so the exemption cannot come from the text
+    # shape classification alone.
+    legend = "iterations over entire dataset"
+    caption = "Figure 1: Training cost on the full dataset."
+    body = "We evaluate the optimizer on the full training set."
+    rows = [
+        {"id": 0, "input": legend, "layout_label": "fallback_line"},
+        {"id": 1, "input": caption, "layout_label": "figure_caption"},
+        {"id": 2, "input": body, "layout_label": "plain text"},
+    ]
+    prompt = "Role.\n## Here is the input:\n" + json.dumps(rows)
+
+    def paragraph(index, source, output):
+        return {
+            "pdf_unicode": source,
+            "input": source,
+            "output": output,
+            "multi_paragraph_id": 1,
+            "multi_paragraph_index": index,
+            "llm_translate_trackers": [{"input": prompt}],
+        }
+
+    record = {
+        "page": [
+            {
+                "paragraph": [
+                    paragraph(0, legend, legend),
+                    paragraph(1, caption, "图 1：完整数据集上的训练成本。"),
+                    paragraph(2, body, "我们在完整训练集上评估该优化器。"),
+                ]
+            }
+        ]
+    }
+    keys = [bibliography_row_key(line) for line in (legend, caption, body)]
+    provenance = FigureTextProvenance(keys, "\n".join(keys))
+    provenance.register_page(5, [legend])
+
+    work_dir = tmp_path / "figure-region"
+    work_dir.mkdir()
+    (work_dir / "translate_tracking.json").write_text(
+        json.dumps(record), encoding="utf-8"
+    )
+    retained_texts = {}
+    metrics, _flags, error = inspect_translation_tracking(
+        work_dir,
+        required=True,
+        expected_pages=1,
+        retained_texts=retained_texts,
+        figure_provenance=provenance,
+    )
+    assert error is None, metrics
+    assert metrics["retained_source_rows"] == {"figure_region": 1}
+    assert retained_texts == {1: [(legend,)]}
+
+    _metrics, _flags, error = inspect_translation_tracking(
+        work_dir, required=True, expected_pages=1
+    )
+    assert error == "TRANSLATION_COVERAGE_FAILED"
+
+
+def test_retained_figure_label_block_is_not_unchanged_english():
+    # The retained-row exemption reaches short blocks: a four-word
+    # axis label retained by figure policy must not fail the final
+    # PDF check, and without the retained evidence it still does.
+    axis = "iterations over entire dataset"
+    body = "We evaluate the optimizer on the full training set."
+    translated_body = "我们在完整训练集上评估该优化器。"
+
+    words, _excerpt, _block, _offset = _unchanged_english_run(
+        [axis, body],
+        [axis, translated_body],
+        retained_texts=[(axis,)],
+    )
+    assert words == 0
+
+    words, _excerpt, _block, _offset = _unchanged_english_run(
+        [axis, body],
+        [axis, translated_body],
+    )
+    assert words == 4

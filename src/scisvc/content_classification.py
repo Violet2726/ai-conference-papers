@@ -32,7 +32,9 @@ reads the same rows without importing the engine adapter.
 import json
 import re
 import secrets
+import threading
 import unicodedata
+from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
 
@@ -265,6 +267,164 @@ def bibliography_row_key(text: str) -> str:
         character for character in normalized.casefold() if character.isalnum()
     )
 
+
+
+def is_sentence_shaped_row(text: str) -> bool:
+    """Prose-sentence shape: the safety bound on figure retention.
+
+    Figure interiors hold labels -- titles, legends, axis names --
+    not sentences. A long row carrying function words reads as
+    prose wherever it sits: an annotation paragraph inside a
+    figure, or body text a misdetected figure box swallowed.
+    Such rows translate even when geometry places them inside a
+    figure, so a detector error cannot silently retain a passage.
+    The bound only ever fails open to translation; attribution
+    itself comes from layout geometry, never from this shape.
+    """
+    words = re.findall(r"[A-Za-z]+", plain_text(text))
+    if len(words) < 8:
+        return False
+    function_words = sum(word.casefold() in FUNCTION_WORDS for word in words)
+    return function_words >= 2
+
+
+class FigureTextProvenance:
+    """Which callback rows layout geometry proves are figure text.
+
+    The layout detector finds figure boxes, but the engine extracts
+    horizontal figure-interior lines (titles, legends, axis labels)
+    as ownerless fallback rows while rotated axis labels and tick
+    numbers never become rows at all. Sending the extracted lines
+    to the model half-translates the figure: each legend line is
+    translated alone, inconsistently, and re-rendered at an
+    estimated size that overprints its neighbours, while the
+    unextracted axis stays English. Figure text therefore stays
+    in the source language whole -- the caption, which carries
+    the figure's meaning, translates as ordinary prose -- and
+    this registry is the attribution evidence for that policy.
+
+    The worker seeds it with the full document's line inventory
+    before translation; the layout model registers, per page, the
+    source lines whose centre falls inside a detected figure box
+    and inside no text box. Layout for a part completes before
+    that part's translation callbacks (verified against the
+    engine), and the seeded inventory covers pages layout has not
+    reached yet: a row is proven figure text only when every
+    occurrence of its text in the document is a registered
+    figure line. Content that also occurs outside a figure
+    cannot prove which copy a callback row is and fails open to
+    translation -- the same occurrence principle as bibliography
+    provenance, with detector geometry as the independent
+    evidence instead of a text-shape classification, so routing
+    and the coverage gate do not certify each other.
+    """
+
+    # Alphanumeric characters for the span proof: protection hides
+    # parts of a row behind markers ("MNIST" in a figure title), so
+    # the whole-row key cannot match the source line, but a visible
+    # segment long enough to be unique, occurring in the document
+    # exactly as often as inside figures, proves the same way.
+    _SPAN_MINIMUM = 16
+    # Shorter exact lines ("0", "(a)") are labels classification
+    # already retains; the registry only needs to prove rows that
+    # would otherwise be sent as prose.
+    _LINE_MINIMUM = 3
+
+    def __init__(
+        self,
+        document_line_keys: Sequence[str] = (),
+        document_text: str = "",
+    ) -> None:
+        self._document_line_counts = Counter(
+            key for key in document_line_keys if key
+        )
+        self._document_text = document_text
+        self._figure_line_counts: Counter[str] = Counter()
+        self._figure_text = ""
+        self._lines_by_page: dict[int, list[str]] = {}
+        self._lock = threading.Lock()
+
+    def __bool__(self) -> bool:
+        with self._lock:
+            return bool(self._figure_line_counts)
+
+    @property
+    def registered_rows(self) -> int:
+        with self._lock:
+            return sum(self._figure_line_counts.values())
+
+    def register_page(self, page_number: int, lines: Sequence[str]) -> None:
+        """Record one page's figure-interior source lines."""
+        with self._lock:
+            for line in lines:
+                key = bibliography_row_key(line)
+                if not key:
+                    continue
+                self._figure_line_counts[key] += 1
+                self._figure_text += key + "\n"
+                self._lines_by_page.setdefault(page_number, []).append(line)
+
+    def retained_lines_by_page(self) -> dict[int, list[str]]:
+        """Registered lines by zero-based source page.
+
+        Includes lines the engine never extracts (rotated axis
+        labels, ticks): the final-PDF unchanged-English check
+        exempts them on the same geometry evidence.
+        """
+        with self._lock:
+            return {page: list(lines) for page, lines in self._lines_by_page.items()}
+
+    def _proves_key(self, key: str) -> bool:
+        # Caller holds the lock.
+        figure_lines = self._figure_line_counts.get(key, 0)
+        if figure_lines and figure_lines == self._document_line_counts.get(key, 0):
+            return True
+        if len(key) < self._SPAN_MINIMUM:
+            return False
+        figure_occurrences = self._figure_text.count(key)
+        return bool(figure_occurrences) and figure_occurrences == (
+            self._document_text.count(key)
+        )
+
+    def proves_figure_row(self, source: str) -> bool:
+        if is_sentence_shaped_row(source):
+            return False
+        key = bibliography_row_key(source)
+        if len(key) < self._LINE_MINIMUM:
+            return False
+        with self._lock:
+            if self._proves_key(key):
+                return True
+            segments = MARKER_PATTERN.split(source)
+            segments = [
+                piece
+                for segment in segments
+                for piece in _ENGINE_PLACEHOLDER.split(segment)
+            ]
+            return any(
+                len(segment_key) >= self._SPAN_MINIMUM
+                and self._proves_key(segment_key)
+                for segment_key in (
+                    bibliography_row_key(segment) for segment in segments
+                )
+            )
+
+
+def figure_retention_applies(
+    source: str, layout_label: str, provenance: FigureTextProvenance | None
+) -> bool:
+    """The one figure-retention verdict routing and the gate share.
+
+    Captions and titles are prose wherever they sit and always
+    translate; only geometry-proven figure-interior rows retain.
+    """
+    return bool(
+        provenance
+        and layout_label not in TITLE_LABELS
+        and not layout_label.endswith("_caption")
+        and layout_label != KEYWORD_LIST_LABEL
+        and provenance.proves_figure_row(source)
+    )
 
 
 def keyword_row_key(text: str) -> str:

@@ -10,6 +10,7 @@ from scisvc.babeldoc_adapter import (
     _duplicated_literals,
     _render_dotted_leaders,
 )
+from scisvc.content_classification import FigureTextProvenance
 from scisvc.errors import ServiceError
 from scisvc.output_inspection import _unchanged_english_run
 from scisvc.protection import restore
@@ -2691,3 +2692,69 @@ def test_source_regions_that_would_clip_detector_prose_keep_detector_box():
     )
     assert len(text_boxes) == 1
     assert text_boxes[0].xyxy == [100.0, 100.0, 500.0, 200.0]
+
+
+def test_layout_registers_figure_interior_lines_only():
+    # The detector's figure box is the attribution evidence: lines
+    # centred inside it register, lines a text box claims (caption,
+    # body) do not even when the figure box overlaps them, and the
+    # rotated axis label the engine never extracts registers too.
+    class Box:
+        def __init__(self, xyxy, cls):
+            self.xyxy = list(xyxy)
+            self.cls = cls
+
+    class Result:
+        names = {0: "figure", 1: "figure_caption", 2: "plain text"}
+        boxes = [
+            Box([100.0, 100.0, 460.0, 270.0], 0),
+            Box([100.0, 285.0, 490.0, 307.0], 1),
+            Box([380.0, 240.0, 490.0, 300.0], 2),
+        ]
+
+    class Model:
+        stride = 32
+
+        def handle_document(self, pages, doc, config, save_debug):
+            page = type("Page", (), {"page_number": 5})()
+            yield page, Result()
+
+    def line(text, bbox):
+        return {"bbox": bbox, "spans": [{"text": text, "size": 6.0, "origin": (bbox[0], bbox[3])}]}
+
+    lines = [
+        line("Adam+dropout", (300.0, 130.0, 360.0, 137.0)),
+        line("training cost", (120.0, 170.0, 128.0, 230.0)),
+        line("Figure 1: Training cost.", (110.0, 290.0, 480.0, 300.0)),
+        line("Body text overlapping the figure box.", (390.0, 255.0, 485.0, 265.0)),
+        line("Outside every box.", (110.0, 400.0, 300.0, 412.0)),
+    ]
+
+    class DocumentPage:
+        cropbox = type("Rect", (), {"width": 612.0})()
+
+        def get_text(self, kind):
+            if kind == "blocks":
+                return [
+                    (
+                        item["bbox"][0],
+                        item["bbox"][1],
+                        item["bbox"][2],
+                        item["bbox"][3],
+                        item["spans"][0]["text"],
+                        index,
+                        0,
+                    )
+                    for index, item in enumerate(lines)
+                ]
+            if kind == "dict":
+                return {"blocks": [{"type": 0, "lines": lines}]}
+            return []
+
+    provenance = FigureTextProvenance()
+    model = TextBoxLayoutModel(Model(), figure_rows=provenance)
+    list(model.handle_document([], [DocumentPage()] * 6, None, False))
+
+    assert provenance.retained_lines_by_page() == {
+        5: ["Adam+dropout", "training cost"]
+    }

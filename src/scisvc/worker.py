@@ -21,11 +21,16 @@ from scisvc.babeldoc_adapter import (
     TrackingTranslationConfig,
     _bibliography_spans,
     _document_bibliography_rows,
+    _document_figure_rows,
     _document_keyword_rows,
     _document_labels,
     _document_punctuation_text,
 )
-from scisvc.content_classification import bibliography_selection_state
+from scisvc.content_classification import (
+    FigureTextProvenance,
+    bibliography_selection_state,
+    is_sentence_shaped_row,
+)
 from scisvc.errors import classify_engine_error
 from scisvc.models import ProviderInput, alignment_record_needs_review
 from scisvc.output_inspection import (
@@ -768,6 +773,7 @@ async def run(payload: dict) -> int:
     document_keyword_rows: set[str] = set()
     document_text = ""
     document_bibliography_rows = BibliographyProvenance(frozenset(), "", ())
+    figure_rows = FigureTextProvenance()
     bibliography_spans: list[tuple[int, int | None]] = []
     try:
         with pymupdf.open(source_path) as document:
@@ -794,6 +800,13 @@ async def run(payload: dict) -> int:
                 # per-row and same-batch classification, never to a
                 # failed task.
                 document_bibliography_rows = BibliographyProvenance(frozenset(), "", ())
+            try:
+                figure_rows = _document_figure_rows(document)
+            except Exception:
+                # Auxiliary attribution evidence: losing it falls
+                # back to per-row classification of figure lines,
+                # never to a failed task.
+                figure_rows = FigureTextProvenance()
             try:
                 bibliography_spans = _bibliography_spans(document)
             except Exception:
@@ -882,6 +895,11 @@ async def run(payload: dict) -> int:
         # the model on every real paper.
         translator.document_bibliography_rows = document_bibliography_rows
         translator.bibliography_only_selection = bibliography_only_selection
+        # Seeded here and filled by the layout model below: the
+        # same registry object reaches translator, layout, and the
+        # coverage gate, so all three judge figure attribution on
+        # one geometry evidence base.
+        translator.figure_rows = figure_rows
 
     import cv2
 
@@ -919,6 +937,9 @@ async def run(payload: dict) -> int:
             # that spent its budget and then failed coverage is
             # exactly where adherence evidence matters, and the
             # success-path metrics below never execute for it.
+            phase_metrics["figure_rows_registered"] = (
+                translator.figure_rows.registered_rows
+            )
             phase_metrics["glossary_status"] = translator.glossary_status
             phase_metrics["glossary_terms"] = translator.glossary_terms
             phase_metrics["glossary_adherence"] = translator.glossary_adherence()
@@ -938,7 +959,7 @@ async def run(payload: dict) -> int:
             input_file=source_path,
             lang_in=lang_in,
             lang_out=lang_out,
-            doc_layout_model=TextBoxLayoutModel(layout_model),
+            doc_layout_model=TextBoxLayoutModel(layout_model, figure_rows=figure_rows),
             pages=(
                 f"{payload['start_page']}-{payload['end_page']}"
                 if payload.get("start_page") is not None
@@ -1248,6 +1269,7 @@ async def run(payload: dict) -> int:
             retained_texts=tracking_retained_texts,
             bibliography_initial_inside=bibliography_initial_inside,
             bibliography_provenance=document_bibliography_rows,
+            figure_provenance=figure_rows,
         )
         phase_metrics["tracking_validation_seconds"] = round(
             time.perf_counter() - tracking_validation_started, 3
@@ -1263,6 +1285,20 @@ async def run(payload: dict) -> int:
                 ],
             }
             return failed(tracking_error, metrics=tracking_metrics)
+
+    # Figure lines the engine never extracts (rotated axis labels,
+    # ticks) cannot appear in the tracking record, so tracking
+    # inspection cannot exempt them; the layout registry's geometry
+    # evidence covers them here instead. Sentence-shaped lines stay
+    # under the unchanged-English gate, matching the routing bound.
+    if not parse_only and figure_rows:
+        first_source_page = source_page_indexes[0] if source_page_indexes else 0
+        for source_page_number, lines in figure_rows.retained_lines_by_page().items():
+            local_page = source_page_number - first_source_page + 1
+            if 1 <= local_page <= expected_output_pages:
+                tracking_retained_texts.setdefault(local_page, []).extend(
+                    (line,) for line in lines if not is_sentence_shaped_row(line)
+                )
 
     bilingual_original_coverage: list[float] = []
     bilingual_page_width_ratios: list[float] = []

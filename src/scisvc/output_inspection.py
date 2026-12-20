@@ -24,12 +24,14 @@ from scisvc.content_classification import (
     KEYWORD_LIST_LABEL,
     TITLE_LABELS,
     BibliographyProvenance,
+    FigureTextProvenance,
     _is_pseudocode_block,
     _is_section_heading,
     _retention_evidence,
     bibliography_region,
     bibliography_row_key,
     classify_row,
+    figure_retention_applies,
     is_acm_citation,
     is_bibliography_heading,
     is_section_heading_row,
@@ -259,6 +261,7 @@ def inspect_translation_tracking(
     bibliography_initial_inside: bool = False,
     keyword_rows: set[str] | None = None,
     bibliography_provenance: BibliographyProvenance | None = None,
+    figure_provenance: FigureTextProvenance | None = None,
 ) -> tuple[dict[str, object], list[str], str | None]:
     # ``retained_texts``, when given, collects the source text of
     # retained page rows by one-based output page. Cross-page groups
@@ -520,7 +523,25 @@ def inspect_translation_tracking(
                         # and the gate judge one evidence base instead
                         # of two serializations of it.
                         in_bibliography = True
-                    if in_bibliography and evidence is None:
+                    # Figure-interior retention rests on detector
+                    # geometry registered during layout, not on the
+                    # text shape classification routing also reads:
+                    # the gate exempts exactly the rows whose every
+                    # document occurrence is a figure line, and
+                    # counts them under their own evidence so the
+                    # retained volume stays auditable.
+                    in_figure = figure_retention_applies(
+                        source, label, figure_provenance
+                    ) or (
+                        isinstance(structured_source, str)
+                        and structured_source != source
+                        and figure_retention_applies(
+                            structured_source, label, figure_provenance
+                        )
+                    )
+                    if in_figure and not in_bibliography:
+                        evidence = "figure_region"
+                    elif in_bibliography and evidence is None:
                         evidence = "reference_region"
                     elif (
                         section == "page"
@@ -538,6 +559,7 @@ def inspect_translation_tracking(
                     english_retention_allowed = (
                         preserved_document_label
                         or in_bibliography
+                        or in_figure
                         or (evidence is not None and not classification.should_translate)
                     )
                     if (
@@ -563,6 +585,7 @@ def inspect_translation_tracking(
                         forced_title_fragment
                         or (
                             not in_bibliography
+                            and not in_figure
                             and (
                                 classification.should_translate
                                 or (
@@ -1516,6 +1539,21 @@ def _unchanged_english_run(
             )
         ):
             continue
+        # A block built only from retained rows (a figure axis
+        # label, legend lines merged into one block) is retained
+        # text, not untranslated prose: the retained-row exemption
+        # must reach the short/phrase block paths below, not only
+        # the long-window check, or a four-word axis label fails
+        # the whole paper for staying English by policy.
+        if retained_word_signatures and block_lines:
+            line_signatures = [
+                tuple(_english_words(line, retained=True)) for line in block_lines
+            ]
+            if any(line_signatures) and all(
+                not signature or signature in retained_word_signatures
+                for signature in line_signatures
+            ):
+                continue
         labels = _label_windows(block, minimum_words)
         words = _english_words(block)
         translatable = classify_row(block).should_translate

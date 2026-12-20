@@ -18,6 +18,7 @@ from scisvc.content_classification import (
     KEYWORD_LIST_LABEL,
     TITLE_LABELS,
     BibliographyProvenance,
+    FigureTextProvenance,
     _has_inline_annotation,
     _is_pseudocode_block,
     _is_pseudocode_instruction_line,
@@ -26,6 +27,7 @@ from scisvc.content_classification import (
     bibliography_row_key,
     bibliography_spans,
     classify_row,
+    figure_retention_applies,
     has_readable_prose,
     inline_annotation_parts,
     is_author_line,
@@ -1065,6 +1067,22 @@ def _document_bibliography_rows(document) -> BibliographyProvenance:
     )
 
 
+def _document_figure_rows(document) -> FigureTextProvenance:
+    """Seed figure provenance with the full document line inventory.
+
+    The layout model registers figure-interior lines as it reaches
+    each page; the seeded inventory is what lets a callback row
+    prove every occurrence of its text is inside a figure, even
+    for pages layout has not processed yet.
+    """
+    keys = [
+        bibliography_row_key(text)
+        for _page_number, text, _size in _document_text_lines(document)
+    ]
+    keys = [key for key in keys if key]
+    return FigureTextProvenance(keys, "\n".join(keys))
+
+
 def _document_keyword_rows(document) -> set[str]:
     rows: set[str] = set()
     for page in document:
@@ -1238,6 +1256,12 @@ class BoundedOpenAITranslator(OpenAITranslator):
         # Set before page translation begins; callbacks read this
         # immutable per-job snapshot instead of a concurrent heading flag.
         self.document_bibliography_rows = BibliographyProvenance(frozenset(), "", ())
+        # Figure-interior attribution, seeded by the worker with the
+        # document line inventory and filled by the layout model as
+        # it detects figure boxes. Rows it proves are retained in
+        # the source language whole (see FigureTextProvenance);
+        # captions carry the figure's meaning and translate.
+        self.figure_rows = FigureTextProvenance()
         # Fallback fragments retained as reference content by batch
         # adjacency (see do_llm_translate). BabelDOC retries
         # unchanged batch rows through the single-row callback,
@@ -1601,6 +1625,11 @@ class BoundedOpenAITranslator(OpenAITranslator):
         translated_annotation, _candidate = self._restore_model_text(candidate, protected, markers)
         return self._assemble_inline_annotation(source, translated_annotation, label)
 
+    def _is_figure_row(self, source: str, label: str) -> bool:
+        return figure_retention_applies(
+            source, label, getattr(self, "figure_rows", None)
+        )
+
     def do_translate(self, text, rate_limit_params=None):
         if text is None:
             return None
@@ -1613,6 +1642,8 @@ class BoundedOpenAITranslator(OpenAITranslator):
         if preserve_document_label(text, label, self.document_labels):
             return rejoin_line_break_hyphens(text)
         if self._is_document_bibliography_row(text, label):
+            return rejoin_line_break_hyphens(text)
+        if self._is_figure_row(text, label):
             return rejoin_line_break_hyphens(text)
         title_translation = self._title_fragment_cache.get(_title_fragment_cache_key(text))
         if title_translation is not None:
@@ -2592,6 +2623,9 @@ class BoundedOpenAITranslator(OpenAITranslator):
                 if self._is_document_bibliography_row(source, label):
                     preserved_rows.add(row_id)
                     continue
+                if self._is_figure_row(source, label):
+                    preserved_rows.add(row_id)
+                    continue
                 if preserve_document_label(source, label, self.document_labels):
                     preserved_rows.add(row_id)
                     continue
@@ -2800,6 +2834,8 @@ class BoundedOpenAITranslator(OpenAITranslator):
         if self._retained_by_bibliography_selection(label):
             return rejoin_line_break_hyphens(source)
         if self._is_document_bibliography_row(source, label):
+            return rejoin_line_break_hyphens(source)
+        if self._is_figure_row(source, label):
             return rejoin_line_break_hyphens(source)
         classification = classify_row(source, label)
         if classification.preserve:
@@ -3115,8 +3151,9 @@ class TextBoxLayoutModel:
                 clipped.append(bounds)
         return sorted(clipped)
 
-    def __init__(self, model):
+    def __init__(self, model, figure_rows: FigureTextProvenance | None = None):
         self._model = model
+        self._figure_rows = figure_rows
 
     @property
     def stride(self):
@@ -3546,6 +3583,59 @@ class TextBoxLayoutModel:
                         if matched_source_block:
                             box.xyxy[0] = min(page_width, max(0.0, left))
                             box.xyxy[2] = min(page_width, max(0.0, right))
+            if self._figure_rows is not None and source_page is not None:
+                # Attribute figure-interior text: source lines whose
+                # centre falls inside a detected figure box and
+                # inside no text box. The engine extracts the
+                # horizontal ones as ownerless fallback rows and
+                # never extracts the rotated ones; registering both
+                # gives routing, the coverage gate, and the final-PDF
+                # check one geometry evidence base. A line a text
+                # box claims (caption, title, body, table) is not
+                # figure text even when a figure box overlaps it.
+                figure_bounds = [
+                    tuple(float(value) for value in box.xyxy[:4])
+                    for box in result.boxes
+                    if result.names.get(int(box.cls), "") == "figure"
+                ]
+                if figure_bounds:
+                    text_bounds = [
+                        tuple(float(value) for value in box.xyxy[:4])
+                        for box in result.boxes
+                        if result.names.get(int(box.cls), "")
+                        in {"plain text", "title", "table"}
+                        or result.names.get(int(box.cls), "").endswith("_caption")
+                    ]
+
+                    def centre_inside(bbox, bounds) -> bool:
+                        centre_x = (float(bbox[0]) + float(bbox[2])) / 2
+                        centre_y = (float(bbox[1]) + float(bbox[3])) / 2
+                        return (
+                            bounds[0] <= centre_x <= bounds[2]
+                            and bounds[1] <= centre_y <= bounds[3]
+                        )
+
+                    figure_lines = []
+                    for block in source_page.get_text("dict")["blocks"]:
+                        if block.get("type") != 0:
+                            continue
+                        for line in block["lines"]:
+                            text = "".join(
+                                span["text"] for span in line["spans"]
+                            ).strip()
+                            if not text:
+                                continue
+                            bbox = line["bbox"]
+                            if any(
+                                centre_inside(bbox, bounds)
+                                for bounds in figure_bounds
+                            ) and not any(
+                                centre_inside(bbox, bounds)
+                                for bounds in text_bounds
+                            ):
+                                figure_lines.append(text)
+                    if figure_lines and isinstance(page_number, int):
+                        self._figure_rows.register_page(page_number, figure_lines)
             yield page, result
 
 
