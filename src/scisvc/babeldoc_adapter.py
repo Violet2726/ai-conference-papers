@@ -675,6 +675,11 @@ def _translated_fixed_label(text: str) -> str | None:
     translations = {
         "abstract": "摘要",
         "keywords": "关键词",
+        "references": "参考文献",
+        "bibliography": "参考文献",
+        "contents": "目录",
+        "acknowledgements": "致谢",
+        "acknowledgments": "致谢",
     }
     fixed = translations.get(normalize_text(plain))
     if fixed is None:

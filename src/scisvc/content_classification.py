@@ -594,6 +594,17 @@ def is_code_fragment(text: str) -> bool:
         return False
     if re.fullmatch(r"(?:end\s+(?:if|for|while)|else|break|continue)", plain, re.IGNORECASE):
         return True
+    # A pseudocode control line extracted on its own ("for each
+    # iteration do", SAC Algorithm 1 as a fallback line): the
+    # algorithm box is retained as pseudocode, and its control
+    # lines extracted separately are the same content. Prose does
+    # not end a fragment with the control "do"/"then".
+    if re.fullmatch(
+        r"(?:for|while)\b[^.!?]{0,80}\bdo|(?:else\s+)?if\b[^.!?]{0,80}\bthen",
+        plain,
+        re.IGNORECASE,
+    ):
+        return True
     if re.search(r"[!?。！？](?:\s|$)|\.(?:\s|$)", plain):
         return False
     if _CODE_SHAPE.match(plain):
@@ -1162,6 +1173,16 @@ def _is_author_name_fragment(plain: str) -> bool:
     and Accuracy,") has no initials and carries the conjunction, so
     it stays translatable prose.
     """
+    # Surname-initial author list cut before its title ("Schulman,
+    # J., Wolski, F., Dhariwal, P., Radford, A., and", SAC
+    # references as a plain-text row): the whole row is author
+    # segments, so it is retained like the reference it came from.
+    if re.fullmatch(
+        r"(?:[A-Z][A-Za-z'’-]+,\s*(?:[A-Z]\.\s*){1,3},\s*){2,}"
+        r"(?:and\s*)?(?:[A-Z][A-Za-z'’-]+,\s*(?:[A-Z]\.\s*){1,3},?\s*)?(?:and)?",
+        plain.strip(),
+    ):
+        return True
     if not plain.rstrip().endswith(","):
         return False
     segments = [segment.strip() for segment in plain.rstrip().rstrip(",").split(",")]
@@ -1207,7 +1228,9 @@ def _retention_evidence(text: str, layout_label: str = "") -> str | None:
         return None
     if is_code_fragment(text) or _is_pseudocode_block(text):
         return "code"
-    if layout_label == "fallback_line" and _is_author_name_fragment(plain_text(text)):
+    if layout_label not in TITLE_LABELS and not layout_label.endswith(
+        "_caption"
+    ) and _is_author_name_fragment(plain_text(text)):
         # A wrapped bibliography author list extracted as a fallback
         # line ("iyarov, aaronrmm, F. Milo, Daniel, D. King, ... ,",
         # DPO; the same shape in SAC's references): name segments

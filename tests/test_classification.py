@@ -420,6 +420,14 @@ def test_wrapped_author_list_fragment_is_retained():
         "temperature, pressure, volume, density, viscosity,",
     ):
         assert _retention_evidence(prose, "fallback_line") != "author_fragment"
+    # Surname-initial author list cut before its title, extracted as
+    # a plain-text row (SAC references): retained the same way.
+    surname_initial = "Schulman, J., Wolski, F., Dhariwal, P., Radford, A., and"
+    assert _retention_evidence(surname_initial, "plain text") == "author_fragment"
+    assert _preserve_source_content(surname_initial, "plain text")
+    # A pseudocode control line extracted on its own (SAC Algorithm 1).
+    assert is_code_fragment("for each iteration do")
+    assert _retention_evidence("for each iteration do", "fallback_line") == "code"
 
 
 def test_pseudocode_block_is_retained_not_reflowed():

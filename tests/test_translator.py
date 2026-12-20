@@ -1107,9 +1107,9 @@ def test_batch_bibliography_rows_are_retained_not_sent(monkeypatch):
         rows
     )
     sent = []
-    # "A Appendix" is a numbered structural heading: deterministic
-    # fixed label, never sent.
-    outputs = {0: "我们提出一种方法。", 1: "参考文献", 4: "我们报告进一步结果。"}
+    # "REFERENCES" and "A Appendix" are fixed-label headings:
+    # deterministic, never sent.
+    outputs = {0: "我们提出一种方法。", 4: "我们报告进一步结果。"}
 
     def completion(messages, *, json_mode=False):
         sent_rows = paragraph_input(messages[-1]["content"])[1]
@@ -1128,7 +1128,7 @@ def test_batch_bibliography_rows_are_retained_not_sent(monkeypatch):
         assert translator.do_translate(fragment) == fragment
     finally:
         translator.client.close()
-    assert sent == [[0, 1, 4]]
+    assert sent == [[0, 4]]
     assert [row["output"] for row in translated] == [
         "我们提出一种方法。",
         "参考文献",
@@ -1139,7 +1139,7 @@ def test_batch_bibliography_rows_are_retained_not_sent(monkeypatch):
 
 
 def test_batch_row_layout_label_survives_into_fallback(monkeypatch):
-    # Real GPT-3 contents page: the one-word title "Contents" was
+    # Real GPT-3 contents page: the one-word title "Introduction" was
     # echoed by the title translator, the batch failed, and BabelDOC
     # retried the row through the ordinary callback, which carries no
     # layout label. Without the label the word read as a retainable
@@ -1147,21 +1147,21 @@ def test_batch_row_layout_label_survives_into_fallback(monkeypatch):
     # which sees the title label, then failed the whole task. The
     # fallback must classify the row with its batch layout label.
     prompt = "Role block.\n\n## Structure Rules\nKeep IDs.\n## Here is the input:\n\n" + json.dumps(
-        [{"id": 0, "input": "Contents", "layout_label": "title"}]
+        [{"id": 0, "input": "Introduction", "layout_label": "title"}]
     )
     calls = []
 
     def completion(messages, *, json_mode=False):
         calls.append(messages[-1]["content"])
         if len(calls) == 1:
-            return json.dumps({"title": "Contents", "abstract": ""})
-        return "目录"
+            return json.dumps({"title": "Introduction", "abstract": ""})
+        return "引言"
 
     translator = _translator_with_completion(monkeypatch, completion)
     try:
         with pytest.raises(ServiceError):
             translator.do_llm_translate(prompt, {"request_json_mode": True})
-        assert translator.do_translate("Contents") == "目录"
+        assert translator.do_translate("Introduction") == "引言"
     finally:
         translator.client.close()
     assert len(calls) == 2
@@ -1253,6 +1253,7 @@ def test_one_failing_row_does_not_discard_the_batch(monkeypatch):
     [
         ("Abstract", "摘要"),
         ("Keywords", "关键词"),
+        ("References", "参考文献"),
         # Numbered structural headings carry one fixed label word and
         # numbering, no prose: the model returned "B.3. Theorem 1"
         # mostly unchanged and the coverage gate failed the whole
