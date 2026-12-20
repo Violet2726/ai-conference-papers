@@ -830,6 +830,104 @@ def test_image_only_page_without_ocr_words_keeps_detector_boxes_unchanged():
     ]
 
 
+def test_enumerated_rows_split_into_per_item_bands():
+    # Pseudocode steps merged into one plain-text box reflow as prose and
+    # overprint retained formula glyphs; consecutive enumerated rows with
+    # aligned left edges split into bands tiling the original box.
+    lines = [
+        (111.8, 101.1, 147.5, 110.2, "1: repeat"),
+        (111.8, 111.2, 118.8, 120.2, "2:"),
+        (127.7, 110.9, 171.1, 120.8, "x0 sample"),
+        (111.8, 121.1, 224.8, 130.1, "3: draw t uniformly"),
+        (111.8, 131.1, 233.5, 140.1, "4: update the parameters"),
+        (127.7, 141.1, 200.0, 150.0, "with the gradient"),
+    ]
+    bands = TextBoxLayoutModel._enumerated_row_bands([111.3, 100.6, 234.0, 150.5], lines)
+    assert bands is not None and len(bands) == 4
+    assert bands[0][1] == 100.6 and bands[-1][3] == 150.5
+    assert all(band[0] == 111.3 and band[2] == 234.0 for band in bands)
+    assert all(upper[3] == lower[1] for upper, lower in zip(bands, bands[1:], strict=False))
+    # The continuation row stays inside the last item's band.
+    assert bands[-1][1] < 141.1
+
+
+def test_enumerated_row_bands_reject_weak_evidence():
+    bounds = [100.0, 100.0, 400.0, 160.0]
+
+    def row(y, text, left=100.0):
+        return (left, y, left + 180.0, y + 10.0, text)
+
+    # Ordinary prose lines never split, even with numbers inside.
+    prose = [row(100, "The rate is 1:2 in 3 cases"), row(112, "and 4:5 in others"),
+             row(124, "as shown earlier."), row(136, "More prose follows here.")]
+    assert TextBoxLayoutModel._enumerated_row_bands(bounds, prose) is None
+    # Non-consecutive markers are not a row structure.
+    skipped = [row(100, "1: first"), row(112, "2: second"), row(124, "4: fourth")]
+    assert TextBoxLayoutModel._enumerated_row_bands(bounds, skipped) is None
+    # Fewer than three items stay merged.
+    pair = [row(100, "1: first"), row(112, "2: second")]
+    assert TextBoxLayoutModel._enumerated_row_bands(bounds, pair) is None
+    # Ragged left edges (nested or accidental numbering) stay merged.
+    ragged = [row(100, "1: first"), row(112, "2: second", left=130.0),
+              row(124, "3: third")]
+    assert TextBoxLayoutModel._enumerated_row_bands(bounds, ragged) is None
+    # Prose before the first marker means the box is not purely the list.
+    led = [row(100, "The steps are as follows."), row(112, "1: first"),
+           row(124, "2: second"), row(136, "3: third")]
+    assert TextBoxLayoutModel._enumerated_row_bands(bounds, led) is None
+
+
+def test_layout_model_splits_enumerated_text_box_on_real_page():
+    document = pymupdf.open()
+    source_page = document.new_page(width=612.0, height=792.0)
+    for index, text in enumerate(
+        ["1: repeat", "2: sample the input", "3: update the model", "4: until done"]
+    ):
+        source_page.insert_text((111.8, 110.0 + index * 10.0), text, fontsize=9)
+    source_page.insert_text((111.8, 200.0), "Ordinary prose stays one paragraph.", fontsize=10)
+
+    class Box:
+        def __init__(self, bounds, cls):
+            self.xyxy = list(bounds)
+            self.cls = cls
+
+    class Result:
+        names = {0: "plain text"}
+
+        def __init__(self):
+            self.boxes = [
+                Box([111.3, 100.6, 300.0, 142.0], 0),
+                Box([111.3, 190.0, 400.0, 205.0], 0),
+            ]
+
+    class Model:
+        stride = 32
+
+        def handle_document(self, pages, doc, config, save_debug):
+            yield type("Page", (), {"page_number": 0})(), Result()
+
+    class Document:
+        def __len__(self):
+            return 1
+
+        def __getitem__(self, index):
+            assert index == 0
+            return source_page
+
+    try:
+        _page, result = next(
+            TextBoxLayoutModel(Model()).handle_document([], Document(), None, False)
+        )
+    finally:
+        document.close()
+
+    assert len(result.boxes) == 5
+    bands = [box.xyxy for box in result.boxes[:4]]
+    assert bands[0][1] == 100.6 and bands[-1][3] == 142.0
+    assert all(upper[3] == lower[1] for upper, lower in zip(bands, bands[1:], strict=False))
+    assert result.boxes[4].xyxy == [111.3, 190.0, 400.0, 205.0]
+
+
 def test_source_prose_elsewhere_in_oversized_text_box_does_not_remove_formula():
     class Box:
         def __init__(self, xyxy, cls):

@@ -2835,6 +2835,87 @@ class TextBoxLayoutModel:
             if fragment[2] > fragment[0] and fragment[3] > fragment[1]
         ]
 
+    _ENUMERATED_ROW = re.compile(r"^\(?(\d{1,3})\s*[.):](?:\s|$)")
+
+    @classmethod
+    def _enumerated_row_bands(cls, bounds, lines):
+        """Split a text box holding enumerated rows into per-item bands.
+
+        Pseudocode steps, numbered list items, and similar line-structured
+        content reach the detector as one plain-text box; BabelDOC then
+        builds a single prose paragraph, reflows the translation across
+        the whole box, and glyphs that stayed outside the paragraph
+        (displayed formula fragments between steps) keep their source
+        geometry, so the two geometries overprint. The row structure is
+        recoverable from source line geometry: at least three visual rows
+        whose left edges align and whose leading enumeration markers form
+        a consecutive sequence. Bands tile the original box exactly --
+        each item keeps its own row height and no new area is claimed --
+        so BabelDOC builds one paragraph per item in place. Continuation
+        rows stay with the item above them. Anything weaker (fewer rows,
+        non-consecutive markers, ragged left edges, prose before the
+        first marker) leaves the box untouched.
+        """
+        x0, y0, x1, y1 = (float(value) for value in bounds)
+        inside = [
+            line
+            for line in lines
+            if x0 <= (line[0] + line[2]) / 2 <= x1
+            and y0 <= (line[1] + line[3]) / 2 <= y1
+            and line[4].strip()
+        ]
+        if len(inside) < 3:
+            return None
+        # Group source lines into visual rows: a step number and its
+        # formula sit on separate extraction lines at the same height.
+        rows: list[dict] = []
+        for line in sorted(inside, key=lambda item: ((item[1] + item[3]) / 2, item[0])):
+            placed = False
+            for row in rows:
+                overlap = min(row["bottom"], line[3]) - max(row["top"], line[1])
+                smaller = min(row["bottom"] - row["top"], line[3] - line[1])
+                if smaller > 0 and overlap / smaller >= 0.5:
+                    row["lines"].append(line)
+                    row["top"] = min(row["top"], line[1])
+                    row["bottom"] = max(row["bottom"], line[3])
+                    placed = True
+                    break
+            if not placed:
+                rows.append({"lines": [line], "top": line[1], "bottom": line[3]})
+        rows.sort(key=lambda row: row["top"])
+        markers = []
+        for index, row in enumerate(rows):
+            ordered = sorted(row["lines"], key=lambda item: item[0])
+            text = " ".join(item[4].strip() for item in ordered)
+            match = cls._ENUMERATED_ROW.match(text)
+            row["left"] = min(item[0] for item in ordered)
+            row["marker"] = int(match.group(1)) if match else None
+            if match:
+                markers.append(index)
+        if len(markers) < 3 or markers[0] != 0:
+            return None
+        numbers = [rows[index]["marker"] for index in markers]
+        if any(later != earlier + 1 for earlier, later in zip(numbers, numbers[1:], strict=False)):
+            return None
+        lefts = [rows[index]["left"] for index in markers]
+        if max(lefts) - min(lefts) > 3.0:
+            return None
+        bands = []
+        previous_bottom = y0
+        for position, index in enumerate(markers):
+            following = markers[position + 1] if position + 1 < len(markers) else len(rows)
+            group_bottom = max(row["bottom"] for row in rows[index:following])
+            top = y0 if position == 0 else (previous_bottom + rows[index]["top"]) / 2
+            if position + 1 < len(markers):
+                bottom = (group_bottom + rows[markers[position + 1]]["top"]) / 2
+            else:
+                bottom = y1
+            if bottom - top < 4.0:
+                return None
+            bands.append((x0, top, x1, bottom))
+            previous_bottom = group_bottom
+        return bands
+
     def __init__(self, model):
         self._model = model
 
@@ -3083,6 +3164,46 @@ class TextBoxLayoutModel:
                     for box in result.boxes
                     for replacement in box_replacements.get(id(box), [box])
                 ]
+            # Enumerated rows (pseudocode steps, numbered items) merged
+            # into one plain-text box lose their line structure and the
+            # reflowed translation overprints retained formula glyphs.
+            # Split such boxes into per-item bands; the block-text
+            # prefilter keeps line geometry off pages without them.
+            if source_page is not None and any(
+                result.names.get(int(box.cls), "") == "plain text" for box in result.boxes
+            ):
+                marker_lines = sum(
+                    1
+                    for block in source_blocks
+                    for line in str(block[4]).splitlines()
+                    if self._ENUMERATED_ROW.match(line.strip())
+                )
+                if marker_lines >= 3:
+                    source_lines = [
+                        (
+                            float(line["bbox"][0]),
+                            float(line["bbox"][1]),
+                            float(line["bbox"][2]),
+                            float(line["bbox"][3]),
+                            "".join(span["text"] for span in line["spans"]),
+                        )
+                        for block in source_page.get_text("dict")["blocks"]
+                        if block.get("type") == 0
+                        for line in block["lines"]
+                    ]
+                    split_boxes = []
+                    for box in result.boxes:
+                        bands = None
+                        if result.names.get(int(box.cls), "") == "plain text":
+                            bands = self._enumerated_row_bands(box.xyxy[:4], source_lines)
+                        if not bands:
+                            split_boxes.append(box)
+                            continue
+                        for band in bands:
+                            replacement = copy(box)
+                            replacement.xyxy = list(band)
+                            split_boxes.append(replacement)
+                    result.boxes = split_boxes
             for box in result.boxes:
                 label = result.names.get(int(box.cls), "")
                 is_caption_or_title = label == "title" or label.endswith("_caption")
