@@ -5,7 +5,11 @@ import pymupdf
 import pytest
 from scripts.test_support import LocalOpenAIModel
 
-from scisvc.babeldoc_adapter import BoundedOpenAITranslator, _document_labels
+from scisvc.babeldoc_adapter import (
+    BoundedOpenAITranslator,
+    _document_labels,
+    _translated_fixed_label,
+)
 from scisvc.content_classification import _retention_evidence, _should_translate, paragraph_input
 from scisvc.errors import ServiceError
 from scisvc.models import ProviderInput
@@ -1103,7 +1107,9 @@ def test_batch_bibliography_rows_are_retained_not_sent(monkeypatch):
         rows
     )
     sent = []
-    outputs = {0: "我们提出一种方法。", 1: "参考文献", 3: "A 附录", 4: "我们报告进一步结果。"}
+    # "A Appendix" is a numbered structural heading: deterministic
+    # fixed label, never sent.
+    outputs = {0: "我们提出一种方法。", 1: "参考文献", 4: "我们报告进一步结果。"}
 
     def completion(messages, *, json_mode=False):
         sent_rows = paragraph_input(messages[-1]["content"])[1]
@@ -1122,12 +1128,12 @@ def test_batch_bibliography_rows_are_retained_not_sent(monkeypatch):
         assert translator.do_translate(fragment) == fragment
     finally:
         translator.client.close()
-    assert sent == [[0, 1, 3, 4]]
+    assert sent == [[0, 1, 4]]
     assert [row["output"] for row in translated] == [
         "我们提出一种方法。",
         "参考文献",
         fragment,
-        "A 附录",
+        "A. 附录",
         "我们报告进一步结果。",
     ]
 
@@ -1247,6 +1253,17 @@ def test_one_failing_row_does_not_discard_the_batch(monkeypatch):
     [
         ("Abstract", "摘要"),
         ("Keywords", "关键词"),
+        # Numbered structural headings carry one fixed label word and
+        # numbering, no prose: the model returned "B.3. Theorem 1"
+        # mostly unchanged and the coverage gate failed the whole
+        # SAC paper at Save PDF.
+        ("B.3. Theorem 1", "B.3. 定理 1"),
+        ("Theorem 1", "定理 1"),
+        ("Lemma 2.1", "引理 2.1"),
+        ("Appendix B", "附录 B"),
+        ("Algorithm 1", "算法 1"),
+        ("Proof", "证明"),
+        ("A. Proof of Theorem 1", "A. 定理 1 的证明"),
     ],
 )
 def test_fixed_labels_are_translated_without_model_retry(
@@ -1276,6 +1293,14 @@ def test_fixed_labels_are_translated_without_model_retry(
 
     assert result == [{"id": 0, "output": translation}]
     assert calls == 0
+
+
+def test_structural_heading_with_title_prose_still_goes_to_the_model():
+    # Only the whole-row label+numbering form is deterministic; a
+    # heading carrying an actual title is prose to translate.
+    assert _translated_fixed_label("Definition 1 (Markov Decision Process)") is None
+    assert _translated_fixed_label("Theorem 1: Convergence of the Algorithm") is None
+    assert _translated_fixed_label("B.3. Proof of the Main Result") is None
 
 
 def test_document_labels_are_preserved_and_excluded_from_translation_coverage(

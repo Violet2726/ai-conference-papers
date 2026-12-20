@@ -630,12 +630,67 @@ def _fill_contents_entries(source: str, translated: str) -> str:
     return "".join(rebuilt)
 
 
+_STRUCTURAL_LABELS = {
+    "theorem": "定理",
+    "lemma": "引理",
+    "proposition": "命题",
+    "corollary": "推论",
+    "definition": "定义",
+    "proof": "证明",
+    "remark": "注记",
+    "example": "例",
+    "exercise": "习题",
+    "appendix": "附录",
+    "algorithm": "算法",
+    "figure": "图",
+    "table": "表",
+}
+_STRUCTURAL_HEADING = re.compile(
+    r"^(?:(?P<prefix>[A-Z](?:\.\d+)*|\d+(?:\.\d+)*)\.?\s+)?"
+    r"(?P<label>" + "|".join(_STRUCTURAL_LABELS) + r")"
+    r"(?:\s+(?P<number>[A-Z]|\d+(?:\.\d+)*[a-z]?))?\.?$",
+    re.IGNORECASE,
+)
+_PROOF_HEADING = re.compile(
+    r"^(?:(?P<prefix>[A-Z](?:\.\d+)*|\d+(?:\.\d+)*)\.?\s+)?"
+    r"proof\s+of\s+(?P<label>theorem|lemma|proposition|corollary)"
+    r"\s+(?P<number>\d+(?:\.\d+)*[a-z]?)\.?$",
+    re.IGNORECASE,
+)
+
+
 def _translated_fixed_label(text: str) -> str | None:
+    """Deterministic translation for headings with no prose to translate.
+
+    A numbered structural heading ("B.3. Theorem 1", SAC appendix)
+    carries one fixed label word and numbering; sending it to the
+    model made the whole paper depend on a 14-character row the
+    model returned mostly unchanged, and the coverage gate failed
+    the paper at Save PDF. The label translations are fixed
+    terminology, like Abstract/Keywords; anything with actual title
+    prose ("Definition 1 (Markov Decision Process)") does not match
+    the whole-row pattern and still goes to the model.
+    """
+    plain = plain_text(text)
     translations = {
         "abstract": "摘要",
         "keywords": "关键词",
     }
-    return translations.get(normalize_text(plain_text(text)))
+    fixed = translations.get(normalize_text(plain))
+    if fixed is not None:
+        return fixed
+    proof = _PROOF_HEADING.match(plain)
+    if proof:
+        prefix = f"{proof.group('prefix')}. " if proof.group("prefix") else ""
+        label = _STRUCTURAL_LABELS[proof.group("label").casefold()]
+        return f"{prefix}{label} {proof.group('number')} 的证明"
+    heading = _STRUCTURAL_HEADING.match(plain)
+    if not heading:
+        return None
+    prefix = f"{heading.group('prefix')}. " if heading.group("prefix") else ""
+    label = _STRUCTURAL_LABELS[heading.group("label").casefold()]
+    number = f" {heading.group('number')}" if heading.group("number") else ""
+    return f"{prefix}{label}{number}"
 
 
 def _document_labels(document) -> set[str]:
