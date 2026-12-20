@@ -48,7 +48,7 @@ from scisvc.models import ProviderInput
 from scisvc.paragraph_validation import validate_paragraph
 from scisvc.protection import MARKER_CONTRACT, protect, restore
 from scisvc.providers import ModelGateway, RequestBudget
-from scisvc.text_shape import DOTTED_LEADERS_PATTERN, MARKER_PATTERN
+from scisvc.text_shape import DOTTED_LEADERS_PATTERN, MARKER_PATTERN, PAIRED_TAG_PATTERN
 from scisvc.translation_quality import (
     DISTRIBUTIONAL_TERM_GUIDANCE,
     FORMULA_PROSE_GUIDANCE,
@@ -677,20 +677,44 @@ def _translated_fixed_label(text: str) -> str | None:
         "keywords": "关键词",
     }
     fixed = translations.get(normalize_text(plain))
-    if fixed is not None:
+    if fixed is None:
+        proof = _PROOF_HEADING.match(plain)
+        heading = _STRUCTURAL_HEADING.match(plain)
+        if proof:
+            prefix = f"{proof.group('prefix')}. " if proof.group("prefix") else ""
+            label = _STRUCTURAL_LABELS[proof.group("label").casefold()]
+            fixed = f"{prefix}{label} {proof.group('number')} 的证明"
+        elif heading:
+            prefix = f"{heading.group('prefix')}. " if heading.group("prefix") else ""
+            label = _STRUCTURAL_LABELS[heading.group("label").casefold()]
+            number = f" {heading.group('number')}" if heading.group("number") else ""
+            fixed = f"{prefix}{label}{number}"
+        else:
+            return None
+    if not PAIRED_TAG_PATTERN.search(text):
         return fixed
-    proof = _PROOF_HEADING.match(plain)
-    if proof:
-        prefix = f"{proof.group('prefix')}. " if proof.group("prefix") else ""
-        label = _STRUCTURAL_LABELS[proof.group("label").casefold()]
-        return f"{prefix}{label} {proof.group('number')} 的证明"
-    heading = _STRUCTURAL_HEADING.match(plain)
-    if not heading:
-        return None
-    prefix = f"{heading.group('prefix')}. " if heading.group("prefix") else ""
-    label = _STRUCTURAL_LABELS[heading.group("label").casefold()]
-    number = f" {heading.group('number')}" if heading.group("number") else ""
-    return f"{prefix}{label}{number}"
+    # The row's paired rich-text tags are layout apparatus the
+    # coverage gate requires back verbatim: returning the bare
+    # translation for "<style>B.1. Lemma 1</style>" failed SAC at
+    # Save PDF with PROTECTED_CONTENT_MISMATCH. Keep the tag
+    # skeleton and engine placeholders, place the translation at
+    # the first text segment, drop the remaining source text.
+    pieces: list[str] = []
+    placed = False
+    cursor = 0
+    apparatus = re.compile(
+        PAIRED_TAG_PATTERN.pattern + r"|\{[vf]\d+\}", re.IGNORECASE
+    )
+    for match in apparatus.finditer(text):
+        segment = text[cursor : match.start()]
+        if segment.strip() and not placed:
+            pieces.append(fixed)
+            placed = True
+        pieces.append(match.group(0))
+        cursor = match.end()
+    if not placed:
+        pieces.append(fixed)
+    return "".join(pieces)
 
 
 def _document_labels(document) -> set[str]:

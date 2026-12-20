@@ -1291,7 +1291,10 @@ def test_fixed_labels_are_translated_without_model_retry(
     finally:
         translator.client.close()
 
-    assert result == [{"id": 0, "output": translation}]
+    # The paired style tags are layout apparatus and come back
+    # verbatim around the fixed translation; dropping them failed
+    # the coverage gate with PROTECTED_CONTENT_MISMATCH (SAC B.1).
+    assert result == [{"id": 0, "output": f"<style id='1'>{translation}</style>"}]
     assert calls == 0
 
 
