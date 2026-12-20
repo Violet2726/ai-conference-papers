@@ -1930,6 +1930,30 @@ class BoundedOpenAITranslator(OpenAITranslator):
 
     def _collect_term_chunk(self, source_text: str) -> None:
         source_text = self._restore_input_spaces(source_text)
+        # A paragraph's single ownership decides every model-bound
+        # set, not only the translation batch: a paragraph document
+        # structure proves is bibliography is preserved whole, so
+        # it must not re-enter through the glossary prompt either.
+        # The glossary instruction already tells the model to
+        # exclude reference-list entries; sending the whole region
+        # only spends prompt budget and invites author names in as
+        # terms. Term chunks group several paragraphs -- a body
+        # chunk can end with the References heading and its first
+        # entry, a reference chunk can carry a page of entries --
+        # so ownership is applied per paragraph inside the chunk,
+        # with the same provenance proof routing uses, and the two
+        # model-bound sets cannot drift apart.
+        if self.document_bibliography_rows:
+            kept = [
+                paragraph
+                for paragraph in re.split(r"\n\s*\n", source_text)
+                if not self.document_bibliography_rows.proves_reference_row(
+                    paragraph
+                )
+            ]
+            source_text = "\n\n".join(kept).strip()
+            if not source_text:
+                return
         digest = hashlib.sha256(source_text.encode("utf-8")).hexdigest()
         with self._glossary_lock:
             if digest not in self._term_chunk_hashes and self._glossary is None:

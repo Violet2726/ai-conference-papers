@@ -19,6 +19,7 @@ from scisvc.babeldoc_adapter import (
     translation_cache_binding,
 )
 from scisvc.content_classification import (
+    BibliographyProvenance,
     DocumentVocabulary,
     FigureTextProvenance,
     _retention_evidence,
@@ -2429,6 +2430,55 @@ def test_term_chunks_cost_no_model_request_and_build_one_glossary(monkeypatch):
         # A second request reuses the built glossary.
         translator._glossary_instruction("AdamW again.")
         assert len(calls) == 1
+    finally:
+        translator.client.close()
+
+
+def test_bibliography_chunks_never_enter_glossary_prompt(monkeypatch):
+    # Preserve ownership is decided once: a chunk document
+    # structure proves is bibliography is retained whole in
+    # translation, so it must not re-enter a model prompt through
+    # term extraction -- including a merged chunk carrying many
+    # entries at once. Body chunks still build the glossary.
+    calls = []
+
+    def completion(messages, **kwargs):
+        calls.append(messages)
+        return json.dumps(
+            [{"src": "Bayesian neural networks", "tgt": "贝叶斯神经网络"}],
+            ensure_ascii=False,
+        )
+
+    reference = (
+        "[2] Dzmitry Bahdanau, Kyunghyun Cho, and Yoshua Bengio. "
+        "Neural machine translation by jointly learning to align and "
+        "translate. CoRR, abs/1409.0473, 2014."
+    )
+    translator = _translator_with_completion(monkeypatch, completion)
+    try:
+        translator.document_bibliography_rows = BibliographyProvenance(
+            frozenset(),
+            bibliography_row_key(reference)
+            + bibliography_row_key(reference.replace("[2]", "[3]")),
+            (bibliography_row_key("Bayesian neural networks estimate uncertainty."),),
+        )
+        for text in (
+            # A body chunk ending in the first reference entry and
+            # a chunk carrying several entries at once: ownership
+            # is per paragraph, so only the body paragraph stays.
+            "Bayesian neural networks estimate uncertainty.\n\n" + reference,
+            reference + "\n\n" + reference.replace("[2]", "[3]"),
+        ):
+            response = translator.do_llm_translate(
+                _term_chunk_prompt(text), {"request_json_mode": True}
+            )
+            assert response == "[]"
+        translator._glossary_instruction("Bayesian neural networks are evaluated.")
+        assert len(calls) == 1
+        prompt = calls[0][1]["content"]
+        assert "Bayesian neural networks estimate uncertainty." in prompt
+        assert "Bahdanau" not in prompt
+        assert translator.glossary_status == "complete"
     finally:
         translator.client.close()
 
