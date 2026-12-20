@@ -803,7 +803,19 @@ def inline_annotation_parts(text: str) -> tuple[str, str, str, str] | None:
     ):
         return None
     prefix_plain = plain_text(prefix)
-    if not re.search(r"[←=<>≤≥∈∑∏∫±×÷+*/^_]|:=|\{[vf]\d+\}", prefix):
+    # Each evidence reads the surface that carries it. Operators are
+    # content, so they are judged on the plain surface: scanning the
+    # raw prefix let the ``id=`` of a style tag pose as an assignment
+    # and misclassify any styled prose row ending in a parenthetical
+    # (a table caption) as formula plus annotation, demanding the
+    # translation keep the English prefix byte-identical. Formula
+    # placeholders are apparatus plain_text erases, so they are judged
+    # on the tag-stripped surface, where no tag attribute can pose as
+    # one either.
+    if not (
+        re.search(r"[←=<>≤≥∈∑∏∫±×÷+*/^_]", prefix_plain)
+        or _ENGINE_PLACEHOLDER.search(re.sub(r"<[^>]*>", " ", prefix))
+    ):
         return None
     annotation_plain = plain_text(annotation)
     if re.search(r"\b(?:19|20)\d{2}\b|et al", annotation_plain):

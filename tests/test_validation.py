@@ -1210,6 +1210,49 @@ def test_parenthetical_annotation_is_translated_without_changing_expression():
         )
 
 
+def test_styled_caption_parenthetical_is_prose_not_inline_annotation():
+    # The ``id=`` inside a style tag is layout apparatus, not an
+    # assignment: a styled caption ending in a prose parenthetical
+    # (CLIP Table 4) translates whole, and no faithful rendering can
+    # keep an English "expression" prefix byte-identical. Operator
+    # evidence is judged on the plain surface; a styled true
+    # annotation and a placeholder-only prefix still isolate.
+    source = (
+        "<style id='1'>Table 4. </style>Percent accuracy on Race, Gender, andAge "
+        "classification of images in FairFace categories ‘Black,’ ‘Indian,’ "
+        "‘East Asian,’ ‘Southeast Asian,’ ‘Middle Eastern,’ and ‘Latino’ "
+        "(grouped to- gether as FairFace category ‘Non-White’)"
+    )
+    classification = classify_row(source, "table_footnote")
+    assert classification.should_translate
+    assert classification.evidence != "short_fragment"
+    validate_paragraph(
+        source,
+        "<style id='1'>表 4。</style>FairFace 类别‘Black’、‘Indian’、‘East Asian’、"
+        "‘Southeast Asian’、‘Middle Eastern’和‘Latino’中图像的种族、性别和年龄"
+        "分类准确率百分比（合并为 FairFace 类别‘Non-White’）",
+        layout_label="table_footnote",
+        required=True,
+    )
+    styled_annotation = "<style id='1'>m0 ←0</style> (Initialize 1st moment vector)"
+    assert classify_row(styled_annotation, "plain text").evidence == "short_fragment"
+    validate_paragraph(
+        styled_annotation,
+        "<style id='1'>m0 ←0</style> (初始化第 1 阶矩向量)",
+        layout_label="plain text",
+        required=True,
+    )
+    with pytest.raises(ServiceError):
+        validate_paragraph(
+            styled_annotation,
+            "<style id='1'>m0 ←1</style> (初始化第 1 阶矩向量)",
+            layout_label="plain text",
+            required=True,
+        )
+    placeholder_prefix = "α {v1} (learning rate schedule for training)"
+    assert classify_row(placeholder_prefix, "plain text").evidence == "short_fragment"
+
+
 def test_residual_checker_sees_prose_next_to_protected_numeric_text():
     assert _untranslated_english_fragments(
         "The corresponding 2D representations are fused.",
