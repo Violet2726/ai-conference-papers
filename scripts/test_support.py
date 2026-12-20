@@ -87,14 +87,14 @@ class LocalOpenAIModel:
         (
             "We study uncertainty in image classification and test a two-column layout. "
             "The method does not establish causality. The observed rate is ⟪M0⟫ at ⟪M1⟫ "
-            "⟪M2⟫. The objective is ⟪M3⟫ and the cited baseline is⟪M4⟫."
+            "⟪M2⟫. The objective is ⟪M3⟫ and the cited baseline is ⟪M4⟫."
         ): (
             "我们研究图像分类中的不确定性，并测试双栏排版。该方法并不能证明因果关系。"
             "观测到的速率为⟪M0⟫，对应时间为⟪M1⟫ ⟪M2⟫。目标函数为⟪M3⟫，"
             "所比较的基线方法见引文⟪M4⟫。"
         ),
         (
-            "Our experiments report ⟪M0⟫ ⟪M1⟫ per sample and ⟪M2⟫observations. "
+            "Our experiments report ⟪M0⟫ ⟪M1⟫ per sample and ⟪M2⟫ observations. "
             "The results include, e.g., calibration quality and uncertainty estimates. "
             "The conclusion remains uncertain and does not imply a causal effect. "
             "We compare the result with a calibrated neural network and dataset benchmark."
