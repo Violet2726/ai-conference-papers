@@ -4,6 +4,13 @@ import { $, $$, fmt, icon, makeButton, narrow, openDialog } from "./ui.js";
 
 export const filters = Object.freeze({ venue: "会议", year: "年份", presentation: "报告形式", track: "轨道", topic: "研究方向", author: "作者" });
 export const filterKeys = Object.freeze(Object.keys(filters));
+// Paper-attribute facets are multi-select (OR within a group, AND
+// across groups): one research topic is split across venue taxonomies.
+// Venue/year stay single — they are the loaded-range identity. Multi
+// values are arrays everywhere; a paper carries one value per group,
+// so an unselected option's count is what adding it contributes.
+export const multiFilterKeys = Object.freeze(["presentation", "track", "topic"]);
+export const emptyFilterValue = (key) => multiFilterKeys.includes(key) ? [] : "";
 
 export function createFilters({ state, catalog, queryField, getView, getSearch, corpus, updateCatalogView }) {
 document.querySelector("#filters-slot").append($("#filters-template").content.cloneNode(true));
@@ -18,8 +25,9 @@ for (const key of Object.keys(facetSets)) {
 }
 let staged = null, sidebarCollapsed = false, drawerVersion = 0, drawerTimer;
 let searchFacets = null, drawerFacets = null;
-const emptyFilters = () => Object.fromEntries([...filterKeys.map((key) => [key, ""]), ["unread", false], ["noted", false]]);
-const takeFilters = () => Object.fromEntries([...filterKeys, "unread", "noted"].map((key) => [key, state[key]]));
+const emptyFilters = () => Object.fromEntries([...filterKeys.map((key) => [key, emptyFilterValue(key)]), ["unread", false], ["noted", false]]);
+// Copy multi values so drawer staging cannot reach the applied search.
+const takeFilters = () => Object.fromEntries([...filterKeys, "unread", "noted"].map((key) => [key, Array.isArray(state[key]) ? [...state[key]] : state[key]]));
 const effectiveFilters = () => staged || state;
 // The option set describes the loaded scope; the numbers describe the
 // current query (corpus collect() counts each value against the query and
@@ -62,14 +70,16 @@ function syncFacetGroups(forceKey = null) {
   const freeze = $("#filter-dialog").open;
   for (const [key, prior] of Object.entries(facetSets)) {
   const box = $(`#facet-${key}`);
-  const selected = effectiveFilters()[key];
+  const selected = new Set([effectiveFilters()[key]].flat().filter(Boolean));
   const ordered = facetEntries(key);
   const counts = new Map(ordered);
-  if (selected && !counts.has(selected)) counts.set(selected, 0);
+  for (const value of selected) if (!counts.has(value)) counts.set(value, 0);
   const showingAll = box.dataset.all === "true";
   const limit = key === "venue" ? 7 : 8;
   const visible = showingAll ? ordered : ordered.slice(0, limit);
-  if (selected && !visible.some(([value]) => value === selected)) visible.push([selected, counts.get(selected)]);
+  for (const value of selected) {
+    if (!visible.some(([candidate]) => candidate === value)) visible.push([value, counts.get(value)]);
+  }
   // Counts and disabled state update in place; only structural changes rebuild targets.
   const signature = JSON.stringify([visible.map(([value]) => value), ordered.length > limit ? ordered.length : 0, showingAll, !visible.length && !!catalog.scopedCount()]);
   // While the drawer is open, targets stay still: counts update in
@@ -88,9 +98,9 @@ function syncFacetGroups(forceKey = null) {
       fragment.append(message);
     }
     for (const [value, count] of visible) {
-      const button = makeButton("", () => updateFilter(key, effectiveFilters()[key] === value ? "" : value), "facet-opt");
+      const button = makeButton("", () => toggleFacetValue(key, value), "facet-opt");
       button.dataset.facetValue = value;
-      button.disabled = count === 0 && selected !== value;
+      button.disabled = count === 0 && !selected.has(value);
       button.innerHTML = `<span>${esc(displayCategoryValue(value))}</span><span class="facet-count">${fmt(count)}</span>`;
       prior.set(value, button);
       fragment.append(button);
@@ -111,12 +121,12 @@ function syncFacetGroups(forceKey = null) {
     }
   }
   for (const [value, button] of prior) {
-    button.setAttribute("aria-pressed", String(selected === value));
+    button.setAttribute("aria-pressed", String(selected.has(value)));
     button.querySelector(".facet-count").textContent = fmt(counts.get(value) ?? 0);
     // A zero count means selecting this value under the current query
-    // yields nothing; the selected value itself stays enabled so it can
+    // yields nothing; a selected value itself stays enabled so it can
     // always be removed.
-    button.disabled = (counts.get(value) ?? 0) === 0 && selected !== value;
+    button.disabled = (counts.get(value) ?? 0) === 0 && !selected.has(value);
     if (button.disabled && document.activeElement === button) {
       box.previousElementSibling.focus({ preventScroll: true });
     }
@@ -153,6 +163,17 @@ function updateFilter(key, value) {
   syncFilterControls();
   if (staged) scheduleDrawerCount();
   else getSearch().requestSearch({ url: "push" });
+}
+// One toggle for facet buttons and result chips alike.
+function toggleFacetValue(key, value) {
+  if (!multiFilterKeys.includes(key)) {
+    updateFilter(key, effectiveFilters()[key] === value ? "" : value);
+    return;
+  }
+  const current = effectiveFilters()[key];
+  updateFilter(key, current.includes(value)
+    ? current.filter((candidate) => candidate !== value)
+    : [...current, value]);
 }
 function clearFilters() {
   Object.assign(effectiveFilters(), emptyFilters());
@@ -259,6 +280,7 @@ if (window.visualViewport) {
     toggleRail,
     syncFilterControls,
     updateFilter,
+    toggleFacetValue,
     clearFilters,
     placeFilters,
     scheduleDrawerCount,

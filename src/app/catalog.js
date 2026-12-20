@@ -3,7 +3,7 @@ import { ensureMathRenderer } from "../paper-format.js";
 import { $, $$, announce, fmt, formatBytes, icon, makeButton, narrow, openDialog } from "./ui.js";
 
 export function createCatalog({
-  state, filters, filterKeys, getView, setView, queryField,
+  state, filters, filterKeys, emptyFilterValue, getView, setView, queryField,
   getPendingRecent, setPendingRecent,
   getSuccessfulSearch, getLastPage, getStaleSearch, setStaleSearch,
   requestSearch, queryState, selectQuery, addRecent, syncUrl, stateUrl,
@@ -276,7 +276,7 @@ function activateRange(entry, start = false, browse = false) {
     // task into that browse action or express the same scope as venue/year
     // filters as well as an explicit range.
     state.q = "";
-    for (const key of filterKeys) state[key] = "";
+    for (const key of filterKeys) state[key] = emptyFilterValue(key);
     state.unread = false;
     state.noted = false;
     state.sort = "relevance";

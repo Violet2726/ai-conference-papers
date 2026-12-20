@@ -10,7 +10,10 @@ export function createNavigation({
   function stateUrl(nextView = view, scope = catalog.scope, hash = location.hash) {
     const params = new URLSearchParams();
     if (state.q) params.set("q", state.q);
-    for (const key of filterKeys) if (state[key]) params.set(key, state[key]);
+    // Multi-select groups repeat the parameter (topic=A&topic=B).
+    for (const key of filterKeys) {
+      for (const value of [state[key]].flat().filter(Boolean)) params.append(key, value);
+    }
     if (state.unread) params.set("unread", "1");
     if (state.noted) params.set("noted", "1");
     if (state.sort !== "relevance") params.set("sort", state.sort);

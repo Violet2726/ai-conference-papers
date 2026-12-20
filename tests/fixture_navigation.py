@@ -122,10 +122,10 @@ def check_matrix_scope_and_mobile_pagination(browser, url):
     page.locator("#matrix [data-key='icml/2025']").click()
     page.wait_for_function("() => !batch && sharedKeys?.size === 1 && sharedKeys.has('icml/2025') && lastPage.total === 1")
     matrix_state = page.evaluate("[state.q, state.author, state.venue, state.year, state.track, state.topic, state.presentation, state.unread, state.page, state.sort]")
-    assert matrix_state == ["", "", "", "", "", "", "", False, 1, "relevance"], matrix_state
+    assert matrix_state == ["", "", "", "", [], [], [], False, 1, "relevance"], matrix_state
     assert page.evaluate("new URL(location.href).searchParams.get('scope')") == "icml/2025"
     page.go_back()
-    page.wait_for_function("() => view === 'browse' && state.q === 'Recovery' && state.author === 'Müller' && state.track === 'Main' && state.page === 2 && lastPage.total === 25")
+    page.wait_for_function("() => view === 'browse' && state.q === 'Recovery' && state.author === 'Müller' && JSON.stringify(state.track) === '["Main"]' && state.page === 2 && lastPage.total === 25")
     params = parse_qs(urlparse(page.url).query)
     assert params["q"] == ["Recovery"] and params["author"] == ["Müller"] and params["track"] == ["Main"]
     assert params["page"] == ["2"] and params["scope"] == ["neurips/2026"]

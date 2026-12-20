@@ -28,7 +28,7 @@ check("section exists hidden before the start panel",
   /id="continue"[^>]*hidden/.test(html));
 check("pristine gate covers query, filters and page",
   search.includes("!state.q && state.page === 1") &&
-  search.includes("filterKeys.every((key) => !state[key])"));
+  search.includes("filterKeys.every((key) => ![state[key]].flat().filter(Boolean).length)"));
 for (const heading of ["最近查看", "阅读清单未读", "已保存的搜索", "最近搜索"]) {
   check(`group renders: ${heading}`, search.includes(`group("${heading}"`));
 }

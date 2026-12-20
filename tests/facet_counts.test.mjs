@@ -52,7 +52,7 @@ try {
   globalThis.fetch = realFetch;
 }
 
-const base = { q: "", venue: "", year: "", track: "", topic: "", presentation: "", author: "", sort: "relevance" };
+const base = { q: "", venue: "", year: "", track: [], topic: [], presentation: [], author: "", sort: "relevance" };
 const BOTH = ["neurips/2026", "icml/2025"];
 async function search(overrides = {}, keys = BOTH) {
   const result = await corpus("search", { filters: { ...base, ...overrides }, keys, page: 1, per: 20 });
@@ -80,7 +80,7 @@ await check("query narrows every group's counts", async () => {
 });
 
 await check("selected group keeps switch-to counts, other groups narrow", async () => {
-  const { total, facets } = await search({ q: "diffusion", presentation: "Poster" });
+  const { total, facets } = await search({ q: "diffusion", presentation: ["Poster"] });
   assert.equal(total, 3);
   // Oral still shows what switching to it would yield, not zero.
   assert.deepEqual(facets.presentation, { Poster: 3, Oral: 1 });
@@ -89,13 +89,29 @@ await check("selected group keeps switch-to counts, other groups narrow", async 
 });
 
 await check("a paper failing two groups contributes to no count", async () => {
-  const { total, facets } = await search({ q: "diffusion", presentation: "Poster", topic: "Agents" });
+  const { total, facets } = await search({ q: "diffusion", presentation: ["Poster"], topic: ["Agents"] });
   assert.equal(total, 1);
   // p2 (Oral + Generative) fails both selected groups: Oral must not appear.
   assert.deepEqual(facets.presentation, { Poster: 1 });
   // p1/p5 fail only the topic filter, so they still count toward topic.
   assert.deepEqual(facets.topic, { Agents: 1, Generative: 1, Theory: 1 });
   assert.deepEqual(facets.venue, { NeurIPS: 1 });
+});
+
+await check("multi-select values OR within a group and AND across groups", async () => {
+  // Diffusion papers: Generative p1/p2, Agents p4, Theory p5. Selecting
+  // two topics unions them; the count beside the unselected Theory is
+  // exactly what adding it would contribute, and Poster then ANDs.
+  const union = await search({ q: "diffusion", topic: ["Generative", "Agents"] });
+  assert.equal(union.total, 3);
+  assert.deepEqual(union.facets.topic, { Generative: 2, Agents: 1, Theory: 1 });
+  assert.deepEqual(union.facets.presentation, { Poster: 2, Oral: 1 });
+  const narrowed = await search({ q: "diffusion", topic: ["Generative", "Agents"], presentation: ["Poster", "Oral"] });
+  assert.equal(narrowed.total, 3);
+  const posterOnly = await search({ q: "diffusion", topic: ["Generative", "Agents"], presentation: ["Poster"] });
+  assert.equal(posterOnly.total, 2);
+  // Oral's count is what adding it back would contribute.
+  assert.deepEqual(posterOnly.facets.presentation, { Poster: 2, Oral: 1 });
 });
 
 await check("author filter applies to counts", async () => {
@@ -113,9 +129,9 @@ await check("counts stay inside the searched scope", async () => {
 });
 
 await check("count action returns the same facets as search", async () => {
-  const filters = { ...base, q: "diffusion", presentation: "Poster" };
+  const filters = { ...base, q: "diffusion", presentation: ["Poster"] };
   const counted = await corpus("count", { filters, keys: BOTH });
-  const searched = await search({ q: "diffusion", presentation: "Poster" });
+  const searched = await search({ q: "diffusion", presentation: ["Poster"] });
   assert.equal(counted.count, searched.total);
   assert.deepEqual(
     Object.fromEntries(Object.entries(counted.facets).map(([key, entries]) => [key, Object.fromEntries(entries)])),
@@ -136,4 +152,4 @@ await check("exact-ID query counts only the identified paper", async () => {
 });
 
 if (failed) { console.log(`${failed} failed`); process.exit(1); }
-console.log("9 passed");
+console.log("10 passed");

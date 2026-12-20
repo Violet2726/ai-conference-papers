@@ -10,7 +10,7 @@ import { createCatalog } from "./app/catalog.js";
 import { createCatalogView } from "./app/catalog-view.js";
 import { createSearch, sortOptions, state } from "./app/search.js";
 import { createNavigation } from "./app/navigation.js";
-import { createFilters, filters, filterKeys } from "./app/filters.js";
+import { createFilters, filters, filterKeys, multiFilterKeys, emptyFilterValue } from "./app/filters.js";
 import { displayCategoryValue } from "./app/paper-sources.js";
 import { $, $$, announce, copyText, csvCell, dialogOrigins, download, enableLocalScroll, fmt, hasModalAbove, icon, installDialogControls, makeButton, narrow, openDialog, plainClick, scrollToView } from "./app/ui.js";
 
@@ -131,6 +131,7 @@ catalog = createCatalog({
   state,
   filters,
   filterKeys,
+  emptyFilterValue,
   getView: () => navigation.view,
   setView: (...args) => navigation.setView(...args),
   queryField,
@@ -280,7 +281,11 @@ function initialState() {
   const params = new URLSearchParams(location.search);
   state.q = params.get("q") || "";
   search.pendingRecent = "";
-  for (const key of filterKeys) state[key] = params.get(key) || "";
+  for (const key of filterKeys) {
+    state[key] = multiFilterKeys.includes(key)
+      ? [...new Set(params.getAll(key).filter(Boolean))]
+      : params.get(key) || "";
+  }
   state.unread = params.get("unread") === "1";
   state.noted = params.get("noted") === "1";
   state.sort = sortOptions.includes(params.get("sort")) ? params.get("sort") : "relevance";
@@ -509,6 +514,7 @@ search = createSearch({
   corpus,
   filters,
   filterKeys,
+  multiFilterKeys,
   sortOptions,
   queryField,
   getView: () => navigation.view,
@@ -520,6 +526,7 @@ search = createSearch({
   takeFilters: filtersUI.takeFilters,
   syncFilterControls: filtersUI.syncFilterControls,
   updateFilter: filtersUI.updateFilter,
+  toggleFacetValue: filtersUI.toggleFacetValue,
   clearFilters: filtersUI.clearFilters,
   store: localStore,
   renderCard: (paper, query) => paperViews.paperCard(paper, query),

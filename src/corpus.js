@@ -557,10 +557,10 @@ export function createCorpus() {
   // One pass produces the result rows and the facet counts, so the numbers
   // beside the filters always describe the current query. A paper counts
   // toward group G when it matches the query, the author filter, and every
-  // other group's filter — each count is what selecting that value (or
-  // switching to it within its group) would actually yield. Scope-wide
-  // totals would be simpler, but beside a narrowed result list they read as
-  // promises the click cannot keep.
+  // other group's filter. Selections may hold several values (OR
+  // within, AND across); one value per paper per group makes each
+  // count exactly what adding/removing that value changes. Scope-wide
+  // totals would read as promises the click cannot keep.
   function collect(filters, keys) {
     const identity = exactIdentifier(filters.q, papers.values());
     const parts = identity ? [] : parseSearchQuery(filters.q);
@@ -596,7 +596,11 @@ export function createCorpus() {
       // counts, so the query match below never runs for it.
       let failed = null;
       for (const field of FACET_KEYS) {
-        if (!filters[field] || filters[field] === String(paper[field] ?? "")) continue;
+        const selected = filters[field];
+        const value = String(paper[field] ?? "");
+        if (!selected || (Array.isArray(selected)
+          ? !selected.length || selected.includes(value)
+          : selected === value)) continue;
         if (failed) { failed = undefined; break; }
         failed = field;
       }
@@ -720,7 +724,7 @@ export function createCorpus() {
     }
     if (offers.length) return { offers };
     if (!dead.length) {
-      const cleared = { ...filters, venue: "", year: "", presentation: "", track: "", topic: "", author: "", unread: false, noted: false };
+      const cleared = { ...filters, venue: "", year: "", presentation: [], track: [], topic: [], author: "", unread: false, noted: false };
       const count = collect(cleared, keys).rows.length;
       if (count > 0) return { offers: [], filtered: count };
     }
