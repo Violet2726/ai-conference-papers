@@ -1350,6 +1350,9 @@ def check_translation_task_recovery(browser, url):
     expect(page.locator("#translation-rights")).not_to_be_checked()
     status_text = page.locator("#translation-submit-status").inner_text()
     assert "重新选择 PDF" in status_text and "https://model.example.test/v1" in status_text, status_text
+    # The provider URL is the 模型服务地址 field; plain 服务地址 names the
+    # Services connection field, which stays connected across a retry.
+    assert "模型服务地址（当前：https://model.example.test/v1）" in status_text, status_text
     assert "未从原任务恢复" in status_text, status_text
     # Submitting without reselecting a file must not reuse the residual.
     page.locator("#provider-key").fill("fixture-key")

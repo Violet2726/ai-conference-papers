@@ -485,7 +485,7 @@ export function createTranslation({ store } = {}) {
       `已带入产物、页码与模型名；${upload ? (retainedReusable
         ? "原 PDF 仍保留在 Services，重新选择同一文件将直接复用、无需重传。"
         : "请重新选择 PDF。") : ""}` +
-      `服务地址（当前：${providerUrl || "未填写"}）、限额与 API Key 未从原任务恢复，请确认后重新勾选有权提交。`);
+      `模型服务地址（当前：${providerUrl || "未填写"}）、限额与 API Key 未从原任务恢复，请确认后重新勾选有权提交。`);
   }
 
   document.addEventListener("click", (event) => {
