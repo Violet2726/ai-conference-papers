@@ -125,9 +125,11 @@ def check_worker_main_thread_fallback(browser, url):
     page.locator("#top-search").fill("multi-agent debate")
     page.locator("#top-search").press("Enter")
     page.wait_for_function("() => !batch && successfulSearch?.filters.q === 'multi-agent debate' && lastPage.total === 3")
-    # Equal scores tie-break by title words: "multi agent …" (fixture0)
-    # before "multi methods …" (fixture1).
-    expected = ["neurips-2026-fixture5", "neurips-2026-fixture0", "neurips-2026-fixture1"]
+    # Same field-weight tier, refined within the tier: fixture0's title
+    # is the exact phrase "Multi-Agent Debate …", fixture5 carries the
+    # phrase inside a long title, fixture1 only scatters the terms.
+    # The in-page engine must reproduce the worker's order exactly.
+    expected = ["neurips-2026-fixture0", "neurips-2026-fixture5", "neurips-2026-fixture1"]
     assert page.locator("#results .card").evaluate_all("rows => rows.map(row => row.dataset.id)") == expected
     page.locator("#results [data-detail]").first.click()
     expect(page.locator("#paper-title")).to_contain_text("Multi-Agent Debate")
