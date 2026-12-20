@@ -140,6 +140,19 @@ def _restored_validation_source(
     return restored
 
 
+def _literal_style_tag_count(text: str) -> int:
+    """Engine style apparatus typeset as visible text.
+
+    Whitespace is squashed before counting because extraction may
+    space the tag's glyphs; the same squash applies to the source
+    page the count is compared against, so a paper that itself
+    prints the literal tag (an HTML/CSS listing) offsets its own
+    occurrences and only apparatus beyond the source's counts.
+    """
+    squashed = re.sub(r"\s+", "", unicodedata.normalize("NFKC", text)).casefold()
+    return squashed.count("<styleid=") + squashed.count("</style>")
+
+
 def _translation_source_key(value: str) -> str:
     return re.sub(r"\s+", " ", unicodedata.normalize("NFKC", value)).strip()
 
@@ -1030,6 +1043,38 @@ def inspect_translation_tracking(
                     },
                     ["translation_final_pdf_page_map_failed"],
                     "OUTPUT_COVERAGE_FAILED",
+                )
+            # Defence in depth against apparatus reaching the
+            # rendered page as literal markup (CLIP gen-0423
+            # printed "<style id='7'>2011</style>" on four pages
+            # when a continuation cut handed a style pair to a
+            # paragraph with no placeholders). The adapter strips
+            # foreign pairs at the cut; this gate catches any
+            # other path -- duplicate reuse, a future split -- that
+            # delivers one, instead of shipping visible markup.
+            leak_pages = []
+            leak_count = 0
+            for page_index, page_text in enumerate(pages):
+                source_count = (
+                    _literal_style_tag_count(source_pages[page_index])
+                    if source_pages is not None and page_index < len(source_pages)
+                    else 0
+                )
+                excess = _literal_style_tag_count(page_text) - source_count
+                if excess > 0:
+                    leak_pages.append(page_index + 1)
+                    leak_count += excess
+            if leak_pages:
+                return (
+                    {
+                        "tracked_pages": tracked_pages,
+                        "expected_pages": expected_pages,
+                        "final_pdf_kind": kind,
+                        "style_tag_leak_pages": leak_pages,
+                        "style_tag_leak_count": leak_count,
+                    },
+                    ["style_tag_leak"],
+                    "OUTPUT_INVALID",
                 )
             page_coverage = []
             for page_number in translatable_pages:

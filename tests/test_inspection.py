@@ -2623,3 +2623,72 @@ def test_tracking_validation_reads_restored_source_serialization(tmp_path):
     )
 
     assert error is None, metrics
+
+
+def _style_leak_record():
+    return {
+        "page": [
+            {
+                "paragraph": [
+                    {
+                        "pdf_unicode": (
+                            "The model improves accuracy on the benchmark in 2011."
+                        ),
+                        "input": "The model improves accuracy on the benchmark in 2011.",
+                        "output": "该模型在 2011 年提高了基准上的准确率。",
+                        "placeholders": [],
+                        "llm_translate_trackers": [],
+                    }
+                ]
+            }
+        ]
+    }
+
+
+def test_final_pdf_literal_style_tag_is_a_defect(tmp_path):
+    # Defence in depth: engine style apparatus typeset literally
+    # into the rendered PDF (CLIP gen-0423, four pages) must fail
+    # inspection even if some future path delivers it, instead of
+    # shipping as visible markup.
+    work_dir = tmp_path / "style-leak"
+    work_dir.mkdir()
+    (work_dir / "translate_tracking.json").write_text(
+        json.dumps(_style_leak_record()), encoding="utf-8"
+    )
+    metrics, _flags, error = inspect_translation_tracking(
+        work_dir,
+        required=True,
+        expected_pages=1,
+        final_translation_pages={
+            "monolingual": ["该模型在 2011 年提高了基准上的准确率。 <style id='7'>2011</style>"]
+        },
+        source_pages=["The model improves accuracy on the benchmark in 2011."],
+    )
+
+    assert error == "OUTPUT_INVALID"
+    assert metrics["style_tag_leak_pages"] == [1]
+
+
+def test_final_pdf_literal_style_tag_in_source_is_not_a_leak(tmp_path):
+    # A paper that itself prints the literal tag (an HTML/CSS code
+    # listing) keeps it legitimately: the gate counts output
+    # occurrences beyond the source page's own.
+    work_dir = tmp_path / "style-literal-source"
+    work_dir.mkdir()
+    (work_dir / "translate_tracking.json").write_text(
+        json.dumps(_style_leak_record()), encoding="utf-8"
+    )
+    _metrics, _flags, error = inspect_translation_tracking(
+        work_dir,
+        required=True,
+        expected_pages=1,
+        final_translation_pages={
+            "monolingual": ["该模型在 2011 年提高了基准上的准确率。 <style id='7'>2011</style>"]
+        },
+        source_pages=[
+            "Listing: <style id='7'>2011</style> The model improves "
+            "accuracy on the benchmark in 2011."
+        ],
+    )
+
+    assert error is None
