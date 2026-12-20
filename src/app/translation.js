@@ -60,6 +60,9 @@ export function createTranslation({ store } = {}) {
   const taskSection = $("#translation-tasks-section");
   const historyMoreButton = $("#translation-history-more");
   let activePaper = null;
+  // The task this session last submitted: its terminal state replaces
+  // the "submitted" status line, older history tasks never do.
+  let lastSubmittedTaskId = "";
   // The source the user came for: opening from a paper with a PDF means the
   // paper source, even though it stays disabled until a service with the
   // same data version connects. Remember the intent so connecting applies
@@ -80,6 +83,19 @@ export function createTranslation({ store } = {}) {
   });
   const pendingStore = createPendingStore({ store });
   const summaryCache = createSummaryCache({ store, usageText });
+  function showTerminalStatus(task) {
+    if (task.status === "failed") {
+      status($("#translation-submit-status"),
+        `翻译失败：${serviceErrorText(task.error?.code, task.error?.message)}`,
+        "error");
+    } else if (task.status === "succeeded") {
+      status($("#translation-submit-status"),
+        task.quality_review?.level === "review"
+          ? "翻译已完成，有需复核项；见下方任务卡。"
+          : "翻译已完成；见下方任务卡下载产物。",
+        "success");
+    }
+  }
   // Task state, history, polling, and cards live in task-board.js;
   // this closure owns the connection and injects it.
   const board = createTaskBoard({
@@ -92,6 +108,11 @@ export function createTranslation({ store } = {}) {
     errorMessage,
     status,
     announce,
+    onTerminal: (task) => {
+      if (task.id !== lastSubmittedTaskId) return;
+      lastSubmittedTaskId = "";
+      showTerminalStatus(task);
+    },
   });
 
   // Title/abstract translation lifecycle lives in
@@ -162,12 +183,18 @@ export function createTranslation({ store } = {}) {
       $("#translation-source-upload").checked = !paperSourceWanted;
     },
     onSubmitted: (task, value, connection) => {
+      lastSubmittedTaskId = task.id;
       board.store(task, connection);
-      status(
-        $("#translation-submit-status"),
-        "任务已提交；你可以继续阅读，Services 会在后台处理。",
-        "success",
-      );
+      if (["succeeded", "failed"].includes(task.status)) {
+        lastSubmittedTaskId = "";
+        showTerminalStatus(task);
+      } else {
+        status(
+          $("#translation-submit-status"),
+          "任务已提交；你可以继续阅读，Services 会在后台处理。",
+          "success",
+        );
+      }
       if (value.paper && dialog.open) dialog.close();
       else {
         // The task list sits below the form; bring the new task into view
@@ -477,8 +504,10 @@ export function createTranslation({ store } = {}) {
     // re-uploading the whole PDF. Any other residual file is cleared so
     // it can never be silently resubmitted.
     const retainedReusable = upload && uploads.retainedFor(task.source?.upload_id);
-    if (retainedReusable) $("#translation-file").value = "";
-    else clearUploadSelection();
+    if (retainedReusable) {
+      $("#translation-file").value = "";
+      uploads.noteReselectRequired();
+    } else clearUploadSelection();
     $("#translation-rights").checked = false;
     const providerUrl = $("#provider-url").value.trim();
     status($("#translation-submit-status"),

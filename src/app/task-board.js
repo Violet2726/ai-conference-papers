@@ -11,7 +11,7 @@ import {
 export function createTaskBoard({
   taskList, taskSection, historyMoreButton, servicesStatus,
   link, getFrontendVersion, getReaderPaper,
-  isConnected, getCapabilities, errorMessage, status, announce,
+  isConnected, getCapabilities, errorMessage, status, announce, onTerminal,
 }) {
   const tasks = new Map();
   const polling = new Set();
@@ -336,6 +336,10 @@ export function createTaskBoard({
                 ? "PDF 翻译已完成，有需复核项。" : "PDF 翻译已完成。");
             }
             else if (task.status === "failed") announce(serviceErrorText(task.error?.code, task.error?.message), "error");
+            // The workbench status line still says "submitted" unless
+            // the terminal state replaces it; the card alone is below
+            // the form and easy to miss on return.
+            onTerminal?.(task);
             break;
           }
           waitMs = 1500;

@@ -135,3 +135,13 @@ test("near-expiry retained upload is not reused", async () => {
   assert.equal(uploads.retainedFor("up-1"), false);
   assert.equal(await uploads.upload(file, connection, null), "up-2");
 });
+
+test("retry reselect state names the retained file instead of claiming readiness", async () => {
+  const { uploads, states, connection } = harness(ok("up-1"));
+  await uploads.upload(pdf("paper.pdf", "%PDF-a"), connection, null);
+  uploads.noteReselectRequired();
+  const state = states.at(-1);
+  assert.ok(state.includes("请重新选择同一文件"), state);
+  assert.ok(state.includes("paper.pdf"), state);
+  assert.ok(!state.startsWith("已上传"), state);
+});

@@ -269,3 +269,34 @@ test("heading carries the quality level; note precedes downloads; review can ret
   assert.ok(retained.includes("下载中文 PDF（保留原文）"),
     "retained-only downloads do not promise Chinese");
 });
+
+test("polling reports the terminal task once so the status line can follow", async () => {
+  globalThis.document = { visibilityState: "visible", dispatchEvent: () => {} };
+  const terminal = [];
+  const failed = task({
+    status: "failed",
+    error: { code: "TRANSLATION_COVERAGE_FAILED", message: "x" },
+  });
+  const connection = { generation: 1, capabilities: null };
+  const element2 = () => ({ innerHTML: "", hidden: false, disabled: false, textContent: "" });
+  const board2 = createTaskBoard({
+    taskList: element2(), taskSection: element2(),
+    historyMoreButton: element2(), servicesStatus: element2(),
+    link: {
+      snapshot: () => connection,
+      isCurrent: (candidate) => candidate === connection,
+      request: async () => failed,
+    },
+    getFrontendVersion: () => ({ manifest_sha256: "abc" }),
+    getReaderPaper: () => null,
+    isConnected: () => true,
+    getCapabilities: () => null,
+    errorMessage: (error) => error.message,
+    status: () => {},
+    announce: () => {},
+    onTerminal: (task) => terminal.push(task),
+  });
+  await board2.poll("task-1", connection, true);
+  assert.equal(terminal.length, 1);
+  assert.equal(terminal[0].status, "failed");
+});

@@ -69,6 +69,17 @@ export function createUploadCache({ link, ApiError, NetworkFailure, fmt, onState
     onDeleteVisible(true);
   }
 
+  // Retrying a terminal task clears the file input on purpose (no
+  // residual file may be silently resubmitted), so the state line must
+  // not keep claiming the upload is ready to submit: it names the
+  // retained file the user has to reselect for reuse.
+  function noteReselectRequired() {
+    if (!uploadId) return;
+    const expiry = uploadExpiresAt ? new Date(uploadExpiresAt).toLocaleString() : "保留期结束";
+    onState(`原 PDF「${uploadName}」仍保留至 ${expiry}；请重新选择同一文件，提交时直接复用、无需重传。`);
+    onDeleteVisible(true);
+  }
+
   async function upload(file, connection, submission) {
     if (!file || file.type !== "application/pdf" && !file.name.toLowerCase().endsWith(".pdf")) {
       throw new Error("请选择 PDF 文件。");
@@ -150,5 +161,6 @@ export function createUploadCache({ link, ApiError, NetworkFailure, fmt, onState
     adoptRequestIdentity,
     retainedFor,
     noteSelection,
+    noteReselectRequired,
   });
 }
