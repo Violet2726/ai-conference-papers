@@ -135,6 +135,20 @@ export function createTaskBoard({
       const pageList = (reason) => {
         const source = (reason.source_pages || []).filter(Number.isInteger);
         const output = (reason.output_pages || []).filter(Number.isInteger);
+        // Whole-paper tasks flag most pages at once; a run of pages is
+        // one range to the reader, not thirteen page names. Mapped
+        // (selected-page) lists keep their per-page correspondence.
+        if (source.length > 2 && source.every((page, i) => !output[i] || output[i] === page)) {
+          const ranges = [];
+          for (const page of [...source].sort((a, b) => a - b)) {
+            const last = ranges[ranges.length - 1];
+            if (last && page === last[1] + 1) last[1] = page;
+            else if (!last || page !== last[1]) ranges.push([page, page]);
+          }
+          const labels = ranges.map(([from, to]) => to - from >= 2
+            ? `第 ${from}–${to} 页` : from === to ? `第 ${from} 页` : `第 ${from} 页、第 ${to} 页`);
+          return `：${labels.join("、")}`;
+        }
         const labels = source.map((page, i) => output[i] && output[i] !== page
           ? `原文第 ${page} 页（输出 PDF 第 ${output[i]} 页）` : `第 ${page} 页`);
         return labels.length ? `：${labels.join("、")}` : "";

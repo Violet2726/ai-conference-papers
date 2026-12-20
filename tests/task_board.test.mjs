@@ -111,6 +111,17 @@ test("selected-page quality notes map output pages back to the source paper", ()
   assert.ok(html.includes("对齐未经自动验证：原文第 20 页（输出 PDF 第 2 页）"));
 });
 
+test("whole-paper quality notes compress page runs into ranges", () => {
+  const { board } = makeBoard();
+  const pages = [1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 14];
+  const html = board.renderTask(task({
+    quality_review: { level: "review", reasons: [
+      { code: "alignment_unverified", source_pages: pages, output_pages: pages },
+    ] },
+  }));
+  assert.ok(html.includes("对齐未经自动验证：第 1–9 页、第 11–14 页"));
+});
+
 test("retained-only tasks say no Chinese was produced, without a review nag", () => {
   const { board } = makeBoard();
   const html = board.renderTask(task({
