@@ -9,6 +9,11 @@
 // is closed (the dropdown keeps Down while open), Esc leaves the field
 // without clearing (clearing is the explicit clear button), and C on a
 // card opens the comparison with focus returning to that card.
+// Cold-search addendum (2026-12-20 walk): Down pressed while the first
+// shard was still loading opened history instead, and the dropdown then
+// covered the arriving results with focus trapped in it. Down during an
+// in-flight search/load now records the intent to enter the results and
+// renderResults honours it if focus is still in the field.
 import { strict as assert } from "node:assert";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -28,7 +33,8 @@ function check(name, ok, detail = "") {
 
 // The help text states the contract.
 check("help promises Down enters results from the search field",
-  html.includes("焦点位于搜索框且有结果时进入结果列表"));
+  html.includes("焦点位于搜索框时进入结果列表") &&
+  html.includes("结果还在加载时，加载完成后自动进入第一篇"));
 check("help promises Esc in the search field does not clear",
   html.includes("搜索框中先退出输入框，不清空关键词"));
 check("help promises C opens the comparison from a card",
@@ -58,6 +64,17 @@ check("Down only enters results from the search field in the search view",
   block.includes('getView() === "search"'), block);
 check("with no results Down still opens the history dropdown",
   block.indexOf("renderHistory(queryField)") > block.indexOf("links.length"), block);
+check("Down during an in-flight search/load records intent instead of opening history",
+  block.includes("catalog.batch || requestingPage || pendingPage") &&
+  block.includes("enterResultsWhenReady = true") &&
+  block.indexOf("enterResultsWhenReady = true") < block.indexOf("renderHistory(queryField)"), block);
+check("renderResults honours the intent only while focus stays in the field",
+  searchJs.includes("enterResultsWhenReady && getView() === \"search\"") &&
+  searchJs.includes("document.activeElement === queryField") &&
+  searchJs.includes("if (total || !catalog.batch) enterResultsWhenReady = false;"));
+check("typing or leaving the field drops the pending intent",
+  searchJs.includes("queryField.addEventListener(\"blur\", () => { enterResultsWhenReady = false; });") &&
+  /addEventListener\("input", \(event\) => \{\s*enterResultsWhenReady = false;/.test(searchJs));
 
 // C on a card opens the comparison through the same path as the tray
 // button, with the card as the focus-return origin.

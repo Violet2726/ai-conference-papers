@@ -30,6 +30,11 @@ export function createSearch({
   let notesStale = false;
   document.addEventListener("acp:notes-changed", () => { notesStale = true; });
 let searchVersion = 0, keyboardIndex = -1;
+// Down pressed in the field while the first results are still loading:
+// the intent to enter them, honoured when they render if focus is
+// still in the field. Cleared by typing, leaving the field, or the
+// render it was waiting for (including an empty one).
+let enterResultsWhenReady = false;
 let lastPage = { page: 1, total: 0, papers: [], q: "" };
 let successfulSearch = null;
 let lastRendered = "";
@@ -351,8 +356,20 @@ function renderResults(per) {
   if (total) {
     $("#results").replaceChildren(...papers.map((paper) => renderCard(paper, q)));
     enableLocalScroll($("#results"));
+    if (enterResultsWhenReady && getView() === "search" &&
+        document.activeElement === queryField && $("#search-dropdown").hidden) {
+      const first = $("#results .paper-title a");
+      if (first) {
+        keyboardIndex = 0;
+        first.focus({ preventScroll: true });
+        first.scrollIntoView({ block: "nearest", behavior: "auto" });
+      }
+    }
   }
   else renderEmptyResults();
+  // An empty render mid-load is not the render Down was waiting for:
+  // keep the intent until results land or the load ends.
+  if (total || !catalog.batch) enterResultsWhenReady = false;
   document.dispatchEvent(new CustomEvent("acp:results-rendered"));
 }
 function renderPager(element, per) {
@@ -959,11 +976,13 @@ $("#search-form").onsubmit = (event) => {
 queryField.addEventListener("compositionstart", () => { composing = true; clearTimeout(queryTimer); closeHistory(); });
 queryField.addEventListener("compositionend", () => { composing = false; previewQuery(); });
 queryField.addEventListener("input", (event) => {
+  enterResultsWhenReady = false;
   $("#search-clear").hidden = !queryField.value;
   closeHistory();
   renderFilterTokens();
   if (!event.isComposing) previewQuery();
 });
+queryField.addEventListener("blur", () => { enterResultsWhenReady = false; });
 queryField.addEventListener("focus", () => {
   if (!queryField.value && (recentSearches().length || savedSearches().length || viewedPapers().length)) renderHistory(queryField);
 });
@@ -1001,7 +1020,11 @@ function historyKeys(event) {
     // Resume at the card keyboard scanning last reached; a fresh result
     // set resets that index, so Down lands on the first card. The
     // history dropdown keeps Down while it is open (empty-field focus
-    // opens it), and with no results Down still opens it.
+    // opens it), and with no results Down still opens it — unless a
+    // search or shard load is in flight: then Down means "into the
+    // results when they land", and opening history instead would leave
+    // the dropdown covering the arriving results with focus trapped in
+    // it and Down dead (measured on a cold first search).
     const links = getView() === "search" ? $$("#results .paper-title a") : [];
     if (links.length) {
       event.preventDefault();
@@ -1009,6 +1032,11 @@ function historyKeys(event) {
       keyboardIndex = at;
       links[at].focus({ preventScroll: true });
       links[at].scrollIntoView({ block: "nearest", behavior: "auto" });
+      return;
+    }
+    if (getView() === "search" && (catalog.batch || requestingPage || pendingPage)) {
+      event.preventDefault();
+      enterResultsWhenReady = true;
       return;
     }
     renderHistory(queryField);
