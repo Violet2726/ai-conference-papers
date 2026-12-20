@@ -8,6 +8,7 @@ from scripts.test_support import LocalOpenAIModel
 from scisvc.babeldoc_adapter import (
     BoundedOpenAITranslator,
     _atomic_value_spans,
+    _complete_terminal_math_quantifier,
     _document_labels,
     _document_punctuation_text,
     _drop_absorbed_placeholder_punctuation,
@@ -1083,6 +1084,28 @@ def test_batched_formula_placeholders_keep_short_fallback_prose_translatable(mon
     assert json.loads(result) == [
         {"id": 7, "output": "{v1}<style id='2'>, </style>{v4}. 如果 {v5}({v6}), n"}
     ]
+
+
+def test_quantifier_with_its_object_in_the_row_is_not_completed_again():
+    # Adam theorem rows reach the callback as "{v1}for all {v2}"
+    # (G-infinity, then theta in R^d): the object is in this row and
+    # the model already translated the quantifier. Judging "terminal"
+    # after stripping placeholders appended a second 对所有 after the
+    # object in every such row.
+    assert (
+        _complete_terminal_math_quantifier("{v1}for all {v2}", "{v1}对于所有 {v2}")
+        == "{v1}对于所有 {v2}"
+    )
+    assert (
+        _complete_terminal_math_quantifier(
+            "{v1}for all {v2} and distance between any {v3} is bounded",
+            "{v1}对于所有 {v2}，任意 {v3} 之间的距离有界",
+        )
+        == "{v1}对于所有 {v2}，任意 {v3} 之间的距离有界"
+    )
+    # A quantifier genuinely split from its object still completes.
+    assert _complete_terminal_math_quantifier("{v1}for all", "{v1} 对") == "{v1} 对所有"
+    assert _complete_terminal_math_quantifier("{v1} for every", "{v1}") == "{v1} 对于每个"
 
 
 def test_non_formula_fragment_does_not_infer_a_terminal_quantifier(monkeypatch):

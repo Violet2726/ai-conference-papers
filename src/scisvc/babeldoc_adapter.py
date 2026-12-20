@@ -164,7 +164,13 @@ def _complete_terminal_math_quantifier(source: str, translated: str) -> str:
     if not translated.strip():
         return translated
     contains_formula_placeholder = bool(_FORMULA_PLACEHOLDER.search(source))
-    visible_source = re.sub(r"<[^>]*>|\{\s*v\s*\d+\s*\}", " ", source)
+    # Terminal is judged on the source as written, placeholders
+    # included: "{v1}for all {v2}" already carries its object in
+    # this row, and stripping the placeholder first made the
+    # quantifier look terminal, appending a second "对所有" after
+    # the object the model had already translated. Only rich-text
+    # tags are layout, not content, so only they come off.
+    visible_source = re.sub(r"<[^>]*>", " ", source)
     match = re.search(r"\bfor\s+(every|each|any|all)\s*$", visible_source, re.IGNORECASE)
     if not match:
         return translated
