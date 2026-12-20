@@ -308,6 +308,47 @@ export function renderRichText(text, q, linked = true, depth = 0, field = null) 
     return highlight(cleanLatex(seg.s, true), q, field);
   }).join("");
 }
+/* KaTeX htmlAndMathml carries each formula twice in the DOM (MathML +
+   glyph spans), so native copy pastes it twice with zero-width spaces
+   and reversed fraction parts (measured: "Align & & Invert"). 651
+   titles / 10,398 abstracts carry math. Intercept copy only when the
+   selection contains rendered math: clone it, swap each formula for
+   cleanLatex plain text from its annotation source, read the clone's
+   innerText so block breaks match a native copy. Other copies —
+   including multi-range — stay native. */
+export function installMathCopy() {
+  document.addEventListener("copy", (event) => {
+    const selection = document.getSelection();
+    if (!selection || selection.isCollapsed || selection.rangeCount !== 1
+      || !event.clipboardData) return;
+    const range = selection.getRangeAt(0);
+    const root = range.commonAncestorContainer;
+    const host = root.nodeType === Node.ELEMENT_NODE ? root : root.parentElement;
+    const enclosing = host?.closest(".katex");
+    if (!enclosing && !host?.querySelector?.(".katex")) return;
+    const fragment = range.cloneContents();
+    const formulas = fragment.querySelectorAll(".katex");
+    if (formulas.length) {
+      for (const math of formulas) {
+        const source = math.querySelector("annotation")?.textContent ?? "";
+        math.replaceWith(document.createTextNode(cleanLatex(source, true)));
+      }
+    } else if (enclosing) {
+      // Selection wholly inside one formula clones only its innards;
+      // the formula as readable text is the useful copy.
+      const source = enclosing.querySelector("annotation")?.textContent ?? "";
+      fragment.replaceChildren(document.createTextNode(cleanLatex(source, true)));
+    }
+    const staging = document.createElement("div");
+    staging.style.cssText = "position:absolute;left:-9999px;top:0;width:800px";
+    staging.appendChild(fragment);
+    document.body.appendChild(staging);
+    const text = staging.innerText;
+    staging.remove();
+    event.clipboardData.setData("text/plain", text);
+    event.preventDefault();
+  });
+}
 export function cleanLatex(s, inMath = false) {
   if (!s) return s;
   let out = String(s);

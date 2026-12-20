@@ -670,6 +670,53 @@ def check_reader_reopen_same_paper_renders(browser, url):
     context.close()
     print("PASS reader reopen same paper renders")
 
+def check_math_copy_plain_text(browser, url):
+    # KaTeX carries each formula twice in the DOM (MathML + glyph spans),
+    # so a native copy of a math-bearing title pastes the formula twice.
+    # Fixture row 4 is "多智能体 debate with $\\alpha$": copying its card
+    # title must yield the readable plain text exactly once, and copying
+    # a math-free title must stay native (the interceptor sets nothing).
+    context = fixture_context(browser)
+    route_fixture(context)
+    page = context.new_page()
+    page_errors = []
+    page.on("pageerror", lambda error: page_errors.append(str(error)))
+    page.goto(url)
+    page.locator("#start-load").click()
+    page.wait_for_function("() => !batch && loaded.has('neurips/2026')")
+    page.locator("#top-search").fill("debate")
+    page.locator("#top-search").press("Enter")
+    page.wait_for_function("() => successfulSearch && lastPage.total >= 2")
+    expect(page.locator(
+        "#results .card[data-id='neurips-2026-fixture4'] .paper-title .katex"
+    ).first).to_be_visible(timeout=15_000)
+    page.evaluate("""() => {
+      window.__copyCapture = null;
+      document.addEventListener('copy', (event) => {
+        window.__copyCapture = event.clipboardData
+          ? event.clipboardData.getData('text/plain') : null;
+      });
+    }""")
+    def copy_title(paper_id):
+        page.evaluate("""(id) => {
+          const title = document.querySelector(
+            `#results .card[data-id='${id}'] .paper-title`);
+          const range = document.createRange();
+          range.selectNodeContents(title);
+          const selection = getSelection();
+          selection.removeAllRanges();
+          selection.addRange(range);
+          window.__copyCapture = null;
+        }""", paper_id)
+        page.keyboard.press("Control+c")
+        page.wait_for_function("() => window.__copyCapture !== null")
+        return page.evaluate("window.__copyCapture")
+    assert copy_title("neurips-2026-fixture4") == "多智能体 debate with α"
+    assert copy_title("neurips-2026-fixture0") == ""
+    assert not page_errors, page_errors
+    context.close()
+    print("PASS math copy yields readable plain text once")
+
 def check_reader_focus_mode(browser, url):
     # Focus mode is the reader's reading state (adapted from anthropic.com's
     # article "Enter focus mode": chrome leaves, only the text remains).

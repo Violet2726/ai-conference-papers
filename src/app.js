@@ -1,5 +1,5 @@
 import { parsePaperId, queryHasNoSearchTerms } from "./corpus.js";
-import { escapeHTML as esc, safeHref } from "./paper-format.js";
+import { escapeHTML as esc, installMathCopy, safeHref } from "./paper-format.js";
 import { connectCorpus } from "./app/corpus-client.js";
 import { createLocalStore, parseReaderPositions, updateReaderPositions } from "./app/storage.js";
 import { createComparison } from "./app/comparison.js";
@@ -653,6 +653,7 @@ paperViews = createPaperViews({
 // Register generic close handling after the reader's history-aware handler
 // so it can defer focus restoration until history.back() completes.
 installDialogControls(() => navigation?.view || "search");
+installMathCopy();
 library = createReadingList({
   store: localStore,
   corpus,
