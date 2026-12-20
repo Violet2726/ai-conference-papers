@@ -636,6 +636,21 @@ def test_multi_affiliation_footnote_with_markers_has_retention_evidence():
     assert not _retention_evidence("Related Work{v1}", "title")
     assert not _retention_evidence("3 University Partnerships {v1}", "title")
     assert _retention_evidence("Llion Jones{v1}", "title") == "marked_name"
+    # An accented affiliation letter hidden in a placeholder splits
+    # its word ("Z{v3}urich"); the lowercase fragment must not read
+    # as prose and send the author block to translation (CoVe, EMNLP:
+    # the model's echo of this row failed whole-paper coverage).
+    assert (
+        _retention_evidence(
+            "Shehzaad DhuliawalaMeta AI & ETH Z{v3}urich", "plain text"
+        )
+        == "marked_name"
+    )
+    # The same placeholder shape inside prose stays accountable.
+    assert (
+        _retention_evidence("Therefore, H{v1}H{v2}with probability one.", "plain text")
+        is None
+    )
 
 
 def test_author_lines_with_superscript_markers_and_bare_name_sequences_are_preserved():
