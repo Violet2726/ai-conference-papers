@@ -950,6 +950,39 @@ def test_algorithm_body_splits_into_per_line_bands():
     )
 
 
+def test_row_band_boundary_keeps_hat_glyph_with_its_row():
+    # Adam's algorithm rows sit on a 10.7pt pitch; the hat over the
+    # next row's leading m reaches 7.5pt above its baseline (top at
+    # 304.1 for the 311.6 baseline), while the row above keeps its
+    # subscript anchors within 1.5pt below its 300.9 baseline. A
+    # midway boundary (306.3) hands the hat to the row above, where
+    # it becomes a trailing placeholder, defeats annotation
+    # isolation, and the re-typeset row overprints its neighbours.
+    # The boundary must sit below the subscript anchors and above
+    # the hat top so each glyph stays in its own row's band.
+    rows = [
+        ("Require: α: Stepsize", 279.6),
+        ("while θt not converged do", 290.3),
+        ("vt ← β2 · vt−1 + (1 − β2) · g2t (Update biased second raw moment estimate)", 300.9),
+        ("bmt ← mt/(1 − βt1) (Compute bias-corrected first moment estimate)", 311.6),
+        ("bvt ← vt/(1 − βt2) (Compute bias-corrected second raw moment estimate)", 322.3),
+        ("end while", 333.0),
+    ]
+    lines = [
+        (124.3, baseline - 8.9, 124.3 + len(text) * 3.6, baseline + 3.2, text, baseline, 0.0)
+        for text, baseline in rows
+    ]
+    bands = TextBoxLayoutModel._line_structured_row_bands(
+        [103.2, 268.0, 489.3, 340.0], lines
+    )
+    assert bands is not None and len(bands) == len(rows)
+    assert all(
+        upper[3] == lower[1] for upper, lower in zip(bands, bands[1:], strict=False)
+    )
+    boundary = bands[2][3]
+    assert 300.9 + 1.5 < boundary < 304.1
+
+
 def test_italic_statement_block_splits_into_per_line_bands():
     # A theorem-style statement (italic prose, inline mathematics,
     # justified rows) reaches BabelDOC as one paragraph whose first

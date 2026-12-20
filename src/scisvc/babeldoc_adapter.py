@@ -3477,20 +3477,37 @@ class TextBoxLayoutModel:
                 markers.append(index)
 
         def bands_for(groups):
-            # Boundaries sit midway between neighbouring baselines:
-            # bounding-box edges of tall formula rows cross into the
-            # rows below and would hand their glyphs to the wrong band.
+            # Boundaries sit a quarter of the baseline pitch below the
+            # upper row's baseline, not midway. A glyph's ink is
+            # asymmetric around its baseline: ascenders, hats, and
+            # fraction numerators reach most of the pitch above it,
+            # while descenders and subscripts stay within a quarter
+            # pitch below. The paragraph builder anchors each glyph
+            # near its ink, so a midway boundary systematically
+            # steals the next row's hat/accent glyphs into the row
+            # above (Adam's algorithm: the m-hat landed as a trailing
+            # placeholder on the v row, defeated annotation
+            # isolation, and the re-typeset row overprinted the
+            # retained glyphs and the row below). A quarter-pitch
+            # boundary keeps every glyph's anchor in its own band.
+            def boundary(upper_baseline, lower_baseline):
+                return upper_baseline + 0.25 * (lower_baseline - upper_baseline)
+
             bands = []
             for position, group in enumerate(groups):
                 top = (
                     y0
                     if position == 0
-                    else (groups[position - 1][-1]["baseline"] + group[0]["baseline"]) / 2
+                    else boundary(
+                        groups[position - 1][-1]["baseline"], group[0]["baseline"]
+                    )
                 )
                 bottom = (
                     y1
                     if position + 1 == len(groups)
-                    else (group[-1]["baseline"] + groups[position + 1][0]["baseline"]) / 2
+                    else boundary(
+                        group[-1]["baseline"], groups[position + 1][0]["baseline"]
+                    )
                 )
                 if bottom - top < 4.0:
                     return None
