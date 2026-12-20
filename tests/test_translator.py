@@ -638,6 +638,17 @@ def test_continuation_slice_shape():
         ("The estimator of Smith et al.", "show that the bound is tight."),
         ("The accuracy reaches", "95% on the held-out set."),
         ("The loss decreases as the rate", ", and the gradient vanishes."),
+        # A decimal cut in two by the layout: the full stop is the
+        # decimal point, and the next slice opens with the hidden
+        # fraction digit and a comma, or the digit itself.
+        (
+            "{v1}We used values of 2.8, 3.",
+            "{v1}, {v2} and {v3} for the remaining devices in the study.",
+        ),
+        (
+            "We used values of 2.8, 3.",
+            "7, and the remaining values follow the same pattern here.",
+        ),
     ]
     for previous, source in merging:
         assert _is_continuation_slice(previous, "plain text", source), (previous, source)
@@ -775,6 +786,66 @@ def test_continuation_pair_with_placeholders_keeps_ownership(monkeypatch):
         assert Counter(re.findall(r"\{[vf]\d+\}", row["output"])) == Counter(
             re.findall(r"\{[vf]\d+\}", source)
         )
+
+
+def test_footnote_slices_merge_across_decimal_seam(monkeypatch):
+    # Attention p.8 footnote arrived as three slices, the layout
+    # cutting the decimal 3.7 between the first two: a fallback
+    # line ending "values of 2.8, 3.", an abandon slice hiding
+    # "7, 6.0 and 9.5 TFLOPS for ..." behind placeholders, and a
+    # ", respectively." tail. Per-slice classification reads the
+    # middle and tail as layout residue, so pair merging never
+    # took them and each fragment reached the model alone. The
+    # group merges on seam shape plus the joined reading, in one
+    # request, and each slice keeps its own placeholders.
+    from collections import Counter
+
+    slices = [
+        ("{v1}We used values of 2.8, 3.", "fallback_line"),
+        (
+            "{v1}, {v2} and {v3} {v4} for {v5}, {v6}, {v7} and {v8}",
+            "abandon",
+        ),
+        (", respectively.", "fallback_line"),
+    ]
+    requests = []
+
+    def completion(messages, *, json_mode=False):
+        requests.append(messages)
+        user = messages[-1]["content"]
+        markers = re.findall(r"⟪SVC[^⟫]+⟫", user)
+        assert len(markers) == 8
+        return (
+            f"{markers[0]}我们使用的数值分别为{markers[1]}、{markers[2]}."
+            f"{markers[3]}以及{markers[4]} {markers[5]}，对应设备为"
+            f"{markers[6]}和{markers[7]}，分别如此。"
+        )
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    translator._glossary = []
+    try:
+        result = json.loads(
+            translator.do_llm_translate(
+                _batch_prompt(
+                    [
+                        {"id": index, "input": source, "layout_label": label}
+                        for index, (source, label) in enumerate(slices)
+                    ]
+                ),
+                {"request_json_mode": True},
+            )
+        )
+    finally:
+        translator.client.close()
+
+    assert len(requests) == 1
+    user = requests[0][-1]["content"]
+    assert "We used values of" in user and "respectively" in user
+    for (source, _label), row in zip(slices, result, strict=True):
+        assert Counter(re.findall(r"\{[vf]\d+\}", row["output"])) == Counter(
+            re.findall(r"\{[vf]\d+\}", source)
+        )
+        assert row["output"].strip()
 
 
 def test_continuation_split_strips_foreign_style_tags(monkeypatch):

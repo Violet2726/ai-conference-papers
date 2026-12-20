@@ -1339,17 +1339,18 @@ def _weighted_cut(
     )
 
 
-def _is_continuation_slice(previous_source: str, previous_label: str, source: str) -> bool:
-    """Whether ``source`` continues the sentence ``previous_source`` left open.
+def _continuation_shape(previous_source: str, source: str) -> bool:
+    """Whether ``source`` opens mid-sentence after ``previous_source``.
 
-    The one shape standard for a layout-sliced paragraph: the
-    preceding slice is translatable prose that does not end a
-    sentence, and this slice opens mid-sentence -- its first letter
-    is lowercase, whatever closing punctuation, quantity, or
-    placeholder fragment precedes that letter. Both consumers share
-    it: the batch router merges a qualifying adjacent pair into one
-    semantic paragraph unit, and the single-row fallback recovers
-    the preceding slice as context when merging was not possible.
+    The shape half of the continuation standard, without judging
+    either slice's classification: the preceding slice does not
+    end a sentence, and this slice opens mid-sentence -- its
+    first letter is lowercase, whatever closing punctuation,
+    quantity, or placeholder fragment precedes that letter. The
+    batch router judges a merged group by its joined
+    classification, so a middle slice that alone reads as layout
+    residue (a footnote's value list, ", and for , , and") can
+    still continue the group its neighbours prove is prose.
     """
     previous_text = plain_text(previous_source)
     source_text = plain_text(source)
@@ -1366,6 +1367,13 @@ def _is_continuation_slice(previous_source: str, previous_label: str, source: st
     if ending.endswith(("...", "…")):
         pass  # An ellipsis trails off; the sentence is still open.
     elif ending and ending[-1] in ".!?。！？":
+        # A slice opening with closing punctuation or a digit
+        # cannot start a sentence, so the full stop before it is
+        # not sentence-final: it is the decimal point of a number
+        # the layout cut in two ("values of 2.8, 3." / "{v1}, {v2}
+        # and ..." hiding "7, 6.0 and ..."), or an abbreviation.
+        if source_text[0] in ",;:，。；：" or source_text[0].isdigit():
+            return True
         # An abbreviation or initial ("et al.", "Fig.", "J.") ends a
         # word, not the sentence the next slice continues.
         words = re.findall(r"[A-Za-z]+(?:\.[A-Za-z]+)?", ending)
@@ -1376,7 +1384,23 @@ def _is_continuation_slice(previous_source: str, previous_label: str, source: st
             and not re.search(r"(?:[A-Z]\.)+$", ending)
         ):
             return False
-    return classify_row(previous_source, previous_label).should_translate
+    return True
+
+
+def _is_continuation_slice(previous_source: str, previous_label: str, source: str) -> bool:
+    """Whether ``source`` continues the sentence ``previous_source`` left open.
+
+    The one shape standard for a layout-sliced paragraph: the
+    preceding slice is translatable prose that does not end a
+    sentence, and this slice opens mid-sentence. Both consumers
+    share it: the batch router merges a qualifying adjacent group
+    into one semantic paragraph unit, and the single-row fallback
+    recovers the preceding slice as context when merging was not
+    possible.
+    """
+    return _continuation_shape(previous_source, source) and classify_row(
+        previous_source, previous_label
+    ).should_translate
 
 
 def _continuation_separator(
@@ -1447,49 +1471,70 @@ def _split_continuation_translation(
     atomic_spans: list[tuple[int, int]],
     placeholder_counts: list[Counter] | None = None,
 ) -> list[str]:
-    """Distribute a merged paragraph translation back over its two slices.
+    """Distribute a merged paragraph translation back over its slices.
 
-    Unlike the title split, a protected value may land in either
+    Unlike the title split, a protected value may land in any
     slice -- constituents reorder across the layout boundary, which
     is the point of merging. An engine placeholder may not: {vN}
-    names a glyph cluster owned by one paragraph, and both slices
-    number theirs from {v1}, so a placeholder handed to the wrong
+    names a glyph cluster owned by one paragraph, and every slice
+    numbers theirs from {v1}, so a placeholder handed to the wrong
     slice resolves against that paragraph's clusters -- the bound
     it stood for duplicates in one slice and vanishes from the
-    other (Adam Theorem 4.1, gen-0100). The cut must therefore
-    leave each part holding exactly its own slice's placeholders;
-    when no cut can (protection welded both slices' placeholders
-    into one marker value across the seam, as in the theorem
-    pair), the pair fails, leaving BabelDOC's per-row fallback to
-    translate each slice alone.
+    other (Adam Theorem 4.1, gen-0100). Each cut must therefore
+    leave the parts before it holding exactly the placeholders of
+    the slices before it; when no cut can (protection welded two
+    slices' placeholders into one marker value across the seam,
+    as in the theorem pair), the group fails, leaving BabelDOC's
+    per-row fallback to translate each slice alone.
     The parts concatenate to the merged translation exactly;
     nothing is stripped or rewritten.
     """
-    target = ceil(len(translated) * weights[0] / sum(weights))
-    extra_valid = None
-    if placeholder_counts is not None:
-        occurrences = [
-            (match.start(), match.end(), match.group())
-            for match in _ENGINE_PLACEHOLDER_IDENTITY.finditer(translated)
-        ]
+    occurrences = [
+        (match.start(), match.end(), match.group())
+        for match in _ENGINE_PLACEHOLDER_IDENTITY.finditer(translated)
+    ]
+    cuts: list[int] = []
+    total_weight = sum(weights)
+    for index in range(len(weights) - 1):
+        target = ceil(len(translated) * sum(weights[: index + 1]) / total_weight)
+        extra_valid = None
+        if placeholder_counts is not None:
+            expected_before = sum(placeholder_counts[: index + 1], Counter())
+            expected_after = sum(placeholder_counts[index + 1 :], Counter())
 
-        def extra_valid(boundary: int) -> bool:
-            if any(start < boundary < end for start, end, _ in occurrences):
-                return False
-            before = Counter(name for start, _, name in occurrences if start < boundary)
-            after = Counter(name for start, _, name in occurrences if start >= boundary)
-            return before == placeholder_counts[0] and after == placeholder_counts[1]
+            def extra_valid(
+                boundary: int,
+                expected_before=expected_before,
+                expected_after=expected_after,
+            ) -> bool:
+                if any(start < boundary < end for start, end, _ in occurrences):
+                    return False
+                before = Counter(
+                    name for start, _, name in occurrences if start < boundary
+                )
+                after = Counter(
+                    name for start, _, name in occurrences if start >= boundary
+                )
+                return before == expected_before and after == expected_after
 
-    cut = _weighted_cut(
-        translated, target, 1, len(translated) - 1, atomic_spans, extra_valid
-    )
-    if cut is None:
-        raise ServiceError(
-            "MODEL_OUTPUT_INVALID",
-            "The translated paragraph cannot be split across its layout slices.",
-            422,
+        lower = (cuts[-1] + 1) if cuts else 1
+        cut = _weighted_cut(
+            translated,
+            target,
+            lower,
+            len(translated) - (len(weights) - index - 1),
+            atomic_spans,
+            extra_valid,
         )
-    parts = [translated[:cut], translated[cut:]]
+        if cut is None:
+            raise ServiceError(
+                "MODEL_OUTPUT_INVALID",
+                "The translated paragraph cannot be split across its layout slices.",
+                422,
+            )
+        cuts.append(cut)
+    bounds = [0, *cuts, len(translated)]
+    parts = [translated[bounds[i] : bounds[i + 1]] for i in range(len(weights))]
     if any(not part.strip() for part in parts):
         raise ServiceError(
             "MODEL_OUTPUT_INCOMPLETE",
@@ -3138,45 +3183,51 @@ class BoundedOpenAITranslator(OpenAITranslator):
             self._persist_cache_entry({"k": "title", "s": source, "t": translated})
         return title_parts
 
-    def _translate_continuation_pair(
+    def _translate_continuation_group(
         self,
         rows: list[dict],
     ) -> dict[int, str]:
-        """Translate two layout slices of one paragraph as one semantic unit.
+        """Translate layout slices of one paragraph as one semantic unit.
 
         BabelDOC slices a paragraph at page and column boundaries and
         its batch contract forbids moving content between the slices,
         so a constituent Chinese word order places across the
         boundary ("50% dropout ... during / training") is stranded
-        on the wrong side and modifies the wrong noun. The slices
-        are rejoined before translation and the result distributed
-        back by source-length proportion. Validation runs on the
-        merged paragraph -- numbers, markers, and completeness are
+        on the wrong side and modifies the wrong noun. A footnote
+        can arrive as three slices, the layout cutting a decimal
+        in two between them ("values of 2.8, 3." / "{v1}, {v2} and
+        ..." / ", respectively."). The slices are rejoined before
+        translation and the result distributed back by
+        source-length proportion. Validation runs on the merged
+        paragraph -- numbers, markers, and completeness are
         conserved over the semantic unit, not per layout slice --
         and the request carries no sliced-unit structure rules,
         because there are no slices in it. A failure raises like a
         title context's: the batch's other rows still translate and
         cache, and BabelDOC's per-row fallback retries each slice
-        (the second with its preceding context) unchanged.
+        (later ones with their preceding context) unchanged.
         """
-        first, second = rows
-        first_label, second_label = layout_label(first), layout_label(second)
-        separator = _continuation_separator(
-            first["input"], second["input"], first_label, second_label
-        )
         # Join the raw slices and protect the joined paragraph once.
-        # Concatenating two separately protected inputs left the seam
+        # Concatenating separately protected inputs left the seam
         # hyphen inside the word ("of-ten", "compro-mises") and each
         # slice's seam style tags as markers inside it
         # ("super-<marker><marker>vision"); join_continuation_slices
         # restores the seam word first, so validation source and
         # model input are the same joined form.
-        joined_raw = join_continuation_slices(
-            first["input"],
-            second["input"],
-            separator,
-            getattr(self, "document_vocabulary", None),
-        )
+        joined_raw = rows[0]["input"]
+        for previous, row in zip(rows, rows[1:], strict=False):
+            separator = _continuation_separator(
+                previous["input"],
+                row["input"],
+                layout_label(previous),
+                layout_label(row),
+            )
+            joined_raw = join_continuation_slices(
+                joined_raw,
+                row["input"],
+                separator,
+                getattr(self, "document_vocabulary", None),
+            )
         joined_protected, combined_markers = self._protect_engine_input(joined_raw)
         messages = self.prompt(joined_protected)
         messages[0]["content"] += (
@@ -3439,63 +3490,98 @@ class BoundedOpenAITranslator(OpenAITranslator):
                 model_rows.append(row)
 
             # Adjacent continuation slices merge into one semantic
-            # paragraph unit (see _translate_continuation_pair). Both
-            # slices must be ordinary model rows -- plain or fallback
-            # labelled, each required to translate, neither preserved,
-            # cached, deduplicated, an inline annotation, or a title
-            # fragment, all of which routing above already decided --
-            # and their join must itself read as required prose, so
-            # the merged validation can never take the optional-row
-            # path and retain the pair untranslated. Ordinary
-            # neighbours (the first ends a sentence, the second opens
-            # a new one) never merge.
-            continuation_pairs: list[list[dict]] = []
+            # paragraph unit (see _translate_continuation_group).
+            # Every slice must be an ordinary model row -- plain,
+            # fallback, or abandon labelled, none preserved, cached,
+            # deduplicated, an inline annotation, or a title
+            # fragment, all of which routing above already decided.
+            # The first slice anchors the group as required prose;
+            # later slices may alone read as layout residue (a
+            # footnote's value list, its ", respectively." tail)
+            # when each seam continues the sentence and the join
+            # itself reads as required prose, so the merged
+            # validation can never take the optional-row path and
+            # retain the group untranslated. Ordinary neighbours
+            # (the first ends a sentence, the second opens a new
+            # one) never merge.
+            continuation_groups: list[list[dict]] = []
             model_row_ids = {row["id"] for row in model_rows}
             representative_ids = set(duplicate_of.values())
+
+            def _group_slice(row) -> bool:
+                return (
+                    row["id"] in model_row_ids
+                    and row["id"] not in representative_ids
+                    and row["id"] not in inline_annotation_row_ids
+                    and layout_label(row)
+                    in {"plain text", "fallback_line", "abandon"}
+                )
+
+            def _word_count(row) -> int:
+                return len(re.findall(r"[A-Za-z]{2,}", plain_text(row["input"])))
+
             row_index = 0
             while row_index + 1 < len(source_rows):
-                first, second = source_rows[row_index], source_rows[row_index + 1]
-                first_label, second_label = layout_label(first), layout_label(second)
-                if (
-                    first["id"] in model_row_ids
-                    and second["id"] in model_row_ids
-                    and first["id"] not in representative_ids
-                    and second["id"] not in representative_ids
-                    and first["id"] not in inline_annotation_row_ids
-                    and second["id"] not in inline_annotation_row_ids
-                    and first_label in {"plain text", "fallback_line"}
-                    and second_label in {"plain text", "fallback_line"}
-                    and classify_row(first["input"], first_label).should_translate
-                    and classify_row(second["input"], second_label).should_translate
-                    and _is_continuation_slice(first["input"], first_label, second["input"])
-                    # Paragraph slices are line-scale chunks; short
-                    # adjacent labels ("Rule-based questions" /
-                    # "general questions") share the shape but are
-                    # separate entities, not one sentence.
-                    and len(re.findall(r"[A-Za-z]{2,}", plain_text(first["input"]))) >= 4
-                    and len(re.findall(r"[A-Za-z]{2,}", plain_text(second["input"]))) >= 3
+                first = source_rows[row_index]
+                # Paragraph slices are line-scale chunks; short
+                # adjacent labels ("Rule-based questions" /
+                # "general questions") share the shape but are
+                # separate entities, not one sentence. The anchor
+                # carries at least four words and the group at
+                # least seven, the old pair floor, however many
+                # slices the layout cut the paragraph into.
+                if not (
+                    _group_slice(first)
+                    and classify_row(
+                        first["input"], layout_label(first)
+                    ).should_translate
+                    and _word_count(first) >= 4
                 ):
-                    separator = _continuation_separator(
-                        first["input"], second["input"], first_label, second_label
-                    )
-                    joined = join_continuation_slices(
-                        first["input"],
-                        second["input"],
-                        separator,
-                        getattr(self, "document_vocabulary", None),
-                    )
+                    row_index += 1
+                    continue
+                group = [first]
+                while row_index + len(group) < len(source_rows):
+                    following = source_rows[row_index + len(group)]
+                    if not _group_slice(following) or not _continuation_shape(
+                        group[-1]["input"], following["input"]
+                    ):
+                        break
+                    group.append(following)
+                # The longest qualifying prefix wins; a tail slice
+                # that breaks the joined reading must not cost the
+                # slices before it their merge.
+                merged = False
+                for end in range(len(group), 1, -1):
+                    candidate = group[:end]
+                    if sum(_word_count(row) for row in candidate) < 7:
+                        continue
+                    joined = candidate[0]["input"]
+                    for previous, row in zip(candidate, candidate[1:], strict=False):
+                        joined = join_continuation_slices(
+                            joined,
+                            row["input"],
+                            _continuation_separator(
+                                previous["input"],
+                                row["input"],
+                                layout_label(previous),
+                                layout_label(row),
+                            ),
+                            getattr(self, "document_vocabulary", None),
+                        )
                     joined_classification = classify_row(joined, "plain text")
                     if (
                         joined_classification.should_translate
                         and not joined_classification.preserve
                     ):
-                        continuation_pairs.append([first, second])
-                        row_index += 2
-                        continue
-                row_index += 1
-            if continuation_pairs:
+                        continuation_groups.append(candidate)
+                        row_index += end
+                        merged = True
+                        break
+                if not merged:
+                    row_index += 1
+            if continuation_groups:
                 paired_ids = {
-                    row["id"] for pair in continuation_pairs for row in pair
+                    row["id"] for group in continuation_groups for row in group
                 }
                 model_rows = [row for row in model_rows if row["id"] not in paired_ids]
 
@@ -3539,14 +3625,14 @@ class BoundedOpenAITranslator(OpenAITranslator):
                         first_error = error
 
             model_translations: dict[int, str] = dict(cached_translations)
-            for pair in continuation_pairs:
+            for group in continuation_groups:
                 try:
-                    parts = self._translate_continuation_pair(pair)
+                    parts = self._translate_continuation_group(group)
                 except ServiceError as error:
                     if first_error is None:
                         first_error = error
                     continue
-                for row in pair:
+                for row in group:
                     translated = parts[row["id"]]
                     model_translations[row["id"]] = translated
                     self._remember_row_translation(
