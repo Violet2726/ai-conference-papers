@@ -864,11 +864,10 @@ def check_reader_history_chain(browser, url):
     # Forward re-enters, and an explicit close exits the whole chain to
     # the results with focus on the last-read paper's card (the return
     # target moves with in-reader navigation; see paper-view.js). The
-    # browser's native close-time restore transiently focuses the
-    # originating card first, so waiting for the origin raced that
-    # transient and timed out whenever the app's restore landed before
-    # the first poll. A chain rooted at a deep link closes to the
-    # search URL without reopening the root.
+    # browser's native close-time restore to the originating card is
+    # suppressed, so the close lands focus once, on the last-read
+    # card (asserted below via a focusin recorder). A chain rooted
+    # at a deep link closes to the search URL without reopening it.
     context = fixture_context(browser, viewport={"width": 1280, "height": 900})
     route_fixture(context)
     page = context.new_page()
@@ -904,6 +903,15 @@ def check_reader_history_chain(browser, url):
     assert title() == first
     page.go_forward(); wait_change(first)
     assert title() == second
+    # Closing lands focus exactly once, on the last-read card: the
+    # browser's native close-time restore to the originating card is
+    # suppressed, not merely corrected a few hundred ms later.
+    page.evaluate("""() => {
+      window.__focusLandings = [];
+      document.addEventListener("focusin", (event) => {
+        window.__focusLandings.push(event.target.dataset?.detail || event.target.id || event.target.tagName);
+      }, true);
+    }""")
     page.keyboard.press("Escape")
     page.wait_for_function(
         "() => !document.querySelector('#modal').open && !location.hash.includes('paper=')")
@@ -914,6 +922,7 @@ def check_reader_history_chain(browser, url):
     page.wait_for_timeout(400)
     assert page.evaluate(
         "() => document.activeElement?.dataset?.detail") == second_id
+    assert page.evaluate("() => window.__focusLandings") == [second_id]
     # Deep-link root: following a related paper then closing must land on
     # the search URL, not reopen the root paper.
     deep = context.new_page()

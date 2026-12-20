@@ -31,6 +31,14 @@ export function makeButton(text, callback, className = "btn") {
 
 export const dialogOrigins = new Map();
 const originResolvers = new WeakMap();
+// The element the browser itself refocuses when a dialog closes: the
+// one focused when it was shown. That is not always where focus should
+// land — the reader's return target moves with in-reader navigation,
+// a peeked card differs from the clicked one — and the native restore
+// cannot be re-aimed, only suppressed (see closeDialog). Recorded at
+// show time so the close can tell whether native and intended
+// landings coincide.
+const nativeFocusTargets = new Map();
 let toastTimer;
 
 // A toast may carry one action (undoing a deletion). The action makes
@@ -67,6 +75,7 @@ export function openDialog(dialog, origin = document.activeElement, resolveOrigi
   if (origin && resolveOrigin) originResolvers.set(origin, resolveOrigin);
   if (origin) dialogOrigins.set(dialog, origin);
   if (dialog.open) return;
+  nativeFocusTargets.set(dialog, document.activeElement);
   // A pane dialog stays in the layout: results remain visible and
   // keyboard-operable beside it, and the page keeps scrolling.
   if (pane) dialog.show();
@@ -82,6 +91,107 @@ export function hasModalAbove(dialog) {
   const stack = [...dialogOrigins.keys()];
   return stack.slice(stack.indexOf(dialog) + 1)
     .some((above) => above.open && above.matches(":modal"));
+}
+
+// A modal opened before this one (comparison under the reader). A
+// non-modal pane cannot sit above it — the modal's top layer covers
+// and inerts everything outside itself — so a reader opened from
+// comparison must itself be modal even on wide screens. A dialog
+// that is not open yet stacks above every open modal.
+export function hasModalBelow(dialog) {
+  const stack = [...dialogOrigins.keys()];
+  const index = dialog.open ? stack.indexOf(dialog) : -1;
+  return stack.slice(0, index === -1 ? stack.length : index)
+    .some((below) => below.open && below.matches(":modal"));
+}
+
+// Closing a dialog natively refocuses the element focused when it
+// was shown, inside close(). When the intended landing differs (the
+// reader returns to the last-read paper, not the first opened) that
+// is a spurious first jump screen readers announce before the app's
+// own restore jumps again. The native target cannot be re-aimed, but
+// making it inert for the duration of close() makes the browser skip
+// it with no focus event; the caller then lands focus once. No
+// suppression when the native landing already is the intended one,
+// the currently focused element (peek), inside the dialog, or the
+// body — none produce a visible intermediate landing.
+function suppressNativeFocusRestore(dialog, target) {
+  const native = nativeFocusTargets.get(dialog);
+  if (!native || native === target || native === document.activeElement ||
+      native === document.body || !native.isConnected || dialog.contains(native) ||
+      native.inert)
+    return () => {};
+  native.inert = true;
+  return () => { native.inert = false; };
+}
+
+// Where focus should land when this dialog closes: the recorded
+// origin, re-resolved if its element was re-rendered away. The body
+// (deep link, nothing focused at open) and elements inside the dialog
+// itself are not return targets.
+function dialogReturnTarget(dialog, origin = dialogOrigins.get(dialog)) {
+  if (!origin || origin === document.body || dialog.contains(origin)) return null;
+  // A connected but hidden origin (the comparison's desktop title
+  // after shrinking to its mobile layout) re-resolves to its visible
+  // counterpart when a resolver knows one.
+  if (origin.isConnected && origin.getClientRects().length) return origin;
+  return originResolvers.get(origin)?.() || (origin.isConnected ? origin : null);
+}
+
+// Land focus on the dialog's return target now, scrolling it into
+// view if needed; fall back to the view title when the target is
+// gone, hidden, or disabled. Returns the element focus landed on, or
+// null when neither could take it (e.g. inert behind another modal).
+function focusDialogReturn(dialog, origin, getView) {
+  const target = dialogReturnTarget(dialog, origin);
+  if (target?.isConnected && target.getClientRects().length && !target.disabled) {
+    if (document.activeElement !== target) target.focus({ preventScroll: true });
+    if (document.activeElement === target) {
+      // History traversal restores the scroll of the entry it lands
+      // on, which is not always where the opener sits (peek, then
+      // open another card). The opener must be visible, not just
+      // focused; when it already is, leave the scroll untouched.
+      const rect = target.getBoundingClientRect();
+      if (rect.bottom < 0 || rect.top > innerHeight)
+        target.scrollIntoView({ block: "nearest", behavior: "instant" });
+      return target;
+    }
+  }
+  const fallback = getView ? $(`#${getView()}-title`) : null;
+  if (fallback && document.activeElement !== fallback)
+    fallback.focus({ preventScroll: true });
+  return fallback && document.activeElement === fallback ? fallback : null;
+}
+
+// Close a dialog landing focus exactly once, synchronously:
+// suppress the native restore when it would land elsewhere, close,
+// focus the return target in the same task. target: undefined lands
+// on the recorded origin, an element lands there, null lands nowhere
+// (the caller moves focus itself, e.g. author navigation).
+export function closeDialog(dialog, { getView = null, target = undefined } = {}) {
+  if (!dialog.open) return null;
+  // A deferred restore (reader closing over a fragment entry, where
+  // traversal itself would move focus) lands after traversal instead;
+  // the native landing is still suppressed so it cannot jump first.
+  const deferred = target === undefined && dialog.dataset.deferFocusRestore === "true";
+  const intended = target === undefined ? dialogReturnTarget(dialog) : target;
+  const release = suppressNativeFocusRestore(dialog, intended);
+  dialog.close();
+  release();
+  if (target === null || deferred) return null;
+  const landed = focusDialogReturn(dialog, intended ?? dialogOrigins.get(dialog), getView);
+  if (landed) return landed;
+  // The intended landing could not take focus (inert behind a modal
+  // above, removed mid-close). The native target is the one landing
+  // the browser would have made; make it ourselves rather than
+  // leaving focus inside the closed dialog.
+  const native = nativeFocusTargets.get(dialog);
+  if (native?.isConnected && native !== document.body && !dialog.contains(native) &&
+      native.getClientRects().length && !native.disabled) {
+    native.focus({ preventScroll: true });
+    if (document.activeElement === native) return native;
+  }
+  return null;
 }
 
 // A dialog's modality is fixed when it is shown, but the reader's form
@@ -104,9 +214,22 @@ export function setDialogPane(dialog, pane) {
   const focusInDialog = dialog.contains(focus);
   const selection = focusInDialog && typeof focus.selectionStart === "number"
     ? [focus.selectionStart, focus.selectionEnd] : null;
+  // The close half of the pair would natively refocus the element
+  // focused at first show — a focus jump out of the reader and back
+  // within the conversion. Suppress it the same way closeDialog does;
+  // the re-show then records the surviving focus as the native target.
+  const release = suppressNativeFocusRestore(dialog, focusInDialog ? focus : null);
   dialog.close();
+  release();
+  nativeFocusTargets.set(dialog, document.activeElement);
+  // Re-showing modal autofocuses the first focusable descendant;
+  // point that at the carried focus so conversion does not jump
+  // through the close button on its way back to the reading place.
+  const autofocus = focusInDialog && focus !== dialog && !focus.hasAttribute("autofocus");
+  if (autofocus) focus.setAttribute("autofocus", "");
   if (pane) dialog.show();
   else dialog.showModal();
+  if (autofocus) focus.removeAttribute("autofocus");
   syncDialogOpenClass();
   if (focusInDialog && focus.isConnected) {
     focus.focus({ preventScroll: true });
@@ -118,43 +241,31 @@ export function setDialogPane(dialog, pane) {
   return true;
 }
 
-// Return focus to the element that opened the dialog, unless focus has
-// moved since the dialog closed. Two frames let history traversal and
-// browser fragment-focus behavior settle before applying the fallback,
-// but frames can land arbitrarily late on a slow or throttled page, so
-// the restore must compare against the focus at close time: anything
-// else — including a deliberate move to the main landmark — is the
-// user's, and stealing it back to the opener is the bug behind the
-// intermittent CI Firefox help-shortcut failures. The reader's history
-// traversal passes no snapshot: there the browser itself moves focus
-// to the fragment target, and re-asserting the origin is the point.
+// Re-assert the return target after the fact, unless focus has moved
+// since the dialog closed. The normal close path lands focus
+// synchronously (closeDialog); this remains for closes the app did
+// not initiate through it and for the reader's history traversal,
+// where the browser may move focus to a fragment target after the
+// landing. Two frames let traversal and fragment-focus behavior
+// settle, but frames can land arbitrarily late on a slow or throttled
+// page, so the restore must compare against the focus at close time:
+// anything else — including a deliberate move to the main landmark —
+// is the user's, and stealing it back to the opener is the bug behind
+// the intermittent CI Firefox help-shortcut failures. The reader's
+// traversal passes no snapshot and forces: there the browser itself
+// moved focus, and re-asserting the origin is the point.
 export function restoreDialogFocus(dialog, origin, getView, focusAtClose = null, { force = false } = {}) {
   requestAnimationFrame(() => requestAnimationFrame(() => {
     if (dialogOrigins.size) return;
-    const target = origin?.isConnected ? origin : (origin && originResolvers.get(origin)?.());
     const current = document.activeElement;
     const nativeFallback = !current || current === document.body ||
       current === dialog || current.matches?.(":disabled") || dialog.contains(current);
-    // force: the reader's history traversal re-asserts its opener after
-    // the browser's own close-time focus restore, which points at
-    // whatever was focused when the pane first opened (a peeked card,
-    // not necessarily the card the reader was finally opened from).
     if (!force) {
       if (focusAtClose) {
         if (!nativeFallback && current !== focusAtClose && current !== origin) return;
       } else if (!nativeFallback && current !== $("#main") && current !== origin) return;
     }
-    if (target?.isConnected && target.getClientRects().length && !target.disabled) {
-      target.focus({ preventScroll: true });
-      // History traversal restores the scroll of the entry it lands on,
-      // which is not always where the opener sits (peek, then open
-      // another card). The opener must be visible, not just focused;
-      // when it already is, leave the restored scroll untouched.
-      const rect = target.getBoundingClientRect();
-      if (rect.bottom < 0 || rect.top > innerHeight)
-        target.scrollIntoView({ block: "nearest", behavior: "instant" });
-    }
-    else $(`#${getView()}-title`)?.focus({ preventScroll: true });
+    focusDialogReturn(dialog, origin, getView);
   }));
 }
 
@@ -169,13 +280,22 @@ export function installDialogControls(getView) {
       }
     });
     dialog.addEventListener("click", (event) => {
-      if (event.target.closest("[data-close]")?.closest("dialog") === dialog || (event.target === dialog && outside)) dialog.close();
+      if (event.target.closest("[data-close]")?.closest("dialog") === dialog || (event.target === dialog && outside))
+        closeDialog(dialog, { getView });
       outside = false;
+    });
+    // Esc on a modal dialog fires cancel, then the browser closes it
+    // and natively refocuses the show-time element. Intercept so the
+    // close lands focus once, on the return target, instead.
+    dialog.addEventListener("cancel", (event) => {
+      event.preventDefault();
+      closeDialog(dialog, { getView });
     });
     dialog.addEventListener("close", () => {
       if (dialog.open) return;
       const origin = dialogOrigins.get(dialog);
       dialogOrigins.delete(dialog);
+      nativeFocusTargets.delete(dialog);
       syncDialogOpenClass();
       const toast = $("#toast");
       if (toast.parentElement === dialog) {
@@ -183,9 +303,16 @@ export function installDialogControls(getView) {
         document.body.append(toast);
       }
       const focus = document.activeElement;
+      // closeDialog already landed focus synchronously; the deferred
+      // restore below is only a safety net for a landing destroyed
+      // right after close (Back traversal re-rendering the results
+      // replaces the card focus landed on). It re-lands only if focus
+      // was lost, never refocuses the landed element, and never
+      // steals focus the user has moved.
       const nativeFallback = focus === $("#main") || focus === dialog || focus?.matches(":disabled");
       if (dialog.dataset.deferFocusRestore === "true") return;
-      if (focus && focus !== document.body && !nativeFallback && focus !== origin && !dialog.contains(focus)) return;
+      if (focus && focus !== document.body && !nativeFallback && focus !== origin &&
+          focus !== dialogReturnTarget(dialog, origin) && !dialog.contains(focus)) return;
       restoreDialogFocus(dialog, origin, getView, focus);
     });
   });

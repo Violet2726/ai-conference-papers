@@ -1164,9 +1164,12 @@ def check_reader_resize_mode(browser, url):
     page.set_viewport_size({"width": 1440, "height": 900})
     page.wait_for_timeout(300)
 
-    # The comparison sits below the reader: shrinking converts the
-    # reader to a modal above it, Esc closes the reader first and
-    # reveals the comparison, a second Esc closes the comparison.
+    # The comparison sits below the reader: a docked pane would be
+    # covered and inert under its modal, so the reader is modal above
+    # it even when wide, and stays modal when shrinking. Esc closes
+    # the reader first, landing focus back on the comparison title it
+    # was opened from, and reveals the comparison; a second Esc
+    # closes the comparison.
     page.locator("#results .card [data-compare]").nth(0).click()
     page.locator("#results .card [data-compare]").nth(1).click()
     page.locator("#compare-open-btn").click()
@@ -1175,11 +1178,13 @@ def check_reader_resize_mode(browser, url):
     page.wait_for_function("() => document.querySelector('#modal').open && document.querySelector('.full-abstract')")
     page.wait_for_timeout(300)
     state = reader_state()
-    assert state["compareOpen"] and not state["modal"], state
+    assert state["compareOpen"] and state["modal"], state
     page.set_viewport_size({"width": 390, "height": 844})
     page.wait_for_function("() => document.querySelector('#modal').matches(':modal')")
     close_reader()
     assert reader_state()["compareOpen"]
+    page.wait_for_function(
+        "() => document.activeElement?.dataset?.compareReader !== undefined")
     page.keyboard.press("Escape")
     page.wait_for_function("() => !document.querySelector('#compare-modal').open")
     assert not page_errors, page_errors

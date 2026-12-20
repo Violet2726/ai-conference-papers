@@ -1,6 +1,6 @@
 import { parsePaperId } from "../corpus.js";
 import { bibtex, cleanLatex, escapeHTML as esc, highlight, renderRichText, ris } from "../paper-format.js";
-import { $, $$, announce, enableLocalScroll, fmt, icon, makeButton, openDialog, plainClick, setDialogPane, wide, restoreDialogFocus, scrollToView } from "./ui.js";
+import { $, $$, announce, closeDialog, enableLocalScroll, fmt, hasModalBelow, icon, makeButton, openDialog, plainClick, setDialogPane, wide, restoreDialogFocus, scrollToView } from "./ui.js";
 import { displayCategoryValue, externalLink, metadata, sourceLinks } from "./paper-sources.js";
 
 function readerSelectionOffsets(root) {
@@ -102,9 +102,15 @@ function findAuthor(author) {
     // so Back returns to the paper being read. The close handler must not
     // traverse the chain away underneath the new entry.
     readerCloseForNavigation = true;
-    $("#modal").close();
+    // No return landing: the author search below takes focus itself,
+    // and a native restore to the opening card would be a spurious
+    // intermediate jump on the way there.
+    closeDialog($("#modal"), { target: null });
   }
   setView("search", { focus: true });
+  // setView only focuses on a view change; from the search view the
+  // author search still starts at its title, where the scroll goes.
+  $("#search-title")?.focus({ preventScroll: true });
   state.author = author;
   syncFilterControls();
   // The pushed search entry must not inherit the reader's #paper= hash:
@@ -329,6 +335,11 @@ let readerSummaryLookupRevision = 0;
 // 0 for a deep-link root. Seeds ride in readerUiState for unloaded shards.
 let readerDepth = 0;
 let readerCloseForNavigation = false;
+// Fragment of the pre-reader entry (#main via the skip link), if any:
+// closing traverses back to it and the browser moves focus to the
+// fragment target, so the return landing defers until after
+// traversal instead of landing, being stolen, and landing again.
+let readerReturnFragment = null;
 // Reader focus mode (anthropic.com's "Enter focus mode"): chrome leaves,
 // only the abstract remains; the bar keeps Close and this toggle. The
 // preference persists and is re-applied on every open.
@@ -492,13 +503,16 @@ function paperHash() {
 // settings), conversion defers until it closes rather than jumping
 // over the dialog in use.
 let readerModeDeferred = false;
+// Docked only when wide and no modal sits below (comparison): a pane
+// under a modal is covered and inert, unreachable by pointer or keys.
+const readerPane = () => wide.matches && !hasModalBelow($("#modal"));
 function syncReaderMode() {
   const dialog = $("#modal");
   if (!dialog.open || readerId === null) { readerModeDeferred = false; return; }
   const focusInReader = dialog.contains(document.activeElement);
-  if (!setDialogPane(dialog, wide.matches)) { readerModeDeferred = true; return; }
+  if (!setDialogPane(dialog, readerPane())) { readerModeDeferred = true; return; }
   readerModeDeferred = false;
-  if (!wide.matches) {
+  if (!readerPane()) {
     // A peek keeps focus in the stream only while the pane is docked;
     // as a modal the reader owns focus, starting at the title when
     // focus was outside, as on a fresh open.
@@ -518,12 +532,23 @@ function syncReaderFromHash() {
   // Traversal inside the open reader keeps its origin context.
   if (id !== null && (readerId !== id || !$("#modal").open))
     openReader(id, { from: $("#modal").open ? readerFrom : getView(), sync: false });
-  else if (id === null && $("#modal").open) $("#modal").close();
+  else if (id === null && $("#modal").open) {
+    // Traversal already landed; the fragment deferral no longer
+    // applies and the return landing happens now.
+    delete $("#modal").dataset.deferFocusRestore;
+    closeDialog($("#modal"), { getView });
+  }
 }
 function openReader(id, { from = readerFrom, seed = null, sync = true, origin, peek = false } = {}) {
-  readerPeek = peek && wide.matches;
+  readerPeek = peek && readerPane();
   const dialog = $("#modal");
-  if (!dialog.open) readerSearch = getSuccessfulSearch() || getStaleSearch();
+  if (!dialog.open) {
+    readerSearch = getSuccessfulSearch() || getStaleSearch();
+    // A #paper= hash at open is a Forward re-entry or deep link: keep
+    // the fragment recorded for the chain (depth decides below).
+    if (!location.hash.startsWith("#paper="))
+      readerReturnFragment = location.hash ? location.hash.slice(1) : null;
+  }
   // The reader body is replaced with the loading placeholder below, so a
   // previously rendered paper must not survive the reopen: refreshReader
   // short-circuits when readerRenderedPaper still matches, and that would
@@ -550,6 +575,10 @@ function openReader(id, { from = readerFrom, seed = null, sync = true, origin, p
   readerFrom = from;
   readerId = id;
   readerSeed = seed;
+  // Closing traverses the chain only above a pre-reader entry; only
+  // then can a fragment there steal the landing (see above).
+  if (readerReturnFragment && readerDepth > 0) dialog.dataset.deferFocusRestore = "true";
+  else delete dialog.dataset.deferFocusRestore;
   syncDocumentTitle();
   readerNeighbors = {};
   $("#modal-prev").disabled = true;
@@ -566,19 +595,27 @@ function openReader(id, { from = readerFrom, seed = null, sync = true, origin, p
   // Prev/next (and related-paper) navigation moves the current paper;
   // the return target moves with it, so closing lands on the paper
   // last read, not the one first opened. Only when that paper has a
-  // card in a list — from comparison the opener stays authoritative.
-  if (switching && !origin) {
+  // card in a list — from comparison the opener stays authoritative:
+  // the comparison modal is still open above the results at close, so
+  // a results card there is inert and cannot take the landing.
+  if (switching && !origin && readerFrom !== "comparison") {
     const link = $$("#results [data-detail], #reading-list [data-detail]")
       .find((candidate) => candidate.dataset.detail === id && candidate.getClientRects().length);
     if (link) readerOrigin = link;
   }
   const originList = readerOrigin?.closest?.("#results, #reading-list");
   const resultOriginId = readerOrigin?.matches?.("[data-detail]") && originList ? readerOrigin.dataset.detail : null;
+  const compareOriginId = readerOrigin?.dataset?.compareReader || null;
   const resolveOrigin = resultOriginId ? () => {
     const list = getView() === "list" ? "#reading-list" : "#results";
     return $$(`${list} [data-detail]`).find((link) => link.dataset.detail === resultOriginId);
-  } : null;
-  openDialog(dialog, readerOrigin, resolveOrigin, { pane: wide.matches });
+  } : compareOriginId ? () =>
+    // The comparison renders desktop and mobile layouts; the title
+    // the reader was opened from may be the hidden one by close.
+    $$("[data-compare-reader]").find((link) =>
+      link.dataset.compareReader === compareOriginId && link.getClientRects().length)
+  : null;
+  openDialog(dialog, readerOrigin, resolveOrigin, { pane: readerPane() });
   paintCurrentCards();
   revealCurrentCard({ revealPartial: switching || readerPeek });
   applyReaderFocus();
@@ -607,9 +644,13 @@ $("#modal").addEventListener("close", () => {
   if (readerCloseForNavigation) {
     readerCloseForNavigation = false;
     readerDepth = 0;
+    delete $("#modal").dataset.deferFocusRestore;
     return;
   }
-  if (paperHash() === null) return;
+  if (paperHash() === null) {
+    delete $("#modal").dataset.deferFocusRestore;
+    return;
+  }
   const depth = history.state?.depth ?? readerDepth;
   const searchUrl = stateUrl(getView(), getScope(), "");
   readerDepth = 0;
@@ -618,34 +659,74 @@ $("#modal").addEventListener("close", () => {
     const previousHash = location.hash;
     dialog.dataset.deferFocusRestore = "true";
     setPendingReaderClose(searchUrl);
-    // Traversing the chain lands pre-reader (or on the deep-link root,
-    // rewritten by app.js). A fragment there (#main) steals focus after
-    // the dialog restore, so re-assert the origin once traversal ends.
+    // Focus already landed synchronously at close (closeDialog),
+    // unless the pre-reader entry carries a fragment: traversal
+    // moves focus to the fragment target, so that landing was
+    // deferred (deferFocusRestore, set at open) and the target is
+    // inert for the traversal so it is not announced on the way.
+    // Repair only a lost landing or off-screen target; never steal
+    // focus the user has since moved.
     // The pre-reader entry also predates any page the stream followed
     // to while reading; landing there would undo the follow and lose
     // the last-read paper, so the page at close is restored over it.
     const origin = readerOrigin;
     readerOrigin = null;
+    let fragmentTarget = null, fragmentInert = false, fragmentTabIndex = null;
+    if (readerReturnFragment) {
+      try { fragmentTarget = document.getElementById(decodeURIComponent(readerReturnFragment)); }
+      catch { fragmentTarget = document.getElementById(readerReturnFragment); }
+    }
+    if (fragmentTarget) {
+      fragmentInert = fragmentTarget.inert;
+      fragmentTabIndex = fragmentTarget.getAttribute("tabindex");
+      fragmentTarget.inert = true;
+      fragmentTarget.removeAttribute("tabindex");
+    }
     const returnPage = readerFrom === "search" ? state.page : null;
     const returnPaperId = origin?.dataset?.detail || null;
-    let restoreTimer;
+    const focusLost = () => {
+      const current = document.activeElement;
+      return !current || !current.isConnected || current === document.body ||
+        current === dialog || dialog.contains(current) || current === $("#main");
+    };
+    let restoreTimer, restored = false;
     const restoreAfterTraversal = () => {
+      if (restored) return;
+      restored = true;
       clearTimeout(restoreTimer);
       window.removeEventListener("hashchange", restoreAfterTraversal);
       delete dialog.dataset.deferFocusRestore;
+      if (fragmentTarget) {
+        fragmentTarget.inert = fragmentInert;
+        if (fragmentTabIndex !== null) fragmentTarget.setAttribute("tabindex", fragmentTabIndex);
+      }
       if (returnPage !== null && getView() === "search" && state.page !== returnPage) {
         state.page = returnPage;
         requestSearch({ reset: false, url: "replace", preserveFocus: false }).then(() => {
           const link = returnPaperId && $$("#results [data-detail]")
             .find((candidate) => candidate.dataset.detail === returnPaperId);
-          if (link) {
+          // The re-render replaced the card focus had landed on;
+          // land on its successor unless the user has moved on.
+          if (link && (focusLost() || document.activeElement.closest?.("#results"))) {
             link.focus({ preventScroll: true });
             link.scrollIntoView({ block: "nearest", behavior: "instant" });
-          } else restoreDialogFocus(dialog, origin, getView, null, { force: true });
+          } else if (!link && focusLost()) restoreDialogFocus(dialog, origin, getView, null, { force: true });
         });
         return;
       }
-      restoreDialogFocus(dialog, origin, getView, null, { force: true });
+      if (focusLost()) {
+        restoreDialogFocus(dialog, origin, getView, null, { force: true });
+        return;
+      }
+      // Landed and still focused: traversal scroll restoration may
+      // have left the target off-screen. Correct the scroll only —
+      // refocusing would announce the same landing a second time.
+      const current = document.activeElement;
+      if (returnPaperId && current.dataset?.detail === returnPaperId) {
+        const rect = current.getBoundingClientRect();
+        if (rect.bottom < 0 || rect.top > innerHeight)
+          current.scrollIntoView({ block: "nearest", behavior: "instant" });
+      }
     };
     window.addEventListener("popstate", () => {
       if (location.hash !== previousHash) {
@@ -653,9 +734,15 @@ $("#modal").addEventListener("close", () => {
         restoreTimer = setTimeout(restoreAfterTraversal, 100);
       } else restoreAfterTraversal();
     }, { once: true });
+    // Traversal that never reports back must not leave the fragment
+    // target inert or the deferred landing unmade.
+    restoreTimer = setTimeout(restoreAfterTraversal, 1000);
     history.go(-depth);
   }
-  else history.replaceState(null, "", searchUrl);
+  else {
+    delete $("#modal").dataset.deferFocusRestore;
+    history.replaceState(null, "", searchUrl);
+  }
 });
 async function refreshReader() {
   if (readerId === null || !$("#modal").open) return;

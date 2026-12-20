@@ -12,7 +12,7 @@ import { createSearch, sortOptions, state } from "./app/search.js";
 import { createNavigation } from "./app/navigation.js";
 import { createFilters, filters, filterKeys, multiFilterKeys, emptyFilterValue } from "./app/filters.js";
 import { displayCategoryValue } from "./app/paper-sources.js";
-import { $, $$, announce, copyText, csvCell, dialogOrigins, download, enableLocalScroll, fmt, hasModalAbove, icon, installDialogControls, makeButton, narrow, openDialog, plainClick, scrollToView } from "./app/ui.js";
+import { $, $$, announce, closeDialog, copyText, csvCell, dialogOrigins, download, enableLocalScroll, fmt, hasModalAbove, icon, installDialogControls, makeButton, narrow, openDialog, plainClick, scrollToView } from "./app/ui.js";
 
 /* Static page composition root. Feature modules own their workflow state; the
    corpus worker owns loaded paper records. */
@@ -395,7 +395,7 @@ document.addEventListener("keydown", (event) => {
     // the comparison below it does not.
     if ($("#modal").open && !$("#modal").matches(":modal") && !hasModalAbove($("#modal"))) {
       event.preventDefault();
-      $("#modal").close();
+      closeDialog($("#modal"), { getView: () => navigation.view });
     }
     return;
   }
@@ -484,7 +484,7 @@ document.addEventListener("keydown", (event) => {
     const id = row.dataset.id;
     const state = paperViews.readerState();
     event.preventDefault();
-    if (state.open && state.id === id) $("#modal").close();
+    if (state.open && state.id === id) closeDialog($("#modal"), { getView: () => navigation.view });
     else paperViews.open(id, { from: navigation.view, peek: true, origin: target });
   } else if (key === "s" || key === "x") {
     // One-key triage from anywhere in the card: S saves, X compares.

@@ -36,7 +36,7 @@ check("pane geometry uses the same 80rem breakpoint in style.css",
 // --- conversion mechanism in ui.js -------------------------------------
 check("setDialogPane re-shows in the other mode",
   /export function setDialogPane\(dialog, pane\)/.test(ui) &&
-  /dialog\.close\(\);\n  if \(pane\) dialog\.show\(\);\n  else dialog\.showModal\(\);/.test(ui));
+  /dialog\.close\(\);\n  release\(\);[\s\S]*?if \(pane\) dialog\.show\(\);\n  else dialog\.showModal\(\);/.test(ui));
 check("setDialogPane is a no-op when the form already matches",
   /dialog\.matches\(":modal"\) === !pane\) return true/.test(ui));
 check("setDialogPane defers under a modal above, not one below",
@@ -58,7 +58,7 @@ check("reader converts on wide breakpoint change, not only at open",
 check("deferred conversion retries when a dialog closes (capture: close does not bubble)",
   /document\.addEventListener\("close", \(\) => \{\n  if \(readerModeDeferred\) syncReaderMode\(\);\n\}, true\)/.test(paperView));
 check("opening a paper re-syncs an already-open reader's form",
-  /openDialog\(dialog, readerOrigin, resolveOrigin, \{ pane: wide\.matches \}\);\n  paintCurrentCards\(\);\n  revealCurrentCard\(\{ revealPartial: switching \|\| readerPeek \}\);\n  applyReaderFocus\(\);\n  \/\/ Already open/.test(paperView) &&
+  /openDialog\(dialog, readerOrigin, resolveOrigin, \{ pane: readerPane\(\) \}\);\n  paintCurrentCards\(\);\n  revealCurrentCard\(\{ revealPartial: switching \|\| readerPeek \}\);\n  applyReaderFocus\(\);\n  \/\/ Already open/.test(paperView) &&
   /\n  syncReaderMode\(\);\n  \/\/ renderReader/.test(paperView));
 check("peek focus moves to the title when the pane becomes modal",
   /readerPeek = false;\n    if \(!focusInReader\)/.test(paperView));

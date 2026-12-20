@@ -24,7 +24,7 @@ function check(name, ok, detail = "") {
 // by then, and the already-open guard keeps pane/modal conversion from
 // clearing a live session).
 check("openReader paints current cards",
-  /openDialog\(dialog, readerOrigin, resolveOrigin, \{ pane: wide\.matches \}\);\s*\n\s*paintCurrentCards\(\);/.test(paperView));
+  /openDialog\(dialog, readerOrigin, resolveOrigin, \{ pane: readerPane\(\) \}\);\s*\n\s*paintCurrentCards\(\);/.test(paperView));
 check("close clears current cards",
   /readerId = null;\s*\n\s*paintCurrentCards\(\);/.test(paperView));
 check("paint toggles class and aria-current together",
@@ -46,7 +46,7 @@ check("reveal distinguishes outside from partial",
 // Prev/next moves the return target to the paper last read when it has
 // a card in a list; an explicit external opener still wins.
 check("switching re-anchors return origin to current card",
-  /if \(switching && !origin\) \{/.test(paperView) &&
+  /if \(switching && !origin && readerFrom !== \"comparison\"\) \{/.test(paperView) &&
   /candidate\.dataset\.detail === id/.test(paperView));
 
 // Selected visual language matches the rail's current item and outranks

@@ -1,4 +1,4 @@
-import { $, $$, announce, csvCell, dialogOrigins, download, enableLocalScroll, icon, openDialog, plainClick } from "./ui.js";
+import { $, $$, announce, closeDialog, csvCell, dialogOrigins, download, enableLocalScroll, icon, openDialog, plainClick } from "./ui.js";
 import { escapeHTML as esc, cleanLatex, firstSentence, renderRichText } from "../paper-format.js";
 import { externalLink, sourceLinks, displayCategoryValue } from "./paper-sources.js";
 import { validStoredPaper as validPaper } from "./storage.js";
@@ -327,7 +327,7 @@ export function createComparison({ store, getView, onChange, openReader, getSumm
         const trigger = $$(`[data-compare]`).find((item) => item.dataset.compare === removedId && item.getClientRects().length && !item.disabled)
           || $("#compare-clear-btn");
         dialogOrigins.set($("#compare-modal"), trigger);
-        $("#compare-modal").close();
+        closeDialog($("#compare-modal"), { getView });
         return;
       }
       const remaining = [...selected.values()];
