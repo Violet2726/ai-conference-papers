@@ -537,13 +537,30 @@ def _placeholder_absorbed_comma(source: str, placeholder: str, document_text: st
     context_after = re.sub(r"[^A-Za-z0-9]", "", unicodedata.normalize("NFKC", after))[:6]
     if len(context_before) < 6 or len(context_after) < 6:
         return False
-    spans = re.findall(
-        re.escape(context_before) + r"(.{0,40}?)" + re.escape(context_after),
-        document_text,
-    )
-    if not spans:
+    # Overlapping starts: the context word can repeat inside the same
+    # sentence ("... {v2}samples {v3}and Appendix ...", with an earlier
+    # "samples, Fig. 3 ..." before it), and a non-overlapping scan
+    # consumes the true occurrence inside the earlier false one, so
+    # the only span seen carries a sentence period and vetoes the
+    # proof -- "[71], ，" survived exactly that way. A span carrying a
+    # period cannot be placeholder content, so it is not a competing
+    # occurrence; every period-free span must still agree on the
+    # absorbed comma.
+    spans = [
+        match.group(1)
+        for match in re.finditer(
+            r"(?="
+            + re.escape(context_before)
+            + r"(.{0,40}?)"
+            + re.escape(context_after)
+            + r")",
+            document_text,
+        )
+    ]
+    plausible = [span for span in spans if "." not in span]
+    if not plausible:
         return False
-    return all(re.search(r"[\]\)}\d],$", span) and "." not in span for span in spans)
+    return all(re.search(r"[\]\)}\d],$", span) for span in plausible)
 
 
 def _drop_absorbed_placeholder_punctuation(

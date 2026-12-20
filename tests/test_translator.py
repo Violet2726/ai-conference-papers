@@ -2219,3 +2219,30 @@ def test_unproven_or_ambiguous_absorption_keeps_punctuation():
         "vanishing gradients [2] which hamper convergence"
     )
     assert _drop_absorbed_placeholder_punctuation(source, translated, evidence) == translated
+
+
+def test_absorbed_comma_proof_survives_repeated_context_word():
+    # The context word repeats earlier in the same sentence, so a
+    # non-overlapping evidence scan consumed the true occurrence
+    # inside the earlier false one and the period in that span vetoed
+    # the proof: "[71], ，" reached the reader (DDPM).
+    source = (
+        "See Fig. 1 for CIFAR10 samples, Fig. 3 and Fig. 4 for LSUN "
+        "{v2}samples {v3}and Appendix D for more"
+    )
+    evidence = _punctuation_evidence(
+        "See Fig. 1 for CIFAR10 samples, Fig. 3 and Fig. 4 for LSUN "
+        "256 x 256 samples [71], and Appendix D for more"
+    )
+    translated = "图 3 和图 4 展示 LSUN {v2}样本 {v3}，更多内容见附录 D"
+    assert (
+        _drop_absorbed_placeholder_punctuation(source, translated, evidence)
+        == "图 3 和图 4 展示 LSUN {v2}样本 {v3}更多内容见附录 D"
+    )
+    # A genuinely ambiguous repetition -- the same contexts once with
+    # and once without an absorbed comma -- still keeps the mark.
+    ambiguous = _punctuation_evidence(
+        "LSUN samples [71], and Appendix D for more; "
+        "LSUN samples [72] and Appendix D for more"
+    )
+    assert _drop_absorbed_placeholder_punctuation(source, translated, ambiguous) == translated
