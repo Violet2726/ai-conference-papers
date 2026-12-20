@@ -174,10 +174,22 @@ CODE_PATTERN = re.compile(r"`[^`\n]+`|<code\b[^>]*>[\s\S]*?</code\s*>", re.IGNOR
 # impossible: echoing them fails the language gate and translating
 # them breaks the identifier gate. CJK sentence punctuation terminates a
 # URL too; otherwise a restored link followed by `。` looks like a changed URL.
+# The same holds for the brackets and quotes Chinese typesetting puts
+# around a link -- "（https://www.tensorflow.org/datasets）提供" extracted
+# the URL as ".../datasets）提供", so every faithful translation of that
+# DDPM paragraph failed as a changed URL, repair and sentence pieces
+# included, because the marker restored correctly and only the
+# extraction boundary was wrong. CJK ideographs, kana and hangul
+# terminate a URL for the same reason: they are translated prose glued
+# to the restored value, never part of a paper's URL or DOI.
 URL_PATTERN = re.compile(
-    r"(?:https?://|doi:\s*10\.)[^\s<>\]\[(){}\u3001\u3002\uff0c\uff0e\uff1b\uff1a\uff01\uff1f\u2026]+"
+    r"(?:https?://|doi:\s*10\.)[^\s<>\]\[(){}"
+    r"\u3001\u3002\uff0c\uff0e\uff1b\uff1a\uff01\uff1f\u2026"
+    r"\uff08\uff09\uff3b\uff3d\uff5b\uff5d\u3010\u3011\u300c\u300d\u300e\u300f"
+    r"\u300a\u300b\u3008\u3009\u3014\u3015\u3016\u3017\u201c\u201d\u2018\u2019\u00ab\u00bb"
+    r"\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\u3040-\u30ff\uac00-\ud7af]+"
     r"(?:(?<=[/.-])\s(?:[a-z0-9][\w.-]*[-./][\w./?=&%-]*"
-    r"|[a-z0-9][\w.-]*(?=<|$|[).,;:])))*",
+    r"|[a-z0-9][\w.-]*(?=<|$|[).,;:\uff09\u3011\u300d\u300f\u300b\u3009])))*",
     re.IGNORECASE,
 )
 EMAIL_PATTERN = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")

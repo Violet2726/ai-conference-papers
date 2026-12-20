@@ -953,6 +953,46 @@ def test_url_protection_and_validation_leave_chinese_sentence_punctuation_outsid
     assert "https://bitbucket.org/jkdeng/2sudf/" in markers.values()
     assert restore(protected, markers) == cjk_source
 
+    # Chinese brackets around a link are typesetting, not URL content:
+    # extraction used to read ".../datasets）提供" as the URL, so the
+    # faithful translation failed as a changed URL on every attempt --
+    # batch, whole-paragraph repair and sentence pieces alike, since
+    # the protected marker itself restored correctly (DDPM appendix).
+    source = (
+        "CIFAR10 and CelebA-HQ were loaded as provided by TensorFlow "
+        "Datasets (https://www.tensorflow.org/datasets), and LSUN was "
+        "prepared using code from StyleGAN."
+    )
+    translated = (
+        "CIFAR10 和 CelebA-HQ 均按 TensorFlow Datasets"
+        "（https://www.tensorflow.org/datasets）提供的数据加载，"
+        "LSUN 则使用 StyleGAN 的代码准备。"
+    )
+    _validate_preserved_numbers(source, translated)
+    # The same boundary in protection: the bracket stays visible prose
+    # and only the URL itself is hidden behind the marker.
+    protected, markers = protect(translated, "seed1234")
+    assert "https://www.tensorflow.org/datasets" in markers.values()
+    assert "（" in protected and "）提供" in protected
+    assert restore(protected, markers) == translated
+    # Other CJK brackets/quotes and prose glued straight onto the
+    # restored value terminate the URL the same way, for DOIs too.
+    _validate_preserved_numbers(
+        "See https://example.com/paper and doi: 10.1000/xyz123 for details.",
+        "见【https://example.com/paper】与（doi: 10.1000/xyz123）了解详情。",
+    )
+    # A genuinely changed URL inside Chinese brackets still fails.
+    with pytest.raises(ServiceError) as error:
+        _validate_preserved_numbers(
+            source,
+            translated.replace("/datasets", "/dataset"),
+        )
+    assert error.value.code == "PROTECTED_CONTENT_MISMATCH"
+    assert error.value.details == {
+        "missing_url_count": 1,
+        "unexpected_url_count": 1,
+    }
+
 
 def test_email_addresses_are_protected_markers():
     source = "Contact llion@google.com or aidan@cs.toronto.edu for details."
