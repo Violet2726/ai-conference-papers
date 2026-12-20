@@ -245,7 +245,7 @@ def _protected_spans(text: str) -> list[tuple[int, int]]:
                 spans.append((start, end))
     spans.sort()
     merged: list[tuple[int, int]] = []
-    for start, end in spans:
+    for index, (start, end) in enumerate(spans):
         # Touching spans merge into one marker: a style tag directly
         # against a URL or acronym is one layout unit, and asking the
         # model to reproduce each back-to-back marker separately is
@@ -265,8 +265,26 @@ def _protected_spans(text: str) -> list[tuple[int, int]]:
         # only as the last glue character (the leading decimal point
         # of a fragment whose digits sit in the next span), so a
         # sentence boundary between two values never merges them.
+        # A comma followed by whitespace is ordinarily that clause
+        # boundary, not glue: "(Wang & Manning, 2013), 50% dropout"
+        # welded into one marker left the model no position for the
+        # prose that belongs between the citation and the quantity,
+        # and the 50% ended up modifying the citation. Such a gap
+        # merges only inside a notation unit the context proves --
+        # an engine-placeholder fragment on either side (the mAP
+        # interval above) or a bracket pair enclosing both spans
+        # ("[.5, .95]", "N(0.5, 0.052)").
+        # The right-hand unit may itself arrive as touching
+        # fragments (style tags around each digit run); its extent
+        # for the bracket judgement is the end of that touching
+        # chain, not the first fragment's end.
+        right_end = end
+        for next_start, next_end in spans[index + 1 :]:
+            if next_start > right_end:
+                break
+            right_end = max(right_end, next_end)
         if merged and (
-            start <= merged[-1][1] or _is_notation_glue(text[merged[-1][1] : start])
+            start <= merged[-1][1] or _notation_glue_merges(text, merged[-1], (start, right_end))
         ):
             merged[-1] = (merged[-1][0], max(end, merged[-1][1]))
         else:
@@ -283,6 +301,31 @@ def _is_notation_glue(gap: str) -> bool:
     if gap.endswith("."):
         gap = gap[:-1]
     return bool(gap.strip()) and all(char in _NOTATION_GLUE_CHARS for char in gap)
+
+
+_BRACKET_PAIRS = {"(": ")", "[": "]", "{": "}"}
+
+
+def _notation_glue_merges(text: str, left: tuple[int, int], right: tuple[int, int]) -> bool:
+    gap = text[left[1] : right[0]]
+    if not _is_notation_glue(gap):
+        return False
+    if not re.search(r",\s", gap):
+        return True
+    if _ENGINE_PLACEHOLDER.search(text[left[0] : left[1]]) or _ENGINE_PLACEHOLDER.search(
+        text[right[0] : right[1]]
+    ):
+        return True
+    # Bracket enclosure is judged by the characters immediately
+    # outside the merged unit, allowing the whitespace extraction
+    # leaves inside brackets ("[ .5, .95 ]").
+    before = left[0] - 1
+    while before >= 0 and text[before].isspace():
+        before -= 1
+    after = right[1]
+    while after < len(text) and text[after].isspace():
+        after += 1
+    return before >= 0 and after < len(text) and _BRACKET_PAIRS.get(text[before]) == text[after]
 
 
 def separate_model_name(text: str) -> str:

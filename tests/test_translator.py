@@ -91,12 +91,55 @@ def test_notation_fragmented_across_placeholders_is_one_marker():
     assert "256x256" in markers.values()
     assert "60×10{v4}" in markers.values()
     assert "10^4" in markers.values()
-    assert "[14], [15]" in markers.values()
+    # A comma-space gap is a clause boundary unless notation context
+    # proves otherwise, so a citation list stays two markers the
+    # model may place prose between.
+    assert "[14]" in markers.values()
+    assert "[15]" in markers.values()
     # A sentence boundary between values never merges them.
     assert "2015" in markers.values()
     assert "BERT" in markers.values()
     assert ", ." not in protected
     assert restore(protected, markers) == source
+
+
+def test_clause_comma_does_not_weld_prose_values_into_one_marker():
+    # Adam gen-1925: "(Wang & Manning, 2013), 50% dropout" merged
+    # into one marker, so no marker position existed for the prose
+    # belonging between citation and quantity and the 50% ended up
+    # modifying the citation. A comma-space gap is a clause
+    # boundary; only placeholder fragments and bracket-enclosed
+    # intervals keep it as notation glue.
+    split_cases = {
+        "As suggested in (Wang & Manning, 2013), 50% dropout noise": [
+            "(Wang & Manning, 2013)",
+            "50%",
+        ],
+        "In 2013, 50% of users": ["2013", "50%"],
+        "accuracy [12], 0.5 points": ["[12]", "0.5"],
+        "BERT, 2019, 110M parameters": ["BERT", "2019", "110M"],
+        "values 0.5, 0.6 and 0.7 here": ["0.5", "0.6", "0.7"],
+    }
+    for source, expected in split_cases.items():
+        protected, markers = protect(source, "abcd1234")
+        assert list(markers.values()) == expected, source
+        assert restore(protected, markers) == source
+
+    _protected, markers = protect("at 25 °C, 50% humidity", "abcd1234")
+    assert "°C, 50%" not in markers.values()
+    assert "50%" in markers.values()
+
+    merged_cases = {
+        "mAP@[.5, .95] improves": ".5, .95",
+        "interval (.5, .95) here": ".5, .95",
+        "mAP@{v1}.5, .{v2}over VGG-16": "{v1}.5, .{v2}",
+        # No space after the comma: still notation glue.
+        "values 0.5,0.6 here": "0.5,0.6",
+    }
+    for source, expected in merged_cases.items():
+        protected, markers = protect(source, "abcd1234")
+        assert expected in markers.values(), source
+        assert restore(protected, markers) == source
 
 
 def test_local_reference_fixture_keeps_split_formula_markers_in_source_order():
