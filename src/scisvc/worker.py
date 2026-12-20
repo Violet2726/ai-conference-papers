@@ -23,6 +23,7 @@ from scisvc.babeldoc_adapter import (
     _document_bibliography_rows,
     _document_keyword_rows,
     _document_labels,
+    _document_punctuation_text,
 )
 from scisvc.content_classification import bibliography_selection_state
 from scisvc.errors import classify_engine_error
@@ -491,6 +492,7 @@ async def run(payload: dict) -> int:
     preflight_started = time.perf_counter()
     document_labels: set[str] = set()
     document_keyword_rows: set[str] = set()
+    document_text = ""
     document_bibliography_rows = BibliographyProvenance(frozenset(), "", ())
     bibliography_spans: list[tuple[int, int | None]] = []
     try:
@@ -505,6 +507,12 @@ async def run(payload: dict) -> int:
                 return failed("PAGE_RANGE_OUT_OF_BOUNDS")
             document_labels = _document_labels(document)
             document_keyword_rows = _document_keyword_rows(document)
+            try:
+                document_text = _document_punctuation_text(document)
+            except Exception:
+                # Auxiliary punctuation evidence: losing it only means
+                # placeholder-absorbed commas rely on the prompt rule.
+                document_text = ""
             try:
                 document_bibliography_rows = _document_bibliography_rows(document)
             except Exception:
@@ -592,6 +600,7 @@ async def run(payload: dict) -> int:
         translator = BoundedOpenAITranslator(provider, lang_in, lang_out, budget)
         translator.document_labels = document_labels
         translator.keyword_rows = document_keyword_rows
+        translator.document_text = document_text
         # Seeded here, from the full document, like labels and keyword
         # rows. Seeding from the layout model never worked: BabelDOC
         # hands it a ModelConfig wrapper with no translator attribute,
