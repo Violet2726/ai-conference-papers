@@ -1298,6 +1298,15 @@ def _retention_evidence(text: str, layout_label: str = "") -> str | None:
     # retention shape, sending an author block to translation, where
     # the model's correct echo failed coverage for the whole paper.
     plain = re.sub(r"\b([A-ZÀ-Þ])\s*\{[vf]\d+\}\s*(?=[a-zà-ÿ])", r"\1", plain)
+    # The flattened pdf_unicode form spells the same accent as a
+    # combining mark after a space ("ETH Z \u0308urich"); normalize it
+    # away and squash the split word, so routing (structured row)
+    # and the coverage gate (pdf_unicode) judge the same row. The
+    # two serializations disagreeing is what failed this paper at
+    # the gate after routing had already retained the row.
+    plain = unicodedata.normalize("NFKD", plain)
+    plain = "".join(char for char in plain if not unicodedata.combining(char))
+    plain = re.sub(r"\b([A-ZÀ-Þ]) (?=[a-zà-ÿ]{2,})", r"\1", plain)
     if affiliation_markers:
         # BabelDOC uses the same {vN} spelling for formula placeholders
         # and affiliation superscripts in every layout, so a marker is
@@ -1438,6 +1447,21 @@ def _retention_evidence(text: str, layout_label: str = "") -> str | None:
         and all(word[:1].isupper() for word in words)
         and not any(word.casefold() in FUNCTION_WORDS for word in words)
     ):
+        # An author glued to two affiliations ("Shehzaad Dhuliawala
+        # Meta AI & ETH Zurich") is name-shaped like a concept list,
+        # but the ampersand joining acronym-bearing organizations
+        # after several capitalized name tokens is affiliation
+        # evidence, not a heading: requiring translation rejected
+        # the model's correct echo and failed the whole paper. A
+        # title ("Attention & Transformers in NLP") has too few
+        # capitalized tokens before the ampersand to qualify.
+        before_ampersand = plain.split("&", 1)[0] if "&" in plain else ""
+        if (
+            len(re.findall(r"[^\W\d_]+", before_ampersand, flags=re.UNICODE)) >= 3
+            and any(word.isupper() and len(word) >= 2 for word in words)
+            and not any(word.casefold() in HEADING_WORDS for word in words)
+        ):
+            return "affiliation"
         return "name_sequence"
     return None
 

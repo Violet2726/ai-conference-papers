@@ -653,6 +653,22 @@ def test_multi_affiliation_footnote_with_markers_has_retention_evidence():
         _retention_evidence("Therefore, H{v1}H{v2}with probability one.", "plain text")
         is None
     )
+    # The coverage gate judges the flattened pdf_unicode form, where
+    # the accent is a combining mark ("Z \u0308urich") and no marker
+    # remains; it must reach the same retention verdict as routing,
+    # as must the fallback line cut before the accented fragment.
+    assert (
+        _retention_evidence(
+            "Shehzaad Dhuliawala Meta AI & ETH Z \u0308urich", "plain text"
+        )
+        == "affiliation"
+    )
+    assert (
+        _retention_evidence(
+            "Shehzaad Dhuliawala Meta AI & ETH Z", "fallback_line"
+        )
+        == "affiliation"
+    )
 
 
 def test_author_lines_with_superscript_markers_and_bare_name_sequences_are_preserved():
