@@ -110,7 +110,7 @@ def check_result_arrow_keys_and_reader_focus(browser, url):
     page.keyboard.press("ArrowUp")
     assert page.evaluate("() => document.activeElement.dataset.detail") == ids[0]
     # One-key triage from the title: E expands/collapses the abstract in
-    # place without opening the reader or moving focus, C toggles compare.
+    # place without opening the reader or moving focus, X toggles compare.
     # (Left/Right would cost one press per author link in between.)
     page.locator("#results .paper-title a").first.focus()
     toggle = page.locator("#results .card .abstract-toggle").first
@@ -123,10 +123,10 @@ def check_result_arrow_keys_and_reader_focus(browser, url):
     assert toggle.get_attribute("aria-expanded") == "false"
     compare = page.locator("#results .card [data-compare]").first
     assert compare.get_attribute("aria-pressed") == "false"
-    page.keyboard.press("c")
+    page.keyboard.press("x")
     assert compare.get_attribute("aria-pressed") == "true"
     assert focused_id() == ids[0]
-    page.keyboard.press("c")
+    page.keyboard.press("x")
     assert compare.get_attribute("aria-pressed") == "false"
     # Help lists the arrow keys next to j/k, and the triage keys.
     help = page.locator("#help-modal .kv").inner_text()
