@@ -92,7 +92,7 @@ test("retained pseudocode or formula annotation pages are named in the completed
       { code: "possible_untranslated", source_pages: [11, 13], output_pages: [11, 13] },
     ] },
   }));
-  assert.ok(html.includes("算法伪代码或公式标注可能保留英文：第 11 页、第 13 页"));
+  assert.ok(html.includes("图轴、公式标注或算法伪代码等短文本可能保留英文：第 11 页、第 13 页"));
   assert.ok(html.includes("请对照原文复核"));
 });
 
