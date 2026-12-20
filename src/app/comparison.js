@@ -207,9 +207,14 @@ export function createComparison({ store, getView, onChange, openReader, getSumm
 
   const persistRemove = (id) => persist((stored) => stored.filter((item) => item.id !== id));
   function toggle(paper) {
+    // Announce like the reading-list toggle: the X key and the card
+    // buttons change state away from the focused control, and the tray
+    // count alone never reaches a screen reader.
+    let added;
     if (selected.has(paper.id)) {
       selected.delete(paper.id);
       persistRemove(paper.id);
+      added = false;
     } else if (selected.size === COMPARE_LIMIT) {
       announce(fullMessage);
       return;
@@ -217,9 +222,11 @@ export function createComparison({ store, getView, onChange, openReader, getSumm
       selected.set(paper.id, paper);
       persist((stored) => stored.some((item) => item.id === paper.id) || stored.length >= COMPARE_LIMIT
         ? stored : [...stored, paper], paper.id);
+      added = true;
     }
     onChange();
     renderTray();
+    announce(`${added ? "已加入比较" : "已移出比较"}（已选 ${selected.size}/${COMPARE_LIMIT} 篇）`);
   }
 
   document.addEventListener("acp:results-rendered", () => renderTray());
@@ -271,7 +278,7 @@ export function createComparison({ store, getView, onChange, openReader, getSumm
         // paper's abstract has one expanded state everywhere.
         const opened = expandedAbstracts.has(paper.id);
         return `<td>${paper.abstract
-          ? `<div id="compare-abstract-${esc(paper.id)}" class="compare-abstract${opened ? " expanded" : ""}" data-paper-id="${esc(paper.id)}">${abstractBlocks(paper, opened)}</div><button class="text-btn compare-abstract-toggle" type="button" data-paper-id="${esc(paper.id)}" aria-expanded="${opened}" aria-controls="compare-abstract-${esc(paper.id)}">${opened ? "收起" : "展开全文"}${icon("down", true)}</button>`
+          ? `<div id="compare-abstract-${esc(paper.id)}" class="compare-abstract${opened ? " expanded" : ""}" data-paper-id="${esc(paper.id)}">${abstractBlocks(paper, opened)}</div><button class="text-btn compare-abstract-toggle" type="button" data-paper-id="${esc(paper.id)}" aria-expanded="${opened}" aria-controls="compare-abstract-${esc(paper.id)}" aria-label="${opened ? "收起摘要全文" : "展开摘要全文"}：${esc(cleanLatex(paper.title))}">${opened ? "收起" : "展开全文"}${icon("down", true)}</button>`
           : '<span class="muted">未提供</span>'}</td>`;
       }).join("")}</tr></tbody>
       ${papers.some((paper) => getNote?.(paper.id)) ? `<tbody>${renderCells("我的笔记", papers.map((paper) => getNote?.(paper.id) ? esc(getNote(paper.id)).replace(/\n/g, "<br>") : ""))}</tbody>` : ""}
@@ -280,7 +287,7 @@ export function createComparison({ store, getView, onChange, openReader, getSumm
         <section class="compare-mobile-field compare-mobile-papers"><h3>摘要</h3>${papers.map((paper, index) => {
           const opened = expandedAbstracts.has(paper.id);
           const abstractId = `compare-mobile-abstract-${paper.id}`;
-           return `<article class="compare-mobile-abstract" data-paper-id="${esc(paper.id)}"><div class="compare-mobile-paper-head"><p class="compare-mobile-paper-index">论文 ${index + 1}</p><button class="icon-btn compare-mobile-remove" type="button" data-drop="${esc(paper.id)}" aria-label="移出比较：${esc(cleanLatex(paper.title))}" title="移出比较">${icon("close")}</button></div><a class="compare-mobile-title compare-paper-title" lang="en" data-compare-reader="${esc(paper.id)}" href="#paper=${encodeURIComponent(paper.id)}" title="在阅读器中打开">${renderRichText(paper.title, "", false)}</a><div id="${esc(abstractId)}" class="compare-mobile-abstract-text${opened ? " expanded" : ""}" data-paper-id="${esc(paper.id)}">${paper.abstract ? abstractBlocks(paper, opened) : '<span class="muted">未提供摘要。</span>'}</div>${paper.abstract ? `<button class="text-btn compare-mobile-abstract-toggle" type="button" data-paper-id="${esc(paper.id)}" aria-expanded="${opened}" aria-controls="${esc(abstractId)}">${opened ? "收起" : "展开全文"}${icon("down", true)}</button>` : ""}</article>`;
+           return `<article class="compare-mobile-abstract" data-paper-id="${esc(paper.id)}"><div class="compare-mobile-paper-head"><p class="compare-mobile-paper-index">论文 ${index + 1}</p><button class="icon-btn compare-mobile-remove" type="button" data-drop="${esc(paper.id)}" aria-label="移出比较：${esc(cleanLatex(paper.title))}" title="移出比较">${icon("close")}</button></div><a class="compare-mobile-title compare-paper-title" lang="en" data-compare-reader="${esc(paper.id)}" href="#paper=${encodeURIComponent(paper.id)}" title="在阅读器中打开">${renderRichText(paper.title, "", false)}</a><div id="${esc(abstractId)}" class="compare-mobile-abstract-text${opened ? " expanded" : ""}" data-paper-id="${esc(paper.id)}">${paper.abstract ? abstractBlocks(paper, opened) : '<span class="muted">未提供摘要。</span>'}</div>${paper.abstract ? `<button class="text-btn compare-mobile-abstract-toggle" type="button" data-paper-id="${esc(paper.id)}" aria-expanded="${opened}" aria-controls="${esc(abstractId)}" aria-label="${opened ? "收起摘要全文" : "展开摘要全文"}：${esc(cleanLatex(paper.title))}">${opened ? "收起" : "展开全文"}${icon("down", true)}</button>` : ""}</article>`;
         }).join("")}</section>
         ${FIELDS.map(([label, field]) => {
           const same = sameFields.some(([, key]) => key === field);
@@ -357,6 +364,7 @@ export function createComparison({ store, getView, onChange, openReader, getSumm
       }
       for (const toggle of $$(`.compare-abstract-toggle[data-paper-id="${CSS.escape(paper.id)}"], .compare-mobile-abstract-toggle[data-paper-id="${CSS.escape(paper.id)}"]`, region)) {
         toggle.setAttribute("aria-expanded", String(nowOpen));
+        toggle.setAttribute("aria-label", (nowOpen ? "收起摘要全文：" : "展开摘要全文：") + cleanLatex(paper.title));
         toggle.innerHTML = (nowOpen ? "收起" : "展开全文") + icon("down", true);
       }
     };

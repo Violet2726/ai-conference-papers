@@ -255,14 +255,14 @@ function paperCard(paper, q) {
     <div class="paper-meta">${metadata(paper)}</div>
     ${paper.abstract ? `<div id="${id}" class="paper-abstract${opened ? " expanded" : ""}" lang="en">${renderRichText(paper.abstract, q, opened, 0, "abstract")}</div>` : ""}
     <div class="card-actions">
-      <div class="row">${paper.abstract ? `<button class="text-btn abstract-toggle" type="button" aria-expanded="${opened}" aria-controls="${id}">${opened ? "收起摘要" : "展开摘要"}${icon("down", true)}</button>` : ""}
+      <div class="row">${paper.abstract ? `<button class="text-btn abstract-toggle" type="button" aria-expanded="${opened}" aria-controls="${id}" aria-label="${opened ? "收起摘要" : "展开摘要"}：${esc(cleanLatex(paper.title))}">${opened ? "收起摘要" : "展开摘要"}${icon("down", true)}</button>` : ""}
         ${pdf ? externalLink(...pdf) : ""}
       </div>
       <div class="row paper-tools">
         <button class="btn quiet" type="button" data-list="${esc(paper.id)}"></button>
         <button class="btn quiet" type="button" data-compare="${esc(paper.id)}"></button>
-        <details class="action-menu"><summary class="icon-btn" aria-label="更多论文操作" title="更多论文操作">${icon("more")}</summary>
-          <div class="popover menu-panel">${extra.map(([label, href]) => externalLink(label, href)).join("")}<button type="button" data-bib>复制 BibTeX</button><button type="button" data-ris>复制 RIS</button></div>
+        <details class="action-menu"><summary class="icon-btn" aria-label="更多论文操作：${esc(cleanLatex(paper.title))}" title="更多论文操作">${icon("more")}</summary>
+          <div class="popover menu-panel">${extra.map(([label, href]) => externalLink(label, href)).join("")}<button type="button" data-bib aria-label="复制 BibTeX：${esc(cleanLatex(paper.title))}">复制 BibTeX</button><button type="button" data-ris aria-label="复制 RIS：${esc(cleanLatex(paper.title))}">复制 RIS</button></div>
         </details>
       </div>
     </div>`;
@@ -297,6 +297,7 @@ function paperCard(paper, q) {
       // stop while expanded loses it again once the abstract is clipped.
       enableLocalScroll(content);
       button.setAttribute("aria-expanded", String(nowOpen));
+      button.setAttribute("aria-label", (nowOpen ? "收起摘要：" : "展开摘要：") + cleanLatex(paper.title));
       button.innerHTML = (nowOpen ? "收起摘要" : "展开摘要") + icon("down", true);
     }
     comparison.setAbstractExpanded(paper.id, nowOpen);

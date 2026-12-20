@@ -103,5 +103,34 @@ check("card keys yield to Shift before the card cluster",
 check("search shortcut requires unshifted Ctrl/Cmd+K",
   appJs.includes('const searchShortcut = key === "k" && (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey;'));
 
+// Compare add/remove announces like save does (2026-12-21 keyboard/AT
+// audit: X on a card changed state silently — focus stays on the title
+// link, so aria-pressed on the unfocused button and the visual tray
+// count never reached a screen reader; a stale save toast masked it).
+const tStart = comparisonJs.indexOf("function toggle(paper)");
+const tEnd = comparisonJs.indexOf("renderTray();", tStart);
+check("compare toggle exists", tStart !== -1 && tEnd > tStart);
+const tBlock = tStart === -1 ? "" : comparisonJs.slice(tStart, tEnd + 200);
+check("compare toggle announces add/remove with the selected count",
+  tBlock.includes('announce(`${added ? "已加入比较" : "已移出比较"}（已选 ${selected.size}/${COMPARE_LIMIT} 篇）`)'),
+  tBlock);
+
+// Repeated card/compare controls carry the paper in their accessible
+// name, like 收藏/加入比较/移出比较 already did; a button list otherwise
+// shows twenty identical 展开摘要/复制 BibTeX entries.
+const paperViewJs = readFileSync(join(root, "src", "app", "paper-view.js"), "utf8");
+for (const [label, source, needle] of [
+  ["card abstract toggle", paperViewJs, 'aria-label="${opened ? "收起摘要" : "展开摘要"}：${esc(cleanLatex(paper.title))}"'],
+  ["card more-actions summary", paperViewJs, 'aria-label="更多论文操作：${esc(cleanLatex(paper.title))}"'],
+  ["card copy BibTeX", paperViewJs, 'aria-label="复制 BibTeX：${esc(cleanLatex(paper.title))}"'],
+  ["card copy RIS", paperViewJs, 'aria-label="复制 RIS：${esc(cleanLatex(paper.title))}"'],
+  ["compare abstract toggles", comparisonJs, 'aria-label="${opened ? "收起摘要全文" : "展开摘要全文"}：${esc(cleanLatex(paper.title))}"'],
+]) check(`${label} name carries the paper title`, source.includes(needle));
+check("both compare layouts name their abstract toggle",
+  comparisonJs.split('展开摘要全文"}：${esc(cleanLatex(paper.title))}').length === 3);
+check("abstract toggle repaints keep the label state word in sync",
+  paperViewJs.includes('button.setAttribute("aria-label", (nowOpen ? "收起摘要：" : "展开摘要：") + cleanLatex(paper.title))') &&
+  comparisonJs.includes('toggle.setAttribute("aria-label", (nowOpen ? "收起摘要全文：" : "展开摘要全文：") + cleanLatex(paper.title))'));
+
 if (failed) { console.error(`${failed} check(s) failed`); process.exit(1); }
 console.log("keyboard_path: all checks passed");
