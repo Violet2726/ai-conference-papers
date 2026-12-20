@@ -40,14 +40,23 @@ def check_failed_worker_restart(browser, url):
     page.locator("#pager-bottom button").last.click()
     page.wait_for_function("() => lastPage.page === 2 && lastPage.total === 25")
     assert page.locator("#results .card").count() == 5
-    opened_id = page.locator("#results .card").first.get_attribute("data-id")
+    # Opening the first card then reading the next one makes the second
+    # card the last-read paper: closing lands focus on it, not back on
+    # the originating card.
+    last_read_id = page.locator("#results .card").nth(1).get_attribute("data-id")
     page.locator("#results .card [data-detail]").first.click()
     page.wait_for_function("() => document.querySelector('#paper-title')?.textContent.includes('Recovery Search Target')")
     page.locator("#modal-next").click()
     page.wait_for_function("() => document.querySelector('#paper-title')?.textContent.includes('Recovery Search Target') && readerNeighbors.previous")
     page.locator("#modal-close").click()
     page.wait_for_function("() => !document.querySelector('#modal').open && !location.hash && state.page === 2")
-    assert page.evaluate("document.activeElement.closest('#results .card')?.dataset.id") == opened_id
+    page.wait_for_function(
+        "(id) => document.activeElement.closest('#results .card')?.dataset.id === id",
+        arg=last_read_id)
+    # Focus must settle on the last-read card, not bounce afterwards.
+    page.wait_for_timeout(400)
+    assert page.evaluate(
+        "document.activeElement.closest('#results .card')?.dataset.id") == last_read_id
 
     page.locator("#results .card .author-link").first.focus()
     page.locator("#results .card .author-link").first.press("Enter")
