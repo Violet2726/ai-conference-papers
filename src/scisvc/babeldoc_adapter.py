@@ -3720,6 +3720,97 @@ class TextBoxLayoutModel:
                 for child in children:
                     kept.remove(child)
 
+    @staticmethod
+    def _merge_caption_boxes(boxes, names, source_blocks):
+        """Join caption boxes sliced at a line boundary.
+
+        A caption is one semantic block, but it reaches the
+        paragraph builder in slices: the detector bounds the whole
+        caption, then source-region shrinking replaces that box
+        with one box per PyMuPDF block, and the bold lead-in line
+        is its own block -- so every multi-line CLIP caption was
+        batched as a first-line fragment in one request and its
+        remainder in another, the first sentence cut in half
+        ("Figure 2. CLIP is much more efficient at zero-shot
+        transfer" / "than our image caption baseline...", Table 1
+        cut mid-word at "classi-" / "fication"). No downstream
+        merge can rejoin slices from different batches, and the
+        continuation-pair merge only takes plain/fallback rows.
+
+        Same-label caption boxes stacked contiguously over one
+        column merge when the source text itself shows one open
+        sentence across the boundary -- the same continuation
+        shape the batch router reads. Text evidence is required
+        because a detector caption box can also over-extend over
+        the body paragraph below a one-line caption (CLIP Figure
+        6): there the upper slice ends a sentence and the lower
+        opens a new one, and shrinking had separated them
+        correctly. Captions separated by figure or table content
+        sit far apart vertically, and side-by-side captions fail
+        the horizontal-overlap test.
+        """
+        def box_text(box):
+            x0, y0, x1, y1 = (float(value) for value in box.xyxy[:4])
+            parts = [
+                str(block[4]).strip()
+                for block in source_blocks
+                if x0 <= (float(block[0]) + float(block[2])) / 2 <= x1
+                and y0 <= (float(block[1]) + float(block[3])) / 2 <= y1
+                and str(block[4]).strip()
+            ]
+            return " ".join(parts)
+
+        caption_labels = {"figure_caption", "table_caption"}
+        groups: dict[str, list[int]] = {}
+        for position, box in enumerate(boxes):
+            label = names.get(int(box.cls), "")
+            if label in caption_labels:
+                groups.setdefault(label, []).append(position)
+        absorbed: set[int] = set()
+        for label, positions in groups.items():
+            if len(positions) < 2:
+                continue
+            ordered = sorted(positions, key=lambda p: float(boxes[p].xyxy[1]))
+            anchor = ordered[0]
+            anchor_text = box_text(boxes[anchor])
+            for position in ordered[1:]:
+                current = boxes[anchor]
+                candidate = boxes[position]
+                candidate_text = box_text(candidate)
+                gap = float(candidate.xyxy[1]) - float(current.xyxy[3])
+                line_height = min(
+                    float(current.xyxy[3]) - float(current.xyxy[1]),
+                    float(candidate.xyxy[3]) - float(candidate.xyxy[1]),
+                )
+                overlap = min(float(current.xyxy[2]), float(candidate.xyxy[2])) - max(
+                    float(current.xyxy[0]), float(candidate.xyxy[0])
+                )
+                narrower = min(
+                    float(current.xyxy[2]) - float(current.xyxy[0]),
+                    float(candidate.xyxy[2]) - float(candidate.xyxy[0]),
+                )
+                if (
+                    line_height > 0
+                    and -0.5 * line_height <= gap <= max(3.0, 0.35 * line_height)
+                    and narrower > 0
+                    and overlap >= 0.5 * narrower
+                    and _is_continuation_slice(anchor_text, label, candidate_text)
+                ):
+                    current.xyxy = [
+                        min(float(current.xyxy[0]), float(candidate.xyxy[0])),
+                        min(float(current.xyxy[1]), float(candidate.xyxy[1])),
+                        max(float(current.xyxy[2]), float(candidate.xyxy[2])),
+                        max(float(current.xyxy[3]), float(candidate.xyxy[3])),
+                    ]
+                    anchor_text = f"{anchor_text} {candidate_text}".strip()
+                    absorbed.add(position)
+                else:
+                    anchor = position
+                    anchor_text = candidate_text
+        if not absorbed:
+            return boxes
+        return [box for position, box in enumerate(boxes) if position not in absorbed]
+
     def __init__(self, model, figure_rows: FigureTextProvenance | None = None):
         self._model = model
         self._figure_rows = figure_rows
@@ -4037,6 +4128,13 @@ class TextBoxLayoutModel:
                     for box in result.boxes
                     for replacement in box_replacements.get(id(box), [box])
                 ]
+            # Caption slices left by source-region shrinking (or a
+            # detector that emits them) rejoin into one caption
+            # block before paragraph building and figure
+            # attribution read the boxes (see _merge_caption_boxes).
+            result.boxes = self._merge_caption_boxes(
+                result.boxes, result.names, source_blocks
+            )
             # Line-structured rows (enumerated steps, algorithm
             # bodies, italic statement blocks) merged into one
             # plain-text box lose their line structure: reflowed
