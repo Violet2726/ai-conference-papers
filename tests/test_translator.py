@@ -1597,6 +1597,97 @@ def test_duplicate_and_repeated_rows_cost_one_model_row(monkeypatch):
     assert sent == [[0, 2]]
 
 
+def test_running_header_costs_one_translation_across_layout_labels(monkeypatch):
+    # The detector labels the same running header "abandon" on one
+    # page and "table_caption" on another (CLIP stub runs paid for
+    # its translation twice). Label is detector output, not content
+    # identity: within a batch the rows deduplicate by source, and
+    # across batches the validated translation is reused after
+    # passing the new label's gate.
+    header = "Learning Transferable Visual Models From Natural Language Supervision"
+    translated_header = "从自然语言监督中学习可迁移的视觉模型"
+    sent = []
+
+    def completion(messages, *, json_mode=False):
+        sent_rows = paragraph_input(messages[-1]["content"])[1]
+        sent.append([row["id"] for row in sent_rows])
+        return json.dumps(
+            [{"id": row["id"], "output": translated_header} for row in sent_rows],
+            ensure_ascii=False,
+        )
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    translator._glossary = []
+    try:
+        batch = json.loads(
+            translator.do_llm_translate(
+                _batch_prompt(
+                    [
+                        {"id": 0, "input": header, "layout_label": "abandon"},
+                        {"id": 1, "input": header, "layout_label": "table_caption"},
+                    ]
+                ),
+                {"request_json_mode": True},
+            )
+        )
+        later = json.loads(
+            translator.do_llm_translate(
+                _batch_prompt(
+                    [{"id": 0, "input": header, "layout_label": "table_caption"}]
+                ),
+                {"request_json_mode": True},
+            )
+        )
+    finally:
+        translator.client.close()
+    assert [row["output"] for row in batch] == [translated_header, translated_header]
+    assert later[0]["output"] == translated_header
+    assert sent == [[0]]
+
+
+def test_retained_optional_row_does_not_satisfy_required_label(monkeypatch):
+    # The same header under "abandon" is an optional row: when the
+    # model echoes it, the source is retained and cached. Arriving
+    # later as "table_caption", where translation is required, the
+    # retained English must not pass as a cache hit -- the row is
+    # sent again and actually translated.
+    header = "Learning Transferable Visual Models From Natural Language Supervision"
+    translated_header = "从自然语言监督中学习可迁移的视觉模型"
+    sent = []
+
+    def completion(messages, *, json_mode=False):
+        sent_rows = paragraph_input(messages[-1]["content"])[1]
+        sent.append([row["layout_label"] for row in sent_rows])
+        output = header if len(sent) == 1 else translated_header
+        return json.dumps(
+            [{"id": row["id"], "output": output} for row in sent_rows],
+            ensure_ascii=False,
+        )
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    translator._glossary = []
+    try:
+        first = json.loads(
+            translator.do_llm_translate(
+                _batch_prompt([{"id": 0, "input": header, "layout_label": "abandon"}]),
+                {"request_json_mode": True},
+            )
+        )
+        second = json.loads(
+            translator.do_llm_translate(
+                _batch_prompt(
+                    [{"id": 0, "input": header, "layout_label": "table_caption"}]
+                ),
+                {"request_json_mode": True},
+            )
+        )
+    finally:
+        translator.client.close()
+    assert first[0]["output"] == header
+    assert second[0]["output"] == translated_header
+    assert sent == [["abandon"], ["table_caption"]]
+
+
 def test_one_failing_row_does_not_discard_the_batch(monkeypatch):
     # When one row fails validation and repair, BabelDOC retries the
     # whole batch row by row. Rows that already validated must be

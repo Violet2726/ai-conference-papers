@@ -1403,16 +1403,21 @@ class BoundedOpenAITranslator(OpenAITranslator):
         self.client = self.gateway.client
         self.budget = budget
         self._title_fragment_cache: dict[str, str] = {}
-        # Validated row translations keyed by (source, layout label).
-        # A 16-page paper repeats table cells and short rows dozens of
-        # times (72 of 413 BERT rows), and when one row of a batch
-        # fails validation BabelDOC retries every row of that batch
+        # Validated row translations keyed by source text, each with
+        # the layout label it was validated under. A 16-page paper
+        # repeats table cells and short rows dozens of times (72 of
+        # 413 BERT rows), and when one row of a batch fails
+        # validation BabelDOC retries every row of that batch
         # through the ordinary callback -- without this cache the
         # already-validated rows are paid for again (27 fallback
-        # requests in the BERT full-paper runs). Only translations
-        # that passed the same validation are stored, so a cache hit
+        # requests in the BERT full-paper runs). The layout label is
+        # detector output, not content identity: the same running
+        # header arrives as "abandon" on one page and "table_caption"
+        # on another, and keying by label paid for its translation
+        # twice. A hit under a different label is therefore
+        # revalidated under that label before reuse, so a cache hit
         # changes cost, never the gate.
-        self._row_translation_cache: dict[tuple[str, str], str] = {}
+        self._row_translation_cache: dict[str, tuple[str, str]] = {}
         self._row_cache_lock = threading.Lock()
         # Layout labels of batch rows, keyed by exact row text. When a
         # batch fails, BabelDOC retries its rows through the ordinary
@@ -1493,15 +1498,46 @@ class BoundedOpenAITranslator(OpenAITranslator):
 
     def _cached_row_translation(self, source: str, label: str) -> str | None:
         with self._row_cache_lock:
-            return self._row_translation_cache.get((source, label))
+            entry = self._row_translation_cache.get(source)
+        if entry is None:
+            return None
+        stored_label, translated = entry
+        if stored_label == label:
+            return translated
+        # Cross-label reuse must pass the gate the new label imposes:
+        # an optional row the model retained in English must not
+        # satisfy the same text arriving where translation is
+        # required, and keyword/title rows carry stricter checks.
+        try:
+            validate_paragraph(
+                source,
+                translated,
+                layout_label=label,
+                minimum_han_source=terminal_formula_prose_source(source),
+            )
+        except ServiceError:
+            return None
+        return translated
 
     def _is_keyword_row(self, source: str) -> bool:
         return keyword_row_key(source) in self.keyword_rows
 
     def _remember_row_translation(self, source: str, label: str, translated: str) -> None:
         with self._row_cache_lock:
-            if len(self._row_translation_cache) < 20000:
-                self._row_translation_cache[(source, label)] = translated
+            if len(self._row_translation_cache) >= 20000:
+                return
+            existing = self._row_translation_cache.get(source)
+            if (
+                existing is not None
+                and existing[1] != rejoin_line_break_hyphens(source)
+                and translated == rejoin_line_break_hyphens(source)
+            ):
+                # A retained-source result under an optional label
+                # must not evict a real translation of the same text;
+                # alternating labels would otherwise re-pay for the
+                # translation on every cycle.
+                return
+            self._row_translation_cache[source] = (label, translated)
 
     def _record_repair_diagnostic(self, entry: dict[str, object]) -> None:
         if len(self.repair_diagnostics) < 20:
@@ -1518,7 +1554,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
         # weighting a term by its layout repetitions.
         rows = {
             source: translated
-            for (source, _label), translated in self._row_translation_cache.items()
+            for source, (_label, translated) in self._row_translation_cache.items()
         }
         return _glossary_adherence(self._glossary or [], list(rows.items()))
 
@@ -2754,11 +2790,13 @@ class BoundedOpenAITranslator(OpenAITranslator):
             protected_inputs: dict[int, str] = {}
             exact_preserved_rows: set[int] = set()
             cached_translations: dict[int, str] = {}
-            # Duplicate rows within one batch (repeated table cells)
-            # are sent once; every duplicate id reuses the validated
-            # translation of its representative.
+            # Duplicate rows within one batch (repeated table cells,
+            # a running header the detector labelled two ways) are
+            # sent once; every duplicate id reuses the validated
+            # translation of its representative, revalidated under
+            # the duplicate's own label when the labels differ.
             duplicate_of: dict[int, int] = {}
-            representative_by_key: dict[tuple[str, str], int] = {}
+            representative_by_source: dict[str, int] = {}
             inline_annotation_row_ids: set[int] = set()
             title_row_ids = {
                 row_id for context in title_contexts for row_id in context["ids_in_reading_order"]
@@ -2921,11 +2959,10 @@ class BoundedOpenAITranslator(OpenAITranslator):
                 if cached is not None:
                     cached_translations[row_id] = cached
                     continue
-                key = (source, label)
-                if key in representative_by_key:
-                    duplicate_of[row_id] = representative_by_key[key]
+                if source in representative_by_source:
+                    duplicate_of[row_id] = representative_by_source[source]
                     continue
-                representative_by_key[key] = row_id
+                representative_by_source[source] = row_id
                 if _has_inline_annotation(source):
                     inline_annotation_row_ids.add(row_id)
                     annotation = inline_annotation_parts(source)[2]
@@ -3117,10 +3154,34 @@ class BoundedOpenAITranslator(OpenAITranslator):
                     model_translations[row_id] = translated
                     self._remember_row_translation(source, label, translated)
 
+            for row_id, representative_id in duplicate_of.items():
+                if representative_id not in model_translations:
+                    continue
+                duplicate_row = source_rows_by_id[row_id]
+                representative_row = source_rows_by_id[representative_id]
+                if layout_label(duplicate_row) != layout_label(representative_row):
+                    # The representative was validated under its own
+                    # label; the duplicate must pass its label's gate
+                    # before inheriting the translation. A failure
+                    # raises like any row failure: BabelDOC's per-row
+                    # fallback then redoes this row, whose cross-label
+                    # cache lookup fails the same gate and sends it.
+                    try:
+                        validate_paragraph(
+                            duplicate_row["input"],
+                            model_translations[representative_id],
+                            layout_label=layout_label(duplicate_row),
+                            minimum_han_source=terminal_formula_prose_source(
+                                duplicate_row["input"]
+                            ),
+                        )
+                    except ServiceError as error:
+                        if first_error is None:
+                            first_error = error
+                        continue
+                model_translations[row_id] = model_translations[representative_id]
             if first_error is not None:
                 raise first_error
-            for row_id, representative_id in duplicate_of.items():
-                model_translations[row_id] = model_translations[representative_id]
 
             output_rows = []
             for source_row in source_rows:
