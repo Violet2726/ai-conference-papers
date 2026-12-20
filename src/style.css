@@ -975,6 +975,16 @@ summary::-webkit-details-marker { display: none; }
   #result-stale { grid-column: 1 / -1; grid-row: 4; }
   #retry-search { grid-column: 1 / -1; grid-row: 5; }
 }
+/* Below ~17rem of effective width (a 320px window at 200% default
+   font size is 10rem) the brand name, mark and three top-bar tools
+   cannot share a row: the name wrapped over the tool icons. The mark
+   alone carries the brand here, as in the collapsed rail, and the
+   tools and padding tighten so mark + tools fit the row. */
+@media (max-width: 17rem) {
+  .brand-name { display: none; }
+  .topbar-inner { padding-inline: max(var(--s2), env(safe-area-inset-left), env(safe-area-inset-right)); }
+  .top-tools .icon-btn { width: 2rem; min-width: 2rem; }
+}
 @media (pointer: coarse) {
   /* The pager buttons grow to the touch target here, so the reserved row
      grows with them; without this the reserve would be 4px short. */
