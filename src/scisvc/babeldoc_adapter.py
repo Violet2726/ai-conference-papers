@@ -31,6 +31,7 @@ from scisvc.content_classification import (
     has_readable_prose,
     inline_annotation_parts,
     is_author_line,
+    is_panel_caption_row,
     keyword_row_key,
     layout_label,
     normalize_text,
@@ -4119,7 +4120,10 @@ class TextBoxLayoutModel:
                 # gives routing, the coverage gate, and the final-PDF
                 # check one geometry evidence base. A line a text
                 # box claims (caption, title, body, table) is not
-                # figure text even when a figure box overlaps it.
+                # figure text even when a figure box overlaps it,
+                # and neither is an enumerated panel heading: it is
+                # caption prose whether or not the detector drew a
+                # caption box over this particular panel.
                 figure_bounds = [
                     tuple(float(value) for value in box.xyxy[:4])
                     for box in result.boxes
@@ -4153,12 +4157,16 @@ class TextBoxLayoutModel:
                             if not text:
                                 continue
                             bbox = line["bbox"]
-                            if any(
-                                centre_inside(bbox, bounds)
-                                for bounds in figure_bounds
-                            ) and not any(
-                                centre_inside(bbox, bounds)
-                                for bounds in text_bounds
+                            if (
+                                any(
+                                    centre_inside(bbox, bounds)
+                                    for bounds in figure_bounds
+                                )
+                                and not any(
+                                    centre_inside(bbox, bounds)
+                                    for bounds in text_bounds
+                                )
+                                and not is_panel_caption_row(text)
                             ):
                                 figure_lines.append(text)
                     if figure_lines and isinstance(page_number, int):

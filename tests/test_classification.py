@@ -1819,3 +1819,25 @@ def test_figure_retention_sentence_bound_and_caption_label():
     assert not figure_retention_applies(
         "training cost", "fallback_line", FigureTextProvenance()
     )
+
+
+def test_panel_caption_headings_translate_like_the_caption():
+    # CLIP Figure 1: the detector drew a caption box over panel
+    # "(1)" only, so "(1)" translated while "(2)"/"(3)" registered
+    # as figure interior and retained. Enumerated panel headings
+    # are caption prose by shape, box or no box; plain labels and
+    # notation under a marker stay figure text.
+    panels = [
+        "(1) Contrastive pre-training",
+        "(2) Create dataset classifier from label text",
+        "(3) Use for zero-shot prediction",
+        "(a) Training loss curves",
+    ]
+    labels = ["Text Encoder", "(a) Accuracy", "(1) x + y"]
+    provenance = _figure_provenance(panels + labels, {1: panels + labels})
+
+    for panel in panels:
+        assert not provenance.proves_figure_row(panel)
+        assert not figure_retention_applies(panel, "fallback_line", provenance)
+    for label in labels:
+        assert provenance.proves_figure_row(label)

@@ -2758,6 +2758,9 @@ def test_layout_registers_figure_interior_lines_only():
 
     lines = [
         line("Adam+dropout", (300.0, 130.0, 360.0, 137.0)),
+        # Enumerated panel heading inside the figure with no
+        # caption box over it: caption prose, never registered.
+        line("(2) Create dataset classifier", (300.0, 110.0, 440.0, 117.0)),
         line("training cost", (120.0, 170.0, 128.0, 230.0)),
         line("Figure 1: Training cost.", (110.0, 290.0, 480.0, 300.0)),
         line("Body text overlapping the figure box.", (390.0, 255.0, 485.0, 265.0)),

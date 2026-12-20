@@ -288,6 +288,31 @@ def is_sentence_shaped_row(text: str) -> bool:
     return function_words >= 2
 
 
+_PANEL_CAPTION = re.compile(
+    r"^\s*(?:\([A-Za-z0-9]{1,3}\)|[A-Za-z0-9]{1,3}\))\s+(.+)$"
+)
+
+
+def is_panel_caption_row(text: str) -> bool:
+    """An enumerated panel heading: caption prose inside a figure.
+
+    "(1) Contrastive pre-training", "(a) Training loss" name a
+    panel the way the figure caption names the figure, so they
+    translate with the caption. Whether the layout detector also
+    draws a caption box over one panel heading is detector
+    variance (CLIP Figure 1: a low-confidence caption box over
+    "(1)" only, "(2)"/"(3)" left as figure interior); routing
+    must not depend on it, so the enumeration shape -- not the
+    box -- decides, for every panel alike. A marker with fewer
+    than two prose words ("(a) Accuracy", "(1) x + y") is a label
+    or notation and stays figure text.
+    """
+    match = _PANEL_CAPTION.match(plain_text(text))
+    if not match:
+        return False
+    return len(re.findall(r"[A-Za-z]{2,}", match.group(1))) >= 2
+
+
 class FigureTextProvenance:
     """Which callback rows layout geometry proves are figure text.
 
@@ -299,8 +324,9 @@ class FigureTextProvenance:
     translated alone, inconsistently, and re-rendered at an
     estimated size that overprints its neighbours, while the
     unextracted axis stays English. Figure text therefore stays
-    in the source language whole -- the caption, which carries
-    the figure's meaning, translates as ordinary prose -- and
+    in the source language whole -- the caption and enumerated
+    panel headings, which carry the figure's meaning, translate
+    as ordinary prose -- and
     this registry is the attribution evidence for that policy.
 
     The worker seeds it with the full document's line inventory
@@ -387,7 +413,7 @@ class FigureTextProvenance:
         )
 
     def proves_figure_row(self, source: str) -> bool:
-        if is_sentence_shaped_row(source):
+        if is_sentence_shaped_row(source) or is_panel_caption_row(source):
             return False
         key = bibliography_row_key(source)
         if len(key) < self._LINE_MINIMUM:
