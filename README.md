@@ -53,7 +53,7 @@ python -m tests.check_frontend --browser chrome --performance
 
 ## 部署
 
-Vercel 仅部署 `frontend` 生产分支。构建命令为 `python3 tools/update_data.py && python3 tools/package_site.py`：先固定并校验论文快照，再将首页、前端模块、公式资源和论文分片打包到 `dist/`，静态托管只发布该目录。分支过滤、HTTP 缓存与安全响应头由根目录 `vercel.json` 和 `tools/should_deploy.py` 管理。
+Vercel 部署 `frontend` 生产分支，`dev/muse-frontend` 仅产生 Preview 部署。构建命令为 `python3 tools/update_data.py && python3 tools/package_site.py`：先固定并校验论文快照，再将首页、前端模块、公式资源和论文分片打包到 `dist/`，静态托管只发布该目录。分支过滤、HTTP 缓存与安全响应头由根目录 `vercel.json` 和 `tools/should_deploy.py` 管理。
 
 ## 数据与许可
 

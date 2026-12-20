@@ -74,6 +74,21 @@ def test_other_branches_are_filtered_before_build(tmp_path):
     assert not should_deploy("services", "", current, tmp_path)
 
 
+def test_development_branch_deploys_preview_only(tmp_path):
+    previous = repository(tmp_path)
+    current = commit(tmp_path, "src/app.js", "preview behavior")
+    assert should_deploy(
+        "dev/muse-frontend", previous, current, tmp_path, environment="preview"
+    )
+    assert not should_deploy(
+        "dev/muse-frontend", previous, current, tmp_path, environment="production"
+    )
+    docs_only = commit(tmp_path, "docs/notes.md", "notes")
+    assert not should_deploy(
+        "dev/muse-frontend", current, docs_only, tmp_path, environment="preview"
+    )
+
+
 def test_diverged_previous_deployment_builds_instead_of_skipping(tmp_path):
     previous = repository(tmp_path)
     current = commit(tmp_path, "index.html", "second version")

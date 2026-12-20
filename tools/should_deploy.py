@@ -24,10 +24,23 @@ def _git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
     )
 
 
+PRODUCTION_BRANCH = "frontend"
+PREVIEW_BRANCH = "dev/muse-frontend"
+
+
 def should_deploy(
-    branch: str, previous: str, current: str, root: Path = ROOT
+    branch: str,
+    previous: str,
+    current: str,
+    root: Path = ROOT,
+    environment: str = "",
 ) -> bool:
-    if branch != "frontend":
+    if branch == PREVIEW_BRANCH:
+        # The development branch may only ever produce Preview deployments;
+        # it must never be treated as Production.
+        if environment == "production":
+            return False
+    elif branch != PRODUCTION_BRANCH:
         return False
 
     # Missing commits happen on a branch's first deployment and in shallow
@@ -49,6 +62,7 @@ def main() -> int:
         os.environ.get("VERCEL_GIT_COMMIT_REF", ""),
         os.environ.get("VERCEL_GIT_PREVIOUS_SHA", ""),
         os.environ.get("VERCEL_GIT_COMMIT_SHA", ""),
+        environment=os.environ.get("VERCEL_ENV", ""),
     )
     print("frontend files changed" if deploy else "no frontend deployment required")
     return 1 if deploy else 0

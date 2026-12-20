@@ -53,7 +53,7 @@ CI runs Python and JavaScript tests, builds the pinned snapshot, checks the full
 
 ## Deployment
 
-Vercel deploys only `frontend`. The build runs `python3 tools/update_data.py && python3 tools/package_site.py` to verify the snapshot and package the entry page, modules, math assets and shards. Only `dist/` is published. See `vercel.json` and `tools/should_deploy.py` for deployment filters, caching and security headers.
+Vercel deploys `frontend` to production; `dev/muse-frontend` produces Preview deployments only. The build runs `python3 tools/update_data.py && python3 tools/package_site.py` to verify the snapshot and package the entry page, modules, math assets and shards. Only `dist/` is published. See `vercel.json` and `tools/should_deploy.py` for deployment filters, caching and security headers.
 
 ## Data and licensing
 
