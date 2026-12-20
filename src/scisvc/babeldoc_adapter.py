@@ -1361,7 +1361,11 @@ def _continuation_shape(previous_source: str, source: str) -> bool:
     )
     if first_letter is None or not source_text[first_letter].islower():
         return False
-    if any(character in ".!?。！？" for character in source_text[:first_letter]):
+    # Sentence punctuation before the first letter means a new
+    # sentence already started inside this slice; a decimal point
+    # between digits ("7, 6.0 and 9.5 TFLOPS for ...") is not one.
+    opening = re.sub(r"(?<=\d)\.(?=\d)", "", source_text[:first_letter])
+    if any(character in ".!?。！？" for character in opening):
         return False
     ending = previous_text.rstrip("\"'”’)]）】》")
     if ending.endswith(("...", "…")):

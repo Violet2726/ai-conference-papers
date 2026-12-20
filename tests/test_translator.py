@@ -649,6 +649,12 @@ def test_continuation_slice_shape():
             "We used values of 2.8, 3.",
             "7, and the remaining values follow the same pattern here.",
         ),
+        # The literal Attention slice: decimal points inside the
+        # opening quantities are not sentence punctuation.
+        (
+            "{v1}We used values of 2.8, 3.",
+            "7, 6.0 and 9.5 TFLOPS for K80, K40, M40 and P100",
+        ),
     ]
     for previous, source in merging:
         assert _is_continuation_slice(previous, "plain text", source), (previous, source)
@@ -791,21 +797,19 @@ def test_continuation_pair_with_placeholders_keeps_ownership(monkeypatch):
 def test_footnote_slices_merge_across_decimal_seam(monkeypatch):
     # Attention p.8 footnote arrived as three slices, the layout
     # cutting the decimal 3.7 between the first two: a fallback
-    # line ending "values of 2.8, 3.", an abandon slice hiding
-    # "7, 6.0 and 9.5 TFLOPS for ..." behind placeholders, and a
-    # ", respectively." tail. Per-slice classification reads the
-    # middle and tail as layout residue, so pair merging never
-    # took them and each fragment reached the model alone. The
-    # group merges on seam shape plus the joined reading, in one
+    # line ending "values of 2.8, 3.", an abandon slice opening
+    # "7, 6.0 and 9.5 TFLOPS for ...", and a ", respectively."
+    # tail in the next batch. Per-slice classification reads the
+    # tail as layout residue and the seam shape read the decimal
+    # points as sentence punctuation, so pair merging never took
+    # them and each fragment reached the model alone. The group
+    # merges on seam shape plus the joined reading, in one
     # request, and each slice keeps its own placeholders.
     from collections import Counter
 
     slices = [
         ("{v1}We used values of 2.8, 3.", "fallback_line"),
-        (
-            "{v1}, {v2} and {v3} {v4} for {v5}, {v6}, {v7} and {v8}",
-            "abandon",
-        ),
+        ("7, 6.0 and 9.5 TFLOPS for K80, K40, M40 and P100", "abandon"),
         (", respectively.", "fallback_line"),
     ]
     requests = []
@@ -814,12 +818,7 @@ def test_footnote_slices_merge_across_decimal_seam(monkeypatch):
         requests.append(messages)
         user = messages[-1]["content"]
         markers = re.findall(r"⟪SVC[^⟫]+⟫", user)
-        assert len(markers) == 8
-        return (
-            f"{markers[0]}我们使用的数值分别为{markers[1]}、{markers[2]}."
-            f"{markers[3]}以及{markers[4]} {markers[5]}，对应设备为"
-            f"{markers[6]}和{markers[7]}，分别如此。"
-        )
+        return "我们使用的数值分别为" + "、".join(markers) + "，分别如此。"
 
     translator = _translator_with_completion(monkeypatch, completion)
     translator._glossary = []
