@@ -637,6 +637,29 @@ def _restore_misdecoded_defined_as(
     return translated
 
 
+def _retained_source_text(text: str) -> str:
+    """Source row retained by policy, returned byte-identical.
+
+    BabelDOC keeps a paragraph's original glyph composition only
+    when the returned text equals its input exactly. Any edit --
+    even rejoining a line-break hyphen ("Intersec- tional" ->
+    "Intersectional") -- forces the paragraph through reflow
+    typesetting, whose Latin word spacing drops spaces in narrow
+    justified columns: retained CLIP reference entries printed
+    "andStar", "Conferenceon", "preprintarXiv", "MITpress" at a
+    shrunken font size, while byte-identical entries kept the
+    original spacing, hyphenation, and size. Rows retained by
+    policy (bibliography, figure text, document labels, and
+    classification-preserved reference/code/non-prose rows)
+    therefore return the input untouched. Optional rows retained
+    only on evidence (affiliation footnotes, contact and venue
+    lines), whose paragraph may reflow alongside translated
+    neighbours, keep the rejoined surface instead: an exact return
+    there printed the extraction split "Promo- tion" mid-line.
+    """
+    return text
+
+
 def _restore_source_surface(source: str, translated: str, document_text: str = "") -> str:
     """Restore source surface forms the model routinely mangles.
 
@@ -1803,19 +1826,19 @@ class BoundedOpenAITranslator(OpenAITranslator):
         if fixed_label is not None:
             return fixed_label
         if preserve_document_label(text, label, self.document_labels):
-            return rejoin_line_break_hyphens(text)
+            return _retained_source_text(text)
         if self._is_document_bibliography_row(text, label):
-            return rejoin_line_break_hyphens(text)
+            return _retained_source_text(text)
         if self._is_figure_row(text, label):
-            return rejoin_line_break_hyphens(text)
+            return _retained_source_text(text)
         title_translation = self._title_fragment_cache.get(_title_fragment_cache_key(text))
         if title_translation is not None:
             return title_translation
         if self._retained_by_bibliography_selection(label):
-            return rejoin_line_break_hyphens(text)
+            return _retained_source_text(text)
         classification = classify_row(text, label)
         if classification.preserve:
-            return rejoin_line_break_hyphens(text)
+            return _retained_source_text(text)
         if classification.evidence and not classification.should_translate:
             # BabelDOC retries unchanged batch rows one by one. A
             # bibliographic row already offered to the model in the
@@ -2702,7 +2725,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
             model_rows: list[dict] = []
             marker_maps: dict[int, dict[str, str]] = {}
             protected_inputs: dict[int, str] = {}
-            preserved_rows: set[int] = set()
+            exact_preserved_rows: set[int] = set()
             cached_translations: dict[int, str] = {}
             # Duplicate rows within one batch (repeated table cells)
             # are sent once; every duplicate id reuses the validated
@@ -2848,16 +2871,16 @@ class BoundedOpenAITranslator(OpenAITranslator):
                     cached_translations[row_id] = fixed_label
                     continue
                 if self._is_document_bibliography_row(source, label):
-                    preserved_rows.add(row_id)
+                    exact_preserved_rows.add(row_id)
                     continue
                 if self._is_figure_row(source, label):
-                    preserved_rows.add(row_id)
+                    exact_preserved_rows.add(row_id)
                     continue
                 if preserve_document_label(source, label, self.document_labels):
-                    preserved_rows.add(row_id)
+                    exact_preserved_rows.add(row_id)
                     continue
                 if row_id in region_row_ids or row_id in reference_fragment_ids:
-                    preserved_rows.add(row_id)
+                    exact_preserved_rows.add(row_id)
                     continue
                 if row_id in title_row_ids:
                     protected_inputs[row_id], marker_maps[row_id] = self._protect_engine_input(
@@ -2865,7 +2888,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
                     )
                     continue
                 if classify_row(source, label).preserve:
-                    preserved_rows.add(row_id)
+                    exact_preserved_rows.add(row_id)
                     continue
                 cached = self._cached_row_translation(source, label)
                 if cached is not None:
@@ -3078,8 +3101,8 @@ class BoundedOpenAITranslator(OpenAITranslator):
                 translated = (
                     title_translations[row_id]
                     if row_id in title_translations
-                    else rejoin_line_break_hyphens(source_row["input"])
-                    if row_id in preserved_rows
+                    else source_row["input"]
+                    if row_id in exact_preserved_rows
                     else model_translations[row_id]
                 )
                 output_rows.append({"id": row_id, "output": translated})
@@ -3132,14 +3155,14 @@ class BoundedOpenAITranslator(OpenAITranslator):
         if self._is_keyword_row(source):
             label = KEYWORD_LIST_LABEL
         if self._retained_by_bibliography_selection(label):
-            return rejoin_line_break_hyphens(source)
+            return _retained_source_text(source)
         if self._is_document_bibliography_row(source, label):
-            return rejoin_line_break_hyphens(source)
+            return _retained_source_text(source)
         if self._is_figure_row(source, label):
-            return rejoin_line_break_hyphens(source)
+            return _retained_source_text(source)
         classification = classify_row(source, label)
         if classification.preserve:
-            return rejoin_line_break_hyphens(source)
+            return _retained_source_text(source)
         if classification.evidence and not classification.should_translate:
             # Same redundant-retry guard as the single-paragraph path:
             # retained bibliographic rows cost no fallback request.

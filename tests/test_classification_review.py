@@ -546,6 +546,39 @@ def test_retained_rows_output_rejoined_surface():
     assert "Promo- tion" not in output
 
 
+def test_policy_retained_rows_return_byte_identical_source(monkeypatch):
+    # BabelDOC keeps a paragraph's original glyph composition only
+    # when the returned text equals its input exactly; any edit
+    # forces reflow typesetting, whose Latin word spacing drops
+    # spaces in narrow justified columns. Retained CLIP reference
+    # entries printed "andStar", "Conferenceon", "preprintarXiv"
+    # and "MITpress" after their line-break hyphens were rejoined,
+    # while byte-identical entries kept the original spacing and
+    # hyphenation. Policy-retained rows therefore return untouched
+    # on both the single-row and batch paths; the evidence-retained
+    # footnote above keeps its rejoined surface because its
+    # paragraph may reflow alongside translated neighbours.
+    def completion(messages, *, json_mode=False):
+        raise AssertionError("retained rows must not reach the model")
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    translator.bibliography_only_selection = True
+    entry = (
+        "Buolamwini, J. and Gebru, T. Gender shades: Intersec- tional "
+        "accuracy disparities. In <style id='1'>Conference on fairness, "
+        "accountability and transparency</style>, pp. 77-91, 2018."
+    )
+    translator._batch_row_labels = {entry: "plain text"}
+    assert translator.do_translate(entry) == entry
+    result = json.loads(
+        translator.do_llm_translate(
+            _batch_prompt([{"id": 0, "input": entry, "layout_label": "plain text"}]),
+            {"request_json_mode": True},
+        )
+    )
+    assert result == [{"id": 0, "output": entry}]
+
+
 def test_source_surface_restores_heading_numbering_and_name_separation():
     from scisvc.babeldoc_adapter import _restore_source_surface
 
