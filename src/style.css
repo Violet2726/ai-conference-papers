@@ -128,6 +128,10 @@
   /* Layout. */
   --rail: 15rem;
   --header-height: 4.25rem;
+  /* Narrow widths move the workspace nav to a bottom tab bar (see the
+     58rem block): one touch row plus its block padding and top border.
+     Content and toast reserve exactly this much above the safe area. */
+  --tab-bar: calc(var(--control-height-touch) + var(--s2) + 1px);
   --viewport-height: 100dvh;
   --shell: 107rem;
   --line-length: 78ch;
@@ -851,7 +855,12 @@ summary::-webkit-details-marker { display: none; }
 #translation-mobile-btn { display: none; }
 @media (max-width: 58rem) {
   :root { --page-pad: clamp(1rem, 4vw, 1.75rem); }
-  .topbar-inner { grid-template-columns: minmax(0, 1fr) auto; gap: .4rem var(--s2); padding-inline: max(var(--page-pad), env(safe-area-inset-left)); }
+  /* Content leads on narrow screens: the two-row top bar (brand/tools,
+     then full-width search) keeps only the padding its touch rows need,
+     and global wayfinding leaves the top stack for a bottom tab bar
+     below, so the first screen is search, then papers. */
+  .topbar-inner { grid-template-columns: minmax(0, 1fr) auto; gap: var(--s1) var(--s2); padding-block: var(--s2); padding-inline: max(var(--page-pad), env(safe-area-inset-left)); }
+  html { scroll-padding-bottom: calc(var(--tab-bar) + env(safe-area-inset-bottom) + var(--s2)); }
   .top-search-wrap { grid-column: 1 / -1; grid-row: 2; }
   .top-tools { grid-column: 2; grid-row: 1; }
   #rail-toggle { display: none; }
@@ -860,7 +869,14 @@ summary::-webkit-details-marker { display: none; }
      reachable from the footer. */
   #github-link { display: none; }
   .workspace { display: block; }
-  .rail { position: static; height: auto; padding: var(--s2) max(var(--page-pad), env(safe-area-inset-right)) var(--s2) max(var(--page-pad), env(safe-area-inset-left)); border-inline-end: 0; border-bottom: 1px solid var(--line); }
+  /* The rail's only narrow-width content is the workspace nav (scope,
+     saved searches and filters live in dialogs here), so the rail
+     itself becomes the bottom tab bar: wayfinding sits in the thumb
+     zone and stops taxing every first screen from the top. Modal
+     dialogs render above it; main and the toast reserve its height.
+     At extreme effective widths (17rem block below) it returns to
+     the flow, where a fixed bar would claim too much of the screen. */
+  .rail { position: fixed; inset-inline: 0; top: auto; bottom: 0; z-index: var(--z-header); height: auto; padding: var(--s1) max(var(--page-pad), env(safe-area-inset-right)) max(var(--s1), env(safe-area-inset-bottom)) max(var(--page-pad), env(safe-area-inset-left)); border-inline-end: 0; border-top: 1px solid var(--line); }
   .rail-scope, .rail-label, .rail-saved { display: none; }
   .workspace-nav { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s1); }
   .workspace-nav a { justify-content: center; min-height: var(--control-height-touch); padding: .35rem; gap: var(--s1); }
@@ -869,8 +885,9 @@ summary::-webkit-details-marker { display: none; }
   #translation-mobile-btn { display: inline-flex; }
   .compare-tray { flex-wrap: wrap; }
   .compare-tray > span { flex: 1 1 8rem; min-width: 0; }
-  .workspace-nav a[aria-current="page"] { box-shadow: inset 0 -2px var(--accent); }
-  main { min-height: calc(100dvh - var(--header-height) - 3.8rem); }
+  .workspace-nav a[aria-current="page"] { box-shadow: inset 0 2px var(--accent); }
+  main { min-height: calc(100dvh - var(--header-height) - 3.8rem); padding-bottom: calc(var(--tab-bar) + env(safe-area-inset-bottom) + var(--s4)); }
+  .toast { bottom: calc(var(--tab-bar) + env(safe-area-inset-bottom) + var(--s4)); }
   .pager { justify-content: center; }
   .result-navigation .pager { margin-inline: auto; }
   .filter-dialog .facet-list { max-height: 15rem; }
@@ -923,12 +940,19 @@ summary::-webkit-details-marker { display: none; }
   /* Small screens shrink the display size by overriding the token,
       not the rule: the .welcome h1 rule above keeps working unchanged. */
   :root { --display: clamp(calc(1.75rem * var(--text-scale)), calc(6.5vw * var(--text-scale)), calc(2.2rem * var(--text-scale))); }
-  .welcome { padding-top: var(--s8); }
-  .catalog-stats { gap: var(--s2) var(--s3); }
+  /* First visit: the welcome is an orientation device, not the content,
+     so it takes one screen-share step less and the scope panel (the
+     first decision) rises into the first screen. The loaded-editions
+     stat duplicates the scope state the start panel and, after a
+     search, the result scope button already name; it yields here so
+     the catalog line stays one row instead of orphaning the years. */
+  .welcome { padding-top: var(--s5); }
+  .catalog-stats { gap: var(--s2) var(--s3); margin-top: var(--s3); }
   .catalog-stats span + span { padding-inline-start: var(--s3); }
+  #stat-loaded { display: none; }
   .start-panel { margin-top: var(--s5); padding: var(--s4); }
-  .start-heading { margin-bottom: var(--s4); }
-  .start-footer, .discover { margin-top: var(--s4); }
+  .start-heading { margin-bottom: var(--s3); }
+  .start-footer, .discover { margin-top: var(--s3); }
   .range-fields { grid-template-columns: 1fr .7fr; gap: var(--s2); }
   .range-fields .btn { grid-column: 1 / -1; justify-self: stretch; }
   .result-controls { gap: var(--s1); width: 100%; }
@@ -938,7 +962,11 @@ summary::-webkit-details-marker { display: none; }
   .result-navigation #pager-top { display: none; }
   /* The top pager never shows on small screens, so no row is reserved. */
   .result-navigation { min-height: 0; }
-  .result-toolbar { gap: var(--s1) var(--s2); padding-block: var(--s2); }
+  .result-toolbar { gap: var(--s1) var(--s2); padding-block: var(--s2); margin-top: var(--s2); }
+  /* Freshness is secondary, index-static metadata next to the count and
+     scope that change per search: it keeps its own row (the anti-shift
+     reserve) at the meta size instead of body size. */
+  #result-freshness { font-size: var(--xs); }
   /* Below 24rem, one column keeps the scaled count and scope readable
      without horizontal pressure. From 24rem through 36rem, a later rule
      restores a text-aware two-column layout because the shortened scope
@@ -952,7 +980,12 @@ summary::-webkit-details-marker { display: none; }
   #result-stale { grid-column: 1; grid-row: 5; }
   #retry-search { grid-column: 1; grid-row: 6; }
   .menu-panel { max-width: calc(100vw - 2 * var(--page-pad)); }
-  .paper-abstract:not(.expanded) { -webkit-line-clamp: 3; }
+  /* Cards are the content: phone padding steps down one rung and the
+     abstract preview matches the two lines every other width (and the
+     loading skeleton) already uses — the full abstract stays one tap
+     away on the existing expand toggle. A third preview line cost a
+     full line per card without changing triage decisions. */
+  .card { padding: var(--s4); }
   .paper-tools { margin-inline-start: 0; }
   .paper-tools .icon-btn { width: var(--control-height-touch); }
   .compare-tray { justify-content: space-between; padding-inline: var(--page-pad); }
@@ -985,6 +1018,10 @@ summary::-webkit-details-marker { display: none; }
   .top-tools .icon-btn { width: var(--control-height); }
   .inline-field { font-size: var(--xs); }
   .result-controls :is(.btn, select, .icon-btn) { font-size: var(--xs); }
+  /* The sort label yields so filter/density/sort/menu stay one control
+     row instead of dropping the menu to a second row; the select keeps
+     its accessible name via aria-label and its value names the order. */
+  .result-controls .inline-field > span { display: none; }
   .pager .btn { padding-inline: var(--s1); }
   .matrix-table { font-size: var(--xs); }
   .matrix-table th:first-child { padding-inline: var(--s1); }
@@ -1008,6 +1045,14 @@ summary::-webkit-details-marker { display: none; }
   .brand-name { display: none; }
   .topbar-inner { padding-inline: max(var(--s2), env(safe-area-inset-left), env(safe-area-inset-right)); }
   .top-tools .icon-btn { width: 2rem; min-width: 2rem; }
+  /* At this effective width the tab labels wrap to two large lines; a
+     fixed bar would claim a fifth of the screen permanently, so
+     wayfinding returns to the flow and scrolls away like the rest of
+     the chrome, and its reserves are released. */
+  .rail { position: static; border-top: 0; border-bottom: 1px solid var(--line); padding-block: var(--s2); }
+  main { padding-bottom: 0; }
+  .toast { bottom: max(var(--s4), env(safe-area-inset-bottom)); }
+  html { scroll-padding-bottom: 0; }
 }
 /* Dialogs at extreme effective width (a 320px window at 200% default
    font size is 10rem; 320px at 100% is 20rem): every rem-sized part of
