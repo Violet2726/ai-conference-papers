@@ -8,6 +8,7 @@ from scisvc.content_classification import (
     _preserve_source_content,
     _retention_evidence,
     _should_translate,
+    bibliography_line_regions,
     bibliography_region,
     bibliography_selection_state,
     bibliography_spans,
@@ -946,6 +947,35 @@ def test_bibliography_spans_from_document_lines():
         ("We report further results.", "plain text"),
     ]
     assert bibliography_region(rows) == [False, True, False, False]
+    # Heading-shaped lines below heading size never close the
+    # line region: a reference-entry fragment opening with an
+    # author initial ("P. Benchmarking deep reinforcement
+    # learning...", entry size on a real paper) and an appendix
+    # table value split from its cited-method cell ("37.52" /
+    # "StyleGAN [28]") both closed it early, stripping later
+    # reference lines of provenance. The real appendix heading
+    # at heading size still closes it, and spans agree.
+    guarded = [
+        (9, "References", 12.0),
+        (9, "P. Benchmarking deep reinforcement learning for", 9.9),
+        (9, "continuous control. arXiv preprint, 2016.", 9.9),
+        (13, "37.52", 10.0),
+        (13, "StyleGAN [28]", 10.0),
+        (13, "A", 12.0),
+        (13, "Extended derivations", 12.0),
+        (13, "We report further results.", 10.0),
+    ]
+    assert bibliography_line_regions(guarded) == [
+        False,
+        True,
+        True,
+        True,
+        True,
+        False,
+        False,
+        False,
+    ]
+    assert bibliography_spans(guarded) == [(9, 13)]
 
 
 def test_legal_notice_row_has_retention_evidence():

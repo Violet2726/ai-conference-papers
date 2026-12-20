@@ -2351,6 +2351,19 @@ def is_section_heading_row(text: str, layout_label: str = "") -> bool:
         return False
     if re.search(r"\b(?:19|20)\d{2}\b", plain) or plain.count(",") >= 2:
         return False
+    # A citation bracket marks a table row or reference fragment,
+    # never a heading ("37.52 StyleGAN [28]" is an appendix table
+    # row on a real paper, read as a numbered heading).
+    if re.search(r"\[\d+\]", plain):
+        return False
+    # Section numbers are small ordinals. A dotted prefix whose
+    # components run large is a decimal table value that happens
+    # to precede a capitalized cell, not a subsection number.
+    prefix = words[0].rstrip(".")
+    if re.fullmatch(r"\d+(?:\.\d+)+", prefix) and any(
+        int(part) > 20 for part in prefix.split(".")
+    ):
+        return False
     return classify_row(text, layout_label).evidence != "reference"
 
 
@@ -2424,6 +2437,62 @@ def bibliography_region(
     return region
 
 
+def bibliography_line_regions(
+    lines: Sequence[tuple[int, str, float]],
+) -> list[bool]:
+    """Per-line bibliography membership from full-document lines.
+
+    The one line-level region judgment: page spans and reference
+    provenance both derive from it, so their evidence cannot
+    diverge. A region opens after a References/Bibliography
+    heading and closes at the next section heading sitting at a
+    font size comparable to that heading -- the size guard is
+    what keeps reference-entry fragments that merely look
+    heading-shaped ("P. Benchmarking deep reinforcement
+    learning..." at entry size on a real paper) and appendix
+    table values from closing the region early. Heading lines
+    themselves are never members.
+    """
+    regions: list[bool] = []
+    opened_size: float | None = None
+    index = 0
+    while index < len(lines):
+        _page, text, size = lines[index]
+        if is_bibliography_heading(text):
+            opened_size = size
+            regions.append(False)
+            index += 1
+            continue
+        if opened_size is not None:
+            consumed = bibliography_close_at(lines, index)
+            # A strong heading shape (section word, dotted
+            # subsection number) closes at any size -- some
+            # venues set appendix headings below the References
+            # heading. A weak shape (single letter or integer
+            # prefix, indistinguishable from an author initial
+            # or a numbered entry) and a split heading pair need
+            # heading size as corroboration.
+            if consumed and (
+                size >= opened_size - 1.0
+                or (consumed == 1 and _is_strong_section_heading(text))
+            ):
+                opened_size = None
+                regions.extend([False] * consumed)
+                index += consumed
+                continue
+        regions.append(opened_size is not None)
+        index += 1
+    return regions
+
+
+def _is_strong_section_heading(text: str) -> bool:
+    plain = plain_text(text)
+    squashed = re.sub(r"\s+", "", plain)
+    if _SECTION_HEADING_WORDS.match(plain) or _SECTION_HEADING_WORDS.match(squashed):
+        return True
+    return bool(re.match(r"^(?:[A-Z]\.\d|\d+\.\d)", plain))
+
+
 def bibliography_spans(
     lines: Sequence[tuple[int, str, float]],
 ) -> list[tuple[int, int | None]]:
@@ -2439,29 +2508,26 @@ def bibliography_spans(
     page selection that starts inside a bibliography: the heading
     itself is outside the selection, so neither routing nor the
     coverage gate can derive the region from the selected rows
-    alone. A closing heading must sit at a font size comparable
-    to the References heading, which keeps reference-entry lines
-    that merely begin with a section word from closing the span.
-    A second References heading closes the previous span at its
-    own page and opens the next.
+    alone. A second References heading closes the previous span
+    at its own page and opens the next.
     """
+    regions = bibliography_line_regions(lines)
     spans: list[tuple[int, int | None]] = []
-    opened: tuple[int, float] | None = None
-    for index, (page, text, size) in enumerate(lines):
+    opened_page: int | None = None
+    inside = False
+    for (page, text, _size), member in zip(lines, regions, strict=True):
         if is_bibliography_heading(text):
-            if opened is not None:
-                spans.append((opened[0], page))
-            opened = (page, size)
+            if opened_page is not None:
+                spans.append((opened_page, page))
+            opened_page = page
+            inside = True
             continue
-        if (
-            opened is not None
-            and size >= opened[1] - 1.0
-            and bibliography_close_at(lines, index)
-        ):
-            spans.append((opened[0], page))
-            opened = None
-    if opened is not None:
-        spans.append((opened[0], None))
+        if inside and not member and opened_page is not None:
+            spans.append((opened_page, page))
+            opened_page = None
+            inside = False
+    if opened_page is not None:
+        spans.append((opened_page, None))
     return spans
 
 

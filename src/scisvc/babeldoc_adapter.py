@@ -19,14 +19,13 @@ from scisvc.content_classification import (
     TITLE_LABELS,
     BibliographyProvenance,
     _has_residual_english_comment,
-    bibliography_close_at,
+    bibliography_line_regions,
     bibliography_region,
     bibliography_row_key,
     bibliography_spans,
     classify_row,
     has_readable_prose,
     is_author_line,
-    is_bibliography_heading,
     keyword_row_key,
     layout_label,
     normalize_text,
@@ -830,27 +829,15 @@ def _document_bibliography_rows(document) -> BibliographyProvenance:
     reference_lines: list[str] = []
     non_reference_lines: dict[int, list[str]] = {}
     lines = _document_text_lines(document)
-    inside = False
-    index = 0
-    while index < len(lines):
-        page_number, text, _size = lines[index]
-        if is_bibliography_heading(text):
-            inside = True
-            index += 1
-            continue
-        if inside:
-            consumed = bibliography_close_at(lines, index)
-            if consumed:
-                inside = False
-                index += consumed
-                continue
+    for (page_number, text, _size), inside in zip(
+        lines, bibliography_line_regions(lines), strict=True
+    ):
         key = bibliography_row_key(text)
         if key:
             if inside:
                 reference_lines.append(key)
             else:
                 non_reference_lines.setdefault(page_number, []).append(key)
-        index += 1
     non_reference_text = tuple(
         "".join(page_lines) for page_lines in non_reference_lines.values()
     )
