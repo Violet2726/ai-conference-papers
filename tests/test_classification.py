@@ -404,6 +404,24 @@ def test_listing_return_line_and_parameter_docstring_are_code():
         assert not is_code_fragment(source)
 
 
+def test_wrapped_author_list_fragment_is_retained():
+    # A bibliography author list wrapped onto its own fallback line
+    # was sent as required prose; the model echoed the names and the
+    # repair chain burned requests on it (DPO, and again in SAC's
+    # references). Name segments with initials and a trailing comma
+    # are retained like the reference they came from; a concept list
+    # without initials stays translatable.
+    source = "iyarov, aaronrmm, F. Milo, Daniel, D. King, D. Shin, E. Kim, J. Wei,"
+    assert _retention_evidence(source, "fallback_line") == "author_fragment"
+    assert _preserve_source_content(source, "fallback_line")
+    assert not _should_translate(source, "fallback_line")
+    for prose in (
+        "Precision, Recall, and Accuracy, F1 Score, AUROC,",
+        "temperature, pressure, volume, density, viscosity,",
+    ):
+        assert _retention_evidence(prose, "fallback_line") != "author_fragment"
+
+
 def test_pseudocode_block_is_retained_not_reflowed():
     # A whole algorithm body arrives as one glued paragraph row; its
     # line boundaries are style markers only, so translating it

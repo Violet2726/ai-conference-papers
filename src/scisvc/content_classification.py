@@ -1153,6 +1153,35 @@ def _is_prompt_schema_example(text: str) -> bool:
     )
 
 
+def _is_author_name_fragment(plain: str) -> bool:
+    """A wrapped author list: comma-joined name segments, trailing comma.
+
+    Several segments of one or two name tokens, at least two of them
+    carrying an initial ("F. Milo", "D. King"), and no function
+    words or digits anywhere. A concept list ("Precision, Recall,
+    and Accuracy,") has no initials and carries the conjunction, so
+    it stays translatable prose.
+    """
+    if not plain.rstrip().endswith(","):
+        return False
+    segments = [segment.strip() for segment in plain.rstrip().rstrip(",").split(",")]
+    if len(segments) < 5:
+        return False
+    initials = 0
+    for segment in segments:
+        tokens = segment.split()
+        if not 1 <= len(tokens) <= 2:
+            return False
+        for token in tokens:
+            if re.fullmatch(r"[A-Z]\.", token):
+                initials += 1
+            elif not re.fullmatch(r"[A-Za-z][A-Za-z'’-]*", token):
+                return False
+            elif token.casefold() in FUNCTION_WORDS:
+                return False
+    return initials >= 2
+
+
 def _retention_evidence(text: str, layout_label: str = "") -> str | None:
     """Positive evidence that a row may legitimately stay in the source language.
 
@@ -1178,6 +1207,15 @@ def _retention_evidence(text: str, layout_label: str = "") -> str | None:
         return None
     if is_code_fragment(text) or _is_pseudocode_block(text):
         return "code"
+    if layout_label == "fallback_line" and _is_author_name_fragment(plain_text(text)):
+        # A wrapped bibliography author list extracted as a fallback
+        # line ("iyarov, aaronrmm, F. Milo, Daniel, D. King, ... ,",
+        # DPO; the same shape in SAC's references): name segments
+        # with initials, trailing comma, no sentence apparatus. It
+        # was sent as required prose, the model echoed the names,
+        # and the repair chain burned requests on a row that is
+        # retained by the same policy as the reference it came from.
+        return "author_fragment"
     if _is_figure_annotation(text):
         return "annotation"
     if layout_label == "fallback_line" and _HYPHENATED_ACRONYM_LABEL.fullmatch(plain_text(text)):
@@ -1373,7 +1411,14 @@ def _retention_evidence(text: str, layout_label: str = "") -> str | None:
 
 
 _PRESERVE_EVIDENCE = frozenset(
-    {"reference", "code", "no_prose", "annotation", "proceedings_masthead"}
+    {
+        "reference",
+        "code",
+        "no_prose",
+        "annotation",
+        "proceedings_masthead",
+        "author_fragment",
+    }
 )
 _UNSET = object()  # evidence=None is a real classification, not "not computed"
 
