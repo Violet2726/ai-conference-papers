@@ -96,12 +96,13 @@ export function createTaskBoard({
     const sourceLink = sourceHref
       ? `<a href="${escapeHTML(sourceHref)}" target="_blank" rel="noopener noreferrer">原论文来源</a>`
       : "";
-    // Losing contact is not a task failure: say when the shown progress
-    // was last confirmed and that the task keeps running server-side.
+    // Losing contact is not a task failure, but it also does not prove
+    // the task is still running: say when the shown progress was last
+    // confirmed and that polling resumes on its own.
     const error = task.error
       ? `<p class="notice error">${escapeHTML(serviceErrorText(task.error.code, task.error.message))}</p>`
       : task._reconnect_needed && isLiveTask(task)
-        ? `<p class="notice">与服务连接中断，进度截至${updated ? ` ${escapeHTML(updated)}` : "上次刷新"}；任务仍在服务端运行，连接恢复后自动刷新。</p>` : "";
+        ? `<p class="notice">与服务连接中断，进度截至${updated ? ` ${escapeHTML(updated)}` : "上次刷新"}；连接恢复后自动刷新。</p>` : "";
     const completedPages = task.progress?.page_count;
     const progressStage = task.status === "succeeded" && completedPages
       ? "全部页面已完成"
@@ -215,7 +216,7 @@ export function createTaskBoard({
       <p class="muted translation-task-source">${escapeHTML(sourceType)}${venueYear ? ` · ${escapeHTML(venueYear)}` : ""}${readerContext}${sourceLink ? ` · ${sourceLink}` : ""}</p>
       ${isLiveTask(task) ? `<div class="translation-task-progress" role="progressbar" aria-label="翻译进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${percent.toFixed(0)}"><span style="width:${percent}%"></span></div>
       <p class="muted">${escapeHTML(progress)}${updated ? ` · 更新于 ${escapeHTML(updated)}` : ""}</p>` : ""}
-      ${expires ? `<p class="muted">文件保留至 ${escapeHTML(expires)}。</p>` : ""}
+      ${expires && task.status !== "expired" ? `<p class="muted">文件保留至 ${escapeHTML(expires)}。</p>` : ""}
       <details class="translation-task-usage"><summary>用量与质量记录</summary><p class="muted">${escapeHTML(usage)}${updated ? ` · 更新于 ${escapeHTML(updated)}` : ""}</p><p class="muted">源文件 SHA-256：${escapeHTML(task.source_sha256 || "未提供")}</p></details>${error}
       <div class="translation-task-actions">${actions.join("")}</div>
     </article>`;
@@ -367,19 +368,37 @@ export function createTaskBoard({
           waitMs = 1500;
         } catch (error) {
           if (!link.isCurrent(connection)) break;
+          // A 4xx answer is the service speaking, not a lost
+          // connection: retrying cannot change it. A task that no
+          // longer exists leaves the board instead of posing as a
+          // running task behind a reconnect notice.
+          if (error?.status >= 400 && error.status < 500 &&
+              ![408, 429].includes(error.status)) {
+            const task = tasks.get(id);
+            if (error.code === "TASK_NOT_FOUND") {
+              tasks.delete(id);
+              renderTasks();
+              renderReaderTasks();
+              if (task) onTerminal?.({ ...task, status: "expired" });
+            }
+            status(servicesStatus, errorMessage(error), "error");
+            announce(errorMessage(error), "error");
+            break;
+          }
           failures++;
           // One failed poll already makes the shown progress unconfirmed;
-          // the card says so while polling retries with backoff.
+          // the card says so while polling retries with backoff. Polling
+          // does not give up: a restarted service is picked up again
+          // without the user hunting for a refresh button.
           const task = tasks.get(id);
           if (task && !task._reconnect_needed) {
             task._reconnect_needed = true;
             renderTasks();
             renderReaderTasks();
           }
-          if (failures >= 6) {
-            status(servicesStatus, "任务仍在服务端运行；连接恢复后可刷新进度。", "error");
-            announce("与服务连接中断，进度可能过期；任务仍在服务端运行。");
-            break;
+          if (failures === 6) {
+            status(servicesStatus, "与服务连接中断，进度可能过期；连接恢复后自动刷新。", "error");
+            announce("与服务连接中断，进度可能过期；连接恢复后自动刷新。");
           }
           waitMs = Math.min(15000, 1000 * 2 ** failures);
         }

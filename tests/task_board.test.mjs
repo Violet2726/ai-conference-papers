@@ -272,7 +272,9 @@ test("losing contact states the last confirmed update, not a failure", () => {
     progress: { percent: 42, stage: "Translate Paragraphs" },
   }));
   assert.ok(html.includes("与服务连接中断，进度截至"));
-  assert.ok(html.includes("任务仍在服务端运行"));
+  assert.ok(html.includes("连接恢复后自动刷新"));
+  // Losing contact does not prove the task is still running.
+  assert.ok(!html.includes("仍在服务端运行"));
   assert.ok(!html.includes("notice error"));
 });
 
@@ -352,4 +354,81 @@ test("polling reports the terminal task once so the status line can follow", asy
   await board2.poll("task-1", connection, true);
   assert.equal(terminal.length, 1);
   assert.equal(terminal[0].status, "failed");
+});
+
+function pollBoard(request, events) {
+  const connection = { generation: 1, capabilities: null };
+  const board = createTaskBoard({
+    taskList: element(), taskSection: element(),
+    historyMoreButton: element(), servicesStatus: element(),
+    link: {
+      snapshot: () => connection,
+      isCurrent: (candidate) => candidate === connection,
+      request,
+    },
+    getFrontendVersion: () => ({ manifest_sha256: "abc" }),
+    getReaderPaper: () => null,
+    isConnected: () => true,
+    getCapabilities: () => null,
+    errorMessage: (error) => error.message,
+    status: (_el, message) => events.push(["status", message]),
+    announce: (message) => events.push(["announce", message]),
+    onTerminal: (task) => events.push(["terminal", task.status]),
+  });
+  return { board, connection };
+}
+
+test("polling a deleted task removes the card instead of posing as reconnecting", async () => {
+  globalThis.document = { visibilityState: "visible", dispatchEvent: () => {} };
+  const events = [];
+  let calls = 0;
+  const gone = Object.assign(new Error("任务不存在或已被删除。"), { code: "TASK_NOT_FOUND", status: 404 });
+  const { board, connection } = pollBoard(async () => { calls++; throw gone; }, events);
+  const realSetTimeout = globalThis.setTimeout;
+  globalThis.setTimeout = (fn) => realSetTimeout(fn, 0);
+  try {
+    board.store(task({ status: "running" }), connection);
+    await new Promise((resolve) => realSetTimeout(resolve, 50));
+  } finally {
+    globalThis.setTimeout = realSetTimeout;
+  }
+  assert.equal(board.get("task-1"), undefined, "gone task must leave the board");
+  assert.ok(events.some(([kind, value]) => kind === "terminal" && value === "expired"));
+  assert.ok(events.some(([kind, value]) => kind === "announce" && value.includes("任务不存在")));
+  assert.equal(calls, 1, "a 404 answer is not retried as a connection loss");
+});
+
+test("polling survives a long outage and recovers without a manual refresh", async () => {
+  globalThis.document = { visibilityState: "visible", dispatchEvent: () => {} };
+  const events = [];
+  let calls = 0;
+  const { board, connection } = pollBoard(async () => {
+    calls++;
+    if (calls <= 8) throw new Error("network down");
+    return task({ status: "succeeded" });
+  }, events);
+  const realSetTimeout = globalThis.setTimeout;
+  globalThis.setTimeout = (fn) => realSetTimeout(fn, 0);
+  try {
+    await board.poll("task-1", connection, true);
+  } finally {
+    globalThis.setTimeout = realSetTimeout;
+  }
+  assert.equal(calls, 9, "polling must not give up after six failures");
+  assert.equal(board.get("task-1").status, "succeeded");
+  assert.equal(events.filter(([kind]) => kind === "announce").length, 2,
+    "one outage notice plus the completion announcement");
+});
+
+test("an expired task does not promise retained files", () => {
+  const { board } = makeBoard();
+  const html = board.renderTask(task({
+    status: "expired", available_outputs: [],
+    error: { code: "ARTIFACT_MISSING", message: "The stored output file is missing." },
+  }));
+  assert.ok(html.includes("已过期"));
+  assert.ok(!html.includes("文件保留至"));
+  assert.ok(!html.includes("data-task-download"));
+  assert.ok(html.includes("产物文件已不存在"));
+  assert.ok(html.includes("data-task-retry"), "retranslating stays the recovery path");
 });

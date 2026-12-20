@@ -1251,8 +1251,11 @@ def check_translation_task_recovery(browser, url):
             "partial-task", "succeeded", 100,
             outputs=["bilingual", "monolingual"]),
         "old-upload-task": task("old-upload-task", "succeeded", 100),
+        # Deleted server-side while shown as running: polling must
+        # remove the card, not pose as a reconnecting live task.
+        "gone-task": task("gone-task", "running", 10),
     }
-    state = {"fail_stuck": True, "submitted": [], "uploads": []}
+    state = {"fail_stuck": True, "gone": False, "submitted": [], "uploads": []}
 
     def fulfill(route):
         request = route.request
@@ -1298,6 +1301,10 @@ def check_translation_task_recovery(browser, url):
             if task_id == "stuck-task" and state["fail_stuck"]:
                 route.abort()
                 return
+            if task_id == "gone-task" and state["gone"]:
+                route.fulfill(status=404, headers=headers, body=json.dumps(
+                    {"error": {"code": "TASK_NOT_FOUND", "message": "gone"}}))
+                return
             payload = tasks[task_id]
         else:
             assert path in payloads, f"unexpected service request {request.method} {path}"
@@ -1321,7 +1328,7 @@ def check_translation_task_recovery(browser, url):
     page.locator("#services-url").fill("http://127.0.0.1:8000")
     page.locator("#services-token").fill("fixture-token")
     page.locator("#services-connect").click()
-    expect(page.locator("#translation-tasks .translation-task")).to_have_count(7)
+    expect(page.locator("#translation-tasks .translation-task")).to_have_count(8)
     expect(page.locator("[data-task='old-upload-task']")).to_contain_text("已完成")
     assert page.evaluate("localStorage.getItem('acp-translation-task-refs-v1')") is None
     running = page.locator("[data-task='running-task']")
@@ -1357,10 +1364,23 @@ def check_translation_task_recovery(browser, url):
     expect(retained).to_contain_text("未产生中文译文")
     expect(retained.locator("[data-task-download]")).to_have_count(1)
 
+    # The deleted task's card is gone once polling hears the 404,
+    # and the disappearance is announced instead of posing as a
+    # reconnecting live task.
+    state["gone"] = True
+    page.locator("[data-task='gone-task'] [data-task-refresh]").click()
+    expect(page.locator("[data-task='gone-task']")).to_have_count(0, timeout=10000)
+    expect(page.locator("#toast")).to_contain_text("任务不存在或已被删除")
+
     # A failed download announces the reason instead of failing silently
-    # in the closed dialog's status line.
+    # in the closed dialog's status line, and the card resyncs to the
+    # expired record instead of still offering the dead download.
+    tasks["done-task"] = task("done-task", "expired", 100, available_outputs=[])
     page.locator("[data-task='done-task'] [data-task-download]").click()
     expect(page.locator("#toast")).to_contain_text("产物已过期")
+    done = page.locator("[data-task='done-task']")
+    expect(done).to_contain_text("已过期")
+    expect(done.locator("[data-task-download]")).to_have_count(0)
 
     # Retrying a failed task carries outputs, page range, and model back
     # into the form, clears any residual selected file, and names what

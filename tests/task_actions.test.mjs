@@ -93,3 +93,52 @@ test("stale connection download neither saves nor errors", async () => {
   assert.equal(h.saved.length, 0);
   assert.equal(h.errors.length, 0);
 });
+
+test("expired download resyncs the card from the service record", async () => {
+  const h = harness({
+    handler: (path) => ({ id: "t1", status: "expired", available_outputs: [] }),
+    fetchImpl: async () => ({
+      ok: false, status: 410,
+      json: async () => ({ error: { code: "ARTIFACT_EXPIRED", message: "gone" } }),
+    }),
+  });
+  await h.mod.downloadTask("t1", "bilingual");
+  assert.deepEqual(h.calls.map((c) => c.path), ["/v1/translations/t1"],
+    "the stale card is refreshed, not left offering a dead download");
+  assert.equal(h.stored[0].status, "expired");
+  assert.equal(h.errors[0].code, "ARTIFACT_EXPIRED");
+});
+
+test("download of a deleted task removes the card", async () => {
+  const gone = new ApiError("TASK_NOT_FOUND", "gone", 404);
+  const h = harness({
+    handler: () => { throw gone; },
+    fetchImpl: async () => ({
+      ok: false, status: 404,
+      json: async () => ({ error: { code: "TASK_NOT_FOUND", message: "gone" } }),
+    }),
+  });
+  await h.mod.downloadTask("t1", "bilingual");
+  assert.deepEqual(h.removed, ["t1"]);
+  assert.equal(h.errors[0].code, "TASK_NOT_FOUND");
+});
+
+test("download network failure is named, not raw browser text", async () => {
+  const h = harness({
+    fetchImpl: async () => { throw new TypeError("Failed to fetch"); },
+  });
+  await h.mod.downloadTask("t1", "bilingual");
+  assert.equal(h.saved.length, 0);
+  assert.ok(h.errors[0].message.includes("下载中断"));
+  assert.ok(!h.errors[0].message.includes("Failed to fetch"));
+});
+
+test("deleting or cancelling an already-gone task clears the card", async () => {
+  const gone = new ApiError("TASK_NOT_FOUND", "gone", 404);
+  const del = harness({ handler: () => { throw gone; } });
+  await del.mod.deleteTask("t1");
+  assert.deepEqual(del.removed, ["t1"]);
+  const cancel = harness({ handler: () => { throw gone; } });
+  await cancel.mod.cancelTask("t1");
+  assert.deepEqual(cancel.removed, ["t1"]);
+});

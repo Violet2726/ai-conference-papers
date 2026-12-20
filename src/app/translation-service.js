@@ -252,6 +252,7 @@ const SERVICE_ERROR_TEXT = {
   UPLOAD_IN_PROGRESS: "同一文件正在上传，请等待完成。",
   UPLOAD_IN_USE: "该上传正被任务使用，暂时不能删除。",
   ARTIFACT_NOT_FOUND: "产物不存在或已过期。",
+  ARTIFACT_MISSING: "产物文件已不存在，请重新提交翻译。",
   ARTIFACT_EXPIRED: "产物已过期，请重新提交翻译。",
   ARTIFACT_NOT_READY: "产物尚未生成完成。",
   TASK_NOT_FOUND: "任务不存在或已被删除。",

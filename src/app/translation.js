@@ -94,6 +94,11 @@ export function createTranslation({ store } = {}) {
           ? "翻译已完成，有需复核项；见下方任务卡。"
           : "翻译已完成；见下方任务卡下载产物。",
         "success");
+    } else if (task.status === "cancelled") {
+      status($("#translation-submit-status"), "任务已取消。", "error");
+    } else if (task.status === "expired") {
+      status($("#translation-submit-status"),
+        "任务已过期或不存在，产物不可用；请重新提交翻译。", "error");
     }
   }
   // Task state, history, polling, and cards live in task-board.js;
@@ -129,7 +134,7 @@ export function createTranslation({ store } = {}) {
   // Cancel/delete/download request rules live in task-actions.js;
   // this closure owns the anchor download and the error surface.
   const taskActions = createTaskActions({
-    link, board, ApiError,
+    link, board,
     onError: taskActionError,
     fetchImpl: (...args) => fetch(...args),
     saveBlob: (blob, filename) => {

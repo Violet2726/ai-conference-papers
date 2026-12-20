@@ -4,9 +4,30 @@
 // can never resurrect a task or save a file from the old identity.
 // The workbench closure owns the DOM anchor download and the error
 // surface; this module owns the request rules, node-testable alone.
+import { ApiError, NetworkFailure } from "./translation-service.js";
+
+// The card was showing state the service no longer holds (artifact
+// expired or pruned, task deleted): resync the card from the service
+// record instead of leaving a dead download button behind.
+const STALE_CARD_CODES = new Set([
+  "TASK_NOT_FOUND", "ARTIFACT_EXPIRED", "ARTIFACT_NOT_FOUND", "ARTIFACT_NOT_READY",
+]);
+
 export function createTaskActions({
-  link, board, ApiError, onError, fetchImpl, saveBlob,
+  link, board, onError, fetchImpl, saveBlob,
 }) {
+  async function resync(id, connection) {
+    try {
+      board.store(await link.request(
+        connection, `/v1/translations/${encodeURIComponent(id)}`,
+      ), connection);
+    } catch (error) {
+      if (error?.code === "TASK_NOT_FOUND" && link.isCurrent(connection)) {
+        board.remove(id);
+      }
+    }
+  }
+
   async function cancelTask(id) {
     const task = board.get(id);
     const connection = link.snapshot();
@@ -17,7 +38,9 @@ export function createTaskActions({
         { method: "POST" },
       ), connection);
     } catch (error) {
-      if (link.isCurrent(connection)) onError(error);
+      if (!link.isCurrent(connection)) return;
+      if (error?.code === "TASK_NOT_FOUND") board.remove(id);
+      onError(error);
     }
   }
 
@@ -31,7 +54,11 @@ export function createTaskActions({
       if (!link.isCurrent(connection)) return;
       board.remove(id);
     } catch (error) {
-      if (link.isCurrent(connection)) onError(error);
+      if (!link.isCurrent(connection)) return;
+      // Already gone is the state delete was asked for; the card
+      // must not outlive it.
+      if (error?.code === "TASK_NOT_FOUND") board.remove(id);
+      onError(error);
     }
   }
 
@@ -53,7 +80,13 @@ export function createTaskActions({
       if (!link.isCurrent(connection)) return;
       saveBlob(blob, board.artifactFilename(board.get(id) || {}, kind));
     } catch (error) {
-      if (link.isCurrent(connection)) onError(error);
+      if (!link.isCurrent(connection)) return;
+      if (STALE_CARD_CODES.has(error?.code)) await resync(id, connection);
+      if (!link.isCurrent(connection)) return;
+      // Raw fetch failures ("Failed to fetch") are browser internals,
+      // not user information; name the actual problem.
+      onError(error instanceof ApiError ? error
+        : new NetworkFailure("下载中断，未能从服务取得 PDF。请检查连接后重试。"));
     }
   }
 
