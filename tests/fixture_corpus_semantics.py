@@ -52,7 +52,7 @@ def check_scientific_tilde_text(browser, url):
     topic_option = page.locator("#facet-topic .facet-opt").filter(has_text="Deep Learning → Robustness")
     assert topic_option.get_attribute("data-facet-value") == "Deep Learning->Robustness"
     topic_option.click()
-    page.wait_for_function("() => JSON.stringify(state.topic) === '["Deep Learning->Robustness"]' && lastPage.total === 1")
+    page.wait_for_function("() => state.topic.length === 1 && state.topic[0] === 'Deep Learning->Robustness' && lastPage.total === 1")
     card.locator("[data-detail]").click()
     expect(page.locator(".full-abstract")).to_contain_text("5~10 demonstrations")
     expect(page.locator(".full-abstract")).to_contain_text("by ~10% on average")

@@ -125,7 +125,7 @@ def check_matrix_scope_and_mobile_pagination(browser, url):
     assert matrix_state == ["", "", "", "", [], [], [], False, 1, "relevance"], matrix_state
     assert page.evaluate("new URL(location.href).searchParams.get('scope')") == "icml/2025"
     page.go_back()
-    page.wait_for_function("() => view === 'browse' && state.q === 'Recovery' && state.author === 'Müller' && JSON.stringify(state.track) === '["Main"]' && state.page === 2 && lastPage.total === 25")
+    page.wait_for_function("() => view === 'browse' && state.q === 'Recovery' && state.author === 'Müller' && state.track.length === 1 && state.track[0] === 'Main' && state.page === 2 && lastPage.total === 25")
     params = parse_qs(urlparse(page.url).query)
     assert params["q"] == ["Recovery"] and params["author"] == ["Müller"] and params["track"] == ["Main"]
     assert params["page"] == ["2"] and params["scope"] == ["neurips/2026"]
