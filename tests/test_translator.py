@@ -1481,6 +1481,58 @@ def test_failed_paragraph_repair_falls_back_to_sentence_decomposition(monkeypatc
     ]
 
 
+def test_caption_decomposition_keeps_style_pair_in_one_piece(monkeypatch):
+    # A caption label's style run ends right after the label, so the
+    # sentence split separates "<style>Table 4." from "</style>Percent
+    # ...". Each piece then fails tag validation whatever the model
+    # returns, and decomposition -- the final repair stage -- could
+    # never rescue the row (CLIP Table 4 caption). Pieces must be
+    # tag-balanced; when merging leaves one sentence, clause halves
+    # provide the two units instead.
+    source = (
+        "<style id='1'>Table 4. </style>Percent accuracy on Race, Gender, "
+        "and Age classification of images in FairFace categories, grouped "
+        "together as one combined category for the comparison."
+    )
+    prompt = "Role block.\n\n## Structure Rules\nKeep IDs.\n## Here is the input:\n\n" + json.dumps(
+        [{"id": 0, "input": source, "layout_label": "table_footnote"}]
+    )
+    piece_calls = []
+
+    def completion(messages, *, json_mode=False):
+        if not json_mode:
+            rows = paragraph_input(messages[-1]["content"])[1]
+            return json.dumps([{"id": rows[0]["id"], "output": ""}], ensure_ascii=False)
+        if "only the part in protected_source" not in messages[0]["content"]:
+            return json.dumps({"translation": ""}, ensure_ascii=False)
+        request = json.loads(messages[-1]["content"])
+        piece_calls.append(request["protected_source"])
+        markers = request["expected_markers"]
+        if "Table" in request["protected_source"]:
+            return json.dumps(
+                {
+                    "translation": (
+                        f"{markers[0]}表 {markers[1]}。{markers[2]}"
+                        "种族、性别、"
+                    )
+                },
+                ensure_ascii=False,
+            )
+        return json.dumps(
+            {"translation": "以及年龄分类的准确率百分比，类别合并计算。"},
+            ensure_ascii=False,
+        )
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    try:
+        result = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
+    finally:
+        translator.client.close()
+    assert len(piece_calls) == 2
+    assert result[0]["output"].startswith("<style id='1'>表 4。 </style>种族、性别、")
+    assert "以及年龄分类的准确率百分比" in result[0]["output"]
+
+
 def test_failed_sentence_piece_retries_once_with_check_feedback(monkeypatch):
     # A dense paragraph once failed a whole paper when one sentence
     # piece repeated the same protected-content mismatch with no

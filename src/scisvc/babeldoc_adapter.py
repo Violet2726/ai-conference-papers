@@ -62,6 +62,7 @@ from scisvc.translation_quality import (
     FORMULA_PROSE_GUIDANCE,
     TITLE_COMPLETENESS_GUIDANCE,
     _has_han,
+    _rich_tags_balanced,
     _validate_preserved_numbers,
     _validate_rich_tags,
     _validate_translation_field,
@@ -296,6 +297,73 @@ def _split_pieces(protected_source: str) -> list[str]:
     if any(len(re.findall(r"[A-Za-z]{2,}", piece)) < 2 for piece in pieces):
         return []
     return pieces
+
+
+def _piece_tags_balanced(piece: str, markers: dict[str, str]) -> bool:
+    restored = restore(
+        piece, {marker: original for marker, original in markers.items() if marker in piece}
+    )
+    return _rich_tags_balanced(restored)
+
+
+def _merge_tag_unbalanced_pieces(
+    pieces: list[str], markers: dict[str, str]
+) -> list[str]:
+    """Merge decomposition pieces until each carries balanced rich tags.
+
+    A caption's style run can end right after its label ("<style>Table
+    4. </style>Percent accuracy ..."), so the sentence split separates
+    the opening tag from its close. Each resulting piece then fails
+    tag validation no matter what the model returns -- the piece
+    source itself is unbalanced -- and decomposition, the final
+    repair stage, is deterministically useless for exactly the rows
+    that reach it. Pieces are only decomposition units if each one
+    is independently validatable.
+    """
+    merged: list[str] = []
+    current = ""
+    for piece in pieces:
+        current = f"{current} {piece}" if current else piece
+        if _piece_tags_balanced(current, markers):
+            merged.append(current)
+            current = ""
+    if current:
+        if merged:
+            merged[-1] = f"{merged[-1]} {current}"
+        else:
+            merged.append(current)
+    return merged
+
+
+def _clause_pieces(protected_source: str, markers: dict[str, str]) -> list[str]:
+    """Two tag-balanced clause halves when sentence pieces collapse.
+
+    Merging unbalanced sentence pieces can leave a single piece (the
+    caption above is one sentence once its label rejoins). Splitting
+    that piece at the clause boundary nearest its midpoint, keeping
+    both halves tag-balanced, still gives decomposition two
+    independently validatable units instead of none.
+    """
+    best: tuple[int, str, str] | None = None
+    for match in _CLAUSE_BOUNDARY.finditer(protected_source):
+        left = protected_source[: match.end()].strip()
+        right = protected_source[match.end() :].strip()
+        if (
+            len(re.findall(r"[A-Za-z]{2,}", left)) < 2
+            or len(re.findall(r"[A-Za-z]{2,}", right)) < 2
+            or not _piece_tags_balanced(left, markers)
+            or not _piece_tags_balanced(right, markers)
+        ):
+            continue
+        imbalance = abs(len(left) - len(right))
+        if best is None or imbalance < best[0]:
+            best = (imbalance, left, right)
+    if best is None:
+        return []
+    pieces: list[str] = []
+    for half in best[1:]:
+        pieces.extend(_split_dense_piece(half))
+    return _merge_tag_unbalanced_pieces(pieces, markers)
 
 
 def _piece_failure_feedback(error: ServiceError) -> str:
@@ -2607,8 +2675,10 @@ class BoundedOpenAITranslator(OpenAITranslator):
         layout_label: str = "",
         minimum_han_source: str | None = None,
     ) -> str | None:
-        pieces = _split_pieces(protected_source)
-        if len(pieces) < 2:
+        pieces = _merge_tag_unbalanced_pieces(_split_pieces(protected_source), markers)
+        if len(pieces) < 2 and len(protected_source) > 80:
+            pieces = _clause_pieces(protected_source.strip(), markers)
+        if len(pieces) < 2 or len(pieces) > _MAX_DECOMPOSITION_PIECES:
             self._record_repair_diagnostic(
                 {
                     "stage": "sentence_decomposition_unavailable",
