@@ -642,7 +642,9 @@ def test_multi_affiliation_footnote_with_markers_has_retention_evidence():
     # the model's echo of this row failed whole-paper coverage).
     assert (
         _retention_evidence(
-            "Shehzaad DhuliawalaMeta AI & ETH Z{v3}urich", "plain text"
+            "Shehzaad Dhuliawala<style id='1'>Meta AI & ETH Z</style>"
+            "{v3}<style id='4'>urich</style>",
+            "plain text",
         )
         == "marked_name"
     )

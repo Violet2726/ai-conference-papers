@@ -1290,13 +1290,14 @@ def _retention_evidence(text: str, layout_label: str = "") -> str | None:
         char in "∗*†‡§¶" for char in plain
     )
     # An accented letter hidden in a placeholder splits its word into a
-    # single capital and a lowercase fragment ("ETH Z{v3}urich" for
+    # single capital and a lowercase fragment ("ETH Z</style>{v3}
+    # <style>urich" for
     # Zurich); squash it back so the word-shape checks below judge the
     # name/affiliation row that is actually there. The fragment alone
     # reads as lowercase prose and disqualified the row from every
     # retention shape, sending an author block to translation, where
     # the model's correct echo failed coverage for the whole paper.
-    plain = re.sub(r"\b([A-ZÀ-Þ])\{[vf]\d+\}(?=[a-zà-ÿ])", r"\1", plain)
+    plain = re.sub(r"\b([A-ZÀ-Þ])\s*\{[vf]\d+\}\s*(?=[a-zà-ÿ])", r"\1", plain)
     if affiliation_markers:
         # BabelDOC uses the same {vN} spelling for formula placeholders
         # and affiliation superscripts in every layout, so a marker is
