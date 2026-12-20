@@ -3069,3 +3069,104 @@ def test_shrunk_caption_slices_rejoin_before_paragraph_building():
     captions = [box.xyxy for box in result.boxes if box.cls == 0]
     assert len(captions) == 1
     assert captions[0][1] <= 232.0 and captions[0][3] >= 318.0
+
+
+def _run_worker_with_post_engine_failure(tmp_path, monkeypatch, capsys, failure):
+    # Controlled engine that finishes, then a post-engine step raises:
+    # the Adam shape, where tracking inspection threw after Save PDF
+    # and the task read as an opaque ENGINE_WORKER_FAILED.
+    import asyncio
+    import json
+
+    import scisvc.worker as worker
+
+    job = tmp_path / "job"
+    (job / "output").mkdir(parents=True)
+    (job / "work").mkdir()
+    with pymupdf.open() as document:
+        page = document.new_page()
+        page.insert_text((60, 100), "Source page text for the worker test.")
+        document.save(job / "source.pdf")
+        document.save(job / "output" / "source.zh-CN.mono.pdf")
+
+    class FakeConfig:
+        def __init__(self, **kwargs):
+            pass
+
+        @staticmethod
+        def create_max_pages_per_part_split_strategy(pages):
+            return None
+
+    class FakeResult:
+        mono_pdf_path = str(job / "output" / "source.zh-CN.mono.pdf")
+        dual_pdf_path = None
+        peak_memory_usage = 0
+
+    async def fake_translate(config):
+        yield {"type": "finish", "translate_result": FakeResult()}
+
+    def failing_restore(*args, **kwargs):
+        raise failure
+
+    monkeypatch.setattr(worker, "TrackingTranslationConfig", FakeConfig)
+    monkeypatch.setattr(worker.DocLayoutModel, "load_onnx", staticmethod(lambda: object()))
+    monkeypatch.setattr(worker, "async_translate", fake_translate)
+    monkeypatch.setattr(worker, "restore_source_links", failing_restore)
+    payload = {
+        "job_dir": str(job),
+        "source_path": str(job / "source.pdf"),
+        "output_dir": str(job / "output"),
+        "work_dir": str(job / "work"),
+        "max_pdf_bytes": 10_000_000,
+        "max_pdf_pages": 100,
+        "max_output_bytes": 10_000_000,
+        "source_language": "en",
+        "target_language": "zh-CN",
+        "outputs": ["monolingual"],
+        "parse_only": True,
+    }
+    exit_code = asyncio.run(worker.run(payload))
+    events = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    return exit_code, events[-1]
+
+
+def test_post_engine_service_error_reports_code_stage_and_safe_details(
+    tmp_path, monkeypatch, capsys
+):
+    import json
+
+    failure = ServiceError(
+        "PROTECTED_CONTENT_MISMATCH",
+        "The PDF engine changed a protected formula placeholder.",
+        422,
+        details={
+            "missing_numeric_tokens": {"2010": 1},
+            "failed_source_sample": "paper text that must not persist",
+        },
+    )
+    exit_code, event = _run_worker_with_post_engine_failure(tmp_path, monkeypatch, capsys, failure)
+    assert exit_code == 2
+    assert event["type"] == "failed"
+    # The defined terminal code survives instead of collapsing into
+    # ENGINE_WORKER_FAILED, with stage and numeric-only details.
+    assert event["code"] == "PROTECTED_CONTENT_MISMATCH"
+    assert event["error_type"] == "ServiceError"
+    worker_failure = event["metrics"]["worker_failure"]
+    assert worker_failure["stage"] == "link_restore"
+    assert worker_failure["exception_type"] == "ServiceError"
+    assert worker_failure["error_code"] == "PROTECTED_CONTENT_MISMATCH"
+    assert worker_failure["error_details"] == {"missing_numeric_tokens": {"2010": 1}}
+    assert "paper text that must not persist" not in json.dumps(event)
+
+
+def test_post_engine_unexpected_error_reports_stage(tmp_path, monkeypatch, capsys):
+    exit_code, event = _run_worker_with_post_engine_failure(
+        tmp_path, monkeypatch, capsys, RuntimeError("boom with paper text")
+    )
+    assert exit_code == 2
+    assert event["code"] == "ENGINE_WORKER_FAILED"
+    assert event["error_type"] == "RuntimeError"
+    worker_failure = event["metrics"]["worker_failure"]
+    assert worker_failure["stage"] == "link_restore"
+    assert worker_failure["exception_type"] == "RuntimeError"
+    assert "boom" not in str(event)

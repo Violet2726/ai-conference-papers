@@ -33,7 +33,7 @@ from scisvc.content_classification import (
     bibliography_selection_state,
     is_sentence_shaped_row,
 )
-from scisvc.errors import classify_engine_error
+from scisvc.errors import SAFE_ERRORS, ServiceError, classify_engine_error
 from scisvc.models import ProviderInput, alignment_record_needs_review
 from scisvc.output_inspection import (
     _embedded_cjk_fonts,
@@ -740,13 +740,97 @@ def restore_source_links(
     return result
 
 
+def _safe_error_details(details: object) -> dict | None:
+    """Numeric-only slice of a ServiceError's details for failure events.
+
+    Failure metrics persist with the job record and are returned by
+    the API, so they carry structure only -- counts and token tallies,
+    never paper text, provider payloads, or credentials. String
+    values are dropped wholesale; numeric-token maps (``{"2010": 1}``)
+    survive because their keys are the values being tallied.
+    """
+    if not isinstance(details, dict):
+        return None
+    safe: dict[str, object] = {}
+    for key, value in details.items():
+        if not isinstance(key, str):
+            continue
+        if isinstance(value, bool) or isinstance(value, (int, float)):
+            safe[key] = value
+        elif isinstance(value, dict) and all(
+            isinstance(item_key, str)
+            and isinstance(item_value, (int, float))
+            and not isinstance(item_value, bool)
+            for item_key, item_value in value.items()
+        ):
+            safe[key] = value
+        elif isinstance(value, list) and all(
+            isinstance(item, (int, float)) and not isinstance(item, bool) for item in value
+        ):
+            safe[key] = value
+    return safe or None
+
+
+def _worker_failure_metrics(progress: dict, exc: BaseException) -> dict:
+    failure: dict[str, object] = {
+        "stage": progress.get("stage", "worker_input"),
+        "exception_type": type(exc).__name__,
+    }
+    if isinstance(exc, ServiceError):
+        failure["error_code"] = exc.code
+        details = _safe_error_details(exc.details)
+        if details:
+            failure["error_details"] = details
+    return {**progress.get("phase_metrics", {}), "worker_failure": failure}
+
+
 async def run(payload: dict) -> int:
+    progress: dict = {"stage": "worker_input"}
+    try:
+        return await _run_task(payload, progress)
+    except Exception as exc:
+        # A ServiceError escaping the task already carries a defined,
+        # safe terminal code; reporting it as ENGINE_WORKER_FAILED
+        # destroyed exactly the evidence needed to diagnose the run
+        # (Adam: PROTECTED_CONTENT_MISMATCH from tracking inspection
+        # after Save PDF read as an opaque worker crash). Unknown
+        # exceptions stay ENGINE_WORKER_FAILED, now with the stage.
+        code = (
+            exc.code
+            if isinstance(exc, ServiceError) and exc.code in SAFE_ERRORS
+            else "ENGINE_WORKER_FAILED"
+        )
+        logging.critical(
+            "worker task failed stage=%s exception=%s code=%s",
+            progress.get("stage", "worker_input"),
+            type(exc).__name__,
+            code,
+        )
+        return fail(
+            code,
+            type(exc).__name__,
+            progress.get("budget"),
+            progress.get("started_at"),
+            _worker_failure_metrics(progress, exc),
+        )
+
+
+async def _run_task(payload: dict, progress_state: dict) -> int:
     import pymupdf
 
     started_at = time.monotonic()
     worker_cpu_started = time.process_time()
     budget: RequestBudget | None = None
     phase_metrics: dict[str, object] = {}
+    # Shared with run()'s failure wrapper so an unexpected exception
+    # anywhere below reports the stage it died in, with the usage and
+    # phase evidence accumulated so far, instead of a bare
+    # ENGINE_WORKER_FAILED with only the exception class name. Named
+    # progress_state because the engine loop rebinds ``progress`` to
+    # the percent float.
+    progress_state.update(
+        stage="preflight", started_at=started_at, phase_metrics=phase_metrics
+    )
     # Evidence that only exists once the engine/translator are running
     # (engine error log, repair diagnostics, glossary adherence) is
     # collected through this holder, registered when those objects
@@ -894,6 +978,7 @@ async def run(payload: dict) -> int:
             rate_limit_database=payload.get("rate_limit_database"),
             rate_limit_owner=payload.get("rate_limit_owner"),
         )
+        progress_state["budget"] = budget
         translator = BoundedOpenAITranslator(provider, lang_in, lang_out, budget)
         translator.document_labels = document_labels
         translator.keyword_rows = document_keyword_rows
@@ -959,6 +1044,7 @@ async def run(payload: dict) -> int:
     result = None
     engine_failure: tuple[str, dict] | None = None
     try:
+        progress_state["stage"] = "engine"
         layout_model = DocLayoutModel.load_onnx()
         phase_metrics["layout_model_init_seconds"] = round(
             time.perf_counter() - layout_init_started, 3
@@ -1101,6 +1187,7 @@ async def run(payload: dict) -> int:
         for kind, path in resolved_paths.items()
         if within(output_dir, path) and path.is_file()
     }
+    progress_state["stage"] = "link_restore"
     hyperlink_metrics = restore_source_links(
         source_path,
         link_candidates,
@@ -1132,6 +1219,7 @@ async def run(payload: dict) -> int:
     embedded_cjk_font_names: dict[str, list[str]] = {}
     searchable_pages_by_output: dict[str, int] = {}
     unsearchable_pages_by_output: dict[str, list[int]] = {}
+    progress_state["stage"] = "artifact_validation"
     for kind in payload.get("outputs", []):
         path = resolved_paths[kind]
         if not within(output_dir, path) or not path.is_file() or path.stat().st_size < 8:
@@ -1269,6 +1357,7 @@ async def run(payload: dict) -> int:
             final_translation_pages["monolingual"] = output_text_by_page
         if bilingual_translation_text_by_page is not None:
             final_translation_pages["bilingual"] = bilingual_translation_text_by_page
+        progress_state["stage"] = "tracking_inspection"
         tracking_metrics, tracking_flags, tracking_error = inspect_translation_tracking(
             work_dir,
             required=True,
@@ -1359,6 +1448,7 @@ async def run(payload: dict) -> int:
     # Parse-only runs reconstruct the source without translating it,
     # so unchanged English is the expected output, not a coverage
     # failure; every other coverage check above already skips them.
+    progress_state["stage"] = "final_validation"
     untranslated_english_runs = []
     alignment_unverified_pages: set[int] = set()
     alignment_review_pages: set[int] = set()
@@ -1615,7 +1705,16 @@ def main() -> int:
         payload = json.loads(raw)
         return asyncio.run(run(payload))
     except BaseException as exc:
-        return fail("ENGINE_WORKER_FAILED", type(exc).__name__)
+        # run() already converts task exceptions; reaching here means
+        # input parsing or interpreter-level failure. Same diagnostic
+        # shape, stage worker_input, no exception message (it can
+        # carry payload or paper text).
+        logging.critical("worker failed stage=worker_input exception=%s", type(exc).__name__)
+        return fail(
+            "ENGINE_WORKER_FAILED",
+            type(exc).__name__,
+            metrics=_worker_failure_metrics({"stage": "worker_input"}, exc),
+        )
 
 
 if __name__ == "__main__":

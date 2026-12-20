@@ -2071,3 +2071,120 @@ def test_identifier_fidelity_ignores_ordinary_numbers_and_counts_repeats():
     )
     assert records[0]["source_identifier_count"] == 2
     assert records[0]["missing_identifier_count"] == 1
+
+
+def test_tracking_merged_unit_fragments_do_not_fail_placeholder_or_numeric_gates(tmp_path):
+    # Adam theorem/cross-page shape: BabelDOC renumbers formula
+    # placeholders per tracking row while each row's output is a slice
+    # of the merged translation, so markers and prose numbers render
+    # in sibling slices. Row-grain exact-once placeholder checks and
+    # identifier/numeric validation killed the whole task after Save
+    # PDF (ENGINE_WORKER_FAILED/ServiceError); integrity belongs to
+    # the merged unit.
+    restored = _restore_babeldoc_placeholders(
+        "任意{v1}有界，{v2}，{v1}对于任意{v2}，{v3}，且",
+        [
+            {"type": "formula", "placeholder": "{v1}", "formula_chars": "θt"},
+            {"type": "formula", "placeholder": "{v2}", "formula_chars": "D"},
+        ],
+    )
+    assert "θt" in restored and "{v" not in restored
+    assert (
+        _restore_babeldoc_placeholders(
+            "且{v4}满足条件",
+            [{"type": "formula", "placeholder": "{v1}", "formula_chars": "θm"}],
+        ).strip()
+        == "且 满足条件"
+    )
+
+    work_dir = tmp_path / "fragment-tracking"
+    work_dir.mkdir()
+    record = {
+        "page": [
+            {
+                "paragraph": [
+                    {
+                        "pdf_unicode": (
+                            "and distance between any generated point is bounded in 2010 for any"
+                        ),
+                        "input": "and distance between any {v1} is bounded, {v2}, in 2010 for any",
+                        "output": (
+                            "并且任意{v1}之间的距离有界，{v2}，{v1}对于任意{v2}，{v3}，且在2011年"
+                        ),
+                        "placeholders": [
+                            {"type": "formula", "placeholder": "{v1}", "formula_chars": "θt"},
+                            {"type": "formula", "placeholder": "{v2}", "formula_chars": "D"},
+                        ],
+                        "multi_paragraph_id": 27,
+                        "multi_paragraph_index": 2,
+                        "llm_translate_trackers": [],
+                    },
+                    {
+                        "pdf_unicode": (
+                            "parameter values and coefficients satisfy the condition in 2011"
+                        ),
+                        "input": "{v1} for any {v2} and {v3} satisfy {v4} in 2011",
+                        "output": "且{v4}满足该条件，令其在2010年成立",
+                        "placeholders": [
+                            {"type": "formula", "placeholder": "{v1}", "formula_chars": "θm"},
+                            {"type": "formula", "placeholder": "{v2}", "formula_chars": "θn"},
+                            {"type": "formula", "placeholder": "{v3}", "formula_chars": "D∞"},
+                            {"type": "formula", "placeholder": "{v4}", "formula_chars": "β1"},
+                        ],
+                        "multi_paragraph_id": 27,
+                        "multi_paragraph_index": 3,
+                        "llm_translate_trackers": [],
+                    },
+                ]
+            }
+        ]
+    }
+    (work_dir / "translate_tracking.json").write_text(json.dumps(record), encoding="utf-8")
+
+    metrics, _flags, error = inspect_translation_tracking(work_dir, required=True, expected_pages=1)
+
+    assert error is None, metrics
+    assert metrics["placeholder_fragment_rows"] == 2
+    assert metrics["tracking_fragment_integrity_deferred_to_unit"] >= 1
+
+
+def test_tracking_merged_unit_still_fails_when_value_missing_from_every_slice(tmp_path):
+    # The unit deferral is not a waiver: a number absent from all
+    # slices of the merged unit still fails coverage.
+    work_dir = tmp_path / "fragment-tracking-missing"
+    work_dir.mkdir()
+    record = {
+        "page": [
+            {
+                "paragraph": [
+                    {
+                        "pdf_unicode": "the bound was shown in 2010 for any generated point",
+                        "input": "the bound was shown in 2010 for any {v1}",
+                        "output": "该界对任意{v1}成立",
+                        "placeholders": [
+                            {"type": "formula", "placeholder": "{v1}", "formula_chars": "θt"}
+                        ],
+                        "multi_paragraph_id": 27,
+                        "multi_paragraph_index": 0,
+                        "llm_translate_trackers": [],
+                    },
+                    {
+                        "pdf_unicode": "and the coefficients satisfy the stated condition",
+                        "input": "and the coefficients satisfy the stated condition",
+                        "output": "且系数满足所述条件",
+                        "placeholders": [],
+                        "multi_paragraph_id": 27,
+                        "multi_paragraph_index": 1,
+                        "llm_translate_trackers": [],
+                    },
+                ]
+            }
+        ]
+    }
+    (work_dir / "translate_tracking.json").write_text(json.dumps(record), encoding="utf-8")
+
+    _metrics, _flags, error = inspect_translation_tracking(
+        work_dir, required=True, expected_pages=1
+    )
+
+    assert error == "TRANSLATION_COVERAGE_FAILED"

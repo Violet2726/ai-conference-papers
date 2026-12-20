@@ -80,8 +80,29 @@ def _tracker_error_category(message: str) -> str:
 
 
 def _restore_babeldoc_placeholders(output: str, placeholders: object) -> str:
+    """Reconstruct readable output from a tracking row for validation.
+
+    A tracking row is not a translation unit: for merged
+    multi-paragraph and cross-page units BabelDOC renumbers formula
+    placeholders per row, while each row's ``output`` is a slice of
+    the merged translation. A slice therefore legitimately lacks
+    markers its row lists (they render in a sibling slice) and
+    carries markers renumbered in a sibling row (Adam theorem rows:
+    one slice holds ``{v1}``/``{v2}`` twice plus a sibling ``{v3}``,
+    the next starts at ``{v4}``). Exact-once per row is not an
+    invariant the engine provides, so reconstruction must not gate
+    on it -- placeholder integrity is gated where the unit is whole:
+    the adapter's marker validation and the tracker
+    ``placeholder_full_match`` check. Here the first occurrence of
+    each known marker is restored to its formula text and any
+    remaining marker tokens (duplicates and sibling markers, whose
+    formula text this row does not own) are dropped rather than
+    inventing numbers for them; a formula truly missing from every
+    slice still surfaces through numeric validation against the
+    source and the final-PDF checks.
+    """
     if not isinstance(placeholders, list):
-        return output
+        placeholders = []
     for item in placeholders:
         if not isinstance(item, dict):
             continue
@@ -89,14 +110,8 @@ def _restore_babeldoc_placeholders(output: str, placeholders: object) -> str:
         original = item.get("formula_chars")
         if not isinstance(marker, str) or not isinstance(original, str):
             continue
-        if output.count(marker) != 1:
-            raise ServiceError(
-                "PROTECTED_CONTENT_MISMATCH",
-                "The PDF engine changed a protected formula placeholder.",
-                422,
-            )
         output = output.replace(marker, original, 1)
-    return output
+    return re.sub(r"\{[vf]\d+\}", " ", output)
 
 
 def _translation_source_key(value: str) -> str:
@@ -495,6 +510,7 @@ def inspect_translation_tracking(
     error_categories: set[str] = set()
     error_counts: Counter[str] = Counter()
     placeholder_errors = 0
+    placeholder_fragment_rows = 0
     fallback_count = 0
     preserved_source_fallbacks = 0
     total_fallback_count = 0
@@ -506,10 +522,67 @@ def inspect_translation_tracking(
     preserved_document_label_count = 0
     retained_source_rows: dict[str, int] = {}
     numeric_checks_deferred_to_final_pdf = 0
+    fragment_integrity_deferred_to_unit = 0
     cross_page_duplicate_outputs_reused = 0
     absolute_page = 0
 
-    for translation in translations:
+    # Merged multi-paragraph units are sliced into tracking rows whose
+    # boundaries need not match the translation's: numbers, identifiers
+    # and rich tags belonging to one slice's source can render in a
+    # sibling slice's output (Adam cross-page rows split "(2010)"
+    # across slices). Integrity is a property of the unit the model
+    # translated, so a row-grain integrity failure is deferred when
+    # the joined unit preserves it; a value missing from every slice
+    # still fails.
+    unit_texts: dict[tuple[int, str, int], list[tuple[str, str]]] = {}
+    for translation_index, translation in enumerate(translations):
+        for section in ("cross_page", "cross_column", "page"):
+            groups = translation.get(section, [])
+            if not isinstance(groups, list):
+                continue
+            for group in groups:
+                if not isinstance(group, dict) or not isinstance(group.get("paragraph"), list):
+                    continue
+                for paragraph in group["paragraph"]:
+                    if not isinstance(paragraph, dict):
+                        continue
+                    unit_id = paragraph.get("multi_paragraph_id")
+                    if not isinstance(unit_id, int):
+                        continue
+                    unit_source = paragraph.get("input")
+                    if not isinstance(unit_source, str):
+                        unit_source = paragraph.get("pdf_unicode") or ""
+                    unit_output = paragraph.get("output")
+                    unit_texts.setdefault((translation_index, section, unit_id), []).append(
+                        (
+                            re.sub(r"\{[vf]\d+\}", " ", unit_source),
+                            re.sub(
+                                r"\{[vf]\d+\}",
+                                " ",
+                                unit_output if isinstance(unit_output, str) else "",
+                            ),
+                        )
+                    )
+    unit_integrity_cache: dict[tuple[int, str, int], bool] = {}
+
+    def unit_integrity_preserved(key: tuple[int, str, int]) -> bool:
+        if key not in unit_integrity_cache:
+            parts = unit_texts.get(key, [])
+            preserved = False
+            if len(parts) > 1:
+                try:
+                    validate_paragraph(
+                        "\n".join(part[0] for part in parts),
+                        "\n".join(part[1] for part in parts),
+                        integrity_only=True,
+                    )
+                    preserved = True
+                except ServiceError:
+                    preserved = False
+            unit_integrity_cache[key] = preserved
+        return unit_integrity_cache[key]
+
+    for translation_index, translation in enumerate(translations):
         for section in ("cross_page", "cross_column", "page"):
             groups = translation.get(section, [])
             if not isinstance(groups, list):
@@ -531,6 +604,20 @@ def inspect_translation_tracking(
                         if isinstance(output, str)
                         else ""
                     )
+                    if isinstance(output, str):
+                        # Audit trail for the fragment distribution
+                        # _restore_babeldoc_placeholders tolerates: how
+                        # many rows carried markers across slice
+                        # boundaries. Structural count only, not a gate.
+                        owned_markers = [
+                            item["placeholder"]
+                            for item in paragraph.get("placeholders") or []
+                            if isinstance(item, dict) and isinstance(item.get("placeholder"), str)
+                        ]
+                        if any(output.count(marker) != 1 for marker in owned_markers) or set(
+                            re.findall(r"\{[vf]\d+\}", output)
+                        ) - set(owned_markers):
+                            placeholder_fragment_rows += 1
                     trackers = paragraph.get("llm_translate_trackers") or []
                     if not isinstance(trackers, list) or any(
                         not isinstance(tracker, dict) for tracker in trackers
@@ -589,6 +676,18 @@ def inspect_translation_tracking(
                             validation_output = checked_output
                             minimum_han_source = terminal_formula_prose_source(source)
                             cross_page_duplicate_outputs_reused += 1
+                    # Engine placeholder markers ({v7}) are not paper
+                    # identifiers: BabelDOC renumbers them per tracking
+                    # row and distributes them across the slices of a
+                    # merged unit, so row-grain identifier validation
+                    # reads a sibling slice's markers as missing or
+                    # invented identifiers (Adam cross-page and theorem
+                    # rows). Marker integrity is gated at unit grain by
+                    # the adapter and placeholder_full_match; paper
+                    # numbers and identifiers in the prose still
+                    # validate here.
+                    validation_source = re.sub(r"\{[vf]\d+\}", " ", validation_source)
+                    validation_output = re.sub(r"\{[vf]\d+\}", " ", validation_output)
                     preserved_document_label = (
                         preserve_document_label(source, label, document_labels)
                         and checked_output.strip() == source.strip()
@@ -720,7 +819,16 @@ def inspect_translation_tracking(
                                     or "unexpected_numeric_tokens" in error.details
                                 )
                             )
+                            unit_id = paragraph.get("multi_paragraph_id")
                             if (
+                                error.code == "PROTECTED_CONTENT_MISMATCH"
+                                and isinstance(unit_id, int)
+                                and unit_integrity_preserved(
+                                    (translation_index, section, unit_id)
+                                )
+                            ):
+                                fragment_integrity_deferred_to_unit += 1
+                            elif (
                                 section == "cross_page"
                                 and numeric_mismatch
                                 and _final_pdf_preserves_source_numbers(
@@ -796,6 +904,7 @@ def inspect_translation_tracking(
         return (
             {
                 "placeholder_errors": placeholder_errors,
+                "placeholder_fragment_rows": placeholder_fragment_rows,
                 "translator_errors": translator_errors,
                 "tracked_pages": tracked_pages,
             },
@@ -862,6 +971,7 @@ def inspect_translation_tracking(
             "translator_error_categories": sorted(error_categories),
             "translator_error_counts": dict(sorted(error_counts.items())),
             "placeholder_errors": placeholder_errors,
+            "placeholder_fragment_rows": placeholder_fragment_rows,
             "upstream_fallbacks": total_fallback_count,
             "preserved_source_fallbacks": preserved_source_fallbacks,
             "preserved_document_label_paragraphs": preserved_document_label_count,
@@ -872,6 +982,9 @@ def inspect_translation_tracking(
             "upstream_fallback_reason_counts": dict(sorted(fallback_reason_counts.items())),
             "translation_warnings": warning_count,
             "tracking_numeric_checks_deferred_to_final_pdf": numeric_checks_deferred_to_final_pdf,
+            "tracking_fragment_integrity_deferred_to_unit": (
+                fragment_integrity_deferred_to_unit
+            ),
             "cross_page_duplicate_outputs_reused": cross_page_duplicate_outputs_reused,
             "tracked_pages": tracked_pages,
             "expected_pages": expected_pages,
