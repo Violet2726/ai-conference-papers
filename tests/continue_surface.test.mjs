@@ -36,8 +36,12 @@ check("unread group reads the library and read state",
   search.includes("getLibrary?.()?.papers()") && search.includes("!isRead(paper.id)"));
 check("recent searches dedupe against saved",
   search.includes("savedKeys.has(JSON.stringify(entry))"));
-check("render hooks: results, viewed, list change, storage",
-  search.includes("function renderResults(per) {\n  renderContinue();") &&
+check("render hooks: applied search, viewed, list change, storage",
+  // The surface follows the applied state in requestSearch, so it does
+  // not sit above a filtered stream while shards load; renderResults
+  // no longer re-renders it when results land.
+  /renderFilterTokens\(\);\n(?:.*\n)*?  renderContinue\(\);/.test(search) &&
+  !search.includes("function renderResults(per) {\n  renderContinue();") &&
   search.includes('document.addEventListener("acp:reading-list-changed", renderContinue)') &&
   readingList.includes('new CustomEvent("acp:reading-list-changed")'));
 check("app passes the library lazily", app.includes("getLibrary: () => library"));

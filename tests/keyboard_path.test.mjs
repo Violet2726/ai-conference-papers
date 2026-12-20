@@ -73,7 +73,7 @@ check("renderResults honours the intent only while focus stays in the field",
   searchJs.includes("document.activeElement === queryField") &&
   searchJs.includes("if (total || !catalog.batch) enterResultsWhenReady = false;"));
 check("typing or leaving the field drops the pending intent",
-  searchJs.includes("queryField.addEventListener(\"blur\", () => { enterResultsWhenReady = false; });") &&
+  searchJs.includes("queryField.addEventListener(\"blur\", () => { enterResultsWhenReady = false; suppressHistoryFocus = false; });") &&
   /addEventListener\("input", \(event\) => \{\s*enterResultsWhenReady = false;/.test(searchJs));
 
 // C on a card opens the comparison through the same path as the tray

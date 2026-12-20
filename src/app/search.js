@@ -13,7 +13,7 @@ export function createSearch({
   closeResultsMenu, renderLoadState, updateCatalogView, applyFacetCounts, openPaper, getSummaryTranslations, getNotedIds, getLibrary,
   onSearchApplied,
 }) {
-  const { keys, readArray, updateArray } = store;
+  const { keys, readArray, updateArray, updateArraySync } = store;
   let pendingRecent = "";
   function queryState() { return { q: state.q, ...takeFilters(), sort: state.sort }; }
   // Read ids attach only at the corpus boundary, frozen per search:
@@ -37,6 +37,7 @@ let searchVersion = 0, keyboardIndex = -1;
 let enterResultsWhenReady = false;
 let lastPage = { page: 1, total: 0, papers: [], q: "" };
 let successfulSearch = null;
+let shownSearch = null;
 let lastRendered = "";
 let pendingPage, requestingPage = false;
 function queueSearch(capture) {
@@ -210,6 +211,12 @@ function applySearchResult(result, capture, version, previousResult, preserveFoc
   }
   lastPage = { ...result, q: capture.filters.q };
   successfulSearch = { ...capture, page: result.page };
+  // The search actually on screen, for continuity recording: typing
+  // previews and facet refinements change what is shown without an
+  // Enter submit, so recent searches must be able to record this
+  // snapshot when the researcher leaves or uses it (recordShownSearch).
+  shownSearch = capture.filters.q.trim() && !queryHasNoSearchTerms(capture.filters.q)
+    ? snapshot() : null;
   applyFacetCounts(result.facets);
   failedSearchCapture = null;
   staleSearch = null;
@@ -272,6 +279,11 @@ async function requestSearch({ reset = true, url = null, hash, preserveFocus = t
   if (url === "push") setPreview(false);
   if (url) syncUrl(url, hash);
   renderFilterTokens();
+  // The continue surface describes the applied state, so it updates
+  // when a search is applied — not when its results land, which can
+  // be a shard load later and would leave saved/recent groups sitting
+  // above a filtered result stream meanwhile.
+  renderContinue();
   // The rail's current mark follows the submitted search, not the last
   // completed one: changing the query clears it at once instead of
   // leaving the old saved search marked while the new search runs.
@@ -323,7 +335,6 @@ $("#search-all-loaded").onclick = () => {
   requestSearch({ url: "push" });
 };
 function renderResults(per) {
-  renderContinue();
   const { total, page, q, papers } = lastPage;
   const resultCount = $("#result-count");
   resultCount.textContent = catalog.resultCountText(total, page, per);
@@ -462,7 +473,21 @@ function selectQuery(query) {
 function closeHistory(restoreFocus = false) {
   dropdown.hidden = true;
   $("#search-history").setAttribute("aria-expanded", "false");
-  if (restoreFocus) historyOrigin?.focus({ preventScroll: true });
+  if (restoreFocus && historyOrigin === queryField) focusQueryField();
+  else if (restoreFocus) historyOrigin?.focus({ preventScroll: true });
+}
+// Focusing the empty field opens history — for a researcher arriving
+// there. Programmatic refocus after an explicit action (restoring a
+// saved/recent search, clearing the query, Esc out of the dropdown)
+// must not reopen it over the results that action just produced:
+// Esc from a dropdown row used to need a second Esc, and restoring a
+// filter-only saved search covered its own results with the list it
+// was chosen from. The suppression is consumed by that one focus
+// event and dropped on blur, so the next genuine focus still opens.
+let suppressHistoryFocus = false;
+function focusQueryField() {
+  if (document.activeElement !== queryField) suppressHistoryFocus = true;
+  queryField.focus({ preventScroll: true });
 }
 function cleanSnapshot(source) {
   const clean = { q: typeof source?.q === "string" ? source.q : "" };
@@ -499,6 +524,7 @@ const cleanViewed = ({ id, title, venue, year }) => ({ id, title, venue: typeof 
 const viewedPapers = () => readArray(keys.viewed, acceptViewed).map(cleanViewed);
 function recordViewed(paper) {
   if (!paper?.id || typeof paper.title !== "string") return;
+  recordShownSearch();
   markRead(paper.id);
   const entry = { id: paper.id, title: paper.title, venue: paper.venue || "", year: paper.year ?? "" };
   updateArray(keys.viewed, acceptViewed, (stored) => {
@@ -557,16 +583,38 @@ function snapshot() {
   for (const key of shown.keys) if (!scope.includes(key)) scope.push(key);
   return cleanSnapshot({ ...state, scope });
 }
-function addRecent() {
-  const entry = snapshot();
-  updateArray(keys.recent, acceptRecent, (stored) => {
+function addRecent(entry = snapshot(), sync = false) {
+  const write = sync ? updateArraySync : updateArray;
+  const result = write(keys.recent, acceptRecent, (stored) => {
     const distinct = stored.map(cleanSnapshot).filter((item) => {
       if (!item.scope.length) return JSON.stringify(item) !== JSON.stringify({ ...entry, scope: [] });
       return JSON.stringify(item) !== JSON.stringify(entry);
     });
     return [entry, ...distinct].slice(0, 7);
-  }).then(() => renderContinue());
+  });
+  if (sync) renderContinue();
+  else result.then(() => renderContinue());
 }
+// A shown search enters recent searches when the researcher leaves or
+// uses it — switching view, opening a paper, restoring another search,
+// submitting a different query, hiding or unloading the page. Recording
+// only on Enter lost every typed-preview search (results shown, URL
+// updated, never submitted) and every refinement made after submitting,
+// so restoring from recent reproduced neither. A search already saved
+// is not duplicated into recent; its continuity home is the saved list.
+function recordShownSearch(sync = false) {
+  if (!shownSearch) return;
+  const entry = shownSearch;
+  if (savedSearches().some((item) => JSON.stringify(item.state) === JSON.stringify(entry))) return;
+  addRecent(entry, sync);
+}
+document.addEventListener("acp:view-changed", (event) => {
+  if (event.detail?.view !== "search") recordShownSearch();
+});
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "hidden") recordShownSearch(true);
+});
+window.addEventListener("pagehide", () => recordShownSearch(true));
 // Saving the current search is a collection mutation like the rest:
 // the duplicate check runs against the last committed value inside
 // the lock, so a save in another tab is neither duplicated nor lost.
@@ -624,6 +672,7 @@ function describeSearch(item) {
   return [...short, ...extra].join(" · ");
 }
 function applySnapshot(item) {
+  recordShownSearch();
   clearTimeout(queryTimer);
   setPreview(false);
   pendingRecent = "";
@@ -638,7 +687,7 @@ function applySnapshot(item) {
   requestSearch({ url: "push" });
   if (catalog.scope || state.venue) catalog.startBatch(catalog.urlRange(), "恢复搜索范围");
   else if (state.q && !catalog.scopedCount()) catalog.rangePrompt();
-  if (!$("#scope-dialog").open) queryField.focus({ preventScroll: true });
+  if (!$("#scope-dialog").open) focusQueryField();
 }
 // Saved searches are the researcher's standing collections (a topic
 // tracked across conferences and months), so they belong in the rail
@@ -679,7 +728,16 @@ async function deleteSavedSearch(removed, index, after) {
       });
       renderSavedRail();
       if (!dropdown.hidden) renderHistory();
-      ($$(".rail-saved-item")[index] || $(".history-item", dropdown) || queryField).focus({ preventScroll: true });
+      // Focus the surface the deletion happened on: the open dropdown
+      // keeps the researcher in it (saved rows come first, so the saved
+      // index is the row index), a visible rail row otherwise — never
+      // a rail row hidden by the narrow layout, whose focus() silently
+      // fails and strands focus wherever the toast left it.
+      const railItem = $$(".rail-saved-item")[index];
+      const target = !dropdown.hidden
+        ? ($$(".history-item", dropdown)[index] || $("#search-history"))
+        : railItem?.checkVisibility() ? railItem : queryField;
+      target.focus({ preventScroll: true });
     },
   });
 }
@@ -943,6 +1001,11 @@ function previewQuery() {
   queryTimer = setTimeout(() => {
     const next = queryField.value;
     if (getView() !== "search" || next === state.q) return;
+    // Replacing the shown query with an unrelated one commits the shown
+    // search; editing it further (either text a prefix of the other)
+    // is the same search still being typed, not a search left behind.
+    if (shownSearch && shownSearch.q !== next &&
+        !next.startsWith(shownSearch.q) && !shownSearch.q.startsWith(next)) recordShownSearch();
     state.q = next;
     if (pendingRecent !== next) pendingRecent = "";
     const url = getPreview() ? "replace" : "push";
@@ -954,6 +1017,10 @@ function previewQuery() {
 function submitQuery(value) {
   clearTimeout(queryTimer);
   if (composing) return;
+  // Leaving the shown search for a different (or cleared) query commits
+  // it to recent first, refinements included; resubmitting the same
+  // query records the current snapshot below instead.
+  if (shownSearch && shownSearch.q !== value) recordShownSearch();
   const url = getPreview() ? "replace" : "push";
   setPreview(false);
   state.q = value;
@@ -982,11 +1049,12 @@ queryField.addEventListener("input", (event) => {
   renderFilterTokens();
   if (!event.isComposing) previewQuery();
 });
-queryField.addEventListener("blur", () => { enterResultsWhenReady = false; });
+queryField.addEventListener("blur", () => { enterResultsWhenReady = false; suppressHistoryFocus = false; });
 queryField.addEventListener("focus", () => {
+  if (suppressHistoryFocus) { suppressHistoryFocus = false; return; }
   if (!queryField.value && (recentSearches().length || savedSearches().length || viewedPapers().length)) renderHistory(queryField);
 });
-$("#search-clear").onclick = () => { selectQuery(""); submitQuery(""); queryField.focus(); };
+$("#search-clear").onclick = () => { selectQuery(""); submitQuery(""); focusQueryField(); };
 $("#topics").onclick = (event) => {
   const button = event.target.closest("[data-q]");
   if (button) submitQuery(button.dataset.q);
@@ -1047,7 +1115,7 @@ function historyKeys(event) {
   event.preventDefault();
   const rowButton = event.target.closest(".history-row")?.querySelector(".history-item") || event.target;
   const position = items.indexOf(rowButton);
-  if (event.key === "ArrowUp" && position <= 0) queryField.focus();
+  if (event.key === "ArrowUp" && position <= 0) focusQueryField();
   else items[Math.min(items.length - 1, position + (event.key === "ArrowUp" ? -1 : 1))].focus();
 }
 $(".top-search-wrap").addEventListener("keydown", historyKeys);

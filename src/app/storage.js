@@ -182,17 +182,26 @@ export function createLocalStore(announce) {
   // adding different entries therefore merge instead of the later
   // whole-value write dropping the earlier tab's entry. A temporary
   // (session-only) value is not forgotten: it exists only in memory.
+  function applyUpdate(key, read, write, mutate) {
+    if (!temporaryArrays.has(key)) forget(key);
+    const current = read();
+    const next = mutate(current);
+    if (next === null || next === undefined) return { value: current, written: false };
+    return { value: next, written: write(next) };
+  }
   function update(key, read, write, mutate) {
-    return lock(key, () => {
-      if (!temporaryArrays.has(key)) forget(key);
-      const current = read();
-      const next = mutate(current);
-      if (next === null || next === undefined) return { value: current, written: false };
-      return { value: next, written: write(next) };
-    });
+    return lock(key, () => applyUpdate(key, read, write, mutate));
   }
   const updateArray = (key, accept, mutate) =>
     update(key, () => readArray(key, accept), (next) => writeArray(key, next), mutate);
+  // The same read-modify-write without the lock, for pagehide: closing
+  // or reloading cannot wait for the cross-tab lock, and a locked write
+  // queued at unload is simply lost (measured: a preview search shown
+  // before reload never reached recent searches). The unlocked window
+  // is the unload instant; the worst case is the same lost cross-tab
+  // update the lock exists to prevent, never a refused operation.
+  const updateArraySync = (key, accept, mutate) =>
+    applyUpdate(key, () => readArray(key, accept), (next) => writeArray(key, next), mutate);
   // The same for a whole-value non-array record (reader positions):
   // mutate receives the last committed text and returns the next text.
   const updateValue = (key, mutate) =>
@@ -211,6 +220,7 @@ export function createLocalStore(announce) {
     forgetAll,
     lock,
     updateArray,
+    updateArraySync,
     updateValue,
     isTemporary: (key) => temporaryArrays.has(key),
     get problem() { return problem; },
