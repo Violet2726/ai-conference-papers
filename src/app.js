@@ -390,16 +390,25 @@ document.addEventListener("keydown", (event) => {
     }
     return;
   }
-  if ([...dialogOrigins.keys()].some((d) => d.open && d.matches(":modal"))) {
-    const readerText = $("#modal").open && !!target.closest(".reader-content") &&
+  // Reader prev/next arrows belong to the reader text in both reader
+  // forms: the docked pane on wide screens and the modal below. Gating
+  // them on some dialog being :modal left the pane reader — the primary
+  // desktop reading surface, where Enter lands focus on the title —
+  // with no keyboard path to the next paper. A modal above the reader
+  // (settings, translation) owns the keyboard; a modal below it
+  // (comparison) does not block. Focus on a card beside the pane is not
+  // reader text, so card Left/Right cycling is untouched.
+  const reader = $("#modal");
+  if (reader.open && !hasModalAbove(reader)) {
+    const readerText = !!target.closest(".reader-content") &&
       !target.closest("a, button, input, select, textarea, summary, pre, code, .katex, [contenteditable]");
     const unmodified = !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey;
-    if (readerText && dialogOrigins.size === 1 && unmodified && !hasSelectedText()) {
+    if (readerText && unmodified && !hasSelectedText()) {
       const button = event.key === "ArrowLeft" ? $("#modal-prev") : event.key === "ArrowRight" ? $("#modal-next") : null;
-      if (button && !button.disabled) { event.preventDefault(); button.click(); }
+      if (button && !button.disabled) { event.preventDefault(); button.click(); return; }
     }
-    return;
   }
+  if ([...dialogOrigins.keys()].some((d) => d.open && d.matches(":modal"))) return;
   const searchShortcut = key === "k" && (event.ctrlKey || event.metaKey) && !event.altKey;
   const unmodifiedPageKey = pageShortcutTarget(target) && !event.ctrlKey && !event.metaKey && !event.altKey;
   if (searchShortcut || (key === "/" && unmodifiedPageKey && !event.shiftKey && !hasSelectedText())) {
