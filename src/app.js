@@ -532,6 +532,7 @@ search = createSearch({
   getSummaryTranslations: summaryTranslations,
   getNotedIds: () => notes.ids(),
   getLibrary: () => library,
+  onSearchApplied: (applied) => paperViews?.onSearchApplied(applied),
 });
 // One persisted abstract-language choice, shared by the reader and the
 // comparison so the two reading surfaces never disagree.
@@ -605,6 +606,7 @@ paperViews = createPaperViews({
   getLastPage: () => search.lastPage,
   getSuccessfulSearch: () => search.successfulSearch,
   getStaleSearch: () => search.staleSearch,
+  followReaderPosition: (position) => search.followReaderPosition(position),
   getManifest: () => catalog.manifest,
   getManifestLoading: () => catalog.loading,
   getManifestError: () => catalog.error,

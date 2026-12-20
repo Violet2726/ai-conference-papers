@@ -11,6 +11,7 @@ export function createSearch({
   getView, setView, getPreview, setPreview, stateUrl, syncUrl, takeFilters,
   syncFilterControls, updateFilter, clearFilters, store, renderCard, isCorpusInstanceFailed,
   closeResultsMenu, renderLoadState, updateCatalogView, applyFacetCounts, openPaper, getSummaryTranslations, getNotedIds, getLibrary,
+  onSearchApplied,
 }) {
   const { keys, readArray, updateArray } = store;
   let pendingRecent = "";
@@ -205,6 +206,11 @@ function applySearchResult(result, capture, version, previousResult, preserveFoc
   renderResults(capture.per);
   renderFreshness();
   syncSavedRailCurrent();
+  // The reader beside the stream anchors its sequence to the search it
+  // opened under; a completed new search is the moment that anchor
+  // moves, so its position and neighbours never describe a result set
+  // the list no longer shows.
+  onSearchApplied?.(successfulSearch);
   if (preserveFocus && previousResult && !previousResult.isConnected &&
       (document.activeElement === document.body || document.activeElement === $("#main")) && getView() === "search") {
     const row = $$("#results .card").find((card) => card.dataset.id === previousResult.dataset.id);
@@ -267,6 +273,23 @@ async function requestSearch({ reset = true, url = null, hash, preserveFocus = t
   } finally {
     finishSearchRequest(version, waiting);
   }
+}
+// Continuous reading crosses page boundaries inside the reader (its
+// sequence is the whole result set), so the stream must cross with it:
+// when the paper being read sits on another page, move the list there
+// instead of leaving the current mark, the return anchor and the pager
+// behind on the page the researcher started from. Replace, not push —
+// the reader chain already owns Back. Manual paging never calls this,
+// so browsing the stream beside the pane stays where it was put.
+let followPage = null;
+function followReaderPosition(position) {
+  if (getView() !== "search" || !successfulSearch || position < 0) return null;
+  const page = Math.floor(position / state.per) + 1;
+  if (page === lastPage.page || page === followPage) return null;
+  followPage = page;
+  state.page = page;
+  return requestSearch({ reset: false, url: "replace", preserveFocus: false })
+    .finally(() => { if (followPage === page) followPage = null; });
 }
 let staleSearch = null, failedSearchCapture = null;
 $("#retry-search").onclick = () => {
@@ -998,6 +1021,7 @@ document.addEventListener("pointerdown", (event) => {
     queryState,
     corpusFilters,
     requestSearch,
+    followReaderPosition,
     renderResults,
     renderPager,
     renderEmptyResults,

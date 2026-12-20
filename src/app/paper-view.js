@@ -48,7 +48,7 @@ function restoreReaderSelection(root, offsets) {
 export function createPaperViews({
   corpus, state, getView, getScope, queryState, corpusFilters, searchKeys, stateUrl,
   requestSearch, syncFilterControls, syncDocumentTitle, setView,
-  getLastPage, getSuccessfulSearch, getStaleSearch,
+  getLastPage, getSuccessfulSearch, getStaleSearch, followReaderPosition,
   getManifest, getManifestLoading, getManifestError, getLoaded, getBatch, getFailedLoads,
   setPendingReaderClose, getLibrary, comparison, exporter, paintToggle,
   retryFailedLoads, startBatch, loadManifest, shardLabel, shardForId,
@@ -319,6 +319,9 @@ function paperCard(paper, q) {
 }
 
 let readerId = null, readerPeek = false, readerFrom = "search", readerSeed = null, readerVersion = 0, readerNeighbors = {}, readerSearch = null;
+// Which paper the result stream has already followed to its page, and
+// whether a result-set change under the open reader owes it a follow.
+let readerFollowedId = null, readerFollowPending = false;
 let readerRenderedPaper = null, readerOrigin = null;
 let readerSummaryLookupRevision = 0;
 // Each paper opened in the reader is its own history entry (Back retraces
@@ -597,6 +600,8 @@ $("#modal").addEventListener("close", () => {
   readerSeed = null;
   readerRenderedPaper = null;
   readerSearch = null;
+  readerFollowedId = null;
+  readerFollowPending = false;
   readerNeighbors = {};
   syncDocumentTitle();
   if (readerCloseForNavigation) {
@@ -616,13 +621,30 @@ $("#modal").addEventListener("close", () => {
     // Traversing the chain lands pre-reader (or on the deep-link root,
     // rewritten by app.js). A fragment there (#main) steals focus after
     // the dialog restore, so re-assert the origin once traversal ends.
+    // The pre-reader entry also predates any page the stream followed
+    // to while reading; landing there would undo the follow and lose
+    // the last-read paper, so the page at close is restored over it.
     const origin = readerOrigin;
     readerOrigin = null;
+    const returnPage = readerFrom === "search" ? state.page : null;
+    const returnPaperId = origin?.dataset?.detail || null;
     let restoreTimer;
     const restoreAfterTraversal = () => {
       clearTimeout(restoreTimer);
       window.removeEventListener("hashchange", restoreAfterTraversal);
       delete dialog.dataset.deferFocusRestore;
+      if (returnPage !== null && getView() === "search" && state.page !== returnPage) {
+        state.page = returnPage;
+        requestSearch({ reset: false, url: "replace", preserveFocus: false }).then(() => {
+          const link = returnPaperId && $$("#results [data-detail]")
+            .find((candidate) => candidate.dataset.detail === returnPaperId);
+          if (link) {
+            link.focus({ preventScroll: true });
+            link.scrollIntoView({ block: "nearest", behavior: "instant" });
+          } else restoreDialogFocus(dialog, origin, getView, null, { force: true });
+        });
+        return;
+      }
       restoreDialogFocus(dialog, origin, getView, null, { force: true });
     };
     window.addEventListener("popstate", () => {
@@ -643,7 +665,7 @@ async function refreshReader() {
   try {
     const adjacent = readerFrom === "list" ? getLibrary().visiblePapers().map((paper) => paper.id)
       : readerFrom === "comparison" ? comparison.ids() : null;
-    result = await corpus("detail", { id, filters: corpusFilters(readerSearch?.filters || queryState(), readerSearch?.readIds, readerSearch?.notes), keys: readerSearch?.keys || searchKeys(), adjacent, savedPaper: readerSeed || readerUiState.get(id)?.seed || getLibrary().get(id) });
+    result = await corpus("detail", { id, filters: corpusFilters(readerSearch?.filters || queryState(), readerSearch?.readIds, readerSearch?.notedIds), keys: readerSearch?.keys || searchKeys(), adjacent, savedPaper: readerSeed || readerUiState.get(id)?.seed || getLibrary().get(id) });
   } catch (error) {
     if (version !== readerVersion) return;
     showMissingReader(id, error.message);
@@ -689,6 +711,40 @@ function updateReaderNavigation({ paper, position, length, previous, next }) {
   $("#modal-prev").disabled = !previous;
   $("#modal-next").disabled = !next;
   $("#reader-context").textContent = position >= 0 ? "第 " + fmt(position + 1) + " / " + fmt(length) + " 篇" : "论文详情";
+  // The stream follows the paper being read across page boundaries, so
+  // the current mark and the return anchor exist for every paper in
+  // the sequence, not only the page first opened. Following is keyed
+  // to the reader changing paper (or the result set changing under
+  // it), never to the list rendering: paging the stream by hand
+  // beside the pane must not be yanked back.
+  if (readerFrom !== "search" || position < 0) { readerFollowPending = false; return; }
+  if (readerFollowedId === readerId && !readerFollowPending) return;
+  readerFollowedId = readerId;
+  readerFollowPending = false;
+  const id = readerId;
+  followReaderPosition?.(position)?.then(() => {
+    if (readerId !== id || !$("#modal").open) return;
+    paintCurrentCards();
+    revealCurrentCard({ revealPartial: true });
+    const link = $$("#results [data-detail]")
+      .find((candidate) => candidate.dataset.detail === id && candidate.getClientRects().length);
+    if (link && (!readerOrigin?.isConnected || readerOrigin.closest?.("#results")))
+      readerOrigin = link;
+  });
+}
+// A search completed beside the open reader re-anchors its sequence to
+// the result set now on screen: position, neighbours and the page the
+// stream shows all describe the same set, and a paper the new set no
+// longer contains stays readable with no sequence claimed for it.
+// Page-only changes (manual paging, the follow above) keep the anchor.
+function onSearchApplied(search) {
+  if (readerId === null || !$("#modal").open || readerFrom !== "search" || !search) return;
+  const identity = (value) => JSON.stringify(value && [value.filters, value.keys, value.scopeKeys, value.per]);
+  if (identity(search) === identity(readerSearch)) return;
+  readerFollowPending = JSON.stringify([search.filters, search.per]) !==
+    JSON.stringify([readerSearch?.filters, readerSearch?.per]);
+  readerSearch = search;
+  refreshReader();
 }
 function readerRecoveryText() {
   // Once a retry has confirmed the directory is current, claiming it "may
@@ -1246,6 +1302,7 @@ $("#modal-next").onclick = () => { if (readerNeighbors.next) openReader(readerNe
     paperHash,
     shardForId,
     syncFromHash: syncReaderFromHash,
+    onSearchApplied,
     open: openReader,
     readerState: () => ({ id: readerId, peek: readerPeek, open: $("#modal").open }),
     refresh: refreshReader,
