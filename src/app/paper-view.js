@@ -875,8 +875,8 @@ function renderReader({ paper, position, length, previous, next, related }, { fo
     </div>
     <p class="muted reader-translation-status" data-summary-status role="status" aria-live="polite" hidden></p>
     <div id="reader-abstract-translation-text" class="translated-abstract" lang="zh-CN" hidden></div>
-    <p id="reader-translation-quality" class="muted reader-translation-quality" hidden></p>
     <div class="bilingual-abstract" hidden></div>
+    <p id="reader-translation-quality" class="muted reader-translation-quality" hidden></p>
     <div class="full-abstract"${paper.abstract ? ' lang="en"' : ""}>${paper.abstract ? renderRichText(paper.abstract) : '<p class="muted">数据源未提供摘要。</p>'}</div>
   </section>
   <section class="reader-section reader-note" aria-labelledby="reader-note-title">

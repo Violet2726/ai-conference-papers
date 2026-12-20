@@ -693,7 +693,11 @@ summary::-webkit-details-marker { display: none; }
 .reader-bar { padding-inline: clamp(.7rem, 3vw, 1.5rem); }
 .reader-bar .row { gap: var(--s1); }
 .reader-bar .icon-btn:disabled { color: var(--muted); opacity: .55; background: transparent; }
-.reader-content { display: block; max-width: 54rem; margin: auto; padding: clamp(1.25rem, 5vmin, 3rem) clamp(1rem, 6vw, 3.5rem) var(--s8); }
+/* The reader is its own layout container: the same paper reads in a
+   30rem docked inspector on wide screens and in a 62rem modal below
+   them, so reading-layout decisions key off the reader's width, never
+   the viewport's. */
+.reader-content { display: block; max-width: 54rem; margin: auto; padding: clamp(1.25rem, 5vmin, 3rem) clamp(1rem, 6vw, 3.5rem) var(--s8); container-type: inline-size; }
 .reader-heading h2 { font-size: var(--reader-h1); line-height: var(--leading-reader); letter-spacing: -.026em; }
 .reader-heading .authors { margin-top: var(--s3); }
 .reader-actions { margin-top: var(--s4); }
@@ -704,7 +708,11 @@ summary::-webkit-details-marker { display: none; }
 .reader-abstract-head h3 { margin-bottom: 0; }
 .abstract-lang { margin-bottom: 0; }
 .full-abstract, .translated-abstract, .bilingual-abstract { color: var(--text); font-family: var(--reader-font); font-size: var(--reader-size); line-height: var(--leading-abstract); max-width: var(--line-length); white-space: pre-line; }
-.bilingual-abstract { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s5); margin-top: var(--s3); }
+/* --line-length is a Latin measure (78ch); at the same width a Chinese
+   line runs ~44 characters, past comfortable CJK measure. The Chinese
+   abstract caps at 40em (~40 characters) wherever it reads full-width. */
+.translated-abstract, .abstract-language-block[lang="zh-CN"] .abstract-language-text { max-width: 40em; }
+.bilingual-abstract { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s5); }
 .abstract-language-block { min-width: 0; }
 .abstract-language-block + .abstract-language-block { border-top: 1px solid var(--line); padding-top: var(--s4); }
 .abstract-language-label { margin: 0 0 var(--s2); color: var(--secondary); font-family: var(--font); font-size: var(--sm); line-height: var(--leading-body); font-weight: 600; }
@@ -723,7 +731,12 @@ summary::-webkit-details-marker { display: none; }
 .reader-note-conflict .row { margin-top: var(--s3); }
 .reader-translation-status[data-kind="error"] { color: var(--error); }
 .reader-content > :not(.reader-heading, .reader-section) { margin-top: var(--s3); }
-@media (min-width: 58.01rem) {
+/* Side-by-side 对照 only when the reader itself is wide enough for two
+   readable columns (~21rem each). Keyed to the viewport, this fired
+   inside the 30rem docked inspector on wide screens and squeezed both
+   languages into ~12rem columns. Below the threshold the blocks stack
+   at full reading width, Chinese first. */
+@container (min-width: 44rem) {
   .bilingual-abstract { grid-template-columns: repeat(2, minmax(0, 1fr)); max-width: none; }
   .abstract-language-block + .abstract-language-block { border-top: 0; border-left: 1px solid var(--line); padding: 0 0 0 var(--s5); }
 }

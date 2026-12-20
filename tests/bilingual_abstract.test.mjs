@@ -77,11 +77,22 @@ check("language choice persists through the storage key",
   paperView.includes("setAbstractLang(input.value)"));
 check("default language is Chinese",
   appJs.includes(': "zh"') && paperView.includes('|| "zh"'));
-check("对照 separates complete language blocks and adds columns at wide widths",
+check("对照 separates complete language blocks and adds columns at wide reader widths",
   css.includes(".bilingual-abstract { display: grid;") &&
   css.includes(".abstract-language-block + .abstract-language-block { border-top: 1px solid") &&
-  css.includes("@media (min-width: 58.01rem)") &&
   css.includes("grid-template-columns: repeat(2, minmax(0, 1fr))"));
+// The two-column decision must key off the reader's own width: the
+// docked inspector is 30rem on wide viewports, so a viewport media
+// query squeezed both languages into ~12rem columns there.
+check("对照 columns key off the reader container, not the viewport",
+  css.includes("container-type: inline-size") &&
+  css.includes("@container (min-width: 44rem)") &&
+  !/@media \(min-width: 58\.01rem\)/.test(css));
+check("Chinese abstract measure caps below the Latin line length",
+  css.includes('.abstract-language-block[lang="zh-CN"] .abstract-language-text { max-width: 40em; }'));
+check("quality note follows the abstract in every language state",
+  section.indexOf("bilingual-abstract") < section.indexOf("reader-translation-quality") &&
+  section.indexOf("reader-translation-quality") < section.indexOf("full-abstract"));
 
 // --- cards and comparison carry the Chinese title --------------------------
 check("cards paint Chinese title and 已译 mark",
