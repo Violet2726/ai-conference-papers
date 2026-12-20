@@ -919,6 +919,77 @@ def test_algorithm_body_splits_into_per_line_bands():
     )
 
 
+def test_italic_statement_block_splits_into_per_line_bands():
+    # A theorem-style statement (italic prose, inline mathematics,
+    # justified rows) reaches BabelDOC as one paragraph whose first
+    # two visual lines merge into one IL line; formula grouping then
+    # collects every formula glyph of the merged line into the first
+    # placeholder and the statement loses its conditions. One band
+    # per visual row keeps each formula with its own placeholder.
+    texts = [
+        "Theorem 4.1. Assume that the function ft has bounded ∥∇ft(θ)∥2 ≤ G,",
+        "for all θ ∈ Rd and distance between any θt is bounded, ∥θn − θm∥2 ≤ D,",
+        "and β1, β2 ∈ [0, 1) satisfy the stated bound for every step.",
+        "Adam achieves the following guarantee, for all T ≥ 1.",
+    ]
+
+    def lines(italic):
+        return [
+            (
+                105.0,
+                100.0 + index * 11.0,
+                490.0,
+                109.0 + index * 11.0,
+                text,
+                108.0 + index * 11.0,
+                italic,
+            )
+            for index, text in enumerate(texts)
+        ]
+
+    bands = TextBoxLayoutModel._line_structured_row_bands(
+        [102.0, 98.0, 494.0, 146.0], lines(0.95)
+    )
+    assert bands is not None and len(bands) == len(texts)
+    assert bands[0][1] == 98.0 and bands[-1][3] == 146.0
+    assert all(upper[3] == lower[1] for upper, lower in zip(bands, bands[1:], strict=False))
+    # The same mathematics in roman prose is an ordinary paragraph:
+    # its lines do not merge and it must keep reflowing as one row.
+    assert (
+        TextBoxLayoutModel._line_structured_row_bands(
+            [102.0, 98.0, 494.0, 146.0], lines(0.05)
+        )
+        is None
+    )
+    # A statement cut by a page break can leave only its first two
+    # rows on the page; those are exactly the rows that merge, so
+    # two rows already qualify.
+    two = lines(0.95)[:2]
+    bands = TextBoxLayoutModel._line_structured_row_bands(
+        [102.0, 98.0, 494.0, 124.0], two
+    )
+    assert bands is not None and len(bands) == 2
+    # Italic prose without inline mathematics (a quotation) also
+    # stays one paragraph.
+    quoted = [
+        (105.0, 100.0 + index * 11.0, 490.0, 109.0 + index * 11.0, text,
+         108.0 + index * 11.0, 0.95)
+        for index, text in enumerate(
+            [
+                "the method is straightforward to implement and is",
+                "computationally efficient, has little memory use,",
+                "and is well suited for problems with large data.",
+            ]
+        )
+    ]
+    assert (
+        TextBoxLayoutModel._line_structured_row_bands(
+            [102.0, 98.0, 494.0, 135.0], quoted
+        )
+        is None
+    )
+
+
 def test_layout_model_splits_enumerated_text_box_on_real_page():
     document = pymupdf.open()
     source_page = document.new_page(width=612.0, height=792.0)

@@ -646,6 +646,40 @@ def test_source_surface_restores_heading_numbering_and_name_separation():
     )
 
 
+def test_source_surface_restores_misdecoded_defined_as_symbol():
+    from scisvc.babeldoc_adapter import _restore_source_surface
+
+    # The defined-as glyph is decoded by the engine as a comma
+    # between two formula placeholders; the document text layer
+    # carries the true symbol and proves the repair. A genuine
+    # comma between placeholders has no symbol in its document
+    # span and is left alone, as is any pair the document cannot
+    # prove.
+    document = (
+        "simplifyournotation,wheregt≜∇ft(θt)andgt,iastheith"
+        "element.Alsowedefineγ≜β21√β2.Ourfollowingtheorem"
+        "boundedforanym,n∈{1,...,T},andβ1,β2"
+    )
+    source = (
+        "simplify our notation, where {v6},{v7}({v8}) and {v9} as the "
+        "ith element. Also, we define {v24},{v25}. Our following theorem"
+    )
+    translated = (
+        "简化记号，其中 {v6}，{v7}({v8})，且 {v9} 为 ith 元素。"
+        "另外定义 {v24},{v25}。以下定理"
+    )
+    fixed = _restore_source_surface(source, translated, document)
+    assert "{v6} := {v7}" in fixed
+    assert "{v24} := {v25}" in fixed
+    genuine = "bounded, for any {v11},{v12}, and {v13} satisfy"
+    assert (
+        _restore_source_surface(genuine, "有界，对于任意 {v11}，{v12}，且 {v13} 满足", document)
+        == "有界，对于任意 {v11}，{v12}，且 {v13} 满足"
+    )
+    # Without document evidence nothing is guessed.
+    assert _restore_source_surface(source, translated) == translated
+
+
 def test_merged_reference_row_provenance_and_split_appendix_heading(monkeypatch):
     # Real DPO paper: BabelDOC merged four extracted author lines
     # into one 457-character callback row that matched no single
