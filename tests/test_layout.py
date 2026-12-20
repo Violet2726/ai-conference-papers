@@ -2839,3 +2839,61 @@ def test_snap_edges_stops_at_column_gutter_midpoint():
     )
     assert left == (296.0 + 317.0) / 2
     assert right == 446.0
+
+
+def _dedupe_entries(*specs):
+    return [(bounds, conf) for bounds, conf in specs]
+
+
+def test_dedupe_deletes_container_when_entries_cover_its_words():
+    # Bibliography page shape: whole-region box plus one box per
+    # entry covering the region's words between them.
+    entries = _dedupe_entries(
+        ((102.0, 332.0, 494.0, 751.0), 0.48),
+        ((104.0, 336.0, 491.0, 450.0), 0.65),
+        ((104.0, 457.0, 491.0, 620.0), 0.62),
+        ((104.0, 624.0, 491.0, 748.0), 0.58),
+    )
+    words = [
+        (110.0, 340.0, 160.0, 350.0, "Amari,", 0, 0, 0),
+        (110.0, 500.0, 160.0, 510.0, "Hinton,", 1, 0, 0),
+        (110.0, 700.0, 160.0, 710.0, "Pascanu,", 2, 0, 0),
+    ]
+    assert TextBoxLayoutModel._dedupe_plain_text_boxes(entries, words) == [1, 2, 3]
+
+
+def test_dedupe_deletes_contained_boxes_when_coverage_is_partial():
+    # Region box plus a few entry boxes: the entries cover only part
+    # of the words, so they would only steal glyphs (the identifier
+    # dot) from the region paragraph.
+    entries = _dedupe_entries(
+        ((102.0, 114.0, 492.0, 356.0), 0.74),
+        ((102.0, 144.0, 490.0, 165.0), 0.38),
+        ((102.0, 170.0, 490.0, 191.0), 0.31),
+    )
+    words = [
+        (110.0, 150.0, 160.0, 160.0, "Roux,", 0, 0, 0),
+        (428.0, 171.0, 490.0, 181.0, "arXiv:1206.1106,", 1, 0, 0),
+        (110.0, 240.0, 160.0, 250.0, "Schaul,", 2, 0, 0),
+        (110.0, 320.0, 160.0, 330.0, "Zeiler,", 3, 0, 0),
+    ]
+    assert TextBoxLayoutModel._dedupe_plain_text_boxes(entries, words) == [0]
+
+
+def test_dedupe_keeps_single_inset_and_disjoint_boxes():
+    entries = _dedupe_entries(
+        ((100.0, 100.0, 490.0, 300.0), 0.95),
+        ((120.0, 120.0, 200.0, 140.0), 0.40),
+        ((100.0, 320.0, 490.0, 500.0), 0.96),
+    )
+    assert TextBoxLayoutModel._dedupe_plain_text_boxes(entries, []) == [0, 1, 2]
+
+
+def test_dedupe_near_duplicate_keeps_higher_confidence():
+    entries = _dedupe_entries(
+        ((104.5, 728.2, 491.3, 748.3), 0.408),
+        ((103.2, 728.2, 490.8, 748.3), 0.333),
+        ((104.5, 624.9, 490.8, 665.5), 0.585),
+    )
+    assert TextBoxLayoutModel._dedupe_plain_text_boxes(entries, []) == [0, 2]
+

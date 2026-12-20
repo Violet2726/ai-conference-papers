@@ -3215,6 +3215,105 @@ class TextBoxLayoutModel:
             right = min(page_width, max(0.0, right))
         return left, right
 
+    @classmethod
+    def _dedupe_plain_text_boxes(cls, entries, words):
+        """Resolve competing overlapping plain-text boxes.
+
+        The detector sometimes emits both a whole-region box and the
+        entry boxes inside it (a bibliography page: one box over all
+        references plus one per entry, or a region box plus a few
+        entry boxes). BabelDOC then assigns each glyph to exactly
+        one competing box, so identifier dots and edge glyphs land
+        in a different paragraph than the rest of their word and the
+        retained text is deformed ("arXiv:1206.1106" -> "1206 1106").
+        Overlapping boxes must not compete for glyph ownership: when
+        the contained boxes between them cover the region's words,
+        the container goes and each entry keeps its own paragraph;
+        when they cover only part of the region, the contained boxes
+        go -- they can only steal glyphs from the container's
+        paragraph. Near-duplicate boxes (the same entry detected
+        twice) keep the higher-confidence detection. A single
+        contained box is left alone: one inset is not evidence of a
+        duplicated region reading.
+
+        entries: list of (bounds, confidence). Returns kept indices.
+        """
+        def area(bounds):
+            return max(0.0, bounds[2] - bounds[0]) * max(0.0, bounds[3] - bounds[1])
+
+        def centre_inside(word, bounds):
+            centre_x = (float(word[0]) + float(word[2])) / 2
+            centre_y = (float(word[1]) + float(word[3])) / 2
+            return (
+                bounds[0] <= centre_x <= bounds[2]
+                and bounds[1] <= centre_y <= bounds[3]
+            )
+
+        kept = list(range(len(entries)))
+        # Near-duplicates first: mutual containment would otherwise
+        # read as a container/child pair.
+        for index in list(kept):
+            if index not in kept:
+                continue
+            for other in list(kept):
+                if other <= index:
+                    continue
+                overlap = cls._overlap_area(entries[index][0], entries[other][0])
+                union = area(entries[index][0]) + area(entries[other][0]) - overlap
+                if union and overlap / union >= 0.85:
+                    drop = (
+                        other
+                        if entries[index][1] >= entries[other][1]
+                        else index
+                    )
+                    kept.remove(drop)
+                    if drop == index:
+                        break
+        while True:
+            containers = []
+            for index in kept:
+                bounds = entries[index][0]
+                children = [
+                    other
+                    for other in kept
+                    if other != index
+                    and area(entries[other][0])
+                    and cls._overlap_area(bounds, entries[other][0])
+                    >= 0.9 * area(entries[other][0])
+                    and area(bounds) > area(entries[other][0])
+                ]
+                if len(children) >= 2:
+                    containers.append((area(bounds), index, children))
+            if not containers:
+                return kept
+            _size, index, children = max(containers)
+            bounds = entries[index][0]
+            region_words = [
+                word
+                for word in words
+                if len(word) >= 5
+                and isinstance(word[4], str)
+                and word[4].strip()
+                and centre_inside(word, bounds)
+            ]
+            if region_words:
+                covered = sum(
+                    any(centre_inside(word, entries[child][0]) for child in children)
+                    for word in region_words
+                )
+                coverage = covered / len(region_words)
+            else:
+                coverage = min(
+                    1.0,
+                    sum(area(entries[child][0]) for child in children)
+                    / max(area(bounds), 1.0),
+                )
+            if coverage >= 0.9:
+                kept.remove(index)
+            else:
+                for child in children:
+                    kept.remove(child)
+
     def __init__(self, model, figure_rows: FigureTextProvenance | None = None):
         self._model = model
         self._figure_rows = figure_rows
@@ -3301,6 +3400,31 @@ class TextBoxLayoutModel:
                     )
                     box.xyxy[0] = left
                     box.xyxy[2] = right
+            # Overlapping plain-text boxes compete for glyphs in the
+            # paragraph builder; resolve container/entry duplication
+            # before any region logic reads the boxes.
+            plain_positions = [
+                position
+                for position, box in enumerate(result.boxes)
+                if result.names.get(int(box.cls), "") == "plain text"
+            ]
+            if len(plain_positions) >= 3:
+                entries = [
+                    (
+                        tuple(float(value) for value in result.boxes[position].xyxy[:4]),
+                        float(getattr(result.boxes[position], "conf", 0.0) or 0.0),
+                    )
+                    for position in plain_positions
+                ]
+                kept = self._dedupe_plain_text_boxes(entries, source_words)
+                if len(kept) < len(entries):
+                    keep_positions = {plain_positions[position] for position in kept}
+                    result.boxes = [
+                        box
+                        for position, box in enumerate(result.boxes)
+                        if position not in plain_positions
+                        or position in keep_positions
+                    ]
             text_box_source_regions: dict[int, set[tuple[str, tuple[float, ...]]]] = {}
             if source_page is not None and formula_label_ids and text_label_ids:
                 for text_box in result.boxes:
