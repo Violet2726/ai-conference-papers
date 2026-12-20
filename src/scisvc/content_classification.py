@@ -598,6 +598,22 @@ def is_code_fragment(text: str) -> bool:
         return False
     if _CODE_SHAPE.match(plain):
         return True
+    # A bare return of an identifier list is the closing line of a
+    # listing, extracted as its own row ("return losses, rewards",
+    # DPO appendix): sent as prose it came back translated, breaking
+    # the listing the surrounding rows were preserved for. A prose
+    # fragment opening with "return" carries a sentence terminator
+    # (rejected above) or function words among the returned names.
+    returned = re.fullmatch(
+        r"return\s+([A-Za-z_$][\w$.]*(?:\([^)]*\))?"
+        r"(?:\s*,\s*[A-Za-z_$][\w$.]*(?:\([^)]*\))?)+)\s*;?",
+        plain,
+    )
+    if returned and not any(
+        word.casefold() in FUNCTION_WORDS
+        for word in re.findall(r"[A-Za-z]+", returned.group(1))
+    ):
+        return True
     # BabelDOC hides styled runs behind {vN} placeholders, and in a
     # code listing those runs are exactly the identifier glue and
     # operators the shape above reads: "def dpo{v1}loss(pi{v2}logps,
@@ -616,6 +632,17 @@ def is_code_fragment(text: str) -> bool:
         return False
     glued = re.sub(r"(?<=\w)\{[vf]\d+\}(?=\w)", "_", plain)
     if _CODE_SHAPE.match(glued):
+        return True
+    # The parameter docstring inside a listing ("pi{v1}logps: policy
+    # logprobs, shape (B,) ref{v2}logps: ... yw{v3}idxs: ...") is
+    # prose-shaped, so it was translated -- and the model rendered
+    # the glued identifiers themselves (pi_yw_对数概率), corrupting
+    # the listing it documents. Several placeholder-glued identifier
+    # entries in one row are a parameter list, not prose: prose does
+    # not accumulate styled-run-glued names each followed by a colon.
+    # The docstring is retained with the listing it belongs to, the
+    # same policy as pseudocode and the code rows around it.
+    if len(re.findall(r"[A-Za-z]\w*(?:\{[vf]\d+\}\w+)+\s*:", plain)) >= 3:
         return True
     words = re.findall(r"[A-Za-z]+", glued)
     if any(word.islower() and word.casefold() in FUNCTION_WORDS for word in words):

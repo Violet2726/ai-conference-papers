@@ -378,6 +378,32 @@ def test_code_listing_rows_with_engine_placeholders_are_code():
         assert _should_translate(source, "plain text")
 
 
+def test_listing_return_line_and_parameter_docstring_are_code():
+    # The closing line and the parameter docstring of the DPO listing
+    # were the two rows still sent as prose after the placeholder
+    # shapes above: "return losses, rewards" came back translated,
+    # and the docstring's glued identifiers were rendered in Chinese
+    # (pi_yw_对数概率), corrupting the listing they document. Both
+    # are retained with the listing.
+    for source in (
+        "return losses, rewards",
+        "pi{v1}logps: policy logprobs, shape (B,) ref{v2}logps: reference "
+        "model logprobs, shape (B,) yw{v3}idxs: preferred completion "
+        "indices, yl{v4}idxs: dispreferred completion indices",
+    ):
+        assert is_code_fragment(source)
+        assert _retention_evidence(source, "plain text") == "code"
+        assert _preserve_source_content(source, "plain text")
+    # Prose opening with "return", and a lone styled identifier entry,
+    # stay required translation.
+    for source in (
+        "Return to the original distribution, and sample again.",
+        "return the value, however",
+        "the pi{v1}logps: policy logprobs for the chosen completion",
+    ):
+        assert not is_code_fragment(source)
+
+
 def test_pseudocode_block_is_retained_not_reflowed():
     # A whole algorithm body arrives as one glued paragraph row; its
     # line boundaries are style markers only, so translating it
