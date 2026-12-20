@@ -67,6 +67,10 @@ export function createNavigation({
     }
     if (next === "search") enableLocalScroll($("#results"));
     syncDocumentTitle();
+    // Surfaces that describe the current view (the compare tray's
+    // on-this-page count) re-derive themselves from the new view
+    // instead of keeping the previous view's statement.
+    if (changed) document.dispatchEvent(new CustomEvent("acp:view-changed", { detail: { view: next } }));
     if (focus && changed) {
       $(`#${next}-title`)?.focus({ preventScroll: true });
       window.scrollTo({ top: 0, behavior: "instant" });

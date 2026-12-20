@@ -223,13 +223,20 @@ export function createComparison({ store, getView, onChange, openReader, getSumm
   }
 
   document.addEventListener("acp:results-rendered", () => renderTray());
+  document.addEventListener("acp:view-changed", () => renderTray());
   function renderTray() {
     $("#compare-tray").hidden = selected.size === 0;
     $("#compare-count").textContent = selected.size;
-    // Selection survives paging; say how much of it is on this page so
-    // the set never feels lost between pages.
-    const onPage = $$("#results .card").filter((card) => selected.has(card.dataset.id)).length;
-    $("#compare-page-count").textContent = selected.size ? ` · 本页 ${onPage} 篇` : "";
+    // Selection survives paging; say how much of it is on this results
+    // page so the set never feels lost between pages. That count only
+    // means something in the search view: in the reading list or browse
+    // view the results DOM is hidden, and counting it there reported
+    // "本页 0 篇" while the selected papers sat visible in the list.
+    // Outside search the tray states the total alone.
+    const onPage = getView?.() === "search"
+      ? $$("#results .card").filter((card) => selected.has(card.dataset.id)).length
+      : null;
+    $("#compare-page-count").textContent = selected.size && onPage !== null ? ` · 本页 ${onPage} 篇` : "";
     $("#compare-open-btn").disabled = selected.size < 2;
   }
 

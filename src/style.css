@@ -767,7 +767,10 @@ summary::-webkit-details-marker { display: none; }
 .source-links .ext-link { border: 1px solid var(--control); }
 
 .compare-tray { max-width: var(--shell); min-height: 3rem; margin: 0 auto; padding: var(--s1) max(1.25rem, env(safe-area-inset-right)) var(--s2); display: flex; align-items: center; justify-content: flex-end; gap: var(--s2); color: var(--secondary); font-size: var(--sm); }
-.compare-tray > span { display: inline-flex; align-items: center; gap: var(--s1); }
+/* The count is one statement; nowrap keeps it from collapsing into a
+   per-character column when the tray row squeezes it on phones — the
+   tray wraps its buttons to the next row instead. */
+.compare-tray > span { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--s1); white-space: nowrap; }
 .compare-tray > span .icon { margin-inline-end: var(--s1); }
 .compare-dialog { --dialog-width: 84rem; }
 .translation-dialog { --dialog-width: 50rem; }
@@ -884,7 +887,7 @@ summary::-webkit-details-marker { display: none; }
   .rail-translation-action { display: none; }
   #translation-mobile-btn { display: inline-flex; }
   .compare-tray { flex-wrap: wrap; }
-  .compare-tray > span { flex: 1 1 8rem; min-width: 0; }
+  .compare-tray > span { flex: 1 1 auto; min-width: 0; }
   .workspace-nav a[aria-current="page"] { box-shadow: inset 0 2px var(--accent); }
   main { min-height: calc(100dvh - var(--header-height) - 3.8rem); padding-bottom: calc(var(--tab-bar) + env(safe-area-inset-bottom) + var(--s4)); }
   .toast { bottom: calc(var(--tab-bar) + env(safe-area-inset-bottom) + var(--s4)); }
