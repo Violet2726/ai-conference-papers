@@ -27,7 +27,7 @@ from scisvc.babeldoc_adapter import (
 )
 from scisvc.content_classification import bibliography_selection_state
 from scisvc.errors import classify_engine_error
-from scisvc.models import ProviderInput
+from scisvc.models import ProviderInput, alignment_record_needs_review
 from scisvc.output_inspection import (
     _embedded_cjk_fonts,
     _has_retained_english_annotation,
@@ -1314,6 +1314,7 @@ async def run(payload: dict) -> int:
     # failure; every other coverage check above already skips them.
     untranslated_english_runs = []
     alignment_unverified_pages: set[int] = set()
+    alignment_review_pages: set[int] = set()
     alignment_unverified_records = []
     for kind, output_pages in () if parse_only else final_text_blocks.items():
         for local_index, output_blocks in enumerate(output_pages):
@@ -1340,23 +1341,66 @@ async def run(payload: dict) -> int:
             )
             if alignment_status.get("alignment_unverified"):
                 alignment_unverified_pages.add(local_index + 1)
-                alignment_unverified_records.append(
-                    {
-                        "pdf_output": kind,
-                        "output_page": local_index + 1,
-                        "source_page": source_page_indexes[local_index] + 1,
-                        "geometry_anchor_count": alignment_status.get("geometry_anchor_count", 0),
-                        "unverified_source_block_indices": alignment_status.get(
-                            "unverified_source_block_indices", []
-                        ),
-                        "unverified_output_block_indices": alignment_status.get(
-                            "unverified_output_block_indices", []
-                        ),
-                        "candidate_scan_truncated": alignment_status.get(
-                            "candidate_scan_truncated", False
-                        ),
-                    }
+                # Magnitude travels with the record so the review
+                # contract can grade a heading fragment below a page
+                # whose correspondence is broadly unproven. Counts and
+                # character shares are structural evidence, independent
+                # of the classification that routed translation; the
+                # record still carries no paper text.
+                def block_texts(blocks):
+                    return [
+                        block[0] if isinstance(block, tuple) else str(block) for block in blocks
+                    ]
+
+                source_texts = block_texts(source_geometry_blocks_by_page[local_index])
+                output_texts = block_texts(output_geometry_blocks)
+                source_indices = alignment_status.get("unverified_source_block_indices", [])
+                output_indices = alignment_status.get("unverified_output_block_indices", [])
+
+                def magnitude(texts, indices):
+                    page_characters = sum(len(text.strip()) for text in texts)
+                    unverified_characters = sum(
+                        len(texts[index].strip()) for index in indices if index < len(texts)
+                    )
+                    share = (
+                        unverified_characters / page_characters if page_characters else 0.0
+                    )
+                    return unverified_characters, page_characters, round(share, 4)
+
+                source_chars, source_page_chars, source_share = magnitude(
+                    source_texts, source_indices
                 )
+                output_chars, output_page_chars, output_share = magnitude(
+                    output_texts, output_indices
+                )
+                record = {
+                    "pdf_output": kind,
+                    "output_page": local_index + 1,
+                    "source_page": source_page_indexes[local_index] + 1,
+                    "geometry_anchor_count": alignment_status.get("geometry_anchor_count", 0),
+                    "unverified_source_block_indices": source_indices,
+                    "unverified_output_block_indices": output_indices,
+                    "candidate_scan_truncated": alignment_status.get(
+                        "candidate_scan_truncated", False
+                    ),
+                    "unverified_source_characters": source_chars,
+                    "source_page_characters": source_page_chars,
+                    "unverified_source_char_share": source_share,
+                    "largest_unverified_source_block_words": max(
+                        (
+                            len(re.findall(r"[A-Za-z]+", source_texts[index]))
+                            for index in source_indices
+                            if index < len(source_texts)
+                        ),
+                        default=0,
+                    ),
+                    "unverified_output_characters": output_chars,
+                    "output_page_characters": output_page_chars,
+                    "unverified_output_char_share": output_share,
+                }
+                alignment_unverified_records.append(record)
+                if alignment_record_needs_review(record) is not False:
+                    alignment_review_pages.add(local_index + 1)
             if unchanged_words:
                 untranslated_english_runs.append(
                     {
@@ -1456,7 +1500,10 @@ async def run(payload: dict) -> int:
             set(tracking_flags)
             | ({"pdf_links_not_fully_preserved"} if links_incomplete else set())
             | ({"possible_untranslated_pages"} if untranslated_pages else set())
-            | ({"alignment_unverified"} if alignment_unverified_pages else set())
+            # The flag follows the graded review signal, not every
+            # diagnostic record: sub-threshold pages remain visible in
+            # alignment_unverified_pages and the detail records.
+            | ({"alignment_unverified"} if alignment_review_pages else set())
             | ({"pdf_text_not_fully_searchable"} if unsearchable_pages_by_output else set())
         ),
         "output_pages": expected_output_pages,
