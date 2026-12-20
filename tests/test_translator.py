@@ -14,6 +14,7 @@ from scisvc.babeldoc_adapter import (
     _drop_absorbed_placeholder_punctuation,
     _is_continuation_slice,
     _split_continuation_translation,
+    _strip_foreign_style_tags,
     _translated_fixed_label,
     translation_cache_binding,
 )
@@ -827,6 +828,19 @@ def test_continuation_split_strips_foreign_style_tags(monkeypatch):
     assert all(part.strip() for part in parts)
     merged_plain = re.sub(r"</?style\b[^>]*>", "", "".join(parts))
     assert "2011" in merged_plain and "该方法在基准上进行了评估" in merged_plain
+
+
+def test_strip_foreign_style_tags_keeps_own_and_inner_text():
+    part = (
+        "甲<style id='1'>乙</style>丙<style id='7'>丁"
+        "<style id='3'>戊</style>己</style>庚</style>辛"
+    )
+    # Own pairs (1, 3) stay, the foreign pair (7) and the orphaned
+    # closing tag go, every inner character survives.
+    assert _strip_foreign_style_tags(part, {"1", "3"}) == (
+        "甲<style id='1'>乙</style>丙丁<style id='3'>戊</style>己庚辛"
+    )
+    assert _strip_foreign_style_tags(part, set()) == "甲乙丙丁戊己庚辛"
 
 
 def test_glued_identifier_validates_against_restored_source(monkeypatch):

@@ -1431,9 +1431,8 @@ def _split_continuation_translation(
     return parts
 
 
-_STYLE_PAIR = re.compile(
-    r"<style\s+id=['\"]?(\d+)['\"]?[^>]*>((?:(?!</?style\b).)*?)</style\s*>",
-    re.IGNORECASE | re.DOTALL,
+_STYLE_TAG = re.compile(
+    r"<style\s+id=['\"]?(\d+)['\"]?[^>]*>|</style\s*>", re.IGNORECASE
 )
 _STYLE_ID = re.compile(r"<style\s+id=['\"]?(\d+)['\"]?", re.IGNORECASE)
 
@@ -1458,14 +1457,24 @@ def _strip_foreign_style_tags(part: str, own_ids: set[str]) -> str:
     also owns is indistinguishable from its own run and stays:
     the id is defined there, so it cannot leak.
     """
-    while True:
-        stripped = _STYLE_PAIR.sub(
-            lambda match: match.group(0) if match.group(1) in own_ids else match.group(2),
-            part,
-        )
-        if stripped == part:
-            return part
-        part = stripped
+    pieces: list[str] = []
+    open_own: list[bool] = []
+    cursor = 0
+    for match in _STYLE_TAG.finditer(part):
+        pieces.append(part[cursor : match.start()])
+        cursor = match.end()
+        if match.group(1) is not None:
+            keep = match.group(1) in own_ids
+            open_own.append(keep)
+        else:
+            # A closing tag with no opening in this part is the
+            # remnant of a pair the cut divided; it names no run
+            # here either, so it goes with the foreign pairs.
+            keep = open_own.pop() if open_own else False
+        if keep:
+            pieces.append(match.group(0))
+    pieces.append(part[cursor:])
+    return "".join(pieces)
 
 
 _PACKAGE_CODE_HASH: str | None = None
