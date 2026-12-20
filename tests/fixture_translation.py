@@ -1306,7 +1306,7 @@ def check_translation_task_recovery(browser, url):
     expect(running).to_contain_text("已完成", timeout=10000)
     expect(page.locator("#toast")).to_contain_text("PDF 翻译已完成")
     stuck = page.locator("[data-task='stuck-task']")
-    expect(stuck).to_contain_text("连接中断，进度可能过期", timeout=10000)
+    expect(stuck).to_contain_text("与服务连接中断，进度截至", timeout=10000)
 
     # Once the service answers again, polling recovers on its own and
     # the stale label clears.
