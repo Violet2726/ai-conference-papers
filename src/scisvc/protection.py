@@ -294,18 +294,34 @@ def protect(text: str, marker_seed: str) -> tuple[str, dict[str, str]]:
 
 
 def restore(text: str, tokens: dict[str, str]) -> str:
+    # Marker counts only in details: diagnostics must distinguish a
+    # dropped marker from a duplicated or invented one without ever
+    # carrying the protected values themselves.
+    counts = {token: text.count(token) for token in tokens}
+    missing = sum(1 for count in counts.values() if count == 0)
+    duplicated = sum(count - 1 for count in counts.values() if count > 1)
+    if missing or duplicated:
+        raise ServiceError(
+            "PROTECTED_CONTENT_MISMATCH",
+            "The model changed a protected formula, number, or citation marker.",
+            422,
+            details={
+                "expected_marker_count": len(tokens),
+                "missing_marker_count": missing,
+                "duplicated_marker_count": duplicated,
+            },
+        )
     for token, original in tokens.items():
-        if text.count(token) != 1:
-            raise ServiceError(
-                "PROTECTED_CONTENT_MISMATCH",
-                "The model changed a protected formula, number, or citation marker.",
-                422,
-            )
         text = text.replace(token, original)
-    if MARKER_PATTERN.search(text):
+    unexpected = MARKER_PATTERN.findall(text)
+    if unexpected:
         raise ServiceError(
             "PROTECTED_CONTENT_MISMATCH",
             "The model returned an unexpected protected-content marker.",
             422,
+            details={
+                "expected_marker_count": len(tokens),
+                "unexpected_marker_count": len(unexpected),
+            },
         )
     return text

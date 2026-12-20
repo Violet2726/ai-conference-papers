@@ -901,11 +901,19 @@ def _validate_preserved_numbers(source: str, translated: str) -> None:
             ),
         }
         raise error
-    if Counter(URL_PATTERN.findall(source)) != Counter(URL_PATTERN.findall(translated)):
+    source_urls = Counter(URL_PATTERN.findall(source))
+    translated_urls = Counter(URL_PATTERN.findall(translated))
+    if source_urls != translated_urls:
+        # Counts only: the URL itself is paper content and diagnostics
+        # must stay locatable without carrying it.
         raise ServiceError(
             "PROTECTED_CONTENT_MISMATCH",
             "The translation changed or added a URL or DOI.",
             422,
+            details={
+                "missing_url_count": sum((source_urls - translated_urls).values()),
+                "unexpected_url_count": sum((translated_urls - source_urls).values()),
+            },
         )
 
 
@@ -964,6 +972,11 @@ def _validate_rich_tags(source: str, translated: str) -> None:
             "PROTECTED_CONTENT_MISMATCH",
             "The translation damaged paired rich-text tags.",
             422,
+            details={
+                "source_tag_count": sum(source_tags.values()),
+                "translated_tag_count": sum(translated_tags.values()),
+                "translated_tags_balanced": _rich_tags_balanced(translated),
+            },
         )
 
 

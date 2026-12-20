@@ -277,6 +277,67 @@ def _split_pieces(protected_source: str) -> list[str]:
     return pieces
 
 
+def _piece_failure_feedback(error: ServiceError) -> str:
+    """Name what the deterministic check rejected, for one piece retry.
+
+    Added values are the candidate's own text, so naming them leaks
+    nothing behind markers; missing values are named only as counts,
+    matching the whole-paragraph repair contract.
+    """
+    details = error.details or {}
+    added = sorted(
+        set(details.get("unexpected_numeric_tokens") or {})
+        | set(details.get("unexpected_identifiers") or {})
+    )
+    missing = (
+        sum((details.get("missing_numeric_tokens") or {}).values())
+        + sum((details.get("missing_identifiers") or {}).values())
+        + int(details.get("missing_marker_count") or 0)
+        + int(details.get("missing_url_count") or 0)
+    )
+    parts = [
+        " The previous attempt at this part failed a deterministic "
+        "completeness check. Translate the part again from scratch; "
+        "never return it empty or unchanged."
+    ]
+    if added:
+        parts.append(
+            " It added values that are not in the source: "
+            + ", ".join(added)
+            + ". Remove every added value; translate only what the "
+            "protected source contains."
+        )
+    if missing:
+        parts.append(
+            f" It dropped {missing} value(s) from the source; include "
+            "every source value exactly once, through its marker where "
+            "one is supplied."
+        )
+    if details.get("duplicated_marker_count") or details.get("unexpected_marker_count"):
+        parts.append(
+            " It duplicated or invented protected markers; copy each "
+            "expected marker exactly once and invent none."
+        )
+    if details.get("unexpected_url_count"):
+        parts.append(
+            " It changed or added a URL or DOI; keep every URL exactly "
+            "as supplied, through its marker where one is supplied."
+        )
+    if "source_tag_count" in details:
+        parts.append(
+            " It damaged paired rich-text tags; keep every tag from the "
+            "protected source exactly, balanced and unchanged."
+        )
+    fragments = sorted(set(details.get("untranslated_english_fragments") or []))
+    if fragments:
+        parts.append(
+            " It left ordinary English prose untranslated: "
+            + ", ".join(fragments)
+            + ". Translate each fragment in context."
+        )
+    return "".join(parts)
+
+
 def _literal_variants(plain: str) -> list[str]:
     """Spellings of a protected value the model may write literally.
 
@@ -1676,30 +1737,26 @@ class BoundedOpenAITranslator(OpenAITranslator):
         )
         return translated
 
-    def _translate_by_sentence(
+    def _translate_piece(
         self,
-        source: str,
-        protected_source: str,
-        markers: dict[str, str],
+        piece: str,
+        piece_markers: dict[str, str],
         *,
-        layout_label: str = "",
-        minimum_han_source: str | None = None,
+        protected_source: str,
+        layout_label: str,
+        piece_index: int,
+        piece_count: int,
     ) -> str | None:
-        pieces = _split_pieces(protected_source)
-        if len(pieces) < 2:
-            self._record_repair_diagnostic(
-                {
-                    "stage": "sentence_decomposition_unavailable",
-                    "source_characters": len(source),
-                    "piece_count": len(pieces),
-                }
-            )
-            return None
-        translated_pieces: list[str] = []
-        for piece_index, piece in enumerate(pieces):
-            piece_markers = {
-                marker: original for marker, original in markers.items() if marker in piece
-            }
+        # One bounded second attempt for a failed piece, carrying the
+        # deterministic check's verdict back to the model. A dense
+        # paragraph once failed a whole paper because one sentence
+        # piece repeated the same protected-content mismatch twice
+        # (batch row, then engine fallback row) with no feedback ever
+        # reaching the model; discarding every already-translated
+        # piece for that is waste, and re-asking the whole paragraph
+        # is the deterministic failure decomposition exists to avoid.
+        feedback = ""
+        for attempt in range(2):
             response = self._completion(
                 [
                     {
@@ -1711,6 +1768,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
                             "paragraph given in paragraph_context for terminology and "
                             "reference only; do not translate the context. "
                             + _MARKER_CONTRACT
+                            + feedback
                             + self._glossary_instruction(protected_source)
                             + " Return a JSON "
                             'object with one string field named "translation".'
@@ -1741,8 +1799,9 @@ class BoundedOpenAITranslator(OpenAITranslator):
                     {
                         "stage": "sentence_structure_invalid",
                         "piece_index": piece_index,
-                        "piece_count": len(pieces),
+                        "piece_count": piece_count,
                         "piece_characters": len(piece),
+                        "attempt": attempt,
                     }
                 )
                 return None
@@ -1756,6 +1815,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
                     piece_translation,
                     layout_label=layout_label,
                 )
+                return piece_translation
             except ServiceError as piece_error:
                 self._record_repair_diagnostic(
                     {
@@ -1763,12 +1823,51 @@ class BoundedOpenAITranslator(OpenAITranslator):
                         "error_code": piece_error.code,
                         "error_details": piece_error.details,
                         "piece_index": piece_index,
-                        "piece_count": len(pieces),
+                        "piece_count": piece_count,
                         "piece_characters": len(piece),
                         "piece_marker_count": len(piece_markers),
                         "piece_output_characters": len(parsed["translation"]),
+                        "attempt": attempt,
                     }
                 )
+                if attempt == 1:
+                    return None
+                feedback = _piece_failure_feedback(piece_error)
+        return None
+
+    def _translate_by_sentence(
+        self,
+        source: str,
+        protected_source: str,
+        markers: dict[str, str],
+        *,
+        layout_label: str = "",
+        minimum_han_source: str | None = None,
+    ) -> str | None:
+        pieces = _split_pieces(protected_source)
+        if len(pieces) < 2:
+            self._record_repair_diagnostic(
+                {
+                    "stage": "sentence_decomposition_unavailable",
+                    "source_characters": len(source),
+                    "piece_count": len(pieces),
+                }
+            )
+            return None
+        translated_pieces: list[str] = []
+        for piece_index, piece in enumerate(pieces):
+            piece_markers = {
+                marker: original for marker, original in markers.items() if marker in piece
+            }
+            piece_translation = self._translate_piece(
+                piece,
+                piece_markers,
+                protected_source=protected_source,
+                layout_label=layout_label,
+                piece_index=piece_index,
+                piece_count=len(pieces),
+            )
+            if piece_translation is None:
                 return None
             translated_pieces.append(piece_translation)
         translated = translated_pieces[0]

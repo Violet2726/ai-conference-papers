@@ -851,6 +851,68 @@ def test_failed_paragraph_repair_falls_back_to_sentence_decomposition(monkeypatc
     ]
 
 
+def test_failed_sentence_piece_retries_once_with_check_feedback(monkeypatch):
+    # A dense paragraph once failed a whole paper when one sentence
+    # piece repeated the same protected-content mismatch with no
+    # feedback reaching the model, discarding every translated piece.
+    source = (
+        "The method improves accuracy to 86.7% on the benchmark. "
+        "It also reduces the error by 4.6 points under the same budget."
+    )
+    prompt = "Role block.\n\n## Structure Rules\nKeep IDs.\n## Here is the input:\n\n" + json.dumps(
+        [{"id": 0, "input": source, "layout_label": "plain text"}]
+    )
+    piece_prompts = []
+
+    def completion(messages, *, json_mode=False):
+        if not json_mode:
+            rows = paragraph_input(messages[-1]["content"])[1]
+            return json.dumps([{"id": rows[0]["id"], "output": ""}], ensure_ascii=False)
+        if "only the part in protected_source" not in messages[0]["content"]:
+            return json.dumps({"translation": ""}, ensure_ascii=False)
+        request = json.loads(messages[-1]["content"])
+        piece_prompts.append(messages[0]["content"])
+        markers = request["expected_markers"]
+        if "improves accuracy" in request["protected_source"]:
+            return json.dumps(
+                {"translation": f"该方法将基准准确率提升至 {markers[0]}。"},
+                ensure_ascii=False,
+            )
+        if "previous attempt" not in messages[0]["content"]:
+            # Invent a value the source never contained.
+            return json.dumps(
+                {"translation": f"在相同预算下，它还将误差降低了 {markers[0]} 个百分点，"
+                 "共 3 个数据集。"},
+                ensure_ascii=False,
+            )
+        return json.dumps(
+            {"translation": f"在相同预算下，它还将误差降低了 {markers[0]} 个百分点。"},
+            ensure_ascii=False,
+        )
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    try:
+        result = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
+    finally:
+        translator.client.close()
+    assert len(piece_prompts) == 3
+    assert "added values that are not in the source: 3" in piece_prompts[2]
+    assert result == [
+        {
+            "id": 0,
+            "output": (
+                "该方法将基准准确率提升至 86.7%。在相同预算下，它还将误差降低了 4.6 个百分点。"
+            ),
+        }
+    ]
+    failures = [
+        d for d in translator.repair_diagnostics if d["stage"] == "sentence_piece_failed"
+    ]
+    assert len(failures) == 1
+    assert failures[0]["attempt"] == 0
+    assert failures[0]["error_details"]["unexpected_numeric_tokens"] == {"3": 1}
+
+
 def test_dense_list_paragraph_decomposes_by_clause_not_sentence(monkeypatch):
     # A hyperparameter list has no sentence boundary; sentence-only
     # decomposition left it whole and the repair failed at the same
