@@ -1393,6 +1393,7 @@ async def _run_task(payload: dict, progress_state: dict) -> int:
             bibliography_initial_inside=bibliography_initial_inside,
             bibliography_provenance=document_bibliography_rows,
             figure_provenance=figure_rows,
+            document_vocabulary=document_vocabulary,
         )
         phase_metrics["tracking_validation_seconds"] = round(
             time.perf_counter() - tracking_validation_started, 3

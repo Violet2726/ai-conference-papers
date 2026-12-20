@@ -1785,11 +1785,16 @@ class BoundedOpenAITranslator(OpenAITranslator):
         # satisfy the same text arriving where translation is
         # required, and keyword/title rows carry stricter checks.
         try:
+            # The cached translation was validated against the
+            # restored serialization; re-judging it against the raw
+            # row would reject exactly the glued-identifier rows
+            # restoration repaired.
+            restored = self._restore_input_spaces(source)
             validate_paragraph(
-                source,
+                restored,
                 translated,
                 layout_label=label,
-                minimum_han_source=terminal_formula_prose_source(source),
+                minimum_han_source=terminal_formula_prose_source(restored),
             )
         except ServiceError:
             return None
@@ -2139,9 +2144,21 @@ class BoundedOpenAITranslator(OpenAITranslator):
             )
         prefix, opening, annotation, closing = parts
         translated_annotation = translated_annotation.strip()
-        validate_paragraph(annotation, translated_annotation, layout_label=label, required=True)
+        # The annotation reached the model in restored form; the
+        # retained prefix/closing stay raw in both texts, so the
+        # validation source is raw outside the annotation and
+        # restored inside it -- the serialization actually built.
+        restored_annotation = self._restore_input_spaces(annotation)
+        validate_paragraph(
+            restored_annotation, translated_annotation, layout_label=label, required=True
+        )
         translated = prefix + opening + translated_annotation + closing
-        validate_paragraph(source, translated, layout_label=label, required=True)
+        validate_paragraph(
+            prefix + opening + restored_annotation + closing,
+            translated,
+            layout_label=label,
+            required=True,
+        )
         return _restore_source_surface(
             source, space_rich_boundaries(translated), self.document_text
         )
@@ -2223,6 +2240,18 @@ class BoundedOpenAITranslator(OpenAITranslator):
         *,
         layout_label: str = "",
     ) -> str:
+        # One serialization inside this function: the restored form
+        # protection and the model saw. Validating against the raw
+        # row extracts different identifiers than the protected
+        # input carries ("theImageNet-1k" glued by extraction vs
+        # the restored "the ImageNet-1k" whose identifier alone was
+        # markerised), so every candidate fails deterministically
+        # and repair repeats the same mismatch (CLIP gen-0423 BiT
+        # paragraph fell back to English). Retained byte-identical
+        # rows never enter here; the optional-row return below
+        # already rejoined line-break hyphens rather than echoing
+        # the raw row.
+        source = self._restore_input_spaces(source)
         minimum_han_source = terminal_formula_prose_source(source)
         classification = classify_row(source, layout_label)
         evidence = classification.evidence
@@ -2994,8 +3023,11 @@ class BoundedOpenAITranslator(OpenAITranslator):
                     "The model did not translate a title fragment into Simplified Chinese.",
                     422,
                 )
-            _validate_preserved_numbers(source, translated)
-            _validate_rich_tags(source, translated)
+            # Fragment markers were protected from the restored
+            # form; numbers/identifiers/tags judge against it too.
+            restored_source = self._restore_input_spaces(source)
+            _validate_preserved_numbers(restored_source, translated)
+            _validate_rich_tags(restored_source, translated)
             self._title_fragment_cache[_title_fragment_cache_key(source)] = translated
             self._persist_cache_entry({"k": "title", "s": source, "t": translated})
         return title_parts
@@ -3039,7 +3071,6 @@ class BoundedOpenAITranslator(OpenAITranslator):
             separator,
             getattr(self, "document_vocabulary", None),
         )
-        joined_source = self._restore_input_spaces(joined_raw)
         joined_protected, combined_markers = self._protect_engine_input(joined_raw)
         messages = self.prompt(joined_protected)
         messages[0]["content"] += (
@@ -3052,7 +3083,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
             messages, request_kind="paragraph_continuation"
         )
         translated = self._restore_and_validate_paragraph(
-            joined_source,
+            joined_raw,
             joined_protected,
             candidate,
             combined_markers,
@@ -3494,12 +3525,15 @@ class BoundedOpenAITranslator(OpenAITranslator):
                     # fallback then redoes this row, whose cross-label
                     # cache lookup fails the same gate and sends it.
                     try:
+                        restored_duplicate = self._restore_input_spaces(
+                            duplicate_row["input"]
+                        )
                         validate_paragraph(
-                            duplicate_row["input"],
+                            restored_duplicate,
                             model_translations[representative_id],
                             layout_label=layout_label(duplicate_row),
                             minimum_han_source=terminal_formula_prose_source(
-                                duplicate_row["input"]
+                                restored_duplicate
                             ),
                         )
                     except ServiceError as error:

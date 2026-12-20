@@ -4,6 +4,7 @@ import pytest
 
 from scisvc.content_classification import (
     BibliographyProvenance,
+    DocumentVocabulary,
     FigureTextProvenance,
     _retention_evidence,
     bibliography_row_key,
@@ -2558,3 +2559,67 @@ def test_tracking_unit_join_style_strip_keeps_content_gate(tmp_path):
     )
 
     assert error == "TRANSLATION_COVERAGE_FAILED"
+
+
+def test_tracking_validation_reads_restored_source_serialization(tmp_path):
+    # The same serialization rule at the coverage gate: the adapter validated
+    # the BiT paragraph against the vocabulary-restored source
+    # ("the ImageNet-1k"), so inspection reading the raw tracking
+    # row ("theImageNet-1k") would extract a different identifier
+    # and fail a correct translation. Inspection receives the
+    # document vocabulary the adapter used and restores the same
+    # serialization before validating.
+    source = (
+        "<style id='1'>Big Transfer (BiT) </style><style id='3'>We use "
+        "BiT-S and BiT-M models (</style><style id='5'>Kolesnikov et al.</style>"
+        "<style id='7'>, </style><style id='9'>2019</style><style id='11'>), "
+        "trained on theImageNet-1k and ImageNet-21k datasets. The model "
+        "weights for BiT-L is not publicly available.</style>"
+    )
+    output = (
+        "<style id='1'>大迁移（BiT）</style><style id='3'>我们使用在 "
+        "ImageNet-1k 和 ImageNet-21k 数据集上训练的 BiT-S 与 BiT-M 模型（</style>"
+        "<style id='5'>Kolesnikov et al.</style><style id='7'>，</style>"
+        "<style id='9'>2019</style><style id='11'>）。BiT-L 的模型权重"
+        "未公开提供，基准评估结果保持稳定可靠。</style>"
+    )
+    record = {
+        "page": [
+            {
+                "paragraph": [
+                    {
+                        "pdf_unicode": (
+                            "Big Transfer (BiT) We use BiT-S and BiT-M models "
+                            "(Kolesnikov et al., 2019), trained on "
+                            "theImageNet-1k and ImageNet-21k datasets. The "
+                            "model weights for BiT-L is not publicly available."
+                        ),
+                        "input": source,
+                        "output": output,
+                        "placeholders": [
+                            {"type": "rich_text", "id": style_id}
+                            for style_id in (1, 3, 5, 7, 9, 11)
+                        ],
+                        "llm_translate_trackers": [],
+                    }
+                ]
+            }
+        ]
+    }
+    work_dir = tmp_path / "glued-identifier-tracking"
+    work_dir.mkdir()
+    (work_dir / "translate_tracking.json").write_text(
+        json.dumps(record), encoding="utf-8"
+    )
+    vocabulary = DocumentVocabulary.from_document_text(
+        "trained on the ImageNet-1k and ImageNet-21k datasets; "
+        "the model weights are not publicly available"
+    )
+    metrics, _flags, error = inspect_translation_tracking(
+        work_dir,
+        required=True,
+        expected_pages=1,
+        document_vocabulary=vocabulary,
+    )
+
+    assert error is None, metrics

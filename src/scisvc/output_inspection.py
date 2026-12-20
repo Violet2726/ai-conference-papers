@@ -24,6 +24,7 @@ from scisvc.content_classification import (
     KEYWORD_LIST_LABEL,
     TITLE_LABELS,
     BibliographyProvenance,
+    DocumentVocabulary,
     FigureTextProvenance,
     _is_pseudocode_block,
     _is_section_heading,
@@ -41,6 +42,7 @@ from scisvc.content_classification import (
     paragraph_input,
     plain_text,
     preserve_document_label,
+    rejoin_line_break_hyphens,
     terminal_formula_prose_source,
     title_fragment_context,
 )
@@ -116,6 +118,26 @@ def _restore_babeldoc_placeholders(output: str, placeholders: object) -> str:
             continue
         output = output.replace(marker, original, 1)
     return re.sub(r"\{[vf]\d+\}", " ", output)
+
+
+def _restored_validation_source(
+    value: str, vocabulary: DocumentVocabulary | None
+) -> str:
+    """The serialization the adapter protected, translated, validated.
+
+    Tracking rows carry the raw extraction form, where line joins
+    glue words together ("theImageNet-1k"). The adapter restored
+    those spaces from the document vocabulary before protection,
+    so its validation extracted "ImageNet1k"; re-validating the
+    output against the raw row extracts "theImageNet1k" and fails
+    a correct translation at the coverage gate. Inspection gets
+    the same vocabulary and restores the same form; without one
+    it still rejoins line-break hyphens, as the adapter does.
+    """
+    restored = rejoin_line_break_hyphens(value, vocabulary)
+    if vocabulary is not None:
+        restored = vocabulary.restore_glued_spaces(restored)
+    return restored
 
 
 def _translation_source_key(value: str) -> str:
@@ -315,6 +337,7 @@ def _duplicate_page_translation(
     page_groups: list[tuple[int, list[dict]]],
     final_translation_pages: dict[str, list[str]],
     layout_label: str,
+    document_vocabulary: DocumentVocabulary | None = None,
 ) -> str | None:
     source_key = _translation_source_key(source)
     if not source_key or not final_translation_pages:
@@ -346,7 +369,10 @@ def _duplicate_page_translation(
                     combined_output = "".join(output_parts)
                     try:
                         validate_paragraph(
-                            source, combined_output, layout_label=layout_label, required=True
+                            _restored_validation_source(source, document_vocabulary),
+                            combined_output,
+                            layout_label=layout_label,
+                            required=True,
                         )
                     except ServiceError:
                         break
@@ -378,6 +404,7 @@ def inspect_translation_tracking(
     keyword_rows: set[str] | None = None,
     bibliography_provenance: BibliographyProvenance | None = None,
     figure_provenance: FigureTextProvenance | None = None,
+    document_vocabulary: DocumentVocabulary | None = None,
 ) -> tuple[dict[str, object], list[str], str | None]:
     # ``retained_texts``, when given, collects the source text of
     # retained page rows by one-based output page. Cross-page groups
@@ -582,7 +609,12 @@ def inspect_translation_tracking(
                     unit_output = paragraph.get("output")
                     unit_texts.setdefault((translation_index, section, unit_id), []).append(
                         (
-                            _UNIT_APPARATUS.sub(" ", unit_source),
+                            _UNIT_APPARATUS.sub(
+                                " ",
+                                _restored_validation_source(
+                                    unit_source, document_vocabulary
+                                ),
+                            ),
                             _UNIT_APPARATUS.sub(
                                 " ",
                                 unit_output if isinstance(unit_output, str) else "",
@@ -716,6 +748,7 @@ def inspect_translation_tracking(
                             page_translation_groups,
                             final_translation_pages,
                             label,
+                            document_vocabulary,
                         )
                         if page_translation:
                             checked_output = page_translation
@@ -733,7 +766,13 @@ def inspect_translation_tracking(
                     # the adapter and placeholder_full_match; paper
                     # numbers and identifiers in the prose still
                     # validate here.
-                    validation_source = re.sub(r"\{[vf]\d+\}", " ", validation_source)
+                    validation_source = re.sub(
+                        r"\{[vf]\d+\}",
+                        " ",
+                        _restored_validation_source(
+                            validation_source, document_vocabulary
+                        ),
+                    )
                     validation_output = re.sub(r"\{[vf]\d+\}", " ", validation_output)
                     preserved_document_label = (
                         preserve_document_label(source, label, document_labels)

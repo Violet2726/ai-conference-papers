@@ -829,6 +829,56 @@ def test_continuation_split_strips_foreign_style_tags(monkeypatch):
     assert "2011" in merged_plain and "该方法在基准上进行了评估" in merged_plain
 
 
+def test_glued_identifier_validates_against_restored_source(monkeypatch):
+    # CLIP gen-0423 BiT paragraph: extraction glued "theImageNet-1k";
+    # protection saw the vocabulary-restored "the ImageNet-1k" and
+    # markerised only the identifier, but validation read the raw
+    # row and extracted "theImageNet1k" -- every candidate, repair
+    # included, failed deterministically and the paragraph fell
+    # back to untranslated English. Validation must read the same
+    # serialization protection and the model saw.
+    source = (
+        "The model was trained on theImageNet-1k and ImageNet-21k "
+        "datasets for the benchmark evaluation."
+    )
+    requests = []
+
+    def completion(messages, *, json_mode=False):
+        requests.append(messages)
+        markers = list(dict.fromkeys(re.findall(r"⟪SVC[^⟫]+⟫", messages[-1]["content"])))
+        assert len(markers) == 2
+        return (
+            f"该模型在 {markers[0]} 和 {markers[1]} 数据集上训练，"
+            "用于基准评估，并取得了稳定可靠的结果。"
+        )
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    translator._glossary = []
+    translator.document_vocabulary = DocumentVocabulary.from_document_text(
+        "trained on the ImageNet-1k and ImageNet-21k datasets for "
+        "the benchmark evaluation of the model"
+    )
+    try:
+        translated = translator.do_translate(source)
+    finally:
+        translator.client.close()
+
+    assert len(requests) == 1
+    assert "ImageNet-1k" in translated
+    assert "theImageNet" not in translated
+
+    # The alignment is not a waiver: a translation that truly
+    # changes the identifier still fails against the restored form.
+    with pytest.raises(ServiceError) as raised:
+        validate_paragraph(
+            "The model was trained on the ImageNet-1k dataset for evaluation.",
+            "该模型在 ImageNet-2k 数据集上训练，用于评估并取得了稳定结果。",
+            layout_label="plain text",
+            required=True,
+        )
+    assert raised.value.code == "PROTECTED_CONTENT_MISMATCH"
+
+
 def test_batched_pseudocode_comment_is_sent_without_code_expression(monkeypatch):
     source = "max_confidence ← confidence // Keep track"
     prompt = "Role block.\n\n## Structure Rules\nKeep IDs.\n## Here is the input:\n\n" + json.dumps(
