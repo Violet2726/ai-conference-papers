@@ -60,6 +60,10 @@ from scisvc.translation_quality import (
     numeric_tokens,
 )
 
+# Engine apparatus in a tracking row: formula placeholders and
+# rich-text style pairs, both numbered per paragraph.
+_UNIT_APPARATUS = re.compile(r"\{[vf]\d+\}|</?style\b[^>]*>", re.IGNORECASE)
+
 
 def _tracker_error_category(message: str) -> str:
     if "protected" in message or "placeholder" in message:
@@ -544,6 +548,19 @@ def inspect_translation_tracking(
     # full paragraph validation and the same floor: a slice can still
     # prove echo, residual English prose, and emptiness on its own,
     # and those failures are never deferred.
+    #
+    # The join strips engine apparatus -- {vN} placeholders and
+    # <style> pairs alike. Both are numbered per paragraph, so the
+    # concatenated tracking rows are not the serialization the
+    # adapter translated: slice ids collide, the seam close/open
+    # pair the adapter folded reappears, and a pair the cut handed
+    # to the sibling slice unbalances the count (CLIP gen-0423
+    # unit 22: joined source 14 tags vs output 12, slice grain
+    # 2 vs 4, for a complete merged translation). Tag fidelity was
+    # already validated at merged grain against the true joined
+    # source; re-checking it here in the wrong serialization only
+    # manufactures failures. Numbers, identifiers, and Han volume
+    # -- the content the deferral exists to judge -- are untouched.
     unit_texts: dict[tuple[int, str, int], list[tuple[str, str]]] = {}
     for translation_index, translation in enumerate(translations):
         for section in ("cross_page", "cross_column", "page"):
@@ -565,9 +582,8 @@ def inspect_translation_tracking(
                     unit_output = paragraph.get("output")
                     unit_texts.setdefault((translation_index, section, unit_id), []).append(
                         (
-                            re.sub(r"\{[vf]\d+\}", " ", unit_source),
-                            re.sub(
-                                r"\{[vf]\d+\}",
+                            _UNIT_APPARATUS.sub(" ", unit_source),
+                            _UNIT_APPARATUS.sub(
                                 " ",
                                 unit_output if isinstance(unit_output, str) else "",
                             ),

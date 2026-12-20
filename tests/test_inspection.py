@@ -2446,3 +2446,115 @@ def test_tracking_merged_unit_echoed_slice_still_fails(tmp_path):
 
     assert error == "TRANSLATION_COVERAGE_FAILED"
     assert metrics["failed_error_code"] == "MODEL_LANGUAGE_MISMATCH"
+
+
+# CLIP gen-0423 cross-column unit 22, verbatim tracking slices: both
+# slices number their style runs from id 1, the seam pair folds away
+# in the adapter's joined source, and the proportional cut handed
+# the second slice's id-3 pair to the first slice (source 1 pair,
+# output 2 pairs at slice grain). The merged translation is complete
+# and rendered correctly; only the unit-join serialization disagreed
+# with the form the adapter validated.
+_GROUP22_HEAD_INPUT = (
+    "We emphasize that what is common across this line of work is not "
+    "any of the details of the particular methods used but the "
+    "appreciation of natural language as a trainingsignal. All these "
+    "approaches are learning from <style id='1'>natural language super-</style>"
+)
+_GROUP22_HEAD_OUTPUT = (
+    "我们强调，这一系列工作共同之处并不在于所用特定方法的任何细节，"
+    "而在于认识到自然语言是一种训练信号。这些方法都在从"
+    "<style id='1'> 自然语言监督 </style><style id='3'>中学习。"
+    "早期工作使用主题模型和 n-gram 表示时，曾努力应对自然语言的复杂性；"
+    "而深度上下文表示学习的进展表明，我们现在拥有有效利用这一丰富监督"
+    "来源的工具 (</style>"
+)
+_GROUP22_TAIL_INPUT = (
+    "<style id='1'>vision</style><style id='3'>. Although early work "
+    "wrestled with the complexity of natural language when using topic "
+    "model and n-gram representations, improvements in deep contextual "
+    "represen- tation learning suggest we now have the tools to "
+    "effectively leverage thisabundantsource of supervision (</style>"
+    "<style id='5'>McCannet al.</style><style id='7'>,</style>"
+    "<style id='9'>2017</style><style id='11'>).</style>"
+)
+_GROUP22_TAIL_OUTPUT = (
+    "<style id='5'>McCann\u00a0et\u00a0al.</style><style id='7'>,</style> "
+    "<style id='9'>2017</style><style id='11'>)。</style>"
+)
+
+
+def _group22_record(tail_output):
+    return {
+        "cross_column": [
+            {
+                "paragraph": [
+                    {
+                        "pdf_unicode": _GROUP22_HEAD_INPUT.replace(
+                            "<style id='1'>", ""
+                        ).replace("</style>", ""),
+                        "input": _GROUP22_HEAD_INPUT,
+                        "output": _GROUP22_HEAD_OUTPUT,
+                        "placeholders": [{"type": "rich_text", "id": 1}],
+                        "multi_paragraph_id": 22,
+                        "multi_paragraph_index": 0,
+                        "llm_translate_trackers": [],
+                    },
+                    {
+                        "pdf_unicode": (
+                            "vision. Although early work wrestled with the "
+                            "complexity of natural language when using topic "
+                            "model and n-gram representations, improvements "
+                            "in deep contextual represen- tation learning "
+                            "suggest we now have the tools to effectively "
+                            "leverage thisabundantsource of supervision "
+                            "(McCannet al., 2017)."
+                        ),
+                        "input": _GROUP22_TAIL_INPUT,
+                        "output": tail_output,
+                        "placeholders": [
+                            {"type": "rich_text", "id": style_id}
+                            for style_id in (1, 3, 5, 7, 9, 11)
+                        ],
+                        "multi_paragraph_id": 22,
+                        "multi_paragraph_index": 1,
+                        "llm_translate_trackers": [],
+                    },
+                ]
+            }
+        ],
+        "page": [
+            {
+                "paragraph": [
+                    {
+                        "pdf_unicode": "The model improves accuracy on the benchmark.",
+                        "input": "The model improves accuracy on the benchmark.",
+                        "output": "该模型提高了基准上的准确率。",
+                        "placeholders": [],
+                        "llm_translate_trackers": [],
+                    }
+                ]
+            }
+        ],
+    }
+
+
+def test_tracking_unit_join_style_apparatus_does_not_veto_deferral(tmp_path):
+    metrics, _flags, error = _inspect_record(
+        tmp_path, "group22-unit", _group22_record(_GROUP22_TAIL_OUTPUT)
+    )
+
+    assert error is None, metrics
+    assert metrics["tracking_fragment_integrity_deferred_to_unit"] >= 1
+
+
+def test_tracking_unit_join_style_strip_keeps_content_gate(tmp_path):
+    # Stripping style apparatus from the unit join is not a waiver:
+    # a value missing from every slice (the citation year here)
+    # still fails coverage.
+    tail_without_year = _GROUP22_TAIL_OUTPUT.replace("2017", "")
+    _metrics, _flags, error = _inspect_record(
+        tmp_path, "group22-missing-year", _group22_record(tail_without_year)
+    )
+
+    assert error == "TRANSLATION_COVERAGE_FAILED"
