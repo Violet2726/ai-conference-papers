@@ -339,7 +339,19 @@ class DocumentVocabulary:
         # dropped word boundary (see the class docstring); the
         # placeholder's value stood between words in the source.
         restored = re.sub(r"(?<=[A-Za-z])(\{[vf]\d+\})", r" \1", restored)
-        return re.sub(r"(\{[vf]\d+\})(?=[A-Za-z])", r"\1 ", restored)
+        restored = re.sub(r"(\{[vf]\d+\})(?=[A-Za-z])", r"\1 ", restored)
+        # A style run welded to a following capital is the same
+        # boundary one layer down: the section number or footnote
+        # marker's run ends where the next word begins
+        # ("<style>3.1</style>Encoder:", "Vaswani<style>*</style>
+        # Google"). A lowercase continuation can be a word split
+        # by the style boundary itself ("super</style>vision")
+        # and stays welded.
+        return re.sub(
+            r"(</(?:style|b|i|u|em|strong|span|a|sup|sub)\d*\s*>)(?=[A-Z])",
+            r"\1 ",
+            restored,
+        )
 
     def _restore_segment(self, segment: str) -> str:
         return _GLUED_TOKEN.sub(lambda match: self._restore_token(match.group(0)), segment)

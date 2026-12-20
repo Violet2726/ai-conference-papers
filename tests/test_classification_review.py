@@ -670,6 +670,15 @@ def test_glued_line_joins_restore_spaces_from_document_evidence():
     assert vocabulary.restore_glued_spaces("more than 2<style id='1'>.</style>0 BLEU") == (
         "more than 2<style id='1'>.</style>0 BLEU"
     )
+    # A style run welded to a following capital is a dropped word
+    # boundary (section number, author superscript); a lowercase
+    # continuation may be one word split by the boundary.
+    assert vocabulary.restore_glued_spaces(
+        "<style id='1'>3.1</style>Encoder: the stack"
+    ) == "<style id='1'>3.1</style> Encoder: the stack"
+    assert vocabulary.restore_glued_spaces("natural language super</style>vision") == (
+        "natural language super</style>vision"
+    )
     # A cluster containing a single-letter word segments too:
     # "Inallbutafewcases" (Attention p.2) reached the model whole
     # while every part had to be at least two letters.
