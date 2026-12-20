@@ -440,6 +440,18 @@ def _restore_source_surface(source: str, translated: str) -> str:
     # still carries the extraction's line-break split; the finished
     # surface never should.
     translated = rejoin_line_break_hyphens(translated)
+    # Extraction sometimes glues the citation itself ("Ziebartetal.,
+    # 2008" in the source row, so the protected value the model
+    # never sees is already damaged). "etal." is not a word; a
+    # capitalized name fused to it before citation punctuation is
+    # that damage, repaired with the same non-breaking separation
+    # the typesetter needs. "Metal." cannot match: no lowercase
+    # name stem precedes the fused "etal." there.
+    translated = re.sub(
+        r"(?<![A-Za-z])([A-Z][a-z]+)etal\.(?=[,;)])",
+        lambda m: m.group(1) + chr(0xA0) + "et" + chr(0xA0) + "al.",
+        translated,
+    )
     plain = plain_text(source)
     heading = re.match(
         r"^(\d{1,2}(?:\.\d{1,2})*|[A-Z](?:\.\d{1,2})*)(\.?)(\s+)\S", plain

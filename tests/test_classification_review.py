@@ -377,6 +377,17 @@ def test_source_surface_restores_heading_numbering_and_name_separation():
         "on Machine Learning</style>。"
     )
     assert _restore_source_surface("Proceedings of the conference.", long_run) == long_run
+    # Extraction can glue the citation in the source row itself
+    # ("Ziebartetal., 2008"); the fused form is repaired wherever
+    # it lands, while a real word containing "etal" is untouched.
+    assert _restore_source_surface(
+        "term (Ziebartetal., 2008; Toussaint, 2009)",
+        "项（Ziebartetal., 2008；Toussaint, 2009）",
+    ) == "项（Ziebart" + nbsp + "et" + nbsp + "al., 2008；Toussaint, 2009）"
+    assert (
+        _restore_source_surface("Metal. Petal, example.", "Metal. Petal, 例子。")
+        == "Metal. Petal, 例子。"
+    )
     # A year opening a sentence is not a section number.
     assert (
         _restore_source_surface("2026. Copyright by the author(s).", "2026。作者版权所有。")
