@@ -456,6 +456,141 @@ def test_final_pdf_check_anchors_a_translated_title_with_shrunk_geometry():
     assert not heading_status["alignment_unverified"]
 
 
+_ALIGNMENT_PROSE = (
+    "The model learns useful representations from labeled examples and improves "
+    "performance across diverse benchmark datasets by selecting an optimization "
+    "strategy that generalizes reliably to unseen examples."
+)
+_ALIGNMENT_PROSE_ZH = "该模型从有标签的样本中学习有用的表示，并通过选择优化策略提升性能。"
+
+
+def test_alignment_verifies_fragmented_paragraph_by_geometry():
+    # Extraction splits the translated paragraph into per-line blocks
+    # inside the source box; counts differ from the source, which the
+    # old interval logic abandoned as unverified.
+    status = {}
+    count, excerpt, block_index, _offset = _unchanged_english_run(
+        [(_ALIGNMENT_PROSE, 50.0, 100.0, 300.0, 180.0)],
+        [
+            ("该模型从有标签的样本中", 50.0, 100.0, 300.0, 118.0),
+            ("学习有用的表示，并通过", 50.0, 120.0, 300.0, 138.0),
+            ("选择优化策略提升性能，", 50.0, 140.0, 300.0, 158.0),
+            ("并可靠地泛化到未见样本。", 50.0, 160.0, 280.0, 178.0),
+        ],
+        alignment_status=status,
+    )
+
+    assert (count, excerpt, block_index) == (0, "", -1)
+    assert not status["alignment_unverified"]
+
+
+def test_alignment_verifies_merged_output_block_by_geometry():
+    second = (
+        "We optimize the network using stochastic gradient descent and report "
+        "stable results across every training configuration we evaluated."
+    )
+    status = {}
+    count, _excerpt, _block_index, _offset = _unchanged_english_run(
+        [
+            (_ALIGNMENT_PROSE, 50.0, 100.0, 300.0, 150.0),
+            (second, 50.0, 155.0, 300.0, 205.0),
+        ],
+        [(_ALIGNMENT_PROSE_ZH + "我们使用随机梯度下降优化网络。", 50.0, 100.0, 300.0, 205.0)],
+        alignment_status=status,
+    )
+
+    assert count == 0
+    assert not status["alignment_unverified"]
+
+
+def test_alignment_verifies_fragmented_retained_block_by_exact_words():
+    status = {}
+    count, _excerpt, _block_index, _offset = _unchanged_english_run(
+        [
+            (_ALIGNMENT_PROSE, 50.0, 100.0, 300.0, 150.0),
+            ("Proceedings of the National Academy of Sciences", 50.0, 160.0, 300.0, 180.0),
+        ],
+        [
+            (_ALIGNMENT_PROSE_ZH, 50.0, 100.0, 300.0, 150.0),
+            ("Proceedings of the National", 50.0, 160.0, 300.0, 170.0),
+            ("Academy of Sciences", 50.0, 170.0, 220.0, 180.0),
+        ],
+        alignment_status=status,
+    )
+
+    assert count == 0
+    assert not status["alignment_unverified"]
+
+
+def test_alignment_reports_missing_source_and_extra_output():
+    missing_status = {}
+    _unchanged_english_run(
+        [
+            (_ALIGNMENT_PROSE, 50.0, 100.0, 300.0, 150.0),
+            ("Abstract", 50.0, 160.0, 110.0, 176.0),
+        ],
+        [("摘要", 50.0, 160.0, 90.0, 176.0)],
+        alignment_status=missing_status,
+    )
+    assert missing_status["alignment_unverified"]
+    assert missing_status["unverified_source_block_indices"] == [0]
+
+    extra_status = {}
+    _unchanged_english_run(
+        [(_ALIGNMENT_PROSE, 50.0, 100.0, 300.0, 150.0)],
+        [
+            (_ALIGNMENT_PROSE_ZH, 50.0, 100.0, 300.0, 150.0),
+            ("这是额外出现的版面文字。", 50.0, 400.0, 300.0, 430.0),
+        ],
+        alignment_status=extra_status,
+    )
+    assert extra_status["alignment_unverified"]
+    assert extra_status["unverified_output_block_indices"] == [1]
+
+
+def test_alignment_swapped_output_order_verifies_as_group_and_finds_residue():
+    # Output blocks swapped against extraction order still form one
+    # geometry-proven group, and source-backed residue in the
+    # swapped block is reported through the group mapping.
+    second = (
+        "We optimize the network using stochastic gradient descent and report "
+        "stable results across every training configuration we evaluated."
+    )
+    status = {}
+    count, excerpt, block_index, _offset = _unchanged_english_run(
+        [
+            (_ALIGNMENT_PROSE, 50.0, 100.0, 300.0, 150.0),
+            (second, 50.0, 200.0, 300.0, 250.0),
+        ],
+        [
+            ("我们使用随机梯度下降优化网络并报告稳定结果。", 50.0, 200.0, 300.0, 250.0),
+            ("该模型学习表示。 generalizes reliably", 50.0, 100.0, 300.0, 150.0),
+        ],
+        alignment_status=status,
+    )
+
+    assert count > 0
+    assert "generalizes" in excerpt
+    assert block_index == 0
+    assert not status["alignment_unverified"]
+
+
+def test_alignment_string_only_split_maps_but_stays_unverified():
+    # Without geometry, order alone is not identity: the split still
+    # maps for residue checks, but the page stays unverified.
+    status = {}
+    count, excerpt, block_index, _offset = _unchanged_english_run(
+        [_ALIGNMENT_PROSE],
+        ["该模型从有标签的样本中学习表示。", "generalizes reliably"],
+        alignment_status=status,
+    )
+
+    assert count == 2
+    assert excerpt == "generalizes reliably"
+    assert block_index == 0
+    assert status["alignment_unverified"]
+
+
 def test_final_pdf_check_detects_short_residue_with_count_preserving_insert_delete():
     long_source = (
         "We optimize the model parameters using stochastic gradient descent across "
