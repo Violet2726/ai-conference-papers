@@ -149,7 +149,7 @@ export function taskLabel(value) {
   return ({
     queued: "排队中",
     running: "处理中",
-    succeeded: "已完成，需人工审阅",
+    succeeded: "已完成",
     failed: "失败",
     cancelled: "已取消",
     expired: "已过期",

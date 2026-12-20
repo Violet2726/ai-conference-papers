@@ -93,7 +93,7 @@ test("retained pseudocode or formula annotation pages are named in the completed
     ] },
   }));
   assert.ok(html.includes("图轴、公式标注或算法伪代码等短文本可能保留英文：第 11 页、第 13 页"));
-  assert.ok(html.includes("请对照原文复核"));
+  assert.ok(html.includes("语义忠实度尚未验证；请对照原文审阅"));
 });
 
 test("selected-page quality notes map output pages back to the source paper", () => {
@@ -105,7 +105,7 @@ test("selected-page quality notes map output pages back to the source paper", ()
     ] },
   }));
   assert.ok(html.includes("原文第 19 页（输出 PDF 第 1 页）"));
-  assert.ok(html.includes("请对照原文复核"));
+  assert.ok(html.includes("语义忠实度尚未验证；请对照原文审阅"));
   // Alignment is its own note; it neither hides nor is hidden by the
   // untranslated-page note.
   assert.ok(html.includes("对齐未经自动验证：原文第 20 页（输出 PDF 第 2 页）"));
@@ -246,4 +246,26 @@ test("no available artifacts means no download or promise of a remaining file", 
     assert.ok(!html.includes("data-task-download"));
     assert.ok(!html.includes("其余产物仍可下载"));
   }
+});
+
+test("heading carries the quality level; note precedes downloads; review can retranslate", () => {
+  const { board } = makeBoard();
+  const review = board.renderTask(task({
+    quality_review: { level: "review", reasons: [
+      { code: "possible_untranslated", source_pages: [3, 4, 5, 11, 12], output_pages: [3, 4, 5, 11, 12] },
+    ] },
+  }));
+  assert.ok(review.includes("<span>已完成，需复核</span>"));
+  assert.ok(review.includes("第 3–5 页、第 11–12 页"), "page pairs compress like longer runs");
+  assert.ok(review.indexOf("translation-task-quality") < review.indexOf("data-task-download"),
+    "quality caveats are read before the download buttons");
+  assert.ok(review.includes("data-task-retry"), "a flagged result can be retranslated in place");
+  const ok = board.renderTask(task({ quality_review: { level: "ok", reasons: [] } }));
+  assert.ok(ok.includes("<span>已完成</span>"), "ok does not claim a review is needed");
+  const retained = board.renderTask(task({
+    quality_review: { level: "retained_only", reasons: [{ code: "no_translatable_content" }] },
+  }));
+  assert.ok(retained.includes("<span>已完成，未产生译文</span>"));
+  assert.ok(retained.includes("下载中文 PDF（保留原文）"),
+    "retained-only downloads do not promise Chinese");
 });

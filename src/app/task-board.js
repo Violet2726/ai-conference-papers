@@ -120,9 +120,6 @@ export function createTaskBoard({
     }
     if (task.status === "succeeded") {
       const available = task.available_outputs ?? [];
-      for (const output of available) {
-        actions.push(`<button class="btn" type="button" data-task-download="${escapeHTML(task.id)}" data-kind="${escapeHTML(output)}">下载${output === "bilingual" ? "双语" : "中文"} PDF</button>`);
-      }
       const missing = (task.outputs || []).filter((output) => !available.includes(output));
       if (missing.length) {
         actions.push(`<p class="muted translation-task-quality">${missing.map((output) => (output === "bilingual" ? "双语" : "中文")).join("、")} PDF 文件已不可用${available.length ? "；其余产物仍可下载。" : "。"}</p>`);
@@ -145,8 +142,8 @@ export function createTaskBoard({
             if (last && page === last[1] + 1) last[1] = page;
             else if (!last || page !== last[1]) ranges.push([page, page]);
           }
-          const labels = ranges.map(([from, to]) => to - from >= 2
-            ? `第 ${from}–${to} 页` : from === to ? `第 ${from} 页` : `第 ${from} 页、第 ${to} 页`);
+          const labels = ranges.map(([from, to]) => from === to
+            ? `第 ${from} 页` : `第 ${from}–${to} 页`);
           return `：${labels.join("、")}`;
         }
         const labels = source.map((page, i) => output[i] && output[i] !== page
@@ -156,13 +153,13 @@ export function createTaskBoard({
       // An unrecognized reason code is still a review flag from the
       // service; name it generically instead of silently dropping it.
       const notes = reasons.map((reason) => ({
-        possible_untranslated: `图轴、公式标注或算法伪代码等短文本可能保留英文${pageList(reason)}，请对照原文复核。`,
+        possible_untranslated: `图轴、公式标注或算法伪代码等短文本可能保留英文${pageList(reason)}。`,
         alignment_unverified: `对齐未经自动验证${pageList(reason)}，建议抽查该页排版与对应关系。`,
-        upstream_fallback_used: "有段落经回退处理，请对照原文审阅。",
+        upstream_fallback_used: "有段落经回退处理。",
         pdf_links_not_fully_preserved: "部分 PDF 链接未能保留。",
         pdf_text_not_fully_searchable: `部分页面的中文无法通过 PDF 搜索定位${pageList(reason)}，阅读不受影响。`,
         no_translatable_content: "所选页均为按政策保留原文的内容（如参考文献），未产生中文译文。",
-      }[reason.code] || `自动检查标记了需复核项（${escapeHTML(String(reason.code || "未知"))}）${pageList(reason)}，请对照原文复核。`));
+      }[reason.code] || `自动检查标记了需复核项（${escapeHTML(String(reason.code || "未知"))}）${pageList(reason)}。`));
       if (review.level === "ok" && !reasons.length) {
         notes.push("自动检查未发现需复核项。");
       }
@@ -179,13 +176,20 @@ export function createTaskBoard({
         pending: "PDF 结构检查尚未完成。",
       }[task.pdf_validation_status] || "";
       actions.push(`<p class="muted translation-task-quality">${validationNote}${reviewNote}</p>`);
+      for (const output of available) {
+        const retained = review.level === "retained_only" ? "（保留原文）" : "";
+        actions.push(`<button class="btn" type="button" data-task-download="${escapeHTML(task.id)}" data-kind="${escapeHTML(output)}">下载${output === "bilingual" ? "双语" : "中文"} PDF${retained}</button>`);
+      }
     }
     if (!isLiveTask(task)) {
-      if (task.status !== "succeeded") actions.push(`<button class="btn" type="button" data-task-retry="${escapeHTML(task.id)}">按原设置再次翻译</button>`);
+      actions.push(`<button class="btn" type="button" data-task-retry="${escapeHTML(task.id)}">按原设置再次翻译</button>`);
       actions.push(`<button class="btn quiet" type="button" data-task-delete="${escapeHTML(task.id)}">删除任务文件</button>`);
     }
+    const heading = task.status === "succeeded"
+      ? { review: "已完成，需复核", retained_only: "已完成，未产生译文" }[task.quality_review?.level] || "已完成"
+      : taskLabel(task.status);
     return `<article class="translation-task" data-task="${escapeHTML(task.id)}">
-      <div class="translation-heading"><h4>${escapeHTML(sourceName)} · ${escapeHTML(range)}</h4><span>${escapeHTML(taskLabel(task.status))}</span></div>
+      <div class="translation-heading"><h4>${escapeHTML(sourceName)} · ${escapeHTML(range)}</h4><span>${escapeHTML(heading)}</span></div>
       <p class="muted translation-task-source">${escapeHTML(sourceType)}${venueYear ? ` · ${escapeHTML(venueYear)}` : ""}${readerContext}${sourceLink ? ` · ${sourceLink}` : ""}</p>
       ${isLiveTask(task) ? `<div class="translation-task-progress" role="progressbar" aria-label="翻译进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${percent.toFixed(0)}"><span style="width:${percent}%"></span></div>
       <p class="muted">${escapeHTML(progress)}${updated ? ` · 更新于 ${escapeHTML(updated)}` : ""}</p>` : ""}
@@ -327,7 +331,10 @@ export function createTaskBoard({
           renderReaderTasks();
           failures = 0;
           if (!isLiveTask(task)) {
-            if (task.status === "succeeded") announce("PDF 翻译已完成。");
+            if (task.status === "succeeded") {
+              announce(task.quality_review?.level === "review"
+                ? "PDF 翻译已完成，有需复核项。" : "PDF 翻译已完成。");
+            }
             else if (task.status === "failed") announce(serviceErrorText(task.error?.code, task.error?.message), "error");
             break;
           }
