@@ -13,7 +13,9 @@ class Settings(BaseSettings):
 
     data_dir: Path = Path("var")
     cors_origins: str = (
-        "http://localhost:3000,http://127.0.0.1:3000,https://ai-conference-papers-web.vercel.app"
+        "http://localhost:3000,http://127.0.0.1:3000,"
+        "https://ai-conference-papers-web.vercel.app,"
+        "https://ai-conference-papers-web-git-d-8dd966-violets-projects-1e3f4f5c.vercel.app"
     )
     allow_private_provider_urls: bool = True
     paper_pdf_host_allowlist: str = (

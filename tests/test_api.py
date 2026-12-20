@@ -10,6 +10,7 @@ import sys
 import time
 from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from threading import Thread
 from uuid import uuid4
 
@@ -1900,6 +1901,40 @@ def test_cross_origin_preflight_requires_an_explicit_cors_origin(tmp_path):
     assert denied.status_code == 400
     assert "access-control-allow-origin" not in denied.headers
     http.close()
+
+
+def test_deployment_defaults_agree_with_code_defaults():
+    # Compose, the .env example, and the code defaults are three
+    # copies of one resource contract; they drifted once already
+    # (the preview origin missing from CORS, the memory cap
+    # unexplained against the worker cap). One PDF worker runs at
+    # a time -- MAX_ACTIVE_JOBS bounds queued plus running work --
+    # so the container cap is sized from one worker, not four.
+    root = Path(__file__).resolve().parents[1]
+    compose = (root / "compose.yaml").read_text(encoding="utf-8")
+    env_example = (root / ".env.example").read_text(encoding="utf-8")
+    settings = Settings(_env_file=None)
+
+    def env_value(name):
+        match = re.search(rf"^{name}=(.+)$", env_example, re.MULTILINE)
+        assert match, name
+        return match.group(1).strip()
+
+    assert env_value("CORS_ORIGINS") == settings.cors_origins
+    assert (
+        "https://ai-conference-papers-web-git-d-8dd966-"
+        "violets-projects-1e3f4f5c.vercel.app"
+    ) in settings.cors_origin_list
+    assert int(env_value("MAX_WORKER_MEMORY_BYTES")) == settings.max_worker_memory_bytes
+    assert int(env_value("MAX_ACTIVE_JOBS")) == settings.max_active_jobs
+
+    mem_limit = re.search(r"mem_limit:\s*(\d+)g", compose)
+    tmpfs = re.search(r"tmpfs:.*?size=(\d+)g", compose, re.DOTALL)
+    assert mem_limit and tmpfs
+    gib = 1024**3
+    assert int(mem_limit.group(1)) * gib >= (
+        settings.max_worker_memory_bytes + int(tmpfs.group(1)) * gib + gib
+    )
 
 
 def test_openai_compatible_provider_wire_contract_over_real_http():

@@ -24,7 +24,7 @@ docker compose up --build -d
 docker compose exec services scisvc create-client --label lab-member
 ```
 
-CORS 默认只允许线上站（`https://ai-conference-papers-web.vercel.app`）和 `localhost:3000`；从本地前端连接时，把前端来源（如 `http://127.0.0.1:8765`）加进 `CORS_ORIGINS` 后重启。默认 Compose 配置仅绑定本机回环地址，以非 root 用户运行，根文件系统只读。配置明确指定 CORS 来源，使用私有持久卷，并限制内存、CPU、进程数、任务数和存储空间。当前版本不支持公开多租户托管。
+CORS 默认只允许线上站（`https://ai-conference-papers-web.vercel.app`）、开发分支预览站（`https://ai-conference-papers-web-git-d-8dd966-violets-projects-1e3f4f5c.vercel.app`）和 `localhost:3000`；从本地前端连接时，把前端来源（如 `http://127.0.0.1:8765`）加进 `CORS_ORIGINS` 后重启。默认 Compose 配置仅绑定本机回环地址，以非 root 用户运行，根文件系统只读。配置明确指定 CORS 来源，使用私有持久卷，并限制内存、CPU、进程数、任务数和存储空间。当前版本不支持公开多租户托管。
 
 ## API
 

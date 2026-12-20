@@ -15,6 +15,8 @@ services:
     read_only: true
     tmpfs:
       - /tmp:rw,noexec,nosuid,size=1g,uid=10001,gid=10001,mode=1777
+    # One PDF worker at a time (MAX_ACTIVE_JOBS bounds queued plus
+    # running): 4g worker RSS cap + 1g tmpfs + 1g API headroom.
     mem_limit: 6g
     cpus: 2.0
     pids_limit: 128

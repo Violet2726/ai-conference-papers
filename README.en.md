@@ -24,7 +24,7 @@ docker compose up --build -d
 docker compose exec services scisvc create-client --label lab-member
 ```
 
-CORS allows only the hosted site (`https://ai-conference-papers-web.vercel.app`) and `localhost:3000` by default; when connecting from a local frontend, add its origin (for example `http://127.0.0.1:8765`) to `CORS_ORIGINS` and restart. The Compose service runs as a non-root user with a read-only root filesystem, explicit CORS origins, a persistent private data volume, and memory, CPU, PID, task, and storage limits. Public multi-tenant hosting is not supported in this release.
+CORS allows only the hosted site (`https://ai-conference-papers-web.vercel.app`), the development-branch preview (`https://ai-conference-papers-web-git-d-8dd966-violets-projects-1e3f4f5c.vercel.app`), and `localhost:3000` by default; when connecting from a local frontend, add its origin (for example `http://127.0.0.1:8765`) to `CORS_ORIGINS` and restart. The Compose service runs as a non-root user with a read-only root filesystem, explicit CORS origins, a persistent private data volume, and memory, CPU, PID, task, and storage limits. Public multi-tenant hosting is not supported in this release.
 
 ## API
 
