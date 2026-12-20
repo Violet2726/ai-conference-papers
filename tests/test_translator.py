@@ -364,6 +364,33 @@ def test_batched_pseudocode_comment_is_sent_without_code_expression(monkeypatch)
     assert json.loads(response) == [{"id": 0, "output": "max_confidence ← confidence // 持续跟踪"}]
 
 
+def test_batched_parenthetical_annotation_is_sent_without_expression(monkeypatch):
+    source = "m0 ←0 (Initialize moment vector)"
+    prompt = "Role block.\n\n## Structure Rules\nKeep IDs.\n## Here is the input:\n\n" + json.dumps(
+        [{"id": 0, "input": source, "layout_label": "plain text"}], ensure_ascii=False
+    )
+    requests = []
+
+    def completion(messages, *, json_mode=False):
+        request = messages[-1]["content"]
+        requests.append(request)
+        input_rows = json.loads(request.split("## Here is the input:\n\n", 1)[1])
+        assert input_rows == [
+            {"id": 0, "input": "Initialize moment vector", "layout_label": "plain text"}
+        ]
+        return json.dumps([{"id": 0, "output": "初始化矩向量"}], ensure_ascii=False)
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    translator._glossary = []
+    try:
+        response = translator.do_llm_translate(prompt, {"request_json_mode": True})
+    finally:
+        translator.client.close()
+
+    assert len(requests) == 1
+    assert json.loads(response) == [{"id": 0, "output": "m0 ←0 (初始化矩向量)"}]
+
+
 def test_batched_translation_reorders_protected_values_without_repair(monkeypatch):
     source = "We measure 95% accuracy for method A and 30% for method B."
     prompt = "Role block.\n\n## Structure Rules\nKeep IDs.\n## Here is the input:\n\n" + json.dumps(

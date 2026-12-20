@@ -288,14 +288,80 @@ def _has_residual_word_joined_to_identifier(text: str) -> bool:
     )
 
 
-def _has_residual_english_comment(text: str) -> bool:
+_PSEUDOCODE_INSTRUCTION = re.compile(
+    r"^\s*(?:\d{1,2}\s*[:.)]\s*)?"
+    r"(?:(?:require|input|output|ensure)\s*:"
+    r"|(?:while|for)\b[^.!?]{0,80}\bdo\s*$"
+    r"|(?:else\s+)?if\b[^.!?]{0,80}\bthen\s*$"
+    r"|end\s+(?:while|for|if)\s*$"
+    r"|repeat\s*$"
+    r"|until\b[^.!?]{0,80}$)",
+    re.IGNORECASE,
+)
+
+
+def _is_pseudocode_instruction_line(text: str) -> bool:
+    """One natural-language pseudocode instruction, extracted alone.
+
+    "Require: α: Stepsize", "while θt not converged do", "end while"
+    are prose instructions, not code: the algorithm box is split
+    into line bands before translation, and each instruction line
+    translates like the caption does. Actual code keeps its own
+    shapes (``while (x) {``, ``while x:``) and stays code.
+    """
+    return bool(_PSEUDOCODE_INSTRUCTION.match(plain_text(text)))
+
+
+def inline_annotation_parts(text: str) -> tuple[str, str, str, str] | None:
+    """Split a math/code line from its natural-language annotation.
+
+    Returns ``(prefix, opening, annotation, closing)`` reassembling
+    to the source, or ``None``. Two annotation shapes share one
+    ownership rule -- the expression is notation and stays verbatim,
+    the annotation is prose and translates: a ``//`` comment after
+    code, and a trailing parenthetical after an assignment or
+    formula ("m0 ← 0 (Initialize 1st moment vector)"). Sending the
+    whole line lets the model rewrite the expression; retaining the
+    whole line leaves the annotation in English. Instruction lines
+    ("return θt (Resulting parameters)") are prose throughout and
+    translate whole instead, as do citations in parentheses.
+    """
     plain = CODE_PATTERN.sub(" ", plain_text(text))
     comments = re.findall(r"(?m)(?:^|\s)//\s*([^\n/]+)", plain)
-    return any(
+    if any(
         word.casefold() in RESIDUAL_ENGLISH_WORDS
         for comment in comments
         for word in re.findall(r"[A-Za-z]+", comment)
-    )
+    ):
+        code, delimiter, suffix = text.rpartition("//")
+        if delimiter and suffix.strip():
+            leading = suffix[: len(suffix) - len(suffix.lstrip())]
+            trailing = suffix[len(suffix.rstrip()) :]
+            return code + delimiter, leading, suffix.strip(), trailing
+        return None
+    match = re.search(r"\(([^()]*)\)((?:\s|</?[a-z]+[^>]*>)*)$", text)
+    if not match:
+        return None
+    prefix, annotation, closing = text[: match.start()], match.group(1), match.group(2)
+    if _is_pseudocode_instruction_line(text) or re.match(
+        r"\s*(?:\d{1,2}\s*[:.)]\s*)?return\b", plain_text(text), re.IGNORECASE
+    ):
+        return None
+    prefix_plain = plain_text(prefix)
+    if not re.search(r"[←=<>≤≥∈∑∏∫±×÷+*/^_]|:=|\{[vf]\d+\}", prefix):
+        return None
+    annotation_plain = plain_text(annotation)
+    if re.search(r"\b(?:19|20)\d{2}\b|et al", annotation_plain):
+        return None
+    words = re.findall(r"[A-Za-z]{2,}", annotation_plain)
+    ordinary = [word for word in words if not word.isupper()]
+    if len(ordinary) < 2 or not prefix_plain.strip():
+        return None
+    return prefix, "(", annotation, ")" + closing
+
+
+def _has_inline_annotation(text: str) -> bool:
+    return inline_annotation_parts(text) is not None
 
 
 def _is_legal_notice(text: str) -> bool:
@@ -671,19 +737,12 @@ def is_code_fragment(text: str) -> bool:
         return True
     if not plain:
         return False
-    if re.fullmatch(r"(?:end\s+(?:if|for|while)|else|break|continue)", plain, re.IGNORECASE):
+    if re.fullmatch(r"(?:else|break|continue)", plain, re.IGNORECASE):
         return True
-    # A pseudocode control line extracted on its own ("for each
-    # iteration do", SAC Algorithm 1 as a fallback line): the
-    # algorithm box is retained as pseudocode, and its control
-    # lines extracted separately are the same content. Prose does
-    # not end a fragment with the control "do"/"then".
-    if re.fullmatch(
-        r"(?:for|while)\b[^.!?]{0,80}\bdo|(?:else\s+)?if\b[^.!?]{0,80}\bthen",
-        plain,
-        re.IGNORECASE,
-    ):
-        return True
+    # Natural-language pseudocode control lines ("for each iteration
+    # do", "end while") are instruction prose, classified by
+    # _is_pseudocode_instruction_line and translated; only code
+    # shapes (parenthesized or colon-terminated control) are code.
     if re.search(r"[!?。！？](?:\s|$)|\.(?:\s|$)", plain):
         return False
     if _CODE_SHAPE.match(plain):
@@ -752,14 +811,15 @@ _PSEUDOCODE_CONTROL = (
 def _is_pseudocode_block(text: str) -> bool:
     """A whole algorithm body extracted as one glued paragraph row.
 
-    BabelDOC groups the algorithm box into a single paragraph whose
-    line boundaries survive only as style markers, so sending it to
-    the model reflows every line together ("Require: … Require: …
-    while … do … end while" becomes one run-on block, Adam
-    real111). Pseudocode stays in the source language by the same
-    policy the final-PDF check already assumes; the caption row is
-    separate and still translates. Recognition needs several
-    independent anchors -- block labels (Require:/Input:/Output:)
+    The layout model splits an algorithm box into per-line bands so
+    each instruction and annotation translates in place; this glued
+    form is what remains when that split could not run, and sending
+    it to the model would reflow every line together ("Require: …
+    Require: … while … do … end while" becomes one run-on block,
+    Adam real111). It is retained and reported through
+    possible_untranslated review -- the same verdict the final-PDF
+    check derives -- rather than silently passed. Recognition needs
+    several independent anchors -- block labels (Require:/Input:/Output:)
     and control lines (while/for … do, end while/for/if) -- which
     prose discussing an algorithm does not accumulate: across 3,572
     captured real rows only the three true algorithm bodies matched.
@@ -1341,7 +1401,11 @@ def _retention_evidence(text: str, layout_label: str = "") -> str | None:
         # extracts these cells as fallback lines; sending them to the
         # model produced empty output and failed whole-paper coverage.
         return "no_prose"
-    if _has_residual_english_comment(text):
+    if _has_inline_annotation(text) or _is_pseudocode_instruction_line(text):
+        # The annotation/instruction is prose attached to notation;
+        # it must not be screened as a math-only fragment. Evidence
+        # stays short_fragment so an unchanged result is judged by
+        # the annotation validation, not retained silently.
         return "short_fragment"
     if _is_math_only_fragment(text):
         return "no_prose"
@@ -2269,7 +2333,7 @@ def _should_translate(source: str, layout_label: str = "", evidence=_UNSET) -> b
     ):
         return True
     if evidence == "short_fragment":
-        if _has_residual_english_comment(source):
+        if _has_inline_annotation(source) or _is_pseudocode_instruction_line(source):
             return True
         if _is_split_residual_fragment(source):
             return True

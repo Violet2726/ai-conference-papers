@@ -240,34 +240,50 @@ def uppercase_styled_ranges(visible_text: str) -> list[tuple[int, int]]:
     styled prose when it contains a function word, a long ordinary
     word, or only heading vocabulary; a bare acronym list such as
     "CNN RNN LSTM" matches none of these and stays protected.
+    Word length is the general evidence, not a heading vocabulary:
+    small-caps headings extract as capitals whatever their words
+    ("EXTENSIONS", "ACKNOWLEDGMENTS", "ADAM'S UPDATE RULE"), and a
+    single word of eight or more letters, a possessive, or a run
+    whose words average ordinary-word length is typeset prose, not
+    an acronym -- acronyms are short. A single short capital word
+    ("ADAMAX", "BERT") carries no such evidence and stays a name.
     """
     masked = MARKER_PATTERN.sub(lambda match: " " * len(match.group()), visible_text)
     words = [(match.group(), match.span()) for match in re.finditer(r"[A-Za-z]+", masked)]
     ranges: list[tuple[int, int]] = []
     run: list[tuple[str, tuple[int, int]]] = []
+    possessive = False
 
     def flush() -> None:
+        nonlocal possessive
         if not run:
+            possessive = False
             return
         folded = [word.casefold() for word, _span in run]
         styled = (
             " ".join(folded) in COMMON_HEADINGS
             or all(word in HEADING_WORDS or word in FUNCTION_WORDS for word in folded)
             or (len(run) >= 3 and any(word in FUNCTION_WORDS for word in folded))
-            or (len(run) >= 2 and any(len(word) >= 8 for word in folded))
+            or any(len(word) >= 8 for word in folded)
+            or (possessive and any(len(word) >= 4 for word in folded))
             or (
-                len(run) == 2
-                and sum(len(word) for word in folded) >= 10
+                len(run) >= 2
                 and min(len(word) for word in folded) >= 4
+                and 2 * sum(len(word) for word in folded) >= 9 * len(run)
             )
             or (len(run) >= 3 and sum(len(word) for word in folded) >= 5 * len(run))
         )
         if styled:
             ranges.append((run[0][1][0], run[-1][1][1]))
         run.clear()
+        possessive = False
 
     for word, span in words:
-        if word.isupper():
+        if word == "S" and span[0] > 0 and masked[span[0] - 1] in "'’" and run:
+            # A possessive suffix ("ADAM'S UPDATE RULE") is prose
+            # apparatus, not a one-letter acronym in the run.
+            possessive = True
+        elif word.isupper():
             run.append((word, span))
         else:
             flush()
@@ -277,12 +293,22 @@ def uppercase_styled_ranges(visible_text: str) -> list[tuple[int, int]]:
 
 def is_uppercase_heading(text: str) -> bool:
     plain = re.sub(r"<[^>]*>", " ", text)
-    plain = re.sub(r"^\s*(?:[A-Z]\.)?\d+(?:\.\d+)*[.)]?\s*", "", plain).strip()
+    numbered = re.match(r"^\s*(?:[A-Z]\.)?\d+(?:\.\d+)*[.)]?\s+", plain)
+    if numbered:
+        plain = plain[numbered.end() :].strip()
     words = re.findall(r"[A-Za-z]{2,}", plain)
+    if not words or not all(word.isupper() for word in words):
+        return False
+    if re.search(r"\d", plain) or not any(len(word) >= 4 for word in words):
+        return False
+    # Styled prose is a heading at any word count, including the
+    # single long word of a small-caps section title. A section
+    # number before capital words is heading shape even when the
+    # words themselves are a name or acronym ("7.1 ADAMAX"): the row
+    # reaches the model, and the Han floor -- which reads the same
+    # styled evidence -- decides whether anything must change.
     return bool(
-        len(words) >= 2
-        and all(word.isupper() for word in words)
-        and any(len(word) >= 4 for word in words)
-        and not re.search(r"\d", plain)
-        and (uppercase_styled_ranges(plain) or re.search(r"[.!?;:]\s*$", plain))
+        uppercase_styled_ranges(plain)
+        or numbered
+        or (len(words) >= 2 and re.search(r"[.!?;:]\s*$", plain))
     )

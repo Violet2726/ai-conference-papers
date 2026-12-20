@@ -12,8 +12,8 @@ import secrets
 
 from scisvc.content_classification import (
     KEYWORD_LIST_LABEL,
-    _has_residual_english_comment,
     _is_section_heading,
+    inline_annotation_parts,
     is_author_line,
     plain_text,
 )
@@ -22,7 +22,13 @@ from scisvc.content_classification import (
 )
 from scisvc.errors import ServiceError
 from scisvc.protection import protect
-from scisvc.text_shape import FUNCTION_WORDS, HEADING_WORDS, MARKER_PATTERN
+from scisvc.text_shape import (
+    FUNCTION_WORDS,
+    HEADING_WORDS,
+    MARKER_PATTERN,
+    is_uppercase_heading,
+    uppercase_styled_ranges,
+)
 from scisvc.translation_quality import (
     _han_count,
     _has_han,
@@ -219,36 +225,68 @@ def validate_paragraph(
             "The model duplicated a translated term before an enumeration.",
             422,
         )
-    if _has_residual_english_comment(source):
-        source_code, source_comment = source.rsplit("//", 1)
-        if "//" not in translated:
+    annotation_parts = inline_annotation_parts(source)
+    if annotation_parts is not None:
+        # The expression before the annotation is notation and must
+        # survive verbatim; the annotation is prose and must
+        # translate. The same split routed the row, so validation
+        # cannot demand a different ownership than translation used.
+        source_prefix, opening, source_annotation, _closing = annotation_parts
+        if opening == "(":
+            match = re.search(r"[(\uFF08]([^()\uFF08\uFF09]*)[)\uFF09]\s*$", translated)
+            if match is None:
+                raise ServiceError(
+                    "MODEL_OUTPUT_INCOMPLETE",
+                    "The model removed an inline annotation.",
+                    422,
+                )
+            translated_prefix = translated[: match.start()]
+            translated_annotation = match.group(1)
+        else:
+            if "//" not in translated:
+                raise ServiceError(
+                    "MODEL_OUTPUT_INCOMPLETE",
+                    "The model removed an inline annotation.",
+                    422,
+                )
+            translated_prefix, translated_annotation = translated.rsplit("//", 1)
+            source_prefix = source_prefix.removesuffix("//")
+        if re.sub(r"\s+", "", source_prefix) != re.sub(
+            r"\s+", "", translated_prefix
+        ):
             raise ServiceError(
                 "MODEL_OUTPUT_INCOMPLETE",
-                "The model removed an inline pseudocode comment.",
+                "The model changed the expression before an inline annotation.",
                 422,
             )
-        translated_code, translated_comment = translated.rsplit("//", 1)
-        if re.sub(r"\s+", "", source_code) != re.sub(r"\s+", "", translated_code):
-            raise ServiceError(
-                "MODEL_OUTPUT_INCOMPLETE",
-                "The model changed pseudocode before an inline comment.",
-                422,
-            )
-        if source_was_echoed(source_comment, translated_comment) or not _has_han(
-            translated_comment
+        if source_was_echoed(source_annotation, translated_annotation) or not _has_han(
+            translated_annotation
         ):
             raise ServiceError(
                 "MODEL_LANGUAGE_MISMATCH",
-                "The model did not translate the inline pseudocode comment.",
+                "The model did not translate the inline annotation.",
                 422,
                 details={"language_mismatch": True},
             )
-        residual_english = _untranslated_english_fragments(source_comment, translated_comment)
+        residual_english = _untranslated_english_fragments(
+            source_annotation, translated_annotation
+        )
     else:
-        if layout_label != KEYWORD_LIST_LABEL and (
-            source_was_echoed(source, translated)
-            or _section_heading_span_echoed(source, translated)
-            or (layout_label == "title" and _paper_title_echoed(source, translated))
+        # A name-only capital heading ("7.1 ADAMAX") has no Han
+        # requirement and may faithfully stay in the source
+        # language; the echo gate must not contradict that floor.
+        # Title-case headings keep the gate even at a zero floor.
+        name_only_heading = is_uppercase_heading(source) and not uppercase_styled_ranges(
+            plain_text(source)
+        )
+        if (
+            layout_label != KEYWORD_LIST_LABEL
+            and not name_only_heading
+            and (
+                source_was_echoed(source, translated)
+                or _section_heading_span_echoed(source, translated)
+                or (layout_label == "title" and _paper_title_echoed(source, translated))
+            )
         ):
             raise ServiceError(
                 "MODEL_LANGUAGE_MISMATCH",

@@ -347,9 +347,11 @@ def test_a_paragraph_that_is_only_code_remains_protected():
     assert is_code_fragment("score(x)")
     assert is_code_fragment("import numpy as np")
     assert is_code_fragment("for (let i = 0; i < n; i++) { score(x[i]); }")
+    # Natural-language pseudocode control lines are instruction
+    # prose, not code; they translate in their line band.
     for control in ("end if", "end for", "end while"):
-        assert is_code_fragment(control)
-        assert _retention_evidence(control) == "code"
+        assert not is_code_fragment(control)
+        assert classify_row(control, "plain text").should_translate
 
 
 def test_code_listing_rows_with_engine_placeholders_are_code():
@@ -427,18 +429,19 @@ def test_wrapped_author_list_fragment_is_retained():
     surname_initial = "Schulman, J., Wolski, F., Dhariwal, P., Radford, A., and"
     assert _retention_evidence(surname_initial, "plain text") == "author_fragment"
     assert _preserve_source_content(surname_initial, "plain text")
-    # A pseudocode control line extracted on its own (SAC Algorithm 1).
-    assert is_code_fragment("for each iteration do")
-    assert _retention_evidence("for each iteration do", "fallback_line") == "code"
+    # A pseudocode control line extracted on its own (SAC Algorithm 1)
+    # is instruction prose and translates.
+    assert not is_code_fragment("for each iteration do")
+    assert classify_row("for each iteration do", "fallback_line").should_translate
 
 
 def test_pseudocode_block_is_retained_not_reflowed():
-    # A whole algorithm body arrives as one glued paragraph row; its
-    # line boundaries are style markers only, so translating it
-    # reflows every line together (Adam real111). It is retained by
-    # the same policy the final-PDF check assumes for pseudocode,
-    # while the caption and prose about the algorithm still
-    # translate.
+    # A whole algorithm body that reaches classification as one
+    # glued paragraph row (the layout split could not run) would
+    # reflow every line together if sent (Adam real111), so it is
+    # retained and reported for review -- the same verdict the
+    # final-PDF check derives -- while the caption, prose about the
+    # algorithm, and the split per-line rows still translate.
     adam = (
         "Require: α: Stepsize Require: β1, β2: Exponential decay rates "
         "Require: f(θ): Stochastic objective function "
@@ -466,6 +469,64 @@ def test_pseudocode_block_is_retained_not_reflowed():
         assert _retention_evidence(prose) != "code"
         assert not _preserve_source_content(prose)
         assert _should_translate(prose)
+
+
+def test_algorithm_lines_translate_instructions_and_annotations():
+    # Once the layout model splits an algorithm box into line bands,
+    # each row is judged on its own content: instruction lines and
+    # parenthetical annotations are prose, expressions stay verbatim,
+    # and a bare assignment has nothing to translate.
+    for source in (
+        "Require: α: Stepsize",
+        "Require: β1, β2 ∈[0, 1): Exponential decay rates for the moment estimates",
+        "Input: Network N with trainable parameters",
+        "while θt not converged do",
+        "for each iteration do",
+        "end while",
+        "m0 ←0 (Initialize 1st moment vector)",
+        "gt ←∇θft(θt−1) (Get gradients w.r.t. stochastic objective at timestep t)",
+        "return θt (Resulting parameters)",
+    ):
+        classification = classify_row(source, "plain text")
+        assert not classification.preserve, source
+        assert classification.should_translate, source
+    for source in ("t ←t + 1", "return losses, rewards", "while x < 10:"):
+        classification = classify_row(source, "plain text")
+        assert classification.preserve, source
+        assert not classification.should_translate, source
+    # A citation parenthetical is not an annotation to isolate.
+    assert classify_row("x = compute(y) (Smith et al., 2020)").evidence == "code"
+
+
+def test_small_caps_headings_translate_by_word_shape_not_vocabulary():
+    # Small-caps headings extract as capitals whatever their words;
+    # long ordinary words and possessives are styled prose, while a
+    # short capital name after a section number reaches the model
+    # with no Han demanded of a faithful unchanged rendering.
+    for source in (
+        "2.1 ADAM’S UPDATE RULE",
+        "ADAM’S UPDATE RULE",
+        "7 EXTENSIONS",
+        "EXTENSIONS",
+        "9 ACKNOWLEDGMENTS",
+        "ACKNOWLEDGMENTS",
+    ):
+        assert is_uppercase_heading(source), source
+        classification = classify_row(source, "title")
+        assert not classification.preserve, source
+        assert classification.should_translate, source
+        protected, markers = protect(source, "0123456789abcdef")
+        assert not any(value.isalpha() and value.isupper() for value in markers.values()), source
+    assert is_uppercase_heading("7.1 ADAMAX")
+    assert classify_row("7.1 ADAMAX", "title").should_translate
+    validate_paragraph("7.1 ADAMAX", "7.1 AdaMax", layout_label="title", required=True)
+    # Bare acronym lists and single short names stay protected.
+    for source in ("CNN RNN LSTM GRU", "BERT", "ADAMAX", "CLIP BLIP"):
+        assert not is_uppercase_heading(source), source
+        assert classify_row(source, "plain text").preserve, source
+    with pytest.raises(ServiceError):
+        validate_paragraph("7 EXTENSIONS", "7 EXTENSIONS", layout_label="title", required=True)
+    validate_paragraph("7 EXTENSIONS", "7 扩展", layout_label="title", required=True)
 
 
 @pytest.mark.parametrize(

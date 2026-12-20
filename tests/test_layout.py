@@ -842,7 +842,7 @@ def test_enumerated_rows_split_into_per_item_bands():
         (111.8, 131.1, 233.5, 140.1, "4: update the parameters"),
         (127.7, 141.1, 200.0, 150.0, "with the gradient"),
     ]
-    bands = TextBoxLayoutModel._enumerated_row_bands([111.3, 100.6, 234.0, 150.5], lines)
+    bands = TextBoxLayoutModel._line_structured_row_bands([111.3, 100.6, 234.0, 150.5], lines)
     assert bands is not None and len(bands) == 4
     assert bands[0][1] == 100.6 and bands[-1][3] == 150.5
     assert all(band[0] == 111.3 and band[2] == 234.0 for band in bands)
@@ -851,7 +851,7 @@ def test_enumerated_rows_split_into_per_item_bands():
     assert bands[-1][1] < 141.1
 
 
-def test_enumerated_row_bands_reject_weak_evidence():
+def test_line_structured_row_bands_reject_weak_evidence():
     bounds = [100.0, 100.0, 400.0, 160.0]
 
     def row(y, text, left=100.0):
@@ -860,21 +860,63 @@ def test_enumerated_row_bands_reject_weak_evidence():
     # Ordinary prose lines never split, even with numbers inside.
     prose = [row(100, "The rate is 1:2 in 3 cases"), row(112, "and 4:5 in others"),
              row(124, "as shown earlier."), row(136, "More prose follows here.")]
-    assert TextBoxLayoutModel._enumerated_row_bands(bounds, prose) is None
+    assert TextBoxLayoutModel._line_structured_row_bands(bounds, prose) is None
     # Non-consecutive markers are not a row structure.
     skipped = [row(100, "1: first"), row(112, "2: second"), row(124, "4: fourth")]
-    assert TextBoxLayoutModel._enumerated_row_bands(bounds, skipped) is None
+    assert TextBoxLayoutModel._line_structured_row_bands(bounds, skipped) is None
     # Fewer than three items stay merged.
     pair = [row(100, "1: first"), row(112, "2: second")]
-    assert TextBoxLayoutModel._enumerated_row_bands(bounds, pair) is None
+    assert TextBoxLayoutModel._line_structured_row_bands(bounds, pair) is None
     # Ragged left edges (nested or accidental numbering) stay merged.
     ragged = [row(100, "1: first"), row(112, "2: second", left=130.0),
               row(124, "3: third")]
-    assert TextBoxLayoutModel._enumerated_row_bands(bounds, ragged) is None
+    assert TextBoxLayoutModel._line_structured_row_bands(bounds, ragged) is None
     # Prose before the first marker means the box is not purely the list.
     led = [row(100, "The steps are as follows."), row(112, "1: first"),
            row(124, "2: second"), row(136, "3: third")]
-    assert TextBoxLayoutModel._enumerated_row_bands(bounds, led) is None
+    assert TextBoxLayoutModel._line_structured_row_bands(bounds, led) is None
+
+
+def test_algorithm_body_splits_into_per_line_bands():
+    # An unnumbered algorithm body in one plain-text box: Require
+    # labels and control lines anchor the pseudocode reading, ragged
+    # right edges distinguish it from justified prose, and each
+    # visual row becomes its own band so instructions and
+    # annotations translate in place instead of the whole body
+    # being retained as one glued paragraph.
+    texts = [
+        "Require: α: Stepsize",
+        "Require: β1, β2: Exponential decay rates for the moment estimates",
+        "m0 ← 0 (Initialize moment vector)",
+        "while θt not converged do",
+        "gt ← gradient (Get gradients)",
+        "end while",
+        "return θt (Resulting parameters)",
+    ]
+    lines = [
+        (110.0, 100.0 + index * 11.0, 110.0 + len(text) * 4.0, 109.0 + index * 11.0, text)
+        for index, text in enumerate(texts)
+    ]
+    bands = TextBoxLayoutModel._line_structured_row_bands([108.0, 98.0, 420.0, 180.0], lines)
+    assert bands is not None and len(bands) == len(texts)
+    assert bands[0][1] == 98.0 and bands[-1][3] == 180.0
+    assert all(upper[3] == lower[1] for upper, lower in zip(bands, bands[1:], strict=False))
+    # Justified prose that merely mentions the same anchors is not
+    # line-structured and stays one paragraph.
+    prose_texts = [
+        "We require: the stepsize decays while training proceeds and we",
+        "return the final parameters when the loss has converged fully",
+        "while noting that end while markers appear in the listing and",
+        "the input: a minibatch. The output: probabilities for scoring.",
+    ]
+    prose = [
+        (110.0, 100.0 + index * 11.0, 418.0, 109.0 + index * 11.0, text)
+        for index, text in enumerate(prose_texts)
+    ]
+    assert (
+        TextBoxLayoutModel._line_structured_row_bands([108.0, 98.0, 420.0, 150.0], prose)
+        is None
+    )
 
 
 def test_layout_model_splits_enumerated_text_box_on_real_page():

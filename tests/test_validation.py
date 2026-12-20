@@ -1168,6 +1168,28 @@ def test_translating_inline_comment_preserves_pseudocode_expression():
     assert error.value.code == "PROTECTED_CONTENT_MISMATCH"
 
 
+def test_parenthetical_annotation_is_translated_without_changing_expression():
+    # The assignment is notation and stays verbatim; the trailing
+    # parenthetical is prose and must translate -- the same
+    # ownership the // comment shape already had.
+    source = "m0 ←0 (Initialize 1st moment vector)"
+    classification = classify_row(source, "plain text")
+    assert classification.evidence == "short_fragment"
+    assert classification.should_translate
+    validate_paragraph(
+        source, "m0 ←0 (初始化第 1 阶矩向量)", layout_label="plain text", required=True
+    )
+    with pytest.raises(ServiceError):
+        validate_paragraph(source, source, layout_label="plain text", required=True)
+    with pytest.raises(ServiceError):
+        validate_paragraph(
+            source,
+            "m0 ←1 (初始化第 1 阶矩向量)",
+            layout_label="plain text",
+            required=True,
+        )
+
+
 def test_residual_checker_sees_prose_next_to_protected_numeric_text():
     assert _untranslated_english_fragments(
         "The corresponding 2D representations are fused.",

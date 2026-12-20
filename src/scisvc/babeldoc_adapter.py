@@ -18,13 +18,16 @@ from scisvc.content_classification import (
     KEYWORD_LIST_LABEL,
     TITLE_LABELS,
     BibliographyProvenance,
-    _has_residual_english_comment,
+    _has_inline_annotation,
+    _is_pseudocode_block,
+    _is_pseudocode_instruction_line,
     bibliography_line_regions,
     bibliography_region,
     bibliography_row_key,
     bibliography_spans,
     classify_row,
     has_readable_prose,
+    inline_annotation_parts,
     is_author_line,
     keyword_row_key,
     layout_label,
@@ -1517,44 +1520,35 @@ class BoundedOpenAITranslator(OpenAITranslator):
             first_letter.islower() or "," in plain or ";" in plain
         )
 
-    @staticmethod
-    def _inline_residual_comment_parts(source: str):
-        code, delimiter, suffix = source.rpartition("//")
-        if not delimiter:
-            raise ServiceError(
-                "MODEL_OUTPUT_INVALID", "The inline pseudocode comment could not be isolated.", 422
-            )
-        leading_space = suffix[: len(suffix) - len(suffix.lstrip())]
-        trailing_space = suffix[len(suffix.rstrip()) :]
-        comment = suffix.strip()
-        if not comment:
-            raise ServiceError("MODEL_OUTPUT_INCOMPLETE", "The inline comment was empty.", 422)
-        return code, delimiter, leading_space, comment, trailing_space
-
-    def _assemble_inline_residual_comment(
-        self, source: str, translated_comment: str, label: str
+    def _assemble_inline_annotation(
+        self, source: str, translated_annotation: str, label: str
     ) -> str:
-        code, delimiter, leading_space, comment, trailing_space = (
-            self._inline_residual_comment_parts(source)
-        )
-        translated_comment = translated_comment.strip()
-        validate_paragraph(comment, translated_comment, layout_label=label, required=True)
-
-        translated = code + delimiter + leading_space + translated_comment + trailing_space
+        parts = inline_annotation_parts(source)
+        if parts is None:
+            raise ServiceError(
+                "MODEL_OUTPUT_INVALID", "The inline annotation could not be isolated.", 422
+            )
+        prefix, opening, annotation, closing = parts
+        translated_annotation = translated_annotation.strip()
+        validate_paragraph(annotation, translated_annotation, layout_label=label, required=True)
+        translated = prefix + opening + translated_annotation + closing
         validate_paragraph(source, translated, layout_label=label, required=True)
         return _restore_source_surface(
             source, space_rich_boundaries(translated), self.document_text
         )
 
-    def _translate_inline_residual_comment(self, source: str, label: str) -> str:
-        _code, _delimiter, _leading_space, comment, _trailing_space = (
-            self._inline_residual_comment_parts(source)
-        )
+    def _translate_inline_annotation(self, source: str, label: str) -> str:
+        parts = inline_annotation_parts(source)
+        if parts is None:
+            raise ServiceError(
+                "MODEL_OUTPUT_INVALID", "The inline annotation could not be isolated.", 422
+            )
+        annotation = parts[2]
 
-        protected, markers = self._protect_engine_input(comment)
+        protected, markers = self._protect_engine_input(annotation)
         candidate = self._completion_with_empty_retry(self.prompt(protected))
-        translated_comment, _candidate = self._restore_model_text(candidate, protected, markers)
-        return self._assemble_inline_residual_comment(source, translated_comment, label)
+        translated_annotation, _candidate = self._restore_model_text(candidate, protected, markers)
+        return self._assemble_inline_annotation(source, translated_annotation, label)
 
     def do_translate(self, text, rate_limit_params=None):
         if text is None:
@@ -1586,8 +1580,8 @@ class BoundedOpenAITranslator(OpenAITranslator):
         cached = self._cached_row_translation(text, label)
         if cached is not None:
             return cached
-        if _has_residual_english_comment(text):
-            translated = self._translate_inline_residual_comment(text, label)
+        if _has_inline_annotation(text):
+            translated = self._translate_inline_annotation(text, label)
             self._remember_row_translation(text, label, translated)
             return translated
         protected, markers = self._protect_engine_input(text)
@@ -2406,7 +2400,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
             # translation of its representative.
             duplicate_of: dict[int, int] = {}
             representative_by_key: dict[tuple[str, str], int] = {}
-            inline_comment_row_ids: set[int] = set()
+            inline_annotation_row_ids: set[int] = set()
             title_row_ids = {
                 row_id for context in title_contexts for row_id in context["ids_in_reading_order"]
             }
@@ -2570,13 +2564,11 @@ class BoundedOpenAITranslator(OpenAITranslator):
                     duplicate_of[row_id] = representative_by_key[key]
                     continue
                 representative_by_key[key] = row_id
-                if _has_residual_english_comment(source):
-                    inline_comment_row_ids.add(row_id)
-                    _code, _delimiter, _leading_space, comment, _trailing_space = (
-                        self._inline_residual_comment_parts(source)
-                    )
+                if _has_inline_annotation(source):
+                    inline_annotation_row_ids.add(row_id)
+                    annotation = inline_annotation_parts(source)[2]
                     row = dict(source_row)
-                    row["input"], marker_maps[row_id] = self._protect_engine_input(comment)
+                    row["input"], marker_maps[row_id] = self._protect_engine_input(annotation)
                     protected_inputs[row_id] = row["input"]
                     model_rows.append(row)
                     continue
@@ -2666,17 +2658,14 @@ class BoundedOpenAITranslator(OpenAITranslator):
                     source = source_row["input"]
                     label = layout_label(source_row)
                     try:
-                        if row_id in inline_comment_row_ids:
-                            _code, _delimiter, _leading_space, comment, _trailing_space = (
-                                self._inline_residual_comment_parts(source)
-                            )
-                            translated_comment, _candidate = self._restore_model_text(
+                        if row_id in inline_annotation_row_ids:
+                            translated_annotation, _candidate = self._restore_model_text(
                                 model_row["output"],
                                 protected_inputs[row_id],
                                 marker_maps[row_id],
                             )
-                            translated = self._assemble_inline_residual_comment(
-                                source, translated_comment, label
+                            translated = self._assemble_inline_annotation(
+                                source, translated_annotation, label
                             )
                         else:
                             translated = self._restore_and_validate_paragraph(
@@ -2838,23 +2827,31 @@ class TextBoxLayoutModel:
     _ENUMERATED_ROW = re.compile(r"^\(?(\d{1,3})\s*[.):](?:\s|$)")
 
     @classmethod
-    def _enumerated_row_bands(cls, bounds, lines):
-        """Split a text box holding enumerated rows into per-item bands.
+    def _line_structured_row_bands(cls, bounds, lines):
+        """Split a line-structured text box into per-row bands.
 
-        Pseudocode steps, numbered list items, and similar line-structured
-        content reach the detector as one plain-text box; BabelDOC then
-        builds a single prose paragraph, reflows the translation across
-        the whole box, and glyphs that stayed outside the paragraph
-        (displayed formula fragments between steps) keep their source
-        geometry, so the two geometries overprint. The row structure is
-        recoverable from source line geometry: at least three visual rows
-        whose left edges align and whose leading enumeration markers form
-        a consecutive sequence. Bands tile the original box exactly --
-        each item keeps its own row height and no new area is claimed --
-        so BabelDOC builds one paragraph per item in place. Continuation
-        rows stay with the item above them. Anything weaker (fewer rows,
-        non-consecutive markers, ragged left edges, prose before the
-        first marker) leaves the box untouched.
+        Enumerated rows (pseudocode steps, numbered items) and
+        unnumbered algorithm bodies reach the detector as one
+        plain-text box; BabelDOC then builds a single prose
+        paragraph, reflows the translation across the whole box, and
+        glyphs that stayed outside the paragraph keep their source
+        geometry, so the two geometries overprint -- and a glued
+        algorithm body can only be retained whole, annotations and
+        instructions included. The row structure is recoverable from
+        source line geometry. Bands tile the original box exactly --
+        each row keeps its own height and no new area is claimed --
+        so BabelDOC builds one paragraph per row in place, and
+        classification then decides each row on its own content:
+        instructions and annotations translate, expressions stay.
+
+        Two shapes qualify. Enumerated rows: at least three visual
+        rows whose left edges align and whose leading markers form a
+        consecutive sequence; continuation rows stay with the item
+        above them. An algorithm body: the same pseudocode anchors
+        classification uses (Require/Input/Output labels, control
+        lines) across at least four visual rows whose right edges
+        are ragged like typeset code, not justified like prose.
+        Anything weaker leaves the box untouched.
         """
         x0, y0, x1, y1 = (float(value) for value in bounds)
         inside = [
@@ -2866,55 +2863,97 @@ class TextBoxLayoutModel:
         ]
         if len(inside) < 3:
             return None
-        # Group source lines into visual rows: a step number and its
-        # formula sit on separate extraction lines at the same height.
+        # Group source lines into visual rows by baseline: a step
+        # number and its formula sit on separate extraction lines at
+        # the same baseline, while adjacent rows' bounding boxes
+        # overlap (tall formula glyphs) and must not merge.
+        def baseline(line):
+            return float(line[5]) if len(line) > 5 else (line[1] + line[3]) / 2
+
         rows: list[dict] = []
-        for line in sorted(inside, key=lambda item: ((item[1] + item[3]) / 2, item[0])):
+        for line in sorted(inside, key=lambda item: (baseline(item), item[0])):
             placed = False
             for row in rows:
-                overlap = min(row["bottom"], line[3]) - max(row["top"], line[1])
-                smaller = min(row["bottom"] - row["top"], line[3] - line[1])
-                if smaller > 0 and overlap / smaller >= 0.5:
+                if abs(row["baseline"] - baseline(line)) <= 3.0:
                     row["lines"].append(line)
                     row["top"] = min(row["top"], line[1])
                     row["bottom"] = max(row["bottom"], line[3])
                     placed = True
                     break
             if not placed:
-                rows.append({"lines": [line], "top": line[1], "bottom": line[3]})
-        rows.sort(key=lambda row: row["top"])
+                rows.append(
+                    {
+                        "lines": [line],
+                        "top": line[1],
+                        "bottom": line[3],
+                        "baseline": baseline(line),
+                    }
+                )
+        rows.sort(key=lambda row: row["baseline"])
         markers = []
         for index, row in enumerate(rows):
             ordered = sorted(row["lines"], key=lambda item: item[0])
-            text = " ".join(item[4].strip() for item in ordered)
-            match = cls._ENUMERATED_ROW.match(text)
+            row["text"] = " ".join(item[4].strip() for item in ordered)
+            match = cls._ENUMERATED_ROW.match(row["text"])
             row["left"] = min(item[0] for item in ordered)
+            row["right"] = max(item[2] for item in ordered)
             row["marker"] = int(match.group(1)) if match else None
             if match:
                 markers.append(index)
-        if len(markers) < 3 or markers[0] != 0:
+
+        def bands_for(groups):
+            # Boundaries sit midway between neighbouring baselines:
+            # bounding-box edges of tall formula rows cross into the
+            # rows below and would hand their glyphs to the wrong band.
+            bands = []
+            for position, group in enumerate(groups):
+                top = (
+                    y0
+                    if position == 0
+                    else (groups[position - 1][-1]["baseline"] + group[0]["baseline"]) / 2
+                )
+                bottom = (
+                    y1
+                    if position + 1 == len(groups)
+                    else (group[-1]["baseline"] + groups[position + 1][0]["baseline"]) / 2
+                )
+                if bottom - top < 4.0:
+                    return None
+                bands.append((x0, top, x1, bottom))
+            return bands
+
+        if len(markers) >= 3 and markers[0] == 0:
+            numbers = [rows[index]["marker"] for index in markers]
+            lefts = [rows[index]["left"] for index in markers]
+            if all(
+                later == earlier + 1
+                for earlier, later in zip(numbers, numbers[1:], strict=False)
+            ) and max(lefts) - min(lefts) <= 3.0:
+                groups = [
+                    rows[
+                        index : markers[position + 1]
+                        if position + 1 < len(markers)
+                        else len(rows)
+                    ]
+                    for position, index in enumerate(markers)
+                ]
+                return bands_for(groups)
+        if len(rows) < 4:
             return None
-        numbers = [rows[index]["marker"] for index in markers]
-        if any(later != earlier + 1 for earlier, later in zip(numbers, numbers[1:], strict=False)):
+        joined = "\n".join(row["text"] for row in rows)
+        instructions = sum(
+            _is_pseudocode_instruction_line(row["text"]) for row in rows
+        )
+        ragged = sum(
+            row["right"] < x0 + 0.92 * (x1 - x0) for row in rows
+        )
+        if (
+            instructions < 2
+            or not _is_pseudocode_block(joined)
+            or ragged * 5 < len(rows) * 2
+        ):
             return None
-        lefts = [rows[index]["left"] for index in markers]
-        if max(lefts) - min(lefts) > 3.0:
-            return None
-        bands = []
-        previous_bottom = y0
-        for position, index in enumerate(markers):
-            following = markers[position + 1] if position + 1 < len(markers) else len(rows)
-            group_bottom = max(row["bottom"] for row in rows[index:following])
-            top = y0 if position == 0 else (previous_bottom + rows[index]["top"]) / 2
-            if position + 1 < len(markers):
-                bottom = (group_bottom + rows[markers[position + 1]]["top"]) / 2
-            else:
-                bottom = y1
-            if bottom - top < 4.0:
-                return None
-            bands.append((x0, top, x1, bottom))
-            previous_bottom = group_bottom
-        return bands
+        return bands_for([[row] for row in rows])
 
     @staticmethod
     def _merged_source_regions(detector_bounds, regions):
@@ -3272,11 +3311,12 @@ class TextBoxLayoutModel:
                     for box in result.boxes
                     for replacement in box_replacements.get(id(box), [box])
                 ]
-            # Enumerated rows (pseudocode steps, numbered items) merged
-            # into one plain-text box lose their line structure and the
-            # reflowed translation overprints retained formula glyphs.
-            # Split such boxes into per-item bands; the block-text
-            # prefilter keeps line geometry off pages without them.
+            # Line-structured rows (enumerated steps, algorithm
+            # bodies) merged into one plain-text box lose their line
+            # structure and the reflowed translation overprints
+            # retained formula glyphs. Split such boxes into per-row
+            # bands; the block-text prefilter keeps line geometry off
+            # pages without them.
             if source_page is not None and any(
                 result.names.get(int(box.cls), "") == "plain text" for box in result.boxes
             ):
@@ -3285,8 +3325,21 @@ class TextBoxLayoutModel:
                     for block in source_blocks
                     for line in str(block[4]).splitlines()
                     if self._ENUMERATED_ROW.match(line.strip())
+                    or _is_pseudocode_instruction_line(line.strip())
                 )
                 if marker_lines >= 3:
+                    # Baseline = origin of the largest spans; line
+                    # bounding boxes overlap adjacent rows (formula
+                    # glyphs, ascenders), baselines do not.
+                    def line_baseline(line):
+                        largest = max(span["size"] for span in line["spans"])
+                        origins = [
+                            float(span["origin"][1])
+                            for span in line["spans"]
+                            if span["size"] >= largest - 0.5
+                        ]
+                        return sorted(origins)[len(origins) // 2]
+
                     source_lines = [
                         (
                             float(line["bbox"][0]),
@@ -3294,16 +3347,18 @@ class TextBoxLayoutModel:
                             float(line["bbox"][2]),
                             float(line["bbox"][3]),
                             "".join(span["text"] for span in line["spans"]),
+                            line_baseline(line),
                         )
                         for block in source_page.get_text("dict")["blocks"]
                         if block.get("type") == 0
                         for line in block["lines"]
+                        if line["spans"]
                     ]
                     split_boxes = []
                     for box in result.boxes:
                         bands = None
                         if result.names.get(int(box.cls), "") == "plain text":
-                            bands = self._enumerated_row_bands(box.xyxy[:4], source_lines)
+                            bands = self._line_structured_row_bands(box.xyxy[:4], source_lines)
                         if not bands:
                             split_boxes.append(box)
                             continue

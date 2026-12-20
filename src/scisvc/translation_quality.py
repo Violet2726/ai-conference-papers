@@ -1070,21 +1070,19 @@ def required_han_count(source: str, *, field: str = "paragraph", layout_label: s
     if heading in COMMON_HEADINGS:
         return 1
     words = re.findall(r"[A-Za-z]+", plain)
-    # Capital-typeset prose ("AN IMAGE IS WORTH ...", "ABSTRACT") is
-    # all-uppercase too, but its styled ranges contain long ordinary
-    # words; a table header's ranges are short acronyms only.
+    # Capital-typeset prose ("AN IMAGE IS WORTH ...", "ABSTRACT",
+    # "EXTENSIONS") is all-uppercase too, but its styled ranges hold
+    # ordinary words; a table header's ranges are short acronyms
+    # only. A numbered heading whose words are a name ("7.1 ADAMAX")
+    # is heading-shaped without styled evidence: it reaches the
+    # model, but no Han is demanded of a faithful unchanged name.
     styled_prose = any(
-        len(word) >= 5
+        len(word) >= 4
         for start, end in uppercase_styled_ranges(plain)
         for word in re.findall(r"[A-Za-z]+", plain[start:end])
     )
     uppercase_prose = is_uppercase_heading(source)
-    if (
-        words
-        and all(_is_identifier_word(word) for word in words)
-        and not styled_prose
-        and not uppercase_prose
-    ):
+    if words and all(_is_identifier_word(word) for word in words) and not styled_prose:
         # Identifier-only rows ("4.2 SQuAD v1.1", a table header such as
         # "#H #A LM (ppl) MNLI-m MRPC SST-2") have no prose to render
         # into Han characters; demanding any makes a faithful unchanged
