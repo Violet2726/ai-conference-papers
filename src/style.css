@@ -996,6 +996,41 @@ summary::-webkit-details-marker { display: none; }
   .topbar-inner { padding-inline: max(var(--s2), env(safe-area-inset-left), env(safe-area-inset-right)); }
   .top-tools .icon-btn { width: 2rem; min-width: 2rem; }
 }
+/* Dialogs at extreme effective width (a 320px window at 200% default
+   font size is 10rem; 320px at 100% is 20rem): every rem-sized part of
+   the dialog chrome doubles with the font while the viewport does not,
+   so the 2rem viewport margin, s4 padding and 2.5rem close button left
+   a 190px content column in a 320px window — titles wrapped two
+   characters per line and the help list's description column collapsed
+   to zero width. The dialog becomes a near-full-width sheet (the reader
+   and filter already are), chrome padding and the close button tighten
+   to the top-bar's extreme-width size, and the two-column arrangements
+   that assume a wider column (key/description list, venue/year fields)
+   stack instead of squeezing. Button rows share the row evenly rather
+   than wrapping at intrinsic widths. */
+@media (max-width: 20rem) {
+  .dialog:not(.reader, .filter-dialog) { width: calc(100% - 1rem); max-height: calc(var(--viewport-height) - 1rem); }
+  .dialog-content, .dialog-bar, .dialog-actions { padding-inline: var(--s3); }
+  .dialog-bar { min-height: 0; }
+  .dialog-bar h2, .dialog-bar > div { min-width: 0; }
+  .dialog-bar .icon-btn { width: 2rem; min-width: 2rem; min-height: 2rem; }
+  .dialog .btn { padding-inline: var(--s3); }
+  .dialog-actions .btn, .dialog .row .btn { flex: 1 1 auto; }
+  .kv { grid-template-columns: minmax(0, 1fr); gap: var(--s1); }
+  .kv dd { margin-bottom: var(--s3); }
+  .kv dd:last-child { margin-bottom: 0; }
+  .range-fields { grid-template-columns: minmax(0, 1fr); }
+  .segmented { display: flex; }
+  .segmented label { flex: 1 1 auto; justify-content: center; }
+  .compare-controls, #compare-same-note, .compare-shared { margin-inline: var(--s3); }
+  .compare-mobile { padding-inline: var(--s3); }
+  .compare-mobile-remove { flex-basis: auto; }
+  /* The reader bar's two control rows wrapped into a 289px tower; the
+     context label yields (as in focus mode) and the controls stay on
+     one row. */
+  .reader-bar, .reader-bar .row { flex-wrap: nowrap; }
+  #reader-context { display: none; }
+}
 @media (pointer: coarse) {
   /* The pager buttons grow to the touch target here, so the reserved row
      grows with them; without this the reserve would be 4px short. */
