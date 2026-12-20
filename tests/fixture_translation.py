@@ -649,6 +649,13 @@ def check_translation_connect_form(browser, url):
     page.locator("#services-token").fill("")
     page.locator("#services-url").press("Enter")
     expect(page.locator("#services-status")).to_contain_text("请输入 Services 客户端令牌")
+    # A malformed address reaches the app's own validation and reports in
+    # the status line; native type=url validation must not preempt the
+    # submit and leave the previous status standing.
+    page.locator("#services-token").fill("fixture-token")
+    page.locator("#services-url").fill("localhost:8000")
+    page.locator("#services-connect").click()
+    expect(page.locator("#services-status")).to_contain_text("请输入有效的 Services 地址")
     assert not page_errors, page_errors
     context.close()
     print("PASS translation connect form: Enter connects, token focused first")

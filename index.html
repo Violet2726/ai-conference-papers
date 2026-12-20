@@ -268,7 +268,10 @@ try {
       <details id="services-connection-details" class="translation-advanced" open>
         <summary id="services-connection-summary">连接自部署服务</summary>
         <p class="muted">首次使用：在自己的电脑或可信实验室部署 Services，再填写服务地址与客户端令牌；连接后配置模型和 API Key。<a href="https://github.com/Violet2726/ai-conference-papers/blob/services/README.md" target="_blank" rel="noopener noreferrer">部署步骤</a></p>
-        <form id="services-connect-form">
+        <!-- novalidate: serviceOrigin owns address validation and reports in
+             Chinese in the status line; native type=url validation would
+             preempt submit and leave a stale status behind. -->
+        <form id="services-connect-form" novalidate>
           <div class="translation-grid">
             <label class="stack-field">服务地址<input id="services-url" type="url" value="http://localhost:8000" autocomplete="url" spellcheck="false"></label>
             <label class="stack-field">服务令牌<input id="services-token" type="password" autocomplete="off" spellcheck="false"></label>

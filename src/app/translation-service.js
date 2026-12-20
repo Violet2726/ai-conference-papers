@@ -18,6 +18,11 @@ export function serviceOrigin(value) {
   let url;
   try { url = new URL(value.trim()); }
   catch { throw new Error("请输入有效的 Services 地址。"); }
+  // "localhost:8000" parses with scheme "localhost:"; without this check
+  // it fell through to the credentials/path message below.
+  if (!["http:", "https:"].includes(url.protocol)) {
+    throw new Error("请输入有效的 Services 地址。");
+  }
   if (url.username || url.password || url.search || url.hash || !["", "/"].includes(url.pathname)) {
     throw new Error("Services 地址只能填写站点根地址，不能在 URL 中放凭据或路径。");
   }
