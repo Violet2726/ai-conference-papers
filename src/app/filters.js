@@ -12,7 +12,7 @@ export const filterKeys = Object.freeze(Object.keys(filters));
 export const multiFilterKeys = Object.freeze(["presentation", "track", "topic"]);
 export const emptyFilterValue = (key) => multiFilterKeys.includes(key) ? [] : "";
 
-export function createFilters({ state, catalog, queryField, getView, getSearch, corpus, updateCatalogView }) {
+export function createFilters({ state, catalog, queryField, getView, getSearch, corpus, updateCatalogView, getPreview, setPreview }) {
 document.querySelector("#filters-slot").append($("#filters-template").content.cloneNode(true));
 const facetSection = $("#filters");
 const facetSets = Object.fromEntries(filterKeys.filter((key) => key !== "author").map((key) => [key, new Map()]));
@@ -24,6 +24,14 @@ for (const key of Object.keys(facetSets)) {
   $("#facet-groups").append(details);
 }
 let staged = null, sidebarCollapsed = false, drawerVersion = 0, drawerTimer;
+// Desktop author typing previews like the main query (250ms debounce,
+// first change pushes one history entry, later keystrokes replace it,
+// commit on change/Enter ends the session) instead of waiting for blur
+// while the drawer already counts live. pendingAuthor is the typed value
+// not yet applied; pendingAuthorBase is the applied value it diverged
+// from, so an external author change (author link, traversal) can win
+// over it while an unrelated control sync cannot wipe the typing.
+let authorTimer, pendingAuthor = null, pendingAuthorBase = "";
 let searchFacets = null, drawerFacets = null;
 const emptyFilters = () => Object.fromEntries([...filterKeys.map((key) => [key, emptyFilterValue(key)]), ["unread", false], ["noted", false]]);
 // Copy multi values so drawer staging cannot reach the applied search.
@@ -149,9 +157,18 @@ function toggleRail() {
   updateFiltersVisibility();
 }
 $("#rail-toggle").onclick = toggleRail;
+function cancelPendingAuthor() {
+  clearTimeout(authorTimer);
+  pendingAuthor = null;
+}
 function syncFilterControls() {
   const current = effectiveFilters();
-  if (document.activeElement !== $("#f-author")) $("#f-author").value = current.author;
+  // An author value set from outside the field (author link, history
+  // traversal) supersedes typed-but-unapplied text; a sync that merely
+  // re-asserts the base value must not wipe typing still in flight.
+  if (pendingAuthor !== null && !staged &&
+      current.author !== pendingAuthor && current.author !== pendingAuthorBase) cancelPendingAuthor();
+  if (document.activeElement !== $("#f-author") && pendingAuthor === null) $("#f-author").value = current.author;
   $("#f-unread").checked = current.unread;
   $("#f-noted").checked = current.noted;
   $("#f-sort").value = state.sort;
@@ -159,10 +176,33 @@ function syncFilterControls() {
   syncFacetGroups();
 }
 function updateFilter(key, value) {
+  // Another filter chosen mid-typing applies together with the typed
+  // author in one search; an explicit author change (chip removal,
+  // drawer staging) replaces the pending typed value outright.
+  if (pendingAuthor !== null && !staged) {
+    if (key === "author") cancelPendingAuthor();
+    else { state.author = pendingAuthor; cancelPendingAuthor(); }
+  }
   effectiveFilters()[key] = value;
   syncFilterControls();
   if (staged) scheduleDrawerCount();
   else getSearch().requestSearch({ url: "push" });
+}
+function applyAuthorPreview() {
+  const value = pendingAuthor;
+  pendingAuthor = null;
+  if (value === null || staged || value === state.author) return;
+  const url = getPreview() ? "replace" : "push";
+  state.author = value;
+  syncFilterControls();
+  getSearch().requestSearch({ url });
+  setPreview(true);
+}
+function scheduleAuthorPreview(value) {
+  if (pendingAuthor === null) pendingAuthorBase = state.author;
+  pendingAuthor = value;
+  clearTimeout(authorTimer);
+  authorTimer = setTimeout(applyAuthorPreview, 250);
 }
 // One toggle for facet buttons and result chips alike.
 function toggleFacetValue(key, value) {
@@ -176,20 +216,41 @@ function toggleFacetValue(key, value) {
     : [...current, value]);
 }
 function clearFilters() {
+  cancelPendingAuthor();
   Object.assign(effectiveFilters(), emptyFilters());
   $("#f-author").value = "";
   syncFilterControls();
   if (staged) scheduleDrawerCount();
   else getSearch().requestSearch({ url: "push" });
 }
-$("#f-author").addEventListener("change", (event) => updateFilter("author", event.target.value.trim()));
-$("#f-author").addEventListener("input", (event) => {
-  if (!staged || event.isComposing) return;
-  staged.author = event.target.value.trim();
-  scheduleDrawerCount();
+$("#f-author").addEventListener("change", (event) => {
+  const value = event.target.value.trim();
+  if (staged) { updateFilter("author", value); return; }
+  // Commit (blur or Enter): apply at once if the preview has not caught
+  // up, never re-search a value the preview already applied, and end
+  // the preview session so the next edit pushes its own history entry.
+  cancelPendingAuthor();
+  if (value !== state.author) {
+    const url = getPreview() ? "replace" : "push";
+    state.author = value;
+    syncFilterControls();
+    getSearch().requestSearch({ url });
+  }
+  setPreview(false);
 });
+$("#f-author").addEventListener("input", (event) => {
+  if (event.isComposing) return;
+  const value = event.target.value.trim();
+  if (staged) {
+    staged.author = value;
+    scheduleDrawerCount();
+  } else scheduleAuthorPreview(value);
+});
+$("#f-author").addEventListener("compositionstart", () => cancelPendingAuthor());
 $("#f-author").addEventListener("compositionend", (event) => {
-  if (staged) updateFilter("author", event.target.value.trim());
+  const value = event.target.value.trim();
+  if (staged) updateFilter("author", value);
+  else scheduleAuthorPreview(value);
 });
 $("#f-unread").onchange = (event) => updateFilter("unread", event.target.checked);
 $("#f-noted").onchange = (event) => updateFilter("noted", event.target.checked);
@@ -221,7 +282,11 @@ $("#filter-btn").onclick = (event) => {
     toggleRail();
     return;
   }
+  cancelPendingAuthor();
   staged = takeFilters();
+  // Typed-but-unapplied author text is what the drawer shows, so the
+  // staged count and the apply action must both speak for it.
+  staged.author = $("#f-author").value.trim();
   syncFilterControls();
   openDialog($("#filter-dialog"), event.currentTarget);
   updateFiltersVisibility();
@@ -282,6 +347,7 @@ if (window.visualViewport) {
     updateFilter,
     toggleFacetValue,
     clearFilters,
+    clearPendingAuthor: cancelPendingAuthor,
     placeFilters,
     scheduleDrawerCount,
     placePerPageControl,

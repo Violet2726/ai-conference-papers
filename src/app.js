@@ -181,6 +181,8 @@ filtersUI = createFilters({
   getSearch: () => search,
   corpus,
   updateCatalogView: () => catalogView?.updateScope(),
+  getPreview: () => previewEntry,
+  setPreview: (value) => { previewEntry = value; },
 });
 catalogView = createCatalogView({
   catalog,
@@ -301,11 +303,13 @@ for (const link of $$("[data-view]")) link.addEventListener("click", (event) => 
   if (!plainClick(event)) return;
   event.preventDefault();
   search.clearPendingQuery();
+  filtersUI.clearPendingAuthor();
   navigation.setView(link.dataset.view, { push: true, focus: true });
   if (navigation.view === "search") search.requestSearch({ reset: false });
 });
 let pendingReaderClose = null;
 window.addEventListener("popstate", () => {
+  filtersUI.clearPendingAuthor();
   const onPaper = location.hash.startsWith("#paper=");
   if (pendingReaderClose !== null) {
     const target = pendingReaderClose;
