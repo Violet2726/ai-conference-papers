@@ -143,10 +143,20 @@ class BibliographyProvenance:
     translation.
     """
 
-    # Alphanumeric characters (the key form): a two-line author-list
-    # fragment is ~75, and 48 contiguous letters/digits with no
-    # occurrence outside the bibliography is already unique content.
-    _SPAN_MINIMUM = 48
+    # Alphanumeric characters (the key form). The proof is
+    # uniqueness, not length for its own sake: a contiguous span
+    # occurring in the bibliography and nowhere outside it can
+    # only be that reference content, unless body extraction
+    # missed the same text entirely. That miss is real for short
+    # generic rows (a table header "Model", 5 characters, whose
+    # extracted body copy disagreed), so the floor stays well
+    # above generic-label scale; but venue and title slices of
+    # 25-44 characters ("Advances in Neural Information
+    # Processing Systems", "Efficient neural audio synthesis")
+    # are already unique content, and at 48 they reached the
+    # model and rendered half-translated inside retained entries
+    # on a real paper.
+    _SPAN_MINIMUM = 24
 
     def __init__(
         self,
@@ -175,8 +185,8 @@ class BibliographyProvenance:
     # al."): the engine splits some reference lines into a main row
     # plus such fragments, and translating a fragment on its own
     # renders Chinese characters interleaved inside the retained
-    # English entry. A fragment cannot carry the 48-character span
-    # proof, but a slice that occurs in the bibliography region and
+    # English entry. A fragment cannot carry the span proof, but
+    # a slice that occurs in the bibliography region and
     # nowhere outside it is still proven reference content -- the
     # same outside veto, at fragment scale. Three alphanumeric
     # characters is the floor: shorter slices occur everywhere and
@@ -216,9 +226,14 @@ def bibliography_row_key(text: str) -> str:
     # long reference rows of a real paper. Letters and digits are
     # what both extractions agree on; the outside-bibliography veto
     # uses the same key, so content that also appears in the body
-    # still fails open to translation.
+    # still fails open to translation. NFKC first: PyMuPDF keeps
+    # typeset ligatures as single codepoints ("ﬂow-based",
+    # "Efﬁcient") while the callback row carries the expanded
+    # letters, and without expansion neither the span proof nor
+    # the fragment proof matched those reference slices at all.
+    normalized = unicodedata.normalize("NFKC", plain_text(text))
     return "".join(
-        character for character in plain_text(text).casefold() if character.isalnum()
+        character for character in normalized.casefold() if character.isalnum()
     )
 
 

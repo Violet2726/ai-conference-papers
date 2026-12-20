@@ -1316,17 +1316,35 @@ class BoundedOpenAITranslator(OpenAITranslator):
         # fallback_line rows too short for the span proof; the
         # fragment proof (in the region, nowhere outside it) is
         # scoped to that label so ordinary short body rows keep
-        # failing open to translation. It never retains a row
-        # classification requires translated: a whole residual
-        # word ("Model") occurring only inside references in the
-        # extracted text is still a body table header elsewhere,
-        # and retaining it failed coverage on a real paper. The
-        # exact-line and span proofs above are whole-line evidence
-        # and keep retaining reference prose.
-        return (
-            label == "fallback_line"
-            and not classify_row(source, label).should_translate
-            and self.document_bibliography_rows.proves_reference_fragment(key)
+        # failing open to translation. A row classification
+        # requires translated is retained on this direct proof
+        # only when its shape is a slice of a larger line -- it
+        # starts lowercase mid-sentence ("lossy compression
+        # rates of", "aron van", "flow-based") or carries the
+        # internal punctuation of a cut author list ("Ke, Sur").
+        # Those slices reached the model and rendered
+        # half-translated inside retained entries on a real
+        # paper. A standalone residual word ("Model") has
+        # neither shape: occurring only inside references in the
+        # extracted text, it can still be a body table header
+        # the extraction missed, and retaining it failed
+        # coverage. Neighbour proofs (registry, batch voting)
+        # keep the stricter guard; this is direct evidence about
+        # the row itself. The exact-line and span proofs above
+        # are whole-line evidence and keep retaining reference
+        # prose.
+        if label != "fallback_line" or not (
+            self.document_bibliography_rows.proves_reference_fragment(key)
+        ):
+            return False
+        if not classify_row(source, label).should_translate:
+            return True
+        plain = plain_text(source)
+        first_letter = next(
+            (character for character in plain if character.isalpha()), ""
+        )
+        return len(key) >= 5 and (
+            first_letter.islower() or "," in plain or ";" in plain
         )
 
     @staticmethod
@@ -2237,7 +2255,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
                 for row in source_rows
             )
             if not batch_proves_reference and not batch_proves_body:
-                # A batch of nothing but short fallback slices, none
+                # A batch of nothing but short slices, none
                 # requiring translation and every slice occurring in
                 # the bibliography region, is a reference line even
                 # when each slice also occurs inside body words
@@ -2245,16 +2263,44 @@ class BoundedOpenAITranslator(OpenAITranslator):
                 # vetoed alone and no neighbour long enough to prove
                 # the batch). Translating those slices interleaved
                 # Han fragments inside the retained English entry.
-                # A body table batch carries its caption or a row
-                # requiring translation, so it never reads this way.
+                # Some slices of the same line carry a plain label
+                # (". I", "l I" between the fallback slices), so the
+                # label does not decide; the slice shape does --
+                # lowercase or punctuation first, or too short to
+                # be a word. A body table batch carries its caption
+                # or a row requiring translation, and its headers
+                # are standalone Titlecase words, so it never reads
+                # this way.
                 fragment_keys = [
                     bibliography_row_key(row["input"]) for row in source_rows
                 ]
+
+                def _is_line_slice(row, key) -> bool:
+                    label = layout_label(row)
+                    if (
+                        label in TITLE_LABELS
+                        or label.endswith("_caption")
+                        or label == KEYWORD_LIST_LABEL
+                        or len(key) >= 12
+                        or classify_row(row["input"], label).should_translate
+                        or not (
+                            len(key) < 3
+                            or self.document_bibliography_rows.occurs_in_region(key)
+                        )
+                    ):
+                        return False
+                    plain = plain_text(row["input"])
+                    first_letter = next(
+                        (c for c in plain if c.isalpha()), ""
+                    )
+                    return (
+                        len(key) < 3
+                        or first_letter.islower()
+                        or (bool(plain) and not plain[0].isalnum())
+                    )
+
                 batch_proves_reference = bool(source_rows) and all(
-                    layout_label(row) == "fallback_line"
-                    and len(key) < 12
-                    and not classify_row(row["input"], "fallback_line").should_translate
-                    and (len(key) < 3 or self.document_bibliography_rows.occurs_in_region(key))
+                    _is_line_slice(row, key)
                     for row, key in zip(source_rows, fragment_keys, strict=True)
                 ) and any(len(key) >= 3 for key in fragment_keys)
             reference_fragment_ids: set[int] = set()

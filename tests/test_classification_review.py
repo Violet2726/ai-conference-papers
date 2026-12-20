@@ -441,6 +441,42 @@ def test_pure_fragment_batch_from_venue_name_is_retained(monkeypatch):
         assert result == [
             {"id": index, "output": row} for index, row in enumerate(slices)
         ]
+        # The same line with plain-labelled slices between the
+        # fallback ones (". I", "l I" on the real paper) is still
+        # one reference line; the label does not decide.
+        mixed_slices = [
+            {"id": 0, "input": ". I", "layout_label": "plain text"},
+            {"id": 1, "input": "vances", "layout_label": "fallback_line"},
+            {"id": 2, "input": "eura", "layout_label": "fallback_line"},
+            {"id": 3, "input": "l I", "layout_label": "plain text"},
+            {"id": 4, "input": "ormat", "layout_label": "fallback_line"},
+        ]
+        mixed_result = json.loads(
+            translator.do_llm_translate(
+                _batch_prompt(mixed_slices), {"request_json_mode": True}
+            )
+        )
+        assert mixed_result == [
+            {"id": row["id"], "output": row["input"]} for row in mixed_slices
+        ]
+        # Standalone Titlecase headers are not line slices, even
+        # when their text occurs inside the bibliography region.
+        headers = json.loads(
+            translator.do_llm_translate(
+                _batch_prompt(
+                    [
+                        {"id": 0, "input": "Conditional", "layout_label": "fallback_line"},
+                        {
+                            "id": 1,
+                            "input": "Unconditional",
+                            "layout_label": "fallback_line",
+                        },
+                    ]
+                ),
+                {"request_json_mode": True},
+            )
+        )
+        assert all(row["output"] == "条件" for row in headers)
         table = json.loads(
             translator.do_llm_translate(
                 _batch_prompt(
@@ -665,3 +701,139 @@ def test_merged_reference_row_provenance_and_split_appendix_heading(monkeypatch)
         assert translator.do_translate(merged) == merged
     finally:
         document.close()
+
+
+def test_reference_venue_and_ligature_slices_are_proven_by_unique_span():
+    # Real NeurIPS paper: venue/title slices of 25-44 key
+    # characters reached the model and rendered half-translated
+    # inside retained entries, because the span floor was 48 and
+    # PyMuPDF kept typeset ligatures ("ﬂow", "Efﬁcient") that the
+    # callback row expands. A unique span with no occurrence
+    # outside the bibliography is the proof; the same phrase
+    # occurring in the body still vetoes retention.
+    from scisvc.content_classification import bibliography_row_key
+
+    document = pymupdf.open()
+    page = document.new_page(width=612, height=792)
+    page.insert_text(
+        (72, 72),
+        "We compare against generative adversarial nets in detail.",
+        fontsize=10,
+    )
+    page.insert_text((72, 120), "References", fontsize=12)
+    page.insert_text(
+        (72, 148),
+        "[14] Ian Goodfellow. Generative adversarial nets. In Advances",
+        fontsize=9,
+    )
+    page.insert_text(
+        (72, 164),
+        "in Neural Information Processing Systems, pages 2672-2680.",
+        fontsize=9,
+    )
+    page.insert_text(
+        (72, 180),
+        "[23] Jonathan Ho. Flow++: Improving flow-based generative",
+        fontsize=9,
+    )
+    page.insert_text(
+        (72, 196),
+        "models with variational dequantization. In ICML, 2019.",
+        fontsize=9,
+    )
+    try:
+        provenance = _document_bibliography_rows(document)
+        venue = "Advances in Neural Information Processing Systems"
+        ligature_title = "Improving flow-based generative models"
+        body_phrase = "generative adversarial nets in detail"
+        assert bibliography_row_key(venue) in provenance
+        assert bibliography_row_key(ligature_title) in provenance
+        # The extraction side keeps the ligature codepoint; the
+        # key must expand it to the callback row's letters.
+        assert bibliography_row_key(
+            "Improving \ufb02ow-based generative models"
+        ) == bibliography_row_key(ligature_title)
+        assert bibliography_row_key("E\ufb03cient") == bibliography_row_key(
+            "Efficient"
+        )
+        # Also a reference title, but it occurs in the body too:
+        # which copy a callback row is cannot be proven.
+        assert bibliography_row_key("Generative adversarial nets") not in provenance
+        assert bibliography_row_key(body_phrase) not in provenance
+    finally:
+        document.close()
+
+
+def test_reference_line_slices_retained_on_direct_fragment_proof(monkeypatch):
+    # Real DDPM references: style runs split entries into
+    # fallback slices that classification requires translated
+    # ("lossy compression rates of", "flow-based", "Ke, Sur").
+    # Each occurs only in the bibliography region, yet the
+    # should-translate guard sent them to the model and their
+    # translations interleaved inside retained entries. Direct
+    # fragment proof retains slice-shaped rows; a standalone
+    # residual word ("Model") still translates.
+    sent_rows = []
+
+    def completion(messages, *, json_mode=False):
+        parsed_input = paragraph_input(messages[-1]["content"])
+        assert parsed_input is not None
+        rows = parsed_input[1]
+        sent_rows.extend(row["input"] for row in rows)
+        return json.dumps(
+            [{"id": row["id"], "output": "模型。"} for row in rows],
+            ensure_ascii=False,
+        )
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    document = pymupdf.open()
+    page = document.new_page(width=612, height=792)
+    page.insert_text((72, 72), "References", fontsize=12)
+    page.insert_text(
+        (72, 110),
+        "[15] Anirudh Goyal, Nan Rosemary Ke, Surya Ganguli. "
+        "Variational walkback, 2017.",
+        fontsize=9,
+    )
+    page.insert_text(
+        (72, 140),
+        "[24] Sicong Huang. Evaluating lossy compression rates of "
+        "deep generative models, 2020.",
+        fontsize=9,
+    )
+    page.insert_text(
+        (72, 170),
+        "[23] Jonathan Ho. Improving flow-based generative models, 2019.",
+        fontsize=9,
+    )
+    try:
+        translator.document_bibliography_rows = _document_bibliography_rows(document)
+        for slice_row in ("lossy compression rates of", "flow-based", "Ke, Sur"):
+            result = json.loads(
+                translator.do_llm_translate(
+                    _batch_prompt(
+                        [
+                            {
+                                "id": 0,
+                                "input": slice_row,
+                                "layout_label": "fallback_line",
+                            }
+                        ]
+                    ),
+                    {"request_json_mode": True},
+                )
+            )
+            assert result == [{"id": 0, "output": slice_row}]
+        model_result = json.loads(
+            translator.do_llm_translate(
+                _batch_prompt(
+                    [{"id": 0, "input": "Model", "layout_label": "fallback_line"}]
+                ),
+                {"request_json_mode": True},
+            )
+        )
+        assert model_result[0]["output"] != "Model"
+        assert sent_rows == ["Model"]
+    finally:
+        document.close()
+        translator.client.close()
