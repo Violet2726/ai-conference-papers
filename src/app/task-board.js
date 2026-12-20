@@ -151,24 +151,37 @@ export function createTaskBoard({
           ? `原文第 ${page} 页（输出 PDF 第 ${output[i]} 页）` : `第 ${page} 页`);
         return labels.length ? `：${labels.join("、")}` : "";
       };
-      // Alignment wording follows the magnitude the service measured:
-      // a few blocks on part of a page is not a broadly unproven page,
-      // and a broadly unproven page must not read like a fragment.
+      // Alignment wording follows the magnitude the service measured.
+      // The contract's two numbers have different scopes: the block
+      // count is summed over every listed page (source plus output),
+      // while the share is the worst single page's. Severity therefore
+      // follows the share alone — a whole-paper task accumulating
+      // twenty small fragments across many pages is not "broadly
+      // unproven", and one broad page must not label every listed
+      // page broad. The service already graded materiality before
+      // listing a page; this wording only scopes what it measured.
       // Missing magnitude (an older service) keeps the plain wording
       // rather than guessing a size.
       const alignmentNote = (reason) => {
         const count = reason.unverified_block_count;
         const share = reason.unverified_source_char_share;
+        const pageCount = (reason.source_pages || reason.output_pages || [])
+          .filter(Number.isInteger).length;
         if (!Number.isInteger(count) || typeof share !== "number") {
-          return `对齐未经自动验证${pageList(reason)}，建议抽查该页排版与对应关系。`;
+          return `对齐未经自动验证${pageList(reason)}，建议抽查${pageCount > 1 ? "这些页" : "该页"}排版与对应关系。`;
         }
-        // The share is the worst listed page's; below half a percent
-        // the reason was driven by the output side, so naming a
-        // source share would mislead.
-        const shareText = share >= 0.005
-          ? `，单页最高约占原文 ${Math.max(1, Math.round(share * 100))}%` : "";
-        if (share >= 0.2 || count >= 20) {
-          return `大面积对齐未经自动验证${pageList(reason)}（共 ${count} 个文本块${shareText}），建议逐页抽查排版与对应关系。`;
+        // Below half a percent the reason was driven by the output
+        // side, so naming a source share would mislead.
+        const sharePercent = Math.max(1, Math.round(share * 100));
+        if (pageCount > 1) {
+          const shareText = share >= 0.005
+            ? `，其中单页最高约占原文 ${sharePercent}%` : "";
+          const scope = share >= 0.2 ? "" : "部分内容";
+          return `${scope}对齐未经自动验证${pageList(reason)}（共 ${pageCount} 页、${count} 个文本块${shareText}），建议抽查这些页的排版与对应关系。`;
+        }
+        const shareText = share >= 0.005 ? `，约占原文 ${sharePercent}%` : "";
+        if (share >= 0.2) {
+          return `大面积对齐未经自动验证${pageList(reason)}（共 ${count} 个文本块${shareText}），建议抽查该页排版与对应关系。`;
         }
         return `部分内容对齐未经自动验证${pageList(reason)}（共 ${count} 个文本块${shareText}），建议抽查该页排版与对应关系。`;
       };
@@ -183,22 +196,29 @@ export function createTaskBoard({
         pdf_text_not_fully_searchable: `部分页面的中文无法通过 PDF 搜索定位${pageList(reason)}，阅读不受影响。`,
         no_translatable_content: "所选页均为按政策保留原文的内容（如参考文献），未产生中文译文。",
       }[reason.code] || `自动检查标记了需复核项（${escapeHTML(String(reason.code || "未知"))}）${pageList(reason)}。`));
-      if (review.level === "ok" && !reasons.length) {
-        notes.push("自动检查未发现需复核项。");
-      }
-      if (review.level !== "retained_only") {
-        notes.push("语义忠实度尚未验证；请对照原文审阅。");
-      }
-      const reviewNote = notes.join("");
-      // File readiness and human review are separate lines: the
-      // structural check states only what actually ran.
+      // Each reason is its own list item: a content flag on one page
+      // (possible untranslated text) must stay findable next to a
+      // checker-limitation note spanning many pages, not dissolve
+      // into one paragraph of equal-weight sentences. The structural
+      // check and the semantic disclaimer are separate lines again —
+      // they state what ran and what was never claimed, not findings.
       const validationNote = {
         passed: "PDF 结构与页数检查通过。",
         failed: "PDF 结构与页数检查未通过。",
         not_run: "未运行 PDF 结构自动检查。",
         pending: "PDF 结构检查尚未完成。",
       }[task.pdf_validation_status] || "";
-      actions.push(`<p class="muted translation-task-quality">${validationNote}${reviewNote}</p>`);
+      const qualityLines = [];
+      if (validationNote) qualityLines.push(`<p>${validationNote}</p>`);
+      if (notes.length) {
+        qualityLines.push(`<ul>${notes.map((note) => `<li>${note}</li>`).join("")}</ul>`);
+      } else if (review.level === "ok") {
+        qualityLines.push("<p>自动检查未发现需复核项。</p>");
+      }
+      if (review.level !== "retained_only") {
+        qualityLines.push("<p>语义忠实度尚未验证；请对照原文审阅。</p>");
+      }
+      actions.push(`<div class="muted translation-task-quality">${qualityLines.join("")}</div>`);
       for (const output of available) {
         const retained = review.level === "retained_only" ? "（保留原文）" : "";
         actions.push(`<button class="btn" type="button" data-task-download="${escapeHTML(task.id)}" data-kind="${escapeHTML(output)}">下载${output === "bilingual" ? "双语" : "中文"} PDF${retained}</button>`);

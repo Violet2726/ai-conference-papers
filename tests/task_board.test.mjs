@@ -125,22 +125,35 @@ test("whole-paper quality notes compress page runs into ranges", () => {
 test("alignment notes are worded by the magnitude the service measured", () => {
   const { board } = makeBoard();
   // A few blocks covering part of a page: named as partial, with size.
+  // The block count sums over the listed pages while the share is the
+  // worst single page's; both scopes are named as such.
   const partial = board.renderTask(task({
     quality_review: { level: "review", reasons: [
       { code: "alignment_unverified", source_pages: [12, 13], output_pages: [12, 13],
         unverified_block_count: 7, unverified_source_char_share: 0.0596 },
     ] },
   }));
-  assert.ok(partial.includes("部分内容对齐未经自动验证：第 12 页、第 13 页（共 7 个文本块，单页最高约占原文 6%）"));
+  assert.ok(partial.includes("部分内容对齐未经自动验证：第 12 页、第 13 页（共 2 页、7 个文本块，其中单页最高约占原文 6%）"));
   assert.ok(!partial.includes("大面积"));
-  // A broadly unproven page must not read like a fragment.
-  const broad = board.renderTask(task({
+  // One broad page among several must not label the whole set broad:
+  // the contract cannot say how many listed pages are broad.
+  const mixed = board.renderTask(task({
     quality_review: { level: "review", reasons: [
       { code: "alignment_unverified", source_pages: [4, 5], output_pages: [4, 5],
         unverified_block_count: 38, unverified_source_char_share: 0.5702 },
     ] },
   }));
-  assert.ok(broad.includes("大面积对齐未经自动验证：第 4 页、第 5 页（共 38 个文本块，单页最高约占原文 57%），建议逐页抽查"));
+  assert.ok(mixed.includes("对齐未经自动验证：第 4 页、第 5 页（共 2 页、38 个文本块，其中单页最高约占原文 57%），建议抽查这些页"));
+  assert.ok(!mixed.includes("大面积"));
+  assert.ok(!mixed.includes("逐页"));
+  // A single broadly unproven page still reads as broad, not a fragment.
+  const broad = board.renderTask(task({
+    quality_review: { level: "review", reasons: [
+      { code: "alignment_unverified", source_pages: [4], output_pages: [4],
+        unverified_block_count: 38, unverified_source_char_share: 0.5702 },
+    ] },
+  }));
+  assert.ok(broad.includes("大面积对齐未经自动验证：第 4 页（共 38 个文本块，约占原文 57%），建议抽查该页"));
   // Output-driven reasons carry a near-zero source share; naming it
   // would mislead, so only the block count is shown.
   const outputSide = board.renderTask(task({
@@ -151,6 +164,37 @@ test("alignment notes are worded by the magnitude the service measured", () => {
   }));
   assert.ok(outputSide.includes("部分内容对齐未经自动验证：第 12 页（共 2 个文本块）"));
   assert.ok(!outputSide.includes("约占原文"));
+});
+
+test("a whole-paper alignment aggregate does not drown the content flag", () => {
+  const { board } = makeBoard();
+  // Shape of the real Adam full-paper task: one possible-untranslated
+  // page, alignment unverified on six pages totalling 47 blocks with
+  // the worst page at 23%, plus an upstream fallback. The aggregate
+  // block count must not escalate the alignment note to "broad /
+  // check every page", and each reason stays its own list item so
+  // the page-8 content flag remains findable.
+  const html = board.renderTask(task({
+    pdf_validation_status: "passed",
+    quality_review: { level: "review", reasons: [
+      { code: "possible_untranslated", source_pages: [8], output_pages: [8] },
+      { code: "alignment_unverified", source_pages: [2, 4, 5, 12, 13, 14],
+        output_pages: [2, 4, 5, 12, 13, 14],
+        unverified_block_count: 47, unverified_source_char_share: 0.2304 },
+      { code: "upstream_fallback_used", source_pages: [], output_pages: [] },
+    ] },
+  }));
+  assert.ok(html.includes(
+    "<li>图轴、公式标注或算法伪代码等短文本可能保留英文：第 8 页。</li>"));
+  assert.ok(html.includes(
+    "<li>对齐未经自动验证：第 2 页、第 4–5 页、第 12–14 页（共 6 页、47 个文本块，其中单页最高约占原文 23%），建议抽查这些页的排版与对应关系。</li>"));
+  assert.ok(html.includes("<li>有段落经回退处理。</li>"));
+  assert.ok(!html.includes("大面积"), "aggregate blocks must not read as broad");
+  assert.ok(!html.includes("逐页"), "no every-page alarm from an aggregate");
+  // Structural check and semantic disclaimer are lines of their own,
+  // outside the findings list.
+  assert.ok(html.includes("<p>PDF 结构与页数检查通过。</p>"));
+  assert.ok(html.includes("<p>语义忠实度尚未验证；请对照原文审阅。</p>"));
 });
 
 test("deformed identifiers are named with mapped pages, never as a raw code", () => {

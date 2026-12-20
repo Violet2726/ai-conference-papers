@@ -799,7 +799,8 @@ summary::-webkit-details-marker { display: none; }
 .translation-task-source a { margin-inline-start: var(--s1); }
 .translation-task-usage { color: var(--secondary); font-size: var(--sm); }
 .translation-task-usage summary { min-height: var(--control-height); font-weight: 600; }
-.translation-task-quality { flex-basis: 100%; }
+.translation-task-quality { flex-basis: 100%; display: grid; gap: .15rem; }
+.translation-task-quality ul { margin: 0; padding-inline-start: 1.15em; display: grid; gap: .15rem; }
 .translation-task-actions { display: flex; flex-wrap: wrap; gap: var(--s2); }
 .translation-task-progress { height: .3rem; overflow: hidden; border-radius: 99px; background: var(--field); }
 .translation-task-progress > span { display: block; height: 100%; border-radius: inherit; background: var(--action); transition: width var(--normal) var(--ease); }
