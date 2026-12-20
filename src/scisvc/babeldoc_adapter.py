@@ -1223,6 +1223,7 @@ def _weighted_cut(
     lower: int,
     upper: int,
     atomic_spans: list[tuple[int, int]],
+    extra_valid=None,
 ) -> int | None:
     """Boundary nearest the weighted target that splits nothing atomic.
 
@@ -1232,9 +1233,13 @@ def _weighted_cut(
     cuts are penalized rather than forbidden: a part that begins or
     ends with a space wastes its layout box, but forbidding them
     outright can leave no candidate in ASCII-heavy text.
+    ``extra_valid`` adds a caller's ownership constraint on the
+    boundary (see _split_continuation_translation).
     """
 
     def valid(boundary: int) -> bool:
+        if extra_valid is not None and not extra_valid(boundary):
+            return False
         if any(start < boundary < end for start, end in atomic_spans):
             return False
         left, right = translated[boundary - 1], translated[boundary]
@@ -1358,20 +1363,51 @@ def _atomic_value_spans(translated: str, markers: dict[str, str]) -> list[tuple[
     return spans
 
 
+_ENGINE_PLACEHOLDER_IDENTITY = re.compile(r"\{[vf]\d+\}", re.IGNORECASE)
+
+
 def _split_continuation_translation(
-    translated: str, weights: list[int], atomic_spans: list[tuple[int, int]]
+    translated: str,
+    weights: list[int],
+    atomic_spans: list[tuple[int, int]],
+    placeholder_counts: list[Counter] | None = None,
 ) -> list[str]:
     """Distribute a merged paragraph translation back over its two slices.
 
     Unlike the title split, a protected value may land in either
     slice -- constituents reorder across the layout boundary, which
-    is the point of merging -- so the only constraints are atomicity
-    (see _weighted_cut), a cut near the source-length proportion,
-    and both parts non-empty. The parts concatenate to the merged
-    translation exactly; nothing is stripped or rewritten.
+    is the point of merging. An engine placeholder may not: {vN}
+    names a glyph cluster owned by one paragraph, and both slices
+    number theirs from {v1}, so a placeholder handed to the wrong
+    slice resolves against that paragraph's clusters -- the bound
+    it stood for duplicates in one slice and vanishes from the
+    other (Adam Theorem 4.1, gen-0100). The cut must therefore
+    leave each part holding exactly its own slice's placeholders;
+    when no cut can (protection welded both slices' placeholders
+    into one marker value across the seam, as in the theorem
+    pair), the pair fails, leaving BabelDOC's per-row fallback to
+    translate each slice alone.
+    The parts concatenate to the merged translation exactly;
+    nothing is stripped or rewritten.
     """
     target = ceil(len(translated) * weights[0] / sum(weights))
-    cut = _weighted_cut(translated, target, 1, len(translated) - 1, atomic_spans)
+    extra_valid = None
+    if placeholder_counts is not None:
+        occurrences = [
+            (match.start(), match.end(), match.group())
+            for match in _ENGINE_PLACEHOLDER_IDENTITY.finditer(translated)
+        ]
+
+        def extra_valid(boundary: int) -> bool:
+            if any(start < boundary < end for start, end, _ in occurrences):
+                return False
+            before = Counter(name for start, _, name in occurrences if start < boundary)
+            after = Counter(name for start, _, name in occurrences if start >= boundary)
+            return before == placeholder_counts[0] and after == placeholder_counts[1]
+
+    cut = _weighted_cut(
+        translated, target, 1, len(translated) - 1, atomic_spans, extra_valid
+    )
     if cut is None:
         raise ServiceError(
             "MODEL_OUTPUT_INVALID",
@@ -2766,8 +2802,14 @@ class BoundedOpenAITranslator(OpenAITranslator):
         weights = [
             max(1, len(plain_text(row["input"]))) for row in rows
         ]
+        placeholder_counts = [
+            Counter(_ENGINE_PLACEHOLDER_IDENTITY.findall(row["input"])) for row in rows
+        ]
         parts = _split_continuation_translation(
-            translated, weights, _atomic_value_spans(translated, combined_markers)
+            translated,
+            weights,
+            _atomic_value_spans(translated, combined_markers),
+            placeholder_counts,
         )
         return {row["id"]: part for row, part in zip(rows, parts, strict=True)}
 
