@@ -485,6 +485,14 @@ document.addEventListener("keydown", (event) => {
     const id = row.dataset.id;
     const paper = row.listPaper || search.lastPage.papers.find((item) => item.id === id);
     if (paper) { event.preventDefault(); (key === "s" ? library : comparison).toggle(paper); }
+  } else if (key === "c") {
+    // C opens the comparison from the triage cluster: X picks the papers,
+    // C reads them side by side. The tray button sits in the top bar,
+    // dozens of Tab stops from the card being judged. Focus returns to
+    // this card on close. With fewer than two picked there is nothing to
+    // open; say so instead of leaving the key dead.
+    event.preventDefault();
+    if (!comparison.open(target)) announce(comparison.size() === 1 ? "再选一篇论文即可比较（X 加入比较）" : "先用 X 选两篇论文再比较");
   } else if (key === "e") {
     // E expands or collapses the abstract in place (the preview act);
     // opening the reader stays a separate, deliberate Enter. Focus does

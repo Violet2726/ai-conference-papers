@@ -935,13 +935,45 @@ $("#topics").onclick = (event) => {
 };
 function historyKeys(event) {
   if (event.isComposing || composing || event.keyCode === 229) return;
-  if (event.key === "Escape" && !dropdown.hidden) {
-    event.preventDefault();
-    event.stopPropagation();
-    closeHistory(event.target !== queryField);
+  if (event.key === "Escape") {
+    if (!dropdown.hidden) {
+      event.preventDefault();
+      event.stopPropagation();
+      closeHistory(event.target !== queryField);
+    } else if (event.target === queryField) {
+      // A type=search field clears its value on Esc natively and refires
+      // input, silently discarding the query and re-searching the whole
+      // loaded range. Esc here is one layer out, like everywhere else:
+      // leave the field, keep the query and its results. Clearing stays
+      // explicit through the clear button beside the field. Stopping
+      // propagation keeps the same press from also closing the reader.
+      event.preventDefault();
+      event.stopPropagation();
+      queryField.blur();
+    }
+    return;
   }
-  if (!["ArrowDown", "ArrowUp"].includes(event.key)) return;
-  if (dropdown.hidden && event.key === "ArrowDown" && event.target === queryField) renderHistory(queryField);
+  const unmodified = !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey;
+  if (!unmodified || !["ArrowDown", "ArrowUp"].includes(event.key)) return;
+  if (dropdown.hidden) {
+    if (event.key !== "ArrowDown" || event.target !== queryField) return;
+    // With results on screen, Down is the way into them: the Tab order
+    // crosses the whole rail and filter column first (35 stops measured).
+    // Resume at the card keyboard scanning last reached; a fresh result
+    // set resets that index, so Down lands on the first card. The
+    // history dropdown keeps Down while it is open (empty-field focus
+    // opens it), and with no results Down still opens it.
+    const links = getView() === "search" ? $$("#results .paper-title a") : [];
+    if (links.length) {
+      event.preventDefault();
+      const at = Math.max(0, Math.min(links.length - 1, keyboardIndex));
+      keyboardIndex = at;
+      links[at].focus({ preventScroll: true });
+      links[at].scrollIntoView({ block: "nearest", behavior: "auto" });
+      return;
+    }
+    renderHistory(queryField);
+  }
   if (dropdown.hidden) return;
   const items = $$(".history-item", dropdown);
   if (!items.length) return;

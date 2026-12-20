@@ -401,7 +401,8 @@ try {
   <div class="dialog-content">
     <dl class="kv">
       <dt><kbd>/</kbd> 或 <kbd id="help-key">Ctrl K</kbd></dt><dd>在未选择正文文字时聚焦搜索；输入框、按钮和链接中保留原有按键行为</dd>
-      <dt><kbd>Esc</kbd></dt><dd>关闭浮层；无浮层时关闭检视器并回到来源论文行</dd>
+      <dt><kbd>Esc</kbd></dt><dd>关闭浮层；搜索框中先退出输入框，不清空关键词（清除用搜索框内的清除按钮）；无浮层时关闭检视器并回到来源论文行</dd>
+      <dt><kbd>↓</kbd></dt><dd>焦点位于搜索框且有结果时进入结果列表（回到上次键盘停留的卡片）；搜索建议打开时在建议中移动</dd>
       <dt><kbd>J</kbd> / <kbd>K</kbd> 或 <kbd>↑</kbd> / <kbd>↓</kbd></dt><dd>焦点位于论文卡片内时移动到下一张或上一张卡片</dd>
       <dt><kbd>Home</kbd> / <kbd>End</kbd></dt><dd>焦点位于论文卡片内时跳到第一张或最后一张卡片</dd>
       <dt><kbd>Enter</kbd></dt><dd>打开当前聚焦的论文标题</dd>
@@ -409,6 +410,7 @@ try {
       <dt><kbd>E</kbd></dt><dd>焦点位于论文卡片内时展开或收起该论文摘要，不打开阅读器</dd>
       <dt><kbd>Space</kbd></dt><dd>焦点位于论文卡片内时在右侧检视器预览该论文，焦点留在结果流；再次按下关闭预览</dd>
       <dt><kbd>X</kbd></dt><dd>焦点位于论文卡片内时将该论文加入或移出比较</dd>
+      <dt><kbd>C</kbd></dt><dd>焦点位于论文卡片内且已选至少两篇时打开比较，关闭后回到该卡片</dd>
       <dt><kbd>←</kbd> / <kbd>→</kbd></dt><dd>焦点位于论文卡片内时在卡片内移动（标题、作者、摘要开关、链接、收藏、比较、更多操作）；阅读器正文获得焦点且未选择文字时切换上一篇或下一篇；带 Shift 或聚焦控件时保留浏览器行为</dd>
     </dl>
     <p>默认匹配所有词。<code>diffusion OR flow</code> 匹配任一组（大写 OR 分隔，组内仍须全部命中），<code>title:diffusion</code>、<code>author:vaswani</code>、<code>abstract:"flow matching"</code> 把词或短语限定在标题、作者、摘要（另有 <code>topic:</code> 研究方向），<code>agent*</code> 匹配以该词开头的词项，<code>"in-context learning"</code> 匹配完整短语，<code>-survey</code> 或 <code>-"image generation"</code> 排除含该词或短语的论文。</p>

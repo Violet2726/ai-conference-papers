@@ -363,14 +363,19 @@ export function createComparison({ store, getView, onChange, openReader, getSumm
     $(`#${getView()}-title`)?.focus({ preventScroll: true });
     announce("已清空比较选择");
   };
-  $("#compare-open-btn").onclick = (event) => {
-    if (selected.size < 2) return;
+  // One open path for the tray button and the card C key; the origin is
+  // where focus returns on close, so keyboard triage resumes on its card
+  // instead of landing on the tray.
+  function open(origin) {
+    if (selected.size < 2) return false;
     $("#show-identical").checked = false;
     render();
-    openDialog($("#compare-modal"), event.currentTarget);
+    openDialog($("#compare-modal"), origin);
     enableLocalScroll($("#compare-body"));
     $("#compare-body").scrollTo(0, 0);
-  };
+    return true;
+  }
+  $("#compare-open-btn").onclick = (event) => { open(event.currentTarget); };
   $("#show-identical").onchange = render;
   document.addEventListener("acp:summary-translations-cleared", () => {
     translations.clear();
@@ -443,6 +448,7 @@ export function createComparison({ store, getView, onChange, openReader, getSumm
       persist((stored) => stored.map((item) => updates.find((paper) => paper.id === item.id) || item));
     },
     toggle,
+    open,
     render,
     renderTray,
     isAbstractExpanded: (id) => expandedAbstracts.has(id),
