@@ -98,8 +98,10 @@ export function createLocalStore(announce) {
     try {
       const value = JSON.parse(text);
       if (Array.isArray(value)) {
-        const valid = value.filter(accept);
-        const invalid = value.filter((item) => !accept(item));
+        // One pass: accept() validates whole paper snapshots, and a
+        // 300-paper list paid for it twice per read.
+        const valid = [], invalid = [];
+        for (const item of value) (accept(item) ? valid : invalid).push(item);
         if (unreadableArrays.get(key) !== null) unreadableArrays.set(key, invalid);
         if (!invalid.length) return valid;
         problem = "部分本机数据格式异常，已读取可用记录并保留异常数据。";

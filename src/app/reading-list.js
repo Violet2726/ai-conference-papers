@@ -33,11 +33,19 @@ function currentStoredReadingList() {
   }));
 }
 let readingList = new Map(readArray(keys.list, validStoredPaper).map((paper) => [paper.id, paper]));
+// The committed text readingList was derived from. A toggle re-reads
+// storage under the lock to merge another tab's write, but when the
+// committed text is byte-identical to the one this state came from,
+// re-parsing and re-validating hundreds of snapshots (and comparing
+// each against the held copy) only rebuilds the same map. Any real
+// remote change alters the text and takes the full path.
+let readingListRaw = store.get(keys.list);
 // The fallback intent overlay exists only when Web Locks are unavailable.
 const pendingReadingListChanges = new Map();
 let pendingReadingListClear = false;
 function saveReadingList() {
   const persisted = writeArray(keys.list, [...readingList.values()]);
+  readingListRaw = store.get(keys.list);
   syncPaperActions();
   renderReadingList();
   return persisted;
@@ -99,7 +107,11 @@ async function updateReadingList(change) {
   const update = async () => {
     if (!store.isTemporary(keys.list)) {
       store.forget(keys.list);
-      readingList = currentStoredReadingList();
+      const raw = store.get(keys.list);
+      if (raw !== readingListRaw) {
+        readingList = currentStoredReadingList();
+        readingListRaw = raw;
+      }
     }
     change();
     if (!navigator.locks) applyPendingReadingListChanges();
@@ -206,9 +218,23 @@ function setListNotedOnly(on) {
 // a fresh verification lands.
 let verifiedTranslated = new Set();
 let verifyRevision = 0;
+// Verification depends only on the saved snapshots and the translation
+// cache. Renders also happen for filter keystrokes, read marks and
+// note edits, none of which can change the 已译 set; re-asking the
+// cache about every saved paper on each of those was hundreds of
+// async lookups per keystroke. Re-verify only when the snapshot
+// sequence changes or a translation event says the cache moved
+// (save/clear/sync/load all dispatch one).
+let verifiedPapers = null;
+let translationsDirty = true;
 async function verifyTranslated() {
-  const revision = ++verifyRevision;
   const papers = [...readingList.values()];
+  if (!translationsDirty && verifiedPapers &&
+      papers.length === verifiedPapers.length &&
+      papers.every((paper, index) => paper === verifiedPapers[index])) return;
+  translationsDirty = false;
+  verifiedPapers = papers;
+  const revision = ++verifyRevision;
   const results = await Promise.all(papers.map(async (paper) => {
     try {
       const entry = await getSummaryTranslation?.(paper);
@@ -239,10 +265,26 @@ document.addEventListener("acp:read-changed", () => renderReadingList());
 // Translation save/clear/prune/sync changes the 已译 count and marks.
 for (const event of ["acp:summary-translation-ready", "acp:summary-translations-cleared",
   "acp:summary-translations-synced"]) {
-  document.addEventListener(event, () => renderReadingList());
+  document.addEventListener(event, () => { translationsDirty = true; renderReadingList(); });
 }
 const foldText = (value) => String(value ?? "").normalize("NFKC").normalize("NFD")
   .replace(/\p{M}/gu, "").replace(/[\\${}]/g, " ").toLowerCase();
+// The folded haystack is a pure function of the snapshot fields and
+// the note text; typing re-folded all 500 papers per keystroke.
+// Memoize per paper object, revalidating every input field so a
+// corrected snapshot or an edited note always re-folds.
+const foldedHaystacks = new WeakMap();
+function foldedHaystack(paper, noteText) {
+  const fields = [paper.title, paper.authors, paper.venue, paper.year,
+    paper.track, paper.topic, paper.presentation];
+  const held = foldedHaystacks.get(paper);
+  if (held && held.note === noteText &&
+      fields.every((field, index) => field === held.fields[index])) return held.text;
+  const text = foldText([paper.title, noteText, paper.authors.join(" "), paper.venue,
+    paper.year, paper.track, paper.topic, paper.presentation].filter(Boolean).join(" "));
+  foldedHaystacks.set(paper, { note: noteText, fields, text });
+  return text;
+}
 function visiblePapers() {
   const terms = foldText(listFilter).split(/\s+/).filter(Boolean);
   const noted = listNotedOnly ? notedIds() : null;
@@ -251,9 +293,7 @@ function visiblePapers() {
   if (!terms.length) return papers;
   const noteTexts = new Map((getNotes?.() || []).map((entry) => [entry.id, entry.text]));
   return papers.filter((paper) => {
-    const haystack = foldText([paper.title, noteTexts.get(paper.id),
-      paper.authors.join(" "), paper.venue,
-      paper.year, paper.track, paper.topic, paper.presentation].filter(Boolean).join(" "));
+    const haystack = foldedHaystack(paper, noteTexts.get(paper.id));
     return terms.every((term) => haystack.includes(term));
   });
 }
@@ -325,11 +365,17 @@ function renderReadingList() {
     let index = 0;
     // Carry the insertion cursor across frames so later chunks append in order.
     let before = output.firstElementChild;
+    // Frame-budgeted chunks, not a fixed card count: creating 40 fresh
+    // cards in the filter input handler blocked the first paint (and
+    // the next keystroke) for the whole batch, while reused cards are
+    // nearly free and should all land at once. Budget the work, let
+    // the top of the list paint, and let a newer keystroke supersede
+    // the unfinished render via renderVersion.
     const renderChunk = () => {
       if (output.dataset.renderVersion !== renderVersion || getView() !== "list") return;
-      const end = Math.min(index + 40, papers.length);
-      for (; index < end; index++) {
-        const paper = papers[index];
+      const deadline = performance.now() + 12;
+      while (index < papers.length) {
+        const paper = papers[index++];
         let card = existing.get(paper.id);
         if (!card) {
           card = paperCard(paper, "");
@@ -339,6 +385,7 @@ function renderReadingList() {
         }
         if (card !== before) output.insertBefore(card, before);
         before = card.nextElementSibling;
+        if (index < papers.length && performance.now() >= deadline) break;
       }
       if (index < papers.length) requestAnimationFrame(renderChunk);
       else output.removeAttribute("aria-busy");
@@ -458,6 +505,7 @@ function reconcileReadingListFromStorage(event) {
   // storage area. Always reconcile against the last committed value.
   store.forget(keys.list);
   const incoming = currentStoredReadingList();
+  readingListRaw = store.get(keys.list);
   // Locked writers already serialize the whole list. Replaying an old
   // event delta over the committed value can resurrect a removed paper.
   if (navigator.locks) {
