@@ -816,6 +816,7 @@ async def run(payload: dict) -> int:
     bilingual_page_widths: list[float] | None = None
     embedded_cjk_font_names: dict[str, list[str]] = {}
     searchable_pages_by_output: dict[str, int] = {}
+    unsearchable_pages_by_output: dict[str, list[int]] = {}
     for kind in payload.get("outputs", []):
         path = resolved_paths[kind]
         if not within(output_dir, path) or not path.is_file() or path.stat().st_size < 8:
@@ -875,25 +876,38 @@ async def run(payload: dict) -> int:
                             metrics={"pdf_output": kind, "embedded_cjk_fonts": []},
                         )
                 if not parse_only:
+                    # The searchable check proves the CJK text layer
+                    # works; it is a document property, not a
+                    # per-page one. A sparse page (a references
+                    # page carrying a few translated venue
+                    # fragments, eight Han on a real 25-page paper)
+                    # whose stray glyphs search cannot find must
+                    # not destroy a complete translation -- it is
+                    # reported for review instead. Only an output
+                    # where no Han page is searchable has a broken
+                    # text layer and fails.
                     searchable_pages = 0
+                    unsearchable_pages: list[int] = []
                     for page_number, (page_text, page) in enumerate(
                         zip(page_texts, translated, strict=True), start=1
                     ):
-                        han = han_sequence(page_text)
-                        if han:
-                            if not _page_text_searchable(page, page_text):
-                                return failed(
-                                    "OUTPUT_INVALID",
-                                    metrics={
-                                        "pdf_output": kind,
-                                        "pdf_text_searchable": False,
-                                        "pdf_unsearchable_page": page_number,
-                                        "pdf_unsearchable_han_count": len(han),
-                                        "pdf_unsearchable_han_sample": han[:24],
-                                    },
-                                )
-                            searchable_pages += 1
+                        if han_sequence(page_text):
+                            if _page_text_searchable(page, page_text):
+                                searchable_pages += 1
+                            else:
+                                unsearchable_pages.append(page_number)
+                    if unsearchable_pages and not searchable_pages:
+                        return failed(
+                            "OUTPUT_INVALID",
+                            metrics={
+                                "pdf_output": kind,
+                                "pdf_text_searchable": False,
+                                "pdf_unsearchable_pages": unsearchable_pages,
+                            },
+                        )
                     searchable_pages_by_output[kind] = searchable_pages
+                    if unsearchable_pages:
+                        unsearchable_pages_by_output[kind] = unsearchable_pages
         except Exception:
             return failed("OUTPUT_INVALID")
         total_output_bytes += path.stat().st_size
@@ -1151,12 +1165,16 @@ async def run(payload: dict) -> int:
         "bilingual_page_width_ratio": bilingual_page_width_ratios,
         "embedded_cjk_fonts": embedded_cjk_font_names,
         "searchable_text_pages": searchable_pages_by_output,
+        "pdf_unsearchable_pages": sorted(
+            {page for pages in unsearchable_pages_by_output.values() for page in pages}
+        ),
         "hyperlinks": hyperlink_metrics,
         "quality_flags": sorted(
             set(tracking_flags)
             | ({"pdf_links_not_fully_preserved"} if links_incomplete else set())
             | ({"possible_untranslated_pages"} if untranslated_pages else set())
             | ({"alignment_unverified"} if alignment_unverified_pages else set())
+            | ({"pdf_text_not_fully_searchable"} if unsearchable_pages_by_output else set())
         ),
         "output_pages": expected_output_pages,
         "translation_coverage_status": _translation_coverage_status(

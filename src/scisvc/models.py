@@ -181,6 +181,7 @@ class QualityReviewReason(ApiModel):
         "upstream_fallback_used",
         "no_translatable_content",
         "pdf_links_not_fully_preserved",
+        "pdf_text_not_fully_searchable",
     ]
     # One-based pages in the source paper and in the output PDF. Both are
     # named so a reader can find the page in either document; the mapping
@@ -235,6 +236,10 @@ def quality_review_from_metrics(metrics: dict) -> QualityReview:
         # translation; it stays its own reason and never downgrades the
         # content-coverage status.
         reasons.append(reason("alignment_unverified", metrics["alignment_unverified_pages"]))
+    if metrics.get("pdf_unsearchable_pages"):
+        reasons.append(
+            reason("pdf_text_not_fully_searchable", metrics["pdf_unsearchable_pages"])
+        )
     for code in ("upstream_fallback_used", "pdf_links_not_fully_preserved"):
         if code in flags:
             reasons.append(QualityReviewReason(code=code))
