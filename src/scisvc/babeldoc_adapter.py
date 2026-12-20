@@ -2945,10 +2945,14 @@ class TextBoxLayoutModel:
         classification then decides each row on its own content:
         instructions and annotations translate, expressions stay.
 
-        Three shapes qualify. Enumerated rows: at least three visual
+        Four shapes qualify. Enumerated rows: at least three visual
         rows whose left edges align and whose leading markers form a
         consecutive sequence; continuation rows stay with the item
-        above them. An algorithm body: the same pseudocode anchors
+        above them. Hanging-indent entries: entry rows at the left
+        margin, continuation rows indented by a consistent step, and
+        a larger baseline gap between entries than within one (a
+        bibliography region detected as a single box). An algorithm
+        body: the same pseudocode anchors
         classification uses (Require/Input/Output labels, control
         lines) across at least four visual rows whose right edges
         are ragged like typeset code, not justified like prose. A
@@ -3091,6 +3095,58 @@ class TextBoxLayoutModel:
                         else len(rows)
                     ]
                     for position, index in enumerate(markers)
+                ]
+                return bands_for(groups)
+        # Hanging-indent entries (a bibliography region the detector
+        # returned as one box): entry first rows sit at the box's left
+        # margin, continuation rows indent by a consistent step, and
+        # entries are separated by a larger baseline gap than the
+        # within-entry line step. As one paragraph the entries merge
+        # (spacing between them collapses) and glyphs inside the
+        # merged paragraph deform -- an arXiv identifier dot became a
+        # space in the retained text. One band per entry keeps each
+        # entry's paragraph, and its identifiers, intact. Body prose
+        # cannot mimic this: a first-line indent puts the first row
+        # deeper than the rest, the opposite pattern, and ordinary
+        # paragraphs have no recurring entry margin.
+        if len(rows) >= 7:
+            margin = min(row["left"] for row in rows)
+            entry_rows = [
+                index
+                for index, row in enumerate(rows)
+                if row["left"] <= margin + 2.0
+            ]
+            continuation_rows = [
+                index
+                for index, row in enumerate(rows)
+                if margin + 5.0 <= row["left"] <= margin + 20.0
+            ]
+            steps = sorted(
+                rows[index + 1]["baseline"] - rows[index]["baseline"]
+                for index in range(len(rows) - 1)
+                if rows[index + 1]["baseline"] > rows[index]["baseline"]
+            )
+            line_step = steps[len(steps) // 2] if steps else 0.0
+            if (
+                margin <= x0 + 6.0
+                and len(entry_rows) >= 4
+                and len(continuation_rows) >= 3
+                and entry_rows[0] == 0
+                and len(entry_rows) + len(continuation_rows) >= 0.9 * len(rows)
+                and line_step > 0
+                and all(
+                    rows[index]["baseline"] - rows[index - 1]["baseline"]
+                    > 1.3 * line_step
+                    for index in entry_rows[1:]
+                )
+            ):
+                groups = [
+                    rows[
+                        index : entry_rows[position + 1]
+                        if position + 1 < len(entry_rows)
+                        else len(rows)
+                    ]
+                    for position, index in enumerate(entry_rows)
                 ]
                 return bands_for(groups)
         if len(rows) < 4:
@@ -3660,7 +3716,15 @@ class TextBoxLayoutModel:
                         for char in line
                     )
                 )
-                if marker_lines >= 3 or math_lines >= 2:
+                # A tall plain-text box may be a hanging-indent entry
+                # region (bibliography) detected as one box; it needs
+                # the same line geometry to split into entry bands.
+                tall_plain_box = any(
+                    result.names.get(int(box.cls), "") == "plain text"
+                    and float(box.xyxy[3]) - float(box.xyxy[1]) >= 100.0
+                    for box in result.boxes
+                )
+                if marker_lines >= 3 or math_lines >= 2 or tall_plain_box:
                     # Baseline = origin of the largest spans; line
                     # bounding boxes overlap adjacent rows (formula
                     # glyphs, ascenders), baselines do not.

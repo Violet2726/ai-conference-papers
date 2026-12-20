@@ -2672,6 +2672,8 @@ def _source_region_model(blocks, words):
         def get_text(self, kind):
             if kind == "blocks":
                 return blocks
+            if kind == "dict":
+                return {"blocks": []}
             assert kind == "words"
             return words
 
@@ -2897,3 +2899,49 @@ def test_dedupe_near_duplicate_keeps_higher_confidence():
     )
     assert TextBoxLayoutModel._dedupe_plain_text_boxes(entries, []) == [0, 2]
 
+
+def _hanging_entry_lines():
+    lines = []
+    baseline = 130.0
+    for entry in range(5):
+        lines.append(
+            (105.0, baseline - 9.0, 490.0, baseline + 2.0,
+             f"Author{entry}, A. A reference entry title here.", baseline, 0.0)
+        )
+        lines.append(
+            (114.7, baseline + 0.7, 300.0, baseline + 11.7,
+             "Venue, 2012.", baseline + 9.7, 0.0)
+        )
+        baseline += 27.0
+    return lines
+
+
+def test_hanging_indent_entries_split_into_entry_bands():
+    bands = TextBoxLayoutModel._line_structured_row_bands(
+        (102.0, 114.0, 492.0, 356.0), _hanging_entry_lines()
+    )
+    assert bands is not None
+    assert len(bands) == 5
+    # Bands tile the original box.
+    assert bands[0][1] == 114.0
+    assert bands[-1][3] == 356.0
+    for upper, lower in zip(bands, bands[1:], strict=False):
+        assert upper[3] == lower[1]
+
+
+def test_body_prose_paragraph_is_not_hanging_indent_bands():
+    # First-line indent is the opposite pattern; uniform margin with
+    # no entry gaps is ordinary prose. Neither splits.
+    lines = [
+        (114.7, 110.0, 490.0, 121.0, "First line of a body paragraph here.", 119.0, 0.0),
+    ] + [
+        (105.0, 120.0 + 10.6 * index, 490.0, 131.0 + 10.6 * index,
+         "Continuation of the same body paragraph text.", 129.6 + 10.6 * index, 0.0)
+        for index in range(8)
+    ]
+    assert (
+        TextBoxLayoutModel._line_structured_row_bands(
+            (102.0, 104.0, 492.0, 220.0), lines
+        )
+        is None
+    )
