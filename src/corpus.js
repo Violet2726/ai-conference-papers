@@ -7,16 +7,131 @@ export function stemSearchWord(word) {
   return word;
 }
 
+// One tokenizer serves indexing, query parsing and highlighting, so the
+// three can never disagree about what a term is. Two notations researchers
+// copy from papers used to break that agreement in spirit: a Greek letter
+// is one term however it is written — "β", "$\beta$" and "beta" all
+// tokenize to "beta" (likewise the LaTeX variant commands "\varepsilon",
+// "\varphi" …, which tokenize as their command name) — and a single
+// letter carrying "++" or "#" is a language name, not the bare letter:
+// "C++" and "C#" tokenize to themselves instead of collapsing to "c" and
+// matching every paper with a standalone c. A longer stem keeps its plain
+// form ("NeRF++" is "nerf": the "++" there is a version marker, and
+// searching the family name should still find it).
+const GREEK_SYMBOL_NAMES = {
+  "α": "alpha", "β": "beta", "γ": "gamma", "δ": "delta",
+  "ε": "epsilon", "ζ": "zeta", "η": "eta", "θ": "theta",
+  "ι": "iota", "κ": "kappa", "λ": "lambda", "μ": "mu",
+  "ν": "nu", "ξ": "xi", "ο": "omicron", "π": "pi",
+  "ρ": "rho", "σ": "sigma", "ς": "sigma", "τ": "tau",
+  "υ": "upsilon", "φ": "phi", "χ": "chi", "ψ": "psi",
+  "ω": "omega", "ϝ": "digamma", "ϟ": "koppa", "ϡ": "sampi",
+};
+const GREEK_NAME_VARIANTS = {
+  varepsilon: "epsilon", varphi: "phi", vartheta: "theta",
+  varsigma: "sigma", varrho: "rho", varkappa: "kappa", varpi: "pi",
+};
+const TOKEN_PATTERN = /[A-Za-z](?:\+\+|#)|[\p{L}\p{M}\p{N}]+/gu;
+const NON_ASCII = /[^\x00-\x7F]/;
+const GREEK_LETTER = /\p{Script=Greek}/u;
+const COMBINING_MARK = /\p{M}/u;
+
+function asciiTokenText(match) {
+  const lower = match.toLowerCase();
+  // Every variant name starts with "v"; the guard keeps the table
+  // lookup off the indexing hot path for ordinary words.
+  return (lower.charCodeAt(0) === 118 && GREEK_NAME_VARIANTS[lower]) || lower;
+}
+
+// Emits the token(s) one regex match stands for. Almost every match is a
+// single ASCII word; the slow path splits a match at Greek/Latin glue
+// ("αDepth" is alpha + depth, as "$\alpha$Depth" already was) and reads
+// each Greek symbol by name. A run of one or two Greek letters is a symbol
+// or symbol pair (the corpus's only such runs are δδ, δφ and kin); a
+// longer run is a Greek word and stays whole, final sigma and all.
+function emitMatch(match, start, emit) {
+  if (!NON_ASCII.test(match)) {
+    emit(asciiTokenText(match), start, start + match.length);
+    return;
+  }
+  let runStart = 0;
+  let runGreek = null;
+  const flush = (end) => {
+    const piece = match.slice(runStart, end);
+    if (!runGreek) {
+      emit(asciiTokenText(piece), start + runStart, start + end);
+      return;
+    }
+    // Group each letter with its combining marks (θ̄ is theta), then name
+    // the letters only when every one is a known symbol.
+    const letters = [];
+    for (let i = 0; i < piece.length;) {
+      const width = piece.codePointAt(i) > 0xFFFF ? 2 : 1;
+      const ch = piece.slice(i, i + width);
+      if (COMBINING_MARK.test(ch) && letters.length) letters[letters.length - 1].end = i + width;
+      else letters.push({ ch, begin: i, end: i + width });
+      i += width;
+    }
+    if (letters.length <= 2
+        && letters.every(({ ch }) => GREEK_SYMBOL_NAMES[ch.toLowerCase()])) {
+      for (const { ch, begin, end: letterEnd } of letters) {
+        emit(GREEK_SYMBOL_NAMES[ch.toLowerCase()],
+          start + runStart + begin, start + runStart + letterEnd);
+      }
+    } else {
+      emit(piece.toLowerCase(), start + runStart, start + end);
+    }
+  };
+  for (let i = 0; i < match.length;) {
+    const width = match.codePointAt(i) > 0xFFFF ? 2 : 1;
+    const ch = match.slice(i, i + width);
+    // A combining mark belongs to the run it follows, whichever script.
+    const greek = COMBINING_MARK.test(ch) ? runGreek : GREEK_LETTER.test(ch);
+    if (runGreek === null) runGreek = Boolean(greek);
+    else if (greek !== null && greek !== runGreek) {
+      flush(i);
+      runStart = i;
+      runGreek = greek;
+    }
+    i += width;
+  }
+  flush(match.length);
+}
+
+function eachToken(normalized, emit) {
+  for (const match of normalized.matchAll(TOKEN_PATTERN)) {
+    emitMatch(match[0], match.index, emit);
+  }
+}
+
 // Indexing a shard tokenizes every title, abstract and topic; building a
 // {text, start, end} object per token only to keep the text measurably
 // slows that down, so the load path uses this strings-only form. It must
 // stay token-for-token identical to searchTokens(text).map(t => t.text):
 // same NFKC normalization, same boundaries, and lowercasing per token —
 // lowercasing the whole string first would change final-sigma handling
-// at token boundaries.
+// at token boundaries. Pure-ASCII text (95% of the corpus) cannot contain
+// a Greek symbol, so it skips the per-token script checks entirely and
+// only the shared asciiTokenText reading applies; anything else runs the
+// same emitMatch core searchTokens uses.
 export function tokenTexts(text) {
-  return (String(text || "").normalize("NFKC").match(/[\p{L}\p{M}\p{N}]+/gu) || [])
-    .map((token) => token.toLowerCase());
+  const normalized = String(text || "").normalize("NFKC");
+  if (!NON_ASCII.test(normalized)) {
+    return (normalized.match(TOKEN_PATTERN) || []).map(asciiTokenText);
+  }
+  const out = [];
+  const emit = (token) => out.push(token);
+  for (const match of normalized.match(TOKEN_PATTERN) || []) {
+    // Most tokens in a non-ASCII text are still plain ASCII words; a
+    // charCode scan spots them cheaper than a regex test per token.
+    let ascii = true;
+    for (let i = 0; i < match.length; i++) {
+      if (match.charCodeAt(i) > 127) { ascii = false; break; }
+    }
+    if (ascii) out.push(asciiTokenText(match));
+    else emitMatch(match, 0, emit);
+  }
+  return out;
 }
 
 // NFKC and Unicode letter/number boundaries are shared by search and highlighting.
@@ -32,11 +147,13 @@ export function searchTokens(text, withPositions = false) {
       for (let i = 0; i < length; i++) positions.push([part.index, part.index + part.segment.length]);
     }
   }
-  return [...normalized.matchAll(/[\p{L}\p{M}\p{N}]+/gu)].map((match) => ({
-    text: match[0].toLowerCase(),
-    start: positions ? positions[match.index][0] : match.index,
-    end: positions ? positions[match.index + match[0].length - 1][1] : match.index + match[0].length,
+  const out = [];
+  eachToken(normalized, (token, start, end) => out.push({
+    text: token,
+    start: positions ? positions[start][0] : start,
+    end: positions ? positions[end - 1][1] : end,
   }));
+  return out;
 }
 // Acronym expansions mined from the corpus itself: every entry is its
 // acronym's dominant expansion by a wide margin, and ambiguous ones
@@ -520,19 +637,18 @@ export function relevanceRefinement(record, parts) {
 // labelled A–Z, ordered among themselves by backslash and brace. The same
 // tokens search matches on are the words a reader sees, so they are the
 // honest alphabetical key; digits stay in place ("3D …" before "A …").
-const GREEK_NAMES = {
-  alpha: "alpha", beta: "beta", gamma: "gamma", delta: "delta",
-  epsilon: "epsilon", varepsilon: "epsilon", zeta: "zeta", eta: "eta",
-  theta: "theta", vartheta: "theta", iota: "iota", kappa: "kappa",
-  lambda: "lambda", mu: "mu", nu: "nu", xi: "xi", pi: "pi", rho: "rho",
-  sigma: "sigma", varsigma: "sigma", tau: "tau", upsilon: "upsilon",
-  phi: "phi", varphi: "phi", chi: "chi", psi: "psi", omega: "omega",
-};
+// The Greek command names the tokenizer reads as letters; every other
+// command name is markup. Derived from the tokenizer's own tables so
+// sorting and searching can never file a letter differently.
+const GREEK_COMMANDS = new Set([
+  ...Object.values(GREEK_SYMBOL_NAMES), ...Object.keys(GREEK_NAME_VARIANTS),
+]);
 export function titleSortKey(title) {
   // Drop command names ("\texttt{FEROM}" sorts as FEROM, not texttt);
-  // Greek letters sort by their name, the way a reader would file ε.
+  // Greek letters sort by their name, the way a reader would file ε —
+  // the tokenizer already reads the symbol itself that way.
   const words = String(title || "").replace(/\\([a-zA-Z]+)/g,
-    (_, name) => ` ${GREEK_NAMES[name.toLowerCase()] || ""} `);
+    (_, name) => ` ${GREEK_COMMANDS.has(name.toLowerCase()) ? name : ""} `);
   return searchTokens(words).map((token) => token.text).join(" ");
 }
 

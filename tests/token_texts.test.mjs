@@ -11,6 +11,8 @@ const cases = [
   "İstanbul ﬁle ＦＵＬＬＷＩＤＴＨ ①②",
   "$\\alpha$Depth: Learning Scene-Understanding",
   "naïve café — co-occurrence, 3DGS & NeRF++",
+  "β-VAE, $\\varepsilon$-greedy, ΔΔG, μLM, θ̄, λόγος",
+  "C++ and C# and F#, C/C++, C++17, plain C",
   "",
   null,
   undefined,
