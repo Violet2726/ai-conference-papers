@@ -242,7 +242,15 @@ def _untranslated_english_fragments(source: str, translated: str) -> list[str]:
         protected, _ = protect(text, secrets.token_hex(8))
         protected = re.sub(r"<code\b[^>]*>[\s\S]*?</code\s*>", " ", protected, flags=re.IGNORECASE)
         protected = re.sub(r"<[^>]*>|\{\s*v\s*\d+\s*\}", " ", protected)
-        words = [word.casefold() for word in re.findall(r"[A-Za-z]+", protected)]
+        # The marker seed is random; its letters must not enter the
+        # word set, or residue detection varies between runs. An
+        # empty sentinel keeps marker adjacency semantics stable
+        # without creating a word both sides can match on.
+        words = []
+        for segment in MARKER_PATTERN.split(protected):
+            words.extend(word.casefold() for word in re.findall(r"[A-Za-z]+", segment))
+            words.append("")
+        words.pop()
         ordinary = flatten_rich_text(text)
         ordinary = CODE_PATTERN.sub(" ", ordinary)
         ordinary = URL_PATTERN.sub(" ", ordinary)
@@ -487,6 +495,8 @@ def _untranslated_english_fragments(source: str, translated: str) -> list[str]:
     for start in range(len(source_words)):
         for end in range(start + 4, min(len(source_words), start + 12) + 1):
             window = tuple(source_words[start:end])
+            if "" in window:
+                continue
             joined = "".join(window)
             if (
                 len(joined) < 8
