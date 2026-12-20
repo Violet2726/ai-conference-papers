@@ -128,6 +128,18 @@ def check_result_arrow_keys_and_reader_focus(browser, url):
     assert focused_id() == ids[0]
     page.keyboard.press("x")
     assert compare.get_attribute("aria-pressed") == "false"
+    # Shift keeps its native meanings on a card: Shift+Down must not move
+    # cards, Shift+S must not save, Shift+Space must not open the preview
+    # (it pages up). Lowercasing the key alone fired all three.
+    save = page.locator("#results .card [data-list]").first
+    assert save.get_attribute("aria-pressed") == "false"
+    page.keyboard.press("Shift+ArrowDown")
+    assert focused_id() == ids[0], focused_id()
+    page.keyboard.press("Shift+S")
+    assert save.get_attribute("aria-pressed") == "false"
+    page.keyboard.press("Shift+Space")
+    assert not page.evaluate("() => document.querySelector('#modal').open")
+    assert focused_id() == ids[0], focused_id()
     # Help lists the arrow keys next to j/k, and the triage keys.
     help = page.locator("#help-modal .kv").inner_text()
     assert "↑" in help and "↓" in help and "Home" in help and "End" in help, help

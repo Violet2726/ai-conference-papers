@@ -93,5 +93,15 @@ check("comparison exposes one open path shared by tray button and C key",
 check("comparison open refuses fewer than two papers",
   comparisonJs.includes("if (selected.size < 2) return false;"));
 
+// Shift keeps its native meanings on a card (selection extension,
+// Shift+Space page-up) instead of firing the lowercased triage keys;
+// Ctrl/Cmd+Shift+K likewise stays the browser's, not search focus.
+const shiftGuard = appJs.indexOf("if (event.shiftKey) return;");
+const cardCluster = appJs.indexOf('const row = target.closest("#results .card, #reading-list .card");');
+check("card keys yield to Shift before the card cluster",
+  shiftGuard !== -1 && cardCluster !== -1 && shiftGuard < cardCluster);
+check("search shortcut requires unshifted Ctrl/Cmd+K",
+  appJs.includes('const searchShortcut = key === "k" && (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey;'));
+
 if (failed) { console.error(`${failed} check(s) failed`); process.exit(1); }
 console.log("keyboard_path: all checks passed");

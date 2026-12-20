@@ -418,7 +418,7 @@ document.addEventListener("keydown", (event) => {
     }
   }
   if ([...dialogOrigins.keys()].some((d) => d.open && d.matches(":modal"))) return;
-  const searchShortcut = key === "k" && (event.ctrlKey || event.metaKey) && !event.altKey;
+  const searchShortcut = key === "k" && (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey;
   const unmodifiedPageKey = pageShortcutTarget(target) && !event.ctrlKey && !event.metaKey && !event.altKey;
   if (searchShortcut || (key === "/" && unmodifiedPageKey && !event.shiftKey && !hasSelectedText())) {
     event.preventDefault();
@@ -440,6 +440,12 @@ document.addEventListener("keydown", (event) => {
     openDialog($("#help-modal"));
     return;
   }
+  // Shift keeps its native meanings on a card, as it already does in the
+  // search field and the reader: Shift+arrows/Home/End extend a text
+  // selection and Shift+Space pages up. Lowercasing the key alone made
+  // Shift+Down move cards, Shift+Space open the preview, and Shift+S/X/C/E
+  // fire triage. Caps Lock still reaches the keys below (no Shift held).
+  if (event.shiftKey) return;
   // A result card is one focus group: Tab stops once per card, on its
   // title link, and the arrow keys move within the group (Up/Down between
   // cards, Left/Right between the card's controls). The reading list renders
