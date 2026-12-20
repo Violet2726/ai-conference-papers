@@ -70,6 +70,19 @@ check("17rem: wayfinding returns to the flow (no fixed bar at 200% text)",
 check("17rem: the tab-bar reserves are released",
   (ruleIn(extreme, "main")?.includes("padding-bottom: 0") ?? false)
   && (ruleIn(extreme, "html")?.includes("scroll-padding-bottom: 0") ?? false));
+// Measured at 320px/200% font before this rule: the search row's
+// rem-sized chrome (icon + 2.75rem clear + wrapped submit) left the
+// input 10px wide, so the query was invisible. The icon yields and
+// clear/submit tighten to the 2rem extreme-width control size.
+check("17rem: search chrome tightens so the input keeps usable width",
+  (ruleIn(extreme, ".top-search")?.includes("gap: var(--s1)") ?? false)
+  && (ruleIn(extreme, ".search-icon")?.includes("display: none") ?? false)
+  && (ruleIn(extreme, "#top-search")?.includes("min-width: 0") ?? false),
+  `got ${ruleIn(extreme, ".top-search")} / ${ruleIn(extreme, ".search-icon")}`);
+check("17rem: clear and submit use the 2rem extreme-width control size",
+  (ruleIn(extreme, ".top-search #search-clear")?.includes("width: 2rem; min-width: 2rem; min-height: 2rem") ?? false)
+  && (ruleIn(extreme, ".top-search .search-btn")?.includes("white-space: nowrap") ?? false),
+  `got ${ruleIn(extreme, ".top-search #search-clear")} / ${ruleIn(extreme, ".top-search .search-btn")}`);
 
 // --- (2) first visit converges ---
 const phone = mediaBlock("@media (max-width: 36rem)");

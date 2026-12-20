@@ -1049,6 +1049,21 @@ summary::-webkit-details-marker { display: none; }
   .brand-name { display: none; }
   .topbar-inner { padding-inline: max(var(--s2), env(safe-area-inset-left), env(safe-area-inset-right)); }
   .top-tools .icon-btn { width: 2rem; min-width: 2rem; }
+  /* The search row's chrome is rem-sized, so at 200% font it doubles
+     while the viewport does not: measured at 320px/200% the icon, the
+     2.75rem clear button and the wrapped submit button left the input
+     itself 10px wide — the query was invisible and uneditable. The
+     decorative icon yields (as the brand name and nav icons do at
+     extreme widths), clear/submit tighten to the same 2rem extreme-
+     width control size as the top-bar tools (still 64px at 200% font,
+     above the touch floor the rem token double-counts), and the input
+     keeps the remaining width. The .top-search prefix outranks the
+     coarse-pointer touch sizing below. */
+  .top-search { gap: var(--s1); padding-inline: var(--s2); }
+  .search-icon { display: none; }
+  #top-search { min-width: 0; }
+  .top-search #search-clear { width: 2rem; min-width: 2rem; min-height: 2rem; }
+  .top-search .search-btn { padding-inline: var(--s2); white-space: nowrap; min-height: 2rem; }
   /* At this effective width the tab labels wrap to two large lines; a
      fixed bar would claim a fifth of the screen permanently, so
      wayfinding returns to the flow and scrolls away like the rest of
