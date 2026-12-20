@@ -505,6 +505,67 @@ def test_alignment_verifies_merged_output_block_by_geometry():
     assert not status["alignment_unverified"]
 
 
+def test_alignment_merges_caption_whose_translation_flows_into_body_block():
+    # A caption merged into one semantic paragraph translates as a
+    # continuous flow: its first output block also carries the start
+    # of the following paragraph, so no partition boundary between
+    # caption and body is identifiable from geometry. The DP must
+    # choose the merged group the geometry can prove instead of the
+    # split at the extraction boundary, whose per-group evidence
+    # bonuses multiply but which can never verify (CLIP p.3: the
+    # 58-character caption line stayed unverified on every run).
+    status = {}
+    count, _excerpt, _block_index, _offset = _unchanged_english_run(
+        [
+            (
+                "Figure 2. CLIP is much more efficient at zero-shot transfer",
+                54.9,
+                233.2,
+                289.6,
+                242.2,
+            ),
+            (
+                "than our image caption baseline. Although highly expressive, "
+                "we found that transformer-based models generalize reliably "
+                "to unseen datasets and improve performance across diverse "
+                "benchmarks by selecting an optimization strategy that "
+                "learns useful representations from labeled examples.",
+                55.1,
+                244.1,
+                290.6,
+                318.9,
+            ),
+        ],
+        [
+            (
+                "图 2. CLIP 在零样本迁移上效率高得多，优于我们的图像描述基线。",
+                55.0,
+                230.0,
+                288.6,
+                251.9,
+            ),
+            (
+                "尽管表达能力很强，我们发现基于变换器的模型能可靠地泛化到未见数据集，",
+                55.3,
+                252.3,
+                287.7,
+                274.7,
+            ),
+            (
+                "并通过选择优化策略，从有标签样本中学习有用表示，提升性能。",
+                55.3,
+                275.2,
+                289.2,
+                309.0,
+            ),
+        ],
+        alignment_status=status,
+    )
+
+    assert count == 0
+    assert not status["alignment_unverified"]
+
+
 def test_alignment_verifies_fragmented_retained_block_by_exact_words():
     status = {}
     count, _excerpt, _block_index, _offset = _unchanged_english_run(

@@ -1314,6 +1314,40 @@ def _dp_align_interval(
                     )
                     coverage += (covered if covered < 1.0 else 1.0) - 1.0
                 score += 2.0 * coverage
+                # A group boundary that cuts through a block's
+                # overlap with the other side is not identifiable:
+                # the block's content belongs to both sides of the
+                # boundary (a merged caption whose translation flows
+                # into the following paragraph's first output block),
+                # so the group can never verify under the dominance
+                # criterion below. Without this cost the per-group
+                # evidence bonuses (base, Han presence, shared-token
+                # ratios) multiply when such a paragraph is split at
+                # the extraction boundary, and the unverifiable split
+                # outscores the verifiable merged group. The penalty
+                # exceeds the bonus a split can multiply, so the DP
+                # prefers the coarsest partition the geometry can
+                # actually prove. Only prose-scale blocks carry a
+                # partition identity worth proving: short figure and
+                # table labels stack densely enough that neighbours
+                # overlap by design, and their identity comes from
+                # exact words and geometry anchors, not the
+                # partition.
+                for k in range(i, i + a):
+                    if source_units[k]["inert"] or len(source_units[k]["words"]) < 8:
+                        continue
+                    captured = inter_rows[k][j + b] - inter_rows[k][j]
+                    if 0 < captured < 0.8 * inter_rows[k][-1]:
+                        score -= 2.5
+                for k in range(j, j + b):
+                    if (
+                        output_units[k]["inert"]
+                        or (output_units[k]["han"] < 8 and len(output_units[k]["words"]) < 8)
+                    ):
+                        continue
+                    captured = inter_columns[k][i + a] - inter_columns[k][i]
+                    if 0 < captured < 0.8 * inter_columns[k][-1]:
+                        score -= 2.5
             else:
                 # Disjoint boxes are positive evidence against the
                 # grouping, not merely absent evidence: grouping a
