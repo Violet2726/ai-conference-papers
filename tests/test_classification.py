@@ -3,6 +3,7 @@ import pytest
 
 from scisvc.babeldoc_adapter import _document_labels
 from scisvc.content_classification import (
+    BibliographyProvenance,
     _is_bibliographic_reference,
     _is_proceedings_masthead,
     _preserve_source_content,
@@ -976,6 +977,53 @@ def test_bibliography_spans_from_document_lines():
         False,
     ]
     assert bibliography_spans(guarded) == [(9, 13)]
+    # A peer section heading at the References heading's own
+    # size closes the region whatever its words: "Extra
+    # information" opening a supplement before the lettered
+    # appendix (same 12pt as References on a real NeurIPS
+    # paper) matched no word-shape rule, so the supplement's
+    # first paragraph stayed inside and provenance retained it
+    # untranslated. Entry lines below heading size and a
+    # numbered entry set large do not close it.
+    peer = [
+        (9, "References", 12.0),
+        (9, "Smith, J. A paper title. 2020.", 9.9),
+        (13, "Extra information", 12.0),
+        (13, "FID scores are included in Table 3.", 10.0),
+    ]
+    assert bibliography_line_regions(peer) == [False, True, False, False]
+    assert bibliography_spans(peer) == [(9, 13)]
+
+
+def test_bibliography_provenance_proves_row_across_protected_spans():
+    # Protection hides venue and year behind markers before
+    # routing, so a merged reference row's key has gaps where
+    # the region text has words and the whole-row span proof
+    # never matches -- nearly every reference row of a
+    # two-column CVPR paper reached the model and rendered
+    # half-translated. A marker-free segment long enough to be
+    # unique still proves the row; the same segment quoted in
+    # the body vetoes it.
+    region = (
+        "khexiangyuzhangsrenandjsundeepresiduallearningforimage"
+        "recognitionincvpr2016"
+    )
+    row = (
+        "K. He, Xiangyu Zhang, S. Ren, and J. Sun. Deep residual "
+        "learning for image recognition. In⟪SVC0123456789abcdef-0000⟫, "
+        "⟪SVC0123456789abcdef-0001⟫."
+    )
+    provenance = BibliographyProvenance(frozenset(), region, ("body text",))
+    assert provenance.proves_reference_row(row)
+    quoting_body = BibliographyProvenance(
+        frozenset(),
+        region,
+        (
+            "quotedkhexiangyuzhangsrenandjsundeepresiduallearning"
+            "forimagerecognitioninbody",
+        ),
+    )
+    assert not quoting_body.proves_reference_row(row)
 
 
 def test_legal_notice_row_has_retention_evidence():

@@ -1371,7 +1371,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
         ):
             return False
         key = bibliography_row_key(source)
-        if key in self.document_bibliography_rows:
+        if self.document_bibliography_rows.proves_reference_row(source):
             return True
         # Mid-word slices of a reference line arrive as
         # fallback_line rows too short for the span proof; the
@@ -1393,12 +1393,19 @@ class BoundedOpenAITranslator(OpenAITranslator):
         # keep the stricter guard; this is direct evidence about
         # the row itself. The exact-line and span proofs above
         # are whole-line evidence and keep retaining reference
-        # prose.
+        # prose. A long fragment needs no slice shape: at 16+
+        # alphanumeric characters occurring only inside the
+        # region ("Going deeper with convolu", cut mid-word at
+        # a column edge on a real CVPR paper) it cannot be a
+        # generic body label extraction missed, and sending it
+        # rendered a half-translated title inside the entry.
         if label != "fallback_line" or not (
             self.document_bibliography_rows.proves_reference_fragment(key)
         ):
             return False
         if not classify_row(source, label).should_translate:
+            return True
+        if len(key) >= 16:
             return True
         plain = plain_text(source)
         first_letter = next(

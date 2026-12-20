@@ -180,6 +180,35 @@ class BibliographyProvenance:
             return False
         return not any(key in page_text for page_text in self._outside_text)
 
+    def proves_reference_row(self, source: str) -> bool:
+        """Span proof for a row whose protected spans hide text.
+
+        Protection replaces venue names, years, and identifiers
+        with markers before routing, so the row key has gaps
+        where the region text has words and the whole-row span
+        proof can never match -- on a two-column CVPR paper
+        nearly every merged reference row reached the model this
+        way and rendered half-translated. The marker-free
+        segments are still contiguous region text: one segment
+        long enough to be unique, occurring in the region and
+        nowhere outside it, proves the row the same way the
+        whole-row span does. A body paragraph quoting that much
+        reference text carries the segment outside the region
+        too, so the veto still fails it open to translation.
+        """
+        if bibliography_row_key(source) in self:
+            return True
+        segments = MARKER_PATTERN.split(source)
+        segments = [
+            piece
+            for segment in segments
+            for piece in _ENGINE_PLACEHOLDER.split(segment)
+        ]
+        return any(
+            len(key) >= self._SPAN_MINIMUM and key in self
+            for key in (bibliography_row_key(segment) for segment in segments)
+        )
+
     # A fallback_line fragment is a mid-word slice of one typeset
     # line ("actoo" out of "Factool:", "u, et a" out of "Liu, et
     # al."): the engine splits some reference lines into a main row
@@ -2482,6 +2511,22 @@ def bibliography_line_regions(
             index += 1
             continue
         if opened_size is not None:
+            # A short heading-shaped line set at the References
+            # heading's own size is a peer section heading
+            # whatever its words ("Extra information" opening a
+            # supplement before the lettered appendix, at the
+            # same 12pt as References on a real NeurIPS paper):
+            # word-shape rules alone never closed the region
+            # there, and the supplement's first paragraph was
+            # retained untranslated by provenance. Entry lines
+            # sit below heading size; the year, comma, and
+            # citation-bracket guards keep a numbered entry that
+            # extraction set large from closing the region.
+            if size >= opened_size - 0.5 and _is_peer_heading_line(text):
+                opened_size = None
+                regions.append(False)
+                index += 1
+                continue
             consumed = bibliography_close_at(lines, index)
             # A strong heading shape (section word, dotted
             # subsection number) closes at any size -- some
@@ -2501,6 +2546,18 @@ def bibliography_line_regions(
         regions.append(opened_size is not None)
         index += 1
     return regions
+
+
+def _is_peer_heading_line(text: str) -> bool:
+    plain = plain_text(text)
+    words = plain.split()
+    if not 2 <= len(words) <= 12 or len(plain) > 90 or plain.endswith("."):
+        return False
+    if not plain[0].isupper():
+        return False
+    if re.search(r"\[\d+\]|\b(?:19|20)\d{2}\b", plain) or "," in plain:
+        return False
+    return classify_row(text).evidence != "reference"
 
 
 def _is_strong_section_heading(text: str) -> bool:
