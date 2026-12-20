@@ -521,6 +521,23 @@ def _restore_source_surface(source: str, translated: str) -> str:
         translated = re.sub(
             r"(<style[^>]*>)([^<]*)(</style>)", keep_run_separation, translated
         )
+        # Han text typeset against a Latin word or number needs the
+        # separation Chinese publishing convention gives it ("深度 RL
+        # 方法", "Q 函数", "第 3 章"); the model glues roughly half of
+        # these boundaries (146 in one 14-page paper) and the reader
+        # sees the inconsistency on every page. Deterministic surface
+        # repair, like the heading numbering above: only inside text,
+        # never inside style tags, and never on an echoed row, which
+        # keeps the source text exactly.
+        han = "[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]"
+        parts = re.split(r"(<style[^>]*>|</style>)", translated)
+        for index, part in enumerate(parts):
+            if part.startswith("<style") or part == "</style>":
+                continue
+            part = re.sub(f"(?<={han})(?=[A-Za-z0-9])", " ", part)
+            part = re.sub(f"(?<=[A-Za-z0-9%])(?={han})", " ", part)
+            parts[index] = part
+        translated = "".join(parts)
     return translated
 
 

@@ -526,7 +526,7 @@ def test_single_paragraph_fallback_uses_the_same_bounded_repair(monkeypatch):
         translator.client.close()
 
     assert request_kinds == ["paragraph_fallback", "marker_repair", "paragraph_repair"]
-    assert translated == "数值分别为95%和30%。"
+    assert translated == "数值分别为 95% 和 30%。"
 
 
 def test_empty_paragraph_repair_retries_once_before_failing_closed(monkeypatch):
@@ -931,7 +931,7 @@ def test_glued_marker_spacing_is_restored_from_source_layout(monkeypatch):
         result = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
     finally:
         translator.client.close()
-    assert result == [{"id": 0, "output": "训练期间应用L2 of 0.01的权重衰减。"}]
+    assert result == [{"id": 0, "output": "训练期间应用 L2 of 0.01 的权重衰减。"}]
     assert translator.repair_diagnostics == []
 
 

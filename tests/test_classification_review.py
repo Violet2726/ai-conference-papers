@@ -319,8 +319,8 @@ def test_source_surface_restores_heading_numbering_and_name_separation():
         "Proceedings of the 43rd International Conference on Machine "
         "Learning, Seoul, South Korea. PMLR 306, 2026."
     )
-    fixed = _restore_source_surface(footer, "MachineLearning国际会议，SouthKorea。")
-    assert fixed == "Machine" + chr(0xA0) + "Learning国际会议，South" + chr(0xA0) + "Korea。"
+    fixed = _restore_source_surface(footer, "MachineLearning 国际会议，SouthKorea。")
+    assert fixed == "Machine" + chr(0xA0) + "Learning 国际会议，South" + chr(0xA0) + "Korea。"
     # Style tags inside the glue do not hide it.
     assert (
         _restore_source_surface(
@@ -331,8 +331,19 @@ def test_source_surface_restores_heading_numbering_and_name_separation():
     # A glued form the source itself uses is content, not damage.
     assert (
         _restore_source_surface("We study MachineLearning models.", "MachineLearning模型")
-        == "MachineLearning模型"
+        == "MachineLearning 模型"
     )
+    # Han-Latin/digit boundaries get publishing separation; the model
+    # glues about half of them ("深度RL方法", "Q函数", "第3章").
+    assert (
+        _restore_source_surface(
+            "deep RL methods use Q functions, see chapter 3 and GPT-4",
+            "深度RL方法使用Q函数，见第3章与GPT-4模型。",
+        )
+        == "深度 RL 方法使用 Q 函数，见第 3 章与 GPT-4 模型。"
+    )
+    # Already-separated and Han-only text is untouched.
+    assert _restore_source_surface("deep RL", "深度 RL 方法。") == "深度 RL 方法。"
     # An echoed optional row loses its line-break split too, and
     # plain spaces the source writes plainly stay plain: retained
     # rows keep the source text, not a respaced variant of it.
@@ -349,9 +360,9 @@ def test_source_surface_restores_heading_numbering_and_name_separation():
     assert (
         _restore_source_surface(
             "Conference on Machine</style> <style>Learning, Seoul.",
-            "Machine Learning国际会议，首尔。",
+            "Machine Learning 国际会议，首尔。",
         )
-        == "Machine" + chr(0xA0) + "Learning国际会议，首尔。"
+        == "Machine" + chr(0xA0) + "Learning 国际会议，首尔。"
     )
     # Real SAC paper: the citation author run's spaces are layout,
     # not glyphs, so reflowed typesetting printed "Mnihet al." /
