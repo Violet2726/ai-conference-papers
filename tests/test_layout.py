@@ -2494,3 +2494,87 @@ def test_engine_error_without_parts_keeps_error_evidence(tmp_path, monkeypatch, 
     assert event["metrics"]["engine_error_log"] == [
         "Error merging monolingual PDFs: boom"
     ]
+
+
+def _source_region_model(blocks, words):
+    class Box:
+        def __init__(self, bounds, cls):
+            self.xyxy = list(bounds)
+            self.cls = cls
+
+    class Result:
+        names = {0: "isolate_formula", 1: "plain text"}
+
+        def __init__(self):
+            self.boxes = [
+                Box([100.0, 300.0, 200.0, 320.0], 0),
+                Box([100.0, 100.0, 500.0, 200.0], 1),
+            ]
+
+    class Model:
+        stride = 32
+
+        def __init__(self):
+            self.result = Result()
+
+        def handle_document(self, pages, doc, config, save_debug):
+            yield type("Page", (), {"page_number": 0})(), self.result
+
+    class DocumentPage:
+        cropbox = type("Rect", (), {"width": 612.0})()
+
+        def get_text(self, kind):
+            if kind == "blocks":
+                return blocks
+            assert kind == "words"
+            return words
+
+    class Document:
+        def __len__(self):
+            return 1
+
+        def __getitem__(self, index):
+            assert index == 0
+            return DocumentPage()
+
+    model = Model()
+    next(TextBoxLayoutModel(model).handle_document([], Document(), None, False))
+    return [box for box in model.result.boxes if model.result.names[int(box.cls)] == "plain text"]
+
+
+def test_overlapping_source_blocks_merge_into_one_text_region():
+    # Formula-dense prose reaches PyMuPDF as mutually overlapping blocks
+    # (each inline formula restarts a block mid-line). One detector box
+    # per block splits words at block edges, so overlapping source
+    # regions merge into a single text region.
+    text_boxes = _source_region_model(
+        blocks=[
+            (100.0, 100.0, 500.0, 160.0, "The running average is initialized with zeros.", 0, 0),
+            (100.0, 140.0, 500.0, 200.0, "All operations on vectors are element-wise here.", 1, 0),
+        ],
+        words=[
+            (110.0, 110.0, 160.0, 120.0, "running", 0, 0, 0),
+            (110.0, 180.0, 160.0, 190.0, "operations", 1, 0, 0),
+        ],
+    )
+    assert len(text_boxes) == 1
+    assert text_boxes[0].xyxy == [99.5, 99.5, 500.5, 200.5]
+
+
+def test_source_regions_that_would_clip_detector_prose_keep_detector_box():
+    # A continuation block mostly below the detector box contributes no
+    # source region, but its lines inside the box are prose the detector
+    # covered. Shrinking to the known regions would slice those lines
+    # mid-glyph, so the detector box stays the single text region.
+    text_boxes = _source_region_model(
+        blocks=[
+            (100.0, 100.0, 500.0, 150.0, "The bias correction term for the moment estimate.", 0, 0),
+            (100.0, 140.0, 500.0, 260.0, "All operations on vectors are element-wise here.", 1, 0),
+        ],
+        words=[
+            (110.0, 110.0, 160.0, 120.0, "correction", 0, 0, 0),
+            (110.0, 165.0, 160.0, 175.0, "operations", 1, 0, 0),
+        ],
+    )
+    assert len(text_boxes) == 1
+    assert text_boxes[0].xyxy == [100.0, 100.0, 500.0, 200.0]

@@ -2916,6 +2916,61 @@ class TextBoxLayoutModel:
             previous_bottom = group_bottom
         return bands
 
+    @staticmethod
+    def _merged_source_regions(detector_bounds, regions):
+        """Merge overlapping source-block regions into single text regions.
+
+        PyMuPDF blocks are extraction artifacts, not layout regions: in
+        formula-dense prose one typeset paragraph arrives as several
+        mutually overlapping blocks (each inline formula restarts a
+        block mid-line). Emitting one detector box per block makes
+        BabelDOC assign each glyph to exactly one competing box, so a
+        line splits at block edges -- descender and ligature glyphs
+        crossing a tight block edge land in a different paragraph than
+        the rest of their word, and the fragments are translated and
+        reassembled as unreadable mid-word pieces. Overlapping regions
+        are slices of one typeset region and merge into their union;
+        disjoint regions (separate passages inside one broad
+        detection) stay separate. A region never grows past the
+        detector box that vouched for it, so a block extending into a
+        neighbouring heading cannot claim it.
+        """
+        merged: list[tuple[float, float, float, float]] = []
+        for bounds in sorted(regions):
+            current = tuple(float(value) for value in bounds)
+            overlapping = [
+                region for region in merged if TextBoxLayoutModel._overlap_area(region, current) > 0
+            ]
+            for region in overlapping:
+                merged.remove(region)
+                current = (
+                    min(current[0], region[0]),
+                    min(current[1], region[1]),
+                    max(current[2], region[2]),
+                    max(current[3], region[3]),
+                )
+            merged.append(current)
+        # Regions carry a half-point pad around their source block so
+        # edge glyphs stay inside; allow that pad past the detector
+        # edge, but no more.
+        detector = (
+            float(detector_bounds[0]) - 0.5,
+            float(detector_bounds[1]) - 0.5,
+            float(detector_bounds[2]) + 0.5,
+            float(detector_bounds[3]) + 0.5,
+        )
+        clipped = []
+        for region in merged:
+            bounds = (
+                max(region[0], detector[0]),
+                max(region[1], detector[1]),
+                min(region[2], detector[2]),
+                min(region[3], detector[3]),
+            )
+            if bounds[2] > bounds[0] and bounds[3] > bounds[1]:
+                clipped.append(bounds)
+        return sorted(clipped)
+
     def __init__(self, model):
         self._model = model
 
@@ -3153,8 +3208,61 @@ class TextBoxLayoutModel:
                     source_regions = text_box_source_regions.get(id(box))
                     if not source_regions:
                         continue
+                    detector_bounds = tuple(float(value) for value in box.xyxy[:4])
+                    merged_regions = self._merged_source_regions(
+                        detector_bounds,
+                        [bounds for _label, bounds in source_regions],
+                    )
+                    if not merged_regions:
+                        continue
+                    # Shrinking a detector box to its source regions is
+                    # only sound when no word the detector covered is
+                    # cut away: a region set built from the blocks that
+                    # mostly overlap the box can miss a continuation
+                    # block whose lines the detector did include, and
+                    # the shrunken edge then slices those lines
+                    # mid-glyph into fragment paragraphs. Ownership is
+                    # per word, not per extraction block -- a
+                    # formula-dense block classification must not
+                    # license clipping its prose words. Words under a
+                    # formula detection belong to that formula, so
+                    # excluding them from the text region is the point
+                    # of shrinking. When coverage is incomplete the
+                    # detector box itself is the one text region.
+                    formula_bounds = [
+                        tuple(float(value) for value in other.xyxy[:4])
+                        for other in result.boxes
+                        if int(other.cls) in formula_label_ids
+                    ]
+                    clips_prose = False
+                    for word in source_words:
+                        if not isinstance(word[4], str) or not word[4].strip():
+                            continue
+                        center_x = (float(word[0]) + float(word[2])) / 2
+                        center_y = (float(word[1]) + float(word[3])) / 2
+                        if not (
+                            detector_bounds[0] <= center_x <= detector_bounds[2]
+                            and detector_bounds[1] <= center_y <= detector_bounds[3]
+                        ):
+                            continue
+                        if any(
+                            region[0] <= center_x <= region[2]
+                            and region[1] <= center_y <= region[3]
+                            for region in merged_regions
+                        ):
+                            continue
+                        if any(
+                            bounds[0] <= center_x <= bounds[2]
+                            and bounds[1] <= center_y <= bounds[3]
+                            for bounds in formula_bounds
+                        ):
+                            continue
+                        clips_prose = True
+                        break
+                    if clips_prose:
+                        continue
                     replacements = []
-                    for _label, bounds in sorted(source_regions):
+                    for bounds in merged_regions:
                         replacement = copy(box)
                         replacement.xyxy = list(bounds)
                         replacements.append(replacement)
