@@ -64,7 +64,7 @@ export function createUploadCache({ link, ApiError, NetworkFailure, fmt, onState
   // the user switches back, it is still reusable and deletable.
   function noteSelection() {
     if (!uploadId) return;
-    const expiry = uploadExpiresAt ? new Date(uploadExpiresAt).toLocaleString() : "保留期结束";
+    const expiry = uploadExpiresAt ? new Date(uploadExpiresAt).toLocaleString("zh-CN", { hour12: false }) : "保留期结束";
     onState(`已保留上传「${uploadName}」至 ${expiry}；提交同一文件将直接复用，提交其他文件成功后将替换它。`);
     onDeleteVisible(true);
   }
@@ -75,7 +75,7 @@ export function createUploadCache({ link, ApiError, NetworkFailure, fmt, onState
   // retained file the user has to reselect for reuse.
   function noteReselectRequired() {
     if (!uploadId) return;
-    const expiry = uploadExpiresAt ? new Date(uploadExpiresAt).toLocaleString() : "保留期结束";
+    const expiry = uploadExpiresAt ? new Date(uploadExpiresAt).toLocaleString("zh-CN", { hour12: false }) : "保留期结束";
     onState(`原 PDF「${uploadName}」仍保留至 ${expiry}；请重新选择同一文件，提交时直接复用、无需重传。`);
     onDeleteVisible(true);
   }
@@ -139,7 +139,7 @@ export function createUploadCache({ link, ApiError, NetworkFailure, fmt, onState
     uploadFingerprint = fileFingerprint;
     uploadName = file.name;
     uploadExpiresAt = result.expires_at ? Date.parse(result.expires_at) || 0 : 0;
-    const uploadExpiry = result.expires_at ? new Date(result.expires_at).toLocaleString() : "服务配置的保留期结束后过期";
+    const uploadExpiry = result.expires_at ? new Date(result.expires_at).toLocaleString("zh-CN", { hour12: false }) : "服务配置的保留期结束后过期";
     onState(`已上传 · ${fmt(result.bytes)} bytes · 保留至 ${uploadExpiry}。再次提交同一文件将直接复用。`);
     onDeleteVisible(true);
     if (previousUploadId && previousUploadId !== uploadId) {

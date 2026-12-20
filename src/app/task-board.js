@@ -85,8 +85,8 @@ export function createTaskBoard({
     const range = task.requested_page_range
       ? `第 ${task.requested_page_range.start}–${task.requested_page_range.end} 页`
       : "全文";
-    const updated = task.updated_at ? new Date(task.updated_at).toLocaleString() : "";
-    const expires = task.expires_at ? new Date(task.expires_at).toLocaleString() : "";
+    const updated = task.updated_at ? new Date(task.updated_at).toLocaleString("zh-CN", { hour12: false }) : "";
+    const expires = task.expires_at ? new Date(task.expires_at).toLocaleString("zh-CN", { hour12: false }) : "";
     const venueYear = [source.venue, source.year].filter(Boolean).join(" · ");
     const sourceType = source.type === "paper" ? "论文库 PDF" : "上传 PDF";
     const readerContext = source.type !== "paper" && source.reader_paper_title
