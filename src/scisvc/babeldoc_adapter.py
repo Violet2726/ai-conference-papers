@@ -2879,6 +2879,20 @@ class TextBoxLayoutModel:
     edges. Correct narrow edges only when source text geometry confirms
     them; unconditional title widening can capture text from an adjacent
     column and change its layout role.
+
+    The correction is one geometric invariant -- a text box edge must
+    not cut through a word. Bibliography entry boxes make the failure
+    concrete: the detector's left edge sits at the hanging-indent
+    continuation margin, slicing the first letter off entry-initial
+    surnames ("Kingma" reaches the paragraph builder as "ingma"), and
+    a right edge through "arXiv:1206.1106," hands the dot to a
+    competing box, deforming the identifier in the retained output.
+    The previous correction widened a box only when one source block
+    overlapped it bidirectionally by 0.8, which a two-block entry
+    (first line + continuation) never satisfies. Snapping each edge
+    out to the boundary of any word it cuts needs no block or
+    classification evidence and covers titles, captions, prose, and
+    entries alike.
     """
 
     _WIDEN_POINTS = 24.0
@@ -3151,6 +3165,56 @@ class TextBoxLayoutModel:
                 clipped.append(bounds)
         return sorted(clipped)
 
+    @classmethod
+    def _snap_edges(cls, bounds, words, neighbour_bounds, page_width):
+        """Expand box left/right edges that cut through a source word.
+
+        A word qualifies when the edge passes through it, at least a
+        third of the word already lies inside the box (a neighbouring
+        column's word merely tipping across the edge is not captured),
+        the word's row overlaps the box vertically, and the expansion
+        stays within _WIDEN_POINTS. The snapped edge stops at the
+        midpoint toward a horizontally disjoint, vertically
+        overlapping neighbour box, so snapping never claims the
+        gutter between columns. Returns (left, right).
+        """
+        x0, y0, x1, y1 = (float(value) for value in bounds)
+        left, right = x0, x1
+        for word in words:
+            if len(word) < 5 or not isinstance(word[4], str) or not word[4].strip():
+                continue
+            wx0, wy0, wx1, wy1 = (float(value) for value in word[:4])
+            word_width = wx1 - wx0
+            word_height = wy1 - wy0
+            if word_width <= 0 or word_height <= 0:
+                continue
+            if min(y1, wy1) - max(y0, wy0) < 0.5 * word_height:
+                continue
+            if (
+                wx0 < x0 < wx1
+                and wx1 - x0 >= word_width / 3
+                and x0 - wx0 <= cls._WIDEN_POINTS
+            ):
+                left = min(left, wx0 - 0.5)
+            if (
+                wx0 < x1 < wx1
+                and x1 - wx0 >= word_width / 3
+                and wx1 - x1 <= cls._WIDEN_POINTS
+            ):
+                right = max(right, wx1 + 0.5)
+        for neighbour in neighbour_bounds:
+            nx0, ny0, nx1, ny1 = (float(value) for value in neighbour)
+            if min(y1, ny1) - max(y0, ny0) <= 0:
+                continue
+            if nx1 <= x0:
+                left = max(left, (nx1 + x0) / 2)
+            if nx0 >= x1:
+                right = min(right, (nx0 + x1) / 2)
+        if page_width > 0:
+            left = min(page_width, max(0.0, left))
+            right = min(page_width, max(0.0, right))
+        return left, right
+
     def __init__(self, model, figure_rows: FigureTextProvenance | None = None):
         self._model = model
         self._figure_rows = figure_rows
@@ -3205,49 +3269,39 @@ class TextBoxLayoutModel:
             source_blocks_by_number = {
                 int(block[5]): block for block in source_blocks if len(block) >= 6
             }
-            source_words = (
-                source_page.get_text("words")
-                if source_page is not None and formula_label_ids and text_label_ids
-                else []
-            )
-            text_box_source_regions: dict[int, set[tuple[str, tuple[float, ...]]]] = {}
-            if page_width > 0 and source_blocks:
-                for box in result.boxes:
-                    if result.names.get(int(box.cls), "") != "plain text":
+            source_words = []
+            if source_page is not None and text_label_ids:
+                try:
+                    source_words = source_page.get_text("words")
+                except Exception:
+                    # Word geometry only corrects detector edges; a
+                    # page whose words cannot be extracted keeps the
+                    # detector boxes rather than failing the document.
+                    source_words = []
+            # Snap text box edges out of any word they cut (see class
+            # docstring). Neighbour bounds are the pre-snap detector
+            # geometry, so snapping one box cannot move another's
+            # gutter midpoint.
+            if source_words:
+                detector_bounds = [
+                    tuple(float(value) for value in box.xyxy[:4])
+                    for box in result.boxes
+                ]
+                for index, box in enumerate(result.boxes):
+                    if int(box.cls) not in text_label_ids:
                         continue
-                    original = tuple(float(value) for value in box.xyxy[:4])
-                    box_area = max(
-                        0.0,
-                        (original[2] - original[0]) * (original[3] - original[1]),
+                    neighbours = [
+                        bounds
+                        for position, bounds in enumerate(detector_bounds)
+                        if position != index
+                        and int(result.boxes[position].cls) in text_label_ids
+                    ]
+                    left, right = self._snap_edges(
+                        detector_bounds[index], source_words, neighbours, page_width
                     )
-                    if not box_area:
-                        continue
-                    left, right = original[0], original[2]
-                    matched_source_block = False
-                    for block in source_blocks:
-                        if not classify_row(block[4], "plain text").should_translate:
-                            continue
-                        block_box = tuple(float(value) for value in block[:4])
-                        block_area = max(
-                            0.0,
-                            (block_box[2] - block_box[0]) * (block_box[3] - block_box[1]),
-                        )
-                        overlap = self._overlap_area(original, block_box)
-                        if not block_area or overlap / box_area < 0.8 or overlap / block_area < 0.8:
-                            continue
-                        candidate_left = min(original[0], block_box[0])
-                        candidate_right = max(original[2], block_box[2])
-                        if (
-                            original[0] - candidate_left > self._WIDEN_POINTS
-                            or candidate_right - original[2] > self._WIDEN_POINTS
-                        ):
-                            continue
-                        matched_source_block = True
-                        left = min(left, candidate_left)
-                        right = max(right, candidate_right)
-                    if matched_source_block:
-                        box.xyxy[0] = min(page_width, max(0.0, left))
-                        box.xyxy[2] = min(page_width, max(0.0, right))
+                    box.xyxy[0] = left
+                    box.xyxy[2] = right
+            text_box_source_regions: dict[int, set[tuple[str, tuple[float, ...]]]] = {}
             if source_page is not None and formula_label_ids and text_label_ids:
                 for text_box in result.boxes:
                     if int(text_box.cls) not in text_label_ids:
@@ -3545,44 +3599,6 @@ class TextBoxLayoutModel:
                             replacement.xyxy = list(band)
                             split_boxes.append(replacement)
                     result.boxes = split_boxes
-            for box in result.boxes:
-                label = result.names.get(int(box.cls), "")
-                is_caption_or_title = label == "title" or label.endswith("_caption")
-                if is_caption_or_title and source_blocks:
-                    original = tuple(float(value) for value in box.xyxy[:4])
-                    box_area = max(
-                        0.0,
-                        (original[2] - original[0]) * (original[3] - original[1]),
-                    )
-                    if box_area:
-                        left, right = original[0], original[2]
-                        matched_source_block = False
-                        for block in source_blocks:
-                            block_box = tuple(float(value) for value in block[:4])
-                            block_area = max(
-                                0.0,
-                                (block_box[2] - block_box[0]) * (block_box[3] - block_box[1]),
-                            )
-                            overlap = self._overlap_area(original, block_box)
-                            if (
-                                not block_area
-                                or overlap / box_area < 0.8
-                                or overlap / block_area < 0.8
-                            ):
-                                continue
-                            candidate_left = min(original[0], block_box[0])
-                            candidate_right = max(original[2], block_box[2])
-                            if (
-                                original[0] - candidate_left > self._WIDEN_POINTS
-                                or candidate_right - original[2] > self._WIDEN_POINTS
-                            ):
-                                continue
-                            matched_source_block = True
-                            left = min(left, candidate_left)
-                            right = max(right, candidate_right)
-                        if matched_source_block:
-                            box.xyxy[0] = min(page_width, max(0.0, left))
-                            box.xyxy[2] = min(page_width, max(0.0, right))
             if self._figure_rows is not None and source_page is not None:
                 # Attribute figure-interior text: source lines whose
                 # centre falls inside a detected figure box and

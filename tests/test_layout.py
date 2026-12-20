@@ -61,6 +61,18 @@ def test_text_boxes_widen_only_when_source_text_supports_edge_correction():
         cropbox = type("Rect", (), {"width": 612.0})()
 
         def get_text(self, kind):
+            if kind == "words":
+                # Edge words the detector boxes cut through.
+                return [
+                    (100.9, 40.0, 150.0, 57.0, "A", 0, 0, 0),
+                    (440.0, 40.0, 496.0, 57.0, "line", 0, 0, 1),
+                    (100.0, 80.0, 160.0, 102.0, "Table", 1, 0, 0),
+                    (460.0, 80.0, 512.0, 102.0, "samples", 1, 0, 1),
+                    (100.0, 120.0, 160.0, 141.2, "Figure", 2, 0, 0),
+                    (460.0, 120.0, 512.0, 141.2, "overview", 2, 0, 1),
+                    (100.0, 150.0, 160.0, 162.0, "This", 3, 0, 0),
+                    (460.0, 168.0, 512.0, 180.0, "text.", 3, 1, 0),
+                ]
             assert kind == "blocks"
             return [
                 (100.9, 40.0, 496.0, 57.0, "A complete title line", 0, 0),
@@ -88,10 +100,11 @@ def test_text_boxes_widen_only_when_source_text_supports_edge_correction():
     model = TextBoxLayoutModel(Model())
     assert model.stride == 32
     _page, result = next(model.handle_document(["p"], Document(), None, False))
-    assert result.boxes[0].xyxy == [100.9, 40.0, 496.0, 57.0]
-    assert result.boxes[1].xyxy == [100.0, 80.0, 512.0, 102.0]
-    assert result.boxes[2].xyxy == [100.0, 120.0, 512.0, 141.2]
-    assert result.boxes[3].xyxy == [100.0, 150.0, 512.0, 180.0]
+    # Edges snap to the cut word's boundary plus a half-point pad.
+    assert result.boxes[0].xyxy == [100.4, 40.0, 496.5, 57.0]
+    assert result.boxes[1].xyxy == [99.5, 80.0, 512.5, 102.0]
+    assert result.boxes[2].xyxy == [99.5, 120.0, 512.5, 141.2]
+    assert result.boxes[3].xyxy == [99.5, 150.0, 512.5, 180.0]
     assert result.boxes[4].xyxy == [200.0, 200.0, 400.0, 220.0]
 
 
@@ -208,6 +221,13 @@ def test_rotated_page_boxes_use_unrotated_cropbox_width():
         cropbox = type("Rect", (), {"width": 612.0})()
 
         def get_text(self, kind):
+            if kind == "words":
+                return [
+                    (390.0, 100.0, 450.0, 120.0, "A", 0, 0, 0),
+                    (550.0, 100.0, 620.0, 120.0, "heading", 0, 0, 1),
+                    (76.0, 150.0, 140.0, 162.0, "Source", 1, 0, 0),
+                    (460.0, 150.0, 524.0, 162.0, "edges.", 1, 0, 1),
+                ]
             assert kind == "blocks"
             return [
                 (390.0, 100.0, 620.0, 120.0, "A wide section heading", 0, 0),
@@ -224,8 +244,8 @@ def test_rotated_page_boxes_use_unrotated_cropbox_width():
 
     _page, result = next(TextBoxLayoutModel(Model()).handle_document([], Document(), None, False))
 
-    assert result.boxes[0].xyxy == [390.0, 100.0, 612.0, 120.0]
-    assert result.boxes[1].xyxy == [76.0, 150.0, 524.0, 162.0]
+    assert result.boxes[0].xyxy == [389.5, 100.0, 612.0, 120.0]
+    assert result.boxes[1].xyxy == [75.5, 150.0, 524.5, 162.0]
 
 
 def test_rotated_pymupdf_page_keeps_source_blocks_in_unrotated_frame():
@@ -318,6 +338,16 @@ def test_multicolumn_body_boxes_extend_to_source_bounds_without_crossing_columns
         cropbox = type("Rect", (), {"width": 600.0})()
 
         def get_text(self, kind):
+            if kind == "words":
+                return [
+                    (260.0, 100.0, 300.0, 112.0, "continues.", 0, 0, 0),
+                    (460.0, 100.0, 500.0, 112.0, "continues.", 1, 0, 0),
+                    # A word extending far past the box is not an edge
+                    # correction: expansion beyond the cap never snaps.
+                    (170.0, 150.0, 270.0, 162.0, "paragraph", 2, 0, 0),
+                    (280.0, 200.0, 340.0, 212.0, "This", 3, 0, 0),
+                    (560.0, 200.0, 600.98, 212.0, "continues.", 3, 0, 1),
+                ]
             assert kind == "blocks"
             return [
                 (100.0, 100.0, 300.0, 112.0, "This left-column body sentence continues.", 0, 0),
@@ -345,10 +375,10 @@ def test_multicolumn_body_boxes_extend_to_source_bounds_without_crossing_columns
     model = Model()
     _page, result = next(TextBoxLayoutModel(model).handle_document([], Document(), None, False))
 
-    assert result.boxes[0].xyxy == [100.0, 100.0, 300.0, 112.0]
-    assert result.boxes[1].xyxy == [330.0, 100.0, 500.0, 112.0]
+    assert result.boxes[0].xyxy == [100.0, 100.0, 300.5, 112.0]
+    assert result.boxes[1].xyxy == [330.0, 100.0, 500.5, 112.0]
     assert result.boxes[2].xyxy == [100.0, 150.0, 200.0, 162.0]
-    assert result.boxes[3].xyxy == [280.0, 200.0, 600.0, 212.0]
+    assert result.boxes[3].xyxy == [279.5, 200.0, 600.0, 212.0]
     assert result.boxes[0].xyxy[2] < result.boxes[1].xyxy[0]
 
 
@@ -1841,7 +1871,7 @@ def test_multicolumn_widening_prunes_a_new_formula_overlap():
 
         def __init__(self):
             self.boxes = [
-                Box([80.0, 100.0, 100.0, 112.0], 0),
+                Box([80.0, 100.0, 115.0, 112.0], 0),
                 Box([100.0, 100.0, 296.0, 112.0], 1),
             ]
 
@@ -1864,7 +1894,9 @@ def test_multicolumn_widening_prunes_a_new_formula_overlap():
                     (80.0, 100.0, 300.0, 112.0, "This left-column body sentence continues.", 0, 0)
                 ]
             assert kind == "words"
-            return [(80.0, 100.0, 98.0, 112.0, "This", 0, 0, 0)]
+            # The first word crosses the text box's left edge, so the
+            # edge snaps out over the formula detection.
+            return [(80.0, 100.0, 118.0, 112.0, "This", 0, 0, 0)]
 
     class Document:
         def __len__(self):
@@ -1879,7 +1911,7 @@ def test_multicolumn_widening_prunes_a_new_formula_overlap():
 
     assert len(result.boxes) == 1
     assert result.boxes[0].cls == 1
-    assert result.boxes[0].xyxy == pytest.approx([79.5, 99.5, 300.5, 112.5])
+    assert result.boxes[0].xyxy == pytest.approx([79.5, 99.5, 296.5, 112.5])
 
 
 @pytest.mark.parametrize(
@@ -2758,3 +2790,52 @@ def test_layout_registers_figure_interior_lines_only():
     assert provenance.retained_lines_by_page() == {
         5: ["Adam+dropout", "training cost"]
     }
+
+
+def test_snap_edges_recovers_hanging_indent_entry_and_identifier():
+    # Adam bibliography geometry: entry box left edge at the
+    # continuation margin (107.8) cuts "Kingma," (105.0-135.3); the
+    # right edge cuts "arXiv:1206.1106," (428.8-490.3). Both edges
+    # snap to the word boundary; untouched edges stay put.
+    words = [
+        (105.0, 569.8, 135.3, 580.3, "Kingma,", 19, 0, 0),
+        (114.7, 580.0, 200.0, 590.0, "continuation", 19, 1, 0),
+        (428.8, 171.2, 490.3, 181.7, "arXiv:1206.1106,", 5, 0, 0),
+    ]
+    left, right = TextBoxLayoutModel._snap_edges(
+        (107.8, 565.0, 492.5, 595.0), words, [], 595.0
+    )
+    assert left == 104.5
+    assert right == 492.5
+    left, right = TextBoxLayoutModel._snap_edges(
+        (102.4, 165.0, 470.0, 190.0), words, [], 595.0
+    )
+    assert left == 102.4
+    assert right == 490.8
+
+
+def test_snap_edges_ignores_neighbour_tip_far_word_and_other_row():
+    box = (317.0, 279.0, 446.0, 292.0)
+    words = [
+        # Neighbouring column word tipping 3pt across the edge: less
+        # than a third inside, never captured.
+        (260.0, 282.0, 320.0, 291.0, "prediction", 0, 0, 0),
+        # A word on another row does not move this box's edge.
+        (300.0, 320.0, 340.0, 330.0, "elsewhere", 1, 0, 0),
+        # Expansion beyond the cap is not an edge correction.
+        (280.0, 282.0, 340.0, 291.0, "wideword", 2, 0, 0),
+    ]
+    assert TextBoxLayoutModel._snap_edges(box, words, [], 612.0) == (317.0, 446.0)
+    # No words, no correction.
+    assert TextBoxLayoutModel._snap_edges(box, [], [], 612.0) == (317.0, 446.0)
+
+
+def test_snap_edges_stops_at_column_gutter_midpoint():
+    # Even a qualifying cut word cannot pull the edge past the
+    # midpoint toward a disjoint neighbouring text box.
+    words = [(295.0, 102.0, 335.0, 112.0, "crossing", 0, 0, 0)]
+    left, right = TextBoxLayoutModel._snap_edges(
+        (317.0, 100.0, 446.0, 114.0), words, [(52.0, 100.0, 296.0, 114.0)], 612.0
+    )
+    assert left == (296.0 + 317.0) / 2
+    assert right == 446.0
