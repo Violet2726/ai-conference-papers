@@ -2304,7 +2304,7 @@ _SECTION_HEADING_WORDS = re.compile(
     re.IGNORECASE,
 )
 _SECTION_HEADING_NUMBERED = re.compile(
-    r"^(?:[A-Z](?:\.\d+)+\.?|\d+(?:\.\d+)+|[A-Z]\.?)\s+[A-Z][A-Za-z]"
+    r"^(?:[A-Z](?:\.\d+)+\.?|\d+(?:\.\d+)*\.?|[A-Z]\.?)\s+[A-Z][A-Za-z]"
 )
 
 

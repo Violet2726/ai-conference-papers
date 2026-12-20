@@ -925,6 +925,27 @@ def test_bibliography_spans_from_document_lines():
     assert bibliography_selection_state(spans, 10, 13) == (True, False)
     assert bibliography_selection_state(spans, 9, 10) == (False, False)
     assert bibliography_selection_state(spans, 15, 16) == (False, False)
+    # Numbered appendix headings after the bibliography close the
+    # span too -- extraction may split the bare number onto its
+    # own line ("7" / "COVE - FURTHER DETAILS", both at heading
+    # size on a real EMNLP paper), and a combined row must close
+    # the row region the same way. A numbered reference entry
+    # must not.
+    numbered = [
+        (10, "REFERENCES", 12.0),
+        (11, "7. Smith, J., Doe, A. A paper title. 2020", 12.0),
+        (13, "7", 12.0),
+        (13, "COVE - FURTHER DETAILS", 12.0),
+        (13, "We report further results.", 10.0),
+    ]
+    assert bibliography_spans(numbered) == [(10, 13)]
+    rows = [
+        ("REFERENCES", "title"),
+        ("Smith, J. A paper title. 2020.", "plain text"),
+        ("7 COVE - FURTHER DETAILS", "plain text"),
+        ("We report further results.", "plain text"),
+    ]
+    assert bibliography_region(rows) == [False, True, False, False]
 
 
 def test_legal_notice_row_has_retention_evidence():
