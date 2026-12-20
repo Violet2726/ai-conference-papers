@@ -1822,7 +1822,17 @@ def _page_text_searchable(page, page_text: str) -> bool:
         else:
             step = len(runs) / 24
             candidates = [runs[int(index * step)] for index in range(24)]
-        return any(page.search_for(run[:3]) for run in candidates)
+        # Extraction joins Han glyphs that layout keeps apart
+        # (justified spacing, line breaks, figure labels), so a
+        # trigram can be unsearchable on a page whose text layer
+        # is fine -- a real 25-page paper failed whole-task
+        # validation this way. Shorter probes still prove the
+        # layer: a broken ToUnicode map finds no Han at all.
+        return any(
+            page.search_for(run[:length])
+            for length in (3, 2, 1)
+            for run in candidates
+        )
     han = han_sequence(page_text)
     if len(han) < 3:
         return bool(han)

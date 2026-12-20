@@ -746,6 +746,16 @@ def test_searchable_check_samples_han_runs_across_the_page():
 
     assert not _page_text_searchable(UnsearchablePage(), page_text)
 
+    # Layout can keep Han glyphs apart (justified spacing, line
+    # breaks) while extraction joins them into runs, so no
+    # trigram is searchable although the text layer is intact.
+    # A shorter probe still proves searchability.
+    class SpacedPage:
+        def search_for(self, text):
+            return [object()] if len(text) == 1 else []
+
+    assert _page_text_searchable(SpacedPage(), page_text)
+
 
 @pytest.mark.parametrize(
     "output",

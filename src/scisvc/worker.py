@@ -876,13 +876,19 @@ async def run(payload: dict) -> int:
                         )
                 if not parse_only:
                     searchable_pages = 0
-                    for page_text, page in zip(page_texts, translated, strict=True):
+                    for page_number, (page_text, page) in enumerate(
+                        zip(page_texts, translated, strict=True), start=1
+                    ):
                         han = han_sequence(page_text)
                         if han:
                             if not _page_text_searchable(page, page_text):
                                 return failed(
                                     "OUTPUT_INVALID",
-                                    metrics={"pdf_output": kind, "pdf_text_searchable": False},
+                                    metrics={
+                                        "pdf_output": kind,
+                                        "pdf_text_searchable": False,
+                                        "pdf_unsearchable_page": page_number,
+                                    },
                                 )
                             searchable_pages += 1
                     searchable_pages_by_output[kind] = searchable_pages
