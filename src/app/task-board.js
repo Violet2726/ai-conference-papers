@@ -176,6 +176,7 @@ export function createTaskBoard({
       const notes = reasons.map((reason) => ({
         possible_untranslated: `图轴、公式标注或算法伪代码等短文本可能保留英文${pageList(reason)}。`,
         alignment_unverified: alignmentNote(reason),
+        identifier_fidelity: `arXiv 编号、DOI 或链接等标识符在输出 PDF 中缺失或变形${pageList(reason)}，建议对照原文页核对。`,
         upstream_fallback_used: "有段落经回退处理。",
         pdf_links_not_fully_preserved: "部分 PDF 链接未能保留。",
         pdf_text_not_fully_searchable: `部分页面的中文无法通过 PDF 搜索定位${pageList(reason)}，阅读不受影响。`,

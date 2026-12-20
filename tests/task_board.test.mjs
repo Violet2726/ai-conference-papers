@@ -153,6 +153,28 @@ test("alignment notes are worded by the magnitude the service measured", () => {
   assert.ok(!outputSide.includes("约占原文"));
 });
 
+test("deformed identifiers are named with mapped pages, never as a raw code", () => {
+  const { board } = makeBoard();
+  const html = board.renderTask(task({
+    quality_review: { level: "review", reasons: [
+      { code: "identifier_fidelity", source_pages: [1, 19], output_pages: [1, 2] },
+    ] },
+  }));
+  assert.ok(html.includes(
+    "arXiv 编号、DOI 或链接等标识符在输出 PDF 中缺失或变形：第 1 页、原文第 19 页（输出 PDF 第 2 页），建议对照原文页核对。"));
+  assert.ok(!html.includes("identifier_fidelity"), "raw reason code must not reach the card");
+  // Retained-only selections surface the same flag; the service maps
+  // pages even when no Chinese was produced.
+  const retained = board.renderTask(task({
+    quality_review: { level: "retained_only", reasons: [
+      { code: "no_translatable_content", source_pages: [], output_pages: [] },
+      { code: "identifier_fidelity", source_pages: [10], output_pages: [1] },
+    ] },
+  }));
+  assert.ok(retained.includes("标识符在输出 PDF 中缺失或变形：原文第 10 页（输出 PDF 第 1 页）"));
+  assert.ok(!retained.includes("identifier_fidelity"));
+});
+
 test("unsearchable-text pages are named without failing the task", () => {
   const { board } = makeBoard();
   const html = board.renderTask(task({
