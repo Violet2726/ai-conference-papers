@@ -1,5 +1,6 @@
 import hashlib
 import json
+import os
 import re
 import secrets
 import shutil
@@ -1430,6 +1431,66 @@ def _split_continuation_translation(
     return parts
 
 
+_PACKAGE_CODE_HASH: str | None = None
+
+
+def _package_code_hash() -> str:
+    """Hash of the service package source, computed once per process.
+
+    A persisted row translation was produced and validated by one
+    exact revision of the routing, prompting, protection, and
+    validation code. Binding the cache to that revision means any
+    code change -- a prompt edit, a validation fix, a classifier
+    change -- starts a fresh cache instead of silently reusing
+    translations the new code would have produced or judged
+    differently. The death-and-retry case this cache exists for
+    restarts the same code, so it still hits.
+    """
+    global _PACKAGE_CODE_HASH
+    if _PACKAGE_CODE_HASH is None:
+        digest = hashlib.sha256()
+        for path in sorted(Path(__file__).parent.glob("*.py")):
+            digest.update(path.name.encode())
+            digest.update(path.read_bytes())
+        _PACKAGE_CODE_HASH = digest.hexdigest()
+    return _PACKAGE_CODE_HASH
+
+
+def translation_cache_binding(
+    client_id: str,
+    source_sha256: str,
+    provider: ProviderInput,
+    lang_in: str,
+    lang_out: str,
+) -> str:
+    """Identity of one reusable translation cache file.
+
+    Bound to the owning client (one client's paid translations are
+    never served to another), the exact source document (a changed
+    PDF is a different cache, so rows can never cross papers), the
+    languages, the provider fields that can change the model's
+    output, and the service code revision. Deliberately not bound
+    to the API key, prices, rate limits, budgets, or timeouts:
+    raising a budget or rotating a key for the retry must not
+    discard the work the first attempt already paid for.
+    """
+    fingerprint = {
+        "client_id": client_id,
+        "source_sha256": source_sha256,
+        "lang_in": lang_in,
+        "lang_out": lang_out,
+        "protocol": provider.protocol,
+        "base_url": provider.base_url.rstrip("/"),
+        "model": provider.model,
+        "supports_reasoning_effort": provider.supports_reasoning_effort,
+        "code": _package_code_hash(),
+    }
+    encoded = json.dumps(
+        fingerprint, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+    ).encode()
+    return hashlib.sha256(encoded).hexdigest()
+
+
 class BoundedOpenAITranslator(OpenAITranslator):
     """The BabelDOC callback adapter, with bounded OpenAI-compatible calls."""
 
@@ -1538,6 +1599,139 @@ class BoundedOpenAITranslator(OpenAITranslator):
         self._glossary: list[dict[str, str]] | None = None
         self._glossary_lock = threading.Lock()
         self.glossary_status = "not_run"
+        # Persistent translation cache (see attach_translation_cache):
+        # the validated row/title/glossary state above, mirrored to an
+        # append-only file as each entry is earned, so a worker or
+        # service death mid-paper does not make the retry re-pay for
+        # every completed row. Loaded entries are exactly the
+        # in-memory caches of the previous attempt; every quality
+        # gate downstream (paragraph validation on cross-label reuse,
+        # tracking inspection, coverage) still runs unchanged.
+        self._cache_path: Path | None = None
+        self._cache_handle = None
+        self._cache_lock = threading.Lock()
+        self._cache_page_selection: tuple[int | None, int | None] = (None, None)
+        self._persistent_row_sources: set[str] = set()
+        self._persistent_title_keys: set[str] = set()
+        self.persistent_cache_loaded = 0
+        self.persistent_cache_hits = 0
+        self.persistent_glossary_reused = False
+        self.persistent_cache_unavailable = False
+
+    def attach_translation_cache(
+        self,
+        path: Path,
+        *,
+        start_page: int | None = None,
+        end_page: int | None = None,
+    ) -> None:
+        """Load a previous attempt's validated translations, then mirror new ones.
+
+        The file is append-only JSON lines written as each row,
+        title fragment, or glossary is validated, so a killed
+        process loses at most the entry being written; a torn final
+        line is skipped on load and that row is simply paid for
+        again. The glossary is reused only for the same page
+        selection it was built from -- a preview's subset glossary
+        must not guide a full-paper run -- while rows are reused
+        across selections of the same document. Cache failures
+        never fail the translation: they only lose the reuse.
+        """
+        self._cache_path = path
+        self._cache_page_selection = (start_page, end_page)
+        try:
+            lines = path.read_text(encoding="utf-8").splitlines()
+        except FileNotFoundError:
+            return
+        except OSError:
+            self.persistent_cache_unavailable = True
+            return
+        for line in lines:
+            try:
+                entry = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(entry, dict):
+                continue
+            kind = entry.get("k")
+            if kind == "row":
+                source, label, translated = (
+                    entry.get("s"),
+                    entry.get("l"),
+                    entry.get("t"),
+                )
+                if not all(isinstance(value, str) for value in (source, label, translated)):
+                    continue
+                if (
+                    source not in self._row_translation_cache
+                    and len(self._row_translation_cache) >= 20000
+                ):
+                    continue
+                self._row_translation_cache[source] = (label, translated)
+                self._persistent_row_sources.add(source)
+            elif kind == "title":
+                source, translated = entry.get("s"), entry.get("t")
+                if not all(isinstance(value, str) for value in (source, translated)):
+                    continue
+                key = _title_fragment_cache_key(source)
+                self._title_fragment_cache[key] = translated
+                self._persistent_title_keys.add(key)
+            elif kind == "glossary":
+                terms = entry.get("terms")
+                if entry.get("pages") != [start_page, end_page]:
+                    continue
+                if not isinstance(terms, list) or any(
+                    not isinstance(term, dict)
+                    or set(term) != {"src", "tgt"}
+                    or not isinstance(term["src"], str)
+                    or not isinstance(term["tgt"], str)
+                    for term in terms
+                ):
+                    continue
+                self._glossary = terms
+                self.glossary_status = "complete"
+                self.persistent_glossary_reused = True
+        self.persistent_cache_loaded = len(self._persistent_row_sources) + len(
+            self._persistent_title_keys
+        )
+
+    def _persist_cache_entry(self, entry: dict) -> None:
+        if self._cache_path is None or self.persistent_cache_unavailable:
+            return
+        with self._cache_lock:
+            try:
+                if self._cache_handle is None:
+                    self._cache_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+                    if os.name != "nt":
+                        self._cache_path.parent.chmod(0o700)
+                    self._cache_handle = self._cache_path.open("a", encoding="utf-8")
+                    if os.name != "nt":
+                        self._cache_path.chmod(0o600)
+                self._cache_handle.write(
+                    json.dumps(entry, ensure_ascii=False, separators=(",", ":")) + "\n"
+                )
+                # Flush per entry: a killed worker must not lose
+                # validated rows sitting in a userspace buffer.
+                # (No fsync: process death is the failure being
+                # covered; the OS keeps flushed writes.)
+                self._cache_handle.flush()
+            except OSError:
+                self.persistent_cache_unavailable = True
+                if self._cache_handle is not None:
+                    try:
+                        self._cache_handle.close()
+                    except OSError:
+                        pass
+                    self._cache_handle = None
+
+    def close_translation_cache(self) -> None:
+        with self._cache_lock:
+            if self._cache_handle is not None:
+                try:
+                    self._cache_handle.close()
+                except OSError:
+                    pass
+                self._cache_handle = None
 
     def _cached_row_translation(self, source: str, label: str) -> str | None:
         with self._row_cache_lock:
@@ -1546,6 +1740,8 @@ class BoundedOpenAITranslator(OpenAITranslator):
             return None
         stored_label, translated = entry
         if stored_label == label:
+            if source in self._persistent_row_sources:
+                self.persistent_cache_hits += 1
             return translated
         # Cross-label reuse must pass the gate the new label imposes:
         # an optional row the model retained in English must not
@@ -1560,6 +1756,15 @@ class BoundedOpenAITranslator(OpenAITranslator):
             )
         except ServiceError:
             return None
+        if source in self._persistent_row_sources:
+            self.persistent_cache_hits += 1
+        return translated
+
+    def _cached_title_translation(self, source: str) -> str | None:
+        key = _title_fragment_cache_key(source)
+        translated = self._title_fragment_cache.get(key)
+        if translated is not None and key in self._persistent_title_keys:
+            self.persistent_cache_hits += 1
         return translated
 
     def _is_keyword_row(self, source: str) -> bool:
@@ -1567,9 +1772,9 @@ class BoundedOpenAITranslator(OpenAITranslator):
 
     def _remember_row_translation(self, source: str, label: str, translated: str) -> None:
         with self._row_cache_lock:
-            if len(self._row_translation_cache) >= 20000:
-                return
             existing = self._row_translation_cache.get(source)
+            if existing is None and len(self._row_translation_cache) >= 20000:
+                return
             if (
                 existing is not None
                 and existing[1] != rejoin_line_break_hyphens(source)
@@ -1580,7 +1785,10 @@ class BoundedOpenAITranslator(OpenAITranslator):
                 # alternating labels would otherwise re-pay for the
                 # translation on every cycle.
                 return
+            if existing == (label, translated):
+                return
             self._row_translation_cache[source] = (label, translated)
+        self._persist_cache_entry({"k": "row", "s": source, "l": label, "t": translated})
 
     def _record_repair_diagnostic(self, entry: dict[str, object]) -> None:
         if len(self.repair_diagnostics) < 20:
@@ -1681,6 +1889,13 @@ class BoundedOpenAITranslator(OpenAITranslator):
                     raise ValueError("glossary response is not a term array")
                 self._glossary = _supported_glossary_terms(parsed, source_text)
                 self.glossary_status = "complete"
+                self._persist_cache_entry(
+                    {
+                        "k": "glossary",
+                        "pages": list(self._cache_page_selection),
+                        "terms": self._glossary,
+                    }
+                )
             except Exception:
                 # The glossary is a consistency aid, not a gate: its
                 # failure must not fail a translation that would
@@ -1927,7 +2142,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
             return _retained_source_text(text)
         if self._is_figure_row(text, label):
             return _retained_source_text(text)
-        title_translation = self._title_fragment_cache.get(_title_fragment_cache_key(text))
+        title_translation = self._cached_title_translation(text)
         if title_translation is not None:
             return title_translation
         if self._retained_by_bibliography_selection(label):
@@ -2745,6 +2960,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
             _validate_preserved_numbers(source, translated)
             _validate_rich_tags(source, translated)
             self._title_fragment_cache[_title_fragment_cache_key(source)] = translated
+            self._persist_cache_entry({"k": "title", "s": source, "t": translated})
         return title_parts
 
     def _translate_continuation_pair(
@@ -3105,6 +3321,18 @@ class BoundedOpenAITranslator(OpenAITranslator):
                             422,
                         )
                     continue
+                # A previous attempt already paid for and validated
+                # this title as a whole; its fragments are in the
+                # title cache. Reuse them only when every fragment
+                # is present -- a partial set cannot prove the
+                # whole-title validation still holds.
+                cached_parts = {
+                    row_id: self._cached_title_translation(source_rows_by_id[row_id]["input"])
+                    for row_id in ids
+                }
+                if all(part is not None for part in cached_parts.values()):
+                    title_translations.update(cached_parts)
+                    continue
                 try:
                     title_translations.update(
                         self._translate_title_context(
@@ -3288,7 +3516,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
         while newline_end < len(user_content) and user_content[newline_end] in "\r\n":
             newline_end += 1
         source = user_content[newline_end:].strip()
-        cached_title = self._title_fragment_cache.get(_title_fragment_cache_key(source))
+        cached_title = self._cached_title_translation(source)
         if cached_title is not None:
             return cached_title
         label = self._batch_row_labels.get(source, "")

@@ -1293,6 +1293,14 @@ class TaskManager:
         payload["start_page"] = job["start_page"]
         payload["end_page"] = job["end_page"]
         payload["outputs"] = job["outputs"]
+        # The worker derives the cache file from these fields (see
+        # translation_cache_binding): a retry of the same document
+        # by the same client with the same model reuses every row a
+        # previous attempt already validated, even though the
+        # previous job directory was deleted with its failure.
+        payload["translation_cache_root"] = str(self.settings.translation_cache_root)
+        payload["client_id"] = job["client_id"]
+        payload["source_sha256"] = job["source_sha256"]
 
         async with self.lock:
             current = self._get_job_any_owner(job_id)
@@ -1594,6 +1602,22 @@ class TaskManager:
             self.ensure_private_directory(self.settings.task_root)
             self.ensure_private_directory(self.settings.upload_root)
             self.ensure_private_directory(self.settings.intake_root)
+            self.ensure_private_directory(self.settings.translation_cache_root)
+            # Translation caches hold paper text, so they live no
+            # longer than the artifacts they help produce: a cache
+            # untouched for the retention period is deleted. An
+            # active worker keeps its file's mtime fresh by
+            # appending each validated row.
+            cache_stale_before = (
+                datetime.now(UTC).timestamp() - self.settings.artifact_retention_hours * 3600
+            )
+            for child in self.settings.translation_cache_root.iterdir():
+                if child.is_file() and child.suffix == ".jsonl":
+                    try:
+                        if child.stat().st_mtime <= cache_stale_before:
+                            self._remove_file(child)
+                    except OSError:
+                        self._cleanup_healthy = False
             now = datetime.now(UTC).isoformat(timespec="seconds")
             for upload in self.database.expired_uploads(now):
                 upload_id = upload["id"]

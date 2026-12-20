@@ -120,6 +120,10 @@ class Settings(BaseSettings):
     def intake_root(self) -> Path:
         return self.data_dir / "intake"
 
+    @property
+    def translation_cache_root(self) -> Path:
+        return self.data_dir / "translation-cache"
+
 
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:

@@ -15,6 +15,7 @@ from scisvc.babeldoc_adapter import (
     _is_continuation_slice,
     _split_continuation_translation,
     _translated_fixed_label,
+    translation_cache_binding,
 )
 from scisvc.content_classification import (
     DocumentVocabulary,
@@ -2908,3 +2909,147 @@ def test_figure_rows_retain_while_caption_and_prose_translate(monkeypatch):
     assert all("译文内容段落" in row["output"] for row in translated[1:])
     assert len(sent) == 3
     assert not any("dropout" in row for row in sent)
+
+
+def test_persistent_cache_survives_worker_death_and_retry_pays_nothing(monkeypatch, tmp_path):
+    # A long paper whose worker dies mid-run used to re-pay every
+    # model request on retry: the job directory is deleted with the
+    # failure and the validated row cache lived only in the dead
+    # process. Entries are now mirrored to an append-only file as
+    # they are validated, and the retry preloads them.
+    rows = [
+        {"id": 0, "input": "Do Baye", "layout_label": "fallback_line"},
+        {
+            "id": 1,
+            "input": "sian Neural Networks Actually Behave Like Bayesian Models?",
+            "layout_label": "title",
+        },
+        {"id": 2, "input": "We compare the model with a baseline.", "layout_label": "plain text"},
+        {
+            "id": 3,
+            "input": "The method improves accuracy on every benchmark.",
+            "layout_label": "plain text",
+        },
+    ]
+    prompt = "Role block.\n\n## Structure Rules\nKeep IDs.\n## Here is the input:\n\n" + json.dumps(
+        rows
+    )
+    cache_path = tmp_path / "translation-cache" / "binding.jsonl"
+    calls = []
+
+    def completion(messages, *, json_mode=False):
+        try:
+            payload = json.loads(messages[-1]["content"])
+        except json.JSONDecodeError:
+            payload = None
+        if isinstance(payload, dict) and set(payload) == {"title", "abstract"}:
+            calls.append("title")
+            return json.dumps(
+                {"title": "贝叶斯神经网络的行为真的像贝叶斯模型吗？", "abstract": ""},
+                ensure_ascii=False,
+            )
+        calls.append("paragraphs")
+        sent = paragraph_input(messages[-1]["content"])[1]
+        outputs = {
+            2: "我们将模型与基线进行比较。",
+            3: "该方法在每个基准上都提高了准确率。",
+        }
+        return json.dumps(
+            [{"id": row["id"], "output": outputs[row["id"]]} for row in sent],
+            ensure_ascii=False,
+        )
+
+    first = _translator_with_completion(monkeypatch, completion)
+    first.attach_translation_cache(cache_path)
+    try:
+        first_result = json.loads(first.do_llm_translate(prompt, {"request_json_mode": True}))
+    finally:
+        first.client.close()
+    assert calls == ["title", "paragraphs"]
+    # Simulate the kill: no close_translation_cache, and a torn
+    # final line from the entry being written when the process died.
+    with cache_path.open("a", encoding="utf-8") as handle:
+        handle.write('{"k":"row","s":"torn')
+    del first
+
+    calls.clear()
+    retry = _translator_with_completion(monkeypatch, completion)
+    retry.attach_translation_cache(cache_path)
+    try:
+        retry_result = json.loads(retry.do_llm_translate(prompt, {"request_json_mode": True}))
+    finally:
+        retry.close_translation_cache()
+        retry.client.close()
+    assert calls == []
+    assert retry_result == first_result
+    assert retry.persistent_cache_loaded == 4
+    assert retry.persistent_cache_hits == 4
+
+
+def test_persistent_glossary_reused_only_for_same_page_selection(monkeypatch, tmp_path):
+    cache_path = tmp_path / "binding.jsonl"
+    calls = []
+
+    def completion(messages, *, json_mode=False):
+        calls.append(messages[0]["content"][:20])
+        return json.dumps([{"src": "dropout", "tgt": "丢弃"}], ensure_ascii=False)
+
+    first = _translator_with_completion(monkeypatch, completion)
+    first.attach_translation_cache(cache_path, start_page=1, end_page=3)
+    first._collect_term_chunk("We apply dropout during training of the network.")
+    try:
+        assert first._ensure_glossary() == [{"src": "dropout", "tgt": "丢弃"}]
+    finally:
+        first.client.close()
+    assert len(calls) == 1
+    del first
+
+    same = _translator_with_completion(monkeypatch, completion)
+    same.attach_translation_cache(cache_path, start_page=1, end_page=3)
+    try:
+        assert same.persistent_glossary_reused
+        assert same._ensure_glossary() == [{"src": "dropout", "tgt": "丢弃"}]
+    finally:
+        same.close_translation_cache()
+        same.client.close()
+    assert len(calls) == 1
+
+    # A preview's subset glossary must not guide the full paper.
+    full = _translator_with_completion(monkeypatch, completion)
+    full.attach_translation_cache(cache_path)
+    try:
+        assert not full.persistent_glossary_reused
+        assert full._glossary is None
+    finally:
+        full.close_translation_cache()
+        full.client.close()
+
+
+def test_translation_cache_binding_invalidates_on_identity_change():
+    provider = ProviderInput(
+        base_url="http://127.0.0.1:11434/v1",
+        api_key="unit-test-key",
+        model="unit-test-model",
+    )
+    binding = translation_cache_binding("client-one", "a" * 64, provider, "en", "zh-CN")
+    # Budget, price, and key changes for the retry keep the cache.
+    retry_provider = ProviderInput(
+        base_url="http://127.0.0.1:11434/v1/",
+        api_key="rotated-key",
+        model="unit-test-model",
+        max_model_requests=5000,
+        input_usd_per_million_tokens=1.0,
+        output_usd_per_million_tokens=2.0,
+    )
+    assert (
+        translation_cache_binding("client-one", "a" * 64, retry_provider, "en", "zh-CN") == binding
+    )
+    # A changed source document, client, model, endpoint, or language
+    # is a different cache: rows can never cross papers or clients.
+    assert translation_cache_binding("client-one", "b" * 64, provider, "en", "zh-CN") != binding
+    assert translation_cache_binding("client-two", "a" * 64, provider, "en", "zh-CN") != binding
+    other_model = ProviderInput(
+        base_url="http://127.0.0.1:11434/v1", api_key="k", model="other-model"
+    )
+    assert translation_cache_binding("client-one", "a" * 64, other_model, "en", "zh-CN") != binding
+    assert translation_cache_binding("client-one", "a" * 64, provider, "en", "ja") != binding

@@ -2106,3 +2106,21 @@ def test_pdf_download_transport_errors_are_safe_and_remove_partial_files(tmp_pat
     assert error.value.code == code
     assert "private transport detail" not in str(error.value)
     assert not destination.exists()
+
+
+def test_cleanup_prunes_translation_cache_after_retention(settings, clients):
+    # Cache files hold paper text: they expire with the artifact
+    # retention period, while a fresh cache (a retry may still come)
+    # survives cleanup.
+    manager = TaskManager(settings, clients)
+    cache_root = settings.translation_cache_root
+    cache_root.mkdir(parents=True)
+    fresh = cache_root / ("a" * 64 + ".jsonl")
+    stale = cache_root / ("b" * 64 + ".jsonl")
+    fresh.write_text("{}\n", encoding="utf-8")
+    stale.write_text("{}\n", encoding="utf-8")
+    stale_at = time.time() - (settings.artifact_retention_hours + 1) * 3600
+    os.utime(stale, (stale_at, stale_at))
+    asyncio.run(manager.cleanup_once())
+    assert fresh.is_file()
+    assert not stale.exists()

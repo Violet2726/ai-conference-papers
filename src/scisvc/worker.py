@@ -26,6 +26,7 @@ from scisvc.babeldoc_adapter import (
     _document_labels,
     _document_punctuation_text,
     _document_vocabulary,
+    translation_cache_binding,
 )
 from scisvc.content_classification import (
     DocumentVocabulary,
@@ -980,6 +981,20 @@ async def _run_task(payload: dict, progress_state: dict) -> int:
         )
         progress_state["budget"] = budget
         translator = BoundedOpenAITranslator(provider, lang_in, lang_out, budget)
+        cache_root = payload.get("translation_cache_root")
+        if cache_root and payload.get("client_id") and payload.get("source_sha256"):
+            binding = translation_cache_binding(
+                str(payload["client_id"]),
+                str(payload["source_sha256"]),
+                provider,
+                lang_in,
+                lang_out,
+            )
+            translator.attach_translation_cache(
+                Path(cache_root) / f"{binding}.jsonl",
+                start_page=payload.get("start_page"),
+                end_page=payload.get("end_page"),
+            )
         translator.document_labels = document_labels
         translator.keyword_rows = document_keyword_rows
         translator.document_text = document_text
@@ -1039,6 +1054,13 @@ async def _run_task(payload: dict, progress_state: dict) -> int:
             phase_metrics["glossary_status"] = translator.glossary_status
             phase_metrics["glossary_terms"] = translator.glossary_terms
             phase_metrics["glossary_adherence"] = translator.glossary_adherence()
+            phase_metrics["translation_cache_loaded"] = translator.persistent_cache_loaded
+            phase_metrics["translation_cache_hits"] = translator.persistent_cache_hits
+            phase_metrics["translation_cache_glossary_reused"] = (
+                translator.persistent_glossary_reused
+            )
+            if translator.persistent_cache_unavailable:
+                phase_metrics["translation_cache_unavailable"] = True
 
     collect_evidence.append(collect_engine_evidence)
     result = None
@@ -1139,6 +1161,7 @@ async def _run_task(payload: dict, progress_state: dict) -> int:
         logging.getLogger("babeldoc").removeHandler(engine_errors)
         collect_engine_evidence()
         if translator is not None:
+            translator.close_translation_cache()
             translator.client.close()
 
     if translator and translator.fatal_provider_error is not None:
