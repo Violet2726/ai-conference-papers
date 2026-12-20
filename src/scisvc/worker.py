@@ -29,7 +29,7 @@ from scisvc.errors import classify_engine_error
 from scisvc.models import ProviderInput
 from scisvc.output_inspection import (
     _embedded_cjk_fonts,
-    _has_untranslated_pseudocode,
+    _has_retained_english_annotation,
     _page_text_searchable,
     _split_reference_blocks,
     _token_coverage,
@@ -1076,8 +1076,9 @@ async def run(payload: dict) -> int:
         for index, source_index in enumerate(source_page_indexes)
     ]
     # possible_untranslated_pages has exactly one source: retained
-    # natural-language pseudocode steps still in English in the final
-    # PDF, which policy keeps for layout and a reader should review.
+    # natural-language annotation (pseudocode steps, formula brace
+    # annotations) still in English in the final PDF, which policy
+    # keeps for layout and a reader should review.
     # Tracking inspection no longer contributes pages: a zero-Han row
     # that passed validation is one judged to need no Han, and flagging
     # it contradicted the coverage gate.
@@ -1085,7 +1086,7 @@ async def run(payload: dict) -> int:
     if not parse_only:
         for local_index, source_blocks in enumerate(source_text_blocks_by_page):
             if any(
-                _has_untranslated_pseudocode(source_blocks, output_pages[local_index])
+                _has_retained_english_annotation(source_blocks, output_pages[local_index])
                 for output_pages in final_text_blocks.values()
             ):
                 untranslated_pages.append(local_index + 1)

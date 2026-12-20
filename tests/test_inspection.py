@@ -9,7 +9,7 @@ from scisvc.content_classification import (
     classify_row,
 )
 from scisvc.output_inspection import (
-    _has_untranslated_pseudocode,
+    _has_retained_english_annotation,
     _page_text_searchable,
     _restore_babeldoc_placeholders,
     _split_reference_blocks,
@@ -86,11 +86,60 @@ def test_short_formula_bearing_algorithm_action_is_detected():
         "4: end for"
     )
 
-    assert _has_untranslated_pseudocode([source], [source])
+    assert _has_retained_english_annotation([source], [source])
     translated = source.replace("Input: Mini-batches {Bi}m", "输入：小批量 {Bi}m").replace(
         "Randomly sample Bi from {Bi}m", "从 {Bi}m 中随机采样 Bi"
     )
-    assert not _has_untranslated_pseudocode([source], [translated])
+    assert not _has_retained_english_annotation([source], [translated])
+
+
+def test_final_pdf_check_retains_formula_brace_annotation_for_review():
+    # DPO p.5: the underbrace annotation is typeset inside the formula
+    # region and never becomes a translation row, so the final PDF
+    # necessarily keeps it in English. It must not fail the whole
+    # translation; it is reported for human review instead.
+    annotation = (
+        "σ(ˆrθ(x, yl) −ˆrθ(x, yw))\n|\n{z\n}\n"
+        "higher weight when reward estimate is wrong\n"
+    )
+    assert _unchanged_english_run([annotation], [annotation]) == (0, "", -1, -1)
+    assert _has_retained_english_annotation([annotation], [annotation])
+    translated = annotation.replace(
+        "higher weight when reward estimate is wrong", "奖励估计错误时权重更高"
+    )
+    assert not _has_retained_english_annotation([annotation], [translated])
+
+    # A body paragraph that merely contains a brace line is still
+    # prose: sentence punctuation and paragraph length keep it under
+    # the unchanged-English gate.
+    paragraph = (
+        "The estimator is consistent under the stated assumptions.\n"
+        "{z\n"
+        "We therefore conclude that the proposed objective recovers the "
+        "optimal policy without an explicit reward model.\n"
+    )
+    assert _unchanged_english_run([paragraph], [paragraph])[0] > 0
+    assert not _has_retained_english_annotation([paragraph], [paragraph])
+
+
+def test_final_pdf_check_retains_wrapped_code_listing_block():
+    # DPO p.20: extraction wraps the assignment so the continuation
+    # line starts with "=", defeating assignment-line counting. Every
+    # line carries retention evidence, so the block is code retained
+    # by policy, not untranslated prose.
+    listing = (
+        "pi_logratios\n= pi_yw_logps - pi_yl_logps\n"
+        "ref_logratios = ref_yw_logps - ref_yl_logps\n"
+    )
+    assert _unchanged_english_run([listing], [listing]) == (0, "", -1, -1)
+
+    # A docstring paragraph inside the same listing is prose and
+    # stays under the gate.
+    docstring = (
+        "Each pair of (yw_idxs[i], yl_idxs[i]) represents the\n"
+        "indices of a single preference pair.\n"
+    )
+    assert _unchanged_english_run([docstring], [docstring])[0] > 0
 
 
 def test_final_pdf_check_detects_long_unchanged_source_prose():

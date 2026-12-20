@@ -18,7 +18,7 @@ from scisvc.content_classification import (
     title_fragment_context,
 )
 from scisvc.errors import ServiceError
-from scisvc.output_inspection import _has_untranslated_pseudocode, _unchanged_english_run
+from scisvc.output_inspection import _has_retained_english_annotation, _unchanged_english_run
 from scisvc.paragraph_validation import validate_paragraph
 from scisvc.protection import protect
 from scisvc.text_shape import is_uppercase_heading
@@ -400,7 +400,7 @@ def test_pseudocode_block_is_retained_not_reflowed():
         assert _retention_evidence(source) == "code"
         assert _preserve_source_content(source)
         assert not _should_translate(source)
-        assert _has_untranslated_pseudocode([source], [source])
+        assert _has_retained_english_annotation([source], [source])
     for prose in (
         "Algorithm 1: Adam, our proposed algorithm for stochastic "
         "optimization. See section 2 for details.",
@@ -475,11 +475,11 @@ def test_numbered_pseudocode_continuation_split_by_pdf_blocks_is_retained():
     assert _preserve_source_content(continuation)
     assert not _should_translate(continuation)
     assert _unchanged_english_run([continuation], [continuation])[0] == 0
-    assert _has_untranslated_pseudocode([continuation], [continuation])
+    assert _has_retained_english_annotation([continuation], [continuation])
     translated = continuation.replace("Compute the mini-batch loss", "计算小批次损失").replace(
         "Update parameters by backward propagation", "通过反向传播更新参数"
     )
-    assert not _has_untranslated_pseudocode([continuation], [translated])
+    assert not _has_retained_english_annotation([continuation], [translated])
 
 
 def test_latexit_figure_annotation_is_retained_not_translated():

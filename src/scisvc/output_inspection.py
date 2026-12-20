@@ -880,11 +880,69 @@ def _pseudocode_prose_lines(block: str) -> list[str]:
     return [block] if pseudocode_block else []
 
 
-def _has_untranslated_pseudocode(source_blocks: list[str], output_blocks: list[str]) -> bool:
-    """Detect exact English prose steps still present in a retained algorithm."""
+# A display formula's under/overbrace annotation ("higher weight when
+# reward estimate is wrong" under a braced term, DPO p.5) is typeset
+# inside the formula region: the layout engine never extracts it as a
+# paragraph, so no translation row ever carries it and the rendered
+# PDF necessarily keeps the English. Extraction leaves the brace as
+# its own glyph lines ("|", "{z", "}" from CMEX; a single U+23DF /
+# U+FE38-style glyph from other engines) beside the math line and the
+# short annotation line. That structure -- brace glyph lines, math,
+# and only a short non-sentence prose line -- is the retention
+# evidence; a real paragraph merged with a formula carries sentence
+# punctuation and long lines and does not match.
+_BRACE_GLYPH_LINE = re.compile(r"^[|{}z⏟⏞︸︷\s]+$")
+_BRACE_GLYPH = re.compile(r"[⏟⏞︸︷]|\{z")
+
+
+def _formula_annotation_lines(block: str) -> list[str]:
+    lines = [line.strip() for line in block.splitlines() if line.strip()]
+    if not 3 <= len(lines) <= 10:
+        return []
+    brace_lines = [line for line in lines if _BRACE_GLYPH_LINE.match(line)]
+    if len(brace_lines) < 2 and not any(_BRACE_GLYPH.search(line) for line in brace_lines):
+        return []
+    if not any(_BRACE_GLYPH.search(line) for line in lines):
+        return []
+    prose_lines = []
+    has_math_line = False
+    for line in lines:
+        if _BRACE_GLYPH_LINE.match(line):
+            continue
+        if classify_row(line).should_translate:
+            prose_lines.append(line)
+        else:
+            has_math_line = True
+    if not prose_lines or not has_math_line and len(brace_lines) < 3:
+        return []
+    # The annotation is a short label, never a sentence: a prose line
+    # with sentence punctuation or paragraph length means this block
+    # is body text that happens to contain a brace, and it must stay
+    # under the unchanged-English gate.
+    if any(len(line) > 100 or re.search(r"[.!?;]", line) for line in prose_lines):
+        return []
+    if sum(len(_english_words(line, retained=True)) for line in prose_lines) > 16:
+        return []
+    return prose_lines
+
+
+def _retained_annotation_lines(block: str) -> list[str]:
+    """Natural-language lines retained by policy inside a block.
+
+    Pseudocode steps and formula brace annotations stay in the source
+    language because the engine cannot reflow them; both are reported
+    for human review instead of failing the translation.
+    """
+    return _pseudocode_prose_lines(block) or _formula_annotation_lines(block)
+
+
+def _has_retained_english_annotation(
+    source_blocks: list[str], output_blocks: list[str]
+) -> bool:
+    """Detect exact English annotation prose still present in the output."""
     candidates = []
     for block in source_blocks:
-        for line in _pseudocode_prose_lines(block):
+        for line in _retained_annotation_lines(block):
             words = _english_words(line, retained=True)
             # Formula identifiers are filtered above; a three-word phrase
             # can still be a complete natural-language step.
@@ -896,7 +954,7 @@ def _has_untranslated_pseudocode(source_blocks: list[str], output_blocks: list[s
     output_words = [
         word
         for block in output_blocks
-        for line in _pseudocode_prose_lines(block)
+        for line in _retained_annotation_lines(block)
         for word in _english_words(line, retained=True)
     ]
     for candidate in candidates:
@@ -1086,13 +1144,35 @@ def _unchanged_english_run(
         if block_index in reference_blocks or is_acm_citation(block):
             continue
         # Pseudocode/algorithm blocks stay in the source language by
-        # policy; their comments are not untranslated prose.
+        # policy; their comments are not untranslated prose. A code
+        # listing split by extraction into a block whose every line
+        # carries retention evidence (DPO p.20: a wrapped assignment
+        # whose continuation line starts with "=") is the same policy
+        # case, judged by the same per-line classification that routes
+        # translation rows -- not by counting assignment-shaped lines,
+        # which the wrap defeats. Formula brace annotations are
+        # retained for the same structural reason and reported through
+        # possible_untranslated_pages instead of failing here.
         code_lines = sum(
             1
             for line in block.splitlines()
             if line.lstrip().startswith("#") or re.search(r"[A-Za-z_]\w*\s*=|\w+\([^)]*\)", line)
         )
-        if code_lines >= 2:
+        block_lines = [line.strip() for line in block.splitlines() if line.strip()]
+        line_classes = [classify_row(line) for line in block_lines]
+        if (
+            code_lines >= 2
+            or _formula_annotation_lines(block)
+            or (
+                # Positive retention evidence on every line, anchored
+                # by at least one line classified as code: a wrapped
+                # listing, not a stack of short fragments that merely
+                # lack prose evidence individually.
+                line_classes
+                and all(item.preserve for item in line_classes)
+                and any(item.evidence == "code" for item in line_classes)
+            )
+        ):
             continue
         labels = _label_windows(block, minimum_words)
         words = _english_words(block)
