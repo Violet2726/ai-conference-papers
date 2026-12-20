@@ -92,6 +92,37 @@ def _hyphen_attested(vocabulary, left: str, right: str) -> bool:
     )
 
 
+_PLAIN_WORD = re.compile(r"[a-z]+|[A-Z][a-z]+")
+_BREAK_LEFT = r"[A-Za-z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)*"
+
+
+def _break_hyphen(vocabulary, left: str, right: str) -> str:
+    """Whether a layout break's hyphen belongs to the word: "-" or "".
+
+    The one evidence rule for every break shape -- inside a row and
+    at a slice seam alike. The document's own writing decides first:
+    a compound attested hyphenated intact ("pre-training",
+    "Fei-Fei", "ResNet-50") keeps its hyphen, and a word attested
+    joined intact ("ConVIRT", hyphenated by the layout at its case
+    boundary as "Con- VIRT") drops it. Unattested, only a plain
+    word split into a lowercase fragment ("ev- idence",
+    "Promo- tion") is a syllable split whose hyphen is layout;
+    every other shape -- a capital or digit continuation
+    ("HIDDEN- BENCH", "COVID- 19"), an identifier-shaped left side
+    ("BERT- based"), a hyphenated chain broken at its last hyphen
+    ("state-of-the-art- based") -- reads as a compound broken at
+    its own hyphen, so the hyphen stays and only the break
+    whitespace goes. Either way no break space survives.
+    """
+    if _hyphen_attested(vocabulary, left, right):
+        return "-"
+    if vocabulary is not None and vocabulary.attests_joined(left + right):
+        return ""
+    if right[0].islower() and "-" not in left and _PLAIN_WORD.fullmatch(left):
+        return ""
+    return "-"
+
+
 def rejoin_line_break_hyphens(text: str, vocabulary=None) -> str:
     """Rejoin words split at line breaks by PDF extraction.
 
@@ -100,45 +131,34 @@ def rejoin_line_break_hyphens(text: str, vocabulary=None) -> str:
     leaves ("tion") otherwise reads as prose content -- on a real
     first page that single fragment disqualified a multi-affiliation
     footnote from retention and failed the whole task's coverage.
-    A capital after the break keeps the hyphen ("HIDDEN- BENCH" is a
-    compound name, not a split word).
+    The same break splits names and identifiers at their own
+    boundaries ("Con- VIRT", "Fei- Fei", "ResNet- 50"); _break_hyphen
+    decides each from the document's own writing, so no shape
+    keeps the break space.
 
     The same rejoined form is what the model receives: asking the
     model to rejoin in the prompt still left a real "ev" fragment in
     a finished translation, so the split is undone deterministically
     before protection instead. Style tags may sit inside the break
     ("ev-</style> idence"); they are layout, preserved in place
-    while the hyphen and the break whitespace go.
-
-    One break is not layout: a genuine compound hyphenated at its
-    own hyphen ("pre- training" where the document writes
-    "pre-training" intact elsewhere). When the document vocabulary
-    attests the hyphenated compound as a whole word, the hyphen
-    stays and only the break whitespace goes; without that proof
-    the split-word reading wins, exactly as at a slice seam (see
-    join_continuation_slices).
+    while the hyphen (when it is layout) and the break whitespace go.
     """
 
     def rejoin(match: re.Match) -> str:
         left, first_tags, second_tags, right = match.groups()
-        hyphen = "-" if _hyphen_attested(vocabulary, left, right) else ""
+        hyphen = _break_hyphen(vocabulary, left, right)
         return f"{left}{hyphen}{first_tags}{second_tags}{right}"
 
-    text = re.sub(
-        r"([A-Za-z]+(?:-[A-Za-z]+)*)[-\u00ad]((?:<[^>]*>)*)\s+"
-        r"((?:<[^>]*>)*)([a-z][A-Za-z]*)",
+    return re.sub(
+        rf"({_BREAK_LEFT})[-\u00ad]((?:<[^>]*>)*)\s+"
+        r"((?:<[^>]*>)*)([A-Za-z0-9]+)",
         rejoin,
         text,
     )
-    return re.sub(
-        r"([A-Z])-((?:<[^>]*>)*)\s+((?:<[^>]*>)*)([A-Z])",
-        r"\1-\2\3\4",
-        text,
-    )
 
 
-_SEAM_LEFT = re.compile(r"([A-Za-z]+(?:-[A-Za-z]+)*)[-\u00ad]((?:<[^>]*>)*)$")
-_SEAM_RIGHT = re.compile(r"((?:<[^>]*>)*)([A-Za-z]+)")
+_SEAM_LEFT = re.compile(rf"({_BREAK_LEFT})[-\u00ad]((?:<[^>]*>)*)$")
+_SEAM_RIGHT = re.compile(r"((?:<[^>]*>)*)([A-Za-z0-9]+)")
 _TAG_NAME = re.compile(r"<(/?)([A-Za-z][\w:-]*)\b[^>]*>")
 
 
@@ -174,13 +194,12 @@ def join_continuation_slices(
     tags markerised separately, the marker lands inside the word
     too ("super-<marker><marker>vision"). The slices therefore join
     as raw source first, the seam word is restored under the same
-    evidence rule as a line break (the hyphen goes unless the
-    document attests the compound intact, as CLIP attests
-    "pre-training"; a capital continuation keeps it, as in
-    "HIDDEN-BENCH"), a close-and-reopen style pair at the seam
-    folds away, and only then is the joined paragraph protected
-    once. Non-hyphen seams join with the caller's separator
-    unchanged.
+    evidence rule as a line break (_break_hyphen: the document's
+    own hyphenated or joined writing decides, as CLIP attests
+    "pre-training" and "ConVIRT"), a close-and-reopen style pair
+    at the seam folds away, and only then is the joined paragraph
+    protected once. Non-hyphen seams join with the caller's
+    separator unchanged.
     """
     first = first.rstrip()
     second = second.lstrip()
@@ -190,10 +209,7 @@ def join_continuation_slices(
         return first + separator + second
     left_word, first_tags = left.groups()
     second_tags, right_word = right.groups()
-    if right_word[0].islower():
-        hyphen = "-" if _hyphen_attested(vocabulary, left_word, right_word) else ""
-    else:
-        hyphen = "-"
+    hyphen = _break_hyphen(vocabulary, left_word, right_word)
     tags = "" if _seam_tags_fold(first_tags, second_tags) else first_tags + second_tags
     return (
         first[: left.start()]
@@ -275,6 +291,24 @@ class DocumentVocabulary:
             return False
         return (
             re.search(rf"\b{re.escape(compound.lower())}\b", self._spaced_text)
+            is not None
+        )
+
+    def attests_joined(self, word: str) -> bool:
+        """Whether the document writes this word joined, no hyphen.
+
+        The mirror proof: a name hyphenated by the layout at its
+        case boundary ("Con- VIRT") is restored joined when the
+        document writes "ConVIRT" intact elsewhere. Consulted only
+        after attests_hyphenated fails, so a compound the document
+        writes both ways keeps its hyphen; and a capital or digit
+        continuation cannot attest itself, because from_document_text
+        rejoins only lowercase breaks before reading.
+        """
+        if not self._spaced_text:
+            return False
+        return (
+            re.search(rf"\b{re.escape(word.lower())}\b", self._spaced_text)
             is not None
         )
 

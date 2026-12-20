@@ -537,6 +537,29 @@ def test_line_break_hyphens_rejoin_before_the_model_sees_the_row():
     broken_only = DocumentVocabulary.from_document_text("focused on pre-\ntraining")
     assert not broken_only.attests_hyphenated("pre-training")
     assert rejoin_line_break_hyphens("pre- training", broken_only) == "pretraining"
+    # CLIP gen-0320: the layout also breaks names and identifiers at
+    # their own boundaries -- a case boundary ("Con- VIRT"), a
+    # hyphenated surname ("Fei- Fei"), a version number
+    # ("ResNet- 50") -- and those shapes kept the break space into
+    # the finished PDF. The document's own writing decides each:
+    # joined intact attested drops the hyphen, hyphenated intact
+    # attested keeps it, and unattested shapes still lose the space
+    # (a compound broken at its own hyphen, never a syllable split).
+    names = DocumentVocabulary.from_document_text(
+        "ConVIRT and Fei-Fei and ResNet-50 and GPT-3"
+    )
+    assert rejoin_line_break_hyphens("and Con- VIRT (Zhang", names) == (
+        "and ConVIRT (Zhang"
+    )
+    assert rejoin_line_break_hyphens("Fei- Fei, L.", names) == "Fei-Fei, L."
+    assert rejoin_line_break_hyphens("ResNet- 50 on", names) == "ResNet-50 on"
+    assert rejoin_line_break_hyphens("GPT- 3 model", names) == "GPT-3 model"
+    assert rejoin_line_break_hyphens("and Con- VIRT") == "and Con-VIRT"
+    assert rejoin_line_break_hyphens("BERT- based") == "BERT-based"
+    assert rejoin_line_break_hyphens("COVID- 19") == "COVID-19"
+    assert rejoin_line_break_hyphens("state-of-the-art- based") == (
+        "state-of-the-art-based"
+    )
 
 
 def test_continuation_seam_restores_the_split_word():
@@ -588,6 +611,12 @@ def test_continuation_seam_restores_the_split_word():
     # and ordinary word-boundary seams keep the caller's separator.
     assert join("HIDDEN-", "BENCH results", "", vocabulary) == "HIDDEN-BENCH results"
     assert join("pages 10-", "20 in total", "", vocabulary) == "pages 10-20 in total"
+    # The seam shares the in-row evidence rule: a name the document
+    # writes joined loses the seam hyphen at its case boundary, and
+    # an identifier split from its version number keeps it.
+    names = DocumentVocabulary.from_document_text("ConVIRT and ResNet-50")
+    assert join("and Con-", "VIRT (Zhang", "", names) == "and ConVIRT (Zhang"
+    assert join("the ResNet-", "50 backbone", "", names) == "the ResNet-50 backbone"
     assert join("applied during", "training to prevent", " ", vocabulary) == (
         "applied during training to prevent"
     )
