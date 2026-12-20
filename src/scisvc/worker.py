@@ -41,6 +41,7 @@ from scisvc.output_inspection import (
     _token_coverage,
     _unchanged_english_run,
     han_sequence,
+    identifier_fidelity_records,
     inspect_translation_tracking,
 )
 from scisvc.providers import CompletionUsage, RequestBudget
@@ -1494,6 +1495,27 @@ async def run(payload: dict) -> int:
                 untranslated_pages.append(local_index + 1)
     untranslated_pages = sorted(set(untranslated_pages) | residual_english_pages)
 
+    # Identifier fidelity is a review signal, not a gate: a deformed
+    # arXiv number inside a retained reference entry is real damage
+    # a reader must see, but withholding the whole translation for
+    # it would punish the reader twice. Parse-only output is the
+    # source reconstructed, so it is not judged.
+    identifier_records: list[dict] = []
+    if not parse_only:
+        identifier_outputs = {}
+        if output_text_by_page is not None:
+            identifier_outputs["monolingual"] = output_text_by_page
+        if bilingual_translation_text_by_page is not None:
+            identifier_outputs["bilingual"] = bilingual_translation_text_by_page
+        identifier_records = [
+            {
+                **record,
+                "source_page": source_page_indexes[record["output_page"] - 1] + 1,
+            }
+            for record in identifier_fidelity_records(source_text_by_page, identifier_outputs)
+        ]
+    identifier_fidelity_pages = sorted({record["output_page"] for record in identifier_records})
+
     usage_snapshot = budget.usage() if budget is not None else CompletionUsage(None, None)
     usage = {
         "prompt_tokens": usage_snapshot.prompt_tokens,
@@ -1521,6 +1543,8 @@ async def run(payload: dict) -> int:
         "source_text_characters": sum(len(text) for text in source_text_by_page),
         "mono_text_characters": sum(len(text) for text in (output_text_by_page or [])),
         "possible_untranslated_pages": untranslated_pages,
+        "identifier_fidelity_pages": identifier_fidelity_pages,
+        "identifier_fidelity": identifier_records,
         "alignment_unverified_pages": sorted(alignment_unverified_pages),
         "final_pdf_alignment_unverified": alignment_unverified_records,
         "page_mapping": page_mapping,
@@ -1536,6 +1560,7 @@ async def run(payload: dict) -> int:
             set(tracking_flags)
             | ({"pdf_links_not_fully_preserved"} if links_incomplete else set())
             | ({"possible_untranslated_pages"} if untranslated_pages else set())
+            | ({"identifier_fidelity"} if identifier_fidelity_pages else set())
             # The flag follows the graded review signal, not every
             # diagnostic record: sub-threshold pages remain visible in
             # alignment_unverified_pages and the detail records.

@@ -61,7 +61,7 @@ CORS 默认只允许线上站（`https://ai-conference-papers-web.vercel.app`）
 | `protection.py` | 保护标记机制：对模型隐藏公式、数字、引用等值并在译后原样恢复 |
 | `translation_quality.py` | 与文本翻译共用的确定性内容检查 |
 
-`succeeded` 表示 PDF 产物已生成并通过结构校验。客户端的质量反馈只读顶层 `quality_review`（仅 `succeeded` 任务有此对象，其余状态为 `null`）：`level` 为 `ok`、`review` 或 `retained_only`，`reasons` 逐项给出伪代码保留英文、对齐未验证、回退处理、链接未完全保留等原因及原文/输出页码，原因互不遮蔽；对齐未验证只在量级显著时（单页任一侧未验证字符占比 ≥2.5%、单块 ≥40 词或单侧 ≥300 字符）才进入 `reasons` 并带 `unverified_block_count` 与 `unverified_source_char_share`，标题/公式碎片级的小量未验证只留在 metrics 诊断记录中，不触发需复核。`metrics.translation_coverage_status`（`passed`/`partial`；仅伪代码保留英文时为 partial）与 `metrics.possible_untranslated_pages` 是服务端的覆盖记录，不需要客户端再组合推断。`quality_status` 始终为 `not_semantically_verified`，技术含义和术语仍需人工核对。只有原文位置能明确映射到输出锚点时才恢复 HTTP(S) 外链。双语版在起始页和目标页都入选时恢复原文区域的页间链接。单语版内链、范围外目标和无法定位的链接等限制见 `quality_flags`。
+`succeeded` 表示 PDF 产物已生成并通过结构校验。客户端的质量反馈只读顶层 `quality_review`（仅 `succeeded` 任务有此对象，其余状态为 `null`）：`level` 为 `ok`、`review` 或 `retained_only`，`reasons` 逐项给出伪代码保留英文、对齐未验证、标识符（arXiv 编号/DOI/URL）缺失或变形、回退处理、链接未完全保留等原因及原文/输出页码，原因互不遮蔽；对齐未验证只在量级显著时（单页任一侧未验证字符占比 ≥2.5%、单块 ≥40 词或单侧 ≥300 字符）才进入 `reasons` 并带 `unverified_block_count` 与 `unverified_source_char_share`，标题/公式碎片级的小量未验证只留在 metrics 诊断记录中，不触发需复核。`metrics.translation_coverage_status`（`passed`/`partial`；仅伪代码保留英文时为 partial）与 `metrics.possible_untranslated_pages` 是服务端的覆盖记录，不需要客户端再组合推断。`quality_status` 始终为 `not_semantically_verified`，技术含义和术语仍需人工核对。只有原文位置能明确映射到输出锚点时才恢复 HTTP(S) 外链。双语版在起始页和目标页都入选时恢复原文区域的页间链接。单语版内链、范围外目标和无法定位的链接等限制见 `quality_flags`。
 
 从论文库选取 PDF 时，需提交稳定的 `paper_id`、前端快照版本和 `manifest_sha256`。服务先校验清单摘要和分片哈希，再解析论文。下载仅允许获准的 HTTPS 出版方主机，每次重定向都会重新校验。上传与论文库下载通过资源检查后进入同一队列。
 

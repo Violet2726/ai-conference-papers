@@ -178,6 +178,7 @@ class QualityReviewReason(ApiModel):
     code: Literal[
         "possible_untranslated",
         "alignment_unverified",
+        "identifier_fidelity",
         "upstream_fallback_used",
         "no_translatable_content",
         "pdf_links_not_fully_preserved",
@@ -357,6 +358,13 @@ def quality_review_from_metrics(metrics: dict) -> QualityReview:
     alignment = _alignment_reason(metrics, reason)
     if alignment is not None:
         reasons.append(alignment)
+    # An identifier (arXiv number, DOI, URL) present in the source
+    # page but missing or deformed in the output page is upstream
+    # damage the alignment check cannot see: it proves blocks
+    # correspond, not that retained text survived glyph assignment
+    # and reflow character for character.
+    if metrics.get("identifier_fidelity_pages"):
+        reasons.append(reason("identifier_fidelity", metrics["identifier_fidelity_pages"]))
     if metrics.get("pdf_unsearchable_pages"):
         reasons.append(
             reason("pdf_text_not_fully_searchable", metrics["pdf_unsearchable_pages"])
