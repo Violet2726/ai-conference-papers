@@ -1031,6 +1031,7 @@ def check_translation_task_presentation(browser, url):
         task("unknown-stage-task", "running", "Some Future Engine Stage", 3, None,
              minutes_ago=10),
     ]
+    deleted = []
 
     def fulfill(route):
         request = route.request
@@ -1042,6 +1043,10 @@ def check_translation_task_presentation(browser, url):
             "Content-Type": "application/json",
         }
         if request.method == "OPTIONS":
+            route.fulfill(status=204, headers=headers)
+            return
+        if request.method == "DELETE":
+            deleted.append(path)
             route.fulfill(status=204, headers=headers)
             return
         payloads = {
@@ -1092,6 +1097,21 @@ def check_translation_task_presentation(browser, url):
     unknown = page.locator("[data-task='unknown-stage-task']")
     expect(unknown).to_contain_text("处理中")
     assert "Some Future Engine Stage" not in unknown.inner_text()
+
+    # Deleting task files is irreversible and the button neighbours
+    # download/retry: it confirms first, naming the task; cancelling
+    # sends no DELETE and keeps the card.
+    failed.locator("[data-task-delete]").click()
+    expect(page.locator("#delete-task-dialog")).to_be_visible()
+    expect(page.locator("#delete-task-description")).to_contain_text("failed-task")
+    page.locator("#delete-task-dialog [data-close]").first.click()
+    expect(page.locator("#delete-task-dialog")).to_be_hidden()
+    assert deleted == [], deleted
+    expect(failed).to_be_visible()
+    failed.locator("[data-task-delete]").click()
+    page.locator("#confirm-delete-task").click()
+    expect(failed).to_have_count(0)
+    assert deleted == ["/v1/translations/failed-task"], deleted
     assert not errors, errors
     context.close()
     print("PASS translation tasks show Chinese stage/error text, no page zero")

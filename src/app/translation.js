@@ -534,8 +534,32 @@ export function createTranslation({ store } = {}) {
     else if (refresh) board.poll(refresh.dataset.taskRefresh, connectionSnapshot(), true);
     else if (download) taskActions.downloadTask(download.dataset.taskDownload, download.dataset.kind);
     else if (retry) retryTask(retry.dataset.taskRetry);
-    else if (remove) taskActions.deleteTask(remove.dataset.taskDelete);
+    else if (remove) confirmDeleteTask(remove);
   });
+
+  // Deleting task files destroys the translated PDFs on the service
+  // and cannot be undone; the button sits next to download and retry,
+  // so it confirms first, naming the task it will destroy.
+  let pendingDeleteId = null;
+  function confirmDeleteTask(button) {
+    const task = board.get(button.dataset.taskDelete);
+    if (!task) return;
+    pendingDeleteId = task.id;
+    const source = task.source || {};
+    const name = cleanLatex(source.title || String(source.file_name || "上传的 PDF").replace(/\.pdf$/i, ""));
+    const range = task.requested_page_range
+      ? `第 ${task.requested_page_range.start}–${task.requested_page_range.end} 页` : "全文";
+    $("#delete-task-description").textContent =
+      `将删除「${name} · ${range}」在 Services 上的任务文件，包括已生成的译文 PDF，无法撤销。`;
+    openDialog($("#delete-task-dialog"), button);
+  }
+  $("#confirm-delete-task").addEventListener("click", () => {
+    const id = pendingDeleteId;
+    pendingDeleteId = null;
+    $("#delete-task-dialog").close();
+    if (id) taskActions.deleteTask(id);
+  });
+  $("#delete-task-dialog").addEventListener("close", () => { pendingDeleteId = null; });
 
   $("#translation-source-paper").addEventListener("change", () => {
     paperSourceWanted = $("#translation-source-paper").checked;

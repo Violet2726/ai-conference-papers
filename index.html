@@ -439,6 +439,11 @@ try {
   <div class="dialog-content"><p id="clear-notes-description"></p><div class="row"><button data-close class="btn" type="button" autofocus>取消</button><button id="confirm-clear-notes" class="btn danger" type="button">清除全部笔记</button></div></div>
 </dialog>
 
+<dialog id="delete-task-dialog" class="dialog" aria-labelledby="delete-task-title">
+  <div class="dialog-bar"><h2 id="delete-task-title">删除任务文件？</h2><button class="icon-btn" type="button" data-close aria-label="取消删除"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#close"/></svg></button></div>
+  <div class="dialog-content"><p id="delete-task-description"></p><div class="row"><button data-close class="btn" type="button" autofocus>取消</button><button id="confirm-delete-task" class="btn danger" type="button">删除任务文件</button></div></div>
+</dialog>
+
 <dialog id="copy-dialog" class="dialog" aria-labelledby="copy-title">
   <div class="dialog-bar"><h2 id="copy-title">手动复制</h2><button class="icon-btn" type="button" data-close aria-label="关闭复制"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#close"/></svg></button></div>
   <div class="dialog-content"><label class="stack-field">无法访问剪贴板，请复制以下内容。<textarea id="copy-value" rows="7" readonly></textarea></label></div>
