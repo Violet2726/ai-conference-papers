@@ -140,6 +140,145 @@ FUNCTION_WORDS = frozenset(
     }
 )
 
+# Cross-reference labels are prose styled separately from their
+# number ("Figure 3", "Theorem 4.1"); the label translates, the
+# number is the protected value.
+REFERENCE_LABEL_WORDS = frozenset(
+    {
+        "algorithm",
+        "algorithms",
+        "appendix",
+        "equation",
+        "equations",
+        "figure",
+        "figures",
+        "lemma",
+        "lemmas",
+        "section",
+        "sections",
+        "table",
+        "tables",
+        "theorem",
+        "theorems",
+    }
+)
+
+# Extraction glue can weld an English prose word onto a digit-bearing
+# value, and the welded token then matches the identifier pattern
+# whole: "close to1", "The10,000 dimension", "L2-regularized". The
+# word is hidden from the model inside the protected marker and
+# restored verbatim, so the translation keeps English the model
+# never saw. Two shapes prove the word is prose rather than part of
+# an identifier, by morphology alone:
+#
+# * a closed-class word (a function word or a cross-reference
+#   label, neither of which can be an identifier component) glued
+#   directly to a quantity -- "to1", "The10,000", "Figure3". The
+#   quantity must read as a quantity: a plain number (thousands
+#   separators, a decimal, a fraction) with at most a percent sign,
+#   an ordinal suffix, or a single scale/dimension letter after it.
+#   A letter-digit continuation ("As2O3") is identifier shape and
+#   never splits, and neither does an all-caps word (acronym or
+#   capital-typeset heading shape).
+# * a digit-bearing identifier core hyphenated to a lowercase word
+#   with derivational adjective/participle morphology --
+#   "L2-regularized", "ImageNet-1K-trained", "COVID-19-positive".
+#   The suffix is a modifier describing the core, not part of its
+#   name. Suffixes without that morphology ("GPT-4o-mini",
+#   "llama-3.1-instruct", "ViT-L/16", "1/3-MMS") stay whole.
+#
+# This is a surface fact, stated once here: protection uses it to
+# split the word out before marking, and the residual-English check
+# scans raw source and output with it independently, so a word
+# protection swallowed is still visible to the check.
+_CLOSED_CLASS_WORDS = frozenset(
+    word for word in FUNCTION_WORDS | REFERENCE_LABEL_WORDS if len(word) >= 2
+)
+_CLOSED_CLASS_GLUE = re.compile(
+    r"(?<![A-Za-z])(" + "|".join(sorted(_CLOSED_CLASS_WORDS, key=len, reverse=True)) + r")(?=\d)",
+    re.IGNORECASE,
+)
+_QUANTITY_AFTER_GLUE = re.compile(
+    r"(?:\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)(?:/\d+(?:\.\d+)?)?"
+)
+_PROSE_SUFFIX_ENDINGS = (
+    "able",
+    "ible",
+    "tion",
+    "ness",
+    "less",
+    "like",
+    "wise",
+    "ful",
+    "ous",
+    "ive",
+    "ary",
+    "ory",
+    "ent",
+    "ant",
+    "ing",
+    "ed",
+    "al",
+    "ic",
+)
+_IDENTIFIER_HYPHEN_SUFFIX = re.compile(
+    r"(?<![A-Za-z0-9_])"
+    r"([A-Za-z][A-Za-z0-9]*(?:[-./][A-Za-z0-9]+)*)"
+    r"-([a-z]{4,})(?![A-Za-z])"
+)
+
+
+def glued_prose_spans(text: str) -> list[tuple[int, int]]:
+    """Spans of English prose words extraction glued to a value.
+
+    Covers the two shapes above. A span either ends where its
+    quantity begins (closed-class glue) or starts right after the
+    hyphen joining it to an identifier core (modifier suffix).
+    """
+    spans: list[tuple[int, int]] = []
+    for match in _CLOSED_CLASS_GLUE.finditer(text):
+        word = match.group(1)
+        if not (word.islower() or word.istitle()):
+            continue
+        quantity = _QUANTITY_AFTER_GLUE.match(text, match.end())
+        if quantity is None:
+            continue
+        end = quantity.end()
+        if text[end : end + 1] in {"%", "‰"}:
+            end += 1
+        elif (
+            text[end : end + 2].casefold() in {"st", "nd", "rd", "th"}
+            and not text[end + 2 : end + 3].isalpha()
+        ):
+            end += 2
+        elif text[end : end + 1].isalpha() and not text[end + 1 : end + 2].isalnum():
+            # One scale/dimension letter ("2D", "10K", "2x") may close
+            # the quantity; a letter followed by more identifier
+            # characters ("As2O3", "to1a") may not.
+            if not (text[end].isupper() or text[end] == "x"):
+                continue
+            end += 1
+        if text[end : end + 1].isalnum() or text[end : end + 1] == "+":
+            continue
+        if text[end : end + 1] == "-":
+            # A hyphenated modifier after the quantity ("to1D-based")
+            # still leaves a quantity; a hyphenated range or name
+            # continuation ("in2020-21") does not prove one.
+            modifier = re.match(r"-([a-z]{4,})(?![A-Za-z])", text[end:])
+            if modifier is None or not modifier.group(1).endswith(_PROSE_SUFFIX_ENDINGS):
+                continue
+        spans.append(match.span(1))
+    for match in _IDENTIFIER_HYPHEN_SUFFIX.finditer(text):
+        core, suffix = match.group(1), match.group(2)
+        if not any(char.isdigit() for char in core):
+            continue
+        if not suffix.endswith(_PROSE_SUFFIX_ENDINGS):
+            continue
+        spans.append(match.span(2))
+    spans.sort()
+    return spans
+
+
 FORMULA_PATTERN = re.compile(
     r"\$\$[\s\S]*?\$\$|\\\[[\s\S]*?\\\]|\\\([\s\S]*?\\\)|"
     r"\\begin\{(?:equation|align|gather|multline|split|cases|array)\*?\}[\s\S]*?"

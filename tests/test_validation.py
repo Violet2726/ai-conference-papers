@@ -1197,6 +1197,63 @@ def test_residual_checker_sees_prose_next_to_protected_numeric_text():
     ) == ["corresponding"]
 
 
+def test_residual_checker_sees_prose_glued_onto_values():
+    # The check scans raw text with the glue morphology, not through
+    # protect(): a word welded onto a value must be residue when it
+    # survives, even though protection once hid it from both sides.
+    assert _untranslated_english_fragments(
+        "The values are close to1 in every run.",
+        "每次运行的数值都接近 to1。",
+    ) == ["to"]
+    assert _untranslated_english_fragments(
+        "The10,000 dimension is used for the embedding.",
+        "嵌入所使用的维度为 The10,000。",
+    ) == ["the"]
+    assert _untranslated_english_fragments(
+        "We train on L2-regularized multi-class data.",
+        "我们在 L2-regularized 多分类数据上训练。",
+    ) == ["regularized"]
+    assert _untranslated_english_fragments(
+        "Figure3 shows the training loss.",
+        "Figure3 显示训练损失。",
+    ) == ["figure"]
+    # Faithful renderings and retained identifiers are not residue,
+    # and a parenthetical English gloss after Han stays terminology.
+    assert (
+        _untranslated_english_fragments(
+            "We train on L2-regularized multi-class data.",
+            "我们在 L2 正则化多分类数据上训练。",
+        )
+        == []
+    )
+    assert (
+        _untranslated_english_fragments(
+            "We train on L2-regularized multi-class data.",
+            "我们在 L2 正则化（L2-regularized）多分类数据上训练。",
+        )
+        == []
+    )
+    assert (
+        _untranslated_english_fragments(
+            "The GPT-4o-mini model reads As2O3 spectra.",
+            "GPT-4o-mini 模型读取 As2O3 光谱。",
+        )
+        == []
+    )
+    validate_paragraph(
+        "We train on L2-regularized multi-class data.",
+        "我们在 L2 正则化多分类数据上训练。",
+        required=True,
+    )
+    with pytest.raises(ServiceError) as error:
+        validate_paragraph(
+            "The values are close to1 in every run.",
+            "每次运行的数值都接近 to1。",
+            required=True,
+        )
+    assert error.value.details == {"untranslated_english_fragments": ["to"]}
+
+
 def test_residual_checker_flattens_style_split_words():
     assert _untranslated_english_fragments(
         "Our project is available at https://example.com.",
@@ -1489,6 +1546,56 @@ def test_protection_keeps_residual_prose_prefix_visible():
     assert "corresponding" in protected
     assert "corresponding" not in " ".join(markers.values())
     assert "2" in markers.values()
+
+
+@pytest.mark.parametrize(
+    ("source", "visible_word", "protected_value"),
+    [
+        # Closed-class words welded to a quantity by extraction.
+        ("the values are close to1 in every run", "to", "1"),
+        ("The10,000 dimension is used", "The", "10,000"),
+        ("Figure3 shows the loss", "Figure", "3"),
+        ("Theorem4.1 states the bound", "Theorem", "4.1"),
+        # Modifier suffixes hyphenated to an identifier core.
+        ("on L2-regularized multi-class data", "regularized", "L2"),
+        ("COVID-19-positive cases", "positive", "COVID-19"),
+        ("a resnet-50-based model", "based", "resnet-50"),
+        # A style boundary hiding the weld from the raw text.
+        ("The<style id='1'>10,000</style> dimension", "The", None),
+        ("on L2-<style id='1'>regularized</style> data", "regularized", None),
+    ],
+)
+def test_protection_splits_prose_glued_onto_values(source, visible_word, protected_value):
+    protected, markers = protect(source, "test-marker")
+
+    assert visible_word in protected
+    assert visible_word not in " ".join(markers.values())
+    if protected_value is not None:
+        assert protected_value in markers.values()
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "the GPT-4o-mini model",
+        "the phi-3-mini model",
+        "the llama-3.1-instruct model",
+        "the ViT-L/16 backbone",
+        "the 1/3-MMS guarantee",
+        "the Qwen3.5 baseline",
+        "the As2O3 compound",
+        "the In2O3 compound",
+        "the alpha-1-antitrypsin level",
+    ],
+)
+def test_protection_keeps_digit_bearing_identifiers_whole(source):
+    # No prose morphology, no split: name suffixes without derivational
+    # endings and letter-digit continuations stay one protected value.
+    protected, markers = protect(source, "test-marker")
+
+    identifier = source.split()[1]
+    assert identifier in markers.values()
+    assert identifier not in protected
 
 
 def test_retained_proper_name_counts_toward_heading_completeness():

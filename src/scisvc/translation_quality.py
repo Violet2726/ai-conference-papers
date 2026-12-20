@@ -18,12 +18,7 @@ from html.parser import HTMLParser
 from math import ceil
 
 from scisvc.errors import ServiceError
-from scisvc.protection import (
-    precedes_quantity,
-    protect,
-    separate_model_name,
-    separate_residual_prose_prefixes,
-)
+from scisvc.protection import precedes_quantity, protect, separate_model_name
 from scisvc.text_shape import (
     CODE_PATTERN,
     COMMON_HEADINGS,
@@ -37,6 +32,7 @@ from scisvc.text_shape import (
     RESIDUAL_ENGLISH_WORDS,
     RICH_TAG_PATTERN,
     URL_PATTERN,
+    glued_prose_spans,
     is_uppercase_heading,
     uppercase_styled_ranges,
 )
@@ -539,6 +535,43 @@ def _untranslated_english_fragments(source: str, translated: str) -> list[str]:
         # If a layout-split word was translated only in part, retain the
         # failure signal. For example, "a t" -> "一个 t" is not complete.
         fragments.add(split_residual)
+
+    # Prose glued onto a value ("to1", "The10,000", "L2-regularized")
+    # is scanned on the raw text, never through protect(): deciding
+    # visibility with the same span judgment that hid the word from
+    # the model made protection and this check blind in exactly the
+    # same places. Morphology alone (text_shape) proves these words
+    # are prose, so one surviving in the output, backed by the same
+    # word in the source, is residue however it was protected. Both
+    # the flattened text and the tag-joined text are scanned, since
+    # a style boundary can hide the weld from either reading alone.
+    def glued_words(text: str, *, strip_glosses: bool = False) -> set[str]:
+        variants = {flatten_rich_text(text), re.sub(r"<[^>]*>", "", text)}
+        words: set[str] = set()
+        for variant in variants:
+            variant = CODE_PATTERN.sub(" ", variant)
+            variant = URL_PATTERN.sub(" ", variant)
+            variant = FORMULA_PATTERN.sub(" ", variant)
+            variant = re.sub(r"<[^>]*>|\{\s*v\s*\d+\s*\}", " ", variant)
+            variant = MARKER_PATTERN.sub(" ", variant)
+            if strip_glosses:
+                # A parenthetical English gloss directly after Han
+                # ("正则化（L2-regularized）") is retained terminology,
+                # the same allowance multiword glosses already get.
+                variant = re.sub(
+                    r"(?<=[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff])\s*[（(][^()（）]*[)）]",
+                    " ",
+                    variant,
+                )
+            words.update(variant[start:end].casefold() for start, end in glued_prose_spans(variant))
+        return words
+
+    source_word_set = {
+        word.casefold()
+        for variant in (flatten_rich_text(source), re.sub(r"<[^>]*>", "", source))
+        for word in re.findall(r"[A-Za-z]+", variant)
+    }
+    fragments.update(glued_words(translated, strip_glosses=True) & source_word_set)
     return sorted(fragments)
 
 
@@ -820,7 +853,11 @@ def numeric_tokens(text: str) -> list[str]:
 
 def _validate_preserved_numbers(source: str, translated: str) -> None:
     source_text = separate_model_name(DOTTED_LEADERS_PATTERN.sub(" ", flatten_rich_text(source)))
-    translated_text = separate_residual_prose_prefixes(
+    # The same separation on both sides: a glued prose word the
+    # translation kept ("to1", "L2-regularized") is residue for the
+    # residual check to name, not a changed identifier here, and a
+    # faithful rendering ("接近 1", "L2 正则化") must compare equal.
+    translated_text = separate_model_name(
         DOTTED_LEADERS_PATTERN.sub(" ", flatten_rich_text(translated))
     )
     # A footnote marker glued to the first word ("3Analogously") is

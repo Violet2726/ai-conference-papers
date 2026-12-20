@@ -22,9 +22,11 @@ from scisvc.text_shape import (
     IDENTIFIER_WITH_DIGIT_PATTERN,
     MARKER_PATTERN,
     NUMBER_PATTERN,
+    REFERENCE_LABEL_WORDS,
     RESIDUAL_ENGLISH_WORDS,
     RICH_TAG_PATTERN,
     URL_PATTERN,
+    glued_prose_spans,
     is_uppercase_heading,
     uppercase_styled_ranges,
 )
@@ -103,7 +105,7 @@ _UNIT = re.compile(
 # A labelled cross-reference styled separately from its number is prose.
 # Preserve the number without freezing the label or the next word as an ID.
 _REFERENCE_LABEL = re.compile(
-    r"\b(?:figures?|tables?|sections?|equations?|appendix|algorithms?|theorems?|lemmas?)$",
+    r"\b(?:" + "|".join(sorted(REFERENCE_LABEL_WORDS, key=len, reverse=True)) + r")$",
     re.IGNORECASE,
 )
 
@@ -210,6 +212,15 @@ def _protected_spans(text: str) -> list[tuple[int, int]]:
         ):
             for match in pattern.finditer(visible_text):
                 if pattern is IDENTIFIER_WITH_DIGIT_PATTERN:
+                    # A style boundary can hide the glue from
+                    # separate_model_name ("The<style>10,000</style>",
+                    # "L2-<style>regularized</style>"): the visible
+                    # stream still proves a prose word is welded to
+                    # the value, so the identifier span must not
+                    # swallow it. The number/unit spans below still
+                    # protect the value itself.
+                    if glued_prose_spans(match.group()):
+                        continue
                     number = re.search(r"\d", match.group())
                     boundary = match.start() + number.start()
                     split_run = visible_offsets[boundary] > visible_offsets[boundary - 1] + 1
@@ -337,7 +348,18 @@ def separate_model_name(text: str) -> str:
     # A prose word glued to a numeric identifier ("corresponding2D") is
     # not one indivisible identifier. Keep its readable prefix visible to
     # translation and protect only the numeric part.
-    return separate_residual_prose_prefixes(text)
+    text = separate_residual_prose_prefixes(text)
+    # The same weld in its general shapes: a closed-class word glued
+    # to a quantity ("to1", "The10,000", "Figure3") and a modifier
+    # suffix hyphenated to an identifier core ("L2-regularized").
+    # Morphology proves the word is prose (see text_shape); split it
+    # out so the model translates it and only the value is marked.
+    for start, end in reversed(glued_prose_spans(text)):
+        if start > 0 and text[start - 1] == "-":
+            text = f"{text[: start - 1]} {text[start:]}"
+        else:
+            text = f"{text[:end]} {text[end:]}"
+    return text
 
 
 def separate_residual_prose_prefixes(text: str) -> str:
