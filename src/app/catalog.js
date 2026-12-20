@@ -248,7 +248,8 @@ function selectRange(container, preferredYear) {
   const entry = selected.find((item) => item.year === +year.value);
   const button = $("[data-load-selected]", container);
   button.disabled = !entry || !!batch;
-  const nextLabel = entry && loaded.has(entry.key) ? "查看论文" : "加载论文";
+  const nextLabel = entry && loaded.has(entry.key) ? "查看论文"
+    : entry && failedLoads.has(entry.key) ? "重试加载" : "加载论文";
   if (button.dataset.label !== nextLabel) {
     button.dataset.label = nextLabel;
     button.innerHTML = nextLabel + (button.id === "start-load" ? icon("right", true) : "");

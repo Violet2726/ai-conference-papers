@@ -39,7 +39,7 @@ from .fixture_loading import (
     check_offline_manifest_cache, check_provenance_progress_preserves_focus,
     check_same_revision_404_recovery, check_stale_manifest_refresh_before_load,
     check_manifest_refresh_evicts_changed_editions,
-    check_stale_snapshot_recovery, check_unavailable_scope,
+    check_stale_snapshot_recovery, check_total_shard_failure_start_panel, check_unavailable_scope,
     check_scope_dialog_venue_groups,
 )
 from .fixture_worker import (
@@ -69,7 +69,7 @@ from .fixture_translation import (
 CHECKS = [
     check_initial_query, check_navigation_state, check_invalid_queries_and_history,
     check_chinese_query_plain_zero,
-    check_unavailable_scope, check_stale_snapshot_recovery, check_missing_shard_status,
+    check_unavailable_scope, check_stale_snapshot_recovery, check_missing_shard_status, check_total_shard_failure_start_panel,
     check_offline_manifest_cache, check_same_revision_404_recovery,
     check_stale_manifest_refresh_before_load, check_manifest_refresh_evicts_changed_editions, check_load_cost_disclosure,
     check_scope_dialog_venue_groups,

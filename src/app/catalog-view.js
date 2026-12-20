@@ -52,13 +52,20 @@ function renderLoadState() {
   const startScope = startEntry
     ? `${catalog.shardLabel(startEntry)} · ${fmt(startEntry.count)} 篇${Number.isSafeInteger(startEntry.bytes_gz) ? ` · 下载约 ${formatBytes(startEntry.bytes_gz)}` : ""}`
     : "";
+  // A failed edition is a persistent state of the start panel, not only
+  // a toast: when nothing loaded, the panel is the whole surface, and
+  // returning to it after the toast expires must still say what failed
+  // and that the button retries it (the scope dialog's error line is
+  // behind a closed dialog here).
+  const startFailure = startEntry && !catalog.batch ? catalog.failedLoads.get(startEntry.key) : null;
   startDescription.textContent = !available && catalog.loading
     ? "正在读取论文目录…"
-    : !catalog.loaded.size && !catalog.batch && queryHasNoSearchTerms(state.q)
-    ? "请输入可检索的文字或数字。"
     : catalog.batch
     ? status.textContent
     : catalog.error ? "无法读取论文目录。请在管理数据中重试。"
+    : startFailure ? `${catalog.shardLabel(startEntry)} 加载失败：${startFailure.message}。可重试，或换一个会议年份。`
+    : !catalog.loaded.size && queryHasNoSearchTerms(state.q)
+    ? "请输入可检索的文字或数字。"
       : state.q
         ? startScope ? `将检索“${state.q}” · ${startScope}。` : `加载后将检索“${state.q}”。`
         : startScope ? `${startScope}。` : "选择一个会议年份，加载其中的论文。";

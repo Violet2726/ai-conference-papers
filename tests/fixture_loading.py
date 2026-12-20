@@ -183,6 +183,34 @@ def check_missing_shard_status(browser, url):
         context.close()
     print("PASS a 404 shard offers a directory refresh and warns in the reader; a 500 is a plain retry")
 
+def check_total_shard_failure_start_panel(browser, url):
+    # When the only intended edition fails and nothing is loaded, the
+    # start panel is the whole surface: the failure must persist there
+    # (not only in the expiring toast or the closed scope dialog), the
+    # load button must say it retries, and retrying after recovery must
+    # load the edition and run the pending search.
+    failing = {"on": True}
+    def data_route(route):
+        if failing["on"]:
+            route.abort()
+        else:
+            shard(route)
+    context = fixture_context(browser, viewport={"width": 390, "height": 844})
+    context.route("**/assets/manifest.json", lambda route: route.fulfill(json=MANIFEST))
+    context.route("**/assets/data/**", data_route)
+    page = context.new_page()
+    page.goto(url + "?q=scope-sentinel&scope=neurips%2F2026")
+    page.wait_for_function("() => !batch && failedLoads.has('neurips/2026') && loaded.size === 0")
+    expect(page.locator("#start-description")).to_contain_text("NeurIPS 2026 加载失败")
+    expect(page.locator("#start-description")).to_contain_text("网络连接中断")
+    expect(page.locator("#start-load")).to_contain_text("重试加载")
+    failing["on"] = False
+    page.locator("#start-load").click()
+    page.wait_for_function("() => !batch && loaded.has('neurips/2026') && lastPage.total === 1")
+    assert page.locator("#results .card").count() == 1
+    context.close()
+    print("PASS a total shard failure persists on the start panel and its retry recovers")
+
 def check_same_revision_404_recovery(browser, url):
     # P1-2: the same directory, same revision, shard still 404. The retry
     # must NOT re-fetch the dead shard URL: it marks the failure confirmed,
