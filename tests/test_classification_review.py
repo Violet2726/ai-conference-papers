@@ -353,6 +353,30 @@ def test_source_surface_restores_heading_numbering_and_name_separation():
         )
         == "Machine" + chr(0xA0) + "Learning国际会议，首尔。"
     )
+    # Real SAC paper: the citation author run's spaces are layout,
+    # not glyphs, so reflowed typesetting printed "Mnihet al." /
+    # "Mnih etal." from correct restored text. Inside a short style
+    # run of a translated row the separation becomes non-breaking;
+    # an echoed row and a long retained run stay exactly as written.
+    source = (
+        "games (</style><style id='3'>Mnih et al.</style>"
+        "<style id='5'>, </style><style id='7'>2013</style>) to control"
+    )
+    translated = (
+        "游戏（</style><style id='3'>Mnih et al.</style>"
+        "<style id='5'>, </style><style id='7'>2013</style>）到控制"
+    )
+    nbsp = chr(0xA0)
+    assert _restore_source_surface(source, translated) == (
+        "游戏（</style><style id='3'>Mnih" + nbsp + "et" + nbsp + "al.</style>"
+        "<style id='5'>, </style><style id='7'>2013</style>）到控制"
+    )
+    assert _restore_source_surface(source, source) == source
+    long_run = (
+        "译文<style id='1'>Proceedings of the International Conference "
+        "on Machine Learning</style>。"
+    )
+    assert _restore_source_surface("Proceedings of the conference.", long_run) == long_run
     # A year opening a sentence is not a section number.
     assert (
         _restore_source_surface("2026. Copyright by the author(s).", "2026。作者版权所有。")

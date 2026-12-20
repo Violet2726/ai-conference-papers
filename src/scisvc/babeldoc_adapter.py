@@ -487,6 +487,28 @@ def _restore_source_surface(source: str, translated: str) -> str:
             repair,
             translated,
         )
+    # A space inside a short style run is layout, not a glyph: the
+    # source PDF positions "Mnih et al." without a space character,
+    # so the run's composition has none and reflowed typesetting
+    # prints "Mnihet al." / "Mnih etal." even though the restored
+    # citation text is correct. A non-breaking space inside the run
+    # is a real character the typesetter must place. Only short
+    # runs (citation authors, names) qualify -- a long retained
+    # phrase must stay breakable -- and an echoed row keeps the
+    # source text exactly, as above.
+    if plain_text(translated) != plain:
+
+        def keep_run_separation(match: re.Match[str]) -> str:
+            opening, content, closing = match.groups()
+            if len(content) > 40:
+                return match.group(0)
+            content = re.sub(r"(?<=[A-Za-z]) (?=[A-Za-z&])", chr(0xA0), content)
+            content = re.sub(r"(?<=&) (?=[A-Za-z])", chr(0xA0), content)
+            return opening + content + closing
+
+        translated = re.sub(
+            r"(<style[^>]*>)([^<]*)(</style>)", keep_run_separation, translated
+        )
     return translated
 
 
