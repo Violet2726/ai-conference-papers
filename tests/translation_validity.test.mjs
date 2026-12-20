@@ -20,7 +20,9 @@ function check(name, ok, detail = "") {
 }
 
 check("one fingerprint covers id, title and abstract",
-  cache.includes('JSON.stringify([paper.id, paper.title || "", paper.abstract || ""])'));
+  cache.includes('const title = paper.title || "";') &&
+  cache.includes('const abstract = paper.abstract || "";') &&
+  cache.includes("JSON.stringify([paper.id, title, abstract])"));
 check("saved entries record the digest and the source title",
   cache.includes("source_digest: digest") &&
   cache.includes("source_title: paper.title"));

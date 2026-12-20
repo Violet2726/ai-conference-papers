@@ -327,3 +327,91 @@ test("provider failure surfaces one error message", async () => {
   assert.equal(last.error, true);
   assert.equal(last.message, "err:boom");
 });
+
+// Bulk verification (the reading list's 已译 count over hundreds of
+// saved papers, re-run on every render) must not re-digest every
+// paper or re-parse the whole stored cache per paper: one filter
+// keystroke with 300 saved papers and 50 cached translations used
+// to cost 309 SHA-256 digests, 310 full cache parses and a 510 ms
+// long task.
+test("bulk get digests each unchanged paper once and parses the cache once", async () => {
+  const papers = Array.from({ length: 60 }, (_, i) => ({
+    id: `p${i}`, title: `Title ${i}`, abstract: `Abstract ${i} `.repeat(40),
+  }));
+  const shared = { value: null };
+  const cache = createSummaryCache({
+    store: createStore({ shared }), usageText: () => "",
+  });
+  for (const entry of papers.slice(0, 10)) await saveEntry(cache, entry);
+
+  const subtle = globalThis.crypto.subtle;
+  const originalDigest = subtle.digest.bind(subtle);
+  const originalParse = JSON.parse;
+  let digests = 0;
+  let parses = 0;
+  subtle.digest = (...args) => { digests += 1; return originalDigest(...args); };
+  JSON.parse = (...args) => { parses += 1; return originalParse(...args); };
+  try {
+    for (let round = 0; round < 3; round += 1) {
+      for (const entry of papers) await cache.get(entry);
+    }
+  } finally {
+    subtle.digest = originalDigest;
+    JSON.parse = originalParse;
+  }
+  // The 10 saved papers were fingerprinted while saving; the first
+  // round digests the other 50 once, later rounds are all memo hits.
+  assert.equal(digests, papers.length - 10);
+  // The stored cache parses once for read() and once for the
+  // persisted generation, not once per paper per round.
+  assert.ok(parses <= 2, `expected <=2 cache parses, got ${parses}`);
+});
+
+test("a corrected source re-digests and reads stale, never the memo", async () => {
+  const cache = createCache();
+  const mutable = { id: "p9", title: "Title", abstract: "Abstract" };
+  await saveEntry(cache, mutable);
+  assert.equal((await cache.get(mutable)).stale, null);
+  mutable.abstract = "Abstract, corrected";
+  assert.equal((await cache.get(mutable)).stale, true);
+  // A fresh object with the original source still hits the entry.
+  const fresh = { id: "p9", title: "Title", abstract: "Abstract" };
+  assert.equal((await cache.get(fresh)).stale, null);
+});
+
+test("generation honors a remote clear without re-parsing per call", async () => {
+  const shared = { value: null };
+  const mine = createSummaryCache({
+    store: createStore({ shared }), usageText: () => "",
+  });
+  const other = createSummaryCache({
+    store: createStore({ shared }), usageText: () => "",
+  });
+  await saveEntry(mine);
+  assert.equal(mine.generation(), other.generation());
+  await other.clear();
+  const cleared = mine.generation();
+  assert.equal(cleared, other.generation());
+  assert.ok(cleared > 0);
+  // Repeated calls against the same persisted string stay stable.
+  assert.equal(mine.generation(), cleared);
+});
+
+test("concurrent asks for the same paper share one digest", async () => {
+  const cache = createCache();
+  await saveEntry(cache);
+  const fresh = { id: "p1", title: "Title", abstract: "Abstract" };
+  const subtle = globalThis.crypto.subtle;
+  const originalDigest = subtle.digest.bind(subtle);
+  let digests = 0;
+  subtle.digest = (...args) => { digests += 1; return originalDigest(...args); };
+  try {
+    const hits = await Promise.all(
+      Array.from({ length: 20 }, () => cache.get(fresh)),
+    );
+    assert.ok(hits.every((hit) => hit.title === "标题"));
+  } finally {
+    subtle.digest = originalDigest;
+  }
+  assert.equal(digests, 1);
+});

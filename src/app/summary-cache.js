@@ -24,13 +24,42 @@ export function createSummaryCache({ store, usageText }) {
   const sessionOnly = new Map();
   let memoryGeneration = 0;
 
-  async function fingerprint(paper) {
-    const bytes = new TextEncoder().encode(
-      JSON.stringify([paper.id, paper.title || "", paper.abstract || ""]),
-    );
-    const hash = await crypto.subtle.digest("SHA-256", bytes);
-    return [...new Uint8Array(hash)]
-      .map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  // The fingerprint is a pure function of the paper's id, title and
+  // abstract, and surfaces ask for it in bulk: the reading list
+  // verifies its 已译 count over every saved paper on each render,
+  // and each card asks again. Re-digesting the same unchanged paper
+  // object hundreds of times per keystroke turned one filter input
+  // into hundreds of SHA-256 computations. Memoize per paper object,
+  // revalidating the exact source strings so a corrected snapshot
+  // (a new object, or mutated fields) always re-digests.
+  const fingerprintMemo = new WeakMap();
+  function fingerprint(paper) {
+    const title = paper.title || "";
+    const abstract = paper.abstract || "";
+    const held = fingerprintMemo.get(paper);
+    if (held && held.title === title && held.abstract === abstract) {
+      return held.digest;
+    }
+    // Cache the in-flight promise synchronously: boot renders ask
+    // for the same papers from several surfaces at once, and a memo
+    // written only after the digest resolves lets every concurrent
+    // round re-digest the whole list.
+    const digest = (async () => {
+      const bytes = new TextEncoder().encode(
+        JSON.stringify([paper.id, title, abstract]),
+      );
+      const hash = await crypto.subtle.digest("SHA-256", bytes);
+      return [...new Uint8Array(hash)]
+        .map((byte) => byte.toString(16).padStart(2, "0")).join("");
+    })();
+    fingerprintMemo.set(paper, { title, abstract, digest });
+    // A failed digest must not poison the memo: the next ask retries.
+    digest.catch(() => {
+      if (fingerprintMemo.get(paper)?.digest === digest) {
+        fingerprintMemo.delete(paper);
+      }
+    });
+    return digest;
   }
 
   // Parsed cache memoized on the stored string: every result card asks
@@ -66,10 +95,26 @@ export function createSummaryCache({ store, usageText }) {
   }
   // The generation other tabs see: read past this tab's memoized copy
   // so a clear committed elsewhere is honored before a save lands.
+  // Reading the persisted string fresh is what honors the other tab;
+  // re-parsing it is not — generation() used to parse the whole cache
+  // on every get(), so verifying a 300-paper list parsed the full
+  // translation cache 300 times per render. Memoize the generation
+  // on the persisted string itself, separately from read()'s memo:
+  // the two strings legitimately differ between a remote write and
+  // this tab's storage event, and neither may evict the other.
+  let generationMemo = { raw: undefined, generation: 0 };
   function generation() {
     if (!store) return memoryGeneration;
     const committed = store.readPersisted?.(key);
-    if (committed?.available) return parse(committed.value)?.generation ?? 0;
+    if (committed?.available) {
+      if (generationMemo.raw !== committed.value) {
+        generationMemo = {
+          raw: committed.value,
+          generation: parse(committed.value)?.generation ?? 0,
+        };
+      }
+      return generationMemo.generation;
+    }
     return read()?.generation ?? memoryGeneration;
   }
 
