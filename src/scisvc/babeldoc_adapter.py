@@ -1425,6 +1425,10 @@ def _continuation_separator(
         return ""
     if first_text[-1] in "([{“‘/-":
         return ""
+    # A decimal cut in two rejoins without a space, or protection
+    # sees "3. 7" as two values instead of the one number 3.7.
+    if re.search(r"\d\.$", first_text) and second_text[0].isdigit():
+        return ""
     first_word = re.match(r"[A-Za-z]+", second_text)
     if (
         first_word

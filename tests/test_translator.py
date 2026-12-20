@@ -818,6 +818,11 @@ def test_footnote_slices_merge_across_decimal_seam(monkeypatch):
         requests.append(messages)
         user = messages[-1]["content"]
         markers = re.findall(r"⟪SVC[^⟫]+⟫", user)
+        # The rejoined decimal is one protected value: footnote
+        # marker, 2.8, 3.7, 6.0, 9.5, TFLOPS, and four device
+        # names. A spaced seam ("3. 7") would protect 3 and 7 as
+        # two values and hand the model a broken number.
+        assert len(markers) == 10
         return "我们使用的数值分别为" + "、".join(markers) + "，分别如此。"
 
     translator = _translator_with_completion(monkeypatch, completion)
