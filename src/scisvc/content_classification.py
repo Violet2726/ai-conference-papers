@@ -104,6 +104,123 @@ def rejoin_line_break_hyphens(text: str) -> str:
     )
 
 
+_GLUED_TOKEN = re.compile(r"[A-Za-z]{5,}")
+_GLUED_SUFFIXES = (
+    "ingly",
+    "ing",
+    "ed",
+    "es",
+    "s",
+    "er",
+    "ers",
+    "ly",
+    "tion",
+    "ness",
+    "ment",
+    "ity",
+    "ies",
+)
+# Layout apparatus inside a row: style tags, engine placeholders, and
+# protection markers are never split or spaced by glue repair.
+_ROW_APPARATUS = re.compile(r"<[^>]*>|\{[vf]\d+\}|⟪SVC[0-9a-z]+-\d{4}⟫")
+
+
+class DocumentVocabulary:
+    """The source document's own words, as glue-repair evidence.
+
+    BabelDOC's paragraph builder sometimes joins visual lines without
+    the space between them, so a whole cluster reaches the model
+    glued: "Inaddition tostudyingthe average performance ofzero-shot
+    CLIP" (CLIP p9, every line join in the paragraph). The PDF text
+    layer itself carries the spaces, so the document is the evidence
+    for restoring them -- the same proof pattern as the
+    placeholder-absorbed comma. A token is split only when it is not
+    itself a document word (nor a regular inflection of one), exactly
+    one segmentation into document words has its spaced phrase
+    actually occurring in the document text, and every part is a
+    document word. Anything unproven stays glued: a legitimate
+    compound the document uses once ("inside", "readable") is a
+    document word and kept, and one the document never uses has no
+    spaced phrase to prove a split. Retained rows never pass through
+    here, so their byte-identical return is untouched.
+    """
+
+    def __init__(self, spaced_text: str = "", words: frozenset[str] = frozenset()):
+        self._spaced_text = spaced_text
+        self._words = words
+        self._cache: dict[str, str] = {}
+
+    @classmethod
+    def from_document_text(cls, raw_text: str) -> "DocumentVocabulary":
+        # Line-break hyphenation is layout: rejoin before reading
+        # words, or "percep- tion" hides "perception" from the
+        # vocabulary and the intact word looks splittable.
+        text = re.sub(r"([A-Za-z])-\s*\n\s*([a-z])", r"\1\2", raw_text)
+        spaced = re.sub(r"\s+", " ", unicodedata.normalize("NFKC", text)).lower()
+        words = frozenset(re.findall(r"[a-z]{2,}", spaced))
+        return cls(spaced, words)
+
+    def restore_glued_spaces(self, text: str) -> str:
+        if not self._words:
+            return text
+        pieces: list[str] = []
+        cursor = 0
+        for apparatus in _ROW_APPARATUS.finditer(text):
+            pieces.append(self._restore_segment(text[cursor : apparatus.start()]))
+            pieces.append(apparatus.group(0))
+            cursor = apparatus.end()
+        pieces.append(self._restore_segment(text[cursor:]))
+        return "".join(pieces)
+
+    def _restore_segment(self, segment: str) -> str:
+        return _GLUED_TOKEN.sub(lambda match: self._restore_token(match.group(0)), segment)
+
+    def _is_document_word(self, lowered: str) -> bool:
+        if lowered in self._words:
+            return True
+        for suffix in _GLUED_SUFFIXES:
+            if lowered.endswith(suffix) and len(lowered) - len(suffix) >= 3:
+                stem = lowered[: -len(suffix)]
+                if (
+                    stem in self._words
+                    or stem + "e" in self._words
+                    or (suffix == "ies" and stem + "y" in self._words)
+                ):
+                    return True
+        return False
+
+    def _restore_token(self, token: str) -> str:
+        cached = self._cache.get(token)
+        if cached is not None:
+            return cached
+        restored = self._split_token(token)
+        self._cache[token] = restored
+        return restored
+
+    def _split_token(self, token: str) -> str:
+        if len(token) > 40 or self._is_document_word(token.lower()):
+            return token
+        proven: list[tuple[str, ...]] = []
+
+        def walk(start: int, parts: tuple[str, ...]) -> None:
+            if len(proven) > 1:
+                return
+            if start == len(token):
+                if len(parts) >= 2:
+                    phrase = " ".join(part.lower() for part in parts)
+                    if re.search(rf"\b{re.escape(phrase)}\b", self._spaced_text):
+                        proven.append(parts)
+                return
+            for end in range(start + 2, len(token) + 1):
+                if token[start:end].lower() in self._words:
+                    walk(end, (*parts, token[start:end]))
+
+        walk(0, ())
+        if len(proven) != 1:
+            return token
+        return " ".join(proven[0])
+
+
 def plain_text(text: str) -> str:
     """Row text with engine markup removed, whitespace collapsed.
 

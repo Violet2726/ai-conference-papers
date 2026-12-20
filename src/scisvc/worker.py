@@ -25,8 +25,10 @@ from scisvc.babeldoc_adapter import (
     _document_keyword_rows,
     _document_labels,
     _document_punctuation_text,
+    _document_vocabulary,
 )
 from scisvc.content_classification import (
+    DocumentVocabulary,
     FigureTextProvenance,
     bibliography_selection_state,
     is_sentence_shaped_row,
@@ -773,6 +775,7 @@ async def run(payload: dict) -> int:
     document_labels: set[str] = set()
     document_keyword_rows: set[str] = set()
     document_text = ""
+    document_vocabulary = DocumentVocabulary()
     document_bibliography_rows = BibliographyProvenance(frozenset(), "", ())
     figure_rows = FigureTextProvenance()
     bibliography_spans: list[tuple[int, int | None]] = []
@@ -794,6 +797,12 @@ async def run(payload: dict) -> int:
                 # Auxiliary punctuation evidence: losing it only means
                 # placeholder-absorbed commas rely on the prompt rule.
                 document_text = ""
+            try:
+                document_vocabulary = _document_vocabulary(document)
+            except Exception:
+                # Auxiliary spacing evidence: losing it only means
+                # glued line joins reach the model as extracted.
+                document_vocabulary = DocumentVocabulary()
             try:
                 document_bibliography_rows = _document_bibliography_rows(document)
             except Exception:
@@ -889,6 +898,7 @@ async def run(payload: dict) -> int:
         translator.document_labels = document_labels
         translator.keyword_rows = document_keyword_rows
         translator.document_text = document_text
+        translator.document_vocabulary = document_vocabulary
         # Seeded here, from the full document, like labels and keyword
         # rows. Seeding from the layout model never worked: BabelDOC
         # hands it a ModelConfig wrapper with no translator attribute,

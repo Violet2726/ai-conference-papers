@@ -18,6 +18,7 @@ from scisvc.content_classification import (
     KEYWORD_LIST_LABEL,
     TITLE_LABELS,
     BibliographyProvenance,
+    DocumentVocabulary,
     FigureTextProvenance,
     _has_inline_annotation,
     _is_pseudocode_block,
@@ -505,6 +506,17 @@ def _document_punctuation_text(document) -> str:
     """
     text = " ".join(page.get_text() for page in document)
     return re.sub(r"[\s\-‐‑]+", "", unicodedata.normalize("NFKC", text))
+
+
+def _document_vocabulary(document) -> DocumentVocabulary:
+    """Document words as evidence for restoring line-join spaces.
+
+    The text layer carries the spaces BabelDOC's paragraph builder
+    sometimes drops between visual lines; see DocumentVocabulary.
+    """
+    return DocumentVocabulary.from_document_text(
+        "\n".join(page.get_text() for page in document)
+    )
 
 
 def _placeholder_absorbed_comma(source: str, placeholder: str, document_text: str) -> bool:
@@ -1419,6 +1431,10 @@ class BoundedOpenAITranslator(OpenAITranslator):
         # translation: evidence for punctuation a {vN} placeholder
         # absorbed from the source (see _placeholder_absorbed_comma).
         self.document_text: str = ""
+        # Document vocabulary, seeded by the worker like document_text:
+        # evidence for restoring spaces the paragraph builder dropped
+        # between visual lines before the model reads the row.
+        self.document_vocabulary = DocumentVocabulary()
         # Set by the worker when the requested page selection lies
         # entirely inside the bibliography (heading on an earlier,
         # unselected page): every non-heading row of the task is a
@@ -1507,7 +1523,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
         return _glossary_adherence(self._glossary or [], list(rows.items()))
 
     def _collect_term_chunk(self, source_text: str) -> None:
-        source_text = rejoin_line_break_hyphens(source_text)
+        source_text = self._restore_input_spaces(source_text)
         digest = hashlib.sha256(source_text.encode("utf-8")).hexdigest()
         with self._glossary_lock:
             if digest not in self._term_chunk_hashes and self._glossary is None:
@@ -2280,11 +2296,21 @@ class BoundedOpenAITranslator(OpenAITranslator):
             return None
         return translated
 
-    def _protect_engine_input(self, value: str) -> tuple[str, dict[str, str]]:
-        # Undo line-break hyphenation before anything else reads the
-        # row: classification, protection, and the model all see the
-        # rejoined word, never a bare fragment like "ev".
+    def _restore_input_spaces(self, value: str) -> str:
+        # Undo line-break hyphenation and restore line-join spaces
+        # before anything else reads the row: protection and the
+        # model see whole words, never a bare fragment like "ev" or
+        # a glued cluster like "Inaddition tostudyingthe". Retained
+        # rows never pass through here, so their byte-identical
+        # return is untouched.
         value = rejoin_line_break_hyphens(value)
+        vocabulary = getattr(self, "document_vocabulary", None)
+        if vocabulary is not None:
+            value = vocabulary.restore_glued_spaces(value)
+        return value
+
+    def _protect_engine_input(self, value: str) -> tuple[str, dict[str, str]]:
+        value = self._restore_input_spaces(value)
         # protect() owns engine placeholders as atomic spans and merges
         # notation units fragmented across them into one marker, so a
         # decimal split across font runs -- or an interval split

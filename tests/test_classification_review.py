@@ -9,6 +9,7 @@ from scisvc.babeldoc_adapter import (
     _document_labels,
 )
 from scisvc.content_classification import (
+    DocumentVocabulary,
     classify_row,
     paragraph_input,
     rejoin_line_break_hyphens,
@@ -522,6 +523,50 @@ def test_line_break_hyphens_rejoin_before_the_model_sees_the_row():
     )
     assert "evidence" in protected and "pretrained" in protected
     assert "ev-" not in protected
+
+
+def test_glued_line_joins_restore_spaces_from_document_evidence():
+    # CLIP p9: every visual-line join in one paragraph lost its
+    # space, and the glued cluster reached the model verbatim. The
+    # PDF text layer carries the spaces, so the document itself
+    # proves each split; unproven tokens stay untouched.
+    vocabulary = DocumentVocabulary.from_document_text(
+        "In addition to studying the average performance of zero-shot "
+        "CLIP and few-shot regression, we examine individual datasets. "
+        "This helps specify the text is about the content of the image. "
+        "The multi-class loss Sohn (2016) proposed works inside the "
+        "readable range, and perception of representations matters."
+    )
+    restored = vocabulary.restore_glued_spaces(
+        "Inaddition tostudyingthe average performance ofzero-shot CLIP "
+        "helpsspecify the textisaboutthecontentofthe image, and the "
+        "multi-class lossSohn (2016) result"
+    )
+    assert restored == (
+        "In addition to studying the average performance of zero-shot "
+        "CLIP helps specify the text is about the content of the "
+        "image, and the multi-class loss Sohn (2016) result"
+    )
+    # Document words and their inflections are never split, however
+    # segmentable they look; a token with no spaced phrase in the
+    # document has no proof and stays glued.
+    assert vocabulary.restore_glued_spaces("inside readable") == "inside readable"
+    assert vocabulary.restore_glued_spaces("datasets") == "datasets"
+    assert vocabulary.restore_glued_spaces("promptengineering") == "promptengineering"
+    # Layout apparatus is not prose: tags, placeholders, and genuine
+    # hyphenated compounds pass through unchanged.
+    row = "<style id='1'>Inaddition</style> {v1}zero-shot"
+    assert vocabulary.restore_glued_spaces(row) == (
+        "<style id='1'>In addition</style> {v1}zero-shot"
+    )
+    # The repair sits in the single model-input path; a translator
+    # without seeded vocabulary (unit construction) is a no-op.
+    translator = object.__new__(BoundedOpenAITranslator)
+    translator.document_vocabulary = vocabulary
+    protected, _markers = translator._protect_engine_input(
+        "Inaddition tostudyingthe results"
+    )
+    assert "In addition to studying the results" in protected
 
 
 def test_retained_rows_output_rejoined_surface():
