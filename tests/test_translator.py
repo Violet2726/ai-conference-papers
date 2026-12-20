@@ -16,6 +16,7 @@ from scisvc.babeldoc_adapter import (
     _translated_fixed_label,
 )
 from scisvc.content_classification import (
+    DocumentVocabulary,
     FigureTextProvenance,
     _retention_evidence,
     _should_translate,
@@ -461,6 +462,73 @@ def test_continuation_pair_translates_as_one_semantic_unit(monkeypatch):
     assert "50%" not in parts[0]
     assert "50%" in parts[1]
     assert cached_first == parts[0]
+
+
+def test_continuation_seam_word_reaches_the_model_whole(monkeypatch):
+    # CLIP gen-2320: merged requests read "more of-ten",
+    # "super-<marker><marker>vision", "pre-<marker><marker>training"
+    # because the separately protected slices were concatenated.
+    # The joined paragraph is protected once, after the seam word
+    # is restored; a compound the document attests hyphenated
+    # ("pre-training") keeps its hyphen.
+    cases = [
+        (
+            "The classifier outperforms this baseline slightly more of-",
+            "ten than not and wins on many held-out datasets in the corpus.",
+            "more often than not",
+            "该分类器在语料的许多留出数据集上胜率更高，表现优于这一基线。",
+        ),
+        (
+            "<style id='1'>All these approaches are learning from "
+            "natural language super-</style>",
+            "<style id='1'>vision</style> and the methods improve "
+            "with more data from the web.",
+            "natural language supervision",
+            "所有这些方法都从自然语言监督中学习，网络数据越多效果越好。",
+        ),
+        (
+            "While earlier work in this area focused on pre-",
+            "training as a transfer method for language models in many tasks.",
+            "focused on pre-training as",
+            "该领域的早期工作聚焦于将预训练作为语言模型的迁移方法。",
+        ),
+    ]
+    for first, second, expected_phrase, translation in cases:
+        requests = []
+
+        def completion(messages, *, json_mode=False, requests=requests, text=translation):
+            requests.append(messages)
+            markers = re.findall(r"⟪SVC[^⟫]+⟫", messages[-1]["content"])
+            if len(markers) >= 2:
+                head, sep, tail = text.partition("，")
+                return markers[0] + head + sep + markers[1] + tail
+            return "".join(markers) + text
+
+        translator = _translator_with_completion(monkeypatch, completion)
+        translator._glossary = []
+        translator.document_vocabulary = DocumentVocabulary.from_document_text(
+            "pre-training is an efficient task, often with compromises"
+        )
+        try:
+            result = json.loads(
+                translator.do_llm_translate(
+                    _batch_prompt(
+                        [
+                            {"id": 0, "input": first, "layout_label": "plain text"},
+                            {"id": 1, "input": second, "layout_label": "plain text"},
+                        ]
+                    ),
+                    {"request_json_mode": True},
+                )
+            )
+        finally:
+            translator.client.close()
+        assert len(requests) == 1
+        user = requests[0][-1]["content"]
+        assert expected_phrase in user
+        assert not re.search(r"[A-Za-z]-⟪", user)
+        assert "of-ten" not in user and "super-" not in user
+        assert all(row["output"].strip() for row in result)
 
 
 def test_ordinary_neighbours_do_not_merge(monkeypatch):

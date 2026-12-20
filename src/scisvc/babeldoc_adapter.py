@@ -33,6 +33,7 @@ from scisvc.content_classification import (
     inline_annotation_parts,
     is_author_line,
     is_panel_caption_row,
+    join_continuation_slices,
     keyword_row_key,
     layout_label,
     normalize_text,
@@ -2339,8 +2340,8 @@ class BoundedOpenAITranslator(OpenAITranslator):
         # a glued cluster like "Inaddition tostudyingthe". Retained
         # rows never pass through here, so their byte-identical
         # return is untouched.
-        value = rejoin_line_break_hyphens(value)
         vocabulary = getattr(self, "document_vocabulary", None)
+        value = rejoin_line_break_hyphens(value, vocabulary)
         if vocabulary is not None:
             value = vocabulary.restore_glued_spaces(value)
         return value
@@ -2707,8 +2708,6 @@ class BoundedOpenAITranslator(OpenAITranslator):
     def _translate_continuation_pair(
         self,
         rows: list[dict],
-        protected_inputs: dict[int, str],
-        marker_maps: dict[int, dict[str, str]],
     ) -> dict[int, str]:
         """Translate two layout slices of one paragraph as one semantic unit.
 
@@ -2732,17 +2731,21 @@ class BoundedOpenAITranslator(OpenAITranslator):
         separator = _continuation_separator(
             first["input"], second["input"], first_label, second_label
         )
-        joined_source = (
-            rejoin_line_break_hyphens(first["input"]).rstrip()
-            + separator
-            + rejoin_line_break_hyphens(second["input"]).lstrip()
+        # Join the raw slices and protect the joined paragraph once.
+        # Concatenating two separately protected inputs left the seam
+        # hyphen inside the word ("of-ten", "compro-mises") and each
+        # slice's seam style tags as markers inside it
+        # ("super-<marker><marker>vision"); join_continuation_slices
+        # restores the seam word first, so validation source and
+        # model input are the same joined form.
+        joined_raw = join_continuation_slices(
+            first["input"],
+            second["input"],
+            separator,
+            getattr(self, "document_vocabulary", None),
         )
-        joined_protected = (
-            protected_inputs[first["id"]].rstrip()
-            + separator
-            + protected_inputs[second["id"]].lstrip()
-        )
-        combined_markers = {**marker_maps[first["id"]], **marker_maps[second["id"]]}
+        joined_source = self._restore_input_spaces(joined_raw)
+        joined_protected, combined_markers = self._protect_engine_input(joined_raw)
         messages = self.prompt(joined_protected)
         messages[0]["content"] += (
             " The source is one continuous paragraph; translate it as a "
@@ -3016,8 +3019,11 @@ class BoundedOpenAITranslator(OpenAITranslator):
                     separator = _continuation_separator(
                         first["input"], second["input"], first_label, second_label
                     )
-                    joined = (
-                        first["input"].rstrip() + separator + second["input"].lstrip()
+                    joined = join_continuation_slices(
+                        first["input"],
+                        second["input"],
+                        separator,
+                        getattr(self, "document_vocabulary", None),
                     )
                     joined_classification = classify_row(joined, "plain text")
                     if (
@@ -3064,9 +3070,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
             model_translations: dict[int, str] = dict(cached_translations)
             for pair in continuation_pairs:
                 try:
-                    parts = self._translate_continuation_pair(
-                        pair, protected_inputs, marker_maps
-                    )
+                    parts = self._translate_continuation_pair(pair)
                 except ServiceError as error:
                     if first_error is None:
                         first_error = error

@@ -74,7 +74,25 @@ _PROCEEDINGS_MASTHEAD = re.compile(
 )
 
 
-def rejoin_line_break_hyphens(text: str) -> str:
+def _hyphen_attested(vocabulary, left: str, right: str) -> bool:
+    """Whether a break hyphen is a compound's own, by document proof.
+
+    The left side may itself be a hyphenated chain broken at its
+    last hyphen ("state-of-the-art- based"): any suffix of the
+    chain joined to the right word attesting intact ("art-based",
+    "the-art-based", the full chain) proves this hyphen belongs to
+    a compound rather than to the layout.
+    """
+    if vocabulary is None:
+        return False
+    parts = left.split("-")
+    return any(
+        vocabulary.attests_hyphenated("-".join(parts[index:]) + f"-{right}")
+        for index in range(len(parts))
+    )
+
+
+def rejoin_line_break_hyphens(text: str, vocabulary=None) -> str:
     """Rejoin words split at line breaks by PDF extraction.
 
     "Promo- tion", "Salakhut- dinov", "Technical re- port": the
@@ -91,16 +109,99 @@ def rejoin_line_break_hyphens(text: str) -> str:
     before protection instead. Style tags may sit inside the break
     ("ev-</style> idence"); they are layout, preserved in place
     while the hyphen and the break whitespace go.
+
+    One break is not layout: a genuine compound hyphenated at its
+    own hyphen ("pre- training" where the document writes
+    "pre-training" intact elsewhere). When the document vocabulary
+    attests the hyphenated compound as a whole word, the hyphen
+    stays and only the break whitespace goes; without that proof
+    the split-word reading wins, exactly as at a slice seam (see
+    join_continuation_slices).
     """
+
+    def rejoin(match: re.Match) -> str:
+        left, first_tags, second_tags, right = match.groups()
+        hyphen = "-" if _hyphen_attested(vocabulary, left, right) else ""
+        return f"{left}{hyphen}{first_tags}{second_tags}{right}"
+
     text = re.sub(
-        r"([A-Za-z])[-\u00ad]((?:<[^>]*>)*)\s+((?:<[^>]*>)*)([a-z])",
-        r"\1\2\3\4",
+        r"([A-Za-z]+(?:-[A-Za-z]+)*)[-\u00ad]((?:<[^>]*>)*)\s+"
+        r"((?:<[^>]*>)*)([a-z][A-Za-z]*)",
+        rejoin,
         text,
     )
     return re.sub(
         r"([A-Z])-((?:<[^>]*>)*)\s+((?:<[^>]*>)*)([A-Z])",
         r"\1-\2\3\4",
         text,
+    )
+
+
+_SEAM_LEFT = re.compile(r"([A-Za-z]+(?:-[A-Za-z]+)*)[-\u00ad]((?:<[^>]*>)*)$")
+_SEAM_RIGHT = re.compile(r"((?:<[^>]*>)*)([A-Za-z]+)")
+_TAG_NAME = re.compile(r"<(/?)([A-Za-z][\w:-]*)\b[^>]*>")
+
+
+def _seam_tags_fold(first_tags: str, second_tags: str) -> bool:
+    """Whether seam tags are one style run closed and reopened.
+
+    A slice ending "</style>" whose continuation opens "<style ...>"
+    is the same run interrupted by the layout break, not two runs:
+    folding the pair out of the joined word leaves the outer run
+    continuous and balanced. Any other tag shape stays in place.
+    """
+    first = _TAG_NAME.findall(first_tags)
+    second = _TAG_NAME.findall(second_tags)
+    return (
+        len(first) == 1
+        and len(second) == 1
+        and first[0][0] == "/"
+        and second[0][0] == ""
+        and first[0][1].casefold() == second[0][1].casefold()
+    )
+
+
+def join_continuation_slices(
+    first: str, second: str, separator: str, vocabulary=None
+) -> str:
+    """Join two layout slices of one paragraph at their seam.
+
+    The seam is the same line break rejoin_line_break_hyphens undoes
+    inside a row, one level up: a column or page break hyphenates a
+    word across slices ("more of-" / "ten than not", "compro-" /
+    "mises"), and joining the slices verbatim hands the model the
+    layout hyphen inside the word -- with each slice's seam style
+    tags markerised separately, the marker lands inside the word
+    too ("super-<marker><marker>vision"). The slices therefore join
+    as raw source first, the seam word is restored under the same
+    evidence rule as a line break (the hyphen goes unless the
+    document attests the compound intact, as CLIP attests
+    "pre-training"; a capital continuation keeps it, as in
+    "HIDDEN-BENCH"), a close-and-reopen style pair at the seam
+    folds away, and only then is the joined paragraph protected
+    once. Non-hyphen seams join with the caller's separator
+    unchanged.
+    """
+    first = first.rstrip()
+    second = second.lstrip()
+    left = _SEAM_LEFT.search(first)
+    right = _SEAM_RIGHT.match(second)
+    if separator or left is None or right is None:
+        return first + separator + second
+    left_word, first_tags = left.groups()
+    second_tags, right_word = right.groups()
+    if right_word[0].islower():
+        hyphen = "-" if _hyphen_attested(vocabulary, left_word, right_word) else ""
+    else:
+        hyphen = "-"
+    tags = "" if _seam_tags_fold(first_tags, second_tags) else first_tags + second_tags
+    return (
+        first[: left.start()]
+        + left_word
+        + hyphen
+        + tags
+        + right_word
+        + second[right.end() :]
     )
 
 
@@ -157,8 +258,25 @@ class DocumentVocabulary:
         # vocabulary and the intact word looks splittable.
         text = re.sub(r"([A-Za-z])-\s*\n\s*([a-z])", r"\1\2", raw_text)
         spaced = re.sub(r"\s+", " ", unicodedata.normalize("NFKC", text)).lower()
+        spaced = re.sub(r"[\u2010\u2011]", "-", spaced)
         words = frozenset(re.findall(r"[a-z]{2,}", spaced))
         return cls(spaced, words)
+
+    def attests_hyphenated(self, compound: str) -> bool:
+        """Whether the document writes this compound hyphenated intact.
+
+        The proof a layout hyphen is the compound's own: the
+        hyphenated form occurs as a whole word in the document
+        text. A hyphenated line break cannot attest itself --
+        from_document_text rejoins those before reading -- so only
+        intact occurrences count.
+        """
+        if not self._spaced_text:
+            return False
+        return (
+            re.search(rf"\b{re.escape(compound.lower())}\b", self._spaced_text)
+            is not None
+        )
 
     def restore_glued_spaces(self, text: str) -> str:
         if not self._words:

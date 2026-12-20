@@ -11,6 +11,7 @@ from scisvc.babeldoc_adapter import (
 from scisvc.content_classification import (
     DocumentVocabulary,
     classify_row,
+    join_continuation_slices,
     paragraph_input,
     rejoin_line_break_hyphens,
 )
@@ -523,6 +524,73 @@ def test_line_break_hyphens_rejoin_before_the_model_sees_the_row():
     )
     assert "evidence" in protected and "pretrained" in protected
     assert "ev-" not in protected
+    # A compound the document writes hyphenated intact keeps its
+    # hyphen at the break; only the break whitespace goes. The
+    # broken occurrence itself is not proof.
+    vocabulary = DocumentVocabulary.from_document_text(
+        "pre-training and state-of-the-art results, often with compromises"
+    )
+    assert (
+        rejoin_line_break_hyphens("pre- training and ev- idence", vocabulary)
+        == "pre-training and evidence"
+    )
+    broken_only = DocumentVocabulary.from_document_text("focused on pre-\ntraining")
+    assert not broken_only.attests_hyphenated("pre-training")
+    assert rejoin_line_break_hyphens("pre- training", broken_only) == "pretraining"
+
+
+def test_continuation_seam_restores_the_split_word():
+    # CLIP gen-2320 merged requests carried the layout hyphen inside
+    # the seam word ("more of-ten", "compro-mises") and, where each
+    # slice's seam style tags were markerised separately, markers
+    # inside it ("super-<marker><marker>vision", "pre-<marker>
+    # <marker>training"). The raw slices join first and the seam
+    # word is restored under the line-break evidence rule.
+    vocabulary = DocumentVocabulary.from_document_text(
+        "pre-training and state-of-the-art results, often with compromises"
+    )
+    join = join_continuation_slices
+    assert join("slightly more of-", "ten than not", "", vocabulary) == (
+        "slightly more often than not"
+    )
+    assert join("not without compro-", "mises. Both works", "", vocabulary) == (
+        "not without compromises. Both works"
+    )
+    # A close-and-reopen style pair at the seam is one run
+    # interrupted by the break; it folds out of the joined word.
+    assert join(
+        "<style id='1'>natural language super-</style>",
+        "<style id='1'>vision</style>. Although",
+        "",
+        vocabulary,
+    ) == "<style id='1'>natural language supervision</style>. Although"
+    # The document attests "pre-training" intact, so its hyphen is
+    # the compound's own and stays; unattested, it goes.
+    assert join(
+        "<style id='1'>focused on pre-</style>",
+        "<style id='1'>training as a method</style>",
+        "",
+        vocabulary,
+    ) == "<style id='1'>focused on pre-training as a method</style>"
+    assert join("focused on pre-", "training as a method", "") == (
+        "focused on pretraining as a method"
+    )
+    assert join("the state-of-the-", "art results", "", vocabulary) == (
+        "the state-of-the-art results"
+    )
+    # A chain broken at its last hyphen keeps it when a suffix of
+    # the chain attests intact with the continuation.
+    suffix_vocabulary = DocumentVocabulary.from_document_text("art-based methods")
+    assert join("state-of-the-art-", "based methods", "", suffix_vocabulary) == (
+        "state-of-the-art-based methods"
+    )
+    # A capital continuation and a numeric range keep the hyphen,
+    # and ordinary word-boundary seams keep the caller's separator.
+    assert join("HIDDEN-", "BENCH results", "", vocabulary) == "HIDDEN-BENCH results"
+    assert join("pages 10-", "20 in total", "", vocabulary) == "pages 10-20 in total"
+    assert join("applied during", "training to prevent", " ", vocabulary) == (
+        "applied during training to prevent"
+    )
 
 
 def test_glued_line_joins_restore_spaces_from_document_evidence():
