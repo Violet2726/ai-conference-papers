@@ -1063,22 +1063,39 @@ async def run(payload: dict) -> int:
                         "window_word_offset": unchanged_word_offset,
                     }
                 )
-    if untranslated_english_runs:
+    # A one- or two-word unchanged run is not whole-paper failure
+    # evidence: figure axis labels ("average return", SAC pp.6-8,14)
+    # live inside the figure region the engine never extracts as a
+    # paragraph, and single residual words inside translated prose
+    # are legitimately retained terms as often as leaks. The
+    # paragraph coverage gate already passed; these pages go to
+    # possible_untranslated review instead of withholding the whole
+    # translation. Runs of three or more unchanged words remain a
+    # hard coverage failure.
+    hard_english_runs = [
+        run for run in untranslated_english_runs if run["unchanged_source_words"] >= 3
+    ]
+    if hard_english_runs:
         return failed(
             "TRANSLATION_COVERAGE_FAILED",
             metrics={
                 "final_pdf_untranslated_english_runs": untranslated_english_runs,
             },
         )
+    residual_english_pages = {
+        run["output_page"] for run in untranslated_english_runs
+    }
 
     page_mapping = [
         {"output_page": index + 1, "source_page": source_index + 1}
         for index, source_index in enumerate(source_page_indexes)
     ]
-    # possible_untranslated_pages has exactly one source: retained
-    # natural-language annotation (pseudocode steps, formula brace
-    # annotations) still in English in the final PDF, which policy
-    # keeps for layout and a reader should review.
+    # possible_untranslated_pages sources: retained natural-language
+    # annotation (pseudocode steps, formula brace annotations) still
+    # in English in the final PDF, which policy keeps for layout,
+    # and one-/two-word unchanged runs (figure labels, residual
+    # terms) -- both for reader review, neither withholding the
+    # translation.
     # Tracking inspection no longer contributes pages: a zero-Han row
     # that passed validation is one judged to need no Han, and flagging
     # it contradicted the coverage gate.
@@ -1090,7 +1107,7 @@ async def run(payload: dict) -> int:
                 for output_pages in final_text_blocks.values()
             ):
                 untranslated_pages.append(local_index + 1)
-    untranslated_pages = sorted(set(untranslated_pages))
+    untranslated_pages = sorted(set(untranslated_pages) | residual_english_pages)
 
     usage_snapshot = budget.usage() if budget is not None else CompletionUsage(None, None)
     usage = {
