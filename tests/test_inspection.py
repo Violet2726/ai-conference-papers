@@ -2188,3 +2188,141 @@ def test_tracking_merged_unit_still_fails_when_value_missing_from_every_slice(tm
     )
 
     assert error == "TRANSLATION_COVERAGE_FAILED"
+
+
+# CLIP gen-0110 cross-column unit 33, verbatim tracking slices: the
+# merged translation was complete (mono PDF read correctly), but the
+# identifier-dense head slice holds 12 Han against the 17-Han floor
+# its own 111 source characters imply, because the length-proportional
+# split left the rest of its Han in the sibling slice.
+_CLIP_HEAD_SOURCE = (
+    "LM RN50 This is a multimodal model that uses an au- toregressive "
+    "loss instead of a contrastive loss, whileusing"
+)
+_CLIP_HEAD_INPUT = f"<style id='1'>LM RN50 </style>{_CLIP_HEAD_SOURCE[len('LM RN50 '):]}"
+_CLIP_HEAD_OUTPUT = "<style id='1'>LM\u00a0RN50 </style>这是一个多模态模型，采用自"
+_CLIP_TAIL_SOURCE = (
+    "the ResNet-50 architecture as in the smallest contrastive model. "
+    "To do so, the output from the CNN is projected into four tokens, "
+    "which are then fed as a prefix to a language model "
+    "autoregressively predicting the text tokens. Apart from the "
+    "training objective, the model was trained on the same dataset "
+    "for the same number of epochs as other CLIP models."
+)
+_CLIP_TAIL_OUTPUT = (
+    "回归损失而非对比损失，同时使用与最小型对比模型相同的 ResNet-50 架构。"
+    "为此，CNN 的输出被投影为四个 token，然后作为前缀输入语言模型，"
+    "由其以自回归方式预测文本 token。除了训练目标之外，该模型与其他 "
+    "CLIP 模型使用相同的数据集训练了相同数量的轮次。"
+)
+
+
+def _clip_unit_record(head_output, tail_output, *, include_tail=True):
+    paragraphs = [
+        {
+            "pdf_unicode": _CLIP_HEAD_SOURCE,
+            "input": _CLIP_HEAD_INPUT,
+            "output": head_output,
+            "placeholders": [],
+            "multi_paragraph_id": 33,
+            "multi_paragraph_index": 0,
+            "llm_translate_trackers": [],
+        }
+    ]
+    if include_tail:
+        paragraphs.append(
+            {
+                "pdf_unicode": _CLIP_TAIL_SOURCE,
+                "input": _CLIP_TAIL_SOURCE,
+                "output": tail_output,
+                "placeholders": [],
+                "multi_paragraph_id": 33,
+                "multi_paragraph_index": 1,
+                "llm_translate_trackers": [],
+            }
+        )
+    return {
+        "cross_column": [{"paragraph": paragraphs}],
+        "page": [
+            {
+                "paragraph": [
+                    {
+                        "pdf_unicode": "The model improves accuracy on the benchmark.",
+                        "input": "The model improves accuracy on the benchmark.",
+                        "output": "该模型提高了基准上的准确率。",
+                        "placeholders": [],
+                        "llm_translate_trackers": [],
+                    }
+                ]
+            }
+        ],
+    }
+
+
+def _inspect_record(tmp_path, name, record):
+    work_dir = tmp_path / name
+    work_dir.mkdir()
+    (work_dir / "translate_tracking.json").write_text(
+        json.dumps(record), encoding="utf-8"
+    )
+    return inspect_translation_tracking(work_dir, required=True, expected_pages=1)
+
+
+def test_tracking_merged_unit_han_volume_judged_at_unit_grain(tmp_path):
+    # The 12/17 head slice passes only because the joined unit meets
+    # the same completeness validation at semantic-unit grain.
+    metrics, _flags, error = _inspect_record(
+        tmp_path,
+        "clip-unit",
+        _clip_unit_record(_CLIP_HEAD_OUTPUT, _CLIP_TAIL_OUTPUT),
+    )
+
+    assert error is None, metrics
+    assert metrics["tracking_completeness_deferred_to_unit"] == 1
+
+
+def test_tracking_han_shortfall_without_unit_still_fails(tmp_path):
+    # The same head slice alone keeps its 12/17 failure: the floor
+    # itself is unchanged, only the grain of judgment moved.
+    metrics, _flags, error = _inspect_record(
+        tmp_path,
+        "clip-single-slice",
+        _clip_unit_record(_CLIP_HEAD_OUTPUT, "", include_tail=False),
+    )
+
+    assert error == "TRANSLATION_COVERAGE_FAILED"
+    assert metrics["failed_section"] == "cross_column"
+    assert metrics["failed_details"] == {
+        "han_characters": 12,
+        "required_han_characters": 17,
+        "retained_name_credit": 0,
+    }
+
+
+def test_tracking_merged_unit_still_fails_when_translation_truly_incomplete(tmp_path):
+    # Both slices truncated to a summary: identifiers survive, but the
+    # joined Han volume is far below the unit floor, so the deferral
+    # does not rescue a genuinely incomplete translation.
+    _metrics, _flags, error = _inspect_record(
+        tmp_path,
+        "clip-truncated-unit",
+        _clip_unit_record(
+            "<style id='1'>LM\u00a0RN50 </style>这是一个模型。",
+            "使用 ResNet-50 架构。",
+        ),
+    )
+
+    assert error == "TRANSLATION_COVERAGE_FAILED"
+
+
+def test_tracking_merged_unit_echoed_slice_still_fails(tmp_path):
+    # An echoed head slice is provable at slice grain and never
+    # defers, even with a fully translated sibling.
+    metrics, _flags, error = _inspect_record(
+        tmp_path,
+        "clip-echoed-slice",
+        _clip_unit_record(_CLIP_HEAD_INPUT, _CLIP_TAIL_OUTPUT),
+    )
+
+    assert error == "TRANSLATION_COVERAGE_FAILED"
+    assert metrics["failed_error_code"] == "MODEL_LANGUAGE_MISMATCH"

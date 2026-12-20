@@ -523,6 +523,7 @@ def inspect_translation_tracking(
     retained_source_rows: dict[str, int] = {}
     numeric_checks_deferred_to_final_pdf = 0
     fragment_integrity_deferred_to_unit = 0
+    completeness_deferred_to_unit = 0
     cross_page_duplicate_outputs_reused = 0
     absolute_page = 0
 
@@ -533,7 +534,16 @@ def inspect_translation_tracking(
     # across slices). Integrity is a property of the unit the model
     # translated, so a row-grain integrity failure is deferred when
     # the joined unit preserves it; a value missing from every slice
-    # still fails.
+    # still fails. Han volume is the same kind of property: the split
+    # point is chosen by length proportion, so an identifier-dense
+    # head slice rendered concisely ("LM RN50 ..." -> 12 Han against
+    # a 17-Han floor derived from its own source letters) leaves the
+    # rest of its Han in the sibling slice even though the merged
+    # translation is complete (CLIP cross-column unit, gen-0110).
+    # Only the volume judgment moves to unit grain, under the same
+    # full paragraph validation and the same floor: a slice can still
+    # prove echo, residual English prose, and emptiness on its own,
+    # and those failures are never deferred.
     unit_texts: dict[tuple[int, str, int], list[tuple[str, str]]] = {}
     for translation_index, translation in enumerate(translations):
         for section in ("cross_page", "cross_column", "page"):
@@ -581,6 +591,27 @@ def inspect_translation_tracking(
                     preserved = False
             unit_integrity_cache[key] = preserved
         return unit_integrity_cache[key]
+
+    unit_completeness_cache: dict[tuple[tuple[int, str, int], str], bool] = {}
+
+    def unit_completeness_preserved(key: tuple[int, str, int], layout_label: str) -> bool:
+        cache_key = (key, layout_label)
+        if cache_key not in unit_completeness_cache:
+            parts = unit_texts.get(key, [])
+            preserved = False
+            if len(parts) > 1:
+                try:
+                    validate_paragraph(
+                        "\n".join(part[0] for part in parts),
+                        "\n".join(part[1] for part in parts),
+                        layout_label=layout_label,
+                        required=True,
+                    )
+                    preserved = True
+                except ServiceError:
+                    preserved = False
+            unit_completeness_cache[cache_key] = preserved
+        return unit_completeness_cache[cache_key]
 
     for translation_index, translation in enumerate(translations):
         for section in ("cross_page", "cross_column", "page"):
@@ -820,6 +851,17 @@ def inspect_translation_tracking(
                                 )
                             )
                             unit_id = paragraph.get("multi_paragraph_id")
+                            # Only the Han-volume shortfall defers to
+                            # the merged unit (see unit_texts above);
+                            # every other completeness failure --
+                            # echo, residual English, repeated or
+                            # missing content -- is provable from the
+                            # slice alone and stands.
+                            han_shortfall = (
+                                error.code == "MODEL_OUTPUT_INCOMPLETE"
+                                and isinstance(error.details, dict)
+                                and "required_han_characters" in error.details
+                            )
                             if (
                                 error.code == "PROTECTED_CONTENT_MISMATCH"
                                 and isinstance(unit_id, int)
@@ -828,6 +870,14 @@ def inspect_translation_tracking(
                                 )
                             ):
                                 fragment_integrity_deferred_to_unit += 1
+                            elif (
+                                han_shortfall
+                                and isinstance(unit_id, int)
+                                and unit_completeness_preserved(
+                                    (translation_index, section, unit_id), label
+                                )
+                            ):
+                                completeness_deferred_to_unit += 1
                             elif (
                                 section == "cross_page"
                                 and numeric_mismatch
@@ -985,6 +1035,7 @@ def inspect_translation_tracking(
             "tracking_fragment_integrity_deferred_to_unit": (
                 fragment_integrity_deferred_to_unit
             ),
+            "tracking_completeness_deferred_to_unit": completeness_deferred_to_unit,
             "cross_page_duplicate_outputs_reused": cross_page_duplicate_outputs_reused,
             "tracked_pages": tracked_pages,
             "expected_pages": expected_pages,
