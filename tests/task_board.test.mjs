@@ -122,6 +122,16 @@ test("whole-paper quality notes compress page runs into ranges", () => {
   assert.ok(html.includes("对齐未经自动验证：第 1–9 页、第 11–14 页"));
 });
 
+test("unsearchable-text pages are named without failing the task", () => {
+  const { board } = makeBoard();
+  const html = board.renderTask(task({
+    quality_review: { level: "review", reasons: [
+      { code: "pdf_text_not_fully_searchable", source_pages: [10], output_pages: [10] },
+    ] },
+  }));
+  assert.ok(html.includes("部分页面的中文无法通过 PDF 搜索定位：第 10 页"));
+});
+
 test("retained-only tasks say no Chinese was produced, without a review nag", () => {
   const { board } = makeBoard();
   const html = board.renderTask(task({

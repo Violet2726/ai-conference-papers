@@ -160,6 +160,7 @@ export function createTaskBoard({
         alignment_unverified: `对齐未经自动验证${pageList(reason)}，建议抽查该页排版与对应关系。`,
         upstream_fallback_used: "有段落经回退处理，请对照原文审阅。",
         pdf_links_not_fully_preserved: "部分 PDF 链接未能保留。",
+        pdf_text_not_fully_searchable: `部分页面的中文无法通过 PDF 搜索定位${pageList(reason)}，阅读不受影响。`,
         no_translatable_content: "所选页均为按政策保留原文的内容（如参考文献），未产生中文译文。",
       }[reason.code] || `自动检查标记了需复核项（${escapeHTML(String(reason.code || "未知"))}）${pageList(reason)}，请对照原文复核。`));
       if (review.level === "ok" && !reasons.length) {
