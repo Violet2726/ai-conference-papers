@@ -350,13 +350,27 @@ def test_reference_line_fragments_retained_by_provenance_and_batch(monkeypatch):
         # The single-row retry sees no neighbours; the retained
         # fragment must not be sent alone.
         assert translator.do_translate("rev") == "rev"
+        # A generic slice retained in a reference batch must not
+        # retain the same text where it is a body heading: a real
+        # paper's "Query" title echoed untranslated and failed the
+        # coverage gate after its fallback namesake was retained.
+        assert batch(["ng an", "Query"])[1] == {"id": 1, "output": "Query"}
+        title_result = json.loads(
+            translator.do_llm_translate(
+                _batch_prompt(
+                    [{"id": 0, "input": "Query", "layout_label": "title"}]
+                ),
+                {"request_json_mode": True},
+            )
+        )
+        assert title_result[0]["output"] != "Query"
         body_labels = ["Rule-based questions", "general questions"]
         body_result = batch(body_labels)
     finally:
         document.close()
         translator.client.close()
 
-    assert sent_rows == body_labels
+    assert sent_rows == ["Query", *body_labels]
     assert all(
         row["output"] != source
         for row, source in zip(body_result, body_labels, strict=True)

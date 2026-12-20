@@ -1039,7 +1039,10 @@ class BoundedOpenAITranslator(OpenAITranslator):
         # unchanged batch rows through the single-row callback,
         # which sees no neighbours; remembering the exact fragment
         # keeps the retry from sending it to the model alone.
-        self._retained_reference_fragments: set[str] = set()
+        # Keyed by (text, label): a generic slice retained in a
+        # reference batch ("Query" as a fallback fragment) must not
+        # retain the same text where it is a body heading.
+        self._retained_reference_fragments: set[tuple[str, str]] = set()
         # Structural repair diagnostics (sizes, counts, error codes only --
         # never paper text) so a coverage failure remains diagnosable after
         # the task workspace is cleaned up.
@@ -1302,7 +1305,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
         )
 
     def _is_document_bibliography_row(self, source: str, label: str) -> bool:
-        if source in getattr(self, "_retained_reference_fragments", ()):
+        if (source, label) in getattr(self, "_retained_reference_fragments", ()):
             return True
         if (
             not self.document_bibliography_rows
@@ -2247,7 +2250,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
                     ):
                         reference_fragment_ids.add(row["id"])
                         if len(self._retained_reference_fragments) < 20000:
-                            self._retained_reference_fragments.add(row["input"])
+                            self._retained_reference_fragments.add((row["input"], label))
             for row_index, source_row in enumerate(source_rows):
                 row_id = source_row["id"]
                 source = source_row["input"]
