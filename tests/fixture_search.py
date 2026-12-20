@@ -1423,6 +1423,13 @@ def check_acronym_expansion(browser, url):
     page.locator("#top-search").press("Enter")
     page.wait_for_function("() => !batch && lastPage.q === 'retrieval augmented generation' && lastPage.total === 1")
     expect(page.locator("#result-expansion")).to_contain_text("RAG ↔ retrieval augmented generation")
+    # A query with no searchable terms clears the snapshot; the note
+    # describes the search on screen, so it must not outlive it and
+    # keep disclosing the previous query's expansion.
+    page.locator("#top-search").fill("OR")
+    page.locator("#top-search").press("Enter")
+    expect(page.locator("#result-count")).to_contain_text("请输入可检索的文字或数字")
+    expect(page.locator("#result-expansion")).to_be_hidden()
     context.close()
     print("PASS acronym expansion symmetric, disclosed, quoted exact")
 

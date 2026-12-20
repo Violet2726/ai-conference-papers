@@ -103,6 +103,7 @@ function clearSearchSnapshot(message) {
   $("#result-count").removeAttribute("aria-label");
   $("#result-stale").hidden = true;
   $("#result-freshness").hidden = true;
+  $("#result-expansion").hidden = true;
   $("#retry-search").hidden = true;
   $("#search-skeleton").hidden = true;
   $("#pager-top").hidden = $("#pager-bottom").hidden = true;
@@ -130,6 +131,7 @@ function passesSearchGuards() {
     staleSearch = null;
     $("#result-stale").hidden = true;
     $("#result-freshness").hidden = true;
+    $("#result-expansion").hidden = true;
     $("#results").replaceChildren();
     $("#results").removeAttribute("aria-busy");
     $("#export-results-btn").disabled = true;
@@ -180,6 +182,7 @@ function prepareSearchCapture() {
       $("#result-count").textContent = "正在检索…";
       $("#result-count").removeAttribute("aria-label");
       $("#result-stale").hidden = true;
+      $("#result-expansion").hidden = true;
     }
   }
   return capture;
@@ -259,6 +262,7 @@ function showSearchFailure(error, capture, version) {
     $("#result-count").textContent = `检索失败：${reason}。`;
     $("#result-count").removeAttribute("aria-label");
     $("#result-freshness").hidden = true;
+    $("#result-expansion").hidden = true;
   }
   $("#retry-search").hidden = false;
   $("#retry-search").textContent = isCorpusInstanceFailed() ? "重新加载并恢复检索" : "重试检索";
