@@ -7,9 +7,12 @@ from scripts.test_support import LocalOpenAIModel
 
 from scisvc.babeldoc_adapter import (
     BoundedOpenAITranslator,
+    _atomic_value_spans,
     _document_labels,
     _document_punctuation_text,
     _drop_absorbed_placeholder_punctuation,
+    _is_continuation_slice,
+    _split_continuation_translation,
     _translated_fixed_label,
 )
 from scisvc.content_classification import (
@@ -17,6 +20,7 @@ from scisvc.content_classification import (
     _retention_evidence,
     _should_translate,
     bibliography_row_key,
+    normalize_text,
     paragraph_input,
 )
 from scisvc.errors import ServiceError
@@ -348,21 +352,20 @@ def test_fallback_translation_uses_preceding_context_for_split_prose(monkeypatch
         )
     )
     prompts = []
+    systems = []
 
     def completion(messages, *, json_mode=False):
         content = messages[-1]["content"]
         prompts.append(content)
-        if "## Here is the input:\n\n" in content:
-            rows = json.loads(content.split("## Here is the input:\n\n", 1)[1])
-            return json.dumps(
-                [
-                    {"id": 0, "output": "正则化项 r 是适当的"},
-                    {"id": 1, "output": rows[1]["input"]},
-                ],
-                ensure_ascii=False,
-            )
+        systems.append(messages[0]["content"])
         if "preceding_context" not in content:
-            return json.dumps({"output": ""}, ensure_ascii=False)
+            # The pair first merges into one semantic unit; this stub
+            # fails that unit (and its bounded repair) so the
+            # single-row fallback, with preceding context, is what
+            # rescues the fragment.
+            if "expected_markers" in content:
+                return json.dumps({"translation": ""}, ensure_ascii=False)
+            return ""
         assert "preceding_context" in content
         assert preceding in content
         assert "lower-semicontinuous" in content
@@ -385,7 +388,231 @@ def test_fallback_translation_uses_preceding_context_for_split_prose(monkeypatch
 
     assert translated == expected
     assert len(prompts) >= 2
+    assert any("one continuous paragraph" in system for system in systems)
     assert "preceding_context" in prompts[-1]
+
+
+def _batch_prompt(rows):
+    return (
+        "Role block.\n\n## Structure Rules\n"
+        "Input paragraphs may be sliced pieces of the same original paragraph. "
+        "Do NOT merge paragraphs or move content between paragraphs.\n"
+        "## Here is the input:\n\n" + json.dumps(rows, ensure_ascii=False)
+    )
+
+
+def test_continuation_pair_translates_as_one_semantic_unit(monkeypatch):
+    # Adam gen-1925: "50% dropout ... during / training" sliced at
+    # the page boundary; per-slice translation and per-slice number
+    # checks stranded the 50% on the wrong side of the boundary.
+    # The pair merges, validates as one paragraph, and the value
+    # may land in either slice when Chinese word order moves it.
+    first = "The dropout noise with a rate of 50% is applied during"
+    second = (
+        "training to prevent over-fitting and to improve generalization "
+        "on every held-out review in the corpus."
+    )
+    requests = []
+
+    def completion(messages, *, json_mode=False):
+        requests.append(messages)
+        user = messages[-1]["content"]
+        assert "## Here is the input:" not in user
+        markers = re.findall(r"⟪SVC[^⟫]+⟫", user)
+        assert len(markers) == 1
+        return (
+            "在训练期间施加噪声，以防止过拟合，并提高语料中每条留出评论上的"
+            f"泛化能力，其比例为{markers[0]}。"
+        )
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    translator._glossary = []
+    try:
+        result = json.loads(
+            translator.do_llm_translate(
+                _batch_prompt(
+                    [
+                        {"id": 0, "input": first, "layout_label": "plain text"},
+                        {"id": 1, "input": second, "layout_label": "plain text"},
+                    ]
+                ),
+                {"request_json_mode": True},
+            )
+        )
+        cached_first = translator._cached_row_translation(first, "plain text")
+    finally:
+        translator.client.close()
+
+    assert len(requests) == 1
+    system, user = requests[0][0]["content"], requests[0][-1]["content"]
+    assert "one continuous paragraph" in system
+    assert "Structure Rules" not in system + user
+    assert "Do NOT merge" not in system + user
+    assert "during training" in user
+    parts = [row["output"] for row in result]
+    expected = (
+        "在训练期间施加噪声，以防止过拟合，并提高语料中每条留出评论上的"
+        "泛化能力，其比例为 50%。"
+    )
+    assert "".join(parts) == expected
+    assert all(part.strip() for part in parts)
+    # The value crossed the layout boundary into the second slice;
+    # conservation holds over the merged unit, not per slice.
+    assert "50%" not in parts[0]
+    assert "50%" in parts[1]
+    assert cached_first == parts[0]
+
+
+def test_ordinary_neighbours_do_not_merge(monkeypatch):
+    cases = [
+        (
+            "The model improves accuracy on the held-out set.",
+            "Training uses noise for every review in the corpus.",
+        ),
+        (
+            "The model improves accuracy during",
+            "Training uses noise for every review in the corpus.",
+        ),
+        # Short adjacent labels share the continuation shape but are
+        # separate entities, not slices of one sentence.
+        ("Rule-based questions", "general questions"),
+    ]
+    for first, second in cases:
+        requests = []
+
+        def completion(messages, *, json_mode=False, requests=requests):
+            requests.append(messages)
+            rows = paragraph_input(messages[-1]["content"])[1]
+            assert [row["id"] for row in rows] == [0, 1]
+            return json.dumps(
+                [
+                    {"id": 0, "output": "该模型提高了留出集上的准确率。"},
+                    {"id": 1, "output": "训练对语料中的每条评论使用噪声。"},
+                ],
+                ensure_ascii=False,
+            )
+
+        translator = _translator_with_completion(monkeypatch, completion)
+        translator._glossary = []
+        try:
+            result = json.loads(
+                translator.do_llm_translate(
+                    _batch_prompt(
+                        [
+                            {"id": 0, "input": first, "layout_label": "plain text"},
+                            {"id": 1, "input": second, "layout_label": "plain text"},
+                        ]
+                    ),
+                    {"request_json_mode": True},
+                )
+            )
+        finally:
+            translator.client.close()
+        assert len(requests) == 1
+        assert "one continuous paragraph" not in requests[0][0]["content"]
+        assert [row["output"] for row in result] == [
+            "该模型提高了留出集上的准确率。",
+            "训练对语料中的每条评论使用噪声。",
+        ]
+
+
+def test_preserved_or_cached_neighbour_does_not_merge(monkeypatch):
+    first = "The dropout noise is applied to the features during"
+    second = "training to prevent over-fitting in every run"
+    for mode in ("preserved", "cached"):
+        requests = []
+
+        def completion(messages, *, json_mode=False, requests=requests):
+            requests.append(messages)
+            rows = paragraph_input(messages[-1]["content"])[1]
+            assert [row["id"] for row in rows] == [0]
+            return json.dumps(
+                [{"id": 0, "output": "在训练期间对特征施加噪声"}], ensure_ascii=False
+            )
+
+        translator = _translator_with_completion(monkeypatch, completion)
+        translator._glossary = []
+        if mode == "preserved":
+            translator.document_labels = {normalize_text(second)}
+        else:
+            translator._remember_row_translation(second, "plain text", "训练以防止每次运行过拟合")
+        try:
+            result = json.loads(
+                translator.do_llm_translate(
+                    _batch_prompt(
+                        [
+                            {"id": 0, "input": first, "layout_label": "plain text"},
+                            {"id": 1, "input": second, "layout_label": "plain text"},
+                        ]
+                    ),
+                    {"request_json_mode": True},
+                )
+            )
+        finally:
+            translator.client.close()
+        assert len(requests) == 1
+        assert "one continuous paragraph" not in requests[0][0]["content"]
+        assert result[0]["output"] == "在训练期间对特征施加噪声"
+        assert result[1]["output"] == (
+            second if mode == "preserved" else "训练以防止每次运行过拟合"
+        )
+
+
+def test_continuation_slice_shape():
+    merging = [
+        ("The noise is applied to the features during", "training to prevent over-fitting."),
+        ("The bound holds for every", "function in the hypothesis class."),
+        ("We evaluate on a large", "dataset of held-out reviews."),
+        ("The estimator of Smith et al.", "show that the bound is tight."),
+        ("The accuracy reaches", "95% on the held-out set."),
+        ("The loss decreases as the rate", ", and the gradient vanishes."),
+    ]
+    for previous, source in merging:
+        assert _is_continuation_slice(previous, "plain text", source), (previous, source)
+    not_merging = [
+        # Ordinary neighbours: a finished sentence, or a new one.
+        ("The model converged.", "training then stops for every run."),
+        ("The noise is applied during", "Training prevents over-fitting."),
+        ("The noise is applied during", "Results and Discussion"),
+        # The preceding slice is not translatable prose.
+        ("Google Brain", "researchers show that the bound holds."),
+        # A slice opening with a citation is not merged on shape
+        # alone; it keeps the preceding-context fallback.
+        ("As suggested in", "(Wang & Manning, 2013), dropout noise helps."),
+    ]
+    for previous, source in not_merging:
+        assert not _is_continuation_slice(previous, "plain text", source), (previous, source)
+
+
+def test_continuation_split_keeps_values_and_words_atomic():
+    translated = "正如(Wang & Manning, 2013)所建议，50%噪声可在训练期间施加于特征。"
+    spans = _atomic_value_spans(
+        translated, {"m1": "(Wang & Manning, 2013)", "m2": "50%"}
+    )
+    # The weighted target falls inside the citation; the cut must
+    # move out of it rather than split the protected value.
+    parts = _split_continuation_translation(translated, [1, 3], spans)
+    assert "".join(parts) == translated
+    assert all(part.strip() for part in parts)
+    assert "(Wang & Manning, 2013)" in parts[0] or "(Wang & Manning, 2013)" in parts[1]
+    assert "50%" in parts[0] or "50%" in parts[1]
+
+    wordy = "在训练期间施加dropout噪声以防止过拟合。"
+    parts = _split_continuation_translation(wordy, [1, 1], [])
+    assert "".join(parts) == wordy
+    assert "dropout" in parts[0] or "dropout" in parts[1]
+
+    numeric = "比例为50%时噪声生效于训练。"
+    parts = _split_continuation_translation(numeric, [1, 2], [])
+    assert "".join(parts) == numeric
+    assert "50%" in parts[0] or "50%" in parts[1]
+
+    styled = "该界在<style id='0'>所有训练运行</style>中均成立且保持紧致。"
+    parts = _split_continuation_translation(styled, [1, 1], _atomic_value_spans(styled, {}))
+    assert "".join(parts) == styled
+    assert "<style id='0'>所有训练运行</style>" in parts[0] or (
+        "<style id='0'>所有训练运行</style>" in parts[1]
+    )
 
 
 def test_batched_pseudocode_comment_is_sent_without_code_expression(monkeypatch):

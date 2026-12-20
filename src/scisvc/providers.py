@@ -107,6 +107,7 @@ class RequestBudget:
             in {
                 "title_abstract",
                 "paragraph_batch",
+                "paragraph_continuation",
                 "paragraph_fallback",
                 "paragraph_repair",
                 "paragraph_sentence_repair",

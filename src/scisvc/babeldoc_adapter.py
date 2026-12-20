@@ -1167,30 +1167,188 @@ def _split_title_translation(
                 422,
             )
         target = ceil(len(translated) * cumulative_weight / total_weight)
-
-        def valid(boundary: int) -> bool:
-            inside_marker = any(start < boundary < end for start, end in spans.values())
-            inside_ascii_word = (
-                0 < boundary < len(translated)
-                and translated[boundary - 1].isascii()
-                and translated[boundary].isascii()
-                and translated[boundary - 1].isalnum()
-                and translated[boundary].isalnum()
-            )
-            return not inside_marker and not inside_ascii_word
-
-        candidates = [boundary for boundary in range(lower, upper + 1) if valid(boundary)]
-        if not candidates:
+        cut = _weighted_cut(translated, target, lower, upper, list(spans.values()))
+        if cut is None:
             raise ServiceError(
                 "MODEL_OUTPUT_INVALID", "The translated title cannot be split across its layout."
             )
-        cut = min(candidates, key=lambda boundary: abs(boundary - target))
         cuts.append(cut)
         previous = cut
     return [
         translated[start:end]
         for start, end in zip([0, *cuts], [*cuts, len(translated)], strict=True)
     ]
+
+
+def _weighted_cut(
+    translated: str,
+    target: int,
+    lower: int,
+    upper: int,
+    atomic_spans: list[tuple[int, int]],
+) -> int | None:
+    """Boundary nearest the weighted target that splits nothing atomic.
+
+    A cut may not fall inside a protected value or rich tag (the
+    atomic spans), inside an ASCII word, or between a digit and the
+    punctuation that binds it ("50|%", "3|.5"). Whitespace-adjacent
+    cuts are penalized rather than forbidden: a part that begins or
+    ends with a space wastes its layout box, but forbidding them
+    outright can leave no candidate in ASCII-heavy text.
+    """
+
+    def valid(boundary: int) -> bool:
+        if any(start < boundary < end for start, end in atomic_spans):
+            return False
+        left, right = translated[boundary - 1], translated[boundary]
+        if left.isascii() and right.isascii() and not left.isspace() and not right.isspace():
+            if left.isalnum() and right.isalnum():
+                return False
+            if left.isdigit() or right.isdigit():
+                return False
+        return True
+
+    candidates = [
+        boundary
+        for boundary in range(max(lower, 1), min(upper, len(translated) - 1) + 1)
+        if valid(boundary)
+    ]
+    if not candidates:
+        return None
+    return min(
+        candidates,
+        key=lambda boundary: abs(boundary - target)
+        + (4 if translated[boundary - 1].isspace() or translated[boundary].isspace() else 0),
+    )
+
+
+def _is_continuation_slice(previous_source: str, previous_label: str, source: str) -> bool:
+    """Whether ``source`` continues the sentence ``previous_source`` left open.
+
+    The one shape standard for a layout-sliced paragraph: the
+    preceding slice is translatable prose that does not end a
+    sentence, and this slice opens mid-sentence -- its first letter
+    is lowercase, whatever closing punctuation, quantity, or
+    placeholder fragment precedes that letter. Both consumers share
+    it: the batch router merges a qualifying adjacent pair into one
+    semantic paragraph unit, and the single-row fallback recovers
+    the preceding slice as context when merging was not possible.
+    """
+    previous_text = plain_text(previous_source)
+    source_text = plain_text(source)
+    if not previous_text or not source_text:
+        return False
+    first_letter = next(
+        (index for index, character in enumerate(source_text) if character.isalpha()), None
+    )
+    if first_letter is None or not source_text[first_letter].islower():
+        return False
+    if any(character in ".!?。！？" for character in source_text[:first_letter]):
+        return False
+    ending = previous_text.rstrip("\"'”’)]）】》")
+    if ending.endswith(("...", "…")):
+        pass  # An ellipsis trails off; the sentence is still open.
+    elif ending and ending[-1] in ".!?。！？":
+        # An abbreviation or initial ("et al.", "Fig.", "J.") ends a
+        # word, not the sentence the next slice continues.
+        words = re.findall(r"[A-Za-z]+(?:\.[A-Za-z]+)?", ending)
+        last_word = words[-1].casefold() if words else ""
+        if (
+            last_word not in _SENTENCE_ABBREVIATIONS
+            and len(last_word) != 1
+            and not re.search(r"(?:[A-Z]\.)+$", ending)
+        ):
+            return False
+    return classify_row(previous_source, previous_label).should_translate
+
+
+def _continuation_separator(
+    first_source: str, second_source: str, first_label: str, second_label: str
+) -> str:
+    """The word boundary layout removed between two paragraph slices.
+
+    Typeset slices break at word boundaries, so the join restores a
+    space; closing punctuation, an opening bracket or hyphen, and a
+    single-letter fallback fragment (a word clipped mid-letter by a
+    column edge) join without one.
+    """
+    first_text = plain_text(first_source)
+    second_text = plain_text(second_source)
+    if not first_text or not second_text:
+        return ""
+    if second_text[0] in ",.;:!?%)]}，。；：！？、":
+        return ""
+    if first_text[-1] in "([{“‘/-":
+        return ""
+    first_word = re.match(r"[A-Za-z]+", second_text)
+    if (
+        first_word
+        and len(first_word.group()) == 1
+        and first_text[-1].isalpha()
+        and "fallback_line" in {first_label, second_label}
+    ):
+        return ""
+    return " "
+
+
+def _atomic_value_spans(translated: str, markers: dict[str, str]) -> list[tuple[int, int]]:
+    """Spans of restored protected values and rich tags in a translation.
+
+    The merged-unit split works on restored text, so a marker's
+    atomicity becomes its value's: every occurrence of each value
+    (verbatim, and with rich tags stripped, since surface processing
+    may respace around tags) is a span the cut must not enter.
+    """
+    spans = [match.span() for match in re.finditer(r"<[^>]+>", translated)]
+    # A styled run is atomic as a whole: cutting between its tags
+    # would hand each layout slice an unbalanced pair.
+    spans.extend(
+        match.span()
+        for match in re.finditer(
+            r"<(b|i|u|em|strong|span|a|sup|sub|style)\d*\b[^>]*>.*?</\1\d*\s*>",
+            translated,
+            re.IGNORECASE | re.DOTALL,
+        )
+    )
+    for original in markers.values():
+        for form in {original, re.sub(r"<[^>]*>", "", original)}:
+            if not form:
+                continue
+            start = translated.find(form)
+            while start >= 0:
+                spans.append((start, start + len(form)))
+                start = translated.find(form, start + 1)
+    return spans
+
+
+def _split_continuation_translation(
+    translated: str, weights: list[int], atomic_spans: list[tuple[int, int]]
+) -> list[str]:
+    """Distribute a merged paragraph translation back over its two slices.
+
+    Unlike the title split, a protected value may land in either
+    slice -- constituents reorder across the layout boundary, which
+    is the point of merging -- so the only constraints are atomicity
+    (see _weighted_cut), a cut near the source-length proportion,
+    and both parts non-empty. The parts concatenate to the merged
+    translation exactly; nothing is stripped or rewritten.
+    """
+    target = ceil(len(translated) * weights[0] / sum(weights))
+    cut = _weighted_cut(translated, target, 1, len(translated) - 1, atomic_spans)
+    if cut is None:
+        raise ServiceError(
+            "MODEL_OUTPUT_INVALID",
+            "The translated paragraph cannot be split across its layout slices.",
+            422,
+        )
+    parts = [translated[:cut], translated[cut:]]
+    if any(not part.strip() for part in parts):
+        raise ServiceError(
+            "MODEL_OUTPUT_INCOMPLETE",
+            "The merged paragraph translation left a layout slice empty.",
+            422,
+        )
+    return parts
 
 
 class BoundedOpenAITranslator(OpenAITranslator):
@@ -1470,20 +1628,23 @@ class BoundedOpenAITranslator(OpenAITranslator):
 
     @staticmethod
     def _preceding_fragment_context(source_rows: list[dict], row_index: int) -> str | None:
-        """Recover an unfinished prose fragment's preceding sentence during fallback."""
+        """Recover an unfinished prose fragment's preceding sentence during fallback.
+
+        The batch router merges a qualifying continuation pair into
+        one unit; this context is the fallback for pairs merging
+        could not take (a preserved, cached, or differently labelled
+        neighbour, or a merged unit that failed), so both paths read
+        the same _is_continuation_slice shape.
+        """
         if row_index == 0:
             return None
-        source = source_rows[row_index].get("input") or ""
         previous = source_rows[row_index - 1].get("input") or ""
-        source_text = plain_text(source)
-        previous_text = plain_text(previous)
-        if not source_text or not source_text[0].islower() or not previous_text:
+        source = source_rows[row_index].get("input") or ""
+        if not _is_continuation_slice(
+            previous, layout_label(source_rows[row_index - 1]), source
+        ):
             return None
-        if re.search(r"[.!?]\s*$", previous_text):
-            return None
-        if not classify_row(previous, layout_label(source_rows[row_index - 1])).should_translate:
-            return None
-        return previous_text
+        return plain_text(previous)
 
     def _completion(
         self, messages, *, json_mode: bool = False, request_kind: str = "paragraph_batch"
@@ -1514,12 +1675,14 @@ class BoundedOpenAITranslator(OpenAITranslator):
             self.completion_token_count.inc(usage.completion_tokens)
         return output
 
-    def _completion_with_empty_retry(self, messages) -> str:
-        response = self._completion(messages, request_kind="paragraph_fallback")
+    def _completion_with_empty_retry(
+        self, messages, *, request_kind: str = "paragraph_fallback"
+    ) -> str:
+        response = self._completion(messages, request_kind=request_kind)
         return (
             response
             if response.strip()
-            else self._completion(messages, request_kind="paragraph_fallback")
+            else self._completion(messages, request_kind=request_kind)
         )
 
     def _retained_by_bibliography_selection(self, label: str) -> bool:
@@ -2455,6 +2618,70 @@ class BoundedOpenAITranslator(OpenAITranslator):
             self._title_fragment_cache[_title_fragment_cache_key(source)] = translated
         return title_parts
 
+    def _translate_continuation_pair(
+        self,
+        rows: list[dict],
+        protected_inputs: dict[int, str],
+        marker_maps: dict[int, dict[str, str]],
+    ) -> dict[int, str]:
+        """Translate two layout slices of one paragraph as one semantic unit.
+
+        BabelDOC slices a paragraph at page and column boundaries and
+        its batch contract forbids moving content between the slices,
+        so a constituent Chinese word order places across the
+        boundary ("50% dropout ... during / training") is stranded
+        on the wrong side and modifies the wrong noun. The slices
+        are rejoined before translation and the result distributed
+        back by source-length proportion. Validation runs on the
+        merged paragraph -- numbers, markers, and completeness are
+        conserved over the semantic unit, not per layout slice --
+        and the request carries no sliced-unit structure rules,
+        because there are no slices in it. A failure raises like a
+        title context's: the batch's other rows still translate and
+        cache, and BabelDOC's per-row fallback retries each slice
+        (the second with its preceding context) unchanged.
+        """
+        first, second = rows
+        first_label, second_label = layout_label(first), layout_label(second)
+        separator = _continuation_separator(
+            first["input"], second["input"], first_label, second_label
+        )
+        joined_source = (
+            rejoin_line_break_hyphens(first["input"]).rstrip()
+            + separator
+            + rejoin_line_break_hyphens(second["input"]).lstrip()
+        )
+        joined_protected = (
+            protected_inputs[first["id"]].rstrip()
+            + separator
+            + protected_inputs[second["id"]].lstrip()
+        )
+        combined_markers = {**marker_maps[first["id"]], **marker_maps[second["id"]]}
+        messages = self.prompt(joined_protected)
+        messages[0]["content"] += (
+            " The source is one continuous paragraph; translate it as a "
+            "single unit and place every constituent where Chinese word "
+            "order puts it, even when that moves it across the point "
+            "where the printed layout broke the paragraph."
+        )
+        candidate = self._completion_with_empty_retry(
+            messages, request_kind="paragraph_continuation"
+        )
+        translated = self._restore_and_validate_paragraph(
+            joined_source,
+            joined_protected,
+            candidate,
+            combined_markers,
+            layout_label="plain text",
+        )
+        weights = [
+            max(1, len(plain_text(row["input"]))) for row in rows
+        ]
+        parts = _split_continuation_translation(
+            translated, weights, _atomic_value_spans(translated, combined_markers)
+        )
+        return {row["id"]: part for row, part in zip(rows, parts, strict=True)}
+
     def do_llm_translate(self, text, rate_limit_params=None):
         if text is None:
             return None
@@ -2662,6 +2889,64 @@ class BoundedOpenAITranslator(OpenAITranslator):
                 protected_inputs[row_id] = row["input"]
                 model_rows.append(row)
 
+            # Adjacent continuation slices merge into one semantic
+            # paragraph unit (see _translate_continuation_pair). Both
+            # slices must be ordinary model rows -- plain or fallback
+            # labelled, each required to translate, neither preserved,
+            # cached, deduplicated, an inline annotation, or a title
+            # fragment, all of which routing above already decided --
+            # and their join must itself read as required prose, so
+            # the merged validation can never take the optional-row
+            # path and retain the pair untranslated. Ordinary
+            # neighbours (the first ends a sentence, the second opens
+            # a new one) never merge.
+            continuation_pairs: list[list[dict]] = []
+            model_row_ids = {row["id"] for row in model_rows}
+            representative_ids = set(duplicate_of.values())
+            row_index = 0
+            while row_index + 1 < len(source_rows):
+                first, second = source_rows[row_index], source_rows[row_index + 1]
+                first_label, second_label = layout_label(first), layout_label(second)
+                if (
+                    first["id"] in model_row_ids
+                    and second["id"] in model_row_ids
+                    and first["id"] not in representative_ids
+                    and second["id"] not in representative_ids
+                    and first["id"] not in inline_annotation_row_ids
+                    and second["id"] not in inline_annotation_row_ids
+                    and first_label in {"plain text", "fallback_line"}
+                    and second_label in {"plain text", "fallback_line"}
+                    and classify_row(first["input"], first_label).should_translate
+                    and classify_row(second["input"], second_label).should_translate
+                    and _is_continuation_slice(first["input"], first_label, second["input"])
+                    # Paragraph slices are line-scale chunks; short
+                    # adjacent labels ("Rule-based questions" /
+                    # "general questions") share the shape but are
+                    # separate entities, not one sentence.
+                    and len(re.findall(r"[A-Za-z]{2,}", plain_text(first["input"]))) >= 4
+                    and len(re.findall(r"[A-Za-z]{2,}", plain_text(second["input"]))) >= 3
+                ):
+                    separator = _continuation_separator(
+                        first["input"], second["input"], first_label, second_label
+                    )
+                    joined = (
+                        first["input"].rstrip() + separator + second["input"].lstrip()
+                    )
+                    joined_classification = classify_row(joined, "plain text")
+                    if (
+                        joined_classification.should_translate
+                        and not joined_classification.preserve
+                    ):
+                        continuation_pairs.append([first, second])
+                        row_index += 2
+                        continue
+                row_index += 1
+            if continuation_pairs:
+                paired_ids = {
+                    row["id"] for pair in continuation_pairs for row in pair
+                }
+                model_rows = [row for row in model_rows if row["id"] not in paired_ids]
+
             # A failing title context or row must not discard the
             # rest of the batch: every other row is still translated
             # and cached, so BabelDOC's per-row fallback retry only
@@ -2690,6 +2975,21 @@ class BoundedOpenAITranslator(OpenAITranslator):
                         first_error = error
 
             model_translations: dict[int, str] = dict(cached_translations)
+            for pair in continuation_pairs:
+                try:
+                    parts = self._translate_continuation_pair(
+                        pair, protected_inputs, marker_maps
+                    )
+                except ServiceError as error:
+                    if first_error is None:
+                        first_error = error
+                    continue
+                for row in pair:
+                    translated = parts[row["id"]]
+                    model_translations[row["id"]] = translated
+                    self._remember_row_translation(
+                        row["input"], layout_label(row), translated
+                    )
             if model_rows:
                 user_prompt = (
                     user_prefix
