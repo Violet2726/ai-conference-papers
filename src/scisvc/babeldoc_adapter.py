@@ -2103,8 +2103,9 @@ class BoundedOpenAITranslator(OpenAITranslator):
             {"role": "user", "content": user_content},
         ]
 
-    @staticmethod
-    def _preceding_fragment_context(source_rows: list[dict], row_index: int) -> str | None:
+    def _preceding_fragment_context(
+        self, source_rows: list[dict], row_index: int
+    ) -> str | None:
         """Recover an unfinished prose fragment's preceding sentence during fallback.
 
         The batch router merges a qualifying continuation pair into
@@ -2121,7 +2122,9 @@ class BoundedOpenAITranslator(OpenAITranslator):
             previous, layout_label(source_rows[row_index - 1]), source
         ):
             return None
-        return plain_text(previous)
+        # Context is model input too: the same glued clusters the
+        # row path restores must not re-enter through the context.
+        return plain_text(self._restore_input_spaces(previous))
 
     def _completion(
         self, messages, *, json_mode: bool = False, request_kind: str = "paragraph_batch"
@@ -3231,6 +3234,17 @@ class BoundedOpenAITranslator(OpenAITranslator):
                     "MODEL_OUTPUT_INVALID", "BabelDOC sent an unknown paragraph prompt.", 422
                 )
             system_prompt, user_prefix = prompt_parts
+            # The prefix carries paper-derived context (the first
+            # and most recent titles) beside the template rules.
+            # Titles bypassed the row input path, so a glued title
+            # ("6.3 English ConstituencyParsing") reached the model
+            # as context in every batch under it. The same
+            # document-evidence restore applies: template words
+            # split only on a spaced phrase the paper itself
+            # proves, which instruction text does not supply.
+            vocabulary = getattr(self, "document_vocabulary", None)
+            if vocabulary is not None:
+                user_prefix = vocabulary.restore_glued_spaces(user_prefix)
             title_contexts, title_fragment_ids = title_fragment_context(source_rows)
             source_rows_by_id = {row["id"]: row for row in source_rows}
             model_rows: list[dict] = []

@@ -1780,11 +1780,17 @@ def test_bibliographic_rows_reach_the_model_and_may_stay_unchanged(monkeypatch):
     finally:
         translator.client.close()
     assert [row["id"] for row in observed["rows"]] == [0, 1, 2, 3]
+    # The retained contact row returns with its placeholders spaced
+    # from the prose they were welded to: the placeholder stood at
+    # a line boundary in the source, and the restored space is
+    # what the typeset row prints between the footnote marker,
+    # the name, and the address.
     assert [row["output"] for row in result] == [
         author,
         "会议论文集。版权所有 2025，作者保留所有权利。",
         "我们评估模型质量。",
-        contact,
+        "{v1} Department ofStatistics, Universityof Oxford, Oxford, UK. "
+        "Correspondence to: Gábor Pituk {v2} pitukgabor@gmail.com {v3}.",
     ]
 
 

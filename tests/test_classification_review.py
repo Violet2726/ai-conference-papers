@@ -650,11 +650,39 @@ def test_glued_line_joins_restore_spaces_from_document_evidence():
     assert vocabulary.restore_glued_spaces("inside readable") == "inside readable"
     assert vocabulary.restore_glued_spaces("datasets") == "datasets"
     assert vocabulary.restore_glued_spaces("promptengineering") == "promptengineering"
-    # Layout apparatus is not prose: tags, placeholders, and genuine
-    # hyphenated compounds pass through unchanged.
+    # Layout apparatus is not prose: tags and genuine hyphenated
+    # compounds pass through unchanged. A placeholder welded to a
+    # letter is the same dropped word boundary as a glued cluster
+    # -- the hidden citation or formula stood between words -- so
+    # it is spaced from the prose on both sides.
     row = "<style id='1'>Inaddition</style> {v1}zero-shot"
     assert vocabulary.restore_glued_spaces(row) == (
-        "<style id='1'>In addition</style> {v1}zero-shot"
+        "<style id='1'>In addition</style> {v1} zero-shot"
+    )
+    assert vocabulary.restore_glued_spaces(
+        "factorization tricks{v4}and conditional computation {v5}while"
+    ) == "factorization tricks {v4} and conditional computation {v5} while"
+    assert vocabulary.restore_glued_spaces("{v1}We used values") == (
+        "{v1} We used values"
+    )
+    # A style boundary inside a number is not spaced: protection
+    # owns that repair, and "2 . 0" would invent a boundary.
+    assert vocabulary.restore_glued_spaces("more than 2<style id='1'>.</style>0 BLEU") == (
+        "more than 2<style id='1'>.</style>0 BLEU"
+    )
+    # A cluster containing a single-letter word segments too:
+    # "Inallbutafewcases" (Attention p.2) reached the model whole
+    # while every part had to be at least two letters.
+    attention = DocumentVocabulary.from_document_text(
+        "In all but a few cases, such attention mechanisms are used "
+        "in conjunction with a recurrent network. English constituency "
+        "parsing with a large training data set."
+    )
+    assert attention.restore_glued_spaces(
+        "Inallbutafewcases{v2}however, such attention mechanisms"
+    ) == "In all but a few cases {v2} however, such attention mechanisms"
+    assert attention.restore_glued_spaces("6.3 English ConstituencyParsing") == (
+        "6.3 English Constituency Parsing"
     )
     # The repair sits in the single model-input path; a translator
     # without seeded vocabulary (unit construction) is a no-op.
@@ -664,6 +692,52 @@ def test_glued_line_joins_restore_spaces_from_document_evidence():
         "Inaddition tostudyingthe results"
     )
     assert "In addition to studying the results" in protected
+
+
+def test_batch_title_hints_restore_glued_spaces(monkeypatch):
+    # BabelDOC's batch prompt carries the first and most recent
+    # titles as context; they bypassed the row input path, so a
+    # glued heading ("6.3 English ConstituencyParsing", Attention)
+    # was repeated as context in every batch under it while the
+    # heading row itself was restored.
+    seen = []
+
+    def completion(messages, *, json_mode=False):
+        seen.append(messages[-1]["content"])
+        rows = paragraph_input(messages[-1]["content"])[1]
+        return json.dumps(
+            [{"id": row["id"], "output": "我们评估这些方法在留出数据上的表现。"} for row in rows],
+            ensure_ascii=False,
+        )
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    translator._glossary = []
+    translator.document_vocabulary = DocumentVocabulary.from_document_text(
+        "English constituency parsing with a large training data set "
+        "and the encoder and decoder stacks of the model."
+    )
+    prompt = (
+        "Role block.\n\n## Structure Rules\nKeep IDs.\n"
+        "## Contextual Hints for Better Translation\n"
+        "1. First title in full text: Attention Is All You Need\n"
+        "2. The most recent title is: 6.3 English ConstituencyParsing"
+        "## Here is the input:\n\n"
+        + json.dumps(
+            [
+                {
+                    "id": 0,
+                    "input": "We evaluate the methods on held-out data in this study.",
+                    "layout_label": "plain text",
+                }
+            ]
+        )
+    )
+    try:
+        translator.do_llm_translate(prompt, {"request_json_mode": True})
+    finally:
+        translator.client.close()
+    assert "6.3 English Constituency Parsing" in seen[0]
+    assert "ConstituencyParsing" not in seen[0]
 
 
 def test_retained_rows_output_rejoined_surface():

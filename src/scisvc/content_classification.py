@@ -260,6 +260,15 @@ class DocumentVocabulary:
     document word and kept, and one the document never uses has no
     spaced phrase to prove a split. Retained rows never pass through
     here, so their byte-identical return is untouched.
+
+    The same lost word boundary glues prose onto engine
+    placeholders ("tricks{v4}and", "{v1}We used values"): the
+    placeholder hides a citation or formula that stood between
+    words, so a letter directly against it is a dropped space,
+    restored deterministically. Style tags are not spaced this
+    way -- a tag boundary can sit inside a number ("2<style>.</
+    style>0"), where the protection layer, not spacing, owns the
+    repair.
     """
 
     def __init__(self, spaced_text: str = "", words: frozenset[str] = frozenset()):
@@ -275,7 +284,12 @@ class DocumentVocabulary:
         text = re.sub(r"([A-Za-z])-\s*\n\s*([a-z])", r"\1\2", raw_text)
         spaced = re.sub(r"\s+", " ", unicodedata.normalize("NFKC", text)).lower()
         spaced = re.sub(r"[\u2010\u2011]", "-", spaced)
-        words = frozenset(re.findall(r"[a-z]{2,}", spaced))
+        # Single letters the document writes as words ("a", "I")
+        # are vocabulary too: a glued cluster containing one
+        # ("Inallbutafewcases") could never segment while every
+        # part had to be two letters, so it reached the model
+        # whole. The spaced-phrase proof still guards the split.
+        words = frozenset(re.findall(r"[a-z]{2,}|\b[a-z]\b", spaced))
         return cls(spaced, words)
 
     def attests_hyphenated(self, compound: str) -> bool:
@@ -313,8 +327,6 @@ class DocumentVocabulary:
         )
 
     def restore_glued_spaces(self, text: str) -> str:
-        if not self._words:
-            return text
         pieces: list[str] = []
         cursor = 0
         for apparatus in _ROW_APPARATUS.finditer(text):
@@ -322,7 +334,12 @@ class DocumentVocabulary:
             pieces.append(apparatus.group(0))
             cursor = apparatus.end()
         pieces.append(self._restore_segment(text[cursor:]))
-        return "".join(pieces)
+        restored = "".join(pieces)
+        # A letter welded to an engine placeholder is the same
+        # dropped word boundary (see the class docstring); the
+        # placeholder's value stood between words in the source.
+        restored = re.sub(r"(?<=[A-Za-z])(\{[vf]\d+\})", r" \1", restored)
+        return re.sub(r"(\{[vf]\d+\})(?=[A-Za-z])", r"\1 ", restored)
 
     def _restore_segment(self, segment: str) -> str:
         return _GLUED_TOKEN.sub(lambda match: self._restore_token(match.group(0)), segment)
@@ -363,9 +380,20 @@ class DocumentVocabulary:
                     if re.search(rf"\b{re.escape(phrase)}\b", self._spaced_text):
                         proven.append(parts)
                 return
-            for end in range(start + 2, len(token) + 1):
-                if token[start:end].lower() in self._words:
-                    walk(end, (*parts, token[start:end]))
+            for end in range(start + 1, len(token) + 1):
+                part = token[start:end]
+                if part.lower() not in self._words:
+                    continue
+                # A proven phrase contains every prefix phrase, so
+                # a partial segmentation whose spaced form never
+                # occurs cannot complete; pruning on it keeps
+                # single-letter parts from exploding the search.
+                if parts and (
+                    " ".join(p.lower() for p in (*parts, part))
+                    not in self._spaced_text
+                ):
+                    continue
+                walk(end, (*parts, part))
 
         walk(0, ())
         if len(proven) != 1:
