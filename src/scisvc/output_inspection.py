@@ -1815,7 +1815,12 @@ def _page_text_searchable(page, page_text: str) -> bool:
     text, sampled evenly across the page; coverage itself is checked
     separately against the translation tracking record.
     """
-    runs = _HAN_RUN.findall(unicodedata.normalize("NFKC", page_text))
+    # Probe the extracted text as-is and NFKC-normalized: a
+    # compatibility ideograph in the text layer normalizes to a
+    # different codepoint than the one search can find.
+    runs = _HAN_RUN.findall(page_text) + _HAN_RUN.findall(
+        unicodedata.normalize("NFKC", page_text)
+    )
     if runs:
         if len(runs) <= 24:
             candidates = runs

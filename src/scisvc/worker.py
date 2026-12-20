@@ -888,6 +888,8 @@ async def run(payload: dict) -> int:
                                         "pdf_output": kind,
                                         "pdf_text_searchable": False,
                                         "pdf_unsearchable_page": page_number,
+                                        "pdf_unsearchable_han_count": len(han),
+                                        "pdf_unsearchable_han_sample": han[:24],
                                     },
                                 )
                             searchable_pages += 1
