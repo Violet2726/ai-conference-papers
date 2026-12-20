@@ -862,8 +862,13 @@ def check_reader_history_chain(browser, url):
     # Every paper opened inside the reader is its own history entry:
     # Back retraces a related-paper chain instead of leaving the reader,
     # Forward re-enters, and an explicit close exits the whole chain to
-    # the results with focus back on the originating card. A chain rooted
-    # at a deep link closes to the search URL without reopening the root.
+    # the results with focus on the last-read paper's card (the return
+    # target moves with in-reader navigation; see paper-view.js). The
+    # browser's native close-time restore transiently focuses the
+    # originating card first, so waiting for the origin raced that
+    # transient and timed out whenever the app's restore landed before
+    # the first poll. A chain rooted at a deep link closes to the
+    # search URL without reopening the root.
     context = fixture_context(browser, viewport={"width": 1280, "height": 900})
     route_fixture(context)
     page = context.new_page()
@@ -882,6 +887,7 @@ def check_reader_history_chain(browser, url):
     first = title()
     page.locator(".related-list a").first.click(); wait_change(first)
     second = title()
+    second_id = page.evaluate("() => location.hash.slice(7)")
     # The small fixture corpus links back to the first paper; pick a
     # related entry that is neither paper so the chain has three stops.
     page.evaluate("""(seen) => {
@@ -902,7 +908,12 @@ def check_reader_history_chain(browser, url):
     page.wait_for_function(
         "() => !document.querySelector('#modal').open && !location.hash.includes('paper=')")
     page.wait_for_function(
-        "(id) => document.activeElement?.dataset?.detail === id", arg=origin)
+        "(id) => document.activeElement?.dataset?.detail === id", arg=second_id)
+    # Focus must settle on the last-read card, not bounce back to the
+    # originating card after the traversal restore.
+    page.wait_for_timeout(400)
+    assert page.evaluate(
+        "() => document.activeElement?.dataset?.detail") == second_id
     # Deep-link root: following a related paper then closing must land on
     # the search URL, not reopen the root paper.
     deep = context.new_page()
