@@ -486,6 +486,126 @@ def test_alignment_verifies_fragmented_paragraph_by_geometry():
     assert not status["alignment_unverified"]
 
 
+def test_alignment_fragment_anchors_do_not_veto_page_alignment():
+    # Formula glyph fragments extract in arbitrary order: the tall
+    # radical glyph and the neighbouring formula row swap extraction
+    # positions between source and output, so their unique-geometry
+    # anchors cross. Fragment anchors carry no reading-order identity
+    # and must not abandon the whole page's alignment, which would
+    # report every unanchored prose paragraph as unverified.
+    middle = (
+        "We evaluate the proposed method on regularized logistic regression "
+        "using the standard benchmark dataset and compare against strong "
+        "baselines under identical training conditions."
+    )
+    status = {}
+    count, excerpt, block_index, _offset = _unchanged_english_run(
+        [
+            (_ALIGNMENT_PROSE, 100.0, 100.0, 500.0, 160.0),
+            ("p", 300.0, 180.0, 310.0, 220.0),
+            (middle, 100.0, 230.0, 500.0, 290.0),
+            ("θt −α · gt/", 100.0, 180.0, 200.0, 195.0),
+            (
+                "We optimize the network using stochastic gradient descent and "
+                "report stable results across every training configuration.",
+                100.0,
+                310.0,
+                500.0,
+                370.0,
+            ),
+        ],
+        [
+            (_ALIGNMENT_PROSE_ZH, 100.0, 100.0, 500.0, 160.0),
+            ("θt −α · t−1/2 · bmt/", 100.0, 175.0, 210.0, 200.0),
+            ("我们在正则化逻辑回归上评估所提出的方法，", 100.0, 230.0, 500.0, 248.0),
+            ("使用标准基准数据集，并在相同的训练条件下", 100.0, 250.0, 500.0, 268.0),
+            ("与强基线进行比较。", 100.0, 270.0, 300.0, 288.0),
+            ("lim bvt = θt −α · gt/", 290.0, 170.0, 420.0, 230.0),
+            (
+                "我们使用随机梯度下降优化网络，并报告每个训练配置下的稳定结果。",
+                100.0,
+                310.0,
+                500.0,
+                370.0,
+            ),
+        ],
+        alignment_status=status,
+    )
+
+    assert (count, excerpt, block_index) == (0, "", -1)
+    assert not status["alignment_unverified"]
+
+
+def test_alignment_overlap_total_capped_at_block_area():
+    # Neighbouring output boxes overlap the prose box and each other,
+    # so pairwise intersections sum beyond the prose box's area. The
+    # boundary penalty compared captured overlap against that
+    # inflated total, fired for the correct group, and the DP skipped
+    # translated blocks instead of grouping them.
+    status = {}
+    count, excerpt, block_index, _offset = _unchanged_english_run(
+        [
+            ("θt = θt−1 −α · gt", 100.0, 80.0, 500.0, 120.0),
+            ("βt−1", 100.0, 60.0, 200.0, 75.0),
+            ("βt−2", 210.0, 60.0, 310.0, 75.0),
+            ("βt−3", 320.0, 60.0, 420.0, 75.0),
+            (_ALIGNMENT_PROSE, 100.0, 100.0, 500.0, 200.0),
+        ],
+        [
+            ("θt = θt−1 −α · gt", 100.0, 90.0, 500.0, 140.0),
+            ("βt−1", 100.0, 60.0, 200.0, 75.0),
+            ("βt−2", 210.0, 60.0, 310.0, 75.0),
+            ("βt−3", 320.0, 60.0, 420.0, 75.0),
+            (
+                "该模型从有标签的样本中学习有用的表示，并通过选择优化策略",
+                100.0,
+                100.0,
+                500.0,
+                170.0,
+            ),
+            ("提升性能，并可靠地泛化到未见样本。", 100.0, 130.0, 500.0, 200.0),
+        ],
+        alignment_status=status,
+    )
+
+    assert (count, excerpt, block_index) == (0, "", -1)
+    assert not status["alignment_unverified"]
+
+
+def test_alignment_crossing_prose_anchors_stay_unverified():
+    # Retained prose paragraphs whose exact-identity anchors cross
+    # mean extraction order is not reading order; the page stays
+    # unverified instead of trusting a monotonic partition.
+    other = (
+        "We optimize the network using stochastic gradient descent and report "
+        "stable results across every training configuration we evaluated."
+    )
+    middle = (
+        "We evaluate the proposed method on regularized logistic regression "
+        "using the standard benchmark dataset and compare against strong "
+        "baselines under identical training conditions."
+    )
+    status = {}
+    _unchanged_english_run(
+        [
+            (_ALIGNMENT_PROSE, 100.0, 100.0, 500.0, 160.0),
+            (middle, 100.0, 180.0, 500.0, 240.0),
+            (other, 100.0, 260.0, 500.0, 320.0),
+        ],
+        [
+            (other, 100.0, 100.0, 500.0, 160.0),
+            ("我们在正则化逻辑回归上评估所提出的方法，", 100.0, 180.0, 500.0, 198.0),
+            ("使用标准基准数据集，并在相同的训练条件下", 100.0, 200.0, 500.0, 218.0),
+            ("与强基线进行比较。", 100.0, 220.0, 300.0, 238.0),
+            (_ALIGNMENT_PROSE, 100.0, 260.0, 500.0, 320.0),
+        ],
+        alignment_status=status,
+    )
+
+    assert status["alignment_unverified"]
+    assert status["unverified_source_block_indices"] == [1]
+
+
 def test_alignment_verifies_merged_output_block_by_geometry():
     second = (
         "We optimize the network using stochastic gradient descent and report "

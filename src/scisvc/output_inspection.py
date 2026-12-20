@@ -1497,11 +1497,19 @@ def _dp_align_interval(
                 # overlap by design, and their identity comes from
                 # exact words and geometry anchors, not the
                 # partition.
+                # Total overlap is capped at the block's own area:
+                # pairwise intersections double-count where the other
+                # side's boxes overlap each other (formula fragments
+                # nested inside a prose box), inflating the total
+                # beyond the area any group could capture and making
+                # every partition pay the boundary penalty, so the DP
+                # skipped translated blocks instead of grouping them.
                 for k in range(i, i + a):
                     if source_units[k]["inert"] or len(source_units[k]["words"]) < 8:
                         continue
                     captured = inter_rows[k][j + b] - inter_rows[k][j]
-                    if 0 < captured < 0.8 * inter_rows[k][-1]:
+                    total = min(source_areas[k], inter_rows[k][-1])
+                    if 0 < captured < 0.8 * total:
                         score -= 2.5
                 for k in range(j, j + b):
                     if (
@@ -1510,7 +1518,8 @@ def _dp_align_interval(
                     ):
                         continue
                     captured = inter_columns[k][i + a] - inter_columns[k][i]
-                    if 0 < captured < 0.8 * inter_columns[k][-1]:
+                    total = min(output_areas[k], inter_columns[k][-1])
+                    if 0 < captured < 0.8 * total:
                         score -= 2.5
             else:
                 # Disjoint boxes are positive evidence against the
@@ -1625,13 +1634,16 @@ def _dp_align_interval(
                 # A translation expanding into empty space has low
                 # output coverage but the group still captures nearly
                 # all overlap either side has with the other.
+                # Totals cap at block area for the same double-count
+                # reason as the boundary penalty above.
                 dominates_overlap = all(
                     covered / source_units[k]["area"] >= 0.3
-                    and covered >= 0.8 * inter_rows[k][-1]
+                    and covered >= 0.8 * min(source_units[k]["area"], inter_rows[k][-1])
                     for k, covered in zip(range(i - a, i), source_coverage, strict=True)
                 ) and all(
                     covered / output_units[k]["area"] >= 0.15
-                    and covered >= 0.8 * inter_columns[k][-1]
+                    and covered
+                    >= 0.8 * min(output_units[k]["area"], inter_columns[k][-1])
                     for k, covered in zip(range(j - b, j), output_coverage, strict=True)
                 )
                 verified = covered_by_group or dominates_overlap
@@ -2097,10 +2109,22 @@ def _unchanged_english_run(
     # fragmented paragraph, so treating anchors as hard interval
     # boundaries would cut groups apart and abandon the remainder.
     # The DP scores groups on the same geometry/text evidence, so
-    # anchors re-emerge inside their groups. Crossing anchors mean
-    # extraction order is not reading order on this page; there the
-    # anchor mapping stands and the rest stays unverified.
-    ordered_anchors = sorted(anchor_pairs.items())
+    # anchors re-emerge inside their groups. Crossing prose anchors
+    # mean extraction order is not reading order on this page; there
+    # the anchor mapping stands and the rest stays unverified.
+    # Only anchors carrying prose identity testify about reading
+    # order: a formula glyph or figure fragment that happens to sit
+    # uniquely inside an output box extracts in arbitrary order, and
+    # letting two such fragments cross vetoed the whole page's
+    # alignment, reporting every unanchored paragraph as unverified
+    # at full magnitude. Prose identity uses the same scale exact
+    # anchors require.
+    ordered_anchors = sorted(
+        (source_index, output_index)
+        for source_index, output_index in anchor_pairs.items()
+        if len(source_alignment_words[source_index]) >= 3
+        or _has_han(source_blocks[source_index])
+    )
     anchors_are_ordered = all(
         earlier_output < later_output
         for (_earlier_source, earlier_output), (_later_source, later_output) in zip(
