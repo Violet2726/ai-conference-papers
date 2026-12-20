@@ -609,9 +609,14 @@ def check_short_corrupt_summary_cache_is_clearable(browser, url):
     expect(page.locator("#translation-cache-status")).to_contain_text("待核验")
     expect(page.locator("#settings-clear-translations")).to_be_enabled()
     page.locator("#settings-clear-translations").click()
+    # Clearing is async (Web Lock): until it lands the stored value is
+    # still the corrupt 'x', so the predicate must report "not yet"
+    # instead of throwing on JSON.parse.
     page.wait_for_function("""() => {
-      const cache = JSON.parse(localStorage.getItem('acp-translation-summaries-v1'));
-      return Number.isInteger(cache.generation) && Array.isArray(cache.items) && cache.items.length === 0;
+      try {
+        const cache = JSON.parse(localStorage.getItem('acp-translation-summaries-v1'));
+        return Number.isInteger(cache.generation) && Array.isArray(cache.items) && cache.items.length === 0;
+      } catch { return false; }
     }""")
     expect(page.locator("#translation-cache-status")).to_have_text("本机摘要译文已清除。")
     assert not errors, errors
