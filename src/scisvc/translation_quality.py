@@ -889,7 +889,18 @@ def _validate_preserved_numbers(source: str, translated: str) -> None:
             rf"(?<![A-Za-z0-9_]){re.escape(prefix)}\s+{re.escape(suffix)}"
             rf"(?![A-Za-z0-9_])"
         )
-        translated_text = spaced_suffix.sub(identifier, translated_text)
+        # Only as many spaced renderings may be re-glued as the source
+        # itself glues. A paragraph can carry both forms ("Kinetics
+        # 700 ... Kinetics700"): the spaced occurrence is a value the
+        # source counts, and re-gluing it too made even an identical
+        # rendering report the value missing.
+        glued_in_source = source_text.count(identifier)
+        glued_in_translated = translated_text.count(identifier)
+        reglue = glued_in_source - glued_in_translated
+        if reglue > 0:
+            translated_text = spaced_suffix.sub(
+                identifier, translated_text, count=reglue
+            )
 
     source_numbers = Counter(NUMBER_PATTERN.findall(source_text))
     translated_numbers = Counter(NUMBER_PATTERN.findall(translated_text))

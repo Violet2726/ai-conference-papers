@@ -432,6 +432,26 @@ def test_numbered_identifier_check_ignores_sentence_period():
     _validate_preserved_numbers("See Section J.4.", "见第J.4节。")
 
 
+def test_spaced_and_glued_identifier_forms_coexist():
+    # One paragraph can carry both forms of a dataset name: the spaced
+    # occurrence is a counted value, the glued one an identifier.
+    # Re-gluing every spaced rendering made even an identical
+    # rendering report the value missing (CLIP appendix A.1, where
+    # "Kinetics 700" and "Kinetics700" share a paragraph).
+    source = "Kinetics 700 (Carreira et al., 2019), and Kinetics700 clips"
+    _validate_preserved_numbers(
+        source, "Kinetics 700（Carreira 等，2019）和 Kinetics700 片段"
+    )
+    _validate_preserved_numbers(
+        source, "Kinetics 700（Carreira 等，2019）和 Kinetics 700 片段"
+    )
+    with pytest.raises(ServiceError) as error:
+        _validate_preserved_numbers(
+            source, "Kinetics 701（Carreira 等，2019）和 Kinetics700 片段"
+        )
+    assert error.value.details["missing_numeric_tokens"] == {"700": 1}
+
+
 def test_url_protection_stops_at_glued_layout_placeholder():
     source = "http://example.edu/2018/04/03/attention.html{v3}In all cases we set the size."
     protected, markers = protect(source, "a1b2c3")
