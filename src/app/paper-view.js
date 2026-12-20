@@ -133,6 +133,38 @@ function unpaintRead(card) {
   card.classList.remove("read");
   $(".read-mark", card)?.remove();
 }
+// The paper open in the reader is the list's current selection, marked
+// on every rendered copy (results, reading list) for as long as the
+// reader is open. Read state alone cannot carry this: it only recedes,
+// so after prev/next inside the reader the current paper was
+// indistinguishable from the ones already passed, and often below the
+// fold entirely once the docked pane reflowed the stream narrower.
+function paintCurrentCards() {
+  for (const card of $$(".card[data-id]")) {
+    const current = readerId !== null && card.dataset.id === readerId;
+    card.classList.toggle("is-current", current);
+    if (current) card.setAttribute("aria-current", "true");
+    else card.removeAttribute("aria-current");
+  }
+}
+function currentCard() {
+  return $$(".card[data-id]").find((card) =>
+    card.dataset.id === readerId && card.getClientRects().length);
+}
+// Keep the current paper in view in the stream. A click-open leaves a
+// partially visible card where the researcher put it; only a card the
+// pane reflow pushed wholly off-screen is brought back. Peeking and
+// prev/next navigation are scanning acts, so a partially clipped card
+// is revealed whole there.
+function revealCurrentCard({ revealPartial = false } = {}) {
+  const card = currentCard();
+  if (!card) return;
+  const rect = card.getBoundingClientRect();
+  const outside = rect.bottom < 0 || rect.top > innerHeight;
+  const partial = rect.top < 0 || rect.bottom > innerHeight;
+  if (outside || (revealPartial && partial))
+    card.scrollIntoView({ block: "nearest", behavior: "instant" });
+}
 // A cached translation puts its Chinese title + 已译 mark on every card,
 // so triage uses the language the reader already paid to produce.
 function paintTranslated(card, translation) {
@@ -229,6 +261,13 @@ function paperCard(paper, q) {
       </div>
     </div>`;
   if (isRead(paper.id)) paintRead(card);
+  // A list re-rendered while the reader is open (new search beside the
+  // pane) recreates cards; the current mark is part of the card, not
+  // of the render that happened to precede the open.
+  if (readerId === paper.id) {
+    card.classList.add("is-current");
+    card.setAttribute("aria-current", "true");
+  }
   paintNote(card, getNote?.(paper.id));
   if (paper.authors.length) $(".paper-title", card).after(authorLine(paper, 5));
   // Digest-verified lookup; a translation for changed source text never
@@ -521,9 +560,24 @@ function openReader(id, { from = readerFrom, seed = null, sync = true, origin, p
   // already open beside the results.
   if (origin) readerOrigin = origin;
   else if (!dialog.open) readerOrigin = document.activeElement;
-  const resultOriginId = readerOrigin?.matches?.("[data-detail]") && $("#results")?.contains(readerOrigin) ? readerOrigin.dataset.detail : null;
-  const resolveOrigin = resultOriginId ? () => getView() === "search" ? $$("#results [data-detail]").find((link) => link.dataset.detail === resultOriginId) : null : null;
+  // Prev/next (and related-paper) navigation moves the current paper;
+  // the return target moves with it, so closing lands on the paper
+  // last read, not the one first opened. Only when that paper has a
+  // card in a list — from comparison the opener stays authoritative.
+  if (switching && !origin) {
+    const link = $$("#results [data-detail], #reading-list [data-detail]")
+      .find((candidate) => candidate.dataset.detail === id && candidate.getClientRects().length);
+    if (link) readerOrigin = link;
+  }
+  const originList = readerOrigin?.closest?.("#results, #reading-list");
+  const resultOriginId = readerOrigin?.matches?.("[data-detail]") && originList ? readerOrigin.dataset.detail : null;
+  const resolveOrigin = resultOriginId ? () => {
+    const list = getView() === "list" ? "#reading-list" : "#results";
+    return $$(`${list} [data-detail]`).find((link) => link.dataset.detail === resultOriginId);
+  } : null;
   openDialog(dialog, readerOrigin, resolveOrigin, { pane: wide.matches });
+  paintCurrentCards();
+  revealCurrentCard({ revealPartial: switching || readerPeek });
   applyReaderFocus();
   // Already open in the other form (viewport crossed while a modal
   // above deferred conversion): opening a paper re-syncs the form.
@@ -539,6 +593,7 @@ $("#modal").addEventListener("close", () => {
   saveReaderPosition();
   readerVersion++;
   readerId = null;
+  paintCurrentCards();
   readerSeed = null;
   readerRenderedPaper = null;
   readerSearch = null;

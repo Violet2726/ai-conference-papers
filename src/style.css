@@ -549,6 +549,14 @@ summary::-webkit-details-marker { display: none; }
    does not rely on color alone. Hover/focus still accent. */
 .card.read .paper-title a { color: var(--muted); }
 .card.read .paper-title a:hover, .card.read:focus-within .paper-title a:focus-visible { color: var(--accent); }
+/* The paper open in the reader: the same selected language as the
+   rail's current item (selected wash, accent bar), so the stream and
+   the inspector agree on where the researcher is. It outranks the
+   read recession — the current title is full-strength — while hover
+   and keyboard focus keep their accent, distinct from selection. */
+.card.is-current { background: var(--selected); border-color: var(--accent); box-shadow: inset 3px 0 var(--accent); }
+.card.is-current .paper-title a { color: var(--text); }
+.card.is-current .paper-title a:hover, .card.is-current:focus-within .paper-title a:focus-visible { color: var(--accent); }
 .read-mark { font-weight: 700; color: var(--accent); }
 .card-title-translation { margin-top: var(--s1); color: var(--secondary); font-size: var(--md); line-height: var(--leading-reader); font-weight: 550; overflow-wrap: anywhere; }
 .translated-mark { font-weight: 700; color: var(--secondary); }
@@ -588,6 +596,9 @@ summary::-webkit-details-marker { display: none; }
 [data-results-view="compact"] :is(.paper-list, .search-skeleton) .card { margin: 0; padding: var(--s3) 0 var(--s2); border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: transparent; }
 [data-results-view="compact"] :is(.paper-list, .search-skeleton) .card:first-child { border-top: 1px solid var(--line); }
 [data-results-view="compact"] .paper-list .paper-title { font-size: var(--md); }
+/* Compact rows are borderless, so the current wash needs its own
+   inline padding; the negative margin keeps the text column put. */
+[data-results-view="compact"] .paper-list .card.is-current { background: var(--selected); box-shadow: inset 3px 0 var(--accent); padding-inline: var(--s2); margin-inline: calc(-1 * var(--s2)); }
 [data-results-view="compact"] .paper-list :is(.authors, .paper-abstract:not(.expanded)) { display: none; }
 [data-results-view="compact"] .paper-list .paper-meta { margin-top: var(--s1); }
 [data-results-view="compact"] .paper-list .card-actions { flex-wrap: nowrap; gap: 0 var(--s1); margin-top: var(--s1); }
@@ -1005,7 +1016,7 @@ summary::-webkit-details-marker { display: none; }
 @media (forced-colors: active) {
   .topbar { background: Canvas; backdrop-filter: none; }
   :focus-visible, .top-search:focus-within { outline: 2px solid Highlight; }
-  :is(button[aria-pressed="true"], .workspace-nav a[aria-current="page"], .rail-saved-item[aria-current="true"], .pager [aria-current], .matrix-cell.is-loaded) { outline: 1px solid Highlight; outline-offset: -3px; }
+  :is(button[aria-pressed="true"], .workspace-nav a[aria-current="page"], .rail-saved-item[aria-current="true"], .pager [aria-current], .matrix-cell.is-loaded, .card.is-current) { outline: 1px solid Highlight; outline-offset: -3px; }
   .filter-token, .chip, .btn.primary { border: 1px solid ButtonText; }
   .brand-mark { color: CanvasText; border: 1px solid CanvasText; }
   mark { background: Highlight; color: HighlightText; }
@@ -1027,5 +1038,5 @@ summary::-webkit-details-marker { display: none; }
   .workspace > #modal .reader-heading h2 { font-size: var(--title); }
   /* Result rows tighten while the inspector is docked: the stream is a
      scanning surface, the inspector carries the reading. */
-  .workspace:has(> #modal[open]) .card { padding: var(--s4); margin-block-end: var(--s2); }
+  html:not([data-results-view="compact"]) .workspace:has(> #modal[open]) .card { padding: var(--s4); margin-block-end: var(--s2); }
 }
