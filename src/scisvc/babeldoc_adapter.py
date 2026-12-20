@@ -1034,6 +1034,12 @@ class BoundedOpenAITranslator(OpenAITranslator):
         # Set before page translation begins; callbacks read this
         # immutable per-job snapshot instead of a concurrent heading flag.
         self.document_bibliography_rows = BibliographyProvenance(frozenset(), "", ())
+        # Fallback fragments retained as reference content by batch
+        # adjacency (see do_llm_translate). BabelDOC retries
+        # unchanged batch rows through the single-row callback,
+        # which sees no neighbours; remembering the exact fragment
+        # keeps the retry from sending it to the model alone.
+        self._retained_reference_fragments: set[str] = set()
         # Structural repair diagnostics (sizes, counts, error codes only --
         # never paper text) so a coverage failure remains diagnosable after
         # the task workspace is cleaned up.
@@ -1296,6 +1302,8 @@ class BoundedOpenAITranslator(OpenAITranslator):
         )
 
     def _is_document_bibliography_row(self, source: str, label: str) -> bool:
+        if source in getattr(self, "_retained_reference_fragments", ()):
+            return True
         if (
             not self.document_bibliography_rows
             or label == KEYWORD_LIST_LABEL
@@ -1303,7 +1311,17 @@ class BoundedOpenAITranslator(OpenAITranslator):
             or label.endswith("_caption")
         ):
             return False
-        return bibliography_row_key(source) in self.document_bibliography_rows
+        key = bibliography_row_key(source)
+        if key in self.document_bibliography_rows:
+            return True
+        # Mid-word slices of a reference line arrive as
+        # fallback_line rows too short for the span proof; the
+        # fragment proof (in the region, nowhere outside it) is
+        # scoped to that label so ordinary short body rows keep
+        # failing open to translation.
+        return label == "fallback_line" and (
+            self.document_bibliography_rows.proves_reference_fragment(key)
+        )
 
     @staticmethod
     def _inline_residual_comment_parts(source: str):
@@ -2189,6 +2207,47 @@ class BoundedOpenAITranslator(OpenAITranslator):
             region_row_ids = {
                 row["id"] for row, member in zip(source_rows, batch_region, strict=True) if member
             }
+            # Fallback fragments of one reference line arrive as a
+            # small batch of adjacent mid-word slices. Some slices
+            # ("rev", "rea") also occur in the body, so the
+            # fragment proof vetoes them one by one, yet their
+            # neighbours in the same batch prove the batch is a
+            # reference line: batches are reading-order slices of
+            # one paragraph, so one proven reference row retains
+            # the batch's fallback fragments unless a row proves
+            # the batch is body content instead. Translating the
+            # unproven slices alone is what interleaved Chinese
+            # characters inside retained English entries.
+            batch_proves_reference = bool(region_row_ids) or any(
+                self._is_document_bibliography_row(
+                    row["input"], layout_label(row)
+                )
+                for row in source_rows
+            )
+            batch_proves_body = any(
+                self.document_bibliography_rows.proves_body_row(
+                    bibliography_row_key(row["input"])
+                )
+                for row in source_rows
+            )
+            reference_fragment_ids: set[int] = set()
+            if batch_proves_reference and not batch_proves_body:
+                for row in source_rows:
+                    label = layout_label(row)
+                    # Some slices of the same line carry a plain
+                    # label instead ("Ni L", "Eli"); a short row in
+                    # a proven reference batch is a slice of that
+                    # line, while headings and captions are prose
+                    # wherever they sit.
+                    if label == "fallback_line" or (
+                        label not in TITLE_LABELS
+                        and not label.endswith("_caption")
+                        and label != KEYWORD_LIST_LABEL
+                        and len(bibliography_row_key(row["input"])) < 12
+                    ):
+                        reference_fragment_ids.add(row["id"])
+                        if len(self._retained_reference_fragments) < 20000:
+                            self._retained_reference_fragments.add(row["input"])
             for row_index, source_row in enumerate(source_rows):
                 row_id = source_row["id"]
                 source = source_row["input"]
@@ -2211,7 +2270,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
                 if preserve_document_label(source, label, self.document_labels):
                     preserved_rows.add(row_id)
                     continue
-                if row_id in region_row_ids:
+                if row_id in region_row_ids or row_id in reference_fragment_ids:
                     preserved_rows.add(row_id)
                     continue
                 if row_id in title_row_ids:

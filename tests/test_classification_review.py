@@ -261,6 +261,108 @@ def test_duplicate_body_and_bibliography_rows_fail_open_to_translation(monkeypat
     ]
 
 
+def test_reference_line_fragments_retained_by_provenance_and_batch(monkeypatch):
+    # Real EMNLP paper: the engine split reference lines into a main
+    # row plus mid-word fallback fragments ("actoo" out of
+    # "Factool:", "rev" out of "revising"). The fragments reached the
+    # model and their translations rendered interleaved inside the
+    # retained English entries. A fragment occurring only in the
+    # bibliography region is proven reference content; a fragment
+    # that also occurs in the body ("rev") is retained by its batch
+    # neighbours, which are adjacent slices of the same line. Body
+    # fallback labels in their own batch still translate.
+    sent_rows = []
+
+    def completion(messages, *, json_mode=False):
+        parsed_input = paragraph_input(messages[-1]["content"])
+        assert parsed_input is not None
+        rows = parsed_input[1]
+        sent_rows.extend(row["input"] for row in rows)
+        return json.dumps(
+            [{"id": row["id"], "output": "基于规则的问题与一般问题。"} for row in rows],
+            ensure_ascii=False,
+        )
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    document = pymupdf.open()
+    page = document.new_page(width=612, height=792)
+    page.insert_text(
+        (72, 72),
+        "We review the relevant literature and revise the method. "
+        "Rule-based questions and general questions are listed.",
+        fontsize=9,
+    )
+    page = document.new_page(width=612, height=792)
+    page.insert_text((72, 72), "REFERENCES", fontsize=12)
+    page.insert_text(
+        (72, 110),
+        "I Chern, Pengfei Liu, et al. Factool: Factuality detection "
+        "in generative models. arXiv preprint, 2023.",
+        fontsize=9,
+    )
+    page.insert_text(
+        (72, 140),
+        "Luyu Gao. Rarr: Researching and revising what language "
+        "models say, using language models, 2023.",
+        fontsize=9,
+    )
+
+    def batch(rows):
+        return json.loads(
+            translator.do_llm_translate(
+                _batch_prompt(
+                    [
+                        {"id": index, "input": row, "layout_label": "fallback_line"}
+                        for index, row in enumerate(rows)
+                    ]
+                ),
+                {"request_json_mode": True},
+            )
+        )
+
+    try:
+        translator.document_bibliography_rows = _document_bibliography_rows(document)
+        fragments = ["u, et a", "actoo", "etect"]
+        assert batch(fragments) == [
+            {"id": index, "output": row} for index, row in enumerate(fragments)
+        ]
+        voted = ["ng an", "rev", "ng w"]
+        assert batch(voted) == [
+            {"id": index, "output": row} for index, row in enumerate(voted)
+        ]
+        # A short plain-labelled slice of the same line ("Ni L")
+        # is retained by the same batch proof.
+        mixed = json.loads(
+            translator.do_llm_translate(
+                _batch_prompt(
+                    [
+                        {"id": 0, "input": "ng an", "layout_label": "fallback_line"},
+                        {"id": 1, "input": "Ni L", "layout_label": "plain text"},
+                    ]
+                ),
+                {"request_json_mode": True},
+            )
+        )
+        assert mixed == [
+            {"id": 0, "output": "ng an"},
+            {"id": 1, "output": "Ni L"},
+        ]
+        # The single-row retry sees no neighbours; the retained
+        # fragment must not be sent alone.
+        assert translator.do_translate("rev") == "rev"
+        body_labels = ["Rule-based questions", "general questions"]
+        body_result = batch(body_labels)
+    finally:
+        document.close()
+        translator.client.close()
+
+    assert sent_rows == body_labels
+    assert all(
+        row["output"] != source
+        for row, source in zip(body_result, body_labels, strict=True)
+    )
+
+
 def test_line_break_hyphens_rejoin_before_the_model_sees_the_row():
     # Real ICML 2026 p1: "ev- idence" reached the model split and the
     # finished translation kept a bare "ev" fragment, despite a prompt

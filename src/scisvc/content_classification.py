@@ -170,6 +170,38 @@ class BibliographyProvenance:
             return False
         return not any(key in page_text for page_text in self._outside_text)
 
+    # A fallback_line fragment is a mid-word slice of one typeset
+    # line ("actoo" out of "Factool:", "u, et a" out of "Liu, et
+    # al."): the engine splits some reference lines into a main row
+    # plus such fragments, and translating a fragment on its own
+    # renders Chinese characters interleaved inside the retained
+    # English entry. A fragment cannot carry the 48-character span
+    # proof, but a slice that occurs in the bibliography region and
+    # nowhere outside it is still proven reference content -- the
+    # same outside veto, at fragment scale. Three alphanumeric
+    # characters is the floor: shorter slices occur everywhere and
+    # the veto already rejects them, but they also prove nothing
+    # when the body extraction happens to miss them.
+    _FRAGMENT_MINIMUM = 3
+
+    def proves_reference_fragment(self, key: str) -> bool:
+        return (
+            len(key) >= self._FRAGMENT_MINIMUM
+            and key in self._region_text
+            and not any(key in page_text for page_text in self._outside_text)
+        )
+
+    def proves_body_row(self, key: str) -> bool:
+        # The mirror image, for batch voting: a row long enough to
+        # be unique that occurs outside the bibliography and not
+        # inside it proves its batch is body content, so reference
+        # fragments must not retain their neighbours there.
+        return (
+            len(key) >= 12
+            and key not in self._region_text
+            and any(key in page_text for page_text in self._outside_text)
+        )
+
 
 def bibliography_row_key(text: str) -> str:
     # The alphanumeric sequence only. The same reference row extracted
