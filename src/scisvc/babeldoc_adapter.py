@@ -1431,6 +1431,43 @@ def _split_continuation_translation(
     return parts
 
 
+_STYLE_PAIR = re.compile(
+    r"<style\s+id=['\"]?(\d+)['\"]?[^>]*>((?:(?!</?style\b).)*?)</style\s*>",
+    re.IGNORECASE | re.DOTALL,
+)
+_STYLE_ID = re.compile(r"<style\s+id=['\"]?(\d+)['\"]?", re.IGNORECASE)
+
+
+def _strip_foreign_style_tags(part: str, own_ids: set[str]) -> str:
+    """Drop style pairs the receiving slice does not own, keep the text.
+
+    A style id names a font run of one paragraph; both slices
+    number theirs independently, so a pair the proportional cut
+    hands to the sibling slice references a run that paragraph
+    does not have. Unlike an engine placeholder -- a glyph
+    cluster whose misplacement duplicates or loses content -- a
+    style pair is only a font run: in the wrong paragraph it
+    carries no valid styling, and when that paragraph has no
+    placeholders of its own BabelDOC typesets the tag literally
+    (CLIP gen-0423 printed "<style id='7'>2011</style>" on four
+    pages). Constraining the cut to keep every pair with its
+    owner would force the boundary to the text end exactly in
+    that case and abandon the merge, so the pair is stripped
+    after the cut instead; its inner text is validated
+    translation content and stays. A pair whose id the slice
+    also owns is indistinguishable from its own run and stays:
+    the id is defined there, so it cannot leak.
+    """
+    while True:
+        stripped = _STYLE_PAIR.sub(
+            lambda match: match.group(0) if match.group(1) in own_ids else match.group(2),
+            part,
+        )
+        if stripped == part:
+            return part
+        part = stripped
+
+
 _PACKAGE_CODE_HASH: str | None = None
 
 
@@ -3033,6 +3070,16 @@ class BoundedOpenAITranslator(OpenAITranslator):
             _atomic_value_spans(translated, combined_markers),
             placeholder_counts,
         )
+        parts = [
+            _strip_foreign_style_tags(part, set(_STYLE_ID.findall(row["input"])))
+            for row, part in zip(rows, parts, strict=True)
+        ]
+        if any(not part.strip() for part in parts):
+            raise ServiceError(
+                "MODEL_OUTPUT_INCOMPLETE",
+                "The merged paragraph translation left a layout slice empty.",
+                422,
+            )
         return {row["id"]: part for row, part in zip(rows, parts, strict=True)}
 
     def do_llm_translate(self, text, rate_limit_params=None):

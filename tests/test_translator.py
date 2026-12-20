@@ -775,6 +775,60 @@ def test_continuation_pair_with_placeholders_keeps_ownership(monkeypatch):
         )
 
 
+def test_continuation_split_strips_foreign_style_tags(monkeypatch):
+    # CLIP gen-0423: the merged translation's style pairs are layout
+    # apparatus owned by the slice whose input carried that id. The
+    # proportional cut can hand a pair to the sibling slice; when
+    # that slice has no placeholders of its own, BabelDOC typesets
+    # the tag literally ("<style id='7'>2011</style>" printed on the
+    # page). A foreign pair carries no glyph run in the receiving
+    # paragraph, so the split strips the tags and keeps the inner
+    # text, which is validated translation content.
+    first = (
+        "The method was evaluated on the benchmark <style id='1'>in</style> "
+        "<style id='3'>2011</style> and the results were reported for the"
+    )
+    second = "following datasets with consistent gains across every split of the corpus."
+    requests = []
+
+    def completion(messages, *, json_mode=False):
+        requests.append(messages)
+        markers = re.findall(r"⟪SVC[^⟫]+⟫", messages[-1]["content"])
+        assert len(markers) == 3
+        return (
+            "该方法在基准上进行了评估，报告的结果覆盖了语料的每一个划分，"
+            "并且在所有划分上都取得了稳定一致的收益，结论在后续数据集中同样成立，"
+            f"整体表现保持可靠{markers[0]}in{markers[1]} {markers[2]}。"
+        )
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    translator._glossary = []
+    try:
+        result = json.loads(
+            translator.do_llm_translate(
+                _batch_prompt(
+                    [
+                        {"id": 0, "input": first, "layout_label": "plain text"},
+                        {"id": 1, "input": second, "layout_label": "plain text"},
+                    ]
+                ),
+                {"request_json_mode": True},
+            )
+        )
+    finally:
+        translator.client.close()
+
+    assert len(requests) == 1
+    parts = [row["output"] for row in result]
+    # The style pairs landed in the second slice, which owns no
+    # style ids: no tag survives there, but the inner text does.
+    assert "<style" not in parts[1]
+    assert "2011" in parts[1]
+    assert all(part.strip() for part in parts)
+    merged_plain = re.sub(r"</?style\b[^>]*>", "", "".join(parts))
+    assert "2011" in merged_plain and "该方法在基准上进行了评估" in merged_plain
+
+
 def test_batched_pseudocode_comment_is_sent_without_code_expression(monkeypatch):
     source = "max_confidence ← confidence // Keep track"
     prompt = "Role block.\n\n## Structure Rules\nKeep IDs.\n## Here is the input:\n\n" + json.dumps(
