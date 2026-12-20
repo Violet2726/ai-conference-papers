@@ -625,6 +625,11 @@ def inspect_translation_tracking(
                                         "failed_error_detail": str(error),
                                         "failed_details": error.details,
                                         "failed_source_characters": len(source),
+                                        # Short sample only: failed-task
+                                        # artifacts are deleted, and a
+                                        # 5-character fragment failure is
+                                        # undiagnosable from lengths alone.
+                                        "failed_source_sample": source[:48],
                                         "failed_output_characters": len(checked_output),
                                         "cross_page_duplicate_outputs_reused": (
                                             cross_page_duplicate_outputs_reused
