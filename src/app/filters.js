@@ -316,17 +316,9 @@ function placePerPageControl() {
   if (narrow.matches) menu.prepend(field);
   else $(".result-controls").insertBefore(field, $("#results-menu"));
 }
-function placeRangeAction() {
-  const action = $("#search-all-loaded");
-  const menu = $("#results-menu .popover");
-  if (narrow.matches) menu.append(action);
-  else $(".result-navigation").insertBefore(action, $("#pager-top"));
-}
 narrow.addEventListener("change", placePerPageControl);
-narrow.addEventListener("change", placeRangeAction);
 narrow.addEventListener("change", updateCatalogView);
 placePerPageControl();
-placeRangeAction();
 if (window.visualViewport) {
   const updateViewport = () => document.documentElement.style.setProperty("--viewport-height", `${visualViewport.height}px`);
   window.visualViewport.addEventListener("resize", updateViewport);
@@ -351,7 +343,6 @@ if (window.visualViewport) {
     placeFilters,
     scheduleDrawerCount,
     placePerPageControl,
-    placeRangeAction,
     get staged() { return staged; },
     set staged(value) { staged = value; },
     fixture: Object.freeze({

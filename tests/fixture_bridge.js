@@ -132,7 +132,7 @@ export function installFixtureBridge({ app, modules, ui, format }) {
     toggleRail: filters.toggleRail, syncFilterControls: filters.syncFilterControls,
     updateFilter: filters.updateFilter, clearFilters: filters.clearFilters, placeFilters: filters.placeFilters,
     scheduleDrawerCount: filters.scheduleDrawerCount, placePerPageControl: filters.placePerPageControl,
-    placeRangeAction: filters.placeRangeAction, queryState: search.queryState,
+    queryState: search.queryState,
     initialState: app.initialState, urlRange: catalog.urlRange,
     stateUrl: modules.navigation.stateUrl, syncViewLinks: modules.navigation.syncViewLinks,
     syncDocumentTitle: modules.navigation.syncDocumentTitle, syncUrl: modules.navigation.syncUrl,

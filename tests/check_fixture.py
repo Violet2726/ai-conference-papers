@@ -40,7 +40,7 @@ from .fixture_loading import (
     check_same_revision_404_recovery, check_stale_manifest_refresh_before_load,
     check_manifest_refresh_evicts_changed_editions,
     check_stale_snapshot_recovery, check_total_shard_failure_start_panel, check_unavailable_scope,
-    check_scope_dialog_venue_groups,
+    check_scope_dialog_venue_groups, check_first_scope_expand,
 )
 from .fixture_worker import (
     check_failed_worker_restart, check_fixture_worker_failure_export_flow,
@@ -72,7 +72,7 @@ CHECKS = [
     check_unavailable_scope, check_stale_snapshot_recovery, check_missing_shard_status, check_total_shard_failure_start_panel,
     check_offline_manifest_cache, check_same_revision_404_recovery,
     check_stale_manifest_refresh_before_load, check_manifest_refresh_evicts_changed_editions, check_load_cost_disclosure,
-    check_scope_dialog_venue_groups,
+    check_scope_dialog_venue_groups, check_first_scope_expand,
     check_manifest_revision_validation, check_index_freshness,
     check_first_search_header_no_shift, check_narrow_header_no_shift,
     check_mobile_filter_focus,

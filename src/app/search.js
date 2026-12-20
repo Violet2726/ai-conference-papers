@@ -329,7 +329,14 @@ $("#retry-search").onclick = () => {
   requestSearch({ reset: false });
 };
 $("#search-all-loaded").onclick = () => {
-  closeResultsMenu();
+  // Matches the label updateScope gave the button: editions still
+  // unloaded means widen by loading the whole library; everything
+  // already here means widen by clearing the scope.
+  if (catalog.manifest && catalog.loaded.size < catalog.entries.length) {
+    catalog.loadAll();
+    requestSearch({ reset: false });
+    return;
+  }
   catalog.setScope(null);
   updateCatalogView();
   requestSearch({ url: "push" });

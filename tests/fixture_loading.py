@@ -580,7 +580,7 @@ def check_load_cost_disclosure(browser, url):
     page.wait_for_function("() => typeof manifest !== 'undefined' && !manifestLoading")
     page.locator("#start-venue").select_option("ICML")
     page.locator("#start-year").select_option("2025")
-    expect(page.locator("#start-description")).to_contain_text("将检索“scope-sentinel” · ICML 2025 · 1 篇 · 下载约 1 MB。")
+    expect(page.locator("#start-description")).to_contain_text("将检索“scope-sentinel” · ICML 2025 · 1 篇（全库 8 篇） · 下载约 1 MB。")
     context.close()
 
     # The scope dialog states the whole-library cost, the per-edition cost,
@@ -1287,3 +1287,41 @@ def check_first_search_header_no_shift(browser, url):
     assert abs(unscoped["controlsTop"] - after["controlsTop"]) <= 1, (after["controlsTop"], unscoped["controlsTop"])
     context.close()
     print("PASS first search does not shift the results header (freshness at search start, one pager row reserved)")
+
+
+def check_first_scope_expand(browser, url):
+    # First visit: a top-bar search auto-loads the starter edition only.
+    # The results must offer the widening step in place — visible on a
+    # phone, naming the remaining editions and their download cost —
+    # and one click must reach the whole library. Once everything is
+    # loaded, the same button clears a narrowed scope instead.
+    context = fixture_context(browser, viewport={"width": 390, "height": 844})
+    route_fixture(context)
+    page = context.new_page()
+    page.goto(url)
+    page.wait_for_function("() => typeof manifest !== 'undefined' && !manifestLoading")
+    expect(page.locator("#start-description")).to_contain_text("NeurIPS 2026 · 6 篇（全库 8 篇）")
+    page.fill("#top-search", "scope-sentinel")
+    page.press("#top-search", "Enter")
+    page.wait_for_function("() => !batch && loaded.size === 1 && lastPage.total === 1")
+    expect(page.locator("#result-scope")).to_contain_text("NeurIPS 2026")
+    action = page.locator("#search-all-loaded")
+    expect(action).to_be_visible()
+    expect(action).to_have_text("扩大到全库检索（再载入 2 届 · 约 1.5 MB）")
+    action.click()
+    page.wait_for_function("() => !batch && loaded.size === 3 && lastPage.total === 2")
+    expect(action).to_be_hidden()
+    assert page.evaluate("new URL(location.href).searchParams.get('scope') === null")
+    expect(page.locator("#result-scope")).to_contain_text("全部已加载")
+    # Narrow to one loaded edition (browse matrix): with the whole
+    # library already here, the button now clears the scope instead.
+    page.locator("[data-view='browse']").first.click()
+    page.locator(".matrix-cell[data-key='icml/2025']").click()
+    page.wait_for_function("() => successfulSearch?.scopeKeys.join(',') === 'icml/2025' && lastPage.total === 1")
+    expect(action).to_be_visible()
+    expect(action).to_have_text("在全部已加载论文中检索")
+    action.click()
+    page.wait_for_function("() => !sharedKeys && lastPage.total === 8")
+    expect(action).to_be_hidden()
+    context.close()
+    print("PASS first-visit partial scope offers one-click expand to the whole library, with cost")

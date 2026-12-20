@@ -615,12 +615,18 @@ function scheduleCorpusRefresh() {
     requestSearch({ reset: false });
   }, 450);
 }
-$("#load-all-btn").onclick = () => {
+// One whole-library path for both entrances: the scope dialog's load-all
+// button and the results' expand action. Clearing the scope first means
+// incremental results during the batch already name the full target
+// (searchScopeKeys reports loaded + in-flight), and the URL drops the
+// partial scope it no longer describes.
+function loadAll() {
   sharedKeys = null;
   syncUrl("replace");
   startBatch(manifestEntries.map((entry) => entry.key), "加载全库");
   updateScope();
-};
+}
+$("#load-all-btn").onclick = loadAll;
 $("#pause-btn").onclick = () => {
   if (!batch) return;
   batch.paused = !batch.paused;
@@ -744,6 +750,7 @@ async function retryFailedLoads() {
     continueWithAvailableRange,
     renderScopeIntent,
     startBatch,
+    loadAll,
     runBatch,
     scheduleCorpusRefresh,
     retryFailedLoads,

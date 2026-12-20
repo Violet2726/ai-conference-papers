@@ -49,8 +49,11 @@ function renderLoadState() {
   browseStatus.replaceChildren(document.createTextNode(catalog.error ? "无法读取论文目录。 " : "正在读取论文目录…"));
   if (catalog.error) browseStatus.append(makeButton("重试", catalog.loadManifest));
   const startDescription = $("#start-description");
+  // The starter edition is named against the whole library: a first
+  // search from the top bar loads exactly this edition, so the panel
+  // must not let "9,002 篇" read as the corpus size.
   const startScope = startEntry
-    ? `${catalog.shardLabel(startEntry)} · ${fmt(startEntry.count)} 篇${Number.isSafeInteger(startEntry.bytes_gz) ? ` · 下载约 ${formatBytes(startEntry.bytes_gz)}` : ""}`
+    ? `${catalog.shardLabel(startEntry)} · ${fmt(startEntry.count)} 篇${catalog.manifest && catalog.manifest.totals.papers > startEntry.count ? `（全库 ${fmt(catalog.manifest.totals.papers)} 篇）` : ""}${Number.isSafeInteger(startEntry.bytes_gz) ? ` · 下载约 ${formatBytes(startEntry.bytes_gz)}` : ""}`
     : "";
   // A failed edition is a persistent state of the start panel, not only
   // a toast: when nothing loaded, the panel is the whole surface, and
@@ -209,7 +212,25 @@ function updateScope() {
       $$("#pager-top button, #pager-bottom button").forEach((button) => { button.disabled = true; });
     }
   }
-  $("#search-all-loaded").hidden = !catalog.scope;
+  // The range action names the one step that widens what is searched.
+  // While editions remain unloaded that step is loading the rest of the
+  // library — with its remaining cost, disclosed before the click like
+  // every other load — not "search all loaded", which in the common
+  // first-visit state (loaded == scope) would change nothing. Only once
+  // the whole library is on this machine does clearing the scope become
+  // the widening step. It stays in the navigation row at every width:
+  // burying the expand path in the overflow menu is what let a partial
+  // scope pass for the whole library on phones.
+  const rangeAction = $("#search-all-loaded");
+  rangeAction.hidden = !catalog.scope;
+  if (catalog.scope && catalog.manifest && catalog.loaded.size < catalog.entries.length) {
+    const remaining = catalog.entries.filter((entry) => !catalog.loaded.has(entry.key));
+    const remainingBytes = remaining.every((entry) => Number.isSafeInteger(entry.bytes_gz))
+      ? remaining.reduce((sum, entry) => sum + entry.bytes_gz, 0) : null;
+    rangeAction.textContent = `扩大到全库检索（再载入 ${remaining.length} 届${remainingBytes === null ? "" : ` · 约 ${formatBytes(remainingBytes)}`}）`;
+  } else {
+    rangeAction.textContent = "在全部已加载论文中检索";
+  }
   $("#search-view").classList.toggle("has-results", total > 0);
   $("#start-panel").hidden = total > 0 || rangeUnavailable;
   $("#topics").hidden = total > 0 || rangeUnavailable;

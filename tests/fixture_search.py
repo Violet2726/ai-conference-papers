@@ -483,7 +483,8 @@ def check_fixture_search_and_paper_flow(browser, url):
     page.locator("#search-dropdown .history-item").first.click()
     page.wait_for_function("() => lastPage.q === 'multi agent debate' && lastPage.total === 3")
     expect(page.locator("#result-scope")).to_contain_text("NeurIPS 2026")
-    page.locator("#results-menu summary").click()
+    # The range action lives in the result navigation row at every
+    # width, not in the overflow menu.
     page.locator("#search-all-loaded").click()
     page.wait_for_function("() => lastPage.q === 'multi agent debate' && lastPage.total === 4")
     for width in (320, 390, 768, 1440):

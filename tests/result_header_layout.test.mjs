@@ -227,9 +227,9 @@ check("#search-all-loaded sits in .result-navigation, before the top pager",
   html.indexOf('id="search-all-loaded"') > html.indexOf('class="result-navigation"')
   && html.indexOf('id="search-all-loaded"') < html.indexOf('id="pager-top"'),
   "the button must share the reserved pager row, not the summary");
-check("placeRangeAction restores the button before the top pager",
-  filtersJs.includes('$(".result-navigation").insertBefore(action, $("#pager-top"))'),
-  "the wide restore target must follow the button's new home");
+check("the range action is never relocated into the overflow menu",
+  !filtersJs.includes("placeRangeAction"),
+  "burying the expand-to-library action in the phone menu let a partial scope pass for the whole library");
 check("58rem: no #search-all-loaded grid row left (it no longer lives in the summary)",
   !(wideBlock?.body.includes("#search-all-loaded") ?? true),
   "remove the dead grid-row rule from the 58rem block");

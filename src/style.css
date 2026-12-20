@@ -468,7 +468,10 @@ summary::-webkit-details-marker { display: none; }
    the grid places every item explicitly. The progress text with missing/
    failed-edition suffixes can still exceed the floor during multi-batch
    incremental loading; that transient is a known limitation. */
-.result-scope { color: var(--muted); min-height: 2rem; font-weight: 600; padding-inline: .35rem; }
+/* The scope qualifies the count, so it sits beside it at secondary
+   strength — muted meta grey let "10 篇结果" read as a whole-library
+   answer while the partial scope trailed behind the freshness line. */
+.result-scope { color: var(--secondary); min-height: 2rem; font-weight: 600; padding-inline: .35rem; }
 /* #search-all-loaded shares the scope button's height: a plain .text-btn
    is min-height var(--control-height) (40px), 2.875px taller than the
    scope button's content height. The two buttons sit in adjacent rows
@@ -476,7 +479,7 @@ summary::-webkit-details-marker { display: none; }
    navigation row's height is set by the reserved pager row. A class
    selector (not the id) keeps the coarse-pointer 44px rule winning on
    touch, exactly like .result-scope. */
-.scope-action { min-height: 2rem; }
+.scope-action { min-height: 2rem; text-align: start; white-space: normal; overflow-wrap: anywhere; }
 .result-controls { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s2); }
 .inline-field { display: inline-flex; align-items: center; gap: .35rem; color: var(--muted); font-size: var(--sm); }
 .inline-field select { color: var(--text); }
