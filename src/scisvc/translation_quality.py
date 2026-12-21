@@ -249,8 +249,7 @@ def _without_literal_quoted_values(
                 # placeholder, the brace glyph it hides, or neither
                 # where the gate stripped it.
                 r"(?:\{[vf]\d+\}|[{}])?"
-                if token in "{}"
-                or re.fullmatch(r"\{[vf]\d+\}", token, re.IGNORECASE)
+                if token in "{}" or re.fullmatch(r"\{[vf]\d+\}", token, re.IGNORECASE)
                 else re.escape(token)
                 for token in tokens
             ),
@@ -683,6 +682,7 @@ def _repeated_cjk_term_before_enumeration(source: str, translated: str) -> str |
         return term
     return None
 
+
 FORMULA_PROSE_GUIDANCE = (
     "When a row mixes mathematical notation with ordinary prose, preserve the "
     "notation and translate every ordinary word on both sides. Keep complete "
@@ -813,6 +813,7 @@ def _is_natural_title_case_prose(
     return (distinct_connectors >= 2 and bool(re.search(r"[.!?]\s*$", visible))) or (
         distinct_connectors >= 1 and has_inflected_predicate
     )
+
 
 def flatten_rich_text(text: str) -> str:
     """Visible text of rich-tagged content, respecting run boundaries.
@@ -1155,9 +1156,7 @@ def _validate_preserved_numbers(source: str, translated: str) -> None:
         glued_in_translated = translated_text.count(identifier)
         reglue = glued_in_source - glued_in_translated
         if reglue > 0:
-            translated_text = spaced_suffix.sub(
-                identifier, translated_text, count=reglue
-            )
+            translated_text = spaced_suffix.sub(identifier, translated_text, count=reglue)
 
     source_numbers = Counter(NUMBER_PATTERN.findall(source_text))
     translated_numbers = Counter(NUMBER_PATTERN.findall(translated_text))

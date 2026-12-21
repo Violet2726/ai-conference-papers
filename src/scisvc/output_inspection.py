@@ -120,9 +120,7 @@ def _restore_babeldoc_placeholders(output: str, placeholders: object) -> str:
     return without_engine_apparatus(output)
 
 
-def _restored_validation_source(
-    value: str, vocabulary: DocumentVocabulary | None
-) -> str:
+def _restored_validation_source(value: str, vocabulary: DocumentVocabulary | None) -> str:
     """The serialization the adapter protected, translated, validated.
 
     Tracking rows carry the raw extraction form, where line joins
@@ -554,9 +552,8 @@ def inspect_translation_tracking(
         # copy itself carries no furniture. Full coverage modulo
         # that one short gap, and the outside veto above, keep
         # a prose copy from inheriting the region this way.
-        return len(source_key) >= 24 and bool(
-            _seam_span_matches(source_key, bibliography_text, 80)
-        )
+        return len(source_key) >= 24 and bool(_seam_span_matches(source_key, bibliography_text, 80))
+
     reference_evidence_outside_region = 0
 
     translator_errors = 0
@@ -610,9 +607,7 @@ def inspect_translation_tracking(
     # source; re-checking it here in the wrong serialization only
     # manufactures failures. Numbers, identifiers, and Han volume
     # -- the content the deferral exists to judge -- are untouched.
-    unit_texts: dict[
-        tuple[int, str, int], list[tuple[str, str, str, list[str]]]
-    ] = {}
+    unit_texts: dict[tuple[int, str, int], list[tuple[str, str, str, list[str]]]] = {}
     for translation_index, translation in enumerate(translations):
         for section in ("cross_page", "cross_column", "page"):
             groups = translation.get(section, [])
@@ -636,9 +631,7 @@ def inspect_translation_tracking(
                     )
                     unit_texts.setdefault((translation_index, section, unit_id), []).append(
                         (
-                            without_engine_apparatus(
-                                restored_unit_source, style_tags=True
-                            ),
+                            without_engine_apparatus(restored_unit_source, style_tags=True),
                             without_engine_apparatus(unit_source, style_tags=True),
                             without_engine_apparatus(
                                 unit_output if isinstance(unit_output, str) else "",
@@ -689,9 +682,7 @@ def inspect_translation_tracking(
                         "\n".join(part[2] for part in parts),
                         layout_label=layout_label,
                         required=True,
-                        literal_values=[
-                            value for part in parts for value in part[3]
-                        ],
+                        literal_values=[value for part in parts for value in part[3]],
                     )
                     preserved = True
                 except ServiceError:
@@ -823,9 +814,7 @@ def inspect_translation_tracking(
                     # touched (DDPM gen-0845). Keep both; the
                     # integrity branch below accepts either exact
                     # preservation and nothing looser.
-                    unrestored_validation_source = without_engine_apparatus(
-                        validation_source
-                    )
+                    unrestored_validation_source = without_engine_apparatus(validation_source)
                     restored_validation_source = _restored_validation_source(
                         validation_source, document_vocabulary
                     )
@@ -838,12 +827,8 @@ def inspect_translation_tracking(
                     # retained prompt template as untranslated
                     # prose. The styled cross-page row survived on
                     # its typeset signal; the plain row had none.
-                    literal_values = literal_quoted_values(
-                        restored_validation_source
-                    )
-                    validation_source = without_engine_apparatus(
-                        restored_validation_source
-                    )
+                    literal_values = literal_quoted_values(restored_validation_source)
+                    validation_source = without_engine_apparatus(restored_validation_source)
                     validation_output = without_engine_apparatus(validation_output)
                     # Unchanged is judged within one serialization:
                     # against pdf_unicode, or byte-identical to the
@@ -862,8 +847,7 @@ def inspect_translation_tracking(
                         and output.strip() == structured_source.strip()
                     )
                     preserved_document_label = (
-                        preserve_document_label(source, label, document_labels)
-                        and unchanged
+                        preserve_document_label(source, label, document_labels) and unchanged
                     )
                     classification = classify_row(source, label)
                     evidence = classification.evidence
@@ -1034,8 +1018,7 @@ def inspect_translation_tracking(
                             if (
                                 not needs_translation
                                 and error.code == "PROTECTED_CONTENT_MISMATCH"
-                                and unrestored_validation_source
-                                != validation_source
+                                and unrestored_validation_source != validation_source
                             ):
                                 try:
                                     validate_paragraph(
@@ -1052,9 +1035,7 @@ def inspect_translation_tracking(
                             elif (
                                 error.code == "PROTECTED_CONTENT_MISMATCH"
                                 and isinstance(unit_id, int)
-                                and unit_integrity_preserved(
-                                    (translation_index, section, unit_id)
-                                )
+                                and unit_integrity_preserved((translation_index, section, unit_id))
                             ):
                                 fragment_integrity_deferred_to_unit += 1
                             elif (
@@ -1251,9 +1232,7 @@ def inspect_translation_tracking(
             "upstream_fallback_reason_counts": dict(sorted(fallback_reason_counts.items())),
             "translation_warnings": warning_count,
             "tracking_numeric_checks_deferred_to_final_pdf": numeric_checks_deferred_to_final_pdf,
-            "tracking_fragment_integrity_deferred_to_unit": (
-                fragment_integrity_deferred_to_unit
-            ),
+            "tracking_fragment_integrity_deferred_to_unit": (fragment_integrity_deferred_to_unit),
             "tracking_completeness_deferred_to_unit": completeness_deferred_to_unit,
             "cross_page_duplicate_outputs_reused": cross_page_duplicate_outputs_reused,
             "tracked_pages": tracked_pages,
@@ -1448,9 +1427,7 @@ def _retained_annotation_lines(block: str) -> list[str]:
     return _pseudocode_prose_lines(block) or _formula_annotation_lines(block)
 
 
-def _has_retained_english_annotation(
-    source_blocks: list[str], output_blocks: list[str]
-) -> bool:
+def _has_retained_english_annotation(source_blocks: list[str], output_blocks: list[str]) -> bool:
     """Detect exact English annotation prose still present in the output."""
     candidates = []
     for block in source_blocks:
@@ -1554,13 +1531,9 @@ def _dp_align_interval(
             result.append({"indices": [index], "inert": inert})
         for unit in result:
             texts = [blocks[index] for index in unit["indices"]]
-            unit["words"] = [
-                word for text in texts for word in _english_words(text, retained=True)
-            ]
+            unit["words"] = [word for text in texts for word in _english_words(text, retained=True)]
             unit["word_set"] = set(unit["words"])
-            unit["numbers"] = {
-                token for text in texts for token in numeric_tokens(text)
-            }
+            unit["numbers"] = {token for text in texts for token in numeric_tokens(text)}
             unit["han"] = sum(_han_count(text) for text in texts)
             boxes = [geometries[index] for index in unit["indices"]]
             unit["boxes"] = boxes
@@ -1595,17 +1568,11 @@ def _dp_align_interval(
         for source_unit in source_units
     ]
     shared_words = [
-        [
-            len(source_unit["word_set"] & output_unit["word_set"])
-            for output_unit in output_units
-        ]
+        [len(source_unit["word_set"] & output_unit["word_set"]) for output_unit in output_units]
         for source_unit in source_units
     ]
     shared_numbers = [
-        [
-            len(source_unit["numbers"] & output_unit["numbers"])
-            for output_unit in output_units
-        ]
+        [len(source_unit["numbers"] & output_unit["numbers"]) for output_unit in output_units]
         for source_unit in source_units
     ]
 
@@ -1660,17 +1627,11 @@ def _dp_align_interval(
     output_han_prefix = prefix_sums([unit["han"] for unit in output_units])
     source_solid_prefix = prefix_sums([not unit["inert"] for unit in source_units])
     output_solid_prefix = prefix_sums([not unit["inert"] for unit in output_units])
-    source_geometry_prefix = prefix_sums(
-        [unit["has_geometry"] for unit in source_units]
-    )
-    output_geometry_prefix = prefix_sums(
-        [unit["has_geometry"] for unit in output_units]
-    )
+    source_geometry_prefix = prefix_sums([unit["has_geometry"] for unit in source_units])
+    output_geometry_prefix = prefix_sums([unit["has_geometry"] for unit in output_units])
 
     def rectangle(grid, i, j, a, b):
-        return (
-            grid[i + a][j + b] - grid[i][j + b] - grid[i + a][j] + grid[i][j]
-        )
+        return grid[i + a][j + b] - grid[i][j + b] - grid[i + a][j] + grid[i][j]
 
     def group_score(i, j, a, b):
         """Evidence score for source units [i, i+a) with outputs [j, j+b)."""
@@ -1690,9 +1651,7 @@ def _dp_align_interval(
                 # scores worse than skipping it explicitly.
                 coverage = 0.0
                 for k in range(i, i + a):
-                    covered = (inter_rows[k][j + b] - inter_rows[k][j]) / (
-                        source_areas[k] * 0.5
-                    )
+                    covered = (inter_rows[k][j + b] - inter_rows[k][j]) / (source_areas[k] * 0.5)
                     coverage += (covered if covered < 1.0 else 1.0) - 1.0
                 for k in range(j, j + b):
                     covered = (inter_columns[k][i + a] - inter_columns[k][i]) / (
@@ -1734,9 +1693,8 @@ def _dp_align_interval(
                     if 0 < captured < 0.8 * total:
                         score -= 2.5
                 for k in range(j, j + b):
-                    if (
-                        output_units[k]["inert"]
-                        or (output_units[k]["han"] < 8 and len(output_units[k]["words"]) < 8)
+                    if output_units[k]["inert"] or (
+                        output_units[k]["han"] < 8 and len(output_units[k]["words"]) < 8
                     ):
                         continue
                     captured = inter_columns[k][i + a] - inter_columns[k][i]
@@ -1819,15 +1777,10 @@ def _dp_align_interval(
         group_sources = source_units[i - a : i] if a else []
         group_outputs = output_units[j - b : j] if b else []
         if a and b:
-            source_word_sequence = [
-                word for unit in group_sources for word in unit["words"]
-            ]
-            output_word_sequence = [
-                word for unit in group_outputs for word in unit["words"]
-            ]
+            source_word_sequence = [word for unit in group_sources for word in unit["words"]]
+            output_word_sequence = [word for unit in group_outputs for word in unit["words"]]
             exact_identity = (
-                len(source_word_sequence) >= 3
-                and source_word_sequence == output_word_sequence
+                len(source_word_sequence) >= 3 and source_word_sequence == output_word_sequence
             )
             verified = exact_identity
             if not verified and all(
@@ -1843,8 +1796,7 @@ def _dp_align_interval(
                     (inter_rows[k][j] - inter_rows[k][j - b]) for k in range(i - a, i)
                 ]
                 output_coverage = [
-                    (inter_columns[k][i] - inter_columns[k][i - a])
-                    for k in range(j - b, j)
+                    (inter_columns[k][i] - inter_columns[k][i - a]) for k in range(j - b, j)
                 ]
                 covered_by_group = all(
                     covered / source_units[k]["area"] >= 0.3
@@ -1864,14 +1816,11 @@ def _dp_align_interval(
                     for k, covered in zip(range(i - a, i), source_coverage, strict=True)
                 ) and all(
                     covered / output_units[k]["area"] >= 0.15
-                    and covered
-                    >= 0.8 * min(output_units[k]["area"], inter_columns[k][-1])
+                    and covered >= 0.8 * min(output_units[k]["area"], inter_columns[k][-1])
                     for k, covered in zip(range(j - b, j), output_coverage, strict=True)
                 )
                 verified = covered_by_group or dominates_overlap
-            output_block_indices = [
-                index for unit in group_outputs for index in unit["indices"]
-            ]
+            output_block_indices = [index for unit in group_outputs for index in unit["indices"]]
             for unit in group_sources:
                 for index in unit["indices"]:
                     mapping[index] = list(output_block_indices)
@@ -1983,9 +1932,7 @@ def _unchanged_english_run(
 
     def folded_word_stream(text: str) -> str:
         normalized = unicodedata.normalize("NFKC", comparison_surface(text))
-        return "".join(
-            word.casefold() for word in re.findall(r"[A-Za-z0-9]+", normalized)
-        )
+        return "".join(word.casefold() for word in re.findall(r"[A-Za-z0-9]+", normalized))
 
     def residual_words(text: str) -> list[str]:
         normalized = unicodedata.normalize("NFKC", comparison_surface(text))
@@ -2081,9 +2028,7 @@ def _unchanged_english_run(
         # the long-window check, or a four-word axis label fails
         # the whole paper for staying English by policy.
         if retained_word_signatures and block_lines:
-            line_signatures = [
-                tuple(_english_words(line, retained=True)) for line in block_lines
-            ]
+            line_signatures = [tuple(_english_words(line, retained=True)) for line in block_lines]
             if any(line_signatures) and all(
                 not signature or signature in retained_word_signatures
                 for signature in line_signatures
@@ -2351,8 +2296,7 @@ def _unchanged_english_run(
     ordered_anchors = sorted(
         (source_index, output_index)
         for source_index, output_index in anchor_pairs.items()
-        if len(source_alignment_words[source_index]) >= 3
-        or _has_han(source_blocks[source_index])
+        if len(source_alignment_words[source_index]) >= 3 or _has_han(source_blocks[source_index])
     )
     anchors_are_ordered = all(
         earlier_output < later_output
@@ -2745,9 +2689,7 @@ def _page_text_searchable(page, page_text: str) -> bool:
     # Probe the extracted text as-is and NFKC-normalized: a
     # compatibility ideograph in the text layer normalizes to a
     # different codepoint than the one search can find.
-    runs = _HAN_RUN.findall(page_text) + _HAN_RUN.findall(
-        unicodedata.normalize("NFKC", page_text)
-    )
+    runs = _HAN_RUN.findall(page_text) + _HAN_RUN.findall(unicodedata.normalize("NFKC", page_text))
     if runs:
         if len(runs) <= 24:
             candidates = runs
@@ -2760,11 +2702,7 @@ def _page_text_searchable(page, page_text: str) -> bool:
         # is fine -- a real 25-page paper failed whole-task
         # validation this way. Shorter probes still prove the
         # layer: a broken ToUnicode map finds no Han at all.
-        return any(
-            page.search_for(run[:length])
-            for length in (3, 2, 1)
-            for run in candidates
-        )
+        return any(page.search_for(run[:length]) for length in (3, 2, 1) for run in candidates)
     han = han_sequence(page_text)
     if len(han) < 3:
         return bool(han)

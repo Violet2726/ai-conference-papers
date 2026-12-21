@@ -520,9 +520,7 @@ def restore_source_links(
 
                             # Reflowed output: locate the anchor in the
                             # translated text, like an external link.
-                            destination_key = tuple(
-                                round(value, 2) for value in destination_point
-                            )
+                            destination_key = tuple(round(value, 2) for value in destination_point)
                             matches = [
                                 pymupdf.Rect(existing["from"])
                                 for existing in existing_links
@@ -830,9 +828,7 @@ async def _run_task(payload: dict, progress_state: dict) -> int:
     # ENGINE_WORKER_FAILED with only the exception class name. Named
     # progress_state because the engine loop rebinds ``progress`` to
     # the percent float.
-    progress_state.update(
-        stage="preflight", started_at=started_at, phase_metrics=phase_metrics
-    )
+    progress_state.update(stage="preflight", started_at=started_at, phase_metrics=phase_metrics)
     # Evidence that only exists once the engine/translator are running
     # (engine error log, repair diagnostics, glossary adherence) is
     # collected through this holder, registered when those objects
@@ -1053,16 +1049,12 @@ async def _run_task(payload: dict, progress_state: dict) -> int:
             if translator.repair_diagnostics:
                 phase_metrics["paragraph_repair_diagnostics"] = translator.repair_diagnostics
             if translator.batch_validation_failures:
-                phase_metrics["batch_validation_failures"] = (
-                    translator.batch_validation_failures
-                )
+                phase_metrics["batch_validation_failures"] = translator.batch_validation_failures
             # Glossary measurement must survive task failure: a run
             # that spent its budget and then failed coverage is
             # exactly where adherence evidence matters, and the
             # success-path metrics below never execute for it.
-            phase_metrics["figure_rows_registered"] = (
-                translator.figure_rows.registered_rows
-            )
+            phase_metrics["figure_rows_registered"] = translator.figure_rows.registered_rows
             phase_metrics["glossary_status"] = translator.glossary_status
             phase_metrics["glossary_terms"] = translator.glossary_terms
             phase_metrics["glossary_builds"] = translator.glossary_builds
@@ -1204,9 +1196,7 @@ async def _run_task(payload: dict, progress_state: dict) -> int:
             # page-count and coverage gates below still verify the
             # recovered output, so an engine failure that left parts
             # incomplete cannot pass as success.
-            recovered = _merge_part_outputs(
-                work_dir, output_dir, kind, source_path.stem, lang_out
-            )
+            recovered = _merge_part_outputs(work_dir, output_dir, kind, source_path.stem, lang_out)
             if recovered is None:
                 if engine_failure is not None:
                     code, detail = engine_failure
@@ -1366,11 +1356,7 @@ async def _run_task(payload: dict, progress_state: dict) -> int:
     if set(artifacts) != set(payload.get("outputs", [])):
         return failed(
             "OUTPUT_MISSING",
-            metrics={
-                "missing_outputs": sorted(
-                    set(payload.get("outputs", [])) - set(artifacts)
-                )
-            },
+            metrics={"missing_outputs": sorted(set(payload.get("outputs", [])) - set(artifacts))},
         )
 
     source_text_by_page: list[str] = []
@@ -1525,6 +1511,7 @@ async def _run_task(payload: dict, progress_state: dict) -> int:
             )
             if alignment_status.get("alignment_unverified"):
                 alignment_unverified_pages.add(local_index + 1)
+
                 # Magnitude travels with the record so the review
                 # contract can grade a heading fragment below a page
                 # whose correspondence is broadly unproven. Counts and
@@ -1546,9 +1533,7 @@ async def _run_task(payload: dict, progress_state: dict) -> int:
                     unverified_characters = sum(
                         len(texts[index].strip()) for index in indices if index < len(texts)
                     )
-                    share = (
-                        unverified_characters / page_characters if page_characters else 0.0
-                    )
+                    share = unverified_characters / page_characters if page_characters else 0.0
                     return unverified_characters, page_characters, round(share, 4)
 
                 source_chars, source_page_chars, source_share = magnitude(
@@ -1615,9 +1600,7 @@ async def _run_task(payload: dict, progress_state: dict) -> int:
                 "final_pdf_untranslated_english_runs": untranslated_english_runs,
             },
         )
-    residual_english_pages = {
-        run["output_page"] for run in untranslated_english_runs
-    }
+    residual_english_pages = {run["output_page"] for run in untranslated_english_runs}
 
     page_mapping = [
         {"output_page": index + 1, "source_page": source_index + 1}

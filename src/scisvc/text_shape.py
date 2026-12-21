@@ -530,6 +530,7 @@ def strip_urls(text: str) -> str:
     """Remove URLs whole, including space-split slug continuations."""
     return URL_PATTERN.sub(" ", text)
 
+
 IDENTIFIER_WITH_DIGIT_PATTERN = re.compile(
     r"(?<![A-Za-z0-9_])\d+x[A-Z][A-Za-z0-9]*|"
     r"(?<![A-Za-z0-9_])(?:[A-Za-z][A-Za-z0-9_./:+-]*\d[A-Za-z0-9_./:+-]*)(?![A-Za-z0-9_])"
@@ -559,6 +560,7 @@ NUMBER_PATTERN = re.compile(
 # protected markers: left as plain text the model drops them and the
 # contents entry collapses onto its page number.
 DOTTED_LEADERS_PATTERN = re.compile(r"(?:\.\s+){2,}\.\s*|\.{4,}")
+
 
 def uppercase_styled_ranges(visible_text: str) -> list[tuple[int, int]]:
     """Ranges of visible text typeset in capitals as ordinary prose.

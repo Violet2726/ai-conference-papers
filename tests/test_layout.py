@@ -889,8 +889,12 @@ def test_line_structured_row_bands_reject_weak_evidence():
         return (left, y, left + 180.0, y + 10.0, text)
 
     # Ordinary prose lines never split, even with numbers inside.
-    prose = [row(100, "The rate is 1:2 in 3 cases"), row(112, "and 4:5 in others"),
-             row(124, "as shown earlier."), row(136, "More prose follows here.")]
+    prose = [
+        row(100, "The rate is 1:2 in 3 cases"),
+        row(112, "and 4:5 in others"),
+        row(124, "as shown earlier."),
+        row(136, "More prose follows here."),
+    ]
     assert TextBoxLayoutModel._line_structured_row_bands(bounds, prose) is None
     # Non-consecutive markers are not a row structure.
     skipped = [row(100, "1: first"), row(112, "2: second"), row(124, "4: fourth")]
@@ -899,12 +903,15 @@ def test_line_structured_row_bands_reject_weak_evidence():
     pair = [row(100, "1: first"), row(112, "2: second")]
     assert TextBoxLayoutModel._line_structured_row_bands(bounds, pair) is None
     # Ragged left edges (nested or accidental numbering) stay merged.
-    ragged = [row(100, "1: first"), row(112, "2: second", left=130.0),
-              row(124, "3: third")]
+    ragged = [row(100, "1: first"), row(112, "2: second", left=130.0), row(124, "3: third")]
     assert TextBoxLayoutModel._line_structured_row_bands(bounds, ragged) is None
     # Prose before the first marker means the box is not purely the list.
-    led = [row(100, "The steps are as follows."), row(112, "1: first"),
-           row(124, "2: second"), row(136, "3: third")]
+    led = [
+        row(100, "The steps are as follows."),
+        row(112, "1: first"),
+        row(124, "2: second"),
+        row(136, "3: third"),
+    ]
     assert TextBoxLayoutModel._line_structured_row_bands(bounds, led) is None
 
 
@@ -927,9 +934,7 @@ def test_enumerated_bands_absorb_leading_formula_fragments():
         (311.8, 151.1, 350.6, 160.2, "5: end for", 158.0, 0.0),
         (311.8, 161.0, 359.3, 170.3, "6: return x0", 168.0, 0.0),
     ]
-    bands = TextBoxLayoutModel._line_structured_row_bands(
-        [311.3, 136.0, 490.8, 170.8], lines
-    )
+    bands = TextBoxLayoutModel._line_structured_row_bands([311.3, 136.0, 490.8, 170.8], lines)
     assert bands is not None and len(bands) == 3
     assert bands[0][1] == 136.0 and bands[-1][3] == 170.8
     assert all(upper[3] == lower[1] for upper, lower in zip(bands, bands[1:], strict=False))
@@ -974,10 +979,7 @@ def test_algorithm_body_splits_into_per_line_bands():
         (110.0, 100.0 + index * 11.0, 418.0, 109.0 + index * 11.0, text)
         for index, text in enumerate(prose_texts)
     ]
-    assert (
-        TextBoxLayoutModel._line_structured_row_bands([108.0, 98.0, 420.0, 150.0], prose)
-        is None
-    )
+    assert TextBoxLayoutModel._line_structured_row_bands([108.0, 98.0, 420.0, 150.0], prose) is None
 
 
 def test_row_band_boundary_keeps_hat_glyph_with_its_row():
@@ -1002,13 +1004,9 @@ def test_row_band_boundary_keeps_hat_glyph_with_its_row():
         (124.3, baseline - 8.9, 124.3 + len(text) * 3.6, baseline + 3.2, text, baseline, 0.0)
         for text, baseline in rows
     ]
-    bands = TextBoxLayoutModel._line_structured_row_bands(
-        [103.2, 268.0, 489.3, 340.0], lines
-    )
+    bands = TextBoxLayoutModel._line_structured_row_bands([103.2, 268.0, 489.3, 340.0], lines)
     assert bands is not None and len(bands) == len(rows)
-    assert all(
-        upper[3] == lower[1] for upper, lower in zip(bands, bands[1:], strict=False)
-    )
+    assert all(upper[3] == lower[1] for upper, lower in zip(bands, bands[1:], strict=False))
     boundary = bands[2][3]
     assert 300.9 + 1.5 < boundary < 304.1
 
@@ -1041,33 +1039,26 @@ def test_italic_statement_block_splits_into_per_line_bands():
             for index, text in enumerate(texts)
         ]
 
-    bands = TextBoxLayoutModel._line_structured_row_bands(
-        [102.0, 98.0, 494.0, 146.0], lines(0.95)
-    )
+    bands = TextBoxLayoutModel._line_structured_row_bands([102.0, 98.0, 494.0, 146.0], lines(0.95))
     assert bands is not None and len(bands) == len(texts)
     assert bands[0][1] == 98.0 and bands[-1][3] == 146.0
     assert all(upper[3] == lower[1] for upper, lower in zip(bands, bands[1:], strict=False))
     # The same mathematics in roman prose is an ordinary paragraph:
     # its lines do not merge and it must keep reflowing as one row.
     assert (
-        TextBoxLayoutModel._line_structured_row_bands(
-            [102.0, 98.0, 494.0, 146.0], lines(0.05)
-        )
+        TextBoxLayoutModel._line_structured_row_bands([102.0, 98.0, 494.0, 146.0], lines(0.05))
         is None
     )
     # A statement cut by a page break can leave only its first two
     # rows on the page; those are exactly the rows that merge, so
     # two rows already qualify.
     two = lines(0.95)[:2]
-    bands = TextBoxLayoutModel._line_structured_row_bands(
-        [102.0, 98.0, 494.0, 124.0], two
-    )
+    bands = TextBoxLayoutModel._line_structured_row_bands([102.0, 98.0, 494.0, 124.0], two)
     assert bands is not None and len(bands) == 2
     # Italic prose without inline mathematics (a quotation) also
     # stays one paragraph.
     quoted = [
-        (105.0, 100.0 + index * 11.0, 490.0, 109.0 + index * 11.0, text,
-         108.0 + index * 11.0, 0.95)
+        (105.0, 100.0 + index * 11.0, 490.0, 109.0 + index * 11.0, text, 108.0 + index * 11.0, 0.95)
         for index, text in enumerate(
             [
                 "the method is straightforward to implement and is",
@@ -1077,10 +1068,7 @@ def test_italic_statement_block_splits_into_per_line_bands():
         )
     ]
     assert (
-        TextBoxLayoutModel._line_structured_row_bands(
-            [102.0, 98.0, 494.0, 135.0], quoted
-        )
-        is None
+        TextBoxLayoutModel._line_structured_row_bands([102.0, 98.0, 494.0, 135.0], quoted) is None
     )
 
 
@@ -2316,9 +2304,9 @@ def test_monolingual_internal_links_match_fullwidth_anchors_one_to_one(tmp_path)
     output.save(output_path)
     output.close()
 
-    metrics = restore_source_links(
-        source_path, {"monolingual": output_path}, first_source_page=0
-    )["monolingual"]
+    metrics = restore_source_links(source_path, {"monolingual": output_path}, first_source_page=0)[
+        "monolingual"
+    ]
     with pymupdf.open(output_path) as restored:
         links = sorted(restored[0].get_links(), key=lambda link: link["from"].x0)
     assert [link["page"] for link in links] == [1, 2]
@@ -2356,9 +2344,9 @@ def test_monolingual_weak_fragment_internal_link_is_not_pasted_across_the_page(t
     output.save(output_path)
     output.close()
 
-    metrics = restore_source_links(
-        source_path, {"monolingual": output_path}, first_source_page=0
-    )["monolingual"]
+    metrics = restore_source_links(source_path, {"monolingual": output_path}, first_source_page=0)[
+        "monolingual"
+    ]
     with pymupdf.open(output_path) as restored:
         assert not restored[0].get_links()
     assert metrics["internal_links_restored"] == 0
@@ -2592,9 +2580,7 @@ def test_failed_split_merge_recovers_from_part_outputs(tmp_path):
     # A kind with no part files, and a single-part layout, do not
     # fabricate an output.
     assert (
-        _merge_part_outputs(
-            tmp_path / "work", tmp_path / "output", "bilingual", "source", "zh-CN"
-        )
+        _merge_part_outputs(tmp_path / "work", tmp_path / "output", "bilingual", "source", "zh-CN")
         is None
     )
 
@@ -2655,9 +2641,7 @@ def _run_worker_with_engine_error(tmp_path, monkeypatch, capsys, *, with_parts):
         yield {"type": "error", "error": "merge failed"}
 
     monkeypatch.setattr(worker, "TrackingTranslationConfig", FakeConfig)
-    monkeypatch.setattr(
-        worker.DocLayoutModel, "load_onnx", staticmethod(lambda: object())
-    )
+    monkeypatch.setattr(worker.DocLayoutModel, "load_onnx", staticmethod(lambda: object()))
     monkeypatch.setattr(worker, "async_translate", fake_translate)
     payload = {
         "job_dir": str(job),
@@ -2678,9 +2662,7 @@ def _run_worker_with_engine_error(tmp_path, monkeypatch, capsys, *, with_parts):
 
 
 def test_engine_error_recovers_from_complete_part_outputs(tmp_path, monkeypatch, capsys):
-    exit_code, event = _run_worker_with_engine_error(
-        tmp_path, monkeypatch, capsys, with_parts=True
-    )
+    exit_code, event = _run_worker_with_engine_error(tmp_path, monkeypatch, capsys, with_parts=True)
     assert exit_code == 0
     assert event["type"] == "complete"
     metrics = event["metrics"]
@@ -2700,9 +2682,7 @@ def test_engine_error_without_parts_keeps_error_evidence(tmp_path, monkeypatch, 
     # Evidence collected inside the engine try must reach the failure
     # event; collecting only in finally lost it to the snapshot order.
     assert event["metrics"]["engine_error"] == "merge failed"
-    assert event["metrics"]["engine_error_log"] == [
-        "Error merging monolingual PDFs: boom"
-    ]
+    assert event["metrics"]["engine_error_log"] == ["Error merging monolingual PDFs: boom"]
 
 
 def _source_region_model(blocks, words):
@@ -2855,9 +2835,7 @@ def test_layout_registers_figure_interior_lines_only():
     model = TextBoxLayoutModel(Model(), figure_rows=provenance)
     list(model.handle_document([], [DocumentPage()] * 6, None, False))
 
-    assert provenance.retained_lines_by_page() == {
-        5: ["Adam+dropout", "training cost"]
-    }
+    assert provenance.retained_lines_by_page() == {5: ["Adam+dropout", "training cost"]}
 
     # The same page arriving as page 0 of a later engine part
     # (part PDFs renumber from zero) registers under its
@@ -2876,18 +2854,13 @@ def test_layout_registers_figure_interior_lines_only():
             [],
             [],
             [],
-            [
-                bibliography_row_key(item["spans"][0]["text"])
-                for item in lines
-            ],
+            [bibliography_row_key(item["spans"][0]["text"]) for item in lines],
         ]
     )
     part_model = TextBoxLayoutModel(PartModel(), figure_rows=seeded)
     list(part_model.handle_document([], [DocumentPage()], None, False))
 
-    assert seeded.retained_lines_by_page() == {
-        5: ["Adam+dropout", "training cost"]
-    }
+    assert seeded.retained_lines_by_page() == {5: ["Adam+dropout", "training cost"]}
 
 
 def test_snap_edges_recovers_hanging_indent_entry_and_identifier():
@@ -2900,14 +2873,10 @@ def test_snap_edges_recovers_hanging_indent_entry_and_identifier():
         (114.7, 580.0, 200.0, 590.0, "continuation", 19, 1, 0),
         (428.8, 171.2, 490.3, 181.7, "arXiv:1206.1106,", 5, 0, 0),
     ]
-    left, right = TextBoxLayoutModel._snap_edges(
-        (107.8, 565.0, 492.5, 595.0), words, [], 595.0
-    )
+    left, right = TextBoxLayoutModel._snap_edges((107.8, 565.0, 492.5, 595.0), words, [], 595.0)
     assert left == 104.5
     assert right == 492.5
-    left, right = TextBoxLayoutModel._snap_edges(
-        (102.4, 165.0, 470.0, 190.0), words, [], 595.0
-    )
+    left, right = TextBoxLayoutModel._snap_edges((102.4, 165.0, 470.0, 190.0), words, [], 595.0)
     assert left == 102.4
     assert right == 490.8
 
@@ -3001,12 +2970,18 @@ def _hanging_entry_lines():
     baseline = 130.0
     for entry in range(5):
         lines.append(
-            (105.0, baseline - 9.0, 490.0, baseline + 2.0,
-             f"Author{entry}, A. A reference entry title here.", baseline, 0.0)
+            (
+                105.0,
+                baseline - 9.0,
+                490.0,
+                baseline + 2.0,
+                f"Author{entry}, A. A reference entry title here.",
+                baseline,
+                0.0,
+            )
         )
         lines.append(
-            (114.7, baseline + 0.7, 300.0, baseline + 11.7,
-             "Venue, 2012.", baseline + 9.7, 0.0)
+            (114.7, baseline + 0.7, 300.0, baseline + 11.7, "Venue, 2012.", baseline + 9.7, 0.0)
         )
         baseline += 27.0
     return lines
@@ -3031,17 +3006,20 @@ def test_body_prose_paragraph_is_not_hanging_indent_bands():
     lines = [
         (114.7, 110.0, 490.0, 121.0, "First line of a body paragraph here.", 119.0, 0.0),
     ] + [
-        (105.0, 120.0 + 10.6 * index, 490.0, 131.0 + 10.6 * index,
-         "Continuation of the same body paragraph text.", 129.6 + 10.6 * index, 0.0)
+        (
+            105.0,
+            120.0 + 10.6 * index,
+            490.0,
+            131.0 + 10.6 * index,
+            "Continuation of the same body paragraph text.",
+            129.6 + 10.6 * index,
+            0.0,
+        )
         for index in range(8)
     ]
     assert (
-        TextBoxLayoutModel._line_structured_row_bands(
-            (102.0, 104.0, 492.0, 220.0), lines
-        )
-        is None
+        TextBoxLayoutModel._line_structured_row_bands((102.0, 104.0, 492.0, 220.0), lines) is None
     )
-
 
 
 def test_caption_slices_merge_only_across_an_open_sentence():
@@ -3073,19 +3051,61 @@ def test_caption_slices_merge_only_across_an_open_sentence():
         Box([306.0, 450.0, 542.0, 480.0], 0),
     ]
     blocks = [
-        (54.9, 233.0, 290.0, 242.0,
-         "Figure 2. CLIP is much more efficient at zero-shot transfer", 0, 0),
-        (55.4, 245.0, 290.0, 318.0,
-         "than our image caption baseline. Although highly expressive,", 1, 0),
+        (
+            54.9,
+            233.0,
+            290.0,
+            242.0,
+            "Figure 2. CLIP is much more efficient at zero-shot transfer",
+            0,
+            0,
+        ),
+        (
+            55.4,
+            245.0,
+            290.0,
+            318.0,
+            "than our image caption baseline. Although highly expressive,",
+            1,
+            0,
+        ),
         (56.3, 68.6, 137.3, 76.3, "(1) Contrastive pre-training", 2, 0),
-        (55.4, 146.0, 290.0, 187.0,
-         "fication results. CLIP improves performance on all datasets.", 3, 0),
-        (54.9, 135.0, 290.0, 144.0,
-         "Table 1. Comparing CLIP to prior zero-shot image classi-", 4, 0),
-        (54.9, 305.7, 291.0, 314.7,
-         "Figure 6. Zero-shot CLIP outperforms few-shot linear probes.", 5, 0),
-        (55.4, 316.8, 289.6, 391.5,
-         "Zero-shot CLIP matches the average performance of a probe.", 6, 0),
+        (
+            55.4,
+            146.0,
+            290.0,
+            187.0,
+            "fication results. CLIP improves performance on all datasets.",
+            3,
+            0,
+        ),
+        (
+            54.9,
+            135.0,
+            290.0,
+            144.0,
+            "Table 1. Comparing CLIP to prior zero-shot image classi-",
+            4,
+            0,
+        ),
+        (
+            54.9,
+            305.7,
+            291.0,
+            314.7,
+            "Figure 6. Zero-shot CLIP outperforms few-shot linear probes.",
+            5,
+            0,
+        ),
+        (
+            55.4,
+            316.8,
+            289.6,
+            391.5,
+            "Zero-shot CLIP matches the average performance of a probe.",
+            6,
+            0,
+        ),
         (54.0, 452.0, 290.0, 478.0, "Figure 7. Left panel shows the", 7, 0),
         (306.0, 452.0, 542.0, 478.0, "accuracy of the right panel.", 8, 0),
     ]
@@ -3141,12 +3161,33 @@ def test_shrunk_caption_slices_rejoin_before_paragraph_building():
                 ]
             assert kind == "blocks"
             return [
-                (54.0, 232.0, 290.0, 242.0,
-                 "Figure 2. The model transfers much more efficiently", 0, 0),
-                (54.0, 244.0, 290.0, 318.0,
-                 "than the caption baseline on every dataset here.", 1, 0),
-                (54.0, 345.0, 290.0, 415.0,
-                 "Body prose that continues the discussion of results.", 2, 0),
+                (
+                    54.0,
+                    232.0,
+                    290.0,
+                    242.0,
+                    "Figure 2. The model transfers much more efficiently",
+                    0,
+                    0,
+                ),
+                (
+                    54.0,
+                    244.0,
+                    290.0,
+                    318.0,
+                    "than the caption baseline on every dataset here.",
+                    1,
+                    0,
+                ),
+                (
+                    54.0,
+                    345.0,
+                    290.0,
+                    415.0,
+                    "Body prose that continues the discussion of results.",
+                    2,
+                    0,
+                ),
             ]
 
     class Document:

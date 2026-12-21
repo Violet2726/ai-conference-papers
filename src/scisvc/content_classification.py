@@ -181,9 +181,7 @@ def _seam_tags_fold(first_tags: str, second_tags: str) -> bool:
     )
 
 
-def join_continuation_slices(
-    first: str, second: str, separator: str, vocabulary=None
-) -> str:
+def join_continuation_slices(first: str, second: str, separator: str, vocabulary=None) -> str:
     """Join two layout slices of one paragraph at their seam.
 
     The seam is the same line break rejoin_line_break_hyphens undoes
@@ -211,14 +209,7 @@ def join_continuation_slices(
     second_tags, right_word = right.groups()
     hyphen = _break_hyphen(vocabulary, left_word, right_word)
     tags = "" if _seam_tags_fold(first_tags, second_tags) else first_tags + second_tags
-    return (
-        first[: left.start()]
-        + left_word
-        + hyphen
-        + tags
-        + right_word
-        + second[right.end() :]
-    )
+    return first[: left.start()] + left_word + hyphen + tags + right_word + second[right.end() :]
 
 
 _GLUED_TOKEN = re.compile(r"[A-Za-z]{5,}")
@@ -303,10 +294,7 @@ class DocumentVocabulary:
         """
         if not self._spaced_text:
             return False
-        return (
-            re.search(rf"\b{re.escape(compound.lower())}\b", self._spaced_text)
-            is not None
-        )
+        return re.search(rf"\b{re.escape(compound.lower())}\b", self._spaced_text) is not None
 
     def attests_joined(self, word: str) -> bool:
         """Whether the document writes this word joined, no hyphen.
@@ -321,10 +309,7 @@ class DocumentVocabulary:
         """
         if not self._spaced_text:
             return False
-        return (
-            re.search(rf"\b{re.escape(word.lower())}\b", self._spaced_text)
-            is not None
-        )
+        return re.search(rf"\b{re.escape(word.lower())}\b", self._spaced_text) is not None
 
     def restore_glued_spaces(self, text: str) -> str:
         pieces: list[str] = []
@@ -400,10 +385,7 @@ class DocumentVocabulary:
                 # a partial segmentation whose spaced form never
                 # occurs cannot complete; pruning on it keeps
                 # single-letter parts from exploding the search.
-                if parts and (
-                    " ".join(p.lower() for p in (*parts, part))
-                    not in self._spaced_text
-                ):
+                if parts and (" ".join(p.lower() for p in (*parts, part)) not in self._spaced_text):
                     continue
                 walk(end, (*parts, part))
 
@@ -438,9 +420,7 @@ def plain_text(text: str) -> str:
     return rejoin_line_break_hyphens(re.sub(r"\s+", " ", plain).strip())
 
 
-def _seam_span_matches(
-    key: str, text: str, max_gap: int
-) -> dict[int, tuple[int, int]]:
+def _seam_span_matches(key: str, text: str, max_gap: int) -> dict[int, tuple[int, int]]:
     """Occurrences of ``key`` in ``text`` modulo one short gap.
 
     A callback row merged across a page boundary carries no page
@@ -608,11 +588,7 @@ class BibliographyProvenance:
         if bibliography_row_key(source) in self:
             return True
         segments = MARKER_PATTERN.split(source)
-        segments = [
-            piece
-            for segment in segments
-            for piece in _ENGINE_PLACEHOLDER.split(segment)
-        ]
+        segments = [piece for segment in segments for piece in _ENGINE_PLACEHOLDER.split(segment)]
         long_keys = [
             key
             for key in (bibliography_row_key(segment) for segment in segments)
@@ -662,9 +638,7 @@ class BibliographyProvenance:
         joined = getattr(self, "_outside_joined", None)
         if joined is None:
             joined = self._outside_joined = "".join(self._outside_text)
-        return bool(
-            _seam_span_matches(key, joined, self._SEAM_GAP_MAXIMUM)
-        )
+        return bool(_seam_span_matches(key, joined, self._SEAM_GAP_MAXIMUM))
 
 
 def bibliography_row_key(text: str) -> str:
@@ -683,10 +657,7 @@ def bibliography_row_key(text: str) -> str:
     # letters, and without expansion neither the span proof nor
     # the fragment proof matched those reference slices at all.
     normalized = unicodedata.normalize("NFKC", plain_text(text))
-    return "".join(
-        character for character in normalized.casefold() if character.isalnum()
-    )
-
+    return "".join(character for character in normalized.casefold() if character.isalnum())
 
 
 def is_sentence_shaped_row(text: str) -> bool:
@@ -708,9 +679,7 @@ def is_sentence_shaped_row(text: str) -> bool:
     return function_words >= 2
 
 
-_PANEL_CAPTION = re.compile(
-    r"^\s*(?:\([A-Za-z0-9]{1,3}\)|[A-Za-z0-9]{1,3}\))\s+(.+)$"
-)
+_PANEL_CAPTION = re.compile(r"^\s*(?:\([A-Za-z0-9]{1,3}\)|[A-Za-z0-9]{1,3}\))\s+(.+)$")
 
 
 def is_panel_caption_row(text: str) -> bool:
@@ -805,19 +774,14 @@ class FigureTextProvenance:
         # remains for callers without page structure, where proof
         # falls back to document scope.
         self._document_page_line_keys: list[list[str]] = [
-            [key for key in page_keys if key]
-            for page_keys in document_page_line_keys
+            [key for key in page_keys if key] for page_keys in document_page_line_keys
         ]
         if self._document_page_line_keys:
             document_line_keys = [
-                key
-                for page_keys in self._document_page_line_keys
-                for key in page_keys
+                key for page_keys in self._document_page_line_keys for key in page_keys
             ]
             document_text = "\n".join(document_line_keys)
-        self._document_line_counts = Counter(
-            key for key in document_line_keys if key
-        )
+        self._document_line_counts = Counter(key for key in document_line_keys if key)
         self._document_text = document_text
         self._document_page_line_counts = [
             Counter(page_keys) for page_keys in self._document_page_line_keys
@@ -901,16 +865,13 @@ class FigureTextProvenance:
         if not target:
             return ()
         exact = [
-            page
-            for page, counts in enumerate(self._document_page_line_counts)
-            if counts == target
+            page for page, counts in enumerate(self._document_page_line_counts) if counts == target
         ]
         if not exact:
             target_total = sum(target.values())
             scored = sorted(
                 (
-                    sum((target & counts).values())
-                    / max(target_total, sum(counts.values())),
+                    sum((target & counts).values()) / max(target_total, sum(counts.values())),
                     page,
                 )
                 for page, counts in enumerate(self._document_page_line_counts)
@@ -980,15 +941,11 @@ class FigureTextProvenance:
         if len(candidates) > 1:
             with self._lock:
                 registered = {
-                    page: {
-                        bibliography_row_key(line)
-                        for line in self._lines_by_page.get(page, [])
-                    }
+                    page: {bibliography_row_key(line) for line in self._lines_by_page.get(page, [])}
                     for page in candidates
                 }
             scores = {
-                page: sum(key in registered[page] for key in matched_keys)
-                for page in candidates
+                page: sum(key in registered[page] for key in matched_keys) for page in candidates
             }
             best = max(scores.values())
             if best:
@@ -1105,9 +1062,7 @@ class FigureTextProvenance:
                 return True
             segments = MARKER_PATTERN.split(source)
             segments = [
-                piece
-                for segment in segments
-                for piece in _ENGINE_PLACEHOLDER.split(segment)
+                piece for segment in segments for piece in _ENGINE_PLACEHOLDER.split(segment)
             ]
             # Every long segment must prove, as in the
             # bibliography segment proof: one proven segment
@@ -1115,16 +1070,13 @@ class FigureTextProvenance:
             # to prose, and the prose must still translate.
             long_keys = [
                 segment_key
-                for segment_key in (
-                    bibliography_row_key(segment) for segment in segments
-                )
+                for segment_key in (bibliography_row_key(segment) for segment in segments)
                 if len(segment_key) >= self._SPAN_MINIMUM
             ]
             if not long_keys:
                 return False
             if page_number is not None and all(
-                self._proves_key_on_page(segment_key, page_number)
-                for segment_key in long_keys
+                self._proves_key_on_page(segment_key, page_number) for segment_key in long_keys
             ):
                 return True
             return all(self._proves_key(segment_key) for segment_key in long_keys)
@@ -1677,8 +1629,7 @@ def is_code_fragment(text: str) -> bool:
         plain,
     )
     if returned and not any(
-        word.casefold() in FUNCTION_WORDS
-        for word in re.findall(r"[A-Za-z]+", returned.group(1))
+        word.casefold() in FUNCTION_WORDS for word in re.findall(r"[A-Za-z]+", returned.group(1))
     ):
         return True
     # BabelDOC hides styled runs behind {vN} placeholders, and in a
@@ -2361,9 +2312,11 @@ def _retention_evidence(text: str, layout_label: str = "") -> str | None:
         return None
     if is_code_fragment(text) or _is_pseudocode_block(text):
         return "code"
-    if layout_label not in TITLE_LABELS and not layout_label.endswith(
-        "_caption"
-    ) and _is_author_name_fragment(plain_text(text)):
+    if (
+        layout_label not in TITLE_LABELS
+        and not layout_label.endswith("_caption")
+        and _is_author_name_fragment(plain_text(text))
+    ):
         # A wrapped bibliography author list extracted as a fallback
         # line ("iyarov, aaronrmm, F. Milo, Daniel, D. King, ... ,",
         # DPO; the same shape in SAC's references): name segments
@@ -2496,12 +2449,8 @@ def _retention_evidence(text: str, layout_label: str = "") -> str | None:
     # "is visiting ... from ...") stays accountable, and specific
     # evidence below (contact, affiliation, marked name) still wins
     # over the generic abandon verdict.
-    sentence_like = any(
-        word.islower() and word.casefold() in FUNCTION_WORDS for word in words
-    )
-    if not (
-        layout_label in {"abandon", "author", "authors"} and not sentence_like
-    ) and (
+    sentence_like = any(word.islower() and word.casefold() in FUNCTION_WORDS for word in words)
+    if not (layout_label in {"abandon", "author", "authors"} and not sentence_like) and (
         len(lowercase_content) >= 3
         or (len(lowercase) - len(lowercase_content) >= 2 and lowercase_content)
     ):
@@ -2514,8 +2463,7 @@ def _retention_evidence(text: str, layout_label: str = "") -> str | None:
         affiliation_markers
         and all(word[:1].isupper() or word.casefold() in _NAME_PARTICLES for word in words)
         and not any(
-            word.casefold() in HEADING_WORDS or word.casefold() in FUNCTION_WORDS
-            for word in words
+            word.casefold() in HEADING_WORDS or word.casefold() in FUNCTION_WORDS for word in words
         )
     ):
         # A superscript marker on a name-shaped row is an affiliation
@@ -2528,8 +2476,7 @@ def _retention_evidence(text: str, layout_label: str = "") -> str | None:
         and not re.search(r"\d", plain)
         and all(word[:1].isupper() for word in words)
         and not any(
-            word.casefold() in HEADING_WORDS or word.casefold() in FUNCTION_WORDS
-            for word in words
+            word.casefold() in HEADING_WORDS or word.casefold() in FUNCTION_WORDS for word in words
         )
     ):
         # An author name whose affiliation superscript arrives as an
@@ -2555,8 +2502,7 @@ def _retention_evidence(text: str, layout_label: str = "") -> str | None:
         and not re.search(r"(?:^|\s)\d", plain)
         and ":" not in plain
         and not any(
-            word.casefold() in HEADING_WORDS or word.casefold() in FUNCTION_WORDS
-            for word in words
+            word.casefold() in HEADING_WORDS or word.casefold() in FUNCTION_WORDS for word in words
         )
     ):
         # The affiliation superscript flattened into the text itself
@@ -3486,9 +3432,7 @@ def is_section_heading_row(text: str, layout_label: str = "") -> bool:
     # components run large is a decimal table value that happens
     # to precede a capitalized cell, not a subsection number.
     prefix = words[0].rstrip(".")
-    if re.fullmatch(r"\d+(?:\.\d+)+", prefix) and any(
-        int(part) > 20 for part in prefix.split(".")
-    ):
+    if re.fullmatch(r"\d+(?:\.\d+)+", prefix) and any(int(part) > 20 for part in prefix.split(".")):
         return False
     return classify_row(text, layout_label).evidence != "reference"
 
@@ -3496,9 +3440,7 @@ def is_section_heading_row(text: str, layout_label: str = "") -> bool:
 _BARE_SECTION_PREFIX = re.compile(r"(?:[A-Z]|\d+(?:\.\d+)*)\.?")
 
 
-def bibliography_close_at(
-    lines: Sequence[tuple[int, str, float]], index: int
-) -> int:
+def bibliography_close_at(lines: Sequence[tuple[int, str, float]], index: int) -> int:
     """Lines consumed by a section heading at ``index``, else 0.
 
     Extraction can split a lettered appendix heading into a bare
@@ -3615,8 +3557,7 @@ def bibliography_line_regions(
             # or a numbered entry) and a split heading pair need
             # heading size as corroboration.
             if consumed and (
-                size >= opened_size - 1.0
-                or (consumed == 1 and _is_strong_section_heading(text))
+                size >= opened_size - 1.0 or (consumed == 1 and _is_strong_section_heading(text))
             ):
                 opened_size = None
                 regions.extend([False] * consumed)

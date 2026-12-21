@@ -318,9 +318,7 @@ def _piece_tags_balanced(piece: str, markers: dict[str, str]) -> bool:
     return _rich_tags_balanced(restored)
 
 
-def _merge_tag_unbalanced_pieces(
-    pieces: list[str], markers: dict[str, str]
-) -> list[str]:
+def _merge_tag_unbalanced_pieces(pieces: list[str], markers: dict[str, str]) -> list[str]:
     """Merge decomposition pieces until each carries balanced rich tags.
 
     A caption's style run can end right after its label ("<style>Table
@@ -602,9 +600,7 @@ def _document_vocabulary(document) -> DocumentVocabulary:
     The text layer carries the spaces BabelDOC's paragraph builder
     sometimes drops between visual lines; see DocumentVocabulary.
     """
-    return DocumentVocabulary.from_document_text(
-        "\n".join(page.get_text() for page in document)
-    )
+    return DocumentVocabulary.from_document_text("\n".join(page.get_text() for page in document))
 
 
 def _placeholder_absorbed_comma(source: str, placeholder: str, document_text: str) -> bool:
@@ -653,11 +649,7 @@ def _placeholder_absorbed_comma(source: str, placeholder: str, document_text: st
     spans = [
         match.group(1)
         for match in re.finditer(
-            r"(?="
-            + re.escape(context_before)
-            + r"(.{0,40}?)"
-            + re.escape(context_after)
-            + r")",
+            r"(?=" + re.escape(context_before) + r"(.{0,40}?)" + re.escape(context_after) + r")",
             document_text,
         )
     ]
@@ -667,9 +659,7 @@ def _placeholder_absorbed_comma(source: str, placeholder: str, document_text: st
     return all(re.search(r"[\]\)}\d],$", span) for span in plausible)
 
 
-def _drop_absorbed_placeholder_punctuation(
-    source: str, translated: str, document_text: str
-) -> str:
+def _drop_absorbed_placeholder_punctuation(source: str, translated: str, document_text: str) -> str:
     """Remove Chinese punctuation stacked on a placeholder's hidden comma.
 
     Only the fullwidth mark the model added is removed; the source
@@ -688,9 +678,7 @@ def _drop_absorbed_placeholder_punctuation(
     return re.sub(r"(\{v\d+\})\s*([，。；：、])", drop, translated)
 
 
-def _restore_misdecoded_defined_as(
-    source: str, translated: str, document_text: str
-) -> str:
+def _restore_misdecoded_defined_as(source: str, translated: str, document_text: str) -> str:
     """Restore a defined-as symbol BabelDOC decoded as a comma.
 
     The MSAM glyph for "defined as" (U+225C) is not grouped into the
@@ -719,11 +707,7 @@ def _restore_misdecoded_defined_as(
         spans = [
             match.group(1)
             for match in re.finditer(
-                r"(?="
-                + re.escape(context_before)
-                + r"(.{0,60}?)"
-                + re.escape(word.group())
-                + r")",
+                r"(?=" + re.escape(context_before) + r"(.{0,60}?)" + re.escape(word.group()) + r")",
                 document,
             )
         ]
@@ -792,9 +776,7 @@ def _restore_source_surface(source: str, translated: str, document_text: str = "
         translated,
     )
     plain = plain_text(source)
-    heading = re.match(
-        r"^(\d{1,2}(?:\.\d{1,2})*|[A-Z](?:\.\d{1,2})*)(\.?)(\s+)\S", plain
-    )
+    heading = re.match(r"^(\d{1,2}(?:\.\d{1,2})*|[A-Z](?:\.\d{1,2})*)(\.?)(\s+)\S", plain)
     if heading and len(plain) <= 120 and ". " not in plain[heading.end() - 1 :]:
         token, dot = heading.group(1), heading.group(2)
         translated = re.sub(
@@ -857,9 +839,7 @@ def _restore_source_surface(source: str, translated: str, document_text: str = "
             content = re.sub(r"(?<=&) (?=[A-Za-z])", chr(0xA0), content)
             return opening + content + closing
 
-        translated = re.sub(
-            r"(<style[^>]*>)([^<]*)(</style>)", keep_run_separation, translated
-        )
+        translated = re.sub(r"(<style[^>]*>)([^<]*)(</style>)", keep_run_separation, translated)
         # Han text typeset against a Latin word or number needs the
         # separation Chinese publishing convention gives it ("深度 RL
         # 方法", "Q 函数", "第 3 章"); the model glues roughly half of
@@ -1097,9 +1077,7 @@ def _translated_fixed_label(text: str) -> str | None:
     pieces: list[str] = []
     placed = False
     cursor = 0
-    apparatus = re.compile(
-        PAIRED_TAG_PATTERN.pattern + r"|\{[vf]\d+\}", re.IGNORECASE
-    )
+    apparatus = re.compile(PAIRED_TAG_PATTERN.pattern + r"|\{[vf]\d+\}", re.IGNORECASE)
     for match in apparatus.finditer(text):
         segment = text[cursor : match.start()]
         if segment.strip() and not placed:
@@ -1178,17 +1156,13 @@ def _document_bibliography_rows(document) -> BibliographyProvenance:
                 reference_lines.append(key)
             else:
                 non_reference_lines.setdefault(page_number, []).append(key)
-    non_reference_text = tuple(
-        "".join(page_lines) for page_lines in non_reference_lines.values()
-    )
+    non_reference_text = tuple("".join(page_lines) for page_lines in non_reference_lines.values())
     exact = frozenset(
         row
         for row in reference_lines
         if not any(row in page_text for page_text in non_reference_text)
     )
-    return BibliographyProvenance(
-        exact, "".join(reference_lines), non_reference_text
-    )
+    return BibliographyProvenance(exact, "".join(reference_lines), non_reference_text)
 
 
 def _document_figure_rows(document) -> FigureTextProvenance:
@@ -1350,8 +1324,10 @@ def _weighted_cut(
         return None
     return min(
         candidates,
-        key=lambda boundary: abs(boundary - target)
-        + (4 if translated[boundary - 1].isspace() or translated[boundary].isspace() else 0),
+        key=lambda boundary: (
+            abs(boundary - target)
+            + (4 if translated[boundary - 1].isspace() or translated[boundary].isspace() else 0)
+        ),
     )
 
 
@@ -1418,9 +1394,10 @@ def _is_continuation_slice(previous_source: str, previous_label: str, source: st
     recovers the preceding slice as context when merging was not
     possible.
     """
-    return _continuation_shape(previous_source, source) and classify_row(
-        previous_source, previous_label
-    ).should_translate
+    return (
+        _continuation_shape(previous_source, source)
+        and classify_row(previous_source, previous_label).should_translate
+    )
 
 
 def _continuation_separator(
@@ -1533,12 +1510,8 @@ def _split_continuation_translation(
             ) -> bool:
                 if any(start < boundary < end for start, end, _ in occurrences):
                     return False
-                before = Counter(
-                    name for start, _, name in occurrences if start < boundary
-                )
-                after = Counter(
-                    name for start, _, name in occurrences if start >= boundary
-                )
+                before = Counter(name for start, _, name in occurrences if start < boundary)
+                after = Counter(name for start, _, name in occurrences if start >= boundary)
                 return before == expected_before and after == expected_after
 
         lower = (cuts[-1] + 1) if cuts else 1
@@ -1568,9 +1541,7 @@ def _split_continuation_translation(
     return parts
 
 
-_STYLE_TAG = re.compile(
-    r"<style\s+id=['\"]?(\d+)['\"]?[^>]*>|</style\s*>", re.IGNORECASE
-)
+_STYLE_TAG = re.compile(r"<style\s+id=['\"]?(\d+)['\"]?[^>]*>|</style\s*>", re.IGNORECASE)
 _STYLE_ID = re.compile(r"<style\s+id=['\"]?(\d+)['\"]?", re.IGNORECASE)
 
 
@@ -2066,9 +2037,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
             kept = [
                 paragraph
                 for paragraph in re.split(r"\n\s*\n", source_text)
-                if not self.document_bibliography_rows.proves_reference_row(
-                    paragraph
-                )
+                if not self.document_bibliography_rows.proves_reference_row(paragraph)
             ]
             source_text = "\n\n".join(kept).strip()
             if not source_text:
@@ -2251,9 +2220,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
             ]
             candidate_text = ""
             if candidates:
-                listed = "; ".join(
-                    f"{surface} \u00d7{count}" for surface, count in candidates
-                )
+                listed = "; ".join(f"{surface} \u00d7{count}" for surface, count in candidates)
                 candidate_text = (
                     "Measured recurring expressions in this part "
                     f"(expression \u00d7occurrences): {listed}. Work through "
@@ -2280,9 +2247,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
             source_text = "\n\n".join(chunks)
             already = ""
             if existing:
-                listed = "; ".join(
-                    f"{term['src']} \u2192 {term['tgt']}" for term in existing
-                )
+                listed = "; ".join(f"{term['src']} \u2192 {term['tgt']}" for term in existing)
                 already = (
                     "The paper text below is a later part of the same "
                     "paper. These terms are already in the glossary; do "
@@ -2316,13 +2281,9 @@ class BoundedOpenAITranslator(OpenAITranslator):
                                 "alternatives separated by a slash, no category "
                                 "noun appended to a proper name, and a lone "
                                 "acronym stays the acronym rather than its "
-                                "expansion. "
-                                + candidate_text
-                                + already
-                                + "Return ONLY a valid "
+                                "expansion. " + candidate_text + already + "Return ONLY a valid "
                                 'JSON array of {"src": ..., "tgt": ...} objects, '
-                                "where src appears verbatim in the paper text.\n\n"
-                                + source_text
+                                "where src appears verbatim in the paper text.\n\n" + source_text
                             ),
                         },
                     ],
@@ -2340,12 +2301,8 @@ class BoundedOpenAITranslator(OpenAITranslator):
                     for item in parsed
                 ):
                     raise ValueError("glossary response is not a term array")
-                additions = _supported_glossary_terms(
-                    parsed, full_text, limit=build_limit
-                )
-                additions, reviewed = self._review_glossary_terms(
-                    additions, full_text, existing
-                )
+                additions = _supported_glossary_terms(parsed, full_text, limit=build_limit)
+                additions, reviewed = self._review_glossary_terms(additions, full_text, existing)
                 self._glossary = _merge_glossary_terms(existing, additions)
                 self._glossary_builds += 1
                 if reviewed:
@@ -2429,9 +2386,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
             {"role": "user", "content": user_content},
         ]
 
-    def _preceding_fragment_context(
-        self, source_rows: list[dict], row_index: int
-    ) -> str | None:
+    def _preceding_fragment_context(self, source_rows: list[dict], row_index: int) -> str | None:
         """Recover an unfinished prose fragment's preceding sentence during fallback.
 
         The batch router merges a qualifying continuation pair into
@@ -2444,9 +2399,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
             return None
         previous = source_rows[row_index - 1].get("input") or ""
         source = source_rows[row_index].get("input") or ""
-        if not _is_continuation_slice(
-            previous, layout_label(source_rows[row_index - 1]), source
-        ):
+        if not _is_continuation_slice(previous, layout_label(source_rows[row_index - 1]), source):
             return None
         # Context is model input too: the same glued clusters the
         # row path restores must not re-enter through the context.
@@ -2486,9 +2439,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
     ) -> str:
         response = self._completion(messages, request_kind=request_kind)
         return (
-            response
-            if response.strip()
-            else self._completion(messages, request_kind=request_kind)
+            response if response.strip() else self._completion(messages, request_kind=request_kind)
         )
 
     def _retained_by_bibliography_selection(self, label: str) -> bool:
@@ -2557,12 +2508,8 @@ class BoundedOpenAITranslator(OpenAITranslator):
         if len(key) >= 16:
             return True
         plain = plain_text(source)
-        first_letter = next(
-            (character for character in plain if character.isalpha()), ""
-        )
-        return len(key) >= 5 and (
-            first_letter.islower() or "," in plain or ";" in plain
-        )
+        first_letter = next((character for character in plain if character.isalpha()), "")
+        return len(key) >= 5 and (first_letter.islower() or "," in plain or ";" in plain)
 
     def _assemble_inline_annotation(
         self, source: str, translated_annotation: str, label: str
@@ -2606,14 +2553,10 @@ class BoundedOpenAITranslator(OpenAITranslator):
         translated_annotation, _candidate = self._restore_model_text(candidate, protected, markers)
         return self._assemble_inline_annotation(source, translated_annotation, label)
 
-    def _is_figure_row(
-        self, source: str, label: str, pages: frozenset[int] | None = None
-    ) -> bool:
+    def _is_figure_row(self, source: str, label: str, pages: frozenset[int] | None = None) -> bool:
         if pages is None:
             pages = getattr(self, "_batch_row_pages", {}).get(source)
-        return figure_retention_applies(
-            source, label, getattr(self, "figure_rows", None), pages
-        )
+        return figure_retention_applies(source, label, getattr(self, "figure_rows", None), pages)
 
     def do_translate(self, text, rate_limit_params=None):
         if text is None:
@@ -3531,9 +3474,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
             combined_markers,
             layout_label="plain text",
         )
-        weights = [
-            max(1, len(plain_text(row["input"]))) for row in rows
-        ]
+        weights = [max(1, len(plain_text(row["input"]))) for row in rows]
         placeholder_counts = [
             Counter(_ENGINE_PLACEHOLDER_IDENTITY.findall(row["input"])) for row in rows
         ]
@@ -3630,15 +3571,11 @@ class BoundedOpenAITranslator(OpenAITranslator):
             # unproven slices alone is what interleaved Chinese
             # characters inside retained English entries.
             batch_proves_reference = bool(region_row_ids) or any(
-                self._is_document_bibliography_row(
-                    row["input"], layout_label(row)
-                )
+                self._is_document_bibliography_row(row["input"], layout_label(row))
                 for row in source_rows
             )
             batch_proves_body = any(
-                self.document_bibliography_rows.proves_body_row(
-                    bibliography_row_key(row["input"])
-                )
+                self.document_bibliography_rows.proves_body_row(bibliography_row_key(row["input"]))
                 for row in source_rows
             )
             if not batch_proves_reference and not batch_proves_body:
@@ -3658,9 +3595,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
                 # or a row requiring translation, and its headers
                 # are standalone Titlecase words, so it never reads
                 # this way.
-                fragment_keys = [
-                    bibliography_row_key(row["input"]) for row in source_rows
-                ]
+                fragment_keys = [bibliography_row_key(row["input"]) for row in source_rows]
 
                 def _is_line_slice(row, key) -> bool:
                     label = layout_label(row)
@@ -3671,25 +3606,26 @@ class BoundedOpenAITranslator(OpenAITranslator):
                         or len(key) >= 12
                         or classify_row(row["input"], label).should_translate
                         or not (
-                            len(key) < 3
-                            or self.document_bibliography_rows.occurs_in_region(key)
+                            len(key) < 3 or self.document_bibliography_rows.occurs_in_region(key)
                         )
                     ):
                         return False
                     plain = plain_text(row["input"])
-                    first_letter = next(
-                        (c for c in plain if c.isalpha()), ""
-                    )
+                    first_letter = next((c for c in plain if c.isalpha()), "")
                     return (
                         len(key) < 3
                         or first_letter.islower()
                         or (bool(plain) and not plain[0].isalnum())
                     )
 
-                batch_proves_reference = bool(source_rows) and all(
-                    _is_line_slice(row, key)
-                    for row, key in zip(source_rows, fragment_keys, strict=True)
-                ) and any(len(key) >= 3 for key in fragment_keys)
+                batch_proves_reference = (
+                    bool(source_rows)
+                    and all(
+                        _is_line_slice(row, key)
+                        for row, key in zip(source_rows, fragment_keys, strict=True)
+                    )
+                    and any(len(key) >= 3 for key in fragment_keys)
+                )
             reference_fragment_ids: set[int] = set()
             if batch_proves_reference and not batch_proves_body:
                 for row in source_rows:
@@ -3805,8 +3741,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
                     row["id"] in model_row_ids
                     and row["id"] not in representative_ids
                     and row["id"] not in inline_annotation_row_ids
-                    and layout_label(row)
-                    in {"plain text", "fallback_line", "abandon"}
+                    and layout_label(row) in {"plain text", "fallback_line", "abandon"}
                 )
 
             def _word_count(row) -> int:
@@ -3824,9 +3759,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
                 # slices the layout cut the paragraph into.
                 if not (
                     _group_slice(first)
-                    and classify_row(
-                        first["input"], layout_label(first)
-                    ).should_translate
+                    and classify_row(first["input"], layout_label(first)).should_translate
                     and _word_count(first) >= 4
                 ):
                     row_index += 1
@@ -3872,9 +3805,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
                 if not merged:
                     row_index += 1
             if continuation_groups:
-                paired_ids = {
-                    row["id"] for group in continuation_groups for row in group
-                }
+                paired_ids = {row["id"] for group in continuation_groups for row in group}
                 model_rows = [row for row in model_rows if row["id"] not in paired_ids]
 
             # A failing title context or row must not discard the
@@ -3927,9 +3858,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
                 for row in group:
                     translated = parts[row["id"]]
                     model_translations[row["id"]] = translated
-                    self._remember_row_translation(
-                        row["input"], layout_label(row), translated
-                    )
+                    self._remember_row_translation(row["input"], layout_label(row), translated)
             if model_rows:
                 user_prompt = (
                     user_prefix
@@ -4020,16 +3949,12 @@ class BoundedOpenAITranslator(OpenAITranslator):
                     # fallback then redoes this row, whose cross-label
                     # cache lookup fails the same gate and sends it.
                     try:
-                        restored_duplicate = self._restore_input_spaces(
-                            duplicate_row["input"]
-                        )
+                        restored_duplicate = self._restore_input_spaces(duplicate_row["input"])
                         validate_paragraph(
                             restored_duplicate,
                             model_translations[representative_id],
                             layout_label=layout_label(duplicate_row),
-                            minimum_han_source=terminal_formula_prose_source(
-                                restored_duplicate
-                            ),
+                            minimum_han_source=terminal_formula_prose_source(restored_duplicate),
                         )
                     except ServiceError as error:
                         if first_error is None:
@@ -4248,6 +4173,7 @@ class TextBoxLayoutModel:
         ]
         if len(inside) < 2:
             return None
+
         # Group source lines into visual rows by baseline: a step
         # number and its formula sit on separate extraction lines at
         # the same baseline, while adjacent rows' bounding boxes
@@ -4308,16 +4234,12 @@ class TextBoxLayoutModel:
                 top = (
                     y0
                     if position == 0
-                    else boundary(
-                        groups[position - 1][-1]["baseline"], group[0]["baseline"]
-                    )
+                    else boundary(groups[position - 1][-1]["baseline"], group[0]["baseline"])
                 )
                 bottom = (
                     y1
                     if position + 1 == len(groups)
-                    else boundary(
-                        group[-1]["baseline"], groups[position + 1][0]["baseline"]
-                    )
+                    else boundary(group[-1]["baseline"], groups[position + 1][0]["baseline"])
                 )
                 if bottom - top < 4.0:
                     return None
@@ -4347,10 +4269,7 @@ class TextBoxLayoutModel:
             len(item[4]) for row in main_rows for item in row["lines"] if len(item) > 6
         )
         math_rows = sum(
-            any(
-                unicodedata.category(char) == "Sm" or "Ͱ" <= char <= "Ͽ"
-                for char in row["text"]
-            )
+            any(unicodedata.category(char) == "Sm" or "Ͱ" <= char <= "Ͽ" for char in row["text"])
             for row in main_rows
         )
         justified = sum(row["right"] >= x0 + 0.92 * (x1 - x0) for row in main_rows)
@@ -4360,9 +4279,7 @@ class TextBoxLayoutModel:
             and italic_weight >= 0.6 * prose_weight
             and math_rows >= 2
             and justified * 2 >= len(main_rows)
-            and max(row["left"] for row in main_rows)
-            - min(row["left"] for row in main_rows)
-            <= 3.0
+            and max(row["left"] for row in main_rows) - min(row["left"] for row in main_rows) <= 3.0
         ):
             return bands_for([[row] for row in main_rows])
         # Rows above the first marker can still belong to that item:
@@ -4376,23 +4293,23 @@ class TextBoxLayoutModel:
         # ("The steps are as follows.") has words and sits clear of
         # the marker row, and still vetoes the split.
         leading_fragments = markers and all(
-            not re.search(r"[A-Za-z]{3,}", row["text"])
-            and row["bottom"] > rows[markers[0]]["top"]
+            not re.search(r"[A-Za-z]{3,}", row["text"]) and row["bottom"] > rows[markers[0]]["top"]
             for row in rows[: markers[0]]
         )
         if len(markers) >= 3 and leading_fragments:
             numbers = [rows[index]["marker"] for index in markers]
             lefts = [rows[index]["left"] for index in markers]
-            if all(
-                later == earlier + 1
-                for earlier, later in zip(numbers, numbers[1:], strict=False)
-            ) and max(lefts) - min(lefts) <= 3.0:
+            if (
+                all(
+                    later == earlier + 1
+                    for earlier, later in zip(numbers, numbers[1:], strict=False)
+                )
+                and max(lefts) - min(lefts) <= 3.0
+            ):
                 starts = [0, *markers[1:]]
                 groups = [
                     rows[
-                        index : markers[position + 1]
-                        if position + 1 < len(markers)
-                        else len(rows)
+                        index : markers[position + 1] if position + 1 < len(markers) else len(rows)
                     ]
                     for position, index in enumerate(starts)
                 ]
@@ -4411,11 +4328,7 @@ class TextBoxLayoutModel:
         # paragraphs have no recurring entry margin.
         if len(rows) >= 7:
             margin = min(row["left"] for row in rows)
-            entry_rows = [
-                index
-                for index, row in enumerate(rows)
-                if row["left"] <= margin + 2.0
-            ]
+            entry_rows = [index for index, row in enumerate(rows) if row["left"] <= margin + 2.0]
             continuation_rows = [
                 index
                 for index, row in enumerate(rows)
@@ -4435,8 +4348,7 @@ class TextBoxLayoutModel:
                 and len(entry_rows) + len(continuation_rows) >= 0.9 * len(rows)
                 and line_step > 0
                 and all(
-                    rows[index]["baseline"] - rows[index - 1]["baseline"]
-                    > 1.3 * line_step
+                    rows[index]["baseline"] - rows[index - 1]["baseline"] > 1.3 * line_step
                     for index in entry_rows[1:]
                 )
             ):
@@ -4452,17 +4364,9 @@ class TextBoxLayoutModel:
         if len(rows) < 4:
             return None
         joined = "\n".join(row["text"] for row in rows)
-        instructions = sum(
-            _is_pseudocode_instruction_line(row["text"]) for row in rows
-        )
-        ragged = sum(
-            row["right"] < x0 + 0.92 * (x1 - x0) for row in rows
-        )
-        if (
-            instructions < 2
-            or not _is_pseudocode_block(joined)
-            or ragged * 5 < len(rows) * 2
-        ):
+        instructions = sum(_is_pseudocode_instruction_line(row["text"]) for row in rows)
+        ragged = sum(row["right"] < x0 + 0.92 * (x1 - x0) for row in rows)
+        if instructions < 2 or not _is_pseudocode_block(joined) or ragged * 5 < len(rows) * 2:
             return None
         return bands_for([[row] for row in rows])
 
@@ -4546,17 +4450,9 @@ class TextBoxLayoutModel:
                 continue
             if min(y1, wy1) - max(y0, wy0) < 0.5 * word_height:
                 continue
-            if (
-                wx0 < x0 < wx1
-                and wx1 - x0 >= word_width / 3
-                and x0 - wx0 <= cls._WIDEN_POINTS
-            ):
+            if wx0 < x0 < wx1 and wx1 - x0 >= word_width / 3 and x0 - wx0 <= cls._WIDEN_POINTS:
                 left = min(left, wx0 - 0.5)
-            if (
-                wx0 < x1 < wx1
-                and x1 - wx0 >= word_width / 3
-                and wx1 - x1 <= cls._WIDEN_POINTS
-            ):
+            if wx0 < x1 < wx1 and x1 - wx0 >= word_width / 3 and wx1 - x1 <= cls._WIDEN_POINTS:
                 right = max(right, wx1 + 0.5)
         for neighbour in neighbour_bounds:
             nx0, ny0, nx1, ny1 = (float(value) for value in neighbour)
@@ -4594,16 +4490,14 @@ class TextBoxLayoutModel:
 
         entries: list of (bounds, confidence). Returns kept indices.
         """
+
         def area(bounds):
             return max(0.0, bounds[2] - bounds[0]) * max(0.0, bounds[3] - bounds[1])
 
         def centre_inside(word, bounds):
             centre_x = (float(word[0]) + float(word[2])) / 2
             centre_y = (float(word[1]) + float(word[3])) / 2
-            return (
-                bounds[0] <= centre_x <= bounds[2]
-                and bounds[1] <= centre_y <= bounds[3]
-            )
+            return bounds[0] <= centre_x <= bounds[2] and bounds[1] <= centre_y <= bounds[3]
 
         kept = list(range(len(entries)))
         # Near-duplicates first: mutual containment would otherwise
@@ -4617,11 +4511,7 @@ class TextBoxLayoutModel:
                 overlap = cls._overlap_area(entries[index][0], entries[other][0])
                 union = area(entries[index][0]) + area(entries[other][0]) - overlap
                 if union and overlap / union >= 0.85:
-                    drop = (
-                        other
-                        if entries[index][1] >= entries[other][1]
-                        else index
-                    )
+                    drop = other if entries[index][1] >= entries[other][1] else index
                     kept.remove(drop)
                     if drop == index:
                         break
@@ -4661,8 +4551,7 @@ class TextBoxLayoutModel:
             else:
                 coverage = min(
                     1.0,
-                    sum(area(entries[child][0]) for child in children)
-                    / max(area(bounds), 1.0),
+                    sum(area(entries[child][0]) for child in children) / max(area(bounds), 1.0),
                 )
             if coverage >= 0.9:
                 kept.remove(index)
@@ -4699,6 +4588,7 @@ class TextBoxLayoutModel:
         sit far apart vertically, and side-by-side captions fail
         the horizontal-overlap test.
         """
+
         def box_text(box):
             x0, y0, x1, y1 = (float(value) for value in box.xyxy[:4])
             parts = [
@@ -4830,8 +4720,7 @@ class TextBoxLayoutModel:
             # gutter midpoint.
             if source_words:
                 detector_bounds = [
-                    tuple(float(value) for value in box.xyxy[:4])
-                    for box in result.boxes
+                    tuple(float(value) for value in box.xyxy[:4]) for box in result.boxes
                 ]
                 for index, box in enumerate(result.boxes):
                     if int(box.cls) not in text_label_ids:
@@ -4839,8 +4728,7 @@ class TextBoxLayoutModel:
                     neighbours = [
                         bounds
                         for position, bounds in enumerate(detector_bounds)
-                        if position != index
-                        and int(result.boxes[position].cls) in text_label_ids
+                        if position != index and int(result.boxes[position].cls) in text_label_ids
                     ]
                     left, right = self._snap_edges(
                         detector_bounds[index], source_words, neighbours, page_width
@@ -4869,8 +4757,7 @@ class TextBoxLayoutModel:
                     result.boxes = [
                         box
                         for position, box in enumerate(result.boxes)
-                        if position not in plain_positions
-                        or position in keep_positions
+                        if position not in plain_positions or position in keep_positions
                     ]
             text_box_source_regions: dict[int, set[tuple[str, tuple[float, ...]]]] = {}
             if source_page is not None and formula_label_ids and text_label_ids:
@@ -5082,9 +4969,7 @@ class TextBoxLayoutModel:
             # detector that emits them) rejoin into one caption
             # block before paragraph building and figure
             # attribution read the boxes (see _merge_caption_boxes).
-            result.boxes = self._merge_caption_boxes(
-                result.boxes, result.names, source_blocks
-            )
+            result.boxes = self._merge_caption_boxes(result.boxes, result.names, source_blocks)
             # Line-structured rows (enumerated steps, algorithm
             # bodies, italic statement blocks) merged into one
             # plain-text box lose their line structure: reflowed
@@ -5110,8 +4995,7 @@ class TextBoxLayoutModel:
                     for block in source_blocks
                     for line in str(block[4]).splitlines()
                     if any(
-                        unicodedata.category(char) == "Sm" or "Ͱ" <= char <= "Ͽ"
-                        for char in line
+                        unicodedata.category(char) == "Sm" or "Ͱ" <= char <= "Ͽ" for char in line
                     )
                 )
                 # A tall plain-text box may be a hanging-indent entry
@@ -5213,8 +5097,7 @@ class TextBoxLayoutModel:
                     text_bounds = [
                         tuple(float(value) for value in box.xyxy[:4])
                         for box in result.boxes
-                        if result.names.get(int(box.cls), "")
-                        in {"plain text", "title", "table"}
+                        if result.names.get(int(box.cls), "") in {"plain text", "title", "table"}
                         or result.names.get(int(box.cls), "").endswith("_caption")
                     ]
 
@@ -5232,9 +5115,7 @@ class TextBoxLayoutModel:
                         if block.get("type") != 0:
                             continue
                         for line in block["lines"]:
-                            text = "".join(
-                                span["text"] for span in line["spans"]
-                            ).strip()
+                            text = "".join(span["text"] for span in line["spans"]).strip()
                             if not text:
                                 continue
                             # Same line inventory the worker seeded
@@ -5244,14 +5125,8 @@ class TextBoxLayoutModel:
                             page_line_keys.append(bibliography_row_key(text))
                             bbox = line["bbox"]
                             if (
-                                any(
-                                    centre_inside(bbox, bounds)
-                                    for bounds in figure_bounds
-                                )
-                                and not any(
-                                    centre_inside(bbox, bounds)
-                                    for bounds in text_bounds
-                                )
+                                any(centre_inside(bbox, bounds) for bounds in figure_bounds)
+                                and not any(centre_inside(bbox, bounds) for bounds in text_bounds)
                                 and not is_panel_caption_row(text)
                             ):
                                 figure_lines.append(text)

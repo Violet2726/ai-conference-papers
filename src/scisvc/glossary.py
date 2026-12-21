@@ -167,11 +167,7 @@ def _supported_glossary_terms(
         # its own term. Composite forms ("ZS CLIP -> 零样本CLIP")
         # are compositional renderings, not expansions, and stay
         # for the model review to judge.
-        if (
-            re.fullmatch(r"[A-Z]{2,}", src)
-            and _HAN.search(tgt)
-            and src not in tgt
-        ):
+        if re.fullmatch(r"[A-Z]{2,}", src) and _HAN.search(tgt) and src not in tgt:
             continue
         if (
             not key
@@ -344,8 +340,7 @@ def _mine_term_candidates(
     candidates = {
         key: count
         for key, count in counts.items()
-        if count >= _CANDIDATE_MIN_OCCURRENCES
-        and len(spread[key]) >= _CANDIDATE_MIN_PARAGRAPHS
+        if count >= _CANDIDATE_MIN_OCCURRENCES and len(spread[key]) >= _CANDIDATE_MIN_PARAGRAPHS
     }
     subsumed: set[str] = set()
     for key, count in candidates.items():
@@ -427,9 +422,7 @@ def _term_contexts(source: str, term: str, *, limit: int = 2) -> list[str]:
     is a bounded window around the occurrence, plain text only.
     """
     plain = _plain_row_text(source)
-    occurrences = list(
-        re.finditer(rf"(?<!\w){re.escape(term)}(?!\w)", plain, re.IGNORECASE)
-    )
+    occurrences = list(re.finditer(rf"(?<!\w){re.escape(term)}(?!\w)", plain, re.IGNORECASE))
     if not occurrences:
         return []
     chosen = [occurrences[0]]

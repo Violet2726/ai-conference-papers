@@ -728,25 +728,17 @@ def test_multi_affiliation_footnote_with_markers_has_retention_evidence():
         == "marked_name"
     )
     # The same placeholder shape inside prose stays accountable.
-    assert (
-        _retention_evidence("Therefore, H{v1}H{v2}with probability one.", "plain text")
-        is None
-    )
+    assert _retention_evidence("Therefore, H{v1}H{v2}with probability one.", "plain text") is None
     # The coverage gate judges the flattened pdf_unicode form, where
     # the accent is a combining mark ("Z \u0308urich") and no marker
     # remains; it must reach the same retention verdict as routing,
     # as must the fallback line cut before the accented fragment.
     assert (
-        _retention_evidence(
-            "Shehzaad Dhuliawala Meta AI & ETH Z \u0308urich", "plain text"
-        )
+        _retention_evidence("Shehzaad Dhuliawala Meta AI & ETH Z \u0308urich", "plain text")
         == "affiliation"
     )
     assert (
-        _retention_evidence(
-            "Shehzaad Dhuliawala Meta AI & ETH Z", "fallback_line"
-        )
-        == "affiliation"
+        _retention_evidence("Shehzaad Dhuliawala Meta AI & ETH Z", "fallback_line") == "affiliation"
     )
 
 
@@ -953,9 +945,7 @@ def test_abandon_figure_legend_is_not_required_prose():
         assert row.evidence == "layout_abandon"
         assert not row.should_translate
     # The same text as body prose stays required.
-    assert classify_row(
-        "DPO (Ours) Unlikelihood PPO (Our impl.)", "plain text"
-    ).should_translate
+    assert classify_row("DPO (Ours) Unlikelihood PPO (Our impl.)", "plain text").should_translate
     # A footnote URL fragment split across lines is lowercase-shaped,
     # so the lowercase-prose screen used to return no evidence before
     # the abandon verdict was reached; the model's empty result then
@@ -963,9 +953,7 @@ def test_abandon_figure_legend_is_not_required_prose():
     fragment = classify_row("gingface.co/CarperAI/openai_summarize_tld", "abandon")
     assert fragment.evidence == "layout_abandon"
     assert not fragment.should_translate
-    assert classify_row(
-        "gingface.co/CarperAI/openai_summarize_tld", "plain text"
-    ).should_translate
+    assert classify_row("gingface.co/CarperAI/openai_summarize_tld", "plain text").should_translate
 
 
 def test_bibliography_region_is_document_structure_not_row_shape():
@@ -1146,10 +1134,7 @@ def test_bibliography_provenance_proves_row_across_protected_spans():
     # half-translated. A marker-free segment long enough to be
     # unique still proves the row; the same segment quoted in
     # the body vetoes it.
-    region = (
-        "khexiangyuzhangsrenandjsundeepresiduallearningforimage"
-        "recognitionincvpr2016"
-    )
+    region = "khexiangyuzhangsrenandjsundeepresiduallearningforimagerecognitionincvpr2016"
     row = (
         "K. He, Xiangyu Zhang, S. Ren, and J. Sun. Deep residual "
         "learning for image recognition. In⟪SVC0123456789abcdef-0000⟫, "
@@ -1160,10 +1145,7 @@ def test_bibliography_provenance_proves_row_across_protected_spans():
     quoting_body = BibliographyProvenance(
         frozenset(),
         region,
-        (
-            "quotedkhexiangyuzhangsrenandjsundeepresiduallearning"
-            "forimagerecognitioninbody",
-        ),
+        ("quotedkhexiangyuzhangsrenandjsundeepresiduallearningforimagerecognitioninbody",),
     )
     assert not quoting_body.proves_reference_row(row)
 
@@ -1188,9 +1170,7 @@ def test_bibliography_provenance_proves_cross_page_merged_entries():
         "models for text generation. arXiv preprint "
         "arXiv:2004.11714, 2020."
     )
-    region = (
-        bibliography_row_key(first) + "9" + bibliography_row_key(second)
-    )
+    region = bibliography_row_key(first) + "9" + bibliography_row_key(second)
     provenance = BibliographyProvenance(frozenset(), region, ("bodytext",))
     assert provenance.proves_reference_row(first + " " + second)
     # A single entry split across the boundary, short tail on
@@ -1266,12 +1246,8 @@ def test_bibliography_seam_proof_rejects_prose_and_partial_coverage():
     assert not provenance.proves_reference_row(first + " " + third)
     # Marker-hidden spans do not rescue a prose continuation:
     # every long visible segment must prove.
-    assert not provenance.proves_reference_row(
-        first + " ⟪SVC0123456789abcdef-0000⟫ " + prose
-    )
-    quoting = BibliographyProvenance(
-        frozenset(), region, (bibliography_row_key(first),)
-    )
+    assert not provenance.proves_reference_row(first + " ⟪SVC0123456789abcdef-0000⟫ " + prose)
+    quoting = BibliographyProvenance(frozenset(), region, (bibliography_row_key(first),))
     assert not quoting.proves_reference_row(first + " " + second)
 
 
@@ -1973,9 +1949,7 @@ def test_figure_provenance_proves_only_figure_only_occurrences():
     assert provenance.proves_figure_row("Adam{v1}dropout")
     assert provenance.proves_figure_row("iterations over entire dataset")
     assert not provenance.proves_figure_row("Adam")
-    assert not provenance.proves_figure_row(
-        "We evaluate the optimizer on the full training set."
-    )
+    assert not provenance.proves_figure_row("We evaluate the optimizer on the full training set.")
     assert provenance.registered_rows == 3
     assert provenance.retained_lines_by_page() == {
         5: ["Adam+dropout", "iterations over entire dataset", "Adam"]
@@ -1990,21 +1964,15 @@ def test_figure_provenance_span_proof_across_protected_segments():
         "MNIST Multilayer Neural Network + dropout",
         "The network is trained on the full dataset for evaluation.",
     ]
-    provenance = _figure_provenance(
-        document, {6: ["MNIST Multilayer Neural Network + dropout"]}
-    )
+    provenance = _figure_provenance(document, {6: ["MNIST Multilayer Neural Network + dropout"]})
 
-    assert provenance.proves_figure_row(
-        "{v1} Multilayer Neural Network {v2}dropout"
-    )
+    assert provenance.proves_figure_row("{v1} Multilayer Neural Network {v2}dropout")
     # A segment that also occurs in body text vetoes the proof.
     quoting = _figure_provenance(
         document + ["Multilayer Neural Network dropout results follow."],
         {6: ["MNIST Multilayer Neural Network + dropout"]},
     )
-    assert not quoting.proves_figure_row(
-        "{v1} Multilayer Neural Network {v2}dropout"
-    )
+    assert not quoting.proves_figure_row("{v1} Multilayer Neural Network {v2}dropout")
 
 
 def test_figure_provenance_proves_merged_figure_lines():
@@ -2019,19 +1987,13 @@ def test_figure_provenance_proves_merged_figure_lines():
         "validation loss curve",
         "We evaluate the optimizer on the full training set.",
     ]
-    provenance = _figure_provenance(
-        document, {5: ["training loss curve", "validation loss curve"]}
-    )
-    assert provenance.proves_figure_row(
-        "training loss curve validation loss curve"
-    )
+    provenance = _figure_provenance(document, {5: ["training loss curve", "validation loss curve"]})
+    assert provenance.proves_figure_row("training loss curve validation loss curve")
     quoting = _figure_provenance(
         document + ["training loss curve validation loss curve"],
         {5: ["training loss curve", "validation loss curve"]},
     )
-    assert not quoting.proves_figure_row(
-        "training loss curve validation loss curve"
-    )
+    assert not quoting.proves_figure_row("training loss curve validation loss curve")
 
 
 def test_figure_retention_sentence_bound_and_caption_label():
@@ -2049,9 +2011,7 @@ def test_figure_retention_sentence_bound_and_caption_label():
     assert not figure_retention_applies("training cost", "title", provenance)
     # Nothing registered yet (layout has not reached the page):
     # no proof, the row fails open to translation.
-    assert not figure_retention_applies(
-        "training cost", "fallback_line", FigureTextProvenance()
-    )
+    assert not figure_retention_applies("training cost", "fallback_line", FigureTextProvenance())
 
 
 def test_panel_caption_headings_translate_like_the_caption():
@@ -2079,8 +2039,7 @@ def test_panel_caption_headings_translate_like_the_caption():
 def _paged_figure_provenance(page_lines, figure_pages):
     provenance = FigureTextProvenance(
         document_page_line_keys=[
-            [bibliography_row_key(line) for line in lines]
-            for lines in page_lines
+            [bibliography_row_key(line) for line in lines] for lines in page_lines
         ]
     )
     for page, lines in figure_pages.items():
@@ -2106,9 +2065,7 @@ def test_figure_proof_is_page_scoped_when_page_known():
     )
 
     assert provenance.proves_figure_row("HatefulMemes", 1)
-    assert figure_retention_applies(
-        "HatefulMemes", "fallback_line", provenance, 1
-    )
+    assert figure_retention_applies("HatefulMemes", "fallback_line", provenance, 1)
     assert not provenance.proves_figure_row("HatefulMemes")
     assert not provenance.proves_figure_row("HatefulMemes", 0)
     assert not provenance.proves_figure_row("HatefulMemes", 99)
@@ -2143,9 +2100,7 @@ def test_figure_segment_and_merged_rows_prove_against_registry():
 
     assert provenance.proves_figure_row("Source Rec.", 0)
     assert provenance.proves_figure_row("Rec. Source 1000 steps", 0)
-    assert not figure_retention_applies(
-        "Source Rec.", "figure_caption", provenance, 0
-    )
+    assert not figure_retention_applies("Source Rec.", "figure_caption", provenance, 0)
 
     quoting = _paged_figure_provenance(
         [["Source Rec.", *registered]],
@@ -2190,9 +2145,7 @@ def test_candidate_pages_must_all_prove():
         {0: ["HatefulMemes", "CIFAR10"], 1: ["HatefulMemes", "CIFAR10"]},
     )
 
-    assert figure_retention_applies(
-        "HatefulMemes", "fallback_line", provenance, frozenset({0, 1})
-    )
+    assert figure_retention_applies("HatefulMemes", "fallback_line", provenance, frozenset({0, 1}))
     assert not figure_retention_applies(
         "HatefulMemes", "fallback_line", provenance, frozenset({0, 1, 2})
     )
@@ -2210,9 +2163,7 @@ def test_register_page_replaces_instead_of_double_counting():
 
     assert provenance.registered_rows == 2
     assert provenance.proves_figure_row("HatefulMemes", 0)
-    assert provenance.retained_lines_by_page() == {
-        0: ["HatefulMemes", "CIFAR10"]
-    }
+    assert provenance.retained_lines_by_page() == {0: ["HatefulMemes", "CIFAR10"]}
 
 
 def test_layout_registration_resolves_absolute_page_by_content():
@@ -2249,9 +2200,12 @@ def test_layout_registration_resolves_absolute_page_by_content():
 
     # A page whose inventory matches nothing seeded registers
     # nothing rather than overwriting a page it is not.
-    assert provenance.register_layout_page(
-        0, [bibliography_row_key("unrelated page content here")], ["Encoder"]
-    ) == ()
+    assert (
+        provenance.register_layout_page(
+            0, [bibliography_row_key("unrelated page content here")], ["Encoder"]
+        )
+        == ()
+    )
     assert not provenance.proves_figure_row("Encoder", 0)
 
 

@@ -143,9 +143,7 @@ def test_tracking_gate_exempts_plain_row_literal_template(tmp_path):
                 }
             ],
         }
-        (work_dir / "translate_tracking.json").write_text(
-            json.dumps(record), encoding="utf-8"
-        )
+        (work_dir / "translate_tracking.json").write_text(json.dumps(record), encoding="utf-8")
         metrics, flags, error = inspect_translation_tracking(
             work_dir, required=True, expected_pages=1
         )
@@ -174,8 +172,7 @@ def test_final_pdf_check_retains_formula_brace_annotation_for_review():
     # necessarily keeps it in English. It must not fail the whole
     # translation; it is reported for human review instead.
     annotation = (
-        "σ(ˆrθ(x, yl) −ˆrθ(x, yw))\n|\n{z\n}\n"
-        "higher weight when reward estimate is wrong\n"
+        "σ(ˆrθ(x, yl) −ˆrθ(x, yw))\n|\n{z\n}\nhigher weight when reward estimate is wrong\n"
     )
     assert _unchanged_english_run([annotation], [annotation]) == (0, "", -1, -1)
     assert _has_retained_english_annotation([annotation], [annotation])
@@ -203,8 +200,7 @@ def test_final_pdf_check_retains_wrapped_code_listing_block():
     # line carries retention evidence, so the block is code retained
     # by policy, not untranslated prose.
     listing = (
-        "pi_logratios\n= pi_yw_logps - pi_yl_logps\n"
-        "ref_logratios = ref_yw_logps - ref_yl_logps\n"
+        "pi_logratios\n= pi_yw_logps - pi_yl_logps\nref_logratios = ref_yw_logps - ref_yl_logps\n"
     )
     assert _unchanged_english_run([listing], [listing]) == (0, "", -1, -1)
 
@@ -1621,9 +1617,7 @@ def test_cross_page_reference_entry_inherits_the_bibliography_region(tmp_path):
             page_one.append({"pdf_unicode": "References", "output": "参考文献"})
         page_one.append({"pdf_unicode": part_one, "output": part_one})
         return {
-            "cross_page": [
-                {"paragraph": [{"pdf_unicode": entry, "output": entry}]}
-            ],
+            "cross_page": [{"paragraph": [{"pdf_unicode": entry, "output": entry}]}],
             "page": [
                 {"paragraph": page_one},
                 {"paragraph": [{"pdf_unicode": part_two, "output": part_two}]},
@@ -1646,9 +1640,7 @@ def test_cross_page_reference_entry_inherits_the_bibliography_region(tmp_path):
     # first of page 10); the cross-page copy carries no
     # furniture, so region inheritance tolerates that one seam.
     seam_record = {
-        "cross_page": [
-            {"paragraph": [{"pdf_unicode": entry, "output": entry}]}
-        ],
+        "cross_page": [{"paragraph": [{"pdf_unicode": entry, "output": entry}]}],
         "page": [
             {
                 "paragraph": [
@@ -1663,9 +1655,7 @@ def test_cross_page_reference_entry_inherits_the_bibliography_region(tmp_path):
     }
     work_dir = tmp_path / "cross-page-reference-seam"
     work_dir.mkdir()
-    (work_dir / "translate_tracking.json").write_text(
-        json.dumps(seam_record), encoding="utf-8"
-    )
+    (work_dir / "translate_tracking.json").write_text(json.dumps(seam_record), encoding="utf-8")
     _metrics, _flags, error = inspect_translation_tracking(
         work_dir, required=True, expected_pages=2
     )
@@ -1677,8 +1667,7 @@ def test_cross_page_reference_entry_inherits_the_bibliography_region(tmp_path):
     # appearing as body prose outside the region does not.
     authors = "Y. Bai, A. Jones, K. Ndousse, A. Askell, A. Chen, and N. DasSarma."
     fragment = (
-        "Training a helpful and harmless assistant with reinforcement "
-        "learning from human feedback"
+        "Training a helpful and harmless assistant with reinforcement learning from human feedback"
     )
     whole_entry = f"{authors} {fragment}, 2022."
 
@@ -1689,9 +1678,7 @@ def test_cross_page_reference_entry_inherits_the_bibliography_region(tmp_path):
         page_one.append({"pdf_unicode": "References", "output": "参考文献"})
         page_one.append({"pdf_unicode": whole_entry, "output": whole_entry})
         return {
-            "cross_page": [
-                {"paragraph": [{"pdf_unicode": fragment, "output": fragment}]}
-            ],
+            "cross_page": [{"paragraph": [{"pdf_unicode": fragment, "output": fragment}]}],
             "page": [{"paragraph": page_one}],
         }
 
@@ -1726,9 +1713,7 @@ def test_cross_page_reference_entry_inherits_the_bibliography_region(tmp_path):
 
     def provenance_record(outside):
         return {
-            "cross_page": [
-                {"paragraph": [{"pdf_unicode": long_entry, "output": long_entry}]}
-            ],
+            "cross_page": [{"paragraph": [{"pdf_unicode": long_entry, "output": long_entry}]}],
             "page": [
                 {
                     "paragraph": [
@@ -1747,9 +1732,7 @@ def test_cross_page_reference_entry_inherits_the_bibliography_region(tmp_path):
         record, provenance = provenance_record(outside)
         work_dir = tmp_path / f"cross-page-provenance-{outside}"
         work_dir.mkdir()
-        (work_dir / "translate_tracking.json").write_text(
-            json.dumps(record), encoding="utf-8"
-        )
+        (work_dir / "translate_tracking.json").write_text(json.dumps(record), encoding="utf-8")
         _metrics, _flags, error = inspect_translation_tracking(
             work_dir,
             required=True,
@@ -2196,9 +2179,7 @@ def test_figure_region_rows_pass_coverage_and_are_counted(tmp_path):
 
     work_dir = tmp_path / "figure-region"
     work_dir.mkdir()
-    (work_dir / "translate_tracking.json").write_text(
-        json.dumps(record), encoding="utf-8"
-    )
+    (work_dir / "translate_tracking.json").write_text(json.dumps(record), encoding="utf-8")
     retained_texts = {}
     metrics, _flags, error = inspect_translation_tracking(
         work_dir,
@@ -2264,9 +2245,7 @@ def test_figure_region_gate_is_page_scoped(tmp_path):
 
     work_dir = tmp_path / "figure-region-page"
     work_dir.mkdir()
-    (work_dir / "translate_tracking.json").write_text(
-        json.dumps(record), encoding="utf-8"
-    )
+    (work_dir / "translate_tracking.json").write_text(json.dumps(record), encoding="utf-8")
     metrics, _flags, error = inspect_translation_tracking(
         work_dir,
         required=True,
@@ -2334,21 +2313,21 @@ def test_identifier_fidelity_flags_deformed_arxiv_and_doi():
         "https://example.org/paper/42"
     ]
     assert identifier_fidelity_records(source, {"monolingual": intact}) == []
-    assert identifier_fidelity_records(source, {"bilingual": damaged})[0][
-        "pdf_output"
-    ] == "bilingual"
+    assert (
+        identifier_fidelity_records(source, {"bilingual": damaged})[0]["pdf_output"] == "bilingual"
+    )
 
     # A diacritic inside an identifier extracts detached on either
     # surface ("xyzä123" -> "xyz¨ a123"); that is the same identifier,
     # while its outright absence still flags.
     accented = ["doi:10.1000/xyzä123"]
+    assert identifier_fidelity_records(accented, {"monolingual": ["doi:10.1000/xyz¨ a123"]}) == []
     assert (
-        identifier_fidelity_records(accented, {"monolingual": ["doi:10.1000/xyz¨ a123"]})
-        == []
+        identifier_fidelity_records(accented, {"monolingual": ["参考文献"]})[0][
+            "missing_identifier_count"
+        ]
+        == 1
     )
-    assert identifier_fidelity_records(accented, {"monolingual": ["参考文献"]})[0][
-        "missing_identifier_count"
-    ] == 1
 
 
 def test_identifier_fidelity_ignores_ordinary_numbers_and_counts_repeats():
@@ -2361,9 +2340,7 @@ def test_identifier_fidelity_ignores_ordinary_numbers_and_counts_repeats():
     # The same identifier twice on the source page and once in the
     # output is one missing occurrence, not a pass.
     repeated = ["arXiv:1207.0580 and again arXiv:1207.0580"]
-    records = identifier_fidelity_records(
-        repeated, {"monolingual": ["arXiv:1207.0580 仅一次"]}
-    )
+    records = identifier_fidelity_records(repeated, {"monolingual": ["arXiv:1207.0580 仅一次"]})
     assert records[0]["source_identifier_count"] == 2
     assert records[0]["missing_identifier_count"] == 1
 
@@ -2494,7 +2471,7 @@ _CLIP_HEAD_SOURCE = (
     "LM RN50 This is a multimodal model that uses an au- toregressive "
     "loss instead of a contrastive loss, whileusing"
 )
-_CLIP_HEAD_INPUT = f"<style id='1'>LM RN50 </style>{_CLIP_HEAD_SOURCE[len('LM RN50 '):]}"
+_CLIP_HEAD_INPUT = f"<style id='1'>LM RN50 </style>{_CLIP_HEAD_SOURCE[len('LM RN50 ') :]}"
 _CLIP_HEAD_OUTPUT = "<style id='1'>LM\u00a0RN50 </style>这是一个多模态模型，采用自"
 _CLIP_TAIL_SOURCE = (
     "the ResNet-50 architecture as in the smallest contrastive model. "
@@ -2557,9 +2534,7 @@ def _clip_unit_record(head_output, tail_output, *, include_tail=True):
 def _inspect_record(tmp_path, name, record):
     work_dir = tmp_path / name
     work_dir.mkdir()
-    (work_dir / "translate_tracking.json").write_text(
-        json.dumps(record), encoding="utf-8"
-    )
+    (work_dir / "translate_tracking.json").write_text(json.dumps(record), encoding="utf-8")
     return inspect_translation_tracking(work_dir, required=True, expected_pages=1)
 
 
@@ -2665,9 +2640,9 @@ def _group22_record(tail_output):
             {
                 "paragraph": [
                     {
-                        "pdf_unicode": _GROUP22_HEAD_INPUT.replace(
-                            "<style id='1'>", ""
-                        ).replace("</style>", ""),
+                        "pdf_unicode": _GROUP22_HEAD_INPUT.replace("<style id='1'>", "").replace(
+                            "</style>", ""
+                        ),
                         "input": _GROUP22_HEAD_INPUT,
                         "output": _GROUP22_HEAD_OUTPUT,
                         "placeholders": [{"type": "rich_text", "id": 1}],
@@ -2782,9 +2757,7 @@ def test_tracking_validation_reads_restored_source_serialization(tmp_path):
     }
     work_dir = tmp_path / "glued-identifier-tracking"
     work_dir.mkdir()
-    (work_dir / "translate_tracking.json").write_text(
-        json.dumps(record), encoding="utf-8"
-    )
+    (work_dir / "translate_tracking.json").write_text(json.dumps(record), encoding="utf-8")
     vocabulary = DocumentVocabulary.from_document_text(
         "trained on the ImageNet-1k and ImageNet-21k datasets; "
         "the model weights are not publicly available"
@@ -2805,9 +2778,7 @@ def _style_leak_record():
             {
                 "paragraph": [
                     {
-                        "pdf_unicode": (
-                            "The model improves accuracy on the benchmark in 2011."
-                        ),
+                        "pdf_unicode": ("The model improves accuracy on the benchmark in 2011."),
                         "input": "The model improves accuracy on the benchmark in 2011.",
                         "output": "该模型在 2011 年提高了基准上的准确率。",
                         "placeholders": [],
@@ -2910,9 +2881,7 @@ def test_retained_reference_glued_identifier_same_serialization_gate(tmp_path):
         ),
         (
             "dropped-identifier",
-            engine_input.replace(
-                "<style id='2'>arXivpreprintarXiv:1904.10509</style>,", ""
-            ),
+            engine_input.replace("<style id='2'>arXivpreprintarXiv:1904.10509</style>,", ""),
             "TRANSLATION_COVERAGE_FAILED",
         ),
         (
@@ -2931,31 +2900,33 @@ def test_retained_reference_glued_identifier_same_serialization_gate(tmp_path):
             "input": engine_input,
             "output": output,
             "placeholders": [
-                {"type": "formula", "id": 1, "placeholder": "{v1}",
-                 "formula_chars": "[7]"},
+                {"type": "formula", "id": 1, "placeholder": "{v1}", "formula_chars": "[7]"},
                 {"type": "rich_text", "id": 2},
             ],
             "llm_translate_trackers": [],
         }
         record = {
             "cross_page": [
-                {"paragraph": [dict(paragraph, multi_paragraph_id=9,
-                                    multi_paragraph_index=0)]}
+                {"paragraph": [dict(paragraph, multi_paragraph_id=9, multi_paragraph_index=0)]}
             ],
             "page": [
-                {"paragraph": [
-                    {"pdf_unicode": "References", "input": "References",
-                     "output": "参考文献", "placeholders": [],
-                     "llm_translate_trackers": []},
-                    paragraph,
-                ]}
+                {
+                    "paragraph": [
+                        {
+                            "pdf_unicode": "References",
+                            "input": "References",
+                            "output": "参考文献",
+                            "placeholders": [],
+                            "llm_translate_trackers": [],
+                        },
+                        paragraph,
+                    ]
+                }
             ],
         }
         work_dir = tmp_path / name
         work_dir.mkdir()
-        (work_dir / "translate_tracking.json").write_text(
-            json.dumps(record), encoding="utf-8"
-        )
+        (work_dir / "translate_tracking.json").write_text(json.dumps(record), encoding="utf-8")
         _metrics, _flags, error = inspect_translation_tracking(
             work_dir,
             required=True,

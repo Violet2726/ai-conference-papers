@@ -1971,8 +1971,7 @@ def test_deployment_defaults_agree_with_code_defaults():
 
     assert env_value("CORS_ORIGINS") == settings.cors_origins
     assert (
-        "https://ai-conference-papers-web-git-d-8dd966-"
-        "violets-projects-1e3f4f5c.vercel.app"
+        "https://ai-conference-papers-web-git-d-8dd966-violets-projects-1e3f4f5c.vercel.app"
     ) in settings.cors_origin_list
     assert int(env_value("MAX_WORKER_MEMORY_BYTES")) == settings.max_worker_memory_bytes
     assert int(env_value("MAX_ACTIVE_JOBS")) == settings.max_active_jobs

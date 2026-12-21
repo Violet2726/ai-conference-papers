@@ -158,11 +158,9 @@ _TEMPLATE_SLOT = re.compile(
     r"|\{(?![vf]\d+\})[A-Za-z_][\w ]{0,40}\}",
     re.IGNORECASE,
 )
-_RICH_TAG_PARTS = re.compile(
-    r"<(/?)([a-z]+)\d*(?:\s+id\s*=\s*['\"](\d+)['\"])?\s*>", re.IGNORECASE
-)
-_QUOTE_OPENERS = frozenset("“‘\"")
-_QUOTE_CLOSERS = frozenset("”’\"")
+_RICH_TAG_PARTS = re.compile(r"<(/?)([a-z]+)\d*(?:\s+id\s*=\s*['\"](\d+)['\"])?\s*>", re.IGNORECASE)
+_QUOTE_OPENERS = frozenset('“‘"')
+_QUOTE_CLOSERS = frozenset('”’"')
 _MAX_LITERAL_CHARS = 480
 _MAX_TYPESET_LITERAL_CHARS = 200
 
@@ -240,7 +238,7 @@ def _is_literal_quote(
     # judged on its own when the scan reaches it. An apostrophe
     # between letters is content, not a quote.
     for position, char in enumerate(content):
-        if char in "“‘\"”":
+        if char in '“‘"”':
             return False
         if char == "’" and not (
             0 < position < len(content) - 1
@@ -342,9 +340,7 @@ def _protected_spans(text: str) -> list[tuple[int, int]]:
     # quoted content (style tags and engine placeholders inside it
     # merge in below), while the quote marks stay prose punctuation
     # the model may render as Chinese quotes around the marker.
-    spans = _literal_quoted_spans(
-        visible_text, visible_offsets, visible_runs, existing_markers
-    )
+    spans = _literal_quoted_spans(visible_text, visible_offsets, visible_runs, existing_markers)
     spans += [
         match.span()
         for pattern in (

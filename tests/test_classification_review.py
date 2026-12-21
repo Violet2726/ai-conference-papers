@@ -329,9 +329,7 @@ def test_reference_line_fragments_retained_by_provenance_and_batch(monkeypatch):
             {"id": index, "output": row} for index, row in enumerate(fragments)
         ]
         voted = ["ng an", "rev", "ng w"]
-        assert batch(voted) == [
-            {"id": index, "output": row} for index, row in enumerate(voted)
-        ]
+        assert batch(voted) == [{"id": index, "output": row} for index, row in enumerate(voted)]
         # A short plain-labelled slice of the same line ("Ni L")
         # is retained by the same batch proof.
         mixed = json.loads(
@@ -359,9 +357,7 @@ def test_reference_line_fragments_retained_by_provenance_and_batch(monkeypatch):
         assert batch(["ng an", "Query"])[1] == {"id": 1, "output": "Query"}
         title_result = json.loads(
             translator.do_llm_translate(
-                _batch_prompt(
-                    [{"id": 0, "input": "Query", "layout_label": "title"}]
-                ),
+                _batch_prompt([{"id": 0, "input": "Query", "layout_label": "title"}]),
                 {"request_json_mode": True},
             )
         )
@@ -383,8 +379,7 @@ def test_reference_line_fragments_retained_by_provenance_and_batch(monkeypatch):
 
     assert sent_rows == ["Query", "Model", *body_labels]
     assert all(
-        row["output"] != source
-        for row, source in zip(body_result, body_labels, strict=True)
+        row["output"] != source for row, source in zip(body_result, body_labels, strict=True)
     )
 
 
@@ -422,8 +417,7 @@ def test_pure_fragment_batch_from_venue_name_is_retained(monkeypatch):
     page.insert_text((72, 72), "REFERENCES", fontsize=12)
     page.insert_text(
         (72, 110),
-        "A Author. A paper. In Advances in Neural Information "
-        "Processing Systems, pages 1-9, 2020.",
+        "A Author. A paper. In Advances in Neural Information Processing Systems, pages 1-9, 2020.",
         fontsize=9,
     )
     try:
@@ -440,9 +434,7 @@ def test_pure_fragment_batch_from_venue_name_is_retained(monkeypatch):
                 {"request_json_mode": True},
             )
         )
-        assert result == [
-            {"id": index, "output": row} for index, row in enumerate(slices)
-        ]
+        assert result == [{"id": index, "output": row} for index, row in enumerate(slices)]
         # The same line with plain-labelled slices between the
         # fallback ones (". I", "l I" on the real paper) is still
         # one reference line; the label does not decide.
@@ -454,13 +446,9 @@ def test_pure_fragment_batch_from_venue_name_is_retained(monkeypatch):
             {"id": 4, "input": "ormat", "layout_label": "fallback_line"},
         ]
         mixed_result = json.loads(
-            translator.do_llm_translate(
-                _batch_prompt(mixed_slices), {"request_json_mode": True}
-            )
+            translator.do_llm_translate(_batch_prompt(mixed_slices), {"request_json_mode": True})
         )
-        assert mixed_result == [
-            {"id": row["id"], "output": row["input"]} for row in mixed_slices
-        ]
+        assert mixed_result == [{"id": row["id"], "output": row["input"]} for row in mixed_slices]
         # Standalone Titlecase headers are not line slices, even
         # when their text occurs inside the bibliography region.
         headers = json.loads(
@@ -545,21 +533,15 @@ def test_line_break_hyphens_rejoin_before_the_model_sees_the_row():
     # joined intact attested drops the hyphen, hyphenated intact
     # attested keeps it, and unattested shapes still lose the space
     # (a compound broken at its own hyphen, never a syllable split).
-    names = DocumentVocabulary.from_document_text(
-        "ConVIRT and Fei-Fei and ResNet-50 and GPT-3"
-    )
-    assert rejoin_line_break_hyphens("and Con- VIRT (Zhang", names) == (
-        "and ConVIRT (Zhang"
-    )
+    names = DocumentVocabulary.from_document_text("ConVIRT and Fei-Fei and ResNet-50 and GPT-3")
+    assert rejoin_line_break_hyphens("and Con- VIRT (Zhang", names) == ("and ConVIRT (Zhang")
     assert rejoin_line_break_hyphens("Fei- Fei, L.", names) == "Fei-Fei, L."
     assert rejoin_line_break_hyphens("ResNet- 50 on", names) == "ResNet-50 on"
     assert rejoin_line_break_hyphens("GPT- 3 model", names) == "GPT-3 model"
     assert rejoin_line_break_hyphens("and Con- VIRT") == "and Con-VIRT"
     assert rejoin_line_break_hyphens("BERT- based") == "BERT-based"
     assert rejoin_line_break_hyphens("COVID- 19") == "COVID-19"
-    assert rejoin_line_break_hyphens("state-of-the-art- based") == (
-        "state-of-the-art-based"
-    )
+    assert rejoin_line_break_hyphens("state-of-the-art- based") == ("state-of-the-art-based")
 
 
 def test_continuation_seam_restores_the_split_word():
@@ -581,20 +563,26 @@ def test_continuation_seam_restores_the_split_word():
     )
     # A close-and-reopen style pair at the seam is one run
     # interrupted by the break; it folds out of the joined word.
-    assert join(
-        "<style id='1'>natural language super-</style>",
-        "<style id='1'>vision</style>. Although",
-        "",
-        vocabulary,
-    ) == "<style id='1'>natural language supervision</style>. Although"
+    assert (
+        join(
+            "<style id='1'>natural language super-</style>",
+            "<style id='1'>vision</style>. Although",
+            "",
+            vocabulary,
+        )
+        == "<style id='1'>natural language supervision</style>. Although"
+    )
     # The document attests "pre-training" intact, so its hyphen is
     # the compound's own and stays; unattested, it goes.
-    assert join(
-        "<style id='1'>focused on pre-</style>",
-        "<style id='1'>training as a method</style>",
-        "",
-        vocabulary,
-    ) == "<style id='1'>focused on pre-training as a method</style>"
+    assert (
+        join(
+            "<style id='1'>focused on pre-</style>",
+            "<style id='1'>training as a method</style>",
+            "",
+            vocabulary,
+        )
+        == "<style id='1'>focused on pre-training as a method</style>"
+    )
     assert join("focused on pre-", "training as a method", "") == (
         "focused on pretraining as a method"
     )
@@ -659,12 +647,13 @@ def test_glued_line_joins_restore_spaces_from_document_evidence():
     assert vocabulary.restore_glued_spaces(row) == (
         "<style id='1'>In addition</style> {v1} zero-shot"
     )
-    assert vocabulary.restore_glued_spaces(
-        "factorization tricks{v4}and conditional computation {v5}while"
-    ) == "factorization tricks {v4} and conditional computation {v5} while"
-    assert vocabulary.restore_glued_spaces("{v1}We used values") == (
-        "{v1} We used values"
+    assert (
+        vocabulary.restore_glued_spaces(
+            "factorization tricks{v4}and conditional computation {v5}while"
+        )
+        == "factorization tricks {v4} and conditional computation {v5} while"
     )
+    assert vocabulary.restore_glued_spaces("{v1}We used values") == ("{v1} We used values")
     # A style boundary inside a number is not spaced: protection
     # owns that repair, and "2 . 0" would invent a boundary.
     assert vocabulary.restore_glued_spaces("more than 2<style id='1'>.</style>0 BLEU") == (
@@ -673,9 +662,10 @@ def test_glued_line_joins_restore_spaces_from_document_evidence():
     # A style run welded to a following capital is a dropped word
     # boundary (section number, author superscript); a lowercase
     # continuation may be one word split by the boundary.
-    assert vocabulary.restore_glued_spaces(
-        "<style id='1'>3.1</style>Encoder: the stack"
-    ) == "<style id='1'>3.1</style> Encoder: the stack"
+    assert (
+        vocabulary.restore_glued_spaces("<style id='1'>3.1</style>Encoder: the stack")
+        == "<style id='1'>3.1</style> Encoder: the stack"
+    )
     assert vocabulary.restore_glued_spaces("natural language super</style>vision") == (
         "natural language super</style>vision"
     )
@@ -687,9 +677,10 @@ def test_glued_line_joins_restore_spaces_from_document_evidence():
         "in conjunction with a recurrent network. English constituency "
         "parsing with a large training data set."
     )
-    assert attention.restore_glued_spaces(
-        "Inallbutafewcases{v2}however, such attention mechanisms"
-    ) == "In all but a few cases {v2} however, such attention mechanisms"
+    assert (
+        attention.restore_glued_spaces("Inallbutafewcases{v2}however, such attention mechanisms")
+        == "In all but a few cases {v2} however, such attention mechanisms"
+    )
     assert attention.restore_glued_spaces("6.3 English ConstituencyParsing") == (
         "6.3 English Constituency Parsing"
     )
@@ -697,9 +688,7 @@ def test_glued_line_joins_restore_spaces_from_document_evidence():
     # without seeded vocabulary (unit construction) is a no-op.
     translator = object.__new__(BoundedOpenAITranslator)
     translator.document_vocabulary = vocabulary
-    protected, _markers = translator._protect_engine_input(
-        "Inaddition tostudyingthe results"
-    )
+    protected, _markers = translator._protect_engine_input("Inaddition tostudyingthe results")
     assert "In addition to studying the results" in protected
 
 
@@ -821,9 +810,7 @@ def test_source_surface_restores_heading_numbering_and_name_separation():
     assert fixed == "Machine" + chr(0xA0) + "Learning 国际会议，South" + chr(0xA0) + "Korea。"
     # Style tags inside the glue do not hide it.
     assert (
-        _restore_source_surface(
-            footer, "Machine</style><style id='2'>Learning，首尔。"
-        )
+        _restore_source_surface(footer, "Machine</style><style id='2'>Learning，首尔。")
         == "Machine" + chr(0xA0) + "</style><style id='2'>Learning，首尔。"
     )
     # A glued form the source itself uses is content, not damage.
@@ -889,10 +876,13 @@ def test_source_surface_restores_heading_numbering_and_name_separation():
     # Extraction can glue the citation in the source row itself
     # ("Ziebartetal., 2008"); the fused form is repaired wherever
     # it lands, while a real word containing "etal" is untouched.
-    assert _restore_source_surface(
-        "term (Ziebartetal., 2008; Toussaint, 2009)",
-        "项（Ziebartetal., 2008；Toussaint, 2009）",
-    ) == "项（Ziebart" + nbsp + "et" + nbsp + "al., 2008；Toussaint, 2009）"
+    assert (
+        _restore_source_surface(
+            "term (Ziebartetal., 2008; Toussaint, 2009)",
+            "项（Ziebartetal., 2008；Toussaint, 2009）",
+        )
+        == "项（Ziebart" + nbsp + "et" + nbsp + "al., 2008；Toussaint, 2009）"
+    )
     assert (
         _restore_source_surface("Metal. Petal, example.", "Metal. Petal, 例子。")
         == "Metal. Petal, 例子。"
@@ -923,8 +913,7 @@ def test_source_surface_restores_misdecoded_defined_as_symbol():
         "ith element. Also, we define {v24},{v25}. Our following theorem"
     )
     translated = (
-        "简化记号，其中 {v6}，{v7}({v8})，且 {v9} 为 ith 元素。"
-        "另外定义 {v24},{v25}。以下定理"
+        "简化记号，其中 {v6}，{v7}({v8})，且 {v9} 为 ith 元素。另外定义 {v24},{v25}。以下定理"
     )
     fixed = _restore_source_surface(source, translated, document)
     assert "{v6} := {v7}" in fixed
@@ -1045,9 +1034,7 @@ def test_reference_venue_and_ligature_slices_are_proven_by_unique_span():
         assert bibliography_row_key(
             "Improving \ufb02ow-based generative models"
         ) == bibliography_row_key(ligature_title)
-        assert bibliography_row_key("E\ufb03cient") == bibliography_row_key(
-            "Efficient"
-        )
+        assert bibliography_row_key("E\ufb03cient") == bibliography_row_key("Efficient")
         # Also a reference title, but it occurs in the body too:
         # which copy a callback row is cannot be proven.
         assert bibliography_row_key("Generative adversarial nets") not in provenance
@@ -1083,14 +1070,12 @@ def test_reference_line_slices_retained_on_direct_fragment_proof(monkeypatch):
     page.insert_text((72, 72), "References", fontsize=12)
     page.insert_text(
         (72, 110),
-        "[15] Anirudh Goyal, Nan Rosemary Ke, Surya Ganguli. "
-        "Variational walkback, 2017.",
+        "[15] Anirudh Goyal, Nan Rosemary Ke, Surya Ganguli. Variational walkback, 2017.",
         fontsize=9,
     )
     page.insert_text(
         (72, 140),
-        "[24] Sicong Huang. Evaluating lossy compression rates of "
-        "deep generative models, 2020.",
+        "[24] Sicong Huang. Evaluating lossy compression rates of deep generative models, 2020.",
         fontsize=9,
     )
     page.insert_text(
@@ -1118,9 +1103,7 @@ def test_reference_line_slices_retained_on_direct_fragment_proof(monkeypatch):
             assert result == [{"id": 0, "output": slice_row}]
         model_result = json.loads(
             translator.do_llm_translate(
-                _batch_prompt(
-                    [{"id": 0, "input": "Model", "layout_label": "fallback_line"}]
-                ),
+                _batch_prompt([{"id": 0, "input": "Model", "layout_label": "fallback_line"}]),
                 {"request_json_mode": True},
             )
         )

@@ -71,9 +71,7 @@ def _paper_title_echoed(source: str, translated: str) -> bool:
         # is faithful output, not copied prose, so identifier words do
         # not count toward the copied-content evidence below.
         words = []
-        for token in re.findall(
-            r"[A-Za-z0-9]+(?:[.-][A-Za-z0-9]+)*", plain_text(value)
-        ):
+        for token in re.findall(r"[A-Za-z0-9]+(?:[.-][A-Za-z0-9]+)*", plain_text(value)):
             if any(char.isdigit() for char in token):
                 continue
             for part in re.split(r"[.-]", token):
@@ -87,9 +85,7 @@ def _paper_title_echoed(source: str, translated: str) -> bool:
     source_words = tuple(word for word, _identifier in source_pairs)
     output_words = tuple(word for word, _identifier in title_words(translated))
     source_content = [
-        word
-        for word, identifier in source_pairs
-        if word not in FUNCTION_WORDS and not identifier
+        word for word, identifier in source_pairs if word not in FUNCTION_WORDS and not identifier
     ]
     display_words = re.findall(r"[A-Za-z]+", plain_text(source))
     retained_entity_suffix_length = 0
@@ -258,9 +254,7 @@ def validate_paragraph(
                 )
             translated_prefix, translated_annotation = translated.rsplit("//", 1)
             source_prefix = source_prefix.removesuffix("//")
-        if re.sub(r"\s+", "", source_prefix) != re.sub(
-            r"\s+", "", translated_prefix
-        ):
+        if re.sub(r"\s+", "", source_prefix) != re.sub(r"\s+", "", translated_prefix):
             raise ServiceError(
                 "MODEL_OUTPUT_INCOMPLETE",
                 "The model changed the expression before an inline annotation.",
@@ -301,9 +295,7 @@ def validate_paragraph(
                 422,
                 details={"language_mismatch": True},
             )
-        residual_english = _untranslated_english_fragments(
-            source, translated, literal_values
-        )
+        residual_english = _untranslated_english_fragments(source, translated, literal_values)
     if layout_label == KEYWORD_LIST_LABEL:
         untranslated_keywords = _untranslated_keyword_terms(source, translated)
         if untranslated_keywords:

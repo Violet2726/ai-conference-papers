@@ -322,9 +322,7 @@ def test_plain_literal_template_survives_coverage_gate_serialization():
     literal_values = literal_quoted_values(source)
     assert literal_values == ["A photo of a {v1}label{v2}."]
     assert (
-        _untranslated_english_fragments(
-            stripped(source), stripped(translated), literal_values
-        )
+        _untranslated_english_fragments(stripped(source), stripped(translated), literal_values)
         == []
     )
     validate_paragraph(
@@ -336,10 +334,7 @@ def test_plain_literal_template_survives_coverage_gate_serialization():
     # The flattened serialization spells the slot with real braces,
     # spaced by restoration; the same judgement masks it too.
     flattened = translated.replace("{v1} label {v2}", "{ label }")
-    assert (
-        _untranslated_english_fragments(stripped(source), flattened, literal_values)
-        == []
-    )
+    assert _untranslated_english_fragments(stripped(source), flattened, literal_values) == []
 
     # One occurrence per literal value, in gate serialization too:
     # ordinary prose left in English beside the template, and a
@@ -350,9 +345,7 @@ def test_plain_literal_template_survives_coverage_gate_serialization():
     )
     assert _untranslated_english_fragments(stripped(source), leaked, literal_values)
     with pytest.raises(ServiceError):
-        validate_paragraph(
-            stripped(source), leaked, required=True, literal_values=literal_values
-        )
+        validate_paragraph(stripped(source), leaked, required=True, literal_values=literal_values)
     doubled = stripped(translated) + " A photo of a label."
     assert _untranslated_english_fragments(stripped(source), doubled, literal_values)
 
@@ -745,16 +738,10 @@ def test_spaced_and_glued_identifier_forms_coexist():
     # rendering report the value missing (CLIP appendix A.1, where
     # "Kinetics 700" and "Kinetics700" share a paragraph).
     source = "Kinetics 700 (Carreira et al., 2019), and Kinetics700 clips"
-    _validate_preserved_numbers(
-        source, "Kinetics 700（Carreira 等，2019）和 Kinetics700 片段"
-    )
-    _validate_preserved_numbers(
-        source, "Kinetics 700（Carreira 等，2019）和 Kinetics 700 片段"
-    )
+    _validate_preserved_numbers(source, "Kinetics 700（Carreira 等，2019）和 Kinetics700 片段")
+    _validate_preserved_numbers(source, "Kinetics 700（Carreira 等，2019）和 Kinetics 700 片段")
     with pytest.raises(ServiceError) as error:
-        _validate_preserved_numbers(
-            source, "Kinetics 701（Carreira 等，2019）和 Kinetics700 片段"
-        )
+        _validate_preserved_numbers(source, "Kinetics 701（Carreira 等，2019）和 Kinetics700 片段")
     assert error.value.details["missing_numeric_tokens"] == {"700": 1}
 
 
@@ -763,9 +750,7 @@ def test_url_protection_stops_at_glued_layout_placeholder():
     protected, markers = protect(source, "a1b2c3")
     # The URL and its glued placeholder are one marker; the prose
     # after the placeholder is never swallowed into it.
-    assert list(markers.values()) == [
-        "http://example.edu/2018/04/03/attention.html{v3}"
-    ]
+    assert list(markers.values()) == ["http://example.edu/2018/04/03/attention.html{v3}"]
     assert "In all cases" in protected
     assert restore(protected, markers) == source
 
@@ -1751,8 +1736,7 @@ def test_residual_checker_folds_diacritic_split_retained_names():
         # the lowercase pair "arkk ainen" out of the fragments.
         "K <style id='1'>¨arkk</style> <style id='2'>¨ainen</style>",
         "K¨<style id='1'> arkk</style><style id='2'>¨ ainen</style>",
-        "<style id='11'>K</style>{v13}<style id='14'>arkk</style>"
-        "{v16}<style id='17'>ainen</style>",
+        "<style id='11'>K</style>{v13}<style id='14'>arkk</style>{v16}<style id='17'>ainen</style>",
         "K{v1}arkk{v2}ainen",
     ]
     for source_form in forms:
@@ -1773,12 +1757,8 @@ def test_residual_checker_folds_diacritic_split_retained_names():
             )
             assert (
                 _untranslated_english_fragments(
-                    without_engine_apparatus(
-                        source.format(name=source_form), style_tags=True
-                    ),
-                    without_engine_apparatus(
-                        translated.format(name=output_form), style_tags=True
-                    ),
+                    without_engine_apparatus(source.format(name=source_form), style_tags=True),
+                    without_engine_apparatus(translated.format(name=output_form), style_tags=True),
                 )
                 == []
             )
@@ -1800,8 +1780,7 @@ def test_residual_checker_folds_diacritic_split_retained_names():
     # carry diacritics, is still source-backed residue.
     assert _untranslated_english_fragments(
         source.format(name="K \u0308arkk \u0308ainen"),
-        "本节中，using bias probes inspired by those outlined in "
-        "K¨ arkk¨ ainen & Joo。",
+        "本节中，using bias probes inspired by those outlined in K¨ arkk¨ ainen & Joo。",
     )
     assert _untranslated_english_fragments(
         "The café model improves accuracy on every benchmark dataset.",
@@ -2015,9 +1994,7 @@ def test_paper_title_checker_allows_a_retained_dataset_name_in_a_heading():
         assert not _paper_title_echoed(source, translated)
         validate_paragraph(source, translated, layout_label="title", required=True)
     # The unchanged heading is still an echo.
-    assert _paper_title_echoed(
-        "4.3. Results on ImageNet-LT", "4.3. Results on ImageNet-LT"
-    )
+    assert _paper_title_echoed("4.3. Results on ImageNet-LT", "4.3. Results on ImageNet-LT")
 
 
 def test_paper_title_checker_allows_a_retained_entity_in_a_translated_longer_title():

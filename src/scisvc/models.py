@@ -385,9 +385,7 @@ def quality_review_from_metrics(metrics: dict) -> QualityReview:
     if metrics.get("identifier_fidelity_pages"):
         reasons.append(reason("identifier_fidelity", metrics["identifier_fidelity_pages"]))
     if metrics.get("pdf_unsearchable_pages"):
-        reasons.append(
-            reason("pdf_text_not_fully_searchable", metrics["pdf_unsearchable_pages"])
-        )
+        reasons.append(reason("pdf_text_not_fully_searchable", metrics["pdf_unsearchable_pages"]))
     # A retained rule (algorithm-box border, table rule) striking
     # through reflowed translated text: every glyph is present, so
     # only the geometry check sees it.

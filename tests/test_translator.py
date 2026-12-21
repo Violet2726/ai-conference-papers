@@ -58,8 +58,7 @@ def _translator_with_completion(monkeypatch, completion):
 
         parameters = inspect.signature(completion).parameters
         if any(
-            parameter.kind is inspect.Parameter.VAR_KEYWORD
-            for parameter in parameters.values()
+            parameter.kind is inspect.Parameter.VAR_KEYWORD for parameter in parameters.values()
         ):
             return completion(messages, json_mode=json_mode, request_kind=request_kind)
         return completion(messages, json_mode=json_mode)
@@ -468,8 +467,7 @@ def test_continuation_pair_translates_as_one_semantic_unit(monkeypatch):
     assert "during training" in user
     parts = [row["output"] for row in result]
     expected = (
-        "在训练期间施加噪声，以防止过拟合，并提高语料中每条留出评论上的"
-        "泛化能力，其比例为 50%。"
+        "在训练期间施加噪声，以防止过拟合，并提高语料中每条留出评论上的泛化能力，其比例为 50%。"
     )
     assert "".join(parts) == expected
     assert all(part.strip() for part in parts)
@@ -495,10 +493,8 @@ def test_continuation_seam_word_reaches_the_model_whole(monkeypatch):
             "该分类器在语料的许多留出数据集上胜率更高，表现优于这一基线。",
         ),
         (
-            "<style id='1'>All these approaches are learning from "
-            "natural language super-</style>",
-            "<style id='1'>vision</style> and the methods improve "
-            "with more data from the web.",
+            "<style id='1'>All these approaches are learning from natural language super-</style>",
+            "<style id='1'>vision</style> and the methods improve with more data from the web.",
             "natural language supervision",
             "所有这些方法都从自然语言监督中学习，网络数据越多效果越好。",
         ),
@@ -610,9 +606,7 @@ def test_preserved_or_cached_neighbour_does_not_merge(monkeypatch):
             requests.append(messages)
             rows = paragraph_input(messages[-1]["content"])[1]
             assert [row["id"] for row in rows] == [0]
-            return json.dumps(
-                [{"id": 0, "output": "在训练期间对特征施加噪声"}], ensure_ascii=False
-            )
+            return json.dumps([{"id": 0, "output": "在训练期间对特征施加噪声"}], ensure_ascii=False)
 
         translator = _translator_with_completion(monkeypatch, completion)
         translator._glossary = []
@@ -687,9 +681,7 @@ def test_continuation_slice_shape():
 
 def test_continuation_split_keeps_values_and_words_atomic():
     translated = "正如(Wang & Manning, 2013)所建议，50%噪声可在训练期间施加于特征。"
-    spans = _atomic_value_spans(
-        translated, {"m1": "(Wang & Manning, 2013)", "m2": "50%"}
-    )
+    spans = _atomic_value_spans(translated, {"m1": "(Wang & Manning, 2013)", "m2": "50%"})
     # The weighted target falls inside the citation; the cut must
     # move out of it rather than split the protected value.
     parts = _split_continuation_translation(translated, [1, 3], spans)
@@ -734,8 +726,18 @@ def test_continuation_split_keeps_placeholders_with_their_slice():
     )
     counts = [
         Counter({"{v1}": 1, "{v2}": 1}),
-        Counter({"{v1}": 1, "{v2}": 1, "{v3}": 1, "{v4}": 1, "{v5}": 1,
-                 "{v8}": 1, "{v9}": 1, "{v10}": 1}),
+        Counter(
+            {
+                "{v1}": 1,
+                "{v2}": 1,
+                "{v3}": 1,
+                "{v4}": 1,
+                "{v5}": 1,
+                "{v8}": 1,
+                "{v9}": 1,
+                "{v10}": 1,
+            }
+        ),
     ]
     # Weights mirror the theorem slices: the first slice is
     # prose-heavy, so the unconstrained target falls well inside
@@ -920,8 +922,7 @@ def test_continuation_split_strips_foreign_style_tags(monkeypatch):
 
 def test_strip_foreign_style_tags_keeps_own_and_inner_text():
     part = (
-        "甲<style id='1'>乙</style>丙<style id='7'>丁"
-        "<style id='3'>戊</style>己</style>庚</style>辛"
+        "甲<style id='1'>乙</style>丙<style id='7'>丁<style id='3'>戊</style>己</style>庚</style>辛"
     )
     # Own pairs (1, 3) stay, the foreign pair (7) and the orphaned
     # closing tag go, every inner character survives.
@@ -1598,12 +1599,7 @@ def test_caption_decomposition_keeps_style_pair_in_one_piece(monkeypatch):
         markers = request["expected_markers"]
         if "Table" in request["protected_source"]:
             return json.dumps(
-                {
-                    "translation": (
-                        f"{markers[0]}表 {markers[1]}。{markers[2]}"
-                        "种族、性别、"
-                    )
-                },
+                {"translation": (f"{markers[0]}表 {markers[1]}。{markers[2]}种族、性别、")},
                 ensure_ascii=False,
             )
         return json.dumps(
@@ -1651,8 +1647,10 @@ def test_failed_sentence_piece_retries_once_with_check_feedback(monkeypatch):
         if "previous attempt" not in messages[0]["content"]:
             # Invent a value the source never contained.
             return json.dumps(
-                {"translation": f"在相同预算下，它还将误差降低了 {markers[0]} 个百分点，"
-                 "共 3 个数据集。"},
+                {
+                    "translation": f"在相同预算下，它还将误差降低了 {markers[0]} 个百分点，"
+                    "共 3 个数据集。"
+                },
                 ensure_ascii=False,
             )
         return json.dumps(
@@ -1675,9 +1673,7 @@ def test_failed_sentence_piece_retries_once_with_check_feedback(monkeypatch):
             ),
         }
     ]
-    failures = [
-        d for d in translator.repair_diagnostics if d["stage"] == "sentence_piece_failed"
-    ]
+    failures = [d for d in translator.repair_diagnostics if d["stage"] == "sentence_piece_failed"]
     assert len(failures) == 1
     assert failures[0]["attempt"] == 0
     assert failures[0]["error_details"]["unexpected_numeric_tokens"] == {"3": 1}
@@ -2078,9 +2074,7 @@ def test_running_header_costs_one_translation_across_layout_labels(monkeypatch):
         )
         later = json.loads(
             translator.do_llm_translate(
-                _batch_prompt(
-                    [{"id": 0, "input": header, "layout_label": "table_caption"}]
-                ),
+                _batch_prompt([{"id": 0, "input": header, "layout_label": "table_caption"}]),
                 {"request_json_mode": True},
             )
         )
@@ -2121,9 +2115,7 @@ def test_retained_optional_row_does_not_satisfy_required_label(monkeypatch):
         )
         second = json.loads(
             translator.do_llm_translate(
-                _batch_prompt(
-                    [{"id": 0, "input": header, "layout_label": "table_caption"}]
-                ),
+                _batch_prompt([{"id": 0, "input": header, "layout_label": "table_caption"}]),
                 {"request_json_mode": True},
             )
         )
@@ -2565,8 +2557,7 @@ def test_bibliography_chunks_never_enter_glossary_prompt(monkeypatch):
     try:
         translator.document_bibliography_rows = BibliographyProvenance(
             frozenset(),
-            bibliography_row_key(reference)
-            + bibliography_row_key(reference.replace("[2]", "[3]")),
+            bibliography_row_key(reference) + bibliography_row_key(reference.replace("[2]", "[3]")),
             (bibliography_row_key("Bayesian neural networks estimate uncertainty."),),
         )
         for text in (
@@ -2682,8 +2673,7 @@ def test_term_candidates_are_mined_deterministically():
     text = "\n\n".join(
         [
             "The posterior is tractable for this family. Samples are drawn.",
-            "For high dimensional data the posterior is not tractable. "
-            "More samples follow.",
+            "For high dimensional data the posterior is not tractable. More samples follow.",
             "It is tractable to estimate directly. The samples agree, "
             "and the zero-shot FID improves.",
             "Zero-shot transfer raises FID again; zero-shot FID is reported.",
@@ -2714,9 +2704,7 @@ def test_glossary_prompt_carries_mined_candidates(monkeypatch):
         if kwargs.get("request_kind") == "glossary_review":
             return "[]"
         prompts.append(messages[1]["content"])
-        return json.dumps(
-            [{"src": "tractable", "tgt": "可计算"}], ensure_ascii=False
-        )
+        return json.dumps([{"src": "tractable", "tgt": "可计算"}], ensure_ascii=False)
 
     translator = _translator_with_completion(monkeypatch, completion)
     try:
@@ -2811,9 +2799,7 @@ def test_glossary_review_failure_keeps_terms_and_reports_incomplete(monkeypatch)
     def completion(messages, **kwargs):
         if kwargs.get("request_kind") == "glossary_review":
             raise RuntimeError("provider unavailable")
-        return json.dumps(
-            [{"src": "diffusion model", "tgt": "扩散模型"}], ensure_ascii=False
-        )
+        return json.dumps([{"src": "diffusion model", "tgt": "扩散模型"}], ensure_ascii=False)
 
     translator = _translator_with_completion(monkeypatch, completion)
     try:
@@ -2838,9 +2824,7 @@ def test_later_part_glossary_failure_keeps_existing_entries(monkeypatch):
         if kwargs.get("request_kind") == "glossary_review":
             return "[]"
         if len(calls) == 1:
-            return json.dumps(
-                [{"src": "diffusion model", "tgt": "扩散模型"}], ensure_ascii=False
-            )
+            return json.dumps([{"src": "diffusion model", "tgt": "扩散模型"}], ensure_ascii=False)
         raise RuntimeError("provider unavailable")
 
     translator = _translator_with_completion(monkeypatch, completion)
@@ -2853,9 +2837,7 @@ def test_later_part_glossary_failure_keeps_existing_entries(monkeypatch):
         # entries already guiding translation; it is reported.
         assert "diffusion model \u2192 扩散模型" in instruction
         assert translator.glossary_status == "incomplete"
-        assert translator.glossary_entries == [
-            {"src": "diffusion model", "tgt": "扩散模型"}
-        ]
+        assert translator.glossary_entries == [{"src": "diffusion model", "tgt": "扩散模型"}]
         # The failed part's chunks are drained: following requests do
         # not retry the build and burn a request each.
         translator._glossary_instruction("The diffusion model once more.")
@@ -3168,16 +3150,12 @@ def test_short_line_empty_returns_get_bounded_second_repair(monkeypatch):
             return ""
         if len(requests) <= 3:
             return json.dumps({"translation": ""})
-        return json.dumps(
-            {"translation": "每一对索引代表一个偏好对。"}, ensure_ascii=False
-        )
+        return json.dumps({"translation": "每一对索引代表一个偏好对。"}, ensure_ascii=False)
 
     translator = _translator_with_completion(monkeypatch, completion)
     translator._glossary = []
     try:
-        translated = translator.do_translate(
-            "Each pair of indices represents the preference pair."
-        )
+        translated = translator.do_translate("Each pair of indices represents the preference pair.")
     finally:
         translator.client.close()
 
@@ -3388,9 +3366,7 @@ def test_batch_validation_failure_is_counted_for_repair_attribution(monkeypatch)
     def completion(messages, *, json_mode=False):
         if not json_mode:
             rows = paragraph_input(messages[-1]["content"])[1]
-            return json.dumps(
-                [{"id": rows[0]["id"], "output": source}], ensure_ascii=False
-            )
+            return json.dumps([{"id": rows[0]["id"], "output": source}], ensure_ascii=False)
         return json.dumps(
             {"translation": "我们发现有力证据表明该方法提高了准确率。"},
             ensure_ascii=False,
@@ -3525,8 +3501,7 @@ def test_absorbed_comma_proof_survives_repeated_context_word():
     # A genuinely ambiguous repetition -- the same contexts once with
     # and once without an absorbed comma -- still keeps the mark.
     ambiguous = _punctuation_evidence(
-        "LSUN samples [71], and Appendix D for more; "
-        "LSUN samples [72] and Appendix D for more"
+        "LSUN samples [71], and Appendix D for more; LSUN samples [72] and Appendix D for more"
     )
     assert _drop_absorbed_placeholder_punctuation(source, translated, ambiguous) == translated
 
@@ -3578,9 +3553,7 @@ def test_figure_rows_retain_while_caption_and_prose_translate(monkeypatch):
                 ]
             )
         )
-        translated = json.loads(
-            translator.do_llm_translate(prompt, {"request_json_mode": True})
-        )
+        translated = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
         # The single-row fallback path retains the same row without
         # a model call, so a batch retry cannot re-send it alone.
         assert translator.do_translate(legend) == legend
@@ -3608,8 +3581,7 @@ def test_figure_label_repeated_in_body_retains_on_its_page(monkeypatch):
     ]
     provenance = FigureTextProvenance(
         document_page_line_keys=[
-            [bibliography_row_key(line) for line in lines]
-            for lines in page_lines
+            [bibliography_row_key(line) for line in lines] for lines in page_lines
         ]
     )
     provenance.register_page(1, ["HatefulMemes", "CIFAR10", "Score (%)"])
@@ -3648,9 +3620,7 @@ def test_figure_label_repeated_in_body_retains_on_its_page(monkeypatch):
                 ]
             )
         )
-        translated = json.loads(
-            translator.do_llm_translate(prompt, {"request_json_mode": True})
-        )
+        translated = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
         assert translator.do_translate("HatefulMemes") == "HatefulMemes"
     finally:
         translator.client.close()
