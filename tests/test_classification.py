@@ -613,6 +613,19 @@ def test_latexit_figure_annotation_is_retained_not_translated():
         "{v17}/latexit{v18}",
         'latexit " " T/n vRvuzVu / eJc /latexit',
         'latexit " " sd /latexit',
+        # The same payload on its other surfaces: engine input keeps
+        # the angle brackets and the sha1_base64= attribute, and a
+        # bracketless extraction keeps the attribute without them.
+        # Neither matched before, so the row reached the model, was
+        # echoed, and burned a batch plus per-row fallback (DDPM).
+        '<latexit sha1_base64="l4LvSgM7PR7I/kkuy5soikK4gpU=">'
+        "AAAEoXictVLditNAFE7XqGv92a5eejOYLexKLU0VFKRQ9EYvhCrb3YUklOlk2g6"
+        "dnzBzYrcb8zK+lU/gazhJK6atuiB4YODM+T/n+8YJZwY6nW/vRvuzVu/U7967/"
+        "</latexit>",
+        'latexit sha1_base64="l4LvSgM7PR7I/kkuy5soikK4gpU="'
+        "AAAEoXictVLditNAFE7XqGv92a5eejOYLexKLU0VFKRQ9EYvhCrb3YUklOlk2g6"
+        "dnzBzYrcb8zK+lU/gazhJK6atuiB4YODM+T/n+8YJZwY6nW/vRvuzVu/U7967/"
+        "/latexit",
     ):
         assert _retention_evidence(source, "fallback_line") == "annotation"
         assert _preserve_source_content(source, "fallback_line")

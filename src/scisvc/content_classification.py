@@ -1044,17 +1044,29 @@ def _is_figure_annotation(text: str) -> bool:
     """LaTeXit figure-annotation metadata extracted as a text row.
 
     Figures typeset with LaTeXit embed their equation source as an
-    annotation payload, ``latexit sha1_base"<base64>"/latexit``; PDF
-    text extraction surfaces it as a fallback row. It is annotation
-    metadata, not readable prose: there is nothing to translate, a
-    model can only echo the payload, and demanding Han characters
-    fails coverage for the whole document. The match is anchored to
-    the whole row and the payload must be spaceless base64, so a
-    paragraph that merely discusses LaTeXit still translates.
+    annotation payload, ``<latexit sha1_base64="<hash>"><base64>
+    </latexit>``; PDF text extraction surfaces it as a fallback row,
+    with or without the angle brackets depending on the surface
+    (engine input, protected input, finished-PDF extraction). It is
+    annotation metadata, not readable prose: there is nothing to
+    translate, a model can only echo the payload, and demanding Han
+    characters fails coverage for the whole document. The match is
+    anchored to the whole row and the payload must be spaceless
+    base64, so a paragraph that merely discusses LaTeXit still
+    translates. All surfaces are normalized to one form first:
+    stripping tags wholesale ate the ``<latexit ...>`` opener and
+    left bare base64, while the bracketless ``sha1_base64=`` form
+    matched no branch at all, so the row reached the model and
+    burned a batch plus per-row fallback on an echo (DDPM fig. 2).
     """
-    plain = re.sub(r"<[^>]*>|\{\s*v\s*\d+\s*\}", "", text)
+    plain = text.replace("</latexit>", "/latexit").replace("<latexit", "latexit")
+    plain = re.sub(r"<[^>]*>|\{\s*v\s*\d+\s*\}", "", plain)
     plain = MARKER_PATTERN.sub("", plain).strip()
-    if re.fullmatch(r'latexit\s+sha1_base"[^"\s]+".*/latexit', plain, flags=re.DOTALL):
+    if re.fullmatch(
+        r'latexit\s+sha1_base(?:64)?\s*=?\s*"[^"\s]+">?.*/latexit',
+        plain,
+        flags=re.DOTALL,
+    ):
         return " " not in plain.split('"', 2)[-1]
     # The same row after protected values were replaced by markers (or
     # extracted back from a finished PDF) keeps only glyph fragments
