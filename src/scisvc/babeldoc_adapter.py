@@ -51,6 +51,7 @@ from scisvc.glossary import (
     GLOSSARY_MAX_TERMS,
     _glossary_adherence,
     _merge_glossary_terms,
+    _mine_term_candidates,
     _supported_glossary_terms,
     _term_extraction_source,
     _term_occurs,
@@ -2114,6 +2115,32 @@ class BoundedOpenAITranslator(OpenAITranslator):
             if remaining <= 0:
                 return existing
             build_limit = min(GLOSSARY_BUILD_LIMIT, remaining)
+            # Candidate mining and term-evidence checks run on the
+            # whole part text; only the prompt's paper text is
+            # sampled. Sampling first would silently drop terms
+            # whose evidence fell in an unsampled chunk even when
+            # the model proposed them.
+            full_text = "\n\n".join(chunks)
+            known = {normalize_text(term["src"]) for term in existing}
+            candidates = [
+                (surface, count)
+                for surface, count in _mine_term_candidates(full_text)
+                if normalize_text(surface) not in known
+            ]
+            candidate_text = ""
+            if candidates:
+                listed = "; ".join(
+                    f"{surface} \u00d7{count}" for surface, count in candidates
+                )
+                candidate_text = (
+                    "Measured recurring expressions in this part "
+                    f"(expression \u00d7occurrences): {listed}. Work through "
+                    "this list: include every expression whose rendering "
+                    "could plausibly vary between translators or batches "
+                    "-- including ordinary-looking adjectives and nouns "
+                    "used in a technical sense -- and add any further "
+                    "terms the list missed. "
+                )
             # Bound the single prompt: keep whole chunks, evenly
             # sampled across the part when it exceeds the cap, so
             # late-section terminology is not crowded out by the head.
@@ -2158,13 +2185,14 @@ class BoundedOpenAITranslator(OpenAITranslator):
                                 f"terms whose translation into {self.lang_out} must stay "
                                 "consistent across the whole paper: recurring technical "
                                 "terms, abbreviations with their expansions, and named "
-                                "models, datasets, and metrics. Exclude generic words, "
-                                "author and affiliation names, and reference-list "
+                                "models, datasets, and metrics. Exclude author, "
+                                "affiliation, and venue names and reference-list "
                                 "entries. Keep proper names that are conventionally "
                                 "left untranslated as they are. Each tgt must be the "
                                 "single exact rendering to use every time: no "
                                 "parenthetical abbreviation or gloss, no "
                                 "alternatives separated by a slash. "
+                                + candidate_text
                                 + already
                                 + "Return ONLY a valid "
                                 'JSON array of {"src": ..., "tgt": ...} objects, '
@@ -2188,7 +2216,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
                 ):
                     raise ValueError("glossary response is not a term array")
                 additions = _supported_glossary_terms(
-                    parsed, source_text, limit=build_limit
+                    parsed, full_text, limit=build_limit
                 )
                 self._glossary = _merge_glossary_terms(existing, additions)
                 self._glossary_builds += 1

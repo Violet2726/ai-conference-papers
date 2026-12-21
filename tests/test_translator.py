@@ -29,6 +29,7 @@ from scisvc.content_classification import (
     paragraph_input,
 )
 from scisvc.errors import ServiceError
+from scisvc.glossary import _mine_term_candidates
 from scisvc.models import ProviderInput
 from scisvc.output_inspection import inspect_translation_tracking
 from scisvc.paragraph_validation import validate_paragraph
@@ -2647,6 +2648,68 @@ def test_later_part_terms_merge_into_glossary(monkeypatch):
         )
         translator._glossary_instruction("The variational bound again.")
         assert len(prompts) == 2
+    finally:
+        translator.client.close()
+
+
+def test_term_candidates_are_mined_deterministically():
+    # Free model selection gave "tractable" three renderings in the
+    # DDPM run: a low-count technical adjective never reached the
+    # table. Mining guarantees recurring expressions are put in
+    # front of the model with their counts; shape (technical
+    # suffix, acronym, hyphenation) ranks them above equally
+    # frequent ordinary words, and function words never appear.
+    text = "\n\n".join(
+        [
+            "The posterior is tractable for this family. Samples are drawn.",
+            "For high dimensional data the posterior is not tractable. "
+            "More samples follow.",
+            "It is tractable to estimate directly. The samples agree, "
+            "and the zero-shot FID improves.",
+            "Zero-shot transfer raises FID again; zero-shot FID is reported.",
+            "The variational bound is tight.",
+            "The variational bound holds in practice.",
+            "A variational bound appears in the objective.",
+        ]
+    )
+    candidates = _mine_term_candidates(text)
+    surfaces = [surface for surface, _count in candidates]
+    assert ("tractable", 3) in candidates
+    assert "zero-shot" in surfaces
+    assert "FID" in surfaces
+    # Plural folding counts sample/samples once.
+    assert ("samples", 3) in candidates or ("Samples", 3) in candidates
+    # The phrase subsumes its parts at equal count.
+    assert "variational bound" in surfaces
+    assert "variational" not in surfaces
+    # Function words and hapax expressions carry no signal.
+    assert "the" not in [surface.lower() for surface in surfaces]
+    assert "posterior" not in surfaces  # only two occurrences
+
+
+def test_glossary_prompt_carries_mined_candidates(monkeypatch):
+    prompts = []
+
+    def completion(messages, **kwargs):
+        prompts.append(messages[1]["content"])
+        return json.dumps(
+            [{"src": "tractable", "tgt": "可计算"}], ensure_ascii=False
+        )
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    try:
+        for paragraph in (
+            "The posterior is tractable for this family.",
+            "The marginal is not tractable in high dimensions.",
+            "It remains tractable to estimate directly.",
+        ):
+            translator._collect_term_chunk(paragraph)
+        instruction = translator._glossary_instruction("A tractable posterior.")
+        assert len(prompts) == 1
+        assert "Measured recurring expressions" in prompts[0]
+        assert "tractable \u00d73" in prompts[0]
+        assert "Exclude generic words" not in prompts[0]
+        assert "tractable \u2192 可计算" in instruction
     finally:
         translator.client.close()
 
