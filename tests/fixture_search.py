@@ -960,6 +960,40 @@ def check_reader_history_chain(browser, url):
     page.wait_for_function(
         "() => !document.querySelector('#modal').open && location.search.includes('author=')"
         " && !location.hash.includes('paper=')")
+    # A new search submitted beside the open reader stacks above the
+    # chain: Back into the chain must restore that entry's search
+    # behind the reader, not leave the newer results under the older
+    # URL; Forward re-applies the newer search.
+    # Docked-reader width: beside the pane the search box stays
+    # reachable while reading (in modal mode it is inert behind the
+    # dialog, so this stacking cannot happen there).
+    stacked_context = fixture_context(browser, viewport={"width": 1440, "height": 900})
+    route_fixture(stacked_context)
+    stacked = stacked_context.new_page()
+    stacked.goto(url + "?q=debate&scope=neurips%2F2026")
+    stacked.wait_for_function(
+        "() => !batch && lastPage.q === 'debate' && lastPage.total > 1")
+    stacked.locator("#results .card").first.locator("[data-detail]").click()
+    stacked.wait_for_selector("#modal[open] #paper-title")
+    stacked_title = stacked.locator("#paper-title").text_content()
+    stacked.locator("#top-search").fill("researchers")
+    stacked.locator("#top-search").press("Enter")
+    stacked.wait_for_function(
+        "() => !batch && lastPage.q === 'researchers' && lastPage.total === 1"
+        " && document.querySelector('#modal').open")
+    stacked.go_back()
+    stacked.wait_for_function(
+        "() => !batch && lastPage.q === 'debate' && lastPage.total > 1"
+        " && document.querySelector('#modal').open"
+        " && location.search.includes('q=debate')")
+    assert stacked.locator("#paper-title").text_content() == stacked_title
+    stacked.go_forward()
+    stacked.wait_for_function(
+        "() => !batch && lastPage.q === 'researchers' && lastPage.total === 1"
+        " && document.querySelector('#modal').open"
+        " && location.search.includes('q=researchers')")
+    assert stacked.locator("#paper-title").text_content() == stacked_title
+    stacked_context.close()
     context.close()
     print("PASS reader history chain retraces, close exits whole chain")
 

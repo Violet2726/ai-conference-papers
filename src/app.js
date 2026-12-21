@@ -308,6 +308,18 @@ for (const link of $$("[data-view]")) link.addEventListener("click", (event) => 
   if (navigation.view === "search") search.requestSearch({ reset: false });
 });
 let pendingReaderClose = null;
+// Whether the landed URL still describes the applied search state,
+// ignoring page (reader follow owns it) and the paper fragment.
+function sameSearchState() {
+  const landed = new URLSearchParams(location.search);
+  const current = new URLSearchParams(
+    navigation.stateUrl(navigation.view, catalog.scope, "").split("?")[1] || "");
+  landed.delete("page");
+  current.delete("page");
+  landed.sort();
+  current.sort();
+  return landed.toString() === current.toString();
+}
 window.addEventListener("popstate", () => {
   filtersUI.clearPendingAuthor();
   const onPaper = location.hash.startsWith("#paper=");
@@ -326,8 +338,15 @@ window.addEventListener("popstate", () => {
     }
   }
   // Traversing between papers in the open reader changes nothing behind
-  // it: search state is identical on every reader entry.
-  if (history.state?.acpReader && paperViews?.isOpen() && onPaper) {
+  // it — while the search behind it is still the one those entries were
+  // pushed under. A new search submitted beside the open reader pushes
+  // its own entry above the chain; traversing back into the chain then
+  // lands on a URL whose query, filters or scope no longer describe the
+  // stream, and the full restore below must run instead of leaving the
+  // newer results under the older URL. Page is exempt: reader follow
+  // moves the stream across pages by replace, so page alone never
+  // signals a different search.
+  if (history.state?.acpReader && paperViews?.isOpen() && onPaper && sameSearchState()) {
     paperViews.syncFromHash();
     return;
   }
