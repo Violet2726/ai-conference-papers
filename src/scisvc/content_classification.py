@@ -755,7 +755,15 @@ class FigureTextProvenance:
     figure box and inside no text box. Layout for a part completes
     before that part's translation callbacks (verified against the
     engine), and the seeded inventory covers pages layout has not
-    reached yet.
+    reached yet. Registration resolves the absolute source page by
+    matching the layout page's line inventory against the seeded
+    one, never by the engine's page number: the engine splits a
+    long paper into part PDFs whose pages renumber from zero, so
+    a later part's page 1 registered over the first part's page 1
+    and the coverage gate then judged the first part's figure
+    labels against another part's lines (CLIP, 48 pages: the
+    Figure 1 "Encoder" labels routed as figure text, then failed
+    the gate after parts 2 and 3 overwrote their registration).
 
     Proof is page-scoped when the row's page is known: a row is
     proven figure text when every occurrence of its text on that
@@ -858,6 +866,66 @@ class FigureTextProvenance:
                 for page in sorted(self._lines_by_page)
                 for line in self._lines_by_page[page]
             )
+
+    def register_layout_page(
+        self,
+        page_number: int,
+        page_line_keys: Sequence[str],
+        lines: Sequence[str],
+    ) -> tuple[int, ...]:
+        """Register one layout page under its absolute source page.
+
+        ``page_number`` is the engine's number for the page inside
+        the document it was handed, which for a split part is
+        part-relative; ``page_line_keys`` is that page's full
+        source-line inventory, matched against the seeded
+        full-document inventory to recover the absolute page.
+        Exact inventory matches register (several, when pages are
+        textually identical -- the same lines are figure lines on
+        each); otherwise a unique page sharing at least 85% of
+        the line multiset registers, tolerating extraction drift
+        between the seeded document and the engine's part copy.
+        No confident match registers nothing: a missing
+        registration fails open to translation, while registering
+        under a wrong page would both unprove that page's labels
+        at the gate and exempt another page's text. Without a
+        seeded inventory there is nothing to match against and
+        the engine's number is the only identity available.
+        """
+        if not self._document_page_line_counts:
+            if page_number < 0:
+                return ()
+            self.register_page(page_number, lines)
+            return (page_number,)
+        target = Counter(key for key in page_line_keys if key)
+        if not target:
+            return ()
+        exact = [
+            page
+            for page, counts in enumerate(self._document_page_line_counts)
+            if counts == target
+        ]
+        if not exact:
+            target_total = sum(target.values())
+            scored = sorted(
+                (
+                    sum((target & counts).values())
+                    / max(target_total, sum(counts.values())),
+                    page,
+                )
+                for page, counts in enumerate(self._document_page_line_counts)
+                if counts
+            )
+            if (
+                not scored
+                or scored[-1][0] < 0.85
+                or (len(scored) > 1 and scored[-2][0] == scored[-1][0])
+            ):
+                return ()
+            exact = [scored[-1][1]]
+        for page in exact:
+            self.register_page(page, lines)
+        return tuple(exact)
 
     def retained_lines_by_page(self) -> dict[int, list[str]]:
         """Registered lines by zero-based source page.
@@ -1007,9 +1075,19 @@ class FigureTextProvenance:
                 )
                 if token_key
             ]
-            if len(tokens) < 3:
+            # A two-token registered line is a label pair the
+            # source extraction merged ("Image Encoder") while
+            # the engine split it into stacked rows; either token
+            # proves. The whole-line veto above already requires
+            # the token to have no unclaimed whole-line copy on
+            # the page, so a same-page body heading of that text
+            # still translates. Longer registered lines keep the
+            # two-token segment floor: one word sliced from a
+            # longer line is not specific enough to attribute.
+            if len(tokens) < 2:
                 continue
-            for cut in range(2, len(tokens)):
+            cuts = (1,) if len(tokens) == 2 else range(2, len(tokens))
+            for cut in cuts:
                 if "".join(tokens[:cut]) == key or "".join(tokens[-cut:]) == key:
                     return True
         return False

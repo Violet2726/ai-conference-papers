@@ -10,7 +10,7 @@ from scisvc.babeldoc_adapter import (
     _duplicated_literals,
     _render_dotted_leaders,
 )
-from scisvc.content_classification import FigureTextProvenance
+from scisvc.content_classification import FigureTextProvenance, bibliography_row_key
 from scisvc.errors import ServiceError
 from scisvc.output_inspection import _unchanged_english_run
 from scisvc.protection import restore
@@ -2856,6 +2856,36 @@ def test_layout_registers_figure_interior_lines_only():
     list(model.handle_document([], [DocumentPage()] * 6, None, False))
 
     assert provenance.retained_lines_by_page() == {
+        5: ["Adam+dropout", "training cost"]
+    }
+
+    # The same page arriving as page 0 of a later engine part
+    # (part PDFs renumber from zero) registers under its
+    # absolute source page, resolved by line-inventory content
+    # against the seeded document -- not under page 0, where it
+    # would overwrite the first part's registration.
+    class PartModel(Model):
+        def handle_document(self, pages, doc, config, save_debug):
+            page = type("Page", (), {"page_number": 0})()
+            yield page, Result()
+
+    seeded = FigureTextProvenance(
+        document_page_line_keys=[
+            [bibliography_row_key("opening page body text")],
+            [],
+            [],
+            [],
+            [],
+            [
+                bibliography_row_key(item["spans"][0]["text"])
+                for item in lines
+            ],
+        ]
+    )
+    part_model = TextBoxLayoutModel(PartModel(), figure_rows=seeded)
+    list(part_model.handle_document([], [DocumentPage()], None, False))
+
+    assert seeded.retained_lines_by_page() == {
         5: ["Adam+dropout", "training cost"]
     }
 

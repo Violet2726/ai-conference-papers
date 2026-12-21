@@ -2213,3 +2213,72 @@ def test_register_page_replaces_instead_of_double_counting():
     assert provenance.retained_lines_by_page() == {
         0: ["HatefulMemes", "CIFAR10"]
     }
+
+
+def test_layout_registration_resolves_absolute_page_by_content():
+    # The engine splits a long paper into part PDFs whose pages
+    # renumber from zero, so a later part's page 1 is not the
+    # document's page 1. Registering by the engine's number let
+    # parts 2 and 3 overwrite part 1's figure registration, and
+    # the coverage gate then judged CLIP's Figure 1 "Encoder"
+    # labels against another part's lines and failed the paper.
+    # Registration matches the layout page's line inventory
+    # against the seeded document instead.
+    body = "We evaluate on the full training set for this comparison."
+    pages = [
+        ["Encoder", "Image", body],
+        ["HatefulMemes", "CIFAR10", body],
+        ["training cost", "validation cost", body],
+    ]
+    provenance = _paged_figure_provenance(pages, {})
+
+    def keys(page):
+        return [bibliography_row_key(line) for line in pages[page]]
+
+    # Part 1 registers its page 1 (document page 1); part 2 then
+    # registers its own page 1, which is document page 2. The
+    # second registration must not clobber the first.
+    assert provenance.register_layout_page(1, keys(1), ["HatefulMemes"]) == (1,)
+    assert provenance.register_layout_page(1, keys(2), ["training cost"]) == (2,)
+    assert provenance.proves_figure_row("HatefulMemes", 1)
+    assert provenance.proves_figure_row("training cost", 2)
+    assert provenance.retained_lines_by_page() == {
+        1: ["HatefulMemes"],
+        2: ["training cost"],
+    }
+
+    # A page whose inventory matches nothing seeded registers
+    # nothing rather than overwriting a page it is not.
+    assert provenance.register_layout_page(
+        0, [bibliography_row_key("unrelated page content here")], ["Encoder"]
+    ) == ()
+    assert not provenance.proves_figure_row("Encoder", 0)
+
+
+def test_two_token_figure_label_pair_proves_single_token_row():
+    # Stacked diagram labels the source extraction merges into
+    # one line ("Image Encoder") reach the callback as separate
+    # rows; either token of the registered pair proves. A
+    # same-page body whole-line copy of the token vetoes it, and
+    # one token sliced from a longer registered line still does
+    # not prove.
+    body = "We evaluate on the full training set for this comparison."
+    provenance = _paged_figure_provenance(
+        [["Image Encoder", body]],
+        {0: ["Image Encoder"]},
+    )
+    assert provenance.proves_figure_row("Encoder", 0)
+    assert provenance.proves_figure_row("Image", 0)
+
+    quoting = _paged_figure_provenance(
+        [["Image Encoder", "Encoder", body]],
+        {0: ["Image Encoder"]},
+    )
+    assert not quoting.proves_figure_row("Encoder", 0)
+
+    longer = _paged_figure_provenance(
+        [["Image Text Encoder", body]],
+        {0: ["Image Text Encoder"]},
+    )
+    assert not longer.proves_figure_row("Encoder", 0)
+    assert longer.proves_figure_row("Text Encoder", 0)

@@ -5064,6 +5064,12 @@ class TextBoxLayoutModel:
                 # and neither is an enumerated panel heading: it is
                 # caption prose whether or not the detector drew a
                 # caption box over this particular panel.
+                # Registration carries the page's full line
+                # inventory so the registry can resolve the
+                # absolute source page by content: page_number is
+                # relative to the engine's part PDF, and trusting
+                # it let later parts overwrite earlier parts'
+                # registrations under the same small numbers.
                 figure_bounds = [
                     tuple(float(value) for value in box.xyxy[:4])
                     for box in result.boxes
@@ -5087,6 +5093,7 @@ class TextBoxLayoutModel:
                         )
 
                     figure_lines = []
+                    page_line_keys = []
                     for block in source_page.get_text("dict")["blocks"]:
                         if block.get("type") != 0:
                             continue
@@ -5096,6 +5103,11 @@ class TextBoxLayoutModel:
                             ).strip()
                             if not text:
                                 continue
+                            # Same line inventory the worker seeded
+                            # the registry with (_document_text_lines
+                            # joins spans with a space; the key is
+                            # alphanumeric-only, so both agree).
+                            page_line_keys.append(bibliography_row_key(text))
                             bbox = line["bbox"]
                             if (
                                 any(
@@ -5109,8 +5121,12 @@ class TextBoxLayoutModel:
                                 and not is_panel_caption_row(text)
                             ):
                                 figure_lines.append(text)
-                    if figure_lines and isinstance(page_number, int):
-                        self._figure_rows.register_page(page_number, figure_lines)
+                    if figure_lines:
+                        self._figure_rows.register_layout_page(
+                            page_number if isinstance(page_number, int) else -1,
+                            page_line_keys,
+                            figure_lines,
+                        )
             yield page, result
 
 
