@@ -1095,11 +1095,23 @@ summary::-webkit-details-marker { display: none; }
   #top-search { min-width: 0; }
   .top-search #search-clear { width: 2rem; min-width: 2rem; min-height: 2rem; }
   .top-search .search-btn { padding-inline: var(--s2); white-space: nowrap; min-height: 2rem; }
-  /* At this effective width the tab labels wrap to two large lines; a
-     fixed bar would claim a fifth of the screen permanently, so
-     wayfinding returns to the flow and scrolls away like the rest of
-     the chrome, and its reserves are released. */
+  /* At this effective width a fixed bar would claim too much of the
+     screen permanently, so wayfinding returns to the flow and scrolls
+     away like the rest of the chrome, and its reserves are released.
+     Three tab columns cannot hold a four-character label here either:
+     measured at 320px/200% the 24rem anywhere-wrap stacked 阅读清单
+     one character per line into a 184px tower (rail 217px under a
+     216px top bar, 62% of a 700px viewport before any content).
+     The nav becomes the vertical list it is in the wide rail — one
+     full-width row per destination, label on one line, icon back for
+     recognition, count at the trailing edge — at the same 2rem
+     extreme-width control size as the top-bar tools. */
   .rail { position: static; border-top: 0; border-bottom: 1px solid var(--line); padding-block: var(--s2); }
+  .workspace-nav { grid-template-columns: minmax(0, 1fr); }
+  .workspace-nav a { justify-content: flex-start; min-height: 2rem; padding-inline: var(--s2); gap: var(--s2); }
+  .workspace-nav a span:nth-child(2) { flex: 1 1 auto; white-space: nowrap; overflow-wrap: normal; }
+  .workspace-nav .icon { display: inline-block; }
+  .workspace-nav a[aria-current="page"] { box-shadow: inset 3px 0 var(--accent); }
   main { padding-bottom: 0; }
   .toast { bottom: max(var(--s4), env(safe-area-inset-bottom)); }
 }
@@ -1186,4 +1198,18 @@ summary::-webkit-details-marker { display: none; }
   /* Result rows tighten while the inspector is docked: the stream is a
      scanning surface, the inspector carries the reading. */
   html:not([data-results-view="compact"]) .workspace:has(> #modal[open]) .card { padding: var(--s4); margin-block-end: var(--s2); }
+}
+/* The first-visit two-column start (scope panel | topic entry, 84rem
+   block) is sized against the full main column, but the docked reader
+   takes 30rem of it: measured on a 1440px deep link (#paper=… before
+   any load) the panel squeezed to 262px and the venue/year selects to
+   45px/31px, their values invisible. While the reader is docked and
+   the viewport cannot fund both columns beside it, the start returns
+   to the stacked order; past ~100rem the columns fit again (1680px
+   measured panel 489px, selects 181px/123px). */
+@container viewport (min-width: 84rem) and (max-width: 100rem) {
+  .workspace:has(> #modal[open]) #search-view { grid-template-columns: minmax(0, 1fr); }
+  .workspace:has(> #modal[open]) .discover { grid-column: 1; margin-top: var(--s8); }
+  .workspace:has(> #modal[open]) .quick { flex-direction: row; flex-wrap: wrap; align-items: stretch; }
+  .workspace:has(> #modal[open]) .quick .chip { flex-direction: row; align-items: center; min-height: 0; }
 }

@@ -98,6 +98,29 @@ check("17rem: clear and submit use the 2rem extreme-width control size",
   (ruleIn(extremeBar, ".top-search #search-clear")?.includes("width: 2rem; min-width: 2rem; min-height: 2rem") ?? false)
   && (ruleIn(extremeBar, ".top-search .search-btn")?.includes("white-space: nowrap") ?? false),
   `got ${ruleIn(extremeBar, ".top-search #search-clear")} / ${ruleIn(extremeBar, ".top-search .search-btn")}`);
+// Measured at 320px/200% before this rule: three tab columns with the
+// 24rem anywhere-wrap stacked 阅读清单 one character per line into a
+// 184px tower (rail 217px). The nav is a vertical list here instead:
+// one full-width row per destination, label never wraps, icon back.
+check("17rem: wayfinding is a vertical list, not three squeezed tabs",
+  (ruleIn(extreme, ".workspace-nav")?.includes("grid-template-columns: minmax(0, 1fr)") ?? false)
+  && (ruleIn(extreme, ".workspace-nav a")?.includes("min-height: 2rem") ?? false),
+  `got ${ruleIn(extreme, ".workspace-nav")} / ${ruleIn(extreme, ".workspace-nav a")}`);
+check("17rem: nav labels stay on one line with their icon",
+  (ruleIn(extreme, ".workspace-nav a span:nth-child(2)")?.includes("white-space: nowrap") ?? false)
+  && (ruleIn(extreme, ".workspace-nav .icon")?.includes("display: inline-block") ?? false),
+  `got ${ruleIn(extreme, ".workspace-nav a span:nth-child(2)")} / ${ruleIn(extreme, ".workspace-nav .icon")}`);
+// The 84rem first-visit two-column start is sized against the full
+// main column; with the reader docked (30rem) at 1440px the scope
+// panel squeezed to 262px and its selects to 45px/31px on a deep
+// link. It stacks again while the reader is docked below ~100rem.
+const dockedStart = mediaBlock("@container viewport (min-width: 84rem) and (max-width: 100rem)");
+check("84-100rem with reader docked: first-visit start stacks",
+  (ruleIn(dockedStart, ".workspace:has(> #modal[open]) #search-view")
+    ?.includes("grid-template-columns: minmax(0, 1fr)") ?? false)
+  && (ruleIn(dockedStart, ".workspace:has(> #modal[open]) .discover")
+    ?.includes("grid-column: 1") ?? false),
+  `got ${ruleIn(dockedStart, ".workspace:has(> #modal[open]) #search-view")}`);
 
 // --- (2) first visit converges ---
 const phone = mediaBlock("@container viewport (max-width: 36rem)");
