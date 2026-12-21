@@ -858,6 +858,42 @@ def numeric_tokens(text: str) -> list[str]:
     return NUMBER_PATTERN.findall(DOTTED_LEADERS_PATTERN.sub(" ", flatten_rich_text(text)))
 
 
+_PART_WHOLE = re.compile(r"(?<!\d)(\d[\d,]*)\s+out of\s+(?:the\s+)?(\d[\d,]*)(?!\d)")
+
+
+def _validate_part_whole_relations(source_text: str, translated_text: str) -> None:
+    # "21 out of 27 datasets" rendered as 「21 个数据集中的 27 个」
+    # keeps every number and marker in order, so value fidelity
+    # passes while the relation inverts -- the part becomes the
+    # whole. The construction has one faithful Chinese shape, whole
+    # first (「27 个中的 21 个」) or a bare ratio, so the flipped
+    # shape is decidable without judging the rest of the sentence.
+    # Only the tight idiom counts: the part, a short measure phrase,
+    # 中的， then the whole. A correct rendering of the same pair
+    # anywhere in the row discharges the check, since a paragraph
+    # may state several part-whole relations.
+    for part, whole in _PART_WHOLE.findall(source_text):
+        if part == whole:
+            continue
+        flipped = re.search(
+            rf"(?<!\d){re.escape(part)}(?!\d)[^\d，。；：]{{0,8}}中的[^\d，。；：]{{0,4}}"
+            rf"(?<!\d){re.escape(whole)}(?!\d)",
+            translated_text,
+        )
+        correct = re.search(
+            rf"(?<!\d){re.escape(whole)}(?!\d)[^\d，。；：]{{0,8}}中的[^\d，。；：]{{0,4}}"
+            rf"(?<!\d){re.escape(part)}(?!\d)",
+            translated_text,
+        )
+        if flipped and not correct:
+            raise ServiceError(
+                "PROTECTED_CONTENT_MISMATCH",
+                "The translation inverted a part-whole numeric relation.",
+                422,
+                details={"part": part, "whole": whole},
+            )
+
+
 def _validate_preserved_numbers(source: str, translated: str) -> None:
     source_text = separate_model_name(DOTTED_LEADERS_PATTERN.sub(" ", flatten_rich_text(source)))
     # The same separation on both sides: a glued prose word the
@@ -966,6 +1002,7 @@ def _validate_preserved_numbers(source: str, translated: str) -> None:
             ),
         }
         raise error
+    _validate_part_whole_relations(source_text, translated_text)
     source_urls = Counter(URL_PATTERN.findall(source))
     translated_urls = Counter(URL_PATTERN.findall(translated))
     if source_urls != translated_urls:

@@ -225,6 +225,18 @@ def test_nested_quote_protects_only_the_inner_literal():
     assert restore(protected, markers) == source
 
 
+def test_part_whole_relation_must_not_invert():
+    source = "It outperforms the baseline on 21 out of 27 datasets."
+    with pytest.raises(ServiceError):
+        _validate_preserved_numbers(source, "它在 21 个数据集中的 27 个数据集上优于基线。")
+    for faithful in (
+        "它在 27 个数据集中的 21 个上优于基线。",
+        "它在 21/27 个数据集上优于基线。",
+        "它在全部 27 个数据集中的 21 个上优于基线。",
+    ):
+        _validate_preserved_numbers(source, faithful)
+
+
 def test_author_year_citations_are_protected_as_complete_spans():
     source = "Prior work (Smith et al., 2024) and (Hinton & Van Camp, 1993) supports this claim."
     protected, markers = protect(source, "a1b2c3")
