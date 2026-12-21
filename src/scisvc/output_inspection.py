@@ -29,6 +29,7 @@ from scisvc.content_classification import (
     _is_pseudocode_block,
     _is_section_heading,
     _retention_evidence,
+    _seam_span_matches,
     bibliography_region,
     bibliography_row_key,
     classify_row,
@@ -544,10 +545,18 @@ def inspect_translation_tracking(
 
     def cross_group_in_bibliography(source: str) -> bool:
         source_key = _translation_source_key(source)
-        return bool(
-            source_key
-            and source_key in bibliography_text
-            and source_key not in outside_text
+        if not source_key or source_key in outside_text:
+            return False
+        if source_key in bibliography_text:
+            return True
+        # The page rows splicing the page number (or running
+        # head) between the two halves of a cross-page copy is
+        # the same seam the provenance proof tolerates; the
+        # copy itself carries no furniture. Full coverage modulo
+        # that one short gap, and the outside veto above, keep
+        # a prose copy from inheriting the region this way.
+        return len(source_key) >= 24 and bool(
+            _seam_span_matches(source_key, bibliography_text, 80)
         )
     reference_evidence_outside_region = 0
 

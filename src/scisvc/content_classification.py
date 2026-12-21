@@ -438,6 +438,73 @@ def plain_text(text: str) -> str:
     return rejoin_line_break_hyphens(re.sub(r"\s+", " ", plain).strip())
 
 
+def _seam_span_matches(
+    key: str, text: str, max_gap: int
+) -> dict[int, tuple[int, int]]:
+    """Occurrences of ``key`` in ``text`` modulo one short gap.
+
+    A callback row merged across a page boundary carries no page
+    furniture, but the extracted region text it is proved against
+    has the page number (and any running head) spliced between
+    the two halves, so the joined key is never a contiguous span
+    and the proof failed open -- on a real paper the last entry
+    of one page joined to the first of the next reached the
+    model, which glued a space inside its arXiv identifier and
+    failed the whole paper at the coverage gate. The seam form
+    keeps the proof at full coverage: every character of the key
+    must occur in ``text``, in order, contiguous except for one
+    skipped run of at most ``max_gap`` characters (the
+    furniture). Partial coverage, a prose continuation, or two
+    fragments stitched across a whole skipped entry therefore
+    still do not match. Returns {start: (split, gap)}; exact
+    occurrences are not seam matches and are counted by callers
+    separately. An anchor occurring implausibly often (a
+    repetitive key) proves nothing and returns no matches.
+    """
+    if not key or len(key) > len(text):
+        return {}
+    anchor = min(24, len(key) // 2)
+    if anchor < 4:
+        return {}
+    matches: dict[int, tuple[int, int]] = {}
+
+    def walk(needle: str, haystack: str) -> list[tuple[int, int, int]]:
+        # (start, split, gap) in needle/haystack coordinates. The
+        # prefix anchor is intact unless the seam falls inside it;
+        # callers also walk the reversed strings, whose prefix
+        # anchor is the key's suffix, and at least one of the two
+        # anchors is seam-free because anchor <= len(key) / 2.
+        found: list[tuple[int, int, int]] = []
+        occurrences = 0
+        start = haystack.find(needle[:anchor])
+        while start >= 0:
+            occurrences += 1
+            if occurrences > 512:
+                return []
+            split = anchor
+            while (
+                split < len(needle)
+                and start + split < len(haystack)
+                and haystack[start + split] == needle[split]
+            ):
+                split += 1
+            if split < len(needle):
+                rest = needle[split:]
+                for gap in range(1, max_gap + 1):
+                    if haystack[start + split + gap : start + split + gap + len(rest)] == rest:
+                        found.append((start, split, gap))
+                        break
+            start = haystack.find(needle[:anchor], start + 1)
+        return found
+
+    for start, split, gap in walk(key, text):
+        matches.setdefault(start, (split, gap))
+    for reversed_start, reversed_split, gap in walk(key[::-1], text[::-1]):
+        start = len(text) - (reversed_start + len(key) + gap)
+        matches.setdefault(start, (len(key) - reversed_split, gap))
+    return matches
+
+
 class BibliographyProvenance:
     """Which callback rows the full document proves are references.
 
@@ -448,11 +515,18 @@ class BibliographyProvenance:
     whole real paper at the coverage gate. Provenance is therefore
     two-tier: an exact extracted line, or -- for rows long enough
     to be unique -- a contiguous span of the bibliography region
-    text. Either way, any occurrence outside a bibliography
-    vetoes retention: content that also appears in the body
-    cannot prove which copy a callback row is, and fails open to
-    translation.
+    text, modulo the one page-furniture seam a cross-page merge
+    splices into that text (see _seam_span_matches). Either way,
+    any occurrence outside a bibliography vetoes retention:
+    content that also appears in the body cannot prove which
+    copy a callback row is, and fails open to translation.
     """
+
+    # Alphanumeric characters of page furniture (page number,
+    # running head) the seam proof may skip between the halves
+    # of a cross-page row. Well below a skipped entry's length,
+    # so stitching non-adjacent entries still fails.
+    _SEAM_GAP_MAXIMUM = 64
 
     # Alphanumeric characters (the key form). The proof is
     # uniqueness, not length for its own sake: a contiguous span
@@ -487,9 +561,29 @@ class BibliographyProvenance:
             return False
         if key in self._lines:
             return True
-        if len(key) < self._SPAN_MINIMUM or key not in self._region_text:
+        if len(key) < self._SPAN_MINIMUM:
             return False
-        return not any(key in page_text for page_text in self._outside_text)
+        if any(key in page_text for page_text in self._outside_text):
+            return False
+        if key in self._region_text:
+            return True
+        # Cross-page merge: the whole key must still cover region
+        # text in order, skipping only the page furniture at the
+        # seam. Each half long enough to be unique carries the
+        # same outside veto as a whole-row span -- a body page
+        # quoting either entry makes the copy ambiguous and
+        # fails open, exactly as for a single entry.
+        for split, _gap in _seam_span_matches(
+            key, self._region_text, self._SEAM_GAP_MAXIMUM
+        ).values():
+            halves = (key[:split], key[split:])
+            if not any(
+                len(half) >= self._SPAN_MINIMUM
+                and any(half in page_text for page_text in self._outside_text)
+                for half in halves
+            ):
+                return True
+        return False
 
     def proves_reference_row(self, source: str) -> bool:
         """Span proof for a row whose protected spans hide text.
@@ -500,12 +594,16 @@ class BibliographyProvenance:
         proof can never match -- on a two-column CVPR paper
         nearly every merged reference row reached the model this
         way and rendered half-translated. The marker-free
-        segments are still contiguous region text: one segment
-        long enough to be unique, occurring in the region and
-        nowhere outside it, proves the row the same way the
-        whole-row span does. A body paragraph quoting that much
-        reference text carries the segment outside the region
-        too, so the veto still fails it open to translation.
+        segments are still contiguous region text (modulo a page
+        seam inside a segment). Every segment long enough to be
+        unique must prove, and at least one must: a single proven
+        segment beside a long unproven one is a reference entry
+        joined to prose, not a reference row, and retaining it
+        would leave that prose untranslated. Short segments
+        between markers ("pages 863871") carry no uniqueness
+        either way. A body paragraph quoting that much reference
+        text carries the segment outside the region too, so the
+        veto still fails it open to translation.
         """
         if bibliography_row_key(source) in self:
             return True
@@ -515,10 +613,12 @@ class BibliographyProvenance:
             for segment in segments
             for piece in _ENGINE_PLACEHOLDER.split(segment)
         ]
-        return any(
-            len(key) >= self._SPAN_MINIMUM and key in self
+        long_keys = [
+            key
             for key in (bibliography_row_key(segment) for segment in segments)
-        )
+            if len(key) >= self._SPAN_MINIMUM
+        ]
+        return bool(long_keys) and all(key in self for key in long_keys)
 
     # A fallback_line fragment is a mid-word slice of one typeset
     # line ("actoo" out of "Factool:", "u, et a" out of "Liu, et
@@ -548,11 +648,22 @@ class BibliographyProvenance:
         # The mirror image, for batch voting: a row long enough to
         # be unique that occurs outside the bibliography and not
         # inside it proves its batch is body content, so reference
-        # fragments must not retain their neighbours there.
-        return (
-            len(key) >= 12
-            and key not in self._region_text
-            and any(key in page_text for page_text in self._outside_text)
+        # fragments must not retain their neighbours there. The
+        # outside text is per page, so a body paragraph merged
+        # across a page boundary is a span of no single page; the
+        # seam form over the pages joined in order (the gap is
+        # the trailing/leading page furniture) is its mirror.
+        if len(key) < 12 or key in self._region_text:
+            return False
+        if any(key in page_text for page_text in self._outside_text):
+            return True
+        if len(key) < self._SPAN_MINIMUM:
+            return False
+        joined = getattr(self, "_outside_joined", None)
+        if joined is None:
+            joined = self._outside_joined = "".join(self._outside_text)
+        return bool(
+            _seam_span_matches(key, joined, self._SEAM_GAP_MAXIMUM)
         )
 
 
@@ -709,6 +820,22 @@ class FigureTextProvenance:
         with self._lock:
             return {page: list(lines) for page, lines in self._lines_by_page.items()}
 
+    @staticmethod
+    def _occurrence_starts(key: str, text: str) -> set[int]:
+        # Exact occurrences plus seam occurrences: a row merging
+        # two figure lines is contiguous in neither text -- both
+        # join lines with separators, and the document text may
+        # splice non-figure lines between the pair -- the same
+        # page/line seam the bibliography proof tolerates. The
+        # counts must still agree over the union, so an exact
+        # body copy beside a seam figure copy vetoes as before.
+        starts = set(_seam_span_matches(key, text, 64))
+        start = text.find(key)
+        while start >= 0:
+            starts.add(start)
+            start = text.find(key, start + 1)
+        return starts
+
     def _proves_key(self, key: str) -> bool:
         # Caller holds the lock.
         figure_lines = self._figure_line_counts.get(key, 0)
@@ -716,9 +843,9 @@ class FigureTextProvenance:
             return True
         if len(key) < self._SPAN_MINIMUM:
             return False
-        figure_occurrences = self._figure_text.count(key)
-        return bool(figure_occurrences) and figure_occurrences == (
-            self._document_text.count(key)
+        figure_occurrences = len(self._occurrence_starts(key, self._figure_text))
+        return bool(figure_occurrences) and figure_occurrences == len(
+            self._occurrence_starts(key, self._document_text)
         )
 
     def proves_figure_row(self, source: str) -> bool:
@@ -736,12 +863,19 @@ class FigureTextProvenance:
                 for segment in segments
                 for piece in _ENGINE_PLACEHOLDER.split(segment)
             ]
-            return any(
-                len(segment_key) >= self._SPAN_MINIMUM
-                and self._proves_key(segment_key)
+            # Every long segment must prove, as in the
+            # bibliography segment proof: one proven segment
+            # beside a long unproven one is figure text joined
+            # to prose, and the prose must still translate.
+            long_keys = [
+                segment_key
                 for segment_key in (
                     bibliography_row_key(segment) for segment in segments
                 )
+                if len(segment_key) >= self._SPAN_MINIMUM
+            ]
+            return bool(long_keys) and all(
+                self._proves_key(segment_key) for segment_key in long_keys
             )
 
 

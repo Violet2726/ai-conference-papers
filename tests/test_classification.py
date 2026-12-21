@@ -1090,6 +1090,134 @@ def test_bibliography_provenance_proves_row_across_protected_spans():
     assert not quoting_body.proves_reference_row(row)
 
 
+def test_bibliography_provenance_proves_cross_page_merged_entries():
+    # DDPM gen-0745: BabelDOC merged the last entry of page 9
+    # with the first of page 10 into one cross_page row. The row
+    # carries no page furniture, but the region text splices the
+    # page number between the entries, so the joined key was no
+    # contiguous span, both entries reached the model, and a
+    # glued space inside an arXiv identifier failed the whole
+    # paper. The seam proof covers the whole key in order,
+    # skipping only the furniture.
+    first = (
+        "[7] Rewon Child, Scott Gray, Alec Radford, and Ilya "
+        "Sutskever. Generating long sequences with sparse "
+        "transformers. arXiv preprint arXiv:1904.10509, 2019."
+    )
+    second = (
+        "[8] Yuntian Deng, Anton Bakhtin, Myle Ott, Arthur "
+        "Szlam, and Marc'Aurelio Ranzato. Residual energy-based "
+        "models for text generation. arXiv preprint "
+        "arXiv:2004.11714, 2020."
+    )
+    region = (
+        bibliography_row_key(first) + "9" + bibliography_row_key(second)
+    )
+    provenance = BibliographyProvenance(frozenset(), region, ("bodytext",))
+    assert provenance.proves_reference_row(first + " " + second)
+    # A single entry split across the boundary, short tail on
+    # the next page, proves the same way.
+    split_region = (
+        bibliography_row_key(
+            "[28] Tero Karras, Samuli Laine, and Timo Aila. "
+            "A style-based generator architecture for generative "
+            "adversarial networks. In Proceedings of the IEEE "
+            "Conference on Computer Vision and Pattern "
+            "Recognition, pages"
+        )
+        + "10"
+        + bibliography_row_key("4401-4410, 2019.")
+    )
+    split = BibliographyProvenance(frozenset(), split_region, ("bodytext",))
+    assert split.proves_reference_row(
+        "[28] Tero Karras, Samuli Laine, and Timo Aila. "
+        "A style-based generator architecture for generative "
+        "adversarial networks. In Proceedings of the IEEE "
+        "Conference on Computer Vision and Pattern Recognition, "
+        "pages 4401-4410, 2019."
+    )
+    # A running head spliced at the seam is furniture too.
+    headed = BibliographyProvenance(
+        frozenset(),
+        bibliography_row_key(first)
+        + bibliography_row_key("Denoising Diffusion Probabilistic Models 9")
+        + bibliography_row_key(second),
+        ("bodytext",),
+    )
+    assert headed.proves_reference_row(first + " " + second)
+
+
+def test_bibliography_seam_proof_rejects_prose_and_partial_coverage():
+    # The seam tolerance must not weaken the proof: full
+    # coverage in order is still required, so body prose
+    # impersonating a reference, an entry joined to prose, a
+    # partial entry continued as prose, and two entries
+    # stitched across a whole skipped entry all fail open to
+    # translation. A body page quoting either half vetoes.
+    first = (
+        "[7] Rewon Child, Scott Gray, Alec Radford, and Ilya "
+        "Sutskever. Generating long sequences with sparse "
+        "transformers. arXiv preprint arXiv:1904.10509, 2019."
+    )
+    second = (
+        "[8] Yuntian Deng, Anton Bakhtin, Myle Ott, Arthur "
+        "Szlam, and Marc'Aurelio Ranzato. Residual energy-based "
+        "models for text generation. arXiv preprint "
+        "arXiv:2004.11714, 2020."
+    )
+    third = (
+        "[9] Laurent Dinh, David Krueger, and Yoshua Bengio. "
+        "NICE: Non-linear independent components estimation. "
+        "arXiv preprint arXiv:1410.8516, 2014."
+    )
+    prose = (
+        "We show that the proposed method improves sample "
+        "quality substantially over prior approaches on every "
+        "benchmark considered in this study."
+    )
+    region = (
+        bibliography_row_key(first)
+        + "9"
+        + bibliography_row_key(second)
+        + bibliography_row_key(third)
+    )
+    provenance = BibliographyProvenance(frozenset(), region, ("bodytext",))
+    assert not provenance.proves_reference_row(prose)
+    assert not provenance.proves_reference_row(first + " " + prose)
+    assert not provenance.proves_reference_row(first[:80] + " " + prose)
+    assert not provenance.proves_reference_row(first + " " + third)
+    # Marker-hidden spans do not rescue a prose continuation:
+    # every long visible segment must prove.
+    assert not provenance.proves_reference_row(
+        first + " ⟪SVC0123456789abcdef-0000⟫ " + prose
+    )
+    quoting = BibliographyProvenance(
+        frozenset(), region, (bibliography_row_key(first),)
+    )
+    assert not quoting.proves_reference_row(first + " " + second)
+
+
+def test_bibliography_body_proof_tolerates_page_seam():
+    # Mirror image: a body paragraph merged across a page
+    # boundary is a span of no single outside page; the seam
+    # form over the joined pages still proves it body content
+    # for batch voting.
+    head = "The proposed estimator remains consistent under the"
+    tail = "regularity conditions stated in the appendix proof."
+    provenance = BibliographyProvenance(
+        frozenset(),
+        bibliography_row_key("[1] Smith, J. A paper title. 2020."),
+        (
+            bibliography_row_key(head) + "8",
+            bibliography_row_key(tail),
+        ),
+    )
+    assert provenance.proves_body_row(bibliography_row_key(head + " " + tail))
+    assert not provenance.proves_body_row(
+        bibliography_row_key("[1] Smith, J. A paper title. 2020.")
+    )
+
+
 def test_legal_notice_row_has_retention_evidence():
     row = (
         "Proceedings of the 42nd International Conference on Machine Learning, "
@@ -1798,6 +1926,33 @@ def test_figure_provenance_span_proof_across_protected_segments():
     )
     assert not quoting.proves_figure_row(
         "{v1} Multilayer Neural Network {v2}dropout"
+    )
+
+
+def test_figure_provenance_proves_merged_figure_lines():
+    # A row merging two legend lines is contiguous in neither
+    # the figure text nor the document text (both join lines
+    # with separators): the same seam tolerance as the
+    # bibliography proof, with occurrence counts still agreeing
+    # over exact plus seam occurrences. An exact body copy of
+    # the merged text vetoes it.
+    document = [
+        "training loss curve",
+        "validation loss curve",
+        "We evaluate the optimizer on the full training set.",
+    ]
+    provenance = _figure_provenance(
+        document, {5: ["training loss curve", "validation loss curve"]}
+    )
+    assert provenance.proves_figure_row(
+        "training loss curve validation loss curve"
+    )
+    quoting = _figure_provenance(
+        document + ["training loss curve validation loss curve"],
+        {5: ["training loss curve", "validation loss curve"]},
+    )
+    assert not quoting.proves_figure_row(
+        "training loss curve validation loss curve"
     )
 
 

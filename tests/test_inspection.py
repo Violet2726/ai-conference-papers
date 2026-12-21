@@ -1569,6 +1569,36 @@ def test_cross_page_reference_entry_inherits_the_bibliography_region(tmp_path):
         )
         assert error == expected_error
 
+    # The page rows also splice the page number between the two
+    # halves (DDPM gen-0745: last entry of page 9 joined to the
+    # first of page 10); the cross-page copy carries no
+    # furniture, so region inheritance tolerates that one seam.
+    seam_record = {
+        "cross_page": [
+            {"paragraph": [{"pdf_unicode": entry, "output": entry}]}
+        ],
+        "page": [
+            {
+                "paragraph": [
+                    {"pdf_unicode": body, "output": "我们研究对话系统。"},
+                    {"pdf_unicode": "References", "output": "参考文献"},
+                    {"pdf_unicode": part_one, "output": part_one},
+                    {"pdf_unicode": "9", "output": "9"},
+                ]
+            },
+            {"paragraph": [{"pdf_unicode": part_two, "output": part_two}]},
+        ],
+    }
+    work_dir = tmp_path / "cross-page-reference-seam"
+    work_dir.mkdir()
+    (work_dir / "translate_tracking.json").write_text(
+        json.dumps(seam_record), encoding="utf-8"
+    )
+    _metrics, _flags, error = inspect_translation_tracking(
+        work_dir, required=True, expected_pages=2
+    )
+    assert error is None
+
     # Extraction also cuts the cross-page copy at line grain: the
     # author-list first line of an entry whose page row is the whole
     # entry. The fragment inherits the region; the same fragment
