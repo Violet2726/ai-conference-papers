@@ -1158,8 +1158,51 @@ def test_glossary_adherence_counts_renderings_without_gating():
         "han_row_adherence": round(2 / 7, 4),
         "terms_never_rendered": 1,
         "terms_never_rendered_frequent": 1,
+        # Named for the quality review: denoising recurs in four rows
+        # and its glossary rendering appears in none, while diffusion
+        # model (two of three rows) is ordinary variation.
+        "low_adherence_term_count": 1,
+        "low_adherence_terms": [
+            {"src": "denoising", "tgt": "去噪", "source_rows": 4, "rendered_rows": 0}
+        ],
     }
     assert _glossary_adherence([], rows) is None
+
+
+def test_low_adherence_terms_grade_minority_rendering_only():
+    glossary = [
+        {"src": "tractable", "tgt": "可解"},
+        {"src": "variational bound", "tgt": "变分界"},
+        {"src": "rare term", "tgt": "罕见术语"},
+        {"src": "AdamW", "tgt": "AdamW"},
+    ]
+    rows = [
+        # tractable: three rows, three renderings, none the glossary
+        # one -- the inconsistency the review must name.
+        ("The posterior is tractable.", "该后验分布是可处理的。"),
+        ("Tractable inference helps.", "可计算的推断有帮助。"),
+        ("It remains tractable here.", "此处仍可估计。"),
+        # variational bound: half the rows use the rendering; a
+        # pronominalised or synonymous other half is not flagged.
+        ("The variational bound tightens.", "变分界收紧。"),
+        ("The variational bound is loose.", "该界较松。"),
+        ("A variational bound follows.", "由此得到变分界。"),
+        ("The variational bound holds.", "该下界成立。"),
+        # rare term: never rendered, but only two rows -- one
+        # pronominalisation explains it, so it stays unflagged.
+        ("A rare term appears.", "出现了一个词。"),
+        ("The rare term returns.", "该词再次出现。"),
+        # Proper names kept in the source language are not the
+        # consistency signal that can fail.
+        ("AdamW optimizes.", "优化器进行优化。"),
+        ("AdamW converges.", "优化器收敛。"),
+        ("AdamW restarts.", "优化器重启。"),
+    ]
+    adherence = _glossary_adherence(glossary, rows)
+    assert adherence["low_adherence_term_count"] == 1
+    assert adherence["low_adherence_terms"] == [
+        {"src": "tractable", "tgt": "可解", "source_rows": 3, "rendered_rows": 0}
+    ]
 
 
 @pytest.mark.parametrize(

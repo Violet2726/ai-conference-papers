@@ -174,6 +174,15 @@ class TaskError(ApiModel):
     message: str
 
 
+class TerminologyTerm(ApiModel):
+    """One glossary term whose rendering the translation mostly ignored."""
+
+    src: str
+    tgt: str
+    source_rows: int
+    rendered_rows: int
+
+
 class QualityReviewReason(ApiModel):
     code: Literal[
         "possible_untranslated",
@@ -184,6 +193,7 @@ class QualityReviewReason(ApiModel):
         "pdf_links_not_fully_preserved",
         "pdf_text_not_fully_searchable",
         "pdf_rule_collision",
+        "terminology_inconsistent",
     ]
     # One-based pages in the source paper and in the output PDF. Both are
     # named so a reader can find the page in either document; the mapping
@@ -200,6 +210,14 @@ class QualityReviewReason(ApiModel):
     # that it is small.
     unverified_block_count: int | None = None
     unverified_source_char_share: float | None = None
+    # Set only for ``terminology_inconsistent``: how many glossary
+    # terms were rendered in a minority of their recurring source
+    # rows, and the worst of them (bounded), so a reader can see
+    # which terminology drifted instead of a bare adherence ratio.
+    # The validated-row corpus carries no page attribution, so this
+    # reason names terms, not pages.
+    terminology_term_count: int | None = None
+    terminology_terms: list[TerminologyTerm] = []
 
 
 class QualityReview(ApiModel):
@@ -375,6 +393,41 @@ def quality_review_from_metrics(metrics: dict) -> QualityReview:
     # only the geometry check sees it.
     if metrics.get("pdf_rule_collision_pages"):
         reasons.append(reason("pdf_rule_collision", metrics["pdf_rule_collision_pages"]))
+    # Glossary adherence used to be measured and then ignored: a term
+    # rendered three different ways across the paper left no trace a
+    # reader could act on. Terms rendered in a minority of their
+    # recurring rows (graded in glossary.py, where the measurement
+    # lives) now ask for a look, naming the terms. This is a review
+    # prompt, never a gate: a synonym or pronominalised mention is
+    # faithful translation, so low adherence must not fail a task or
+    # downgrade coverage.
+    adherence = metrics.get("glossary_adherence")
+    if isinstance(adherence, dict):
+        low_terms = [
+            TerminologyTerm(
+                src=term["src"],
+                tgt=term["tgt"],
+                source_rows=term["source_rows"],
+                rendered_rows=term["rendered_rows"],
+            )
+            for term in adherence.get("low_adherence_terms") or []
+            if isinstance(term, dict)
+            and isinstance(term.get("src"), str)
+            and isinstance(term.get("tgt"), str)
+            and isinstance(term.get("source_rows"), int)
+            and isinstance(term.get("rendered_rows"), int)
+        ]
+        count = adherence.get("low_adherence_term_count")
+        if low_terms or (isinstance(count, int) and count > 0):
+            reasons.append(
+                QualityReviewReason(
+                    code="terminology_inconsistent",
+                    terminology_term_count=(
+                        count if isinstance(count, int) and count > 0 else len(low_terms)
+                    ),
+                    terminology_terms=low_terms[:10],
+                )
+            )
     for code in ("upstream_fallback_used", "pdf_links_not_fully_preserved"):
         if code in flags:
             reasons.append(QualityReviewReason(code=code))

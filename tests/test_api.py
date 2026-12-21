@@ -393,6 +393,53 @@ def test_quality_review_ok_and_retained_only():
     assert [r.code for r in retained.reasons] == ["no_translatable_content"]
 
 
+def test_quality_review_names_low_adherence_terminology():
+    # Adherence was measured into metrics and then ignored; a term
+    # rendered a different way in most of its rows now asks for a
+    # look, naming the term and its counts. It is a review prompt
+    # only -- the task still succeeded and no page is blamed, since
+    # the row corpus carries no page attribution.
+    review = quality_review_from_metrics(
+        {
+            "glossary_adherence": {
+                "han_row_adherence": 0.7947,
+                "low_adherence_term_count": 2,
+                "low_adherence_terms": [
+                    {
+                        "src": "tractable",
+                        "tgt": "可解",
+                        "source_rows": 3,
+                        "rendered_rows": 0,
+                    },
+                    {
+                        "src": "denoising",
+                        "tgt": "去噪",
+                        "source_rows": 5,
+                        "rendered_rows": 2,
+                    },
+                ],
+            }
+        }
+    )
+    assert review.level == "review"
+    (reason,) = review.reasons
+    assert reason.code == "terminology_inconsistent"
+    assert reason.terminology_term_count == 2
+    assert [(t.src, t.tgt, t.source_rows, t.rendered_rows) for t in reason.terminology_terms] == [
+        ("tractable", "可解", 3, 0),
+        ("denoising", "去噪", 5, 2),
+    ]
+    assert reason.source_pages == [] and reason.output_pages == []
+    # Aggregate adherence alone, metrics recorded before low-adherence
+    # terms existed, and an empty list never flag a paper.
+    for metrics in (
+        {"glossary_adherence": {"han_row_adherence": 0.5}},
+        {"glossary_adherence": {"low_adherence_term_count": 0, "low_adherence_terms": []}},
+        {"glossary_adherence": None},
+    ):
+        assert quality_review_from_metrics(metrics).level == "ok"
+
+
 def test_quality_review_is_null_until_the_task_succeeds():
     row = {
         "id": str(uuid4()),
