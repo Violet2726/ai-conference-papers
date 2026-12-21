@@ -51,6 +51,17 @@ def _translator_with_completion(monkeypatch, completion):
     translator = BoundedOpenAITranslator(provider, "en", "zh-CN", RequestBudget(provider))
 
     def with_request_kind(messages, *, json_mode=False, request_kind="paragraph_batch"):
+        # Mocks that declare **kwargs see the request kind (glossary
+        # build vs tgt review answer differently); the rest keep
+        # the plain json_mode contract.
+        import inspect
+
+        parameters = inspect.signature(completion).parameters
+        if any(
+            parameter.kind is inspect.Parameter.VAR_KEYWORD
+            for parameter in parameters.values()
+        ):
+            return completion(messages, json_mode=json_mode, request_kind=request_kind)
         return completion(messages, json_mode=json_mode)
 
     monkeypatch.setattr(translator, "_completion", with_request_kind)
@@ -2472,6 +2483,8 @@ def test_term_chunks_cost_no_model_request_and_build_one_glossary(monkeypatch):
 
     def completion(messages, **kwargs):
         calls.append((messages, kwargs))
+        if kwargs.get("request_kind") == "glossary_review":
+            return "[]"
         return json.dumps(
             [
                 {"src": "Bayesian neural networks", "tgt": "贝叶斯神经网络"},
@@ -2495,12 +2508,13 @@ def test_term_chunks_cost_no_model_request_and_build_one_glossary(monkeypatch):
             )
             assert response == "[]"
         # Per-chunk extraction made one model request per chunk; the
-        # consolidated glossary is built once, on first translation.
+        # consolidated glossary is built once, on first translation,
+        # plus one bounded tgt-review request for the build.
         assert calls == []
         instruction = translator._glossary_instruction(
             "Bayesian neural networks and AdamW are evaluated."
         )
-        assert len(calls) == 1
+        assert len(calls) == 2
         assert "paper terminology glossary" in calls[0][0][0]["content"]
         assert translator.glossary_status == "complete"
         # Only evidenced, non-conflicting terms survive, and only terms
@@ -2511,14 +2525,16 @@ def test_term_chunks_cost_no_model_request_and_build_one_glossary(monkeypatch):
         # inferred from adherence counts.
         assert translator.glossary_entries == [
             {"src": "Bayesian neural networks", "tgt": "贝叶斯神经网络"},
-            {"src": "AdamW", "tgt": "AdamW 优化器"},
+            # A category noun glued to a proper name canonicalises
+            # to the name itself.
+            {"src": "AdamW", "tgt": "AdamW"},
         ]
         assert "Bayesian neural networks \u2192 贝叶斯神经网络" in instruction
-        assert "AdamW \u2192 AdamW 优化器" in instruction
+        assert "AdamW \u2192 AdamW" in instruction
         assert "图像分类" not in instruction
         # A second request reuses the built glossary.
         translator._glossary_instruction("AdamW again.")
-        assert len(calls) == 1
+        assert len(calls) == 2
     finally:
         translator.client.close()
 
@@ -2533,6 +2549,8 @@ def test_bibliography_chunks_never_enter_glossary_prompt(monkeypatch):
 
     def completion(messages, **kwargs):
         calls.append(messages)
+        if kwargs.get("request_kind") == "glossary_review":
+            return "[]"
         return json.dumps(
             [{"src": "Bayesian neural networks", "tgt": "贝叶斯神经网络"}],
             ensure_ascii=False,
@@ -2563,7 +2581,7 @@ def test_bibliography_chunks_never_enter_glossary_prompt(monkeypatch):
             )
             assert response == "[]"
         translator._glossary_instruction("Bayesian neural networks are evaluated.")
-        assert len(calls) == 1
+        assert len(calls) == 2  # build + tgt review
         prompt = calls[0][1]["content"]
         assert "Bayesian neural networks estimate uncertainty." in prompt
         assert "Bahdanau" not in prompt
@@ -2608,6 +2626,8 @@ def test_later_part_terms_merge_into_glossary(monkeypatch):
     prompts = []
 
     def completion(messages, **kwargs):
+        if kwargs.get("request_kind") == "glossary_review":
+            return "[]"
         prompts.append(messages[1]["content"])
         return json.dumps(responses[len(prompts) - 1], ensure_ascii=False)
 
@@ -2691,6 +2711,8 @@ def test_glossary_prompt_carries_mined_candidates(monkeypatch):
     prompts = []
 
     def completion(messages, **kwargs):
+        if kwargs.get("request_kind") == "glossary_review":
+            return "[]"
         prompts.append(messages[1]["content"])
         return json.dumps(
             [{"src": "tractable", "tgt": "可计算"}], ensure_ascii=False
@@ -2714,11 +2736,107 @@ def test_glossary_prompt_carries_mined_candidates(monkeypatch):
         translator.client.close()
 
 
+def test_glossary_review_corrects_and_drops_renderings(monkeypatch):
+    # Selection fixes a rendering once and consistency amplifies
+    # it: a direction error or a wrong sense becomes systematic,
+    # and adherence rewards the wrong rendering for being used.
+    # One bounded review per build re-judges Han renderings against
+    # the term's own contexts; it may correct or drop, never add.
+    review_prompts = []
+
+    def completion(messages, **kwargs):
+        if kwargs.get("request_kind") == "glossary_review":
+            review_prompts.append(messages[1]["content"])
+            return json.dumps(
+                [
+                    {
+                        "src": "variational bound",
+                        "verdict": "correct",
+                        "tgt": "变分下界",
+                        "evidence": "lower bound on the log likelihood",
+                    },
+                    {
+                        "src": "terms",
+                        "verdict": "drop",
+                        "evidence": "the remaining terms vanish",
+                    },
+                    # Not under review: must be ignored, not added.
+                    {"src": "hallucinated", "verdict": "correct", "tgt": "虚构"},
+                ],
+                ensure_ascii=False,
+            )
+        return json.dumps(
+            [
+                {"src": "variational bound", "tgt": "变分上界"},
+                {"src": "terms", "tgt": "术语"},
+                {"src": "diffusion model", "tgt": "扩散模型"},
+                {"src": "ImageNet", "tgt": "ImageNet"},
+            ],
+            ensure_ascii=False,
+        )
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    try:
+        translator._collect_term_chunk(
+            "The variational bound is a lower bound on the log likelihood. "
+            "The remaining terms vanish for the diffusion model on ImageNet."
+        )
+        instruction = translator._glossary_instruction(
+            "The variational bound and the diffusion model."
+        )
+        assert translator.glossary_entries == [
+            {"src": "variational bound", "tgt": "变分下界"},
+            {"src": "diffusion model", "tgt": "扩散模型"},
+            {"src": "ImageNet", "tgt": "ImageNet"},
+        ]
+        assert "变分上界" not in instruction
+        assert translator.glossary_status == "complete"
+        # Identity entries carry no rendering judgement and are not
+        # sent for review; contexts from the paper are.
+        assert translator.glossary_review == {
+            "reviewed": 3,
+            "corrected": 1,
+            "dropped": 1,
+        }
+        assert "lower bound on the log likelihood" in review_prompts[0]
+        assert '"src": "ImageNet"' not in review_prompts[0]
+    finally:
+        translator.client.close()
+
+
+def test_glossary_review_failure_keeps_terms_and_reports_incomplete(monkeypatch):
+    # A failed review must not lose the glossary (certain
+    # inconsistency for a possible rendering error), but the
+    # unreviewed state is reported, not hidden.
+    def completion(messages, **kwargs):
+        if kwargs.get("request_kind") == "glossary_review":
+            raise RuntimeError("provider unavailable")
+        return json.dumps(
+            [{"src": "diffusion model", "tgt": "扩散模型"}], ensure_ascii=False
+        )
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    try:
+        translator._collect_term_chunk("The diffusion model generates samples.")
+        instruction = translator._glossary_instruction("The diffusion model samples.")
+        assert "diffusion model \u2192 扩散模型" in instruction
+        assert translator.glossary_status == "incomplete"
+        assert translator.glossary_review == {
+            "reviewed": 0,
+            "corrected": 0,
+            "dropped": 0,
+        }
+    finally:
+        translator.client.close()
+
+
 def test_later_part_glossary_failure_keeps_existing_entries(monkeypatch):
     calls = []
 
     def completion(messages, **kwargs):
         calls.append(messages)
+        if kwargs.get("request_kind") == "glossary_review":
+            return "[]"
         if len(calls) == 1:
             return json.dumps(
                 [{"src": "diffusion model", "tgt": "扩散模型"}], ensure_ascii=False
@@ -2741,7 +2859,7 @@ def test_later_part_glossary_failure_keeps_existing_entries(monkeypatch):
         # The failed part's chunks are drained: following requests do
         # not retry the build and burn a request each.
         translator._glossary_instruction("The diffusion model once more.")
-        assert len(calls) == 2
+        assert len(calls) == 3  # build + review, then the failed build
     finally:
         translator.client.close()
 
@@ -2750,6 +2868,8 @@ def test_glossary_merge_respects_total_cap(monkeypatch):
     prompts = []
 
     def completion(messages, **kwargs):
+        if kwargs.get("request_kind") == "glossary_review":
+            return "[]"
         prompts.append(messages[1]["content"])
         return json.dumps(
             [
@@ -2792,9 +2912,14 @@ def test_cached_glossary_from_interrupted_attempt_is_extended(monkeypatch, tmp_p
     ]
     calls = []
 
+    builds = []
+
     def completion(messages, **kwargs):
         calls.append(messages)
-        return json.dumps(responses[len(calls) - 1], ensure_ascii=False)
+        if kwargs.get("request_kind") == "glossary_review":
+            return "[]"
+        builds.append(messages)
+        return json.dumps(responses[len(builds) - 1], ensure_ascii=False)
 
     first = _translator_with_completion(monkeypatch, completion)
     first.attach_translation_cache(cache_path)
@@ -2820,7 +2945,7 @@ def test_cached_glossary_from_interrupted_attempt_is_extended(monkeypatch, tmp_p
     finally:
         retry.close_translation_cache()
         retry.client.close()
-    assert len(calls) == 2
+    assert len(calls) == 4  # two builds, each with its tgt review
 
     settled = _translator_with_completion(monkeypatch, completion)
     settled.attach_translation_cache(cache_path)
@@ -2832,7 +2957,7 @@ def test_cached_glossary_from_interrupted_attempt_is_extended(monkeypatch, tmp_p
     finally:
         settled.close_translation_cache()
         settled.client.close()
-    assert len(calls) == 2
+    assert len(calls) == 4
 
 
 def test_wire_output_limit_matches_reserved_total_completion_budget():
@@ -3212,6 +3337,8 @@ def test_glossary_build_retries_until_term_chunks_arrive(monkeypatch):
 
     def completion(messages, **kwargs):
         calls.append(messages)
+        if kwargs.get("request_kind") == "glossary_review":
+            return "[]"
         return json.dumps(
             [{"src": "Bayesian neural networks", "tgt": "贝叶斯神经网络"}],
             ensure_ascii=False,
@@ -3613,8 +3740,10 @@ def test_persistent_glossary_reused_only_for_same_page_selection(monkeypatch, tm
     cache_path = tmp_path / "binding.jsonl"
     calls = []
 
-    def completion(messages, *, json_mode=False):
+    def completion(messages, **kwargs):
         calls.append(messages[0]["content"][:20])
+        if kwargs.get("request_kind") == "glossary_review":
+            return "[]"
         return json.dumps([{"src": "dropout", "tgt": "丢弃"}], ensure_ascii=False)
 
     first = _translator_with_completion(monkeypatch, completion)
@@ -3624,7 +3753,7 @@ def test_persistent_glossary_reused_only_for_same_page_selection(monkeypatch, tm
         assert first._ensure_glossary() == [{"src": "dropout", "tgt": "丢弃"}]
     finally:
         first.client.close()
-    assert len(calls) == 1
+    assert len(calls) == 2  # build + tgt review
     del first
 
     same = _translator_with_completion(monkeypatch, completion)
@@ -3635,7 +3764,7 @@ def test_persistent_glossary_reused_only_for_same_page_selection(monkeypatch, tm
     finally:
         same.close_translation_cache()
         same.client.close()
-    assert len(calls) == 1
+    assert len(calls) == 2
 
     # A preview's subset glossary must not guide the full paper.
     full = _translator_with_completion(monkeypatch, completion)

@@ -1068,6 +1068,7 @@ async def _run_task(payload: dict, progress_state: dict) -> int:
             phase_metrics["glossary_builds"] = translator.glossary_builds
             phase_metrics["glossary_entries"] = translator.glossary_entries
             phase_metrics["glossary_adherence"] = translator.glossary_adherence()
+            phase_metrics["glossary_review"] = translator.glossary_review
             phase_metrics["translation_cache_loaded"] = translator.persistent_cache_loaded
             phase_metrics["translation_cache_hits"] = translator.persistent_cache_hits
             phase_metrics["translation_cache_glossary_reused"] = (
@@ -1727,6 +1728,7 @@ async def _run_task(payload: dict, progress_state: dict) -> int:
         "glossary_builds": translator.glossary_builds if translator else 0,
         "glossary_entries": translator.glossary_entries if translator else [],
         "glossary_adherence": translator.glossary_adherence() if translator else None,
+        "glossary_review": translator.glossary_review if translator else None,
     }
     phase_metrics["artifact_validation_seconds"] = round(
         time.perf_counter() - artifact_validation_started, 3

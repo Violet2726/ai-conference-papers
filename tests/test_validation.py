@@ -2116,6 +2116,35 @@ def test_glossary_renderings_are_canonical_and_measured_fairly():
     assert adherence["terms_never_rendered_frequent"] == 0
 
 
+def test_glossary_rendering_form_rules_reject_unusable_shapes():
+    # Renderings whose shape cannot be used at every mention are
+    # dropped or canonicalised before injection, deterministically:
+    # a lone acronym expanded into Han (the body keeps the acronym,
+    # so the entry manufactures the inconsistency adherence then
+    # reports), a proper name with a category noun glued on, and a
+    # trailing modifier particle. Composite acronym renderings are
+    # compositional, not expansions, and survive for model review.
+    source = (
+        "OCR and AI help; ZS CLIP transfers. The Youtube-BB split and "
+        "the pre-trained encoder are evaluated."
+    )
+    terms = _supported_glossary_terms(
+        [
+            {"src": "OCR", "tgt": "光学字符识别"},
+            {"src": "AI", "tgt": "人工智能"},
+            {"src": "ZS CLIP", "tgt": "零样本CLIP"},
+            {"src": "Youtube-BB", "tgt": "YouTube-BB 数据集"},
+            {"src": "pre-trained", "tgt": "预训练的"},
+        ],
+        source,
+    )
+    assert terms == [
+        {"src": "ZS CLIP", "tgt": "零样本CLIP"},
+        {"src": "Youtube-BB", "tgt": "Youtube-BB"},
+        {"src": "pre-trained", "tgt": "预训练"},
+    ]
+
+
 def test_glossary_filter_shares_classification_affiliation_vocabulary():
     # The glossary filter and row routing must agree on what an
     # affiliation is: accented and academy affiliations are retained

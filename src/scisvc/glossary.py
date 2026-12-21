@@ -11,6 +11,20 @@ supported term (evidenced by the paper text itself, no protected
 values, no conflicting renderings), how part glossaries merge, and
 the adherence measurement that tells whether translations followed
 it. The engine adapter owns when terms are requested and injected.
+
+Consistency amplifies whatever rendering it is given, right or
+wrong: one build chose the variational bound's direction for a
+whole paper, and no layer checked the chosen tgt against the
+paper's own usage. A rendering therefore passes two checks before
+it is injected. Deterministic form rules reject or canonicalise
+renderings whose shape cannot be used as written (an acronym
+expanded into Han the body never writes, a proper name with a
+category noun glued on, a trailing modifier particle). The
+remaining Han renderings go through one bounded model review per
+part build -- src, tgt, and the term's own contexts from the
+paper -- which may correct or drop a rendering but never add
+terms; a dropped term is merely unforced, while a wrong forced
+rendering is wrong everywhere.
 """
 
 import re
@@ -74,6 +88,13 @@ def _canonical_rendering(tgt: str, *, keep_slash: bool = False) -> str:
         # two alternatives; the caller keeps the slash then.
         stripped = re.split(r"[/\uff0f]", stripped)[0]
     stripped = re.sub(r"\s+", " ", stripped).strip(" \t\u3002.,;:\uff1b\uff1a")
+    # A trailing modifier particle is grammar, not terminology:
+    # "pre-trained -> 预训练的" misses every noun-form use
+    # ("预训练模型") in adherence and instructs the model to write
+    # the particle where the sentence does not want it. The stem
+    # matches both forms.
+    if len(stripped) > 2 and stripped.endswith("\u7684"):
+        stripped = stripped[:-1]
     return stripped or tgt.strip()
 
 
@@ -121,6 +142,37 @@ def _supported_glossary_terms(
             re.sub(r"\s+", " ", candidate["tgt"]).strip(), keep_slash="/" in src
         )
         key = normalize_text(src)
+        # A proper name with a category noun glued on ("Youtube-BB
+        # -> YouTube-BB 数据集", "AdamW -> AdamW 优化器") is not a
+        # rendering the body can use at every mention: rows keep
+        # the bare name, adherence reads that as inconsistency, and
+        # the instruction asks for the noun where the sentence
+        # already supplies one. Canonicalise to the name itself,
+        # in the source's own spelling; keeping the name is the
+        # only guidance such an entry can honestly give.
+        compact_src = re.sub(r"\s+", "", src).casefold()
+        compact_tgt = re.sub(r"\s+", "", tgt).casefold()
+        if (
+            compact_tgt.startswith(compact_src)
+            and len(compact_tgt) > len(compact_src)
+            and all(_HAN.match(character) for character in compact_tgt[len(compact_src) :])
+        ):
+            tgt = src
+        # A lone acronym rendered as its Han expansion ("OCR ->
+        # 光学字符识别", "AI -> 人工智能") instructs a form Chinese
+        # academic prose does not use at every mention -- the body
+        # keeps the acronym (12 of 13 OCR rows in one run), so the
+        # entry manufactures the inconsistency it then reports.
+        # The expansion, when the paper spells it out, enters as
+        # its own term. Composite forms ("ZS CLIP -> 零样本CLIP")
+        # are compositional renderings, not expansions, and stay
+        # for the model review to judge.
+        if (
+            re.fullmatch(r"[A-Z]{2,}", src)
+            and _HAN.search(tgt)
+            and src not in tgt
+        ):
+            continue
         if (
             not key
             or len(src) > 160
@@ -354,6 +406,92 @@ def _merge_glossary_terms(
         seen.add(key)
         merged.append(term)
     return merged
+
+
+def _reviewable_glossary_terms(
+    terms: list[dict[str, str]],
+) -> list[dict[str, str]]:
+    """Entries whose tgt is a translation judgement worth checking.
+
+    Identity entries (proper names kept as written) carry no
+    rendering decision; everything with Han in the tgt does.
+    """
+    return [term for term in terms if _HAN.search(term["tgt"]) and term["tgt"] != term["src"]]
+
+
+def _term_contexts(source: str, term: str, *, limit: int = 2) -> list[str]:
+    """The term's own contexts from the part text, for tgt review.
+
+    First and last occurrence, so a sense that only the appendix
+    usage disambiguates is in front of the reviewer; each context
+    is a bounded window around the occurrence, plain text only.
+    """
+    plain = _plain_row_text(source)
+    occurrences = list(
+        re.finditer(rf"(?<!\w){re.escape(term)}(?!\w)", plain, re.IGNORECASE)
+    )
+    if not occurrences:
+        return []
+    chosen = [occurrences[0]]
+    if len(occurrences) > 1:
+        chosen.append(occurrences[-1])
+    contexts = []
+    for match in chosen[:limit]:
+        start = max(0, match.start() - 160)
+        end = min(len(plain), match.end() + 160)
+        context = re.sub(r"\s+", " ", plain[start:end]).strip()
+        if context and context not in contexts:
+            contexts.append(context)
+    return contexts
+
+
+def _apply_glossary_review(
+    additions: list[dict[str, str]],
+    verdicts: list[dict],
+    source: str,
+) -> tuple[list[dict[str, str]], int, int]:
+    """Apply model-review verdicts to one build's additions.
+
+    A verdict may correct a rendering or drop the term; it may
+    never add a term or touch an entry that was not under review.
+    A corrected rendering must pass the same supported-term filter
+    as an original candidate, or the term is dropped instead --
+    an unforced term risks inconsistency, a wrong forced rendering
+    is wrong at every mention. Conflicting verdicts for one term
+    drop it. Returns (terms, corrected, dropped).
+    """
+    reviewable = {normalize_text(term["src"]) for term in _reviewable_glossary_terms(additions)}
+    decisions: dict[str, dict | None] = {}
+    for verdict in verdicts:
+        key = normalize_text(verdict["src"])
+        if key not in reviewable:
+            continue
+        if key in decisions and decisions[key] != verdict:
+            decisions[key] = None
+        else:
+            decisions.setdefault(key, verdict)
+    terms: list[dict[str, str]] = []
+    corrected = 0
+    dropped = 0
+    for term in additions:
+        key = normalize_text(term["src"])
+        if key not in decisions:
+            terms.append(term)
+            continue
+        verdict = decisions[key]
+        if verdict is None or verdict["verdict"] == "drop":
+            dropped += 1
+            continue
+        replacement = _supported_glossary_terms(
+            [{"src": term["src"], "tgt": verdict["tgt"]}], source, limit=1
+        )
+        if not replacement:
+            dropped += 1
+            continue
+        if normalize_text(replacement[0]["tgt"]) != normalize_text(term["tgt"]):
+            corrected += 1
+        terms.append(replacement[0])
+    return terms, corrected, dropped
 
 
 def _plain_row_text(text: str) -> str:

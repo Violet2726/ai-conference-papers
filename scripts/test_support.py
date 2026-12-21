@@ -303,6 +303,8 @@ class LocalOpenAIModel:
             if isinstance(candidate, dict):
                 return json.dumps(candidate, ensure_ascii=False)
             return json.dumps({"output": candidate}, ensure_ascii=False)
+        if "checking glossary renderings" in system:
+            return "[]"
         if "paper terminology glossary" in system:
             terms = []
             if "Bayesian method" in user:

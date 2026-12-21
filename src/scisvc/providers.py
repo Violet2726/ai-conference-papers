@@ -572,7 +572,8 @@ class ModelGateway:
                 "max_completion_tokens": output_cap,
             }
             if self.provider.supports_reasoning_effort:
-                # Full-paragraph translation keeps medium effort. Term
+                # Full-paragraph translation and glossary tgt review keep
+                # medium effort -- both are semantic judgements. Term
                 # extraction (deterministically validated downstream) and
                 # short title fragments measured completion tokens well
                 # above prompt tokens at medium on a full paper, so they
@@ -581,6 +582,7 @@ class ModelGateway:
                     "medium"
                     if request_kind
                     in {
+                        "glossary_review",
                         "title_abstract",
                         "paragraph_batch",
                         "paragraph_fallback",
