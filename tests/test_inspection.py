@@ -2734,3 +2734,100 @@ def test_final_pdf_literal_style_tag_in_source_is_not_a_leak(tmp_path):
     )
 
     assert error is None
+
+
+def test_retained_reference_glued_identifier_same_serialization_gate(tmp_path):
+    # DDPM gen-0845: the retained [7] entry returned byte-identical
+    # to its engine input, extraction glue and all
+    # ("arXivpreprintarXiv:1904.10509" in one style run), yet the
+    # coverage gate failed it: unchanged compared the return only
+    # against pdf_unicode (spaced), so an integrity check ran, and
+    # that check read the vocabulary-restored source (spaced)
+    # against the raw-form output, manufacturing a missing
+    # arXiv:1904.10509 / unexpected glued pair. The row exists in
+    # two serializations -- raw engine input (retained and
+    # hyphen-rejoined returns) and restored form (model-touched
+    # rows) -- and integrity is exact preservation against either.
+    # Tampering matches neither and still fails.
+    pdf_unicode = (
+        "[7] Rewon Child, Scott Gray, Alec Radford, and Ilya Sutskever. "
+        "Generating long sequences with sparse transformers. "
+        "arXiv preprint arXiv:1904.10509, 2019."
+    )
+    engine_input = (
+        "{v1}Rewon Child, Scott Gray, Alec Radford, and Ilya Sutskever. "
+        "Generating long sequences with sparse trans- formers. "
+        "<style id='2'>arXivpreprintarXiv:1904.10509</style>,2019."
+    )
+    rejoined = engine_input.replace("trans- formers", "transformers")
+    cases = [
+        ("byte-copy", engine_input, None),
+        ("hyphen-rejoined-glue-kept", rejoined, None),
+        (
+            "spaced-output",
+            rejoined.replace(
+                "arXivpreprintarXiv:1904.10509",
+                "arXiv preprint arXiv:1904.10509",
+            ),
+            None,
+        ),
+        (
+            "tampered-digit",
+            engine_input.replace("1904.10509", "1904.10510"),
+            "TRANSLATION_COVERAGE_FAILED",
+        ),
+        (
+            "dropped-identifier",
+            engine_input.replace(
+                "<style id='2'>arXivpreprintarXiv:1904.10509</style>,", ""
+            ),
+            "TRANSLATION_COVERAGE_FAILED",
+        ),
+        (
+            "invented-identifier",
+            engine_input.replace(",2019.", ", 2019. arXiv:2001.00001."),
+            "TRANSLATION_COVERAGE_FAILED",
+        ),
+    ]
+    vocabulary = DocumentVocabulary.from_document_text(
+        "Generating long sequences with sparse transformers. "
+        "arXiv preprint arXiv:1904.10509, 2019. References"
+    )
+    for name, output, expected_error in cases:
+        paragraph = {
+            "pdf_unicode": pdf_unicode,
+            "input": engine_input,
+            "output": output,
+            "placeholders": [
+                {"type": "formula", "id": 1, "placeholder": "{v1}",
+                 "formula_chars": "[7]"},
+                {"type": "rich_text", "id": 2},
+            ],
+            "llm_translate_trackers": [],
+        }
+        record = {
+            "cross_page": [
+                {"paragraph": [dict(paragraph, multi_paragraph_id=9,
+                                    multi_paragraph_index=0)]}
+            ],
+            "page": [
+                {"paragraph": [
+                    {"pdf_unicode": "References", "input": "References",
+                     "output": "参考文献", "placeholders": [],
+                     "llm_translate_trackers": []},
+                    paragraph,
+                ]}
+            ],
+        }
+        work_dir = tmp_path / name
+        work_dir.mkdir()
+        (work_dir / "translate_tracking.json").write_text(
+            json.dumps(record), encoding="utf-8"
+        )
+        _metrics, _flags, error = inspect_translation_tracking(
+            work_dir,
+            required=True,
+            expected_pages=1,
+            document_vocabulary=vocabulary,
+        )
+        assert error == expected_error, name

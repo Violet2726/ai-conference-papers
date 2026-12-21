@@ -638,6 +638,7 @@ def inspect_translation_tracking(
                                     unit_source, document_vocabulary
                                 ),
                             ),
+                            _UNIT_APPARATUS.sub(" ", unit_source),
                             _UNIT_APPARATUS.sub(
                                 " ",
                                 unit_output if isinstance(unit_output, str) else "",
@@ -651,15 +652,21 @@ def inspect_translation_tracking(
             parts = unit_texts.get(key, [])
             preserved = False
             if len(parts) > 1:
-                try:
-                    validate_paragraph(
-                        "\n".join(part[0] for part in parts),
-                        "\n".join(part[1] for part in parts),
-                        integrity_only=True,
-                    )
-                    preserved = True
-                except ServiceError:
-                    preserved = False
+                # Same two serializations as the row gate below: the
+                # restored form the model saw, and the raw engine
+                # input a retained unit returns byte-identical (its
+                # glued identifiers exist only in that form).
+                for source_index in (0, 1):
+                    try:
+                        validate_paragraph(
+                            "\n".join(part[source_index] for part in parts),
+                            "\n".join(part[2] for part in parts),
+                            integrity_only=True,
+                        )
+                        preserved = True
+                        break
+                    except ServiceError:
+                        continue
             unit_integrity_cache[key] = preserved
         return unit_integrity_cache[key]
 
@@ -674,7 +681,7 @@ def inspect_translation_tracking(
                 try:
                     validate_paragraph(
                         "\n".join(part[0] for part in parts),
-                        "\n".join(part[1] for part in parts),
+                        "\n".join(part[2] for part in parts),
                         layout_label=layout_label,
                         required=True,
                     )
@@ -789,6 +796,23 @@ def inspect_translation_tracking(
                     # the adapter and placeholder_full_match; paper
                     # numbers and identifiers in the prose still
                     # validate here.
+                    # The row exists in two serializations: the raw
+                    # engine input, which retained rows return
+                    # byte-identical and optional rows return with
+                    # only line-break hyphens rejoined, and the
+                    # vocabulary-restored form protection and the
+                    # model saw. Extraction glue ("arXivpreprint"
+                    # "arXiv:1904.10509" in one style run) is an
+                    # identifier only in the restored form, so an
+                    # integrity check that reads the restored source
+                    # against a raw-form output manufactures a
+                    # missing/invented pair for a row nothing
+                    # touched (DDPM gen-0845). Keep both; the
+                    # integrity branch below accepts either exact
+                    # preservation and nothing looser.
+                    unrestored_validation_source = re.sub(
+                        r"\{[vf]\d+\}", " ", validation_source
+                    )
                     validation_source = re.sub(
                         r"\{[vf]\d+\}",
                         " ",
@@ -797,9 +821,25 @@ def inspect_translation_tracking(
                         ),
                     )
                     validation_output = re.sub(r"\{[vf]\d+\}", " ", validation_output)
+                    # Unchanged is judged within one serialization:
+                    # against pdf_unicode, or byte-identical to the
+                    # structured engine input the row was given.
+                    # Comparing a byte-identical retained return
+                    # (style tags, markers, extraction glue) only
+                    # against pdf_unicode read it as changed, which
+                    # both manufactured an integrity check against
+                    # the restored source and kept the row out of
+                    # the retained-text exemption the final-PDF
+                    # check relies on.
+                    unchanged = checked_output.strip() == source.strip() or (
+                        isinstance(output, str)
+                        and isinstance(structured_source, str)
+                        and bool(structured_source.strip())
+                        and output.strip() == structured_source.strip()
+                    )
                     preserved_document_label = (
                         preserve_document_label(source, label, document_labels)
-                        and checked_output.strip() == source.strip()
+                        and unchanged
                     )
                     classification = classify_row(source, label)
                     evidence = classification.evidence
@@ -860,7 +900,6 @@ def inspect_translation_tracking(
                         # classification stays auditable instead of
                         # silently self-certifying.
                         reference_evidence_outside_region += 1
-                    unchanged = checked_output.strip() == source.strip()
                     english_retention_allowed = (
                         preserved_document_label
                         or in_bibliography
@@ -940,7 +979,42 @@ def inspect_translation_tracking(
                                 and isinstance(error.details, dict)
                                 and "required_han_characters" in error.details
                             )
+                            # Integrity-only rows may legitimately
+                            # carry either serialization (see
+                            # unrestored_validation_source): a
+                            # retained or hyphen-rejoined return
+                            # preserves the raw input's protected
+                            # content exactly, a model-touched row
+                            # the restored form's. The gate does not
+                            # know which path the row took -- asking
+                            # routing would make classification its
+                            # own witness -- so it accepts exact
+                            # preservation against either. A changed
+                            # digit, a dropped or invented identifier
+                            # matches neither and still fails; rows
+                            # that must translate never get this
+                            # branch, their output is judged against
+                            # the restored form the model saw.
+                            raw_serialization_preserved = False
                             if (
+                                not needs_translation
+                                and error.code == "PROTECTED_CONTENT_MISMATCH"
+                                and unrestored_validation_source
+                                != validation_source
+                            ):
+                                try:
+                                    validate_paragraph(
+                                        unrestored_validation_source,
+                                        validation_output,
+                                        layout_label=label,
+                                        integrity_only=True,
+                                    )
+                                    raw_serialization_preserved = True
+                                except ServiceError:
+                                    raw_serialization_preserved = False
+                            if raw_serialization_preserved:
+                                pass
+                            elif (
                                 error.code == "PROTECTED_CONTENT_MISMATCH"
                                 and isinstance(unit_id, int)
                                 and unit_integrity_preserved(
