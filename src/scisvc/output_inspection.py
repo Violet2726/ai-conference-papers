@@ -54,8 +54,9 @@ from scisvc.text_shape import (
     FUNCTION_WORDS,
     MARKER_PATTERN,
     RESIDUAL_ENGLISH_WORDS,
-    fold_diacritics,
+    comparison_surface,
     strip_urls,
+    without_engine_apparatus,
 )
 from scisvc.translation_quality import (
     _han_count,
@@ -64,10 +65,6 @@ from scisvc.translation_quality import (
     _untranslated_english_fragments,
     numeric_tokens,
 )
-
-# Engine apparatus in a tracking row: formula placeholders and
-# rich-text style pairs, both numbered per paragraph.
-_UNIT_APPARATUS = re.compile(r"\{[vf]\d+\}|</?style\b[^>]*>", re.IGNORECASE)
 
 
 def _tracker_error_category(message: str) -> str:
@@ -120,7 +117,7 @@ def _restore_babeldoc_placeholders(output: str, placeholders: object) -> str:
         if not isinstance(marker, str) or not isinstance(original, str):
             continue
         output = output.replace(marker, original, 1)
-    return re.sub(r"\{[vf]\d+\}", " ", output)
+    return without_engine_apparatus(output)
 
 
 def _restored_validation_source(
@@ -279,7 +276,7 @@ def _squash_identifier_text(text: str) -> str:
     # distinction. Case folds because DOI and arXiv labels are
     # case-insensitive in practice and extraction case is not
     # fidelity evidence worth flagging.
-    normalized = unicodedata.normalize("NFKC", fold_diacritics(text)).casefold()
+    normalized = unicodedata.normalize("NFKC", comparison_surface(text)).casefold()
     return re.sub(r"[\s\u00ad]+", "", normalized).replace("\u2212", "-")
 
 
@@ -639,11 +636,13 @@ def inspect_translation_tracking(
                     )
                     unit_texts.setdefault((translation_index, section, unit_id), []).append(
                         (
-                            _UNIT_APPARATUS.sub(" ", restored_unit_source),
-                            _UNIT_APPARATUS.sub(" ", unit_source),
-                            _UNIT_APPARATUS.sub(
-                                " ",
+                            without_engine_apparatus(
+                                restored_unit_source, style_tags=True
+                            ),
+                            without_engine_apparatus(unit_source, style_tags=True),
+                            without_engine_apparatus(
                                 unit_output if isinstance(unit_output, str) else "",
+                                style_tags=True,
                             ),
                             # Judged before the apparatus strip above
                             # deletes the slot/style evidence, exactly
@@ -804,7 +803,12 @@ def inspect_translation_tracking(
                     # rows). Marker integrity is gated at unit grain by
                     # the adapter and placeholder_full_match; paper
                     # numbers and identifiers in the prose still
-                    # validate here.
+                    # validate here. The strip preserves intra-token
+                    # contiguity: a placeholder hiding an accented
+                    # glyph between name fragments
+                    # ("K</style>{v13}<style>arkk", CLIP p21) drops
+                    # without a space, or the fragments read as a
+                    # lowercase prose pair the source never had.
                     # The row exists in two serializations: the raw
                     # engine input, which retained rows return
                     # byte-identical and optional rows return with
@@ -819,8 +823,8 @@ def inspect_translation_tracking(
                     # touched (DDPM gen-0845). Keep both; the
                     # integrity branch below accepts either exact
                     # preservation and nothing looser.
-                    unrestored_validation_source = re.sub(
-                        r"\{[vf]\d+\}", " ", validation_source
+                    unrestored_validation_source = without_engine_apparatus(
+                        validation_source
                     )
                     restored_validation_source = _restored_validation_source(
                         validation_source, document_vocabulary
@@ -837,10 +841,10 @@ def inspect_translation_tracking(
                     literal_values = literal_quoted_values(
                         restored_validation_source
                     )
-                    validation_source = re.sub(
-                        r"\{[vf]\d+\}", " ", restored_validation_source
+                    validation_source = without_engine_apparatus(
+                        restored_validation_source
                     )
-                    validation_output = re.sub(r"\{[vf]\d+\}", " ", validation_output)
+                    validation_output = without_engine_apparatus(validation_output)
                     # Unchanged is judged within one serialization:
                     # against pdf_unicode, or byte-identical to the
                     # structured engine input the row was given.
@@ -1266,7 +1270,7 @@ def inspect_translation_tracking(
 def _pdf_word_tokens(text: str) -> list[str]:
     return [
         unicodedata.normalize("NFKC", token).casefold()
-        for token in re.findall(r"[^\W_]+", fold_diacritics(text), flags=re.UNICODE)
+        for token in re.findall(r"[^\W_]+", comparison_surface(text), flags=re.UNICODE)
     ]
 
 
@@ -1293,10 +1297,10 @@ def _english_words(block: str, *, retained: bool = False) -> list[str]:
     # retained name into lowercase fragments), hyphen splits
     # rejoin, and no citation/acronym protection hides words on one
     # side only.
-    normalized = unicodedata.normalize("NFKC", fold_diacritics(block))
+    normalized = unicodedata.normalize("NFKC", comparison_surface(block))
     normalized = re.sub(r"<[^>]*>", " ", normalized)
     normalized = MARKER_PATTERN.sub(" ", normalized)
-    normalized = re.sub(r"\{[vf]\d+\}", " ", normalized)
+    normalized = without_engine_apparatus(normalized)
     normalized = re.sub(r"(?<=[A-Za-z])[-\u00ad]\s+(?=[A-Za-z])", "", normalized)
     return [word.casefold() for word in re.findall(r"[A-Za-z]{3,}", normalized)]
 
@@ -1313,7 +1317,7 @@ def _label_windows(block: str, minimum_words: int) -> set[tuple[str, ...]]:
     PixelIQN EBM NCSNv NCSN"): no function words and at least half
     title-case or acronym words is a label sequence, not prose.
     """
-    normalized = unicodedata.normalize("NFKC", fold_diacritics(block))
+    normalized = unicodedata.normalize("NFKC", comparison_surface(block))
     normalized = re.sub(r"<[^>]*>", " ", normalized)
     raw = re.findall(r"[A-Za-z]{3,}", normalized)
     windows = set()
@@ -1978,13 +1982,13 @@ def _unchanged_english_run(
     retained_cache: dict[tuple[str, ...], bool] = {}
 
     def folded_word_stream(text: str) -> str:
-        normalized = unicodedata.normalize("NFKC", fold_diacritics(text))
+        normalized = unicodedata.normalize("NFKC", comparison_surface(text))
         return "".join(
             word.casefold() for word in re.findall(r"[A-Za-z0-9]+", normalized)
         )
 
     def residual_words(text: str) -> list[str]:
-        normalized = unicodedata.normalize("NFKC", fold_diacritics(text))
+        normalized = unicodedata.normalize("NFKC", comparison_surface(text))
         normalized = re.sub(r"<code\b[^>]*>[\s\S]*?</code\s*>|`[^`\n]+`", " ", normalized)
         normalized = strip_urls(normalized)
         normalized = re.sub(r"<[^>]*>|\{\s*v\s*\d+\s*\}", " ", normalized)
@@ -2093,7 +2097,7 @@ def _unchanged_english_run(
             translatable_source_blocks.add(block_index)
             lowercase_source_words = sum(
                 word.islower()
-                for word in re.findall(r"[A-Za-z]+", fold_diacritics(plain_text(block)))
+                for word in re.findall(r"[A-Za-z]+", plain_text(comparison_surface(block)))
             )
             if lowercase_source_words >= 2 or titlecase_prose:
                 phrase_source_blocks.append((block_index, block, len(words)))
@@ -2109,7 +2113,7 @@ def _unchanged_english_run(
                         word, word_offset
                     )
         if words and len(words) < minimum_words and translatable:
-            normalized = unicodedata.normalize("NFKC", fold_diacritics(block))
+            normalized = unicodedata.normalize("NFKC", comparison_surface(block))
             normalized = re.sub(r"<code\b[^>]*>[\s\S]*?</code\s*>|`[^`\n]+`", " ", normalized)
             normalized = strip_urls(normalized)
             normalized = re.sub(r"<[^>]*>|\{\s*v\s*\d+\s*\}", " ", normalized)
@@ -2229,7 +2233,7 @@ def _unchanged_english_run(
         source_index
         for source_index, block in enumerate(source_blocks)
         if source_classes[source_index]
-        and 0 < len(re.findall(r"[A-Za-z]+", fold_diacritics(plain_text(block)))) < minimum_words
+        and 0 < len(re.findall(r"[A-Za-z]+", plain_text(comparison_surface(block)))) < minimum_words
     }
     for source_index, source_box in enumerate(source_geometries):
         if source_box is None or not source_blocks[source_index].strip():
@@ -2431,7 +2435,7 @@ def _unchanged_english_run(
     # their matches for every source row sharing the same mapped stream.
     retained_title_patterns_by_output: dict[int, list[tuple[int, re.Pattern[str]]]] = {}
     for source_index, source in enumerate(source_blocks):
-        words = re.findall(r"[A-Za-z]+", fold_diacritics(plain_text(source)))
+        words = re.findall(r"[A-Za-z]+", plain_text(comparison_surface(source)))
         if len(words) < 2 or not all(
             word.isupper() or (word[0].isupper() and word[1:].islower()) for word in words
         ):
@@ -2456,7 +2460,7 @@ def _unchanged_english_run(
         # Keep the same phrase visible when checking its own source block.
         # Title patterns are built from folded words, so the text they
         # mask folds the same way; downstream checks fold again.
-        text = fold_diacritics(text)
+        text = comparison_surface(text)
         mapping = output_mapping(block_index)
         cache_key = (mapping, text)
         if cache_key not in retained_title_matches_by_stream:
@@ -2519,7 +2523,7 @@ def _unchanged_english_run(
     }
     candidate_retained_title_patterns: dict[str, tuple[int, re.Pattern[str]]] = {}
     for source_index, source in enumerate(source_blocks):
-        words = re.findall(r"[A-Za-z]+", fold_diacritics(plain_text(source)))
+        words = re.findall(r"[A-Za-z]+", plain_text(comparison_surface(source)))
         if (
             source_classes[source_index]
             or len(words) < 2
@@ -2535,7 +2539,7 @@ def _unchanged_english_run(
     retained_title_patterns = tuple(candidate_retained_title_patterns.values())
 
     def without_retained_candidate_titles(text: str) -> str:
-        text = fold_diacritics(text)
+        text = comparison_surface(text)
         if not retained_title_patterns:
             return text
         if text not in retained_title_matches_by_text:
@@ -2668,7 +2672,9 @@ def _unchanged_english_run(
 
     for joined, position in short_source_runs.items():
         block_index = position[0]
-        normalized = unicodedata.normalize("NFKC", fold_diacritics(output_for_source(block_index)))
+        normalized = unicodedata.normalize(
+            "NFKC", comparison_surface(output_for_source(block_index))
+        )
         normalized = re.sub(r"<code\b[^>]*>[\s\S]*?</code\s*>|`[^`\n]+`", " ", normalized)
         normalized = strip_urls(normalized)
         output_stream = "".join(word.casefold() for word in re.findall(r"[A-Za-z]+", normalized))

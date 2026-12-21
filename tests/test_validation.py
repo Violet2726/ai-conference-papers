@@ -17,6 +17,7 @@ from scisvc.output_inspection import _restore_babeldoc_placeholders, _unchanged_
 from scisvc.paragraph_validation import _paper_title_echoed, validate_paragraph
 from scisvc.protection import literal_quoted_values, protect, restore
 from scisvc.providers import CompletionUsage, _translate_title_abstract_with_gateway
+from scisvc.text_shape import comparison_surface, without_engine_apparatus
 from scisvc.translation_quality import (
     DISTRIBUTIONAL_TERM_GUIDANCE,
     TITLE_COMPLETENESS_GUIDANCE,
@@ -1668,6 +1669,16 @@ def test_residual_checker_folds_diacritic_split_retained_names():
         "K \u0308arkk \u0308ainen",
         "K¨ arkk¨ ainen",
         "K¨arkk¨ainen",
+        # CLIP gen-1345: the same surname with style runs and the
+        # diaeresis itself hidden behind engine placeholders, as the
+        # tracking record serializes it; the coverage gate strips
+        # placeholders before validating, which used to manufacture
+        # the lowercase pair "arkk ainen" out of the fragments.
+        "K <style id='1'>¨arkk</style> <style id='2'>¨ainen</style>",
+        "K¨<style id='1'> arkk</style><style id='2'>¨ ainen</style>",
+        "<style id='11'>K</style>{v13}<style id='14'>arkk</style>"
+        "{v16}<style id='17'>ainen</style>",
+        "K{v1}arkk{v2}ainen",
     ]
     for source_form in forms:
         for output_form in forms:
@@ -1675,6 +1686,24 @@ def test_residual_checker_folds_diacritic_split_retained_names():
                 _untranslated_english_fragments(
                     source.format(name=source_form),
                     translated.format(name=output_form),
+                )
+                == []
+            )
+            assert (
+                _untranslated_english_fragments(
+                    without_engine_apparatus(source.format(name=source_form)),
+                    without_engine_apparatus(translated.format(name=output_form)),
+                )
+                == []
+            )
+            assert (
+                _untranslated_english_fragments(
+                    without_engine_apparatus(
+                        source.format(name=source_form), style_tags=True
+                    ),
+                    without_engine_apparatus(
+                        translated.format(name=output_form), style_tags=True
+                    ),
                 )
                 == []
             )
@@ -1710,6 +1739,19 @@ def test_residual_checker_folds_diacritic_split_retained_names():
         )[0]
         > 0
     )
+    # Apparatus joining is not an escape hatch either: a placeholder
+    # spaced from its neighbours separates words, so prose leaked
+    # around one is still a source-backed pair, and a mark spaced on
+    # both sides never glues two words into one.
+    assert _untranslated_english_fragments(
+        "The {v1} model improves accuracy on every benchmark dataset.",
+        "该 {v1} model improves accuracy on every benchmark。",
+    )
+    assert comparison_surface("the {v1} model") == "the {v1} model"
+    assert comparison_surface("word <style id='1'>word</style>") == (
+        "word <style id='1'>word</style>"
+    )
+    assert comparison_surface("arkk ¨ ainen") == "arkk  ainen"
 
 
 def test_residual_checker_allows_a_retained_entity_fragment_but_not_a_partial_paper_title():

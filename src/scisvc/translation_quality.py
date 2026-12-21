@@ -37,7 +37,7 @@ from scisvc.text_shape import (
     RESIDUAL_ENGLISH_WORDS,
     RICH_TAG_PATTERN,
     URL_PATTERN,
-    fold_diacritics,
+    comparison_surface,
     glued_prose_spans,
     is_uppercase_heading,
     uppercase_styled_ranges,
@@ -233,9 +233,9 @@ def _without_literal_quoted_values(
         literal_values = literal_quoted_values(source)
     for value in literal_values:
         # Callers judge on the raw source while the surfaces masked
-        # here are diacritic-folded; fold the value the same way the
-        # derived path (judged on the folded source) already is.
-        value = fold_diacritics(value)
+        # here are comparison surfaces; put the value on the same
+        # surface the derived path (judged on it) already is.
+        value = comparison_surface(value)
         if value in translated:
             translated = translated.replace(value, " ", 1)
             continue
@@ -296,12 +296,12 @@ def _maximal_source_phrase_leaves(phrases: set[str]) -> set[str]:
 def _untranslated_english_fragments(
     source: str, translated: str, literal_values: list[str] | None = None
 ) -> list[str]:
-    # Both surfaces fold diacritics before any word extraction: a
-    # retained name whose accented glyph extraction detached
-    # ("K \u0308arkk \u0308ainen") is one title-case word, not the
-    # lowercase prose fragments its pieces resemble.
-    source = fold_diacritics(source)
-    translated = fold_diacritics(translated)
+    # Both sides read as comparison surfaces before any word
+    # extraction: a retained name whose accented glyph extraction
+    # detached or hid behind a placeholder is one title-case word,
+    # not the lowercase prose fragments its pieces resemble.
+    source = comparison_surface(source)
+    translated = comparison_surface(translated)
     translated = _without_literal_quoted_values(source, translated, literal_values)
     translated = _without_valid_parenthetical_glosses(source, translated)
 
@@ -1164,8 +1164,8 @@ def _has_han(text: str) -> bool:
 
 
 def source_was_echoed(source: str, translated: str) -> bool:
-    source = fold_diacritics(source)
-    translated = fold_diacritics(translated)
+    source = comparison_surface(source)
+    translated = comparison_surface(translated)
     protected, _ = protect(source, secrets.token_hex(8))
     plain_source = MARKER_PATTERN.sub(" ", protected)
     plain_source = re.sub(r"<code\b[^>]*>[\s\S]*?</code\s*>", " ", plain_source, flags=re.I)
@@ -1348,8 +1348,8 @@ def retained_name_credit(source: str, translated: str, minimum_han: int) -> int:
     """
     if minimum_han <= 0:
         return 0
-    source = fold_diacritics(source)
-    translated = fold_diacritics(translated)
+    source = comparison_surface(source)
+    translated = comparison_surface(translated)
     plain, _ = protect(source, secrets.token_hex(8))
     plain = MARKER_PATTERN.sub(" ", plain)
     plain = re.sub(r"<[^>]*>", " ", plain)
