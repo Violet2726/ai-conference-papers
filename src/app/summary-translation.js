@@ -63,7 +63,7 @@ export function createSummaryTranslation({
     const operation = (async () => {
       const run = async () => {
         if (!force) {
-          const cached = await summaryCache.get(paper);
+          const cached = await summaryCache.get(paper, { refresh: true });
           if (cached && !cached.stale &&
               cached.title?.trim() &&
               (!paper.abstract?.trim() || cached.abstract?.trim())) {
@@ -90,6 +90,8 @@ export function createSummaryTranslation({
           return;
         }
         const entry = await summaryCache.save(paper, digest, result, generation);
+        // Keep the paper lock through the Firefox localStorage commit boundary.
+        if (entry?.persisted) await new Promise((resolve) => setTimeout(resolve, 0));
         if (!entry) {
           state(paper, "摘要译文已清除；本次结果未保存。", { error: true });
           return;

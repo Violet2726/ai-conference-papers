@@ -281,7 +281,9 @@ def check_translation_session_isolation(browser, url):
         ) == 1
         page.locator(".reader-translation-controls summary").click()
         page.locator("[data-summary-rights]").check()
-        page.locator("[data-translate-summary]").click()
+        # The previous translation already shows the saved status.
+        with page.expect_response(lambda r: r.url.endswith("/v1/translations/text") and r.request.method == "POST"):
+            page.locator("[data-translate-summary]").click()
         expect(page.locator("[data-summary-status]")).to_contain_text("译文已保存到本机")
         assert sum(
             request[2] == "/v1/translations/text" and request[3]["title"] == "Paper C"

@@ -123,12 +123,14 @@ export function createSummaryCache({ store, usageText }) {
     return held && held.generation === gen ? held.entry : null;
   }
 
-  async function get(paper) {
+  async function get(paper, { refresh = false } = {}) {
     if (!paper?.id || !paper.title) return null;
     let digest;
     try { digest = await fingerprint(paper); }
     catch { return null; }
     const gen = generation();
+    // The storage event can arrive after the per-paper lock is handed over.
+    if (refresh) store?.forget(key);
     const entry = sessionEntry(paper.id, gen) ||
       read()?.items.find((item) => item.paper_id === paper.id);
     if (!entry) return null;

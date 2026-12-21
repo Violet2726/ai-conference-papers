@@ -249,8 +249,13 @@ test("concurrent same-paper requests in one tab send once", async () => {
 test("two tabs with Web Locks send one paid request", async () => {
   const shared = { value: null };
   const locks = createLockManager();
-  const tabA = harness({ cache: createCache({ shared }), locks });
-  const tabB = harness({ cache: createCache({ shared }), locks });
+  const cacheA = createCache({ shared });
+  assert.equal(await cacheA.get(paper), null);
+  const tabA = harness({ cache: cacheA, locks });
+  const cacheB = createCache({ shared });
+  // Both readers checked the cache before the first request completed.
+  assert.equal(await cacheB.get(paper), null);
+  const tabB = harness({ cache: cacheB, locks });
   await Promise.all([
     tabA.mod.translateText(paper, null),
     tabB.mod.translateText(paper, null),
