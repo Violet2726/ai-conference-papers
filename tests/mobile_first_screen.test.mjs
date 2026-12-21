@@ -65,6 +65,16 @@ check("58rem: focused content scrolls clear of the tab bar",
   ruleIn(narrow, "html")?.includes("scroll-padding-bottom: calc(var(--tab-bar)"),
   `got ${ruleIn(narrow, "html")}`);
 const extreme = mediaBlock("@media (max-width: 17rem)");
+// The top-bar half of the extreme-width rules is a container query:
+// media rem is the initial font size, so a media rule cannot see a
+// doubled root font at 320px (measured: brand wrapped over the tools);
+// container rem is the root size, so the bar keys on effective width.
+const extremeBar = mediaBlock("@container (max-width: 17rem)");
+check("17rem container: the top bar is the container it queries",
+  /\.topbar \{[^}]*container-type: inline-size/.test(css));
+check("17rem container: brand name yields instead of wrapping over tools",
+  ruleIn(extremeBar, ".brand-name")?.includes("display: none") ?? false,
+  `got ${ruleIn(extremeBar, ".brand-name")}`);
 check("17rem: wayfinding returns to the flow (no fixed bar at 200% text)",
   ruleIn(extreme, ".rail")?.includes("position: static") ?? false, `got ${ruleIn(extreme, ".rail")}`);
 check("17rem: the tab-bar reserves are released",
@@ -75,14 +85,14 @@ check("17rem: the tab-bar reserves are released",
 // input 10px wide, so the query was invisible. The icon yields and
 // clear/submit tighten to the 2rem extreme-width control size.
 check("17rem: search chrome tightens so the input keeps usable width",
-  (ruleIn(extreme, ".top-search")?.includes("gap: var(--s1)") ?? false)
-  && (ruleIn(extreme, ".search-icon")?.includes("display: none") ?? false)
-  && (ruleIn(extreme, "#top-search")?.includes("min-width: 0") ?? false),
-  `got ${ruleIn(extreme, ".top-search")} / ${ruleIn(extreme, ".search-icon")}`);
+  (ruleIn(extremeBar, ".top-search")?.includes("gap: var(--s1)") ?? false)
+  && (ruleIn(extremeBar, ".search-icon")?.includes("display: none") ?? false)
+  && (ruleIn(extremeBar, "#top-search")?.includes("min-width: 0") ?? false),
+  `got ${ruleIn(extremeBar, ".top-search")} / ${ruleIn(extremeBar, ".search-icon")}`);
 check("17rem: clear and submit use the 2rem extreme-width control size",
-  (ruleIn(extreme, ".top-search #search-clear")?.includes("width: 2rem; min-width: 2rem; min-height: 2rem") ?? false)
-  && (ruleIn(extreme, ".top-search .search-btn")?.includes("white-space: nowrap") ?? false),
-  `got ${ruleIn(extreme, ".top-search #search-clear")} / ${ruleIn(extreme, ".top-search .search-btn")}`);
+  (ruleIn(extremeBar, ".top-search #search-clear")?.includes("width: 2rem; min-width: 2rem; min-height: 2rem") ?? false)
+  && (ruleIn(extremeBar, ".top-search .search-btn")?.includes("white-space: nowrap") ?? false),
+  `got ${ruleIn(extremeBar, ".top-search #search-clear")} / ${ruleIn(extremeBar, ".top-search .search-btn")}`);
 
 // --- (2) first visit converges ---
 const phone = mediaBlock("@media (max-width: 36rem)");

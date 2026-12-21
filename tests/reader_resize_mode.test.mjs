@@ -68,9 +68,13 @@ check("Esc closes the docked reader only when no modal sits above it",
   /!hasModalAbove\(\$\("#modal"\)\)/.test(appJs));
 
 // --- top bar at extreme effective width (320px at 200% font = 10rem) ---
-const topbarStart = css.indexOf("@media (max-width: 17rem)");
+// Container query, not media: media rem is the initial font size and
+// cannot see a doubled root font, so the media form never fired there.
+const topbarStart = css.indexOf("@container (max-width: 17rem)");
 const topbarBlock = topbarStart === -1 ? "" : css.slice(topbarStart, css.indexOf("@media (pointer: coarse)", topbarStart));
-check("17rem top-bar rule exists", topbarStart !== -1);
+check("17rem top-bar container rule exists", topbarStart !== -1);
+check("top bar declares itself the container",
+  /\.topbar \{[^}]*container-type: inline-size/.test(css));
 check("brand name yields and tools tighten instead of overlapping",
   /\.brand-name \{ display: none; \}/.test(topbarBlock) &&
   /\.top-tools \.icon-btn \{ width: 2rem; min-width: 2rem; \}/.test(topbarBlock),

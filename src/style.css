@@ -263,7 +263,11 @@ button[aria-pressed="true"] { background: var(--selected); color: var(--accent);
 .feature-icon .icon { width: 1.45rem; height: 1.45rem; }
 .notice { padding: var(--s3) var(--s4); border-radius: var(--r-sm); background: var(--selected); color: var(--text); overflow-wrap: anywhere; }
 .notice.error, .toast.error { color: var(--error); background: var(--error-bg); }
-.topbar { position: sticky; top: 0; z-index: var(--z-header); background: var(--page); border-bottom: 1px solid var(--line); }
+/* The top bar is its own container so its extreme-width rules below can
+   key on effective width (bar width in root rems): a media query's rem
+   is the initial font size, so it cannot see a doubled root font size
+   at a 320px window, while a container query's rem is the root size. */
+.topbar { position: sticky; top: 0; z-index: var(--z-header); background: var(--page); border-bottom: 1px solid var(--line); container-type: inline-size; }
 @supports (backdrop-filter: blur(10px)) {
   .topbar { background: var(--glass); backdrop-filter: blur(10px); }
 }
@@ -1043,12 +1047,16 @@ summary::-webkit-details-marker { display: none; }
   #result-stale { grid-column: 1 / -1; grid-row: 4; }
   #retry-search { grid-column: 1 / -1; grid-row: 5; }
 }
-/* Below ~17rem of effective width (a 320px window at 200% default
-   font size is 10rem) the brand name, mark and three top-bar tools
-   cannot share a row: the name wrapped over the tool icons. The mark
+/* Below ~17rem of effective width (a 320px window at 200% root font
+   size is 10rem) the brand name, mark and three top-bar tools cannot
+   share a row: measured at 320px/200% the name wrapped over the tool
+   icons (brand right edge 247px, tools starting at 48px). The mark
    alone carries the brand here, as in the collapsed rail, and the
-   tools and padding tighten so mark + tools fit the row. */
-@media (max-width: 17rem) {
+   tools and padding tighten so mark + tools fit the row. This is a
+   container query, not a media query: media rem is the initial font
+   size and stays 16px when the root font doubles, so the media form
+   of this rule never fired in that state. */
+@container (max-width: 17rem) {
   .brand-name { display: none; }
   .topbar-inner { padding-inline: max(var(--s2), env(safe-area-inset-left), env(safe-area-inset-right)); }
   .top-tools .icon-btn { width: 2rem; min-width: 2rem; }
@@ -1067,6 +1075,8 @@ summary::-webkit-details-marker { display: none; }
   #top-search { min-width: 0; }
   .top-search #search-clear { width: 2rem; min-width: 2rem; min-height: 2rem; }
   .top-search .search-btn { padding-inline: var(--s2); white-space: nowrap; min-height: 2rem; }
+}
+@media (max-width: 17rem) {
   /* At this effective width the tab labels wrap to two large lines; a
      fixed bar would claim a fifth of the screen permanently, so
      wayfinding returns to the flow and scrolls away like the rest of
