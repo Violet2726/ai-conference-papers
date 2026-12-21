@@ -3403,6 +3403,74 @@ def test_figure_rows_retain_while_caption_and_prose_translate(monkeypatch):
     assert not any("dropout" in row for row in sent)
 
 
+def test_figure_label_repeated_in_body_retains_on_its_page(monkeypatch):
+    # CLIP Figure 5: the dataset label also occurs as a whole line
+    # on other pages, so only page-scoped proof retains it. The
+    # batch's whole-line rows identify its page; the caption in
+    # the same batch still translates, and the single-row fallback
+    # retry retains through the remembered page without a model
+    # call.
+    caption = "Figure 5. Zero-shot CLIP is competitive with a probe."
+    page_lines = [
+        ["HatefulMemes", "We evaluate the model on every dataset here."],
+        ["HatefulMemes", "CIFAR10", "Score (%)", caption],
+        ["HatefulMemes", "The appendix lists every dataset we used."],
+    ]
+    provenance = FigureTextProvenance(
+        document_page_line_keys=[
+            [bibliography_row_key(line) for line in lines]
+            for lines in page_lines
+        ]
+    )
+    provenance.register_page(1, ["HatefulMemes", "CIFAR10", "Score (%)"])
+
+    sent = []
+
+    def completion(messages, *, json_mode=False):
+        rows = paragraph_input(messages[-1]["content"])[1]
+        sent.extend(row["input"] for row in rows)
+        return json.dumps(
+            [
+                {
+                    "id": row["id"],
+                    "output": "译文内容段落研究方法实验结果分析模型数据。"
+                    + " ".join(re.findall(r"⟪SVC[^⟫]+⟫", row["input"])),
+                }
+                for row in rows
+            ],
+            ensure_ascii=False,
+        )
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    translator.figure_rows = provenance
+    try:
+        prompt = (
+            "Role block.\n\n## Structure Rules\nKeep IDs.\n## Here is the input:\n\n"
+            + json.dumps(
+                [
+                    {"id": 0, "input": "CIFAR10", "layout_label": "fallback_line"},
+                    {
+                        "id": 1,
+                        "input": "HatefulMemes",
+                        "layout_label": "fallback_line",
+                    },
+                    {"id": 2, "input": caption, "layout_label": "figure_caption"},
+                ]
+            )
+        )
+        translated = json.loads(
+            translator.do_llm_translate(prompt, {"request_json_mode": True})
+        )
+        assert translator.do_translate("HatefulMemes") == "HatefulMemes"
+    finally:
+        translator.client.close()
+
+    assert translated[0] == {"id": 0, "output": "CIFAR10"}
+    assert translated[1] == {"id": 1, "output": "HatefulMemes"}
+    assert "译文内容段落" in translated[2]["output"]
+    assert len(sent) == 1 and sent[0].startswith("Figure")
+
+
 def test_persistent_cache_survives_worker_death_and_retry_pays_nothing(monkeypatch, tmp_path):
     # A long paper whose worker dies mid-run used to re-pay every
     # model request on retry: the job directory is deleted with the

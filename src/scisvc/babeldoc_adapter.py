@@ -1191,16 +1191,20 @@ def _document_figure_rows(document) -> FigureTextProvenance:
     """Seed figure provenance with the full document line inventory.
 
     The layout model registers figure-interior lines as it reaches
-    each page; the seeded inventory is what lets a callback row
-    prove every occurrence of its text is inside a figure, even
-    for pages layout has not processed yet.
+    each page; the seeded per-page inventory is what lets a
+    callback row prove every occurrence of its text on its page
+    is inside a figure, even for pages layout has not processed
+    yet, and what identifies a callback batch's page from its
+    whole-line rows. Page numbers here are zero-based source
+    pages, matching layout registration; _document_text_lines
+    reports one-based pages.
     """
-    keys = [
-        bibliography_row_key(text)
-        for _page_number, text, _size in _document_text_lines(document)
-    ]
-    keys = [key for key in keys if key]
-    return FigureTextProvenance(keys, "\n".join(keys))
+    page_keys: list[list[str]] = [[] for _ in range(document.page_count)]
+    for page_number, text, _size in _document_text_lines(document):
+        key = bibliography_row_key(text)
+        if key and 1 <= page_number <= len(page_keys):
+            page_keys[page_number - 1].append(key)
+    return FigureTextProvenance(document_page_line_keys=page_keys)
 
 
 def _document_keyword_rows(document) -> set[str]:
@@ -1707,6 +1711,16 @@ class BoundedOpenAITranslator(OpenAITranslator):
         # task. Remembering the label keeps classification identical
         # across the batch and fallback paths.
         self._batch_row_labels: dict[str, str] = {}
+        # Source page of batch rows, keyed by exact row text like
+        # the labels above. Engine rows carry no page identity;
+        # the batch's page is identified from its whole-line rows
+        # against the seeded inventory (see
+        # FigureTextProvenance.identify_pages) so figure proof can
+        # be page-scoped, and remembered here for the single-row
+        # fallback retry, which sees neither batch nor page. An
+        # unidentified batch records nothing and proof falls back
+        # to document scope.
+        self._batch_row_pages: dict[str, frozenset[int]] = {}
         self._batch_row_preceding_context: dict[tuple[str, str], str] = {}
         self.fatal_provider_error: ServiceError | None = None
         self.document_labels: set[str] = set()
@@ -2430,9 +2444,13 @@ class BoundedOpenAITranslator(OpenAITranslator):
         translated_annotation, _candidate = self._restore_model_text(candidate, protected, markers)
         return self._assemble_inline_annotation(source, translated_annotation, label)
 
-    def _is_figure_row(self, source: str, label: str) -> bool:
+    def _is_figure_row(
+        self, source: str, label: str, pages: frozenset[int] | None = None
+    ) -> bool:
+        if pages is None:
+            pages = getattr(self, "_batch_row_pages", {}).get(source)
         return figure_retention_applies(
-            source, label, getattr(self, "figure_rows", None)
+            source, label, getattr(self, "figure_rows", None), pages
         )
 
     def do_translate(self, text, rate_limit_params=None):
@@ -3537,6 +3555,11 @@ class BoundedOpenAITranslator(OpenAITranslator):
                         reference_fragment_ids.add(row["id"])
                         if len(self._retained_reference_fragments) < 20000:
                             self._retained_reference_fragments.add((row["input"], label))
+            batch_pages = (
+                self.figure_rows.identify_pages([row["input"] for row in source_rows])
+                if getattr(self, "figure_rows", None)
+                else frozenset()
+            )
             for row_index, source_row in enumerate(source_rows):
                 row_id = source_row["id"]
                 source = source_row["input"]
@@ -3546,6 +3569,8 @@ class BoundedOpenAITranslator(OpenAITranslator):
                     source_row["layout_label"] = label
                 if label and len(self._batch_row_labels) < 20000:
                     self._batch_row_labels[source] = label
+                if batch_pages and len(self._batch_row_pages) < 20000:
+                    self._batch_row_pages[source] = batch_pages
                 context = self._preceding_fragment_context(source_rows, row_index)
                 if context and len(self._batch_row_preceding_context) < 20000:
                     self._batch_row_preceding_context.setdefault((source, label), context)
@@ -3556,7 +3581,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
                 if self._is_document_bibliography_row(source, label):
                     exact_preserved_rows.add(row_id)
                     continue
-                if self._is_figure_row(source, label):
+                if self._is_figure_row(source, label, batch_pages):
                     exact_preserved_rows.add(row_id)
                     continue
                 if preserve_document_label(source, label, self.document_labels):

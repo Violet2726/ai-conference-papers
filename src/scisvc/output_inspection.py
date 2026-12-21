@@ -419,6 +419,7 @@ def inspect_translation_tracking(
     keyword_rows: set[str] | None = None,
     bibliography_provenance: BibliographyProvenance | None = None,
     figure_provenance: FigureTextProvenance | None = None,
+    figure_source_page_offset: int = 0,
     document_vocabulary: DocumentVocabulary | None = None,
 ) -> tuple[dict[str, object], list[str], str | None]:
     # ``retained_texts``, when given, collects the source text of
@@ -872,16 +873,26 @@ def inspect_translation_tracking(
                     # geometry registered during layout, not on the
                     # text shape classification routing also reads:
                     # the gate exempts exactly the rows whose every
-                    # document occurrence is a figure line, and
+                    # occurrence on their page is a figure line --
+                    # the same page-scoped proof routing used, with
+                    # the tracking record supplying the page -- and
                     # counts them under their own evidence so the
-                    # retained volume stays auditable.
+                    # retained volume stays auditable. Cross-page
+                    # and cross-column groups carry no single page
+                    # and fall back to document scope.
+                    figure_page = (
+                        figure_source_page_offset + absolute_page - 1 if section == "page" else None
+                    )
                     in_figure = figure_retention_applies(
-                        source, label, figure_provenance
+                        source, label, figure_provenance, figure_page
                     ) or (
                         isinstance(structured_source, str)
                         and structured_source != source
                         and figure_retention_applies(
-                            structured_source, label, figure_provenance
+                            structured_source,
+                            label,
+                            figure_provenance,
+                            figure_page,
                         )
                     )
                     if in_figure and not in_bibliography:

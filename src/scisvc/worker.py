@@ -1414,6 +1414,7 @@ async def _run_task(payload: dict, progress_state: dict) -> int:
             bibliography_initial_inside=bibliography_initial_inside,
             bibliography_provenance=document_bibliography_rows,
             figure_provenance=figure_rows,
+            figure_source_page_offset=(source_page_indexes[0] if source_page_indexes else 0),
             document_vocabulary=document_vocabulary,
         )
         phase_metrics["tracking_validation_seconds"] = round(

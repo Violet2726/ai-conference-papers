@@ -2074,3 +2074,142 @@ def test_panel_caption_headings_translate_like_the_caption():
         assert not figure_retention_applies(panel, "fallback_line", provenance)
     for label in labels:
         assert provenance.proves_figure_row(label)
+
+
+def _paged_figure_provenance(page_lines, figure_pages):
+    provenance = FigureTextProvenance(
+        document_page_line_keys=[
+            [bibliography_row_key(line) for line in lines]
+            for lines in page_lines
+        ]
+    )
+    for page, lines in figure_pages.items():
+        provenance.register_page(page, lines)
+    return provenance
+
+
+def test_figure_proof_is_page_scoped_when_page_known():
+    # CLIP Figure 5: "HatefulMemes" is a figure label on one page
+    # and a whole body/table line on others, so document-scoped
+    # proof failed and the model translated that one label while
+    # retaining its siblings. On its own page every occurrence is
+    # the figure line, and that proves it; without a page the
+    # conservative document scope still fails open.
+    body = "We evaluate on the full training set for this comparison."
+    provenance = _paged_figure_provenance(
+        [
+            ["HatefulMemes", body],
+            ["HatefulMemes", "CIFAR10", "Score (%)", body],
+            ["HatefulMemes", body],
+        ],
+        {1: ["HatefulMemes", "CIFAR10", "Score (%)"]},
+    )
+
+    assert provenance.proves_figure_row("HatefulMemes", 1)
+    assert figure_retention_applies(
+        "HatefulMemes", "fallback_line", provenance, 1
+    )
+    assert not provenance.proves_figure_row("HatefulMemes")
+    assert not provenance.proves_figure_row("HatefulMemes", 0)
+    assert not provenance.proves_figure_row("HatefulMemes", 99)
+
+
+def test_same_page_body_copy_vetoes_figure_proof():
+    # A short body heading sharing the figure label's text on the
+    # same page is claimed by a text box and never registers, so
+    # the page counts disagree and neither copy is retained on
+    # geometry alone.
+    provenance = _paged_figure_provenance(
+        [["Accuracy", "Accuracy", "training cost"]],
+        {0: ["Accuracy", "training cost"]},
+    )
+
+    assert not provenance.proves_figure_row("Accuracy", 0)
+    assert provenance.proves_figure_row("training cost", 0)
+
+
+def test_figure_segment_and_merged_rows_prove_against_registry():
+    # DDPM Figure 9: the column labels arrive as "Source Rec.",
+    # the head of the registered line "Source Rec. λ=0.1 …", and
+    # merged rows join whole registered lines. Boundaries come
+    # from the registry sequence of the row's page; a same-page
+    # body copy of the segment vetoes it, and a caption label
+    # never retains however the proof reads.
+    registered = ["Source Rec. λ=0.1 λ=0.2", "Rec. Source", "1000 steps"]
+    provenance = _paged_figure_provenance(
+        [["body text here", *registered]],
+        {0: registered},
+    )
+
+    assert provenance.proves_figure_row("Source Rec.", 0)
+    assert provenance.proves_figure_row("Rec. Source 1000 steps", 0)
+    assert not figure_retention_applies(
+        "Source Rec.", "figure_caption", provenance, 0
+    )
+
+    quoting = _paged_figure_provenance(
+        [["Source Rec.", *registered]],
+        {0: registered},
+    )
+    assert not quoting.proves_figure_row("Source Rec.", 0)
+
+
+def test_identify_pages_requires_two_agreeing_whole_lines():
+    provenance = _paged_figure_provenance(
+        [
+            ["Introduction", "HatefulMemes", "body"],
+            ["HatefulMemes", "CIFAR10", "Score (%)"],
+            ["HatefulMemes", "CIFAR100"],
+        ],
+        {},
+    )
+
+    # Two whole-line rows agreeing on one page identify it;
+    # slices and single matches do not, and rows whose pages
+    # disagree identify nothing. A label set repeated across
+    # pages leaves every such page a candidate, and retention
+    # then requires proof on all of them.
+    assert provenance.identify_pages(["{v1}.0", "CIFAR10", "Score (%)"]) == {1}
+    assert provenance.identify_pages(["CIFAR10"]) == frozenset()
+    assert provenance.identify_pages(["CIFAR10", "CIFAR100"]) == frozenset()
+    assert provenance.identify_pages(["a body slice", "another slice"]) == frozenset()
+    assert provenance.identify_pages(["HatefulMemes", "CIFAR10"]) == {1}
+
+
+def test_candidate_pages_must_all_prove():
+    # Repeated figure label sets leave several candidate pages;
+    # the row retains only when it is figure text on every one,
+    # so a body copy on any candidate vetoes the batch verdict
+    # and the coverage gate (which knows the true page) agrees.
+    provenance = _paged_figure_provenance(
+        [
+            ["HatefulMemes", "CIFAR10"],
+            ["HatefulMemes", "CIFAR10"],
+            ["HatefulMemes", "HatefulMemes", "CIFAR10"],
+        ],
+        {0: ["HatefulMemes", "CIFAR10"], 1: ["HatefulMemes", "CIFAR10"]},
+    )
+
+    assert figure_retention_applies(
+        "HatefulMemes", "fallback_line", provenance, frozenset({0, 1})
+    )
+    assert not figure_retention_applies(
+        "HatefulMemes", "fallback_line", provenance, frozenset({0, 1, 2})
+    )
+
+
+def test_register_page_replaces_instead_of_double_counting():
+    # Layout may run over a page twice; counting its figure lines
+    # twice would break occurrence equality and unprove every
+    # label on the page.
+    provenance = _paged_figure_provenance(
+        [["HatefulMemes", "CIFAR10"]],
+        {0: ["HatefulMemes", "CIFAR10"]},
+    )
+    provenance.register_page(0, ["HatefulMemes", "CIFAR10"])
+
+    assert provenance.registered_rows == 2
+    assert provenance.proves_figure_row("HatefulMemes", 0)
+    assert provenance.retained_lines_by_page() == {
+        0: ["HatefulMemes", "CIFAR10"]
+    }
