@@ -1917,7 +1917,14 @@ def _is_math_only_fragment(text: str) -> bool:
     if plain.endswith("."):
         plain = plain[:-1].rstrip()
     binary_unicode_minus = _unicode_minus_operands(plain)
-    other_math_syntax = re.search(r"[←=<>≤≥∈∑∏∫±×÷+*/^_ˆ]", plain)
+    # A slash joining English words is a unit or label phrase
+    # ("bits/dim", "nats/token", "encoder/decoder"), not division
+    # between variables: table headers extracted as fallback lines
+    # were preserved whole and never reached the model on that
+    # evidence alone. Only math syntax beyond such a slash can make
+    # the row math-only; "x/y" and "p(x)/q(x)" keep theirs.
+    syntax_text = re.sub(r"(?<=[A-Za-z]{2})\s*/\s*(?=[A-Za-z]{2})", " ", plain)
+    other_math_syntax = re.search(r"[←=<>≤≥∈∑∏∫±×÷+*/^_ˆ]", syntax_text)
     if binary_unicode_minus and _has_prose_context_around_unicode_minus(plain):
         return False
     has_math_syntax = other_math_syntax or binary_unicode_minus
@@ -1995,6 +2002,75 @@ def _is_author_name_fragment(plain: str) -> bool:
     return initials >= 2
 
 
+def _is_parenthetical_unit_label(text: str) -> bool:
+    """A short label whose parenthetical carries its unit or metric.
+
+    Table and axis headers extract as fallback lines shaped as a
+    name plus a parenthesised unit ("Rate (bits/dim)",
+    "Distortion (RMSE {v1})", "Accuracy (%)"). Word shape alone
+    misread the second as a marked author name -- the formula
+    placeholder inside the parentheses is not an affiliation
+    superscript -- and the third as an untranslatable short
+    fragment, so one table's column headers were translated or
+    retained by spelling accident. The parenthetical is the
+    structural evidence: a unit, symbol, slash-unit, lowercase
+    unit phrase, or formula placeholder there makes the label
+    translatable prose whose echo must not stand.
+
+    The ambiguous forms -- a bare acronym or short unit symbol,
+    which an author row can also carry as an institution
+    ("John Smith (MIT)", "Peak Memory (GB)") -- additionally
+    require the label itself to not be name-shaped: a single word
+    ("Distortion (RMSE)", "Memory (GB)") or a label with a
+    lowercase content word ("mean accuracy (AUC)"). Organization
+    words never qualify, whatever the parenthetical holds.
+    """
+    plain = re.sub(r"<[^>]*>", " ", text)
+    plain = MARKER_PATTERN.sub(" ", plain)
+    plain = re.sub(r"\s+", " ", plain).strip()
+    match = re.fullmatch(
+        r"([A-Za-z][A-Za-z'’-]*(?: [A-Za-z][A-Za-z'’-]*)*) \(([^()]*)\)\.?",
+        plain,
+    )
+    if match is None:
+        return False
+    label, unit = match.group(1), match.group(2).strip()
+    words = label.split()
+    if len(words) > 5 or not unit:
+        return False
+    if any(_fold_word(word) in _ORGANIZATION_WORDS for word in words):
+        return False
+    if is_affiliation_line(plain):
+        return False
+    # Distinctive unit forms an author or institution row does not
+    # carry: a formula placeholder alone, a percent/degree symbol,
+    # a slash unit of lowercase or single-letter parts ("bits/dim",
+    # "m/s", "tokens/s", "%/year" -- not "MIT/Stanford"), a
+    # lowercase unit phrase ("seconds", "bits per dimension"), or
+    # a mixed-case frequency/decibel symbol.
+    if re.fullmatch(r"\{[vf]\d+\}", unit, flags=re.IGNORECASE):
+        return True
+    if re.fullmatch(r"[%‰°][A-Za-z]?", unit):
+        return True
+    if "/" in unit:
+        return all(re.fullmatch(r"[a-z]+(?:\^\d)?|%", part.strip()) for part in unit.split("/"))
+    if re.fullmatch(r"[a-z]+(?: [a-z]+)*", unit):
+        return True
+    if re.fullmatch(r"[kMG]Hz|dB", unit):
+        return True
+    # Ambiguous forms: a bare acronym or short symbol, optionally
+    # with the formula placeholder the metric was extracted with
+    # ("RMSE {v1}"). Name-shaped labels stay retainable.
+    if re.fullmatch(r"(?:[A-Z][A-Z0-9]{0,9}|[A-Za-z]{1,3})(?: \{[vf]\d+\})?", unit):
+        name_shaped = (
+            len(words) >= 2
+            and all(word[:1].isupper() for word in words)
+            and not any(word.islower() and word.casefold() not in FUNCTION_WORDS for word in words)
+        )
+        return not name_shaped
+    return False
+
+
 def _retention_evidence(text: str, layout_label: str = "") -> str | None:
     """Positive evidence that a row may legitimately stay in the source language.
 
@@ -2060,6 +2136,17 @@ def _retention_evidence(text: str, layout_label: str = "") -> str | None:
         # stays short_fragment so an unchanged result is judged by
         # the annotation validation, not retained silently.
         return "short_fragment"
+    if layout_label not in {
+        "abandon",
+        "author",
+        "authors",
+    } and _is_parenthetical_unit_label(text):
+        # A unit/metric parenthetical is structural evidence the
+        # row is a translatable label, decided before the
+        # math-only, marked-name, and short-fragment shapes below
+        # can retain it by spelling. Layout-abandon and author
+        # rows keep their structural verdict instead.
+        return None
     if _is_math_only_fragment(text):
         return "no_prose"
     if _has_residual_word_joined_to_identifier(text):
@@ -2973,6 +3060,16 @@ def _should_translate(source: str, layout_label: str = "", evidence=_UNSET) -> b
         # returns it empty. The row still reaches the model; a valid
         # translation is used, an empty or echoed one retains source.
         return False
+    if layout_label not in {
+        "abandon",
+        "author",
+        "authors",
+    } and _is_parenthetical_unit_label(source):
+        # The unit/metric parenthetical makes the label required
+        # prose: an echoed header ("Distortion (RMSE {v1})") is
+        # repaired or fails coverage visibly, like any other
+        # untranslated row, instead of standing as a name.
+        return True
     plain = plain_text(source)
     if _is_author_list_fragment(plain) or _is_capitalized_phrase_list(plain):
         return True

@@ -811,6 +811,71 @@ def test_author_name_with_formula_style_marker_is_still_retainable_in_fallback(l
     assert not row.should_translate
 
 
+@pytest.mark.parametrize(
+    "source",
+    [
+        # One table's three column headers (DDPM gen-1030): the
+        # slash joins English unit words, the placeholder inside
+        # the parentheses is a formula, and the lowercase prose
+        # label was already required. All three are the same kind
+        # of row and must share one fate.
+        "Rate (bits/dim)",
+        "Distortion (RMSE {v1})",
+        "Reverse process time ({v1})",
+        "Accuracy (%)",
+        "Time (s)",
+        "Loss (nats/token)",
+        "Speed (m/s)",
+        "Acceleration (m/s^2)",
+        "Throughput (tokens/s)",
+        "Distortion (RMSE)",
+        "Memory (GB)",
+        "Sample rate (kHz)",
+        "mean accuracy (AUC)",
+        "bits/dim",
+        "precision/recall",
+    ],
+)
+def test_parenthetical_unit_labels_are_required_prose(source):
+    row = classify_row(source, "fallback_line")
+
+    assert row.evidence is None
+    assert not row.preserve
+    assert row.should_translate
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        # Real name and institution rows keep their retention
+        # evidence: the unit-label rule must not turn an author
+        # echo into a coverage failure. A bare acronym in
+        # parentheses is institution-shaped when the label is a
+        # name-shaped multi-word title, metric-shaped only when
+        # it is not.
+        "John Smith{v1}",
+        "Jane Doe {v1}",
+        "Alice Liddell{v1} {v2}",
+        "John Smith (MIT)",
+        "John Smith (MIT){v1}",
+        "Mary Ann Smith (MIT)",
+        "Department of Computer Science (MIT)",
+        "University of Oxford{v1}",
+        "Google DeepMind{v1}",
+        "Meta AI{v1}",
+        # Division between variables is still math-only; only a
+        # slash joining English words lost that evidence.
+        "x/y",
+        "p(x)/q(x)",
+    ],
+)
+def test_name_and_formula_rows_are_not_unit_labels(source):
+    row = classify_row(source, "fallback_line")
+
+    assert row.evidence is not None
+    assert not row.should_translate
+
+
 def test_math_only_fallback_rows_are_preserved_but_math_prose_is_translated():
     formula = "δ ← min{g, (Aj − τ)/k, mina:ca>0 Ra/ca}"
     prose = "If J < D(Ew), no sufficiently small alternative can exist."
