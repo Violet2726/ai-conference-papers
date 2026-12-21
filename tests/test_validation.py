@@ -1370,6 +1370,75 @@ def test_residual_checker_allows_retained_title_case_names_and_titles():
     assert _untranslated_english_fragments(source, translated) == ["new"]
 
 
+def test_residual_checker_folds_diacritic_split_retained_names():
+    # CLIP gen-0700: extraction detached the ä glyphs of a citation
+    # surname on both surfaces -- "K \u0308arkk \u0308ainen" in the
+    # tracking record, "K¨ arkk¨ ainen" in the rendered PDF -- so the
+    # capital K stood isolated and the lowercase fragments "arkk" /
+    # "ainen" read as untranslated prose, failing a faithful
+    # paragraph deterministically. Every extracted form of the name,
+    # and any pairing of forms across the two surfaces, is the same
+    # retained title-case word.
+    source = (
+        "In this section, we provide preliminary analysis of some of "
+        "the biases in CLIP, using bias probes inspired by those "
+        "outlined in Buolamwini & Gebru (2018) and {name} & Joo (2019)."
+    )
+    translated = (
+        "本节中，我们使用受 Buolamwini & Gebru (2018）和 {name} & Joo "
+        "(2019）中所概述的方法启发的偏差探测，对 CLIP 中的一些偏差"
+        "进行了初步分析。"
+    )
+    forms = [
+        "Kärkkäinen",
+        "Ka\u0308rkka\u0308inen",
+        "K \u0308arkk \u0308ainen",
+        "K¨ arkk¨ ainen",
+        "K¨arkk¨ainen",
+    ]
+    for source_form in forms:
+        for output_form in forms:
+            assert (
+                _untranslated_english_fragments(
+                    source.format(name=source_form),
+                    translated.format(name=output_form),
+                )
+                == []
+            )
+    validate_paragraph(
+        source.format(name="K \u0308arkk \u0308ainen"),
+        translated.format(name="K¨ arkk¨ ainen"),
+        required=True,
+    )
+    assert (
+        _unchanged_english_run(
+            [source.format(name="K \u0308arkk \u0308ainen")],
+            [translated.format(name="K¨ arkk¨ ainen")],
+        )[0]
+        == 0
+    )
+
+    # Folding is not an escape hatch: prose leaked beside a
+    # diacritic-bearing name, or a leaked sentence whose own words
+    # carry diacritics, is still source-backed residue.
+    assert _untranslated_english_fragments(
+        source.format(name="K \u0308arkk \u0308ainen"),
+        "本节中，using bias probes inspired by those outlined in "
+        "K¨ arkk¨ ainen & Joo。",
+    )
+    assert _untranslated_english_fragments(
+        "The café model improves accuracy on every benchmark dataset.",
+        "该模型 improves accuracy on every benchmark，café 数据集除外。",
+    )
+    assert (
+        _unchanged_english_run(
+            ["The café model improves accuracy on every benchmark dataset we evaluate."],
+            ["The café model improves accuracy on every benchmark dataset we evaluate."],
+        )[0]
+        > 0
+    )
+
+
 def test_residual_checker_allows_a_retained_entity_fragment_but_not_a_partial_paper_title():
     source = "The New York Times Annotated Corpus is used."
     translated = "实验中使用了 The New York Times 注释语料库。"

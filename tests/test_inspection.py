@@ -2176,6 +2176,18 @@ def test_identifier_fidelity_flags_deformed_arxiv_and_doi():
         "pdf_output"
     ] == "bilingual"
 
+    # A diacritic inside an identifier extracts detached on either
+    # surface ("xyzä123" -> "xyz¨ a123"); that is the same identifier,
+    # while its outright absence still flags.
+    accented = ["doi:10.1000/xyzä123"]
+    assert (
+        identifier_fidelity_records(accented, {"monolingual": ["doi:10.1000/xyz¨ a123"]})
+        == []
+    )
+    assert identifier_fidelity_records(accented, {"monolingual": ["参考文献"]})[0][
+        "missing_identifier_count"
+    ] == 1
+
 
 def test_identifier_fidelity_ignores_ordinary_numbers_and_counts_repeats():
     # Years, decimals, percents, section numbers and digit-bearing

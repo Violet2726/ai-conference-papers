@@ -52,6 +52,7 @@ from scisvc.text_shape import (
     FUNCTION_WORDS,
     MARKER_PATTERN,
     RESIDUAL_ENGLISH_WORDS,
+    fold_diacritics,
     strip_urls,
 )
 from scisvc.translation_quality import (
@@ -276,7 +277,7 @@ def _squash_identifier_text(text: str) -> str:
     # distinction. Case folds because DOI and arXiv labels are
     # case-insensitive in practice and extraction case is not
     # fidelity evidence worth flagging.
-    normalized = unicodedata.normalize("NFKC", text).casefold()
+    normalized = unicodedata.normalize("NFKC", fold_diacritics(text)).casefold()
     return re.sub(r"[\s\u00ad]+", "", normalized).replace("\u2212", "-")
 
 
@@ -1151,7 +1152,7 @@ def inspect_translation_tracking(
 def _pdf_word_tokens(text: str) -> list[str]:
     return [
         unicodedata.normalize("NFKC", token).casefold()
-        for token in re.findall(r"[^\W_]+", text, flags=re.UNICODE)
+        for token in re.findall(r"[^\W_]+", fold_diacritics(text), flags=re.UNICODE)
     ]
 
 
@@ -1173,9 +1174,12 @@ def _english_words(block: str, *, retained: bool = False) -> list[str]:
         return []
     # Word extraction must agree between a PyMuPDF block fragment and
     # the retained row it came from: NFKC folds ligatures (ﬁ -> fi),
-    # hyphen splits rejoin, and no citation/acronym protection hides
-    # words on one side only.
-    normalized = unicodedata.normalize("NFKC", block)
+    # diacritics fold to base letters before NFKC spaces a spacing
+    # clone away from its word (a detached accent must not split a
+    # retained name into lowercase fragments), hyphen splits
+    # rejoin, and no citation/acronym protection hides words on one
+    # side only.
+    normalized = unicodedata.normalize("NFKC", fold_diacritics(block))
     normalized = re.sub(r"<[^>]*>", " ", normalized)
     normalized = MARKER_PATTERN.sub(" ", normalized)
     normalized = re.sub(r"\{[vf]\d+\}", " ", normalized)
@@ -1195,7 +1199,7 @@ def _label_windows(block: str, minimum_words: int) -> set[tuple[str, ...]]:
     PixelIQN EBM NCSNv NCSN"): no function words and at least half
     title-case or acronym words is a label sequence, not prose.
     """
-    normalized = unicodedata.normalize("NFKC", block)
+    normalized = unicodedata.normalize("NFKC", fold_diacritics(block))
     normalized = re.sub(r"<[^>]*>", " ", normalized)
     raw = re.findall(r"[A-Za-z]{3,}", normalized)
     windows = set()
@@ -1859,8 +1863,14 @@ def _unchanged_english_run(
 
     retained_cache: dict[tuple[str, ...], bool] = {}
 
+    def folded_word_stream(text: str) -> str:
+        normalized = unicodedata.normalize("NFKC", fold_diacritics(text))
+        return "".join(
+            word.casefold() for word in re.findall(r"[A-Za-z0-9]+", normalized)
+        )
+
     def residual_words(text: str) -> list[str]:
-        normalized = unicodedata.normalize("NFKC", text)
+        normalized = unicodedata.normalize("NFKC", fold_diacritics(text))
         normalized = re.sub(r"<code\b[^>]*>[\s\S]*?</code\s*>|`[^`\n]+`", " ", normalized)
         normalized = strip_urls(normalized)
         normalized = re.sub(r"<[^>]*>|\{\s*v\s*\d+\s*\}", " ", normalized)
@@ -1968,7 +1978,8 @@ def _unchanged_english_run(
         if translatable:
             translatable_source_blocks.add(block_index)
             lowercase_source_words = sum(
-                word.islower() for word in re.findall(r"[A-Za-z]+", plain_text(block))
+                word.islower()
+                for word in re.findall(r"[A-Za-z]+", fold_diacritics(plain_text(block)))
             )
             if lowercase_source_words >= 2 or titlecase_prose:
                 phrase_source_blocks.append((block_index, block, len(words)))
@@ -1984,7 +1995,7 @@ def _unchanged_english_run(
                         word, word_offset
                     )
         if words and len(words) < minimum_words and translatable:
-            normalized = unicodedata.normalize("NFKC", block)
+            normalized = unicodedata.normalize("NFKC", fold_diacritics(block))
             normalized = re.sub(r"<code\b[^>]*>[\s\S]*?</code\s*>|`[^`\n]+`", " ", normalized)
             normalized = strip_urls(normalized)
             normalized = re.sub(r"<[^>]*>|\{\s*v\s*\d+\s*\}", " ", normalized)
@@ -2104,7 +2115,7 @@ def _unchanged_english_run(
         source_index
         for source_index, block in enumerate(source_blocks)
         if source_classes[source_index]
-        and 0 < len(re.findall(r"[A-Za-z]+", plain_text(block))) < minimum_words
+        and 0 < len(re.findall(r"[A-Za-z]+", fold_diacritics(plain_text(block)))) < minimum_words
     }
     for source_index, source_box in enumerate(source_geometries):
         if source_box is None or not source_blocks[source_index].strip():
@@ -2306,7 +2317,7 @@ def _unchanged_english_run(
     # their matches for every source row sharing the same mapped stream.
     retained_title_patterns_by_output: dict[int, list[tuple[int, re.Pattern[str]]]] = {}
     for source_index, source in enumerate(source_blocks):
-        words = re.findall(r"[A-Za-z]+", plain_text(source))
+        words = re.findall(r"[A-Za-z]+", fold_diacritics(plain_text(source)))
         if len(words) < 2 or not all(
             word.isupper() or (word[0].isupper() and word[1:].islower()) for word in words
         ):
@@ -2329,6 +2340,9 @@ def _unchanged_english_run(
         # prose block. If that title belongs to a different source block,
         # don't attribute its shared words (e.g. "new") to this paragraph.
         # Keep the same phrase visible when checking its own source block.
+        # Title patterns are built from folded words, so the text they
+        # mask folds the same way; downstream checks fold again.
+        text = fold_diacritics(text)
         mapping = output_mapping(block_index)
         cache_key = (mapping, text)
         if cache_key not in retained_title_matches_by_stream:
@@ -2391,7 +2405,7 @@ def _unchanged_english_run(
     }
     candidate_retained_title_patterns: dict[str, tuple[int, re.Pattern[str]]] = {}
     for source_index, source in enumerate(source_blocks):
-        words = re.findall(r"[A-Za-z]+", plain_text(source))
+        words = re.findall(r"[A-Za-z]+", fold_diacritics(plain_text(source)))
         if (
             source_classes[source_index]
             or len(words) < 2
@@ -2407,6 +2421,7 @@ def _unchanged_english_run(
     retained_title_patterns = tuple(candidate_retained_title_patterns.values())
 
     def without_retained_candidate_titles(text: str) -> str:
+        text = fold_diacritics(text)
         if not retained_title_patterns:
             return text
         if text not in retained_title_matches_by_text:
@@ -2515,26 +2530,14 @@ def _unchanged_english_run(
 
     for block_index, block, word_count in section_heading_blocks:
         local_output = without_other_retained_titles(block_index, output_for_source(block_index))
-        heading_stream = "".join(
-            word.casefold()
-            for word in re.findall(r"[A-Za-z0-9]+", unicodedata.normalize("NFKC", block))
-        )
-        output_stream = "".join(
-            word.casefold()
-            for word in re.findall(r"[A-Za-z0-9]+", unicodedata.normalize("NFKC", local_output))
-        )
+        heading_stream = folded_word_stream(block)
+        output_stream = folded_word_stream(local_output)
         if heading_stream and heading_stream in output_stream:
             return max(word_count, 1), plain_text(block).strip(), block_index, 0
     for block_index, block, word_count in titlecase_prose_blocks:
         local_output = without_other_retained_titles(block_index, output_for_source(block_index))
-        source_stream = "".join(
-            word.casefold()
-            for word in re.findall(r"[A-Za-z0-9]+", unicodedata.normalize("NFKC", block))
-        )
-        output_stream = "".join(
-            word.casefold()
-            for word in re.findall(r"[A-Za-z0-9]+", unicodedata.normalize("NFKC", local_output))
-        )
+        source_stream = folded_word_stream(block)
+        output_stream = folded_word_stream(local_output)
         if source_stream and source_stream in output_stream:
             return max(word_count, 1), plain_text(block).strip(), block_index, 0
     for block_index, block, _word_count in short_translatable_blocks:
@@ -2551,7 +2554,7 @@ def _unchanged_english_run(
 
     for joined, position in short_source_runs.items():
         block_index = position[0]
-        normalized = unicodedata.normalize("NFKC", output_for_source(block_index))
+        normalized = unicodedata.normalize("NFKC", fold_diacritics(output_for_source(block_index)))
         normalized = re.sub(r"<code\b[^>]*>[\s\S]*?</code\s*>|`[^`\n]+`", " ", normalized)
         normalized = strip_urls(normalized)
         output_stream = "".join(word.casefold() for word in re.findall(r"[A-Za-z]+", normalized))

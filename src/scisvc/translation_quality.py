@@ -32,6 +32,7 @@ from scisvc.text_shape import (
     RESIDUAL_ENGLISH_WORDS,
     RICH_TAG_PATTERN,
     URL_PATTERN,
+    fold_diacritics,
     glued_prose_spans,
     is_uppercase_heading,
     uppercase_styled_ranges,
@@ -223,6 +224,12 @@ def _maximal_source_phrase_leaves(phrases: set[str]) -> set[str]:
 
 
 def _untranslated_english_fragments(source: str, translated: str) -> list[str]:
+    # Both surfaces fold diacritics before any word extraction: a
+    # retained name whose accented glyph extraction detached
+    # ("K \u0308arkk \u0308ainen") is one title-case word, not the
+    # lowercase prose fragments its pieces resemble.
+    source = fold_diacritics(source)
+    translated = fold_diacritics(translated)
     translated = _without_valid_parenthetical_glosses(source, translated)
 
     def titlecase_text(text: str) -> str:
@@ -1047,6 +1054,8 @@ def _has_han(text: str) -> bool:
 
 
 def source_was_echoed(source: str, translated: str) -> bool:
+    source = fold_diacritics(source)
+    translated = fold_diacritics(translated)
     protected, _ = protect(source, secrets.token_hex(8))
     plain_source = MARKER_PATTERN.sub(" ", protected)
     plain_source = re.sub(r"<code\b[^>]*>[\s\S]*?</code\s*>", " ", plain_source, flags=re.I)
@@ -1229,6 +1238,8 @@ def retained_name_credit(source: str, translated: str, minimum_han: int) -> int:
     """
     if minimum_han <= 0:
         return 0
+    source = fold_diacritics(source)
+    translated = fold_diacritics(translated)
     plain, _ = protect(source, secrets.token_hex(8))
     plain = MARKER_PATTERN.sub(" ", plain)
     plain = re.sub(r"<[^>]*>", " ", plain)

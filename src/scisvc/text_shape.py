@@ -12,6 +12,7 @@ importing each other's private names.
 """
 
 import re
+import unicodedata
 
 # Confirmed short prose residues from real PDF and summary translations.
 RESIDUAL_ENGLISH_WORDS = frozenset(
@@ -35,6 +36,93 @@ RESIDUAL_ENGLISH_WORDS = frozenset(
 )
 
 MARKER_PATTERN = re.compile(r"⟪SVC[0-9a-z]+-\d{4}⟫")
+
+# A diacritic is typography on a letter, never a word boundary, but
+# PDF extraction routinely makes it one: the glyph ä in a surname
+# reaches the checks precomposed ("Kärkkäinen"), as a combining mark
+# ("Ka\u0308rkka\u0308inen"), or detached from its base letter with
+# the layout space on either side ("K \u0308arkk \u0308ainen" in the
+# tracking record, "K¨ arkk¨ ainen" in the rendered PDF). Word
+# extraction over [A-Za-z] then sees the lowercase fragments "arkk"
+# and "ainen" with the capital K isolated, and a faithfully retained
+# name reads as untranslated English prose. Every comparison between
+# extracted surfaces therefore folds diacritics first, through this
+# one function: detached marks rejoin the fragments they split,
+# combining marks and spacing clones drop, and letters that carry
+# their diacritic without decomposing fold to their base form. The
+# fold is only for comparison surfaces -- never for text shown to
+# the model or the reader -- and it cannot hide untranslated prose:
+# a leaked English sentence keeps every word, diacritic-bearing or
+# not ("café" folds to "cafe", still source-backed residue).
+_DIACRITIC_LETTER = r"[A-Za-z\u00c0-\u024f\u0370-\u03ff\u0400-\u04ff]"
+_DIACRITIC_MARK = (
+    r"(?:[\u0300-\u036f\u0483-\u0489\u1ab0-\u1aff\u1dc0-\u1dff"
+    r"\u20d0-\u20ff\u2de0-\u2dff\ufe20-\ufe2f]"
+    r"|[\u00a8\u00af\u00b4\u00b8\u02c6\u02c7\u02c9\u02ca\u02cb\u02cd"
+    r"\u02d8-\u02dd\u0384\u0385\u1fbd\u1fbf\u1fc0\u1fc1\u1fcd-\u1fcf"
+    r"\u1fdd-\u1fdf\u1fed-\u1fef\u1ffd\u1ffe])"
+)
+# A detached mark still touches part of its word on one side; the
+# whitespace on the other side is the layout artifact that split
+# the glyph, not a word boundary. A mark spaced on both sides is
+# standalone apparatus and only drops, never glues two words.
+_DETACHED_MARK_AFTER = re.compile(
+    rf"(?<={_DIACRITIC_LETTER})(?:{_DIACRITIC_MARK})+\s+(?={_DIACRITIC_LETTER})"
+)
+_DETACHED_MARK_BEFORE = re.compile(
+    rf"(?<={_DIACRITIC_LETTER})\s+(?:{_DIACRITIC_MARK})+(?={_DIACRITIC_LETTER})"
+)
+_DIACRITIC_MARK_ANYWHERE = re.compile(rf"(?:{_DIACRITIC_MARK})+")
+_DIACRITIC_PRESENT = re.compile(
+    rf"[\u00c0-\u024f\u0386-\u03ce\u0400-\u04ff\u1e00-\u1fff"
+    rf"\u2c60-\u2c7f\ua720-\ua7ff]|{_DIACRITIC_MARK}"
+)
+# Letters whose diacritic has no canonical decomposition.
+_FOLDED_LETTERS = str.maketrans(
+    {
+        "æ": "ae",
+        "Æ": "Ae",
+        "œ": "oe",
+        "Œ": "Oe",
+        "ß": "ss",
+        "ẞ": "Ss",
+        "ø": "o",
+        "Ø": "O",
+        "đ": "d",
+        "Đ": "D",
+        "ð": "d",
+        "Ð": "D",
+        "þ": "th",
+        "Þ": "Th",
+        "ł": "l",
+        "Ł": "L",
+        "ħ": "h",
+        "Ħ": "H",
+        "ŋ": "n",
+        "Ŋ": "N",
+        "ŧ": "t",
+        "Ŧ": "T",
+        "ı": "i",
+        "ſ": "s",
+        "ĸ": "k",
+    }
+)
+
+
+def fold_diacritics(text: str) -> str:
+    """Comparison surface with diacritics folded to base letters."""
+    if text.isascii() or not _DIACRITIC_PRESENT.search(text):
+        return text
+    rejoined = text
+    while True:
+        folded = _DETACHED_MARK_AFTER.sub("", _DETACHED_MARK_BEFORE.sub("", rejoined))
+        if folded == rejoined:
+            break
+        rejoined = folded
+    decomposed = unicodedata.normalize("NFD", rejoined)
+    return _DIACRITIC_MARK_ANYWHERE.sub("", decomposed).translate(_FOLDED_LETTERS)
+
+
 COMMON_HEADINGS = frozenset(
     {
         "abstract",
