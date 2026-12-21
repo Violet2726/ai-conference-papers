@@ -137,7 +137,7 @@ def check_type_scale(browser, url):
     # The type ramp resolves to the shipped sizes: every font-size goes
     # through a :root token, and the fluid clamps land on their expected
     # computed values at desktop and small widths.
-    context = fixture_context(browser, viewport={"width": 1280, "height": 800})
+    context = fixture_context(browser, viewport={"width": 1320, "height": 800})
     route_fixture(context)
     page = context.new_page()
     page_errors = []
@@ -194,8 +194,8 @@ def check_type_scale(browser, url):
 
     page.locator("#start-load").click()
     page.wait_for_function("() => lastPage.total === 6 && !batch")
-    # Paper titles sit at the card-title clamp cap (1.65vw of 1280px =
-    # 21.12px > the 1.29rem cap of 20.64px); meta text is --sm.
+    # Paper titles sit at the card-title clamp cap (1.65vw of 1320px =
+    # 21.78px > the 1.29rem cap of 20.64px); meta text is --sm.
     # Numeric comparison, not string equality: Firefox serializes the
     # 1.29rem cap as 20.6333px (its app-unit rounding: 20.64px is 1238.4
     # app units), a 0.0067px difference no eye or layout can see. A bare
@@ -214,7 +214,7 @@ def check_type_scale(browser, url):
           probe.remove();
           return size;
         }""") == "13.2px"
-    # Reader: abstract is --reader-size (17px). At 1280px the reader
+    # Reader: abstract is --reader-size (17px). At 1320px (80rem plus scrollbar room) the reader
     # docks in the workbench inspector, whose heading is --title
     # (19px) by design; the --reader-h1 clamp itself is asserted via
     # the root tokens above and governs the modal reader.
