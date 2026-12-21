@@ -18,6 +18,7 @@ from scisvc.output_inspection import (
     _unchanged_english_run,
     identifier_fidelity_records,
     inspect_translation_tracking,
+    rule_collision_pages,
 )
 from scisvc.translation_quality import _validate_preserved_numbers
 
@@ -2831,3 +2832,26 @@ def test_retained_reference_glued_identifier_same_serialization_gate(tmp_path):
             document_vocabulary=vocabulary,
         )
         assert error == expected_error, name
+
+
+def test_rule_collision_pages_flags_rule_through_text_only():
+    # A retained algorithm-box rule crossing a reflowed body line
+    # (DDPM p4) is invisible to text checks; the geometry check
+    # flags the page. Rules resting under a heading or just under
+    # table-cell text, and fraction-length bars, do not flag.
+    import pymupdf
+
+    document = pymupdf.open()
+    struck = document.new_page(width=612, height=792)
+    struck.draw_line(pymupdf.Point(108, 178), pymupdf.Point(504, 178))
+    for x, text in ((108, "方程表明"), (200, "必须在给定"), (320, "的情况下预测")):
+        struck.insert_text((x, 184), text, fontsize=10, fontname="china-s")
+    clean = document.new_page(width=612, height=792)
+    clean.draw_line(pymupdf.Point(108, 84.4), pymupdf.Point(504, 84.4))
+    clean.insert_text((108, 93.6), "Algorithm 1 Training", fontsize=10)
+    clean.draw_line(pymupdf.Point(108, 97.96), pymupdf.Point(504, 97.96))
+    clean.insert_text((108, 108), "1: repeat the update step", fontsize=9)
+    # A short bar through text is a fraction bar, not a box rule.
+    clean.draw_line(pymupdf.Point(108, 130), pymupdf.Point(140, 130))
+    clean.insert_text((108, 138), "numerator over denominator", fontsize=10)
+    assert rule_collision_pages(document) == [1]

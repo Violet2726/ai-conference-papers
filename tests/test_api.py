@@ -249,6 +249,7 @@ def test_quality_review_names_every_reason_with_source_pages():
             "alignment_unverified_pages": [1, 2],
             "identifier_fidelity_pages": [2],
             "pdf_unsearchable_pages": [2],
+            "pdf_rule_collision_pages": [2],
             "page_mapping": [
                 {"output_page": 1, "source_page": 19},
                 {"output_page": 2, "source_page": 20},
@@ -261,6 +262,7 @@ def test_quality_review_names_every_reason_with_source_pages():
         ("alignment_unverified", [19, 20], [1, 2]),
         ("identifier_fidelity", [20], [2]),
         ("pdf_text_not_fully_searchable", [20], [2]),
+        ("pdf_rule_collision", [20], [2]),
         ("upstream_fallback_used", [], []),
     ]
 

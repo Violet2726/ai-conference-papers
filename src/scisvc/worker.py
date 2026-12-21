@@ -46,6 +46,7 @@ from scisvc.output_inspection import (
     han_sequence,
     identifier_fidelity_records,
     inspect_translation_tracking,
+    rule_collision_pages,
 )
 from scisvc.providers import CompletionUsage, RequestBudget
 
@@ -1242,6 +1243,7 @@ async def _run_task(payload: dict, progress_state: dict) -> int:
     embedded_cjk_font_names: dict[str, list[str]] = {}
     searchable_pages_by_output: dict[str, int] = {}
     unsearchable_pages_by_output: dict[str, list[int]] = {}
+    rule_collision_pages_by_output: dict[str, list[int]] = {}
     progress_state["stage"] = "artifact_validation"
     for kind in payload.get("outputs", []):
         path = resolved_paths[kind]
@@ -1334,6 +1336,12 @@ async def _run_task(payload: dict, progress_state: dict) -> int:
                     searchable_pages_by_output[kind] = searchable_pages
                     if unsearchable_pages:
                         unsearchable_pages_by_output[kind] = unsearchable_pages
+                    # A retained rule striking through reflowed text
+                    # is invisible to every text check; report the
+                    # pages for review (see rule_collision_pages).
+                    collisions = rule_collision_pages(translated)
+                    if collisions:
+                        rule_collision_pages_by_output[kind] = collisions
         except Exception:
             return failed("OUTPUT_INVALID")
         total_output_bytes += path.stat().st_size
@@ -1679,6 +1687,9 @@ async def _run_task(payload: dict, progress_state: dict) -> int:
         "pdf_unsearchable_pages": sorted(
             {page for pages in unsearchable_pages_by_output.values() for page in pages}
         ),
+        "pdf_rule_collision_pages": sorted(
+            {page for pages in rule_collision_pages_by_output.values() for page in pages}
+        ),
         "hyperlinks": hyperlink_metrics,
         "quality_flags": sorted(
             set(tracking_flags)
@@ -1690,6 +1701,7 @@ async def _run_task(payload: dict, progress_state: dict) -> int:
             # alignment_unverified_pages and the detail records.
             | ({"alignment_unverified"} if alignment_review_pages else set())
             | ({"pdf_text_not_fully_searchable"} if unsearchable_pages_by_output else set())
+            | ({"pdf_rule_collision"} if rule_collision_pages_by_output else set())
         ),
         "output_pages": expected_output_pages,
         "translation_coverage_status": _translation_coverage_status(

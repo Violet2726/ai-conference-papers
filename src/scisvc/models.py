@@ -183,6 +183,7 @@ class QualityReviewReason(ApiModel):
         "no_translatable_content",
         "pdf_links_not_fully_preserved",
         "pdf_text_not_fully_searchable",
+        "pdf_rule_collision",
     ]
     # One-based pages in the source paper and in the output PDF. Both are
     # named so a reader can find the page in either document; the mapping
@@ -369,6 +370,11 @@ def quality_review_from_metrics(metrics: dict) -> QualityReview:
         reasons.append(
             reason("pdf_text_not_fully_searchable", metrics["pdf_unsearchable_pages"])
         )
+    # A retained rule (algorithm-box border, table rule) striking
+    # through reflowed translated text: every glyph is present, so
+    # only the geometry check sees it.
+    if metrics.get("pdf_rule_collision_pages"):
+        reasons.append(reason("pdf_rule_collision", metrics["pdf_rule_collision_pages"]))
     for code in ("upstream_fallback_used", "pdf_links_not_fully_preserved"):
         if code in flags:
             reasons.append(QualityReviewReason(code=code))
