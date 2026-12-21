@@ -1,11 +1,16 @@
 """Consolidated paper glossary: extraction support, filtering, adherence.
 
-One bounded glossary is built from the whole paper and injected only
-into requests whose source contains a term. This module owns what
-counts as a supported term (evidenced by the paper text itself, no
-protected values, no conflicting renderings) and the adherence
-measurement that tells whether translations followed it. The engine
-adapter owns when terms are requested and injected.
+One bounded glossary covers the whole paper and is injected only
+into requests whose source contains a term. The engine translates in
+20-page parts and only exposes each part's text when that part
+starts, so the glossary is built from the first part and then
+extended by merging each later part's terms -- never frozen at the
+first part, which left appendix terminology outside a glossary that
+claimed whole-paper coverage. This module owns what counts as a
+supported term (evidenced by the paper text itself, no protected
+values, no conflicting renderings), how part glossaries merge, and
+the adherence measurement that tells whether translations followed
+it. The engine adapter owns when terms are requested and injected.
 """
 
 import re
@@ -36,6 +41,17 @@ def _term_extraction_source(user_prompt: str) -> str:
     ending = re.search(r"(?im)^\s*(?:Return JSON|Output Format)\b", remainder)
     return remainder[: ending.start()].strip() if ending else remainder.strip()
 
+
+# One glossary build (one engine part) asks for at most 60 terms --
+# the bound the single whole-paper build always used. The merged
+# table may hold twice that, so a later part's terminology is not
+# crowded out by a first part that filled its own quota, while the
+# table stays bounded however many parts a long paper splits into.
+# Injection cost does not grow with the table (only terms occurring
+# in a request's source are injected); the cap bounds the adherence
+# scan and the metrics record.
+GLOSSARY_BUILD_LIMIT = 60
+GLOSSARY_MAX_TERMS = 120
 
 _HAN = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]")
 _PARENTHETICAL = re.compile(r"[(\uff08][^)\uff09]*[)\uff09]")
@@ -91,9 +107,10 @@ def _supported_glossary_terms(
     model requests and 108k of 443k tokens (completion exceeding
     prompt, as every chunk generated its own unbounded list), while
     the page-range successes that never ran it showed no terminology
-    deficit. A single bounded list, built once from the whole paper
-    and injected only into requests whose source contains the term,
-    keeps the consistency mechanism at a fraction of the cost.
+    deficit. A bounded list per engine part, merged across parts and
+    injected only into requests whose source contains the term,
+    keeps the consistency mechanism at a fraction of the cost: one
+    glossary request per part instead of one per chunk.
     """
     accepted: dict[str, dict[str, str]] = {}
     conflicts: set[str] = set()
@@ -137,6 +154,35 @@ def _supported_glossary_terms(
             continue
         accepted.setdefault(key, {"src": src, "tgt": tgt})
     return [term for key, term in accepted.items() if key not in conflicts][:limit]
+
+
+def _merge_glossary_terms(
+    existing: list[dict[str, str]],
+    additions: list[dict[str, str]],
+    *,
+    limit: int = GLOSSARY_MAX_TERMS,
+) -> list[dict[str, str]]:
+    """Merge a later part's terms into the glossary already in use.
+
+    An entry already injected into earlier parts always wins: a
+    later part proposing a different rendering for the same source
+    term must not change the rendering mid-paper, which is exactly
+    the inconsistency the glossary exists to prevent. New source
+    terms are appended until the merged cap; the caller sizes the
+    build request to the remaining room, so the cap only binds when
+    the model returns more than asked.
+    """
+    merged = list(existing)
+    seen = {normalize_text(term["src"]) for term in merged}
+    for term in additions:
+        if len(merged) >= limit:
+            break
+        key = normalize_text(term["src"])
+        if key in seen:
+            continue
+        seen.add(key)
+        merged.append(term)
+    return merged
 
 
 def _plain_row_text(text: str) -> str:

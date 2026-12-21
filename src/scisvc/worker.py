@@ -997,6 +997,17 @@ async def _run_task(payload: dict, progress_state: dict) -> int:
                 end_page=payload.get("end_page"),
             )
         translator.document_labels = document_labels
+        # The engine splits the selection into 20-page parts (see
+        # split_strategy below) and the glossary is built once per
+        # part, merged across parts; the translator needs the part
+        # count to tell a complete cached glossary from one an
+        # interrupted attempt left covering only the first parts.
+        selected_pages = (
+            int(payload["end_page"]) - int(payload["start_page"]) + 1
+            if payload.get("start_page") is not None
+            else page_count
+        )
+        translator.expected_glossary_parts = (selected_pages + 19) // 20
         translator.keyword_rows = document_keyword_rows
         translator.document_text = document_text
         translator.document_vocabulary = document_vocabulary
@@ -1054,6 +1065,7 @@ async def _run_task(payload: dict, progress_state: dict) -> int:
             )
             phase_metrics["glossary_status"] = translator.glossary_status
             phase_metrics["glossary_terms"] = translator.glossary_terms
+            phase_metrics["glossary_builds"] = translator.glossary_builds
             phase_metrics["glossary_entries"] = translator.glossary_entries
             phase_metrics["glossary_adherence"] = translator.glossary_adherence()
             phase_metrics["translation_cache_loaded"] = translator.persistent_cache_loaded
@@ -1711,6 +1723,7 @@ async def _run_task(payload: dict, progress_state: dict) -> int:
         ),
         "glossary_status": translator.glossary_status if translator else "not_run",
         "glossary_terms": translator.glossary_terms if translator else 0,
+        "glossary_builds": translator.glossary_builds if translator else 0,
         "glossary_entries": translator.glossary_entries if translator else [],
         "glossary_adherence": translator.glossary_adherence() if translator else None,
     }

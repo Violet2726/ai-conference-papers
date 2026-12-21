@@ -47,7 +47,10 @@ from scisvc.content_classification import (
 )
 from scisvc.errors import ServiceError
 from scisvc.glossary import (
+    GLOSSARY_BUILD_LIMIT,
+    GLOSSARY_MAX_TERMS,
     _glossary_adherence,
+    _merge_glossary_terms,
     _supported_glossary_terms,
     _term_extraction_source,
     _term_occurs,
@@ -1764,13 +1767,23 @@ class BoundedOpenAITranslator(OpenAITranslator):
         # each with a model call cost 31% of all requests and 24% of
         # tokens in the BERT full-paper run, with completion exceeding
         # prompt. Instead the chunks are collected here at no model
-        # cost and one consolidated glossary is built from the whole
-        # paper before the first translation request.
+        # cost and a consolidated glossary is built from them: one
+        # build per 20-page engine part, merged across parts (see
+        # _ensure_glossary), so terminology from later parts enters
+        # the table instead of being discarded once the first part's
+        # build froze it.
         self._term_source_chunks: list[str] = []
         self._term_chunk_hashes: set[str] = set()
         self._glossary: list[dict[str, str]] | None = None
         self._glossary_lock = threading.Lock()
         self.glossary_status = "not_run"
+        # Successful part builds merged into _glossary, persisted
+        # with it: a cache written by an attempt killed mid-paper
+        # holds only the parts it reached, and the retry must extend
+        # it rather than treat it as whole-paper coverage. The worker
+        # seeds how many parts the selection splits into.
+        self._glossary_builds = 0
+        self.expected_glossary_parts = 1
         # Persistent translation cache (see attach_translation_cache):
         # the validated row/title/glossary state above, mirrored to an
         # append-only file as each entry is earned, so a worker or
@@ -1863,6 +1876,8 @@ class BoundedOpenAITranslator(OpenAITranslator):
                 self._glossary = terms
                 self.glossary_status = "complete"
                 self.persistent_glossary_reused = True
+                builds = entry.get("builds")
+                self._glossary_builds = builds if isinstance(builds, int) else 0
         self.persistent_cache_loaded = len(self._persistent_row_sources) + len(
             self._persistent_title_keys
         )
@@ -1976,13 +1991,20 @@ class BoundedOpenAITranslator(OpenAITranslator):
         return len(self._glossary or [])
 
     @property
+    def glossary_builds(self) -> int:
+        # Part builds merged into the glossary: one per engine part
+        # whose chunks were built, so metrics can show whether a
+        # long paper's later parts actually entered the table.
+        return self._glossary_builds
+
+    @property
     def glossary_entries(self) -> list[dict[str, str]]:
         # The exact entries this task translated with, recorded in
         # task metrics so a terminology choice can be audited after
         # the run: adherence counts alone left the actual glossary
         # unrecoverable, and a wrong rendering could not be told
         # apart from a term that never entered the table. Bounded
-        # by construction (at most 60 entries, source and rendering
+        # by construction (at most GLOSSARY_MAX_TERMS entries, source and rendering
         # length-capped when filtered, author/affiliation/legal
         # shapes excluded there), so the record stays a few KB of
         # the paper's own terminology and carries no credentials.
@@ -2027,23 +2049,59 @@ class BoundedOpenAITranslator(OpenAITranslator):
                 return
         digest = hashlib.sha256(source_text.encode("utf-8")).hexdigest()
         with self._glossary_lock:
-            if digest not in self._term_chunk_hashes and self._glossary is None:
+            # Chunks keep arriving as later engine parts start; they
+            # queue for the next merge build instead of being dropped
+            # once a glossary exists. Identical chunks (running heads,
+            # repeated captions) are collected once.
+            if digest not in self._term_chunk_hashes:
                 self._term_chunk_hashes.add(digest)
                 self._term_source_chunks.append(source_text)
 
     def _ensure_glossary(self) -> list[dict[str, str]]:
+        """Build or extend the glossary from the chunks collected so far.
+
+        The engine runs one 20-page part at a time -- term extraction
+        for the part, then its translation -- so no single build can
+        see the whole paper before translation starts. The first
+        build covers the first part; when a later part's chunks have
+        arrived, one further build merges that part's terms into the
+        table already in use. Request count is therefore one per
+        part (a 25-page paper pays two glossary requests, not one),
+        each prompt bounded by the same 72k-character sampling, and
+        the merged table is capped (see GLOSSARY_MAX_TERMS) so a long
+        paper cannot grow it without bound. Entries already injected
+        keep their rendering; a merge only adds new source terms.
+        """
         with self._glossary_lock:
-            if self._glossary is not None:
-                return self._glossary
-            chunks = list(self._term_source_chunks)
-            if not chunks:
+            if (
+                self.persistent_glossary_reused
+                and self._glossary_builds >= self.expected_glossary_parts
+            ):
+                # A previous attempt already built every part's
+                # glossary for this page selection; the chunks
+                # arriving now are the same text it built from.
+                self._term_source_chunks = []
+                return self._glossary or []
+            if not self._term_source_chunks:
                 # Term chunks may not have arrived yet; an empty
                 # glossary frozen here would silently disable
                 # terminology guidance for the whole task. Retry on
-                # the next request instead.
-                return []
+                # the next request instead. Once built, an empty
+                # queue simply means no new part has started.
+                return self._glossary or []
+            # Drain before building: a failed build must not retry on
+            # every following request. The drained chunks are lost to
+            # the glossary (reported via glossary_status), and the
+            # next part's chunks get a fresh build.
+            chunks = self._term_source_chunks
+            self._term_source_chunks = []
+            existing = self._glossary or []
+            remaining = GLOSSARY_MAX_TERMS - len(existing)
+            if remaining <= 0:
+                return existing
+            build_limit = min(GLOSSARY_BUILD_LIMIT, remaining)
             # Bound the single prompt: keep whole chunks, evenly
-            # sampled across the paper when it exceeds the cap, so
+            # sampled across the part when it exceeds the cap, so
             # late-section terminology is not crowded out by the head.
             cap = 72_000
             total = sum(len(chunk) for chunk in chunks)
@@ -2057,6 +2115,17 @@ class BoundedOpenAITranslator(OpenAITranslator):
                     accumulated += len(chunk)
                 chunks = selected
             source_text = "\n\n".join(chunks)
+            already = ""
+            if existing:
+                listed = "; ".join(
+                    f"{term['src']} \u2192 {term['tgt']}" for term in existing
+                )
+                already = (
+                    "The paper text below is a later part of the same "
+                    "paper. These terms are already in the glossary; do "
+                    f"not repeat them: {listed}. Select only additional "
+                    "terms from this part. "
+                )
             try:
                 response = self._completion(
                     [
@@ -2071,8 +2140,8 @@ class BoundedOpenAITranslator(OpenAITranslator):
                         {
                             "role": "user",
                             "content": (
-                                f"From the paper text below, select at most 60 terms "
-                                f"whose translation into {self.lang_out} must stay "
+                                f"From the paper text below, select at most {build_limit} "
+                                f"terms whose translation into {self.lang_out} must stay "
                                 "consistent across the whole paper: recurring technical "
                                 "terms, abbreviations with their expansions, and named "
                                 "models, datasets, and metrics. Exclude generic words, "
@@ -2081,9 +2150,12 @@ class BoundedOpenAITranslator(OpenAITranslator):
                                 "left untranslated as they are. Each tgt must be the "
                                 "single exact rendering to use every time: no "
                                 "parenthetical abbreviation or gloss, no "
-                                "alternatives separated by a slash. Return ONLY a valid "
+                                "alternatives separated by a slash. "
+                                + already
+                                + "Return ONLY a valid "
                                 'JSON array of {"src": ..., "tgt": ...} objects, '
-                                "where src appears verbatim in the paper text.\n\n" + source_text
+                                "where src appears verbatim in the paper text.\n\n"
+                                + source_text
                             ),
                         },
                     ],
@@ -2101,20 +2173,27 @@ class BoundedOpenAITranslator(OpenAITranslator):
                     for item in parsed
                 ):
                     raise ValueError("glossary response is not a term array")
-                self._glossary = _supported_glossary_terms(parsed, source_text)
-                self.glossary_status = "complete"
+                additions = _supported_glossary_terms(
+                    parsed, source_text, limit=build_limit
+                )
+                self._glossary = _merge_glossary_terms(existing, additions)
+                self._glossary_builds += 1
+                if self.glossary_status != "incomplete":
+                    self.glossary_status = "complete"
                 self._persist_cache_entry(
                     {
                         "k": "glossary",
                         "pages": list(self._cache_page_selection),
                         "terms": self._glossary,
+                        "builds": self._glossary_builds,
                     }
                 )
             except Exception:
                 # The glossary is a consistency aid, not a gate: its
                 # failure must not fail a translation that would
                 # otherwise succeed, but it is reported, not hidden.
-                self._glossary = []
+                # Entries already in use stay in use.
+                self._glossary = existing
                 self.glossary_status = "incomplete"
             return self._glossary
 

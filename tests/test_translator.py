@@ -2589,6 +2589,189 @@ def test_glossary_failure_is_reported_not_fatal(monkeypatch):
         translator.client.close()
 
 
+def test_later_part_terms_merge_into_glossary(monkeypatch):
+    # The engine translates in 20-page parts: part-0's build must not
+    # freeze the glossary, or appendix terminology from later parts
+    # never enters the table the whole paper is guided by. A later
+    # part costs one further bounded build, merged with the entries
+    # already injected keeping their rendering.
+    responses = [
+        [{"src": "diffusion model", "tgt": "扩散模型"}],
+        [
+            # Same source term, different rendering: the rendering
+            # already used for the first part stands.
+            {"src": "diffusion model", "tgt": "扩散式模型"},
+            {"src": "variational bound", "tgt": "变分界"},
+        ],
+    ]
+    prompts = []
+
+    def completion(messages, **kwargs):
+        prompts.append(messages[1]["content"])
+        return json.dumps(responses[len(prompts) - 1], ensure_ascii=False)
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    try:
+        translator._collect_term_chunk("The diffusion model generates samples.")
+        instruction = translator._glossary_instruction("The diffusion model samples.")
+        assert "diffusion model \u2192 扩散模型" in instruction
+        assert len(prompts) == 1
+        assert translator.glossary_builds == 1
+
+        # A later part starts: its chunks queue for a merge build on
+        # the next translation request.
+        translator._collect_term_chunk(
+            "The variational bound tightens the diffusion model objective."
+        )
+        instruction = translator._glossary_instruction(
+            "The variational bound and the diffusion model."
+        )
+        assert len(prompts) == 2
+        assert translator.glossary_builds == 2
+        assert translator.glossary_status == "complete"
+        assert translator.glossary_entries == [
+            {"src": "diffusion model", "tgt": "扩散模型"},
+            {"src": "variational bound", "tgt": "变分界"},
+        ]
+        assert "variational bound \u2192 变分界" in instruction
+        assert "扩散式模型" not in instruction
+        # The merge build is told what already exists so it selects
+        # only additional terms instead of re-proposing the table.
+        assert "diffusion model \u2192 扩散模型" in prompts[1]
+        assert "do not repeat them" in prompts[1]
+
+        # The same chunk arriving again (repeated caption) is not a
+        # new part and costs no further request.
+        translator._collect_term_chunk(
+            "The variational bound tightens the diffusion model objective."
+        )
+        translator._glossary_instruction("The variational bound again.")
+        assert len(prompts) == 2
+    finally:
+        translator.client.close()
+
+
+def test_later_part_glossary_failure_keeps_existing_entries(monkeypatch):
+    calls = []
+
+    def completion(messages, **kwargs):
+        calls.append(messages)
+        if len(calls) == 1:
+            return json.dumps(
+                [{"src": "diffusion model", "tgt": "扩散模型"}], ensure_ascii=False
+            )
+        raise RuntimeError("provider unavailable")
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    try:
+        translator._collect_term_chunk("The diffusion model generates samples.")
+        translator._glossary_instruction("The diffusion model samples.")
+        translator._collect_term_chunk("The variational bound tightens.")
+        instruction = translator._glossary_instruction("The diffusion model again.")
+        # The failed merge neither fails the task nor discards the
+        # entries already guiding translation; it is reported.
+        assert "diffusion model \u2192 扩散模型" in instruction
+        assert translator.glossary_status == "incomplete"
+        assert translator.glossary_entries == [
+            {"src": "diffusion model", "tgt": "扩散模型"}
+        ]
+        # The failed part's chunks are drained: following requests do
+        # not retry the build and burn a request each.
+        translator._glossary_instruction("The diffusion model once more.")
+        assert len(calls) == 2
+    finally:
+        translator.client.close()
+
+
+def test_glossary_merge_respects_total_cap(monkeypatch):
+    prompts = []
+
+    def completion(messages, **kwargs):
+        prompts.append(messages[1]["content"])
+        return json.dumps(
+            [
+                {"src": "variational bound", "tgt": "变分界"},
+                {"src": "score matching", "tgt": "分数匹配"},
+            ],
+            ensure_ascii=False,
+        )
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    try:
+        translator._glossary = [
+            {"src": f"existing term {index}", "tgt": "已有术语"} for index in range(119)
+        ]
+        translator._collect_term_chunk(
+            "The variational bound and score matching appear in the appendix."
+        )
+        translator._ensure_glossary()
+        # The build is sized to the remaining room and the merged
+        # table stops at the cap however much the model returns.
+        assert "at most 1 terms" in prompts[0]
+        assert translator.glossary_terms == 120
+        # At the cap, later chunks cost no further request.
+        translator._collect_term_chunk("Score matching is revisited here.")
+        translator._ensure_glossary()
+        assert len(prompts) == 1
+    finally:
+        translator.client.close()
+
+
+def test_cached_glossary_from_interrupted_attempt_is_extended(monkeypatch, tmp_path):
+    # An attempt killed after part-0 persists a one-build glossary.
+    # The retry of a two-part paper must extend it with the later
+    # part's terms, not treat it as whole-paper coverage; once every
+    # part has built, the cached table is reused without requests.
+    cache_path = tmp_path / "binding.jsonl"
+    responses = [
+        [{"src": "dropout", "tgt": "丢弃"}],
+        [{"src": "variational bound", "tgt": "变分界"}],
+    ]
+    calls = []
+
+    def completion(messages, **kwargs):
+        calls.append(messages)
+        return json.dumps(responses[len(calls) - 1], ensure_ascii=False)
+
+    first = _translator_with_completion(monkeypatch, completion)
+    first.attach_translation_cache(cache_path)
+    first.expected_glossary_parts = 2
+    first._collect_term_chunk("We apply dropout during training of the network.")
+    try:
+        assert first._ensure_glossary() == [{"src": "dropout", "tgt": "丢弃"}]
+    finally:
+        first.client.close()
+    del first
+
+    retry = _translator_with_completion(monkeypatch, completion)
+    retry.attach_translation_cache(cache_path)
+    retry.expected_glossary_parts = 2
+    try:
+        assert retry.persistent_glossary_reused
+        retry._collect_term_chunk("The variational bound tightens in the appendix.")
+        assert retry._ensure_glossary() == [
+            {"src": "dropout", "tgt": "丢弃"},
+            {"src": "variational bound", "tgt": "变分界"},
+        ]
+        assert retry.glossary_builds == 2
+    finally:
+        retry.close_translation_cache()
+        retry.client.close()
+    assert len(calls) == 2
+
+    settled = _translator_with_completion(monkeypatch, completion)
+    settled.attach_translation_cache(cache_path)
+    settled.expected_glossary_parts = 2
+    try:
+        settled._collect_term_chunk("The variational bound tightens in the appendix.")
+        assert settled.glossary_terms == 2
+        settled._ensure_glossary()
+    finally:
+        settled.close_translation_cache()
+        settled.client.close()
+    assert len(calls) == 2
+
+
 def test_wire_output_limit_matches_reserved_total_completion_budget():
     model = LocalOpenAIModel()
     provider = ProviderInput(
