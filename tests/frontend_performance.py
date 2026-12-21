@@ -136,10 +136,15 @@ def performance_measurements(browser, url):
     measurements["OR retrieval augmented generation"] = {
         "median_ms": round(statistics.median(samples), 1), "range_ms": [round(min(samples), 1), round(max(samples), 1)], "counts": counts,
     }
+    # Use the result link so the browser attributes the docked layout
+    # change to the click, just as it does in the reading workflow.
+    submit(page, '"high-dimensional spheres"')
+    formula_link = page.locator("#results .card[data-id='iclr-2023-r90KYcuB7JS'] [data-detail]")
+    expect(formula_link).to_be_visible()
     formula_samples = []
     for _ in range(3):
         start = page.evaluate("performance.now()")
-        page.evaluate("openReader('iclr-2023-r90KYcuB7JS',{from:'search',sync:false})")
+        formula_link.click()
         expect(page.locator("#modal-body .full-abstract .katex").first).to_be_visible(timeout=15_000)
         formula_samples.append(page.evaluate("start => performance.now() - start", start))
         page.keyboard.press("Escape")
