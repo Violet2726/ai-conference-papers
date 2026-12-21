@@ -148,8 +148,13 @@ def precedes_quantity(text: str) -> bool:
 # face, so the typeset signal alone never protects one; a template
 # slot is literal at any sentence count. Nested quotes are judged
 # innermost-first by refusing content that itself contains a quote.
+# Spacing restoration welds a space onto both sides of an engine
+# placeholder ("{v1} label {v2}"), and flattening rich text inserts
+# spaces at run boundaries; the slot morphology must survive both, or
+# the same template is a protected value in one surface form and
+# translatable prose in another.
 _TEMPLATE_SLOT = re.compile(
-    r"\{[vf]\d+\}[A-Za-z][A-Za-z0-9_-]{1,40}\{[vf]\d+\}"
+    r"\{[vf]\d+\}\s*[A-Za-z][A-Za-z0-9_-]{1,40}\s*\{[vf]\d+\}"
     r"|\{(?![vf]\d+\})[A-Za-z_][\w ]{0,40}\}",
     re.IGNORECASE,
 )
@@ -263,10 +268,9 @@ def _is_literal_quote(
     )
 
 
-def _protected_spans(text: str) -> list[tuple[int, int]]:
-    existing_markers = [match.span() for match in MARKER_PATTERN.finditer(text)]
-    # Single-letter units can also be prose or variables in a markerized formula.
-    formula_spans = [match.span() for match in FORMULA_PATTERN.finditer(text)]
+def _visible_stream(
+    text: str,
+) -> tuple[str, list[int], list[tuple[tuple[str, str], ...]]]:
     visible_chars = []
     visible_offsets = []
     # The rich-tag stack around each visible character names the
@@ -301,7 +305,34 @@ def _protected_spans(text: str) -> list[tuple[int, int]]:
                 tag_stack.append((name, tag_id))
         cursor = tag.end()
     append_visible(cursor, len(text))
-    visible_text = "".join(visible_chars)
+    return "".join(visible_chars), visible_offsets, visible_runs
+
+
+def literal_quoted_values(text: str) -> list[str]:
+    """The quoted literal strings protect() would hide in ``text``.
+
+    Validation exempts exactly these values, in the form restoration
+    returns them, instead of re-deriving literal-ness from the
+    translated surface -- where the quote marks are the model's, the
+    style runs around them are gone, and flattening has inserted
+    spaces at every run boundary. The judgement stays here, with the
+    mechanism that hid the value from the model.
+    """
+    visible_text, visible_offsets, visible_runs = _visible_stream(text)
+    existing_markers = [match.span() for match in MARKER_PATTERN.finditer(text)]
+    return [
+        text[start:end]
+        for start, end in _literal_quoted_spans(
+            visible_text, visible_offsets, visible_runs, existing_markers
+        )
+    ]
+
+
+def _protected_spans(text: str) -> list[tuple[int, int]]:
+    existing_markers = [match.span() for match in MARKER_PATTERN.finditer(text)]
+    # Single-letter units can also be prose or variables in a markerized formula.
+    formula_spans = [match.span() for match in FORMULA_PATTERN.finditer(text)]
+    visible_text, visible_offsets, visible_runs = _visible_stream(text)
     styled_visible = uppercase_styled_ranges(visible_text)
     uppercase_prose = is_uppercase_heading(text)
     styled_raw = [

@@ -225,6 +225,70 @@ def test_nested_quote_protects_only_the_inner_literal():
     assert restore(protected, markers) == source
 
 
+def test_literal_template_survives_spacing_restoration_and_validation():
+    # Spacing restoration welds spaces onto engine placeholders
+    # ("{v1} label {v2}") before protection reads the row; the slot
+    # morphology must survive that surface or the template reaches
+    # the model as prose and comes back translated, slot included.
+    spaced = "using the prompt template “A photo of a {v1} label {v2}.” to be a default"
+    protected, markers = protect(spaced, "a1b2c3")
+    assert "photo" not in protected
+    assert restore(protected, markers) == spaced
+
+    # A faithful translation of a rich paragraph whose literal
+    # template was restored inside the model's own quotes validates:
+    # flattening the restored text inserts spaces at every style-run
+    # boundary ("“ a satellite photo of a {v39} label {v42}. ”"), and
+    # validation must not re-derive literal-ness from that surface
+    # and count the protected value as untranslated English.
+    source = (
+        "<style id='35'>Finally, we found that on satellite image classification "
+        "datasets it helped to specify the form and we use variants of “</style>"
+        "<style id='37'>a satellite photo of a </style>{v39}"
+        "<style id='40'>label</style>{v42}<style id='43'>.</style>"
+        "<style id='45'>”.</style>"
+    )
+    translated = (
+        "<style id='35'>最后，我们发现在卫星图像分类数据集上，说明图像属于这种"
+        "形式有所帮助，我们使用</style>“"
+        "<style id='37'>a satellite photo of a </style>{v39}"
+        "<style id='40'>label</style>{v42}<style id='43'>.</style>"
+        "”<style id='45'>的变体。</style>"
+    )
+    assert _untranslated_english_fragments(source, translated) == []
+    validate_paragraph(source, translated, required=True)
+
+    # The exemption is the source-side judgement, one occurrence per
+    # literal value: ordinary prose left in English beside the same
+    # template is still rejected.
+    leaked = translated.replace(
+        "说明图像属于这种形式有所帮助",
+        "it helped to specify that the images were of this form",
+    )
+    assert _untranslated_english_fragments(source, leaked)
+    with pytest.raises(ServiceError):
+        validate_paragraph(source, leaked, required=True)
+
+
+def test_typeset_literal_restored_in_model_quotes_validates():
+    # A typeset-distinct literal without a slot is restored inside
+    # the model's unstyled quotes; the typeset signal that protected
+    # it in the source no longer exists on the translated surface,
+    # but the retained wording is still the protected value.
+    source = (
+        "<style id='5'>We prepend the prompt “</style>"
+        "<style id='7'>the quick brown fox</style>"
+        "<style id='9'>” to each description to boost accuracy substantially.</style>"
+    )
+    translated = (
+        "<style id='5'>我们在每条描述前添加提示词</style>“"
+        "<style id='7'>the quick brown fox</style>”"
+        "<style id='9'>，以大幅提升准确率。</style>"
+    )
+    assert _untranslated_english_fragments(source, translated) == []
+    validate_paragraph(source, translated, required=True)
+
+
 def test_part_whole_relation_must_not_invert():
     source = "It outperforms the baseline on 21 out of 27 datasets."
     with pytest.raises(ServiceError):

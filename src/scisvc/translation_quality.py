@@ -18,7 +18,12 @@ from html.parser import HTMLParser
 from math import ceil
 
 from scisvc.errors import ServiceError
-from scisvc.protection import precedes_quantity, protect, separate_model_name
+from scisvc.protection import (
+    literal_quoted_values,
+    precedes_quantity,
+    protect,
+    separate_model_name,
+)
 from scisvc.text_shape import (
     CODE_PATTERN,
     COMMON_HEADINGS,
@@ -190,6 +195,38 @@ def _without_valid_parenthetical_glosses(source: str, translated: str) -> str:
     return "".join(pieces)
 
 
+def _without_literal_quoted_values(source: str, translated: str) -> str:
+    """Mask the source's quoted literal strings in the translation.
+
+    Protection hid each literal behind a marker and restoration
+    returned it verbatim, so its English wording is retained by
+    design, not untranslated prose. Re-deriving that judgement from
+    the translated surface fails exactly where it matters: the quote
+    marks are the model's own (unstyled, so the typeset signal is
+    gone), and flattening rich text inserts spaces at run boundaries
+    ("\u201c a satellite photo of a {v39} label {v42}. \u201d"), breaking
+    both the quote opener and the template slot. Exemption therefore
+    follows the source-side judgement: one occurrence per literal
+    value in the source is masked, in its restored form or with
+    spacing/tag boundaries varied; any further identical English is
+    still residue evidence.
+    """
+    for value in literal_quoted_values(source):
+        if value in translated:
+            translated = translated.replace(value, " ", 1)
+            continue
+        visible = re.sub(r"<[^>]*>", "", value)
+        tokens = re.findall(r"\{[vf]\d+\}|[A-Za-z]+|\d+(?:\.\d+)?|[^\sA-Za-z0-9]", visible)
+        if not tokens:
+            continue
+        pattern = re.compile(
+            r"(?:\s|<[^>]*>)*".join(re.escape(token) for token in tokens),
+            re.IGNORECASE,
+        )
+        translated = pattern.sub(" ", translated, count=1)
+    return translated
+
+
 def _best_joined_source_phrase(token: str, joined_phrases: dict[str, str]) -> str | None:
     """Find the longest source phrase in one bounded-length run-on token."""
     best_phrase = None
@@ -230,6 +267,7 @@ def _untranslated_english_fragments(source: str, translated: str) -> list[str]:
     # lowercase prose fragments its pieces resemble.
     source = fold_diacritics(source)
     translated = fold_diacritics(translated)
+    translated = _without_literal_quoted_values(source, translated)
     translated = _without_valid_parenthetical_glosses(source, translated)
 
     def titlecase_text(text: str) -> str:
