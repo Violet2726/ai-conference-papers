@@ -908,6 +908,36 @@ def test_line_structured_row_bands_reject_weak_evidence():
     assert TextBoxLayoutModel._line_structured_row_bands(bounds, led) is None
 
 
+def test_enumerated_bands_absorb_leading_formula_fragments():
+    # DDPM Algorithm 2 rows 4-6 reach the splitter as one box starting
+    # at the tall formula row: fraction numerators and oversized
+    # brackets extract as fragment rows above the "4:" baseline, so
+    # the first marker is not the first row. The fragments belong to
+    # item 4; without absorbing them the three rows stay one glued
+    # paragraph, reflow wraps the formula tail onto the "5:" line,
+    # and "5:"/"6:" merge into it. Geometry is the real page's.
+    lines = [
+        (311.8, 138.2, 318.7, 147.2, "4:", 145.0, 0.0),
+        (327.7, 138.0, 355.8, 148.0, "xt\u22121 =", 145.0, 0.0),
+        (364.8, 136.7, 368.4, 142.7, "1", 141.3, 0.0),
+        (359.5, 139.5, 373.1, 150.3, "\u221a\u03b1t", 148.1, 0.0),
+        (376.4, 134.5, 381.9, 143.5, "\x10", 135.1, 0.0),
+        (406.3, 136.5, 423.3, 143.5, "1\u2212\u03b1t", 141.2, 0.0),
+        (467.7, 138.0, 490.3, 147.3, "+ \u03c3tz", 145.0, 0.0),
+        (311.8, 151.1, 350.6, 160.2, "5: end for", 158.0, 0.0),
+        (311.8, 161.0, 359.3, 170.3, "6: return x0", 168.0, 0.0),
+    ]
+    bands = TextBoxLayoutModel._line_structured_row_bands(
+        [311.3, 136.0, 490.8, 170.8], lines
+    )
+    assert bands is not None and len(bands) == 3
+    assert bands[0][1] == 136.0 and bands[-1][3] == 170.8
+    assert all(upper[3] == lower[1] for upper, lower in zip(bands, bands[1:], strict=False))
+    # Each numbered row's baseline sits inside its own band.
+    for band, baseline in zip(bands, (145.0, 158.0, 168.0), strict=True):
+        assert band[1] < baseline < band[3]
+
+
 def test_algorithm_body_splits_into_per_line_bands():
     # An unnumbered algorithm body in one plain-text box: Require
     # labels and control lines anchor the pseudocode reading, ragged

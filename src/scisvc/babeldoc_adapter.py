@@ -4086,20 +4086,36 @@ class TextBoxLayoutModel:
             <= 3.0
         ):
             return bands_for([[row] for row in main_rows])
-        if len(markers) >= 3 and markers[0] == 0:
+        # Rows above the first marker can still belong to that item:
+        # a tall formula in the first numbered row (fraction
+        # numerators, oversized brackets) extracts as fragment rows
+        # at baselines above the marker's, and formula-box
+        # subtraction can hand us a box starting at that row, so the
+        # fragments precede the marker in baseline order. They join
+        # the first item when they carry no prose word and their ink
+        # overlaps the marker row vertically; a prose lead-in line
+        # ("The steps are as follows.") has words and sits clear of
+        # the marker row, and still vetoes the split.
+        leading_fragments = markers and all(
+            not re.search(r"[A-Za-z]{3,}", row["text"])
+            and row["bottom"] > rows[markers[0]]["top"]
+            for row in rows[: markers[0]]
+        )
+        if len(markers) >= 3 and leading_fragments:
             numbers = [rows[index]["marker"] for index in markers]
             lefts = [rows[index]["left"] for index in markers]
             if all(
                 later == earlier + 1
                 for earlier, later in zip(numbers, numbers[1:], strict=False)
             ) and max(lefts) - min(lefts) <= 3.0:
+                starts = [0, *markers[1:]]
                 groups = [
                     rows[
                         index : markers[position + 1]
                         if position + 1 < len(markers)
                         else len(rows)
                     ]
-                    for position, index in enumerate(markers)
+                    for position, index in enumerate(starts)
                 ]
                 return bands_for(groups)
         # Hanging-indent entries (a bibliography region the detector
