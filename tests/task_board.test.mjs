@@ -229,6 +229,65 @@ test("unsearchable-text pages are named without failing the task", () => {
   assert.ok(html.includes("部分页面的中文无法通过 PDF 搜索定位：第 10 页"));
 });
 
+test("a retained rule striking through translated text names its pages, never a raw code", () => {
+  const { board } = makeBoard();
+  const html = board.renderTask(task({
+    quality_review: { level: "review", reasons: [
+      { code: "pdf_rule_collision", source_pages: [20], output_pages: [2] },
+    ] },
+  }));
+  assert.ok(html.includes(
+    "算法框边框等保留横线穿过译文文字：原文第 20 页（输出 PDF 第 2 页），文字本身未缺失，建议查看对应页面排版。"));
+  assert.ok(!html.includes("pdf_rule_collision"), "raw reason code must not reach the card");
+});
+
+test("terminology drift names the terms and counts, without inventing pages", () => {
+  const { board } = makeBoard();
+  const html = board.renderTask(task({
+    quality_review: { level: "review", reasons: [
+      { code: "terminology_inconsistent", source_pages: [], output_pages: [],
+        terminology_term_count: 2,
+        terminology_terms: [
+          { src: "attention head", tgt: "注意力头", source_rows: 6, rendered_rows: 1 },
+          { src: "embedding", tgt: "嵌入", source_rows: 5, rendered_rows: 2 },
+        ] },
+    ] },
+  }));
+  assert.ok(html.includes(
+    "有 2 个术语的约定译法仅在少数出现处使用：attention head → 注意力头（1/6 处）；embedding → 嵌入（2/5 处）。" +
+    "同义或代词化表达也可能是忠实翻译，建议抽查术语一致性。"));
+  assert.ok(!html.includes("terminology_inconsistent"), "raw reason code must not reach the card");
+  assert.ok(!html.includes("第  页"), "the row corpus has no page attribution to name");
+  // More drifted terms than the bounded worst list: the count stays
+  // the service's, and the listed subset is named as a subset.
+  const terms = Array.from({ length: 10 }, (_, i) => ({
+    src: `term-${i}`, tgt: `译法-${i}`, source_rows: 4, rendered_rows: 1,
+  }));
+  const many = board.renderTask(task({
+    quality_review: { level: "review", reasons: [
+      { code: "terminology_inconsistent", terminology_term_count: 12, terminology_terms: terms },
+    ] },
+  }));
+  assert.ok(many.includes("有 12 个术语的约定译法仅在少数出现处使用，以下为其中 10 个：term-0 → 译法-0（1/4 处）"));
+  assert.ok(many.includes("term-9 → 译法-9（1/4 处）"));
+  // Term text is service data, not markup; a malformed reason from an
+  // older service still reads as a review prompt instead of crashing.
+  const hostile = board.renderTask(task({
+    quality_review: { level: "review", reasons: [
+      { code: "terminology_inconsistent", terminology_term_count: 1,
+        terminology_terms: [{ src: "<script>x</script>", tgt: "<b>译</b>", source_rows: 3, rendered_rows: 0 }] },
+      { code: "terminology_inconsistent" },
+      { code: "future_flag", terminology_terms: "nope" },
+      {},
+    ] },
+  }));
+  assert.ok(!hostile.includes("<script>x</script>"));
+  assert.ok(hostile.includes("&lt;script&gt;x&lt;/script&gt; → &lt;b&gt;译&lt;/b&gt;（0/3 处）"));
+  assert.ok(hostile.includes("部分术语的约定译法使用不一致，建议抽查术语一致性。"));
+  assert.ok(hostile.includes("需复核项（future_flag）"));
+  assert.ok(hostile.includes("需复核项（未知）"));
+});
+
 test("retained-only tasks say no Chinese was produced, without a review nag", () => {
   const { board } = makeBoard();
   const html = board.renderTask(task({

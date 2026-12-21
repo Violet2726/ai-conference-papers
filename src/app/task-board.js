@@ -185,6 +185,29 @@ export function createTaskBoard({
         }
         return `部分内容对齐未经自动验证${pageList(reason)}（共 ${count} 个文本块${shareText}），建议抽查该页排版与对应关系。`;
       };
+      // Terminology drift names terms, not pages: the validated-row
+      // corpus has no page attribution. An agreed rendering appearing
+      // in a minority of its recurring rows is a prompt to look, not
+      // proof of error — a synonym or pronominalised mention can be
+      // faithful — so the wording reports the measured counts and
+      // leaves the verdict to the reader.
+      const terminologyNote = (reason) => {
+        const terms = (Array.isArray(reason.terminology_terms) ? reason.terminology_terms : [])
+          .filter((term) => term && typeof term.src === "string" && term.src &&
+            typeof term.tgt === "string" && term.tgt &&
+            Number.isInteger(term.source_rows) && Number.isInteger(term.rendered_rows))
+          .slice(0, 10);
+        const count = Number.isInteger(reason.terminology_term_count) &&
+          reason.terminology_term_count > 0
+          ? reason.terminology_term_count : terms.length;
+        if (!count) return "部分术语的约定译法使用不一致，建议抽查术语一致性。";
+        const listed = terms.map((term) =>
+          `${escapeHTML(term.src)} → ${escapeHTML(term.tgt)}（${term.rendered_rows}/${term.source_rows} 处）`);
+        const scope = terms.length && count > terms.length
+          ? `，以下为其中 ${terms.length} 个` : "";
+        const detail = listed.length ? `${scope}：${listed.join("；")}` : "";
+        return `有 ${count} 个术语的约定译法仅在少数出现处使用${detail}。同义或代词化表达也可能是忠实翻译，建议抽查术语一致性。`;
+      };
       // An unrecognized reason code is still a review flag from the
       // service; name it generically instead of silently dropping it.
       const notes = reasons.map((reason) => ({
@@ -194,6 +217,8 @@ export function createTaskBoard({
         upstream_fallback_used: "有段落经回退处理。",
         pdf_links_not_fully_preserved: "部分 PDF 链接未能保留。",
         pdf_text_not_fully_searchable: `部分页面的中文无法通过 PDF 搜索定位${pageList(reason)}，阅读不受影响。`,
+        pdf_rule_collision: `算法框边框等保留横线穿过译文文字${pageList(reason)}，文字本身未缺失，建议查看对应页面排版。`,
+        terminology_inconsistent: terminologyNote(reason),
         no_translatable_content: "所选页均为按政策保留原文的内容（如参考文献），未产生中文译文。",
       }[reason.code] || `自动检查标记了需复核项（${escapeHTML(String(reason.code || "未知"))}）${pageList(reason)}。`));
       // Each reason is its own list item: a content flag on one page
