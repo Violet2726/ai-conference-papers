@@ -1130,6 +1130,12 @@ def check_paper_notes(browser, url):
         arg=ids[0])
     stored = page.evaluate("() => JSON.parse(localStorage.getItem('acp-notes-v1'))")
     assert stored[ids[0]]["text"] == "与错误一致性相关，weak eval", stored
+    # A saved note keeps its paper: the editor promises the paper can be
+    # found in the reading list by its note, so saving the note on an
+    # unsaved paper adds it to the list.
+    page.wait_for_function(
+        "(id) => JSON.parse(localStorage.getItem('acp-reading-list-v1') || '[]')"
+        ".some((paper) => paper.id === id)", arg=ids[0])
     # Note text is not ordinary-search input: a word that exists only
     # in the note finds nothing, in Chinese or English.
     page.locator("#top-search").fill("错误一致性")

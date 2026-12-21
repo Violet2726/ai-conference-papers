@@ -101,5 +101,20 @@ check("exports carry notes outside citations",
   exporter.includes("**我的笔记**") && exporter.includes("abstract_zh,note,") &&
   comparison.includes('"我的笔记"'));
 
+// A saved note keeps its paper: the editor status promises the paper
+// can be found in the reading list by its note, so a successful save
+// ensures list membership (cap permitting, honestly reported), and
+// every status line states the paper's actual list home — an empty
+// note promises nothing.
+check("note save ensures reading-list membership",
+  paperView.includes("getLibrary().ensure(paper)") &&
+  readingList.includes("ensure: ensureInList") &&
+  readingList.includes("canAddToReadingList(readingList.size)"));
+check("note status states actual list membership, empty note promises nothing",
+  paperView.includes("function noteHomeText(id)") &&
+  paperView.includes("尚未加入阅读清单") &&
+  paperView.includes("阅读清单已满，未能加入清单") &&
+  !paperView.includes('"笔记只保存在当前浏览器，可在阅读清单中按笔记找到这篇论文"'));
+
 if (failed) { console.log(`${failed} failing`); process.exit(1); }
 console.log("all paper-notes checks passed");

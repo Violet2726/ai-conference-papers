@@ -141,6 +141,23 @@ async function updateReadingList(change) {
   }
   return update();
 }
+// A saved note keeps its paper: writing about a paper is the strongest
+// "keep this" signal, and the note editor promises the paper can be
+// found again in the list by its note. Ensure membership under the
+// same lock and cap as a manual save; the caller speaks for the
+// outcome (added / already there / list full) in its own status line.
+async function ensureInList(paper) {
+  if (readingList.has(paper.id)) return { present: true, added: false };
+  let refused = false;
+  const saved = await updateReadingList(() => {
+    if (readingList.has(paper.id)) return;
+    if (!canAddToReadingList(readingList.size)) { refused = true; return; }
+    readingList.set(paper.id, paper);
+    if (!navigator.locks) pendingReadingListChanges.set(paper.id, paper);
+  });
+  const present = readingList.has(paper.id);
+  return { present, added: present && saved && !refused, refused };
+}
 async function toggleList(paper) {
   const active = document.activeElement;
   const fromList = $("#reading-list").contains(active);
@@ -558,6 +575,7 @@ window.addEventListener("storage", (event) => {
     // already here (removals, cross-tab sync) keep the revealed depth.
     resetReveal: () => { listReveal = READING_LIST_PAGE; },
     toggle: toggleList,
+    ensure: ensureInList,
     save: saveReadingList,
     refreshForShard: refreshReadingListForShard,
     update: updateReadingList,

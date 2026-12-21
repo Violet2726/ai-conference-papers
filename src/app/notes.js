@@ -1,7 +1,9 @@
 // Personal research notes: the judgment a researcher writes while reading
 // ("why this matters for my related work", "method X, weak eval"), kept
 // per paper on this device. A note is the researcher's own content, like
-// a cached translation: it shows on cards, filters the reading list, and
+// a cached translation: saving one keeps its paper in the reading list
+// (the editor ensures membership, cap permitting), it shows on cards,
+// filters the reading list, and
 // rides in note/data exports — never in citations, and never in ordinary
 // search matching or ranking (search receives noted ids only).
 //

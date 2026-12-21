@@ -380,6 +380,16 @@ const noteDrafts = new Map();
 function noteStatusElement() {
   return $("[data-note-status]", $("#modal-body"));
 }
+// Where a noted paper can be found again, stated from actual list
+// membership — never promised for a paper the list does not hold
+// (removed after noting, list full, or a pagehide save). A successful
+// note save ensures membership (see flushNote), so the not-in-list
+// wording is the honest residue, not the normal path.
+function noteHomeText(id) {
+  return getLibrary().has(id)
+    ? "可在阅读清单中按笔记找到这篇论文"
+    : "尚未加入阅读清单，收藏后可在清单中按笔记找到";
+}
 function paintNoteConflict() {
   const box = $("[data-note-conflict]", $("#modal-body"));
   if (!box) return;
@@ -416,7 +426,7 @@ function flushNote(leaving = false) {
     }
     return;
   }
-  const { id, text } = pendingNote;
+  const { id, text, paper } = pendingNote;
   pendingNote = null;
   const base = noteBase;
   // Advance the base to the in-flight text now, so typing on while it
@@ -426,7 +436,7 @@ function flushNote(leaving = false) {
   paintNoteCards(id, text);
   const flight = { id, text, base };
   noteFlushInFlight = flight;
-  Promise.resolve(setNote?.(id, text, base)).then((result) => {
+  Promise.resolve(setNote?.(id, text, base)).then(async (result) => {
     if (noteFlushInFlight === flight) noteFlushInFlight = null;
     if (result?.conflict) {
       if (readerRenderedPaper?.id === id && noteBase === text) noteBase = base;
@@ -434,7 +444,7 @@ function flushNote(leaving = false) {
       // choose instead of overwriting silently — in the editor if this
       // paper is still open, otherwise stashed for their return.
       if (readerRenderedPaper?.id === id) {
-        pendingNote = { id, text: $("#reader-note-text", $("#modal-body"))?.value ?? text };
+        pendingNote = { id, text: $("#reader-note-text", $("#modal-body"))?.value ?? text, paper };
         enterNoteConflict(result.current ?? "");
       } else {
         noteDrafts.set(id, { text, base, conflict: result.current ?? "" });
@@ -446,14 +456,24 @@ function flushNote(leaving = false) {
       paintNoteCards(id, getNote?.(id));
       if (readerRenderedPaper?.id === id && noteBase === text) noteBase = base;
     }
+    // A saved note keeps its paper in the reading list, so the status
+    // promise below is true by construction. Runs even when the reader
+    // has moved on; only the status line is reader-local.
+    let kept = null;
+    if (result?.saved !== false && text.trim() && paper) {
+      kept = await getLibrary().ensure(paper).catch(() => null);
+    }
     if (readerRenderedPaper?.id !== id) return;
     // Adopt unless a newer draft already advanced the base past it.
     if (result?.saved !== false && (noteBase === base || noteBase === text)) noteBase = text;
     const status = noteStatusElement();
     if (status && !pendingNote) {
-      status.textContent = text.trim()
-        ? (result?.saved === false ? "笔记未能保存，请重试" : "已保存到本机 · 可在阅读清单中按笔记找到这篇论文")
-        : "笔记只保存在当前浏览器，可在阅读清单中按笔记找到这篇论文";
+      status.textContent = !text.trim()
+        ? "笔记只保存在当前浏览器"
+        : result?.saved === false ? "笔记未能保存，请重试"
+        : kept?.added ? "已保存到本机 · 已加入阅读清单，可在清单中按笔记找到这篇论文"
+        : kept?.refused ? "笔记已保存到本机 · 阅读清单已满，未能加入清单"
+        : "已保存到本机 · " + noteHomeText(id);
     }
   }).catch(() => {});
 }
@@ -1115,7 +1135,7 @@ function renderReader({ paper, position, length, previous, next, related }, { fo
       restoredDraft = stashed.text;
       noteBase = stashed.base;
       noteConflict = stashed.conflict;
-      pendingNote = { id: paper.id, text: stashed.text };
+      pendingNote = { id: paper.id, text: stashed.text, paper };
     } else {
       noteBase = getNote?.(paper.id) ?? "";
       noteConflict = null;
@@ -1123,14 +1143,14 @@ function renderReader({ paper, position, length, previous, next, related }, { fo
   }
   noteText.value = noteDraft ?? restoredDraft ?? noteBase;
   const paintNoteStatus = (saved) => {
-    noteStatus.textContent = noteText.value.trim()
-      ? (saved ? "已保存到本机 · 可在阅读清单中按笔记找到这篇论文" : "笔记保存在当前浏览器")
-      : "笔记只保存在当前浏览器，可在阅读清单中按笔记找到这篇论文";
+    noteStatus.textContent = !noteText.value.trim()
+      ? "笔记只保存在当前浏览器"
+      : (saved ? "已保存到本机 · " : "笔记保存在当前浏览器 · ") + noteHomeText(paper.id);
   };
   paintNoteStatus(false);
   paintNoteConflict();
   noteText.addEventListener("input", () => {
-    pendingNote = { id: paper.id, text: noteText.value };
+    pendingNote = { id: paper.id, text: noteText.value, paper };
     if (noteConflict !== null) return;
     noteStatus.textContent = "正在保存…";
     clearTimeout(noteTimer);
@@ -1144,7 +1164,7 @@ function renderReader({ paper, position, length, previous, next, related }, { fo
     noteConflict = null;
     noteDrafts.delete(paper.id);
     paintNoteConflict();
-    pendingNote = { id: paper.id, text: noteText.value };
+    pendingNote = { id: paper.id, text: noteText.value, paper };
     noteStatus.textContent = "正在保存…";
     flushNote();
   };
@@ -1156,7 +1176,9 @@ function renderReader({ paper, position, length, previous, next, related }, { fo
     pendingNote = null;
     noteText.value = remote;
     paintNoteConflict();
-    noteStatus.textContent = "已使用另一标签页保存的版本 · 可在阅读清单中按笔记找到这篇论文";
+    noteStatus.textContent = remote.trim()
+      ? "已使用另一标签页保存的版本 · " + noteHomeText(paper.id)
+      : "已使用另一标签页保存的版本";
   };
   list.onclick = () => getLibrary().toggle(paper);
   compareButton.onclick = () => comparison.toggle(paper);
@@ -1322,13 +1344,14 @@ document.addEventListener("acp:notes-changed", (event) => {
         Math.min(selection[0], stored.length), Math.min(selection[1], stored.length));
     }
     const status = noteStatusElement();
-    if (status) status.textContent =
-      "已同步另一标签页的笔记修改 · 可在阅读清单中按笔记找到这篇论文";
+    if (status) status.textContent = stored.trim()
+      ? "已同步另一标签页的笔记修改 · " + noteHomeText(readerRenderedPaper.id)
+      : "已同步另一标签页的笔记修改";
     return;
   }
   // Unsaved draft here, different version saved there: hold autosave
   // and let the researcher choose which version stands.
-  if (!pendingNote) pendingNote = { id: readerRenderedPaper.id, text: field.value };
+  if (!pendingNote) pendingNote = { id: readerRenderedPaper.id, text: field.value, paper: readerRenderedPaper };
   enterNoteConflict(stored);
 });
 document.addEventListener("acp:summary-translations-cleared", () => {
