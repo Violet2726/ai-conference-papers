@@ -1,13 +1,14 @@
 """Protected-content markers: hide values from the model, restore them after.
 
-Formulas, citations, numbers, URLs, identifiers and similar values
-are replaced by markers before translation and restored verbatim
-afterwards, so the model translates prose around them without ever
-rewriting the values themselves. This module owns that mechanism --
-which spans are protected, the marker contract every request carrying
-markers must state, and restoration -- and nothing about whether a
-row should be translated (``content_classification``) or whether a
-returned translation is acceptable (``translation_quality``).
+Formulas, citations, numbers, URLs, identifiers, quoted literal
+strings and similar values are replaced by markers before translation
+and restored verbatim afterwards, so the model translates prose
+around them without ever rewriting the values themselves. This module
+owns that mechanism -- which spans are protected, the marker contract
+every request carrying markers must state, and restoration -- and
+nothing about whether a row should be translated
+(``content_classification``) or whether a returned translation is
+acceptable (``translation_quality``).
 """
 
 import re
@@ -39,7 +40,8 @@ from scisvc.text_shape import (
 # request that carries markers must state this contract.
 MARKER_CONTRACT = (
     "Tokens of the form ⟪SVC...⟫ are protected-content markers: each one "
-    "stands for a value (a number, citation, formula, or identifier) that "
+    "stands for a value (a number, citation, formula, identifier, or a "
+    "quoted literal string such as a prompt template) that "
     "is restored automatically after translation. Copy every marker into "
     "the output exactly once, unchanged, at the position where its value "
     "belongs. Never write the value a marker represents and never add "
@@ -116,28 +118,203 @@ def precedes_quantity(text: str) -> bool:
     return bool(_REFERENCE_LABEL.search(text)) or text.rsplit(maxsplit=1)[-1] in FUNCTION_WORDS
 
 
+# A quoted literal string -- a prompt template, an example input, a
+# command -- is a value the paper *uses*, not prose it *says*:
+# translating it rewrites the artifact under discussion (CLIP's
+# "A photo of a {label}, a type of pet." came back as Chinese with
+# the slot itself translated). Two document-structure signals mark
+# the literal reading, and either one protects the whole quoted span
+# as one value:
+#
+# * Template morphology: the quoted text carries a substitution slot,
+#   written with real braces in plain text ("{label}") or with the
+#   engine placeholders that hide the brace glyphs in rich text
+#   ("{v21}label{v24}"). The same placeholder sandwich outside quotes
+#   is ordinarily formula-adjacent prose ("{v16}and{v17}"), so the
+#   slot only counts inside quotes.
+# * Typeset distinction: every character of the quoted content sits
+#   in style runs other than the run carrying the opening quote.
+#   Authors set literal strings in a distinct face (monospace for
+#   prompts and code, italic for mentioned fragments) while scare
+#   quotes and ordinary quotations stay in the prose face, so a run
+#   boundary exactly at the quote is the typeset mention mark. The
+#   style ids name runs, not fonts, and no font metadata reaches
+#   this layer; the boundary itself is the available signal.
+#
+# Ordinary quoted prose therefore stays translatable: same-face
+# content shares the opening quote's run, and a quotation containing
+# a citation or number still has prose-face characters. A quoted
+# passage spanning several sentences is prose even in a distinct
+# face, so the typeset signal alone never protects one; a template
+# slot is literal at any sentence count. Nested quotes are judged
+# innermost-first by refusing content that itself contains a quote.
+_TEMPLATE_SLOT = re.compile(
+    r"\{[vf]\d+\}[A-Za-z][A-Za-z0-9_-]{1,40}\{[vf]\d+\}"
+    r"|\{(?![vf]\d+\})[A-Za-z_][\w ]{0,40}\}",
+    re.IGNORECASE,
+)
+_RICH_TAG_PARTS = re.compile(
+    r"<(/?)([a-z]+)\d*(?:\s+id\s*=\s*['\"](\d+)['\"])?\s*>", re.IGNORECASE
+)
+_QUOTE_OPENERS = frozenset("“‘\"")
+_QUOTE_CLOSERS = frozenset("”’\"")
+_MAX_LITERAL_CHARS = 480
+_MAX_TYPESET_LITERAL_CHARS = 200
+
+
+def _literal_quoted_spans(
+    visible_text: str,
+    visible_offsets: list[int],
+    run_keys: list[tuple[tuple[str, str], ...]],
+    existing_markers: list[tuple[int, int]],
+) -> list[tuple[int, int]]:
+    def opener_at(index: int) -> bool:
+        char = visible_text[index]
+        if char not in _QUOTE_OPENERS:
+            return False
+        if index + 1 >= len(visible_text) or visible_text[index + 1].isspace():
+            return False
+        if char == "“":
+            return True
+        before = visible_text[index - 1] if index else " "
+        return not (before.isalnum() or before in "_'’")
+
+    def closer_at(index: int) -> bool:
+        char = visible_text[index]
+        if char not in _QUOTE_CLOSERS or visible_text[index - 1].isspace():
+            return False
+        if char == "’":
+            after = visible_text[index + 1] if index + 1 < len(visible_text) else " "
+            # An apostrophe inside a word ("don’t") never closes.
+            return not (visible_text[index - 1].isalpha() and after.isalpha())
+        return True
+
+    spans: list[tuple[int, int]] = []
+    index = 0
+    while index < len(visible_text):
+        if not opener_at(index):
+            index += 1
+            continue
+        limit = min(len(visible_text), index + 2 + _MAX_LITERAL_CHARS)
+        closing = next(
+            (candidate for candidate in range(index + 2, limit) if closer_at(candidate)),
+            None,
+        )
+        if closing is None:
+            index += 1
+            continue
+        content = visible_text[index + 1 : closing]
+        if not _is_literal_quote(content, run_keys[index], run_keys[index + 1 : closing]):
+            index += 1
+            continue
+        first = index + 1 + (len(content) - len(content.lstrip()))
+        last = closing - (len(content) - len(content.rstrip()))
+        start = visible_offsets[first]
+        end = visible_offsets[last - 1] + 1
+        if any(
+            start < marker_end and end > marker_start
+            for marker_start, marker_end in existing_markers
+        ):
+            index += 1
+            continue
+        spans.append((start, end))
+        index = closing + 1
+    return spans
+
+
+def _is_literal_quote(
+    content: str,
+    opener_run: tuple[tuple[str, str], ...],
+    content_runs: list[tuple[tuple[str, str], ...]],
+) -> bool:
+    stripped = content.strip()
+    if not stripped or "\n" in content or not any(char.isalpha() for char in stripped):
+        return False
+    # A quote inside the content means this pair is the outer of a
+    # nested pair (or a mismatched extraction); the inner pair is
+    # judged on its own when the scan reaches it. An apostrophe
+    # between letters is content, not a quote.
+    for position, char in enumerate(content):
+        if char in "“‘\"”":
+            return False
+        if char == "’" and not (
+            0 < position < len(content) - 1
+            and content[position - 1].isalpha()
+            and content[position + 1].isalpha()
+        ):
+            return False
+    if _TEMPLATE_SLOT.search(content):
+        return True
+    if len(stripped) > _MAX_TYPESET_LITERAL_CHARS:
+        return False
+    if re.search(r"[.!?]\s+[A-Z]", stripped):
+        return False
+    distinct_runs = {
+        run for char, run in zip(content, content_runs, strict=True) if not char.isspace()
+    }
+    # The opening quote must itself sit in a prose run: an unstyled
+    # quote glyph before styled content is as likely a font-fallback
+    # extraction artifact around ordinary prose as a mention mark.
+    return (
+        bool(opener_run)
+        and len(distinct_runs) <= 6
+        and opener_run not in distinct_runs
+        and any(distinct_runs)
+    )
+
+
 def _protected_spans(text: str) -> list[tuple[int, int]]:
     existing_markers = [match.span() for match in MARKER_PATTERN.finditer(text)]
     # Single-letter units can also be prose or variables in a markerized formula.
     formula_spans = [match.span() for match in FORMULA_PATTERN.finditer(text)]
     visible_chars = []
     visible_offsets = []
-    cursor = 0
-    for tag in RICH_TAG_PATTERN.finditer(text):
-        for offset in range(cursor, tag.start()):
+    # The rich-tag stack around each visible character names the
+    # typeset run it sits in; quoted-literal detection reads run
+    # boundaries at quote marks from it. Slices can start mid-run,
+    # so a closing tag with no matching opener is ignored rather
+    # than treated as structure.
+    visible_runs: list[tuple[tuple[str, str], ...]] = []
+    tag_stack: list[tuple[str, str]] = []
+
+    def append_visible(start: int, end: int) -> None:
+        run = tuple(tag_stack)
+        for offset in range(start, end):
             visible_chars.append(text[offset])
             visible_offsets.append(offset)
+            visible_runs.append(run)
+
+    cursor = 0
+    for tag in RICH_TAG_PATTERN.finditer(text):
+        append_visible(cursor, tag.start())
+        parts = _RICH_TAG_PARTS.fullmatch(tag.group())
+        if parts:
+            closing = parts.group(1)
+            name = parts.group(2).casefold()
+            tag_id = parts.group(3) or ""
+            if closing:
+                for position in range(len(tag_stack) - 1, -1, -1):
+                    if tag_stack[position][0] == name:
+                        del tag_stack[position:]
+                        break
+            else:
+                tag_stack.append((name, tag_id))
         cursor = tag.end()
-    for offset in range(cursor, len(text)):
-        visible_chars.append(text[offset])
-        visible_offsets.append(offset)
+    append_visible(cursor, len(text))
     visible_text = "".join(visible_chars)
     styled_visible = uppercase_styled_ranges(visible_text)
     uppercase_prose = is_uppercase_heading(text)
     styled_raw = [
         (visible_offsets[start], visible_offsets[end - 1] + 1) for start, end in styled_visible
     ]
-    spans = [
+    # Quoted literal strings are whole values: the span covers the
+    # quoted content (style tags and engine placeholders inside it
+    # merge in below), while the quote marks stay prose punctuation
+    # the model may render as Chinese quotes around the marker.
+    spans = _literal_quoted_spans(
+        visible_text, visible_offsets, visible_runs, existing_markers
+    )
+    spans += [
         match.span()
         for pattern in (
             _ENGINE_PLACEHOLDER,

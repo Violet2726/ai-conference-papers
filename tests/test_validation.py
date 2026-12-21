@@ -138,6 +138,93 @@ def test_protect_does_not_nest_existing_service_markers():
     assert list(markers.values()) == ["IMDB"]
 
 
+def test_quoted_prompt_template_is_one_protected_literal():
+    # The literal string a paper feeds its model is a value, not
+    # prose: the whole quoted span, slot included, hides behind one
+    # marker so neither the wording nor the slot can be translated.
+    source = (
+        "<style id='17'>using “</style><style id='19'>A photo of a </style>"
+        "{v21}<style id='22'>label</style>{v24}"
+        "<style id='25'>, a type of pet.</style><style id='27'>” to help</style>"
+    )
+    protected, markers = protect(source, "a1b2c3")
+    assert "photo" not in protected
+    assert "label" not in protected
+    assert "pet" not in protected
+    assert restore(protected, markers) == source
+    # The same template without style runs, and with real braces in
+    # plain text, is literal by its slot morphology alone.
+    for plain in (
+        "such as ‘A photo of a big {v1}label{v2}” works well",
+        'the prompt "a photo of a {label}." is used for every class',
+    ):
+        protected, markers = protect(plain, "a1b2c3")
+        assert "photo" not in protected
+        assert restore(protected, markers) == plain
+
+
+def test_typeset_quoted_literal_without_slot_is_protected():
+    # A quoted string set in a distinct face from the prose carrying
+    # the quote mark is a mentioned literal even without a slot.
+    source = (
+        "<style id='5'>we prepend the prompt “</style>"
+        "<style id='7'>a photo of</style>"
+        "<style id='9'>” to the description</style>"
+    )
+    protected, markers = protect(source, "a1b2c3")
+    assert "photo" not in protected
+    assert restore(protected, markers) == source
+    # A faithful translation keeping the literal verbatim validates:
+    # protected content is not untranslated prose.
+    validate_paragraph(
+        "<style id='5'>We prepend the prompt “</style><style id='7'>a photo of</style>"
+        "<style id='9'>” to each description to boost zero-shot accuracy substantially.</style>",
+        "<style id='5'>我们在每条描述前添加提示词“</style><style id='7'>a photo of</style>"
+        "<style id='9'>”，以大幅提升零样本准确率。</style>",
+        required=True,
+    )
+
+
+def test_ordinary_quoted_prose_stays_translatable():
+    # Scare quotes and quotations in the prose face, a quotation
+    # containing a citation, an unquoted italic fragment, a
+    # formula-adjacent word sandwich, and a multi-sentence quotation
+    # in a distinct face are all prose the model must translate;
+    # protecting any of them would manufacture untranslated text.
+    for source, visible in (
+        ("<style id='1'>the “prompt engineering” discussion</style>", "prompt engineering"),
+        ("the “robustness gap” widens under shift", "robustness gap"),
+        (
+            "<style id='1'>they call it “zero-shot transfer (</style>"
+            "<style id='3'>Brown et al.</style><style id='5'>, 2020)” here</style>",
+            "zero-shot transfer",
+        ),
+        (
+            "<style id='31'>specifying </style><style id='33'>a type of food </style>"
+            "<style id='35'>helped</style>",
+            "a type of food",
+        ),
+        ("for any distributions {v16}and{v17}, only {v18}is available", "and"),
+        (
+            "<style id='1'>as noted, “</style>"
+            "<style id='3'>We show that the method works. It also scales well.</style>"
+            "<style id='5'>”</style>",
+            "We show that the method works",
+        ),
+        ("the “don’t know” response was common", "don’t know"),
+    ):
+        protected, _markers = protect(source, "a1b2c3")
+        assert visible in protected, source
+
+
+def test_nested_quote_protects_only_the_inner_literal():
+    source = "they write “the prompt ‘a photo of {label}’ works” in the paper"
+    protected, markers = protect(source, "a1b2c3")
+    assert "the prompt" in protected
+    assert "photo" not in protected
+    assert restore(protected, markers) == source
+
+
 def test_author_year_citations_are_protected_as_complete_spans():
     source = "Prior work (Smith et al., 2024) and (Hinton & Van Camp, 1993) supports this claim."
     protected, markers = protect(source, "a1b2c3")
