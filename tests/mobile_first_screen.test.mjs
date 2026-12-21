@@ -22,6 +22,7 @@ import { dirname, join } from "node:path";
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const css = readFileSync(process.env.ACP_CSS || join(root, "src", "style.css"), "utf8");
 const html = readFileSync(process.env.ACP_HTML || join(root, "index.html"), "utf8");
+const ui = readFileSync(join(root, "src", "app", "ui.js"), "utf8");
 
 let failed = 0;
 let passed = 0;
@@ -51,7 +52,16 @@ function ruleIn(block, selector) {
 // --- (1) bottom tab bar at narrow widths, in-flow at extreme widths ---
 check("--tab-bar token reserves one touch row plus padding and border",
   /--tab-bar:\s*calc\(var\(--control-height-touch\) \+ var\(--s2\) \+ 1px\)/.test(css));
-const narrow = mediaBlock("@media (max-width: 58rem)");
+// Width breakpoints are container queries against body (the named
+// "viewport" container), keying on effective width in root rems: a
+// media query's rem is the initial font size, so at 390px/200% root
+// font (12.2rem effective) the 24rem/20rem/17rem media rules never
+// fired and nav labels overlapped with the count off-screen.
+check("body is the named viewport container every width breakpoint queries",
+  /body \{[^}]*container: viewport \/ inline-size/.test(css));
+check("no width breakpoint remains a media query",
+  !/@media \((min|max)-width:/.test(css));
+const narrow = mediaBlock("@container viewport (max-width: 58rem)");
 const rail = ruleIn(narrow, ".rail");
 check("58rem: the rail is a fixed bottom tab bar",
   rail?.includes("position: fixed") && rail?.includes("bottom: 0") && rail?.includes("top: auto")
@@ -61,17 +71,12 @@ check("58rem: main reserves the tab bar height above the safe area",
   `got ${ruleIn(narrow, "main")}`);
 check("58rem: the toast clears the tab bar",
   ruleIn(narrow, ".toast")?.includes("bottom: calc(var(--tab-bar)"), `got ${ruleIn(narrow, ".toast")}`);
-check("58rem: focused content scrolls clear of the tab bar",
-  ruleIn(narrow, "html")?.includes("scroll-padding-bottom: calc(var(--tab-bar)"),
-  `got ${ruleIn(narrow, "html")}`);
-const extreme = mediaBlock("@media (max-width: 17rem)");
-// The top-bar half of the extreme-width rules is a container query:
-// media rem is the initial font size, so a media rule cannot see a
-// doubled root font at 320px (measured: brand wrapped over the tools);
-// container rem is the root size, so the bar keys on effective width.
-const extremeBar = mediaBlock("@container (max-width: 17rem)");
-check("17rem container: the top bar is the container it queries",
-  /\.topbar \{[^}]*container-type: inline-size/.test(css));
+// html is not a descendant of the body container, so ui.js syncs its
+// scroll padding from the same effective width.
+check("58rem: focused content scrolls clear of the tab bar (ui.js sync)",
+  ui.includes('rem <= 58') && ui.includes("scrollPaddingBottom") && ui.includes("calc(var(--tab-bar)"));
+const extreme = mediaBlock("@container viewport (max-width: 17rem)");
+const extremeBar = extreme;
 check("17rem container: brand name yields instead of wrapping over tools",
   ruleIn(extremeBar, ".brand-name")?.includes("display: none") ?? false,
   `got ${ruleIn(extremeBar, ".brand-name")}`);
@@ -79,7 +84,7 @@ check("17rem: wayfinding returns to the flow (no fixed bar at 200% text)",
   ruleIn(extreme, ".rail")?.includes("position: static") ?? false, `got ${ruleIn(extreme, ".rail")}`);
 check("17rem: the tab-bar reserves are released",
   (ruleIn(extreme, "main")?.includes("padding-bottom: 0") ?? false)
-  && (ruleIn(extreme, "html")?.includes("scroll-padding-bottom: 0") ?? false));
+  && ui.includes('rem <= 17 ? "0"'));
 // Measured at 320px/200% font before this rule: the search row's
 // rem-sized chrome (icon + 2.75rem clear + wrapped submit) left the
 // input 10px wide, so the query was invisible. The icon yields and
@@ -95,7 +100,7 @@ check("17rem: clear and submit use the 2rem extreme-width control size",
   `got ${ruleIn(extremeBar, ".top-search #search-clear")} / ${ruleIn(extremeBar, ".top-search .search-btn")}`);
 
 // --- (2) first visit converges ---
-const phone = mediaBlock("@media (max-width: 36rem)");
+const phone = mediaBlock("@container viewport (max-width: 36rem)");
 check("36rem: the loaded-editions stat yields (scope state is named by the panel)",
   ruleIn(phone, "#stat-loaded")?.includes("display: none") ?? false,
   `got ${ruleIn(phone, "#stat-loaded")}`);
@@ -110,7 +115,7 @@ check("no phone-only third abstract preview line (two lines everywhere)",
   !/\.paper-abstract:not\(\.expanded\)\s*{\s*-webkit-line-clamp: 3/.test(css));
 
 // --- (4) one control row at 320px, accessible name intact ---
-const tiny = mediaBlock("@media (max-width: 24rem)");
+const tiny = mediaBlock("@container viewport (max-width: 24rem)");
 check("24rem: the sort label yields so controls stay one row",
   ruleIn(tiny, ".result-controls .inline-field > span")?.includes("display: none") ?? false,
   `got ${ruleIn(tiny, ".result-controls .inline-field > span")}`);

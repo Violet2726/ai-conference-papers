@@ -76,7 +76,7 @@ const coarseBlock = coarseStart === -1 ? null : extractBlock(css, coarseStart);
 check("coarse pointers reserve the touch-height row",
   coarseBlock?.body.includes("--pager-row") && coarseBlock.body.includes("var(--control-height-touch)") || false,
   "no --pager-row override with --control-height-touch in the coarse block");
-const smallStart = css.indexOf("@media (max-width: 36rem)");
+const smallStart = css.indexOf("@container viewport (max-width: 36rem)");
 const smallBlock = smallStart === -1 ? null : extractBlock(css, smallStart);
 check("small screens reserve nothing (top pager never shows there)",
   /\.result-navigation\s*{\s*min-height:\s*0;?\s*}/.test(smallBlock?.body ?? ""),
@@ -126,7 +126,7 @@ function mediaBlock(query) {
   const start = css.indexOf(query);
   return start === -1 ? null : extractBlock(css, start);
 }
-const wideBlock = mediaBlock("@media (max-width: 58rem)");
+const wideBlock = mediaBlock("@container viewport (max-width: 58rem)");
 const narrowSummary = /\.result-summary\s*{[^}]*}/.exec(wideBlock?.body ?? "")?.[0];
 check("58rem: the summary is a two-column grid that does not shrink",
   (narrowSummary?.includes("grid-template-columns: minmax(0, 1fr) auto") ?? false)
@@ -173,7 +173,7 @@ const smallRetry = /#retry-search\s*{[^}]*}/.exec(smallBlock?.body ?? "")?.[0];
 check("36rem: progress and retry follow the expansion row",
   (smallStale?.includes("grid-row: 5") ?? false)
   && (smallRetry?.includes("grid-row: 6") ?? false), `got ${smallStale}; ${smallRetry}`);
-const compactBlock = mediaBlock("@media (min-width: 24rem) and (max-width: 36rem)");
+const compactBlock = mediaBlock("@container viewport (min-width: 24rem) and (max-width: 36rem)");
 const compactSummary = /\.result-summary\s*{[^}]*}/.exec(compactBlock?.body ?? "")?.[0];
 check("24–36rem: compact summary keeps a text-aware two-column grid",
   compactSummary?.includes("grid-template-columns: minmax(calc(7.5rem * var(--text-scale)), .7fr) minmax(0, 1fr)") ?? false,
@@ -205,7 +205,7 @@ const compactRetry = /#retry-search\s*{[^}]*}/.exec(compactBlock?.body ?? "")?.[
 check("24–36rem: progress and retry follow the expansion row",
   (compactStale?.includes("grid-row: 4") ?? false)
   && (compactRetry?.includes("grid-row: 5") ?? false), `got ${compactStale}; ${compactRetry}`);
-const tinyStart = css.indexOf("@media (max-width: 24rem)");
+const tinyStart = css.indexOf("@container viewport (max-width: 24rem)");
 const tinyBlock = tinyStart === -1 ? null : extractBlock(css, tinyStart);
 check("below 24rem: no redundant summary/scope overrides in the narrowest block",
   !(tinyBlock?.body.includes(".result-summary") ?? true)

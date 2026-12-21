@@ -20,9 +20,13 @@ function check(name, ok, detail = "") {
   else { failed++; console.log(`FAIL ${name}${detail ? `\n     ${detail}` : ""}`); }
 }
 
-const start = css.indexOf("@media (max-width: 20rem)");
+const start = css.indexOf("@container viewport (max-width: 20rem)");
 const block = start === -1 ? "" : css.slice(start, css.indexOf("@media (pointer: coarse)", start));
-check("20rem dialog rule exists", start !== -1);
+check("20rem dialog rule exists as an effective-width container query", start !== -1);
+check("filter apply takes its own row instead of clipping its count label",
+  /#drawer-apply \{ flex: 1 1 100%; \}/.test(block));
+check("menu panel floor cannot exceed the viewport it must fit in",
+  /\.menu-panel \{[^}]*min-width: min\(10rem, calc\(100vw - 2 \* var\(--page-pad\)\)\)/.test(css));
 check("dialogs become near-full-width sheets, reader/filter keep theirs",
   /\.dialog:not\(\.reader, \.filter-dialog\) \{ width: calc\(100% - 1rem\);/.test(block), block || "rule not found");
 check("chrome padding and close button tighten",

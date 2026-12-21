@@ -187,8 +187,33 @@
 [data-reader-font="serif"] { --reader-font: var(--font-serif); }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
-html { scroll-padding-top: calc(var(--header-height) + 1rem); }
-body { margin: 0; color: var(--text); background: var(--page); font: var(--base)/var(--leading-body) var(--font); }
+/* scrollbar-gutter keeps body width (the container width every
+   breakpoint keys on) stable when a modal dialog locks scrolling:
+   without it, a classic scrollbar disappearing widens body by its
+   width and can flip a breakpoint mid-dialog — at the 58rem edge
+   that would re-place the filters and close the filter drawer. */
+html { scroll-padding-top: calc(var(--header-height) + 1rem); scrollbar-gutter: stable; }
+/* Width breakpoints key on effective width — viewport width in root
+   rems — not raw pixels: every layout size in this sheet is rem-based,
+   so a doubled root font at 390px (12.2rem effective) needs the same
+   layout as a ~195px window at 100%, or labels overlap and columns
+   collapse (measured at 390px/200%: nav labels overlapped, the list
+   count sat 11px off-screen, the scope label became a vertical tower,
+   the help list's description column was 0px wide). A media query
+   cannot express this: its rem is the initial font size and stays
+   16px when the root font doubles, so the extreme-width media rules
+   never fired in that state. Body is therefore the named "viewport"
+   container and every width breakpoint below is a container query
+   against it, whose rem is the root size; the name skips the reader
+   content's own container. Media queries remain only for what is not
+   width (pointer, contrast, motion, forced colors, short landscape
+   height). Two things a body container cannot reach: html itself
+   (ui.js syncs scroll-padding-bottom from the same effective width)
+   and :root tokens (the 58rem/36rem token overrides land on body's
+   children, whose subtrees inherit them; body cannot query itself).
+   JS narrow/wide in ui.js compute the same effective width so script
+   and layout never disagree. */
+body { margin: 0; color: var(--text); background: var(--page); font: var(--base)/var(--leading-body) var(--font); container: viewport / inline-size; }
 body.dialog-open { overflow: hidden; }
 h1, h2, h3, p { margin: 0; }
 h1, h2, h3 { line-height: var(--leading-heading); font-weight: 700; overflow-wrap: anywhere; }
@@ -263,11 +288,7 @@ button[aria-pressed="true"] { background: var(--selected); color: var(--accent);
 .feature-icon .icon { width: 1.45rem; height: 1.45rem; }
 .notice { padding: var(--s3) var(--s4); border-radius: var(--r-sm); background: var(--selected); color: var(--text); overflow-wrap: anywhere; }
 .notice.error, .toast.error { color: var(--error); background: var(--error-bg); }
-/* The top bar is its own container so its extreme-width rules below can
-   key on effective width (bar width in root rems): a media query's rem
-   is the initial font size, so it cannot see a doubled root font size
-   at a 320px window, while a container query's rem is the root size. */
-.topbar { position: sticky; top: 0; z-index: var(--z-header); background: var(--page); border-bottom: 1px solid var(--line); container-type: inline-size; }
+.topbar { position: sticky; top: 0; z-index: var(--z-header); background: var(--page); border-bottom: 1px solid var(--line); }
 @supports (backdrop-filter: blur(10px)) {
   .topbar { background: var(--glass); backdrop-filter: blur(10px); }
 }
@@ -416,7 +437,7 @@ main > section { width: 100%; max-width: calc(var(--shell) - var(--rail) - 2 * v
    whose label is the English query the chip actually runs. Below the
    breakpoint the stacked order is unchanged. The workspace spans both
    columns, so the loaded state is unaffected. */
-@media (min-width: 84rem) {
+@container viewport (min-width: 84rem) {
   #search-view { display: grid; grid-template-columns: minmax(0, 42rem) minmax(18rem, 1fr); column-gap: var(--s10); align-items: start; }
   #search-view > .welcome, #continue, #query-workspace { grid-column: 1 / -1; }
   .start-panel { grid-column: 1; }
@@ -491,7 +512,10 @@ summary::-webkit-details-marker { display: none; }
 .action-menu { position: relative; }
 .action-menu summary { list-style: none; }
 .action-menu[open] > summary { background: var(--selected); }
-.menu-panel { position: absolute; inset-inline-end: 0; inset-block-start: calc(100% + .25rem); min-width: 10rem; padding: var(--s1); }
+/* The panel's floor is capped by the viewport it must fit inside:
+   a bare 10rem min-width beat the narrow max-width and pushed the
+   panel 32px off-screen at 320px/200% (10rem = the whole window). */
+.menu-panel { position: absolute; inset-inline-end: 0; inset-block-start: calc(100% + .25rem); min-width: min(10rem, calc(100vw - 2 * var(--page-pad))); max-width: calc(100vw - 2 * var(--page-pad)); padding: var(--s1); }
 .menu-panel :is(button, a) { display: flex; justify-content: flex-start; align-items: center; border: 0; border-radius: var(--r-xs); min-height: var(--control-height); padding: var(--s2); background: none; color: var(--text); font: inherit; font-size: var(--sm); width: 100%; text-align: start; white-space: nowrap; }
 .menu-panel :is(button, a):hover { background: var(--hover); }
 .menu-panel .inline-field { justify-content: space-between; min-height: var(--control-height-touch); padding: 0 var(--s2); color: var(--muted); }
@@ -616,7 +640,7 @@ summary::-webkit-details-marker { display: none; }
 [data-results-view="compact"] .paper-list .card-actions .row { flex-wrap: nowrap; }
 [data-results-view="compact"] .paper-list .paper-tools :is([data-list], [data-compare]) { min-width: 0; }
 [data-results-view="compact"] .paper-list .card-actions :is(.text-btn, .ext-link, .btn) { white-space: nowrap; }
-@media (max-width: 23.99rem) {
+@container viewport (max-width: 23.99rem) {
   /* Too narrow for one action row: wrap cleanly instead of squeezing
      button labels into two lines. */
   [data-results-view="compact"] .paper-list :is(.card-actions, .card-actions .row) { flex-wrap: wrap; }
@@ -864,14 +888,13 @@ summary::-webkit-details-marker { display: none; }
 @keyframes settle { from { transform: translateY(.3rem); } to { transform: none; } }
 
 #translation-mobile-btn { display: none; }
-@media (max-width: 58rem) {
-  :root { --page-pad: clamp(1rem, 4vw, 1.75rem); }
+@container viewport (max-width: 58rem) {
+  body > * { --page-pad: clamp(1rem, 4vw, 1.75rem); }
   /* Content leads on narrow screens: the two-row top bar (brand/tools,
      then full-width search) keeps only the padding its touch rows need,
      and global wayfinding leaves the top stack for a bottom tab bar
      below, so the first screen is search, then papers. */
   .topbar-inner { grid-template-columns: minmax(0, 1fr) auto; gap: var(--s1) var(--s2); padding-block: var(--s2); padding-inline: max(var(--page-pad), env(safe-area-inset-left)); }
-  html { scroll-padding-bottom: calc(var(--tab-bar) + env(safe-area-inset-bottom) + var(--s2)); }
   .top-search-wrap { grid-column: 1 / -1; grid-row: 2; }
   .top-tools { grid-column: 2; grid-row: 1; }
   #rail-toggle { display: none; }
@@ -928,13 +951,13 @@ summary::-webkit-details-marker { display: none; }
   #result-stale { grid-column: 1 / -1; grid-row: 4; }
   #retry-search { grid-column: 1 / -1; grid-row: 5; }
 }
-@media (max-width: 38rem) {
+@container viewport (max-width: 38rem) {
   .translation-grid { grid-template-columns: minmax(0, 1fr); }
   .translation-heading { display: grid; }
   .translation-source { padding: var(--s2); }
   .translation-task-actions .btn { flex: 1 1 auto; }
 }
-@media (max-width: 36rem) {
+@container viewport (max-width: 36rem) {
   .compare-table { display: none; }
   .compare-mobile { display: block; padding: 0 var(--s4) var(--s4); }
 .compare-mobile-papers, .compare-mobile-field { border-top: 1px solid var(--line); padding: var(--s3) 0; }
@@ -950,7 +973,7 @@ summary::-webkit-details-marker { display: none; }
   #search-clear { width: var(--control-height-touch); }
   /* Small screens shrink the display size by overriding the token,
       not the rule: the .welcome h1 rule above keeps working unchanged. */
-  :root { --display: clamp(calc(1.75rem * var(--text-scale)), calc(6.5vw * var(--text-scale)), calc(2.2rem * var(--text-scale))); }
+  body > * { --display: clamp(calc(1.75rem * var(--text-scale)), calc(6.5vw * var(--text-scale)), calc(2.2rem * var(--text-scale))); }
   /* First visit: the welcome is an orientation device, not the content,
      so it takes one screen-share step less and the scope panel (the
      first decision) rises into the first screen. The loaded-editions
@@ -990,7 +1013,6 @@ summary::-webkit-details-marker { display: none; }
   #result-expansion { grid-column: 1; grid-row: 4; }
   #result-stale { grid-column: 1; grid-row: 5; }
   #retry-search { grid-column: 1; grid-row: 6; }
-  .menu-panel { max-width: calc(100vw - 2 * var(--page-pad)); }
   /* Cards are the content: phone padding steps down one rung and the
      abstract preview matches the two lines every other width (and the
      loading skeleton) already uses — the full abstract stays one tap
@@ -1019,7 +1041,7 @@ summary::-webkit-details-marker { display: none; }
   .matrix-cell { min-width: 0; padding-inline: .25rem; }
   .matrix-total { display: none; }
 }
-@media (max-width: 24rem) {
+@container viewport (max-width: 24rem) {
   .workspace-nav { gap: .15rem; }
   .workspace-nav a { font-size: var(--xs); gap: .2rem; padding-inline: .15rem; }
   .workspace-nav a span:nth-child(2) { flex: 1 1 auto; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
@@ -1038,7 +1060,7 @@ summary::-webkit-details-marker { display: none; }
   .matrix-table th:first-child { padding-inline: var(--s1); }
   .matrix-cell .icon { margin-inline-start: 0; }
 }
-@media (min-width: 24rem) and (max-width: 36rem) {
+@container viewport (min-width: 24rem) and (max-width: 36rem) {
   .result-summary { grid-template-columns: minmax(calc(7.5rem * var(--text-scale)), .7fr) minmax(0, 1fr); }
   #result-count { grid-column: 1; grid-row: 1; min-width: calc(7.5rem * var(--text-scale)); min-height: calc(2 * var(--base) * var(--leading-body)); }
   #result-freshness { grid-column: 1 / -1; grid-row: 2; }
@@ -1052,11 +1074,8 @@ summary::-webkit-details-marker { display: none; }
    share a row: measured at 320px/200% the name wrapped over the tool
    icons (brand right edge 247px, tools starting at 48px). The mark
    alone carries the brand here, as in the collapsed rail, and the
-   tools and padding tighten so mark + tools fit the row. This is a
-   container query, not a media query: media rem is the initial font
-   size and stays 16px when the root font doubles, so the media form
-   of this rule never fired in that state. */
-@container (max-width: 17rem) {
+   tools and padding tighten so mark + tools fit the row. */
+@container viewport (max-width: 17rem) {
   .brand-name { display: none; }
   .topbar-inner { padding-inline: max(var(--s2), env(safe-area-inset-left), env(safe-area-inset-right)); }
   .top-tools .icon-btn { width: 2rem; min-width: 2rem; }
@@ -1075,8 +1094,6 @@ summary::-webkit-details-marker { display: none; }
   #top-search { min-width: 0; }
   .top-search #search-clear { width: 2rem; min-width: 2rem; min-height: 2rem; }
   .top-search .search-btn { padding-inline: var(--s2); white-space: nowrap; min-height: 2rem; }
-}
-@media (max-width: 17rem) {
   /* At this effective width the tab labels wrap to two large lines; a
      fixed bar would claim a fifth of the screen permanently, so
      wayfinding returns to the flow and scrolls away like the rest of
@@ -1084,7 +1101,6 @@ summary::-webkit-details-marker { display: none; }
   .rail { position: static; border-top: 0; border-bottom: 1px solid var(--line); padding-block: var(--s2); }
   main { padding-bottom: 0; }
   .toast { bottom: max(var(--s4), env(safe-area-inset-bottom)); }
-  html { scroll-padding-bottom: 0; }
 }
 /* Dialogs at extreme effective width (a 320px window at 200% default
    font size is 10rem; 320px at 100% is 20rem): every rem-sized part of
@@ -1098,7 +1114,7 @@ summary::-webkit-details-marker { display: none; }
    that assume a wider column (key/description list, venue/year fields)
    stack instead of squeezing. Button rows share the row evenly rather
    than wrapping at intrinsic widths. */
-@media (max-width: 20rem) {
+@container viewport (max-width: 20rem) {
   .dialog:not(.reader, .filter-dialog) { width: calc(100% - 1rem); max-height: calc(var(--viewport-height) - 1rem); }
   .dialog-content, .dialog-bar, .dialog-actions { padding-inline: var(--s3); }
   .dialog-bar { min-height: 0; }
@@ -1106,6 +1122,11 @@ summary::-webkit-details-marker { display: none; }
   .dialog-bar .icon-btn { width: 2rem; min-width: 2rem; min-height: 2rem; }
   .dialog .btn { padding-inline: var(--s3); }
   .dialog-actions .btn, .dialog .row .btn { flex: 1 1 auto; }
+  /* The filter drawer's apply button is flex:1 with a nowrap count
+     label; sharing the row squeezed it to 65px at 390px/200% and
+     clipped the count. It takes its own row, as it already did at
+     320px where the other buttons forced the wrap. */
+  #drawer-apply { flex: 1 1 100%; }
   .kv { grid-template-columns: minmax(0, 1fr); gap: var(--s1); }
   .kv dd { margin-bottom: var(--s3); }
   .kv dd:last-child { margin-bottom: 0; }
@@ -1151,7 +1172,7 @@ summary::-webkit-details-marker { display: none; }
    The reader docks as the third column instead of covering the results,
    so scanning position and judgment context survive opening a paper.
    Below the breakpoint the reader is the full-screen modal it was. */
-@media (min-width: 80rem) {
+@container viewport (min-width: 80rem) {
   .workspace:has(> #modal[open]) { grid-template-columns: var(--rail) minmax(0, 1fr) 30rem; }
   .workspace > #modal[open] {
     position: sticky; top: var(--header-height); align-self: start;

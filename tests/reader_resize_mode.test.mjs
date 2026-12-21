@@ -28,10 +28,16 @@ function check(name, ok, detail = "") {
 }
 
 // --- one breakpoint, shared by JS modality and CSS pane geometry -----
-check("wide is min-width 80rem in ui.js",
-  /export const wide = matchMedia\("\(min-width: 80rem\)"\)/.test(ui));
+// Effective width, not media rem: at 1400px/200% root font the reader
+// must stay modal (43.8rem effective), where a min-width:80rem media
+// query (87.5 initial rems) would dock a 960px inspector.
+check("wide is effective-width 80rem in ui.js",
+  /export const wide = effectiveWidthQuery\(\(rem\) => rem >= 80\)/.test(ui) &&
+  /document\.body\.clientWidth \/ parseFloat\(getComputedStyle\(document\.documentElement\)\.fontSize\)/.test(ui));
+check("narrow is effective-width 58rem in ui.js, same mechanism",
+  /export const narrow = effectiveWidthQuery\(\(rem\) => rem <= 58\)/.test(ui));
 check("pane geometry uses the same 80rem breakpoint in style.css",
-  /@media \(min-width: 80rem\) \{\n  \.workspace:has\(> #modal\[open\]\)/.test(css));
+  /@container viewport \(min-width: 80rem\) \{\n  \.workspace:has\(> #modal\[open\]\)/.test(css));
 
 // --- conversion mechanism in ui.js -------------------------------------
 check("setDialogPane re-shows in the other mode",
@@ -70,11 +76,11 @@ check("Esc closes the docked reader only when no modal sits above it",
 // --- top bar at extreme effective width (320px at 200% font = 10rem) ---
 // Container query, not media: media rem is the initial font size and
 // cannot see a doubled root font, so the media form never fired there.
-const topbarStart = css.indexOf("@container (max-width: 17rem)");
+const topbarStart = css.indexOf("@container viewport (max-width: 17rem)");
 const topbarBlock = topbarStart === -1 ? "" : css.slice(topbarStart, css.indexOf("@media (pointer: coarse)", topbarStart));
 check("17rem top-bar container rule exists", topbarStart !== -1);
-check("top bar declares itself the container",
-  /\.topbar \{[^}]*container-type: inline-size/.test(css));
+check("body declares the named viewport container",
+  /body \{[^}]*container: viewport \/ inline-size/.test(css));
 check("brand name yields and tools tighten instead of overlapping",
   /\.brand-name \{ display: none; \}/.test(topbarBlock) &&
   /\.top-tools \.icon-btn \{ width: 2rem; min-width: 2rem; \}/.test(topbarBlock),

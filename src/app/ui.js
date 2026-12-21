@@ -14,10 +14,62 @@ export const formatBytes = (bytes) => {
 };
 export const icon = (name, small = false) => `<svg class="icon${small ? " icon-sm" : ""}" aria-hidden="true"><use href="assets/icons.svg#${name}"/></svg>`;
 export const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
-export const narrow = matchMedia("(max-width: 58rem)");
+// Width breakpoints key on effective width (body width in root rems),
+// matching the @container viewport rules in style.css: a media query's
+// rem is the initial font size, so matchMedia("(max-width: 58rem)")
+// cannot see a doubled root font and script would disagree with the
+// layout it places filters and the reader into. Body width (not
+// innerWidth) is the container's width, so the two agree even with a
+// classic scrollbar. matches is computed live; change fires on window
+// resize and on root-font changes (the documentElement resize an
+// enlarged root font causes, plus the media-query flip a changed
+// browser default font size causes).
+const effectiveRem = () =>
+  typeof document === "undefined" || !document.body ? Infinity
+    : document.body.clientWidth / parseFloat(getComputedStyle(document.documentElement).fontSize);
+const effectiveQueries = new Set();
+let lastEffectiveRem = null;
+function syncEffectiveWidth() {
+  if (typeof document === "undefined" || !document.body) return;
+  const rem = effectiveRem();
+  if (rem === lastEffectiveRem) return;
+  lastEffectiveRem = rem;
+  // The one width rule the body container cannot reach is html's own
+  // scroll padding: reserve the tab bar's height while it is fixed
+  // (narrow, but not extreme where it returns to the flow).
+  document.documentElement.style.scrollPaddingBottom =
+    rem <= 17 ? "0" : rem <= 58
+      ? "calc(var(--tab-bar) + env(safe-area-inset-bottom) + var(--s2))" : "";
+  for (const query of effectiveQueries) query.update(rem);
+}
+function effectiveWidthQuery(test) {
+  const listeners = new Set();
+  let last = test(effectiveRem());
+  const query = {
+    get matches() { return test(effectiveRem()); },
+    addEventListener(type, listener) { if (type === "change") listeners.add(listener); },
+    removeEventListener(type, listener) { listeners.delete(listener); },
+    update(rem) {
+      const matches = test(rem);
+      if (matches === last) return;
+      last = matches;
+      for (const listener of listeners) listener({ matches });
+    },
+  };
+  effectiveQueries.add(query);
+  return query;
+}
+export const narrow = effectiveWidthQuery((rem) => rem <= 58);
 // Wide enough for the third column: the reader docks as an inspector
 // pane instead of covering the results it was opened from.
-export const wide = matchMedia("(min-width: 80rem)");
+export const wide = effectiveWidthQuery((rem) => rem >= 80);
+globalThis.addEventListener?.("resize", syncEffectiveWidth);
+globalThis.visualViewport?.addEventListener("resize", syncEffectiveWidth);
+matchMedia("(max-width: 58rem)").addEventListener("change", syncEffectiveWidth);
+matchMedia("(min-width: 80rem)").addEventListener("change", syncEffectiveWidth);
+if (typeof ResizeObserver !== "undefined" && typeof document !== "undefined")
+  new ResizeObserver(syncEffectiveWidth).observe(document.documentElement);
+syncEffectiveWidth();
 export const plainClick = (event) => event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
 
 export function makeButton(text, callback, className = "btn") {
