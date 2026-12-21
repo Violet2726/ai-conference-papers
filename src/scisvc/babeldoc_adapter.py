@@ -1975,6 +1975,19 @@ class BoundedOpenAITranslator(OpenAITranslator):
     def glossary_terms(self) -> int:
         return len(self._glossary or [])
 
+    @property
+    def glossary_entries(self) -> list[dict[str, str]]:
+        # The exact entries this task translated with, recorded in
+        # task metrics so a terminology choice can be audited after
+        # the run: adherence counts alone left the actual glossary
+        # unrecoverable, and a wrong rendering could not be told
+        # apart from a term that never entered the table. Bounded
+        # by construction (at most 60 entries, source and rendering
+        # length-capped when filtered, author/affiliation/legal
+        # shapes excluded there), so the record stays a few KB of
+        # the paper's own terminology and carries no credentials.
+        return [dict(term) for term in self._glossary or []]
+
     def glossary_adherence(self) -> dict[str, object] | None:
         # The validated row cache is the corpus: every entry passed
         # the paragraph gates, and deduplication by source text

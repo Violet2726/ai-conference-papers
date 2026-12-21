@@ -157,8 +157,10 @@ def _glossary_adherence(
     measurement, not a gate: a faithful row may pronominalise a
     repeated mention or use a synonym, so adherence is a lower
     bound and a term that recurs yet is never rendered as listed is
-    the strong inconsistency signal. Counts only -- no paper text
-    leaves the task process.
+    the strong inconsistency signal. This measurement is counts
+    only; the entries themselves are recorded separately in task
+    metrics (``glossary_entries``) so the table a run actually used
+    stays auditable.
     """
     if not glossary:
         return None

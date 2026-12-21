@@ -257,6 +257,9 @@ def test_upload_and_paper_catalog_requests_run_through_real_pdf_worker(tmp_path)
                 assert task["metrics"]["tracked_pages"] == task["metrics"]["expected_pages"] == 1
                 assert task["metrics"]["glossary_status"] == "complete"
                 assert task["metrics"]["glossary_terms"] >= 1
+                entries = task["metrics"]["glossary_entries"]
+                assert len(entries) == task["metrics"]["glossary_terms"]
+                assert all(set(entry) == {"src", "tgt"} for entry in entries)
                 adherence = task["metrics"]["glossary_adherence"]
                 assert adherence is not None
                 assert adherence["terms_evaluated"] >= 1

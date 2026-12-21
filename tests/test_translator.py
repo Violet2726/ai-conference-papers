@@ -2505,6 +2505,13 @@ def test_term_chunks_cost_no_model_request_and_build_one_glossary(monkeypatch):
         # Only evidenced, non-conflicting terms survive, and only terms
         # occurring in the request source are injected.
         assert translator.glossary_terms == 2
+        # The exact entries are exposed for task metrics, so the
+        # table a run used can be audited afterwards instead of
+        # inferred from adherence counts.
+        assert translator.glossary_entries == [
+            {"src": "Bayesian neural networks", "tgt": "贝叶斯神经网络"},
+            {"src": "AdamW", "tgt": "AdamW 优化器"},
+        ]
         assert "Bayesian neural networks \u2192 贝叶斯神经网络" in instruction
         assert "AdamW \u2192 AdamW 优化器" in instruction
         assert "图像分类" not in instruction
@@ -2577,6 +2584,7 @@ def test_glossary_failure_is_reported_not_fatal(monkeypatch):
         assert translator._glossary_instruction("Bayesian neural networks.") == ""
         assert translator.glossary_status == "incomplete"
         assert translator.glossary_terms == 0
+        assert translator.glossary_entries == []
     finally:
         translator.client.close()
 
