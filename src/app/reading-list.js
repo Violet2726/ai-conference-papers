@@ -106,11 +106,12 @@ function applyPendingReadingListChanges() {
 async function updateReadingList(change) {
   const update = async () => {
     if (!store.isTemporary(keys.list)) {
-      store.forget(keys.list);
-      const raw = store.get(keys.list);
-      if (raw !== readingListRaw) {
+      // An unchanged list still needs its cached unreadable entries on write.
+      const { available, value } = store.readPersisted(keys.list);
+      if (available && value !== readingListRaw) {
+        store.forget(keys.list);
         readingList = currentStoredReadingList();
-        readingListRaw = raw;
+        readingListRaw = store.get(keys.list);
       }
     }
     change();
