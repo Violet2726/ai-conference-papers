@@ -124,7 +124,8 @@ def workbench(browser, url, supports_clipboard):
     page.keyboard.press("ArrowRight")
     expect(page.locator("#paper-title")).not_to_have_text(initial_title)
     page.keyboard.press("Escape")
-    expect(title).to_be_focused()
+    # Closing the reader returns focus to the last paper visited with ArrowRight.
+    expect(rows.nth(2).locator("[data-detail]")).to_be_focused()
 
     for index in range(5):
         rows.nth(index).locator("[data-compare]").click()
