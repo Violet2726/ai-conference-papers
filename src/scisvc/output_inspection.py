@@ -49,6 +49,7 @@ from scisvc.content_classification import (
 )
 from scisvc.errors import ServiceError
 from scisvc.paragraph_validation import validate_paragraph
+from scisvc.protection import literal_quoted_values
 from scisvc.text_shape import (
     FUNCTION_WORDS,
     MARKER_PATTERN,
@@ -612,7 +613,9 @@ def inspect_translation_tracking(
     # source; re-checking it here in the wrong serialization only
     # manufactures failures. Numbers, identifiers, and Han volume
     # -- the content the deferral exists to judge -- are untouched.
-    unit_texts: dict[tuple[int, str, int], list[tuple[str, str]]] = {}
+    unit_texts: dict[
+        tuple[int, str, int], list[tuple[str, str, str, list[str]]]
+    ] = {}
     for translation_index, translation in enumerate(translations):
         for section in ("cross_page", "cross_column", "page"):
             groups = translation.get(section, [])
@@ -631,19 +634,21 @@ def inspect_translation_tracking(
                     if not isinstance(unit_source, str):
                         unit_source = paragraph.get("pdf_unicode") or ""
                     unit_output = paragraph.get("output")
+                    restored_unit_source = _restored_validation_source(
+                        unit_source, document_vocabulary
+                    )
                     unit_texts.setdefault((translation_index, section, unit_id), []).append(
                         (
-                            _UNIT_APPARATUS.sub(
-                                " ",
-                                _restored_validation_source(
-                                    unit_source, document_vocabulary
-                                ),
-                            ),
+                            _UNIT_APPARATUS.sub(" ", restored_unit_source),
                             _UNIT_APPARATUS.sub(" ", unit_source),
                             _UNIT_APPARATUS.sub(
                                 " ",
                                 unit_output if isinstance(unit_output, str) else "",
                             ),
+                            # Judged before the apparatus strip above
+                            # deletes the slot/style evidence, exactly
+                            # as the row gate below judges its row.
+                            literal_quoted_values(restored_unit_source),
                         )
                     )
     unit_integrity_cache: dict[tuple[int, str, int], bool] = {}
@@ -685,6 +690,9 @@ def inspect_translation_tracking(
                         "\n".join(part[2] for part in parts),
                         layout_label=layout_label,
                         required=True,
+                        literal_values=[
+                            value for part in parts for value in part[3]
+                        ],
                     )
                     preserved = True
                 except ServiceError:
@@ -814,12 +822,23 @@ def inspect_translation_tracking(
                     unrestored_validation_source = re.sub(
                         r"\{[vf]\d+\}", " ", validation_source
                     )
+                    restored_validation_source = _restored_validation_source(
+                        validation_source, document_vocabulary
+                    )
+                    # The quoted-literal judgement is made here, on
+                    # the unstripped serialization protection read:
+                    # the placeholder strip below deletes the slot
+                    # morphology ("{v1}label{v2}") that is a plain
+                    # row's only literal evidence, and re-deriving
+                    # it from the stripped source counted CLIP p7's
+                    # retained prompt template as untranslated
+                    # prose. The styled cross-page row survived on
+                    # its typeset signal; the plain row had none.
+                    literal_values = literal_quoted_values(
+                        restored_validation_source
+                    )
                     validation_source = re.sub(
-                        r"\{[vf]\d+\}",
-                        " ",
-                        _restored_validation_source(
-                            validation_source, document_vocabulary
-                        ),
+                        r"\{[vf]\d+\}", " ", restored_validation_source
                     )
                     validation_output = re.sub(r"\{[vf]\d+\}", " ", validation_output)
                     # Unchanged is judged within one serialization:
@@ -968,6 +987,7 @@ def inspect_translation_tracking(
                                 required=needs_translation,
                                 minimum_han_source=minimum_han_source,
                                 integrity_only=not needs_translation,
+                                literal_values=literal_values,
                             )
                         except ServiceError as error:
                             numeric_mismatch = (

@@ -15,7 +15,7 @@ from scisvc.errors import ServiceError
 from scisvc.glossary import _glossary_adherence, _supported_glossary_terms
 from scisvc.output_inspection import _restore_babeldoc_placeholders, _unchanged_english_run
 from scisvc.paragraph_validation import _paper_title_echoed, validate_paragraph
-from scisvc.protection import protect, restore
+from scisvc.protection import literal_quoted_values, protect, restore
 from scisvc.providers import CompletionUsage, _translate_title_abstract_with_gateway
 from scisvc.translation_quality import (
     DISTRIBUTIONAL_TERM_GUIDANCE,
@@ -287,6 +287,73 @@ def test_typeset_literal_restored_in_model_quotes_validates():
     )
     assert _untranslated_english_fragments(source, translated) == []
     validate_paragraph(source, translated, required=True)
+
+
+def test_plain_literal_template_survives_coverage_gate_serialization():
+    # CLIP p7 plain row (gen-1135): the template's only literal
+    # evidence is its slot morphology, "{v1}label{v2}", in an
+    # unstyled row. Batch validation reads that serialization and
+    # passes; the coverage gate strips engine placeholders from both
+    # sides before validating, deleting the slot, so the judgement
+    # must be carried from the unstripped source and the mask must
+    # tolerate the absent apparatus. The styled cross-page row
+    # survived the gate on its typeset signal; this row has none.
+    source = (
+        "Another issue we encountered is that it is relatively rare in our "
+        "pre-training dataset for the text paired with the image to be just "
+        "a single word. Usually the text is a full sentence describing the "
+        "image in some way. To help bridge this distribution gap, we found "
+        "that using the prompt template “A photo of a {v1}label{v2}.” to be "
+        "a good default that"
+    )
+    translated = (
+        "我们遇到的另一个问题是，在我们的预训练数据集中，与图像配对的文本"
+        "仅为一个词的情况相对少见。通常，文本是以某种方式描述图像的完整"
+        "句子。为了弥合这种分布差异，我们发现，使用提示模板"
+        "“A photo of a {v1} label {v2}.”是一个不错的默认选择，它"
+    )
+    assert _untranslated_english_fragments(source, translated) == []
+    validate_paragraph(source, translated, required=True)
+
+    def stripped(text):
+        return re.sub(r"\{[vf]\d+\}", " ", text)
+
+    literal_values = literal_quoted_values(source)
+    assert literal_values == ["A photo of a {v1}label{v2}."]
+    assert (
+        _untranslated_english_fragments(
+            stripped(source), stripped(translated), literal_values
+        )
+        == []
+    )
+    validate_paragraph(
+        stripped(source),
+        stripped(translated),
+        required=True,
+        literal_values=literal_values,
+    )
+    # The flattened serialization spells the slot with real braces,
+    # spaced by restoration; the same judgement masks it too.
+    flattened = translated.replace("{v1} label {v2}", "{ label }")
+    assert (
+        _untranslated_english_fragments(stripped(source), flattened, literal_values)
+        == []
+    )
+
+    # One occurrence per literal value, in gate serialization too:
+    # ordinary prose left in English beside the template, and a
+    # second copy of the template wording, are still rejected.
+    leaked = stripped(translated).replace(
+        "通常，文本是以某种方式描述图像的完整句子。",
+        "Usually the text is a full sentence describing the image.",
+    )
+    assert _untranslated_english_fragments(stripped(source), leaked, literal_values)
+    with pytest.raises(ServiceError):
+        validate_paragraph(
+            stripped(source), leaked, required=True, literal_values=literal_values
+        )
+    doubled = stripped(translated) + " A photo of a label."
+    assert _untranslated_english_fragments(stripped(source), doubled, literal_values)
 
 
 def test_part_whole_relation_must_not_invert():

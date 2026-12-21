@@ -82,6 +82,77 @@ def test_tracking_uses_formula_placeholders_before_flat_numeric_check(tmp_path):
     assert flags == []
 
 
+def test_tracking_gate_exempts_plain_row_literal_template(tmp_path):
+    # CLIP p7 plain row (gen-1135): a faithful translation retaining
+    # the quoted prompt template failed the coverage gate with
+    # untranslated fragment "a photo of a label", because the gate
+    # strips the {v1}/{v2} slot apparatus before validating and the
+    # unstyled row has no typeset signal to re-derive literal-ness
+    # from. The judgement is made on the unstripped row instead.
+    source = (
+        "Another issue we encountered is that it is relatively rare in our "
+        "pre-training dataset for the text paired with the image to be just "
+        "a single word. Usually the text is a full sentence describing the "
+        "image in some way. To help bridge this distribution gap, we found "
+        "that using the prompt template “A photo of a {v1}label{v2}.” to be "
+        "a good default that"
+    )
+    translated = (
+        "我们遇到的另一个问题是，在我们的预训练数据集中，与图像配对的文本"
+        "仅为一个词的情况相对少见。通常，文本是以某种方式描述图像的完整"
+        "句子。为了弥合这种分布差异，我们发现，使用提示模板"
+        "“A photo of a {v1} label {v2}.”是一个不错的默认选择，它"
+    )
+    leaked = translated.replace(
+        "通常，文本是以某种方式描述图像的完整句子。",
+        "Usually the text is a full sentence describing the image.",
+    )
+    for name, output, expect_error in (
+        ("faithful", translated, None),
+        ("leaked", leaked, "TRANSLATION_COVERAGE_FAILED"),
+    ):
+        work_dir = tmp_path / name
+        work_dir.mkdir()
+        record = {
+            "cross_page": [],
+            "cross_column": [],
+            "page": [
+                {
+                    "paragraph": [
+                        {
+                            "pdf_unicode": source.replace("{v1}label{v2}", "{label}"),
+                            "input": source,
+                            "output": output,
+                            "placeholders": [
+                                {
+                                    "type": "formula",
+                                    "placeholder": "{v1}",
+                                    "formula_chars": "{",
+                                },
+                                {
+                                    "type": "formula",
+                                    "placeholder": "{v2}",
+                                    "formula_chars": "}",
+                                },
+                            ],
+                            "multi_paragraph_id": 68,
+                            "multi_paragraph_index": 0,
+                            "llm_translate_trackers": [],
+                        }
+                    ]
+                }
+            ],
+        }
+        (work_dir / "translate_tracking.json").write_text(
+            json.dumps(record), encoding="utf-8"
+        )
+        metrics, flags, error = inspect_translation_tracking(
+            work_dir, required=True, expected_pages=1
+        )
+        assert error == expect_error, metrics
+        assert flags == ([] if expect_error is None else ["translation_coverage_failed"])
+
+
 def test_short_formula_bearing_algorithm_action_is_detected():
     source = (
         "1: Input: Mini-batches {Bi}m\n"

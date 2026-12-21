@@ -186,7 +186,14 @@ def validate_paragraph(
     required: bool = False,
     minimum_han_source: str | None = None,
     integrity_only: bool = False,
+    literal_values: list[str] | None = None,
 ) -> None:
+    # ``literal_values`` carries the quoted-literal judgement made on
+    # a serialization that still shows its evidence (template slots,
+    # style runs) when ``source`` itself has had that apparatus
+    # stripped, as the coverage gate strips engine placeholders.
+    # None derives the judgement from ``source`` directly, which is
+    # the form every execution path validates in.
     translated = translated.strip()
     if not translated:
         raise ServiceError("MODEL_OUTPUT_INCOMPLETE", "The model returned an empty paragraph.", 422)
@@ -269,7 +276,7 @@ def validate_paragraph(
                 details={"language_mismatch": True},
             )
         residual_english = _untranslated_english_fragments(
-            source_annotation, translated_annotation
+            source_annotation, translated_annotation, literal_values
         )
     else:
         # A name-only capital heading ("7.1 ADAMAX") has no Han
@@ -294,7 +301,9 @@ def validate_paragraph(
                 422,
                 details={"language_mismatch": True},
             )
-        residual_english = _untranslated_english_fragments(source, translated)
+        residual_english = _untranslated_english_fragments(
+            source, translated, literal_values
+        )
     if layout_label == KEYWORD_LIST_LABEL:
         untranslated_keywords = _untranslated_keyword_terms(source, translated)
         if untranslated_keywords:

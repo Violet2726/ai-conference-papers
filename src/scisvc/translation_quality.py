@@ -195,7 +195,9 @@ def _without_valid_parenthetical_glosses(source: str, translated: str) -> str:
     return "".join(pieces)
 
 
-def _without_literal_quoted_values(source: str, translated: str) -> str:
+def _without_literal_quoted_values(
+    source: str, translated: str, literal_values: list[str] | None = None
+) -> str:
     """Mask the source's quoted literal strings in the translation.
 
     Protection hid each literal behind a marker and restoration
@@ -210,8 +212,30 @@ def _without_literal_quoted_values(source: str, translated: str) -> str:
     value in the source is masked, in its restored form or with
     spacing/tag boundaries varied; any further identical English is
     still residue evidence.
+
+    The judgement itself must be read from a serialization that
+    still carries its evidence. The coverage gate strips engine
+    placeholders from both sides before validating (they are
+    renumbered per row, so identifier validation cannot read them),
+    which deletes the very slot morphology -- "{v1}label{v2}" --
+    that marks a plain row's template literal; re-deriving from the
+    stripped source then counts the retained template as untranslated
+    prose (CLIP p7, after the same template passed batch validation
+    and the styled cross-page row passed the gate on its typeset
+    signal). Callers that strip apparatus therefore pass the values
+    judged on the unstripped source, and the mask tolerates the slot
+    apparatus -- engine placeholders, or the brace glyphs they hide
+    in the flattened serialization -- being absent from the surface
+    being masked. Every validation path (batch, plain, continuation,
+    repair, coverage gate) thus shares this one judgement and mask.
     """
-    for value in literal_quoted_values(source):
+    if literal_values is None:
+        literal_values = literal_quoted_values(source)
+    for value in literal_values:
+        # Callers judge on the raw source while the surfaces masked
+        # here are diacritic-folded; fold the value the same way the
+        # derived path (judged on the folded source) already is.
+        value = fold_diacritics(value)
         if value in translated:
             translated = translated.replace(value, " ", 1)
             continue
@@ -220,7 +244,16 @@ def _without_literal_quoted_values(source: str, translated: str) -> str:
         if not tokens:
             continue
         pattern = re.compile(
-            r"(?:\s|<[^>]*>)*".join(re.escape(token) for token in tokens),
+            r"(?:\s|<[^>]*>)*".join(
+                # Slot apparatus in any serialization: an engine
+                # placeholder, the brace glyph it hides, or neither
+                # where the gate stripped it.
+                r"(?:\{[vf]\d+\}|[{}])?"
+                if token in "{}"
+                or re.fullmatch(r"\{[vf]\d+\}", token, re.IGNORECASE)
+                else re.escape(token)
+                for token in tokens
+            ),
             re.IGNORECASE,
         )
         translated = pattern.sub(" ", translated, count=1)
@@ -260,14 +293,16 @@ def _maximal_source_phrase_leaves(phrases: set[str]) -> set[str]:
     return {phrase for phrase, words in words_by_phrase.items() if words not in contained}
 
 
-def _untranslated_english_fragments(source: str, translated: str) -> list[str]:
+def _untranslated_english_fragments(
+    source: str, translated: str, literal_values: list[str] | None = None
+) -> list[str]:
     # Both surfaces fold diacritics before any word extraction: a
     # retained name whose accented glyph extraction detached
     # ("K \u0308arkk \u0308ainen") is one title-case word, not the
     # lowercase prose fragments its pieces resemble.
     source = fold_diacritics(source)
     translated = fold_diacritics(translated)
-    translated = _without_literal_quoted_values(source, translated)
+    translated = _without_literal_quoted_values(source, translated, literal_values)
     translated = _without_valid_parenthetical_glosses(source, translated)
 
     def titlecase_text(text: str) -> str:
