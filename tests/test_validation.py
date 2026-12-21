@@ -369,6 +369,81 @@ def test_part_whole_relation_must_not_invert():
         _validate_preserved_numbers(source, faithful)
 
 
+def test_numeric_attachment_must_not_move_to_another_value():
+    # Real CLIP row: every numeric token survives, but the kilo on
+    # 8k moved onto the bare 100 and the roles swap.
+    source = (
+        "The model had 59.2% top-1 accuracy out of 100 possible classes "
+        "for 'in the wild' 8k celebrity images, dropping to 43.3% at 1k names."
+    )
+    with pytest.raises(ServiceError) as error:
+        _validate_preserved_numbers(
+            source,
+            "对于真实环境中的 59.2% top-1 个可能类别，该模型在 100 k 名人图像上的"
+            "准确率为 8，扩大到 1k 姓名时降至 43.3%。",
+        )
+    assert error.value.code == "PROTECTED_CONTENT_MISMATCH"
+    assert error.value.details == {
+        "missing_numeric_attachments": {"100:bare": 1, "8:kilo": 1},
+        "unexpected_numeric_attachments": {"100:kilo": 1, "8:bare": 1},
+    }
+    # A magnitude rendered at the wrong Chinese scale is the same
+    # defect class: 12.8 billion is not 12.8 亿.
+    with pytest.raises(ServiceError):
+        _validate_preserved_numbers(
+            "Traversing the 12.8 billion images seen over 32 epochs.",
+            "遍历 32 个轮次中看到的 12.8 亿张图像。",
+        )
+    # A multiplier swapped onto a bare count inverts the claim.
+    with pytest.raises(ServiceError):
+        _validate_preserved_numbers(
+            "A 44x increase in compute across 36 datasets.",
+            "在 44 个数据集上计算量增加 36 倍。",
+        )
+
+
+def test_numeric_attachment_localizations_are_faithful():
+    faithful = (
+        # 千/百分之 shapes keep the same binding as k and %.
+        (
+            "59.2% top-1 accuracy out of 100 classes for 8k celebrity images.",
+            "在 8千张名人图像的 100 个类别中，top-1 准确率为百分之59.2。",
+        ),
+        # Letter, word, and Chinese magnitude forms are one class.
+        (
+            "Trained on 400M pairs, 12.8 billion images, and 840B tokens.",
+            "在 400 百万对、12.8 十亿张图像和 840 十亿个词元上训练。",
+        ),
+        # Extraction glues the magnitude word to its noun.
+        (
+            "Captions from 100 millioninstructional videos, by 10 points.",
+            "来自 100 百万个教学视频的字幕，提升了 10 个百分点。",
+        ),
+        # "by a factor of" and "times" render as 倍； "times" as 次.
+        (
+            "The dataset shrunk by a factor of 6 to 15 million photos.",
+            "数据集规模缩小了 6 倍，仅剩 15 百万张照片。",
+        ),
+        (
+            "Words occurring at least 100 times; 4 times more compute.",
+            "至少出现 100 次的词；计算量多 4 倍。",
+        ),
+        # A coefficient is not a multiplier, and 次 is the measure
+        # word for a bare count.
+        (
+            "EMA with a decay factor of 0.9999, 1,000 iterations, 39 evaluations.",
+            "EMA 衰减因子为 0.9999，进行 1,000 次迭代，覆盖 39 次评估。",
+        ),
+        # 千米/千克 are units and the ordinal -th localizes away.
+        (
+            "A distance of 5 km and 3 kg at the 95th percentile.",
+            "距离 5 千米、质量 3 千克，位于第 95 百分位。",
+        ),
+    )
+    for source, translated in faithful:
+        _validate_preserved_numbers(source, translated)
+
+
 def test_author_year_citations_are_protected_as_complete_spans():
     source = "Prior work (Smith et al., 2024) and (Hinton & Van Camp, 1993) supports this claim."
     protected, markers = protect(source, "a1b2c3")
