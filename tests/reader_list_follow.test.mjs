@@ -66,5 +66,23 @@ check("follow owed only when filters or page size changed",
 check("reader sequence uses the search's frozen noted set, like read ids",
   /corpusFilters\(readerSearch\?\.filters \|\| queryState\(\), readerSearch\?\.readIds, readerSearch\?\.notedIds\)/.test(paperView));
 
+// The list/comparison sequences re-anchor the same way: removing the
+// paper being read from the list beside (or inside) the pane used to
+// leave the header claiming 第 1 / 2 篇 with prev/next stepping through
+// the old set. Membership changes arrive via syncPaperActions, list
+// filter changes via the reading-list event; the sequence key makes
+// the duplicate signals and no-op renders free.
+check("list/comparison sequence changes notify the reader anchor",
+  /paperViews\?\.\onSequenceChanged\?\.\(\);/.test(app) &&
+  /document\.addEventListener\("acp:reading-list-changed", \(\) => paperViews\?\.\onSequenceChanged\?\.\(\)\);/.test(app));
+check("sequence re-anchor is keyed by the sequence itself",
+  /function readerSequenceIds\(\) \{/.test(paperView) &&
+  /readerSequenceKey = adjacent \? readerFrom \+ ":" \+ adjacent\.join\(","\) : null;/.test(paperView) &&
+  /if \(readerFrom \+ ":" \+ adjacent\.join\(","\) === readerSequenceKey\) return;/.test(paperView));
+check("sequence re-anchor only for list/comparison readers",
+  /function onSequenceChanged\(\) \{\s*\n\s*if \(readerId === null \|\| !\$\("#modal"\)\.open\) return;\s*\n\s*const adjacent = readerSequenceIds\(\);\s*\n\s*if \(!adjacent\) return;/.test(paperView));
+check("close resets the sequence anchor",
+  /readerNeighbors = \{\};\s*\n\s*readerSequenceKey = null;/.test(paperView));
+
 assert.equal(failed, 0, `${failed} check(s) failed`);
 console.log("reader_list_follow: all checks passed");

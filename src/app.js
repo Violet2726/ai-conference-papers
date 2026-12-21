@@ -344,7 +344,13 @@ window.addEventListener("popstate", () => {
 function syncPaperActions() {
   for (const button of $$("[data-list]")) paintToggle(button, library.has(button.dataset.list), "list");
   for (const button of $$("[data-compare]")) paintToggle(button, comparison.has(button.dataset.compare), "compare");
+  // Membership changes move the sequence a list/comparison reader is
+  // stepping through; the reader re-anchors (search does the same via
+  // onSearchApplied). List filter changes render without a membership
+  // change, so they arrive through the reading-list event instead.
+  paperViews?.onSequenceChanged?.();
 }
+document.addEventListener("acp:reading-list-changed", () => paperViews?.onSequenceChanged?.());
 function paintToggle(button, pressed, type) {
   const current = String(pressed);
   if (button.getAttribute("aria-pressed") === current) return;

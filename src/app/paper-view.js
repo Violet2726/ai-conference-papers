@@ -326,6 +326,9 @@ function paperCard(paper, q) {
 }
 
 let readerId = null, readerPeek = false, readerFrom = "search", readerSeed = null, readerVersion = 0, readerNeighbors = {}, readerSearch = null;
+// The list/comparison sequence the open reader last anchored to, so a
+// change under it re-anchors once and unrelated renders stay free.
+let readerSequenceKey = null;
 // Which paper the result stream has already followed to its page, and
 // whether a result-set change under the open reader owes it a follow.
 let readerFollowedId = null, readerFollowPending = false;
@@ -641,6 +644,7 @@ $("#modal").addEventListener("close", () => {
   readerFollowedId = null;
   readerFollowPending = false;
   readerNeighbors = {};
+  readerSequenceKey = null;
   syncDocumentTitle();
   if (readerCloseForNavigation) {
     readerCloseForNavigation = false;
@@ -745,14 +749,18 @@ $("#modal").addEventListener("close", () => {
     history.replaceState(null, "", searchUrl);
   }
 });
+function readerSequenceIds() {
+  return readerFrom === "list" ? getLibrary().visiblePapers().map((paper) => paper.id)
+    : readerFrom === "comparison" ? comparison.ids() : null;
+}
 async function refreshReader() {
   if (readerId === null || !$("#modal").open) return;
   const version = ++readerVersion;
   const id = readerId;
   let result;
   try {
-    const adjacent = readerFrom === "list" ? getLibrary().visiblePapers().map((paper) => paper.id)
-      : readerFrom === "comparison" ? comparison.ids() : null;
+    const adjacent = readerSequenceIds();
+    readerSequenceKey = adjacent ? readerFrom + ":" + adjacent.join(",") : null;
     result = await corpus("detail", { id, filters: corpusFilters(readerSearch?.filters || queryState(), readerSearch?.readIds, readerSearch?.notedIds), keys: readerSearch?.keys || searchKeys(), adjacent, savedPaper: readerSeed || readerUiState.get(id)?.seed || getLibrary().get(id) });
   } catch (error) {
     if (version !== readerVersion) return;
@@ -832,6 +840,19 @@ function onSearchApplied(search) {
   readerFollowPending = JSON.stringify([search.filters, search.per]) !==
     JSON.stringify([readerSearch?.filters, readerSearch?.per]);
   readerSearch = search;
+  refreshReader();
+}
+// The same re-anchor for the other two sequences: removing the paper
+// being read from the list/comparison, filtering the list beside the
+// pane, or a cross-tab change moves the sequence under the reader;
+// without this the header kept claiming a position in a set the paper
+// had left. Keyed by the sequence itself, so duplicate change signals
+// and no-op renders cost no refresh.
+function onSequenceChanged() {
+  if (readerId === null || !$("#modal").open) return;
+  const adjacent = readerSequenceIds();
+  if (!adjacent) return;
+  if (readerFrom + ":" + adjacent.join(",") === readerSequenceKey) return;
   refreshReader();
 }
 function readerRecoveryText() {
@@ -1391,6 +1412,7 @@ $("#modal-next").onclick = () => { if (readerNeighbors.next) openReader(readerNe
     shardForId,
     syncFromHash: syncReaderFromHash,
     onSearchApplied,
+    onSequenceChanged,
     open: openReader,
     readerState: () => ({ id: readerId, peek: readerPeek, open: $("#modal").open }),
     refresh: refreshReader,
