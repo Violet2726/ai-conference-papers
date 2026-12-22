@@ -13,11 +13,6 @@ from scisvc.text_shape import MARKER_PATTERN
 from scisvc.translation.pieces import _SENTENCE_ABBREVIATIONS
 
 
-def _title_fragment_cache_key(text: str) -> str:
-    value = re.sub(r"(?<=\w)-\s*\n\s*(?=\w)", "", text)
-    return re.sub(r"\s+", " ", value).strip()
-
-
 def _split_title_translation(
     translated: str,
     ids: list[int],

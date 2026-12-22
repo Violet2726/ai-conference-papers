@@ -33,7 +33,6 @@ from scisvc.translation.continuations import (
     _split_continuation_translation,
     _split_title_translation,
     _strip_foreign_style_tags,
-    _title_fragment_cache_key,
 )
 from scisvc.translation.prompts import (
     _json_value,
@@ -131,7 +130,7 @@ def translate_title(
         restored_source = session._restore_input_spaces(source)
         _validate_preserved_numbers(restored_source, translated)
         _validate_rich_tags(restored_source, translated)
-        session._title_fragment_cache[_title_fragment_cache_key(source)] = translated
+        session.translations.remember_title(source, translated)
     return title_parts
 
 

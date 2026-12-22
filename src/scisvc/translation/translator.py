@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import threading
 
 from babeldoc.translator.translator import BaseTranslator, OpenAITranslator
 from babeldoc.utils.atomic_integer import AtomicInteger
@@ -24,7 +23,6 @@ from scisvc.classification.rows import (
     layout_label,
     paragraph_input,
     preserve_document_label,
-    terminal_formula_prose_source,
 )
 from scisvc.classification.surface import (
     KEYWORD_LIST_LABEL,
@@ -42,7 +40,6 @@ from scisvc.translation.batch import translate_batch
 from scisvc.translation.contents import _translated_fixed_label
 from scisvc.translation.continuations import (
     _is_continuation_slice,
-    _title_fragment_cache_key,
 )
 from scisvc.translation.paragraphs import validate_candidate
 from scisvc.translation.prompts import (
@@ -54,6 +51,7 @@ from scisvc.translation.prompts import (
     _system_with_paper_boundary,
 )
 from scisvc.translation.recovery import restore_model_text
+from scisvc.translation.reuse import DocumentTranslations
 from scisvc.translation.source import _restore_source_surface, _retained_source_text
 from scisvc.translation.terminology import DocumentGlossary
 
@@ -71,91 +69,24 @@ class BoundedOpenAITranslator(OpenAITranslator):
         self.completion_token_count = AtomicInteger()
         self.cache_hit_prompt_token_count = AtomicInteger()
         self.gateway = gateway
-        self._title_fragment_cache: dict[str, str] = {}
-        # Validated row translations keyed by source text, each with
-        # the layout label it was validated under. A 16-page paper
-        # repeats table cells and short rows dozens of times (72 of
-        # 413 BERT rows), and when one row of a batch fails
-        # validation BabelDOC retries every row of that batch
-        # through the ordinary callback -- without this cache the
-        # already-validated rows are paid for again (27 fallback
-        # requests in the BERT full-paper runs). The layout label is
-        # detector output, not content identity: the same running
-        # header arrives as "abandon" on one page and "table_caption"
-        # on another, and keying by label paid for its translation
-        # twice. A hit under a different label is therefore
-        # revalidated under that label before reuse, so a cache hit
-        # changes cost, never the gate.
-        self._row_translation_cache: dict[str, tuple[str, str]] = {}
-        self._row_cache_lock = threading.Lock()
-        # Layout labels of batch rows, keyed by exact row text. When a
-        # batch fails, BabelDOC retries its rows through the ordinary
-        # callback, which carries no layout label; without the label a
-        # one-word title ("Contents") reads as a retainable short
-        # fragment and is silently returned untranslated, while the
-        # coverage gate -- which does see the label -- then fails the
-        # task. Remembering the label keeps classification identical
-        # across the batch and fallback paths.
+        self.translations = DocumentTranslations(self._restore_input_spaces)
+        # The engine retries rejected batches through callbacks that have
+        # no metadata. Retain the label and page context only for this job.
         self._batch_row_labels: dict[str, str] = {}
-        # Source page of batch rows, keyed by exact row text like
-        # the labels above. Engine rows carry no page identity;
-        # the batch's page is identified from its whole-line rows
-        # against the seeded inventory (see
-        # FigureTextProvenance.identify_pages) so figure proof can
-        # be page-scoped, and remembered here for the single-row
-        # fallback retry, which sees neither batch nor page. An
-        # unidentified batch records nothing and proof falls back
-        # to document scope.
         self._batch_row_pages: dict[str, frozenset[int]] = {}
         self._batch_row_preceding_context: dict[tuple[str, str], str] = {}
         self.fatal_provider_error: ServiceError | None = None
         self.document_labels: set[str] = set()
         self.keyword_rows: set[str] = set()
-        # Normalized source-document text, set by the worker before
-        # translation: evidence for punctuation a {vN} placeholder
-        # absorbed from the source (see _placeholder_absorbed_comma).
-        self.document_text: str = ""
-        # Document vocabulary, seeded by the worker like document_text:
-        # evidence for restoring spaces the paragraph builder dropped
-        # between visual lines before the model reads the row.
+        self.document_text = ""
         self.document_vocabulary = DocumentVocabulary()
-        # Set by the worker when the requested page selection lies
-        # entirely inside the bibliography (heading on an earlier,
-        # unselected page): every non-heading row of the task is a
-        # reference row by document structure, so routing retains
-        # it instead of sending reference fragments to the model as
-        # required prose, where validation failure and repair
-        # exhaustion can fail a task whose correct output is the
-        # retained reference list.
         self.bibliography_only_selection = False
-        # Source rows retained in the source language by policy
-        # (bibliography, code, non-prose, evidence-backed optional
-        # rows). The worker's final-PDF unchanged-English check exempts
-        # word windows from exactly these rows; without that, a
-        # correctly retained reference list fails the final check even
-        # though every paragraph gate accepted it.
-        # Exact, unambiguous source-line keys from the complete PDF.
-        # Set before page translation begins; callbacks read this
-        # immutable per-job snapshot instead of a concurrent heading flag.
         self.document_bibliography_rows = BibliographyProvenance(frozenset(), "", ())
-        # Figure-interior attribution, seeded by the worker with the
-        # document line inventory and filled by the layout model as
-        # it detects figure boxes. Rows it proves are retained in
-        # the source language whole (see FigureTextProvenance);
-        # captions carry the figure's meaning and translate.
         self.figure_rows = FigureTextProvenance()
-        # Fallback fragments retained as reference content by batch
-        # adjacency (see do_llm_translate). BabelDOC retries
-        # unchanged batch rows through the single-row callback,
-        # which sees no neighbours; remembering the exact fragment
-        # keeps the retry from sending it to the model alone.
-        # Keyed by (text, label): a generic slice retained in a
-        # reference batch ("Query" as a fallback fragment) must not
-        # retain the same text where it is a body heading.
+        # Fallback callbacks carry no neighbours. Bind reference evidence
+        # to its layout label so an unrelated body heading cannot inherit it.
         self._retained_reference_fragments: set[tuple[str, str]] = set()
-        # Structural repair diagnostics (sizes, counts, error codes only --
-        # never paper text) so a coverage failure remains diagnosable after
-        # the task workspace is cleaned up.
+        # These bounded diagnostics stay inside the worker.
         self.repair_diagnostics: list[dict[str, object]] = []
         # Why first-pass batch candidates failed validation, aggregated
         # by error code: repair-request share is only attributable if
@@ -163,60 +94,8 @@ class BoundedOpenAITranslator(OpenAITranslator):
         self.batch_validation_failures: dict[str, int] = {}
         self.terminology = DocumentGlossary(self)
 
-    def _cached_row_translation(self, source: str, label: str) -> str | None:
-        with self._row_cache_lock:
-            entry = self._row_translation_cache.get(source)
-        if entry is None:
-            return None
-        stored_label, translated = entry
-        if stored_label == label:
-            return translated
-        # Cross-label reuse must pass the gate the new label imposes:
-        # an optional row the model retained in English must not
-        # satisfy the same text arriving where translation is
-        # required, and keyword/title rows carry stricter checks.
-        try:
-            # The cached translation was validated against the
-            # restored serialization; re-judging it against the raw
-            # row would reject exactly the glued-identifier rows
-            # restoration repaired.
-            restored = self._restore_input_spaces(source)
-            validate_paragraph(
-                restored,
-                translated,
-                layout_label=label,
-                minimum_han_source=terminal_formula_prose_source(restored),
-            )
-        except ServiceError:
-            return None
-        return translated
-
-    def _cached_title_translation(self, source: str) -> str | None:
-        key = _title_fragment_cache_key(source)
-        translated = self._title_fragment_cache.get(key)
-        return translated
-
     def _is_keyword_row(self, source: str) -> bool:
         return keyword_row_key(source) in self.keyword_rows
-
-    def _remember_row_translation(self, source: str, label: str, translated: str) -> None:
-        with self._row_cache_lock:
-            existing = self._row_translation_cache.get(source)
-            if existing is None and len(self._row_translation_cache) >= 20000:
-                return
-            if (
-                existing is not None
-                and existing[1] != rejoin_line_break_hyphens(source)
-                and translated == rejoin_line_break_hyphens(source)
-            ):
-                # A retained-source result under an optional label
-                # must not evict a real translation of the same text;
-                # alternating labels would otherwise re-pay for the
-                # translation on every cycle.
-                return
-            if existing == (label, translated):
-                return
-            self._row_translation_cache[source] = (label, translated)
 
     def _record_repair_diagnostic(self, entry: dict[str, object]) -> None:
         if len(self.repair_diagnostics) < 20:
@@ -434,6 +313,10 @@ class BoundedOpenAITranslator(OpenAITranslator):
     def do_translate(self, text, rate_limit_params=None):
         if text is None:
             return None
+        return self._single_row(text)
+
+    def _single_row(self, text: str, *, engine_prompt: tuple[str, str] | None = None) -> str:
+        """Apply the same ownership, reuse and validation policy to both callback forms."""
         label = self._batch_row_labels.get(text, "")
         if self._is_keyword_row(text):
             label = KEYWORD_LIST_LABEL
@@ -446,7 +329,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
             return _retained_source_text(text)
         if self._is_figure_row(text, label):
             return _retained_source_text(text)
-        title_translation = self._cached_title_translation(text)
+        title_translation = self.translations.title(text)
         if title_translation is not None:
             return title_translation
         if self._retained_by_bibliography_selection(label):
@@ -460,24 +343,35 @@ class BoundedOpenAITranslator(OpenAITranslator):
             # batch and retained on positive evidence must not cost a
             # redundant fallback request.
             return rejoin_line_break_hyphens(text)
-        cached = self._cached_row_translation(text, label)
+        cached = self.translations.lookup(text, label)
         if cached is not None:
             return cached
         if _has_inline_annotation(text):
             translated = self._translate_inline_annotation(text, label)
-            self._remember_row_translation(text, label, translated)
+            self.translations.remember(text, label, translated)
             return translated
         protected, markers = self._protect_engine_input(text)
         context_key = (text, label)
         preceding_context = self._batch_row_preceding_context.get(context_key)
-        messages = self.prompt(protected, preceding_context=preceding_context)
+        if engine_prompt:
+            system, prefix = engine_prompt
+            messages = [
+                {
+                    "role": "system",
+                    "content": _system_with_paper_boundary(system, markers=True)
+                    + self.terminology.instruction(text),
+                },
+                {"role": "user", "content": prefix + protected},
+            ]
+        else:
+            messages = self.prompt(protected, preceding_context=preceding_context)
         if label == KEYWORD_LIST_LABEL:
             messages[0]["content"] += _KEYWORD_LIST_GUIDANCE
         candidate = self._completion_with_empty_retry(messages)
         translated = validate_candidate(
             self, text, protected, candidate, markers, layout_label=label
         )
-        self._remember_row_translation(text, label, translated)
+        self.translations.remember(text, label, translated)
         self._batch_row_preceding_context.pop(context_key, None)
         return translated
 
@@ -552,41 +446,4 @@ class BoundedOpenAITranslator(OpenAITranslator):
         while newline_end < len(user_content) and user_content[newline_end] in "\r\n":
             newline_end += 1
         source = user_content[newline_end:].strip()
-        cached_title = self._cached_title_translation(source)
-        if cached_title is not None:
-            return cached_title
-        label = self._batch_row_labels.get(source, "")
-        if self._is_keyword_row(source):
-            label = KEYWORD_LIST_LABEL
-        if self._retained_by_bibliography_selection(label):
-            return _retained_source_text(source)
-        if self._is_document_bibliography_row(source, label):
-            return _retained_source_text(source)
-        if self._is_figure_row(source, label):
-            return _retained_source_text(source)
-        classification = classify_row(source, label)
-        if classification.preserve:
-            return _retained_source_text(source)
-        if classification.evidence and not classification.should_translate:
-            # Same redundant-retry guard as the single-paragraph path:
-            # retained bibliographic rows cost no fallback request.
-            return rejoin_line_break_hyphens(source)
-        cached = self._cached_row_translation(source, label)
-        if cached is not None:
-            return cached
-        protected_source, markers = self._protect_engine_input(source)
-        user_prompt = user_content[:newline_end] + protected_source
-        messages = [
-            {
-                "role": "system",
-                "content": _system_with_paper_boundary(system_prompt, markers=True)
-                + self.terminology.instruction(source),
-            },
-            {"role": "user", "content": user_prompt},
-        ]
-        response = self._completion_with_empty_retry(messages)
-        translated = validate_candidate(
-            self, source, protected_source, response, markers, layout_label=label
-        )
-        self._remember_row_translation(source, label, translated)
-        return translated
+        return self._single_row(source, engine_prompt=(system_prompt, user_content[:newline_end]))

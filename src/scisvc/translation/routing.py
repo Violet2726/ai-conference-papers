@@ -329,7 +329,7 @@ def plan_batch(session: BoundedOpenAITranslator, source_rows: list[dict]) -> Bat
         if classify_row(source, label).preserve:
             exact_preserved_rows.add(row_id)
             continue
-        cached = session._cached_row_translation(source, label)
+        cached = session.translations.lookup(source, label)
         if cached is not None:
             cached_translations[row_id] = cached
             continue

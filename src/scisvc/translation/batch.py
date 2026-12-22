@@ -131,8 +131,7 @@ def translate_batch(
         # is present -- a partial set cannot prove the
         # whole-title validation still holds.
         cached_parts = {
-            row_id: session._cached_title_translation(source_rows_by_id[row_id]["input"])
-            for row_id in ids
+            row_id: session.translations.title(source_rows_by_id[row_id]["input"]) for row_id in ids
         }
         if all(part is not None for part in cached_parts.values()):
             title_translations.update(cached_parts)
@@ -158,7 +157,7 @@ def translate_batch(
         for row in group:
             translated = parts[row["id"]]
             model_translations[row["id"]] = translated
-            session._remember_row_translation(row["input"], layout_label(row), translated)
+            session.translations.remember(row["input"], layout_label(row), translated)
 
     if plan.model_rows:
         parsed = _complete_rows(session, system_prompt, user_prefix, leading_space, plan.model_rows)
@@ -192,7 +191,7 @@ def translate_batch(
                     first_error = error
                 continue
             model_translations[row_id] = translated
-            session._remember_row_translation(source, label, translated)
+            session.translations.remember(source, label, translated)
     for row_id, representative_id in plan.duplicate_of.items():
         if representative_id not in model_translations:
             continue

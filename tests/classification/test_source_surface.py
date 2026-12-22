@@ -10,12 +10,7 @@ def test_retained_rows_output_rejoined_surface():
     # a real first page printed "Promo- tion of Science" in the
     # finished PDF. Retention keeps the source words, not its layout
     # breaks.
-    translator = object.__new__(BoundedOpenAITranslator)
-    translator.keyword_rows = set()
-    translator.document_labels = set()
-    translator.document_bibliography_rows = frozenset()
-    translator._title_fragment_cache = {}
-    translator.bibliography_only_selection = False
+    translator = BoundedOpenAITranslator("test", "en", "zh-CN", None)
     footnote = (
         "3Japan Society for the Promo- tion of Science, Tokyo, Japan. "
         "Correspondence to: Yuxuan Li <yuxuanll@andrew.cmu.edu>."

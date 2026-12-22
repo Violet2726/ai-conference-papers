@@ -77,15 +77,7 @@ class DocumentGlossary:
         return dict(self._review_counts)
 
     def adherence(self) -> dict[str, object] | None:
-        # The validated row cache is the corpus: every entry passed
-        # the paragraph gates, and deduplication by source text
-        # keeps repeated rows (running text, captions) from
-        # weighting a term by its layout repetitions.
-        rows = {
-            source: translated
-            for source, (_label, translated) in self.session._row_translation_cache.items()
-        }
-        return _glossary_adherence(self._terms or [], list(rows.items()))
+        return _glossary_adherence(self._terms or [], self.session.translations.pairs())
 
     def collect(self, source_text: str) -> None:
         source_text = self.session._restore_input_spaces(source_text)

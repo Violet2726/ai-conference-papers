@@ -105,7 +105,7 @@ def test_continuation_pair_translates_as_one_semantic_unit(monkeypatch):
                 {"request_json_mode": True},
             )
         )
-        cached_first = translator._cached_row_translation(first, "plain text")
+        cached_first = translator.translations.lookup(first, "plain text")
     finally:
         translator.gateway.close()
 
@@ -263,7 +263,7 @@ def test_preserved_or_cached_neighbour_does_not_merge(monkeypatch):
         if mode == "preserved":
             translator.document_labels = {normalize_text(second)}
         else:
-            translator._remember_row_translation(second, "plain text", "训练以防止每次运行过拟合")
+            translator.translations.remember(second, "plain text", "训练以防止每次运行过拟合")
         try:
             result = json.loads(
                 translator.do_llm_translate(
