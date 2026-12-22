@@ -43,7 +43,7 @@ def test_status_schema_missing(tmp_path, sample):
     assert not list(tmp_path.iterdir())
     assert run(tmp_path, "schema", "get")["input"]["required"] == ["ids"]
     assert run(sample, "status")["editions"]["acl/2023"]["abstracts"] == 1075
-    assert run(sample, "status")["records"] == 97155
+    assert run(sample, "status")["records"] == 97150
     assert len(run(sample, "status", "--detail")["editions"]) == 42
 
 

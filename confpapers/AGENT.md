@@ -1,6 +1,6 @@
 # Confpapers · offline reference
 
-Use Python 3.12+ or invoke the CLI with an argument array. Run `confpapers status` first. The first query can use all 97,155 bundled records offline without setup. An explicitly selected missing snapshot exits 3. Only `sync` switches installations. No-argument sync selects the bundled catalog. Install a different approved snapshot with `sync --from FILE --snapshot SHA256`. Never change the user's active data silently.
+Use Python 3.12+ or invoke the CLI with an argument array. Run `confpapers status` first. The first query can use all 97,150 bundled records offline without setup. An explicitly selected missing snapshot exits 3. Only `sync` switches installations. No-argument sync selects the bundled catalog. Install a different approved snapshot with `sync --from FILE --snapshot SHA256`. Never change the user's active data silently.
 
 For a title copied from a citation use `Query.for_title(title, years=[2023])` or supply `["search", "--title=" + title]` as the CLI argument array. Omit the year if unknown. The adapter constructs one title phrase, even for quoted titles, punctuation and literal operators. For JSON input use `{"query": Query.for_title(title).json()}` in Python. Pass title text as data without shell interpolation. A phrase may also appear inside a longer title. Check the title, year and authors before citing the ID. Use resolve for a DOI, ID or URL.
 

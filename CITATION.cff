@@ -7,7 +7,7 @@ authors:
   - name: "Violet2726"
 repository-code: "https://github.com/Violet2726/ai-conference-papers"
 license: MIT
-version: "2026.12.1rc6"
+version: "2026.12.22"
 keywords:
   - agent-sdk
   - literature-search

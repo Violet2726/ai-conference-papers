@@ -131,7 +131,7 @@ def test_bundled_release_matches_schemas(monkeypatch):
     with Catalog.open(PIN["snapshot"]) as db:
         jsonschema.validate(db._store.manifest, MANIFEST)
         validator = jsonschema.Draft202012Validator(PAPER)
-        assert db._store.size == 97155
+        assert db._store.size == 97150
         for i in range(0, db._store.size, 53):
             validator.validate(db._store.record(i, True))
 

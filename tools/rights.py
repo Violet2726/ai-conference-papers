@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 
 from .dataset import EDITIONS, REPO_DIR, VENUES
 from .schema import check_record
-from .volumes import PINS, published
+from .volumes import PINS, publication, published
 
 SOURCES = REPO_DIR / "sources"
 POLICIES = json.loads((SOURCES / "policies.json").read_bytes())
@@ -62,7 +62,7 @@ def admit(row: dict, edition: str, meta: dict, *, synthetic: bool = False) -> di
             "source": edition,
             "locator": record["url"],
             "observed_on": meta["observed_on"],
-            "publication": None if synthetic else PINS.get(edition, {}).get("url"),
+            "publication": None if synthetic else publication(edition, record),
             "metadata": "synthetic" if synthetic else "bibliographic_facts",
             "abstract": {
                 "decision": "publish" if allowed else "link_only",

@@ -273,7 +273,7 @@ def test_virtual_program_merging_and_filtering():
     assert all(check_record(r, "neurips", 2025) == [] for r in records)
 
 
-def test_iclr_program_keeps_author_title_prefix_missing_from_export():
+def test_program_reports_unresolved_title_prefix_for_publication_check():
     event = _event(
         4711,
         ": One LLM Token for Explicit Graph Structural Understanding",
@@ -284,8 +284,10 @@ def test_iclr_program_keeps_author_title_prefix_missing_from_export():
     records = virtual.build_records("iclr", 2026, {"results": [event]}, {}, log=lambda *_: None)
     assert len(records) == 1
     assert records[0]["id"] == "iclr-2026-eXidGkRUFt"
-    assert records[0]["title"] == "$<SOG_k>$: One LLM Token for Explicit Graph Structural Understanding"
-    assert check_record(records[0], "iclr", 2026) == []
+    from tools.acquire.byline import needs_front_matter
+
+    assert records[0]["title"] == event["name"]
+    assert needs_front_matter(records[0])
 
 
 def test_icml_pmlr_links_and_published_title():
@@ -360,7 +362,7 @@ def test_neurips_proceedings_track_and_pdf():
   </div>
 </li>
 """
-    papers = proceedings.parse_neurips_index(html, proceedings.NEURIPS_INDEX.format(year=2023))
+    papers = proceedings.parse_book(html, proceedings.BOOK.format(slug="neurips", year=2023))
     assert len(papers) == 1
     record = next(iter(papers.values()))
     assert record["track"] == "Datasets and Benchmarks"

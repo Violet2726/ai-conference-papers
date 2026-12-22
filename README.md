@@ -2,14 +2,14 @@
 
 [English](README.en.md) · [Agent 使用规约](confpapers/AGENT.md) · [查询与证据](docs/schema.md) · [来源范围](docs/sources.md) · [维护与复现](docs/maintenance.md)
 
-在固定版本的会议目录里检索论文、核对出处，把同一批候选交给研究者复核。SDK 和 CLI 运行时只用 Python 标准库。无需账户、联网搜索服务、模型或付费订阅。没有遥测。
+在随包提供的会议目录里检索论文、核对出处，把同一批候选交给研究者复核。SDK 和 CLI 运行时只用 Python 标准库。无需账户、联网搜索服务、模型或付费订阅。没有遥测。
 
 ## 离线查找第一篇论文
 
 **源码树和 wheel 都自带全量目录**。用 Python 3.12 或更高版本，无需下载数据、初始化数据库或创建索引。从源码树运行 `python -m confpapers`，也可以在单独的虚拟环境里安装已取得的 wheel。
 
 ~~~sh
-python -m pip install --no-index ./confpapers-2026.12.1rc6-py3-none-any.whl
+python -m pip install --no-index ./confpapers-2026.12.22-py3-none-any.whl
 confpapers status
 confpapers search '"retrieval augmented generation"' --edition acl/2023 --limit 5
 confpapers get acl-2023-short.133 --fields title,authors,abstract,url,evidence
@@ -25,7 +25,7 @@ confpapers search --title "Back to the Future: Toward a Hybrid Architecture for 
 
 ## 确认数据范围
 
-这份本地候选覆盖 2023–2026 年 11 个会议的 42 个届次，共 **97,155 条书目**。其中 **20,328 条带可查摘要**，来自 ACL 主会和 ICML 的正式出版卷。其余记录会注明摘要缺失或仅提供链接的原因。检索字段不含 PDF 正文。会议录用日程与已出版卷册分开标记。
+内置目录覆盖 2023–2026 年 11 个会议的 42 个届次，共 **97,150 条书目**。其中 **20,330 条带可查摘要**，来自 ACL 主会和 ICML 的正式出版卷。其余记录会注明摘要缺失或仅提供链接的原因。检索覆盖书目与获准收录的摘要。会议录用日程与已出版卷册分开标记。
 
 数据位于 `confpapers/data/`，清单指纹在 `confpapers/pin.json`。普通查询只校验读取的分块。要检查全部文件、查阅各届覆盖范围，可运行下列命令。
 

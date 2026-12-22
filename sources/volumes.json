@@ -9,7 +9,16 @@
     "file": "2024.acl.xml",
     "observed_on": "2026-12-22",
     "sha256": "4600988881c40dbd150e20f81c5f4c9244a719bf20931ece9d8d6a0394a2a356",
-    "url": "https://raw.githubusercontent.com/acl-org/acl-anthology/master/data/xml/2024.acl.xml"
+    "url": "https://raw.githubusercontent.com/acl-org/acl-anthology/master/data/xml/2024.acl.xml",
+    "articles": [
+      {
+        "url": "https://aclanthology.org/2024.acl-long.475.pdf",
+        "file": "acl-2024-long.475.pdf",
+        "sha256": "0f7e4d084c6c920d4f6deb9f4f23d985fbeeff928693a26baee336c7f8b8f881",
+        "abstract_sha256": "2ef8942584491beab662497f5bdbaa6e4040fdd45883f4cd6fa6f9cd972b8454",
+        "observed_on": "2026-12-22"
+      }
+    ]
   },
   "acl/2025": {
     "file": "2025.acl.xml",
@@ -21,7 +30,16 @@
     "file": "2026.acl.xml",
     "observed_on": "2026-12-22",
     "sha256": "7ab86dc0dcef79f475cdd0908bfa3c98c04de32de3e3ef2ee1cee78ffb4c3b1d",
-    "url": "https://raw.githubusercontent.com/acl-org/acl-anthology/master/data/xml/2026.acl.xml"
+    "url": "https://raw.githubusercontent.com/acl-org/acl-anthology/master/data/xml/2026.acl.xml",
+    "articles": [
+      {
+        "url": "https://aclanthology.org/2026.acl-long.1232.pdf",
+        "file": "acl-2026-long.1232.pdf",
+        "sha256": "a1c4e22bcdb1f5583eb33dd1abfe3f6a05ad4e156e62f83959ede2a95857ace5",
+        "abstract_sha256": "147d04edfd095d18b43efd7ec304e70f0bae236514352b2e763b78a894a50c94",
+        "observed_on": "2026-12-22"
+      }
+    ]
   },
   "icml/2023": {
     "file": "v202.bib",

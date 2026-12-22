@@ -151,7 +151,7 @@ def benchmark(folder: Path, samples: int) -> dict:
 def smoke(folder: Path, home: Path) -> dict:
     os.environ.pop("CONFPAPERS_HOME", None)
     full_pin = json.loads((folder / "full.json").read_bytes())["snapshot"]
-    assert call("status")[0]["records"] == 97155
+    assert call("status")[0]["records"] == 97150
     assert Catalog.open().snapshot == full_pin
     assert call("search", "C++")[0]["total"] == 11
     os.environ["CONFPAPERS_HOME"] = str(home)
@@ -166,7 +166,7 @@ def smoke(folder: Path, home: Path) -> dict:
     assert call("search", "nonexistenttermxy")[0]["total"] == 0
     sid = sample["snapshot"]
     full = call("sync")[0]
-    assert full["records"] == 97155 and full["snapshot"] == full_pin
+    assert full["records"] == 97150 and full["snapshot"] == full_pin
     assert call("verify")[0] == full
     query = Query('"high dimensional spheres"', editions=["iclr/2023"])
     with Catalog.open() as db:

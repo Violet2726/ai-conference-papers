@@ -10,7 +10,7 @@ import json
 import re
 from collections import Counter
 
-from . import proceedings
+from . import byline, proceedings
 from .http import Fetcher, FetchError
 from .text import clean, clean_or_none, paper_record, title_key
 
@@ -208,10 +208,6 @@ def build_records(slug: str, year: int, program: dict, abstracts: dict, log=prin
         title = clean(main.get("name"))
         # The ICLR programme export drops the leading math token from this
         # title. Keep the author title confirmed by arXiv:2602.01771 in data.
-        if paper_id == "iclr-2026-eXidGkRUFt" and title.startswith(
-            ": One LLM Token for Explicit Graph Structural Understanding"
-        ):
-            title = "$<SOG_k>$" + title
         records.append(
             paper_record(
                 id=paper_id,
@@ -309,8 +305,8 @@ def collect(
                 if not papers:
                     raise FetchError(f"{index_url}: proceedings index has no paper entries")
                 sources.append(index_url)
-        elif slug == "neurips":
-            papers, proceedings_sources = proceedings.neurips_proceedings(year, fetcher)
+        else:
+            papers, proceedings_sources = proceedings.conference_book(slug, year, fetcher)
             sources.extend(proceedings_sources)
         programme = build_records(slug, year, program, abstracts, log)
         records = programme
@@ -325,7 +321,9 @@ def collect(
                     if titles[key] == 1:
                         record["doi"] = dois.get(key)
                 sources.append(doi_source)
-        if papers:
+        if papers and slug != "iclr":
             sources.extend(proceedings.fill_published_metadata(slug, year, records, programme, fetcher))
+        if papers:
+            sources.extend(byline.verify(records, fetcher))
         results[year] = records, sources
     return results

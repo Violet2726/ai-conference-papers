@@ -19,11 +19,27 @@ _BLOCK_TAGS = re.compile(r"</?(?:p|br|div|li|ul|ol)(?:\s[^<>]*)?/?>", re.I)
 _ANY_TAG = re.compile(r"<[^<>]+>")
 
 
+_BIDI_LAYOUT = re.compile(r"[\u200e\u200f\u202a-\u202e\u2066-\u2069]")
+_REDUNDANT_JOINER = re.compile(r"(?<!\S)\u200c(?=[a-zA-Z])")
+_ENTITY = re.compile(r"&(?:amp|apos|quot|#\d+|#x[\da-fA-F]+);")
+
+
+def author_name(name: str) -> str:
+    """Decode punctuation in nested metadata. Preserve apostrophes within names."""
+    name = _BIDI_LAYOUT.sub("", name)
+    while _ENTITY.search(name):
+        decoded = _ENTITY.sub(lambda m: html.unescape(m[0]), name)
+        if decoded == name:
+            break
+        name = decoded
+    return _WHITESPACE.sub(" ", name).strip().removesuffix(";").rstrip()
+
+
 def clean(value: object) -> str:
     """Unescape HTML entities, drop formatting tags and collapse whitespace."""
     if value is None:
         return ""
-    text = str(value)
+    text = _REDUNDANT_JOINER.sub("", _BIDI_LAYOUT.sub("", str(value)))
     if "&" in text:
         text = html.unescape(text)
     if "<" in text:
@@ -63,4 +79,6 @@ def paper_record(**fields) -> dict:
     unknown = set(fields) - set(FIELDS)
     if unknown:
         raise TypeError(f"unknown fields {sorted(unknown)}")
+    if record["authors"]:
+        record["authors"] = [author_name(n) for n in record["authors"]]
     return record

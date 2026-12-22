@@ -9,7 +9,7 @@ Find conference papers offline, verify the source, and hand the same ordered can
 **The source checkout and wheel both contain the complete catalog.** Use Python 3.12 or later. Run `python -m confpapers` from the source root or install the supplied wheel into a new virtual environment.
 
 ~~~sh
-python -m pip install --no-index ./confpapers-2026.12.1rc6-py3-none-any.whl
+python -m pip install --no-index ./confpapers-2026.12.22-py3-none-any.whl
 confpapers status
 confpapers search '"retrieval augmented generation"' --edition acl/2023 --limit 5
 confpapers get acl-2023-short.133 --fields title,authors,abstract,url,evidence
@@ -24,7 +24,7 @@ confpapers verify
 confpapers search '"high dimensional spheres"' --edition iclr/2023
 ~~~
 
-The full candidate spans **97,155 records in 42 editions of 11 conferences**, 2023–2026. This is a bounded catalog. **20,328 abstracts** come from the official ACL and ICML volumes. Other abstracts are withheld pending rights evidence or missing from the source. The index contains no PDF text. Check `status --detail` for coverage and gaps, including schedule-only admissions.
+The bundled catalog spans **97,150 records in 42 editions of 11 conferences**, 2023–2026. This is a bounded catalog. **20,330 abstracts** come from the official ACL and ICML volumes. Other abstracts are withheld pending rights evidence or missing from the source. Search covers metadata and cleared abstracts. Full papers stay at their source. Check `status --detail` for coverage and gaps, including schedule-only admissions.
 
 For a title copied from a bibliography, use `--title` in search, link or export. It treats punctuation and words such as OR as part of the title text. See the [Python and CLI examples](docs/quickstart.en.md).
 

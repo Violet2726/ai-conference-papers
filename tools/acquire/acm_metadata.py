@@ -7,6 +7,7 @@ import re
 from urllib.parse import urlencode
 
 from ..dataset import VENUES
+from .crossref import deposits
 from .http import Fetcher, FetchError
 from .text import clean, clean_or_none, paper_record, strip_tags
 
@@ -33,35 +34,17 @@ def crossref_records(volume: str, fetcher: Fetcher) -> tuple[dict[str, dict], li
     if source["DOI"].lower() != doi or source["type"] != "proceedings":
         raise FetchError(f"invalid ACM proceedings registration for {doi}")
     filters = f"prefix:10.1145,type:proceedings-article,container-title:{source['title'][0]}"
-    sources = [registration]
-    found = {}
-    cursor = "*"
-    for number in range(10):
-        query = urlencode(
-            {
-                "filter": filters,
-                "rows": 1000,
-                "cursor": cursor,
-                "select": "DOI,title,author,container-title,page,abstract,link",
-            }
-        )
-        url = f"{_CROSSREF}?{query}"
-        page = json.loads(fetcher.fetch(url, f"{root}/papers-{number}.json", "json", delay=0.5))[
-            "message"
-        ]
-        matches = {
-            entry["DOI"].lower(): entry
-            for entry in page["items"]
-            if entry["DOI"].lower().startswith(doi + ".")
-        }
-        if number == 0:
-            sources.append(url)
-        found.update(matches)
-        if len(page["items"]) < 1000 or (number + 1) * 1000 >= page["total-results"]:
-            break
-        cursor = page["next-cursor"]
-    else:
-        raise FetchError(f"ACM proceedings query for {doi} exceeded ten pages")
+    items, url = deposits(
+        fetcher,
+        f"{root}/papers",
+        filters,
+        "DOI,title,author,container-title,page,abstract,link",
+        base=_CROSSREF,
+    )
+    found = {
+        entry["DOI"].lower(): entry for entry in items if entry["DOI"].lower().startswith(doi + ".")
+    }
+    sources = [registration, url]
     if not found:
         raise FetchError(f"no ACM-deposited articles found for {doi}")
     return found, sources
@@ -115,7 +98,7 @@ def from_metadata(entry: dict, slug: str, year: int, track: str) -> dict:
         (
             link["URL"]
             for link in entry.get("link", [])
-            if link["URL"].startswith("https://dl.acm.org/doi/pdf/")
+            if link.get("URL", "").lower() == f"https://dl.acm.org/doi/pdf/{doi}"
         ),
         None,
     )

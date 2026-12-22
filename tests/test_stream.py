@@ -29,12 +29,14 @@ def test_stdout_export_works_without_scratch_space(bundled, monkeypatch, capsysb
         raise AssertionError("stdout export attempted to stage a file")
 
     query = Query("retrieval augmented generation")
+    expected = bundled.search(query, limit=1).total
+    assert expected > 50
     with monkeypatch.context() as patch:
         patch.setattr(tempfile, "TemporaryDirectory", forbidden)
         receipt = bundled.export(query, "-", format)
     out, err = capsysbinary.readouterr()
     assert err == b""
-    assert receipt["records"] == 607 and receipt["bytes"] == len(out)
+    assert receipt["records"] == expected and receipt["bytes"] == len(out)
     assert receipt["sha256"] == hashlib.sha256(out).hexdigest()
     if format == "review":
         assert json.loads(out)["query"] == query.json()

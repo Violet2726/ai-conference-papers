@@ -6,7 +6,7 @@ import json
 import re
 
 from ..dataset import VENUES
-from . import acm_metadata
+from . import acm_guide, acm_metadata
 from .http import Fetcher, FetchError
 from .text import clean, clean_or_none, title_key
 
@@ -169,10 +169,7 @@ _SCOPE_SOURCES = {
         "https://acmmm2025.org/accepted-papers-datasets/",
         "https://dblp.org/db/conf/mm/mm2025.html",
     ),
-    ("acmmm", 2026): (
-        "https://2026.acmmm.org/site/ACMMM2026_Full_Programme.pdf",
-        "https://www.acmmm.org/",
-    ),
+    ("acmmm", 2026): ("https://www.acmmm.org/",),
     ("www", 2025): ("https://dblp.org/db/conf/www/www2025.html",),
     ("www", 2026): ("https://dblp.org/db/conf/www/www2026.html",),
     ("sigir", 2025): (
@@ -344,6 +341,8 @@ def collect(
         if not records:
             raise FetchError(f"no published main-conference papers for {slug} {year}")
         papers = list(records.values())
+        if slug == "acmmm" and year in acm_guide.PROGRAMS:
+            sources.append(acm_guide.apply(year, papers, fetcher))
         abstracts = sum(paper["abstract"] is not None for paper in papers)
         log(f"{VENUES[slug]} {year}: {len(papers)} papers, {abstracts} abstracts")
         results[year] = (papers, sources)

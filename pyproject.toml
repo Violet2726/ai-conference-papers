@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "confpapers"
-version = "2026.12.1rc6"
+version = "2026.12.22"
 description = "Main-conference papers from 11 CCF-A AI venues (2023–2026) with offline, reproducible bibliographic search."
 readme = "README.en.md"
 license = "MIT"
@@ -52,4 +52,14 @@ check_untyped_defs = true
 select = ["E4","E7","E9","F","I","UP","B"]
 
 [dependency-groups]
-dev = ["build==1.6.1", "setuptools==84.2.1", "wheel==0.48.0", "mypy==2.5.0", "ruff==0.17.8", "pytest==9.2.0", "jsonschema==4.26.0", "bibtexparser==2.1.0"]
+dev = [
+    "build==1.6.1",
+    "setuptools==84.2.1",
+    "wheel==0.48.0",
+    "mypy==2.5.0",
+    "ruff==0.17.8",
+    "pytest==9.2.0",
+    "jsonschema==4.26.0",
+    "bibtexparser==2.1.0",
+    "pypdf==7.2.0",
+]

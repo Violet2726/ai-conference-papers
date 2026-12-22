@@ -32,6 +32,14 @@ class FetchError(RuntimeError):
     """A source could not be downloaded or did not validate."""
 
 
+class MissingResource(FetchError):
+    """Only an explicit 404 or 410 means that a publisher resource is absent."""
+
+    def __init__(self, host: str, status: int):
+        super().__init__(f"{host}: HTTP {status}")
+        self.status = status
+
+
 def _host(url: str) -> str:
     target = urlsplit(url)
     if target.scheme != "https" or target.netloc not in HOSTS:
@@ -61,6 +69,8 @@ def looks_complete(data: bytes, kind: str) -> bool:
             json.loads(data)
         elif kind == "xml":
             ET.fromstring(data)
+        elif kind == "pdf":
+            return data[:1024].lstrip().startswith(b"%PDF-") and b"%%EOF" in data[-4096:]
         elif kind == "html":
             return b"</html>" in data[-4096:].lower()
         return bool(data)
@@ -198,6 +208,8 @@ class Fetcher:
                 last = f"incomplete transfer {len(data):,}/{total:,} bytes"
             except urllib.error.HTTPError as error:
                 last = f"HTTP {error.code}"
+                if error.code in (404, 410):
+                    raise MissingResource(host, error.code) from None
                 if error.code in PERMANENT_HTTP_ERRORS:
                     break
                 if error.code in (429, 503):
@@ -211,6 +223,30 @@ class Fetcher:
             except (OSError, http.client.HTTPException) as error:
                 last = f"{type(error).__name__}: {error}"
         raise FetchError(f"{_host(url)}: {last}")
+
+    def available(self, url: str, name: str) -> bool:
+        """Test a primary publication link. An outage is not proof of a missing page."""
+        _host(url)
+        status = self.path(name + ".status.json")
+        if self.offline:
+            if not status.is_file():
+                raise FetchError("no local availability observation")
+            evidence = json.loads(status.read_bytes())
+            if evidence.get("url") != url or evidence.get("status") not in (200, 404, 410):
+                raise FetchError("invalid availability observation")
+            self.used[url] = status
+            return evidence["status"] == 200
+        try:
+            self.fetch(url, name + ".html", "html", delay=0.5, cache=False)
+            code = 200
+        except MissingResource as absent:
+            code = absent.status
+        status.parent.mkdir(parents=True, exist_ok=True)
+        temp = status.with_suffix(".tmp")
+        temp.write_text(json.dumps(dict(url=url, status=code)), encoding="utf-8")
+        temp.replace(status)
+        self.used[url] = status
+        return code == 200
 
     def retrieved(self, urls) -> str | None:
         """Date (YYYY-MM-DD) of the newest cached copy among ``urls``."""

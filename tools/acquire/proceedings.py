@@ -1,4 +1,4 @@
-"""Resolve PMLR and NeurIPS publication links, official books and article metadata."""
+"""Resolve ICLR, PMLR and NeurIPS publication links, official books and article metadata."""
 
 from __future__ import annotations
 
@@ -7,15 +7,16 @@ import re
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlencode, urljoin
 
-from .http import Fetcher, FetchError
-from .text import clean, clean_or_none, title_key
+from ..dataset import EDITIONS
+from .http import Fetcher, FetchError, MissingResource
+from .text import author_name, clean, clean_or_none, title_key
 
 CROSSREF_WORKS = "https://api.crossref.org/works"
 
 # PMLR volume of each ICML; unknown years are looked up on the PMLR index page.
 PMLR_VOLUMES = {2023: "v202", 2024: "v235", 2025: "v267", 2026: "v306"}
 PMLR_INDEX = "https://proceedings.mlr.press/{volume}/"
-NEURIPS_INDEX = "https://proceedings.neurips.cc/paper_files/paper/{year}"
+BOOK = "https://proceedings.{slug}.cc/paper_files/paper/{year}"
 
 _OPENREVIEW = re.compile(r"openreview\.net/(?:forum|pdf)\?id=([A-Za-z0-9_-]+)")
 _PMLR = re.compile(r"proceedings\.mlr\.press/(v\d+)/([A-Za-z0-9_-]+?)(?:/|\.html|\.pdf)")
@@ -23,13 +24,13 @@ _PMLR_ENTRY = re.compile(
     r'<div class="paper">\s*<p class="title">(.*?)</p>(.*?)</div>',
     re.S,
 )
-_NEURIPS_ENTRY = re.compile(
+_BOOK_ENTRY = re.compile(
     r'<li\b[^>]+data-track="([^"]+)">\s*<div class="paper-content">\s*'
     r'<a title="paper title" href="([^"]+)">(.*?)</a>\s*'
     r'<span class="paper-authors">(.*?)</span>',
     re.S,
 )
-_NEURIPS_TRACKS = {
+_BOOK_TRACKS = {
     "conference": "Main",
     "datasets_and_benchmarks": "Datasets and Benchmarks",
     "datasets_and_benchmarks_track": "Datasets and Benchmarks",
@@ -85,33 +86,36 @@ def parse_pmlr_index(html: str, year: int) -> dict[str, dict]:
     return papers
 
 
-def parse_neurips_index(html: str, index_url: str) -> dict[str, dict]:
-    """Read the research tracks of the NeurIPS proceedings book."""
+def parse_book(html: str, index_url: str) -> dict[str, dict]:
+    """Read research tracks from a conference book, excluding non-paper entries."""
     return {
         urljoin(index_url, path): {
             "title": clean(title),
-            "authors": [name.strip() for name in clean(authors).split(",") if name.strip()],
-            "track": _NEURIPS_TRACKS[track],
+            "authors": [author_name(name) for name in clean(authors).split(",") if name.strip()],
+            "track": _BOOK_TRACKS[track],
             "pdf_url": urljoin(
                 index_url,
                 path.replace("/hash/", "/file/").replace("-Abstract", "-Paper").removesuffix(".html")
                 + ".pdf",
             ),
         }
-        for track, path, title, authors in _NEURIPS_ENTRY.findall(html)
-        if track in _NEURIPS_TRACKS
+        for track, path, title, authors in _BOOK_ENTRY.findall(html)
+        if track in _BOOK_TRACKS
     }
 
 
-def neurips_proceedings(year: int, fetcher: Fetcher) -> tuple[dict[str, dict], list[str]]:
-    index_url = NEURIPS_INDEX.format(year=year)
-    cache_name = f"neurips/proceedings-{year}.html"
-    if year == 2026 and fetcher.offline and not fetcher.path(cache_name).is_file():
+def conference_book(slug: str, year: int, fetcher: Fetcher) -> tuple[dict[str, dict], list[str]]:
+    if slug == "iclr" and year < 2024:
+        return {}, []
+    index_url = BOOK.format(slug=slug, year=year)
+    cache_name = f"{slug}/proceedings-{year}.html"
+    unpublished = EDITIONS.get(f"{slug}/{year}", {}).get("status") == "accepted"
+    if unpublished and fetcher.offline and not fetcher.path(cache_name).is_file():
         return {}, []
     try:
         body = fetcher.fetch(index_url, cache_name, "html")
-    except FetchError as error:
-        if year >= 2026 and str(error).endswith(": HTTP 404"):
+    except MissingResource:
+        if unpublished:
             return {}, []
         raise
     html = body.decode("utf-8")
@@ -120,9 +124,9 @@ def neurips_proceedings(year: int, fetcher: Fetcher) -> tuple[dict[str, dict], l
     main_book = re.search(r'href="([^"]+/vol\d+-main-conference)"', html)
     if main_book:
         index_url = urljoin(index_url, main_book.group(1))
-        html = fetcher.fetch(index_url, f"neurips/proceedings-{year}-main.html", "html").decode("utf-8")
+        html = fetcher.fetch(index_url, f"{slug}/proceedings-{year}-main.html", "html").decode("utf-8")
         sources.append(index_url)
-    papers = parse_neurips_index(html, index_url)
+    papers = parse_book(html, index_url)
     if not papers:
         raise FetchError(f"{index_url}: no main-conference paper entries")
     return papers, sources

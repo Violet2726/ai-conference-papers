@@ -10,6 +10,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from .acquire.acl import parse
+from .acquire.fulltext import from_pdf
 from .acquire.http import Fetcher
 from .acquire.text import clean, title_key
 from .dataset import REPO_DIR
@@ -53,6 +54,9 @@ def published(root: Path, edition: str, rows: list[dict]) -> None:
     )
     if len(primary) != len(rows) or set(primary) != {r["url"] for r in rows}:
         raise ValueError(f"{edition}: incomplete volume alignment")
+    articles = {e["url"]: e for e in pin.get("articles", [])}
+    if len(articles) != len(pin.get("articles", [])):
+        raise ValueError(f"{edition}: repeated article evidence")
     for r in rows:
         final = primary[r["url"]]
         title = final.get("original", final["title"])
@@ -65,22 +69,42 @@ def published(root: Path, edition: str, rows: list[dict]) -> None:
             raise ValueError(f"{r['id']}: author or DOI conflict")
         r["title"] = final["title"]
         r["abstract"] = final["abstract"]
+        if article := articles.pop(r["pdf_url"], None):
+            if r["abstract"] or final.get("pdf_url") != r["pdf_url"]:
+                raise ValueError(f"{r['id']}: article conflicts with volume")
+            r["abstract"] = from_pdf(root / "evidence" / article["file"], r, article)
+    if articles:
+        raise ValueError(f"{edition}: unresolved article registrations")
+
+
+def publication(edition: str, row: dict) -> str | None:
+    """Cite the evidence actually used for the released abstract."""
+    pin = PINS.get(edition, {})
+    for article in pin.get("articles", []):
+        if row.get("pdf_url") == article["url"]:
+            return article["url"]
+    return pin.get("url")
+
+
+def _inputs(editions: list[str] | None):
+    for key in editions or list(PINS):
+        pin = PINS[key]
+        yield key, pin, "xml" if key.startswith("acl/") else "bib"
+        for article in pin.get("articles", []):
+            yield key, article, "pdf"
 
 
 def acquire(dest: Path, editions: list[str] | None = None) -> None:
     dest.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=dest) as temp:
         fetcher = Fetcher(Path(temp), retries=2)
-        for key in editions or list(PINS):
-            pin = PINS[key]
+        for key, pin, kind in _inputs(editions):
             file = dest / pin["file"]
             if file.exists():
                 if hashlib.sha256(file.read_bytes()).hexdigest() != pin["sha256"]:
                     raise ValueError(f"{key}: unrecognized local file")
                 continue
-            data = fetcher.fetch(
-                pin["url"], pin["file"], "xml" if key.startswith("acl/") else "bib", delay=0.4
-            )
+            data = fetcher.fetch(pin["url"], pin["file"], kind, delay=0.4)
             if hashlib.sha256(data).hexdigest() != pin["sha256"]:
                 raise ValueError(f"{key}: publisher metadata changed, review the new edition")
             (Path(temp) / pin["file"]).rename(file)

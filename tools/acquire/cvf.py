@@ -2,37 +2,27 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from collections import Counter
-from urllib.parse import urlencode
 
+from . import guide, ieee
 from .http import Fetcher, FetchError
-from .text import clean, paper_record, title_key
+from .ieee import title_identity
+from .text import clean, paper_record
 
 CVF = "https://openaccess.thecvf.com"
-CROSSREF = "https://api.crossref.org/works"
-CONFERENCE_NAMES = {
-    "cvpr": "IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR)",
-    "iccv": "IEEE/CVF International Conference on Computer Vision (ICCV)",
-}
 PROGRAMS = {"cvpr": {2024, 2025}, "iccv": {2025}}
 CVPR_ACCEPTED_LISTS = {2023, 2025}
 ICCV_2023_PROGRAM = "https://iccv2023.thecvf.com/main.conference.program-107.php"
 # The CVPR 2024 catalog links to outdated CVF paths for these two published papers.
-_CVF_PATH_FIXES = {
-    "Soucek_GenHowTo_Learning_to_Generate_Actions_and_State_Transformations_from_Instructional_CVPR_2024_paper": "Souek_GenHowTo_Learning_to_Generate_Actions_and_State_Transformations_from_Instructional_CVPR_2024_paper",
-    "Zhang_DePT_Decoupled_Prompt_Tuning_CVPR_2024_paperOriginal": "Zhang_DePT_Decoupled_Prompt_Tuning_CVPR_2024_paper",
-}
-_SPORTSSLOMO = (
-    "Chen_SportsSloMo_A_New_Benchmark_and_Baselines_for_Human-centric_Video_Frame_CVPR_2024_paper"
-)
 _RANK = {"Poster": 1, "Spotlight": 2, "Oral": 3}
 _ENTRY = re.compile(r'<dt\b[^>]*\bclass="ptitle"[^>]*>', re.I)
 _TITLE = re.compile(r'<a href="([^"]+)">(.*?)</a>\s*</dt>', re.S)
 _AUTHOR = re.compile(r'<input type="hidden" name="query_author" value="([^"]*)">')
 _PDF = re.compile(r'<a href="([^"]+)">pdf</a>')
-_DEGREE = re.compile(r"(?<=\d)\s*deg\b", re.I)
+_PREPRINT = re.compile(r'href="https?://arxiv\.org/abs/(\d{4}\.\d{4,5}(?:v\d+)?)"')
 _PROGRAM_ROW = re.compile(r"<tr(?:\s[^>]*)?>(.*?)</tr>", re.S)
 _PROGRAM_TITLE = re.compile(r"<strong>(.*?)</strong>", re.S)
 _ICCV_TABLE = re.compile(r'<table class="(Orals|Posters)">(.*?)</table>', re.S)
@@ -57,13 +47,6 @@ def parse_index(html: str, slug: str, year: int) -> list[dict]:
             raise FetchError(f"{edition}: paper entry points outside the main proceedings: {url}")
         stem = url.rsplit("/", 1)[-1].removesuffix(".html")
         url, pdf_url = CVF + url, CVF + pdf[1]
-        if corrected := _CVF_PATH_FIXES.get(stem):
-            url = url.replace(stem, corrected)
-            pdf_url = pdf_url.replace(stem, corrected)
-        if stem == _SPORTSSLOMO:
-            # The official catalog links the preprint and the program has the abstract.
-            url = "https://cvpr.thecvf.com/virtual/2024/poster/29724"
-            pdf_url = "https://arxiv.org/pdf/2308.16876"
         records.append(
             paper_record(
                 id=f"{slug}-{year}-{stem}",
@@ -81,18 +64,14 @@ def parse_index(html: str, slug: str, year: int) -> list[dict]:
     return records
 
 
-def _doi_title(title: str) -> str:
-    # The CVF index spells the degree symbol as "deg" in some titles.
-    return title_key(_DEGREE.sub("", title))
-
-
-def program_metadata(events: list[dict], records: list[dict], slug: str, year: int) -> None:
+def program_metadata(events: list[dict], records: list[dict], slug: str, year: int) -> dict[str, str]:
     """Apply explicit presentation decisions to unique main-proceedings matches."""
+    schedule = {}
     site_group = f"thecvf.com/{slug.upper()}/{year}/Conference"
-    counts = Counter(_doi_title(record["title"]) for record in records)
-    by_title = {_doi_title(record["title"]): record for record in records}
+    counts = Counter(title_identity(record["title"]) for record in records)
+    by_title = {title_identity(record["title"]): record for record in records}
     for event in events:
-        key = _doi_title(clean(event.get("name")))
+        key = title_identity(clean(event.get("name")))
         if counts[key] != 1:
             continue
         record = by_title[key]
@@ -108,6 +87,18 @@ def program_metadata(events: list[dict], records: list[dict], slug: str, year: i
         decision = clean(event.get("decision")).lower()
         if kind not in {"oral", "poster"} or "reject" in decision or "withdraw" in decision:
             continue
+        official = event.get("paper_url") or ""
+        root = f"{CVF}/content/{slug.upper()}{year}/html/"
+        if (
+            official.startswith(root)
+            and re.fullmatch(r"[\w.-]+\.html", official[len(root) :])
+            and record["url"] != official
+        ):
+            record["url"] = official
+            record["pdf_url"] = official.replace("/html/", "/papers/").removesuffix(".html") + ".pdf"
+        path = event.get("virtualsite_url") or ""
+        if re.fullmatch(rf"/virtual/{year}/(?:poster|oral)/\d+", path):
+            schedule[record["id"]] = f"https://{slug}.thecvf.com" + path
         presentation = (
             "Oral"
             if kind == "oral" or "oral" in decision
@@ -117,6 +108,25 @@ def program_metadata(events: list[dict], records: list[dict], slug: str, year: i
         )
         if _RANK[presentation] > _RANK.get(record["presentation"], 0):
             record["presentation"] = presentation
+    return schedule
+
+
+def publication_links(
+    records: list[dict], html: str, schedule: dict[str, str], fetcher: Fetcher
+) -> None:
+    """Use the official poster and its linked preprint only for a missing proceedings page."""
+    if not schedule:
+        return
+    for r, entry in zip(records, _ENTRY.split(html)[1:], strict=True):
+        if r["doi"] or r["id"] not in schedule:
+            continue
+        choices = set(_PREPRINT.findall(entry))
+        if len(choices) != 1:
+            continue
+        key = hashlib.sha256(r["url"].encode()).hexdigest()
+        if not fetcher.available(r["url"], f"cvf/availability/{key}"):
+            r["url"] = schedule[r["id"]]
+            r["pdf_url"] = "https://arxiv.org/pdf/" + choices.pop()
 
 
 def apply_accepted_list(html: str, records: list[dict]) -> None:
@@ -125,16 +135,16 @@ def apply_accepted_list(html: str, records: list[dict]) -> None:
     for row in _PROGRAM_ROW.findall(html):
         if 'class="elc-where"' not in row or not (match := _PROGRAM_TITLE.search(row)):
             continue
-        key = _doi_title(clean(match[1]))
+        key = title_identity(clean(match[1]))
         if 'title="Highlight"' in row:
             forms[key] = "Spotlight"
         elif "Poster Location:" in row or "in Poster Session" in row:
             forms.setdefault(key, "Poster")
     if not forms:
         raise FetchError("CVPR accepted paper list has no presentation metadata")
-    counts = Counter(_doi_title(record["title"]) for record in records)
+    counts = Counter(title_identity(record["title"]) for record in records)
     for record in records:
-        key = _doi_title(record["title"])
+        key = title_identity(record["title"])
         if (
             counts[key] == 1
             and (form := forms.get(key))
@@ -152,7 +162,7 @@ def apply_iccv_2023_program(html: str, records: list[dict]) -> None:
             match = _ICCV_ROW.search(row)
             if match is None or "Paper ID:" not in row:
                 continue
-            key = _doi_title(clean(match[2]))
+            key = title_identity(clean(match[2]))
             if kind == "Orals":
                 forms[key] = "Oral"
             else:
@@ -160,43 +170,12 @@ def apply_iccv_2023_program(html: str, records: list[dict]) -> None:
                 topics[key] = clean(match[1])
     if not topics:
         raise FetchError("ICCV 2023 main program has no paper sessions")
-    counts = Counter(_doi_title(record["title"]) for record in records)
+    counts = Counter(title_identity(record["title"]) for record in records)
     for record in records:
-        key = _doi_title(record["title"])
+        key = title_identity(record["title"])
         if counts[key] == 1:
             record["presentation"] = forms.get(key)
             record["topic"] = topics.get(key)
-
-
-def crossref_dois(slug: str, year: int, fetcher: Fetcher) -> tuple[dict[str, str], list[str]]:
-    """Read unique proceedings titles from the publisher's DOI deposit."""
-    container = f"{year} {CONFERENCE_NAMES[slug]}"
-    query = {
-        "filter": f"prefix:10.1109,container-title:{container}",
-        "select": "DOI,title,container-title",
-        "rows": 1000,
-    }
-    edition = f"{slug.upper()}{year}"
-    titles: dict[str, set[str]] = {}
-    sources = []
-    for _ in range(50):
-        offset = len(sources) * query["rows"]
-        url = f"{CROSSREF}?{urlencode({**query, 'offset': offset})}"
-        data = fetcher.fetch(url, f"cvf/{edition}-crossref-{offset}.json", "json", delay=0.5)
-        message = json.loads(data)["message"]
-        for item in message["items"]:
-            if item.get("container-title") != [container] or not item.get("title"):
-                continue
-            key = _doi_title(clean(item["title"][0]))
-            titles.setdefault(key, set()).add(item["DOI"])
-        sources.append(url)
-        if offset + len(message["items"]) >= message["total-results"]:
-            break
-        if len(message["items"]) != query["rows"]:
-            raise FetchError(f"{edition}: incomplete Crossref proceedings metadata")
-    else:
-        raise FetchError(f"{edition}: too many Crossref pages")
-    return {key: next(iter(dois)) for key, dois in titles.items() if len(dois) == 1}, sources
 
 
 def collect(
@@ -211,18 +190,7 @@ def collect(
         html = fetcher.fetch(index, f"cvf/{edition}.html", "html").decode("utf-8")
         records = parse_index(html, slug, year)
         sources = [index]
-        dois = {}
-        try:
-            dois, crossref_sources = crossref_dois(slug, year, fetcher)
-            sources.extend(crossref_sources)
-        except FetchError as error:
-            log(f"  no Crossref DOI metadata for {edition}: {error}")
-        title_counts = Counter(_doi_title(record["title"]) for record in records)
-        for record in records:
-            key = _doi_title(record["title"])
-            if title_counts[key] == 1:
-                record["doi"] = dois.get(key)
-
+        schedule = {}
         if year in PROGRAMS[slug]:
             site = f"https://{slug}.thecvf.com"
             program_url = f"{site}/static/virtual/data/{slug}-{year}-orals-posters.json"
@@ -233,7 +201,7 @@ def collect(
                 raise FetchError(
                     f"{edition}: incomplete conference program ({len(events)}/{program['count']} events)"
                 )
-            program_metadata(events, records, slug, year)
+            schedule = program_metadata(events, records, slug, year)
             sources.append(program_url)
         if slug == "cvpr" and year in CVPR_ACCEPTED_LISTS:
             list_url = f"https://cvpr.thecvf.com/Conferences/{year}/AcceptedPapers"
@@ -245,6 +213,10 @@ def collect(
             apply_iccv_2023_program(program_html.decode("iso-8859-15"), records)
             sources.append(ICCV_2023_PROGRAM)
 
+        if slug == "cvpr" and year in guide.GUIDES:
+            sources.append(guide.read(year, records, fetcher))
+        sources.extend(ieee.register(records, slug, year, fetcher))
+        publication_links(records, html, schedule, fetcher)
         log(
             f"{edition}: {len(records)} main papers, "
             f"{sum(bool(r['doi']) for r in records)} DOIs, {sum(bool(r['presentation']) for r in records)} presentation types"
