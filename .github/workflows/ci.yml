@@ -2,9 +2,9 @@ name: Offline catalog
 
 on:
   push:
-    branches: [main, dev/refactor-main]
+    branches: [sdk, dev/refactor-main]
   pull_request:
-    branches: [main]
+    branches: [sdk]
   workflow_dispatch:
 
 permissions:

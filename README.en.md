@@ -1,12 +1,14 @@
 # AI Conference Papers
 
+[Search papers](https://ai-conference-papers-web.vercel.app/) · [SDK and offline catalog](https://github.com/Violet2726/ai-conference-papers/releases/tag/data-2026.12.22) · [Web source](https://github.com/Violet2726/ai-conference-papers/tree/frontend) · [Optional translation service](https://github.com/Violet2726/ai-conference-papers/tree/services)
+
 [中文](README.md) · [Agent guide](confpapers/AGENT.md) · [Contract](docs/schema.md) · [Rebuild a release](docs/maintenance.md)
 
-Find conference papers offline, verify the source, and hand the same ordered candidates to a researcher. The Python library and CLI use only the standard library at runtime. No account, remote search process, model, payment or telemetry is required.
+The default `sdk` branch provides the Python library, CLI and offline catalog for agents. Find conference papers offline, verify the source, and hand the same ordered candidates to a researcher. The Python library and CLI use only the standard library at runtime. No account, remote search process, model, payment or telemetry is required.
 
 ## Start with a verified collection
 
-**The source checkout and wheel both contain the complete catalog.** Use Python 3.12 or later. Run `python -m confpapers` from the source root or install the supplied wheel into a new virtual environment.
+**The source checkout and wheel both contain the complete catalog.** Use Python 3.12 or later. Run `python -m confpapers` from the source root or install the [current wheel](https://github.com/Violet2726/ai-conference-papers/releases/download/data-2026.12.22/confpapers-2026.12.22-py3-none-any.whl) into a new virtual environment.
 
 ~~~sh
 python -m pip install --no-index ./confpapers-2026.12.22-py3-none-any.whl
@@ -57,6 +59,6 @@ Share a review file or append the public fragment returned by `link` to a matchi
 
 ## Boundaries and licensing
 
-The SDK and compiler are [MIT licensed](LICENSE). Source content retains its own terms. The bundled abstracts contain normalized published text from [ACL Anthology](https://aclanthology.org/faq/#copyright) and [PMLR](https://proceedings.mlr.press/pmlr-license-agreement.html) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Cite each paper using the stored title, authors, venue, year and URL. Retain the source and license notices when reusing excerpts. The candidate is for local review and has no blanket redistribution clearance. Data rights do not extend to linked PDFs, models or translated works.
+The SDK and compiler are [MIT licensed](LICENSE). Source content retains its own terms. The bundled abstracts contain normalized published text from [ACL Anthology](https://aclanthology.org/faq/#copyright) and [PMLR](https://proceedings.mlr.press/pmlr-license-agreement.html) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Cite each paper using the stored title, authors, venue, year and URL. Retain the source and license notices when reusing excerpts. Other records contain bibliographic facts and source links only. Database terms remain separate. See [coverage and limits](docs/sources.md). Data rights do not extend to linked PDFs, models or translated works.
 
 The static reader and optional self-hosted translation service are developed separately. A model host may have its own cost and terms. The SDK neither installs nor calls either product. Report corrections with the public ID, snapshot and source through the [project issue tracker](https://github.com/Violet2726/ai-conference-papers/issues).

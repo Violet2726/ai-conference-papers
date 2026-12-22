@@ -1,12 +1,14 @@
 # AI Conference Papers
 
+[在线检索](https://ai-conference-papers-web.vercel.app/) · [SDK 与离线目录](https://github.com/Violet2726/ai-conference-papers/releases/tag/data-2026.12.22) · [网页源码](https://github.com/Violet2726/ai-conference-papers/tree/frontend) · [可选翻译服务](https://github.com/Violet2726/ai-conference-papers/tree/services)
+
 [English](README.en.md) · [Agent 使用规约](confpapers/AGENT.md) · [查询与证据](docs/schema.md) · [来源范围](docs/sources.md) · [维护与复现](docs/maintenance.md)
 
-在随包提供的会议目录里检索论文、核对出处，把同一批候选交给研究者复核。SDK 和 CLI 运行时只用 Python 标准库。无需账户、联网搜索服务、模型或付费订阅。没有遥测。
+默认分支 `sdk` 提供面向 Agent 的 Python 库、命令行和同版离线目录。检索论文、核对出处，把同一批候选交给研究者复核。SDK 和 CLI 运行时只用 Python 标准库。无需账户、联网搜索服务、模型或付费订阅。没有遥测。
 
 ## 离线查找第一篇论文
 
-**源码树和 wheel 都自带全量目录**。用 Python 3.12 或更高版本，无需下载数据、初始化数据库或创建索引。从源码树运行 `python -m confpapers`，也可以在单独的虚拟环境里安装已取得的 wheel。
+**源码树和 wheel 都自带全量目录**。用 Python 3.12 或更高版本，无需下载数据、初始化数据库或创建索引。从源码树运行 `python -m confpapers`，也可以在单独的虚拟环境里安装[当前 wheel](https://github.com/Violet2726/ai-conference-papers/releases/download/data-2026.12.22/confpapers-2026.12.22-py3-none-any.whl)。
 
 ~~~sh
 python -m pip install --no-index ./confpapers-2026.12.22-py3-none-any.whl
@@ -62,6 +64,6 @@ with Catalog.open() as db:
 
 ## 开源与内容边界
 
-代码使用 [MIT](LICENSE)，目录资料保留各自适用的条件。随包摘要取自 [ACL Anthology](https://aclanthology.org/faq/#copyright) 和 [PMLR](https://proceedings.mlr.press/pmlr-license-agreement.html) 的出版文本。获准摘要按 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) 保留署名、原始链接与文本整理说明。引用时应标注原论文。其他来源的集合分发条件仍需单独复核，当前没有对外发行。链接不授予下载或改编原文的权限。
+代码使用 [MIT](LICENSE)，目录资料保留各自适用的条件。随包摘要取自 [ACL Anthology](https://aclanthology.org/faq/#copyright) 和 [PMLR](https://proceedings.mlr.press/pmlr-license-agreement.html) 的出版文本。获准摘要按 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) 保留署名、原始链接与文本整理说明。引用时应标注原论文。其他来源仅保留书目事实和链接。各来源数据库的使用条件独立适用，详见[范围与限制](docs/sources.md)。链接不授予下载或改编原文的权限。
 
 如发现错配或需要订正，请在[项目问题区](https://github.com/Violet2726/ai-conference-papers/issues)提供公开 ID、指纹和原站依据，无需上传 PDF、密钥、私人笔记或完整日志。

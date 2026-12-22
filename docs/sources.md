@@ -40,9 +40,21 @@
 
 ## 权利说明
 
-项目代码使用 MIT 许可。[字段策略](../sources/policies.json)保留各来源的条款入口，[卷册登记](../sources/volumes.json)固定下载地址、核验日期与原始字节散列。书目定位事实和摘要文本分别决定。当前完整目录是本地候选，任何公开分发还要核对具体来源数据库的集合使用条件。
+项目代码使用 MIT 许可。[字段策略](../sources/policies.json)保留各来源的条款入口，[卷册登记](../sources/volumes.json)固定下载地址、核验日期与原始字节散列。书目定位事实和摘要文本分别决定。来源数据库各自的使用条件仍然适用。自动审计只检查候选与输入的差异，不为外部内容授予许可。
 
 - 对 ACL 2023–2026 主会长、短文读取 [ACL Anthology](https://aclanthology.org/faq/#copyright) 的正式 XML。对 ICML 2023–2026 读取 [PMLR](https://proceedings.mlr.press/pmlr-license-agreement.html) 正式卷 202、235、267、306 的出版书目。逐条核对官方落地页，冲突时停止，不能靠相似题名补写。
 - 对适用 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) 的摘要保留原署名、题名、来源、年份、许可证和规范化处理记录。本次 20,330 个条目均在相应卷册找到，20,330 条含摘要。文本处理包括清理格式标签、实体和空白。未修改论文观点。不得暗示作者背书。
 - [Crossref](https://www.crossref.org/documentation/retrieve-metadata/) 也分别说明书目信息和摘要的不同使用条件。其他来源的摘要在分词前排除。机器翻译、笔记与 PDF 均不在发行目录，外部链接也不证明取得了相关权限。
 - 用详情中的证据定位具体条目。如需请求修订，在[项目问题区](https://github.com/Violet2726/ai-conference-papers/issues)提供对应 ID、公开依据与快照指纹。撤回策略见[维护指南](maintenance.md)。
+
+## data-2026.12.22 的收录边界
+
+该版固定清单 SHA-256 为 `861e7018698c4c5803e1d8ec6e29a3fe34ba6b85dd91ef93470f6e77eff5c9f5`。42 届中逐条核对了署名、来源、摘要字段决策与许可标记。与此前公开目录 `04460ca` 对照，97,149 个 ID 沿用，移除 6 个旧 ID，新增 1 个。相同 ID 的字段可随原站订正更新。
+
+| 来源 | 记录数 | 可检索内容 |
+|---|---:|---|
+| ACL Anthology 主会 | 6,010 | 书目和标记为 CC BY 4.0 的摘要 |
+| PMLR 的 ICML 正式卷 | 14,320 | 书目和标记为 CC BY 4.0 的摘要 |
+| 其余九个会议 | 76,820 | 书目事实、分类与来源链接，排除摘要文本 |
+
+分发内容不含论文全文、来源网站的原始数据库、用户笔记或翻译任务。对 ACL、ICML 的摘录，请按记录中存储的原始署名、题名、卷册和年份引用论文，并附论文落地页、许可链接及修改说明。项目代码许可不覆盖这些材料。核对书目与摘要的区别可参阅 [Crossref 的元数据说明](https://www.crossref.org/services/metadata-retrieval/)。
