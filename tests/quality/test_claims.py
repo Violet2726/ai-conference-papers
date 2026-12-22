@@ -69,3 +69,49 @@ def test_claim_review_uses_absolute_page_numbers():
     assert report.reasons[0].source_pages == [11]
     assert report.reasons[0].output_pages == [1]
     assert report.reasons[0].code == "claim_direction"
+
+
+@pytest.mark.parametrize(
+    ("source", "translation"),
+    [
+        ("The rate fell from 33% to 9%.", "该比率从 33% 下降至 9%。"),
+        ("We timed two runs at 31 ms and 42 ms.", "两次运行分别用时 31 毫秒和 42 毫秒。"),
+        ("The study did not reach statistical significance.", "研究结果并未达到统计显著性。"),
+        ("The difference is not statistically significant.", "差异在统计学上并不显著。"),
+        ("This latency was 1000 ms.", "此次延迟为 1 秒。"),
+        ("The score increased from 28.5 to 29.1.", "得分由 28.5 提高至 29.1。"),
+        ("We vary it from 3 to 7, then from 7 to 3.", "我们先从 3 到 7，再从 7 到 3。"),
+        ("We use 4 samples and 5 sets.", "我们使用了 4 个样本和 5 组数据。"),
+        ("The width is 20 mm.", "宽度为 20 毫米。"),
+    ],
+)
+def test_measurement_review_abstains_without_an_explicit_contradiction(source, translation):
+    assert not needs_claim_review(source, translation)
+
+
+@pytest.mark.parametrize(
+    ("source", "translation"),
+    [
+        ("The rate rose from 31.5% to 42%.", "该比率从 42% 上升至 31.5%。"),
+        ("The trial did not reach statistical significance.", "试验结果达到统计显著性。"),
+        ("We used 17 mg.", "我们使用了 17 克。"),
+        ("We ran it at 800 MHz.", "我们以 800 kHz 运行。"),
+    ],
+)
+def test_measurement_review_catches_explicit_reversals(source, translation):
+    assert needs_claim_review(source, translation)
+
+
+def test_authored_mutation_controls_and_faults():
+    from scripts.corpus.claims import evaluate
+
+    report = evaluate()
+    assert report["misses"] == []
+    assert report["controls"] == {"no_cue": 200}
+    assert report["mutations"] == {"reject->reject": 100, "review->review": 100}
+
+
+def test_sentence_boundary_after_a_numeric_result():
+    source = "The score increased to 8.3. The loss decreased to 7.2."
+    assert not needs_claim_review(source, "分数提高至 8.3。损失下降至 7.2。")
+    assert needs_claim_review(source, "分数下降至 8.3。损失提高至 7.2。")

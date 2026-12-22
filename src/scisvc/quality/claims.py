@@ -3,7 +3,7 @@
 import re
 import unicodedata
 
-_SENTENCE = re.compile(r"(?<!\d)[.。!?！？]+|\.(?!\d)|[\n\r]{2,}")
+_SENTENCE = re.compile(r"[。!?！？]+|(?<!\d)\.|\.(?!\d)|[\n\r]{2,}")
 _NEGATED_CAUSALITY = re.compile(
     r"\b(?:(?:does|do|did|can|could|would|is|are|has|have)\s+not|cannot|"
     r"(?:does|do|did|ca|could|is|are|has|have)n['’]t|fails?\s+to|insufficient\s+to)\s+"
@@ -32,6 +32,79 @@ _UPPER_ZH = re.compile(r"最多|至多|不超过|不大于|上限为|小于等�
 _LOWER_ZH = re.compile(r"最少|至少|不少于|不低于|下限为|大于等于")
 
 
+_INSIGNIFICANT = re.compile(
+    r"\b(?:not|no)\s+statistically\s+significant\b|"
+    r"\b(?:did\s+not|failed\s+to)\s+reach\s+statistical\s+significance\b|"
+    r"\bno\s+statistical\s+significance\b"
+)
+_SIGNIFICANT_ZH = re.compile(
+    r"(?:具有|达到|达到了|显示出|呈现|存在|有)统计(?:学)?(?:显著性|意义)|统计(?:学)?上显著"
+)
+_NUMBER = r"([-+−]?\d+(?:\.\d+)?)(?!\d)"
+_INTERVAL_EN = re.compile(r"\bfrom\s+" + _NUMBER + r"\s*(?:%|[a-zμ]{1,4})?\s+to\s+" + _NUMBER)
+_INTERVAL_ZH = re.compile(
+    r"(?:从|由)\s*" + _NUMBER + r"\s*(?:%|[a-zA-Zμ]{1,4}|秒|毫秒|分钟)?\s*"
+    r"(?:增加|减少|调整|变|下降|上升|降|升|变更|增长|提高|降低)?(?:到|为|至)\s*" + _NUMBER
+)
+
+# Compare explicit units only. Equivalence after unit conversion requires
+# domain knowledge, and a changed expression can be perfectly faithful.
+_UNITS = {
+    "s": "秒",
+    "ms": "毫秒",
+    "μs": "微秒",
+    "ns": "纳秒",
+    "min": "分钟",
+    "h": "小时",
+    "kg": "千克",
+    "g": "克",
+    "mg": "毫克",
+    "km": "千米",
+    "m": "米",
+    "cm": "厘米",
+    "mm": "毫米",
+    "kb": "千字节",
+    "mb": "兆字节",
+    "gb": "吉字节",
+    "tb": "太字节",
+    "hz": "赫兹",
+    "khz": "千赫兹",
+    "mhz": "兆赫兹",
+    "ghz": "吉赫兹",
+}
+_MEASUREMENT = re.compile(
+    r"(?<![a-z0-9_.])"
+    + _NUMBER
+    + r"\s*("
+    + "|".join(sorted([*_UNITS, *_UNITS.values()], key=len, reverse=True))
+    + r")(?![a-z0-9])"
+)
+
+
+def _units(text: str) -> dict[str, set[str]]:
+    result: dict[str, set[str]] = {}
+    for value, unit in _MEASUREMENT.findall(text.casefold()):
+        result.setdefault(value, set()).add(_UNITS.get(unit, unit))
+    return result
+
+
+def _measurement_changed(source: str, target: str) -> bool:
+    if not any(c.isdecimal() for c in source):
+        return False
+    source_units = _units(source)
+    if source_units:
+        target_units = _units(target)
+        for value in source_units.keys() & target_units.keys():
+            if source_units[value].isdisjoint(target_units[value]):
+                return True
+    intervals = set(_INTERVAL_EN.findall(source))
+    if intervals:
+        for start, end in _INTERVAL_ZH.findall(target):
+            if (start, end) not in intervals and (end, start) in intervals:
+                return True
+    return False
+
+
 def _opposed(source, target, up, down, up_zh, down_zh) -> bool:
     signs = bool(up.search(source)), bool(down.search(source))
     rendered = bool(up_zh.search(target)), bool(down_zh.search(target))
@@ -39,6 +112,12 @@ def _opposed(source, target, up, down, up_zh, down_zh) -> bool:
 
 
 def _suspicious(source: str, target: str) -> bool:
+    if _measurement_changed(source, target):
+        return True
+    if _INSIGNIFICANT.search(source):
+        for clause in re.split(r"[。！？；，,;]", target):
+            if _SIGNIFICANT_ZH.search(clause) and not _NEGATIVE_ZH.search(clause):
+                return True
     if _NEGATED_CAUSALITY.search(source):
         for clause in re.split(r"[。！？；，,;]", target):
             if _CAUSAL_ASSERTION.search(clause) and not _NEGATIVE_ZH.search(clause):
