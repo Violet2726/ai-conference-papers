@@ -92,15 +92,29 @@ def run(args):
                 assert replay["id"] == task["id"]
                 receipt = check(client.get(f"/v1/operations/{key}"))
                 assert receipt["task"]["id"] == task["id"]
+                expected_stages = (
+                    ["queued", "preflight", "render", "verify", "done"]
+                    if body["kind"] == "pdf"
+                    else ["queued", "translate", "done"]
+                )
+                progress = [task["progress"]]
                 deadline = time.monotonic() + 125
                 while task["status"] in {"queued", "running"} and time.monotonic() < deadline:
                     time.sleep(0.15)
                     task = check(client.get(path))
+                    progress.append(task["progress"])
                 if task["status"] != "succeeded":
                     raise AssertionError(task.get("error"))
                 assert task["artifact_state"] == "available" and task["usage_state"] == "known"
                 assert task["quality"]["semantic_review"] == "not_performed"
+                observed = list(dict.fromkeys(p["stage"] for p in progress))
+                stages = [expected_stages.index(p["stage"]) for p in progress]
+                percentages = [p["percent"] for p in progress]
+                assert stages == sorted(stages)
+                assert percentages == sorted(percentages) and percentages[-1] == 100
                 report = dict(
+                    observed_stages=observed,
+                    progress_monotone=True,
                     model_requests=task["usage"]["model_requests"],
                     usage_state=task["usage_state"],
                     quality=task["quality"],

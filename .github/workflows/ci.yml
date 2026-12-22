@@ -27,6 +27,7 @@ jobs:
       - run: .venv/bin/scisvc doctor
       - run: .venv/bin/python -m scripts.http_acceptance
       - run: .venv/bin/python -m scripts.recovery_acceptance
+      - run: .venv/bin/python -m scripts.cli_acceptance
   validation:
     runs-on: ubuntu-latest
     timeout-minutes: 18
@@ -40,6 +41,7 @@ jobs:
       - run: .venv/bin/ruff check scripts src tests
       - run: .venv/bin/ruff format --check scripts src tests
       - run: .venv/bin/python -m pytest -q -m "not engine"
+      - run: .venv/bin/python -m scripts.corpus.claims
       - run: .venv/bin/python -m build
         env:
           SOURCE_DATE_EPOCH: "1797897600"

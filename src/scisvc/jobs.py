@@ -13,44 +13,20 @@ from scisvc.catalog import PaperCatalog
 from scisvc.config import Settings
 from scisvc.database import Database, encode, missing, now_iso, sha
 from scisvc.errors import SAFE_ERRORS, ServiceError
+from scisvc.execution import generate
 from scisvc.models import (
     PageRange,
     PaperSource,
-    QualityReview,
-    QualityReviewReason,
-    SummaryRequest,
     TextSource,
     TranslationRequest,
     Usage,
 )
 from scisvc.provider.budget import RequestBudget, public_usage
-from scisvc.provider.gateway import ModelGateway
 from scisvc.provider.profile import ProviderInput
-from scisvc.provider.summary import translate_summary
-from scisvc.quality.claims import needs_claim_review
-from scisvc.renderer import PageSelection, render
+from scisvc.renderer import PageSelection
 from scisvc.sandbox import Sandbox, failure
 from scisvc.security import authorized
 from scisvc.storage import Artifacts, _copy, _remove, _uuid, publish, store_lock
-
-
-def _summary(
-    provider: ProviderInput, budget: RequestBudget, source: TextSource
-) -> tuple[bytes, dict]:
-    with ModelGateway(provider, budget) as gateway:
-        title, abstract, _ = translate_summary(gateway, source.title, source.abstract)
-    values = {"title": title, "abstract": abstract}
-    flagged = [
-        name for name, item in values.items() if needs_claim_review(getattr(source, name), item)
-    ]
-    count = 1 + int(bool(source.abstract))
-    quality = QualityReview(
-        level="review" if flagged else "checked",
-        coverage={"required": count, "verified": count, "retained": 0},
-        reasons=[QualityReviewReason(code="claim_direction", fields=flagged)] if flagged else [],
-    )
-    data = encode(dict(**values, source_language="en", target_language="zh-CN")).encode()
-    return data, quality.model_dump()
 
 
 @dataclass
@@ -404,39 +380,27 @@ class TaskManager:
                         rid,
                         ("queued",),
                         status="running",
-                        progress={"stage": "translate", "percent": 1},
+                        progress={
+                            "stage": "translate" if request.kind == "summary" else "preflight",
+                            "percent": 1,
+                        },
                     ):
                         return
-                    if isinstance(request, SummaryRequest):
-                        data, report = await asyncio.to_thread(
-                            _summary, provider, active.budget, request.source
+
+                    def progress(stage: str, percent: float) -> None:
+                        self.db.update(
+                            rid, ("running",), progress=dict(stage=stage, percent=percent)
                         )
-                        files = {"text": work / "text.json"}
-                        files["text"].write_bytes(data)
-                    else:
-                        last = -1
 
-                        def progress(stage, percent):
-                            nonlocal last
-                            if percent > last:
-                                last = percent
-                                self.db.update(
-                                    rid,
-                                    ("running",),
-                                    progress=dict(stage=stage, percent=round(percent, 1)),
-                                )
-
-                        if active.selection is None:
-                            raise failure("PAGE_RANGE_OUT_OF_BOUNDS")
-                        with ModelGateway(provider, active.budget) as gateway:
-                            files, report = await render(
-                                self.sandbox,
-                                work,
-                                request.outputs,
-                                gateway,
-                                progress,
-                                active.selection,
-                            )
+                    files, report = await generate(
+                        request,
+                        provider,
+                        active.budget,
+                        work,
+                        self.sandbox,
+                        active.selection,
+                        progress,
+                    )
                     specs = await publish(work, target, files, active.reservation)
                     published = self.db.update(
                         rid,
