@@ -26,6 +26,7 @@ import {
 } from '@lucide/vue'
 import {
   current,
+  result,
   closeReader,
   readerId,
   readerProblem,
@@ -117,6 +118,10 @@ function toTitle() {
   if (pane.value) pane.value.scrollTop = 0
   heading.value?.focus({ preventScroll: true })
 }
+// Reuse the visible row's ranges, including repeated words and phrases.
+const titleMatches = computed(() =>
+  inSearch.value ? (result.value?.hits.find((h) => h.card.id === p.value?.id)?.titleHits ?? []) : [],
+)
 const matched = computed(
   () => current.value?.matches.filter((m): m is Match => m.field === 'abstract') || [],
 )
@@ -306,7 +311,7 @@ onBeforeUnmount(() => document.removeEventListener('selectionchange', getSelecti
           <span v-if="p.presentation && p.presentation !== p.track">{{ p.presentation }}</span>
         </div>
         <h1 id="reader-title" ref="heading" lang="en" tabindex="-1">
-          <PaperText :text="p.title" math />
+          <PaperText :text="p.title" :hits="titleMatches" math />
         </h1>
         <p class="for-print" lang="en">{{ p.authors.join(', ') }}</p>
         <p class="author-list">

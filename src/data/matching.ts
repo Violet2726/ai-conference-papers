@@ -185,34 +185,39 @@ export function score(expr: Expression, b: Prepared, n: number) {
   return result
 }
 type FieldValue = { value: string; tokens: Token[]; author?: number }
-function findMatch(s: FieldValue, alt: Variant, field: Match['field']): Match | null {
-  const pos = s.tokens.findIndex(
-    (v, j) => v.s === alt.words[0] && alt.words.every((w, k) => s.tokens[j + k]?.s === w),
-  )
-  if (pos < 0) return null
-  const start = s.tokens[pos]!.start,
-    end = s.tokens[pos + alt.words.length - 1]!.end
-  const e: Match = {
-    field,
-    term: alt.words.join(' '),
-    expanded: alt.expanded,
-    start,
-    end,
-    text: Array.from(s.value).slice(start, end).join(''),
+function* occurrences(s: FieldValue, alt: Variant, field: Match['field']): Generator<Match> {
+  let chars: string[] | undefined
+  for (let pos = 0; pos < s.tokens.length; pos++) {
+    if (s.tokens[pos]!.s !== alt.words[0] || !alt.words.every((w, k) => s.tokens[pos + k]?.s === w))
+      continue
+    const start = s.tokens[pos]!.start,
+      end = s.tokens[pos + alt.words.length - 1]!.end
+    chars ??= Array.from(s.value)
+    const hit: Match = {
+      field,
+      term: alt.words.join(' '),
+      expanded: alt.expanded,
+      start,
+      end,
+      text: chars.slice(start, end).join(''),
+    }
+    if (s.author !== undefined) hit.author_index = s.author
+    yield hit
   }
-  if (s.author !== undefined) e.author_index = s.author
-  return e
+}
+// SDK evidence contains the first occurrence per term and field.
+function findMatch(s: FieldValue, alt: Variant, field: Match['field']): Match | undefined {
+  return occurrences(s, alt, field).next().value
 }
 export type Pattern = { expression: Expression; variants: Variants; exact: boolean; lexicon: Lexicon }
-export function titleHits(card: Card, pattern: Pattern) {
+export function titleHits(card: Pick<Card, 'title'>, pattern: Pattern) {
   const value = card.title,
     tokens = spans(value, pattern.lexicon)
   const output: Match[] = []
   for (const atom of pattern.expression.groups.flat()) {
     if (atom.field !== null && atom.field !== 0) continue
     for (const variant of pattern.variants.get(atom)!) {
-      const m = findMatch({ value, tokens }, variant, 'title')
-      if (m) output.push(m)
+      for (const hit of occurrences({ value, tokens }, variant, 'title')) output.push(hit)
     }
   }
   return output

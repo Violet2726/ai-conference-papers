@@ -344,11 +344,6 @@
 .paper-row.read:not(.active) h2 a {
   color: var(--body);
 }
-.paper-row h2 mark {
-  background: none;
-  color: inherit;
-  font-weight: 675;
-}
 .paper-row .byline,
 .author-list {
   color: var(--dim);
@@ -601,9 +596,6 @@ button.row-note:hover {
 .split .paper-row .byline {
   font-size: var(--small);
   margin-top: 6px;
-}
-.split .paper-row h2 mark {
-  font-weight: inherit;
 }
 .paper-row.active {
   background: var(--tint);

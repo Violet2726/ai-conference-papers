@@ -1,9 +1,9 @@
 import katex from 'katex'
 import 'katex/dist/katex.min.css'
-const latex =
-  /\$\$([^\n]{1,1800}?)\$\$|\\\[([^\n]{1,1800}?)\\\]|\\\(([^\n]{1,900}?)\\\)|(?<!\\)\$([^$\n]{1,900}?)\$/g
+import { latex } from './snippet.ts'
 export function typeset(el: HTMLElement) {
   for (const child of [...el.childNodes]) {
+    if (child instanceof HTMLElement && child.tagName === 'MARK') typeset(child)
     if (child.nodeType !== Node.TEXT_NODE) continue
     const value = child.textContent ?? ''
     if (!value || value.length > 100000) continue

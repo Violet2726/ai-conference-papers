@@ -2,7 +2,9 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { CatalogFailure } from '../src/data/types.ts'
 import { parse, queryFrom } from '../src/data/query.ts'
-import type { Card, Paper } from '../src/data/types.ts'
+import type { Card, Paper, Match } from '../src/data/types.ts'
+import { titleHits } from '../src/data/matching.ts'
+import { fragments } from '../src/ui/snippet.ts'
 import { searchFromBox, searchText, searchInput } from '../src/ui/search.ts'
 import { notebook } from '../src/library/notebook.ts'
 
@@ -156,4 +158,47 @@ test('a pasted full title takes priority over newer papers with similar words, n
   assert.equal((await searchFromBox(title, true, lookup)).q, exact)
   assert.equal((await searchFromBox(title, false, lookup)).q, title)
   assert.equal((await searchFromBox('Many Layers', true, lookup)).q, 'Many Layers')
+})
+
+test('title marks cover repeated terms, respect scope and preserve the original Unicode title', () => {
+  const lexicon = { unicode: '', aliases: {}, greek: {}, forms: {}, exceptions: {} }
+  const expression = parse(queryFrom({ q: 'retrieval augmented generation abstract:other' }), lexicon)
+  const variants = new Map(
+    expression.groups.flat().map((atom) => [atom, [{ words: atom.terms, expanded: false }]]),
+  )
+  const title = '🧠 Retrieval-Augmented Generation and Other Generation'
+  const hits = titleHits({ title }, { expression, variants, lexicon, exact: false })
+  const chunks = fragments(title, hits)
+  assert.deepEqual(
+    chunks.filter((x) => x.mark).map((x) => x.text),
+    ['Retrieval-Augmented Generation', 'Generation'],
+  )
+  assert.equal(chunks.map((x) => x.text).join(''), title)
+  assert.deepEqual(
+    fragments(title, [{ ...hits[0]!, text: 'wrong' }]).filter((x) => x.mark),
+    [],
+  )
+})
+
+test('typesetting stays intact and separate abstract hits keep their jump targets', () => {
+  const hit = (text: string, start: number, field: Match['field'] = 'title'): Match => ({
+    field,
+    text,
+    start,
+    end: start + Array.from(text).length,
+    expanded: false,
+    term: text,
+  })
+  const math = '🧪 $x^2$ and $y$: x'
+  const fragmentsInTitle = fragments(math, [hit('x', 3), hit('2', 5), hit('x', 17)])
+  assert.deepEqual(
+    fragmentsInTitle.filter((x) => x.mark).map((x) => x.text),
+    ['$x^2$', 'x'],
+  )
+  assert.equal(fragmentsInTitle.map((x) => x.text).join(''), math)
+  const abstract = fragments('one two', [hit('one', 0, 'abstract'), hit('two', 4, 'abstract')])
+  assert.deepEqual(
+    abstract.filter((x) => x.mark).map((x) => x.text),
+    ['one', 'two'],
+  )
 })

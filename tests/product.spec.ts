@@ -575,3 +575,48 @@ test('a pasted title beats a popular topic and still allows broadening to every 
   await expect(field).toHaveValue('title')
   await expect(page.locator('[data-open="neurips-2025-KnqiC0znVF"]')).toBeVisible()
 })
+
+test('matched title text remains visible on the list, in the split view and on phones', async ({
+  page,
+}) => {
+  test.skip(!example && !full, 'fixed paper titles required')
+  const phrase = example ? 'retrieval augmented generation' : 'Retrieval-Augmented Generation'
+  await lookup(page, phrase)
+  const heads = title(page)
+  const first = heads.first()
+  const marked = async (row: Locator, terms: string[]) => {
+    const matches = row.locator('mark')
+    await expect(matches).toHaveText(terms)
+    for (const m of await matches.all()) {
+      await expect(m).toBeVisible()
+      await expect(m).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+    }
+  }
+  await marked(first, [phrase])
+  const original = await first.textContent()
+  if (full) {
+    await expect(page.locator('#view-title')).toHaveText('591 篇论文')
+    await expect(first).toHaveAttribute('data-open', 'sigir-2024-3626772.3657760')
+    await marked(heads.nth(1), ['Retrieval Augmented Generation'])
+    await marked(heads.nth(2), ['Retrieval-Augmented', 'Generation'])
+  }
+  await first.click()
+  await marked(page.locator('#reader-title'), [phrase])
+  await expect(page.locator('#reader-title')).toHaveText(original!)
+  await marked(first, [phrase])
+  await page.emulateMedia({ media: 'print' })
+  await expect(page.locator('#reader-title mark').first()).toHaveCSS(
+    'background-color',
+    'rgba(0, 0, 0, 0)',
+  )
+  await page.emulateMedia({ media: 'screen' })
+  await page.setViewportSize({ width: 390, height: 844 })
+  await marked(page.locator('#reader-title'), [phrase])
+  await btn(page.locator('.stepper'), '返回列表').click()
+  await marked(first, [phrase])
+  await page.locator('#query').fill('abstract:retrieval')
+  await page.locator('#query').press('Enter')
+  await expect(page).toHaveURL(/q=abstract%3Aretrieval/)
+  await expect(page.locator('h2 [data-open] mark')).toHaveCount(0)
+  if (full) await expect(page.locator('.snippet mark').first()).toBeVisible()
+})
