@@ -33,6 +33,8 @@ with Catalog.open() as db:
 
 Freeze the snapshot, filters, display fields and facet names across calls. You can change the page limit or byte budget. Request `match` to see Unicode code point offsets in the source. Request `evidence` for the locator and any missing-field reasons. Status on each lookup item refers to that lookup, while record.status describes publication.
 
+The SDK counts the UTF-8 bytes of the complete compact JSON page including facets and the cursor. It returns the longest consecutive prefix that fits both limits. A final page can be smaller than a shorter page that still needs a cursor. If no entry fits, read `error.details.minimum` to find the smallest usable budget at this position.
+
 ## Share a selection or a citation
 
 ~~~sh

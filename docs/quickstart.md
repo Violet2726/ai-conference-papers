@@ -41,6 +41,8 @@ with Catalog.open() as db:
 
 跨次调用保留 `snapshot`。游标绑定查询、排序、投影与分面。可以缩小下一页的条数或字节预算。改条件时从第一页开始。发生部分失败，按索引查看 `items` 的状态。看见 `OUTPUT_TOO_SMALL` 时请求更少字段，或按 `error.details.minimum` 提高预算。
 
+`max_bytes` 衡量整页紧凑 JSON 的 UTF-8 字节，包括查询、分面和游标。SDK 在条数上限内返回能放下的最长连续结果。最后一页没有续页游标，有时比尚未结束的短页更小。不能放下任何一条时，`error.details.minimum` 给出当前起点所需的最小预算。
+
 ## 3　交接
 
 ~~~sh
