@@ -1,7 +1,7 @@
 import pymupdf
 
 from scisvc.errors import ServiceError
-from scisvc.worker import (
+from scisvc.translation.engine import (
     _EngineErrorCapture,
     _merge_part_outputs,
 )
@@ -66,6 +66,7 @@ def _run_worker_with_engine_error(tmp_path, monkeypatch, capsys, *, with_parts):
     import json
     import logging
 
+    import scisvc.translation.engine as engine
     import scisvc.worker as worker
 
     job = tmp_path / "job"
@@ -98,19 +99,14 @@ def _run_worker_with_engine_error(tmp_path, monkeypatch, capsys, *, with_parts):
         logging.getLogger("babeldoc").error("Error merging monolingual PDFs: boom")
         yield {"type": "error", "error": "merge failed"}
 
-    monkeypatch.setattr(worker, "TrackingTranslationConfig", FakeConfig)
-    monkeypatch.setattr(worker, "CpuLayoutModel", object)
-    monkeypatch.setattr(worker, "async_translate", fake_translate)
+    monkeypatch.setattr(engine, "TrackingTranslationConfig", FakeConfig)
+    monkeypatch.setattr(engine, "CpuLayoutModel", object)
+    monkeypatch.setattr(engine, "async_translate", fake_translate)
     payload = {
         "job_dir": str(job),
-        "source_path": str(job / "source.pdf"),
-        "output_dir": str(job / "output"),
-        "work_dir": str(job / "work"),
         "max_pdf_bytes": 10_000_000,
         "max_pdf_pages": 100,
         "max_output_bytes": 10_000_000,
-        "source_language": "en",
-        "target_language": "zh-CN",
         "outputs": ["monolingual"],
         "parse_only": True,
     }
@@ -150,6 +146,7 @@ def _run_worker_with_post_engine_failure(tmp_path, monkeypatch, capsys, failure)
     import asyncio
     import json
 
+    import scisvc.translation.engine as engine
     import scisvc.worker as worker
 
     job = tmp_path / "job"
@@ -180,20 +177,15 @@ def _run_worker_with_post_engine_failure(tmp_path, monkeypatch, capsys, failure)
     def failing_restore(*args, **kwargs):
         raise failure
 
-    monkeypatch.setattr(worker, "TrackingTranslationConfig", FakeConfig)
-    monkeypatch.setattr(worker, "CpuLayoutModel", object)
-    monkeypatch.setattr(worker, "async_translate", fake_translate)
+    monkeypatch.setattr(engine, "TrackingTranslationConfig", FakeConfig)
+    monkeypatch.setattr(engine, "CpuLayoutModel", object)
+    monkeypatch.setattr(engine, "async_translate", fake_translate)
     monkeypatch.setattr(worker, "restore_source_links", failing_restore)
     payload = {
         "job_dir": str(job),
-        "source_path": str(job / "source.pdf"),
-        "output_dir": str(job / "output"),
-        "work_dir": str(job / "work"),
         "max_pdf_bytes": 10_000_000,
         "max_pdf_pages": 100,
         "max_output_bytes": 10_000_000,
-        "source_language": "en",
-        "target_language": "zh-CN",
         "outputs": ["monolingual"],
         "parse_only": True,
     }
@@ -214,6 +206,7 @@ def test_post_engine_service_error_reports_code_stage_and_safe_details(
         details={
             "missing_numeric_tokens": {"2010": 1},
             "failed_source_sample": "paper text that must not persist",
+            "unexpected_identifiers": {"paper text that must not persist": 1},
         },
     )
     exit_code, event = _run_worker_with_post_engine_failure(tmp_path, monkeypatch, capsys, failure)

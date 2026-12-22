@@ -121,20 +121,14 @@ async def render(
     settings = sandbox.settings
     payload = dict(
         job_dir="/job",
-        source_path="/job/source.pdf",
-        output_dir="/job/output",
-        work_dir="/job/work",
         max_pdf_bytes=settings.max_pdf_bytes,
         max_pdf_pages=settings.max_pdf_pages,
         max_output_bytes=settings.max_task_output_bytes,
-        source_language="en",
-        target_language="zh-CN",
         outputs=outputs,
         parse_only=gateway is None,
         starts_in_references=selection.starts_in_references,
         references_only=selection.references_only,
         links_incomplete=selection.links_incomplete,
-        opencv_threads=2,
     )
     proc = await sandbox.process(job, "worker")
     monitor = asyncio.create_task(sandbox.monitor(proc, job))
