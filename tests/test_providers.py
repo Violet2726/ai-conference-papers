@@ -7,14 +7,10 @@ import pytest
 from scripts.test_support import LocalOpenAIModel
 
 from scisvc.errors import ServiceError
-from scisvc.models import ProviderInput
-from scisvc.providers import (
-    CompletionUsage,
-    ModelGateway,
-    RequestBudget,
-    _json_object,
-    _translate_title_abstract_with_gateway,
-)
+from scisvc.provider.budget import CompletionUsage, RequestBudget
+from scisvc.provider.gateway import ModelGateway
+from scisvc.provider.profile import ProviderInput
+from scisvc.provider.summary import _json_object, translate_summary
 
 
 def test_token_level_title_qualifier_uses_one_targeted_repair():
@@ -44,7 +40,7 @@ def test_token_level_title_qualifier_uses_one_targeted_repair():
             assert payload["details"] == {"missing_title_qualifiers": ["Token-Level"]}
             return "用于序列到序列学习的词元级自我演化训练", None
 
-    title, _abstract, _usage = _translate_title_abstract_with_gateway(
+    title, _abstract, _usage = translate_summary(
         StubGateway(), source_title, "This method improves sequence-to-sequence learning."
     )
 
@@ -282,9 +278,9 @@ def test_model_request_gate_shares_actual_tpm_reservations_across_gateways(tmp_p
     first = ModelGateway(provider, RequestBudget(provider, rate_limit_database=rate_database))
     second = ModelGateway(provider, RequestBudget(provider, rate_limit_database=rate_database))
     try:
-        reservation, _wait = first._gate.acquire(200)
+        reservation, _wait = first._gate.acquire(200, first.budget.cancelled)
         with ThreadPoolExecutor(max_workers=1) as pool:
-            waiting = pool.submit(second._gate.acquire, 200)
+            waiting = pool.submit(second._gate.acquire, 200, second.budget.cancelled)
             time.sleep(0.3)
             assert not waiting.done()
             first._gate.finish(reservation, 100)
@@ -358,7 +354,7 @@ def test_title_abstract_retries_a_new_english_word_in_chinese_prose():
             assert request["details"]["unexpected_english_tokens"] == ["formulization"]
             return "物理学中对引力定律的表述影响了后续科学思想。", None
 
-    title, abstract, _usage = _translate_title_abstract_with_gateway(
+    title, abstract, _usage = translate_summary(
         StubGateway(),
         "Evaluation of New Language Models",
         "The formulation of gravitational laws in physics shaped later scientific thought.",

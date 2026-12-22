@@ -1,0 +1,236 @@
+"""Evaluate visible translations against source geometry, identifiers and tracked units."""
+
+from __future__ import annotations
+
+import re
+import time
+from pathlib import Path
+
+from scisvc.classification.figures import is_sentence_shaped_row
+from scisvc.inspection.annotations import _has_retained_english_annotation
+from scisvc.inspection.english import _unchanged_english_run
+from scisvc.inspection.fidelity import identifier_fidelity_records
+from scisvc.inspection.pages import OutputPages, SourcePages, invalid
+from scisvc.inspection.tracking import inspect_translation_tracking
+from scisvc.quality.report import alignment_record_needs_review
+
+
+def _translation_coverage_status(
+    parse_only: bool,
+    possible_untranslated_pages: list[int],
+) -> str:
+    # Content completeness only. Alignment-unverified is a checker limit,
+    # reported separately in quality_review; it must not make a complete
+    # translation read as partial coverage.
+    if parse_only:
+        return "not_run"
+    return "partial" if possible_untranslated_pages else "passed"
+
+
+def _scan_alignment(
+    source: SourcePages,
+    outputs: dict[str, OutputPages],
+    tracking_retained_texts: dict[int, list[tuple[str, ...]]],
+) -> tuple[list[int], list[dict]]:
+    source_geometry_blocks_by_page = source.geometry
+    reference_blocks_by_page = source.references
+    source_page_indexes = range(len(source.texts))
+    final_text_blocks = {k: v.blocks for k, v in outputs.items()}
+    final_geometry_blocks = {k: v.geometry for k, v in outputs.items()}
+    bilingual_page_widths = outputs["bilingual"].widths if "bilingual" in outputs else []
+    source_text_blocks_by_page = source.blocks
+    untranslated_english_runs = []
+    alignment_unverified_records = []
+    for kind, output_pages in final_text_blocks.items():
+        for local_index, output_blocks in enumerate(output_pages):
+            geometry_pages = final_geometry_blocks[kind]
+            output_geometry_blocks = (
+                geometry_pages[local_index] if geometry_pages else output_blocks
+            )
+            output_x_offset = (
+                -bilingual_page_widths[local_index] / 2 if kind == "bilingual" else 0.0
+            )
+            alignment_status = {}
+            (
+                unchanged_words,
+                _unchanged_excerpt,
+                unchanged_block_index,
+                unchanged_word_offset,
+            ) = _unchanged_english_run(
+                source_geometry_blocks_by_page[local_index],
+                output_geometry_blocks,
+                retained_texts=tracking_retained_texts.get(local_index + 1, ()),
+                reference_blocks=reference_blocks_by_page[local_index],
+                output_x_offset=output_x_offset,
+                alignment_status=alignment_status,
+            )
+            if alignment_status.get("alignment_unverified"):
+                # Magnitude travels with the record so the review
+                # contract can grade a heading fragment below a page
+                # whose correspondence is broadly unproven. Counts and
+                # character shares are structural evidence, independent
+                # of the classification that routed translation; the
+                # record still carries no paper text.
+                def block_texts(blocks):
+                    return [
+                        block[0] if isinstance(block, tuple) else str(block) for block in blocks
+                    ]
+
+                source_texts = block_texts(source_geometry_blocks_by_page[local_index])
+                output_texts = block_texts(output_geometry_blocks)
+                source_indices = alignment_status.get("unverified_source_block_indices", [])
+                output_indices = alignment_status.get("unverified_output_block_indices", [])
+
+                def magnitude(texts, indices):
+                    page_characters = sum(len(text.strip()) for text in texts)
+                    unverified_characters = sum(
+                        len(texts[index].strip()) for index in indices if index < len(texts)
+                    )
+                    share = unverified_characters / page_characters if page_characters else 0.0
+                    return unverified_characters, page_characters, round(share, 4)
+
+                source_chars, source_page_chars, source_share = magnitude(
+                    source_texts, source_indices
+                )
+                output_chars, output_page_chars, output_share = magnitude(
+                    output_texts, output_indices
+                )
+                record = {
+                    "pdf_output": kind,
+                    "output_page": local_index + 1,
+                    "source_page": source_page_indexes[local_index] + 1,
+                    "geometry_anchor_count": alignment_status.get("geometry_anchor_count", 0),
+                    "unverified_source_block_indices": source_indices,
+                    "unverified_output_block_indices": output_indices,
+                    "candidate_scan_truncated": alignment_status.get(
+                        "candidate_scan_truncated", False
+                    ),
+                    "unverified_source_characters": source_chars,
+                    "source_page_characters": source_page_chars,
+                    "unverified_source_char_share": source_share,
+                    "largest_unverified_source_block_words": max(
+                        (
+                            len(re.findall(r"[A-Za-z]+", source_texts[index]))
+                            for index in source_indices
+                            if index < len(source_texts)
+                        ),
+                        default=0,
+                    ),
+                    "unverified_output_characters": output_chars,
+                    "output_page_characters": output_page_chars,
+                    "unverified_output_char_share": output_share,
+                }
+                alignment_unverified_records.append(record)
+            if unchanged_words:
+                untranslated_english_runs.append(
+                    {
+                        "pdf_output": kind,
+                        "output_page": local_index + 1,
+                        "source_page": source_page_indexes[local_index] + 1,
+                        "unchanged_source_words": unchanged_words,
+                        "source_block_index": unchanged_block_index,
+                        "window_word_offset": unchanged_word_offset,
+                    }
+                )
+
+    # Isolated short words may be labels. Longer runs prevent delivery.
+    if any(run["unchanged_source_words"] >= 3 for run in untranslated_english_runs):
+        raise invalid("TRANSLATION_COVERAGE_FAILED")
+    residual_english_pages = {run["output_page"] for run in untranslated_english_runs}
+    untranslated_pages: list[int] = []
+    for local_index, source_blocks in enumerate(source_text_blocks_by_page):
+        if any(
+            _has_retained_english_annotation(source_blocks, output_pages[local_index])
+            for output_pages in final_text_blocks.values()
+        ):
+            untranslated_pages.append(local_index + 1)
+    untranslated_pages = sorted(set(untranslated_pages) | residual_english_pages)
+
+    return untranslated_pages, alignment_unverified_records
+
+
+def evaluate_coverage(
+    source: SourcePages,
+    outputs: dict[str, OutputPages],
+    translator,
+    work_dir: Path,
+    bibliography_initial_inside: bool,
+    links_incomplete: bool,
+    progress: dict,
+) -> dict:
+    parse_only = translator is None
+    page_count = len(source.texts)
+    flags = set()
+    retained: dict[int, list[tuple[str, ...]]] = {}
+    tracking: dict = {}
+    residual = []
+    alignments = []
+    ids = []
+    if translator is not None:
+        progress["stage"] = "tracking_inspection"
+        started = time.perf_counter()
+        final_text = {kind: pages.texts for kind, pages in outputs.items()}
+        tracking, tracking_flags, error = inspect_translation_tracking(
+            work_dir,
+            required=True,
+            expected_pages=page_count,
+            final_translation_pages=final_text,
+            document_labels=translator.document_labels,
+            keyword_rows=translator.keyword_rows,
+            source_pages=source.texts,
+            retained_texts=retained,
+            bibliography_initial_inside=bibliography_initial_inside,
+            bibliography_provenance=translator.document_bibliography_rows,
+            figure_provenance=translator.figure_rows,
+            document_vocabulary=translator.document_vocabulary,
+        )
+        tracking["tracking_validation_seconds"] = round(time.perf_counter() - started, 3)
+        if error:
+            raise invalid(error)
+        flags.update(tracking_flags)
+        if translator.figure_rows:
+            for number, lines in translator.figure_rows.retained_lines_by_page().items():
+                if 0 <= number < page_count:
+                    retained.setdefault(number + 1, []).extend(
+                        (line,) for line in lines if not is_sentence_shaped_row(line)
+                    )
+        progress["stage"] = "final_validation"
+        residual, alignments = _scan_alignment(source, outputs, retained)
+        ids = identifier_fidelity_records(source.texts, final_text)
+    unsearchable = sorted({i for doc in outputs.values() for i in doc.unsearchable})
+    collisions = sorted({i for doc in outputs.values() for i in doc.collisions})
+    for present, flag in (
+        (links_incomplete, "pdf_links_not_fully_preserved"),
+        (residual, "possible_untranslated_pages"),
+        (ids, "identifier_fidelity"),
+        (
+            any(alignment_record_needs_review(r) is not False for r in alignments),
+            "alignment_unverified",
+        ),
+        (unsearchable, "pdf_text_not_fully_searchable"),
+        (collisions, "pdf_rule_collision"),
+    ):
+        if present:
+            flags.add(flag)
+    dual = outputs.get("bilingual")
+    return {
+        **tracking,
+        "source_text_characters": sum(map(len, source.texts)),
+        "mono_text_characters": sum(map(len, outputs["monolingual"].texts))
+        if "monolingual" in outputs
+        else 0,
+        "possible_untranslated_pages": residual,
+        "identifier_fidelity_pages": sorted({r["output_page"] for r in ids}),
+        "alignment_unverified_pages": sorted({r["output_page"] for r in alignments}),
+        "final_pdf_alignment_unverified": alignments,
+        "page_mapping": [{"output_page": i, "source_page": i} for i in range(1, page_count + 1)],
+        "bilingual_original_region_token_coverage": dual.original_coverage if dual else [],
+        "bilingual_page_width_ratio": dual.width_ratios if dual else [],
+        "embedded_cjk_fonts": {k: d.embedded_fonts for k, d in outputs.items() if d.embedded_fonts},
+        "searchable_text_pages": {k: d.searchable for k, d in outputs.items()},
+        "pdf_unsearchable_pages": unsearchable,
+        "pdf_rule_collision_pages": collisions,
+        "quality_flags": sorted(flags),
+        "output_pages": page_count,
+        "translation_coverage_status": _translation_coverage_status(parse_only, residual),
+    }

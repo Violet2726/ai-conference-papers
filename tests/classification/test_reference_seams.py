@@ -1,0 +1,194 @@
+import json
+
+import pymupdf
+
+from scisvc.classification.rows import paragraph_input
+from scisvc.translation.document import _document_bibliography_rows
+from tests.translation.support import _batch_prompt, _translator_with_completion
+
+
+def test_merged_reference_row_provenance_and_split_appendix_heading(monkeypatch):
+    # Real DPO paper: BabelDOC merged four extracted author lines
+    # into one 457-character callback row that matched no single
+    # line, reached the model, and its empty reply failed the
+    # whole paper. The appendix heading also extracted split
+    # ("A" / "Mathematical Derivations", same size), so the
+    # region never closed. Provenance must cover merged rows and
+    # the split heading must close the region -- appendix prose
+    # after it is not reference content.
+    from scisvc.classification.provenance import bibliography_row_key
+    from scisvc.translation.document import _bibliography_spans
+
+    author_lines = [
+        "[1] Y. Bai, A. Jones, K. Ndousse, A. Askell, A. Chen,",
+        "N. DasSarma, D. Drain, S. Fort, D. Ganguli, T. Henighan,",
+        "N. Joseph, S. Kadavath, J. Kernion, T. Conerly, S. El-Showk,",
+        "and J. Kaplan. Training a helpful assistant, 2022.",
+    ]
+    appendix_body = (
+        "We derive the closed form objective and report additional "
+        "experiments with different sampling temperatures here."
+    )
+    document = pymupdf.open()
+    page = document.new_page(width=612, height=792)
+    page.insert_text((72, 72), "References", fontsize=12)
+    for offset, line in enumerate(author_lines):
+        page.insert_text((72, 100 + offset * 16), line, fontsize=9)
+    page = document.new_page(width=612, height=792)
+    page.insert_text((72, 72), "A", fontsize=12)
+    page.insert_text((72, 92), "Mathematical Derivations", fontsize=12)
+    page.insert_text((72, 130), appendix_body, fontsize=9)
+    try:
+        assert _bibliography_spans(document) == [(1, 2)]
+        provenance = _document_bibliography_rows(document)
+        merged = " ".join(author_lines)
+        middle = " ".join(author_lines[1:3])
+        assert bibliography_row_key(merged) in provenance
+        assert bibliography_row_key(middle) in provenance
+        assert bibliography_row_key(appendix_body) not in provenance
+        # The worker seeds provenance on the translator from the full
+        # document before translation; a merged reference row then
+        # routes to retention without a model request. (Seeding from
+        # the layout model silently never happened -- BabelDOC passes
+        # it a ModelConfig wrapper with no translator -- so this
+        # retention path was dead on every real paper.)
+        translator = _translator_with_completion(
+            monkeypatch,
+            lambda messages, json_mode=False: (_ for _ in ()).throw(
+                AssertionError("merged reference row reached the model")
+            ),
+        )
+        translator.document_bibliography_rows = provenance
+        assert translator.do_translate(merged) == merged
+    finally:
+        document.close()
+
+
+def test_reference_venue_and_ligature_slices_are_proven_by_unique_span():
+    # Real NeurIPS paper: venue/title slices of 25-44 key
+    # characters reached the model and rendered half-translated
+    # inside retained entries, because the span floor was 48 and
+    # PyMuPDF kept typeset ligatures ("ﬂow", "Efﬁcient") that the
+    # callback row expands. A unique span with no occurrence
+    # outside the bibliography is the proof; the same phrase
+    # occurring in the body still vetoes retention.
+    from scisvc.classification.provenance import bibliography_row_key
+
+    document = pymupdf.open()
+    page = document.new_page(width=612, height=792)
+    page.insert_text(
+        (72, 72),
+        "We compare against generative adversarial nets in detail.",
+        fontsize=10,
+    )
+    page.insert_text((72, 120), "References", fontsize=12)
+    page.insert_text(
+        (72, 148),
+        "[14] Ian Goodfellow. Generative adversarial nets. In Advances",
+        fontsize=9,
+    )
+    page.insert_text(
+        (72, 164),
+        "in Neural Information Processing Systems, pages 2672-2680.",
+        fontsize=9,
+    )
+    page.insert_text(
+        (72, 180),
+        "[23] Jonathan Ho. Flow++: Improving flow-based generative",
+        fontsize=9,
+    )
+    page.insert_text(
+        (72, 196),
+        "models with variational dequantization. In ICML, 2019.",
+        fontsize=9,
+    )
+    try:
+        provenance = _document_bibliography_rows(document)
+        venue = "Advances in Neural Information Processing Systems"
+        ligature_title = "Improving flow-based generative models"
+        body_phrase = "generative adversarial nets in detail"
+        assert bibliography_row_key(venue) in provenance
+        assert bibliography_row_key(ligature_title) in provenance
+        # The extraction side keeps the ligature codepoint; the
+        # key must expand it to the callback row's letters.
+        assert bibliography_row_key(
+            "Improving \ufb02ow-based generative models"
+        ) == bibliography_row_key(ligature_title)
+        assert bibliography_row_key("E\ufb03cient") == bibliography_row_key("Efficient")
+        # Also a reference title, but it occurs in the body too:
+        # which copy a callback row is cannot be proven.
+        assert bibliography_row_key("Generative adversarial nets") not in provenance
+        assert bibliography_row_key(body_phrase) not in provenance
+    finally:
+        document.close()
+
+
+def test_reference_line_slices_retained_on_direct_fragment_proof(monkeypatch):
+    # Real DDPM references: style runs split entries into
+    # fallback slices that classification requires translated
+    # ("lossy compression rates of", "flow-based", "Ke, Sur").
+    # Each occurs only in the bibliography region, yet the
+    # should-translate guard sent them to the model and their
+    # translations interleaved inside retained entries. Direct
+    # fragment proof retains slice-shaped rows; a standalone
+    # residual word ("Model") still translates.
+    sent_rows = []
+
+    def completion(messages, *, json_mode=False):
+        parsed_input = paragraph_input(messages[-1]["content"])
+        assert parsed_input is not None
+        rows = parsed_input[1]
+        sent_rows.extend(row["input"] for row in rows)
+        return json.dumps(
+            [{"id": row["id"], "output": "模型。"} for row in rows],
+            ensure_ascii=False,
+        )
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    document = pymupdf.open()
+    page = document.new_page(width=612, height=792)
+    page.insert_text((72, 72), "References", fontsize=12)
+    page.insert_text(
+        (72, 110),
+        "[15] Anirudh Goyal, Nan Rosemary Ke, Surya Ganguli. Variational walkback, 2017.",
+        fontsize=9,
+    )
+    page.insert_text(
+        (72, 140),
+        "[24] Sicong Huang. Evaluating lossy compression rates of deep generative models, 2020.",
+        fontsize=9,
+    )
+    page.insert_text(
+        (72, 170),
+        "[23] Jonathan Ho. Improving flow-based generative models, 2019.",
+        fontsize=9,
+    )
+    try:
+        translator.document_bibliography_rows = _document_bibliography_rows(document)
+        for slice_row in ("lossy compression rates of", "flow-based", "Ke, Sur"):
+            result = json.loads(
+                translator.do_llm_translate(
+                    _batch_prompt(
+                        [
+                            {
+                                "id": 0,
+                                "input": slice_row,
+                                "layout_label": "fallback_line",
+                            }
+                        ]
+                    ),
+                    {"request_json_mode": True},
+                )
+            )
+            assert result == [{"id": 0, "output": slice_row}]
+        model_result = json.loads(
+            translator.do_llm_translate(
+                _batch_prompt([{"id": 0, "input": "Model", "layout_label": "fallback_line"}]),
+                {"request_json_mode": True},
+            )
+        )
+        assert model_result[0]["output"] != "Model"
+        assert sent_rows == ["Model"]
+    finally:
+        document.close()
+        translator.gateway.close()

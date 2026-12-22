@@ -1,0 +1,88 @@
+import pymupdf
+import pytest
+
+from scisvc.errors import ServiceError
+from scisvc.protection import restore
+from scisvc.quality.numbers import _validate_preserved_numbers
+from scisvc.translation.contents import _render_dotted_leaders
+from scisvc.translation.document import _document_labels
+from scisvc.translation.markers import _drop_literal_marker_duplicates, _duplicated_literals
+
+
+def test_literal_duplicate_beside_marker_is_dropped_not_repaired():
+    markers = {"[[V1]]": "ResNet-50", "[[V2]]": "4"}
+    # A literal copy glued to its marker occupies the slot the marker
+    # restores, so removing it cannot change the sentence. This used
+    # to fail the identifier gate and burn repair requests on dense
+    # paragraphs (CLIP generalization).
+    assert _drop_literal_marker_duplicates("使用 ResNet-50[[V1]] 模型", markers) == (
+        "使用 [[V1]] 模型"
+    )
+    assert _drop_literal_marker_duplicates("使用[[V1]] ResNet-50 模型", markers) == (
+        "使用[[V1]] 模型"
+    )
+    assert _drop_literal_marker_duplicates("第[[V2]]4 页", markers) == "第[[V2]] 页"
+    # Parenthesised copies beside the marker are the same slot too,
+    # including hyphen-free spellings and multiplier suffixes.
+    assert _drop_literal_marker_duplicates("训练[[V1]]（ResNet-50）模型", markers) == (
+        "训练[[V1]]模型"
+    )
+    assert _drop_literal_marker_duplicates("训练 ResNet50（[[V1]]）模型", markers) == (
+        "训练 [[V1]]模型"
+    )
+    assert _drop_literal_marker_duplicates("效率提升[[V2]]（4x）", markers) == "效率提升[[V2]]"
+    # A distant copy carries its own semantic role: deleting it to
+    # satisfy a count check leaves a dangling fragment ("即  的四倍
+    # 模型", "效率提升 x") while the gate passes. It stays in place,
+    # the numeric/identifier gate rejects the restored text, and the
+    # bounded repair is told which literals to remove by rewriting.
+    distant = "训练[[V1]]，即 ResNet-50 的四倍模型"
+    assert _drop_literal_marker_duplicates(distant, markers, "train [[V1]]") == distant
+    assert _duplicated_literals(distant, markers, "train [[V1]]") == ["ResNet-50"]
+    with pytest.raises(ServiceError):
+        _validate_preserved_numbers(
+            "train the ResNet-50 model",
+            restore(distant, markers),
+        )
+    multiplier = "[[V2]]X 效率提升 4x"
+    assert _drop_literal_marker_duplicates(multiplier, markers, "[[V2]]X efficiency") == multiplier
+    assert _duplicated_literals(multiplier, markers, "[[V2]]X efficiency") == ["4x"]
+    # An unprotected literal in the source is real text: never
+    # dropped and never named as duplication.
+    kept = "ResNet-50 与[[V1]]"
+    assert _drop_literal_marker_duplicates(kept, markers, "ResNet-50 and [[V1]]") == kept
+    assert _duplicated_literals(kept, markers, "ResNet-50 and [[V1]]") == []
+    # Tagged originals are layout, never stripped as literals.
+    tagged = {"[[V3]]": "<style>ResNet-50</style>"}
+    assert _drop_literal_marker_duplicates("[[V3]]ResNet-50", tagged) == "[[V3]]ResNet-50"
+
+
+def test_mathematical_ellipses_are_not_expanded_as_contents_leaders():
+    source = "Let X = (x1, x2, . . . , xn) and H = (h1, h2, . . . , hn)."
+    translated = "令 X = (x1, x2, . . . , xn)，H = (h1, h2, . . . , hn)。"
+
+    assert _render_dotted_leaders(source, translated) == translated
+
+
+def test_circled_stage_numbers_are_not_parsed_as_contents_page_numbers():
+    source = (
+        "<style id='1'>2.1 Method</style><style id='3'>❶</style>"
+        "<style id='5'>2.2 Stage</style><style id='7'>2</style>"
+        "<style id='9'>2.3 Training</style><style id='11'>3</style>"
+    )
+    translated = (
+        source.replace("2.1 Method", "2.1 方法")
+        .replace("2.2 Stage", "2.2 阶段")
+        .replace("2.3 Training", "2.3 训练")
+    )
+
+    assert _render_dotted_leaders(source, translated) == translated
+
+
+def test_detached_author_requires_affiliation_in_original_block():
+    with pymupdf.open() as document:
+        page = document.new_page()
+        page.insert_text((60, 100), "Feng Liu\nThe University of Melbourne")
+        page.insert_text((60, 210), "Related Work\nThe University of Melbourne")
+        page.insert_text((60, 310), "John Doe")
+        assert _document_labels(document) == {"feng liu"}

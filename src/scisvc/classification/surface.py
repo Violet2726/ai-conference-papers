@@ -1,0 +1,370 @@
+"""Repair extraction seams, hyphenation and accidentally joined words using document evidence."""
+
+import re
+import unicodedata
+
+from scisvc.text_shape import MARKER_PATTERN
+
+TITLE_LABELS = {"title"}
+
+
+KEYWORD_LIST_LABEL = "keyword_list"
+
+
+_ENGINE_PLACEHOLDER = re.compile(r"\{[vf]\d+\}", re.IGNORECASE)
+
+
+def _hyphen_attested(vocabulary, left: str, right: str) -> bool:
+    """Whether a break hyphen is a compound's own, by document proof.
+
+    The left side may itself be a hyphenated chain broken at its
+    last hyphen ("state-of-the-art- based"): any suffix of the
+    chain joined to the right word attesting intact ("art-based",
+    "the-art-based", the full chain) proves this hyphen belongs to
+    a compound rather than to the layout.
+    """
+    if vocabulary is None:
+        return False
+    parts = left.split("-")
+    return any(
+        vocabulary.attests_hyphenated("-".join(parts[index:]) + f"-{right}")
+        for index in range(len(parts))
+    )
+
+
+_PLAIN_WORD = re.compile(r"[a-z]+|[A-Z][a-z]+")
+
+
+_BREAK_LEFT = r"[A-Za-z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)*"
+
+
+def _break_hyphen(vocabulary, left: str, right: str) -> str:
+    """Whether a layout break's hyphen belongs to the word: "-" or "".
+
+    The one evidence rule for every break shape -- inside a row and
+    at a slice seam alike. The document's own writing decides first:
+    a compound attested hyphenated intact ("pre-training",
+    "Fei-Fei", "ResNet-50") keeps its hyphen, and a word attested
+    joined intact ("ConVIRT", hyphenated by the layout at its case
+    boundary as "Con- VIRT") drops it. Unattested, only a plain
+    word split into a lowercase fragment ("ev- idence",
+    "Promo- tion") is a syllable split whose hyphen is layout;
+    every other shape -- a capital or digit continuation
+    ("HIDDEN- BENCH", "COVID- 19"), an identifier-shaped left side
+    ("BERT- based"), a hyphenated chain broken at its last hyphen
+    ("state-of-the-art- based") -- reads as a compound broken at
+    its own hyphen, so the hyphen stays and only the break
+    whitespace goes. Either way no break space survives.
+    """
+    if _hyphen_attested(vocabulary, left, right):
+        return "-"
+    if vocabulary is not None and vocabulary.attests_joined(left + right):
+        return ""
+    if right[0].islower() and "-" not in left and _PLAIN_WORD.fullmatch(left):
+        return ""
+    return "-"
+
+
+def rejoin_line_break_hyphens(text: str, vocabulary=None) -> str:
+    """Rejoin words split at line breaks by PDF extraction.
+
+    "Promo- tion", "Salakhut- dinov", "Technical re- port": the
+    hyphen-space is layout apparatus, and the lowercase fragment it
+    leaves ("tion") otherwise reads as prose content -- on a real
+    first page that single fragment disqualified a multi-affiliation
+    footnote from retention and failed the whole task's coverage.
+    The same break splits names and identifiers at their own
+    boundaries ("Con- VIRT", "Fei- Fei", "ResNet- 50"); _break_hyphen
+    decides each from the document's own writing, so no shape
+    keeps the break space.
+
+    The same rejoined form is what the model receives: asking the
+    model to rejoin in the prompt still left a real "ev" fragment in
+    a finished translation, so the split is undone deterministically
+    before protection instead. Style tags may sit inside the break
+    ("ev-</style> idence"); they are layout, preserved in place
+    while the hyphen (when it is layout) and the break whitespace go.
+    """
+
+    def rejoin(match: re.Match) -> str:
+        left, first_tags, second_tags, right = match.groups()
+        hyphen = _break_hyphen(vocabulary, left, right)
+        return f"{left}{hyphen}{first_tags}{second_tags}{right}"
+
+    return re.sub(
+        rf"({_BREAK_LEFT})[-\u00ad]((?:<[^>]*>)*)\s+"
+        r"((?:<[^>]*>)*)([A-Za-z0-9]+)",
+        rejoin,
+        text,
+    )
+
+
+_SEAM_LEFT = re.compile(rf"({_BREAK_LEFT})[-\u00ad]((?:<[^>]*>)*)$")
+
+
+_SEAM_RIGHT = re.compile(r"((?:<[^>]*>)*)([A-Za-z0-9]+)")
+
+
+_TAG_NAME = re.compile(r"<(/?)([A-Za-z][\w:-]*)\b[^>]*>")
+
+
+def _seam_tags_fold(first_tags: str, second_tags: str) -> bool:
+    """Whether seam tags are one style run closed and reopened.
+
+    A slice ending "</style>" whose continuation opens "<style ...>"
+    is the same run interrupted by the layout break, not two runs:
+    folding the pair out of the joined word leaves the outer run
+    continuous and balanced. Any other tag shape stays in place.
+    """
+    first = _TAG_NAME.findall(first_tags)
+    second = _TAG_NAME.findall(second_tags)
+    return (
+        len(first) == 1
+        and len(second) == 1
+        and first[0][0] == "/"
+        and second[0][0] == ""
+        and first[0][1].casefold() == second[0][1].casefold()
+    )
+
+
+def join_continuation_slices(first: str, second: str, separator: str, vocabulary=None) -> str:
+    """Join two layout slices of one paragraph at their seam.
+
+    The seam is the same line break rejoin_line_break_hyphens undoes
+    inside a row, one level up: a column or page break hyphenates a
+    word across slices ("more of-" / "ten than not", "compro-" /
+    "mises"), and joining the slices verbatim hands the model the
+    layout hyphen inside the word -- with each slice's seam style
+    tags markerised separately, the marker lands inside the word
+    too ("super-<marker><marker>vision"). The slices therefore join
+    as raw source first, the seam word is restored under the same
+    evidence rule as a line break (_break_hyphen: the document's
+    own hyphenated or joined writing decides, as CLIP attests
+    "pre-training" and "ConVIRT"), a close-and-reopen style pair
+    at the seam folds away, and only then is the joined paragraph
+    protected once. Non-hyphen seams join with the caller's
+    separator unchanged.
+    """
+    first = first.rstrip()
+    second = second.lstrip()
+    left = _SEAM_LEFT.search(first)
+    right = _SEAM_RIGHT.match(second)
+    if separator or left is None or right is None:
+        return first + separator + second
+    left_word, first_tags = left.groups()
+    second_tags, right_word = right.groups()
+    hyphen = _break_hyphen(vocabulary, left_word, right_word)
+    tags = "" if _seam_tags_fold(first_tags, second_tags) else first_tags + second_tags
+    return first[: left.start()] + left_word + hyphen + tags + right_word + second[right.end() :]
+
+
+_GLUED_TOKEN = re.compile(r"[A-Za-z]{5,}")
+
+
+_GLUED_SUFFIXES = (
+    "ingly",
+    "ing",
+    "ed",
+    "es",
+    "s",
+    "er",
+    "ers",
+    "ly",
+    "tion",
+    "ness",
+    "ment",
+    "ity",
+    "ies",
+)
+
+
+# Layout apparatus inside a row: style tags, engine placeholders, and
+# protection markers are never split or spaced by glue repair.
+_ROW_APPARATUS = re.compile(r"<[^>]*>|\{[vf]\d+\}|" + MARKER_PATTERN.pattern)
+
+
+class DocumentVocabulary:
+    """The source document's own words, as glue-repair evidence.
+
+    BabelDOC's paragraph builder sometimes joins visual lines without
+    the space between them, so a whole cluster reaches the model
+    glued: "Inaddition tostudyingthe average performance ofzero-shot
+    CLIP" (CLIP p9, every line join in the paragraph). The PDF text
+    layer itself carries the spaces, so the document is the evidence
+    for restoring them -- the same proof pattern as the
+    placeholder-absorbed comma. A token is split only when it is not
+    itself a document word (nor a regular inflection of one), exactly
+    one segmentation into document words has its spaced phrase
+    actually occurring in the document text, and every part is a
+    document word. Anything unproven stays glued: a legitimate
+    compound the document uses once ("inside", "readable") is a
+    document word and kept, and one the document never uses has no
+    spaced phrase to prove a split. Retained rows never pass through
+    here, so their byte-identical return is untouched.
+
+    The same lost word boundary glues prose onto engine
+    placeholders ("tricks{v4}and", "{v1}We used values"): the
+    placeholder hides a citation or formula that stood between
+    words, so a letter directly against it is a dropped space,
+    restored deterministically. Style tags are not spaced this
+    way -- a tag boundary can sit inside a number ("2<style>.</
+    style>0"), where the protection layer, not spacing, owns the
+    repair.
+    """
+
+    def __init__(self, spaced_text: str = "", words: frozenset[str] = frozenset()):
+        self._spaced_text = spaced_text
+        self._words = words
+        self._cache: dict[str, str] = {}
+
+    @classmethod
+    def from_document_text(cls, raw_text: str) -> "DocumentVocabulary":
+        # Line-break hyphenation is layout: rejoin before reading
+        # words, or "percep- tion" hides "perception" from the
+        # vocabulary and the intact word looks splittable.
+        text = re.sub(r"([A-Za-z])-\s*\n\s*([a-z])", r"\1\2", raw_text)
+        spaced = re.sub(r"\s+", " ", unicodedata.normalize("NFKC", text)).lower()
+        spaced = re.sub(r"[\u2010\u2011]", "-", spaced)
+        # Single letters the document writes as words ("a", "I")
+        # are vocabulary too: a glued cluster containing one
+        # ("Inallbutafewcases") could never segment while every
+        # part had to be two letters, so it reached the model
+        # whole. The spaced-phrase proof still guards the split.
+        words = frozenset(re.findall(r"[a-z]{2,}|\b[a-z]\b", spaced))
+        return cls(spaced, words)
+
+    def attests_hyphenated(self, compound: str) -> bool:
+        """Whether the document writes this compound hyphenated intact.
+
+        The proof a layout hyphen is the compound's own: the
+        hyphenated form occurs as a whole word in the document
+        text. A hyphenated line break cannot attest itself --
+        from_document_text rejoins those before reading -- so only
+        intact occurrences count.
+        """
+        if not self._spaced_text:
+            return False
+        return re.search(rf"\b{re.escape(compound.lower())}\b", self._spaced_text) is not None
+
+    def attests_joined(self, word: str) -> bool:
+        """Whether the document writes this word joined, no hyphen.
+
+        The mirror proof: a name hyphenated by the layout at its
+        case boundary ("Con- VIRT") is restored joined when the
+        document writes "ConVIRT" intact elsewhere. Consulted only
+        after attests_hyphenated fails, so a compound the document
+        writes both ways keeps its hyphen; and a capital or digit
+        continuation cannot attest itself, because from_document_text
+        rejoins only lowercase breaks before reading.
+        """
+        if not self._spaced_text:
+            return False
+        return re.search(rf"\b{re.escape(word.lower())}\b", self._spaced_text) is not None
+
+    def restore_glued_spaces(self, text: str) -> str:
+        pieces: list[str] = []
+        cursor = 0
+        for apparatus in _ROW_APPARATUS.finditer(text):
+            pieces.append(self._restore_segment(text[cursor : apparatus.start()]))
+            pieces.append(apparatus.group(0))
+            cursor = apparatus.end()
+        pieces.append(self._restore_segment(text[cursor:]))
+        restored = "".join(pieces)
+        # A letter welded to an engine placeholder is the same
+        # dropped word boundary (see the class docstring); the
+        # placeholder's value stood between words in the source.
+        restored = re.sub(r"(?<=[A-Za-z])(\{[vf]\d+\})", r" \1", restored)
+        restored = re.sub(r"(\{[vf]\d+\})(?=[A-Za-z])", r"\1 ", restored)
+        # A style run welded to a following capital is the same
+        # boundary one layer down: the section number or footnote
+        # marker's run ends where the next word begins
+        # ("<style>3.1</style>Encoder:", "Vaswani<style>*</style>
+        # Google"). A lowercase continuation can be a word split
+        # by the style boundary itself ("super</style>vision")
+        # and stays welded.
+        return re.sub(
+            r"(</(?:style|b|i|u|em|strong|span|a|sup|sub)\d*\s*>)(?=[A-Z])",
+            r"\1 ",
+            restored,
+        )
+
+    def _restore_segment(self, segment: str) -> str:
+        return _GLUED_TOKEN.sub(lambda match: self._restore_token(match.group(0)), segment)
+
+    def _is_document_word(self, lowered: str) -> bool:
+        if lowered in self._words:
+            return True
+        for suffix in _GLUED_SUFFIXES:
+            if lowered.endswith(suffix) and len(lowered) - len(suffix) >= 3:
+                stem = lowered[: -len(suffix)]
+                if (
+                    stem in self._words
+                    or stem + "e" in self._words
+                    or (suffix == "ies" and stem + "y" in self._words)
+                ):
+                    return True
+        return False
+
+    def _restore_token(self, token: str) -> str:
+        cached = self._cache.get(token)
+        if cached is not None:
+            return cached
+        restored = self._split_token(token)
+        self._cache[token] = restored
+        return restored
+
+    def _split_token(self, token: str) -> str:
+        if len(token) > 40 or self._is_document_word(token.lower()):
+            return token
+        proven: list[tuple[str, ...]] = []
+
+        def walk(start: int, parts: tuple[str, ...]) -> None:
+            if len(proven) > 1:
+                return
+            if start == len(token):
+                if len(parts) >= 2:
+                    phrase = " ".join(part.lower() for part in parts)
+                    if re.search(rf"\b{re.escape(phrase)}\b", self._spaced_text):
+                        proven.append(parts)
+                return
+            for end in range(start + 1, len(token) + 1):
+                part = token[start:end]
+                if part.lower() not in self._words:
+                    continue
+                # A proven phrase contains every prefix phrase, so
+                # a partial segmentation whose spaced form never
+                # occurs cannot complete; pruning on it keeps
+                # single-letter parts from exploding the search.
+                if parts and (" ".join(p.lower() for p in (*parts, part)) not in self._spaced_text):
+                    continue
+                walk(end, (*parts, part))
+
+        walk(0, ())
+        if len(proven) != 1:
+            return token
+        return " ".join(proven[0])
+
+
+def plain_text(text: str) -> str:
+    """Row text with engine markup removed, whitespace collapsed.
+
+    Style tags, formula placeholders, and protection markers are
+    layout apparatus, not content; every classifier below reads the
+    same plain form so a row cannot be a reference in one check and
+    prose in another because the two stripped markup differently.
+    """
+    # A marker inside a word ("Schl[[V1]]uter", where the hidden
+    # fragment is an accented letter) split one name into two
+    # tokens; rejoin letter-flanked markers before stripping the
+    # rest, which hide whole values and keep their word boundary.
+    # Markers stack when style and formula placeholders coincide
+    # ("D[[V1]][[V1]]epartement"), so a whole run rejoins.
+    plain = re.sub(
+        rf"(?<=[^\W\d_])(?:{MARKER_PATTERN.pattern})+(?=[a-zà-ÿ])",
+        "",
+        text,
+    )
+    plain = MARKER_PATTERN.sub(" ", plain)
+    plain = re.sub(r"<[^>]*>", " ", plain)
+    plain = _ENGINE_PLACEHOLDER.sub(" ", plain)
+    return rejoin_line_break_hyphens(re.sub(r"\s+", " ", plain).strip())

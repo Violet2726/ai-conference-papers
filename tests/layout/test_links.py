@@ -1,0 +1,338 @@
+import pymupdf
+
+from scisvc.links import restore_source_links
+
+
+def test_pdf_link_restore_maps_duplicate_anchor_text_to_source_positions(tmp_path):
+    source = pymupdf.open()
+    source.new_page()
+    source.new_page()
+    first = source[0]
+    first.insert_text((72, 72), "See paper and paper.")
+    first.insert_text((72, 100), "Appendix A")
+    first_paper, second_paper = first.search_for("paper")
+    first.insert_link(
+        {"kind": pymupdf.LINK_URI, "from": first_paper, "uri": "https://a.example/paper"}
+    )
+    first.insert_link(
+        {"kind": pymupdf.LINK_URI, "from": second_paper, "uri": "https://b.example/paper"}
+    )
+    source[1].insert_text((72, 72), "Appendix A")
+    appendix = first.search_for("Appendix A")[0]
+    first.insert_link(
+        {"kind": pymupdf.LINK_GOTO, "from": appendix, "page": 1, "to": pymupdf.Point(72, 72)}
+    )
+    source_path = tmp_path / "source-links.pdf"
+    source.save(source_path)
+    source.close()
+
+    output = pymupdf.open()
+    output.new_page()
+    output.new_page()
+    page = output[0]
+    page.insert_text((72, 72), "See paper and paper.")
+    page.insert_text((72, 100), "Appendix A")
+    page.insert_text((72, 120), "查看论文并查看论文。")
+    page.insert_link(
+        {
+            "kind": pymupdf.LINK_URI,
+            "from": page.search_for("paper")[0],
+            "uri": "https://a.example/paper",
+        }
+    )
+    output_path = tmp_path / "output-links.pdf"
+    output.save(output_path)
+    output.close()
+
+    metrics = restore_source_links(
+        source_path,
+        {"bilingual": output_path},
+        first_source_page=0,
+    )["bilingual"]
+    with pymupdf.open(output_path) as restored:
+        links = restored[0].get_links()
+    assert sorted(link["uri"] for link in links if link["kind"] == pymupdf.LINK_URI) == [
+        "https://a.example/paper",
+        "https://b.example/paper",
+    ]
+    # The output page is not a preserved-source bilingual geometry, so
+    # the internal link is located by its anchor text like the URIs.
+    internal = [link for link in links if link["kind"] == pymupdf.LINK_GOTO]
+    assert len(internal) == 1
+    assert internal[0]["page"] == 1
+    assert metrics["restored_links"] == 2
+    assert metrics["internal_links_restored"] == 1
+    assert metrics["internal_links_not_restored"] == 0
+    assert metrics["skipped_links"] == 0
+    assert metrics["unmatched_links"] == 0
+
+
+def test_bilingual_pdf_restores_page_mapped_internal_links(tmp_path):
+    source = pymupdf.open()
+    source.new_page(width=612, height=792)
+    source.new_page(width=612, height=792)
+    source[0].insert_text((72, 72), "Cover")
+    source[1].insert_text((72, 72), "See Appendix A and [12]")
+    source.new_page(width=612, height=792)
+    source[2].insert_text((72, 72), "Appendix A")
+    source[1].insert_link(
+        {
+            "kind": pymupdf.LINK_GOTO,
+            "from": source[1].search_for("Appendix A")[0],
+            "page": 2,
+            "to": pymupdf.Point(72, 72),
+        }
+    )
+    source[1].insert_link(
+        {
+            "kind": pymupdf.LINK_GOTO,
+            "from": source[1].search_for("[12]")[0],
+            "page": 2,
+            "to": pymupdf.Point(72, 100),
+        }
+    )
+    source_path = tmp_path / "internal-link-source.pdf"
+    source.save(source_path)
+    source.close()
+
+    output = pymupdf.open()
+    output.new_page(width=1224, height=792)
+    output.new_page(width=1224, height=792)
+    first, second = output[0], output[1]
+    first.insert_text((72, 72), "See Appendix A and [12]")
+    first.insert_text((684, 72), "查看附录 A")
+    second.insert_text((72, 72), "Appendix A")
+    second.insert_text((684, 72), "附录 A")
+    output_path = tmp_path / "internal-link-bilingual.pdf"
+    output.save(output_path)
+    output.close()
+    monolingual = pymupdf.open()
+    monolingual.new_page(width=612, height=792)
+    monolingual.new_page(width=612, height=792)
+    monolingual[0].insert_text((72, 72), "参见附录 A 与 [12]", fontname="china-s")
+    monolingual[1].insert_text((72, 72), "附录 A", fontname="china-s")
+    monolingual_path = tmp_path / "internal-link-monolingual.pdf"
+    monolingual.save(monolingual_path)
+    monolingual.close()
+
+    metrics = restore_source_links(
+        source_path,
+        {"bilingual": output_path, "monolingual": monolingual_path},
+        first_source_page=1,
+    )
+    with pymupdf.open(output_path) as restored:
+        links = restored[0].get_links()
+    with pymupdf.open(monolingual_path) as translated:
+        monolingual_links = translated[0].get_links()
+
+    assert len(links) == 2
+    assert all(link["kind"] == pymupdf.LINK_GOTO for link in links)
+    assert {link["page"] for link in links} == {1}
+    # The monolingual text reflowed, so its internal links are located
+    # by anchor text: the citation marker survives translation and is
+    # restored with the selected-page destination mapping, while the
+    # translated-away "Appendix A" anchor is reported, not pasted onto
+    # unrelated text.
+    assert len(monolingual_links) == 1
+    assert monolingual_links[0]["kind"] == pymupdf.LINK_GOTO
+    assert monolingual_links[0]["page"] == 1
+    assert tuple(monolingual_links[0]["to"]) == (72.0, 100.0)
+    assert metrics["bilingual"]["internal_links_restored"] == 2
+    assert metrics["bilingual"]["internal_links_not_restored"] == 0
+    assert metrics["monolingual"]["internal_links_restored"] == 1
+    assert metrics["monolingual"]["internal_links_not_restored"] == 1
+    assert metrics["monolingual"]["skipped_links"] == 0
+
+
+def test_monolingual_internal_links_match_fullwidth_anchors_one_to_one(tmp_path):
+    # Translated text renders equation references with full-width
+    # parentheses, and the same marker can point at different targets
+    # from different positions; occurrences are pooled across
+    # punctuation spellings and assigned one-to-one by position.
+    source = pymupdf.open()
+    for _ in range(3):
+        source.new_page(width=612, height=792)
+    source[0].insert_text((72, 72), "Eq. (5) and later Eq. (5) again")
+    first, second = source[0].search_for("(5)")
+    source[0].insert_link(
+        {"kind": pymupdf.LINK_GOTO, "from": first, "page": 1, "to": pymupdf.Point(72, 72)}
+    )
+    source[0].insert_link(
+        {"kind": pymupdf.LINK_GOTO, "from": second, "page": 2, "to": pymupdf.Point(72, 72)}
+    )
+    source_path = tmp_path / "fullwidth-source.pdf"
+    source.save(source_path)
+    source.close()
+
+    output = pymupdf.open()
+    for _ in range(3):
+        output.new_page(width=612, height=792)
+    output[0].insert_text((72, 72), "式（5）与后文式（5）", fontname="china-s")
+    output_path = tmp_path / "fullwidth-output.pdf"
+    output.save(output_path)
+    output.close()
+
+    metrics = restore_source_links(source_path, {"monolingual": output_path}, first_source_page=0)[
+        "monolingual"
+    ]
+    with pymupdf.open(output_path) as restored:
+        links = sorted(restored[0].get_links(), key=lambda link: link["from"].x0)
+    assert [link["page"] for link in links] == [1, 2]
+    assert metrics["internal_links_restored"] == 2
+    assert metrics["internal_links_not_restored"] == 0
+
+
+def test_monolingual_weak_fragment_internal_link_is_not_pasted_across_the_page(tmp_path):
+    # The source rect covers only the fragment "4)" of "(Section 4)".
+    # The sole occurrence in the translation is the equation number
+    # "(4)" in the far corner, a different referent; a weak fragment
+    # is only trusted near its source position, so the link is
+    # reported unrestored instead of pasted onto the equation.
+    source = pymupdf.open()
+    source.new_page(width=612, height=792)
+    source.new_page(width=612, height=792)
+    source[0].insert_text((72, 72), "See (Section 4) for details")
+    source[0].insert_link(
+        {
+            "kind": pymupdf.LINK_GOTO,
+            "from": source[0].search_for("4)")[0],
+            "page": 1,
+            "to": pymupdf.Point(72, 72),
+        }
+    )
+    source_path = tmp_path / "weak-fragment-source.pdf"
+    source.save(source_path)
+    source.close()
+
+    output = pymupdf.open()
+    output.new_page(width=612, height=792)
+    output.new_page(width=612, height=792)
+    output[0].insert_text((500, 720), "(4)")
+    output_path = tmp_path / "weak-fragment-output.pdf"
+    output.save(output_path)
+    output.close()
+
+    metrics = restore_source_links(source_path, {"monolingual": output_path}, first_source_page=0)[
+        "monolingual"
+    ]
+    with pymupdf.open(output_path) as restored:
+        assert not restored[0].get_links()
+    assert metrics["internal_links_restored"] == 0
+    assert metrics["internal_links_not_restored"] == 1
+
+
+def test_source_toc_is_restored_page_mapped_only_when_output_has_none(tmp_path):
+    source = pymupdf.open()
+    for _ in range(4):
+        source.new_page(width=612, height=792)
+    source.set_toc(
+        [
+            [1, "1 Introduction", 1],
+            [2, "1.1 Detail", 2],
+            [1, "2 Method", 3],
+            [1, "3 Results", 4],
+        ]
+    )
+    source_path = tmp_path / "toc-source.pdf"
+    source.save(source_path)
+    source.close()
+
+    # Selected pages 2-3 of the source: entries outside the selection
+    # are dropped and the surviving sub-entry's level is clamped.
+    monolingual = pymupdf.open()
+    monolingual.new_page(width=612, height=792)
+    monolingual.new_page(width=612, height=792)
+    monolingual_path = tmp_path / "toc-monolingual.pdf"
+    monolingual.save(monolingual_path)
+    monolingual.close()
+
+    bilingual = pymupdf.open()
+    bilingual.new_page(width=1224, height=792)
+    bilingual.new_page(width=1224, height=792)
+    bilingual.set_toc([[1, "Existing outline", 1]])
+    bilingual_path = tmp_path / "toc-bilingual.pdf"
+    bilingual.save(bilingual_path)
+    bilingual.close()
+
+    metrics = restore_source_links(
+        source_path,
+        {"monolingual": monolingual_path, "bilingual": bilingual_path},
+        first_source_page=1,
+    )
+    with pymupdf.open(monolingual_path) as restored:
+        assert restored.get_toc() == [[1, "1.1 Detail", 1], [1, "2 Method", 2]]
+    with pymupdf.open(bilingual_path) as restored:
+        assert restored.get_toc() == [[1, "Existing outline", 1]]
+    assert metrics["monolingual"]["toc_entries_restored"] == 2
+    assert metrics["bilingual"]["toc_entries_restored"] == 0
+
+
+def test_pdf_link_restore_does_not_spread_one_link_over_all_matching_text(tmp_path):
+    source = pymupdf.open()
+    source_page = source.new_page()
+    source_page.insert_text((72, 72), "See paper and paper.")
+    source_page.insert_link(
+        {
+            "kind": pymupdf.LINK_URI,
+            "from": source_page.search_for("paper")[0],
+            "uri": "https://example.org/paper",
+        }
+    )
+    source_path = tmp_path / "one-source-link.pdf"
+    source.save(source_path)
+    source.close()
+
+    output = pymupdf.open()
+    output_page = output.new_page()
+    output_page.insert_text((72, 72), "See paper and paper.")
+    output_path = tmp_path / "two-visible-anchors.pdf"
+    output.save(output_path)
+    output.close()
+
+    metrics = restore_source_links(
+        source_path,
+        {"monolingual": output_path},
+        first_source_page=0,
+    )["monolingual"]
+    with pymupdf.open(output_path) as restored:
+        links = restored[0].get_links()
+    assert [link["uri"] for link in links] == ["https://example.org/paper"]
+    assert metrics["restored_links"] == 1
+    assert metrics["unmatched_links"] == 0
+
+
+def test_pdf_link_restore_anchor_ignores_text_outside_link_rect(tmp_path):
+    # Real link rects can overlap the line above; the anchor text must
+    # come from inside the rect only, or the search in the translated
+    # PDF (where that neighbouring text differs) never matches.
+    source = pymupdf.open()
+    source_page = source.new_page()
+    source_page.insert_text((72, 72), "Previous line words here")
+    source_page.insert_text((72, 100), "See https://example.com/faq now")
+    url_rect = source_page.search_for("https://example.com/faq")[0]
+    tall_rect = pymupdf.Rect(url_rect.x0, url_rect.y0 - 15, url_rect.x1, url_rect.y1)
+    source_page.insert_link(
+        {"kind": pymupdf.LINK_URI, "from": tall_rect, "uri": "https://example.com/faq"}
+    )
+    source_path = tmp_path / "tall-link-source.pdf"
+    source.save(source_path)
+    source.close()
+
+    output = pymupdf.open()
+    output_page = output.new_page()
+    output_page.insert_text((72, 72), "完全不同的上一行文字")
+    output_page.insert_text((72, 100), "见 https://example.com/faq 说明")
+    output_path = tmp_path / "tall-link-output.pdf"
+    output.save(output_path)
+    output.close()
+
+    metrics = restore_source_links(
+        source_path,
+        {"monolingual": output_path},
+        first_source_page=0,
+    )["monolingual"]
+    with pymupdf.open(output_path) as restored:
+        links = restored[0].get_links()
+    assert [link["uri"] for link in links] == ["https://example.com/faq"]
+    assert metrics["restored_links"] == 1
+    assert metrics["unmatched_links"] == 0

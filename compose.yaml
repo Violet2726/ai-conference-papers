@@ -1,23 +1,21 @@
 services:
   services:
     build: .
-    restart: unless-stopped
     init: true
-    env_file: .env
+    env_file:
+      - path: .env
+        required: false
     environment:
       DATA_DIR: /var/lib/scisvc
+      PDF_ENABLED: "false"
     ports:
       - "127.0.0.1:8000:8000"
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
     volumes:
       - services-data:/var/lib/scisvc
     read_only: true
     tmpfs:
-      - /tmp:rw,noexec,nosuid,size=1g,uid=10001,gid=10001,mode=1777
-    # One PDF worker at a time (MAX_ACTIVE_JOBS bounds queued plus
-    # running): 4g worker RSS cap + 1g tmpfs + 1g API headroom.
-    mem_limit: 6g
+      - /tmp:rw,noexec,nosuid,nodev,size=64m,uid=10001,gid=10001,mode=1777
+    mem_limit: 1g
     cpus: 2.0
     pids_limit: 128
     security_opt:

@@ -1,0 +1,280 @@
+import json
+
+from scisvc.classification.surface import DocumentVocabulary
+from scisvc.inspection.rendered import _page_text_searchable, rule_collision_pages
+from scisvc.inspection.tracking import inspect_translation_tracking
+
+
+def test_searchable_check_samples_han_runs_across_the_page():
+    class FakePage:
+        def search_for(self, text):
+            return [object()] if text == "注意力机制"[:3] else []
+
+    page_text = "词 元 问 题 段 落 " + " ".join(f"标签{index}" for index in range(30))
+    page_text += " 注意力机制使模型能够关注不同位置的信息并完成翻译任务"
+    assert _page_text_searchable(FakePage(), page_text)
+
+    class UnsearchablePage:
+        def search_for(self, text):
+            return []
+
+    assert not _page_text_searchable(UnsearchablePage(), page_text)
+
+    # Layout can keep Han glyphs apart (justified spacing, line
+    # breaks) while extraction joins them into runs, so no
+    # trigram is searchable although the text layer is intact.
+    # A shorter probe still proves searchability.
+    class SpacedPage:
+        def search_for(self, text):
+            return [object()] if len(text) == 1 else []
+
+    assert _page_text_searchable(SpacedPage(), page_text)
+
+
+def test_tracking_validation_reads_restored_source_serialization(tmp_path):
+    # The same serialization rule at the coverage gate: the adapter validated
+    # the BiT paragraph against the vocabulary-restored source
+    # ("the ImageNet-1k"), so inspection reading the raw tracking
+    # row ("theImageNet-1k") would extract a different identifier
+    # and fail a correct translation. Inspection receives the
+    # document vocabulary the adapter used and restores the same
+    # serialization before validating.
+    source = (
+        "<style id='1'>Big Transfer (BiT) </style><style id='3'>We use "
+        "BiT-S and BiT-M models (</style><style id='5'>Kolesnikov et al.</style>"
+        "<style id='7'>, </style><style id='9'>2019</style><style id='11'>), "
+        "trained on theImageNet-1k and ImageNet-21k datasets. The model "
+        "weights for BiT-L is not publicly available.</style>"
+    )
+    output = (
+        "<style id='1'>大迁移（BiT）</style><style id='3'>我们使用在 "
+        "ImageNet-1k 和 ImageNet-21k 数据集上训练的 BiT-S 与 BiT-M 模型（</style>"
+        "<style id='5'>Kolesnikov et al.</style><style id='7'>，</style>"
+        "<style id='9'>2019</style><style id='11'>）。BiT-L 的模型权重"
+        "未公开提供，基准评估结果保持稳定可靠。</style>"
+    )
+    record = {
+        "page": [
+            {
+                "paragraph": [
+                    {
+                        "pdf_unicode": (
+                            "Big Transfer (BiT) We use BiT-S and BiT-M models "
+                            "(Kolesnikov et al., 2019), trained on "
+                            "theImageNet-1k and ImageNet-21k datasets. The "
+                            "model weights for BiT-L is not publicly available."
+                        ),
+                        "input": source,
+                        "output": output,
+                        "placeholders": [
+                            {"type": "rich_text", "id": style_id}
+                            for style_id in (1, 3, 5, 7, 9, 11)
+                        ],
+                        "llm_translate_trackers": [],
+                    }
+                ]
+            }
+        ]
+    }
+    work_dir = tmp_path / "glued-identifier-tracking"
+    work_dir.mkdir()
+    (work_dir / "translate_tracking.json").write_text(json.dumps(record), encoding="utf-8")
+    vocabulary = DocumentVocabulary.from_document_text(
+        "trained on the ImageNet-1k and ImageNet-21k datasets; "
+        "the model weights are not publicly available"
+    )
+    metrics, _flags, error = inspect_translation_tracking(
+        work_dir,
+        required=True,
+        expected_pages=1,
+        document_vocabulary=vocabulary,
+    )
+
+    assert error is None, metrics
+
+
+def _style_leak_record():
+    return {
+        "page": [
+            {
+                "paragraph": [
+                    {
+                        "pdf_unicode": ("The model improves accuracy on the benchmark in 2011."),
+                        "input": "The model improves accuracy on the benchmark in 2011.",
+                        "output": "该模型在 2011 年提高了基准上的准确率。",
+                        "placeholders": [],
+                        "llm_translate_trackers": [],
+                    }
+                ]
+            }
+        ]
+    }
+
+
+def test_final_pdf_literal_style_tag_is_a_defect(tmp_path):
+    # Defence in depth: engine style apparatus typeset literally
+    # into the rendered PDF (CLIP gen-0423, four pages) must fail
+    # inspection even if some future path delivers it, instead of
+    # shipping as visible markup.
+    work_dir = tmp_path / "style-leak"
+    work_dir.mkdir()
+    (work_dir / "translate_tracking.json").write_text(
+        json.dumps(_style_leak_record()), encoding="utf-8"
+    )
+    metrics, _flags, error = inspect_translation_tracking(
+        work_dir,
+        required=True,
+        expected_pages=1,
+        final_translation_pages={
+            "monolingual": ["该模型在 2011 年提高了基准上的准确率。 <style id='7'>2011</style>"]
+        },
+        source_pages=["The model improves accuracy on the benchmark in 2011."],
+    )
+
+    assert error == "OUTPUT_INVALID"
+    assert metrics["style_tag_leak_pages"] == [1]
+
+
+def test_final_pdf_literal_style_tag_in_source_is_not_a_leak(tmp_path):
+    # A paper that itself prints the literal tag (an HTML/CSS code
+    # listing) keeps it legitimately: the gate counts output
+    # occurrences beyond the source page's own.
+    work_dir = tmp_path / "style-literal-source"
+    work_dir.mkdir()
+    (work_dir / "translate_tracking.json").write_text(
+        json.dumps(_style_leak_record()), encoding="utf-8"
+    )
+    _metrics, _flags, error = inspect_translation_tracking(
+        work_dir,
+        required=True,
+        expected_pages=1,
+        final_translation_pages={
+            "monolingual": ["该模型在 2011 年提高了基准上的准确率。 <style id='7'>2011</style>"]
+        },
+        source_pages=[
+            "Listing: <style id='7'>2011</style> The model improves "
+            "accuracy on the benchmark in 2011."
+        ],
+    )
+
+    assert error is None
+
+
+def test_retained_reference_glued_identifier_same_serialization_gate(tmp_path):
+    # DDPM gen-0845: the retained [7] entry returned byte-identical
+    # to its engine input, extraction glue and all
+    # ("arXivpreprintarXiv:1904.10509" in one style run), yet the
+    # coverage gate failed it: unchanged compared the return only
+    # against pdf_unicode (spaced), so an integrity check ran, and
+    # that check read the vocabulary-restored source (spaced)
+    # against the raw-form output, manufacturing a missing
+    # arXiv:1904.10509 / unexpected glued pair. The row exists in
+    # two serializations -- raw engine input (retained and
+    # hyphen-rejoined returns) and restored form (model-touched
+    # rows) -- and integrity is exact preservation against either.
+    # Tampering matches neither and still fails.
+    pdf_unicode = (
+        "[7] Rewon Child, Scott Gray, Alec Radford, and Ilya Sutskever. "
+        "Generating long sequences with sparse transformers. "
+        "arXiv preprint arXiv:1904.10509, 2019."
+    )
+    engine_input = (
+        "{v1}Rewon Child, Scott Gray, Alec Radford, and Ilya Sutskever. "
+        "Generating long sequences with sparse trans- formers. "
+        "<style id='2'>arXivpreprintarXiv:1904.10509</style>,2019."
+    )
+    rejoined = engine_input.replace("trans- formers", "transformers")
+    cases = [
+        ("byte-copy", engine_input, None),
+        ("hyphen-rejoined-glue-kept", rejoined, None),
+        (
+            "spaced-output",
+            rejoined.replace(
+                "arXivpreprintarXiv:1904.10509",
+                "arXiv preprint arXiv:1904.10509",
+            ),
+            None,
+        ),
+        (
+            "tampered-digit",
+            engine_input.replace("1904.10509", "1904.10510"),
+            "TRANSLATION_COVERAGE_FAILED",
+        ),
+        (
+            "dropped-identifier",
+            engine_input.replace("<style id='2'>arXivpreprintarXiv:1904.10509</style>,", ""),
+            "TRANSLATION_COVERAGE_FAILED",
+        ),
+        (
+            "invented-identifier",
+            engine_input.replace(",2019.", ", 2019. arXiv:2001.00001."),
+            "TRANSLATION_COVERAGE_FAILED",
+        ),
+    ]
+    vocabulary = DocumentVocabulary.from_document_text(
+        "Generating long sequences with sparse transformers. "
+        "arXiv preprint arXiv:1904.10509, 2019. References"
+    )
+    for name, output, expected_error in cases:
+        paragraph = {
+            "pdf_unicode": pdf_unicode,
+            "input": engine_input,
+            "output": output,
+            "placeholders": [
+                {"type": "formula", "id": 1, "placeholder": "{v1}", "formula_chars": "[7]"},
+                {"type": "rich_text", "id": 2},
+            ],
+            "llm_translate_trackers": [],
+        }
+        record = {
+            "cross_page": [
+                {"paragraph": [dict(paragraph, multi_paragraph_id=9, multi_paragraph_index=0)]}
+            ],
+            "page": [
+                {
+                    "paragraph": [
+                        {
+                            "pdf_unicode": "References",
+                            "input": "References",
+                            "output": "参考文献",
+                            "placeholders": [],
+                            "llm_translate_trackers": [],
+                        },
+                        paragraph,
+                    ]
+                }
+            ],
+        }
+        work_dir = tmp_path / name
+        work_dir.mkdir()
+        (work_dir / "translate_tracking.json").write_text(json.dumps(record), encoding="utf-8")
+        _metrics, _flags, error = inspect_translation_tracking(
+            work_dir,
+            required=True,
+            expected_pages=1,
+            document_vocabulary=vocabulary,
+        )
+        assert error == expected_error, name
+
+
+def test_rule_collision_pages_flags_rule_through_text_only():
+    # A retained algorithm-box rule crossing a reflowed body line
+    # (DDPM p4) is invisible to text checks; the geometry check
+    # flags the page. Rules resting under a heading or just under
+    # table-cell text, and fraction-length bars, do not flag.
+    import pymupdf
+
+    document = pymupdf.open()
+    struck = document.new_page(width=612, height=792)
+    struck.draw_line(pymupdf.Point(108, 178), pymupdf.Point(504, 178))
+    for x, text in ((108, "方程表明"), (200, "必须在给定"), (320, "的情况下预测")):
+        struck.insert_text((x, 184), text, fontsize=10, fontname="china-s")
+    clean = document.new_page(width=612, height=792)
+    clean.draw_line(pymupdf.Point(108, 84.4), pymupdf.Point(504, 84.4))
+    clean.insert_text((108, 93.6), "Algorithm 1 Training", fontsize=10)
+    clean.draw_line(pymupdf.Point(108, 97.96), pymupdf.Point(504, 97.96))
+    clean.insert_text((108, 108), "1: repeat the update step", fontsize=9)
+    # A short bar through text is a fraction bar, not a box rule.
+    clean.draw_line(pymupdf.Point(108, 130), pymupdf.Point(140, 130))
+    clean.insert_text((108, 138), "numerator over denominator", fontsize=10)
+    assert rule_collision_pages(document) == [1]

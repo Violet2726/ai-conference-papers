@@ -7,19 +7,15 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-import pymupdf
-
-from scisvc.content_classification import (
-    _is_legal_notice,
-    has_readable_prose,
-    is_affiliation_line,
-    is_author_line,
-    is_code_fragment,
-)
+from scisvc.classification.annotations import _is_legal_notice, is_code_fragment
+from scisvc.classification.people import has_readable_prose, is_affiliation_line, is_author_line
 from scisvc.protection import protect
+from scisvc.text_shape import MARKER_PATTERN
 
 
 def paper_pdf() -> bytes:
+    import pymupdf
+
     document = pymupdf.open()
     page = document.new_page(width=612, height=792)
     page.insert_text((40, 45), "A Bayesian Method for Robust Classification", fontsize=16)
@@ -47,6 +43,8 @@ def reference_papers() -> list[dict]:
 
 
 def reference_paper_pdf(paper: dict) -> bytes:
+    import pymupdf
+
     document = pymupdf.open()
     page = document.new_page(width=612, height=792)
     page.insert_textbox(
@@ -75,7 +73,7 @@ def reference_paper_pdf(paper: dict) -> bytes:
 class LocalOpenAIModel:
     """Local protocol endpoint containing only fixed reference translations."""
 
-    _MARKER = re.compile(r"⟪SVC(?:[0-9a-f]+-\d{4}|[a-z]{12})⟫")
+    _MARKER = MARKER_PATTERN
     _REFERENCE_TRANSLATIONS = {
         "A Bayesian Method for Robust Classification": "一种用于稳健分类的贝叶斯方法",
         "A Bayesian method": "一种贝叶斯方法",
@@ -190,6 +188,8 @@ class LocalOpenAIModel:
                 # Publication and rights lines are preserved verbatim in the
                 # fixed-reference PDF; they are not translation samples.
                 self._register_reference(footer, footer)
+        self.response_status = 200
+        self.usage_reporting = "complete"
         self.active_requests = 0
         self.peak_active_requests = 0
         owner = self
@@ -206,6 +206,11 @@ class LocalOpenAIModel:
                 try:
                     if owner.delay_seconds:
                         time.sleep(owner.delay_seconds)
+                    if owner.response_status != 200:
+                        self.send_response(owner.response_status)
+                        self.send_header("Content-Length", "0")
+                        self.end_headers()
+                        return
                     if owner.authentication_error:
                         data = json.dumps(
                             {
@@ -245,12 +250,19 @@ class LocalOpenAIModel:
                             ),
                         },
                     }
+                    if owner.usage_reporting == "missing_usage":
+                        response.pop("usage")
+                    elif owner.usage_reporting == "partial_usage":
+                        response["usage"] = {"prompt_tokens": response["usage"]["prompt_tokens"]}
                     data = json.dumps(response, ensure_ascii=False).encode()
                     self.send_response(200)
                     self.send_header("Content-Type", "application/json")
                     self.send_header("Content-Length", str(len(data)))
                     self.end_headers()
                     self.wfile.write(data)
+                except (BrokenPipeError, ConnectionResetError):
+                    # The recovery test terminates its own API while a response is pending.
+                    return
                 finally:
                     with owner.lock:
                         owner.active_requests -= 1
@@ -265,7 +277,7 @@ class LocalOpenAIModel:
         self.base_url = f"http://{host}:{self.server.server_port}/v1"
 
     def _register_reference(self, source: str, translated: str) -> None:
-        protected, spans = protect(source, "a1b2c3d4e5f60718")
+        protected, spans = protect(source)
         template = translated
         for index, original in enumerate(spans.values()):
             if original not in template:

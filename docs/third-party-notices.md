@@ -1,34 +1,24 @@
-# Third-party code, model and font notices
+# Third-party components and rights
 
-This independent branch is licensed under AGPL-3.0-only. It integrates BabelDOC and PyMuPDF under AGPL-compatible terms. Keeping this branch separate or using an HTTP API does not remove the AGPL source obligations for a deployed network service. Public hosted service is not supported in this release; any network deployment must make the complete corresponding `services` source available as required by AGPL.
+The service code uses the [GNU Affero General Public License v3](../LICENSE). Users interacting with a modified network service must be offered the corresponding source as specified by section 13. Provide the actual deployed revision, build files and applicable notices. The separate SDK has its own license. A code license does not relicense paper text, downloaded resources or model outputs.
 
-## Runtime code and model
+## Runtime
 
-| Component | Version/source | License and use |
-|---|---|---|
-| BabelDOC | 0.8.1, pinned in `uv.lock` | AGPL-3.0. Used for PDF parsing, layout-aware translation, typesetting and PDF generation. [License](https://github.com/funstory-ai/BabelDOC/blob/main/LICENSE) |
-| PyMuPDF / MuPDF | 1.28.2, BabelDOC dependency | Dual licensed AGPL-3.0 or Artifex commercial. This branch selects the AGPL option. [License terms](https://pymupdf.io/licensing) |
-| DocLayout-YOLO DocStructBench ONNX | downloaded by BabelDOC; file SHA-256 is embedded in the locked engine | The exact ONNX model card declares Apache-2.0; the upstream training-code repo is AGPL-3.0 and is a separate work. [Model card](https://huggingface.co/wybxc/DocLayout-YOLO-DocStructBench-onnx) · [training code](https://github.com/opendatalab/DocLayout-YOLO) |
-| OpenAI Python client | pinned by `uv.lock` | Apache-2.0. Used only for OpenAI-compatible Chat Completions transport. [License](https://github.com/openai/openai-python/blob/main/LICENSE) |
-| psutil | version in `uv.lock` | BSD-3-Clause. Used to enforce worker RSS limits and terminate descendant processes. [License](https://github.com/giampaolo/psutil/blob/master/LICENSE) |
-| FastAPI / Pydantic / HTTPX / Uvicorn / pypdf | versions in `uv.lock` | MIT, BSD, or Apache-family permissive licenses; individual notices are in their installed distribution metadata. |
-| Peewee | 4.5.3, BabelDOC dependency | Package metadata omits the license; upstream source license is MIT. [License](https://github.com/coleifer/peewee/blob/master/LICENSE) |
-| socksio | 1.0.0, HTTPX SOCKS extra | PyPI classifier and project notice indicate MIT; license metadata is not consistently populated. [PyPI](https://pypi.org/project/socksio/) |
+- The base install uses FastAPI, Pydantic, Pydantic Settings, HTTPX and Uvicorn. Distribution versions and hashes are in [uv.lock](../uv.lock). Installed packages include their own license files.
+- The PDF extra uses [BabelDOC](https://github.com/funstory-ai/BabelDOC/blob/main/LICENSE) 0.8.1 and [PyMuPDF](https://pymupdf.io/licensing) 1.28.2 under their AGPL terms. The application uses the open source option. Other engine dependencies include OpenCV, ONNX Runtime and psutil. BabelDOC also pulls in a Python model client. The service makes its own bounded HTTPX requests to the operator's registered endpoint.
+- [Bubblewrap](https://github.com/containers/bubblewrap) is supplied separately by the operating system. Do not distribute a locally extracted executable as part of this project.
+- ReportLab is a test-fixture dependency. It is not required by the running API. Developer tools and tests use their respective licenses.
 
-The lock includes transitive numerical/runtime packages such as NumPy, SciPy, scikit-learn, ONNX Runtime and OpenCV; their license files and notices travel with the wheels. Refresh this review whenever `uv.lock` or the engine changes.
+## Assets and local models
 
-## Fonts and CMap assets downloaded by BabelDOC
+No external fonts, CMaps, model weights or inference binaries are included in the service package. The operator prepares a compatible, read-only BabelDOC cache. The approved inventory is obtained from the locked engine and checked against SHA3-256 digests. Verify the license and origin of each resource before use or redistribution, including when embedding subsets in output files.
 
-BabelDOC fetches these public runtime assets, verifies their SHA-3 digests, and stores them under the service cache. They are not vendored into this branch or committed to Git. Their separate terms still apply, including to embedded/subset fonts in output PDFs.
+- The [DocLayout-YOLO DocStructBench ONNX card](https://huggingface.co/wybxc/DocLayout-YOLO-DocStructBench-onnx) lists Apache-2.0. The [training project](https://github.com/opendatalab/DocLayout-YOLO) is separate.
+- The [BabelDOC asset list](https://github.com/funstory-ai/BabelDOC-Assets/blob/main/README.md) links the individual font families. Source Han, Noto Sans and Serif, LXGW WenKai and Klee are listed under the SIL Open Font License. Go Noto Universal uses the Unlicense. Read the separate [MaruBuri terms](https://github.com/fonts-archive/MaruBuri/blob/main/README.md) and [Adobe CMap notices](https://github.com/adobe-type-tools/cmap-resources/blob/master/LICENSE.md).
+- The optional local experiment uses [llama.cpp](https://github.com/ggml-org/llama.cpp) and a separately downloaded [Qwen3-4B-Instruct-2507 quantization](https://huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF). See the [upstream Qwen model card](https://huggingface.co/Qwen/Qwen3-4B-Instruct-2507) for the Apache-2.0 model license. These components are optional and never downloaded by the API.
 
-- Go Noto Universal: Unlicense.
-- Source Han TrueType and Noto Serif/Sans: SIL Open Font License 1.1.
-- LXGW WenKai GB/TC and Fontworks Klee: OFL-1.1.
-- MaruBuri: BabelDOC-Assets labels this simply “License”; its linked font upstream identifies the Naver fonts license, allowing commercial use and redistribution with the license notice, but prohibits selling the font files on their own. Preserve that notice if redistributing the font or a product bundling it. [BabelDOC asset list](https://github.com/funstory-ai/BabelDOC-Assets/blob/main/README.md) · [MaruBuri license text](https://github.com/fonts-archive/MaruBuri/blob/main/README.md)
-- Adobe CMap resources: BSD-3-Clause, including Adobe's copyright/redistribution notice. [Adobe license](https://github.com/adobe-type-tools/cmap-resources/blob/master/LICENSE.md)
+## Test material
 
-## Paper and model-service rights
+[The two fixed-response specimens](../tests/fixtures/reference_papers.json) identify the papers, authors, sources and terms. The Chinese strings are adapted test material and have not been independently reviewed. The ACL Findings paper is a separate service specimen and does not change the main-conference catalog scope.
 
-The source sample used in parse-only and structural PDF acceptance is an ICML 2025 article whose Oxford repository record states CC BY. Its use here does not change the paper's rights or give this project ownership. [Article rights record](https://ora.ox.ac.uk/objects/uuid%3Ab264b0b8-26f5-44f9-bb2b-48f5226d47a2)
-
-Users must confirm that they have the right to translate each source. User uploads and generated PDFs remain private by default. The BYOK caller is also responsible for the chosen model provider's terms, data retention and cost. The `main` dataset remains under its own existing license boundary and is referenced by commit/hash rather than copied into this branch.
+The layout check expects the original [ICML 2025 PMLR article](https://proceedings.mlr.press/v267/pituk25a.html) and [ACL 2023 short paper](https://aclanthology.org/2023.acl-short.133/) obtained separately. No publisher PDFs accompany the code. Consult [PMLR publication terms](https://proceedings.mlr.press/pmlr-license-agreement.html), [ACL Anthology copyright information](https://aclanthology.org/faq/#copyright) and the actual notices on each paper. Preserve attribution and note modifications when reusing content under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).

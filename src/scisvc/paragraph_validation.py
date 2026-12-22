@@ -8,43 +8,36 @@ instead of inside the engine adapter.
 """
 
 import re
-import secrets
 
-from scisvc.content_classification import (
-    KEYWORD_LIST_LABEL,
-    _is_section_heading,
-    inline_annotation_parts,
-    is_author_line,
-    plain_text,
-)
-from scisvc.content_classification import (
-    _should_translate as should_translate_row,
-)
+from scisvc.classification.annotations import inline_annotation_parts
+from scisvc.classification.decision import _is_section_heading
+from scisvc.classification.decision import _should_translate as should_translate_row
+from scisvc.classification.people import is_author_line
+from scisvc.classification.surface import KEYWORD_LIST_LABEL, plain_text
 from scisvc.errors import ServiceError
 from scisvc.protection import protect
-from scisvc.text_shape import (
-    FUNCTION_WORDS,
-    HEADING_WORDS,
-    MARKER_PATTERN,
-    is_uppercase_heading,
-    uppercase_styled_ranges,
+from scisvc.quality.fields import (
+    _is_refusal,
+    _validate_sentence_completeness,
+    has_unwanted_translation_prefix,
 )
-from scisvc.translation_quality import (
+from scisvc.quality.language import (
     _han_count,
     _has_han,
     _is_identifier_word,
-    _is_refusal,
     _looks_like_repeated_placeholder,
-    _repeated_cjk_term_before_enumeration,
-    _untranslated_english_fragments,
-    _validate_preserved_numbers,
-    _validate_rich_tags,
-    _validate_sentence_completeness,
-    has_unwanted_translation_prefix,
     required_han_count,
     retained_name_credit,
     source_was_echoed,
 )
+from scisvc.quality.numbers import _validate_preserved_numbers
+from scisvc.quality.residual import (
+    _repeated_cjk_term_before_enumeration,
+    _untranslated_english_fragments,
+)
+from scisvc.quality.rich_text import _validate_rich_tags
+from scisvc.text_shape import MARKER_PATTERN, is_uppercase_heading, uppercase_styled_ranges
+from scisvc.vocabulary import FUNCTION_WORDS, HEADING_WORDS
 
 
 def _section_heading_span_echoed(source: str, translated: str) -> bool:
@@ -330,7 +323,7 @@ def validate_paragraph(
             # is normally computed from the prose-only slice, where the
             # formula marker that identifies this case was removed.
             minimum_han = min(minimum_han, 1)
-    plain_source, _ = protect(source, secrets.token_hex(8))
+    plain_source, _ = protect(source)
     plain_source = MARKER_PATTERN.sub(" ", plain_source)
     # Rows with no Han requirement (identifier-only headings, citation
     # fragments) may faithfully stay in the source language; demanding

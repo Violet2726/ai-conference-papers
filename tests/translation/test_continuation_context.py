@@ -1,0 +1,286 @@
+import json
+import re
+
+import pytest
+
+from scisvc.classification.rows import normalize_text, paragraph_input
+from scisvc.classification.surface import DocumentVocabulary
+from scisvc.errors import ServiceError
+from tests.translation.support import _batch_prompt, _translator_with_completion
+
+
+def test_fallback_translation_uses_preceding_context_for_split_prose(monkeypatch):
+    preceding = "The regularization term r is proper"
+    fragment = "lower-semicontinuous, and \u03bc-convex on X, \u03bc \u2265 0."
+    expected = (
+        "\u4e0b\u534a\u8fde\u7eed\u7684\uff0c\u4e14\u5728 X \u4e0a\u4e3a \u03bc-\u51f8\uff0c\u03bc "
+        "\u2265 0\u3002"
+    )
+    request = (
+        "Role block.\n\n## Structure Rules\nKeep IDs.\n## Here is the input:\n\n"
+        + json.dumps(
+            [
+                {"id": 0, "input": preceding, "layout_label": "plain text"},
+                {"id": 1, "input": fragment, "layout_label": "plain text"},
+            ],
+            ensure_ascii=False,
+        )
+    )
+    prompts = []
+    systems = []
+
+    def completion(messages, *, json_mode=False):
+        content = messages[-1]["content"]
+        prompts.append(content)
+        systems.append(messages[0]["content"])
+        if "preceding_context" not in content:
+            # The pair first merges into one semantic unit; this stub
+            # fails that unit (and its bounded repair) so the
+            # single-row fallback, with preceding context, is what
+            # rescues the fragment.
+            if "expected_markers" in content:
+                return json.dumps({"translation": ""}, ensure_ascii=False)
+            return ""
+        assert "preceding_context" in content
+        assert preceding in content
+        assert "lower-semicontinuous" in content
+        request_data = json.loads(content.split("\n\n", 1)[1])
+        marker = re.search(r"\[\[V[1-9][0-9]*\]\]", request_data["target_fragment"]).group()
+        translated = (
+            "\u4e0b\u534a\u8fde\u7eed\u7684\uff0c\u4e14\u5728 X \u4e0a\u4e3a "
+            "\u03bc-\u51f8\uff0c\u03bc \u2265 "
+        )
+        return f"{translated}{marker}\u3002"
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    translator.terminology._terms = []
+    try:
+        with pytest.raises(ServiceError):
+            translator.do_llm_translate(request, {"request_json_mode": True})
+        translated = translator.do_translate(fragment)
+    finally:
+        translator.gateway.close()
+
+    assert translated == expected
+    assert len(prompts) >= 2
+    assert any("one continuous paragraph" in system for system in systems)
+    assert "preceding_context" in prompts[-1]
+
+
+def test_continuation_pair_translates_as_one_semantic_unit(monkeypatch):
+    # Adam gen-1925: "50% dropout ... during / training" sliced at
+    # the page boundary; per-slice translation and per-slice number
+    # checks stranded the 50% on the wrong side of the boundary.
+    # The pair merges, validates as one paragraph, and the value
+    # may land in either slice when Chinese word order moves it.
+    first = "The dropout noise with a rate of 50% is applied during"
+    second = (
+        "training to prevent over-fitting and to improve generalization "
+        "on every held-out review in the corpus."
+    )
+    requests = []
+
+    def completion(messages, *, json_mode=False):
+        requests.append(messages)
+        user = messages[-1]["content"]
+        assert "## Here is the input:" not in user
+        markers = re.findall(r"\[\[V[1-9][0-9]*\]\]", user)
+        assert len(markers) == 1
+        return (
+            "在训练期间施加噪声，以防止过拟合，并提高语料中每条留出评论上的"
+            f"泛化能力，其比例为{markers[0]}。"
+        )
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    translator.terminology._terms = []
+    try:
+        result = json.loads(
+            translator.do_llm_translate(
+                _batch_prompt(
+                    [
+                        {"id": 0, "input": first, "layout_label": "plain text"},
+                        {"id": 1, "input": second, "layout_label": "plain text"},
+                    ]
+                ),
+                {"request_json_mode": True},
+            )
+        )
+        cached_first = translator._cached_row_translation(first, "plain text")
+    finally:
+        translator.gateway.close()
+
+    assert len(requests) == 1
+    system, user = requests[0][0]["content"], requests[0][-1]["content"]
+    assert "one continuous paragraph" in system
+    assert "Structure Rules" not in system + user
+    assert "Do NOT merge" not in system + user
+    assert "during training" in user
+    parts = [row["output"] for row in result]
+    expected = (
+        "在训练期间施加噪声，以防止过拟合，并提高语料中每条留出评论上的泛化能力，其比例为 50%。"
+    )
+    assert "".join(parts) == expected
+    assert all(part.strip() for part in parts)
+    # The value crossed the layout boundary into the second slice;
+    # conservation holds over the merged unit, not per slice.
+    assert "50%" not in parts[0]
+    assert "50%" in parts[1]
+    assert cached_first == parts[0]
+
+
+def test_continuation_seam_word_reaches_the_model_whole(monkeypatch):
+    # CLIP gen-2320: merged requests read "more of-ten",
+    # "super-<marker><marker>vision", "pre-<marker><marker>training"
+    # because the separately protected slices were concatenated.
+    # The joined paragraph is protected once, after the seam word
+    # is restored; a compound the document attests hyphenated
+    # ("pre-training") keeps its hyphen.
+    cases = [
+        (
+            "The classifier outperforms this baseline slightly more of-",
+            "ten than not and wins on many held-out datasets in the corpus.",
+            "more often than not",
+            "该分类器在语料的许多留出数据集上胜率更高，表现优于这一基线。",
+        ),
+        (
+            "<style id='1'>All these approaches are learning from natural language super-</style>",
+            "<style id='1'>vision</style> and the methods improve with more data from the web.",
+            "natural language supervision",
+            "所有这些方法都从自然语言监督中学习，网络数据越多效果越好。",
+        ),
+        (
+            "While earlier work in this area focused on pre-",
+            "training as a transfer method for language models in many tasks.",
+            "focused on pre-training as",
+            "该领域的早期工作聚焦于将预训练作为语言模型的迁移方法。",
+        ),
+    ]
+    for first, second, expected_phrase, translation in cases:
+        requests = []
+
+        def completion(messages, *, json_mode=False, requests=requests, text=translation):
+            requests.append(messages)
+            markers = re.findall(r"\[\[V[1-9][0-9]*\]\]", messages[-1]["content"])
+            if len(markers) >= 2:
+                head, sep, tail = text.partition("，")
+                return markers[0] + head + sep + markers[1] + tail
+            return "".join(markers) + text
+
+        translator = _translator_with_completion(monkeypatch, completion)
+        translator.terminology._terms = []
+        translator.document_vocabulary = DocumentVocabulary.from_document_text(
+            "pre-training is an efficient task, often with compromises"
+        )
+        try:
+            result = json.loads(
+                translator.do_llm_translate(
+                    _batch_prompt(
+                        [
+                            {"id": 0, "input": first, "layout_label": "plain text"},
+                            {"id": 1, "input": second, "layout_label": "plain text"},
+                        ]
+                    ),
+                    {"request_json_mode": True},
+                )
+            )
+        finally:
+            translator.gateway.close()
+        assert len(requests) == 1
+        user = requests[0][-1]["content"]
+        assert expected_phrase in user
+        assert not re.search(r"[A-Za-z]-\[\[V", user)
+        assert "of-ten" not in user and "super-" not in user
+        assert all(row["output"].strip() for row in result)
+
+
+def test_ordinary_neighbours_do_not_merge(monkeypatch):
+    cases = [
+        (
+            "The model improves accuracy on the held-out set.",
+            "Training uses noise for every review in the corpus.",
+        ),
+        (
+            "The model improves accuracy during",
+            "Training uses noise for every review in the corpus.",
+        ),
+        # Short adjacent labels share the continuation shape but are
+        # separate entities, not slices of one sentence.
+        ("Rule-based questions", "general questions"),
+    ]
+    for first, second in cases:
+        requests = []
+
+        def completion(messages, *, json_mode=False, requests=requests):
+            requests.append(messages)
+            rows = paragraph_input(messages[-1]["content"])[1]
+            assert [row["id"] for row in rows] == [0, 1]
+            return json.dumps(
+                [
+                    {"id": 0, "output": "该模型提高了留出集上的准确率。"},
+                    {"id": 1, "output": "训练对语料中的每条评论使用噪声。"},
+                ],
+                ensure_ascii=False,
+            )
+
+        translator = _translator_with_completion(monkeypatch, completion)
+        translator.terminology._terms = []
+        try:
+            result = json.loads(
+                translator.do_llm_translate(
+                    _batch_prompt(
+                        [
+                            {"id": 0, "input": first, "layout_label": "plain text"},
+                            {"id": 1, "input": second, "layout_label": "plain text"},
+                        ]
+                    ),
+                    {"request_json_mode": True},
+                )
+            )
+        finally:
+            translator.gateway.close()
+        assert len(requests) == 1
+        assert "one continuous paragraph" not in requests[0][0]["content"]
+        assert [row["output"] for row in result] == [
+            "该模型提高了留出集上的准确率。",
+            "训练对语料中的每条评论使用噪声。",
+        ]
+
+
+def test_preserved_or_cached_neighbour_does_not_merge(monkeypatch):
+    first = "The dropout noise is applied to the features during"
+    second = "training to prevent over-fitting in every run"
+    for mode in ("preserved", "cached"):
+        requests = []
+
+        def completion(messages, *, json_mode=False, requests=requests):
+            requests.append(messages)
+            rows = paragraph_input(messages[-1]["content"])[1]
+            assert [row["id"] for row in rows] == [0]
+            return json.dumps([{"id": 0, "output": "在训练期间对特征施加噪声"}], ensure_ascii=False)
+
+        translator = _translator_with_completion(monkeypatch, completion)
+        translator.terminology._terms = []
+        if mode == "preserved":
+            translator.document_labels = {normalize_text(second)}
+        else:
+            translator._remember_row_translation(second, "plain text", "训练以防止每次运行过拟合")
+        try:
+            result = json.loads(
+                translator.do_llm_translate(
+                    _batch_prompt(
+                        [
+                            {"id": 0, "input": first, "layout_label": "plain text"},
+                            {"id": 1, "input": second, "layout_label": "plain text"},
+                        ]
+                    ),
+                    {"request_json_mode": True},
+                )
+            )
+        finally:
+            translator.gateway.close()
+        assert len(requests) == 1
+        assert "one continuous paragraph" not in requests[0][0]["content"]
+        assert result[0]["output"] == "在训练期间对特征施加噪声"
+        assert result[1]["output"] == (
+            second if mode == "preserved" else "训练以防止每次运行过拟合"
+        )

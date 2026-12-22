@@ -1,0 +1,377 @@
+import os
+
+import pymupdf
+import pytest
+
+from scisvc.translation.layout import TextBoxLayoutModel
+
+
+def test_inline_math_inside_source_prose_stays_in_text_regions():
+    document = pymupdf.open()
+    source_page = document.new_page(width=612.0, height=792.0)
+    font_candidates = [
+        os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts", "cambria.ttc"),
+        os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts", "arial.ttf"),
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/truetype/liberation2/LiberationSans-Regular.ttf",
+    ]
+    math_font = next(
+        (
+            path
+            for path in font_candidates
+            if os.path.isfile(path)
+            and all(
+                pymupdf.Font(fontfile=path).has_glyph(codepoint)
+                for codepoint in (0x2212, 0x2264, 0x2260, 0x2297, 0x2081, 0x00B2)
+            )
+        ),
+        None,
+    )
+    if not math_font:
+        pytest.skip(
+            "A system font containing the required Unicode math glyphs is required "
+            "for this PDF geometry case."
+        )
+    source_page.insert_text(
+        (80.0, 200.0),
+        "We compute log p(y|x) before comparison.",
+        fontsize=12.0,
+    )
+    source_page.insert_text(
+        (80.0, 240.0),
+        "We compare log x − y with baseline.",
+        fontsize=12.0,
+        fontname="MinusFont",
+        fontfile=math_font,
+    )
+    source_page.insert_text(
+        (80.0, 280.0),
+        "We compare log x ≤ y with baseline.",
+        fontsize=12.0,
+        fontname="MinusFont",
+        fontfile=math_font,
+    )
+    source_page.insert_text(
+        (80.0, 320.0),
+        "We compare log x ≠ y with baseline.",
+        fontsize=12.0,
+        fontname="MinusFont",
+        fontfile=math_font,
+    )
+    source_page.insert_text(
+        (80.0, 360.0),
+        "I earned an A+ grade on the test.",
+        fontsize=12.0,
+    )
+    source_page.insert_text(
+        (80.0, 400.0),
+        "We compare log x ≤ −y with baseline.",
+        fontsize=12.0,
+        fontname="MinusFont",
+        fontfile=math_font,
+    )
+    source_page.insert_text(
+        (80.0, 440.0),
+        "We compare log x ⊗ (y) with baseline.",
+        fontsize=12.0,
+        fontname="MathFont",
+        fontfile=math_font,
+    )
+    source_page.insert_text(
+        (80.0, 480.0),
+        "We compare log (x) ⊗ y with baseline.",
+        fontsize=12.0,
+        fontname="MathFont",
+        fontfile=math_font,
+    )
+    source_page.insert_text(
+        (80.0, 520.0),
+        f"We compare log x{chr(0x2081)} {chr(0x2297)} y with baseline.",
+        fontsize=12.0,
+        fontname="MathFont",
+        fontfile=math_font,
+    )
+    source_page.insert_text(
+        (80.0, 560.0),
+        f"We compare log x1 {chr(0x2297)} y with baseline.",
+        fontsize=12.0,
+        fontname="MathFont",
+        fontfile=math_font,
+    )
+    source_page.insert_text(
+        (80.0, 600.0),
+        f"We compare log x{chr(0x00B2)} {chr(0x2297)} y with baseline.",
+        fontsize=12.0,
+        fontname="MathFont",
+        fontfile=math_font,
+    )
+    source_page.insert_text(
+        (80.0, 640.0),
+        f"A {chr(0x2212)}3 {chr(0x00B0)}C change was observed.",
+        fontsize=12.0,
+        fontname="MathFont",
+        fontfile=math_font,
+    )
+    source_page.insert_text(
+        (80.0, 680.0),
+        f"The temperature was {chr(0x2212)}3 {chr(0x00B0)}C, and it changes seasonally.",
+        fontsize=12.0,
+        fontname="MathFont",
+        fontfile=math_font,
+    )
+    source_page.insert_text(
+        (80.0, 720.0),
+        f"We compare log x{chr(0x2212)}y with baseline.",
+        fontsize=12.0,
+        fontname="MinusFont",
+        fontfile=math_font,
+    )
+    words = source_page.get_text("words")
+    blocks = source_page.get_text("blocks")
+    expression_block = next(block for block in blocks if "We compute log" in block[4])
+    minus_block = next(
+        block for block in blocks if "We compare log" in block[4].replace("\u00a0", " ")
+    )
+    inequality_block = next(block for block in blocks if "≤" in block[4])
+    not_equal_block = next(block for block in blocks if "≠" in block[4])
+    grade_block = next(block for block in blocks if "A+ grade" in block[4])
+    signed_inequality_block = next(block for block in blocks if "−y" in block[4])
+    grouped_operator_block = next(block for block in blocks if "⊗" in block[4])
+    grouped_left_operator_block = next(
+        block for block in blocks if "(x) ⊗ y" in block[4].replace("\u00a0", " ")
+    )
+    subscript_operator_block = next(
+        block
+        for block in blocks
+        if f"x{chr(0x2081)} {chr(0x2297)} y" in block[4].replace("\u00a0", " ")
+    )
+    ascii_index_operator_block = next(
+        block for block in blocks if f"x1 {chr(0x2297)} y" in block[4].replace("\u00a0", " ")
+    )
+    superscript_operator_block = next(
+        block
+        for block in blocks
+        if f"x{chr(0x00B2)} {chr(0x2297)} y" in block[4].replace("\u00a0", " ")
+    )
+    article_negative_block = next(
+        block for block in blocks if f"A {chr(0x2212)}3" in block[4].replace("\u00a0", " ")
+    )
+    prose_negative_block = next(
+        block for block in blocks if "temperature was" in block[4].replace("\u00a0", " ")
+    )
+    compact_minus_block = next(
+        block for block in blocks if f"x{chr(0x2212)}y" in block[4].replace("\u00a0", " ")
+    )
+    expression_words = [word for word in words if word[5] == expression_block[5]]
+    minus_words = [word for word in words if word[5] == minus_block[5]]
+    operator = next(word for word in expression_words if word[4] == "log")
+    expression = next(word for word in expression_words if word[4] == "p(y|x)")
+    minus_operator = next(word for word in minus_words if word[4] == "log")
+    minus_expression_words = [word for word in minus_words if word[4] in {"x", "−", "y"}]
+    assert [word[4] for word in minus_expression_words] == ["x", "−", "y"]
+    inequality_words = [word for word in words if word[5] == inequality_block[5]]
+    inequality_operator = next(word for word in inequality_words if word[4] == "log")
+    inequality_expression_words = [word for word in inequality_words if word[4] in {"x", "≤", "y"}]
+    assert [word[4] for word in inequality_expression_words] == ["x", "≤", "y"]
+    not_equal_words = [word for word in words if word[5] == not_equal_block[5]]
+    not_equal_operator = next(word for word in not_equal_words if word[4] == "log")
+    not_equal_expression_words = [word for word in not_equal_words if word[4] in {"x", "≠", "y"}]
+    assert [word[4] for word in not_equal_expression_words] == ["x", "≠", "y"]
+    grade_words = [word for word in words if word[5] == grade_block[5]]
+    grade_start = next(word for word in grade_words if word[4] == "A+")
+    grade_end = next(word for word in grade_words if word[4] == "grade")
+    signed_inequality_words = [word for word in words if word[5] == signed_inequality_block[5]]
+    signed_inequality_operator = next(word for word in signed_inequality_words if word[4] == "log")
+    signed_inequality_expression = [
+        word for word in signed_inequality_words if word[4] in {"x", "≤", "−y"}
+    ]
+    assert [word[4] for word in signed_inequality_expression] == ["x", "≤", "−y"]
+    grouped_operator_words = [word for word in words if word[5] == grouped_operator_block[5]]
+    grouped_operator = next(word for word in grouped_operator_words if word[4] == "log")
+    grouped_expression = [word for word in grouped_operator_words if word[4] in {"x", "⊗", "(y)"}]
+    assert [word[4] for word in grouped_expression] == ["x", "⊗", "(y)"]
+    grouped_left_words = [word for word in words if word[5] == grouped_left_operator_block[5]]
+    grouped_left_operator = next(word for word in grouped_left_words if word[4] == "log")
+    grouped_left_expression = [word for word in grouped_left_words if word[4] in {"(x)", "⊗", "y"}]
+    assert [word[4] for word in grouped_left_expression] == ["(x)", "⊗", "y"]
+    subscript_words = [word for word in words if word[5] == subscript_operator_block[5]]
+    subscript_operator = next(word for word in subscript_words if word[4] == "log")
+    subscript_expression = [
+        word for word in subscript_words if word[4] in {f"x{chr(0x2081)}", "⊗", "y"}
+    ]
+    assert [word[4] for word in subscript_expression] == [f"x{chr(0x2081)}", "⊗", "y"]
+    ascii_index_words = [word for word in words if word[5] == ascii_index_operator_block[5]]
+    ascii_index_operator = next(word for word in ascii_index_words if word[4] == "log")
+    ascii_index_expression = [word for word in ascii_index_words if word[4] in {"x1", "⊗", "y"}]
+    assert [word[4] for word in ascii_index_expression] == ["x1", "⊗", "y"]
+    superscript_words = [word for word in words if word[5] == superscript_operator_block[5]]
+    superscript_operator = next(word for word in superscript_words if word[4] == "log")
+    superscript_expression = [
+        word for word in superscript_words if word[4] in {f"x{chr(0x00B2)}", "⊗", "y"}
+    ]
+    assert [word[4] for word in superscript_expression] == [f"x{chr(0x00B2)}", "⊗", "y"]
+    article_negative_words = [word for word in words if word[5] == article_negative_block[5]]
+    article_word = next(word for word in article_negative_words if word[4] == "A")
+    article_negative_value = next(
+        word for word in article_negative_words if word[4].startswith(chr(0x2212))
+    )
+    prose_negative_words = [word for word in words if word[5] == prose_negative_block[5]]
+    prose_negative_left = next(word for word in prose_negative_words if word[4] == "was")
+    prose_negative_value = next(
+        word for word in prose_negative_words if word[4].startswith(chr(0x2212))
+    )
+    compact_minus_words = [word for word in words if word[5] == compact_minus_block[5]]
+    compact_minus_operator = next(word for word in compact_minus_words if word[4] == "log")
+    compact_minus_expression = next(
+        word for word in compact_minus_words if word[4] == f"x{chr(0x2212)}y"
+    )
+    formula_boxes = [
+        [
+            float(operator[0]),
+            float(operator[1]),
+            float(expression[2]),
+            float(expression[3]),
+        ],
+        [
+            float(minus_operator[0]),
+            float(minus_operator[1]),
+            float(minus_expression_words[-1][2]),
+            float(minus_expression_words[-1][3]),
+        ],
+        [
+            float(inequality_operator[0]),
+            float(inequality_operator[1]),
+            float(inequality_expression_words[-1][2]),
+            float(inequality_expression_words[-1][3]),
+        ],
+        [
+            float(not_equal_operator[0]),
+            float(not_equal_operator[1]),
+            float(not_equal_expression_words[-1][2]),
+            float(not_equal_expression_words[-1][3]),
+        ],
+        [
+            float(grade_start[0]),
+            float(grade_start[1]),
+            float(grade_end[2]),
+            float(grade_end[3]),
+        ],
+        [
+            float(signed_inequality_operator[0]),
+            float(signed_inequality_operator[1]),
+            float(signed_inequality_expression[-1][2]),
+            float(signed_inequality_expression[-1][3]),
+        ],
+        [
+            float(grouped_operator[0]),
+            float(grouped_operator[1]),
+            float(grouped_expression[-1][2]),
+            float(grouped_expression[-1][3]),
+        ],
+        [
+            float(grouped_left_operator[0]),
+            float(grouped_left_operator[1]),
+            float(grouped_left_expression[-1][2]),
+            float(grouped_left_expression[-1][3]),
+        ],
+        [
+            float(subscript_operator[0]),
+            float(subscript_operator[1]),
+            float(subscript_expression[-1][2]),
+            float(subscript_expression[-1][3]),
+        ],
+        [
+            float(ascii_index_operator[0]),
+            float(ascii_index_operator[1]),
+            float(ascii_index_expression[-1][2]),
+            float(ascii_index_expression[-1][3]),
+        ],
+        [
+            float(superscript_operator[0]),
+            float(superscript_operator[1]),
+            float(superscript_expression[-1][2]),
+            float(superscript_expression[-1][3]),
+        ],
+        [
+            float(article_word[0]),
+            float(article_word[1]),
+            float(article_negative_value[2]),
+            float(article_negative_value[3]),
+        ],
+        [
+            float(prose_negative_left[0]),
+            float(prose_negative_left[1]),
+            float(prose_negative_value[2]),
+            float(prose_negative_value[3]),
+        ],
+        [
+            float(compact_minus_operator[0]),
+            float(compact_minus_operator[1]),
+            float(compact_minus_expression[2]),
+            float(compact_minus_expression[3]),
+        ],
+    ]
+
+    class Box:
+        def __init__(self, bounds, cls):
+            self.xyxy = list(bounds)
+            self.cls = cls
+
+    class Result:
+        names = {0: "isolate_formula", 1: "plain text"}
+
+        def __init__(self):
+            self.boxes = [
+                Box(formula_boxes[0], 0),
+                Box(expression_block[:4], 1),
+                Box(formula_boxes[1], 0),
+                Box(minus_block[:4], 1),
+                Box(formula_boxes[2], 0),
+                Box(inequality_block[:4], 1),
+                Box(formula_boxes[3], 0),
+                Box(not_equal_block[:4], 1),
+                Box(formula_boxes[4], 0),
+                Box(grade_block[:4], 1),
+                Box(formula_boxes[5], 0),
+                Box(signed_inequality_block[:4], 1),
+                Box(formula_boxes[6], 0),
+                Box(grouped_operator_block[:4], 1),
+                Box(formula_boxes[7], 0),
+                Box(grouped_left_operator_block[:4], 1),
+                Box(formula_boxes[8], 0),
+                Box(subscript_operator_block[:4], 1),
+                Box(formula_boxes[9], 0),
+                Box(ascii_index_operator_block[:4], 1),
+                Box(formula_boxes[10], 0),
+                Box(superscript_operator_block[:4], 1),
+                Box(formula_boxes[11], 0),
+                Box(article_negative_block[:4], 1),
+                Box(formula_boxes[12], 0),
+                Box(prose_negative_block[:4], 1),
+                Box(formula_boxes[13], 0),
+                Box(compact_minus_block[:4], 1),
+            ]
+
+    class Model:
+        stride = 32
+
+        def handle_document(self, pages, doc, config, save_debug):
+            yield type("Page", (), {"page_number": 0})(), Result()
+
+    class Document:
+        def __len__(self):
+            return 1
+
+        def __getitem__(self, index):
+            assert index == 0
+            return source_page
+
+    try:
+        _page, result = next(
+            TextBoxLayoutModel(Model()).handle_document([], Document(), None, False)
+        )
+    finally:
+        document.close()
+
+    assert len(result.boxes) == 14
+    assert all(result.names[int(box.cls)] == "plain text" for box in result.boxes)

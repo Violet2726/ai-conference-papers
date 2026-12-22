@@ -1,189 +1,113 @@
+"""Operator-only entry points. Network exposure and identity changes are explicit."""
+
+from __future__ import annotations
+
 import argparse
 import asyncio
-import hashlib
 import json
 import secrets
-import shutil
-import sys
-from pathlib import Path
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from scisvc.config import Settings
-from scisvc.database import Database
-from scisvc.jobs import TaskManager
+from scisvc.database import Database, sha
+from scisvc.storage import _remove, store_lock
 
 
-def _token_hash(token: str) -> str:
-    return hashlib.sha256(token.encode()).hexdigest()
-
-
-async def _engine_smoke(
-    pdf: Path, output_dir: Path, max_bytes: int, max_pages: int, max_output_bytes: int
-) -> int:
-    import pymupdf
-
-    pdf = pdf.resolve()
-    if not pdf.is_file() or pdf.stat().st_size > max_bytes:
-        raise SystemExit("Input PDF is missing or too large.")
-    with pymupdf.open(pdf) as document:
-        if not document.is_pdf or document.is_encrypted or not document.page_count:
-            raise SystemExit("Input is not a readable PDF.")
-        page_count = document.page_count
-        if page_count > max_pages:
-            raise SystemExit(f"PDF has {page_count} pages; configured smoke limit is {max_pages}.")
-
-    job_dir = output_dir.resolve()
-    job_dir.mkdir(parents=True, exist_ok=False)
-    shutil.copyfile(pdf, job_dir / "source.pdf")
-    payload = {
-        "job_dir": str(job_dir),
-        "source_path": str(job_dir / "source.pdf"),
-        "output_dir": str(job_dir / "output"),
-        "work_dir": str(job_dir / "work"),
-        "max_pdf_bytes": max_bytes,
-        "max_pdf_pages": max_pages,
-        "max_output_bytes": max_output_bytes,
-        "source_language": "en",
-        "target_language": "zh-CN",
-        "start_page": None,
-        "end_page": None,
-        "outputs": ["monolingual"],
-        "parse_only": True,
-    }
-    process = await asyncio.create_subprocess_exec(
-        sys.executable,
-        "-m",
-        "scisvc.worker",
-        stdin=asyncio.subprocess.PIPE,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.DEVNULL,
-        cwd=Path(__file__).resolve().parents[2],
-        env=TaskManager.worker_environment(),
-    )
-    assert process.stdin and process.stdout
-    process.stdin.write(json.dumps(payload).encode() + b"\n")
-    await process.stdin.drain()
-    process.stdin.close()
-    complete = None
-    try:
-        while line := await process.stdout.readline():
-            try:
-                event = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            if event["type"] == "progress":
-                print(f"{event['percent']:5.1f}%  {event['stage']}")
-            elif event["type"] == "preflight":
-                print(f"PDF opened: {event['source_pages']} pages")
-            elif event["type"] in {"complete", "failed"}:
-                complete = event
-                break
-        await process.wait()
-    finally:
-        if process.returncode is None:
-            process.terminate()
-            try:
-                await asyncio.wait_for(process.wait(), timeout=3)
-            except TimeoutError:
-                process.kill()
-                await process.wait()
-    if process.returncode != 0 or complete is None or complete["type"] != "complete":
-        code = (complete or {}).get("code", "ENGINE_WORKER_FAILED")
-        error_type = (complete or {}).get("error_type", "")
-        suffix = f" ({error_type})" if error_type else ""
-        print(f"Engine smoke failed: {code}{suffix}", file=sys.stderr)
-        return 1
-    print("BabelDOC parse-only output:")
-    for kind, relative in complete["artifacts"].items():
-        print(f"  {kind}: {job_dir / relative}")
-    print(f"Processing seconds: {complete['metrics']['processing_seconds']}")
-    print(f"Peak memory bytes: {complete['metrics']['peak_memory_bytes']}")
-    print("This checks PDF parsing and layout output; it does not run or evaluate translation.")
-    return 0
-
-
-def main() -> None:
-    parser = argparse.ArgumentParser(prog="scisvc")
-    commands = parser.add_subparsers(dest="command", required=True)
-    create = commands.add_parser("create-client", help="Create a client token and print it once")
-    create.add_argument("--label", required=True)
-    revoke = commands.add_parser(
-        "revoke-client", help="Revoke a client and remove its private tasks"
-    )
-    revoke.add_argument("--client-id", required=True)
-    smoke = commands.add_parser(
-        "engine-smoke", help="Run real parse-only PDF engine validation without a model key"
-    )
-    smoke.add_argument("--pdf", required=True, type=Path)
-    smoke.add_argument("--output-dir", type=Path)
-    args = parser.parse_args()
-
-    settings = Settings()
-    if args.command == "engine-smoke":
-        out = args.output_dir or settings.data_dir / "smoke" / str(uuid4())
-        raise SystemExit(
-            asyncio.run(
-                _engine_smoke(
-                    args.pdf,
-                    out,
-                    settings.max_pdf_bytes,
-                    settings.max_pdf_pages,
-                    settings.max_task_output_bytes,
-                )
-            )
-        )
-
-    database = Database(settings.database_path)
-    if args.command == "create-client":
-        database.initialize()
-        token = secrets.token_urlsafe(32)
+def _issue(db: Database, label: str | None = None, client_id: str | None = None):
+    token = secrets.token_urlsafe(32)
+    if client_id:
+        with db.connect(write=True) as c:
+            if not c.execute(
+                "UPDATE clients SET token_hash=? WHERE id=?", (sha(token), client_id)
+            ).rowcount:
+                raise SystemExit("Unknown client.")
+    else:
         client_id = str(uuid4())
-        label = " ".join(args.label.split())[:80]
-        if not label:
-            raise SystemExit("Client label cannot be blank.")
-        database.create_client(client_id, label, _token_hash(token))
-        print(f"client_id: {client_id}")
-        print(f"client_token (shown once): {token}")
+        name = " ".join((label or "").split())
+        if not name or len(name) > 80:
+            raise SystemExit("Choose a client label up to 80 characters.")
+        db.create_client(client_id, name, sha(token))
+    print(f"client_id: {client_id}")
+    print(f"client_token (shown once): {token}")
+
+
+def main():
+    parser = argparse.ArgumentParser(prog="scisvc")
+    sub = parser.add_subparsers(dest="command", required=True)
+    serve = sub.add_parser(
+        "serve", help="Start one local API process with request path logging disabled"
+    )
+    serve.add_argument("--port", type=int, default=8000)
+    serve.add_argument(
+        "--container", action="store_true", help="Bind inside a network-isolated container"
+    )
+    checks = sub.add_parser("doctor", help="Report local readiness without calling a provider")
+    checks.add_argument("--render", action="store_true", help="Render one generated page locally")
+    sub.add_parser("openapi", help="Export the API contract to stdout")
+    create = sub.add_parser("create-client", help="Print an independent client token once")
+    create.add_argument("--label", required=True)
+    for name in ("rotate-client", "revoke-client"):
+        sub.add_parser(name).add_argument("--client-id", type=UUID, required=True)
+    args = parser.parse_args()
+    settings = Settings()
+    if args.command == "serve":
+        import uvicorn
+
+        uvicorn.run(
+            "scisvc.app:app",
+            host="0.0.0.0" if args.container else "127.0.0.1",
+            port=args.port,
+            access_log=False,
+            proxy_headers=False,
+            workers=1,
+            limit_concurrency=64,
+        )
         return
-    if args.command == "revoke-client":
-        manager = TaskManager(settings, database)
-        try:
-            manager._acquire_process_lock()
-        except RuntimeError:
-            raise SystemExit("Stop the service before revoking a client.") from None
-        try:
-            database.initialize()
-            with database.connect() as conn:
-                row = conn.execute(
-                    "SELECT id FROM clients WHERE id=?", (args.client_id,)
-                ).fetchone()
-                if row is None:
-                    raise SystemExit("Client not found.")
-                active = conn.execute(
-                    "SELECT count(*) FROM jobs WHERE client_id=? "
-                    "AND status IN ('queued','running')",
-                    (args.client_id,),
-                ).fetchone()[0]
-                if active:
-                    raise SystemExit("Client has active tasks; retry after they stop.")
-                task_rows = conn.execute(
-                    "SELECT id FROM jobs WHERE client_id=?", (args.client_id,)
-                ).fetchall()
-                upload_rows = conn.execute(
-                    "SELECT id FROM uploads WHERE client_id=?", (args.client_id,)
-                ).fetchall()
-            for row in task_rows:
-                manager._remove_tree(settings.task_root / row["id"])
-            for row in upload_rows:
-                manager._remove_tree(settings.upload_root / row["id"])
-            if not manager._cleanup_healthy:
-                raise SystemExit("Client files could not be removed; client remains active.")
-            with database.connect() as conn:
-                conn.execute("DELETE FROM clients WHERE id=?", (args.client_id,))
+    if args.command == "openapi":
+        from .app import app
+
+        print(json.dumps(app.openapi(), sort_keys=True, ensure_ascii=False, indent=2))
+        return
+    if args.command == "doctor":
+        from scisvc.diagnostics import doctor
+
+        result = asyncio.run(doctor(settings, render_sample=args.render))
+        print(json.dumps(result))
+        if (
+            (settings.pdf_enabled and result["pdf"] != "ready")
+            or result["catalog"] == "invalid"
+            or (args.render and result["render"] != "passed")
+        ):
+            raise SystemExit(1)
+        return
+    db = Database(settings.database_path)
+    db.initialize()
+    if args.command == "create-client":
+        _issue(db, label=args.label)
+        return
+    client_id = str(args.client_id)
+    try:
+        with store_lock(settings.data_dir):
+            if args.command == "rotate-client":
+                _issue(db, client_id=client_id)
+                return
+            with db.connect(write=True) as conn:
+                dirs = []
+                for table, base in (
+                    ("tasks", settings.task_root),
+                    ("uploads", settings.upload_root),
+                ):
+                    for row in conn.execute(
+                        f"SELECT id FROM {table} WHERE client_id=?", (client_id,)
+                    ):
+                        dirs.append(base / str(UUID(row[0])))
+                if not conn.execute("DELETE FROM clients WHERE id=?", (client_id,)).rowcount:
+                    raise SystemExit("Unknown client.")
+            for path in dirs:
+                _remove(path)
             print("Client revoked.")
-        finally:
-            manager._release_process_lock()
-        return
+    except RuntimeError:
+        raise SystemExit("Stop the local service before rotating or revoking a client.") from None
 
 
 if __name__ == "__main__":

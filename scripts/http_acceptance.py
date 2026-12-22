@@ -1,0 +1,195 @@
+"""Exercise a separate loopback process and fixed local model without printing credentials."""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import secrets
+import subprocess
+import sys
+import time
+from pathlib import Path
+from uuid import uuid4
+
+import httpx
+
+from scripts.test_support import paper_pdf, reference_papers
+
+
+def run(args):
+    ref = reference_papers()[0]
+    origin = "http://127.0.0.1:5173"
+    command = [sys.executable, "-m", "scripts.local_session", "--origin", origin]
+    if args.pdf:
+        command.extend(["--pdf", "--assets", str(args.assets), "--bwrap", str(args.bwrap)])
+    if args.catalog:
+        command.extend(["--catalog", str(args.catalog), "--snapshot", args.snapshot])
+    proc = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    try:
+        token = secrets.token_urlsafe(32)
+        proc.stdin.write(token + "\n")
+        proc.stdin.close()
+        url = json.loads(proc.stdout.readline())["url"]
+        result = {"server": "uvicorn-loopback", "model": "fixed-local-responses", "checks": []}
+        with httpx.Client(
+            base_url=url, timeout=60, trust_env=False, headers={"Origin": origin}
+        ) as client:
+
+            def check(response, status=200):
+                if response.status_code != status:
+                    raise AssertionError((status, response.status_code, response.text[:360]))
+                assert response.headers.get("access-control-allow-origin") == origin
+                assert (
+                    token not in response.text
+                    if response.headers.get("content-type", "").startswith("application/json")
+                    else True
+                )
+                return response.json() if status != 204 else None
+
+            for _ in range(200):
+                try:
+                    response = client.get("/readyz")
+                    if response.status_code == 200:
+                        break
+                except httpx.ConnectError:
+                    pass
+                time.sleep(0.1)
+            else:
+                raise RuntimeError("No readiness response")
+            preflight = client.options(
+                "/v1/translations",
+                headers={
+                    "Access-Control-Request-Method": "POST",
+                    "Access-Control-Request-Headers": (
+                        "authorization,content-type,idempotency-key,x-provider-key"
+                    ),
+                },
+            )
+            assert preflight.status_code == 200
+            result["checks"].extend(["ready", "preflight"])
+            result["capabilities"] = check(client.get("/v1/capabilities"))
+            assert result["capabilities"]["pdf"] is args.pdf
+            assert client.get("/v1/session").status_code == 401
+            client.headers.update({"Authorization": "Bearer " + token})
+            session = check(client.get("/v1/session"))
+            assert session["providers"][0]["id"] == "local"
+            result["checks"].append("authenticated-session")
+            submitted = dict(
+                provider_id="local",
+                model="reference",
+                target_language="zh-CN",
+                rights_confirmed=True,
+                limits=dict(requests=20, input_tokens=40000, output_tokens=12000, seconds=120),
+            )
+
+            def translate(body):
+                key = str(uuid4())
+                headers = {"Idempotency-Key": key}
+                task = check(client.post("/v1/translations", json=body, headers=headers), 202)
+                path = f"/v1/translations/{task['id']}"
+                replay = check(client.post("/v1/translations", json=body, headers=headers), 202)
+                assert replay["id"] == task["id"]
+                receipt = check(client.get(f"/v1/operations/{key}"))
+                assert receipt["task"]["id"] == task["id"]
+                deadline = time.monotonic() + 125
+                while task["status"] in {"queued", "running"} and time.monotonic() < deadline:
+                    time.sleep(0.15)
+                    task = check(client.get(path))
+                if task["status"] != "succeeded":
+                    raise AssertionError(task.get("error"))
+                assert task["artifact_state"] == "available" and task["usage_state"] == "known"
+                assert task["quality"]["semantic_review"] == "not_performed"
+                report = dict(
+                    model_requests=task["usage"]["model_requests"],
+                    usage_state=task["usage_state"],
+                    quality=task["quality"],
+                    files={},
+                )
+                for kind in task["available_outputs"]:
+                    artifact = client.get(f"{path}/artifacts/{kind}")
+                    assert (
+                        artifact.status_code == 200
+                        and artifact.headers["cache-control"] == "no-store"
+                    )
+                    assert (
+                        hashlib.sha256(artifact.content).hexdigest()
+                        == artifact.headers["X-Content-SHA256"]
+                    )
+                    if kind == "text":
+                        assert artifact.json()["title"] == ref["title_zh"]
+                    else:
+                        assert artifact.content.startswith(b"%PDF-")
+                        if args.artifacts:
+                            args.artifacts.mkdir(exist_ok=True, parents=True)
+                            (args.artifacts / (kind + ".pdf")).write_bytes(artifact.content)
+                    report["files"][kind] = len(artifact.content)
+                assert check(client.get("/v1/translations"))["items"][0]["id"] == task["id"]
+                assert check(client.post(path + "/cancel"))["status"] == "succeeded"
+                check(client.delete(path), 204)
+                assert client.get(path).status_code == 404
+                assert client.get(f"/v1/operations/{key}").status_code == 410
+                result[body["kind"]] = report
+                result["checks"].append(body["kind"] + "-submit-replay-history-download-delete")
+
+            translate(
+                dict(
+                    **submitted,
+                    kind="summary",
+                    outputs=["text"],
+                    source=dict(
+                        type="text",
+                        title=ref["title"],
+                        abstract=ref["abstract"],
+                        reader_paper_id=ref["paper_id"],
+                    ),
+                )
+            )
+            if args.pdf:
+                upload_key = str(uuid4())
+                upload = check(
+                    client.post(
+                        "/v1/uploads",
+                        content=paper_pdf(),
+                        headers={
+                            "Idempotency-Key": upload_key,
+                            "Content-Type": "application/pdf",
+                            "X-Rights-Confirmed": "true",
+                        },
+                    ),
+                    201,
+                )
+                assert (
+                    check(client.get("/v1/operations/" + upload_key))["upload"]["upload_id"]
+                    == upload["upload_id"]
+                )
+                translate(
+                    dict(
+                        **submitted,
+                        kind="pdf",
+                        outputs=["bilingual", "monolingual"],
+                        source=dict(type="upload", upload_id=upload["upload_id"]),
+                        pages={"first": 1, "last": 1},
+                    )
+                )
+                check(client.delete("/v1/uploads/" + upload["upload_id"]), 204)
+                result["checks"].append("upload-receipt-delete")
+            return result
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=15)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--pdf", action="store_true")
+    parser.add_argument("--assets", type=Path)
+    parser.add_argument("--bwrap", type=Path)
+    parser.add_argument("--catalog", type=Path)
+    parser.add_argument("--snapshot")
+    parser.add_argument("--artifacts", type=Path)
+    print(json.dumps(run(parser.parse_args()), ensure_ascii=False, indent=2))

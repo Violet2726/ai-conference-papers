@@ -1,0 +1,181 @@
+from scisvc.classification.figures import FigureTextProvenance
+from scisvc.classification.provenance import bibliography_row_key
+from scisvc.translation.layout import TextBoxLayoutModel
+
+
+def _source_region_model(blocks, words):
+    class Box:
+        def __init__(self, bounds, cls):
+            self.xyxy = list(bounds)
+            self.cls = cls
+
+    class Result:
+        names = {0: "isolate_formula", 1: "plain text"}
+
+        def __init__(self):
+            self.boxes = [
+                Box([100.0, 300.0, 200.0, 320.0], 0),
+                Box([100.0, 100.0, 500.0, 200.0], 1),
+            ]
+
+    class Model:
+        stride = 32
+
+        def __init__(self):
+            self.result = Result()
+
+        def handle_document(self, pages, doc, config, save_debug):
+            yield type("Page", (), {"page_number": 0})(), self.result
+
+    class DocumentPage:
+        cropbox = type("Rect", (), {"width": 612.0})()
+
+        def get_text(self, kind):
+            if kind == "blocks":
+                return blocks
+            if kind == "dict":
+                return {"blocks": []}
+            assert kind == "words"
+            return words
+
+    class Document:
+        def __len__(self):
+            return 1
+
+        def __getitem__(self, index):
+            assert index == 0
+            return DocumentPage()
+
+    model = Model()
+    next(TextBoxLayoutModel(model).handle_document([], Document(), None, False))
+    return [box for box in model.result.boxes if model.result.names[int(box.cls)] == "plain text"]
+
+
+def test_overlapping_source_blocks_merge_into_one_text_region():
+    # Formula-dense prose reaches PyMuPDF as mutually overlapping blocks
+    # (each inline formula restarts a block mid-line). One detector box
+    # per block splits words at block edges, so overlapping source
+    # regions merge into a single text region.
+    text_boxes = _source_region_model(
+        blocks=[
+            (100.0, 100.0, 500.0, 160.0, "The running average is initialized with zeros.", 0, 0),
+            (100.0, 140.0, 500.0, 200.0, "All operations on vectors are element-wise here.", 1, 0),
+        ],
+        words=[
+            (110.0, 110.0, 160.0, 120.0, "running", 0, 0, 0),
+            (110.0, 180.0, 160.0, 190.0, "operations", 1, 0, 0),
+        ],
+    )
+    assert len(text_boxes) == 1
+    assert text_boxes[0].xyxy == [99.5, 99.5, 500.5, 200.5]
+
+
+def test_source_regions_that_would_clip_detector_prose_keep_detector_box():
+    # A continuation block mostly below the detector box contributes no
+    # source region, but its lines inside the box are prose the detector
+    # covered. Shrinking to the known regions would slice those lines
+    # mid-glyph, so the detector box stays the single text region.
+    text_boxes = _source_region_model(
+        blocks=[
+            (100.0, 100.0, 500.0, 150.0, "The bias correction term for the moment estimate.", 0, 0),
+            (100.0, 140.0, 500.0, 260.0, "All operations on vectors are element-wise here.", 1, 0),
+        ],
+        words=[
+            (110.0, 110.0, 160.0, 120.0, "correction", 0, 0, 0),
+            (110.0, 165.0, 160.0, 175.0, "operations", 1, 0, 0),
+        ],
+    )
+    assert len(text_boxes) == 1
+    assert text_boxes[0].xyxy == [100.0, 100.0, 500.0, 200.0]
+
+
+def test_layout_registers_figure_interior_lines_only():
+    # The detector's figure box is the attribution evidence: lines
+    # centred inside it register, lines a text box claims (caption,
+    # body) do not even when the figure box overlaps them, and the
+    # rotated axis label the engine never extracts registers too.
+    class Box:
+        def __init__(self, xyxy, cls):
+            self.xyxy = list(xyxy)
+            self.cls = cls
+
+    class Result:
+        names = {0: "figure", 1: "figure_caption", 2: "plain text"}
+        boxes = [
+            Box([100.0, 100.0, 460.0, 270.0], 0),
+            Box([100.0, 285.0, 490.0, 307.0], 1),
+            Box([380.0, 240.0, 490.0, 300.0], 2),
+        ]
+
+    class Model:
+        stride = 32
+
+        def handle_document(self, pages, doc, config, save_debug):
+            page = type("Page", (), {"page_number": 5})()
+            yield page, Result()
+
+    def line(text, bbox):
+        return {"bbox": bbox, "spans": [{"text": text, "size": 6.0, "origin": (bbox[0], bbox[3])}]}
+
+    lines = [
+        line("Adam+dropout", (300.0, 130.0, 360.0, 137.0)),
+        # Enumerated panel heading inside the figure with no
+        # caption box over it: caption prose, never registered.
+        line("(2) Create dataset classifier", (300.0, 110.0, 440.0, 117.0)),
+        line("training cost", (120.0, 170.0, 128.0, 230.0)),
+        line("Figure 1: Training cost.", (110.0, 290.0, 480.0, 300.0)),
+        line("Body text overlapping the figure box.", (390.0, 255.0, 485.0, 265.0)),
+        line("Outside every box.", (110.0, 400.0, 300.0, 412.0)),
+    ]
+
+    class DocumentPage:
+        cropbox = type("Rect", (), {"width": 612.0})()
+
+        def get_text(self, kind):
+            if kind == "blocks":
+                return [
+                    (
+                        item["bbox"][0],
+                        item["bbox"][1],
+                        item["bbox"][2],
+                        item["bbox"][3],
+                        item["spans"][0]["text"],
+                        index,
+                        0,
+                    )
+                    for index, item in enumerate(lines)
+                ]
+            if kind == "dict":
+                return {"blocks": [{"type": 0, "lines": lines}]}
+            return []
+
+    provenance = FigureTextProvenance()
+    model = TextBoxLayoutModel(Model(), figure_rows=provenance)
+    list(model.handle_document([], [DocumentPage()] * 6, None, False))
+
+    assert provenance.retained_lines_by_page() == {5: ["Adam+dropout", "training cost"]}
+
+    # The same page arriving as page 0 of a later engine part
+    # (part PDFs renumber from zero) registers under its
+    # absolute source page, resolved by line-inventory content
+    # against the seeded document -- not under page 0, where it
+    # would overwrite the first part's registration.
+    class PartModel(Model):
+        def handle_document(self, pages, doc, config, save_debug):
+            page = type("Page", (), {"page_number": 0})()
+            yield page, Result()
+
+    seeded = FigureTextProvenance(
+        document_page_line_keys=[
+            [bibliography_row_key("opening page body text")],
+            [],
+            [],
+            [],
+            [],
+            [bibliography_row_key(item["spans"][0]["text"]) for item in lines],
+        ]
+    )
+    part_model = TextBoxLayoutModel(PartModel(), figure_rows=seeded)
+    list(part_model.handle_document([], [DocumentPage()], None, False))
+
+    assert seeded.retained_lines_by_page() == {5: ["Adam+dropout", "training cost"]}

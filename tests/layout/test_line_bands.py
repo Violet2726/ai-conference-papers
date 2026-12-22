@@ -1,0 +1,261 @@
+import pymupdf
+
+from scisvc.translation.layout import TextBoxLayoutModel
+from scisvc.translation.line_groups import structured_row_bands
+
+
+def test_enumerated_rows_split_into_per_item_bands():
+    # Pseudocode steps merged into one plain-text box reflow as prose and
+    # overprint retained formula glyphs; consecutive enumerated rows with
+    # aligned left edges split into bands tiling the original box.
+    lines = [
+        (111.8, 101.1, 147.5, 110.2, "1: repeat"),
+        (111.8, 111.2, 118.8, 120.2, "2:"),
+        (127.7, 110.9, 171.1, 120.8, "x0 sample"),
+        (111.8, 121.1, 224.8, 130.1, "3: draw t uniformly"),
+        (111.8, 131.1, 233.5, 140.1, "4: update the parameters"),
+        (127.7, 141.1, 200.0, 150.0, "with the gradient"),
+    ]
+    bands = structured_row_bands([111.3, 100.6, 234.0, 150.5], lines)
+    assert bands is not None and len(bands) == 4
+    assert bands[0][1] == 100.6 and bands[-1][3] == 150.5
+    assert all(band[0] == 111.3 and band[2] == 234.0 for band in bands)
+    assert all(upper[3] == lower[1] for upper, lower in zip(bands, bands[1:], strict=False))
+    # The continuation row stays inside the last item's band.
+    assert bands[-1][1] < 141.1
+
+
+def test_line_structured_row_bands_reject_weak_evidence():
+    bounds = [100.0, 100.0, 400.0, 160.0]
+
+    def row(y, text, left=100.0):
+        return (left, y, left + 180.0, y + 10.0, text)
+
+    # Ordinary prose lines never split, even with numbers inside.
+    prose = [
+        row(100, "The rate is 1:2 in 3 cases"),
+        row(112, "and 4:5 in others"),
+        row(124, "as shown earlier."),
+        row(136, "More prose follows here."),
+    ]
+    assert structured_row_bands(bounds, prose) is None
+    # Non-consecutive markers are not a row structure.
+    skipped = [row(100, "1: first"), row(112, "2: second"), row(124, "4: fourth")]
+    assert structured_row_bands(bounds, skipped) is None
+    # Fewer than three items stay merged.
+    pair = [row(100, "1: first"), row(112, "2: second")]
+    assert structured_row_bands(bounds, pair) is None
+    # Ragged left edges (nested or accidental numbering) stay merged.
+    ragged = [row(100, "1: first"), row(112, "2: second", left=130.0), row(124, "3: third")]
+    assert structured_row_bands(bounds, ragged) is None
+    # Prose before the first marker means the box is not purely the list.
+    led = [
+        row(100, "The steps are as follows."),
+        row(112, "1: first"),
+        row(124, "2: second"),
+        row(136, "3: third"),
+    ]
+    assert structured_row_bands(bounds, led) is None
+
+
+def test_enumerated_bands_absorb_leading_formula_fragments():
+    # DDPM Algorithm 2 rows 4-6 reach the splitter as one box starting
+    # at the tall formula row: fraction numerators and oversized
+    # brackets extract as fragment rows above the "4:" baseline, so
+    # the first marker is not the first row. The fragments belong to
+    # item 4; without absorbing them the three rows stay one glued
+    # paragraph, reflow wraps the formula tail onto the "5:" line,
+    # and "5:"/"6:" merge into it. Geometry is the real page's.
+    lines = [
+        (311.8, 138.2, 318.7, 147.2, "4:", 145.0, 0.0),
+        (327.7, 138.0, 355.8, 148.0, "xt\u22121 =", 145.0, 0.0),
+        (364.8, 136.7, 368.4, 142.7, "1", 141.3, 0.0),
+        (359.5, 139.5, 373.1, 150.3, "\u221a\u03b1t", 148.1, 0.0),
+        (376.4, 134.5, 381.9, 143.5, "\x10", 135.1, 0.0),
+        (406.3, 136.5, 423.3, 143.5, "1\u2212\u03b1t", 141.2, 0.0),
+        (467.7, 138.0, 490.3, 147.3, "+ \u03c3tz", 145.0, 0.0),
+        (311.8, 151.1, 350.6, 160.2, "5: end for", 158.0, 0.0),
+        (311.8, 161.0, 359.3, 170.3, "6: return x0", 168.0, 0.0),
+    ]
+    bands = structured_row_bands([311.3, 136.0, 490.8, 170.8], lines)
+    assert bands is not None and len(bands) == 3
+    assert bands[0][1] == 136.0 and bands[-1][3] == 170.8
+    assert all(upper[3] == lower[1] for upper, lower in zip(bands, bands[1:], strict=False))
+    # Each numbered row's baseline sits inside its own band.
+    for band, baseline in zip(bands, (145.0, 158.0, 168.0), strict=True):
+        assert band[1] < baseline < band[3]
+
+
+def test_algorithm_body_splits_into_per_line_bands():
+    # An unnumbered algorithm body in one plain-text box: Require
+    # labels and control lines anchor the pseudocode reading, ragged
+    # right edges distinguish it from justified prose, and each
+    # visual row becomes its own band so instructions and
+    # annotations translate in place instead of the whole body
+    # being retained as one glued paragraph.
+    texts = [
+        "Require: α: Stepsize",
+        "Require: β1, β2: Exponential decay rates for the moment estimates",
+        "m0 ← 0 (Initialize moment vector)",
+        "while θt not converged do",
+        "gt ← gradient (Get gradients)",
+        "end while",
+        "return θt (Resulting parameters)",
+    ]
+    lines = [
+        (110.0, 100.0 + index * 11.0, 110.0 + len(text) * 4.0, 109.0 + index * 11.0, text)
+        for index, text in enumerate(texts)
+    ]
+    bands = structured_row_bands([108.0, 98.0, 420.0, 180.0], lines)
+    assert bands is not None and len(bands) == len(texts)
+    assert bands[0][1] == 98.0 and bands[-1][3] == 180.0
+    assert all(upper[3] == lower[1] for upper, lower in zip(bands, bands[1:], strict=False))
+    # Justified prose that merely mentions the same anchors is not
+    # line-structured and stays one paragraph.
+    prose_texts = [
+        "We require: the stepsize decays while training proceeds and we",
+        "return the final parameters when the loss has converged fully",
+        "while noting that end while markers appear in the listing and",
+        "the input: a minibatch. The output: probabilities for scoring.",
+    ]
+    prose = [
+        (110.0, 100.0 + index * 11.0, 418.0, 109.0 + index * 11.0, text)
+        for index, text in enumerate(prose_texts)
+    ]
+    assert structured_row_bands([108.0, 98.0, 420.0, 150.0], prose) is None
+
+
+def test_row_band_boundary_keeps_hat_glyph_with_its_row():
+    # Adam's algorithm rows sit on a 10.7pt pitch; the hat over the
+    # next row's leading m reaches 7.5pt above its baseline (top at
+    # 304.1 for the 311.6 baseline), while the row above keeps its
+    # subscript anchors within 1.5pt below its 300.9 baseline. A
+    # midway boundary (306.3) hands the hat to the row above, where
+    # it becomes a trailing placeholder, defeats annotation
+    # isolation, and the re-typeset row overprints its neighbours.
+    # The boundary must sit below the subscript anchors and above
+    # the hat top so each glyph stays in its own row's band.
+    rows = [
+        ("Require: α: Stepsize", 279.6),
+        ("while θt not converged do", 290.3),
+        ("vt ← β2 · vt−1 + (1 − β2) · g2t (Update biased second raw moment estimate)", 300.9),
+        ("bmt ← mt/(1 − βt1) (Compute bias-corrected first moment estimate)", 311.6),
+        ("bvt ← vt/(1 − βt2) (Compute bias-corrected second raw moment estimate)", 322.3),
+        ("end while", 333.0),
+    ]
+    lines = [
+        (124.3, baseline - 8.9, 124.3 + len(text) * 3.6, baseline + 3.2, text, baseline, 0.0)
+        for text, baseline in rows
+    ]
+    bands = structured_row_bands([103.2, 268.0, 489.3, 340.0], lines)
+    assert bands is not None and len(bands) == len(rows)
+    assert all(upper[3] == lower[1] for upper, lower in zip(bands, bands[1:], strict=False))
+    boundary = bands[2][3]
+    assert 300.9 + 1.5 < boundary < 304.1
+
+
+def test_italic_statement_block_splits_into_per_line_bands():
+    # A theorem-style statement (italic prose, inline mathematics,
+    # justified rows) reaches BabelDOC as one paragraph whose first
+    # two visual lines merge into one IL line; formula grouping then
+    # collects every formula glyph of the merged line into the first
+    # placeholder and the statement loses its conditions. One band
+    # per visual row keeps each formula with its own placeholder.
+    texts = [
+        "Theorem 4.1. Assume that the function ft has bounded ∥∇ft(θ)∥2 ≤ G,",
+        "for all θ ∈ Rd and distance between any θt is bounded, ∥θn − θm∥2 ≤ D,",
+        "and β1, β2 ∈ [0, 1) satisfy the stated bound for every step.",
+        "Adam achieves the following guarantee, for all T ≥ 1.",
+    ]
+
+    def lines(italic):
+        return [
+            (
+                105.0,
+                100.0 + index * 11.0,
+                490.0,
+                109.0 + index * 11.0,
+                text,
+                108.0 + index * 11.0,
+                italic,
+            )
+            for index, text in enumerate(texts)
+        ]
+
+    bands = structured_row_bands([102.0, 98.0, 494.0, 146.0], lines(0.95))
+    assert bands is not None and len(bands) == len(texts)
+    assert bands[0][1] == 98.0 and bands[-1][3] == 146.0
+    assert all(upper[3] == lower[1] for upper, lower in zip(bands, bands[1:], strict=False))
+    # The same mathematics in roman prose is an ordinary paragraph:
+    # its lines do not merge and it must keep reflowing as one row.
+    assert structured_row_bands([102.0, 98.0, 494.0, 146.0], lines(0.05)) is None
+    # A statement cut by a page break can leave only its first two
+    # rows on the page; those are exactly the rows that merge, so
+    # two rows already qualify.
+    two = lines(0.95)[:2]
+    bands = structured_row_bands([102.0, 98.0, 494.0, 124.0], two)
+    assert bands is not None and len(bands) == 2
+    # Italic prose without inline mathematics (a quotation) also
+    # stays one paragraph.
+    quoted = [
+        (105.0, 100.0 + index * 11.0, 490.0, 109.0 + index * 11.0, text, 108.0 + index * 11.0, 0.95)
+        for index, text in enumerate(
+            [
+                "the method is straightforward to implement and is",
+                "computationally efficient, has little memory use,",
+                "and is well suited for problems with large data.",
+            ]
+        )
+    ]
+    assert structured_row_bands([102.0, 98.0, 494.0, 135.0], quoted) is None
+
+
+def test_layout_model_splits_enumerated_text_box_on_real_page():
+    document = pymupdf.open()
+    source_page = document.new_page(width=612.0, height=792.0)
+    for index, text in enumerate(
+        ["1: repeat", "2: sample the input", "3: update the model", "4: until done"]
+    ):
+        source_page.insert_text((111.8, 110.0 + index * 10.0), text, fontsize=9)
+    source_page.insert_text((111.8, 200.0), "Ordinary prose stays one paragraph.", fontsize=10)
+
+    class Box:
+        def __init__(self, bounds, cls):
+            self.xyxy = list(bounds)
+            self.cls = cls
+
+    class Result:
+        names = {0: "plain text"}
+
+        def __init__(self):
+            self.boxes = [
+                Box([111.3, 100.6, 300.0, 142.0], 0),
+                Box([111.3, 190.0, 400.0, 205.0], 0),
+            ]
+
+    class Model:
+        stride = 32
+
+        def handle_document(self, pages, doc, config, save_debug):
+            yield type("Page", (), {"page_number": 0})(), Result()
+
+    class Document:
+        def __len__(self):
+            return 1
+
+        def __getitem__(self, index):
+            assert index == 0
+            return source_page
+
+    try:
+        _page, result = next(
+            TextBoxLayoutModel(Model()).handle_document([], Document(), None, False)
+        )
+    finally:
+        document.close()
+
+    assert len(result.boxes) == 5
+    bands = [box.xyxy for box in result.boxes[:4]]
+    assert bands[0][1] == 100.6 and bands[-1][3] == 142.0
+    assert all(upper[3] == lower[1] for upper, lower in zip(bands, bands[1:], strict=False))
+    assert result.boxes[4].xyxy == [111.3, 190.0, 400.0, 205.0]

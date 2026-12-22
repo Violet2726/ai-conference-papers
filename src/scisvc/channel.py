@@ -1,0 +1,61 @@
+"""The isolated renderer receives no model address or provider credential."""
+
+from __future__ import annotations
+
+import json
+import sys
+import threading
+from dataclasses import dataclass
+from typing import Protocol
+
+from scisvc.errors import ServiceError
+
+
+@dataclass(frozen=True)
+class Counters:
+    prompt_tokens: int | None
+    completion_tokens: int | None
+
+    @property
+    def total_tokens(self):
+        if self.prompt_tokens is None or self.completion_tokens is None:
+            return None
+        return self.prompt_tokens + self.completion_tokens
+
+
+class Completions(Protocol):
+    def complete(
+        self, messages: list[dict[str, str]], *, request_kind: str, json_mode: bool = False
+    ): ...
+
+
+class WorkerChannel:
+    def __init__(self, emit):
+        self.emit = emit
+        self.lock = threading.Lock()
+        self.sequence = 0
+
+    def complete(self, messages, *, request_kind: str, json_mode: bool = False):
+        with self.lock:
+            self.sequence += 1
+            self.emit(
+                dict(
+                    type="completion",
+                    number=self.sequence,
+                    messages=messages,
+                    request_kind=request_kind,
+                    json_mode=json_mode,
+                )
+            )
+            try:
+                raw = sys.stdin.readline(2 * 1024 * 1024)
+                response = json.loads(raw)
+                if response["number"] != self.sequence:
+                    raise ValueError
+                if response.get("error"):
+                    raise ServiceError(response["error"], "The broker refused the request.", 502)
+                return response["content"], Counters(response["input"], response["output"])
+            except (ValueError, KeyError, TypeError, OSError):
+                raise ServiceError(
+                    "MODEL_CHANNEL_INVALID", "The model channel closed.", 502
+                ) from None

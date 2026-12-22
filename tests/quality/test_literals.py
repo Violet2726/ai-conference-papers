@@ -1,0 +1,329 @@
+import re
+
+import pytest
+from scripts.test_support import LocalOpenAIModel, reference_papers
+
+from scisvc.classification.decision import _preserve_source_content, _should_translate
+from scisvc.classification.people import is_author_line
+from scisvc.errors import ServiceError
+from scisvc.literals import literal_quoted_values
+from scisvc.paragraph_validation import validate_paragraph
+from scisvc.protection import protect, restore
+from scisvc.quality.language import required_han_count, source_was_echoed
+from scisvc.quality.residual import (
+    _untranslated_english_fragments,
+)
+
+
+def test_formula_number_identifier_and_citation_markers_restore_exactly():
+    source = "GPT-4 improves $x_1$ by 95% at 1e-5 and 3 ms, 1.25 J [12, 14]."
+    protected, markers = protect(source)
+    assert markers
+    assert "$x_1$" not in protected
+    assert "95%" not in protected
+    assert "[12, 14]" not in protected
+    assert "3 ms" not in protected
+    assert "1.25 J" not in protected
+    assert restore(protected, markers) == source
+
+
+def test_fractional_guarantees_and_their_acronyms_share_one_marker():
+    source = "The 1/3-MMS guarantee extends to 1/2-APS."
+    protected, markers = protect(source)
+
+    assert list(markers.values()) == ["1/3-MMS", "1/2-APS"]
+    assert restore(protected, markers) == source
+
+
+def test_local_reference_model_preserves_publication_and_license_footers():
+    papers = reference_papers()
+    model = LocalOpenAIModel(reference_papers=papers)
+    try:
+        for paper in papers:
+            footer = f"{paper['publication_line']} Source: {paper['source_url']}"
+            protected, _markers = protect(footer)
+            assert model._reference_translation(protected) == protected
+        assert model.unmatched_sources == []
+    finally:
+        model.close()
+
+
+def test_single_character_units_are_protected_only_after_a_measurement():
+    source = "For example, e.g. BNNs outperform the baseline; the batch weighs 5 g."
+    protected, markers = protect(source)
+
+    assert "e.g." in protected
+    assert list(markers.values()).count("g") == 1
+    assert restore(protected, markers) == source
+
+
+def test_single_character_variables_stay_protected_inside_formula_with_engine_markers():
+    source = "$L{v0}_{total}=0.05$"
+    protected, markers = protect(source)
+    assert "L" not in protected
+    assert "{v0}" not in protected
+    assert any("L{v0}" in value for value in markers.values())
+    assert restore(protected, markers) == source
+
+
+def test_acronyms_and_split_hyphenated_acronyms_are_preserved():
+    source = "IMDB uses BNN and CIFAR-10 results with SGLD."
+    protected, markers = protect(source)
+    assert "IMDB" not in protected
+    assert "BNN" not in protected
+    assert "CIFAR-" not in protected
+    assert "10" not in protected
+    assert "SGLD" not in protected
+    assert restore(protected, markers) == source
+
+
+def test_capital_typeset_prose_is_not_hidden_as_acronyms():
+    # A title set in capitals is prose, not a row of acronyms: hiding
+    # every word behind markers left the model nothing to translate
+    # and let the unchanged title pass completeness checks.
+    title = "AN IMAGE IS WORTH 16X16 WORDS: TRANSFORMERS FOR IMAGE RECOGNITION AT SCALE"
+    protected, markers = protect(title)
+    assert "IMAGE" in protected and "TRANSFORMERS" in protected
+    assert list(markers.values()) == ["16"]
+    assert required_han_count(title, layout_label="title") >= 5
+    assert not is_author_line(title)
+    assert not _preserve_source_content(title, "title")
+    assert _should_translate(title, "title")
+    assert source_was_echoed(title, title + " 词")
+    with pytest.raises(ServiceError):
+        validate_paragraph(title, title, layout_label="title", required=True)
+    validate_paragraph(
+        title,
+        "一张图像胜过 16X16 个词：用于大规模图像识别的 Transformer",
+        layout_label="title",
+        required=True,
+    )
+    for heading in ("ABSTRACT", "1 INTRODUCTION", "2 RELATED WORK", "EVALUATION", "SETUP"):
+        protected, markers = protect(heading)
+        assert not any(value.isalpha() for value in markers.values()), heading
+        assert required_han_count(heading) >= 1, heading
+    # Bare acronym lists and acronyms inside mixed prose stay protected.
+    protected, markers = protect("CNN RNN LSTM GRU")
+    assert list(markers.values()) == ["CNN", "RNN", "LSTM", "GRU"]
+    protected, markers = protect("We evaluate BERT on GLUE benchmarks.")
+    assert list(markers.values()) == ["BERT", "GLUE"]
+
+
+def test_protect_does_not_nest_existing_service_markers():
+    existing = "[[V1]]"
+    protected, markers = protect(f"{existing} and IMDB")
+    assert protected.startswith(existing)
+    assert "[[V2]]" in protected
+    assert list(markers.values()) == [existing, "IMDB"]
+    assert restore(protected, markers) == f"{existing} and IMDB"
+
+
+def test_quoted_prompt_template_is_one_protected_literal():
+    # The literal string a paper feeds its model is a value, not
+    # prose: the whole quoted span, slot included, hides behind one
+    # marker so neither the wording nor the slot can be translated.
+    source = (
+        "<style id='17'>using “</style><style id='19'>A photo of a </style>"
+        "{v21}<style id='22'>label</style>{v24}"
+        "<style id='25'>, a type of pet.</style><style id='27'>” to help</style>"
+    )
+    protected, markers = protect(source)
+    assert "photo" not in protected
+    assert "label" not in protected
+    assert "pet" not in protected
+    assert restore(protected, markers) == source
+    # The same template without style runs, and with real braces in
+    # plain text, is literal by its slot morphology alone.
+    for plain in (
+        "such as ‘A photo of a big {v1}label{v2}” works well",
+        'the prompt "a photo of a {label}." is used for every class',
+    ):
+        protected, markers = protect(plain)
+        assert "photo" not in protected
+        assert restore(protected, markers) == plain
+
+
+def test_typeset_quoted_literal_without_slot_is_protected():
+    # A quoted string set in a distinct face from the prose carrying
+    # the quote mark is a mentioned literal even without a slot.
+    source = (
+        "<style id='5'>we prepend the prompt “</style>"
+        "<style id='7'>a photo of</style>"
+        "<style id='9'>” to the description</style>"
+    )
+    protected, markers = protect(source)
+    assert "photo" not in protected
+    assert restore(protected, markers) == source
+    # A faithful translation keeping the literal verbatim validates:
+    # protected content is not untranslated prose.
+    validate_paragraph(
+        "<style id='5'>We prepend the prompt “</style><style id='7'>a photo of</style>"
+        "<style id='9'>” to each description to boost zero-shot accuracy substantially.</style>",
+        "<style id='5'>我们在每条描述前添加提示词“</style><style id='7'>a photo of</style>"
+        "<style id='9'>”，以大幅提升零样本准确率。</style>",
+        required=True,
+    )
+
+
+def test_ordinary_quoted_prose_stays_translatable():
+    # Scare quotes and quotations in the prose face, a quotation
+    # containing a citation, an unquoted italic fragment, a
+    # formula-adjacent word sandwich, and a multi-sentence quotation
+    # in a distinct face are all prose the model must translate;
+    # protecting any of them would manufacture untranslated text.
+    for source, visible in (
+        ("<style id='1'>the “prompt engineering” discussion</style>", "prompt engineering"),
+        ("the “robustness gap” widens under shift", "robustness gap"),
+        (
+            "<style id='1'>they call it “zero-shot transfer (</style>"
+            "<style id='3'>Brown et al.</style><style id='5'>, 2020)” here</style>",
+            "zero-shot transfer",
+        ),
+        (
+            "<style id='31'>specifying </style><style id='33'>a type of food </style>"
+            "<style id='35'>helped</style>",
+            "a type of food",
+        ),
+        ("for any distributions {v16}and{v17}, only {v18}is available", "and"),
+        (
+            "<style id='1'>as noted, “</style>"
+            "<style id='3'>We show that the method works. It also scales well.</style>"
+            "<style id='5'>”</style>",
+            "We show that the method works",
+        ),
+        ("the “don’t know” response was common", "don’t know"),
+    ):
+        protected, _markers = protect(source)
+        assert visible in protected, source
+
+
+def test_nested_quote_protects_only_the_inner_literal():
+    source = "they write “the prompt ‘a photo of {label}’ works” in the paper"
+    protected, markers = protect(source)
+    assert "the prompt" in protected
+    assert "photo" not in protected
+    assert restore(protected, markers) == source
+
+
+def test_literal_template_survives_spacing_restoration_and_validation():
+    # Spacing restoration welds spaces onto engine placeholders
+    # ("{v1} label {v2}") before protection reads the row; the slot
+    # morphology must survive that surface or the template reaches
+    # the model as prose and comes back translated, slot included.
+    spaced = "using the prompt template “A photo of a {v1} label {v2}.” to be a default"
+    protected, markers = protect(spaced)
+    assert "photo" not in protected
+    assert restore(protected, markers) == spaced
+
+    # A faithful translation of a rich paragraph whose literal
+    # template was restored inside the model's own quotes validates:
+    # flattening the restored text inserts spaces at every style-run
+    # boundary ("“ a satellite photo of a {v39} label {v42}. ”"), and
+    # validation must not re-derive literal-ness from that surface
+    # and count the protected value as untranslated English.
+    source = (
+        "<style id='35'>Finally, we found that on satellite image classification "
+        "datasets it helped to specify the form and we use variants of “</style>"
+        "<style id='37'>a satellite photo of a </style>{v39}"
+        "<style id='40'>label</style>{v42}<style id='43'>.</style>"
+        "<style id='45'>”.</style>"
+    )
+    translated = (
+        "<style id='35'>最后，我们发现在卫星图像分类数据集上，说明图像属于这种"
+        "形式有所帮助，我们使用</style>“"
+        "<style id='37'>a satellite photo of a </style>{v39}"
+        "<style id='40'>label</style>{v42}<style id='43'>.</style>"
+        "”<style id='45'>的变体。</style>"
+    )
+    assert _untranslated_english_fragments(source, translated) == []
+    validate_paragraph(source, translated, required=True)
+
+    # The exemption is the source-side judgement, one occurrence per
+    # literal value: ordinary prose left in English beside the same
+    # template is still rejected.
+    leaked = translated.replace(
+        "说明图像属于这种形式有所帮助",
+        "it helped to specify that the images were of this form",
+    )
+    assert _untranslated_english_fragments(source, leaked)
+    with pytest.raises(ServiceError):
+        validate_paragraph(source, leaked, required=True)
+
+
+def test_typeset_literal_restored_in_model_quotes_validates():
+    # A typeset-distinct literal without a slot is restored inside
+    # the model's unstyled quotes; the typeset signal that protected
+    # it in the source no longer exists on the translated surface,
+    # but the retained wording is still the protected value.
+    source = (
+        "<style id='5'>We prepend the prompt “</style>"
+        "<style id='7'>the quick brown fox</style>"
+        "<style id='9'>” to each description to boost accuracy substantially.</style>"
+    )
+    translated = (
+        "<style id='5'>我们在每条描述前添加提示词</style>“"
+        "<style id='7'>the quick brown fox</style>”"
+        "<style id='9'>，以大幅提升准确率。</style>"
+    )
+    assert _untranslated_english_fragments(source, translated) == []
+    validate_paragraph(source, translated, required=True)
+
+
+def test_plain_literal_template_survives_coverage_gate_serialization():
+    # CLIP p7 plain row (gen-1135): the template's only literal
+    # evidence is its slot morphology, "{v1}label{v2}", in an
+    # unstyled row. Batch validation reads that serialization and
+    # passes; the coverage gate strips engine placeholders from both
+    # sides before validating, deleting the slot, so the judgement
+    # must be carried from the unstripped source and the mask must
+    # tolerate the absent apparatus. The styled cross-page row
+    # survived the gate on its typeset signal; this row has none.
+    source = (
+        "Another issue we encountered is that it is relatively rare in our "
+        "pre-training dataset for the text paired with the image to be just "
+        "a single word. Usually the text is a full sentence describing the "
+        "image in some way. To help bridge this distribution gap, we found "
+        "that using the prompt template “A photo of a {v1}label{v2}.” to be "
+        "a good default that"
+    )
+    translated = (
+        "我们遇到的另一个问题是，在我们的预训练数据集中，与图像配对的文本"
+        "仅为一个词的情况相对少见。通常，文本是以某种方式描述图像的完整"
+        "句子。为了弥合这种分布差异，我们发现，使用提示模板"
+        "“A photo of a {v1} label {v2}.”是一个不错的默认选择，它"
+    )
+    assert _untranslated_english_fragments(source, translated) == []
+    validate_paragraph(source, translated, required=True)
+
+    def stripped(text):
+        return re.sub(r"\{[vf]\d+\}", " ", text)
+
+    literal_values = literal_quoted_values(source)
+    assert literal_values == ["A photo of a {v1}label{v2}."]
+    assert (
+        _untranslated_english_fragments(stripped(source), stripped(translated), literal_values)
+        == []
+    )
+    validate_paragraph(
+        stripped(source),
+        stripped(translated),
+        required=True,
+        literal_values=literal_values,
+    )
+    # The flattened serialization spells the slot with real braces,
+    # spaced by restoration; the same judgement masks it too.
+    flattened = translated.replace("{v1} label {v2}", "{ label }")
+    assert _untranslated_english_fragments(stripped(source), flattened, literal_values) == []
+
+    # One occurrence per literal value, in gate serialization too:
+    # ordinary prose left in English beside the template, and a
+    # second copy of the template wording, are still rejected.
+    leaked = stripped(translated).replace(
+        "通常，文本是以某种方式描述图像的完整句子。",
+        "Usually the text is a full sentence describing the image.",
+    )
+    assert _untranslated_english_fragments(stripped(source), leaked, literal_values)
+    with pytest.raises(ServiceError):
+        validate_paragraph(stripped(source), leaked, required=True, literal_values=literal_values)
+    doubled = stripped(translated) + " A photo of a label."
+    assert _untranslated_english_fragments(stripped(source), doubled, literal_values)

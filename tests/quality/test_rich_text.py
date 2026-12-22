@@ -1,0 +1,184 @@
+import pytest
+
+from scisvc.errors import ServiceError
+from scisvc.inspection.rows import _restore_babeldoc_placeholders
+from scisvc.paragraph_validation import validate_paragraph
+from scisvc.protection import protect, restore
+from scisvc.quality.rich_text import _validate_rich_tags
+
+
+def test_author_year_citations_are_protected_as_complete_spans():
+    source = "Prior work (Smith et al., 2024) and (Hinton & Van Camp, 1993) supports this claim."
+    protected, markers = protect(source)
+    assert "Smith" not in protected
+    assert "Hinton" not in protected
+    assert len(markers) == 2
+    assert restore(protected, markers) == source
+
+
+def test_semicolon_and_narrative_author_year_citations_are_protected():
+    source = (
+        "Prior work (Izmailov et al., 2021b; Sommer et al., 2024) supports the result; "
+        "Izmailov et al. (2021b) discuss the same behavior."
+    )
+    protected, markers = protect(source)
+    assert "2021b" not in protected
+    assert "2024" not in protected
+    assert any(
+        value == "(Izmailov et al., 2021b; Sommer et al., 2024)" for value in markers.values()
+    )
+    assert any(value == "Izmailov et al. (2021b)" for value in markers.values())
+    assert restore(protected, markers) == source
+
+
+def test_compact_narrative_year_suffixes_stay_as_citations():
+    source = "Izmailov et al. (2021a;b) report the result."
+    protected, markers = protect(source)
+    assert any(value == "Izmailov et al. (2021a;b)" for value in markers.values())
+    assert restore(protected, markers) == source
+
+
+def test_narrative_citation_protection_spans_rich_text_boundaries():
+    source = "Prior work by Izmailov et al. (2021a;<style id='1'>b</style>) supports this claim."
+    protected, markers = protect(source)
+    assert list(markers.values()) == ["Izmailov et al. (2021a;<style id='1'>b</style>)"]
+    assert restore(protected, markers) == source
+
+
+def test_rich_text_author_year_markers_can_move_with_target_word_order():
+    source = "Prior evidence (Bochkina, <style id='1'>2019</style>) supports the claim."
+    _protected, markers = protect(source)
+    citation = next(marker for marker, value in markers.items() if "Bochkina" in value)
+    restored = restore(f"该结果获得了支持 {citation}。", markers)
+    assert "Bochkina" in restored and "2019" in restored
+
+
+def test_balanced_rich_text_markers_can_move_with_translated_phrases():
+    source = "We compare <style id='1'>bold text</style> and <style id='2'>italic text</style>."
+    _protected, markers = protect(source)
+    open_one, close_one, open_two, close_two = [
+        marker for marker, value in markers.items() if value.startswith("<")
+    ]
+    restored = restore(
+        f"{open_two}斜体文本{close_two}，再看{open_one}粗体文本{close_one}。", markers
+    )
+    _validate_rich_tags(source, restored)
+
+
+@pytest.mark.parametrize(
+    "translated",
+    (
+        "Proceedings of the important conference in 2025.",
+        "Proceedings of the <span class='strong'>important</span> conference in 2025.",
+    ),
+)
+def test_integrity_only_validation_preserves_rich_tags_with_arbitrary_attributes(translated):
+    with pytest.raises(ServiceError) as error:
+        validate_paragraph(
+            "Proceedings of the <span class='emphasis'>important</span> conference in 2025.",
+            translated,
+            layout_label="venue",
+            required=False,
+            integrity_only=True,
+        )
+    assert error.value.code == "PROTECTED_CONTENT_MISMATCH"
+
+
+@pytest.mark.parametrize(
+    "translated",
+    (
+        "<SPAN CLASS = 'Foo Bar' DATA-ID='A'>important</span>",
+        '<span data-id="A" class="Foo Bar">important</SPAN>',
+    ),
+)
+def test_rich_tag_integrity_ignores_markup_formatting_not_attribute_values(translated):
+    _validate_rich_tags(
+        "<span class='Foo Bar' data-id='A'>important</span>",
+        translated,
+    )
+
+
+@pytest.mark.parametrize(
+    "translated",
+    (
+        "<span class='FooBar'>important</span>",
+        "<span class='foo bar'>important</span>",
+    ),
+)
+def test_rich_tag_integrity_preserves_attribute_value_whitespace_and_case(translated):
+    with pytest.raises(ServiceError) as error:
+        _validate_rich_tags(
+            "<span class='Foo Bar'>important</span>",
+            translated,
+        )
+    assert error.value.code == "PROTECTED_CONTENT_MISMATCH"
+
+
+def test_rich_tag_integrity_compares_greater_than_inside_quoted_attributes():
+    _validate_rich_tags(
+        '<span title="A > B">important</span>',
+        "<span title='A > B'>important</span>",
+    )
+    with pytest.raises(ServiceError) as error:
+        _validate_rich_tags(
+            '<span title="A > B">important</span>',
+            '<span title="A > C">important</span>',
+        )
+    assert error.value.code == "PROTECTED_CONTENT_MISMATCH"
+
+
+def test_rich_tag_integrity_allows_balanced_generated_tags_without_source_tags():
+    _validate_rich_tags(
+        "We evaluate the model output and report the result.",
+        "<style id='1'>处理模型输出</style><style id='3'>并报告结果</style>",
+    )
+
+
+def test_marker_mismatch_is_reported_as_a_quality_error():
+    protected, markers = protect("Loss fell to 0.05.")
+    with pytest.raises(ServiceError) as error:
+        restore(protected.replace(next(iter(markers)), ""), markers)
+    assert error.value.code == "PROTECTED_CONTENT_MISMATCH"
+
+
+def test_protected_values_follow_translated_word_order():
+    source = "Method A reaches 95% accuracy; method B reaches 30%."
+    _protected, markers = protect(source)
+    marker_95 = next(marker for marker, value in markers.items() if value == "95%")
+    marker_30 = next(marker for marker, value in markers.items() if value == "30%")
+
+    translated = restore(f"方法 B 的准确率为 {marker_30}，而方法 A 为 {marker_95}。", markers)
+
+    assert translated == "方法 B 的准确率为 30%，而方法 A 为 95%。"
+
+
+def test_acronyms_can_follow_target_language_word_order():
+    source = "We use IMDB with BNN."
+    _protected, markers = protect(source)
+    imdb, bnn = markers
+    restored = restore(f"{bnn} 结合 {imdb}", markers)
+    assert restored == "BNN 结合 IMDB"
+
+
+def test_author_year_citations_can_follow_target_language_word_order():
+    source = "Prior work by Smith (2020) and Jones (2021a) supports the result."
+    _protected, markers = protect(source)
+    citations = [marker for marker, value in markers.items() if "(" in value]
+    assert len(citations) == 2
+    restored = restore(f"{citations[1]} 与 {citations[0]} 支持该结果。", markers)
+    assert restored == "Jones (2021a) 与 Smith (2020) 支持该结果。"
+
+
+def test_pdf_engine_formula_placeholders_restore_before_numeric_validation():
+    source = "$L_{total}=0.05$ and [12]"
+    engine_output = "$L{v1}{total}{v2}.05$ and {v3}"
+    restored = _restore_babeldoc_placeholders(
+        engine_output,
+        [
+            {"placeholder": "{v1}", "formula_chars": "_"},
+            {"placeholder": "{v2}", "formula_chars": "=0"},
+            {"placeholder": "{v3}", "formula_chars": "[12]"},
+        ],
+    )
+    assert restored == source
+    validate_paragraph(source, f"公式保持为 {restored}。", required=True)

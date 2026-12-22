@@ -1,0 +1,257 @@
+import json
+
+from scisvc.classification.rows import paragraph_input
+from scisvc.classification.surface import (
+    DocumentVocabulary,
+    join_continuation_slices,
+    rejoin_line_break_hyphens,
+)
+from scisvc.translation.translator import BoundedOpenAITranslator
+from tests.translation.support import _translator_with_completion
+
+
+def test_line_break_hyphens_rejoin_before_the_model_sees_the_row():
+    # Real ICML 2026 p1: "ev- idence" reached the model split and the
+    # finished translation kept a bare "ev" fragment, despite a prompt
+    # sentence asking the model to rejoin. The split is undone in the
+    # input instead; genuine compounds keep their hyphen.
+    assert rejoin_line_break_hyphens("shared ev- idence") == "shared evidence"
+    assert rejoin_line_break_hyphens("Promo- tion of Science") == "Promotion of Science"
+    assert rejoin_line_break_hyphens("HIDDEN- BENCH") == "HIDDEN-BENCH"
+    assert rejoin_line_break_hyphens("ViT- L/16") == "ViT-L/16"
+    assert rejoin_line_break_hyphens("pages 10- 20") == "pages 10- 20"
+    # Style tags inside the break are layout: preserved, break removed.
+    assert (
+        rejoin_line_break_hyphens("ev-</style> <style id='1'>idence")
+        == "ev</style><style id='1'>idence"
+    )
+    translator = object.__new__(BoundedOpenAITranslator)
+    protected, _markers = translator._protect_engine_input(
+        "we provide shared ev- idence that pre- trained models work"
+    )
+    assert "evidence" in protected and "pretrained" in protected
+    assert "ev-" not in protected
+    # A compound the document writes hyphenated intact keeps its
+    # hyphen at the break; only the break whitespace goes. The
+    # broken occurrence itself is not proof.
+    vocabulary = DocumentVocabulary.from_document_text(
+        "pre-training and state-of-the-art results, often with compromises"
+    )
+    assert (
+        rejoin_line_break_hyphens("pre- training and ev- idence", vocabulary)
+        == "pre-training and evidence"
+    )
+    broken_only = DocumentVocabulary.from_document_text("focused on pre-\ntraining")
+    assert not broken_only.attests_hyphenated("pre-training")
+    assert rejoin_line_break_hyphens("pre- training", broken_only) == "pretraining"
+    # CLIP gen-0320: the layout also breaks names and identifiers at
+    # their own boundaries -- a case boundary ("Con- VIRT"), a
+    # hyphenated surname ("Fei- Fei"), a version number
+    # ("ResNet- 50") -- and those shapes kept the break space into
+    # the finished PDF. The document's own writing decides each:
+    # joined intact attested drops the hyphen, hyphenated intact
+    # attested keeps it, and unattested shapes still lose the space
+    # (a compound broken at its own hyphen, never a syllable split).
+    names = DocumentVocabulary.from_document_text("ConVIRT and Fei-Fei and ResNet-50 and GPT-3")
+    assert rejoin_line_break_hyphens("and Con- VIRT (Zhang", names) == ("and ConVIRT (Zhang")
+    assert rejoin_line_break_hyphens("Fei- Fei, L.", names) == "Fei-Fei, L."
+    assert rejoin_line_break_hyphens("ResNet- 50 on", names) == "ResNet-50 on"
+    assert rejoin_line_break_hyphens("GPT- 3 model", names) == "GPT-3 model"
+    assert rejoin_line_break_hyphens("and Con- VIRT") == "and Con-VIRT"
+    assert rejoin_line_break_hyphens("BERT- based") == "BERT-based"
+    assert rejoin_line_break_hyphens("COVID- 19") == "COVID-19"
+    assert rejoin_line_break_hyphens("state-of-the-art- based") == ("state-of-the-art-based")
+
+
+def test_continuation_seam_restores_the_split_word():
+    # CLIP gen-2320 merged requests carried the layout hyphen inside
+    # the seam word ("more of-ten", "compro-mises") and, where each
+    # slice's seam style tags were markerised separately, markers
+    # inside it ("super-<marker><marker>vision", "pre-<marker>
+    # <marker>training"). The raw slices join first and the seam
+    # word is restored under the line-break evidence rule.
+    vocabulary = DocumentVocabulary.from_document_text(
+        "pre-training and state-of-the-art results, often with compromises"
+    )
+    join = join_continuation_slices
+    assert join("slightly more of-", "ten than not", "", vocabulary) == (
+        "slightly more often than not"
+    )
+    assert join("not without compro-", "mises. Both works", "", vocabulary) == (
+        "not without compromises. Both works"
+    )
+    # A close-and-reopen style pair at the seam is one run
+    # interrupted by the break; it folds out of the joined word.
+    assert (
+        join(
+            "<style id='1'>natural language super-</style>",
+            "<style id='1'>vision</style>. Although",
+            "",
+            vocabulary,
+        )
+        == "<style id='1'>natural language supervision</style>. Although"
+    )
+    # The document attests "pre-training" intact, so its hyphen is
+    # the compound's own and stays; unattested, it goes.
+    assert (
+        join(
+            "<style id='1'>focused on pre-</style>",
+            "<style id='1'>training as a method</style>",
+            "",
+            vocabulary,
+        )
+        == "<style id='1'>focused on pre-training as a method</style>"
+    )
+    assert join("focused on pre-", "training as a method", "") == (
+        "focused on pretraining as a method"
+    )
+    assert join("the state-of-the-", "art results", "", vocabulary) == (
+        "the state-of-the-art results"
+    )
+    # A chain broken at its last hyphen keeps it when a suffix of
+    # the chain attests intact with the continuation.
+    suffix_vocabulary = DocumentVocabulary.from_document_text("art-based methods")
+    assert join("state-of-the-art-", "based methods", "", suffix_vocabulary) == (
+        "state-of-the-art-based methods"
+    )
+    # A capital continuation and a numeric range keep the hyphen,
+    # and ordinary word-boundary seams keep the caller's separator.
+    assert join("HIDDEN-", "BENCH results", "", vocabulary) == "HIDDEN-BENCH results"
+    assert join("pages 10-", "20 in total", "", vocabulary) == "pages 10-20 in total"
+    # The seam shares the in-row evidence rule: a name the document
+    # writes joined loses the seam hyphen at its case boundary, and
+    # an identifier split from its version number keeps it.
+    names = DocumentVocabulary.from_document_text("ConVIRT and ResNet-50")
+    assert join("and Con-", "VIRT (Zhang", "", names) == "and ConVIRT (Zhang"
+    assert join("the ResNet-", "50 backbone", "", names) == "the ResNet-50 backbone"
+    assert join("applied during", "training to prevent", " ", vocabulary) == (
+        "applied during training to prevent"
+    )
+
+
+def test_glued_line_joins_restore_spaces_from_document_evidence():
+    # CLIP p9: every visual-line join in one paragraph lost its
+    # space, and the glued cluster reached the model verbatim. The
+    # PDF text layer carries the spaces, so the document itself
+    # proves each split; unproven tokens stay untouched.
+    vocabulary = DocumentVocabulary.from_document_text(
+        "In addition to studying the average performance of zero-shot "
+        "CLIP and few-shot regression, we examine individual datasets. "
+        "This helps specify the text is about the content of the image. "
+        "The multi-class loss Sohn (2016) proposed works inside the "
+        "readable range, and perception of representations matters."
+    )
+    restored = vocabulary.restore_glued_spaces(
+        "Inaddition tostudyingthe average performance ofzero-shot CLIP "
+        "helpsspecify the textisaboutthecontentofthe image, and the "
+        "multi-class lossSohn (2016) result"
+    )
+    assert restored == (
+        "In addition to studying the average performance of zero-shot "
+        "CLIP helps specify the text is about the content of the "
+        "image, and the multi-class loss Sohn (2016) result"
+    )
+    # Document words and their inflections are never split, however
+    # segmentable they look; a token with no spaced phrase in the
+    # document has no proof and stays glued.
+    assert vocabulary.restore_glued_spaces("inside readable") == "inside readable"
+    assert vocabulary.restore_glued_spaces("datasets") == "datasets"
+    assert vocabulary.restore_glued_spaces("promptengineering") == "promptengineering"
+    # Layout apparatus is not prose: tags and genuine hyphenated
+    # compounds pass through unchanged. A placeholder welded to a
+    # letter is the same dropped word boundary as a glued cluster
+    # -- the hidden citation or formula stood between words -- so
+    # it is spaced from the prose on both sides.
+    row = "<style id='1'>Inaddition</style> {v1}zero-shot"
+    assert vocabulary.restore_glued_spaces(row) == (
+        "<style id='1'>In addition</style> {v1} zero-shot"
+    )
+    assert (
+        vocabulary.restore_glued_spaces(
+            "factorization tricks{v4}and conditional computation {v5}while"
+        )
+        == "factorization tricks {v4} and conditional computation {v5} while"
+    )
+    assert vocabulary.restore_glued_spaces("{v1}We used values") == ("{v1} We used values")
+    # A style boundary inside a number is not spaced: protection
+    # owns that repair, and "2 . 0" would invent a boundary.
+    assert vocabulary.restore_glued_spaces("more than 2<style id='1'>.</style>0 BLEU") == (
+        "more than 2<style id='1'>.</style>0 BLEU"
+    )
+    # A style run welded to a following capital is a dropped word
+    # boundary (section number, author superscript); a lowercase
+    # continuation may be one word split by the boundary.
+    assert (
+        vocabulary.restore_glued_spaces("<style id='1'>3.1</style>Encoder: the stack")
+        == "<style id='1'>3.1</style> Encoder: the stack"
+    )
+    assert vocabulary.restore_glued_spaces("natural language super</style>vision") == (
+        "natural language super</style>vision"
+    )
+    # A cluster containing a single-letter word segments too:
+    # "Inallbutafewcases" (Attention p.2) reached the model whole
+    # while every part had to be at least two letters.
+    attention = DocumentVocabulary.from_document_text(
+        "In all but a few cases, such attention mechanisms are used "
+        "in conjunction with a recurrent network. English constituency "
+        "parsing with a large training data set."
+    )
+    assert (
+        attention.restore_glued_spaces("Inallbutafewcases{v2}however, such attention mechanisms")
+        == "In all but a few cases {v2} however, such attention mechanisms"
+    )
+    assert attention.restore_glued_spaces("6.3 English ConstituencyParsing") == (
+        "6.3 English Constituency Parsing"
+    )
+    # The repair sits in the single model-input path; a translator
+    # without seeded vocabulary (unit construction) is a no-op.
+    translator = object.__new__(BoundedOpenAITranslator)
+    translator.document_vocabulary = vocabulary
+    protected, _markers = translator._protect_engine_input("Inaddition tostudyingthe results")
+    assert "In addition to studying the results" in protected
+
+
+def test_batch_title_hints_restore_glued_spaces(monkeypatch):
+    # BabelDOC's batch prompt carries the first and most recent
+    # titles as context; they bypassed the row input path, so a
+    # glued heading ("6.3 English ConstituencyParsing", Attention)
+    # was repeated as context in every batch under it while the
+    # heading row itself was restored.
+    seen = []
+
+    def completion(messages, *, json_mode=False):
+        seen.append(messages[-1]["content"])
+        rows = paragraph_input(messages[-1]["content"])[1]
+        return json.dumps(
+            [{"id": row["id"], "output": "我们评估这些方法在留出数据上的表现。"} for row in rows],
+            ensure_ascii=False,
+        )
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    translator.terminology._terms = []
+    translator.document_vocabulary = DocumentVocabulary.from_document_text(
+        "English constituency parsing with a large training data set "
+        "and the encoder and decoder stacks of the model."
+    )
+    prompt = (
+        "Role block.\n\n## Structure Rules\nKeep IDs.\n"
+        "## Contextual Hints for Better Translation\n"
+        "1. First title in full text: Attention Is All You Need\n"
+        "2. The most recent title is: 6.3 English ConstituencyParsing"
+        "## Here is the input:\n\n"
+        + json.dumps(
+            [
+                {
+                    "id": 0,
+                    "input": "We evaluate the methods on held-out data in this study.",
+                    "layout_label": "plain text",
+                }
+            ]
+        )
+    )
+    try:
+        translator.do_llm_translate(prompt, {"request_json_mode": True})
+    finally:
+        translator.gateway.close()
+    assert "6.3 English Constituency Parsing" in seen[0]
+    assert "ConstituencyParsing" not in seen[0]

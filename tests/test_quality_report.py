@@ -1,0 +1,204 @@
+from scisvc.quality.report import quality_review_from_metrics
+
+
+def test_quality_review_names_every_reason_with_source_pages():
+    review = quality_review_from_metrics(
+        {
+            "quality_flags": [
+                "possible_untranslated_pages",
+                "alignment_unverified",
+                "upstream_fallback_used",
+            ],
+            "possible_untranslated_pages": [2],
+            "alignment_unverified_pages": [1, 2],
+            "identifier_fidelity_pages": [2],
+            "pdf_unsearchable_pages": [2],
+            "pdf_rule_collision_pages": [2],
+            "page_mapping": [
+                {"output_page": 1, "source_page": 19},
+                {"output_page": 2, "source_page": 20},
+            ],
+        }
+    )
+    assert review.level == "review"
+    assert [(r.code, r.source_pages, r.output_pages) for r in review.reasons] == [
+        ("possible_untranslated", [20], [2]),
+        ("alignment_unverified", [19, 20], [1, 2]),
+        ("identifier_fidelity", [20], [2]),
+        ("pdf_text_not_fully_searchable", [20], [2]),
+        ("pdf_rule_collision", [20], [2]),
+        ("upstream_fallback_used", [], []),
+    ]
+
+
+def _alignment_record(page, **overrides):
+    record = {
+        "pdf_output": "monolingual",
+        "output_page": page,
+        "source_page": page,
+        "unverified_source_block_indices": [3],
+        "unverified_output_block_indices": [],
+        "candidate_scan_truncated": False,
+        "unverified_source_characters": 15,
+        "source_page_characters": 4000,
+        "unverified_source_char_share": 0.0038,
+        "largest_unverified_source_block_words": 2,
+        "unverified_output_characters": 0,
+        "output_page_characters": 2000,
+        "unverified_output_char_share": 0.0,
+    }
+    record.update(overrides)
+    return record
+
+
+def test_alignment_review_grades_by_magnitude_not_page_presence():
+    # A heading fragment (0.4% of the page) stays a metrics diagnostic;
+    # it must not turn the task into "needs review".
+    small = quality_review_from_metrics(
+        {
+            "alignment_unverified_pages": [1],
+            "final_pdf_alignment_unverified": [_alignment_record(1)],
+        }
+    )
+    assert small.level == "checked"
+    assert small.reasons == []
+
+    # Material magnitude keeps the page and carries the magnitude into
+    # the contract; the same page recorded for both outputs counts once.
+    large_record = _alignment_record(
+        4,
+        unverified_source_block_indices=list(range(10)),
+        unverified_output_block_indices=list(range(24)),
+        unverified_source_characters=2000,
+        source_page_characters=3573,
+        unverified_source_char_share=0.5598,
+        largest_unverified_source_block_words=102,
+        unverified_output_characters=1036,
+        unverified_output_char_share=0.6163,
+    )
+    review = quality_review_from_metrics(
+        {
+            "alignment_unverified_pages": [1, 4],
+            "final_pdf_alignment_unverified": [
+                _alignment_record(1),
+                large_record,
+                {**large_record, "pdf_output": "bilingual"},
+            ],
+        }
+    )
+    assert review.level == "review"
+    (reason,) = review.reasons
+    assert reason.code == "alignment_unverified"
+    assert reason.output_pages == [4]
+    assert reason.unverified_block_count == 34
+    assert reason.unverified_source_char_share == 0.5598
+
+
+def test_alignment_review_fails_closed_on_large_block_and_unknown_magnitude():
+    # One body-paragraph block flags its page however dense the page is.
+    paragraph = quality_review_from_metrics(
+        {
+            "alignment_unverified_pages": [5],
+            "final_pdf_alignment_unverified": [
+                _alignment_record(
+                    5,
+                    unverified_source_characters=366,
+                    source_page_characters=20000,
+                    unverified_source_char_share=0.0183,
+                    largest_unverified_source_block_words=52,
+                )
+            ],
+        }
+    )
+    assert paragraph.reasons[0].output_pages == [5]
+
+    # A large unmapped output side flags even with no source blocks.
+    output_side = quality_review_from_metrics(
+        {
+            "alignment_unverified_pages": [12],
+            "final_pdf_alignment_unverified": [
+                _alignment_record(
+                    12,
+                    unverified_source_block_indices=[],
+                    unverified_output_block_indices=[4, 5],
+                    unverified_source_characters=0,
+                    unverified_source_char_share=0.0,
+                    largest_unverified_source_block_words=0,
+                    unverified_output_characters=900,
+                    unverified_output_char_share=0.45,
+                )
+            ],
+        }
+    )
+    assert output_side.reasons[0].output_pages == [12]
+    assert output_side.reasons[0].unverified_block_count == 2
+
+    # Truncated candidate scan and pre-magnitude metrics keep flagging,
+    # with magnitude reported as unknown rather than small.
+    for records in (
+        [_alignment_record(2, candidate_scan_truncated=True)],
+        [{"output_page": 2, "unverified_source_block_indices": [1]}],
+        [],
+    ):
+        review = quality_review_from_metrics(
+            {"alignment_unverified_pages": [2], "final_pdf_alignment_unverified": records}
+        )
+        assert review.level == "review"
+        assert review.reasons[0].output_pages == [2]
+    legacy = quality_review_from_metrics({"alignment_unverified_pages": [2]})
+    assert legacy.reasons[0].unverified_block_count is None
+    assert legacy.reasons[0].unverified_source_char_share is None
+
+
+def test_quality_review_checked_and_retained_only():
+    assert quality_review_from_metrics({}).level == "checked"
+    retained = quality_review_from_metrics({"quality_flags": ["no_translatable_content"]})
+    assert retained.level == "retained_only"
+    assert [r.code for r in retained.reasons] == ["no_translatable_content"]
+
+
+def test_quality_review_names_low_adherence_terminology():
+    # Adherence was measured into metrics and then ignored; a term
+    # rendered a different way in most of its rows now asks for a
+    # look, naming the term and its counts. It is a review prompt
+    # only -- the task still succeeded and no page is blamed, since
+    # the row corpus carries no page attribution.
+    review = quality_review_from_metrics(
+        {
+            "glossary_adherence": {
+                "han_row_adherence": 0.7947,
+                "low_adherence_term_count": 2,
+                "low_adherence_terms": [
+                    {
+                        "src": "tractable",
+                        "tgt": "可解",
+                        "source_rows": 3,
+                        "rendered_rows": 0,
+                    },
+                    {
+                        "src": "denoising",
+                        "tgt": "去噪",
+                        "source_rows": 5,
+                        "rendered_rows": 2,
+                    },
+                ],
+            }
+        }
+    )
+    assert review.level == "review"
+    (reason,) = review.reasons
+    assert reason.code == "terminology_inconsistent"
+    assert reason.terminology_term_count == 2
+    assert [(t.src, t.tgt, t.source_rows, t.rendered_rows) for t in reason.terminology_terms] == [
+        ("tractable", "可解", 3, 0),
+        ("denoising", "去噪", 5, 2),
+    ]
+    assert reason.source_pages == [] and reason.output_pages == []
+    # Aggregate adherence alone, metrics recorded before low-adherence
+    # terms existed, and an empty list never flag a paper.
+    for metrics in (
+        {"glossary_adherence": {"han_row_adherence": 0.5}},
+        {"glossary_adherence": {"low_adherence_term_count": 0, "low_adherence_terms": []}},
+        {"glossary_adherence": None},
+    ):
+        assert quality_review_from_metrics(metrics).level == "checked"

@@ -1,8 +1,12 @@
-import asyncio
+"""A local, manifest-pinned projection. No source URL is accepted from a browser."""
+
+from __future__ import annotations
+
 import hashlib
 import json
+import re
+import zlib
 from collections import OrderedDict
-from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import urljoin
 
@@ -10,294 +14,221 @@ import httpx
 
 from scisvc.config import Settings
 from scisvc.errors import ServiceError
-from scisvc.security import validate_download_destination, validate_download_url
+from scisvc.models import PaperSource
+from scisvc.security import PinnedTransport, validate_download_url
 
-VENUES = {"neurips", "icml", "iclr", "cvpr", "iccv", "acl", "aaai", "kdd", "acmmm", "www", "sigir"}
-MAX_MANIFEST_BYTES = 10 * 1024 * 1024
-MAX_SHARD_BYTES = 40 * 1024 * 1024
-MAX_METADATA_CACHE_BYTES = 64 * 1024 * 1024
-MAX_SHARD_INDEX_ENTRIES = 100_000
+
+def invalid() -> ServiceError:
+    return ServiceError("CATALOG_INTEGRITY_FAILED", "Reinstall the verified locator files.", 503)
 
 
 class PaperCatalog:
-    def __init__(self, settings: Settings, transport: httpx.AsyncBaseTransport | None = None):
+    def __init__(self, settings: Settings, transport: httpx.BaseTransport | None = None):
         self.settings = settings
-        self.transport = transport
-        self._manifest: dict | None = None
-        self._records: dict[str, dict] = {}
-        self._manifest_lock = asyncio.Lock()
-        self._shard_locks: dict[tuple[str, str], asyncio.Lock] = {}
-        self._shards: OrderedDict[tuple[str, str], tuple[bytes, dict[str, tuple[int, int]]]] = (
-            OrderedDict()
-        )
-        self._shard_cache_bytes = 0
+        self._transport = transport
+        self._entries: dict[str, dict] = {}
+        self._cache: OrderedDict[str, dict] = OrderedDict()
 
     @property
-    def enabled(self) -> bool:
-        return bool(self.settings.paper_snapshot_ref and self.settings.paper_manifest_sha256)
+    def enabled(self):
+        return bool(self._entries and self.settings.paper_pdf_hosts)
 
-    def snapshot_base(self) -> str:
+    def load(self) -> None:
+        self._entries.clear()
+        self._cache.clear()
+        root = self.settings.catalog_dir
+        if not root or not self.settings.snapshot:
+            return
+        try:
+            manifest = root / "manifest.json"
+            if not manifest.is_file() or manifest.is_symlink() or manifest.stat().st_size > 2**21:
+                raise invalid()
+            raw = manifest.read_bytes()
+            if hashlib.sha256(raw).hexdigest() != self.settings.snapshot:
+                raise invalid()
+            data = json.loads(raw)
+            if type(data["contract"]) is not int or data["contract"] != 1:
+                raise invalid()
+            rows = {e["key"]: e["records"] for e in data["editions"]}
+            if (
+                not rows
+                or len(rows) != len(data["editions"])
+                or any(type(size) is not int or size <= 0 for size in rows.values())
+            ):
+                raise invalid()
+            entries = {}
+            for info in data["files"]:
+                if info["role"] != "locator":
+                    continue
+                key = info["edition"]
+                if (
+                    not re.fullmatch("[a-z]{2,16}/[0-9]{4}", key)
+                    or key in entries
+                    or info["path"] != f"lookup/{key}.json.gz"
+                    or info["records"] != rows[key]
+                    or not 0 < info["bytes"] <= 16 * 1024**2
+                    or not 0 < info["max_decoded_bytes"] <= 64 * 1024**2
+                ):
+                    raise invalid()
+                target = root / info["path"]
+                if (
+                    not target.is_file()
+                    or target.stat().st_size != info["bytes"]
+                    or target.is_symlink()
+                    or not target.resolve().is_relative_to(root.resolve())
+                ):
+                    raise invalid()
+                if hashlib.sha256(target.read_bytes()).hexdigest() != info["sha256"]:
+                    raise invalid()
+                entries[key] = info
+            if set(entries) != set(rows) or sum(rows.values()) != data["records"]:
+                raise invalid()
+            self._entries = entries
+        except (
+            KeyError,
+            ValueError,
+            IndexError,
+            OSError,
+            TypeError,
+            AttributeError,
+            RecursionError,
+        ):
+            raise invalid() from None
+
+    def _shard(self, edition: str) -> dict:
+        if edition in self._cache:
+            self._cache.move_to_end(edition)
+            return self._cache[edition]
+        if edition not in self._entries:
+            raise ServiceError("PAPER_NOT_FOUND", "Unknown paper in the selected snapshot.", 404)
+        info = self._entries[edition]
+        try:
+            file = self.settings.catalog_dir / info["path"]
+            if file.is_symlink() or not file.resolve().is_relative_to(
+                self.settings.catalog_dir.resolve()
+            ):
+                raise invalid()
+            with file.open("rb") as f:
+                raw = f.read(info["bytes"] + 1)
+            if len(raw) != info["bytes"] or hashlib.sha256(raw).hexdigest() != info["sha256"]:
+                raise invalid()
+            decoder = zlib.decompressobj(zlib.MAX_WBITS + 16)
+            block = decoder.decompress(raw, info["max_decoded_bytes"] + 1)
+            if len(block) != info["max_decoded_bytes"] or not decoder.eof or decoder.unused_data:
+                raise invalid()
+            items = json.loads(block)
+            mapping = {r["id"]: r for r in items}
+            if (
+                len(mapping) != len(items)
+                or len(items) != info["records"]
+                or any(not pid.startswith(edition.replace("/", "-") + "-") for pid in mapping)
+                or any(
+                    item.get("status") not in ("accepted", "published")
+                    or not isinstance(item.get("title"), str)
+                    or not isinstance(item.get("url"), str)
+                    or item.get("pdf_url") is not None
+                    and not isinstance(item["pdf_url"], str)
+                    for item in items
+                )
+            ):
+                raise invalid()
+        except (
+            KeyError,
+            ValueError,
+            TypeError,
+            AttributeError,
+            OSError,
+            zlib.error,
+            RecursionError,
+        ):
+            raise invalid() from None
+        self._cache[edition] = mapping
+        while len(self._cache) > 3:
+            self._cache.popitem(last=False)
+        return mapping
+
+    def resolve(self, source: PaperSource) -> dict:
+        if source.snapshot != self.settings.snapshot:
+            raise ServiceError(
+                "SNAPSHOT_MISMATCH", "Choose a matching catalog or an authorized local file.", 409
+            )
         if not self.enabled:
             raise ServiceError(
-                "PAPER_LIBRARY_DISABLED",
-                "Paper-library lookup is not configured on this service.",
-                503,
+                "PAPER_SOURCE_DISABLED", "This server has no active publication sources.", 503
             )
-        return f"https://raw.githubusercontent.com/Violet2726/ai-conference-papers/{self.settings.paper_snapshot_ref}/data/"
+        slug, year, _ = source.paper_id.split("-", 2)
+        paper = self._shard(slug + "/" + year).get(source.paper_id)
+        if not paper:
+            raise ServiceError("PAPER_NOT_FOUND", "Paper not found in this snapshot.", 404)
+        if paper["status"] not in ("published", "accepted") or not paper.get("pdf_url"):
+            raise ServiceError("PAPER_SOURCE_UNAVAILABLE", "No approved PDF is available.", 422)
+        validate_download_url(paper["pdf_url"], self.settings.paper_pdf_hosts)
+        return paper
 
-    @asynccontextmanager
-    async def _stream(self, client: httpx.AsyncClient, url: str):
+    def download(self, paper: dict, destination: Path) -> tuple[str, int]:
+        url = paper["pdf_url"]
+        hosts = self.settings.paper_pdf_hosts
+        transport = self._transport or PinnedTransport(hosts=hosts)
+        cap = self.settings.max_pdf_bytes
+        created = complete = False
         try:
-            if self.transport is None:
-                await validate_download_destination(url)
-            async with client.stream("GET", url) as response:
-                yield response
-        except httpx.TimeoutException:
-            raise ServiceError(
-                "PAPER_SOURCE_TIMEOUT", "The paper source request timed out.", 504
-            ) from None
-        except httpx.HTTPError:
-            raise ServiceError(
-                "PAPER_SOURCE_UNAVAILABLE", "The paper source could not be reached.", 502
-            ) from None
-
-    async def _get_bytes(self, client: httpx.AsyncClient, url: str, limit: int) -> bytes:
-        async with self._stream(client, url) as response:
-            if response.status_code != 200:
-                raise ServiceError(
-                    "PAPER_SOURCE_UNAVAILABLE",
-                    "The configured paper snapshot or PDF could not be retrieved.",
-                    502,
-                )
-            chunks = bytearray()
-            async for chunk in response.aiter_bytes():
-                chunks.extend(chunk)
-                if len(chunks) > limit:
-                    raise ServiceError(
-                        "PAPER_SOURCE_TOO_LARGE",
-                        "The paper source exceeds the configured download limit.",
-                        413,
-                    )
-            return bytes(chunks)
-
-    async def _load_manifest(self, client: httpx.AsyncClient) -> dict:
-        if self._manifest is not None:
-            return self._manifest
-        async with self._manifest_lock:
-            if self._manifest is not None:
-                return self._manifest
-            raw = await self._get_bytes(
-                client, urljoin(self.snapshot_base(), "manifest.json"), MAX_MANIFEST_BYTES
-            )
-            if hashlib.sha256(raw).hexdigest() != self.settings.paper_manifest_sha256:
-                raise ServiceError(
-                    "PAPER_SNAPSHOT_CHECKSUM_FAILED",
-                    "The pinned paper snapshot manifest failed its SHA-256 check.",
-                    502,
-                )
-            try:
-                manifest = json.loads(raw)
-            except json.JSONDecodeError:
-                raise ServiceError(
-                    "PAPER_SNAPSHOT_INVALID", "The pinned paper snapshot manifest is invalid.", 502
-                ) from None
-            if not isinstance(manifest, dict) or not isinstance(manifest.get("files"), list):
-                raise ServiceError(
-                    "PAPER_SNAPSHOT_INVALID",
-                    "The pinned paper snapshot manifest has an unsupported structure.",
-                    502,
-                )
-            self._manifest = manifest
-            return manifest
-
-    @staticmethod
-    def _shard_offsets(raw: bytes) -> dict[str, tuple[int, int]]:
-        offsets = {}
-        start = 0
-        for line in raw.splitlines(keepends=True):
-            end = start + len(line)
-            try:
-                record = json.loads(line)
-            except (json.JSONDecodeError, UnicodeDecodeError):
-                record = None
-            if isinstance(record, dict) and isinstance(record.get("id"), str):
-                if record["id"] in offsets:
-                    raise ServiceError(
-                        "PAPER_SNAPSHOT_INVALID",
-                        "A paper snapshot shard contains duplicate paper IDs.",
-                        502,
-                    )
-                if len(offsets) >= MAX_SHARD_INDEX_ENTRIES:
-                    raise ServiceError(
-                        "PAPER_SNAPSHOT_INVALID",
-                        "A paper snapshot shard exceeds the metadata index limit.",
-                        502,
-                    )
-                offsets[record["id"]] = (start, end)
-            start = end
-        return offsets
-
-    async def _load_shard(
-        self,
-        client: httpx.AsyncClient,
-        path: str,
-        expected_sha256: str,
-    ) -> tuple[bytes, dict[str, tuple[int, int]]]:
-        key = self.settings.paper_snapshot_ref or "", expected_sha256
-        cached = self._shards.get(key)
-        if cached is not None:
-            self._shards.move_to_end(key)
-            return cached
-
-        lock = self._shard_locks.setdefault(key, asyncio.Lock())
-        async with lock:
-            cached = self._shards.get(key)
-            if cached is not None:
-                self._shards.move_to_end(key)
-                return cached
-            raw = await self._get_bytes(
-                client, urljoin(self.snapshot_base(), path), MAX_SHARD_BYTES
-            )
-            if hashlib.sha256(raw).hexdigest() != expected_sha256:
-                raise ServiceError(
-                    "PAPER_SNAPSHOT_CHECKSUM_FAILED",
-                    "The paper snapshot shard failed its SHA-256 check.",
-                    502,
-                )
-            offsets = self._shard_offsets(raw)
-            if len(raw) <= MAX_METADATA_CACHE_BYTES:
-                while (
-                    self._shards and self._shard_cache_bytes + len(raw) > MAX_METADATA_CACHE_BYTES
-                ):
-                    _old_key, (old_raw, _old_offsets) = self._shards.popitem(last=False)
-                    self._shard_cache_bytes -= len(old_raw)
-                self._shards[key] = raw, offsets
-                self._shard_cache_bytes += len(raw)
-            return raw, offsets
-
-    async def resolve(self, paper_id: str) -> dict:
-        parts = paper_id.split("-", 2)
-        if len(parts) != 3 or parts[0] not in VENUES or not parts[1].isdigit():
-            raise ServiceError(
-                "PAPER_NOT_FOUND", "The paper ID is not in the supported main snapshot format.", 404
-            )
-        slug, year, _ = parts
-        expected_path = f"papers/{slug}/{year}.jsonl"
-        if paper_id in self._records:
-            return self._records[paper_id]
-
-        timeout = httpx.Timeout(45, connect=20)
-        async with httpx.AsyncClient(
-            timeout=timeout, follow_redirects=False, trust_env=False, transport=self.transport
-        ) as client:
-            manifest = await self._load_manifest(client)
-            entry = next(
-                (
-                    item
-                    for item in manifest["files"]
-                    if isinstance(item, dict) and item.get("path") == expected_path
-                ),
-                None,
-            )
-            if not entry or not isinstance(entry.get("sha256"), str):
-                raise ServiceError(
-                    "PAPER_NOT_FOUND", "The paper does not exist in the pinned main snapshot.", 404
-                )
-            raw, offsets = await self._load_shard(client, expected_path, entry["sha256"])
-            record_offset = offsets.get(paper_id)
-            if record_offset is not None:
-                record = json.loads(raw[slice(*record_offset)])
-                if not record.get("pdf_url"):
-                    raise ServiceError(
-                        "PDF_NOT_AVAILABLE",
-                        "No PDF is listed in the snapshot; upload a legally obtained PDF.",
-                        422,
-                    )
-                result = {
-                    "paper_id": paper_id,
-                    "snapshot_ref": self.settings.paper_snapshot_ref or "",
-                    "title": record.get("title"),
-                    "pdf_url": record["pdf_url"],
-                    "landing_page": record.get("url"),
-                    "venue": record.get("venue"),
-                    "year": record.get("year"),
-                }
-                self._records[paper_id] = result
-                return result
-        raise ServiceError(
-            "PAPER_NOT_FOUND", "The paper does not exist in the pinned main snapshot.", 404
-        )
-
-    async def download(self, paper: dict, destination: Path) -> tuple[str, int]:
-        allowed = self.settings.paper_pdf_hosts
-        url = validate_download_url(str(paper["pdf_url"]), allowed)
-        timeout = httpx.Timeout(60, connect=20)
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        size = 0
-        digest = hashlib.sha256()
-        try:
-            async with httpx.AsyncClient(
-                timeout=timeout, follow_redirects=False, trust_env=False, transport=self.transport
+            with httpx.Client(
+                transport=transport,
+                timeout=httpx.Timeout(20, connect=5),
+                follow_redirects=False,
+                trust_env=False,
             ) as client:
                 for _ in range(4):
-                    async with self._stream(client, url) as response:
-                        if response.status_code in {301, 302, 303, 307, 308}:
-                            location = response.headers.get("location")
-                            if not location:
-                                raise ServiceError(
-                                    "PAPER_SOURCE_UNAVAILABLE",
-                                    "The paper source returned an invalid redirect.",
-                                    502,
-                                )
-                            url = validate_download_url(urljoin(url, location), allowed)
+                    validate_download_url(url, hosts)
+                    client.cookies.clear()
+                    with client.stream(
+                        "GET", url, headers={"Accept": "application/pdf"}
+                    ) as response:
+                        if response.status_code in (
+                            301,
+                            302,
+                            303,
+                            307,
+                            308,
+                        ) and response.headers.get("location"):
+                            url = urljoin(url, response.headers["location"])
                             continue
-                        if response.status_code != 200:
+                        if (
+                            response.status_code != 200
+                            or response.headers.get("content-encoding", "identity").lower()
+                            != "identity"
+                        ):
+                            break
+                        expected = response.headers.get("content-length")
+                        if expected is not None and (
+                            not expected.isdecimal() or int(expected) > cap
+                        ):
                             raise ServiceError(
-                                "PAPER_SOURCE_UNAVAILABLE",
-                                "The paper publisher did not provide the requested PDF.",
-                                502,
+                                "PDF_TOO_LARGE", "The PDF exceeds the upload limit.", 413
                             )
-                        content_length = response.headers.get("content-length")
-                        if content_length:
-                            try:
-                                if int(content_length) > self.settings.max_pdf_bytes:
+                        size = 0
+                        sha = hashlib.sha256()
+                        with destination.open("xb") as out:
+                            created = True
+                            for chunk in response.iter_bytes(65536):
+                                if size == 0 and not chunk.startswith(b"%PDF-"):
                                     raise ServiceError(
-                                        "PDF_TOO_LARGE",
-                                        "The paper PDF exceeds the configured upload limit.",
-                                        413,
+                                        "INVALID_PDF", "Publisher did not return a PDF.", 422
                                     )
-                            except ValueError:
-                                raise ServiceError(
-                                    "PAPER_SOURCE_UNAVAILABLE",
-                                    "The paper source returned an invalid size.",
-                                    502,
-                                ) from None
-                        with destination.open("wb") as output:
-                            async for chunk in response.aiter_bytes():
                                 size += len(chunk)
-                                if size > self.settings.max_pdf_bytes:
+                                if size > cap:
                                     raise ServiceError(
-                                        "PDF_TOO_LARGE",
-                                        "The paper PDF exceeds the configured upload limit.",
-                                        413,
+                                        "PDF_TOO_LARGE", "The PDF exceeds the upload limit.", 413
                                     )
-                                output.write(chunk)
-                                digest.update(chunk)
-                        break
-                else:
-                    raise ServiceError(
-                        "PAPER_REDIRECT_LIMIT",
-                        "The paper URL exceeded the safe redirect limit.",
-                        502,
-                    )
-        except BaseException:
-            destination.unlink(missing_ok=True)
-            raise
-        with destination.open("rb") as source:
-            prefix = source.read(8)
-        if size < 8 or not prefix.startswith(b"%PDF-"):
-            destination.unlink(missing_ok=True)
-            raise ServiceError(
-                "INVALID_PDF", "The publisher response was not a valid PDF file.", 422
-            )
-        return digest.hexdigest(), size
+                                sha.update(chunk)
+                                out.write(chunk)
+                        if not size or (expected and size != int(expected)):
+                            break
+                        complete = True
+                        return sha.hexdigest(), size
+        except (ValueError, httpx.HTTPError, OSError):
+            pass
+        finally:
+            if created and not complete:
+                destination.unlink(missing_ok=True)
+        raise ServiceError("PAPER_SOURCE_UNAVAILABLE", "Could not obtain the approved PDF.", 502)

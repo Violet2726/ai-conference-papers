@@ -1,0 +1,374 @@
+"""Check numerical values, magnitude, proportions and attachments in a translation."""
+
+import re
+from collections import Counter
+
+from scisvc.errors import ServiceError
+from scisvc.protection import separate_model_name
+from scisvc.quality.rich_text import flatten_rich_text
+from scisvc.text_shape import (
+    DOTTED_LEADERS_PATTERN,
+    IDENTIFIER_WITH_DIGIT_PATTERN,
+    NUMBER_PATTERN,
+    URL_PATTERN,
+)
+
+_MONTH_NUMBERS = {
+    "january": 1,
+    "jan": 1,
+    "february": 2,
+    "feb": 2,
+    "march": 3,
+    "mar": 3,
+    "april": 4,
+    "apr": 4,
+    "may": 5,
+    "june": 6,
+    "jun": 6,
+    "july": 7,
+    "jul": 7,
+    "august": 8,
+    "aug": 8,
+    "september": 9,
+    "sep": 9,
+    "sept": 9,
+    "october": 10,
+    "oct": 10,
+    "november": 11,
+    "nov": 11,
+    "december": 12,
+    "dec": 12,
+}
+
+
+def numeric_tokens(text: str) -> list[str]:
+    """Numeric values in rich-tagged text, by rendered value."""
+    return NUMBER_PATTERN.findall(DOTTED_LEADERS_PATTERN.sub(" ", flatten_rich_text(text)))
+
+
+_PART_WHOLE = re.compile(r"(?<!\d)(\d[\d,]*)\s+out of\s+(?:the\s+)?(\d[\d,]*)(?!\d)")
+
+
+# A value and the attachment glued to it are one claim: "8k celebrity
+# images" rendered with the k moved onto another number ("100 k 名人
+# 图像上的准确率为 8") keeps every numeric token, so value fidelity
+# passes while the quantities swap roles. The decidable attachments
+# are magnitude and multiplier, each with the faithful Chinese shapes
+# counted as the same class: k/K/thousand/千， M/million/百万，
+# B/billion/十亿， trillion/万亿， and x/X/×/倍/fold. Chinese
+# magnitudes with no English letter form （万/千万/亿） are their own
+# classes, so "12.8 billion" rendered "12.8 亿" -- a hundredfold
+# error value fidelity cannot see -- is a binding mismatch, not a
+# localization. Attachments Chinese routinely drops or reshapes
+# (ordinal -th, a trailing +, units) are not judged: replaying the
+# acceptance corpus, they cannot be decided without false alarms.
+_MAGNITUDE_LETTERS = {"k": "kilo", "K": "kilo", "M": "mega", "B": "giga"}
+
+
+_MAGNITUDE_WORDS = {
+    "thousand": "kilo",
+    "million": "mega",
+    "billion": "giga",
+    "trillion": "tera",
+}
+
+
+_HAN_MAGNITUDES = {
+    "千": "kilo",
+    "百万": "mega",
+    "十亿": "giga",
+    "万亿": "tera",
+    "万": "10k",
+    "千万": "10m",
+    "亿": "100m",
+}
+
+
+_GLUED_MAGNITUDE = re.compile(r"([kKMB])(?![A-Za-z])")
+
+
+_SPACED_MAGNITUDE = re.compile(r"\s([kKMB])(?![A-Za-z0-9=+\-*/^_])")
+
+
+# Extraction glues the word to its noun ("100 millioninstructional
+# videos"), so the magnitude word matches as a prefix.
+_MAGNITUDE_WORD = re.compile(r"\s*(thousand|million|billion|trillion)", re.IGNORECASE)
+
+
+# 千米/千克/千瓦 are units, not a magnitude on the value.
+_HAN_MAGNITUDE = re.compile(r"\s*(万亿|十亿|百万|千万|千(?![米克瓦])|万|亿)")
+
+
+_MULTIPLIER = re.compile(
+    r"(?:[xX](?![A-Za-z])|\s[xX](?![A-Za-z0-9=+\-*/^_])|\s*[×✕]|\s*倍|\s*-?fold\b)",
+    re.IGNORECASE,
+)
+
+
+# "shrunk by a factor of 6" is a multiplier with the marker before
+# the value; "decay factor of 0.9999" is a coefficient, so only the
+# "by a factor of" construction counts.
+_FACTOR_OF = re.compile(r"\bby\s+(?:a\s+)?factor\s+of\s*[~≈]?\s*$", re.IGNORECASE)
+
+
+_TIMES = re.compile(r"\s+times\b", re.IGNORECASE)
+
+
+_FREQUENCY = re.compile(r"\s*次")
+
+
+# 百分之59.2 is the same claim as 59.2%: normalize the prefix form
+# onto the suffix the numeric token already carries, both sides.
+_PERCENT_OF = re.compile(r"百分之\s*([-+−]?\d[\d,]*(?:\.\d+)?)")
+
+
+_PERMILLE_OF = re.compile(r"千分之\s*([-+−]?\d[\d,]*(?:\.\d+)?)")
+
+
+def _numeric_attachments(text: str) -> Counter:
+    """(value, attachment class) for every number in normalized text."""
+    bindings = []
+    for match in NUMBER_PATTERN.finditer(text):
+        value = match.group()
+        if value.endswith(("%", "‰")):
+            bindings.append((value, "percent"))
+            continue
+        rest = text[match.end() :]
+        attachment = None
+        letter = _GLUED_MAGNITUDE.match(rest) or _SPACED_MAGNITUDE.match(rest)
+        if letter:
+            attachment = _MAGNITUDE_LETTERS[letter.group(1)]
+        if attachment is None:
+            word = _MAGNITUDE_WORD.match(rest)
+            if word:
+                attachment = _MAGNITUDE_WORDS[word.group(1).casefold()]
+        if attachment is None:
+            han = _HAN_MAGNITUDE.match(rest)
+            if han:
+                attachment = _HAN_MAGNITUDES[han.group(1)]
+        if attachment is None and _FREQUENCY.match(rest):
+            attachment = "frequency"
+        if attachment is None:
+            if _MULTIPLIER.match(rest) or _FACTOR_OF.search(text[: match.start()]):
+                attachment = "multiplier"
+            elif _TIMES.match(rest):
+                attachment = "times"
+        bindings.append((value, attachment))
+    return Counter(bindings)
+
+
+def _validate_numeric_attachments(
+    source_text: str, translated_text: str, excused_month_numbers: list[str]
+) -> None:
+    missing = _numeric_attachments(source_text)
+    unexpected = _numeric_attachments(translated_text)
+    # A month name localized as a number was already excused from
+    # the value comparison; its bare binding is the same excuse.
+    for number in excused_month_numbers:
+        if unexpected[(number, None)]:
+            unexpected[(number, None)] -= 1
+    missing, unexpected = missing - unexpected, unexpected - missing
+    # "100 times" is ambiguous between multiplier and frequency:
+    # either faithful Chinese shape （倍 or 次） discharges it.
+    for (value, attachment), count in list(missing.items()):
+        if attachment != "times":
+            continue
+        for rendered in ("multiplier", "frequency"):
+            discharged = min(count, unexpected[(value, rendered)])
+            missing[(value, attachment)] -= discharged
+            unexpected[(value, rendered)] -= discharged
+            count -= discharged
+    # 次 is also the measure word Chinese adds to a bare count
+    # ("1,000 iterations" -> "1,000 次迭代"), so a rendered frequency
+    # discharges a bare source value and never triggers alone.
+    for (value, attachment), count in list(unexpected.items()):
+        if attachment != "frequency":
+            continue
+        discharged = min(count, missing[(value, None)])
+        unexpected[(value, attachment)] -= discharged
+        missing[(value, None)] -= discharged
+    missing = Counter({key: count for key, count in missing.items() if count > 0})
+    unexpected = Counter(
+        {key: count for key, count in unexpected.items() if count > 0 and key[1] != "frequency"}
+    )
+    if missing or unexpected:
+
+        def describe(bindings: Counter) -> dict:
+            return {
+                f"{value}:{attachment or 'bare'}": count
+                for (value, attachment), count in sorted(
+                    bindings.items(), key=lambda item: (item[0][0], item[0][1] or "")
+                )
+            }
+
+        raise ServiceError(
+            "PROTECTED_CONTENT_MISMATCH",
+            "The translation moved a magnitude or multiplier attachment "
+            "to a different numeric value.",
+            422,
+            details={
+                "missing_numeric_attachments": describe(missing),
+                "unexpected_numeric_attachments": describe(unexpected),
+            },
+        )
+
+
+def _validate_part_whole_relations(source_text: str, translated_text: str) -> None:
+    # "21 out of 27 datasets" rendered as 「21 个数据集中的 27 个」
+    # keeps every number and marker in order, so value fidelity
+    # passes while the relation inverts -- the part becomes the
+    # whole. The construction has one faithful Chinese shape, whole
+    # first (「27 个中的 21 个」) or a bare ratio, so the flipped
+    # shape is decidable without judging the rest of the sentence.
+    # Only the tight idiom counts: the part, a short measure phrase,
+    # 中的， then the whole. A correct rendering of the same pair
+    # anywhere in the row discharges the check, since a paragraph
+    # may state several part-whole relations.
+    for part, whole in _PART_WHOLE.findall(source_text):
+        if part == whole:
+            continue
+        flipped = re.search(
+            rf"(?<!\d){re.escape(part)}(?!\d)[^\d，。；：]{{0,8}}中的[^\d，。；：]{{0,4}}"
+            rf"(?<!\d){re.escape(whole)}(?!\d)",
+            translated_text,
+        )
+        correct = re.search(
+            rf"(?<!\d){re.escape(whole)}(?!\d)[^\d，。；：]{{0,8}}中的[^\d，。；：]{{0,4}}"
+            rf"(?<!\d){re.escape(part)}(?!\d)",
+            translated_text,
+        )
+        if flipped and not correct:
+            raise ServiceError(
+                "PROTECTED_CONTENT_MISMATCH",
+                "The translation inverted a part-whole numeric relation.",
+                422,
+                details={"part": part, "whole": whole},
+            )
+
+
+def _validate_preserved_numbers(source: str, translated: str) -> None:
+    source_text = separate_model_name(DOTTED_LEADERS_PATTERN.sub(" ", flatten_rich_text(source)))
+    # The same separation on both sides: a glued prose word the
+    # translation kept ("to1", "L2-regularized") is residue for the
+    # residual check to name, not a changed identifier here, and a
+    # faithful rendering ("接近 1", "L2 正则化") must compare equal.
+    translated_text = separate_model_name(
+        DOTTED_LEADERS_PATTERN.sub(" ", flatten_rich_text(translated))
+    )
+    source_text = _PERMILLE_OF.sub(r"\1‰", _PERCENT_OF.sub(r"\1%", source_text))
+    translated_text = _PERMILLE_OF.sub(r"\1‰", _PERCENT_OF.sub(r"\1%", translated_text))
+    # A footnote marker glued to the first word ("3Analogously") is
+    # layout, not a value: exclude it from both sides symmetrically.
+    # A glued quantity ("3tasks") stays a value that must be preserved.
+    # A multiplier at line start ("4X efficiency gain") is a value,
+    # not a footnote marker: the glued word must be a real word.
+    leading_footnote = re.match(r"^(\s*)(\d{1,3})(?=[A-Z][a-z])", source_text)
+    if leading_footnote:
+        marker = leading_footnote.group(2)
+        start, end = leading_footnote.span(2)
+        source_text = source_text[:start] + source_text[end:]
+        translated_marker = re.match(
+            rf"^(\s*)({re.escape(marker)})(?=\s+|[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff])",
+            translated_text,
+        )
+        if translated_marker:
+            start, end = translated_marker.span(2)
+            translated_text = translated_text[:start] + translated_text[end:]
+
+    for identifier in set(IDENTIFIER_WITH_DIGIT_PATTERN.findall(source_text)):
+        identifier = identifier.rstrip(".")
+        digit_suffix = re.search(r"\d+$", identifier)
+        if digit_suffix is None or digit_suffix.start() == 0:
+            continue
+        prefix = identifier[: digit_suffix.start()]
+        suffix = identifier[digit_suffix.start() :]
+        spaced_suffix = re.compile(
+            rf"(?<![A-Za-z0-9_]){re.escape(prefix)}\s+{re.escape(suffix)}"
+            rf"(?![A-Za-z0-9_])"
+        )
+        # Only as many spaced renderings may be re-glued as the source
+        # itself glues. A paragraph can carry both forms ("Kinetics
+        # 700 ... Kinetics700"): the spaced occurrence is a value the
+        # source counts, and re-gluing it too made even an identical
+        # rendering report the value missing.
+        glued_in_source = source_text.count(identifier)
+        glued_in_translated = translated_text.count(identifier)
+        reglue = glued_in_source - glued_in_translated
+        if reglue > 0:
+            translated_text = spaced_suffix.sub(identifier, translated_text, count=reglue)
+
+    source_numbers = Counter(NUMBER_PATTERN.findall(source_text))
+    translated_numbers = Counter(NUMBER_PATTERN.findall(translated_text))
+    # A month name localized as a number ("Dec 10th" -> "12月10日") is
+    # faithful translation, not an invented value. Only the explicit
+    # "<number>月" form is excused, and only beyond the source count.
+    excused_month_numbers: list[str] = []
+    for month, number in _MONTH_NUMBERS.items():
+        if (
+            re.search(rf"\b{month}\b", source_text, re.IGNORECASE)
+            and translated_numbers[str(number)] > source_numbers[str(number)]
+            and re.search(rf"(?<!\d){number}\s*月", translated_text)
+        ):
+            translated_numbers[str(number)] -= 1
+            excused_month_numbers.append(str(number))
+            if not translated_numbers[str(number)]:
+                del translated_numbers[str(number)]
+    if source_numbers != translated_numbers:
+        error = ServiceError(
+            "PROTECTED_CONTENT_MISMATCH",
+            "The translation changed or added a numeric value.",
+            422,
+        )
+        error.details = {
+            "missing_numeric_tokens": dict(sorted((source_numbers - translated_numbers).items())),
+            "unexpected_numeric_tokens": dict(
+                sorted((translated_numbers - source_numbers).items())
+            ),
+        }
+        raise error
+
+    # A final period after a numbered section such as J.4. is sentence
+    # punctuation, not part of the identifier itself. PDF line breaks
+    # also split identifiers ("Kinet- ics700" in the source, faithfully
+    # rendered "Kinet-ics700"), so hyphenation is typography, not
+    # identity: join hyphen-space splits and compare hyphen-free.
+    def identifiers(text: str) -> Counter:
+        joined = re.sub(r"(?<=[A-Za-z])-\s+(?=[A-Za-z0-9])", "", text)
+        return Counter(
+            identifier.rstrip(".").replace("-", "")
+            for identifier in IDENTIFIER_WITH_DIGIT_PATTERN.findall(joined)
+        )
+
+    source_identifiers = identifiers(source_text)
+    translated_identifiers = identifiers(translated_text)
+    if source_identifiers != translated_identifiers:
+        error = ServiceError(
+            "PROTECTED_CONTENT_MISMATCH",
+            "The translation changed or added a numbered scientific identifier.",
+            422,
+        )
+        error.details = {
+            "missing_identifiers": dict(
+                sorted((source_identifiers - translated_identifiers).items())
+            ),
+            "unexpected_identifiers": dict(
+                sorted((translated_identifiers - source_identifiers).items())
+            ),
+        }
+        raise error
+    _validate_numeric_attachments(source_text, translated_text, excused_month_numbers)
+    _validate_part_whole_relations(source_text, translated_text)
+    source_urls = Counter(URL_PATTERN.findall(source))
+    translated_urls = Counter(URL_PATTERN.findall(translated))
+    if source_urls != translated_urls:
+        # Counts only: the URL itself is paper content and diagnostics
+        # must stay locatable without carrying it.
+        raise ServiceError(
+            "PROTECTED_CONTENT_MISMATCH",
+            "The translation changed or added a URL or DOI.",
+            422,
+            details={
+                "missing_url_count": sum((source_urls - translated_urls).values()),
+                "unexpected_url_count": sum((translated_urls - source_urls).values()),
+            },
+        )

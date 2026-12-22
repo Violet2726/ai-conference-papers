@@ -3,6 +3,10 @@ from dataclasses import dataclass
 from scisvc.models import Usage
 
 SAFE_ERRORS = {
+    "PROVIDER_ERROR": ("The provider request failed. Review usage before another attempt.", 502),
+    "EGRESS_DENIED": ("Outbound policy denied the connection.", 403),
+    "ARTIFACT_UNAVAILABLE": ("The artifact is no longer available.", 410),
+    "MODEL_CHANNEL_INVALID": ("The model channel closed without a valid response.", 502),
     "INVALID_JOB_PATH": ("The job input path was invalid.", 500),
     "SOURCE_RECOVERY_FAILED": (
         "The service could not restore the source after task admission failed.",
@@ -84,8 +88,14 @@ SAFE_ERRORS = {
         413,
     ),
     "TASK_TIMEOUT": ("The task exceeded the configured maximum runtime and was stopped.", 504),
-    "WORKER_RESTARTED": ("The service restarted before the task completed; submit it again.", 503),
-    "WORKER_SHUTDOWN": ("The service stopped before the task completed; submit it again.", 503),
+    "WORKER_RESTARTED": (
+        "The service restarted before completion. Check usage before another attempt.",
+        503,
+    ),
+    "WORKER_SHUTDOWN": (
+        "The service stopped before completion. Check usage before another attempt.",
+        503,
+    ),
     "TRANSLATION_FAILED": ("The document could not be translated. The output was discarded.", 502),
     "TASK_CANCELLED": ("The task was cancelled by its owner.", 200),
     "ENGINE_WORKER_FAILED": (
@@ -108,38 +118,14 @@ class ServiceError(Exception):
 
 
 def classify_provider_error(exc: Exception) -> ServiceError:
-    import openai
+    import httpx
 
     if isinstance(exc, ServiceError):
         return exc
-    current: BaseException | None = exc
-    while current is not None:
-        if isinstance(current, openai.AuthenticationError):
-            return ServiceError(
-                "PROVIDER_AUTHENTICATION_FAILED", "The provider rejected the API key.", 422
-            )
-        if isinstance(current, openai.RateLimitError):
-            return ServiceError(
-                "PROVIDER_RATE_LIMITED", "The provider rate limited this request.", 429
-            )
-        if isinstance(current, openai.APITimeoutError):
-            return ServiceError(
-                "PROVIDER_TIMEOUT", "The provider did not respond before the timeout.", 504
-            )
-        if isinstance(current, openai.APIConnectionError):
-            return ServiceError("PROVIDER_UNREACHABLE", "The provider could not be reached.", 502)
-        if isinstance(current, openai.BadRequestError):
-            return ServiceError(
-                "PROVIDER_REQUEST_REJECTED", "The provider rejected the request or model.", 422
-            )
-        if isinstance(current, openai.APIStatusError):
-            return ServiceError(
-                "PROVIDER_ERROR",
-                "The provider returned an error response.",
-                502,
-                details={"provider_status_code": int(current.status_code)},
-            )
-        current = current.__cause__ or current.__context__
+    if isinstance(exc, httpx.TimeoutException):
+        return ServiceError("PROVIDER_TIMEOUT", "The provider timed out.", 504)
+    if isinstance(exc, httpx.HTTPError):
+        return ServiceError("PROVIDER_UNREACHABLE", "The provider response was interrupted.", 502)
     return ServiceError("PROVIDER_ERROR", "The provider request failed.", 502)
 
 

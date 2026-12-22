@@ -1,0 +1,329 @@
+import json
+import re
+
+import pytest
+
+from scisvc.classification.rows import paragraph_input
+from scisvc.classification.surface import DocumentVocabulary
+from scisvc.errors import ServiceError
+from scisvc.paragraph_validation import validate_paragraph
+from scisvc.protection import protect
+from scisvc.quality.fields import DISTRIBUTIONAL_TERM_GUIDANCE, FORMULA_PROSE_GUIDANCE
+from scisvc.translation.recovery import repair_translation, restore_model_text
+from tests.translation.support import _translator_with_completion
+
+
+def test_glued_identifier_validates_against_restored_source(monkeypatch):
+    # CLIP gen-0423 BiT paragraph: extraction glued "theImageNet-1k";
+    # protection saw the vocabulary-restored "the ImageNet-1k" and
+    # markerised only the identifier, but validation read the raw
+    # row and extracted "theImageNet1k" -- every candidate, repair
+    # included, failed deterministically and the paragraph fell
+    # back to untranslated English. Validation must read the same
+    # serialization protection and the model saw.
+    source = (
+        "The model was trained on theImageNet-1k and ImageNet-21k "
+        "datasets for the benchmark evaluation."
+    )
+    requests = []
+
+    def completion(messages, *, json_mode=False):
+        requests.append(messages)
+        markers = list(dict.fromkeys(re.findall(r"\[\[V[1-9][0-9]*\]\]", messages[-1]["content"])))
+        assert len(markers) == 2
+        return (
+            f"该模型在 {markers[0]} 和 {markers[1]} 数据集上训练，"
+            "用于基准评估，并取得了稳定可靠的结果。"
+        )
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    translator.terminology._terms = []
+    translator.document_vocabulary = DocumentVocabulary.from_document_text(
+        "trained on the ImageNet-1k and ImageNet-21k datasets for "
+        "the benchmark evaluation of the model"
+    )
+    try:
+        translated = translator.do_translate(source)
+    finally:
+        translator.gateway.close()
+
+    assert len(requests) == 1
+    assert "ImageNet-1k" in translated
+    assert "theImageNet" not in translated
+
+    # The alignment is not a waiver: a translation that truly
+    # changes the identifier still fails against the restored form.
+    with pytest.raises(ServiceError) as raised:
+        validate_paragraph(
+            "The model was trained on the ImageNet-1k dataset for evaluation.",
+            "该模型在 ImageNet-2k 数据集上训练，用于评估并取得了稳定结果。",
+            layout_label="plain text",
+            required=True,
+        )
+    assert raised.value.code == "PROTECTED_CONTENT_MISMATCH"
+
+
+def test_batched_pseudocode_comment_is_sent_without_code_expression(monkeypatch):
+    source = "max_confidence ← confidence // Keep track"
+    prompt = "Role block.\n\n## Structure Rules\nKeep IDs.\n## Here is the input:\n\n" + json.dumps(
+        [{"id": 0, "input": source, "layout_label": "fallback_line"}], ensure_ascii=False
+    )
+    requests = []
+
+    def completion(messages, *, json_mode=False):
+        request = messages[-1]["content"]
+        requests.append(request)
+        input_rows = json.loads(request.split("## Here is the input:\n\n", 1)[1])
+        assert input_rows == [{"id": 0, "input": "Keep track", "layout_label": "fallback_line"}]
+        return json.dumps([{"id": 0, "output": "持续跟踪"}], ensure_ascii=False)
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    translator.terminology._terms = []
+    try:
+        response = translator.do_llm_translate(prompt, {"request_json_mode": True})
+    finally:
+        translator.gateway.close()
+
+    assert len(requests) == 1
+    assert json.loads(response) == [{"id": 0, "output": "max_confidence ← confidence // 持续跟踪"}]
+
+
+def test_batched_parenthetical_annotation_is_sent_without_expression(monkeypatch):
+    source = "m0 ←0 (Initialize moment vector)"
+    prompt = "Role block.\n\n## Structure Rules\nKeep IDs.\n## Here is the input:\n\n" + json.dumps(
+        [{"id": 0, "input": source, "layout_label": "plain text"}], ensure_ascii=False
+    )
+    requests = []
+
+    def completion(messages, *, json_mode=False):
+        request = messages[-1]["content"]
+        requests.append(request)
+        input_rows = json.loads(request.split("## Here is the input:\n\n", 1)[1])
+        assert input_rows == [
+            {"id": 0, "input": "Initialize moment vector", "layout_label": "plain text"}
+        ]
+        return json.dumps([{"id": 0, "output": "初始化矩向量"}], ensure_ascii=False)
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    translator.terminology._terms = []
+    try:
+        response = translator.do_llm_translate(prompt, {"request_json_mode": True})
+    finally:
+        translator.gateway.close()
+
+    assert len(requests) == 1
+    assert json.loads(response) == [{"id": 0, "output": "m0 ←0 (初始化矩向量)"}]
+
+
+def test_batched_translation_reorders_protected_values_without_repair(monkeypatch):
+    source = "We measure 95% accuracy for method A and 30% for method B."
+    prompt = "Role block.\n\n## Structure Rules\nKeep IDs.\n## Here is the input:\n\n" + json.dumps(
+        [{"id": 0, "input": source, "layout_label": "plain text"}]
+    )
+    calls = []
+
+    def completion(messages, *, json_mode=False):
+        calls.append(json_mode)
+        assert json_mode is False
+        rows = paragraph_input(messages[-1]["content"])[1]
+        markers = re.findall(r"\[\[V[1-9][0-9]*\]\]", rows[0]["input"])
+        assert len(markers) == 2
+        return json.dumps(
+            [
+                {
+                    "id": 0,
+                    "output": f"方法 B 的准确率为 {markers[1]}，方法 A 为 {markers[0]}。",
+                }
+            ],
+            ensure_ascii=False,
+        )
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    try:
+        translated = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
+    finally:
+        translator.gateway.close()
+
+    assert translated == [{"id": 0, "output": "方法 B 的准确率为 30%，方法 A 为 95%。"}]
+    assert calls == [False]
+
+
+def test_marker_contract_reaches_batch_and_repair_prompts(monkeypatch):
+    # BabelDOC's own prompts never explain the adapter's [[V1]] markers.
+    # Without the contract the model guesses and writes each value
+    # literally beside its marker, so restoration doubles every number
+    # (2015 -> 20152015) and dense paragraphs fail deterministically.
+    # Repair requests must not hand the model the literal values
+    # either; they name only the copies the candidate already wrote.
+    systems = []
+    user_contents = []
+
+    def completion(messages, *, json_mode=False):
+        systems.append(messages[0]["content"])
+        user_contents.append(messages[-1]["content"])
+        if "duplicated_literals" in messages[-1]["content"]:
+            request = json.loads(messages[-1]["content"])
+            markers = request["expected_markers"]
+            return json.dumps(
+                {"translation": f"该方法在 {markers[1]} 年达到 {markers[0]}。"},
+                ensure_ascii=False,
+            )
+        rows = paragraph_input(messages[-1]["content"])[1]
+        markers = re.findall(r"\[\[V[1-9][0-9]*\]\]", rows[0]["input"])
+        return json.dumps(
+            [{"id": 0, "output": f"该方法在 {markers[1]} 年达到 {markers[0]}。"}],
+            ensure_ascii=False,
+        )
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    try:
+        source = "The method reached 95% accuracy in 2015."
+        prompt = (
+            "Role block.\n\n## Structure Rules\nKeep IDs.\n## Here is the input:\n\n"
+            + json.dumps([{"id": 0, "input": source, "layout_label": "plain text"}])
+        )
+        translated = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
+        assert translated[0]["output"] == "该方法在 2015 年达到 95%。"
+        protected, markers = protect(source)
+        marker_list = list(markers)
+        candidate = f"该方法在 {marker_list[1]} 年（2015 年）达到 {marker_list[0]}。"
+        repaired = repair_translation(translator, protected, candidate, markers)
+        assert "[[V" in repaired
+    finally:
+        translator.gateway.close()
+
+    assert len(systems) == 2
+    for system in systems:
+        assert "protected-content markers" in system
+        assert "Never write the value a marker represents" in system
+        assert DISTRIBUTIONAL_TERM_GUIDANCE in system
+        assert FORMULA_PROSE_GUIDANCE in system
+        assert "even if extraction splits the following noun" in system
+    # The repair request names the literal copy to remove, and no
+    # request lists the values behind the markers for copying.
+    repair_request = json.loads(user_contents[1])
+    assert repair_request["duplicated_literals"] == ["2015"]
+    assert "dangling fragment" in systems[1]
+    assert all("expected_numeric_tokens" not in content for content in user_contents)
+
+
+def test_marker_repair_restores_missing_marker_without_rewriting_translation(monkeypatch):
+    source_request, markers = protect("The values are 95% and 30%.")
+    first, second = markers
+    candidate = f"数值分别为 {second}和。"
+    repaired = f"数值分别为 {second}和{first}。"
+    calls = []
+
+    def completion(messages, *, json_mode=False):
+        calls.append((messages, json_mode))
+        request = json.loads(messages[-1]["content"])
+        assert request["expected_markers"] == [first, second]
+        assert "exact order" not in messages[0]["content"]
+        return json.dumps({"output": repaired}, ensure_ascii=False)
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    try:
+        translated, candidate_after_repair = restore_model_text(
+            translator, candidate, source_request, markers
+        )
+    finally:
+        translator.gateway.close()
+
+    assert len(calls) == 1 and calls[0][1] is True
+    assert translated == "数值分别为 30%和95%。"
+    assert candidate_after_repair == repaired
+
+
+def test_marker_repair_cannot_rewrite_translated_prose(monkeypatch):
+    source_request, markers = protect("The values are 95% and 30%.")
+    first, second = markers
+    candidate = f"数值范围是 {second}。"
+
+    def completion(_messages, *, json_mode=False):
+        assert json_mode is True
+        return json.dumps({"output": f"数值范围是 {first} 到 {second}。"}, ensure_ascii=False)
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    try:
+        with pytest.raises(ServiceError) as error:
+            restore_model_text(translator, candidate, source_request, markers)
+    finally:
+        translator.gateway.close()
+
+    assert error.value.code == "MODEL_OUTPUT_INVALID"
+
+
+def test_marker_repair_accepts_original_protected_text_from_the_model(monkeypatch):
+    source_request, markers = protect("(a) IMDB improves this Bayesian method.")
+    marker = next(iter(markers))
+    candidate = "(a) IMDB 改进了这种贝叶斯方法."
+
+    def completion(_messages, *, json_mode=False):
+        assert json_mode is True
+        return json.dumps({"output": f"（a）{marker} 改进了这种贝叶斯方法。"}, ensure_ascii=False)
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    try:
+        translated, _candidate = restore_model_text(translator, candidate, source_request, markers)
+    finally:
+        translator.gateway.close()
+
+    assert translated == "（a）IMDB 改进了这种贝叶斯方法。"
+
+
+def test_single_paragraph_fallback_uses_the_same_bounded_repair(monkeypatch):
+    request_kinds = []
+
+    def completion(messages, *, json_mode=False):
+        content = messages[-1]["content"]
+        try:
+            request = json.loads(content)
+        except json.JSONDecodeError:
+            markers = re.findall(r"\[\[V[1-9][0-9]*\]\]", content)
+            assert len(markers) == 2
+            request_kinds.append("paragraph_fallback")
+            return f"数值分别为{markers[0]}和。"
+
+        if "source_request" in request:
+            request_kinds.append("marker_repair")
+            assert json_mode is True
+            return json.dumps({"output": request["candidate"]}, ensure_ascii=False)
+
+        request_kinds.append("paragraph_repair")
+        assert json_mode is True
+        markers = re.findall(r"\[\[V[1-9][0-9]*\]\]", request["protected_source"])
+        return json.dumps(
+            {"translation": f"数值分别为{markers[0]}和{markers[1]}。"},
+            ensure_ascii=False,
+        )
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    try:
+        translated = translator.do_translate("The values are 95% and 30%.")
+    finally:
+        translator.gateway.close()
+
+    assert request_kinds == ["paragraph_fallback", "marker_repair", "paragraph_repair"]
+    assert translated == "数值分别为 95% 和 30%。"
+
+
+def test_empty_paragraph_repair_retries_once_before_failing_closed(monkeypatch):
+    source = "The evidence remains uncertain and does not establish causality."
+    repair_calls = 0
+
+    def completion(_messages, *, json_mode=False):
+        nonlocal repair_calls
+        if not json_mode:
+            return ""
+        repair_calls += 1
+        translation = "证据仍不确定，且无法确立因果关系。" if repair_calls == 2 else ""
+        return json.dumps({"translation": translation}, ensure_ascii=False)
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    try:
+        translated = translator.do_translate(source)
+    finally:
+        translator.gateway.close()
+
+    assert repair_calls == 2
+    assert translated == "证据仍不确定，且无法确立因果关系。"

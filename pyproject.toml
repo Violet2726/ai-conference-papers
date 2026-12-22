@@ -1,20 +1,26 @@
 [project]
 name = "ai-conference-services"
-version = "0.1.0"
-description = "Private, BYOK research services for academic papers"
+version = "1.0.0rc1"
+description = "Personal research translation with a local model, metering and optional isolated PDF rendering."
 readme = "README.md"
-requires-python = ">=3.11,<3.15"
+requires-python = ">=3.12,<3.15"
 license = "AGPL-3.0-only"
 authors = [{ name = "AI Conference Papers contributors" }]
 dependencies = [
-  "BabelDOC==0.8.1",
   "fastapi>=0.115,<1",
   "httpx>=0.28,<1",
-  "openai>=1.59,<4",
   "pydantic>=2.10,<3",
   "pydantic-settings>=2.8,<3",
+  "uvicorn>=0.34,<1",
+]
+
+[project.optional-dependencies]
+pdf = [
+  "BabelDOC==0.8.1",
+  "pymupdf==1.28.2",
+  "opencv-python-headless>=4.10,<6",
+  "onnxruntime>=1.16,<2",
   "psutil>=6,<8",
-  "uvicorn[standard]>=0.34,<1",
 ]
 
 [project.scripts]
@@ -26,6 +32,9 @@ dev = [
   "pytest>=8,<9",
   "pytest-asyncio>=0.24,<2",
   "ruff>=0.9,<1",
+]
+fixtures = [
+    "reportlab>=4.2,<5",
 ]
 
 [build-system]
@@ -39,11 +48,11 @@ packages = ["src/scisvc"]
 asyncio_mode = "auto"
 testpaths = ["tests"]
 pythonpath = ["."]
-markers = ["real_source: downloads a public paper from the pinned main snapshot"]
+markers = ["engine: isolated PDF integration using local assets and a loopback model"]
 
 [tool.ruff]
 line-length = 100
-target-version = "py311"
+target-version = "py312"
 src = ["src"]
 
 [tool.ruff.lint]

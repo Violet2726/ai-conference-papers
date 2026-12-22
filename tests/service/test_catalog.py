@@ -1,0 +1,263 @@
+"""Local-only catalog and approved publication-source behavior."""
+
+from __future__ import annotations
+
+import concurrent.futures
+import gzip
+import hashlib
+import json
+import os
+import threading
+from pathlib import Path
+from uuid import uuid4
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+from scripts.test_support import LocalOpenAIModel, paper_pdf
+
+from scisvc.app import create_app
+from scisvc.catalog import PaperCatalog
+from scisvc.config import Settings
+from scisvc.errors import ServiceError
+from scisvc.models import PaperSource
+from tests.service.support import configure, headers, pdf, summary, wait
+
+PAPER = "iclr-2023--locator"
+HOST = "publisher.example"
+PUBLISHED = f"https://{HOST}/original.pdf"
+
+
+def write_catalog(root: Path) -> str:
+    entries = []
+    files = []
+    for year in range(2023, 2027):
+        edition = f"iclr/{year}"
+        data = [
+            dict(
+                id=f"iclr-{year}--locator",
+                title="A synthetic paper",
+                url=f"https://{HOST}/record",
+                pdf_url=PUBLISHED,
+                status="accepted",
+            ),
+            dict(
+                id=f"iclr-{year}-_missing",
+                title="No link",
+                url=f"https://{HOST}/missing",
+                pdf_url=None,
+                status="published",
+            ),
+        ]
+        rows = json.dumps(data, separators=(",", ":")).encode()
+        compressed = gzip.compress(rows, mtime=0)
+        member = f"lookup/{edition}.json.gz"
+        path = root / member
+        path.parent.mkdir(exist_ok=True, parents=True)
+        path.write_bytes(compressed)
+        entries.append(dict(key=edition, records=len(data)))
+        files.append(
+            dict(
+                edition=edition,
+                role="locator",
+                path=member,
+                bytes=len(compressed),
+                records=len(data),
+                sha256=hashlib.sha256(compressed).hexdigest(),
+                max_decoded_bytes=len(rows),
+            )
+        )
+    manifest = json.dumps(dict(contract=1, records=8, editions=entries, files=files)).encode()
+    (root / "manifest.json").write_bytes(manifest)
+    return hashlib.sha256(manifest).hexdigest()
+
+
+def source(pin, pid=PAPER):
+    return PaperSource(type="paper", paper_id=pid, snapshot=pin)
+
+
+def test_pinned_projection_rechecks_files_and_bounds_memory(tmp_path):
+    root = tmp_path / "catalog"
+    pin = write_catalog(root)
+    settings = Settings(
+        _env_file=None, catalog_dir=root, snapshot=pin, paper_pdf_host_allowlist=HOST
+    )
+    catalog = PaperCatalog(settings)
+    catalog.load()
+    assert catalog.enabled
+    for year in range(2023, 2027):
+        assert (
+            catalog.resolve(source(pin, PAPER.replace("2023", str(year))))["pdf_url"] == PUBLISHED
+        )
+        assert len(catalog._cache) <= 3
+    for item, code in [
+        (source(pin, "iclr-2026-_missing"), "PAPER_SOURCE_UNAVAILABLE"),
+        (source(pin, "iclr-2026-unknown"), "PAPER_NOT_FOUND"),
+        (source("a" * 64), "SNAPSHOT_MISMATCH"),
+    ]:
+        with pytest.raises(ServiceError) as err:
+            catalog.resolve(item)
+        assert err.value.code == code
+    shard = root / "lookup/iclr/2023.json.gz"
+    shard.write_bytes(b"X" * shard.stat().st_size)
+    for call in (lambda: catalog.resolve(source(pin)), catalog.load):
+        with pytest.raises(ServiceError) as err:
+            call()
+        assert err.value.code == "CATALOG_INTEGRITY_FAILED"
+    assert not catalog.enabled
+
+
+def test_catalog_mismatch_degrades_only_fetch_by_id(tmp_path):
+    model = LocalOpenAIModel()
+    try:
+        settings, (user, _) = configure(
+            tmp_path / "store",
+            model,
+            catalog_dir=tmp_path / "other",
+            snapshot="b" * 64,
+            paper_pdf_host_allowlist=HOST,
+        )
+        with TestClient(create_app(settings)) as client:
+            caps = client.get("/v1/capabilities").json()
+            assert caps["summary"] and caps["snapshot"] is None and not caps["paper_source"]
+            response = client.post(
+                "/v1/translations",
+                headers=headers(user),
+                json=pdf("", source=source("a" * 64).model_dump()),
+            )
+            assert response.status_code == 409 and response.json()["code"] == "SNAPSHOT_MISMATCH"
+            assert not model.requests
+            task = client.post("/v1/translations", headers=headers(user), json=summary()).json()
+            assert wait(client, user, task["id"])["status"] == "succeeded"
+    finally:
+        model.close()
+
+
+@pytest.mark.parametrize(
+    "mode", ["redirect", "different_host", "partial", "oversize", "not_pdf", "error"]
+)
+def test_operator_policy_applies_to_every_fetch_and_all_files_are_accounted_for(tmp_path, mode):
+    calls = []
+    data = b"%PDF-1.7\nTest publication bytes"
+
+    class BrokenStream(httpx.SyncByteStream):
+        def __iter__(self):
+            yield data
+            raise httpx.ReadError("interrupted")
+
+    def receive(request):
+        calls.append(str(request.url))
+        assert "authorization" not in request.headers and "cookie" not in request.headers
+        if mode == "error":
+            return httpx.Response(404)
+        if mode == "partial":
+            return httpx.Response(200, stream=BrokenStream())
+        if mode == "not_pdf":
+            return httpx.Response(200, content=b"an HTML page")
+        if mode == "oversize":
+            return httpx.Response(200, content=b"%PDF-" + b"x" * 2048)
+        if len(calls) == 1:
+            return httpx.Response(
+                302,
+                headers={
+                    "location": "/after.pdf"
+                    if mode == "redirect"
+                    else "https://other.example/paper.pdf",
+                    "set-cookie": "public_preference=none",
+                },
+            )
+        return httpx.Response(200, content=data)
+
+    settings = Settings(_env_file=None, max_pdf_bytes=1024, paper_pdf_host_allowlist=HOST)
+    reader = PaperCatalog(settings, httpx.MockTransport(receive))
+    path = tmp_path / "source.pdf"
+    if mode == "redirect":
+        digest, size = reader.download({"pdf_url": PUBLISHED}, path)
+        assert digest == hashlib.sha256(data).hexdigest() and size == len(data)
+        assert len(calls) == 2
+        assert path.read_bytes() == data
+    else:
+        with pytest.raises(ServiceError):
+            reader.download({"pdf_url": PUBLISHED}, path)
+        assert calls == [PUBLISHED]
+        assert not path.exists()
+
+
+def test_existing_destination_is_not_part_of_an_unsuccessful_transfer(tmp_path):
+    settings = Settings(_env_file=None, paper_pdf_host_allowlist=HOST)
+    reader = PaperCatalog(settings, httpx.MockTransport(lambda r: httpx.Response(404)))
+    path = tmp_path / "source.pdf"
+    path.write_bytes(b"separate file")
+    with pytest.raises(ServiceError):
+        reader.download({"pdf_url": PUBLISHED}, path)
+    assert path.read_bytes() == b"separate file"
+
+
+@pytest.mark.engine
+def test_approved_paper_by_id_does_not_block_text_and_replay_never_refetches(tmp_path):
+    assets = os.environ.get("SCISVC_TEST_ASSETS")
+    if not assets:
+        pytest.skip("Set SCISVC_TEST_ASSETS for the engine integration test")
+    root = tmp_path / "catalog"
+    pin = write_catalog(root)
+    calls = []
+    entered, release = threading.Event(), threading.Event()
+    data = paper_pdf()
+
+    def receive(request):
+        calls.append(str(request.url))
+        entered.set()
+        assert release.wait(8)
+        return httpx.Response(200, content=data)
+
+    model = LocalOpenAIModel()
+    try:
+        settings, (user, _) = configure(
+            tmp_path / "store",
+            model,
+            pdf_enabled=True,
+            assets_dir=Path(assets),
+            bwrap_path=os.environ.get("SCISVC_TEST_BWRAP"),
+            catalog_dir=root,
+            snapshot=pin,
+            paper_pdf_host_allowlist=HOST,
+        )
+        app = create_app(settings, paper_transport=httpx.MockTransport(receive))
+        with TestClient(app) as client:
+            assert client.get("/v1/capabilities").json()["paper_source"]
+            key = uuid4()
+            req = pdf("", source=source(pin).model_dump())
+            denied = client.post(
+                "/v1/translations", headers=headers(user), json=req | {"rights_confirmed": False}
+            )
+            assert denied.status_code == 422 and not calls
+            with concurrent.futures.ThreadPoolExecutor(2) as pool:
+                future = pool.submit(
+                    client.post, "/v1/translations", headers=headers(user, key), json=req
+                )
+                assert entered.wait(3)
+                try:
+                    response = pool.submit(
+                        client.post, "/v1/translations", headers=headers(user), json=summary()
+                    ).result(3)
+                    assert response.status_code == 202
+                    assert (
+                        wait(client, user, response.json()["id"], timeout=3)["status"]
+                        == "succeeded"
+                    )
+                finally:
+                    release.set()
+                result = future.result(10)
+                assert result.status_code == 202, result.text
+            rid = result.json()["id"]
+            task = wait(client, user, rid, timeout=120)
+            assert task["status"] == "succeeded", task
+            assert task["source_sha256"] == hashlib.sha256(data).hexdigest()
+            assert task["source"]["paper_id"] == PAPER and task["source"]["snapshot"] == pin
+            retry = client.post("/v1/translations", headers=headers(user, key), json=req)
+            assert retry.json()["id"] == rid
+            assert calls == [PUBLISHED]
+            assert not list(settings.intake_root.iterdir())
+    finally:
+        release.set()
+        model.close()

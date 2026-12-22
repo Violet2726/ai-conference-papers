@@ -1,0 +1,149 @@
+import json
+import re
+
+from scisvc.classification.rows import paragraph_input
+from scisvc.protection import protect, restore
+from scisvc.translation.translator import BoundedOpenAITranslator
+from tests.translation.support import _translator_with_completion
+
+
+def test_engine_protects_signed_decimals_across_rich_style_runs():
+    source = (
+        "N(<style id='0'>0</style><style id='1'>.</style><style id='2'>5</style>, "
+        "<style id='3'>0</style><style id='4'>.05</style><style id='5'>2</style>) and "
+        "N(<style id='6'>−0</style><style id='7'>.5</style>, "
+        "<style id='8'>0</style><style id='9'>.052</style>) with {v10}"
+    )
+    translator = object.__new__(BoundedOpenAITranslator)
+    protected, markers = translator._protect_engine_input(source)
+    visible_values = [re.sub(r"</?style\b[^>]*>", "", value) for value in markers.values()]
+
+    # Each distribution's parameter pair is one notation unit, so the
+    # comma between the values never reaches the model as prose.
+    assert visible_values == ["0.5, 0.052", "−0.5, 0.052", "{v10}"]
+    assert restore(protected, markers) == source
+
+
+def test_notation_fragmented_across_placeholders_is_one_marker():
+    # ResNet gen-1655: "mAP@[.5, .95]" reaches the callback as
+    # "mAP@{v1}.5, .{v2}"; the exposed ", ." read as a clause comma
+    # and the model restructured the sentence through the interval.
+    source = (
+        "ResNet-101 has a 6% increase of mAP@{v1}.5, .{v2}over VGG-16, "
+        "which is a 28% relative improvement. The metric (mAP @ IoU "
+        "{v3}.5:.05:.95) uses 256x256 images, 60×10{v4} iterations, "
+        "10^4 steps, and citations [14], [15]. It improved in 2015. "
+        "BERT reached 95% in 2018."
+    )
+    protected, markers = protect(source)
+
+    assert "{v1}.5, .{v2}" in markers.values()
+    assert "{v3}.5:.05:.95" in markers.values()
+    assert "256x256" in markers.values()
+    assert "60×10{v4}" in markers.values()
+    assert "10^4" in markers.values()
+    # A comma-space gap is a clause boundary unless notation context
+    # proves otherwise, so a citation list stays two markers the
+    # model may place prose between.
+    assert "[14]" in markers.values()
+    assert "[15]" in markers.values()
+    # A sentence boundary between values never merges them.
+    assert "2015" in markers.values()
+    assert "BERT" in markers.values()
+    assert ", ." not in protected
+    assert restore(protected, markers) == source
+
+
+def test_clause_comma_does_not_weld_prose_values_into_one_marker():
+    # Adam gen-1925: "(Wang & Manning, 2013), 50% dropout" merged
+    # into one marker, so no marker position existed for the prose
+    # belonging between citation and quantity and the 50% ended up
+    # modifying the citation. A comma-space gap is a clause
+    # boundary; only placeholder fragments and bracket-enclosed
+    # intervals keep it as notation glue.
+    split_cases = {
+        "As suggested in (Wang & Manning, 2013), 50% dropout noise": [
+            "(Wang & Manning, 2013)",
+            "50%",
+        ],
+        "In 2013, 50% of users": ["2013", "50%"],
+        "accuracy [12], 0.5 points": ["[12]", "0.5"],
+        "BERT, 2019, 110M parameters": ["BERT", "2019", "110M"],
+        "values 0.5, 0.6 and 0.7 here": ["0.5", "0.6", "0.7"],
+    }
+    for source, expected in split_cases.items():
+        protected, markers = protect(source)
+        assert list(markers.values()) == expected, source
+        assert restore(protected, markers) == source
+
+    _protected, markers = protect("at 25 °C, 50% humidity")
+    assert "°C, 50%" not in markers.values()
+    assert "50%" in markers.values()
+
+    merged_cases = {
+        "mAP@[.5, .95] improves": ".5, .95",
+        "interval (.5, .95) here": ".5, .95",
+        "mAP@{v1}.5, .{v2}over VGG-16": "{v1}.5, .{v2}",
+        # No space after the comma: still notation glue.
+        "values 0.5,0.6 here": "0.5,0.6",
+    }
+    for source, expected in merged_cases.items():
+        protected, markers = protect(source)
+        assert expected in markers.values(), source
+        assert restore(protected, markers) == source
+
+
+def test_protection_keeps_url_introducing_prose_outside_styled_url_marker(monkeypatch):
+    translator = _translator_with_completion(monkeypatch, lambda *_args, **_kwargs: "")
+    source = "Our project homepage is available at<style id='11'>https://example.com</style>."
+    try:
+        protected, markers = translator._protect_engine_input(source)
+    finally:
+        translator.gateway.close()
+
+    url_marker = next(marker for marker, value in markers.items() if "https://" in value)
+
+    assert protected[: protected.index(url_marker)].endswith("available at ")
+    assert markers[url_marker].startswith("<style id='11'>https://")
+
+
+def test_orphaned_short_prose_word_is_repaired_instead_of_retained(monkeypatch):
+    calls = []
+
+    def completion(messages, *, json_mode=False):
+        calls.append(messages)
+        if json_mode:
+            return json.dumps({"translation": "在。"}, ensure_ascii=False)
+        return "at"
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    try:
+        translated = translator.do_translate("at")
+    finally:
+        translator.gateway.close()
+
+    assert translated == "在。"
+    assert len(calls) == 2
+
+
+def test_formula_placeholder_keeps_definition_prose_translatable(monkeypatch):
+    source = "The predictive accuracy is {v1}."
+    prompt = "Role block.\n\n## Structure Rules\nKeep IDs.\n## Here is the input:\n\n" + json.dumps(
+        [{"id": 0, "input": source, "layout_label": "plain text"}]
+    )
+    observed = {}
+
+    def completion(messages, *, json_mode=False):
+        rows = paragraph_input(messages[-1]["content"])[1]
+        markers = re.findall(r"\[\[V[1-9][0-9]*\]\]", rows[0]["input"])
+        observed["markers"] = markers
+        return json.dumps([{"id": 0, "output": f"预测准确率为{markers[0]}。"}], ensure_ascii=False)
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    try:
+        result = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
+    finally:
+        translator.gateway.close()
+
+    assert len(observed["markers"]) == 1
+    assert result == [{"id": 0, "output": "预测准确率为{v1}。"}]

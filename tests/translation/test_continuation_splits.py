@@ -1,0 +1,309 @@
+import json
+import re
+
+import pytest
+
+from scisvc.errors import ServiceError
+from scisvc.translation.continuations import (
+    _atomic_value_spans,
+    _is_continuation_slice,
+    _split_continuation_translation,
+    _strip_foreign_style_tags,
+)
+from tests.translation.support import _batch_prompt, _translator_with_completion
+
+
+def test_continuation_slice_shape():
+    merging = [
+        ("The noise is applied to the features during", "training to prevent over-fitting."),
+        ("The bound holds for every", "function in the hypothesis class."),
+        ("We evaluate on a large", "dataset of held-out reviews."),
+        ("The estimator of Smith et al.", "show that the bound is tight."),
+        ("The accuracy reaches", "95% on the held-out set."),
+        ("The loss decreases as the rate", ", and the gradient vanishes."),
+        # A decimal cut in two by the layout: the full stop is the
+        # decimal point, and the next slice opens with the hidden
+        # fraction digit and a comma, or the digit itself.
+        (
+            "{v1}We used values of 2.8, 3.",
+            "{v1}, {v2} and {v3} for the remaining devices in the study.",
+        ),
+        (
+            "We used values of 2.8, 3.",
+            "7, and the remaining values follow the same pattern here.",
+        ),
+        # The literal Attention slice: decimal points inside the
+        # opening quantities are not sentence punctuation.
+        (
+            "{v1}We used values of 2.8, 3.",
+            "7, 6.0 and 9.5 TFLOPS for K80, K40, M40 and P100",
+        ),
+    ]
+    for previous, source in merging:
+        assert _is_continuation_slice(previous, "plain text", source), (previous, source)
+    not_merging = [
+        # Ordinary neighbours: a finished sentence, or a new one.
+        ("The model converged.", "training then stops for every run."),
+        ("The noise is applied during", "Training prevents over-fitting."),
+        ("The noise is applied during", "Results and Discussion"),
+        # The preceding slice is not translatable prose.
+        ("Google Brain", "researchers show that the bound holds."),
+        # A slice opening with a citation is not merged on shape
+        # alone; it keeps the preceding-context fallback.
+        ("As suggested in", "(Wang & Manning, 2013), dropout noise helps."),
+    ]
+    for previous, source in not_merging:
+        assert not _is_continuation_slice(previous, "plain text", source), (previous, source)
+
+
+def test_continuation_split_keeps_values_and_words_atomic():
+    translated = "正如(Wang & Manning, 2013)所建议，50%噪声可在训练期间施加于特征。"
+    spans = _atomic_value_spans(translated, {"m1": "(Wang & Manning, 2013)", "m2": "50%"})
+    # The weighted target falls inside the citation; the cut must
+    # move out of it rather than split the protected value.
+    parts = _split_continuation_translation(translated, [1, 3], spans)
+    assert "".join(parts) == translated
+    assert all(part.strip() for part in parts)
+    assert "(Wang & Manning, 2013)" in parts[0] or "(Wang & Manning, 2013)" in parts[1]
+    assert "50%" in parts[0] or "50%" in parts[1]
+
+    wordy = "在训练期间施加dropout噪声以防止过拟合。"
+    parts = _split_continuation_translation(wordy, [1, 1], [])
+    assert "".join(parts) == wordy
+    assert "dropout" in parts[0] or "dropout" in parts[1]
+
+    numeric = "比例为50%时噪声生效于训练。"
+    parts = _split_continuation_translation(numeric, [1, 2], [])
+    assert "".join(parts) == numeric
+    assert "50%" in parts[0] or "50%" in parts[1]
+
+    styled = "该界在<style id='0'>所有训练运行</style>中均成立且保持紧致。"
+    parts = _split_continuation_translation(styled, [1, 1], _atomic_value_spans(styled, {}))
+    assert "".join(parts) == styled
+    assert "<style id='0'>所有训练运行</style>" in parts[0] or (
+        "<style id='0'>所有训练运行</style>" in parts[1]
+    )
+
+
+def test_continuation_split_keeps_placeholders_with_their_slice():
+    # Adam gen-0100 Theorem 4.1: both slices carry engine
+    # placeholders under colliding paragraph-local names ({v1},
+    # {v2} in each). The proportional cut handed the second
+    # slice's {v1}/{v2}/{v3} to the first slice, where BabelDOC
+    # resolved them against the first paragraph's glyph clusters:
+    # the bound duplicated and the second slice's own bound
+    # vanished. A placeholder is an identity owned by one
+    # paragraph, not a movable value, so the cut must leave each
+    # slice holding exactly its own placeholders.
+    from collections import Counter
+
+    translated = (
+        "且生成的任意{v1}之间的距离有界，{v2}，{v1}对于任意{v2},{v3}，"
+        "并且{v4},{v5}满足{v8}{v9}。令{v10}成立。"
+    )
+    counts = [
+        Counter({"{v1}": 1, "{v2}": 1}),
+        Counter(
+            {
+                "{v1}": 1,
+                "{v2}": 1,
+                "{v3}": 1,
+                "{v4}": 1,
+                "{v5}": 1,
+                "{v8}": 1,
+                "{v9}": 1,
+                "{v10}": 1,
+            }
+        ),
+    ]
+    # Weights mirror the theorem slices: the first slice is
+    # prose-heavy, so the unconstrained target falls well inside
+    # the second slice's placeholders.
+    parts = _split_continuation_translation(translated, [57, 33], [], counts)
+    assert "".join(parts) == translated
+    for part, expected in zip(parts, counts, strict=True):
+        assert Counter(re.findall(r"\{[vf]\d+\}", part)) == expected
+
+    # When protection welded both slices' placeholders into one
+    # marker value across the seam ("{v2}, {v1}" in the theorem
+    # pair), no cut can honour ownership: the pair fails and
+    # BabelDOC's per-row fallback translates each slice on its
+    # own instead of rendering duplicated glyph clusters.
+    welded = "且任意{v1}之间的距离有界，{v2}, {v1}对于任意{v2},{v3}成立。"
+    with pytest.raises(ServiceError):
+        _split_continuation_translation(
+            welded,
+            [57, 33],
+            _atomic_value_spans(welded, {"m": "{v2}, {v1}"}),
+            [counts[0], Counter({"{v1}": 1, "{v2}": 1, "{v3}": 1})],
+        )
+
+
+def test_continuation_pair_with_placeholders_keeps_ownership(monkeypatch):
+    # The same theorem shape end to end through the batch router:
+    # one merged request, and each returned row holds exactly the
+    # placeholders its own input carried.
+    from collections import Counter
+
+    first = (
+        "and the distance between any two iterates {v1}generated by the "
+        "method over the whole run is bounded by {v2} and"
+    )
+    second = "the same bound {v1}holds for any {v2}in the set."
+    requests = []
+
+    def completion(messages, *, json_mode=False):
+        requests.append(messages)
+        markers = re.findall(r"\[\[V[1-9][0-9]*\]\]", messages[-1]["content"])
+        assert len(markers) == 4
+        return (
+            f"且该方法生成的任意{markers[0]}之间的距离有界，{markers[1]}，"
+            f"并且同一界{markers[2]}对于任意{markers[3]}均成立。"
+        )
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    translator.terminology._terms = []
+    try:
+        result = json.loads(
+            translator.do_llm_translate(
+                _batch_prompt(
+                    [
+                        {"id": 0, "input": first, "layout_label": "plain text"},
+                        {"id": 1, "input": second, "layout_label": "plain text"},
+                    ]
+                ),
+                {"request_json_mode": True},
+            )
+        )
+    finally:
+        translator.gateway.close()
+
+    assert len(requests) == 1
+    for source, row in zip([first, second], result, strict=True):
+        assert Counter(re.findall(r"\{[vf]\d+\}", row["output"])) == Counter(
+            re.findall(r"\{[vf]\d+\}", source)
+        )
+
+
+def test_footnote_slices_merge_across_decimal_seam(monkeypatch):
+    # Attention p.8 footnote arrived as three slices, the layout
+    # cutting the decimal 3.7 between the first two: a fallback
+    # line ending "values of 2.8, 3.", an abandon slice opening
+    # "7, 6.0 and 9.5 TFLOPS for ...", and a ", respectively."
+    # tail in the next batch. Per-slice classification reads the
+    # tail as layout residue and the seam shape read the decimal
+    # points as sentence punctuation, so pair merging never took
+    # them and each fragment reached the model alone. The group
+    # merges on seam shape plus the joined reading, in one
+    # request, and each slice keeps its own placeholders.
+    from collections import Counter
+
+    slices = [
+        ("{v1}We used values of 2.8, 3.", "fallback_line"),
+        ("7, 6.0 and 9.5 TFLOPS for K80, K40, M40 and P100", "abandon"),
+        (", respectively.", "fallback_line"),
+    ]
+    requests = []
+
+    def completion(messages, *, json_mode=False):
+        requests.append(messages)
+        user = messages[-1]["content"]
+        markers = re.findall(r"\[\[V[1-9][0-9]*\]\]", user)
+        # The rejoined decimal is one protected value: footnote
+        # marker, 2.8, 3.7, 6.0, 9.5, TFLOPS, and four device
+        # names. A spaced seam ("3. 7") would protect 3 and 7 as
+        # two values and hand the model a broken number.
+        assert len(markers) == 10
+        return "我们使用的数值分别为" + "、".join(markers) + "，分别如此。"
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    translator.terminology._terms = []
+    try:
+        result = json.loads(
+            translator.do_llm_translate(
+                _batch_prompt(
+                    [
+                        {"id": index, "input": source, "layout_label": label}
+                        for index, (source, label) in enumerate(slices)
+                    ]
+                ),
+                {"request_json_mode": True},
+            )
+        )
+    finally:
+        translator.gateway.close()
+
+    assert len(requests) == 1
+    user = requests[0][-1]["content"]
+    assert "We used values of" in user and "respectively" in user
+    for (source, _label), row in zip(slices, result, strict=True):
+        assert Counter(re.findall(r"\{[vf]\d+\}", row["output"])) == Counter(
+            re.findall(r"\{[vf]\d+\}", source)
+        )
+        assert row["output"].strip()
+
+
+def test_continuation_split_strips_foreign_style_tags(monkeypatch):
+    # CLIP gen-0423: the merged translation's style pairs are layout
+    # apparatus owned by the slice whose input carried that id. The
+    # proportional cut can hand a pair to the sibling slice; when
+    # that slice has no placeholders of its own, BabelDOC typesets
+    # the tag literally ("<style id='7'>2011</style>" printed on the
+    # page). A foreign pair carries no glyph run in the receiving
+    # paragraph, so the split strips the tags and keeps the inner
+    # text, which is validated translation content.
+    first = (
+        "The method was evaluated on the benchmark <style id='1'>in</style> "
+        "<style id='3'>2011</style> and the results were reported for the"
+    )
+    second = "following datasets with consistent gains across every split of the corpus."
+    requests = []
+
+    def completion(messages, *, json_mode=False):
+        requests.append(messages)
+        markers = re.findall(r"\[\[V[1-9][0-9]*\]\]", messages[-1]["content"])
+        assert len(markers) == 3
+        return (
+            "该方法在基准上进行了评估，报告的结果覆盖了语料的每一个划分，"
+            "并且在所有划分上都取得了稳定一致的收益，结论在后续数据集中同样成立，"
+            f"整体表现保持可靠{markers[0]}in{markers[1]} {markers[2]}。"
+        )
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    translator.terminology._terms = []
+    try:
+        result = json.loads(
+            translator.do_llm_translate(
+                _batch_prompt(
+                    [
+                        {"id": 0, "input": first, "layout_label": "plain text"},
+                        {"id": 1, "input": second, "layout_label": "plain text"},
+                    ]
+                ),
+                {"request_json_mode": True},
+            )
+        )
+    finally:
+        translator.gateway.close()
+
+    assert len(requests) == 1
+    parts = [row["output"] for row in result]
+    # The style pairs landed in the second slice, which owns no
+    # style ids: no tag survives there, but the inner text does.
+    assert "<style" not in parts[1]
+    assert "2011" in parts[1]
+    assert all(part.strip() for part in parts)
+    merged_plain = re.sub(r"</?style\b[^>]*>", "", "".join(parts))
+    assert "2011" in merged_plain and "该方法在基准上进行了评估" in merged_plain
+
+
+def test_strip_foreign_style_tags_keeps_own_and_inner_text():
+    part = (
+        "甲<style id='1'>乙</style>丙<style id='7'>丁<style id='3'>戊</style>己</style>庚</style>辛"
+    )
+    # Own pairs (1, 3) stay, the foreign pair (7) and the orphaned
+    # closing tag go, every inner character survives.
+    assert _strip_foreign_style_tags(part, {"1", "3"}) == (
+        "甲<style id='1'>乙</style>丙丁<style id='3'>戊</style>己庚辛"
+    )
+    assert _strip_foreign_style_tags(part, set()) == "甲乙丙丁戊己庚辛"

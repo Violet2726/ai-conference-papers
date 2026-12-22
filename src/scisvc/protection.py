@@ -1,36 +1,25 @@
-"""Protected-content markers: hide values from the model, restore them after.
-
-Formulas, citations, numbers, URLs, identifiers, quoted literal
-strings and similar values are replaced by markers before translation
-and restored verbatim afterwards, so the model translates prose
-around them without ever rewriting the values themselves. This module
-owns that mechanism -- which spans are protected, the marker contract
-every request carrying markers must state, and restoration -- and
-nothing about whether a row should be translated
-(``content_classification``) or whether a returned translation is
-acceptable (``translation_quality``).
-"""
+"""Protect and restore formulas, quantities, citations, identifiers and literals."""
 
 import re
+from collections import Counter
 
 from scisvc.errors import ServiceError
+from scisvc.literals import _literal_quoted_spans, _visible_stream
 from scisvc.text_shape import (
     CODE_PATTERN,
     DOTTED_LEADERS_PATTERN,
     EMAIL_PATTERN,
     FORMULA_PATTERN,
-    FUNCTION_WORDS,
     IDENTIFIER_WITH_DIGIT_PATTERN,
     MARKER_PATTERN,
     NUMBER_PATTERN,
-    REFERENCE_LABEL_WORDS,
-    RESIDUAL_ENGLISH_WORDS,
     RICH_TAG_PATTERN,
     URL_PATTERN,
     glued_prose_spans,
     is_uppercase_heading,
     uppercase_styled_ranges,
 )
+from scisvc.vocabulary import FUNCTION_WORDS, REFERENCE_LABEL_WORDS, RESIDUAL_ENGLISH_WORDS
 
 # Protected-content markers (see protect()) are invisible to the model
 # unless the prompt explains them: without the contract the model
@@ -39,7 +28,7 @@ from scisvc.text_shape import (
 # validation rejects a translation the user already paid for. Every
 # request that carries markers must state this contract.
 MARKER_CONTRACT = (
-    "Tokens of the form ⟪SVC...⟫ are protected-content markers: each one "
+    "Tokens of the form [[V1]] are protected-content markers: each one "
     "stands for a value (a number, citation, formula, identifier, or a "
     "quoted literal string such as a prompt template) that "
     "is restored automatically after translation. Copy every marker into "
@@ -53,29 +42,49 @@ MARKER_CONTRACT = (
     "represents: in this output the marker is its only representation."
 )
 
+
 _LATEX_REF = re.compile(
     r"\\(?:cite[a-zA-Z*]*|ref|eqref|autoref|label)\*?(?:\[[^\]]*\]){0,2}\{[^{}]*\}"
 )
+
+
 _AUTHOR = r"[A-Z][\w'’.-]+(?:\s+(?:et al\.|(?:&|and)\s+[A-Z][\w'’.-]+))*(?:\s+[A-Z][\w'’.-]+)?"
+
+
 _YEAR = r"(?:19|20)\d{2}[a-z]?"
+
+
 _AUTHOR_YEAR_ENTRY = rf"{_AUTHOR}\s*,\s*{_YEAR}"
+
+
 _AUTHOR_YEAR_CITATION = re.compile(rf"\({_AUTHOR_YEAR_ENTRY}(?:\s*;\s*{_AUTHOR_YEAR_ENTRY})*\)")
+
+
 _NARRATIVE_AUTHOR_YEAR_CITATION = re.compile(
     rf"\b{_AUTHOR}\s+\({_YEAR}(?:\s*;\s*(?:[a-z]|{_YEAR}))*\)"
 )
+
+
 _NUMERIC_CITATION = re.compile(r"\[(?:\d+)(?:\s*[,;–-]\s*\d+)*\]")
+
+
 # BabelDOC hides formula/citation runs behind {vN}/{fN} placeholders.
 # The placeholder is one protected value, never its inner "v1" alone:
 # protecting only the identifier inside the braces left the braces and
 # the notation fragments around them as visible prose punctuation.
 _ENGINE_PLACEHOLDER = re.compile(r"\{[vf]\d+\}", re.IGNORECASE)
+
+
 # Dimensions ("256x256", "3×3") are one notation unit; the number
 # pattern alone protects only the first side, leaving "x256" visible
 # for the model to drop or re-space ("256x256" beside "256 × 256").
 _DIMENSION = re.compile(
     r"(?<![A-Za-z0-9_])\d+(?:\.\d+)?(?:\s*[x×]\s*\d+(?:\.\d+)?)+(?![A-Za-z0-9_])"
 )
+
+
 _ACRONYM = re.compile(r"(?<![A-Za-z])[A-Z]{2,}(?:-[A-Z0-9]+)*(?:-)?(?![A-Za-z])")
+
 
 # A line break can split a numbered identifier at its hyphen
 # ("ViT- L/16", "Kinet- ics700", "JFT- 300M"). Protecting only the
@@ -91,6 +100,7 @@ _SPLIT_IDENTIFIER = re.compile(
     r"[A-Za-z0-9][A-Za-z0-9_./:+-]*\d[A-Za-z0-9_./:+-]*(?![A-Za-z0-9_])"
 )
 
+
 # Fractions and their named approximation guarantees (for example,
 # `1/3-MMS`) are single protected values, not separate number and acronym
 # markers. Splitting them made real abstracts more fragile to translate.
@@ -98,11 +108,14 @@ _FRACTION = re.compile(
     r"(?<![A-Za-z0-9_])[-+−]?\d+(?:\.\d+)?/\d+(?:\.\d+)?"
     r"(?:-[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*)?(?![A-Za-z0-9_])"
 )
+
+
 _UNIT = re.compile(
     r"(?<![A-Za-z_])(?:°[CF]|μs|ns|ms|s|min|h|Hz|kHz|MHz|GHz|Pa|kPa|MPa|eV|keV|MeV|GeV|"
     r"mW|kW|W|mJ|kJ|J|mm|cm|km|m|kg|mg|μg|g|mL|L|MB|GB|KB|dB)(?![A-Za-z_])",
     re.IGNORECASE,
 )
+
 
 # A labelled cross-reference styled separately from its number is prose.
 # Preserve the number without freezing the label or the next word as an ID.
@@ -118,216 +131,7 @@ def precedes_quantity(text: str) -> bool:
     return bool(_REFERENCE_LABEL.search(text)) or text.rsplit(maxsplit=1)[-1] in FUNCTION_WORDS
 
 
-# A quoted literal string -- a prompt template, an example input, a
-# command -- is a value the paper *uses*, not prose it *says*:
-# translating it rewrites the artifact under discussion (CLIP's
-# "A photo of a {label}, a type of pet." came back as Chinese with
-# the slot itself translated). Two document-structure signals mark
-# the literal reading, and either one protects the whole quoted span
-# as one value:
-#
-# * Template morphology: the quoted text carries a substitution slot,
-#   written with real braces in plain text ("{label}") or with the
-#   engine placeholders that hide the brace glyphs in rich text
-#   ("{v21}label{v24}"). The same placeholder sandwich outside quotes
-#   is ordinarily formula-adjacent prose ("{v16}and{v17}"), so the
-#   slot only counts inside quotes.
-# * Typeset distinction: every character of the quoted content sits
-#   in style runs other than the run carrying the opening quote.
-#   Authors set literal strings in a distinct face (monospace for
-#   prompts and code, italic for mentioned fragments) while scare
-#   quotes and ordinary quotations stay in the prose face, so a run
-#   boundary exactly at the quote is the typeset mention mark. The
-#   style ids name runs, not fonts, and no font metadata reaches
-#   this layer; the boundary itself is the available signal.
-#
-# Ordinary quoted prose therefore stays translatable: same-face
-# content shares the opening quote's run, and a quotation containing
-# a citation or number still has prose-face characters. A quoted
-# passage spanning several sentences is prose even in a distinct
-# face, so the typeset signal alone never protects one; a template
-# slot is literal at any sentence count. Nested quotes are judged
-# innermost-first by refusing content that itself contains a quote.
-# Spacing restoration welds a space onto both sides of an engine
-# placeholder ("{v1} label {v2}"), and flattening rich text inserts
-# spaces at run boundaries; the slot morphology must survive both, or
-# the same template is a protected value in one surface form and
-# translatable prose in another.
-_TEMPLATE_SLOT = re.compile(
-    r"\{[vf]\d+\}\s*[A-Za-z][A-Za-z0-9_-]{1,40}\s*\{[vf]\d+\}"
-    r"|\{(?![vf]\d+\})[A-Za-z_][\w ]{0,40}\}",
-    re.IGNORECASE,
-)
-_RICH_TAG_PARTS = re.compile(r"<(/?)([a-z]+)\d*(?:\s+id\s*=\s*['\"](\d+)['\"])?\s*>", re.IGNORECASE)
-_QUOTE_OPENERS = frozenset('“‘"')
-_QUOTE_CLOSERS = frozenset('”’"')
-_MAX_LITERAL_CHARS = 480
-_MAX_TYPESET_LITERAL_CHARS = 200
-
-
-def _literal_quoted_spans(
-    visible_text: str,
-    visible_offsets: list[int],
-    run_keys: list[tuple[tuple[str, str], ...]],
-    existing_markers: list[tuple[int, int]],
-) -> list[tuple[int, int]]:
-    def opener_at(index: int) -> bool:
-        char = visible_text[index]
-        if char not in _QUOTE_OPENERS:
-            return False
-        if index + 1 >= len(visible_text) or visible_text[index + 1].isspace():
-            return False
-        if char == "“":
-            return True
-        before = visible_text[index - 1] if index else " "
-        return not (before.isalnum() or before in "_'’")
-
-    def closer_at(index: int) -> bool:
-        char = visible_text[index]
-        if char not in _QUOTE_CLOSERS or visible_text[index - 1].isspace():
-            return False
-        if char == "’":
-            after = visible_text[index + 1] if index + 1 < len(visible_text) else " "
-            # An apostrophe inside a word ("don’t") never closes.
-            return not (visible_text[index - 1].isalpha() and after.isalpha())
-        return True
-
-    spans: list[tuple[int, int]] = []
-    index = 0
-    while index < len(visible_text):
-        if not opener_at(index):
-            index += 1
-            continue
-        limit = min(len(visible_text), index + 2 + _MAX_LITERAL_CHARS)
-        closing = next(
-            (candidate for candidate in range(index + 2, limit) if closer_at(candidate)),
-            None,
-        )
-        if closing is None:
-            index += 1
-            continue
-        content = visible_text[index + 1 : closing]
-        if not _is_literal_quote(content, run_keys[index], run_keys[index + 1 : closing]):
-            index += 1
-            continue
-        first = index + 1 + (len(content) - len(content.lstrip()))
-        last = closing - (len(content) - len(content.rstrip()))
-        start = visible_offsets[first]
-        end = visible_offsets[last - 1] + 1
-        if any(
-            start < marker_end and end > marker_start
-            for marker_start, marker_end in existing_markers
-        ):
-            index += 1
-            continue
-        spans.append((start, end))
-        index = closing + 1
-    return spans
-
-
-def _is_literal_quote(
-    content: str,
-    opener_run: tuple[tuple[str, str], ...],
-    content_runs: list[tuple[tuple[str, str], ...]],
-) -> bool:
-    stripped = content.strip()
-    if not stripped or "\n" in content or not any(char.isalpha() for char in stripped):
-        return False
-    # A quote inside the content means this pair is the outer of a
-    # nested pair (or a mismatched extraction); the inner pair is
-    # judged on its own when the scan reaches it. An apostrophe
-    # between letters is content, not a quote.
-    for position, char in enumerate(content):
-        if char in '“‘"”':
-            return False
-        if char == "’" and not (
-            0 < position < len(content) - 1
-            and content[position - 1].isalpha()
-            and content[position + 1].isalpha()
-        ):
-            return False
-    if _TEMPLATE_SLOT.search(content):
-        return True
-    if len(stripped) > _MAX_TYPESET_LITERAL_CHARS:
-        return False
-    if re.search(r"[.!?]\s+[A-Z]", stripped):
-        return False
-    distinct_runs = {
-        run for char, run in zip(content, content_runs, strict=True) if not char.isspace()
-    }
-    # The opening quote must itself sit in a prose run: an unstyled
-    # quote glyph before styled content is as likely a font-fallback
-    # extraction artifact around ordinary prose as a mention mark.
-    return (
-        bool(opener_run)
-        and len(distinct_runs) <= 6
-        and opener_run not in distinct_runs
-        and any(distinct_runs)
-    )
-
-
-def _visible_stream(
-    text: str,
-) -> tuple[str, list[int], list[tuple[tuple[str, str], ...]]]:
-    visible_chars = []
-    visible_offsets = []
-    # The rich-tag stack around each visible character names the
-    # typeset run it sits in; quoted-literal detection reads run
-    # boundaries at quote marks from it. Slices can start mid-run,
-    # so a closing tag with no matching opener is ignored rather
-    # than treated as structure.
-    visible_runs: list[tuple[tuple[str, str], ...]] = []
-    tag_stack: list[tuple[str, str]] = []
-
-    def append_visible(start: int, end: int) -> None:
-        run = tuple(tag_stack)
-        for offset in range(start, end):
-            visible_chars.append(text[offset])
-            visible_offsets.append(offset)
-            visible_runs.append(run)
-
-    cursor = 0
-    for tag in RICH_TAG_PATTERN.finditer(text):
-        append_visible(cursor, tag.start())
-        parts = _RICH_TAG_PARTS.fullmatch(tag.group())
-        if parts:
-            closing = parts.group(1)
-            name = parts.group(2).casefold()
-            tag_id = parts.group(3) or ""
-            if closing:
-                for position in range(len(tag_stack) - 1, -1, -1):
-                    if tag_stack[position][0] == name:
-                        del tag_stack[position:]
-                        break
-            else:
-                tag_stack.append((name, tag_id))
-        cursor = tag.end()
-    append_visible(cursor, len(text))
-    return "".join(visible_chars), visible_offsets, visible_runs
-
-
-def literal_quoted_values(text: str) -> list[str]:
-    """The quoted literal strings protect() would hide in ``text``.
-
-    Validation exempts exactly these values, in the form restoration
-    returns them, instead of re-deriving literal-ness from the
-    translated surface -- where the quote marks are the model's, the
-    style runs around them are gone, and flattening has inserted
-    spaces at every run boundary. The judgement stays here, with the
-    mechanism that hid the value from the model.
-    """
-    visible_text, visible_offsets, visible_runs = _visible_stream(text)
-    existing_markers = [match.span() for match in MARKER_PATTERN.finditer(text)]
-    return [
-        text[start:end]
-        for start, end in _literal_quoted_spans(
-            visible_text, visible_offsets, visible_runs, existing_markers
-        )
-    ]
-
-
 def _protected_spans(text: str) -> list[tuple[int, int]]:
-    existing_markers = [match.span() for match in MARKER_PATTERN.finditer(text)]
     # Single-letter units can also be prose or variables in a markerized formula.
     formula_spans = [match.span() for match in FORMULA_PATTERN.finditer(text)]
     visible_text, visible_offsets, visible_runs = _visible_stream(text)
@@ -340,10 +144,11 @@ def _protected_spans(text: str) -> list[tuple[int, int]]:
     # quoted content (style tags and engine placeholders inside it
     # merge in below), while the quote marks stay prose punctuation
     # the model may render as Chinese quotes around the marker.
-    spans = _literal_quoted_spans(visible_text, visible_offsets, visible_runs, existing_markers)
+    spans = _literal_quoted_spans(visible_text, visible_offsets, visible_runs)
     spans += [
         match.span()
         for pattern in (
+            MARKER_PATTERN,
             _ENGINE_PLACEHOLDER,
             _DIMENSION,
             FORMULA_PATTERN,
@@ -374,10 +179,6 @@ def _protected_spans(text: str) -> list[tuple[int, int]]:
                     for formula_start, formula_end in formula_spans
                 )
             )
-        )
-        if not any(
-            match.start() < marker_end and match.end() > marker_start
-            for marker_start, marker_end in existing_markers
         )
         if not (
             pattern is _ACRONYM
@@ -452,58 +253,26 @@ def _protected_spans(text: str) -> list[tuple[int, int]]:
                     continue
                 start = visible_offsets[match.start()]
                 end = visible_offsets[match.end() - 1] + 1
-                if any(
-                    start < marker_end and end > marker_start
-                    for marker_start, marker_end in existing_markers
-                ):
-                    continue
                 spans.append((start, end))
-    spans.sort()
-    merged: list[tuple[int, int]] = []
-    for index, (start, end) in enumerate(spans):
-        # Touching spans merge into one marker: a style tag directly
-        # against a URL or acronym is one layout unit, and asking the
-        # model to reproduce each back-to-back marker separately is
-        # what makes dense paragraphs drop or glue them (26 markers
-        # for one BERT paragraph, 22% of all markers in the paper
-        # were zero-gap neighbours). Nothing visible is hidden by
-        # the merge -- there is no text between the spans.
-        # Spans separated only by notation glue merge too. The engine
-        # fragments one notation unit across placeholders and plain
-        # fragments -- "mAP@[.5, .95]" reaches the callback as
-        # "mAP@{v1}.5, .{v2}", the brackets and trailing digits
-        # hidden, ".5, ." left visible -- and the model reads the
-        # exposed comma as a clause boundary and restructures the
-        # sentence through the middle of the interval. One marker
-        # for the whole unit moves it intact. Glue is punctuation
-        # and operators only, never letters, and a full stop counts
-        # only as the last glue character (the leading decimal point
-        # of a fragment whose digits sit in the next span), so a
-        # sentence boundary between two values never merges them.
-        # A comma followed by whitespace is ordinarily that clause
-        # boundary, not glue: "(Wang & Manning, 2013), 50% dropout"
-        # welded into one marker left the model no position for the
-        # prose that belongs between the citation and the quantity,
-        # and the 50% ended up modifying the citation. Such a gap
-        # merges only inside a notation unit the context proves --
-        # an engine-placeholder fragment on either side (the mAP
-        # interval above) or a bracket pair enclosing both spans
-        # ("[.5, .95]", "N(0.5, 0.052)").
-        # The right-hand unit may itself arrive as touching
-        # fragments (style tags around each digit run); its extent
-        # for the bracket judgement is the end of that touching
-        # chain, not the first fragment's end.
-        right_end = end
-        for next_start, next_end in spans[index + 1 :]:
-            if next_start > right_end:
-                break
-            right_end = max(right_end, next_end)
-        if merged and (
-            start <= merged[-1][1] or _notation_glue_merges(text, merged[-1], (start, right_end))
-        ):
-            merged[-1] = (merged[-1][0], max(end, merged[-1][1]))
+    # Keep an enclosing formula, quotation or URL intact even when its
+    # contents look like a slot. Coalesce overlaps and touching style runs
+    # before inspecting gaps, so both operands have their full extent.
+    units: list[tuple[int, int]] = []
+    for start, end in sorted(spans):
+        if units and start <= units[-1][1]:
+            units[-1] = (units[-1][0], max(end, units[-1][1]))
         else:
-            merged.append((start, end))
+            units.append((start, end))
+
+    # Join fragments of notation such as mAP@{v1}.5, .{v2}. A comma
+    # separating a citation and a new quantity still exposes the prose
+    # boundary, so the model can place the translation between them.
+    merged: list[tuple[int, int]] = []
+    for unit in units:
+        if merged and _notation_glue_merges(text, merged[-1], unit):
+            merged[-1] = (merged[-1][0], unit[1])
+        else:
+            merged.append(unit)
     return merged
 
 
@@ -587,28 +356,31 @@ def separate_residual_prose_prefixes(text: str) -> str:
     )
 
 
-def protect(text: str, marker_seed: str) -> tuple[str, dict[str, str]]:
+def protect(text: str, *, start: int = 1) -> tuple[str, dict[str, str]]:
+    """Assign a compact slot to each span, including any literal slot in the original.
+
+    A caller packing several rows passes the next free number for each row.
+    No global counter, cross-job table or opaque model-facing nonce is needed.
+    """
     text = separate_model_name(text)
     spans = _protected_spans(text)
     tokens: dict[str, str] = {}
-    parts: list[str] = []
+    parts = []
     cursor = 0
-    for index, (start, end) in enumerate(spans):
-        token = f"⟪SVC{marker_seed}-{index:04d}⟫"
-        parts.extend((text[cursor:start], token))
-        tokens[token] = text[start:end]
-        cursor = end
+    for index, (left, right) in enumerate(spans, start):
+        token = f"[[V{index}]]"
+        parts.extend((text[cursor:left], token))
+        tokens[token] = text[left:right]
+        cursor = right
     parts.append(text[cursor:])
     return "".join(parts), tokens
 
 
 def restore(text: str, tokens: dict[str, str]) -> str:
-    # Marker counts only in details: diagnostics must distinguish a
-    # dropped marker from a duplicated or invented one without ever
-    # carrying the protected values themselves.
-    counts = {token: text.count(token) for token in tokens}
-    missing = sum(1 for count in counts.values() if count == 0)
-    duplicated = sum(count - 1 for count in counts.values() if count > 1)
+    """Validate the whole marker multiset and replace exactly once, never recursively."""
+    counts = Counter(MARKER_PATTERN.findall(text))
+    missing = sum(not counts[token] for token in tokens)
+    duplicated = sum(max(0, counts[token] - 1) for token in tokens)
     if missing or duplicated:
         raise ServiceError(
             "PROTECTED_CONTENT_MISMATCH",
@@ -620,17 +392,12 @@ def restore(text: str, tokens: dict[str, str]) -> str:
                 "duplicated_marker_count": duplicated,
             },
         )
-    for token, original in tokens.items():
-        text = text.replace(token, original)
-    unexpected = MARKER_PATTERN.findall(text)
+    unexpected = sum(count for key, count in counts.items() if key not in tokens)
     if unexpected:
         raise ServiceError(
             "PROTECTED_CONTENT_MISMATCH",
             "The model returned an unexpected protected-content marker.",
             422,
-            details={
-                "expected_marker_count": len(tokens),
-                "unexpected_marker_count": len(unexpected),
-            },
+            details={"expected_marker_count": len(tokens), "unexpected_marker_count": unexpected},
         )
-    return text
+    return MARKER_PATTERN.sub(lambda m: tokens[m.group()], text)

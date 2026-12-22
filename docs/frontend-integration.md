@@ -1,150 +1,107 @@
-# Frontend integration contract
+# Calling the personal translation API
 
-The running service publishes the full schema at `GET /openapi.json` and an interactive view at `/docs`. `GET /v1/session` verifies a client token and returns its local client label. `GET /v1/translations?limit=20` lists the authenticated client's recent tasks so a browser can restore progress after a reload. `limit` must be 1–50. When capabilities advertise `translations.task_history_cursor`, older tasks page with a keyset cursor: pass the last item's `created_at` and `id` as `before_created_at` and `before_id` (both together, or neither — a half cursor is `422 INVALID_CURSOR`) and repeat until a page returns fewer than `limit` items. Ordering is `created_at` then `id`, both descending, so same-timestamp tasks page without repeats or skips and new tasks never shift older pages. When capabilities advertise `translations.reader_paper_context`, an upload source may carry `reader_paper_id`/`reader_paper_title` (the catalog paper open in the reader when the researcher uploaded the PDF themselves); the association is stored on the task record and returned in `source`, and `GET /v1/translations?paper_id=<id>` filters history to that paper's paper-source and reader-context upload tasks. Clients must not keep their own task-reference store: the service history is the authority.
+[OpenAPI](openapi.json) · [Operations](operations.md) · [Verification](verification.md)
 
-`GET /healthz` means the process is alive. Use `GET /readyz` before offering translation; it also checks the database, runner, cleanup loop, and installed PDF engine. `GET /v1/capabilities` is public and lists source modes, the pinned paper manifest SHA-256, target language, outputs, limits, and current service readiness. All other routes require `Authorization: Bearer <client-token>`.
+All paths use the configured service origin. The default is `http://127.0.0.1:8000`. Use a loopback address or HTTPS with an explicitly trusted operator. Keep search, notes, citation tools and review files available when the service is absent.
 
-The service is for a personal or trusted lab deployment. Public-hosted multi-tenant service is not supported. The static Vercel frontend can call a user's HTTPS Services endpoint or the user's own loopback `localhost:8000` / `127.0.0.1:8000` endpoint. Loopback HTTP is allowed only for those two exact hosts and the Compose port. CORS must allow the exact frontend origin; Chrome may separately require the researcher to grant Local Network Access permission. For HTTPS Services, use a browser-trusted certificate. The default `CORS_ORIGINS` includes the production Vercel origin and the development-branch preview origin (`https://ai-conference-papers-web-git-d-8dd966-violets-projects-1e3f4f5c.vercel.app`); add other exact frontend origins when needed. Never use `*`.
+## Discover a session
 
-The frontend keeps the Services client token and model API key in tab memory only. It sends the client token in the `Authorization` header and sends model configuration only in authenticated model requests. The frontend does not send these credentials to Vercel, include them in URLs, or save them to browser storage. Each configured endpoint is selected by the researcher; do not connect to an endpoint you do not trust.
+1. Request `GET /v1/capabilities` without credentials. Require `api_version="1"`, `ready=true` and the specific feature. If disabled, say which feature is unavailable. A server process can be healthy with no providers.
+2. Ask the reader to confirm the service origin before accepting a client token. Send `Authorization: Bearer <client token>` to `GET /v1/session`. Show the operator's label, model origin, actual model, limits, prices if known and retention. Never submit a provider URL in a translation request.
+3. Store credentials only in memory. Send `X-Provider-Key` only with the translation POST and only for an explicitly selected provider with `requires_key=true`. Do not send it with probes, uploads, downloads, history or cancellation. Keep credentials out of URLs, cookies, logs and public files.
+4. Use `credentials: "omit"`, `redirect: "error"`, `referrerPolicy: "no-referrer"` and `cache: "no-store"`. CORS requires an exact configured Origin. The preflight permits GET, POST, DELETE and OPTIONS with Authorization, Content-Type, Idempotency-Key, X-Provider-Key and X-Rights-Confirmed. A browser or system may restrict access to a local service independently of CORS.
 
-## Configure a model and verify it
+For paper-ID retrieval, require `paper_source=true` and compare `snapshot` with the current catalog manifest SHA-256. Disable this path when the snapshots differ. A user can still submit their own explicitly approved text or local document if the respective feature is available.
 
-```javascript
-const headers = { Authorization: `Bearer ${clientToken}` };
-const capabilities = await fetch(`${servicesUrl}/v1/capabilities`).then(r => r.json());
-if (!capabilities.service?.ready) throw new Error("Translation service is not ready");
+## Try one local title
 
-const provider = {
-  protocol: "openai-chat-completions",
-  base_url: providerBaseUrl,
-  api_key: providerKey,
-  model: modelId,
-  timeout_seconds: 180,
-  max_model_requests: 2000,
-  max_requests_per_minute: 6000,
-  max_tokens_per_minute: 3000000,
-  max_parallel_requests: 8,
-  max_prompt_tokens: 2000000,
-  max_completion_tokens: 1000000,
-  max_output_tokens_per_request: 16384,
-  supports_reasoning_effort: false
-};
+Start the service as described in the [README](../README.md). This example contacts an explicitly registered local model without a provider key. It sends one public title. Save the nonsecret receipt key before posting, scoped to the service instance and client ID. The example uses the service environment's HTTPX.
 
-const check = await fetch(`${servicesUrl}/v1/providers/check`, {
-  method: "POST",
-  headers: { ...headers, "Content-Type": "application/json" },
-  body: JSON.stringify({ provider, target_language: "zh-CN" })
-});
-```
+~~~bash
+.venv/bin/python - <<'PY'
+from getpass import getpass
+from time import sleep
+from uuid import uuid4
 
-The provider check and title/abstract endpoint make JSON-object requests. The consolidated glossary request and paragraph batches expect top-level JSON arrays; the service parses and validates those arrays without sending the incompatible `response_format: {"type":"json_object"}` option. The provider check rejects invalid JSON, empty/refused/truncated output, lost markers, source-language echo, and output that loses the test's negation, causality, or uncertainty. It confirms the tested request worked; it does not certify full-paper quality. `supports_reasoning_effort` is a caller-declared protocol capability, never inferred from the model name: set it only when the endpoint accepts the OpenAI `reasoning_effort` parameter, and the gateway then sends a task-adaptive value (`medium` for title/abstract, paragraph translation and repair, and glossary rendering review; `low` for glossary selection, split-title fragments, and marker repair; `none` for the provider check). When it is false or omitted, the parameter is not sent at all, which is the safe default for endpoints that reject unknown fields. Services advertises acceptance of the declaration as `translations.reasoning_effort_declaration` in `/v1/capabilities`; clients should send the field only when it is advertised, because a service without it rejects unknown provider fields. `max_cost_usd` is optional and requires caller-supplied input and output prices. Cost is estimated from those prices; it is not a provider invoice.
+import httpx
 
-Keep the model key in memory only. Do not persist it in browser storage or attach it to paper metadata. The service also does not save it. `usage.status` is `complete`, `partial`, or `unknown`; show unknown consumption honestly when a provider times out without returning usage.
+with httpx.Client(base_url="http://127.0.0.1:8000", trust_env=False, timeout=30) as c:
+    caps = c.get("/v1/capabilities").raise_for_status().json()
+    assert caps["summary"] and caps["api_version"] == "1"
+    c.headers["Authorization"] = "Bearer " + getpass("Client token: ")
+    session = c.get("/v1/session").raise_for_status().json()
+    provider = next(p for p in session["providers"] if p["id"] == "local")
+    assert provider["origin"] == "http://127.0.0.1:8080" and not provider["requires_key"]
+    key = str(uuid4())
+    print("Save for recovery", caps["instance_id"], session["client_id"], key, flush=True)
+    body = {
+        "kind": "summary",
+        "source": {"type": "text", "title": "A Bayesian method"},
+        "outputs": ["text"],
+        "target_language": "zh-CN",
+        "provider_id": provider["id"],
+        "model": provider["models"][0],
+        "limits": {"requests": 2, "input_tokens": 12000, "output_tokens": 4096, "seconds": 120},
+        "rights_confirmed": True,
+    }
+    response = c.post("/v1/translations", json=body, headers={"Idempotency-Key": key})
+    task = response.raise_for_status().json()
+    path = "/v1/translations/" + task["id"]
+    while task["status"] in {"queued", "running", "cancelling"}:
+        sleep(1)
+        task = c.get(path).raise_for_status().json()
+    print(task["status"], task["usage_state"], task["quality"], task["error"])
+    if "text" in task["available_outputs"]:
+        print(c.get(path + "/artifacts/text").raise_for_status().json()["title"])
+PY
+~~~
 
-## Translate title and abstract
+An empty abstract is valid. The service does not invent text for it. An optional `reader_paper_id` on a text or upload source links history to a reading context. It says nothing about the provenance of the submitted bytes.
 
-```javascript
-const textResponse = await fetch(`${servicesUrl}/v1/translations/text`, {
-  method: "POST",
-  headers: { ...headers, "Content-Type": "application/json" },
-  body: JSON.stringify({
-    provider,
-    title: paper.title,
-    abstract: paper.abstract ?? "",
-    target_language: "zh-CN",
-    rights_confirmed: true
-  })
-});
-```
+## Upload and translate a document
 
-The response contains translated `title` and `abstract`, usage, and deterministic checks. It does not claim semantic verification. The title/abstract path is a text request and does not parse a PDF.
+An upload authorizes local storage and preflight. Translation requires a separate explicit decision about pages, model, outputs and budget.
 
-## Upload or select a paper
+- Send raw PDF bytes to `POST /v1/uploads` with `Content-Type: application/pdf`, a fresh UUID in `Idempotency-Key` and `X-Rights-Confirmed: true`. Omit filenames and multipart framing. The 201 response includes an upload ID, SHA-256, bytes, page count and expiration.
+- Use a different operation key for `POST /v1/translations`. Send one UTF-8 JSON object with a bounded Content-Length. Keys must be unique. The following request is illustrative. Use the actual upload ID and registered model.
+- `pages` selects a one-based inclusive range of one or two adjacent pages. A full-document submission uses `"all"` and a new decision and key. Choose one or both output formats. A full translation does not reuse preview output.
 
-Upload a PDF as a raw body, not multipart:
-
-```javascript
-const uploadResponse = await fetch(`${servicesUrl}/v1/uploads`, {
-  method: "POST",
-  headers: {
-    ...headers,
-    "Content-Type": "application/pdf",
-    "X-Filename": file.name,
-    "X-Upload-Idempotency-Key": uploadKey
-  },
-  body: file
-});
-const upload = await uploadResponse.json();
-```
-
-Create `uploadKey` once for the selected file and reuse it if the upload request times out. The server derives the upload ID from the authenticated client and key, verifies repeated bodies against the stored SHA-256, and rejects a reused key with different PDF bytes. Keep the key in memory with the pending upload.
-
-For a paper-library source, pass both the revision and manifest digest shown in the frontend's `data-version.json`:
-
-```javascript
-const source = {
-  type: "paper",
-  paper_id: paper.id,
-  snapshot_ref: frontendDataVersion.revision,
-  manifest_sha256: frontendDataVersion.manifest_sha256
-};
-```
-
-`max_requests_per_minute`, `max_tokens_per_minute`, and `max_parallel_requests` are caller-supplied ceilings for the selected provider account. The quality-first defaults are 6,000 RPM, 3,000,000 TPM, and 8 in-flight requests; adjust them if your account has lower limits or reports rate limiting. `max_parallel_requests` accepts 1–16. Services shares a SQLite reservation gate across provider checks, title/abstract requests, and all PDF Worker processes. Reservations use a one-way account fingerprint; the raw model key is not stored. Per-task request, token, and caller-priced cost reservations remain in one `RequestBudget` ledger. `max_tokens_per_minute` reserves the estimated prompt size plus the request's `max_completion_tokens` cap and rejects an oversized request before it is sent. Task metrics report per-kind calls, reported tokens, latency, queue wait, and unreported failures under `metrics.model_request_profile`.
-
-The frontend and Services identify paper data by the exact `data/manifest.json` SHA-256. Each keeps its own immutable source revision as a retrieval address. Equal manifest digests mean the consumers use the same data content even if their revisions differ. The paper request carries both values; Services rejects a mismatched digest with `PAPER_SNAPSHOT_MISMATCH` (409) instead of silently resolving an ID against different metadata. Override `PAPER_SNAPSHOT_REF` and `PAPER_MANIFEST_SHA256` together; a partial override is rejected at startup. With neither set, the service uses its `data-version.json` pin.
-
-Submit either source through the same route:
-
-```javascript
-const taskResponse = await fetch(`${servicesUrl}/v1/translations`, {
-  method: "POST",
-  headers: { ...headers, "Content-Type": "application/json" },
-  body: JSON.stringify({
-    source, // { type: "upload", upload_id } or the paper object above
-    provider,
-    idempotency_key: crypto.randomUUID(),
-    source_language: "en",
-    target_language: "zh-CN",
-    start_page: 1,
-    end_page: 3,
-    outputs: ["bilingual", "monolingual"],
-    rights_confirmed: true
-  })
-});
-```
-
-For network retries, reuse the same `idempotency_key`. A task gets a private working copy of an uploaded PDF; the upload remains reusable until its 24-hour expiry, explicit deletion, or least-recently-used eviction of already-used uploads when the client's or the global retained-upload quota fills (an upload not yet submitted, or leased by a submission, is never evicted; `expires_at` is an upper bound, not a retention guarantee, so handle `UPLOAD_NOT_FOUND`/`UPLOAD_EXPIRED` by re-uploading the same file with a fresh upload idempotency key). A page-range preview can therefore be followed by a full task without uploading the same file again. The client must submit the provider configuration again for each task; the service never persists its API key. A paper-library selection resolves and downloads from the pinned snapshot for each task. Validated row translations are cached per client, source document, language pair, model configuration, and service code revision, so retrying a task after a worker or service failure reuses every row a previous attempt already paid for instead of re-translating the paper from zero (reuse is reported as `translation_cache_loaded`/`translation_cache_hits` in metrics). The consolidated paper glossary is likewise reused for the same page selection; a preview's subset glossary does not guide a full-paper task, whose remaining rows are translated with its own glossary. The glossary is built once per 20-page engine part and merged across parts (one bounded selection request per part plus one bounded review request that checks each chosen Han rendering against the term's own contexts in the paper and may correct or drop it before injection, at most 120 entries total, earlier entries keep their rendering), so terminology from later parts and appendices enters the table instead of only the first 20 pages guiding the whole paper; `metrics.glossary_builds` records how many part builds merged, and `metrics.glossary_review` records how many renderings the review checked, corrected, and dropped. Cache files hold paper text and expire with the artifact retention period; they are never shared between clients. Task metrics record the glossary the task actually used: `metrics.glossary_entries` is the list of `{"src", "tgt"}` entries injected during translation (at most 120, empty when no glossary was built), `metrics.glossary_terms` is its length, and `metrics.glossary_adherence` measures how often validated rows used those renderings, naming the terms rendered in a minority of their recurring rows in `low_adherence_terms` (with `low_adherence_term_count`); together they make a terminology choice auditable after the run.
-
-## Poll, download, cancel, and delete
-
-```javascript
-let task = await taskResponse.json();
-while (["queued", "running"].includes(task.status)) {
-  await new Promise(resolve => setTimeout(resolve, 1500));
-  task = await fetch(`${servicesUrl}/v1/translations/${task.id}`, { headers })
-    .then(r => r.json());
+~~~json
+{
+  "kind": "pdf",
+  "source": {"type": "upload", "upload_id": "00000000-0000-4000-8000-000000000001"},
+  "pages": {"first": 1, "last": 2},
+  "outputs": ["monolingual", "bilingual"],
+  "target_language": "zh-CN",
+  "provider_id": "local",
+  "model": "research",
+  "limits": {"requests": 50, "input_tokens": 180000, "output_tokens": 32000, "seconds": 900},
+  "rights_confirmed": true
 }
+~~~
 
-if (task.status === "succeeded") {
-  const file = await fetch(
-    `${servicesUrl}/v1/translations/${task.id}/artifacts/bilingual`, { headers }
-  );
-  const pdf = await file.blob();
-}
-```
+For an approved publisher source, replace only `source` with `{"type":"paper","paper_id":"acl-2023-short.133","snapshot":"264c062961a211b7eef092e738c3115d212bb9a518b12e053b8dc13aa06d0803"}` on the matching release. A locator cannot guarantee publisher access or grant translation rights.
 
-Task states are `queued`, `running`, `succeeded`, `failed`, `cancelled`, and `expired`. `succeeded` means the artifacts were produced and passed structural validation; it does not imply that every page passed translation coverage. `outputs` lists the requested PDF kinds; `available_outputs` lists the kinds whose files still exist and can be downloaded now. Availability is per kind: if one output file is lost, the task stays `succeeded` with the surviving kind in `available_outputs`, and downloading the missing kind returns `ARTIFACT_EXPIRED` (410) once and `ARTIFACT_NOT_READY` (409) afterwards. The task expires with `ARTIFACT_MISSING` only when no output file remains. Offer download actions from `available_outputs`, not `outputs`. `pdf_validation_status: "passed"` means the requested PDFs open, have the expected page mapping and layout, preserve the bilingual original region, contain final translated text, embed a CJK font, and expose searchable text. `metrics.translation_coverage_status` expresses content completeness only: `"passed"` means BabelDOC tracking covered every requested page, each translatable paragraph passed deterministic checks, and final PDF Han bigram coverage against the tracked translation met its threshold; `"partial"` means pages may contain untranslated text. Alignment verification is a separate signal: when geometry anchors cannot prove that source and output blocks correspond, the affected output pages are in `metrics.alignment_unverified_pages` (detail records, including unverified block counts and character shares, in `metrics.final_pdf_alignment_unverified`). Only pages whose unverified magnitude is material — at least 2.5% of the page's characters on either side, one unverified source block of at least 40 words, or at least 300 unverified characters — also set the `alignment_unverified` quality flag and appear in `quality_review`; smaller fragments (a heading whose translated box shrank, a formula fragment) stay in metrics as diagnostics and do not ask for review. This is a limit of the checker, not evidence of missing translation, and it does not downgrade coverage to `"partial"`.
+## Recover and cancel
 
-`quality_review` is present only on a `succeeded` task and is `null` otherwise — there is no quality verdict on output that does not exist. Render quality from that single object, not by combining flags and metrics in the client: `level` is `"ok"` (no automatic check flagged anything), `"review"`, or `"retained_only"` (the selection contained only content retained by policy, such as references, so a successful task may contain no Chinese). `reasons` lists every reason to look — `possible_untranslated` (retained natural-language pseudocode steps still in English; the only source of that reason), `alignment_unverified`, `identifier_fidelity` (an arXiv number, DOI, or URL present on the source page is missing or deformed on the output page; detail counts in `metrics.identifier_fidelity`), `upstream_fallback_used`, `pdf_links_not_fully_preserved`, `pdf_text_not_fully_searchable` (some pages carry Han text that PDF search cannot find; the task still succeeds when other pages prove the text layer), `pdf_rule_collision` (a retained horizontal rule such as an algorithm-box border strikes through reflowed translated text on the listed pages; every glyph is present, so only geometry sees it), `terminology_inconsistent` (glossary terms whose agreed rendering appears in a minority of their recurring translated rows; the reason carries `terminology_term_count` and the worst terms as `terminology_terms` with `src`, `tgt`, `source_rows`, and `rendered_rows`, and no pages, since the row corpus has no page attribution — a review prompt only, never a failure, because a synonym or pronominalised mention can be faithful), `no_translatable_content` — each with one-based `source_pages` (in the paper) and `output_pages` (in the PDF), already mapped by the service; name the source page first when they differ. The `alignment_unverified` reason additionally carries `unverified_block_count` (unverified source plus output blocks across the listed pages) and `unverified_source_char_share` (the largest share of one listed page's source characters they cover), so clients can word a few blocks differently from a broadly unproven page; both are `null` when the magnitude is unknown, never when it is small. No reason hides another. `quality_status` remains `not_semantically_verified` and requires human review; none of these checks establishes semantic equivalence. `metrics.model_request_profile` separates calls, reported tokens, rate wait, and latency by request kind; link metrics distinguish restored external links, page-mapped links in the bilingual source region, and unresolved links.
+| Reader action | Request | Behavior |
+|---|---|---|
+| Submit | POST /v1/translations | 202, task, Location and Retry-After. Acceptance does not imply completion. |
+| Recover after losing a response | GET /v1/operations/{key} | Look up the original intent under the same instance and client. A translation returns `task`, an upload returns `upload`. |
+| Follow progress | GET /v1/translations/{id} | Poll with backoff. A request in progress may still consume tokens after cancellation. |
+| Review history | GET /v1/translations | Optional `paper_id`, `limit` from 1 to 50 and `cursor`. Preserve the owner and filter while paging. |
+| Cancel | POST /v1/translations/{id}/cancel | Returns the current state. A completed job stays completed. |
+| Download | GET /v1/translations/{id}/artifacts/{kind} | Use a value from `available_outputs`. Check the complete body's SHA-256 against X-Content-SHA256. |
+| Remove | DELETE /v1/translations/{id} or /v1/uploads/{id} | 204. Removing one resource does not remove a separate upload or an already admitted task. |
 
-Closing the page does not cancel work. Offer a clear cancel action via `POST /v1/translations/{id}/cancel`; queued cancellation removes the queue entry, and running cancellation terminates the isolated Worker process tree. Delete task files with `DELETE /v1/translations/{id}`. Delete a retained upload source with `DELETE /v1/uploads/{id}`.
+Use one random UUID per intent. A replay with identical normalized content returns the same resource. A different request using that key conflicts. Concurrent matching translations by the same client can share an active job. A new key after completion requests a fresh translation. Resolve a missing response with the original key before any resubmission. A 404 can occur before admission completes. A closed receipt returns 410. Never silently start a fresh intent, switch model or raise a limit.
 
-Errors use `{ "error": { "code": "...", "message": "..." } }`. Common recoverable codes include `PAPER_SNAPSHOT_MISMATCH`, `PAPER_SOURCE_UNAVAILABLE`, `UPLOAD_NOT_FOUND`, `UPLOAD_EXPIRED`, `UPLOAD_IN_PROGRESS`, `UPLOAD_IN_USE`, `UPLOAD_IDEMPOTENCY_MISMATCH`, `UPLOAD_QUOTA_EXCEEDED`, `QUEUE_FULL`, `CLIENT_JOB_LIMIT`, `INPUT_STORAGE_LIMIT`, `PROVIDER_RATE_LIMITED`, `PROVIDER_TIMEOUT`, `MODEL_BUDGET_EXCEEDED`, `TRANSLATION_COVERAGE_FAILED`, `TRANSLATION_TRACKING_MISSING`, `TRANSLATION_TRACKING_INCOMPLETE`, and `TASK_TIMEOUT`. Do not render raw model responses or secrets in error UI.
+Task status moves from `queued` to `running` and then to `succeeded` or `failed`. Cancellation can pass through `cancelling` to `cancelled`. A restart marks unfinished jobs `failed` with `WORKER_RESTARTED`. Keep usage and availability separate from task outcome. A previously successful job can have an expired, missing or damaged result.
 
-## Browser and deployment boundary
+## Interpret the report
 
-Compose binds to `127.0.0.1:8000` by default. The service URL resolves in the researcher's browser, so `localhost` means the researcher's computer, not Vercel. CORS, HTTPS and certificate trust, mixed-content policy, and Local Network Access permission are separate checks. Services allows only configured CORS origins; its response cannot grant browser permission. See [Local Network Access guidance](https://developer.chrome.com/docs/modern-web-guidance/guides/security/local-network-access?hl=en).
+`usage_state` is `known`, `partial` or `unknown`. Unknown spending must be shown explicitly. An estimate uses operator-supplied prices and complete provider counters. It is not a bill. `max_cost_usd` requires both registered prices and is enforced on estimated reservations and reported usage.
 
-The Services address is resolved by the user's browser. For `localhost`, that means the user's own computer, not Vercel's server. The browser enforces secure-context, CORS, CSP, certificate-trust, and Local Network Access rules independently. The frontend's CSP permits HTTPS Services endpoints and only the exact loopback HTTP origins above; Services CORS remains an explicit origin list. Translation availability must not block paper search, metadata, or reading.
+`quality.level` is `checked`, `review` or `retained_only`. No result is semantically certified. Show `semantic_review="not_performed"` accordingly. Map one-based source and output pages through `page_mapping`. A `claim_direction` finding identifies potentially reversed negation, direction, bounds or uncertainty in a field or on a page. Other findings cover alignment, untranslated material, links, terminology, text search and rule collisions. Show every reason and keep unfamiliar reasons visible. Quality is absent if no result is available.
+
+Errors use `application/problem+json` and a matching X-Request-ID. Handle 401 by reconnecting, 403 by checking the registered model or origin, 409 by checking the key or snapshot, 410 by reviewing retention, 413 by reducing input, 422 by correcting fields, 429 by waiting, and 503 by hiding unavailable features. A failure after admission appears inside the task. Check usage before offering another operation.

@@ -1,0 +1,213 @@
+"""Reconcile overlapping prose and formula regions using source word geometry."""
+
+from __future__ import annotations
+
+from copy import copy
+
+from scisvc.classification.decision import classify_row
+from scisvc.translation.geometry import merge_source_regions, overlap_area, subtract_box
+
+
+def separate_formulas(result, source_blocks, source_words, text_label_ids) -> None:
+    # BabelDOC may return overlapping formula and prose detections.
+    # Source-word geometry bounds text to its translatable block and
+    # removes only that block from a larger formula detection. Without
+    # extracted words, classifications stay fail-closed.
+    formula_label_ids = {
+        int(class_id) for class_id, label in result.names.items() if label == "isolate_formula"
+    }
+    formula_box_replacements: dict[int, list] = {}
+    source_blocks_by_number = {int(block[5]): block for block in source_blocks if len(block) >= 6}
+    text_box_source_regions: dict[int, set[tuple[str, tuple[float, ...]]]] = {}
+    if formula_label_ids and text_label_ids:
+        for text_box in result.boxes:
+            if int(text_box.cls) not in text_label_ids:
+                continue
+            text_bounds = tuple(float(value) for value in text_box.xyxy[:4])
+            text_area = max(
+                0.0,
+                (text_bounds[2] - text_bounds[0]) * (text_bounds[3] - text_bounds[1]),
+            )
+            if not text_area:
+                continue
+            label = result.names[int(text_box.cls)]
+            for word in source_words:
+                if not isinstance(word[4], str) or not word[4].strip():
+                    continue
+                word_bounds = tuple(float(value) for value in word[:4])
+                word_area = max(
+                    0.0,
+                    (word_bounds[2] - word_bounds[0]) * (word_bounds[3] - word_bounds[1]),
+                )
+                if not word_area or overlap_area(text_bounds, word_bounds) / word_area < 0.8:
+                    continue
+                block = source_blocks_by_number.get(int(word[5]))
+                if not block or not classify_row(block[4], label).should_translate:
+                    continue
+                block_bounds = tuple(float(value) for value in block[:4])
+                block_area = max(
+                    0.0,
+                    (block_bounds[2] - block_bounds[0]) * (block_bounds[3] - block_bounds[1]),
+                )
+                if not block_area or overlap_area(text_bounds, block_bounds) / block_area < 0.8:
+                    continue
+                text_box_source_regions.setdefault(id(text_box), set()).add(
+                    (
+                        label,
+                        (
+                            block_bounds[0] - 0.5,
+                            block_bounds[1] - 0.5,
+                            block_bounds[2] + 0.5,
+                            block_bounds[3] + 0.5,
+                        ),
+                    )
+                )
+        for formula_box in result.boxes:
+            if int(formula_box.cls) not in formula_label_ids:
+                continue
+            prose_regions = set()
+            for text_box in result.boxes:
+                if int(text_box.cls) not in text_label_ids:
+                    continue
+                formula_area = max(
+                    0.0,
+                    (float(formula_box.xyxy[2]) - float(formula_box.xyxy[0]))
+                    * (float(formula_box.xyxy[3]) - float(formula_box.xyxy[1])),
+                )
+                text_area = max(
+                    0.0,
+                    (float(text_box.xyxy[2]) - float(text_box.xyxy[0]))
+                    * (float(text_box.xyxy[3]) - float(text_box.xyxy[1])),
+                )
+                formula_bounds = tuple(float(value) for value in formula_box.xyxy[:4])
+                text_bounds = tuple(float(value) for value in text_box.xyxy[:4])
+                if (
+                    not formula_area
+                    or not text_area
+                    or not overlap_area(formula_bounds, text_bounds)
+                ):
+                    continue
+                label = result.names[int(text_box.cls)]
+                for word in source_words:
+                    if not isinstance(word[4], str) or not word[4].strip():
+                        continue
+                    word_box = tuple(float(value) for value in word[:4])
+                    word_area = max(
+                        0.0,
+                        (word_box[2] - word_box[0]) * (word_box[3] - word_box[1]),
+                    )
+                    if (
+                        not word_area
+                        or overlap_area(formula_bounds, word_box) / word_area < 0.8
+                        or overlap_area(text_bounds, word_box) / word_area < 0.8
+                    ):
+                        continue
+                    block = source_blocks_by_number.get(int(word[5]))
+                    if not block:
+                        continue
+                    if not classify_row(block[4], label).should_translate:
+                        continue
+                    block_bounds = tuple(float(value) for value in block[:4])
+                    block_area = max(
+                        0.0,
+                        (block_bounds[2] - block_bounds[0]) * (block_bounds[3] - block_bounds[1]),
+                    )
+                    if not block_area or overlap_area(text_bounds, block_bounds) / block_area < 0.8:
+                        continue
+                    # The detector rectangle may span a neighboring
+                    # equation as well as prose. Assign only the
+                    # source-backed prose block to text; subtracting
+                    # the broad detector box would erase that equation's
+                    # formula ownership.
+                    prose_regions.add(
+                        (
+                            block_bounds[0] - 0.5,
+                            block_bounds[1] - 0.5,
+                            block_bounds[2] + 0.5,
+                            block_bounds[3] + 0.5,
+                        )
+                    )
+            if prose_regions:
+                formula_fragments = [formula_bounds]
+                for prose_region in sorted(prose_regions):
+                    formula_fragments = [
+                        fragment
+                        for current in formula_fragments
+                        for fragment in subtract_box(current, prose_region)
+                    ]
+                replacements = []
+                for fragment in formula_fragments:
+                    replacement = copy(formula_box)
+                    replacement.xyxy = list(fragment)
+                    replacements.append(replacement)
+                formula_box_replacements[id(formula_box)] = replacements
+    if formula_box_replacements or text_box_source_regions:
+        box_replacements = dict(formula_box_replacements)
+        for box in result.boxes:
+            if id(box) in box_replacements:
+                continue
+            source_regions = text_box_source_regions.get(id(box))
+            if not source_regions:
+                continue
+            detector_bounds = tuple(float(value) for value in box.xyxy[:4])
+            merged_regions = merge_source_regions(
+                detector_bounds,
+                [bounds for _label, bounds in source_regions],
+            )
+            if not merged_regions:
+                continue
+            # Shrinking a detector box to its source regions is
+            # only sound when no word the detector covered is
+            # cut away: a region set built from the blocks that
+            # mostly overlap the box can miss a continuation
+            # block whose lines the detector did include, and
+            # the shrunken edge then slices those lines
+            # mid-glyph into fragment paragraphs. Ownership is
+            # per word, not per extraction block -- a
+            # formula-dense block classification must not
+            # license clipping its prose words. Words under a
+            # formula detection belong to that formula, so
+            # excluding them from the text region is the point
+            # of shrinking. When coverage is incomplete the
+            # detector box itself is the one text region.
+            formula_bounds = [
+                tuple(float(value) for value in other.xyxy[:4])
+                for other in result.boxes
+                if int(other.cls) in formula_label_ids
+            ]
+            clips_prose = False
+            for word in source_words:
+                if not isinstance(word[4], str) or not word[4].strip():
+                    continue
+                center_x = (float(word[0]) + float(word[2])) / 2
+                center_y = (float(word[1]) + float(word[3])) / 2
+                if not (
+                    detector_bounds[0] <= center_x <= detector_bounds[2]
+                    and detector_bounds[1] <= center_y <= detector_bounds[3]
+                ):
+                    continue
+                if any(
+                    region[0] <= center_x <= region[2] and region[1] <= center_y <= region[3]
+                    for region in merged_regions
+                ):
+                    continue
+                if any(
+                    bounds[0] <= center_x <= bounds[2] and bounds[1] <= center_y <= bounds[3]
+                    for bounds in formula_bounds
+                ):
+                    continue
+                clips_prose = True
+                break
+            if clips_prose:
+                continue
+            replacements = []
+            for bounds in merged_regions:
+                replacement = copy(box)
+                replacement.xyxy = list(bounds)
+                replacements.append(replacement)
+            box_replacements[id(box)] = replacements
+        result.boxes = [
+            replacement
+            for box in result.boxes
+            for replacement in box_replacements.get(id(box), [box])
+        ]
