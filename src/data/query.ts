@@ -89,6 +89,7 @@ const originHosts = new Set([
   'cvpr.thecvf.com',
   'aclanthology.org',
   'proceedings.neurips.cc',
+  'proceedings.iclr.cc',
   'proceedings.mlr.press',
   'ojs.aaai.org',
   'dl.acm.org',

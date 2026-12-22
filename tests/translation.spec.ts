@@ -16,7 +16,9 @@ const d = (page: Page) => page.getByRole('dialog')
 const button = (page: Page, name: string) => d(page).getByRole('button', { name, exact: true })
 test.use({ trace: 'off', screenshot: 'off', video: 'off' })
 test.skip(
-  !service || !process.env.ACP_DATA || pin.release !== 'data-2026.12.22-rc1',
+  !service ||
+    !process.env.ACP_DATA ||
+    pin.snapshot !== JSON.parse(readFileSync('data-version.json', 'utf8')).snapshot,
   'Optional local v1 service test needs the fixed full catalog and a local_session checkout',
 )
 async function integration(

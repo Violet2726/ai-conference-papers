@@ -1,4 +1,5 @@
 import { defineConfig } from '@playwright/test'
+const python = process.platform === 'win32' ? 'python' : 'python3'
 const baseURL = process.env.ACP_WEB_ORIGIN || 'http://127.0.0.1:4173'
 export default defineConfig({
   testDir: './tests',
@@ -9,7 +10,7 @@ export default defineConfig({
   expect: { timeout: 10000 },
   reporter: process.env.CI ? 'github' : 'line',
   webServer: {
-    command: 'npm run preview -- --port ' + new URL(baseURL).port,
+    command: python + ' -B tools/serve.py --port ' + new URL(baseURL).port,
     url: baseURL,
     reuseExistingServer: false,
     timeout: 90000,

@@ -16,13 +16,13 @@ python -B AI-Conference-Papers-frontend.zip --open
 
 本地地址为 `http://127.0.0.1:8765/`。按 Ctrl+C 关闭。网页使用 Worker、Web Crypto 和浏览器存储，请通过本机 HTTP 或 HTTPS 打开。直接双击 HTML 无法运行。
 
-- **找一篇**。可直接粘贴完整题名、DOI、论文 ID 或来源链接。点放大镜选择“题名”可按连续词序查找，也适用于含引号、星号或 `OR` 的标题。打开 `acl-2024-long.585` 试读 RAGTruth。
+- **找一篇**。可直接粘贴完整题名、DOI、论文 ID 或来源链接。ICLR 论文集的条目页、PDF 链接和对应的 OpenReview 地址均可用。命中的题名词组在列表和阅读页保持高亮。点放大镜选择“题名”可按连续词序查找，也适用于含引号、星号或 `OR` 的标题。打开 `acl-2024-long.585` 试读 RAGTruth。
 - **查一个主题**。键入 `retrieval augmented generation`。默认要求各词都命中，可以分布在不同字段。加双引号查连续短语，`title:"retrieval augmented generation"` 只查题名。单词后加星号查前缀。点击论文的作者名，查看全库同名记录。要在这批结果中限定作者，在筛选里输入姓名。仅凭同名无法确认身份。
 - **浏览会议**。从首页选择年份，再选会议。会议浏览页可以核对各届的书目和摘要收录量。名称、轨道与报告形式沿用数据源，例如 `Long` 和 `Spotlight`。
 - **连续阅读**。用 Ctrl 或 ⌘ 加 K 定位搜索框。题名获得焦点后，用上下方向键或 J、K 移动，宽屏按空格预览，回车打开，X 加入比较。按 Esc 返回。字母快捷键可在设置中关闭。选中摘要原句可摘录到笔记。打开论文记录阅读位置，读完后可手动标为已读。收藏中可以只看未读。
 - **复核与导出**。从不同检索中选择最多五篇。点对照表里的题名，按选择顺序阅读，返回比较后可导出公开复核文件。单篇引用可复制带出处的纯文本简引。批量导出支持 BibTeX、RIS、CSL JSON、CSV 和 JSONL。分享检索可以附上当前论文。打开 `review` 文件会先核对指纹和条件，列出重复、未收录和范围外的论文。不同快照只能主动重查，复核不会自动收藏。
 
-本版固定到 [data-version.json](data-version.json)。覆盖 2023–2026 年的 11 个会议、42 届、97,155 条书目。其中 20,328 条有可搜索的摘要。检索覆盖题名、作者、研究方向和可用摘要。全文请从原始来源获取。不能仅凭未命中断言论文没有讨论某一主题。
+本版固定到 [data-version.json](data-version.json)。覆盖 2023–2026 年的 11 个会议、42 届、97,150 条书目。其中 20,330 条有可搜索的摘要。检索覆盖题名、作者、研究方向和可用摘要。全文请从原始来源获取。不能仅凭未命中断言论文没有讨论某一主题。
 
 ## 个人资料和离线使用
 
@@ -59,6 +59,6 @@ npm run preview
 ## 部署和测试
 
 - 仅部署 `dist/`。将其作为独立站点放在 HTTPS 静态主机上。保留相对路径。`.json.gz` 按 `application/gzip` 原样传输，勿添加 `Content-Encoding` 或二次转码。入口、`catalog.json`、`offline.json` 和 `offline.js` 需重新验证，带内容指纹的资源可以长期缓存。`vercel.json` 定义构建和响应头。远端构建环境仍需提供固定数据，Git 签出仅包含测试样本。
-- `npm run check` 运行严格类型检查、独立查询向量、完整性、备份和格式检查。`npx playwright install --with-deps chromium firefox webkit` 后用 `npm run test:e2e -- --workers 1` 检查刚构建的站点。全量离线测试默认只在 Chromium 执行，设置 `ACP_OFFLINE_ALL=1` 可覆盖其他两个引擎。
+- `npm run check` 运行严格类型检查、独立查询向量、完整性、备份和格式检查。`npx playwright install --with-deps chromium firefox webkit` 后用 `npm run test:e2e -- --workers 1` 检查刚构建的站点。测试会用 Python 3.10 或更高版本启动交付包所用的本机服务器。全量离线测试默认只在 Chromium 执行，设置 `ACP_OFFLINE_ALL=1` 可覆盖其他两个引擎。
 - 对照 SDK 时，`ACP_CONTRACTS` 指向含 `full-expected.json` 等向量的目录，`ACP_SUITE` 指定相应名称。`ACP_DATA` 和 `ACP_PIN` 可指定用于本地联调的编译目录和固定文件。接入本机测试服务时，`ACP_TEST_SERVICE` 指向含虚拟环境与 `scripts.local_session` 的独立服务源码。PDF 场景还需 `ACP_TEST_PDF`、`ACP_TEST_ASSETS`、`ACP_TEST_BWRAP`。浏览器测试使用一次性身份和本机固定应答。
 - 应用代码以 [MIT](LICENSE) 开源。作者、出版物、论文摘要与外部链接各有其来源和使用条件，见[第三方声明](docs/third-party-notices.md)和记录中的证据。

@@ -6,7 +6,7 @@ import { review } from '../src/data/exchange.ts'
 import { queryFrom } from '../src/data/query.ts'
 const pin = JSON.parse(readFileSync('dist/catalog.json', 'utf8'))
 const example = pin.snapshot === JSON.parse(readFileSync('tests/sample/pin.json', 'utf8')).snapshot
-const full = pin.release === 'data-2026.12.22-rc1'
+const full = pin.snapshot === JSON.parse(readFileSync('data-version.json', 'utf8')).snapshot
 const q = 'retrieval augmented generation'
 const title = (p: Page) => p.locator('[data-open]')
 const modal = (p: Page) => p.getByRole('dialog')
@@ -595,7 +595,7 @@ test('matched title text remains visible on the list, in the split view and on p
   await marked(first, [phrase])
   const original = await first.textContent()
   if (full) {
-    await expect(page.locator('#view-title')).toHaveText('591 篇论文')
+    await expect(page.locator('#view-title')).toHaveText('592 篇论文')
     await expect(first).toHaveAttribute('data-open', 'sigir-2024-3626772.3657760')
     await marked(heads.nth(1), ['Retrieval Augmented Generation'])
     await marked(heads.nth(2), ['Retrieval-Augmented', 'Generation'])
@@ -619,4 +619,26 @@ test('matched title text remains visible on the list, in the split view and on p
   await expect(page).toHaveURL(/q=abstract%3Aretrieval/)
   await expect(page.locator('h2 [data-open] mark')).toHaveCount(0)
   if (full) await expect(page.locator('.snippet mark').first()).toBeVisible()
+})
+
+test('conference, PDF and OpenReview addresses identify the same ICLR paper', async ({ page }) => {
+  test.skip(!full, 'requires the published ICLR catalog')
+  const urls = [
+    'https://proceedings.iclr.cc/paper_files/paper/2024/hash/b47d93c99fa22ac0b377578af0a1f63a-Abstract-Conference.html',
+    'https://proceedings.iclr.cc/paper_files/paper/2024/file/b47d93c99fa22ac0b377578af0a1f63a-Paper-Conference.pdf',
+    'https://openreview.net/forum?id=02f3mUtqnM',
+    'https://openreview.net/pdf?id=02f3mUtqnM',
+  ]
+  await page.goto('/')
+  for (const url of urls) {
+    const field = page.locator('#query')
+    await field.fill(url)
+    await field.press('Enter')
+    await expect.poll(() => new URLSearchParams(page.url().split('?')[1]).get('q')).toBe(url)
+    await expect(title(page)).toHaveCount(1)
+    await expect(title(page)).toHaveAttribute('data-open', 'iclr-2024-02f3mUtqnM')
+    await expect(title(page).locator('mark')).toHaveCount(0)
+  }
+  await title(page).first().click()
+  await expect(page.locator('#reader-title')).toContainText('Hybrid LLM')
 })

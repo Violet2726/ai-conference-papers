@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test'
 import type { Page } from '@playwright/test'
 import { readFileSync } from 'node:fs'
 const pin = JSON.parse(readFileSync('dist/catalog.json', 'utf8'))
-const full = pin.release === 'data-2026.12.22-rc1'
+const full = pin.snapshot === JSON.parse(readFileSync('data-version.json', 'utf8')).snapshot
 const sample = JSON.parse(readFileSync('tests/sample/pin.json', 'utf8')).snapshot === pin.snapshot
 const firstId = sample ? 'iclr-2025-a' : 'acl-2025-long.873'
 const rows = (page: Page) => page.locator('[data-open]')
