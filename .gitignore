@@ -1,4 +1,4 @@
-# Download cache and search index (rebuilt automatically from data/).
+# Private acquisition inputs, verified candidate releases and build artefacts.
 .cache/
 /dist/
 
@@ -16,3 +16,6 @@ __pycache__/
 .coverage
 .DS_Store
 Thumbs.db
+/data/
+/.mypy_cache/
+/.ruff_cache/

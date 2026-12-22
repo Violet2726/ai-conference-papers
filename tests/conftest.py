@@ -3,8 +3,8 @@ from pathlib import Path
 
 import pytest
 
-from confpapers import stats
-from confpapers.build.text import paper_record
+from tools import stats
+from tools.acquire.text import paper_record
 
 
 def make_record(**overrides) -> dict:
@@ -29,25 +29,52 @@ def make_record(**overrides) -> dict:
 
 SAMPLE = [
     make_record(),
-    make_record(id="iclr-2025-ZzYyXxWwVv", title="Diffusion Models for Protein Design",
-                abstract="A generative model for proteins; agents are not involved.", presentation="Oral",
-                topic="Applications->Chemistry and Drug Discovery", openreview_id="ZzYyXxWwVv",
-                url="https://openreview.net/forum?id=ZzYyXxWwVv", pdf_url="https://openreview.net/pdf?id=ZzYyXxWwVv"),
-    make_record(id="acl-2024-long.7", venue="ACL", year=2024, title="Tool Use Agents for Question Answering",
-                authors=["Grace Hopper"], abstract="Agents call external tools.", track="Long", topic=None,
-                presentation=None, url="https://aclanthology.org/2024.acl-long.7/",
-                pdf_url="https://aclanthology.org/2024.acl-long.7.pdf", doi="10.18653/v1/2024.acl-long.7",
-                openreview_id=None),
-    make_record(id="aaai-2024-30001", venue="AAAI", year=2024, title="Planning Under Uncertainty",
-                authors=["Judea Pearl"], abstract=None, track="Main", topic="Reasoning under Uncertainty",
-                presentation=None, url="https://ojs.aaai.org/index.php/AAAI/article/view/30001", pdf_url=None,
-                doi="10.1609/aaai.v38i1.30001", openreview_id=None),
+    make_record(
+        id="iclr-2025-ZzYyXxWwVv",
+        title="Diffusion Models for Protein Design",
+        abstract="A generative model for proteins; agents are not involved.",
+        presentation="Oral",
+        topic="Applications->Chemistry and Drug Discovery",
+        openreview_id="ZzYyXxWwVv",
+        url="https://openreview.net/forum?id=ZzYyXxWwVv",
+        pdf_url="https://openreview.net/pdf?id=ZzYyXxWwVv",
+    ),
+    make_record(
+        id="acl-2024-long.7",
+        venue="ACL",
+        year=2024,
+        title="Tool Use Agents for Question Answering",
+        authors=["Grace Hopper"],
+        abstract="Agents call external tools.",
+        track="Long",
+        topic=None,
+        presentation=None,
+        url="https://aclanthology.org/2024.acl-long.7/",
+        pdf_url="https://aclanthology.org/2024.acl-long.7.pdf",
+        doi="10.18653/v1/2024.acl-long.7",
+        openreview_id=None,
+    ),
+    make_record(
+        id="aaai-2024-30001",
+        venue="AAAI",
+        year=2024,
+        title="Planning Under Uncertainty",
+        authors=["Judea Pearl"],
+        abstract=None,
+        track="Main",
+        topic="Reasoning under Uncertainty",
+        presentation=None,
+        url="https://ojs.aaai.org/index.php/AAAI/article/view/30001",
+        pdf_url=None,
+        doi="10.1609/aaai.v38i1.30001",
+        openreview_id=None,
+    ),
 ]
 
 
 def write_dataset(root: Path, records) -> Path:
-    from confpapers.dataset import VENUES
-    from confpapers.schema import sort_key
+    from tools.dataset import VENUES
+    from tools.schema import sort_key
 
     groups = {}
     for record in records:

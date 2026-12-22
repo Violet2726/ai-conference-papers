@@ -1,0 +1,221 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "abstract": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "authors": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "doi": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "evidence": {
+      "additionalProperties": false,
+      "properties": {
+        "abstract": {
+          "additionalProperties": false,
+          "properties": {
+            "decision": {
+              "enum": [
+                "publish",
+                "link_only"
+              ]
+            },
+            "license": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "terms": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "transform": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "decision",
+            "license",
+            "terms",
+            "transform"
+          ],
+          "type": "object"
+        },
+        "effective_on": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "locator": {
+          "pattern": "^https://[^\\s]+$",
+          "type": "string"
+        },
+        "metadata": {
+          "type": "string"
+        },
+        "missing": {
+          "additionalProperties": {
+            "enum": [
+              "not_provided",
+              "withheld_rights",
+              "ambiguous",
+              "unverified"
+            ]
+          },
+          "type": "object"
+        },
+        "notice": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "observed_on": {
+          "format": "date",
+          "type": "string"
+        },
+        "publication": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "source": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "source",
+        "publication",
+        "locator",
+        "observed_on",
+        "metadata",
+        "abstract",
+        "missing",
+        "notice",
+        "effective_on"
+      ],
+      "type": "object"
+    },
+    "id": {
+      "pattern": "^[A-Za-z][A-Za-z0-9]{1,15}-[0-9]{4}-[A-Za-z0-9_-][A-Za-z0-9._-]*$",
+      "type": "string"
+    },
+    "openreview_id": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "pdf_url": {
+      "anyOf": [
+        {
+          "pattern": "^https://[^\\s]+$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "presentation": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "relations": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "pattern": "^[A-Za-z][A-Za-z0-9]{1,15}-[0-9]{4}-[A-Za-z0-9_-][A-Za-z0-9._-]*$",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "version_of",
+              "corrects",
+              "replaces"
+            ]
+          }
+        },
+        "required": [
+          "kind",
+          "id"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "status": {
+      "enum": [
+        "published",
+        "accepted",
+        "withdrawn",
+        "retracted"
+      ]
+    },
+    "title": {
+      "type": "string"
+    },
+    "topic": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "track": {
+      "type": "string"
+    },
+    "url": {
+      "pattern": "^https://[^\\s]+$",
+      "type": "string"
+    },
+    "venue": {
+      "type": "string"
+    },
+    "year": {
+      "minimum": 1,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "id",
+    "title",
+    "venue",
+    "year",
+    "authors",
+    "abstract",
+    "topic",
+    "track",
+    "presentation",
+    "status",
+    "doi",
+    "openreview_id",
+    "url",
+    "pdf_url",
+    "evidence",
+    "relations"
+  ],
+  "type": "object"
+}

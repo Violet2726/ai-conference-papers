@@ -1,0 +1,168 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "contract": {
+      "const": 1
+    },
+    "editions": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "coverage": {
+            "additionalProperties": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": "object"
+          },
+          "gap": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "inactive": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "key": {
+            "type": "string"
+          },
+          "observed_on": {
+            "type": "string"
+          },
+          "records": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "status": {
+            "type": "string"
+          },
+          "tracks": {
+            "additionalProperties": {
+              "minimum": 1,
+              "type": "integer"
+            },
+            "type": "object"
+          },
+          "venue": {
+            "type": "string"
+          },
+          "year": {
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "key",
+          "venue",
+          "year",
+          "records",
+          "status",
+          "observed_on",
+          "gap",
+          "coverage",
+          "tracks",
+          "inactive"
+        ],
+        "type": "object"
+      },
+      "minItems": 1,
+      "type": "array"
+    },
+    "files": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "bucket": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "bytes": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "edition": {
+            "type": "string"
+          },
+          "first": {
+            "type": "string"
+          },
+          "last": {
+            "type": "string"
+          },
+          "max_decoded_bytes": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "path": {
+            "pattern": "^(?:[a-z0-9][a-z0-9_-]*/)*[a-z0-9][a-z0-9_-]*\\.jsonl?\\.gz$",
+            "type": "string"
+          },
+          "records": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "role": {
+            "enum": [
+              "catalog",
+              "locator",
+              "sources",
+              "contracts",
+              "lexicon",
+              "facets",
+              "titles",
+              "cards",
+              "details",
+              "identifiers",
+              "postings"
+            ]
+          },
+          "sha256": {
+            "pattern": "^[a-f0-9]{64}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "role",
+          "path",
+          "bytes",
+          "max_decoded_bytes",
+          "records",
+          "sha256"
+        ],
+        "type": "object"
+      },
+      "minItems": 1,
+      "type": "array"
+    },
+    "observed_on": {
+      "type": "string"
+    },
+    "page_size": {
+      "const": 32
+    },
+    "records": {
+      "minimum": 1,
+      "type": "integer"
+    },
+    "release": {
+      "type": "string"
+    },
+    "synthetic": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "contract",
+    "release",
+    "records",
+    "page_size",
+    "synthetic",
+    "observed_on",
+    "editions",
+    "files"
+  ],
+  "type": "object"
+}

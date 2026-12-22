@@ -1,0 +1,161 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "else": {
+    "not": {
+      "required": [
+        "ids"
+      ]
+    }
+  },
+  "if": {
+    "properties": {
+      "selection": {
+        "const": "selected"
+      }
+    }
+  },
+  "properties": {
+    "contract": {
+      "const": 1
+    },
+    "created_at": {
+      "format": "date-time",
+      "type": "string"
+    },
+    "ids": {
+      "items": {
+        "pattern": "^[A-Za-z][A-Za-z0-9]{1,15}-[0-9]{4}-[A-Za-z0-9_-][A-Za-z0-9._-]*$",
+        "type": "string"
+      },
+      "maxItems": 5000,
+      "minItems": 1,
+      "type": "array"
+    },
+    "kind": {
+      "const": "review"
+    },
+    "query": {
+      "additionalProperties": false,
+      "properties": {
+        "author": {
+          "default": "",
+          "maxLength": 160,
+          "type": "string"
+        },
+        "editions": {
+          "default": [],
+          "items": {
+            "maxLength": 512,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 128,
+          "type": "array"
+        },
+        "expand": {
+          "default": false,
+          "type": "boolean"
+        },
+        "include_inactive": {
+          "default": false,
+          "type": "boolean"
+        },
+        "presentations": {
+          "default": [],
+          "items": {
+            "maxLength": 512,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 128,
+          "type": "array"
+        },
+        "q": {
+          "default": "",
+          "maxLength": 512,
+          "type": "string"
+        },
+        "sort": {
+          "default": "relevance",
+          "enum": [
+            "relevance",
+            "year",
+            "oldest",
+            "title"
+          ]
+        },
+        "topics": {
+          "default": [],
+          "items": {
+            "maxLength": 512,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 128,
+          "type": "array"
+        },
+        "tracks": {
+          "default": [],
+          "items": {
+            "maxLength": 512,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 128,
+          "type": "array"
+        },
+        "venues": {
+          "default": [],
+          "items": {
+            "maxLength": 512,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 128,
+          "type": "array"
+        },
+        "years": {
+          "default": [],
+          "items": {
+            "maximum": 2200,
+            "minimum": 1900,
+            "type": "integer"
+          },
+          "maxItems": 128,
+          "type": "array"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "reason": {
+      "maxLength": 512,
+      "type": "string"
+    },
+    "selection": {
+      "enum": [
+        "selected",
+        "all"
+      ]
+    },
+    "snapshot": {
+      "pattern": "^[a-f0-9]{64}$",
+      "type": "string"
+    }
+  },
+  "required": [
+    "kind",
+    "contract",
+    "snapshot",
+    "query",
+    "selection",
+    "created_at"
+  ],
+  "then": {
+    "required": [
+      "ids"
+    ]
+  },
+  "type": "object"
+}

@@ -1,40 +1,46 @@
-name: CI
+name: Offline catalog
 
 on:
   push:
-    branches: [main]
+    branches: [main, dev/refactor-main]
   pull_request:
     branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  check:
-    runs-on: ubuntu-latest
+  verify:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.10", "3.13"]
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        python: ["3.12", "3.13", "3.14"]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 18
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
-          python-version: ${{ matrix.python-version }}
-      - name: Validate every scheduled edition, schema and manifest
-        run: python -m confpapers validate --complete
-      - name: Install test dependencies
-        run: python -m pip install pytest jsonschema
-      - name: Run tests
-        run: python -m pytest -q
-      - name: Smoke-test search across venues
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install uv==0.14.0
+      - run: uv sync --locked --no-install-project --python ${{ matrix.python }}
+      - run: uv run --no-sync ruff check confpapers tools tests
+      - run: uv run --no-sync ruff format --check confpapers tools tests
+      - run: uv run --no-sync python -m tools.schemas --check
+      - run: uv run --no-sync mypy confpapers
+      - run: uv run --no-sync python -m pytest -q
+      - run: uv run --no-sync python -m build --wheel --no-isolation
+        env:
+          SOURCE_DATE_EPOCH: "1797897600"
+      - name: Install outside the checkout and replay a real task without downloading data
+        shell: bash
         run: |
-          python -m confpapers search "large language model" agent -n 3
-          python -m confpapers search -v "CVPR,ICCV,KDD,ACM MM,WWW,SIGIR" -y 2025 -n 0 -f jsonl |
-            python -c 'import json, sys; assert {json.loads(line)["venue"] for line in sys.stdin} == {"CVPR", "ICCV", "KDD", "ACM MM", "WWW", "SIGIR"}'
-      - name: Install the package and use it outside the checkout
-        run: |
-          python -m pip install .
+          set -euo pipefail
+          python -m pip install --no-index --no-deps dist/*.whl
           cd "$RUNNER_TEMP"
-          CONFPAPERS_DATA="$GITHUB_WORKSPACE/data" CONFPAPERS_CACHE="$RUNNER_TEMP/cache" confpapers search -v "ACM MM" -y 2025 -n 1
-          python -c "import confpapers; print(confpapers.__version__)"
+          python -I -m confpapers --root smoke sync
+          python -I -m confpapers --root smoke verify
+          python -I -c "from confpapers import Catalog, Query; db = Catalog.open(root='smoke'); assert db.search(Query('retrieval augmented generation')).total == 5"
+          python -I -m confpapers --root smoke export retrieval --format review --output review.json

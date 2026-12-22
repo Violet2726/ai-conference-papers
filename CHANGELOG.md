@@ -1,8 +1,10 @@
 # Changelog
 
-## 2026.12.0 — 2026-12-04
+## 2026.12.1rc1 · Local release candidate
 
-- 新增 CVPR、ICCV、KDD、ACM MM、WWW、SIGIR，快照覆盖 11 个会议在 2023–2026 年的公开主会论文。ICCV 仅收录 2023、2025 两届。
-- ICML 和已出版的 NeurIPS 以正式论文集为收录名单，日程用于补充报告形式和研究方向。NeurIPS 2026 使用公开录用日程。
-- 构建、CLI、Python API 和全文检索统一支持会议名与目录名，分片和清单保留字段覆盖、来源及校验值。
-- 完整快照校验检查应有届次、论文标识、分片顺序、来源与 SHA-256。CI 和发布工作流使用该校验。
+- A pinned, read-only catalog replaces implicit downloads and client-specific indexes.
+- Pure Python SDK and structured CLI support bounded projection, exact resolution, cursor pagination, review links, review files and six export formats.
+- Static positional blocks serve both Python and the web reader. A small locator subset supports self-hosted services.
+- Acquisition is isolated from client installation. Publication sources, field permissions, edition gaps and missing metadata travel with the snapshot.
+- The wheel contains the ACL 2023 sample. The complete local candidate is installed separately and requires an explicit fingerprint.
+- No public package, remote release, live-model claim or independent relevance score accompanies this entry.

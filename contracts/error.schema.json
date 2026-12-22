@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "action": {
+      "type": "string"
+    },
+    "code": {
+      "enum": [
+        "AMBIGUOUS_ID",
+        "CONTRACT_UNSUPPORTED",
+        "CURSOR_MISMATCH",
+        "DATA_INCOMPLETE",
+        "INTEGRITY_FAILED",
+        "INTERRUPTED",
+        "INVALID_ARGUMENT",
+        "INVALID_QUERY",
+        "IO_ERROR",
+        "NETWORK_TIMEOUT",
+        "NOT_FOUND",
+        "OUTPUT_TOO_SMALL",
+        "PARTIAL_LOOKUP",
+        "RATE_LIMITED",
+        "SNAPSHOT_MISSING",
+        "SNAPSHOT_WITHDRAWN",
+        "UNEXPECTED"
+      ]
+    },
+    "details": {
+      "type": "object"
+    },
+    "message": {
+      "type": "string"
+    },
+    "retryable": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "code",
+    "message",
+    "action",
+    "retryable"
+  ],
+  "type": "object"
+}

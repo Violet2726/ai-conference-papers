@@ -1,0 +1,25 @@
+{
+  "reviewed_on": "2026-12-22",
+  "applies_to": "Only the editions and exact input hashes listed in editions.json",
+  "metadata": {
+    "decision": "bibliographic_facts",
+    "terms": "https://www.crossref.org/documentation/retrieve-metadata/",
+    "attribution": "Title, authors in source order, venue, year and canonical paper link. Source database terms remain separate.",
+    "distribution": "local_candidate"
+  },
+  "abstract": {
+    "acl": {"decision":"publish","host":"aclanthology.org","terms":"https://aclanthology.org/faq/#copyright","license":"https://creativecommons.org/licenses/by/4.0/","scope":"ACL main conference long and short volumes, 2023–2026. ACL materials only."},
+    "icml": {"decision":"publish","host":"proceedings.mlr.press","terms":"https://proceedings.mlr.press/pmlr-license-agreement.html","license":"https://creativecommons.org/licenses/by/4.0/","scope":"Proceedings of Machine Learning Research, volumes 202, 235, 267, 306."},
+    "iclr": {"decision":"link_only","terms":"https://iclr.cc/FAQ/Copyright"},
+    "neurips": {"decision":"link_only","terms":"https://proceedings.neurips.cc/"},
+    "cvpr": {"decision":"link_only","terms":"https://openaccess.thecvf.com/"},
+    "iccv": {"decision":"link_only","terms":"https://openaccess.thecvf.com/"},
+    "aaai": {"decision":"link_only","terms":"https://aaai.org/aaai-publications/"},
+    "kdd": {"decision":"link_only","terms":"https://www.acm.org/publications/policies/open-access"},
+    "acmmm": {"decision":"link_only","terms":"https://www.acm.org/publications/policies/open-access"},
+    "www": {"decision":"link_only","terms":"https://www.acm.org/publications/policies/open-access"},
+    "sigir": {"decision":"link_only","terms":"https://www.acm.org/publications/policies/open-access"}
+  },
+  "pdf": {"decision":"link_only"},
+  "translations": {"decision":"exclude"}
+}

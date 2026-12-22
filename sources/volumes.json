@@ -1,0 +1,50 @@
+{
+  "acl/2023": {
+    "file": "2023.acl.xml",
+    "observed_on": "2026-12-22",
+    "sha256": "6913f90c6c8aba6d11937b024c4a797b272141475ac97b0c6f0925fddea6a02a",
+    "url": "https://raw.githubusercontent.com/acl-org/acl-anthology/master/data/xml/2023.acl.xml"
+  },
+  "acl/2024": {
+    "file": "2024.acl.xml",
+    "observed_on": "2026-12-22",
+    "sha256": "4600988881c40dbd150e20f81c5f4c9244a719bf20931ece9d8d6a0394a2a356",
+    "url": "https://raw.githubusercontent.com/acl-org/acl-anthology/master/data/xml/2024.acl.xml"
+  },
+  "acl/2025": {
+    "file": "2025.acl.xml",
+    "observed_on": "2026-12-22",
+    "sha256": "2471f9b19050e72d4d2291a2d7409f6c0b87cbc261a07be525101ef55882056d",
+    "url": "https://raw.githubusercontent.com/acl-org/acl-anthology/master/data/xml/2025.acl.xml"
+  },
+  "acl/2026": {
+    "file": "2026.acl.xml",
+    "observed_on": "2026-12-22",
+    "sha256": "7ab86dc0dcef79f475cdd0908bfa3c98c04de32de3e3ef2ee1cee78ffb4c3b1d",
+    "url": "https://raw.githubusercontent.com/acl-org/acl-anthology/master/data/xml/2026.acl.xml"
+  },
+  "icml/2023": {
+    "file": "v202.bib",
+    "observed_on": "2026-12-22",
+    "sha256": "c51ade876ab985f59f1bcb3d812dee2f700758827eb90d2d6e8f3b47baa60c8b",
+    "url": "https://proceedings.mlr.press/v202/assets/bib/bibliography.bib"
+  },
+  "icml/2024": {
+    "file": "v235.bib",
+    "observed_on": "2026-12-22",
+    "sha256": "1763a8ce9a1246a46306ab9150fea59ab26696e09df568d08843163019b6de00",
+    "url": "https://proceedings.mlr.press/v235/assets/bib/bibliography.bib"
+  },
+  "icml/2025": {
+    "file": "v267.bib",
+    "observed_on": "2026-12-22",
+    "sha256": "b34479b82aaf9da879063fcd97df5e24e5bbde77e7e24a9e099b07265d05b218",
+    "url": "https://proceedings.mlr.press/v267/assets/bib/bibliography.bib"
+  },
+  "icml/2026": {
+    "file": "v306.bib",
+    "observed_on": "2026-12-22",
+    "sha256": "fa1253107243ca91d1d8f0e78fab04f7c79dc1a663be84b5ddc86944fc1e2542",
+    "url": "https://proceedings.mlr.press/v306/assets/bib/bibliography.bib"
+  }
+}

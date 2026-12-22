@@ -1,0 +1,54 @@
+[
+  {
+    "id": "iclr-2025-a",
+    "venue": "ICLR",
+    "year": 2025,
+    "title": "C++ retrieval augmented generation",
+    "authors": [
+      "Wei Li"
+    ],
+    "abstract": "Agents use RAG.",
+    "track": "Main",
+    "topic": null,
+    "presentation": null,
+    "url": "https://papers.example.invalid/a",
+    "pdf_url": null,
+    "doi": null,
+    "openreview_id": null
+  },
+  {
+    "id": "iclr-2025-b",
+    "venue": "ICLR",
+    "year": 2025,
+    "title": "C# retrieval",
+    "authors": [
+      "Ziwei Liu"
+    ],
+    "abstract": "Augmented generation is evaluated.",
+    "track": "Main",
+    "topic": null,
+    "presentation": null,
+    "url": "https://papers.example.invalid/b",
+    "pdf_url": null,
+    "doi": null,
+    "openreview_id": null
+  },
+  {
+    "id": "iclr-2025-c",
+    "venue": "ICLR",
+    "year": 2025,
+    "title": "RAG survey",
+    "authors": [
+      "Ming Wei",
+      "Li Zhao"
+    ],
+    "abstract": "Retrieval improves generation.",
+    "track": "Main",
+    "topic": null,
+    "presentation": null,
+    "url": "https://papers.example.invalid/c",
+    "pdf_url": null,
+    "doi": null,
+    "openreview_id": null
+  }
+]

@@ -1,0 +1,291 @@
+"""Contract 1. Parsing, normalization and identifier routing are deliberately separate."""
+
+from __future__ import annotations
+
+import re
+import unicodedata
+from collections.abc import Iterable, Iterator
+from dataclasses import asdict, dataclass, fields
+from typing import Any
+from urllib.parse import parse_qs, unquote, urlsplit
+
+from .errors import InvalidQuery
+
+SEARCH_FIELDS = ("title", "abstract", "topic", "author")
+WEIGHTS = (6, 1, 2, 2)
+MULTI = ("editions", "venues", "years", "tracks", "topics", "presentations")
+SORTS = ("relevance", "year", "oldest", "title")
+ALIASES = {
+    "rag": ["retrieval", "augmented", "generation"],
+    "llm": ["large", "language", "model"],
+    "vlm": ["vision", "language", "model"],
+    "gnn": ["graph", "neural", "network"],
+    "rlhf": ["reinforcement", "learning", "from", "human", "feedback"],
+    "asr": ["automatic", "speech", "recognition"],
+    "nlp": ["natural", "language", "processing"],
+    "ood": ["out", "of", "distribution"],
+    "moe": ["mixture", "of", "experts"],
+}
+FORMS = {
+    s + "s": s
+    for s in "model network agent transformer dataset encoder decoder embedding token graph video image sample".split()
+}
+GREEK = dict(
+    zip(
+        "αβγδεζηθικλμνξοπρστυφχψω",
+        "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon phi chi psi omega".split(),
+        strict=True,
+    )
+)
+TOKEN = re.compile(r"c(?:\+\+|#)(?![^\W_])|[^\W_]+")
+LEXEME = re.compile(r'(-?)(?:([A-Za-z]+):)?(?:"([^"]*)"|([^\s"]+))(?=$|\s)')
+PAPER_ID = re.compile(r"([a-zA-Z][a-zA-Z0-9]{1,15})-([0-9]{4})-([A-Za-z0-9_-][\w.-]*)", re.ASCII)
+OPENREVIEW = re.compile(r"[-_A-Za-z0-9]{8,14}")
+DOI = re.compile(r"10\.[0-9]{4,9}/[^\s<>]+")
+HOSTS = frozenset(
+    (
+        "papers.example.invalid",
+        "openaccess.thecvf.com",
+        "cvpr.thecvf.com",
+        "aclanthology.org",
+        "proceedings.neurips.cc",
+        "proceedings.mlr.press",
+        "ojs.aaai.org",
+        "dl.acm.org",
+        "arxiv.org",
+        "raw.githubusercontent.com",
+    )
+)
+
+
+@dataclass(frozen=True, slots=True)
+class Query:
+    q: str = ""
+    editions: Iterable[str] = ()
+    venues: Iterable[str] = ()
+    years: Iterable[int] = ()
+    tracks: Iterable[str] = ()
+    topics: Iterable[str] = ()
+    presentations: Iterable[str] = ()
+    author: str = ""
+    sort: str = "relevance"
+    expand: bool = False
+    include_inactive: bool = False
+
+    def __post_init__(self) -> None:
+        for name, limit in (("q", 512), ("author", 160)):
+            value = getattr(self, name)
+            if (
+                not isinstance(value, str)
+                or len(value) > limit
+                or re.search(r"[\0-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff]", value)
+            ):
+                raise InvalidQuery("invalid_text", field=name, limit=limit)
+            object.__setattr__(self, name, value.strip())
+        for name in MULTI:
+            v = getattr(self, name)
+            if not isinstance(v, (tuple, list, set, frozenset)) or len(v) > 128:
+                raise InvalidQuery("invalid_filter", field=name)
+            if any(
+                (type(val) is not int or not 1900 <= val <= 2200)
+                if name == "years"
+                else (
+                    not isinstance(val, str)
+                    or not val
+                    or len(val) > 512
+                    or re.search(r"[\x00-\x1f\ud800-\udfff]", val)
+                )
+                for val in v
+            ):
+                raise InvalidQuery("invalid_filter", field=name)
+            object.__setattr__(self, name, tuple(sorted(set(v))))
+        if (
+            self.sort not in SORTS
+            or type(self.expand) is not bool
+            or type(self.include_inactive) is not bool
+        ):
+            raise InvalidQuery("invalid_option")
+
+    @classmethod
+    def parse(cls, value: Any) -> Query:
+        if isinstance(value, Query):
+            return value
+        if not isinstance(value, dict) or set(value) - {f.name for f in fields(cls)}:
+            raise InvalidQuery("unknown_field")
+        return cls(**value)
+
+    def json(self) -> dict[str, Any]:
+        data = asdict(self)
+        default = asdict(Query())
+        return {
+            k: list(v) if k in MULTI else v
+            for k, v in data.items()
+            if k in ("q", "editions", "sort", "expand") or v != default[k]
+        }
+
+
+def normalize(value: str) -> str:
+    return unicodedata.normalize("NFKC", value).casefold()
+
+
+def _term(word: str) -> str:
+    return GREEK.get(word, FORMS.get(word, word))
+
+
+def words(value: str) -> tuple[str, ...]:
+    return tuple(_term(x) for x in TOKEN.findall(normalize(value)))
+
+
+def spans(value: str) -> Iterator[tuple[str, int, int]]:
+    """Map the normalized words back to Unicode scalar offsets in the original."""
+    normalized = normalize(value)
+    if value.isascii():
+        for m in TOKEN.finditer(normalized):
+            yield _term(m[0]), m.start(), m.end()
+        return
+    offsets: list[tuple[int, int]] = []
+    parts = []
+    for m in re.finditer(r".[\u0300-\u036f]*", value, re.S):
+        piece = normalize(m[0])
+        parts.append(piece)
+        offsets.extend([m.span()] * len(piece))
+    if "".join(parts) != normalized:
+        # Hangul Jamo and less common combinations. Only needed for page-level evidence.
+        from difflib import SequenceMatcher
+
+        adjusted = []
+        for op, i, j, a, b in SequenceMatcher(
+            None, "".join(parts), normalized, autojunk=False
+        ).get_opcodes():
+            if op == "equal":
+                adjusted.extend(offsets[i:j])
+            elif a != b:
+                adjusted.extend(
+                    [(offsets[min(i, len(offsets) - 1)][0], offsets[max(0, j - 1)][1])] * (b - a)
+                )
+        offsets = adjusted
+    for m in TOKEN.finditer(normalized):
+        yield _term(m[0]), offsets[m.start()][0], offsets[m.end() - 1][1]
+
+
+@dataclass(frozen=True, slots=True)
+class Atom:
+    terms: tuple[str, ...]
+    field: int | None
+    prefix: bool = False
+    alias: tuple[str, ...] = ()
+
+
+@dataclass(slots=True)
+class Expression:
+    groups: list[list[Atom]]
+    excluded: list[Atom]
+    author: tuple[str, ...]
+
+
+def parse_expression(query: Query, *, identifier: bool = False) -> Expression:
+    q = "" if identifier else query.q
+    groups: list[list[Atom]] = [[]]
+    excluded: list[Atom] = []
+    i = count = 0
+    while i < len(q):
+        if q[i].isspace():
+            i += 1
+            continue
+        m = LEXEME.match(q, i)
+        if not m:
+            raise InvalidQuery("syntax", position=i)
+        neg, label, phrase, plain = m.groups()
+        start = i
+        i = m.end()
+        if m[0] == "OR":
+            if not groups[-1] or len(groups) >= 8:
+                raise InvalidQuery("or_group", position=start)
+            groups.append([])
+            continue
+        if label and label not in SEARCH_FIELDS:
+            raise InvalidQuery("field", position=start)
+        field = SEARCH_FIELDS.index(label) if label else None
+        text = plain if plain is not None else phrase
+        if plain is not None and any(x in text for x in "():"):
+            raise InvalidQuery("unsupported_syntax", position=start)
+        prefix = "*" in text
+        terms = words(text.removesuffix("*"))
+        if not terms:
+            raise InvalidQuery("no_tokens", position=start)
+        if prefix and (
+            plain is None
+            or text.count("*") != 1
+            or not text.endswith("*")
+            or len(terms) != 1
+            or len(terms[0]) < 3
+        ):
+            raise InvalidQuery("prefix", position=start)
+        count += 1
+        if count > 24:
+            raise InvalidQuery("too_many_atoms", limit=24)
+        alias = (
+            ALIASES.get(terms[0], [])
+            if query.expand
+            and len(terms) == 1
+            and not (neg or prefix or phrase is not None or field == 3)
+            else []
+        )
+        atom = Atom(terms, field, prefix, tuple(alias))
+        target = excluded if neg else groups[-1]
+        if atom not in target:
+            target.append(atom)
+    if len(groups) > 1 and not groups[-1]:
+        raise InvalidQuery("or_group", position=len(q))
+    if excluded and not groups[0] and not (query.venues or query.years or query.editions):
+        raise InvalidQuery("exclusion_needs_scope")
+    author = tuple(dict.fromkeys(words(query.author)))
+    if query.author and (not author or len(author) > 24):
+        raise InvalidQuery("invalid_author", field="author")
+    return Expression(groups, excluded, author)
+
+
+def identifier(text: str) -> tuple[str, bool] | None:
+    """Key and whether a miss may fall back to lexical search (bare forum tokens only)."""
+    text = text.strip()
+    if m := PAPER_ID.fullmatch(text):
+        return ("id:" + m[1].lower() + "-" + m[2] + "-" + m[3], False)
+    if re.match(r"^[a-zA-Z]{2,12}-[0-9]{4}-", text):
+        raise InvalidQuery("invalid_identifier")
+    if re.match(r"^(?:doi\s*:|10\.[0-9]{4,})", text, re.I):
+        doi = re.sub(r"^doi\s*:\s*", "", text, flags=re.I)
+        if DOI.fullmatch(doi):
+            return ("doi:" + doi.lower(), False)
+        raise InvalidQuery("invalid_doi")
+    if re.match(r"^openreview:", text, re.I):
+        value = text.split(":", 1)[1].strip()
+        if not OPENREVIEW.fullmatch(value):
+            raise InvalidQuery("invalid_identifier")
+        return ("or:" + value, False)
+    if re.match(r"^(?:[a-z]+://|(?:dx\.)?doi\.org/|openreview\.net/)", text, re.I):
+        try:
+            url = urlsplit(text if "://" in text else "https://" + text)
+            host = url.hostname
+            path = unquote(url.path, errors="strict")
+            if (
+                not host
+                or url.scheme not in ("https", "http")
+                or url.netloc.lower() != host
+                or re.search(r"[\s\\]", text)
+                or url.fragment
+            ):
+                raise ValueError()
+            if host in ("doi.org", "dx.doi.org") and not url.query and DOI.fullmatch(path[1:]):
+                return ("doi:" + path[1:].lower(), False)
+            if host == "openreview.net" and path in ("/forum", "/pdf"):
+                args = parse_qs(url.query, keep_blank_values=True, strict_parsing=True)
+                if set(args) == {"id"} and len(args["id"]) == 1 and OPENREVIEW.fullmatch(args["id"][0]):
+                    return ("or:" + args["id"][0], False)
+            if host in HOSTS and path.strip("/") and not url.query:
+                return ("url:" + host + path.rstrip("/"), False)
+        except (ValueError, UnicodeError):
+            pass
+        raise InvalidQuery("invalid_link")
+    if OPENREVIEW.fullmatch(text):
+        return ("or:" + text, True)
+    return None

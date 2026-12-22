@@ -1,6 +1,6 @@
-from confpapers.build import aaai, acl, virtual
-from confpapers.build.text import clean, title_key
-from confpapers.schema import check_record
+from tools.acquire import aaai, acl, virtual
+from tools.acquire.text import clean, title_key
+from tools.schema import check_record
 
 ACL_XML = b"""<?xml version='1.0' encoding='UTF-8'?>
 <collection id="2024.acl">
@@ -36,16 +36,34 @@ def test_acl_keeps_only_main_conference_volumes():
 
 
 def test_aaai_section_classification():
-    assert aaai.classify_section("AAAI Technical Track on Computer Vision VIII") == ("Main", "Computer Vision")
-    assert aaai.classify_section("AAAI Technical Track on Data Mining &amp; Knowledge Management II") == (
-        "Main", "Data Mining & Knowledge Management")
-    assert aaai.classify_section("AAAI Technical Track on AI for Social Impact Track") == ("AI for Social Impact", None)
-    assert aaai.classify_section("AAAI Special Track on AI for Social Impact II") == ("AI for Social Impact", None)
+    assert aaai.classify_section("AAAI Technical Track on Computer Vision VIII") == (
+        "Main",
+        "Computer Vision",
+    )
+    assert aaai.classify_section(
+        "AAAI Technical Track on Data Mining &amp; Knowledge Management II"
+    ) == ("Main", "Data Mining & Knowledge Management")
+    assert aaai.classify_section("AAAI Technical Track on AI for Social Impact Track") == (
+        "AI for Social Impact",
+        None,
+    )
+    assert aaai.classify_section("AAAI Special Track on AI for Social Impact II") == (
+        "AI for Social Impact",
+        None,
+    )
     assert aaai.classify_section("AAAI Technical Track on AI Alignment") == ("AI Alignment", None)
     assert aaai.classify_section("Intelligent Robots (ROB)") == ("Main", "Intelligent Robots")
-    assert aaai.classify_section("AAAI Technical Track on Philosophy and Ethics of AI") == ("Main", "Philosophy and Ethics of AI")
-    for excluded in ("AAAI Journal Track", "New Faculty Highlights", "Senior Member Presentation: Blue Sky Papers",
-                     "Student Abstracts", "Demonstrations"):
+    assert aaai.classify_section("AAAI Technical Track on Philosophy and Ethics of AI") == (
+        "Main",
+        "Philosophy and Ethics of AI",
+    )
+    for excluded in (
+        "AAAI Journal Track",
+        "New Faculty Highlights",
+        "Senior Member Presentation: Blue Sky Papers",
+        "Student Abstracts",
+        "Demonstrations",
+    ):
         assert aaai.classify_section(excluded) is None
 
 
@@ -89,12 +107,15 @@ OAI_XML = b"""<?xml version="1.0" encoding="UTF-8"?>
 
 def test_aaai_issue_and_oai_parsing():
     articles = aaai.parse_issue(ISSUE_HTML)
-    assert articles == [{
-        "id": "33519", "title": "(Almost Full) EFX for Three Types of Agents",
-        "section": "AAAI Technical Track on Game Theory and Economic Paradigms",
-        "authors": "Pratik Ghosal, Vishwa Prakash HV",
-        "pdf": "https://ojs.aaai.org/index.php/AAAI/article/view/33519/35674",
-    }]
+    assert articles == [
+        {
+            "id": "33519",
+            "title": "(Almost Full) EFX for Three Types of Agents",
+            "section": "AAAI Technical Track on Game Theory and Economic Paradigms",
+            "authors": "Pratik Ghosal, Vishwa Prakash HV",
+            "pdf": "https://ojs.aaai.org/index.php/AAAI/article/view/33519/35674",
+        }
+    ]
     records, token, error = aaai.parse_oai_page(OAI_XML)
     assert token == "tok123" and error is None
     assert records["33519"]["authors"] == ["Pratik Ghosal", "Vishwa Prakash HV"]
@@ -126,17 +147,19 @@ def test_aaai_oai_windows_isolate_a_broken_record(tmp_path):
     import datetime as dt
     from urllib.parse import parse_qs, urlparse
 
-    from confpapers.build.http import FetchError
+    from tools.acquire.http import FetchError
 
     stamps = {"1": "2026-03-17T10:00:00Z", "2": "2026-03-17T12:00:00Z", "3": "2026-03-18T01:00:00Z"}
     broken = "2026-03-17T11:00:00Z"  # OJS fails on any page that would contain this record
 
     def page(ids):
         records = "".join(
-            f'<record><header><identifier>oai:ojs.aaai.org:article/{i}</identifier></header><metadata>'
+            f"<record><header><identifier>oai:ojs.aaai.org:article/{i}</identifier></header><metadata>"
             f'<oai_dc:dc xmlns:oai_dc="http://www.openarchives.org/OAI/2.0/oai_dc/" '
             f'xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Paper {i}</dc:title></oai_dc:dc>'
-            f'</metadata></record>' for i in ids)
+            f"</metadata></record>"
+            for i in ids
+        )
         body = f"<ListRecords>{records}</ListRecords>" if ids else '<error code="noRecordsMatch"/>'
         return f'<OAI-PMH xmlns="http://www.openarchives.org/OAI/2.0/">{body}</OAI-PMH>'.encode()
 
@@ -156,8 +179,8 @@ def test_aaai_oai_windows_isolate_a_broken_record(tmp_path):
             return page([i for i, t in stamps.items() if start <= t <= end])
 
     fetcher = FakeFetcher()
-    start = dt.datetime(2026, 3, 1, tzinfo=dt.timezone.utc)
-    end = dt.datetime(2026, 3, 31, 23, 59, 59, tzinfo=dt.timezone.utc)
+    start = dt.datetime(2026, 3, 1, tzinfo=dt.UTC)
+    end = dt.datetime(2026, 3, 31, 23, 59, 59, tzinfo=dt.UTC)
     records = aaai._harvest_window(fetcher, start, end, log=lambda *_: None)
     assert sorted(records) == ["1", "2", "3"]
     assert len(list(tmp_path.rglob("skipped"))) == 1
@@ -167,12 +190,27 @@ def test_aaai_oai_windows_isolate_a_broken_record(tmp_path):
     assert FakeFetcher.calls - first_run < first_run
 
 
-def _event(event_id, name, kind="Poster", decision="Accept (poster)", paper_url="", source="Conference", **extra):
+def _event(
+    event_id,
+    name,
+    kind="Poster",
+    decision="Accept (poster)",
+    paper_url="",
+    source="Conference",
+    **extra,
+):
     event = {
-        "id": event_id, "name": name, "eventtype": kind, "decision": decision, "paper_url": paper_url,
+        "id": event_id,
+        "name": name,
+        "eventtype": kind,
+        "decision": decision,
+        "paper_url": paper_url,
         "sourceurl": f"https://openreview.net/group?id=NeurIPS.cc/2025/{source}",
         "authors": [{"fullname": "Ada Lovelace"}, {"fullname": "Alan Turing"}],
-        "abstract": "", "topic": None, "keywords": [], "eventmedia": [],
+        "abstract": "",
+        "topic": None,
+        "keywords": [],
+        "eventmedia": [],
         "virtualsite_url": f"/virtual/2025/poster/{event_id}",
     }
     event.update(extra)
@@ -180,21 +218,46 @@ def _event(event_id, name, kind="Poster", decision="Accept (poster)", paper_url=
 
 
 def test_virtual_program_merging_and_filtering():
-    program = {"results": [
-        _event(1, "Agents That Plan", paper_url="https://openreview.net/forum?id=AbCdEfGhIj",
-               topic="Deep Learning/Robustness", abstract="Planning agents."),
-        # Oral event of the same paper with a placeholder OpenReview link.
-        _event(2, "Agents that plan", kind="Oral", decision="Accept (oral)",
-               paper_url="https://openreview.net/forum?id=2025-Oral--7534-a5745671"),
-        # A renamed paper's oral event: only related_events_ids ties it to the poster.
-        _event(6, "Planning Agents, Renamed", kind="Oral", decision="Accept (oral)",
-               paper_url="https://openreview.net/forum?id=2025-Oral--9999-0000aaaa", related_events_ids=[1]),
-        _event(3, "A Benchmark", decision="Accept (spotlight)", source="Datasets_and_Benchmarks_Track",
-               paper_url="https://openreview.net/forum?id=-k7Lvk0GpB"),
-        _event(4, "Journal Paper", source="Journal_Track"),
-        _event(5, "A Workshop Talk", kind="Talk"),
-    ]}
-    records = virtual.build_records("neurips", 2025, program, {"3": "Benchmark abstract."}, log=lambda *_: None)
+    program = {
+        "results": [
+            _event(
+                1,
+                "Agents That Plan",
+                paper_url="https://openreview.net/forum?id=AbCdEfGhIj",
+                topic="Deep Learning/Robustness",
+                abstract="Planning agents.",
+            ),
+            # Oral event of the same paper with a placeholder OpenReview link.
+            _event(
+                2,
+                "Agents that plan",
+                kind="Oral",
+                decision="Accept (oral)",
+                paper_url="https://openreview.net/forum?id=2025-Oral--7534-a5745671",
+            ),
+            # A renamed paper's oral event: only related_events_ids ties it to the poster.
+            _event(
+                6,
+                "Planning Agents, Renamed",
+                kind="Oral",
+                decision="Accept (oral)",
+                paper_url="https://openreview.net/forum?id=2025-Oral--9999-0000aaaa",
+                related_events_ids=[1],
+            ),
+            _event(
+                3,
+                "A Benchmark",
+                decision="Accept (spotlight)",
+                source="Datasets_and_Benchmarks_Track",
+                paper_url="https://openreview.net/forum?id=-k7Lvk0GpB",
+            ),
+            _event(4, "Journal Paper", source="Journal_Track"),
+            _event(5, "A Workshop Talk", kind="Talk"),
+        ]
+    }
+    records = virtual.build_records(
+        "neurips", 2025, program, {"3": "Benchmark abstract."}, log=lambda *_: None
+    )
     by_title = {r["title"]: r for r in records}
     assert set(by_title) == {"Agents That Plan", "A Benchmark"}
     agents = by_title["Agents That Plan"]
@@ -247,14 +310,24 @@ def test_icml_pmlr_links_and_published_title():
     pmlr = virtual.parse_pmlr_index(index, 2024)
     pdf = "https://raw.githubusercontent.com/mlresearch/v235/main/assets/turing24a/turing24a.pdf"
     assert pmlr["https://proceedings.mlr.press/v235/turing24a.html"]["pdf_url"] == pdf
-    program = {"results": [
-        _event(7, "Revenue Efficiency of Correlated Equilibria",
-               paper_pdf_url="https://proceedings.mlr.press/v235/turing24a.html"),
-        _event(8, "Revenue Guarantees of No-Swap-Regret Dynamics", kind="Oral", related_events_ids=[7]),
-        _event(9, r"Position: A $\phi$-Divergence Benchmark",
-               paper_pdf_url="https://proceedings.mlr.press/v235/lovelace24a.html"),
-        _event(10, "Only in the Programme"),
-    ]}
+    program = {
+        "results": [
+            _event(
+                7,
+                "Revenue Efficiency of Correlated Equilibria",
+                paper_pdf_url="https://proceedings.mlr.press/v235/turing24a.html",
+            ),
+            _event(
+                8, "Revenue Guarantees of No-Swap-Regret Dynamics", kind="Oral", related_events_ids=[7]
+            ),
+            _event(
+                9,
+                r"Position: A $\phi$-Divergence Benchmark",
+                paper_pdf_url="https://proceedings.mlr.press/v235/lovelace24a.html",
+            ),
+            _event(10, "Only in the Programme"),
+        ]
+    }
     for event in program["results"]:
         event["sourceurl"] = "https://openreview.net/group?id=ICML.cc/2024/Conference"
     programme = virtual.build_records("icml", 2024, program, {}, log=lambda *_: None)
@@ -308,7 +381,9 @@ def test_neurips_dois_page_past_ambiguous_titles():
             cursor = parse_qs(urlparse(url).query)["cursor"][0]
             assert cursor in {"*", "one+page"}
             items = works if cursor == "*" else [last]
-            return json.dumps({"message": {"items": items, "total-results": 1001, "next-cursor": "one+page"}})
+            return json.dumps(
+                {"message": {"items": items, "total-results": 1001, "next-cursor": "one+page"}}
+            )
 
     dois, _ = virtual.neurips_dois(2024, FakeFetcher())
     assert len(dois) == 999
@@ -319,8 +394,10 @@ def test_neurips_dois_page_past_ambiguous_titles():
 def test_text_helpers():
     assert clean("A &amp; B <em>bold</em>\n  claim") == "A & B bold claim"
     assert clean("keeps $a<b$ and $c>d$") == "keeps $a<b$ and $c>d$"
-    source = ('A <a href="https://tracker.example/redirect?to=x">plain text</a>, '
-              '<a href="https://urldefense.example/long-token">'
-              'https://github.com/ielab/FeB4RAG</a>. &#38; $a<b$ and $c>d$.')
+    source = (
+        'A <a href="https://tracker.example/redirect?to=x">plain text</a>, '
+        '<a href="https://urldefense.example/long-token">'
+        "https://github.com/ielab/FeB4RAG</a>. &#38; $a<b$ and $c>d$."
+    )
     assert clean(source) == "A plain text, https://github.com/ielab/FeB4RAG. & $a<b$ and $c>d$."
     assert title_key("Richt\\'{a}rik's {L}ipschitz") == title_key("Richtárik's Lipschitz")

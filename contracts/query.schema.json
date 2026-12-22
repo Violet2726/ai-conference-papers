@@ -1,0 +1,95 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "author": {
+      "default": "",
+      "maxLength": 160,
+      "type": "string"
+    },
+    "editions": {
+      "default": [],
+      "items": {
+        "maxLength": 512,
+        "minLength": 1,
+        "type": "string"
+      },
+      "maxItems": 128,
+      "type": "array"
+    },
+    "expand": {
+      "default": false,
+      "type": "boolean"
+    },
+    "include_inactive": {
+      "default": false,
+      "type": "boolean"
+    },
+    "presentations": {
+      "default": [],
+      "items": {
+        "maxLength": 512,
+        "minLength": 1,
+        "type": "string"
+      },
+      "maxItems": 128,
+      "type": "array"
+    },
+    "q": {
+      "default": "",
+      "maxLength": 512,
+      "type": "string"
+    },
+    "sort": {
+      "default": "relevance",
+      "enum": [
+        "relevance",
+        "year",
+        "oldest",
+        "title"
+      ]
+    },
+    "topics": {
+      "default": [],
+      "items": {
+        "maxLength": 512,
+        "minLength": 1,
+        "type": "string"
+      },
+      "maxItems": 128,
+      "type": "array"
+    },
+    "tracks": {
+      "default": [],
+      "items": {
+        "maxLength": 512,
+        "minLength": 1,
+        "type": "string"
+      },
+      "maxItems": 128,
+      "type": "array"
+    },
+    "venues": {
+      "default": [],
+      "items": {
+        "maxLength": 512,
+        "minLength": 1,
+        "type": "string"
+      },
+      "maxItems": 128,
+      "type": "array"
+    },
+    "years": {
+      "default": [],
+      "items": {
+        "maximum": 2200,
+        "minimum": 1900,
+        "type": "integer"
+      },
+      "maxItems": 128,
+      "type": "array"
+    }
+  },
+  "required": [],
+  "type": "object"
+}

@@ -1,7 +1,7 @@
 import json
 
-from confpapers.build import acm
-from confpapers.schema import check_record
+from tools.acquire import acm
+from tools.schema import check_record
 
 
 def test_acm_toc_uses_published_volume_and_tracks():
@@ -30,10 +30,18 @@ def test_kdd_published_roster_omits_withdrawn_entries():
         def fetch(self, url, name, kind):
             assert url == acm._KDD2026 and kind == "html"
             papers = [
-                {"track": "ads", "title": "Applied", "url": "https://doi.org/10.1145/3770855.101",
-                 "authors": "Ada Lovelace (Research); Grace Hopper (Engineering)"},
-                {"track": "ads", "title": "**WITHDRAWN/New submission", "url": "https://doi.org/10.1145/3770855.102",
-                 "authors": "Grace Hopper (Engineering)"},
+                {
+                    "track": "ads",
+                    "title": "Applied",
+                    "url": "https://doi.org/10.1145/3770855.101",
+                    "authors": "Ada Lovelace (Research); Grace Hopper (Engineering)",
+                },
+                {
+                    "track": "ads",
+                    "title": "**WITHDRAWN/New submission",
+                    "url": "https://doi.org/10.1145/3770855.102",
+                    "authors": "Grace Hopper (Engineering)",
+                },
             ]
             return f"const cycle2Papers = {json.dumps(papers)}.map(paper => paper);".encode()
 
@@ -67,9 +75,16 @@ def test_dblp_preserves_signature_order_without_disambiguation_suffixes():
                 ("https://doi.org/10.1145/3774904.101", "Paper.", "7-18", "2", "Grace Hopper 0003"),
                 ("https://doi.org/10.1145/3774904.101", "Paper.", "7-18", "1", "Ada Lovelace"),
             ]
-            return json.dumps({"results": {"bindings": [
-                {field: {"value": value} for field, value in zip(fields, row)} for row in rows
-            ]}}).encode()
+            return json.dumps(
+                {
+                    "results": {
+                        "bindings": [
+                            {field: {"value": value} for field, value in zip(fields, row, strict=True)}
+                            for row in rows
+                        ]
+                    }
+                }
+            ).encode()
 
     records, _ = acm._dblp_records("3774904", FakeFetcher())
     paper = acm._from_metadata(records["10.1145/3774904.101"], "www", 2026, "Main")

@@ -1,0 +1,2250 @@
+[
+  {
+    "query": {
+      "q": "retrieval"
+    },
+    "ids": [
+      "iclr-2025-a",
+      "iclr-2025-b",
+      "iclr-2025-c"
+    ]
+  },
+  {
+    "query": {
+      "q": "augmented"
+    },
+    "ids": [
+      "iclr-2025-a",
+      "iclr-2025-b"
+    ]
+  },
+  {
+    "query": {
+      "q": "generation"
+    },
+    "ids": [
+      "iclr-2025-a",
+      "iclr-2025-b",
+      "iclr-2025-c"
+    ]
+  },
+  {
+    "query": {
+      "q": "c++"
+    },
+    "ids": [
+      "iclr-2025-a"
+    ]
+  },
+  {
+    "query": {
+      "q": "c#"
+    },
+    "ids": [
+      "iclr-2025-b"
+    ]
+  },
+  {
+    "query": {
+      "q": "RAG"
+    },
+    "ids": [
+      "iclr-2025-c",
+      "iclr-2025-a"
+    ]
+  },
+  {
+    "query": {
+      "q": "survey"
+    },
+    "ids": [
+      "iclr-2025-c"
+    ]
+  },
+  {
+    "query": {
+      "q": "wei"
+    },
+    "ids": [
+      "iclr-2025-a",
+      "iclr-2025-c"
+    ]
+  },
+  {
+    "query": {
+      "q": "Li"
+    },
+    "ids": [
+      "iclr-2025-a",
+      "iclr-2025-c"
+    ]
+  },
+  {
+    "query": {
+      "q": "missing"
+    },
+    "ids": []
+  },
+  {
+    "query": {
+      "q": "agent"
+    },
+    "ids": [
+      "iclr-2025-a"
+    ]
+  },
+  {
+    "query": {
+      "q": "evaluated"
+    },
+    "ids": [
+      "iclr-2025-b"
+    ]
+  },
+  {
+    "query": {
+      "q": "\"retrieval augmented generation\""
+    },
+    "ids": [
+      "iclr-2025-a"
+    ]
+  },
+  {
+    "query": {
+      "q": "\"augmented generation\""
+    },
+    "ids": [
+      "iclr-2025-a",
+      "iclr-2025-b"
+    ]
+  },
+  {
+    "query": {
+      "q": "\"Wei Li\""
+    },
+    "ids": [
+      "iclr-2025-a"
+    ]
+  },
+  {
+    "query": {
+      "q": "\"Ming Wei\""
+    },
+    "ids": [
+      "iclr-2025-c"
+    ]
+  },
+  {
+    "query": {
+      "q": "\"retrieval improves\""
+    },
+    "ids": [
+      "iclr-2025-c"
+    ]
+  },
+  {
+    "query": {
+      "q": "author:retrieval"
+    },
+    "ids": []
+  },
+  {
+    "query": {
+      "q": "author:augmented"
+    },
+    "ids": []
+  },
+  {
+    "query": {
+      "q": "author:generation"
+    },
+    "ids": []
+  },
+  {
+    "query": {
+      "q": "author:c++"
+    },
+    "ids": []
+  },
+  {
+    "query": {
+      "q": "author:c#"
+    },
+    "ids": []
+  },
+  {
+    "query": {
+      "q": "author:RAG"
+    },
+    "ids": []
+  },
+  {
+    "query": {
+      "q": "author:survey"
+    },
+    "ids": []
+  },
+  {
+    "query": {
+      "q": "author:wei"
+    },
+    "ids": [
+      "iclr-2025-a",
+      "iclr-2025-c"
+    ]
+  },
+  {
+    "query": {
+      "q": "author:Li"
+    },
+    "ids": [
+      "iclr-2025-a",
+      "iclr-2025-c"
+    ]
+  },
+  {
+    "query": {
+      "q": "author:missing"
+    },
+    "ids": []
+  },
+  {
+    "query": {
+      "q": "author:agent"
+    },
+    "ids": []
+  },
+  {
+    "query": {
+      "q": "author:evaluated"
+    },
+    "ids": []
+  },
+  {
+    "query": {
+      "q": "author:\"retrieval augmented generation\""
+    },
+    "ids": []
+  },
+  {
+    "query": {
+      "q": "author:\"augmented generation\""
+    },
+    "ids": []
+  },
+  {
+    "query": {
+      "q": "author:\"Wei Li\""
+    },
+    "ids": [
+      "iclr-2025-a"
+    ]
+  },
+  {
+    "query": {
+      "q": "author:\"Ming Wei\""
+    },
+    "ids": [
+      "iclr-2025-c"
+    ]
+  },
+  {
+    "query": {
+      "q": "author:\"retrieval improves\""
+    },
+    "ids": []
+  },
+  {
+    "query": {
+      "q": "title:retrieval"
+    },
+    "ids": [
+      "iclr-2025-a",
+      "iclr-2025-b"
+    ]
+  },
+  {
+    "query": {
+      "q": "title:augmented"
+    },
+    "ids": [
+      "iclr-2025-a"
+    ]
+  },
+  {
+    "query": {
+      "q": "title:generation"
+    },
+    "ids": [
+      "iclr-2025-a"
+    ]
+  },
+  {
+    "query": {
+      "q": "title:c++"
+    },
+    "ids": [
+      "iclr-2025-a"
+    ]
+  },
+  {
+    "query": {
+      "q": "title:c#"
+    },
+    "ids": [
+      "iclr-2025-b"
+    ]
+  },
+  {
+    "query": {
+      "q": "title:RAG"
+    },
+    "ids": [
+      "iclr-2025-c"
+    ]
+  },
+  {
+    "query": {
+      "q": "title:survey"
+    },
+    "ids": [
+      "iclr-2025-c"
+    ]
+  },
+  {
+    "query": {
+      "q": "title:wei"
+    },
+    "ids": []
+  },
+  {
+    "query": {
+      "q": "title:Li"
+    },
+    "ids": []
+  },
+  {
+    "query": {
+      "q": "title:missing"
+    },
+    "ids": []
+  },
+  {
+    "query": {
+      "q": "title:agent"
+    },
+    "ids": []
+  },
+  {
+    "query": {
+      "q": "title:evaluated"
+    },
+    "ids": []
+  },
+  {
+    "query": {
+      "q": "title:\"retrieval augmented generation\""
+    },
+    "ids": [
+      "iclr-2025-a"
+    ]
+  },
+  {
+    "query": {
+      "q": "title:\"augmented generation\""
+    },
+    "ids": [
+      "iclr-2025-a"
+    ]
+  },
+  {
+    "query": {
+      "q": "title:\"Wei Li\""
+    },
+    "ids": []
+  },
+  {
+    "query": {
+      "q": "title:\"Ming Wei\""
+    },
+    "ids": []
+  },
+  {
+    "query": {
+      "q": "title:\"retrieval improves\""
+    },
+    "ids": []
+  },
+  {
+    "query": {
+      "q": "abstract:retrieval"
+    },
+    "ids": [
+      "iclr-2025-c"
+    ]
+  },
+  {
+    "query": {
+      "q": "abstract:augmented"
+    },
+    "ids": [
+      "iclr-2025-b"
+    ]
+  },
+  {
+    "query": {
+      "q": "abstract:generation"
+    },
+    "ids": [
+      "iclr-2025-b",
+      "iclr-2025-c"
+    ]
+  },
+  {
+    "query": {
+      "q": "abstract:c++"
+    },
+    "ids": []
+  },
+  {
+    "query": {
+      "q": "abstract:c#"
+    },
+    "ids": []
+  },
+  {
+    "query": {
+      "q": "abstract:RAG"
+    },
+    "ids": [
+      "iclr-2025-a"
+    ]
+  },
+  {
+    "query": {
+      "q": "abstract:survey"
+    },
+    "ids": []
+  },
+  {
+    "query": {
+      "q": "abstract:wei"
+    },
+    "ids": []
+  },
+  {
+    "query": {
+      "q": "abstract:Li"
+    },
+    "ids": []
+  },
+  {
+    "query": {
+      "q": "abstract:missing"
+    },
+    "ids": []
+  },
+  {
+    "query": {
+      "q": "abstract:agent"
+    },
+    "ids": [
+      "iclr-2025-a"
+    ]
+  },
+  {
+    "query": {
+      "q": "abstract:evaluated"
+    },
+    "ids": [
+      "iclr-2025-b"
+    ]
+  },
+  {
+    "query": {
+      "q": "abstract:\"retrieval augmented generation\""
+    },
+    "ids": []
+  },
+  {
+    "query": {
+      "q": "abstract:\"augmented generation\""
+    },
+    "ids": [
+      "iclr-2025-b"
+    ]
+  },
+  {
+    "query": {
+      "q": "abstract:\"Wei Li\""
+    },
+    "ids": []
+  },
+  {
+    "query": {
+      "q": "abstract:\"Ming Wei\""
+    },
+    "ids": []
+  },
+  {
+    "query": {
+      "q": "abstract:\"retrieval improves\""
+    },
+    "ids": [
+      "iclr-2025-c"
+    ]
+  },
+  {
+    "query": {
+      "q": "topic:retrieval"
+    },
+    "ids": []
+  },
+  {
+    "query": {
+      "q": "topic:augmented"
+    },
+    "ids": []
+  },
+  {
+    "query": {
+      "q": "topic:generation"
+    },
+    "ids": []
+  },
+  {
+    "query": {
+      "q": "topic:c++"
+    },
+    "ids": []
+  },
+  {
+    "query": {
+      "q": "topic:c#"
+    },
+    "ids": []
+  },
+  {
+    "query": {
+      "q": "topic:RAG"
+    },
+    "ids": []
+  },
+  {
+    "query": {
+      "q": "topic:survey"
+    },
+    "ids": []
+  },
+  {
+    "query": {
+      "q": "topic:wei"
+    },
+    "ids": []
+  },
+  {
+    "query": {
+      "q": "topic:Li"
+    },
+    "ids": []
+  },
+  {
+    "query": {
+      "q": "topic:missing"
+    },
+    "ids": []
+  },
+  {
+    "query": {
+      "q": "topic:agent"
+    },
+    "ids": []
+  },
+  {
+    "query": {
+      "q": "topic:evaluated"
+    },
+    "ids": []
+  },
+  {
+    "query": {
+      "q": "topic:\"retrieval augmented generation\""
+    },
+    "ids": []
+  },
+  {
+    "query": {
+      "q": "topic:\"augmented generation\""
+    },
+    "ids": []
+  },
+  {
+    "query": {
+      "q": "topic:\"Wei Li\""
+    },
+    "ids": []
+  },
+  {
+    "query": {
+      "q": "topic:\"Ming Wei\""
+    },
+    "ids": []
+  },
+  {
+    "query": {
+      "q": "topic:\"retrieval improves\""
+    },
+    "ids": []
+  },
+  {
+    "query": {
+      "q": "retrieval generation"
+    },
+    "ids": [
+      "iclr-2025-a",
+      "iclr-2025-b",
+      "iclr-2025-c"
+    ]
+  },
+  {
+    "query": {
+      "q": "retrieval OR generation"
+    },
+    "ids": [
+      "iclr-2025-a",
+      "iclr-2025-b",
+      "iclr-2025-c"
+    ]
+  },
+  {
+    "query": {
+      "q": "retrieval -generation"
+    },
+    "ids": []
+  },
+  {
+    "query": {
+      "q": "retrieval c++"
+    },
+    "ids": [
+      "iclr-2025-a"
+    ]
+  },
+  {
+    "query": {
+      "q": "retrieval OR c++"
+    },
+    "ids": [
+      "iclr-2025-a",
+      "iclr-2025-b",
+      "iclr-2025-c"
+    ]
+  },
+  {
+    "query": {
+      "q": "retrieval -c++"
+    },
+    "ids": [
+      "iclr-2025-b",
+      "iclr-2025-c"
+    ]
+  },
+  {
+    "query": {
+      "q": "retrieval c#"
+    },
+    "ids": [
+      "iclr-2025-b"
+    ]
+  },
+  {
+    "query": {
+      "q": "retrieval OR c#"
+    },
+    "ids": [
+      "iclr-2025-b",
+      "iclr-2025-a",
+      "iclr-2025-c"
+    ]
+  },
+  {
+    "query": {
+      "q": "retrieval -c#"
+    },
+    "ids": [
+      "iclr-2025-a",
+      "iclr-2025-c"
+    ]
+  },
+  {
+    "query": {
+      "q": "retrieval RAG"
+    },
+    "ids": [
+      "iclr-2025-c",
+      "iclr-2025-a"
+    ]
+  },
+  {
+    "query": {
+      "q": "retrieval OR RAG"
+    },
+    "ids": [
+      "iclr-2025-c",
+      "iclr-2025-a",
+      "iclr-2025-b"
+    ]
+  },
+  {
+    "query": {
+      "q": "retrieval -RAG"
+    },
+    "ids": [
+      "iclr-2025-b"
+    ]
+  },
+  {
+    "query": {
+      "q": "retrieval survey"
+    },
+    "ids": [
+      "iclr-2025-c"
+    ]
+  },
+  {
+    "query": {
+      "q": "retrieval OR survey"
+    },
+    "ids": [
+      "iclr-2025-a",
+      "iclr-2025-b",
+      "iclr-2025-c"
+    ]
+  },
+  {
+    "query": {
+      "q": "retrieval -survey"
+    },
+    "ids": [
+      "iclr-2025-a",
+      "iclr-2025-b"
+    ]
+  },
+  {
+    "query": {
+      "q": "retrieval wei"
+    },
+    "ids": [
+      "iclr-2025-a",
+      "iclr-2025-c"
+    ]
+  },
+  {
+    "query": {
+      "q": "retrieval OR wei"
+    },
+    "ids": [
+      "iclr-2025-a",
+      "iclr-2025-b",
+      "iclr-2025-c"
+    ]
+  },
+  {
+    "query": {
+      "q": "retrieval -wei"
+    },
+    "ids": [
+      "iclr-2025-b"
+    ]
+  },
+  {
+    "query": {
+      "q": "retrieval Li"
+    },
+    "ids": [
+      "iclr-2025-a",
+      "iclr-2025-c"
+    ]
+  },
+  {
+    "query": {
+      "q": "retrieval OR Li"
+    },
+    "ids": [
+      "iclr-2025-a",
+      "iclr-2025-b",
+      "iclr-2025-c"
+    ]
+  },
+  {
+    "query": {
+      "q": "retrieval -Li"
+    },
+    "ids": [
+      "iclr-2025-b"
+    ]
+  },
+  {
+    "query": {
+      "q": "augmented generation"
+    },
+    "ids": [
+      "iclr-2025-a",
+      "iclr-2025-b"
+    ]
+  },
+  {
+    "query": {
+      "q": "augmented OR generation"
+    },
+    "ids": [
+      "iclr-2025-a",
+      "iclr-2025-b",
+      "iclr-2025-c"
+    ]
+  },
+  {
+    "query": {
+      "q": "augmented -generation"
+    },
+    "ids": []
+  },
+  {
+    "query": {
+      "q": "augmented c++"
+    },
+    "ids": [
+      "iclr-2025-a"
+    ]
+  },
+  {
+    "query": {
+      "q": "augmented OR c++"
+    },
+    "ids": [
+      "iclr-2025-a",
+      "iclr-2025-b"
+    ]
+  },
+  {
+    "query": {
+      "q": "augmented -c++"
+    },
+    "ids": [
+      "iclr-2025-b"
+    ]
+  },
+  {
+    "query": {
+      "q": "augmented c#"
+    },
+    "ids": [
+      "iclr-2025-b"
+    ]
+  },
+  {
+    "query": {
+      "q": "augmented OR c#"
+    },
+    "ids": [
+      "iclr-2025-b",
+      "iclr-2025-a"
+    ]
+  },
+  {
+    "query": {
+      "q": "augmented -c#"
+    },
+    "ids": [
+      "iclr-2025-a"
+    ]
+  },
+  {
+    "query": {
+      "q": "augmented RAG"
+    },
+    "ids": [
+      "iclr-2025-a"
+    ]
+  },
+  {
+    "query": {
+      "q": "augmented OR RAG"
+    },
+    "ids": [
+      "iclr-2025-c",
+      "iclr-2025-a",
+      "iclr-2025-b"
+    ]
+  },
+  {
+    "query": {
+      "q": "augmented -RAG"
+    },
+    "ids": [
+      "iclr-2025-b"
+    ]
+  },
+  {
+    "query": {
+      "q": "augmented survey"
+    },
+    "ids": []
+  },
+  {
+    "query": {
+      "q": "augmented OR survey"
+    },
+    "ids": [
+      "iclr-2025-a",
+      "iclr-2025-c",
+      "iclr-2025-b"
+    ]
+  },
+  {
+    "query": {
+      "q": "augmented -survey"
+    },
+    "ids": [
+      "iclr-2025-a",
+      "iclr-2025-b"
+    ]
+  },
+  {
+    "query": {
+      "q": "augmented wei"
+    },
+    "ids": [
+      "iclr-2025-a"
+    ]
+  },
+  {
+    "query": {
+      "q": "augmented OR wei"
+    },
+    "ids": [
+      "iclr-2025-a",
+      "iclr-2025-c",
+      "iclr-2025-b"
+    ]
+  },
+  {
+    "query": {
+      "q": "augmented -wei"
+    },
+    "ids": [
+      "iclr-2025-b"
+    ]
+  },
+  {
+    "query": {
+      "q": "augmented Li"
+    },
+    "ids": [
+      "iclr-2025-a"
+    ]
+  },
+  {
+    "query": {
+      "q": "augmented OR Li"
+    },
+    "ids": [
+      "iclr-2025-a",
+      "iclr-2025-c",
+      "iclr-2025-b"
+    ]
+  },
+  {
+    "query": {
+      "q": "augmented -Li"
+    },
+    "ids": [
+      "iclr-2025-b"
+    ]
+  },
+  {
+    "query": {
+      "q": "generation generation"
+    },
+    "ids": [
+      "iclr-2025-a",
+      "iclr-2025-b",
+      "iclr-2025-c"
+    ]
+  },
+  {
+    "query": {
+      "q": "generation OR generation"
+    },
+    "ids": [
+      "iclr-2025-a",
+      "iclr-2025-b",
+      "iclr-2025-c"
+    ]
+  },
+  {
+    "query": {
+      "q": "generation -generation"
+    },
+    "ids": []
+  },
+  {
+    "query": {
+      "q": "generation c++"
+    },
+    "ids": [
+      "iclr-2025-a"
+    ]
+  },
+  {
+    "query": {
+      "q": "generation OR c++"
+    },
+    "ids": [
+      "iclr-2025-a",
+      "iclr-2025-b",
+      "iclr-2025-c"
+    ]
+  },
+  {
+    "query": {
+      "q": "generation -c++"
+    },
+    "ids": [
+      "iclr-2025-b",
+      "iclr-2025-c"
+    ]
+  },
+  {
+    "query": {
+      "q": "generation c#"
+    },
+    "ids": [
+      "iclr-2025-b"
+    ]
+  },
+  {
+    "query": {
+      "q": "generation OR c#"
+    },
+    "ids": [
+      "iclr-2025-b",
+      "iclr-2025-a",
+      "iclr-2025-c"
+    ]
+  },
+  {
+    "query": {
+      "q": "generation -c#"
+    },
+    "ids": [
+      "iclr-2025-a",
+      "iclr-2025-c"
+    ]
+  },
+  {
+    "query": {
+      "q": "generation RAG"
+    },
+    "ids": [
+      "iclr-2025-c",
+      "iclr-2025-a"
+    ]
+  },
+  {
+    "query": {
+      "q": "generation OR RAG"
+    },
+    "ids": [
+      "iclr-2025-c",
+      "iclr-2025-a",
+      "iclr-2025-b"
+    ]
+  },
+  {
+    "query": {
+      "q": "generation -RAG"
+    },
+    "ids": [
+      "iclr-2025-b"
+    ]
+  },
+  {
+    "query": {
+      "q": "generation survey"
+    },
+    "ids": [
+      "iclr-2025-c"
+    ]
+  },
+  {
+    "query": {
+      "q": "generation OR survey"
+    },
+    "ids": [
+      "iclr-2025-a",
+      "iclr-2025-c",
+      "iclr-2025-b"
+    ]
+  },
+  {
+    "query": {
+      "q": "generation -survey"
+    },
+    "ids": [
+      "iclr-2025-a",
+      "iclr-2025-b"
+    ]
+  },
+  {
+    "query": {
+      "q": "generation wei"
+    },
+    "ids": [
+      "iclr-2025-a",
+      "iclr-2025-c"
+    ]
+  },
+  {
+    "query": {
+      "q": "generation OR wei"
+    },
+    "ids": [
+      "iclr-2025-a",
+      "iclr-2025-c",
+      "iclr-2025-b"
+    ]
+  },
+  {
+    "query": {
+      "q": "generation -wei"
+    },
+    "ids": [
+      "iclr-2025-b"
+    ]
+  },
+  {
+    "query": {
+      "q": "generation Li"
+    },
+    "ids": [
+      "iclr-2025-a",
+      "iclr-2025-c"
+    ]
+  },
+  {
+    "query": {
+      "q": "generation OR Li"
+    },
+    "ids": [
+      "iclr-2025-a",
+      "iclr-2025-c",
+      "iclr-2025-b"
+    ]
+  },
+  {
+    "query": {
+      "q": "generation -Li"
+    },
+    "ids": [
+      "iclr-2025-b"
+    ]
+  },
+  {
+    "query": {
+      "q": "c++ generation"
+    },
+    "ids": [
+      "iclr-2025-a"
+    ]
+  },
+  {
+    "query": {
+      "q": "c++ OR generation"
+    },
+    "ids": [
+      "iclr-2025-a",
+      "iclr-2025-b",
+      "iclr-2025-c"
+    ]
+  },
+  {
+    "query": {
+      "q": "c++ -generation"
+    },
+    "ids": []
+  },
+  {
+    "query": {
+      "q": "c++ c++"
+    },
+    "ids": [
+      "iclr-2025-a"
+    ]
+  },
+  {
+    "query": {
+      "q": "c++ OR c++"
+    },
+    "ids": [
+      "iclr-2025-a"
+    ]
+  },
+  {
+    "query": {
+      "q": "c++ -c++"
+    },
+    "ids": []
+  },
+  {
+    "query": {
+      "q": "c++ c#"
+    },
+    "ids": []
+  },
+  {
+    "query": {
+      "q": "c++ OR c#"
+    },
+    "ids": [
+      "iclr-2025-a",
+      "iclr-2025-b"
+    ]
+  },
+  {
+    "query": {
+      "q": "c++ -c#"
+    },
+    "ids": [
+      "iclr-2025-a"
+    ]
+  },
+  {
+    "query": {
+      "q": "c++ RAG"
+    },
+    "ids": [
+      "iclr-2025-a"
+    ]
+  },
+  {
+    "query": {
+      "q": "c++ OR RAG"
+    },
+    "ids": [
+      "iclr-2025-a",
+      "iclr-2025-c"
+    ]
+  },
+  {
+    "query": {
+      "q": "c++ -RAG"
+    },
+    "ids": []
+  },
+  {
+    "query": {
+      "q": "c++ survey"
+    },
+    "ids": []
+  },
+  {
+    "query": {
+      "q": "c++ OR survey"
+    },
+    "ids": [
+      "iclr-2025-a",
+      "iclr-2025-c"
+    ]
+  },
+  {
+    "query": {
+      "q": "c++ -survey"
+    },
+    "ids": [
+      "iclr-2025-a"
+    ]
+  },
+  {
+    "query": {
+      "q": "c++ wei"
+    },
+    "ids": [
+      "iclr-2025-a"
+    ]
+  },
+  {
+    "query": {
+      "q": "c++ OR wei"
+    },
+    "ids": [
+      "iclr-2025-a",
+      "iclr-2025-c"
+    ]
+  },
+  {
+    "query": {
+      "q": "c++ -wei"
+    },
+    "ids": []
+  },
+  {
+    "query": {
+      "q": "c++ Li"
+    },
+    "ids": [
+      "iclr-2025-a"
+    ]
+  },
+  {
+    "query": {
+      "q": "c++ OR Li"
+    },
+    "ids": [
+      "iclr-2025-a",
+      "iclr-2025-c"
+    ]
+  },
+  {
+    "query": {
+      "q": "c++ -Li"
+    },
+    "ids": []
+  },
+  {
+    "query": {
+      "q": "c# generation"
+    },
+    "ids": [
+      "iclr-2025-b"
+    ]
+  },
+  {
+    "query": {
+      "q": "c# OR generation"
+    },
+    "ids": [
+      "iclr-2025-b",
+      "iclr-2025-a",
+      "iclr-2025-c"
+    ]
+  },
+  {
+    "query": {
+      "q": "c# -generation"
+    },
+    "ids": []
+  },
+  {
+    "query": {
+      "q": "c# c++"
+    },
+    "ids": []
+  },
+  {
+    "query": {
+      "q": "c# OR c++"
+    },
+    "ids": [
+      "iclr-2025-a",
+      "iclr-2025-b"
+    ]
+  },
+  {
+    "query": {
+      "q": "c# -c++"
+    },
+    "ids": [
+      "iclr-2025-b"
+    ]
+  },
+  {
+    "query": {
+      "q": "c# c#"
+    },
+    "ids": [
+      "iclr-2025-b"
+    ]
+  },
+  {
+    "query": {
+      "q": "c# OR c#"
+    },
+    "ids": [
+      "iclr-2025-b"
+    ]
+  },
+  {
+    "query": {
+      "q": "c# -c#"
+    },
+    "ids": []
+  },
+  {
+    "query": {
+      "q": "c# RAG"
+    },
+    "ids": []
+  },
+  {
+    "query": {
+      "q": "c# OR RAG"
+    },
+    "ids": [
+      "iclr-2025-b",
+      "iclr-2025-c",
+      "iclr-2025-a"
+    ]
+  },
+  {
+    "query": {
+      "q": "c# -RAG"
+    },
+    "ids": [
+      "iclr-2025-b"
+    ]
+  },
+  {
+    "query": {
+      "q": "c# survey"
+    },
+    "ids": []
+  },
+  {
+    "query": {
+      "q": "c# OR survey"
+    },
+    "ids": [
+      "iclr-2025-b",
+      "iclr-2025-c"
+    ]
+  },
+  {
+    "query": {
+      "q": "c# -survey"
+    },
+    "ids": [
+      "iclr-2025-b"
+    ]
+  },
+  {
+    "query": {
+      "q": "c# wei"
+    },
+    "ids": []
+  },
+  {
+    "query": {
+      "q": "c# OR wei"
+    },
+    "ids": [
+      "iclr-2025-b",
+      "iclr-2025-a",
+      "iclr-2025-c"
+    ]
+  },
+  {
+    "query": {
+      "q": "c# -wei"
+    },
+    "ids": [
+      "iclr-2025-b"
+    ]
+  },
+  {
+    "query": {
+      "q": "c# Li"
+    },
+    "ids": []
+  },
+  {
+    "query": {
+      "q": "c# OR Li"
+    },
+    "ids": [
+      "iclr-2025-b",
+      "iclr-2025-a",
+      "iclr-2025-c"
+    ]
+  },
+  {
+    "query": {
+      "q": "c# -Li"
+    },
+    "ids": [
+      "iclr-2025-b"
+    ]
+  },
+  {
+    "query": {
+      "q": "RAG generation"
+    },
+    "ids": [
+      "iclr-2025-c",
+      "iclr-2025-a"
+    ]
+  },
+  {
+    "query": {
+      "q": "RAG OR generation"
+    },
+    "ids": [
+      "iclr-2025-c",
+      "iclr-2025-a",
+      "iclr-2025-b"
+    ]
+  },
+  {
+    "query": {
+      "q": "RAG -generation"
+    },
+    "ids": []
+  },
+  {
+    "query": {
+      "q": "RAG c++"
+    },
+    "ids": [
+      "iclr-2025-a"
+    ]
+  },
+  {
+    "query": {
+      "q": "RAG OR c++"
+    },
+    "ids": [
+      "iclr-2025-a",
+      "iclr-2025-c"
+    ]
+  },
+  {
+    "query": {
+      "q": "RAG -c++"
+    },
+    "ids": [
+      "iclr-2025-c"
+    ]
+  },
+  {
+    "query": {
+      "q": "RAG c#"
+    },
+    "ids": []
+  },
+  {
+    "query": {
+      "q": "RAG OR c#"
+    },
+    "ids": [
+      "iclr-2025-b",
+      "iclr-2025-c",
+      "iclr-2025-a"
+    ]
+  },
+  {
+    "query": {
+      "q": "RAG -c#"
+    },
+    "ids": [
+      "iclr-2025-c",
+      "iclr-2025-a"
+    ]
+  },
+  {
+    "query": {
+      "q": "RAG RAG"
+    },
+    "ids": [
+      "iclr-2025-c",
+      "iclr-2025-a"
+    ]
+  },
+  {
+    "query": {
+      "q": "RAG OR RAG"
+    },
+    "ids": [
+      "iclr-2025-c",
+      "iclr-2025-a"
+    ]
+  },
+  {
+    "query": {
+      "q": "RAG -RAG"
+    },
+    "ids": []
+  },
+  {
+    "query": {
+      "q": "RAG survey"
+    },
+    "ids": [
+      "iclr-2025-c"
+    ]
+  },
+  {
+    "query": {
+      "q": "RAG OR survey"
+    },
+    "ids": [
+      "iclr-2025-c",
+      "iclr-2025-a"
+    ]
+  },
+  {
+    "query": {
+      "q": "RAG -survey"
+    },
+    "ids": [
+      "iclr-2025-a"
+    ]
+  },
+  {
+    "query": {
+      "q": "RAG wei"
+    },
+    "ids": [
+      "iclr-2025-c",
+      "iclr-2025-a"
+    ]
+  },
+  {
+    "query": {
+      "q": "RAG OR wei"
+    },
+    "ids": [
+      "iclr-2025-c",
+      "iclr-2025-a"
+    ]
+  },
+  {
+    "query": {
+      "q": "RAG -wei"
+    },
+    "ids": []
+  },
+  {
+    "query": {
+      "q": "RAG Li"
+    },
+    "ids": [
+      "iclr-2025-c",
+      "iclr-2025-a"
+    ]
+  },
+  {
+    "query": {
+      "q": "RAG OR Li"
+    },
+    "ids": [
+      "iclr-2025-c",
+      "iclr-2025-a"
+    ]
+  },
+  {
+    "query": {
+      "q": "RAG -Li"
+    },
+    "ids": []
+  },
+  {
+    "query": {
+      "q": "",
+      "author": "Wei Li"
+    },
+    "ids": [
+      "iclr-2025-a"
+    ]
+  },
+  {
+    "query": {
+      "q": "",
+      "author": "Li Wei"
+    },
+    "ids": [
+      "iclr-2025-a"
+    ]
+  },
+  {
+    "query": {
+      "q": "",
+      "author": "Ming Li"
+    },
+    "ids": []
+  },
+  {
+    "query": {
+      "q": "",
+      "author": "Ziwei"
+    },
+    "ids": [
+      "iclr-2025-b"
+    ]
+  },
+  {
+    "query": {
+      "q": "",
+      "author": "Li"
+    },
+    "ids": [
+      "iclr-2025-a",
+      "iclr-2025-c"
+    ]
+  },
+  {
+    "query": {
+      "q": "",
+      "author": "Wei"
+    },
+    "ids": [
+      "iclr-2025-a",
+      "iclr-2025-c"
+    ]
+  },
+  {
+    "query": {
+      "q": "retrieval",
+      "author": "Wei Li"
+    },
+    "ids": [
+      "iclr-2025-a"
+    ]
+  },
+  {
+    "query": {
+      "q": "retrieval",
+      "author": "Li Wei"
+    },
+    "ids": [
+      "iclr-2025-a"
+    ]
+  },
+  {
+    "query": {
+      "q": "retrieval",
+      "author": "Ming Li"
+    },
+    "ids": []
+  },
+  {
+    "query": {
+      "q": "retrieval",
+      "author": "Ziwei"
+    },
+    "ids": [
+      "iclr-2025-b"
+    ]
+  },
+  {
+    "query": {
+      "q": "retrieval",
+      "author": "Li"
+    },
+    "ids": [
+      "iclr-2025-a",
+      "iclr-2025-c"
+    ]
+  },
+  {
+    "query": {
+      "q": "retrieval",
+      "author": "Wei"
+    },
+    "ids": [
+      "iclr-2025-a",
+      "iclr-2025-c"
+    ]
+  },
+  {
+    "query": {
+      "q": "C++",
+      "author": "Wei Li"
+    },
+    "ids": [
+      "iclr-2025-a"
+    ]
+  },
+  {
+    "query": {
+      "q": "C++",
+      "author": "Li Wei"
+    },
+    "ids": [
+      "iclr-2025-a"
+    ]
+  },
+  {
+    "query": {
+      "q": "C++",
+      "author": "Ming Li"
+    },
+    "ids": []
+  },
+  {
+    "query": {
+      "q": "C++",
+      "author": "Ziwei"
+    },
+    "ids": []
+  },
+  {
+    "query": {
+      "q": "C++",
+      "author": "Li"
+    },
+    "ids": [
+      "iclr-2025-a"
+    ]
+  },
+  {
+    "query": {
+      "q": "C++",
+      "author": "Wei"
+    },
+    "ids": [
+      "iclr-2025-a"
+    ]
+  },
+  {
+    "query": {
+      "q": "generation",
+      "author": "Wei Li"
+    },
+    "ids": [
+      "iclr-2025-a"
+    ]
+  },
+  {
+    "query": {
+      "q": "generation",
+      "author": "Li Wei"
+    },
+    "ids": [
+      "iclr-2025-a"
+    ]
+  },
+  {
+    "query": {
+      "q": "generation",
+      "author": "Ming Li"
+    },
+    "ids": []
+  },
+  {
+    "query": {
+      "q": "generation",
+      "author": "Ziwei"
+    },
+    "ids": [
+      "iclr-2025-b"
+    ]
+  },
+  {
+    "query": {
+      "q": "generation",
+      "author": "Li"
+    },
+    "ids": [
+      "iclr-2025-a",
+      "iclr-2025-c"
+    ]
+  },
+  {
+    "query": {
+      "q": "generation",
+      "author": "Wei"
+    },
+    "ids": [
+      "iclr-2025-a",
+      "iclr-2025-c"
+    ]
+  },
+  {
+    "query": {
+      "q": "RAG",
+      "sort": "title",
+      "expand": true
+    },
+    "ids": [
+      "iclr-2025-a",
+      "iclr-2025-c"
+    ]
+  },
+  {
+    "query": {
+      "q": "RAG",
+      "sort": "year",
+      "expand": true
+    },
+    "ids": [
+      "iclr-2025-a",
+      "iclr-2025-c"
+    ]
+  },
+  {
+    "query": {
+      "q": "RAG",
+      "sort": "relevance",
+      "expand": true
+    },
+    "ids": [
+      "iclr-2025-c",
+      "iclr-2025-a"
+    ]
+  },
+  {
+    "query": {
+      "q": "RAG",
+      "sort": "oldest",
+      "expand": true
+    },
+    "ids": [
+      "iclr-2025-a",
+      "iclr-2025-c"
+    ]
+  },
+  {
+    "query": {
+      "q": "title:RAG",
+      "sort": "title",
+      "expand": true
+    },
+    "ids": [
+      "iclr-2025-a",
+      "iclr-2025-c"
+    ]
+  },
+  {
+    "query": {
+      "q": "title:RAG",
+      "sort": "year",
+      "expand": true
+    },
+    "ids": [
+      "iclr-2025-a",
+      "iclr-2025-c"
+    ]
+  },
+  {
+    "query": {
+      "q": "title:RAG",
+      "sort": "relevance",
+      "expand": true
+    },
+    "ids": [
+      "iclr-2025-c",
+      "iclr-2025-a"
+    ]
+  },
+  {
+    "query": {
+      "q": "title:RAG",
+      "sort": "oldest",
+      "expand": true
+    },
+    "ids": [
+      "iclr-2025-a",
+      "iclr-2025-c"
+    ]
+  },
+  {
+    "query": {
+      "q": "\"RAG\"",
+      "sort": "title",
+      "expand": true
+    },
+    "ids": [
+      "iclr-2025-a",
+      "iclr-2025-c"
+    ]
+  },
+  {
+    "query": {
+      "q": "\"RAG\"",
+      "sort": "year",
+      "expand": true
+    },
+    "ids": [
+      "iclr-2025-a",
+      "iclr-2025-c"
+    ]
+  },
+  {
+    "query": {
+      "q": "\"RAG\"",
+      "sort": "relevance",
+      "expand": true
+    },
+    "ids": [
+      "iclr-2025-c",
+      "iclr-2025-a"
+    ]
+  },
+  {
+    "query": {
+      "q": "\"RAG\"",
+      "sort": "oldest",
+      "expand": true
+    },
+    "ids": [
+      "iclr-2025-a",
+      "iclr-2025-c"
+    ]
+  },
+  {
+    "query": {
+      "q": "retr*",
+      "sort": "title",
+      "expand": true
+    },
+    "ids": [
+      "iclr-2025-b",
+      "iclr-2025-a",
+      "iclr-2025-c"
+    ]
+  },
+  {
+    "query": {
+      "q": "retr*",
+      "sort": "year",
+      "expand": true
+    },
+    "ids": [
+      "iclr-2025-a",
+      "iclr-2025-b",
+      "iclr-2025-c"
+    ]
+  },
+  {
+    "query": {
+      "q": "retr*",
+      "sort": "relevance",
+      "expand": true
+    },
+    "ids": [
+      "iclr-2025-a",
+      "iclr-2025-b",
+      "iclr-2025-c"
+    ]
+  },
+  {
+    "query": {
+      "q": "retr*",
+      "sort": "oldest",
+      "expand": true
+    },
+    "ids": [
+      "iclr-2025-a",
+      "iclr-2025-b",
+      "iclr-2025-c"
+    ]
+  },
+  {
+    "query": {
+      "q": "gen*",
+      "sort": "title",
+      "expand": true
+    },
+    "ids": [
+      "iclr-2025-b",
+      "iclr-2025-a",
+      "iclr-2025-c"
+    ]
+  },
+  {
+    "query": {
+      "q": "gen*",
+      "sort": "year",
+      "expand": true
+    },
+    "ids": [
+      "iclr-2025-a",
+      "iclr-2025-b",
+      "iclr-2025-c"
+    ]
+  },
+  {
+    "query": {
+      "q": "gen*",
+      "sort": "relevance",
+      "expand": true
+    },
+    "ids": [
+      "iclr-2025-a",
+      "iclr-2025-b",
+      "iclr-2025-c"
+    ]
+  },
+  {
+    "query": {
+      "q": "gen*",
+      "sort": "oldest",
+      "expand": true
+    },
+    "ids": [
+      "iclr-2025-a",
+      "iclr-2025-b",
+      "iclr-2025-c"
+    ]
+  },
+  {
+    "query": {
+      "q": "RAG -survey",
+      "sort": "title",
+      "expand": true
+    },
+    "ids": [
+      "iclr-2025-a"
+    ]
+  },
+  {
+    "query": {
+      "q": "RAG -survey",
+      "sort": "year",
+      "expand": true
+    },
+    "ids": [
+      "iclr-2025-a"
+    ]
+  },
+  {
+    "query": {
+      "q": "RAG -survey",
+      "sort": "relevance",
+      "expand": true
+    },
+    "ids": [
+      "iclr-2025-a"
+    ]
+  },
+  {
+    "query": {
+      "q": "RAG -survey",
+      "sort": "oldest",
+      "expand": true
+    },
+    "ids": [
+      "iclr-2025-a"
+    ]
+  },
+  {
+    "query": {
+      "q": "title:RAG OR title:retrieval",
+      "sort": "title",
+      "expand": true
+    },
+    "ids": [
+      "iclr-2025-b",
+      "iclr-2025-a",
+      "iclr-2025-c"
+    ]
+  },
+  {
+    "query": {
+      "q": "title:RAG OR title:retrieval",
+      "sort": "year",
+      "expand": true
+    },
+    "ids": [
+      "iclr-2025-a",
+      "iclr-2025-b",
+      "iclr-2025-c"
+    ]
+  },
+  {
+    "query": {
+      "q": "title:RAG OR title:retrieval",
+      "sort": "relevance",
+      "expand": true
+    },
+    "ids": [
+      "iclr-2025-c",
+      "iclr-2025-a",
+      "iclr-2025-b"
+    ]
+  },
+  {
+    "query": {
+      "q": "title:RAG OR title:retrieval",
+      "sort": "oldest",
+      "expand": true
+    },
+    "ids": [
+      "iclr-2025-a",
+      "iclr-2025-b",
+      "iclr-2025-c"
+    ]
+  },
+  {
+    "query": {
+      "q": "\"unclosed"
+    },
+    "error": "INVALID_QUERY"
+  },
+  {
+    "query": {
+      "q": "x*"
+    },
+    "error": "INVALID_QUERY"
+  },
+  {
+    "query": {
+      "q": "author:"
+    },
+    "error": "INVALID_QUERY"
+  },
+  {
+    "query": {
+      "q": "RAG OR"
+    },
+    "error": "INVALID_QUERY"
+  },
+  {
+    "query": {
+      "q": "-survey"
+    },
+    "error": "INVALID_QUERY"
+  },
+  {
+    "query": {
+      "q": "iclr-2025-missing"
+    },
+    "error": "NOT_FOUND"
+  },
+  {
+    "query": {
+      "q": "https://invalid.example/abc"
+    },
+    "error": "INVALID_QUERY"
+  },
+  {
+    "query": {
+      "q": "C++ (RAG OR C#)"
+    },
+    "error": "INVALID_QUERY"
+  },
+  {
+    "query": {
+      "q": "term term term term term term term term term term term term term term term term term term term term term term term term term"
+    },
+    "error": "INVALID_QUERY"
+  },
+  {
+    "query": {
+      "q": "C++ OR C++ OR C++ OR C++ OR C++ OR C++ OR C++ OR C++ OR C++"
+    },
+    "error": "INVALID_QUERY"
+  },
+  {
+    "query": {
+      "q": "RAG*word"
+    },
+    "error": "INVALID_QUERY"
+  },
+  {
+    "query": {
+      "q": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    },
+    "error": "INVALID_QUERY"
+  }
+]

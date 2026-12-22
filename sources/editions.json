@@ -1,0 +1,484 @@
+{
+  "aaai/2023": {
+    "gap": null,
+    "observed_on": "2026-10-29",
+    "records": 1719,
+    "sha256": "32d6badc7bb96c11aa46c2c23e2b58d5b22b476831c61a833950ff144f65dc6b",
+    "status": "published",
+    "tracks": {
+      "AI for Social Impact": 66,
+      "Main": 1577,
+      "Safe and Robust AI": 76
+    }
+  },
+  "aaai/2024": {
+    "gap": null,
+    "observed_on": "2026-10-29",
+    "records": 2517,
+    "sha256": "b5ed2cbd78a2329c91249d5f9a70bc5d311cd9c4435f27320194d280732c8aee",
+    "status": "published",
+    "tracks": {
+      "AI for Social Impact": 77,
+      "Main": 2331,
+      "Safe, Robust and Responsible AI": 109
+    }
+  },
+  "aaai/2025": {
+    "gap": null,
+    "observed_on": "2026-10-29",
+    "records": 3181,
+    "sha256": "a67ff6f12bd811104fd8cb1fcb2d5ffdfef859a74910aa13a550031a77d9d682",
+    "status": "published",
+    "tracks": {
+      "AI Alignment": 66,
+      "AI for Social Impact": 88,
+      "Main": 3027
+    }
+  },
+  "aaai/2026": {
+    "gap": null,
+    "observed_on": "2026-10-29",
+    "records": 4417,
+    "sha256": "d4b72b6be6c721219d21e4a550d2985c4e0e28cd8005d6213e6d22184e893ef1",
+    "status": "published",
+    "tracks": {
+      "AI Alignment": 106,
+      "AI for Social Impact": 162,
+      "Main": 4149
+    }
+  },
+  "acl/2023": {
+    "gap": null,
+    "observed_on": "2026-12-04",
+    "records": 1075,
+    "sha256": "2abed4ed1c2708a372a4ab70d8c58354c890820f94a70f33b658a2eb61f4b573",
+    "status": "published",
+    "tracks": {
+      "Long": 911,
+      "Short": 164
+    }
+  },
+  "acl/2024": {
+    "gap": null,
+    "observed_on": "2026-12-04",
+    "records": 940,
+    "sha256": "bc15cc325604de23b87ca6d47cbc310fa6054f641b4e9e8de5ca5474b88b2a13",
+    "status": "published",
+    "tracks": {
+      "Long": 864,
+      "Short": 76
+    }
+  },
+  "acl/2025": {
+    "gap": null,
+    "observed_on": "2026-12-04",
+    "records": 1699,
+    "sha256": "61cf5cea005b9434c52de71e08a714f8e5a38b5a773feebcee81e11c68100cc4",
+    "status": "published",
+    "tracks": {
+      "Long": 1602,
+      "Short": 97
+    }
+  },
+  "acl/2026": {
+    "gap": null,
+    "observed_on": "2026-12-04",
+    "records": 2296,
+    "sha256": "4bc96e16b5f9f935f72ae1ffabf67bc7e2ef12c03d5bb9b3043cbf1fbeaf8f02",
+    "status": "published",
+    "tracks": {
+      "Long": 2222,
+      "Short": 74
+    }
+  },
+  "acmmm/2023": {
+    "gap": null,
+    "observed_on": "2026-12-04",
+    "records": 909,
+    "sha256": "68555f184477591c70798a03bccdca5d50d4ac3219992947c5167dd4b84293f7",
+    "status": "published",
+    "tracks": {
+      "Brave New Ideas": 7,
+      "Main": 902
+    }
+  },
+  "acmmm/2024": {
+    "gap": null,
+    "observed_on": "2026-12-04",
+    "records": 1157,
+    "sha256": "536557488bc4b2d0e64857ae57cf3b45f20c5b565a51ad40594bc6c1e117712f",
+    "status": "published",
+    "tracks": {
+      "Brave New Ideas": 6,
+      "Main": 1150,
+      "Reproducibility": 1
+    }
+  },
+  "acmmm/2025": {
+    "gap": null,
+    "observed_on": "2026-12-04",
+    "records": 1420,
+    "sha256": "a6c950ee9bb47ab113bcff054ab5fb1ca1e933168a54d8fcf4b2e81eb87b6a22",
+    "status": "published",
+    "tracks": {
+      "Brave New Ideas": 44,
+      "Datasets": 123,
+      "Main": 1249,
+      "Reproducibility": 4
+    }
+  },
+  "acmmm/2026": {
+    "gap": "unresolved_regular_dois_55",
+    "observed_on": "2026-12-04",
+    "records": 1724,
+    "sha256": "6e765c413d84e35b8820213a015cb4b9d5d6759e41a1902faa089b56ecabd822",
+    "status": "published",
+    "tracks": {
+      "Brave New Ideas": 25,
+      "Datasets": 50,
+      "Main": 1648,
+      "Reproducibility": 1
+    }
+  },
+  "cvpr/2023": {
+    "gap": null,
+    "observed_on": "2026-12-04",
+    "records": 2353,
+    "sha256": "fdf374ccf95a9ec147b82dc423b51e5b8b9543bbdd899208c4c323348e161477",
+    "status": "published",
+    "tracks": {
+      "Main": 2353
+    }
+  },
+  "cvpr/2024": {
+    "gap": null,
+    "observed_on": "2026-12-04",
+    "records": 2716,
+    "sha256": "94ef1485c678f8c2acc819c06308d490d432ae91ba0384f5875e55be63ba2f09",
+    "status": "published",
+    "tracks": {
+      "Main": 2716
+    }
+  },
+  "cvpr/2025": {
+    "gap": null,
+    "observed_on": "2026-12-04",
+    "records": 2871,
+    "sha256": "54f0be8b92f535f93c80405e6f06858c99251a4e0fbdb27df2b57478c5b3568e",
+    "status": "published",
+    "tracks": {
+      "Main": 2871
+    }
+  },
+  "cvpr/2026": {
+    "gap": "doi_pending",
+    "observed_on": "2026-12-04",
+    "records": 4042,
+    "sha256": "19702b33277f8b5b1c8cc82a4aac9dc3ffa8e4a23033465a7377cd9d298fbf7f",
+    "status": "published",
+    "tracks": {
+      "Main": 4042
+    }
+  },
+  "iccv/2023": {
+    "gap": null,
+    "observed_on": "2026-12-04",
+    "records": 2156,
+    "sha256": "7e203f81b6fd2acbaca44cb858ab33937b0124223718fc64bb9e106d56e1ac9f",
+    "status": "published",
+    "tracks": {
+      "Main": 2156
+    }
+  },
+  "iccv/2025": {
+    "gap": null,
+    "observed_on": "2026-12-04",
+    "records": 2701,
+    "sha256": "b09c9b28e1948158767f1ed857dee2ab5f470cb9aba528721a5d79ec136c3bf9",
+    "status": "published",
+    "tracks": {
+      "Main": 2701
+    }
+  },
+  "iclr/2023": {
+    "gap": null,
+    "observed_on": "2026-12-04",
+    "records": 1574,
+    "sha256": "e87048bd7c6f80e0b2a2663553d3dd873814a13a7338766720cc684d80588476",
+    "status": "accepted",
+    "tracks": {
+      "Main": 1574
+    }
+  },
+  "iclr/2024": {
+    "gap": null,
+    "observed_on": "2026-12-04",
+    "records": 2260,
+    "sha256": "636c5a53a36ea396be0d7edf7df6cd027f7ed02a8ef0dc3a4098af946efcf154",
+    "status": "accepted",
+    "tracks": {
+      "Main": 2260
+    }
+  },
+  "iclr/2025": {
+    "gap": null,
+    "observed_on": "2026-12-04",
+    "records": 3705,
+    "sha256": "f736775afe6e6780cc123acc5435969a62e1301bf6175368277fd956351d9467",
+    "status": "accepted",
+    "tracks": {
+      "Main": 3705
+    }
+  },
+  "iclr/2026": {
+    "gap": "public_schedule_gap_2",
+    "observed_on": "2026-12-04",
+    "records": 5353,
+    "sha256": "9d8ab875f3dcdcd4a5faa202387b0c13484848ded1616fbd770b250dece342d4",
+    "status": "accepted",
+    "tracks": {
+      "Main": 5353
+    }
+  },
+  "icml/2023": {
+    "gap": null,
+    "observed_on": "2026-12-04",
+    "records": 1828,
+    "sha256": "e57802c5072298ac20bd3a962bc009e5b876774f900f2d414ae4d7a7787feb66",
+    "status": "published",
+    "tracks": {
+      "Main": 1828
+    }
+  },
+  "icml/2024": {
+    "gap": null,
+    "observed_on": "2026-12-04",
+    "records": 2610,
+    "sha256": "89247a4cb564062f54d7206486d4d19cc590fd806398c99d35288243f9eee043",
+    "status": "published",
+    "tracks": {
+      "Main": 2535,
+      "Position": 75
+    }
+  },
+  "icml/2025": {
+    "gap": null,
+    "observed_on": "2026-12-04",
+    "records": 3330,
+    "sha256": "a263d3274b24e8ca4bd61e0ea2e8914cdb05cc1b2009924ace87bc4b02588d42",
+    "status": "published",
+    "tracks": {
+      "Main": 3257,
+      "Position": 73
+    }
+  },
+  "icml/2026": {
+    "gap": null,
+    "observed_on": "2026-12-04",
+    "records": 6552,
+    "sha256": "af0363da18865101e11572fe97d4c55795d5c00ba99f05baa081f4ed1884bff4",
+    "status": "published",
+    "tracks": {
+      "Main": 6340,
+      "Position": 212
+    }
+  },
+  "kdd/2023": {
+    "gap": null,
+    "observed_on": "2026-12-04",
+    "records": 496,
+    "sha256": "ffa90c8fcf43f2f841ab536a3a288deb5bc17339d5cec5b0979705e5916a4be7",
+    "status": "published",
+    "tracks": {
+      "Applied Data Science": 183,
+      "Main": 313
+    }
+  },
+  "kdd/2024": {
+    "gap": null,
+    "observed_on": "2026-12-04",
+    "records": 562,
+    "sha256": "a0ebe5d70409db734cc1ed8068c92ad5a30a5eb5058283f93320a507808591b6",
+    "status": "published",
+    "tracks": {
+      "Applied Data Science": 151,
+      "Main": 411
+    }
+  },
+  "kdd/2025": {
+    "gap": null,
+    "observed_on": "2026-12-04",
+    "records": 771,
+    "sha256": "0a4f9fd9bf05785de8d5b96a30e604a0b1e7279b19d29b77746e8624cc83bf55",
+    "status": "published",
+    "tracks": {
+      "Applied Data Science": 155,
+      "Datasets and Benchmarks": 64,
+      "Main": 552
+    }
+  },
+  "kdd/2026": {
+    "gap": null,
+    "observed_on": "2026-12-04",
+    "records": 1407,
+    "sha256": "b89fc8cd4e632417a78c37ee808c3fe44fb4e3a56999b9096e599d30eb5a8551",
+    "status": "published",
+    "tracks": {
+      "AI for Sciences": 238,
+      "Applied Data Science": 185,
+      "Blue Sky Ideas": 17,
+      "Datasets and Benchmarks": 182,
+      "Main": 785
+    }
+  },
+  "neurips/2023": {
+    "gap": null,
+    "observed_on": "2026-12-04",
+    "records": 3540,
+    "sha256": "86fc441e34b4f9c82134f3663c075221a67c93c241faeb3ec0a3edf0eb9e0b3e",
+    "status": "published",
+    "tracks": {
+      "Datasets and Benchmarks": 322,
+      "Main": 3218
+    }
+  },
+  "neurips/2024": {
+    "gap": null,
+    "observed_on": "2026-12-04",
+    "records": 4493,
+    "sha256": "4ec398338e128fe9ffcccd7310fd09ca2cca3add4766019088d53236713245b1",
+    "status": "published",
+    "tracks": {
+      "Datasets and Benchmarks": 459,
+      "Main": 4034
+    }
+  },
+  "neurips/2025": {
+    "gap": null,
+    "observed_on": "2026-12-04",
+    "records": 5823,
+    "sha256": "5c02bb9d0c2fc18b51ce5587ceca53899060410e66f37311da0f99281bf5aef7",
+    "status": "published",
+    "tracks": {
+      "Datasets and Benchmarks": 497,
+      "Main": 5286,
+      "Position": 40
+    }
+  },
+  "neurips/2026": {
+    "gap": "schedule_only",
+    "observed_on": "2026-12-04",
+    "records": 9002,
+    "sha256": "a704cc0fe5b9118040fc84655a4fa5ae07aaabd15057c618f8e28153ff53ca36",
+    "status": "accepted",
+    "tracks": {
+      "Evaluations and Datasets": 969,
+      "Main": 7896,
+      "Position": 137
+    }
+  },
+  "sigir/2023": {
+    "gap": null,
+    "observed_on": "2026-12-04",
+    "records": 372,
+    "sha256": "58ae7fd7023df40b4a2d83560b7be016b5b2193663b1c1fb8fcbad31c0476921",
+    "status": "published",
+    "tracks": {
+      "Main": 165,
+      "Perspectives": 6,
+      "Reproducibility": 7,
+      "Resources": 40,
+      "Short": 154
+    }
+  },
+  "sigir/2024": {
+    "gap": null,
+    "observed_on": "2026-12-04",
+    "records": 301,
+    "sha256": "5bc5c50237d588323794e9ebee2a08e6f8912cd071e5984a3cb27058f1b3f563",
+    "status": "published",
+    "tracks": {
+      "Main": 160,
+      "Perspectives": 8,
+      "Resources": 46,
+      "Short": 87
+    }
+  },
+  "sigir/2025": {
+    "gap": null,
+    "observed_on": "2026-12-04",
+    "records": 435,
+    "sha256": "3cba89da5623c567c2e3f15057a8c53e754a949bb0298dabefc3da577f1af212",
+    "status": "published",
+    "tracks": {
+      "Low Resource Environments": 10,
+      "Main": 239,
+      "Perspectives": 10,
+      "Reproducibility": 27,
+      "Resources": 43,
+      "Short": 106
+    }
+  },
+  "sigir/2026": {
+    "gap": null,
+    "observed_on": "2026-12-04",
+    "records": 626,
+    "sha256": "5db80fd64a9da9e39f35f8e366ec932a235db8876ca191a8ffdb792f82946a7e",
+    "status": "published",
+    "tracks": {
+      "Industry": 129,
+      "Low Resource Environments": 14,
+      "Main": 233,
+      "Perspectives": 12,
+      "Reproducibility": 28,
+      "Resources": 61,
+      "Short": 149
+    }
+  },
+  "www/2023": {
+    "gap": null,
+    "observed_on": "2026-12-04",
+    "records": 402,
+    "sha256": "fa73c43b20fd7326183db7ebab5178a818fdb2333b9e0dc138af99e27d5a2877",
+    "status": "published",
+    "tracks": {
+      "Main": 371,
+      "Web4Good": 31
+    }
+  },
+  "www/2024": {
+    "gap": null,
+    "observed_on": "2026-12-04",
+    "records": 428,
+    "sha256": "a5de9b71ca7b575a809be839056045a755e29681022bcb92736050790424eba1",
+    "status": "published",
+    "tracks": {
+      "Main": 405,
+      "Web4Good": 23
+    }
+  },
+  "www/2025": {
+    "gap": null,
+    "observed_on": "2026-12-04",
+    "records": 442,
+    "sha256": "7bacad7bcf1a210d8dc53bbb6d48529aabe51b13a2493864c5ad402b2693071d",
+    "status": "published",
+    "tracks": {
+      "Main": 409,
+      "Web4Good": 33
+    }
+  },
+  "www/2026": {
+    "gap": null,
+    "observed_on": "2026-12-04",
+    "records": 950,
+    "sha256": "dddc62b5701ee3eaae4a4fec8bb63e55ddfc915aaf49633a276892eee749a97c",
+    "status": "published",
+    "tracks": {
+      "Industry": 57,
+      "Main": 676,
+      "Short": 122,
+      "Web4Good": 95
+    }
+  }
+}

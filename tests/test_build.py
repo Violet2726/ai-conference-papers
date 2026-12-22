@@ -1,10 +1,8 @@
 import pytest
-
-from confpapers.build import BuildError, build
-from confpapers.build import pipeline
-from confpapers.validate import validate
-
 from conftest import make_record
+
+from tools.acquire import BuildError, build, pipeline
+from tools.validate import validate
 
 
 def test_build_skips_off_cycle_editions_and_reports_missing_results(tmp_path, monkeypatch):
@@ -18,7 +16,10 @@ def test_build_skips_off_cycle_editions_and_reports_missing_results(tmp_path, mo
         if years == [2023]:
             fetcher.used[source] = raw
             record = make_record(
-                id="iccv-2023-Sample", venue="ICCV", year=2023, openreview_id=None,
+                id="iccv-2023-Sample",
+                venue="ICCV",
+                year=2023,
+                openreview_id=None,
                 url="https://openaccess.thecvf.com/content/ICCV2023/html/Sample.html",
             )
             return {2023: ([record], [source])}

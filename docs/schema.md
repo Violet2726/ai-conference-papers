@@ -1,87 +1,29 @@
-# 数据格式
+# Contract 1 · 目录和查询
 
-数据位于 `data/papers/<venue>/<year>.jsonl`。目录名为 `neurips`、`icml`、`iclr`、`cvpr`、`iccv`、`acl`、`aaai`、`kdd`、`acmmm`、`www`、`sigir`。文件为 UTF-8、LF 换行，每行一篇论文，按标题的大小写折叠值再按 `id` 排序。机器可读的定义见 [`schema/paper.schema.json`](../schema/paper.schema.json)（JSON Schema 2020-12）。
+可执行定义见 [contracts](../contracts)。采集器的 13 字段私有输入只用于维护。公开的逻辑记录固定为 16 字段。使用者只需要一个 SDK 和一个有可信根指纹的发行目录。
 
-## 示例
+## 数据与证据
 
-```json
-{
-  "id": "iclr-2025-zCxGCdzreM",
-  "venue": "ICLR",
-  "year": 2025,
-  "title": "Kinetix: Investigating the Training of General Agents through Open-Ended Physics-Based Control Tasks",
-  "authors": ["Michael Matthews", "Michael Beukman", "Chris Lu", "Jakob Foerster"],
-  "abstract": "While large models trained with self-supervised learning on offline datasets have shown …",
-  "track": "Main",
-  "topic": "Reinforcement Learning->Deep RL",
-  "presentation": "Oral",
-  "url": "https://openreview.net/forum?id=zCxGCdzreM",
-  "pdf_url": "https://openreview.net/pdf?id=zCxGCdzreM",
-  "doi": null,
-  "openreview_id": "zCxGCdzreM"
-}
-```
+- 必需的书目信息为 `id, title, venue, year, track, authors, url`。会议年和展示名按登记表给出。署名原序保留，同名不合并。同一研究的不同版本可有独立条目。
+- `abstract, topic, presentation, doi, openreview_id, pdf_url` 可空。省略表示没有请求，null 表示本次不可用。`evidence.missing` 说明缺失、未核验或权利限制。仅请求摘要也会附带缺失原因。
+- `status` 为 accepted、published、withdrawn 或 retracted。录用日程不等于正式卷册。被确认撤回或撤稿的记录默认隐藏，精确解析仍保留状态。`relations` 只记录有来源的方向关系。
+- `evidence` 含来源届次、落地页、核验日期、正式卷册、权利和变换。题名与作者等是书目定位，摘要是规范化文本。缺少再分发依据时，先移除表达性内容再生成所有派生物。其余来源的批量重发条件仍需核查。
 
-## 字段
+## 查询与排序
 
-所有字段都会出现且顺序固定；没有取值时为 `null`，不会出现空字符串。
+1. 先识别标准 ID、DOI、OpenReview 或登记的来源链接。只有会议 slug 不区分大小写。DOI 包装可去除，后缀含标点时保留；OpenReview 区分大小写。裸标识未命中时仅疑似普通论坛编号允许作为词法查询。
+2. 空白表示 AND，大写单独的 OR 联合候选。双引号为同一字段的连续词。字段为 title、abstract、topic、author。全局减号排除。纯排除需指定范围。分组括号、任意正则和 SQL 都不支持。前缀末尾单个星号需至少 3 个字符，展开超过 32 词报错。最多 512 个码点、24 个原子、8 个 OR 组。
+3. NFKC 与大小写折叠后先识别 C++ 和 C#，再取连续字母或数字。连字符单元按连续词处理。希腊字母、复数和显式扩展以发行词表为准。author 姓名筛选允许换序，同一署名内全部出现。带引号的作者短语仍需连续。expand 只对原词启用已登记扩展。
+4. editions 是固定并集，再与 venues 和 years 取交。tracks、topics、presentations 等条件组内或、组间与。空值分组选 `__unknown__`。遇到不存在的范围或枚举返回错误。分面计数只排除本组条件。总数为应用条件后、分页前的精确数。scope 是会议届次的总覆盖。
+5. 题名、摘要、主题、作者权重分别为 6、1、2、2。一个原子匹配字段权重和乘 100，原词加 10，题名首词加 5。同义和前缀候选取最高贡献，组内去重求和，多个完整组取最大。默认分数降序、年降序、ID 升序。year 和 oldest 按年降序或升序，title 按发行时生成的全局序号。最终以 ID 决胜。
+6. `match` 是原文中的命中片段，区间按 Unicode 码点计，起含止不含。作者另给从零计的索引。结构化错误和各命令输入输出见 `confpapers schema <command>`。查询失败不能当作零结果。
 
-| 字段 | 类型 | 说明 |
-|---|---|---|
-| `id` | string | 稳定 ID，格式 `<会议目录名>-<年份>-<来源 ID>` |
-| `venue` | string | 会议显示名，例如 `NeurIPS` 或 `ACM MM` |
-| `year` | integer | 会议年份 |
-| `title` | string | 标题。已去除 HTML 标签、合并空白；数学公式保留原样（如 `$O(\sqrt{T})$`） |
-| `authors` | string[] | 作者显示名，按署名顺序 |
-| `abstract` | string \| null | 摘要，换行已合并为空格 |
-| `track` | string | 论文集轨道，取值见下表 |
-| `topic` | string \| null | 会议给出的研究方向，见下文 |
-| `presentation` | string \| null | 来源公开的最高报告形式，取 `Oral`、`Spotlight` 或 `Poster` |
-| `url` | string | 论文主页：正式论文集页面优先，其次 OpenReview，最后为会议官网的论文页 |
-| `pdf_url` | string \| null | PDF 链接 |
-| `doi` | string \| null | 由论文集或 DOI 注册元数据确认的 DOI |
-| `openreview_id` | string \| null | OpenReview forum ID；页面为 `https://openreview.net/forum?id=<openreview_id>` |
+## 静态块
 
-### `id`
+原始 manifest.json 的 SHA-256 是快照身份。根 files 数组记录角色、路径、压缩字节数、精确解压长度、记录数与 SHA-256。catalog 是逐届 JSONL.gz，locator 是服务端按届的最小来源记录，sources 为权利表。cards、details、identifiers、postings 先读受校验的目录，再按描述符读取子块。网页需要 search/、lookup/keys/、sources/ 和根清单。不要自动给二进制 gzip 块添加 HTTP 内容编码。
 
-ID 前缀使用目录名和举办年份，因此 ACM MM 的 ID 以 `acmmm-` 开头。来源 ID 取自以下字段。
+按 ID 的 ASCII 字节升序分配 n。资料卡和详情每 32 条一块。标识键前缀 id:、or:、doi:、url:，首个 SHA-256 字节决定 bucket。位置按 n × 65536 + 字段号 × 16384 + 位置编码。作者的每条署名占 32 个位置。超长构建失败，不截断。词项块按 Unicode 码点排序，包含区间端点。每段独立从零做差分，须取得目标词全部分段。首项允许 0，后续增量严格为正。
 
-| 会议 | 来源 ID | 示例 |
-|---|---|---|
-| ACL | ACL Anthology 编号中卷与序号部分 | `acl-2025-long.1019`（对应 `2025.acl-long.1019`） |
-| AAAI | AAAI OJS 文章编号 | `aaai-2025-33519` |
-| ICLR、NeurIPS、ICML | OpenReview forum ID（可能以 `-` 或 `_` 开头），缺失时使用日程编号或正式论文页标识 | `iclr-2025-zCxGCdzreM` |
-| CVPR、ICCV | CVF 论文页文件名去掉 `.html` | 见各届 CVF 论文页 |
-| KDD、ACM MM、WWW、SIGIR | ACM 论文 DOI 去掉 `10.1145/` 后的卷册和论文编号 | 见论文的正式 DOI |
+## 交接
 
-### `track`
-
-| 会议 | 取值 |
-|---|---|
-| ACL | `Long`、`Short` |
-| AAAI | `Main`（各技术轨道），专题轨道 `AI for Social Impact`、`Safe and Robust AI`（2023）、`Safe, Robust and Responsible AI`（2024）、`AI Alignment`（2025–2026） |
-| ICML | `Main`、`Position`（Position Paper Track） |
-| NeurIPS | `Main`、`Datasets and Benchmarks`（2023–2025）、`Evaluations and Datasets`（2026 年该轨道的新名称）、`Position`（2025 起） |
-| ICLR、CVPR、ICCV | `Main` |
-| KDD | `Main`、`Applied Data Science`、`Datasets and Benchmarks`、`AI for Sciences`、`Blue Sky Ideas` |
-| ACM MM | `Main`、`Datasets`、`Reproducibility`、`Brave New Ideas` |
-| WWW | `Main`、`Short`、`Industry`、`Web4Good` |
-| SIGIR | `Main`、`Short`、`Resources`、`Reproducibility`、`Perspectives`、`Low Resource Environments`、`Industry` |
-
-### `topic`
-
-研究方向直接采用会议自己的分类，便于按领域筛选（命令行用 `--topic` 做子串匹配，`python -m confpapers topics` 可列出全部取值及篇数）：
-
-- **ICLR 2024 起、ICML 2024 起、NeurIPS**：投稿时选择的 primary area，形如 `一级领域->二级领域`，例如 `Deep Learning->Large Language Models`、`Applications->Computer Vision`。NeurIPS 2023 原始数据用 `/` 分隔，已统一为 `->`。各年的分类体系不完全相同。
-- **ICLR 2023**：当年的 13 个 area，例如 `Reinforcement Learning`、`Deep Learning and representational learning`。
-- **AAAI**：论文所在技术轨道的方向，去掉了分卷编号，例如 `AAAI Technical Track on Computer Vision VIII` 记为 `Computer Vision`。专题轨道论文为 `null`。
-- **其他来源**：正式目录或日程明确标注且能定位到单篇论文的研究方向可映射到 `topic`。缺失值为 `null`。
-
-### `presentation`
-
-会议日程提供活动类型或报告形式时，优先级为 `Oral`、`Spotlight`、`Poster`。对于 ICLR、ICML、NeurIPS 的官方日程，还会按录用决定中的报告标签归类。无可核对的标签时记为 `null`。
-
-## 其他文件
-
-- `data/manifest.json` 记录各分片的篇数、轨道、字段覆盖数（`coverage`）、字节数、SHA-256、抓取日期（`retrieved`）和来源地址（`sources`）。`python -m confpapers validate --complete` 核对这些信息与全部应收录届次。
-- `schema/paper.schema.json`：单条记录的 JSON Schema，可用任何 JSON Schema 校验器校验。
+公开链接采用 `/#/search?s=…&q=…&edition=…&paper=…`。多选参数用单数键重复传递。交接文件按 [Review Schema](../contracts/review.schema.json) 重新运行查询，逐项核对成员关系。仅接受当前指纹，选中顺序按 ids，全集按查询全序。文件中没有本地笔记、模型凭据或原始上传。CSL 姓名不强拆，引用键统一由 p 加原始 ID UTF-8 十六进制组成。CSV 针对电子表格防公式解释，逐字交换请用 JSONL。

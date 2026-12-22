@@ -1,0 +1,126 @@
+"""Exercise the executable boundary, including stdout discipline and stdin validation."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from confpapers import Catalog
+
+
+def run(base: Path, *args: str, data: str | None = None, code: int = 0):
+    result = subprocess.run(
+        [sys.executable, "-m", "confpapers", "--root", str(base), *args],
+        input=data,
+        text=True,
+        encoding="utf-8",
+        capture_output=True,
+        timeout=15,
+    )
+    assert result.returncode == code, (result.stdout, result.stderr)
+    assert not result.stderr
+    assert result.stdout.count("\n") == 1 and "\x1b" not in result.stdout
+    return json.loads(result.stdout)
+
+
+@pytest.fixture(scope="module")
+def sample(tmp_path_factory):
+    root = tmp_path_factory.mktemp("cli")
+    report = run(root, "sync")
+    assert report["records"] == 1075
+    return root
+
+
+def test_status_schema_missing(tmp_path, sample):
+    assert run(tmp_path, "status", code=3)["installed"] is False
+    missing = run(tmp_path, "search", "RAG", code=3)
+    assert missing["error"]["code"] == "SNAPSHOT_MISSING"
+    assert not list(tmp_path.iterdir())
+    assert run(tmp_path, "schema", "get")["input"]["required"] == ["ids"]
+    assert run(sample, "status")["editions"]["acl/2023"]["abstracts"] == 1075
+    assert run(sample, "verify")["records"] == 1075
+    assert run(sample, "status", "--detail")["editions"][0]["key"] == "acl/2023"
+
+
+def test_cli_chain(sample, tmp_path):
+    q = "retrieval augmented generation"
+    result = run(sample, "search", q, "--edition", "acl/2023", "--limit", "1")
+    json_page = run(
+        sample,
+        "search",
+        "--input",
+        "-",
+        data=json.dumps(dict(query=dict(q=q, editions=["acl/2023"]), limit=1)),
+    )
+    assert result == json_page and result["total"] == 5
+    pid = result["items"][0]["id"]
+    assert pid == "acl-2023-short.133"
+    r = run(sample, "get", pid, "acl-2023-missing", pid, "--fields", "title,url", code=4)
+    assert r["error"]["code"] == "PARTIAL_LOOKUP" and r["items"][0]["record"] == r["items"][2]["record"]
+    url = r["items"][0]["record"]["url"]
+    assert run(sample, "resolve", url)["item"]["id"] == pid
+    review = run(sample, "export", q, "--format", "review", "--output", "-", "--select", pid)
+    assert review["ids"] == [pid] and review["snapshot"] == result["snapshot"]
+    link = run(sample, "link", q, "--paper", pid)["link"]
+    assert link.startswith("/#/search?s=") and "paper=" + pid in link
+    assert run(sample, "search", "unfindabletokenzero")["total"] == 0
+    path = tmp_path / "out.csl"
+    report = run(sample, "export", q, "--format", "csl-json", "--output", str(path))
+    assert len(json.loads(path.read_bytes())) == report["records"] == 5
+
+
+@pytest.mark.parametrize(
+    "input,options",
+    [
+        ('{"query":{},"extra":1}', ()),
+        ('{"query":{"q":"test","q":"x"}}', ()),
+        ("[]", ()),
+        ("null", ()),
+        ("{}", ()),
+        ('{"query":{"q":"test"}}', ("--limit", "1")),
+        ('{"query":null}', ()),
+        ('{"query":{},"limit":true}', ()),
+        ('{"query":{},"snapshot":"bad"}', ()),
+        ('{"query":{"q":"\\ud800"}}', ()),
+        ('{"query":{"years":["2023"]}}', ()),
+    ],
+)
+def test_bad_request(sample, input, options):
+    result = run(sample, "search", "--input", "-", *options, data=input, code=2)
+    assert result["error"]["action"] in {"correct_arguments", "edit_query"}
+
+
+def test_no_stdout_on_failed_stream(sample):
+    args = [
+        sys.executable,
+        "-m",
+        "confpapers",
+        "--root",
+        str(sample),
+        "export",
+        "other",
+        "--format",
+        "review",
+        "--select",
+        "acl-2023-short.133",
+        "--output",
+        "-",
+    ]
+    r = subprocess.run(args, capture_output=True, timeout=10)
+    assert r.returncode == 2 and r.stdout == b""
+    assert json.loads(r.stderr)["error"]["code"] == "INVALID_ARGUMENT"
+
+
+def test_no_unrequested_network(monkeypatch, sample):
+    def unexpected(*args, **kwargs):
+        pytest.fail("offline SDK attempted a network request")
+
+    monkeypatch.setattr("urllib.request.urlopen", unexpected)
+    with Catalog.open(root=sample) as db:
+        assert db.get("acl-2023-long.1").url
+        assert db.resolve(db.get("acl-2023-long.1").url).id == "acl-2023-long.1"
+        assert db.search({"q": "language"}).total > 0
