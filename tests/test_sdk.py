@@ -297,9 +297,12 @@ def test_withheld_sentinel(tmp_path):
     rows, eds = fixture()
     raw = json.loads((BASE / "sources/example.json").read_bytes())[0]
     raw.update(abstract="unshareablexyz", url="https://openreview.net/forum?id=AbCdEfGhIj")
+    # Apply the real ICLR rule before compiling this three-record test fixture.
     rows[0] = admit(raw, "iclr/2025", eds[0])
+    assert rows[0]["abstract"] is None
+    assert rows[0]["evidence"]["abstract"]["decision"] == "link_only"
     d = tmp_path / "corpus"
-    pin = build_release(d, rows, eds, "withheld")
+    pin = build_release(d, rows, eds, "withheld", example=True)
     for path in d.rglob("*.gz"):
         assert b"unshareablexyz" not in gzip.decompress(path.read_bytes())
     with Catalog.open(pin["snapshot"], d) as db:
@@ -309,6 +312,14 @@ def test_withheld_sentinel(tmp_path):
         out = tmp_path / "export"
         db.export(Query(), out, "jsonl")
         assert "unshareablexyz" not in out.read_text()
+
+
+def test_release_compiler_rejects_unpinned_unicode(tmp_path, monkeypatch):
+    monkeypatch.setattr("tools.compile.unicodedata.unidata_version", "16.0.0")
+    destination = tmp_path / "release"
+    with pytest.raises(ValueError, match="pinned CPython 3.12"):
+        build_release(destination, *fixture(), "unpinned")
+    assert not destination.exists()
 
 
 def test_reproducibility_and_install(tmp_path, tiny):
