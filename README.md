@@ -1,5 +1,7 @@
 # AI Conference Papers
 
+[在线检索](https://ai-conference-papers-web.vercel.app/) · [离线版](https://github.com/Violet2726/ai-conference-papers/releases/tag/frontend-1.0.0) · [Agent SDK](https://github.com/Violet2726/ai-conference-papers/tree/sdk) · [可选翻译服务](https://github.com/Violet2726/ai-conference-papers/tree/services)
+
 [English](README.en.md) · [界面与交互](docs/design-system.md) · [第三方声明](docs/third-party-notices.md)
 
 在浏览器中检索 AI 会议论文，核对出处，比较候选，整理阅读清单，导出文献。无需账号、模型或常驻检索服务。界面有中文与英文，论文保留来源语言。
@@ -37,7 +39,7 @@ python -B AI-Conference-Papers-frontend.zip --open
 
 ## 从源码构建
 
-使用 Node.js 24 和 npm。站点只读取固定快照中的公开资源。`main` 提供 Agent 使用的 SDK 和数据，`services` 提供可选接口。这两个工作树都不是站点运行时依赖。
+使用 Node.js 24 和 npm。站点只读取固定快照中的公开资源。`sdk` 提供 Agent 使用的 SDK 和数据，`services` 提供可选接口。这两个工作树都不是站点运行时依赖。
 
 ~~~sh
 npm ci
@@ -59,7 +61,7 @@ npm run preview
 
 ## 部署和测试
 
-- 仅部署 `dist/`。将其作为独立站点放在 HTTPS 静态主机上。保留相对路径。`.json.gz` 按 `application/gzip` 原样传输，勿添加 `Content-Encoding` 或二次转码。入口、`catalog.json`、`offline.json` 和 `offline.js` 需重新验证，带内容指纹的资源可以长期缓存。`vercel.json` 定义构建和响应头。远端构建环境仍需提供固定数据，Git 签出仅包含测试样本。
+- 仅部署 `dist/`。将其作为独立站点放在 HTTPS 静态主机上。保留相对路径。`.json.gz` 按 `application/gzip` 原样传输，勿添加 `Content-Encoding` 或二次转码。入口、`catalog.json`、`offline.json` 和 `offline.js` 需重新验证，带内容指纹的资源可以长期缓存。`vercel.json` 定义构建和响应头。Vercel 从 `frontend` 构建。`npm run build:release` 用 Node.js 24 下载 [GitHub 发行页](https://github.com/Violet2726/ai-conference-papers/releases/tag/data-2026.12.22)的固定目录包，核对整个 ZIP 的 SHA-256 后用 Python 3 标准库解包，再检查清单与分块。普通的 `npm run build` 只读本机输入。
 - `npm run check` 运行严格类型检查、独立查询向量、完整性、备份和格式检查。`npx playwright install --with-deps chromium firefox webkit` 后用 `npm run test:e2e -- --workers 1` 检查刚构建的站点。测试会用 Python 3.10 或更高版本启动交付包所用的本机服务器。全量离线测试默认只在 Chromium 执行，设置 `ACP_OFFLINE_ALL=1` 可覆盖其他两个引擎。
 - 对照 SDK 时，`ACP_CONTRACTS` 指向含 `full-expected.json` 等向量的目录，`ACP_SUITE` 指定相应名称。`ACP_DATA` 和 `ACP_PIN` 可指定用于本地联调的编译目录和固定文件。接入本机测试服务时，`ACP_TEST_SERVICE` 指向含虚拟环境与 `scripts.local_session` 的独立服务源码。PDF 场景还需 `ACP_TEST_PDF`、`ACP_TEST_ASSETS`、`ACP_TEST_BWRAP`。浏览器测试使用一次性身份和本机固定应答。
 - 应用代码以 [MIT](LICENSE) 开源。作者、出版物、论文摘要与外部链接各有其来源和使用条件，见[第三方声明](docs/third-party-notices.md)和记录中的证据。

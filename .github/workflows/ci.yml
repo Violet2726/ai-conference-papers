@@ -25,3 +25,6 @@ jobs:
       - run: npx --no-install playwright install --with-deps chromium firefox webkit
       - run: npm run test:e2e -- --workers 1
       - run: python3 tools/serve.py --check
+      - name: Verify the pinned production catalog
+        if: github.event_name == 'push' && github.ref == 'refs/heads/frontend'
+        run: npm run build:release && python3 tools/serve.py --check

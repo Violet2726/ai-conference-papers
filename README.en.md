@@ -1,5 +1,7 @@
 # AI Conference Papers
 
+[Search papers](https://ai-conference-papers-web.vercel.app/) · [Offline reader](https://github.com/Violet2726/ai-conference-papers/releases/tag/frontend-1.0.0) · [Agent SDK](https://github.com/Violet2726/ai-conference-papers/tree/sdk) · [Optional translation service](https://github.com/Violet2726/ai-conference-papers/tree/services)
+
 [简体中文](README.md) · [Interface and interaction](docs/design-system.md) · [Third-party notices](docs/third-party-notices.md)
 
 Find AI conference papers, check their sources, compare candidates and export citations in your browser. No account, model or search backend is required. Choose English or Chinese for the interface. Titles, tracks and presentation names retain their source wording.
@@ -32,7 +34,7 @@ Translation is optional. Check the service, operator, provider, model, price, re
 
 ## Build and verify
 
-Use Node.js 24 with npm. The `main` branch provides the Agent SDK and immutable catalog. The `services` branch exposes the optional translation API. The site runs independently of both checkouts.
+Use Node.js 24 with npm. The `sdk` branch provides the Agent SDK and immutable catalog. The `services` branch exposes the optional translation API. The site runs independently of both checkouts.
 
 ~~~sh
 npm ci
@@ -52,7 +54,7 @@ npm run preview
 
 Use `npm run dev:demo` or `npm run build:demo` with the three synthetic test papers. A standard build stops when the pinned catalog is unavailable.
 
-Deploy only `dist/` at a dedicated HTTPS origin. Preserve relative paths. Send `.json.gz` as raw `application/gzip` without `Content-Encoding`. Revalidate the HTML entry point, `catalog.json`, `offline.json` and `offline.js`. Content-addressed files can be cached long-term. The Vercel configuration also requires a staged catalog or a build environment with matching data.
+Deploy only `dist/` at a dedicated HTTPS origin. Preserve relative paths. Send `.json.gz` as raw `application/gzip` without `Content-Encoding`. Revalidate the HTML entry point, `catalog.json`, `offline.json` and `offline.js`. Content-addressed files can be cached long-term. Vercel builds the `frontend` branch with `npm run build:release`. Node.js 24 downloads the pinned archive from GitHub Releases and checks its SHA-256 before Python 3 extracts it. The regular staging step checks the manifest and data blocks. Plain `npm run build` uses local files only.
 
 After a build, run `npx playwright install --with-deps chromium firefox webkit` followed by `npm run test:e2e -- --workers 1`. The tests use Python 3.10 or later to start the same local server as the portable site. Use `ACP_OFFLINE_ALL=1` for full offline checks in all engines. For SDK parity, point `ACP_CONTRACTS` at the directory containing the corresponding `*-expected.json` files and set `ACP_SUITE`. `ACP_DATA` and `ACP_PIN` override build inputs for controlled integration tests. To exercise the local translation fixture, set `ACP_TEST_SERVICE` to its checkout with `.venv` and `scripts.local_session`. PDF testing additionally uses `ACP_TEST_PDF`, `ACP_TEST_ASSETS` and `ACP_TEST_BWRAP`. Tests use temporary identities and local fixed responses.
 

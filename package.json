@@ -1,6 +1,6 @@
 {
   "name": "ai-conference-papers-web",
-  "version": "1.0.0-rc.1",
+  "version": "1.0.0",
   "description": "Static, snapshot-bound research workspace for AI conference papers",
   "license": "MIT",
   "private": true,
@@ -12,6 +12,7 @@
     "dev": "vite --host 127.0.0.1",
     "typecheck": "vue-tsc --noEmit",
     "build": "npm run typecheck && vite build",
+    "build:release": "npm run catalog -- --release && npm run build",
     "preview": "vite preview --host 127.0.0.1",
     "test": "node --test tests/*.test.ts",
     "test:e2e": "playwright test",
