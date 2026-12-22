@@ -1,0 +1,21 @@
+import type { Card, CatalogInfo, Detail, Page, Paper, Poll, Query, Report, Review } from './types.ts'
+import type { Format } from './formats.ts'
+
+export type Calls = {
+  init: [{ base: string }, CatalogInfo]
+  page: [Poll, Page]
+  detail: [{ id: string; q?: Query }, Detail]
+  cards: [{ ids: string[] }, Card[]]
+  review: [Review, Report]
+  export: [{ format: Format; q: Query; ids?: string[] }, { file: Blob; count: number }]
+  papers: [{ ids: string[] }, Paper[]]
+}
+export type Task = keyof Calls
+export type Input<K extends Task> = Calls[K][0]
+export type Output<K extends Task> = Calls[K][1]
+export type Request =
+  { [K in Task]: { id: number; method: K; data: Input<K> } }[Task] | { id: number; method: 'cancel' }
+export type Response =
+  | { id: number; ok: true; data: Output<Task> }
+  | { id: number; ok: false; code: string; error: string }
+  | { id: number; progress: number; total: number }

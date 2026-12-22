@@ -1,0 +1,237 @@
+import { compareUnicode, facets, fail, isObject, known, searchFields, sorts } from './types.ts'
+import type { Lexicon, Query, Sort, WireQuery } from './types.ts'
+
+export function emptyQuery(): Query {
+  return {
+    q: '',
+    editions: [],
+    venues: [],
+    years: [],
+    tracks: [],
+    topics: [],
+    presentations: [],
+    author: '',
+    sort: 'relevance',
+    expand: false,
+    include_inactive: false,
+  }
+}
+const stringFields = ['editions', 'venues', 'tracks', 'topics', 'presentations'] as const
+const invalid = (why: string): never => fail('INVALID_QUERY', why)
+const cleanText = (t: unknown, n: number): string => {
+  if (
+    typeof t !== 'string' ||
+    Array.from(t).length > n ||
+    /[\x00-\x08\v\f\x0e-\x1f\ud800-\udfff]/u.test(t)
+  )
+    return invalid('invalid_text')
+  return t.trim()
+}
+function filterList(key: string, v: unknown): unknown[] {
+  if (!Array.isArray(v) || v.length > 128) return invalid('invalid_filter:' + key)
+  return [...new Set(v)]
+}
+export function queryFrom(raw: unknown): Query {
+  const q = emptyQuery()
+  if (!isObject(raw) || Object.keys(raw).some((k) => !Object.hasOwn(q, k)))
+    return invalid('unknown_field')
+  if ('q' in raw) q.q = cleanText(raw.q, 512)
+  if ('author' in raw) q.author = cleanText(raw.author, 160)
+  for (const key of stringFields) {
+    if (!(key in raw)) continue
+    q[key] = filterList(key, raw[key])
+      .map((v) => {
+        if (
+          typeof v !== 'string' ||
+          !v ||
+          Array.from(v).length > 512 ||
+          /[\u0000-\u001f\ud800-\udfff]/u.test(v)
+        )
+          return invalid('invalid_filter:' + key)
+        return v
+      })
+      .sort(compareUnicode)
+  }
+  if ('years' in raw)
+    q.years = filterList('years', raw.years)
+      .map((v) =>
+        typeof v === 'number' && Number.isInteger(v) && v >= 1900 && v <= 2200
+          ? v
+          : invalid('invalid_filter:years'),
+      )
+      .sort((a, b) => a - b)
+  if ('sort' in raw) {
+    if (!sorts.includes(raw.sort as Sort)) return invalid('invalid_option')
+    q.sort = raw.sort as Sort
+  }
+  for (const k of ['expand', 'include_inactive'] as const)
+    if (k in raw) {
+      const value = raw[k]
+      if (typeof value !== 'boolean') return invalid('invalid_option')
+      q[k] = value
+    }
+  return q
+}
+export function wireQuery(q: Query): WireQuery {
+  const w: WireQuery = { q: q.q, editions: q.editions, sort: q.sort, expand: q.expand }
+  for (const k of facets) if (q[k].length) Object.assign(w, { [k]: q[k] })
+  if (q.author) w.author = q.author
+  if (q.include_inactive) w.include_inactive = true
+  return w
+}
+
+export const PAPER_ID = /^([A-Za-z][a-zA-Z0-9]{1,15})-(\d{4})-([A-Za-z0-9_-][\w.-]*)$/
+const forum = /^[-_A-Za-z0-9]{8,14}$/
+const doi = /^10\.\d{4,9}\/[^\s<>]+$/u
+const originHosts = new Set([
+  'papers.example.invalid',
+  'openaccess.thecvf.com',
+  'cvpr.thecvf.com',
+  'aclanthology.org',
+  'proceedings.neurips.cc',
+  'proceedings.mlr.press',
+  'ojs.aaai.org',
+  'dl.acm.org',
+  'arxiv.org',
+  'raw.githubusercontent.com',
+])
+export function identifier(text: string): { key: string; optional: boolean } | null {
+  const target = (key: string, optional = false) => ({ key, optional })
+  const id = text.match(PAPER_ID)
+  if (id) return target('id:' + id[1]!.toLowerCase() + '-' + id[2] + '-' + id[3])
+  if (/^[a-z]{2,12}-\d{4}-/i.test(text)) return invalid('invalid_identifier')
+  if (/^(doi\s*:|10\.\d{4,})/i.test(text)) {
+    const d = text.replace(/^doi\s*:\s*/i, '')
+    return doi.test(d) ? target('doi:' + d.toLowerCase()) : invalid('invalid_doi')
+  }
+  if (/^openreview:/i.test(text)) {
+    const f = text.slice(text.indexOf(':') + 1).trim()
+    return forum.test(f) ? target('or:' + f) : invalid('invalid_identifier')
+  }
+  if (/^(?:[a-z]+:\/\/|(?:dx\.)?doi\.org\/|openreview\.net\/)/i.test(text)) {
+    try {
+      const raw = text.includes('://') ? text : 'https://' + text
+      const parsed = new URL(raw),
+        host = parsed.hostname
+      if (
+        !/^https?:$/i.test(parsed.protocol) ||
+        /[\s\\]/.test(raw) ||
+        parsed.hash ||
+        raw.split('/')[2]?.split('?')[0]?.toLowerCase() !== host
+      )
+        return invalid('invalid_link')
+      const path = decodeURIComponent(parsed.pathname)
+      if ((host === 'doi.org' || host === 'dx.doi.org') && !parsed.search && doi.test(path.slice(1)))
+        return target('doi:' + path.slice(1).toLowerCase())
+      if (
+        host === 'openreview.net' &&
+        (path === '/pdf' || path === '/forum') &&
+        parsed.searchParams.size === 1
+      ) {
+        const code = parsed.searchParams.get('id')
+        if (code && forum.test(code) && !parsed.search.includes('&')) return target('or:' + code)
+      }
+      if (originHosts.has(host) && path.replaceAll('/', '') && !parsed.search)
+        return target('url:' + host + path.replace(/\/+$/, ''))
+    } catch {
+      return invalid('invalid_link')
+    }
+    return invalid('invalid_link')
+  }
+  return forum.test(text) ? target('or:' + text, true) : null
+}
+
+export type Atom = { terms: string[]; field: number | null; prefix: boolean; alias: string[] }
+export type Expression = { groups: Atom[][]; negative: Atom[]; author: string[] }
+const tokenRE = /c(?:\+\+|#)(?![\p{L}\p{N}])|[\p{L}\p{N}]+/gu
+export function normalize(x: string, lex: Lexicon) {
+  return Array.from(x.normalize('NFKC'), (ch) => known(lex.exceptions, ch) ?? ch.toLowerCase()).join('')
+}
+const token = (s: string, lex: Lexicon) => known(lex.greek, s) ?? known(lex.forms, s) ?? s
+export function words(x: string, lex: Lexicon) {
+  return (normalize(x, lex).match(tokenRE) ?? []).map((t) => token(t, lex))
+}
+export type Token = { s: string; start: number; end: number }
+export function spans(value: string, lex: Lexicon): Token[] {
+  if (!value) return []
+  if (/^[\x00-\x7f]+$/.test(value))
+    return [...value.toLowerCase().matchAll(tokenRE)].map((m) => ({
+      s: token(m[0], lex),
+      start: m.index,
+      end: m.index + m[0].length,
+    }))
+  // Map normalized UTF-16 boundaries back to Unicode code points in the original.
+  const start: number[] = [],
+    end: number[] = []
+  let index = 0,
+    norm = ''
+  const pieces = new Intl.Segmenter('en', { granularity: 'grapheme' }).segment(value)
+  for (const { segment } of pieces) {
+    const part = normalize(segment, lex),
+      n = index + Array.from(segment).length
+    for (let j = 0; j < part.length; j++) {
+      start.push(index)
+      end.push(n)
+    }
+    index = n
+    norm += part
+  }
+  return [...norm.matchAll(tokenRE)].map((m) => ({
+    s: token(m[0], lex),
+    start: start[m.index]!,
+    end: end[m.index + m[0].length - 1]!,
+  }))
+}
+export function parse(q: Query, lex: Lexicon, exact = false): Expression {
+  const value = exact ? '' : q.q
+  const groups: Atom[][] = [[]],
+    negative: Atom[] = []
+  const re = /(-?)(?:([A-Za-z]+):)?(?:"([^"]*)"|([^\s"]+))(?=$|\s)/uy
+  let i = 0,
+    count = 0
+  while (i < value.length) {
+    if (/\s/u.test(value[i]!)) {
+      i++
+      continue
+    }
+    re.lastIndex = i
+    const m = re.exec(value)
+    if (!m) return invalid('syntax')
+    i = re.lastIndex
+    if (m[0] === 'OR') {
+      if (!groups.at(-1)!.length || groups.length >= 8) return invalid('or_group')
+      groups.push([])
+      continue
+    }
+    const [, neg, label, quote, plain] = m
+    const f = label ? searchFields.findIndex((k) => k === label) : null
+    if (f === -1) return invalid('field')
+    const text = (plain ?? quote)!
+    if (plain !== undefined && /[():]/.test(text)) return invalid('unsupported_syntax')
+    const prefix = text.includes('*'),
+      terms = words(text.replace(/\*$/, ''), lex)
+    if (!terms.length) return invalid('no_tokens')
+    if (
+      prefix &&
+      (plain === undefined ||
+        text.indexOf('*') !== text.length - 1 ||
+        terms.length !== 1 ||
+        [...terms[0]!].length < 3)
+    )
+      return invalid('prefix')
+    if (++count > 24) return invalid('too_many_atoms')
+    const alias =
+      q.expand && terms.length === 1 && !neg && !prefix && quote === undefined && f !== 3
+        ? (known(lex.aliases, terms[0]!) ?? [])
+        : []
+    const atom: Atom = { terms, field: f, prefix, alias }
+    const dest = neg ? negative : groups.at(-1)!
+    if (!dest.some((a) => JSON.stringify(a) === JSON.stringify(atom))) dest.push(atom)
+  }
+  if (groups.length > 1 && !groups.at(-1)!.length) return invalid('or_group')
+  if (negative.length && !groups[0]!.length && !q.venues.length && !q.editions.length && !q.years.length)
+    return invalid('exclusion_needs_scope')
+  const author = [...new Set(words(q.author, lex))]
+  if (q.author && (author.length < 1 || author.length > 24)) return invalid('invalid_author')
+  return { groups, negative, author }
+}

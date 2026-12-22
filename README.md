@@ -1,62 +1,62 @@
 # AI Conference Papers
 
-中文 | [English](README.en.md)
+[English](README.en.md) · [界面与交互](docs/design-system.md) · [第三方声明](docs/third-party-notices.md)
 
-[打开网站](https://ai-conference-papers-web.vercel.app/) · [快速开始](https://github.com/Violet2726/ai-conference-papers/blob/main/docs/quickstart.md)（含本地运行与翻译服务连接）
+在浏览器中检索 AI 会议论文，核对出处，比较候选，整理阅读清单，导出文献。无需账号、模型或常驻检索服务。界面有中文与英文，论文保留来源语言。
 
-![AI Conference Papers 首页](docs/images/home.png)
+![查找 AI 会议论文，按年份浏览会议](docs/images/home.png)
 
-检索 2023–2026 年 11 个 CCF-A 会议主会论文 97,155 篇：按会议年份加载、关键词检索、筛选比较、阅读清单与笔记、引用导出，全部在浏览器本地完成，无需注册。
+## 第一次使用
 
-面向 AI 研究人员的论文检索与阅读产品。浏览器端按需读取论文分片，支持论文元数据与摘要检索、筛选、比较、阅读清单和格式导出；比较选择与阅读清单一样保存在本机，刷新或新开标签页不丢失。论文翻译是可选的外部科研服务，服务不可用时不影响检索与阅读。
+已经取得完整站点压缩包时，可以直接运行下列命令。需要 Python 3.10 或更高版本的标准库。在 Windows 上也可以完整解压，双击 `Start.cmd`。
 
-阅读器可就地显示标题与摘要译文，并在本机按论文 ID 和原文内容缓存；切换论文后返回不会再次请求模型。对照阅读始终将完整中文译文与英文原文分块呈现，不按句数猜测语义对应。个人笔记与译文同为一等阅读内容，只存本机、永不自动淘汰，全部清除前先确认篇数；本机存储不可用时译文只保留在当前页面并明示，不静默丢失。宽屏为三栏工作台：左栏检索范围与筛选、中栏结果流、右栏检视器，J/K 移动、Space 预览、X 加入比较，打开论文不离开结果位置，上一篇/下一篇连读跨页时结果流跟随到该篇所在页，关闭后落在最后读的一篇；阅读中完成的新检索会让阅读器的位置与上一篇/下一篇按新结果集重新锚定，旧篇不在新结果中时只保留阅读本身、不再声称序号。窄屏阅读为全屏。研究方向、轨道与报告形式可多选（组内任一命中、组间同时满足），选项旁的计数是加入该项实际会增加的篇数；会议与年份保持单选，与检索范围的加载身份一致。笔记与译文都不进入普通论文检索的匹配、筛选、计数与排序，检索以原始学术元数据和英文术语为基础。PDF 任务从对应论文阅读页找回；重新连接同一 Services 后，最近记录可按论文恢复。失败任务「按原设置再次翻译」只带回任务记录中保存的产物、页码范围、来源类型与模型名，来源文件必须重新选择，服务地址、限额与 API Key 以当前表单为准并在提交前确认。产物文件名含论文、范围和格式；任务及文件按 Services 的保留期保存。服务令牌与模型 API Key 仅保存在当前标签页内存中。
+~~~sh
+python -B AI-Conference-Papers-frontend.zip --open
+~~~
 
-## 三个独立分支
+本地地址为 `http://127.0.0.1:8765/`。按 Ctrl+C 关闭。网页使用 Worker、Web Crypto 和浏览器存储，请通过本机 HTTP 或 HTTPS 打开。直接双击 HTML 无法运行。
 
-- [`main`](https://github.com/Violet2726/ai-conference-papers/tree/main)：论文元数据、采集与校验、发布、Schema 和 Python SDK 的唯一权威来源。
-- [`frontend`](https://github.com/Violet2726/ai-conference-papers/tree/frontend)：唯一正式用户产品。消费 main 的不可变数据快照，通过 HTTP API 对接可选科研服务。
-- [`services`](https://github.com/Violet2726/ai-conference-papers/tree/services)：独立部署的科研增强服务，目前提供按需论文翻译；服务 API 见 [`frontend-integration.md`](https://github.com/Violet2726/ai-conference-papers/blob/services/docs/frontend-integration.md)。
+- **找一篇**。粘贴 DOI、论文 ID 或来源链接。用 `acl-2025-long.1106` 可以定位到一篇 ACL 论文。
+- **查一个主题**。键入 `retrieval augmented generation`。默认要求各词都命中，可以分布在不同字段。加双引号查连续短语，`title:"retrieval augmented generation"` 只查题名。单词后加星号查前缀。检索语法面板有可直接执行的例子。
+- **浏览会议**。从首页选择年份，再选会议。会议浏览页可以核对各届的书目和摘要收录量。名称、轨道与报告形式沿用数据源，例如 `Long` 和 `Spotlight`。
+- **连续阅读**。用 Ctrl 或 ⌘ 加 K 定位搜索框。题名获得焦点后，用上下方向键或 J、K 移动，宽屏按空格预览，回车打开，X 加入比较。按 Esc 返回。字母快捷键可在设置中关闭。选中摘要原句可摘录到笔记。
+- **复核与导出**。可将最多五篇论文放在一起比较。导出格式包括 BibTeX、RIS、CSL JSON、CSV 和 JSONL。分享检索可以附上当前论文。打开 `review` 文件会先核对指纹和条件，列出重复、未收录和范围外的论文。不同快照只能主动重查，复核不会自动收藏。
 
-三个分支有独立提交历史、依赖、测试和 CI。日常协作只通过 main 发布的数据快照和 services 的 API 契约；不要合并或复制其他分支的业务代码。
+本版固定到 [data-version.json](data-version.json)。覆盖 2023–2026 年的 11 个会议、42 届、97,155 条书目。其中 20,328 条有可搜索的摘要。检索覆盖题名、作者、研究方向和可用摘要。全文请从原始来源获取。不能仅凭未命中断言论文没有讨论某一主题。
 
-## 本地运行
+## 个人资料和离线使用
 
-需要 Python 3.10+。产品本身使用原生 HTML、CSS、ES Modules 和 Web Worker，不需要 JavaScript 构建器。
+收藏、笔记、已读位置、保存的检索和本机译文与当前浏览器和站点地址关联。换地址、换浏览器或清除浏览数据前，从设置导出私人备份。备份未加密，可选择包含已保存译文。大备份分成多份，可按任意顺序恢复。导入只添加缺失项。未保存的冲突草稿另行下载。临时模式的数据在标签页关闭后会丢失。
 
-```bash
-python tools/update_data.py
-python -m http.server 8765 --bind 127.0.0.1 --directory .
-```
+浏览器可以使用整份本地站点，不需要外部网络。要在关闭站点进程或断网后继续用原地址，可在正式构建的设置中下载并校验离线目录。安装期间保持页面打开。完成后离线版固定到这次构建。需要更新时先移除离线目录，再联网刷新。离线目录和个人资料分开管理。浏览器仍有可能回收空间。
 
-打开 <http://127.0.0.1:8765/>。`tools/update_data.py` 读取 `data-version.json` 中固定的 main commit 和 manifest SHA-256，验证 manifest、42 个左右的数据分片及记录数后生成静态 gzip 分片。生成的 `assets/data/` 和 `assets/manifest.json` 是本地构建产物，不提交到 Git。
+可选翻译由使用者选择的独立服务提供。检查服务能力后再连接，服务令牌只留在当前标签页内存。PDF 上传校验和提交模型分开确认。提交前核对原文、服务、模型、范围、费用与保留期。提交结果不明时先查回执。翻译未经人工核对，重要结论请回看原文。模型提供方可能收费。浏览器不自动请求翻译。
 
-当前快照见 [data-version.json](data-version.json)。
+## 从源码构建
 
-更新只从 main 读取不可变快照。[main 的 `sync-from-main` 工作流](https://github.com/Violet2726/ai-conference-papers/blob/main/.github/workflows/sync-from-main.yml)先固定一个 main commit，再验证受影响的消费者，分别更新 frontend 的 `data-version.json` 和 services 的默认 pin。manifest digest 未变时不构建、不产生消费者提交。网页不维护另一份论文数据库或 Schema。
+使用 Node.js 24 和 npm。站点只读取固定快照中的公开资源。`main` 提供 Agent 使用的 SDK 和数据，`services` 提供可选接口。这两个工作树都不是站点运行时依赖。
 
-## 开发与验收
+~~~sh
+npm ci
+npm run catalog -- /path/to/confpapers/data
+npm run dev
+~~~
 
-运行浏览器检查时，请在单独的终端保持 HTTP 服务运行。
+传入目录应包含 `manifest.json` 及所引用的文件，可以是已解压的同版目录包，或从 SDK 发行包取得的 `confpapers/data`。构建工具校验固定清单、分块长度、SHA-256 和记录数，只复制网页需要的文件到本机 `.catalog/`。之后可移走输入目录。首次接入其他发行时，应先核对发布者、许可和撤回登记，再更新固定版本，并重做验收。
 
-```bash
-python -m pip install -r requirements-dev.txt
-python -m pytest -q
-node --test tests/*.test.mjs
-python -m http.server 8765 --bind 127.0.0.1 --directory .
-python -m tests.check_fixture --browser chromium
-python -m tests.check_frontend --browser chrome --full
-python -m tests.check_frontend --browser chrome --performance
-```
+~~~sh
+npm run check
+npm run build
+python3 -B tools/serve.py --check
+python3 -B tools/serve.py --bundle AI-Conference-Papers-frontend.zip
+npm run preview
+~~~
 
-独立 CI 运行 Python/JavaScript 单元测试、固定快照构建、Chromium 产品验收与性能门禁，并在 Chromium、Firefox 和 WebKit 上运行浏览器 fixture。真实数据验收与确定性 fixture 分开；浏览器模拟不代表真实设备或真实用户性能。
+只需体验界面或运行 CI 时可用 `npm run dev:demo` 或 `npm run build:demo`，内置三条明确标注的合成记录。正常构建缺少目录时会停止，不能把演示样本误发为正式站点。
 
-## 部署
+## 部署和测试
 
-Vercel 部署 `frontend` 生产分支，`dev/muse-frontend` 仅产生 Preview 部署。构建命令为 `python3 tools/update_data.py && python3 tools/package_site.py`：先固定并校验论文快照，再将首页、前端模块、公式资源和论文分片打包到 `dist/`，静态托管只发布该目录。分支过滤、HTTP 缓存与安全响应头由根目录 `vercel.json` 和 `tools/should_deploy.py` 管理。
-
-## 数据与许可
-
-稳定论文 ID、会议年份、记录字段和 PDF 来源以 main 的 [Schema](https://github.com/Violet2726/ai-conference-papers/blob/main/schema/paper.schema.json) 与 [数据说明](https://github.com/Violet2726/ai-conference-papers/blob/main/docs/schema.md) 为准。论文标题、摘要、作者、出版物和原文 PDF 的权利属于作者与出版方，仓库代码许可不覆盖论文内容。
-
-产品代码与文档按 [MIT](LICENSE) 发布。KaTeX 及其字体保留各自上游许可；详见 [第三方声明](docs/third-party-notices.md)。
+- 仅部署 `dist/`。将其作为独立站点放在 HTTPS 静态主机上。保留相对路径。`.json.gz` 按 `application/gzip` 原样传输，勿添加 `Content-Encoding` 或二次转码。入口、`catalog.json`、`offline.json` 和 `offline.js` 需重新验证，带内容指纹的资源可以长期缓存。`vercel.json` 定义构建和响应头。远端构建环境仍需提供固定数据，Git 签出仅包含测试样本。
+- `npm run check` 运行严格类型检查、独立查询向量、完整性、备份和格式检查。`npx playwright install --with-deps chromium firefox webkit` 后用 `npm run test:e2e -- --workers 1` 检查刚构建的站点。全量离线测试默认只在 Chromium 执行，设置 `ACP_OFFLINE_ALL=1` 可覆盖其他两个引擎。
+- 对照 SDK 时，`ACP_CONTRACTS` 指向含 `full-expected.json` 等向量的目录，`ACP_SUITE` 指定相应名称。`ACP_DATA` 和 `ACP_PIN` 可指定用于本地联调的编译目录和固定文件。接入本机测试服务时，`ACP_TEST_SERVICE` 指向含虚拟环境与 `scripts.local_session` 的独立服务源码。PDF 场景还需 `ACP_TEST_PDF`、`ACP_TEST_ASSETS`、`ACP_TEST_BWRAP`。浏览器测试使用一次性身份和本机固定应答。
+- 应用代码以 [MIT](LICENSE) 开源。作者、出版物、论文摘要与外部链接各有其来源和使用条件，见[第三方声明](docs/third-party-notices.md)和记录中的证据。

@@ -1,47 +1,28 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
+  "buildCommand": "npm run build",
+  "outputDirectory": "dist",
+  "framework": "vite",
+  "git": { "deploymentEnabled": { "frontend": true, "dev/*": false, "main": false, "services": false } },
   "headers": [
     {
+      "source": "/snapshots/(.*)\\.json\\.gz",
       "headers": [
-        {
-          "key": "Content-Type",
-          "value": "application/gzip"
-        },
-        {
-          "key": "Cache-Control",
-          "value": "public, max-age=31536000, immutable"
-        }
-      ],
-      "source": "/assets/data/(.*)\\.json\\.gz"
+        { "key": "Content-Type", "value": "application/gzip" },
+        { "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }
+      ]
     },
     {
-      "headers": [
-        {
-          "key": "Cache-Control",
-          "value": "public, max-age=3600"
-        }
-      ],
-      "source": "/assets/manifest.json"
+      "source": "/assets/(.*)",
+      "headers": [{ "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }]
     },
     {
+      "source": "/(.*)",
       "headers": [
-        {
-          "key": "Content-Security-Policy",
-          "value": "frame-ancestors 'none'"
-        }
-      ],
-      "source": "/(.*)"
+        { "key": "Content-Security-Policy", "value": "frame-ancestors 'none'" },
+        { "key": "X-Content-Type-Options", "value": "nosniff" },
+        { "key": "Referrer-Policy", "value": "no-referrer" }
+      ]
     }
-  ],
-  "buildCommand": "python3 tools/update_data.py && python3 tools/package_site.py",
-  "outputDirectory": "dist",
-  "git": {
-    "deploymentEnabled": {
-      "frontend": true,
-      "dev/muse-frontend": true,
-      "main": false,
-      "services": false
-    }
-  },
-  "ignoreCommand": "python3 tools/should_deploy.py"
+  ]
 }

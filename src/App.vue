@@ -1,0 +1,214 @@
+<script setup lang="ts">
+import { onMounted, onBeforeUnmount, defineAsyncComponent, nextTick } from 'vue'
+import {
+  Search,
+  Library as VenueIcon,
+  Bookmark,
+  Settings2,
+  History,
+  Scale,
+  Ellipsis,
+  Sun,
+  Moon,
+  Menu,
+} from '@lucide/vue'
+import {
+  info,
+  inSearch,
+  reading,
+  route,
+  sheet,
+  bootstrap,
+  go,
+  retry,
+  busy,
+  stopSearch,
+  submit,
+  problem,
+  split,
+  closeReader,
+} from './workspace.ts'
+import { announcement, issue, night, theme, t } from './ui/preferences.ts'
+import { comparing, durable, saved } from './library/library.ts'
+import Reader from './views/Reader.vue'
+import Results from './views/Results.vue'
+import Filters from './views/Filters.vue'
+import Discover from './views/Discover.vue'
+import SearchField from './ui/SearchField.vue'
+import Modal from './ui/Modal.vue'
+import Information from './views/Information.vue'
+import Library from './views/Library.vue'
+import mark from './mark.svg'
+const Translator = defineAsyncComponent(() => import('./translation/Translator.vue'))
+const Settings = defineAsyncComponent(() => import('./views/Settings.vue'))
+const Compare = defineAsyncComponent(() => import('./views/Compare.vue'))
+const Exchange = defineAsyncComponent(() => import('./views/Exchange.vue'))
+function keyboard(e: KeyboardEvent) {
+  if (e.isComposing || e.defaultPrevented || sheet.value) return
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+    e.preventDefault()
+    if ((!inSearch.value && route.value.view !== 'home') || (reading.value && !split.value)) go('home')
+    void nextTick(() => {
+      const input = document.querySelector<HTMLInputElement>('#query')
+      input?.focus()
+      input?.select()
+    })
+  } else if (e.key === 'Escape') {
+    if (busy.value) stopSearch()
+    else if (
+      reading.value &&
+      !(e.target as HTMLElement)?.closest('input,textarea,select,[contenteditable]')
+    )
+      closeReader()
+  }
+}
+function skip() {
+  document.querySelector<HTMLElement>(reading.value ? '#reader-title' : '#view-title')?.focus()
+}
+onMounted(() => {
+  bootstrap()
+  window.addEventListener('keydown', keyboard)
+})
+onBeforeUnmount(() => window.removeEventListener('keydown', keyboard))
+</script>
+<template>
+  <a class="skip" href="#content" @click.prevent="skip">{{ t('跳到主要内容', 'Skip to content') }}</a>
+  <div class="app-shell" :class="{ 'single-reader': reading && !split, 'search-page': inSearch }">
+    <header class="app-top">
+      <div class="bar-width">
+        <a class="brand" href="#/" @click.exact.prevent="go('home')">
+          <img alt="" width="34" height="34" :src="mark" />
+          <span>AI Conference Papers</span>
+        </a>
+        <nav v-if="!inSearch" class="topnav" :aria-label="t('主导航', 'Main navigation')">
+          <a
+            href="#/"
+            :aria-current="route.view === 'home' ? 'page' : undefined"
+            @click.exact.prevent="go('home')"
+          >
+            {{ t('论文检索', 'Search') }}
+          </a>
+          <a
+            href="#/venues"
+            :aria-current="route.view === 'venues' ? 'page' : undefined"
+            @click.exact.prevent="go('venues')"
+          >
+            {{ t('会议浏览', 'Conferences') }}
+          </a>
+          <a
+            href="#/library"
+            :aria-current="route.view === 'library' ? 'page' : undefined"
+            @click.exact.prevent="go('library')"
+          >
+            {{ t('阅读清单', 'Reading list') }}
+            <span v-if="saved.length" class="pill">{{ saved.length }}</span>
+          </a>
+        </nav>
+        <SearchField v-else :query="route.q.q" :busy="busy" @submit="submit" @cancel="stopSearch" />
+        <div class="utilities" v-if="info">
+          <button v-if="comparing.length" class="text comparison-link on" @click="sheet = 'compare'">
+            <Scale />
+            {{ t('比较', 'Compare') }} {{ comparing.length }}
+          </button>
+          <button v-if="inSearch" class="text" @click="go('library')">
+            <Bookmark />
+            {{ t('阅读清单', 'Reading list') }}
+            <span v-if="saved.length" class="pill">{{ saved.length }}</span>
+          </button>
+          <span v-if="inSearch || comparing.length" class="vline"></span>
+          <button
+            class="icon extra"
+            :title="t('检索记录', 'Search history')"
+            :aria-label="t('检索记录', 'Search history')"
+            @click="sheet = 'saved'"
+          >
+            <History />
+          </button>
+          <button
+            class="icon extra"
+            :title="t('切换主题', 'Switch theme')"
+            :aria-label="t('切换主题', 'Switch theme')"
+            @click="theme = night ? 'light' : 'dark'"
+          >
+            <Sun v-if="night" />
+            <Moon v-else />
+          </button>
+          <button
+            class="icon"
+            :title="t('设置', 'Settings')"
+            :aria-label="t('设置', 'Settings')"
+            @click="sheet = 'settings'"
+          >
+            <Settings2 />
+          </button>
+        </div>
+        <button
+          v-if="info"
+          class="icon main-more"
+          :aria-label="t('更多', 'More')"
+          :title="t('更多', 'More')"
+          @click="sheet = 'tools'"
+        >
+          <Menu class="phone-icon" />
+          <Ellipsis class="desktop-icon" />
+        </button>
+      </div>
+    </header>
+    <p v-if="!durable" class="notice">
+      {{ t('临时模式。请在关闭前导出资料。', 'Temporary session. Back up before closing.') }}
+    </p>
+    <p v-if="info?.synthetic" class="sample-notice">
+      {{ t('演示目录 · 合成样本', 'Demo catalog · Synthetic examples') }}
+    </p>
+    <main id="content" :class="{ split }">
+      <div v-if="!info" class="blank">
+        <h1 id="view-title" tabindex="-1">
+          {{
+            problem ? t('目录未就绪', 'Catalog unavailable') : t('正在打开论文目录…', 'Opening catalog…')
+          }}
+        </h1>
+        <p v-if="problem">{{ issue(problem) }}</p>
+        <button v-if="problem" class="button primary" @click="retry">{{ t('重试', 'Retry') }}</button>
+      </div>
+      <template v-else>
+        <Discover
+          v-if="route.view === 'home' || route.view === 'venues'"
+          :key="route.view"
+          :browse="route.view === 'venues'"
+        />
+        <Results v-else-if="inSearch" v-show="!reading || split" />
+        <Library v-else v-show="!reading || split" :key="route.view" />
+        <Reader v-if="reading" />
+      </template>
+    </main>
+    <nav class="below" :aria-label="t('移动导航', 'Mobile navigation')">
+      <button :aria-current="route.view === 'home' || inSearch ? 'page' : undefined" @click="go('home')">
+        <Search />
+        {{ t('检索', 'Search') }}
+      </button>
+      <button :aria-current="route.view === 'venues' ? 'page' : undefined" @click="go('venues')">
+        <VenueIcon />
+        {{ t('会议', 'Venues') }}
+      </button>
+      <button :aria-current="route.view === 'library' ? 'page' : undefined" @click="go('library')">
+        <Bookmark />
+        {{ t('清单', 'Library') }}
+      </button>
+      <button v-if="comparing.length" @click="sheet = 'compare'">
+        <Scale />
+        {{ t('比较', 'Compare') }} {{ comparing.length }}
+      </button>
+    </nav>
+  </div>
+  <template v-if="info">
+    <Modal v-if="sheet === 'filters'" :title="t('筛选', 'Filter results')" @close="sheet = ''">
+      <Filters draft />
+    </Modal>
+    <Translator v-else-if="sheet === 'translate'" />
+    <Settings v-else-if="sheet === 'settings'" />
+    <Compare v-else-if="sheet === 'compare'" />
+    <Exchange v-else-if="['review', 'export', 'cite', 'share'].includes(sheet)" :key="sheet" />
+    <Information v-else-if="sheet" :key="sheet" />
+  </template>
+  <div class="toast" role="status">{{ announcement }}</div>
+</template>

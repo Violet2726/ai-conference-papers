@@ -1,0 +1,219 @@
+import { test, expect } from '@playwright/test'
+import type { Page } from '@playwright/test'
+import { spawn } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
+import { createInterface } from 'node:readline'
+import { once } from 'node:events'
+import { join, resolve } from 'node:path'
+import { readFileSync } from 'node:fs'
+const service = process.env.ACP_TEST_SERVICE
+const pdf = process.env.ACP_TEST_PDF
+const assets = process.env.ACP_TEST_ASSETS
+const bwrap = process.env.ACP_TEST_BWRAP
+const pin = JSON.parse(readFileSync('dist/catalog.json', 'utf8'))
+const paperId = 'icml-2025-x5RQnF7Vw9'
+const d = (page: Page) => page.getByRole('dialog')
+const button = (page: Page, name: string) => d(page).getByRole('button', { name, exact: true })
+test.use({ trace: 'off', screenshot: 'off', video: 'off' })
+test.skip(
+  !service || !process.env.ACP_DATA || pin.release !== 'data-2026.12.22-rc1',
+  'Optional local v1 service test needs the fixed full catalog and a local_session checkout',
+)
+async function integration(
+  page: Page,
+  url: string,
+  run: (origin: string, login: () => Promise<void>) => Promise<void>,
+  withPDF = false,
+) {
+  const token = randomBytes(32).toString('base64url')
+  const args = [
+    '-m',
+    'scripts.local_session',
+    '--origin',
+    new URL(url).origin,
+    '--catalog',
+    resolve(process.env.ACP_DATA!),
+    '--snapshot',
+    pin.snapshot,
+  ]
+  if (withPDF) args.push('--pdf', '--assets', assets!, '--bwrap', bwrap!)
+  const proc = spawn(join(service!, '.venv', 'bin', 'python'), args, {
+    cwd: service!,
+    stdio: ['pipe', 'pipe', 'ignore'],
+    env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1' },
+  })
+  const closed = once(proc, 'close')
+  const lines = createInterface({ input: proc.stdout })
+  try {
+    proc.stdin.end(token + '\n')
+    const result = await lines[Symbol.asyncIterator]().next()
+    if (!result.value) throw Error('Local service did not start')
+    const origin = JSON.parse(result.value).url
+    expect(origin).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/)
+    await expect
+      .poll(
+        async () => {
+          try {
+            return (await page.request.get(origin + '/readyz')).ok()
+          } catch {
+            return false
+          }
+        },
+        { timeout: 45000 },
+      )
+      .toBe(true)
+    const login = async () => {
+      await d(page).getByLabel('服务地址').fill(origin)
+      await button(page, '检查服务').click()
+      await d(page).getByLabel('服务令牌').fill(token)
+      await button(page, '连接服务').click()
+      await expect(button(page, '断开连接')).toBeVisible()
+    }
+    await run(origin, login)
+    const session = await page.context().storageState({ indexedDB: true })
+    expect(JSON.stringify(session).includes(token)).toBe(false)
+    expect(page.url().includes(token)).toBe(false)
+  } finally {
+    lines.close()
+    if (proc.exitCode === null) proc.kill('SIGTERM')
+    await closed
+  }
+}
+async function openSummary(page: Page) {
+  await page.goto('/#/search?s=' + pin.snapshot + '&q=' + paperId + '&paper=' + paperId)
+  await expect(page.locator('#reader-title')).toContainText('Bayesian')
+  await page.locator('.paper-actions').getByRole('button', { name: '翻译', exact: true }).click()
+}
+async function tools(page: Page) {
+  await page.getByRole('button', { name: '更多', exact: true }).click()
+  await button(page, '翻译与任务').click()
+}
+test('real local session, explicit consent, disconnected acknowledgement and private translation', async ({
+  page,
+  baseURL,
+}) => {
+  test.setTimeout(180000)
+  await integration(page, baseURL!, async (origin, login) => {
+    let posts = 0
+    const external: string[] = []
+    page.on('request', (req) => {
+      if (req.url().startsWith(origin + '/') && req.method() === 'POST') posts++
+      if (
+        /^https?:/.test(req.url()) &&
+        ![origin, new URL(baseURL!).origin].includes(new URL(req.url()).origin)
+      )
+        external.push(new URL(req.url()).origin)
+    })
+    await openSummary(page)
+    expect(posts).toBe(0)
+    await login()
+    const send = button(page, '确认并开始翻译')
+    await expect(send).toBeDisabled()
+    const consent = d(page).getByLabel(/我有权处理/)
+    await consent.check()
+    await d(page).locator('summary').filter({ hasText: '调用上限' }).click()
+    await d(page).getByLabel('请求次数').fill('6')
+    await expect(consent).not.toBeChecked()
+    await consent.check()
+    let forwarded = 0
+    // Deliver one real request, then lose its reply. Reconciliation must be GET-only.
+    await page.route(origin + '/v1/translations', async (route) => {
+      if (route.request().method() !== 'POST') return route.continue()
+      forwarded++
+      const received = await route.fetch()
+      expect(received.status()).toBe(202)
+      await route.abort('failed')
+    })
+    await send.click()
+    await expect(button(page, '核对回执')).toBeVisible({ timeout: 30000 })
+    await button(page, '核对回执').click()
+    await expect(d(page).locator('.translated')).toContainText(/[\u4e00-\u9fff]/, { timeout: 30000 })
+    expect(forwarded).toBe(1)
+    expect(posts).toBe(1)
+    await button(page, '对照阅读').click()
+    await expect(page.locator('.translation-block')).toContainText('reference')
+    await page.reload()
+    await page.locator('.paper-actions').getByRole('button', { name: '查看译文' }).click()
+    await expect(page.locator('.translation-block')).toContainText('reference')
+    expect(posts).toBe(1)
+    await page.locator('.translation-block').getByRole('button').click()
+    await login()
+    await button(page, '任务记录').click()
+    await expect(d(page).locator('.job')).toHaveCount(1)
+    await d(page).locator('.job').click()
+    await button(page, '删除服务任务').click()
+    await button(page, '确认删除').click()
+    await expect(button(page, '刷新记录')).toBeVisible()
+    expect(external).toEqual([])
+  })
+})
+test('real local PDF preview, separate upload, two output types and deletion', async ({
+  page,
+  baseURL,
+  browserName,
+}) => {
+  test.skip(
+    !pdf || !assets || !bwrap || browserName !== 'chromium',
+    'Local PDF engine and sample required, run once',
+  )
+  test.setTimeout(300000)
+  await integration(
+    page,
+    baseURL!,
+    async (origin, login) => {
+      const got: string[] = []
+      page.on('request', (r) => {
+        if (r.url().startsWith(origin + '/v1/') && r.method() === 'POST')
+          got.push(new URL(r.url()).pathname)
+      })
+      await page.goto('/')
+      await tools(page)
+      await login()
+      await d(page).getByLabel('选择 PDF').setInputFiles(pdf!)
+      await expect(button(page, '确认上传')).toBeDisabled()
+      await d(page)
+        .getByLabel(/我有权将整个文件/)
+        .check()
+      expect(got).toEqual([])
+      await button(page, '确认上传').click()
+      await expect(button(page, '确认并开始翻译')).toBeDisabled({ timeout: 100000 })
+      expect(got).toEqual(['/v1/uploads'])
+      await d(page).getByLabel('译文 PDF', { exact: true }).check()
+      await d(page)
+        .getByLabel(/我有权处理/)
+        .check()
+      await button(page, '确认并开始翻译').click()
+      await expect(button(page, '双语 PDF')).toBeVisible({ timeout: 180000 })
+      await d(page).locator('.page-map summary').click()
+      await expect(d(page).locator('.page-map tbody td')).toHaveText(['1', '1'])
+      expect(got).toEqual(['/v1/uploads', '/v1/translations'])
+      for (const title of ['双语 PDF', '译文 PDF']) {
+        const [file] = await Promise.all([page.waitForEvent('download'), button(page, title).click()])
+        expect(
+          readFileSync(await file.path())
+            .subarray(0, 5)
+            .toString(),
+        ).toBe('%PDF-')
+      }
+      await button(page, '删除服务任务').click()
+      await button(page, '确认删除').click()
+      await button(page, '新建翻译').click()
+      await expect(button(page, '确认并开始翻译')).toHaveCount(0)
+      await expect(button(page, '已核对，使用此文件')).toBeVisible()
+      await page.keyboard.press('Escape')
+      await page.evaluate(
+        (hash) => (location.hash = hash),
+        '#/search?s=' + pin.snapshot + '&q=' + paperId + '&paper=' + paperId,
+      )
+      await page.locator('.paper-actions').getByRole('button', { name: '翻译', exact: true }).click()
+      await button(page, 'PDF').click()
+      await expect(button(page, '确认并开始翻译')).toHaveCount(0)
+      await expect(button(page, '已核对，使用此文件')).toBeVisible()
+      expect(got).toEqual(['/v1/uploads', '/v1/translations'])
+      await button(page, '移除上传文件').click()
+      await button(page, '从服务删除原件').click()
+      await expect(d(page).getByLabel('选择 PDF')).toBeVisible()
+    },
+    true,
+  )
+})

@@ -1,62 +1,56 @@
 # AI Conference Papers
 
-[中文](README.md) | English
+[简体中文](README.md) · [Interface and interaction](docs/design-system.md) · [Third-party notices](docs/third-party-notices.md)
 
-[Open the website](https://ai-conference-papers-web.vercel.app/) · [Quickstart](https://github.com/Violet2726/ai-conference-papers/blob/main/docs/quickstart.en.md) (local run and translation setup)
+Find AI conference papers, check their sources, compare candidates and export citations in your browser. No account, model or search backend is required. Choose English or Chinese for the interface. Titles, tracks and presentation names retain their source wording.
 
-![AI Conference Papers home](docs/images/home.png)
+## Open the site
 
-Search 97,155 main-track papers from 11 CCF-A conferences, 2023–2026: load by venue and year, keyword search, filtering, comparison, reading lists and notes, citation export — all in your browser, no account needed.
+A complete release ZIP runs with Python 3.10 or newer using the standard library. On Windows, you can also extract it and double-click `Start.cmd`.
 
-Search paper metadata and abstracts, filter results, compare papers, build a reading list and export references. The browser loads data by venue and year on demand. Your reading list and comparison selections survive reloads and are shared across tabs. Search and reading work independently of the optional translation service.
+~~~sh
+python -B AI-Conference-Papers-frontend.zip --open
+~~~
 
-The reader caches translated titles and abstracts locally by paper ID and source text. Side-by-side reading displays the complete Chinese translation and English source as separate blocks; it does not infer semantic alignment from matching sentence counts. Notes stay on the device until you delete them. Clearing all notes requires confirmation with a paper count. Topic, track and presentation filters are multi-select (any value within a group, all groups together), and the count beside an option is exactly what adding it contributes; venue and year stay single-select, matching the loaded-range identity. Search, filters, counts and ranking use original metadata and English research terms, excluding notes and cached translations.
+The default address is `http://127.0.0.1:8765/`. Use Ctrl+C to stop. Open the app over loopback HTTP or HTTPS so Web Workers and browser storage are available.
 
-Reconnect to the same Services instance with the same client identity to recover recent PDF tasks in the reader. Retrying a failed task restores only the output formats, page range, source type and model name. Select the source again and confirm the current endpoint, limits and API key before submitting. Download names identify the paper, range and format. Services controls task and file retention. Client tokens and model keys stay in the current tab’s memory.
+- Paste a DOI, a source link or an ID such as `acl-2025-long.1106`. Search for `retrieval augmented generation` across fields or use `title:"retrieval augmented generation"` for a phrase in the title. The search tips panel contains runnable examples.
+- Select a year and a conference. The coverage view reports records and abstracts by edition. The [pinned snapshot](data-version.json) contains 97,155 records from 42 editions of 11 conferences in 2023–2026. Search covers titles, authors, topics and 20,328 available abstracts. Follow the source for the full paper.
+- Focus search with Ctrl/⌘ K. With a title focused, press the arrow keys or J/K to move, Space to preview on a wide screen, Enter to read, X to compare and Escape to return. Letter shortcuts are optional. Select an abstract passage to add it to a note.
+- Compare up to five papers. Export BibTeX, RIS, CSL JSON, CSV or JSONL. Share a search or open a public `review` file to identify repeated, missing or out-of-scope items. A snapshot change requires an explicit rerun. Opening a review never adds items to your library automatically.
 
-## Three independent branches
+## Personal data and optional services
 
-- [`main`](https://github.com/Violet2726/ai-conference-papers/tree/main) maintains the authoritative metadata, collection, validation, releases, schema and Python SDK.
-- [`frontend`](https://github.com/Violet2726/ai-conference-papers/tree/frontend) serves the production website from an immutable main snapshot.
-- [`services`](https://github.com/Violet2726/ai-conference-papers/tree/services) provides optional self-hosted paper translation through the [HTTP API](https://github.com/Violet2726/ai-conference-papers/blob/services/docs/frontend-integration.md).
+Notes, reading positions, saved papers, searches and cached translations belong to the current browser profile and origin. Before changing browsers or clearing data, export an unencrypted private backup. Include translations only if you want them in the file. Large backups split into independently restorable parts. Restore adds missing records and preserves existing ones. Download unsaved drafts separately. A temporary session ends when you close the tab.
 
-Keep histories, dependencies, tests and CI separate. Share data snapshots and API contracts without copying or merging application code between branches.
+The complete site can be served from a local machine without internet access. In a production build, Settings also offers a verified offline installation for use when the server is unavailable. Keep the tab open during installation. Remove the pinned installation and reload online to update. Removing the offline copy preserves personal data. Browsers may reclaim storage.
 
-## Run locally
+Translation is optional. Check the service, operator, provider, model, price, retention and content before submitting. The browser keeps the service token in tab memory. Inspecting an uploaded PDF and starting a model job require separate confirmation. Reconcile missing replies by checking the receipt before submitting again. Providers may charge fees. Always verify claims and figures against the original.
 
-Use Python 3.10 or later. The site uses HTML, CSS, ES modules and a Web Worker without a JavaScript bundler.
+## Build and verify
 
-```bash
-python tools/update_data.py
-python -m http.server 8765 --bind 127.0.0.1 --directory .
-```
+Use Node.js 24 with npm. The `main` branch provides the Agent SDK and immutable catalog. The `services` branch exposes the optional translation API. The site runs independently of both checkouts.
 
-Open <http://127.0.0.1:8765/>. The updater reads the main commit and manifest SHA-256 from [data-version.json](data-version.json), verifies the manifest, shards and record counts, then generates compressed assets. Keep `assets/data/` and `assets/manifest.json` out of Git.
+~~~sh
+npm ci
+npm run catalog -- /path/to/confpapers/data
+npm run dev
+~~~
 
-The [sync-from-main workflow](https://github.com/Violet2726/ai-conference-papers/blob/main/.github/workflows/sync-from-main.yml) pins a single snapshot, validates affected consumers and updates each branch independently. An unchanged digest skips consumer builds and commits. The site uses the schema and dataset maintained on main.
+Supply the compiled root containing `manifest.json` and referenced files from an unpacked catalog or the corresponding SDK. The build validates the pin, SHA-256 digests, lengths and record counts, and stages only public site files in `.catalog/`. The original input can be removed after staging. Check issuer, terms and withdrawals before changing the pin.
 
-## Development and checks
+~~~sh
+npm run check
+npm run build
+python3 -B tools/serve.py --check
+python3 -B tools/serve.py --bundle AI-Conference-Papers-frontend.zip
+npm run preview
+~~~
 
-Run the HTTP server in a separate terminal during browser checks.
+Use `npm run dev:demo` or `npm run build:demo` with the three synthetic test papers. A standard build stops when the pinned catalog is unavailable.
 
-```bash
-python -m pip install -r requirements-dev.txt
-python -m pytest -q
-node --test tests/*.test.mjs
-python -m http.server 8765 --bind 127.0.0.1 --directory .
-python -m tests.check_fixture --browser chromium
-python -m tests.check_frontend --browser chrome --full
-python -m tests.check_frontend --browser chrome --performance
-```
+Deploy only `dist/` at a dedicated HTTPS origin. Preserve relative paths. Send `.json.gz` as raw `application/gzip` without `Content-Encoding`. Revalidate the HTML entry point, `catalog.json`, `offline.json` and `offline.js`. Content-addressed files can be cached long-term. The Vercel configuration also requires a staged catalog or a build environment with matching data.
 
-CI runs Python and JavaScript tests, builds the pinned snapshot, checks the full product and performance budgets in Chromium, and runs browser fixtures in Chromium, Firefox and WebKit. Fixture results are separate from full-data checks. Browser emulation cannot measure real-device performance.
+After a build, run `npx playwright install --with-deps chromium firefox webkit` followed by `npm run test:e2e -- --workers 1`. Use `ACP_OFFLINE_ALL=1` for full offline checks in all engines. For SDK parity, point `ACP_CONTRACTS` at the directory containing the corresponding `*-expected.json` files and set `ACP_SUITE`. `ACP_DATA` and `ACP_PIN` override build inputs for controlled integration tests. To exercise the local translation fixture, set `ACP_TEST_SERVICE` to its checkout with `.venv` and `scripts.local_session`. PDF testing additionally uses `ACP_TEST_PDF`, `ACP_TEST_ASSETS` and `ACP_TEST_BWRAP`. Tests use temporary identities and local fixed responses.
 
-## Deployment
-
-Vercel deploys `frontend` to production; `dev/muse-frontend` produces Preview deployments only. The build runs `python3 tools/update_data.py && python3 tools/package_site.py` to verify the snapshot and package the entry page, modules, math assets and shards. Only `dist/` is published. See `vercel.json` and `tools/should_deploy.py` for deployment filters, caching and security headers.
-
-## Data and licensing
-
-See the [schema](https://github.com/Violet2726/ai-conference-papers/blob/main/schema/paper.schema.json) and [field guide](https://github.com/Violet2726/ai-conference-papers/blob/main/docs/schema.md) for stable IDs, venues, years, fields and PDF sources. Authors and publishers retain rights to paper content and metadata.
-
-Code and documentation use the [MIT license](LICENSE). KaTeX and its fonts retain their upstream licenses. See [third-party notices](docs/third-party-notices.md).
+See [MIT](LICENSE) and the [third-party notices](docs/third-party-notices.md) for code and data provenance.

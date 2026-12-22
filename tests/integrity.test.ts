@@ -1,0 +1,228 @@
+import { minimal } from '../src/data/types.ts'
+import { reviewSignals } from '../src/translation/contract.ts'
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { Engine } from '../src/data/engine.ts'
+import { Store, digest, readLimited } from '../src/data/snapshot.ts'
+import { queryFrom } from '../src/data/query.ts'
+import type { Pin, Match } from '../src/data/types.ts'
+import { citations, formats, formatRows, endOutput, startOutput } from '../src/data/formats.ts'
+import type { Format } from '../src/data/formats.ts'
+import { excerpt } from '../src/ui/snippet.ts'
+import { backupFiles, translationKey, validateBackup, byteLimit } from '../src/library/backup.ts'
+
+const root = 'tests/sample'
+const raw = async (name: string) => new Uint8Array(await readFile(join(root, name)))
+const pin: Pin = JSON.parse(await readFile(join(root, 'pin.json'), 'utf8'))
+const engine = new Engine(await Store.open(raw, pin))
+const { paper } = await engine.detail('iclr-2025-a')
+const entry = {
+  card: minimal(paper),
+  snapshot: pin.snapshot,
+  saved: 1,
+  opened: 2,
+  read: true,
+  note: '中英并排',
+  version: 1,
+  modified: 2,
+}
+
+test('shared data read survives cancellation of one subscriber', async () => {
+  let release!: () => void
+  const gate = new Promise<void>((r) => {
+    release = r
+  })
+  let count = 0
+  let shared: AbortSignal | undefined
+  const store = await Store.open(async (path, _, signal) => {
+    if (path !== 'manifest.json') {
+      count++
+      shared = signal
+      await gate
+      signal?.throwIfAborted()
+    }
+    return raw(path)
+  }, pin)
+  const reader = new AbortController()
+  const first = store.root('facets', reader.signal)
+  const second = store.root('facets')
+  reader.abort()
+  await assert.rejects(first, { name: 'AbortError' })
+  assert.equal(shared?.aborted, false)
+  release()
+  assert.ok(await second)
+  assert.equal(count, 1)
+  await store.root('facets')
+  assert.equal(count, 1)
+})
+test('abandoned read is aborted and a subsequent caller can recover', async () => {
+  let count = 0
+  const store = await Store.open(async (path, _, signal) => {
+    if (path !== 'manifest.json' && count++ === 0) {
+      await new Promise<void>((_, reject) =>
+        signal!.addEventListener('abort', () => reject(signal!.reason), { once: true }),
+      )
+    }
+    return raw(path)
+  }, pin)
+  const a = new AbortController()
+  const abandoned = store.root('facets', a.signal)
+  a.abort()
+  const next = store.root('facets')
+  await assert.rejects(abandoned, { name: 'AbortError' })
+  assert.ok(await next)
+  assert.equal(count, 2)
+})
+test('pin check precedes decoding, invalid blocks never enter the cache, stream limit cancels input', async () => {
+  await assert.rejects(Store.open(raw, { ...pin, snapshot: 'c'.repeat(64) }), {
+    code: 'INTEGRITY_FAILED',
+  })
+  let broken = true
+  const store = await Store.open(async (name) => {
+    const bytes = await raw(name)
+    if (name !== 'manifest.json' && broken) bytes[0] = 13
+    return bytes
+  }, pin)
+  await assert.rejects(store.root('facets'), { code: 'INTEGRITY_FAILED' })
+  broken = false
+  assert.ok(await store.root('facets'))
+  let cancelled = false
+  const source = new ReadableStream({
+    start(c) {
+      c.enqueue(new Uint8Array(65))
+    },
+    cancel() {
+      cancelled = true
+    },
+  })
+  await assert.rejects(readLimited(source, 64), { code: 'INTEGRITY_FAILED' })
+  assert.equal(cancelled, true)
+})
+test('query length and hits count Unicode code points, not UTF-16 units', () => {
+  assert.equal(queryFrom({ q: '🪻'.repeat(512) }).q.length, 1024)
+  for (const q of ['🪻'.repeat(513), '\ud800', 'x\0y']) {
+    assert.throws(() => queryFrom({ q }), { code: 'INVALID_QUERY' })
+  }
+  const before = '😃 论文. '.repeat(120)
+  const text = before + '🧪 C#'
+  const start = Array.from(before).length + 2
+  const hit: Match = {
+    field: 'abstract',
+    term: 'C#',
+    text: 'C#',
+    start,
+    end: start + 2,
+    expanded: false,
+  }
+  for (const compact of [true, false]) {
+    const snippet = excerpt(text, [hit], compact)
+    const m = snippet.marks[0]!
+    assert.equal(Array.from(snippet.text).slice(m.start, m.end).join(''), 'C#')
+    assert.ok(snippet.text.startsWith('… '))
+  }
+})
+test('chunked citations, CSV formula guards, literal TeX and private fields', () => {
+  const risky = {
+    ...paper,
+    title: '  ＝ a, "x" \n# & \\',
+    authors: ['=SUM(1)', '李'],
+    note: 'secret note',
+    privateKey: 'never ship',
+  }
+  for (const fmt of Object.keys(formats) as Format[]) {
+    const result = citations([paper, risky], fmt)
+    assert.equal(
+      result,
+      startOutput(fmt) + formatRows([paper], fmt) + formatRows([risky], fmt, 1) + endOutput(fmt),
+    )
+    assert.doesNotMatch(result, /secret note|never ship/)
+  }
+  const csv = citations([risky], 'csv')
+  assert.ok(csv.includes('"\'  ＝ a, ""x""'))
+  assert.ok(csv.includes("'=SUM(1)"))
+  assert.ok(citations([risky], 'bibtex').includes('\\# \\& \\textbackslash{}'))
+  assert.equal(JSON.parse(citations([paper, risky], 'csl-json')).length, 2)
+  assert.doesNotMatch(citations([risky], 'ris'), /x" \n/)
+})
+test('a large library is partitioned into independently restorable parts', async () => {
+  const papers = Array.from({ length: 10001 }, (_, i) => ({
+    ...entry,
+    card: { ...entry.card, id: 'iclr-2025-n' + i },
+  }))
+  const files = await backupFiles({ papers, queries: [], translations: [] })
+  assert.equal(files.length, 2)
+  const ids = new Set<string>()
+  for (const file of files.reverse()) {
+    assert.ok(file.size < byteLimit)
+    for (const r of await validateBackup(JSON.parse(await file.text()))) ids.add(r.key)
+  }
+  assert.equal(ids.size, papers.length)
+})
+test('backup checksum alone cannot bind a translation to the wrong paper or model', async () => {
+  const sourceHash = await digest('test')
+  const key = await translationKey(paper.id, sourceHash, 'zh-CN', 'Exam')
+  const translation = {
+    key,
+    sourceHash,
+    paperId: paper.id,
+    model: 'Exam',
+    title: '已译',
+    abstract: '',
+    target: 'zh-CN',
+    created: 10,
+    signals: [{ code: 'claim_direction', fields: ['abstract'] }],
+    retainedOnly: false,
+  }
+  const restored = async (model: string) => {
+    const files = await backupFiles({
+      papers: [entry],
+      queries: [],
+      translations: [{ ...translation, model }],
+    })
+    return validateBackup(JSON.parse(await files[0]!.text()))
+  }
+  assert.equal((await restored('Exam')).length, 2)
+  await assert.rejects(restored('Other'), { code: 'INVALID_BACKUP' })
+})
+
+test('service report distinguishes one-based source/output pages and preserves unfamiliar signals', () => {
+  const report = {
+    semantic_review: 'not_performed',
+    level: 'review',
+    reasons: [{ code: 'new_check', fields: ['title'] }],
+    page_mapping: [{ source_page: 9, output_page: 1 }],
+  }
+  assert.ok(reviewSignals(report))
+  assert.ok(!reviewSignals({ ...report, semantic_review: 'approved' }))
+  assert.ok(!reviewSignals({ ...report, page_mapping: [{ source_page: 0, output_page: 1 }] }))
+  assert.ok(!reviewSignals({ ...report, reasons: [{ code: 'claim_direction', fields: 42 }] }))
+})
+test('the first visible block serves both titles and details, while corrupt detail bytes stay unavailable', async () => {
+  const query = { q: queryFrom({}), offset: 0, limit: 20 }
+  const expected = await engine.search(query)
+  for (const broken of [false, true]) {
+    const names: string[] = []
+    const s = new Engine(
+      await Store.open(async (path) => {
+        names.push(path)
+        const body = await raw(path)
+        if (broken && path.includes('search/details/')) body[0] = 0
+        return body
+      }, pin),
+    )
+    const result = await s.search({ ...query, firstVisible: 1 })
+    assert.deepEqual(result, expected)
+    assert.equal(
+      names.some((v) => v.startsWith('search/cards/')),
+      broken,
+    )
+    if (broken) await assert.rejects(s.detail(paper.id), { code: 'INTEGRITY_FAILED' })
+    else {
+      const before = names.length
+      assert.equal((await s.detail(paper.id)).paper.title, paper.title)
+      assert.equal(names.length, before)
+    }
+  }
+})

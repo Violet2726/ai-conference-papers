@@ -1,0 +1,113 @@
+<script setup lang="ts">
+import { computed, ref, onBeforeUnmount, onMounted, watch } from 'vue'
+import { Download, Check } from '@lucide/vue'
+import type { Paper } from '../data/types.ts'
+import { acceptExisting, draftOf, editDraft, flush } from '../library/notes.ts'
+import { items, durable } from '../library/library.ts'
+import { t, download } from '../ui/preferences.ts'
+const props = defineProps<{ paper: Paper; snapshot: string }>()
+const id = props.paper.id
+const draft = ref(draftOf(id))
+const saved = computed(() => items.get(id))
+const editor = ref<HTMLTextAreaElement>()
+const ask = ref(false)
+const state = computed(
+  () =>
+    ({
+      clean: durable.value
+        ? draft.value.text
+          ? t('已保存在本机', 'Saved on device')
+          : t('仅在本机保存', 'On this device')
+        : t('仅保存在当前页', 'This tab only'),
+      draft: t('尚未保存', 'Unsaved'),
+      busy: t('正在保存…', 'Saving…'),
+      conflict: t('另一标签页已修改', 'Changed in another tab'),
+      error: t('保存失败', 'Not saved'),
+    })[draft.value.state],
+)
+watch(saved, () => {
+  if (draft.value.state === 'clean') draft.value = draftOf(id)
+})
+function save() {
+  void flush(props.paper, props.snapshot)
+}
+function update(value: string) {
+  editDraft(props.paper, props.snapshot, value)
+  ask.value = false
+}
+function bring(text?: string) {
+  if (text) update((draft.value.text ? draft.value.text + '\n\n' : '') + '“' + text + '”\n')
+  editor.value?.focus({ preventScroll: true })
+  editor.value?.scrollIntoView({ block: 'center' })
+}
+function downloadNote() {
+  download(new Blob([draft.value.text], { type: 'text/plain;charset=utf-8' }), id + '.txt')
+}
+function keep() {
+  draft.value.version = saved.value?.version || 0
+  draft.value.original = saved.value?.note || ''
+  draft.value.state = 'draft'
+  save()
+}
+defineExpose({ bring })
+onMounted(() => {
+  window.addEventListener('pagehide', save)
+})
+onBeforeUnmount(() => {
+  window.removeEventListener('pagehide', save)
+  save()
+})
+function deleteNote() {
+  update('')
+  save()
+}
+</script>
+<template>
+  <section class="notes-area">
+    <div class="section-heading">
+      <h2>
+        <label for="paper-notes">{{ t('我的笔记', 'My notes') }}</label>
+      </h2>
+      <small aria-live="polite">{{ state }}</small>
+    </div>
+    <textarea
+      ref="editor"
+      id="paper-notes"
+      rows="4"
+      :value="draft.text"
+      :placeholder="t('记录判断、疑问或值得回看的原句…', 'Record a finding, question or passage…')"
+      maxlength="64000"
+      @input="update(($event.target as HTMLTextAreaElement).value)"
+      @blur="save"
+    ></textarea>
+    <div v-if="draft.state === 'conflict'" role="alert" class="conflict">
+      <strong>
+        {{ t('本机已有另一份笔记，请核对后选择。', 'Review the other version before choosing.') }}
+      </strong>
+      <blockquote>{{ saved?.note || t('已清空', 'Cleared') }}</blockquote>
+      <button class="button" @click="draft = acceptExisting(id)">
+        {{ t('采用本机版本', 'Use saved version') }}
+      </button>
+      <button class="button" @click="keep">{{ t('用此草稿替换', 'Replace with draft') }}</button>
+    </div>
+    <div class="row">
+      <button v-if="draft.state === 'error'" class="button" @click="keep">
+        {{ t('重新保存', 'Retry') }}
+      </button>
+      <button v-if="draft.text || draft.state === 'conflict'" class="text" @click="downloadNote">
+        <Download />
+        {{ t('下载笔记', 'Download note') }}
+      </button>
+      <button v-if="draft.text && !ask" class="text grow" @click="ask = true">
+        {{ t('清空笔记', 'Clear note') }}
+      </button>
+      <template v-if="ask">
+        <button class="text grow" @click="ask = false">{{ t('取消', 'Cancel') }}</button>
+        <button class="text danger" @click="deleteNote">
+          <Check />
+          {{ t('确认清空', 'Confirm clearing') }}
+        </button>
+      </template>
+    </div>
+  </section>
+</template>

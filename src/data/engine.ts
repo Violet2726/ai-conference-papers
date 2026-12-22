@@ -1,0 +1,339 @@
+import { facets, ensure, fail, isObject, minimal, CatalogFailure } from './types.ts'
+import type {
+  Query,
+  Facet,
+  Filters,
+  Lexicon,
+  Scope,
+  Poll,
+  Page,
+  Report,
+  Review,
+  Detail,
+  Card,
+} from './types.ts'
+import { identifier, parse, queryFrom } from './query.ts'
+import { explain, prepare, score, titleHits } from './matching.ts'
+import type { Pattern } from './matching.ts'
+import { pooled } from './snapshot.ts'
+import type { Store } from './snapshot.ts'
+
+type ColumnKey = 'edition' | 'abstract' | 'status' | 'track' | 'topic' | 'presentation'
+type RawFacets = {
+  columns: Record<ColumnKey, number[]>
+  values: Record<Exclude<ColumnKey, 'abstract'>, (string | null)[]>
+}
+type Columns = {
+  edition: number[]
+  status: string[]
+  abstract: number[]
+  years: number[]
+  venues: string[]
+  tracks: string[]
+  topics: string[]
+  presentations: string[]
+}
+type Results = {
+  q: Query
+  order: number[]
+  scope: Scope
+  counts: Filters
+  warnings: string[]
+  pattern: Pattern
+}
+const inactive = new Set(['withdrawn', 'retracted'])
+const blank = (): Record<string, number> => Object.create(null)
+function increment(c: Record<string, number>, value: string | number) {
+  c[value] = (c[value] ?? 0) + 1
+}
+
+export class Engine {
+  readonly store: Store
+  private cols?: Columns
+  private last?: { key: string; result: Results }
+  private knownIDs = new Map<string, number>()
+  constructor(store: Store) {
+    this.store = store
+  }
+  async columns(signal?: AbortSignal) {
+    if (this.cols) return this.cols
+    const { editions, records } = this.store.manifest
+    const { values, columns: c } = await this.store.root<RawFacets>('facets', signal)
+    ensure(
+      isObject(c) &&
+        isObject(values) &&
+        editions.length === values.edition?.length &&
+        editions.every((e, i) => values.edition[i] === e.key),
+      'editions',
+    )
+    for (const name of ['edition', 'abstract', 'status', 'track', 'topic', 'presentation'] as const) {
+      const domain = name === 'abstract' ? 2 : values[name]?.length
+      ensure(
+        Array.isArray(c[name]) &&
+          c[name].length === records &&
+          c[name].every((v) => Number.isInteger(v) && v >= 0 && v < domain),
+        'facets.' + name,
+      )
+    }
+    const expand = (name: 'status' | 'track' | 'topic' | 'presentation') =>
+      c[name].map((idx) => values[name][idx] || '__unknown__')
+    const venues = editions.map((e) => e.key.split('/')[0]!)
+    const cols: Columns = {
+      edition: c.edition,
+      abstract: c.abstract,
+      status: expand('status'),
+      tracks: expand('track'),
+      topics: expand('topic'),
+      presentations: expand('presentation'),
+      years: c.edition.map((i) => editions[i]!.year),
+      venues: c.edition.map((i) => venues[i]!),
+    }
+    this.cols = cols
+    return cols
+  }
+  async resolve(id: string, signal?: AbortSignal) {
+    const n = this.knownIDs.get(id)
+    if (n !== undefined) return n
+    const a = await this.store.find('id:' + id, signal)
+    if (a.length > 1) fail('AMBIGUOUS_ID')
+    if (a.length) this.knownIDs.set(id, a[0]!)
+    return a[0]
+  }
+  private async idSet(ids: string[], signal?: AbortSignal) {
+    return new Set(await pooled(ids, 8, (id) => this.resolve(id, signal)))
+  }
+  private async evaluate(q: Query, signal?: AbortSignal): Promise<Results> {
+    const key = JSON.stringify(q)
+    if (this.last?.key === key) return this.last.result
+    const { records, editions } = this.store.manifest
+    const locked = new Set(q.editions)
+    if (q.editions.some((k) => !editions.some((e) => e.key === k)))
+      fail('INVALID_QUERY', 'unknown_edition')
+    const frozen = editions.map((e) => !locked.size || locked.has(e.key))
+    const allowed = editions.filter(
+      (e, i) =>
+        frozen[i] &&
+        (!q.venues.length || q.venues.includes(e.key.split('/')[0]!)) &&
+        (!q.years.length || q.years.includes(e.year)),
+    )
+    const route = identifier(q.q)
+    let exact: number | undefined
+    if (route) {
+      const ids = await this.store.find(route.key, signal)
+      if (!ids.length && !route.optional) fail('NOT_FOUND')
+      if (ids.length > 1) fail('AMBIGUOUS_ID')
+      exact = ids[0]
+    }
+    if (!allowed.length) fail('INVALID_QUERY', 'empty_scope')
+    const [lexicon, cols] = await Promise.all([
+      this.store.root<Lexicon>('lexicon', signal),
+      this.columns(signal),
+      // Phrase and author searches need the same small term directory. Fetch
+      // it with the lexicon, after identifier and edition checks have passed.
+      (q.q && exact === undefined) || q.author ? this.store.directory('postings', signal) : null,
+    ])
+    ensure(
+      isObject(lexicon?.aliases) &&
+        isObject(lexicon?.greek) &&
+        isObject(lexicon?.forms) &&
+        isObject(lexicon?.exceptions),
+      'lexicon',
+    )
+    const expression = parse(q, lexicon, exact !== undefined)
+    const selected = new Map<Facet, Set<string | number>>()
+    for (const f of facets)
+      if (q[f].length) {
+        const values = new Set<string | number>(cols[f])
+        if (q[f].some((k) => !values.has(k))) fail('INVALID_QUERY', 'unknown_filter:' + f)
+        selected.set(f, new Set<string | number>(q[f]))
+      }
+    const scope = {
+      editions: allowed.length,
+      records: allowed.reduce((a, e) => a + e.records, 0),
+      abstracts: allowed.reduce((a, e) => a + e.coverage.abstract, 0),
+    }
+    const [prepared, titles] = await Promise.all([
+      prepare(this.store, expression, signal),
+      q.sort === 'title' ? this.store.root<number[]>('titles', signal) : null,
+    ])
+    if (titles)
+      ensure(
+        Array.isArray(titles) && titles.length === records && titles.every(Number.isInteger),
+        'titles',
+      )
+    signal?.throwIfAborted()
+    const scores = score(expression, prepared, records)
+    const counts: Filters = {
+        years: blank(),
+        venues: blank(),
+        tracks: blank(),
+        topics: blank(),
+        presentations: blank(),
+      },
+      order: number[] = []
+    const checks = [...selected.entries()]
+    loop: for (let n = exact ?? 0; n < (exact === undefined ? records : exact + 1); n++) {
+      if (
+        scores[n]! < 0 ||
+        !frozen[cols.edition[n]!] ||
+        (exact === undefined && !q.include_inactive && inactive.has(cols.status[n]!))
+      )
+        continue
+      let miss: Facet | undefined
+      for (const [f, v] of checks)
+        if (!v.has(cols[f][n]!)) {
+          if (miss) continue loop
+          miss = f
+        }
+      if (miss) {
+        increment(counts[miss], cols[miss][n]!)
+        continue
+      }
+      order.push(n)
+      for (const f of facets) increment(counts[f], cols[f][n]!)
+    }
+    const warnings: string[] = []
+    if (exact !== undefined && !order.length) warnings.push('OUTSIDE_SCOPE')
+    if (exact !== undefined && inactive.has(cols.status[exact]!)) warnings.push('INACTIVE')
+    if (scope.abstracts < scope.records) warnings.push('LIMITED_ABSTRACT_COVERAGE')
+    if (expression.groups.some((g) => g.some((a) => a.alias.length))) warnings.push('EXPANDED')
+    const dir = q.sort === 'oldest' ? 1 : -1,
+      rank = q.sort === 'relevance'
+    order.sort((a, b) =>
+      titles
+        ? titles[a]! - titles[b]! || a - b
+        : (rank ? scores[b]! - scores[a]! : 0) || dir * (cols.years[a]! - cols.years[b]!) || a - b,
+    )
+    const result = {
+      q,
+      order,
+      counts,
+      warnings,
+      scope,
+      pattern: { expression, variants: prepared.variants, exact: exact !== undefined, lexicon },
+    }
+    this.last = { key, result }
+    return result
+  }
+  // Each 32-paper detail block already contains the compact records. Fetch
+  // only one representation per block. Subsequent visible rows reuse the
+  // verified detail block for links, snippets and match offsets.
+  private async listCards(indices: number[], visible: number, signal?: AbortSignal): Promise<Card[]> {
+    if (!visible || !indices.length) return this.store.rows('cards', indices, signal)
+    const block = (n: number) => Math.floor(n / this.store.manifest.page_size)
+    const primary = new Set(indices.slice(0, visible).map(block))
+    const front = indices.filter((n) => primary.has(block(n)))
+    const rest = indices.filter((n) => !primary.has(block(n)))
+    const [rows, compact] = await Promise.all([
+      this.store
+        .rows('details', front, signal)
+        .then((items) => items.map(minimal))
+        .catch((e) => {
+          signal?.throwIfAborted()
+          if (
+            !(e instanceof CatalogFailure) ||
+            !['DATA_INCOMPLETE', 'INTEGRITY_FAILED'].includes(e.code)
+          )
+            throw e
+          // The two representations have separately pinned hashes. A missing detail
+          // block shouldn't hide valid titles. Row actions surface the source error.
+          return this.store.rows('cards', front, signal)
+        }),
+      this.store.rows('cards', rest, signal),
+    ])
+    const byOrdinal = new Map(front.map((n, i) => [n, rows[i]!]))
+    let i = 0
+    return indices.map((n) => byOrdinal.get(n) ?? compact[i++]!)
+  }
+  async search(input: Poll, signal?: AbortSignal): Promise<Page> {
+    const { anchor, omit, only, limit, offset } = input
+    if (!Number.isInteger(offset) || offset < 0 || !Number.isInteger(limit) || limit < 1 || limit > 100)
+      fail('INVALID_ARGUMENT', 'page')
+    const result = await this.evaluate(queryFrom(input.q), signal)
+    let order = result.order
+    if (omit?.length) {
+      const ignored = await this.idSet(omit, signal)
+      order = order.filter((n) => !ignored.has(n))
+    }
+    if (only) {
+      const selected = await this.idSet(only, signal)
+      order = order.filter((n) => selected.has(n))
+    }
+    const target = anchor ? await this.resolve(anchor, signal) : undefined
+    const position = target === undefined ? -1 : order.indexOf(target)
+    const start =
+      position >= 0
+        ? Math.floor(position / limit) * limit
+        : Math.min(offset, Math.max(0, Math.floor((order.length - 1) / limit) * limit))
+    const indices = order.slice(start, start + limit)
+    const data = await this.listCards(indices, input.firstVisible ?? 0, signal)
+    const cols = await this.columns(signal)
+    const hits = data.map((card, i) => {
+      const n = indices[i]!
+      this.knownIDs.set(card.id, n)
+      return { card, hasAbstract: cols.abstract[n] === 1, titleHits: titleHits(card, result.pattern) }
+    })
+    return {
+      query: result.q,
+      total: order.length,
+      publicTotal: result.order.length,
+      scope: result.scope,
+      facets: result.counts,
+      warnings: result.warnings,
+      hits,
+      offset: start,
+      limit,
+      position: position < 0 ? null : position,
+    }
+  }
+  async detail(id: string, query?: Query, signal?: AbortSignal): Promise<Detail> {
+    const n = await this.resolve(id, signal)
+    if (n === undefined) fail('NOT_FOUND')
+    const [row] = await this.store.rows('details', [n], signal)
+    ensure(row?.id === id, 'identity')
+    const result = query ? await this.evaluate(queryFrom(query), signal) : null
+    return {
+      paper: row,
+      matches: result && result.order.includes(n) ? explain(row, result.pattern) : [],
+    }
+  }
+  async getCards(ids: string[], signal?: AbortSignal): Promise<Card[]> {
+    const ns = await pooled(ids, 8, (id) => this.resolve(id, signal))
+    const valid = ns.filter((n) => n !== undefined)
+    const cards = await this.store.rows('cards', valid, signal)
+    return cards
+  }
+  async review(doc: Review, signal?: AbortSignal): Promise<Report> {
+    if (doc.snapshot !== this.store.pin.snapshot) fail('SNAPSHOT_MISMATCH')
+    const result = await this.evaluate(queryFrom(doc.query), signal)
+    const out: Report = {
+      count: result.order.length,
+      matched: [],
+      missing: [],
+      duplicate: [],
+      outside: [],
+    }
+    if (doc.selection === 'all') return out
+    const unique = new Set<string>(),
+      allowed = new Set(result.order)
+    const ids = doc.ids || []
+    const ord = await pooled(ids, 8, (k) => this.resolve(k, signal))
+    ids.forEach((id, i) => {
+      if (unique.has(id)) {
+        out.duplicate.push(id)
+        return
+      }
+      unique.add(id)
+      const n = ord[i]
+      if (n === undefined) out.missing.push(id)
+      else if (!allowed.has(n)) out.outside.push(id)
+      else out.matched.push(id)
+    })
+    return out
+  }
+  async exportPage(query: Query, offset: number, limit: number, signal?: AbortSignal) {
+    const result = await this.evaluate(queryFrom(query), signal)
+    const n = result.order.slice(offset, offset + limit)
+    return { total: result.order.length, items: await this.store.rows('details', n, signal) }
+  }
+}

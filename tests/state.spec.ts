@@ -1,0 +1,208 @@
+import { test, expect } from '@playwright/test'
+import type { Page } from '@playwright/test'
+import { readFileSync } from 'node:fs'
+const pin = JSON.parse(readFileSync('dist/catalog.json', 'utf8'))
+const full = pin.release === 'data-2026.12.22-rc1'
+const sample = JSON.parse(readFileSync('tests/sample/pin.json', 'utf8')).snapshot === pin.snapshot
+const firstId = sample ? 'iclr-2025-a' : 'acl-2025-long.873'
+const rows = (page: Page) => page.locator('[data-open]')
+const control = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
+const lookup = async (page: Page, s: string) => {
+  await page.locator('#query').fill(s)
+  await page.locator('#query').press('Enter')
+}
+const article = async (page: Page) => {
+  await page.goto('/#/search?s=' + pin.snapshot + '&q=' + firstId + '&paper=' + firstId)
+  await expect(page.locator('#reader-title')).toBeVisible()
+}
+test.describe('recovery and local state', () => {
+  test.beforeEach(async ({ page }) => {
+    page.on('pageerror', (e) => {
+      throw e
+    })
+  })
+  test('a first request that stalls is superseded by a later query', async ({ page, context }) => {
+    let release!: () => void, started!: () => void
+    const held = new Promise<void>((r) => {
+      release = r
+    })
+    const seen = new Promise<void>((r) => {
+      started = r
+    })
+    await context.route(
+      '**/search/terms/*.json.gz',
+      async (route) => {
+        started()
+        await held
+        await route.continue().catch(() => {})
+      },
+      { times: 1 },
+    )
+    await page.goto('/')
+    await lookup(page, 'RAG')
+    await seen
+    await lookup(page, 'C#')
+    await expect(page.locator('.search-page #query')).toHaveValue('C#')
+    await expect(rows(page).first()).toBeVisible()
+    release()
+    await expect(page).toHaveURL(/q=C%23/)
+    await expect(page.locator('[role=alert]')).toHaveCount(0)
+    if (full) {
+      await expect(rows(page)).toHaveCount(3)
+      await expect(page.locator('#view-title')).toHaveText('3 篇论文')
+      await expect(page.getByRole('navigation', { name: '结果翻页' })).toHaveCount(0)
+      await expect(page.locator('.snippet mark')).toHaveText(['C#', 'C#', 'C#'])
+    }
+  })
+  for (const error of ['missing', 'corrupt']) {
+    test(
+      error + ' block leaves prior results and the previous URL intact',
+      async ({ page, context }) => {
+        await page.goto('/')
+        await lookup(page, '')
+        const first = rows(page).first()
+        await expect(first).toBeVisible()
+        const url = page.url(),
+          id = await first.getAttribute('data-open')
+        await context.route(
+          '**/search/terms/*.json.gz',
+          (r) => r.fulfill({ status: error === 'missing' ? 404 : 200, body: 'not catalog bytes' }),
+          { times: 1 },
+        )
+        await lookup(page, 'RAG')
+        await expect(page.getByRole('alert')).toContainText('仍显示上次结果')
+        await expect(page.getByRole('alert')).toContainText(
+          error === 'missing' ? '文件读取失败' : '快照不一致',
+        )
+        expect(page.url()).toBe(url)
+        await expect(first).toHaveAttribute('data-open', id!)
+        await control(page, '重试').click()
+        await expect(page).toHaveURL(/q=RAG/)
+        await expect(page.getByRole('alert')).toHaveCount(0)
+      },
+    )
+  }
+  test('unknown snapshot requires an explicit rerun', async ({ page }) => {
+    await page.goto('/#/search?s=' + 'b'.repeat(64) + '&q=C%2B%2B')
+    await expect(page.getByRole('alert')).toContainText('原始目录版本不可用')
+    await expect(rows(page)).toHaveCount(0)
+    await control(page, '在当前目录重新检索').click()
+    await expect(rows(page).first()).toBeVisible()
+    expect(page.url()).toContain(pin.snapshot)
+  })
+  test('composition enter does not submit a query', async ({ page }) => {
+    await page.goto('/')
+    const input = page.locator('#query')
+    await input.focus()
+    await input.dispatchEvent('compositionstart', { data: 'wei' })
+    await input.dispatchEvent('keydown', { key: 'Enter', isComposing: true })
+    await expect(page.locator('.intro')).toBeVisible()
+    await input.dispatchEvent('compositionend', { data: '魏' })
+    await lookup(page, 'C++')
+    await expect(rows(page).first()).toBeVisible()
+  })
+  test('a note drafted in another tab cannot overwrite the committed version', async ({
+    page,
+    context,
+  }) => {
+    test.skip(!sample && !full, 'known note needed')
+    const other = await context.newPage()
+    await Promise.all([article(page), article(other)])
+    await other.clock.install()
+    await other.clock.pauseAt(new Date(Date.now() + 1000))
+    await other.locator('#paper-notes').fill('B changes')
+    await page.locator('#paper-notes').fill('A committed')
+    await page.locator('#paper-notes').blur()
+    await expect(page.locator('.notes-area small')).toHaveText('已保存在本机')
+    await other.clock.runFor(600)
+    await expect(other.locator('.conflict')).toContainText('A committed')
+    await expect(other.locator('#paper-notes')).toHaveValue('B changes')
+    await other.clock.resume()
+    await control(other, '采用本机版本').click()
+    await expect(other.locator('#paper-notes')).toHaveValue('A committed')
+    await other.close()
+  })
+  test('year, conference, cross-page reading, changed query and browser navigation', async ({
+    page,
+  }) => {
+    test.skip(!full, 'requires many papers')
+    await page.goto('/')
+    await control(page, '2025').click()
+    await page.getByRole('button', { name: /^ACL 2025/ }).click()
+    await expect(page.locator('#view-title')).toContainText('1,699')
+    await lookup(page, 'retrieval augmented generation')
+    await expect(page.locator('#view-title')).toContainText('100')
+    await rows(page).last().click()
+    const prior = await rows(page).last().getAttribute('data-open')
+    await expect(page.locator('#reader-title')).toBeVisible()
+    await page.locator('.stepper').getByRole('button', { name: '下一篇' }).click()
+    await expect(page).toHaveURL(/page=2/)
+    await expect(page.locator('#reader-title')).toBeVisible()
+    const next = await rows(page).first().getAttribute('data-open')
+    await expect(rows(page).first()).toHaveAttribute('aria-current', 'true')
+    await page.goBack()
+    await expect(rows(page).last()).toHaveAttribute('aria-current', 'true')
+    expect(page.url()).toContain(prior)
+    await page.goForward()
+    await expect(rows(page).first()).toHaveAttribute('aria-current', 'true')
+    expect(page.url()).toContain(next)
+    await page.locator('.reader-top').getByRole('button', { name: '返回列表', exact: true }).click()
+    await expect(rows(page).first()).toBeFocused()
+    await expect(rows(page).first()).toHaveAttribute('data-open', next!)
+    await expect(page).toHaveURL(/page=2/)
+    await rows(page).first().click()
+    await lookup(page, 'zzznoresultsforacontrolledquery')
+    await expect(page.locator('.outside')).toBeVisible()
+    await expect(page.locator('.stepper button')).toHaveCount(1)
+    await expect(page.locator('#reader-title')).toBeVisible()
+  })
+  test('closing after following a direct paper link returns to the last row', async ({ page }) => {
+    await page.goto('/#/search?s=' + pin.snapshot + '&q=retrieval+augmented+generation')
+    const id = await rows(page).first().getAttribute('data-open')
+    await page.goto('/#/search?s=' + pin.snapshot + '&q=retrieval+augmented+generation&paper=' + id)
+    await page.reload()
+    await expect(page.locator('#reader-title')).toBeVisible()
+    await page.locator('.stepper button').last().click()
+    await expect(page.locator('.paper-row.active')).toHaveCount(1)
+    const next = await page.locator('.paper-row.active [data-open]').getAttribute('data-open')
+    expect(next).not.toBe(id)
+    await control(page, '论文操作').click()
+    await expect(control(page, '复制论文链接')).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(page.locator('#reader-title')).toBeVisible()
+    await page.locator('.reader-top').getByRole('button', { name: '返回列表', exact: true }).click()
+    await expect(page.locator('.reader')).toHaveCount(0)
+    await expect(page).not.toHaveURL(/paper=/)
+    await expect(page.locator('[data-open="' + next + '"]')).toBeFocused()
+  })
+  test('restores the reading position and hides previews from history', async ({ page }) => {
+    test.skip(!full, 'requires an abstract longer than the viewport')
+    await page.setViewportSize({ width: 1240, height: 640 })
+    await article(page)
+    const pane = page.locator('.reader-body')
+    await page.locator('.abstract').waitFor()
+    await pane.evaluate((el) => {
+      el.scrollTop = 450
+    })
+    await expect
+      .poll(() =>
+        page.evaluate(async (id) => {
+          const db = await new Promise<IDBDatabase>((resolve) => {
+            const r = indexedDB.open('conference-papers')
+            r.onsuccess = () => resolve(r.result)
+          })
+          return new Promise<boolean>((resolve) => {
+            const r = db.transaction('papers').objectStore('papers').get(id)
+            r.onsuccess = () => {
+              resolve(!!r.result?.position)
+              db.close()
+            }
+          })
+        }, firstId),
+      )
+      .toBe(true)
+    await page.reload()
+    await expect(page.locator('#reader-title')).toBeVisible()
+    await expect.poll(() => pane.evaluate((el) => el.scrollTop)).toBeGreaterThan(310)
+  })
+})

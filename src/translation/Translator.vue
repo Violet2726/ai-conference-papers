@@ -1,0 +1,333 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, ref, shallowRef } from 'vue'
+import { ChevronRight, RefreshCw, Unplug, ArrowLeft, Check, Languages } from '@lucide/vue'
+import { selected, sheet, info } from '../workspace.ts'
+import { t, language } from '../ui/preferences.ts'
+import Modal from '../ui/Modal.vue'
+import {
+  connection,
+  inspect,
+  connect,
+  disconnect,
+  serviceIssue,
+  listJobs,
+  pending,
+  recover,
+  forget,
+  sending,
+  uploadInfo,
+} from './client.ts'
+import type { Receipt } from './client.ts'
+import type { Task } from './contract.ts'
+import { rangeOf, statusOf } from './status.ts'
+import Prepare from './Prepare.vue'
+import TaskInfo from './TaskInfo.vue'
+import './translation.css'
+const paper = selected.value
+const mode = ref<'new' | 'history' | 'task'>('new')
+const target = shallowRef<Awaited<ReturnType<typeof inspect>>>()
+const origin = ref('http://127.0.0.1:8000')
+const token = ref(''),
+  error = ref(''),
+  busy = ref(false)
+const current = shallowRef<Task>(),
+  repeat = shallowRef<Task>()
+const history = shallowRef<Task[]>([])
+const filter = ref(!!paper)
+const cursor = ref<string | null>(null)
+const clearId = ref('')
+const controller = new AbortController()
+const body = ref<HTMLElement>()
+onBeforeUnmount(() => {
+  controller.abort()
+  token.value = ''
+})
+const title = computed(() =>
+  !connection.value
+    ? t('连接翻译服务', 'Connect translation service')
+    : mode.value === 'task'
+      ? t('翻译任务', 'Translation job')
+      : t('翻译', 'Translate'),
+)
+const locked = computed(() => busy.value || sending.value)
+async function action(fn: () => Promise<void>) {
+  if (locked.value) return
+  busy.value = true
+  error.value = ''
+  try {
+    await fn()
+  } catch (e) {
+    error.value = serviceIssue(e)
+  } finally {
+    busy.value = false
+  }
+}
+async function login() {
+  await action(async () => {
+    if (!target.value) {
+      target.value = await inspect(origin.value, controller.signal)
+      return
+    }
+    try {
+      await connect(target.value, token.value.trim(), controller.signal)
+    } finally {
+      token.value = ''
+    }
+  })
+}
+function reset() {
+  disconnect()
+  target.value = undefined
+  error.value = ''
+  history.value = []
+  current.value = undefined
+  repeat.value = undefined
+  mode.value = 'new'
+}
+function top() {
+  body.value?.parentElement?.scrollTo(0, 0)
+}
+function show(item: Task) {
+  current.value = item
+  mode.value = 'task'
+  error.value = ''
+  top()
+}
+function create(again?: Task) {
+  repeat.value = again
+  mode.value = 'new'
+  current.value = undefined
+  error.value = ''
+  top()
+}
+async function loadHistory(more = false) {
+  if (!more) {
+    mode.value = 'history'
+    history.value = []
+    cursor.value = null
+    top()
+  }
+  await action(async () => {
+    const data = await listJobs(
+      controller.signal,
+      filter.value ? paper?.id : undefined,
+      more ? (cursor.value ?? undefined) : undefined,
+    )
+    history.value = [...history.value, ...data.items]
+    cursor.value = data.next_cursor
+  })
+}
+async function lookup(r: Receipt) {
+  await action(async () => {
+    const record = await recover(r)
+    if ('upload_id' in record) {
+      uploadInfo.value = record
+      create()
+    } else show(record)
+  })
+}
+function retry(record: Task) {
+  const id = record.source.paper_id ?? record.source.reader_paper_id
+  if (id !== paper?.id && id) {
+    error.value = t(
+      '请从对应论文打开任务，核对来源后再重译。',
+      'Open the task from its original paper to translate again.',
+    )
+    return
+  }
+  create(record)
+}
+function changeAddress() {
+  target.value = undefined
+  token.value = ''
+  error.value = ''
+}
+</script>
+<template>
+  <Modal :title="title" :locked="sending" @close="sheet = ''">
+    <div class="translation-sheet" ref="body">
+      <form v-if="!connection" class="form-flow" @submit.prevent="login">
+        <p>
+          {{
+            t(
+              '翻译由你选择的独立服务处理。检索、阅读和引用都可以离线使用。',
+              'Translation uses a service you choose. Search, reading and citations work without it.',
+            )
+          }}
+        </p>
+        <template v-if="!target">
+          <label class="stack">
+            {{ t('服务地址', 'Service address') }}
+            <input type="url" autocomplete="off" spellcheck="false" v-model="origin" required />
+          </label>
+          <p class="hint">
+            {{
+              t(
+                '只检查服务版本与能力。此时不会发送论文、文件或令牌。',
+                'Checks service capabilities only. No paper, file or token is sent.',
+              )
+            }}
+          </p>
+          <button type="submit" class="button primary" :disabled="busy">
+            {{ busy ? t('正在检查…', 'Checking…') : t('检查服务', 'Check service') }}
+          </button>
+        </template>
+        <template v-else>
+          <div class="service-address">
+            <Check />
+            <strong>{{ target.origin }}</strong>
+            <button type="button" class="link grow" @click="changeAddress">
+              {{ t('更换', 'Change') }}
+            </button>
+          </div>
+          <p class="hint">
+            {{ target.features.summary ? t('题名和摘要', 'Titles and abstracts') : '' }}
+            {{ target.features.pdf ? ' · PDF' : '' }} · {{ t('简体中文', 'Simplified Chinese') }}
+          </p>
+          <label class="stack">
+            {{ t('服务令牌', 'Service token') }}
+            <input type="password" v-model="token" autocomplete="off" spellcheck="false" required />
+          </label>
+          <p class="hint">
+            {{
+              t(
+                '仅连接可信服务。令牌只发往上方地址，刷新或断开后清除。',
+                'Only connect to a trusted service. Your token goes to this address only and is forgotten on reload or disconnect.',
+              )
+            }}
+          </p>
+          <button type="submit" class="button primary" :disabled="busy || !token.trim()">
+            {{ busy ? t('正在连接…', 'Connecting…') : t('连接服务', 'Connect') }}
+          </button>
+        </template>
+        <p v-if="error" class="error" role="alert">{{ error }}</p>
+      </form>
+      <template v-else>
+        <div class="service-address">
+          <Languages />
+          <span>
+            {{ connection.origin }}
+            <small>· {{ connection.identity.label }}</small>
+          </span>
+          <button
+            class="icon mini grow"
+            :title="t('断开连接', 'Disconnect')"
+            :aria-label="t('断开连接', 'Disconnect')"
+            :disabled="locked"
+            @click="reset"
+          >
+            <Unplug />
+          </button>
+        </div>
+        <div v-if="mode !== 'task'" class="tabs">
+          <button :aria-pressed="mode === 'new'" :disabled="locked" @click="create()">
+            {{ t('新建翻译', 'New translation') }}
+          </button>
+          <button :aria-pressed="mode === 'history'" :disabled="locked" @click="loadHistory()">
+            {{ t('任务记录', 'Job history') }}
+          </button>
+        </div>
+        <button v-else class="link" :disabled="locked" @click="loadHistory()">
+          <ArrowLeft />
+          {{ t('任务记录', 'Job history') }}
+        </button>
+        <div v-if="pending.length" class="form-flow recovery">
+          <strong>{{ t('提交结果待确认', 'Submission not confirmed') }}</strong>
+          <p>
+            {{
+              t(
+                '请求可能已经到达服务。请先查回执，避免重复计费。',
+                'The service may have received the request. Check its receipt to avoid duplicate charges.',
+              )
+            }}
+          </p>
+          <div v-for="r in pending" :key="r.id">
+            <small>
+              {{ r.kind === 'upload' ? t('上传', 'Upload') : t('翻译', 'Translation') }} ·
+              {{ new Date(r.when).toLocaleString(language) }}
+            </small>
+            <div class="row">
+              <button class="button" :disabled="locked" @click="lookup(r)">
+                {{ t('核对回执', 'Check receipt') }}
+              </button>
+              <button class="text" :disabled="locked" @click="clearId = r.id">
+                {{ t('忽略', 'Dismiss') }}
+              </button>
+            </div>
+            <div v-if="clearId === r.id">
+              <p>
+                {{
+                  t(
+                    '忽略不会撤销已发请求。再次翻译可能重复计费。',
+                    'Dismissing does not cancel the request. Submitting again may incur charges.',
+                  )
+                }}
+              </p>
+              <button class="link" @click="clearId = ''">{{ t('保留', 'Keep') }}</button>
+              <button class="text danger" @click="action(() => forget(r))">
+                {{ t('确认忽略', 'Dismiss receipt') }}
+              </button>
+            </div>
+          </div>
+        </div>
+        <p v-if="error" class="error" role="alert">{{ error }}</p>
+        <TaskInfo
+          v-if="mode === 'task' && current"
+          :initial="current"
+          :key="current.id"
+          :paper="paper"
+          @history="loadHistory()"
+          @again="retry"
+        />
+        <div v-else-if="mode === 'history'">
+          <div class="row">
+            <label v-if="paper" class="choice">
+              <input type="checkbox" v-model="filter" :disabled="busy" @change="loadHistory()" />
+              {{ t('仅看当前论文', 'Current paper only') }}
+            </label>
+            <button
+              class="icon grow"
+              :disabled="busy"
+              :aria-label="t('刷新记录', 'Refresh jobs')"
+              @click="loadHistory()"
+            >
+              <RefreshCw />
+            </button>
+          </div>
+          <p v-if="!history.length && !busy && !error" class="blank">
+            {{ t('暂无翻译任务', 'No translations yet') }}
+          </p>
+          <button
+            v-for="item in history"
+            class="job"
+            :key="item.id"
+            :disabled="busy"
+            @click="show(item)"
+          >
+            <span>
+              <strong>{{ rangeOf(item) }} · {{ statusOf(item) }}</strong>
+              <small>
+                {{ item.source.reader_paper_id ?? item.source.paper_id ?? item.id.slice(0, 8) }} ·
+                {{ item.model }}
+              </small>
+              <small>{{ new Date(item.created_at).toLocaleString(language) }}</small>
+            </span>
+            <ChevronRight />
+          </button>
+          <p v-if="busy" role="status">{{ t('正在读取…', 'Loading…') }}</p>
+          <button v-if="cursor" class="link" :disabled="busy" @click="loadHistory(true)">
+            {{ t('更多记录', 'More jobs') }}
+          </button>
+        </div>
+        <Prepare
+          v-else
+          :key="repeat?.id ?? 'new'"
+          :paper="paper"
+          :snapshot="info!.snapshot"
+          :repeat="repeat"
+          @created="show"
+        />
+      </template>
+    </div>
+  </Modal>
+</template>

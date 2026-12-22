@@ -1,0 +1,289 @@
+import { isObject, isPin, fail } from '../data/types.ts'
+export type ModelLimits = {
+  requests: number
+  input_tokens: number
+  output_tokens: number
+  seconds: number
+  max_cost_usd?: number | null
+}
+export type Limits = ModelLimits & {
+  max_pdf_bytes: number
+  max_pdf_pages: number
+  preview_pages: number
+  max_active_jobs: number
+}
+export type Capabilities = {
+  instance_id: string
+  api_version: '1'
+  summary: boolean
+  pdf: boolean
+  paper_source: boolean
+  ready: boolean
+  snapshot: string | null
+  target_languages: string[]
+  limits: Limits
+}
+export type Provider = {
+  id: string
+  label: string
+  models: string[]
+  origin: string
+  requires_key: boolean
+  input_usd_per_million_tokens: number | null
+  output_usd_per_million_tokens: number | null
+}
+export type Session = {
+  client_id: string
+  label: string
+  providers: Provider[]
+  limits: Limits
+  receipt_hours: number
+  retention_hours: number
+}
+export type Upload = {
+  upload_id: string
+  sha256: string
+  bytes: number
+  pages: number
+  expires_at: string
+}
+export type Range = 'all' | { first: number; last: number }
+export type Output = 'text' | 'monolingual' | 'bilingual'
+export type Source =
+  | { type: 'paper'; paper_id: string; snapshot: string }
+  | { type: 'upload'; upload_id: string; reader_paper_id?: string }
+  | { type: 'text'; title: string; abstract: string; reader_paper_id: string }
+export type Order = {
+  kind: 'summary' | 'pdf'
+  source: Source
+  provider_id: string
+  model: string
+  target_language: 'zh-CN'
+  limits: ModelLimits
+  rights_confirmed: true
+  outputs: Output[]
+  pages?: Range
+}
+export type Reason = {
+  code: string
+  source_pages?: number[]
+  output_pages?: number[]
+  fields?: string[]
+  terminology_term_count?: number | null
+  terminology_terms?: { src: string; tgt: string; source_rows: number; rendered_rows: number }[]
+  unverified_block_count?: number | null
+  unverified_source_char_share?: number | null
+}
+export type Task = {
+  id: string
+  kind: 'summary' | 'pdf'
+  provider_id: string
+  model: string
+  target_language: string
+  status: 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelling' | 'cancelled'
+  artifact_state: 'none' | 'available' | 'expired' | 'deleted' | 'unavailable'
+  source: { type: string; paper_id?: string; reader_paper_id?: string; upload_id?: string }
+  source_sha256: string
+  source_pages: number | null
+  pages: Range | null
+  created_at: string
+  updated_at: string
+  expires_at: string
+  limits: ModelLimits
+  progress: { stage?: string; percent: number; page?: number; page_count?: number }
+  outputs: Output[]
+  available_outputs: Output[]
+  usage_state: 'known' | 'partial' | 'unknown'
+  usage: {
+    model_requests: number
+    total_tokens: number | null
+    unreported_requests: number
+    estimated_cost_usd: number | null
+  }
+  error: { code: string; message: string } | null
+  quality: {
+    level: 'checked' | 'review' | 'retained_only'
+    reasons: Reason[]
+    page_mapping: { output_page: number; source_page: number }[]
+    semantic_review: 'not_performed'
+  } | null
+}
+export type History = { items: Task[]; next_cursor: string | null }
+export type TextArtifact = { title: string; abstract: string; target_language: string }
+export const ongoing = (t: Task) => ['queued', 'running', 'cancelling'].includes(t.status)
+const uuid = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i
+const string = (s: unknown): s is string => typeof s === 'string' && s.length > 0 && s.length <= 4096
+const number = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n) && n >= 0
+function check(condition: unknown): asserts condition {
+  if (!condition) fail('INVALID_SERVICE_RESPONSE')
+}
+export function uuidOf(s: unknown) {
+  check(string(s) && uuid.test(s))
+  return s
+}
+function limits(s: unknown): s is ModelLimits {
+  return (
+    isObject(s) &&
+    ['requests', 'input_tokens', 'output_tokens', 'seconds'].every(
+      (k) => Number.isSafeInteger(s[k]) && Number(s[k]) > 0,
+    ) &&
+    (s.max_cost_usd == null || number(s.max_cost_usd))
+  )
+}
+function serviceLimits(s: unknown) {
+  return (
+    isObject(s) &&
+    ['max_pdf_bytes', 'max_pdf_pages', 'preview_pages', 'max_active_jobs'].every(
+      (k) => Number.isSafeInteger(s[k]) && number(s[k]),
+    ) &&
+    limits(s)
+  )
+}
+export function capabilities(x: unknown) {
+  check(
+    isObject(x) &&
+      x.api_version === '1' &&
+      serviceLimits(x.limits) &&
+      ['pdf', 'summary', 'paper_source', 'ready'].every((k) => typeof x[k] === 'boolean') &&
+      (x.snapshot === null || isPin(x.snapshot)) &&
+      Array.isArray(x.target_languages) &&
+      x.target_languages.includes('zh-CN'),
+  )
+  uuidOf(x.instance_id)
+  return x as Capabilities
+}
+export function session(x: unknown) {
+  if (isObject(x) && Array.isArray(x.providers) && !x.providers.length) fail('NO_PROVIDER')
+  check(
+    isObject(x) &&
+      string(x.client_id) &&
+      string(x.label) &&
+      number(x.retention_hours) &&
+      number(x.receipt_hours) &&
+      serviceLimits(x.limits) &&
+      Array.isArray(x.providers) &&
+      x.providers.length &&
+      x.providers.every(
+        (p) =>
+          isObject(p) &&
+          string(p.id) &&
+          string(p.label) &&
+          string(p.origin) &&
+          typeof p.requires_key === 'boolean' &&
+          Array.isArray(p.models) &&
+          p.models.length &&
+          p.models.every(string) &&
+          (p.input_usd_per_million_tokens == null || number(p.input_usd_per_million_tokens)) &&
+          (p.output_usd_per_million_tokens == null || number(p.output_usd_per_million_tokens)),
+      ),
+  )
+  return x as Session
+}
+export function upload(x: unknown) {
+  check(
+    isObject(x) &&
+      isPin(x.sha256) &&
+      number(x.bytes) &&
+      Number.isSafeInteger(x.pages) &&
+      Number(x.pages) > 0 &&
+      string(x.expires_at),
+  )
+  uuidOf(x.upload_id)
+  return x as Upload
+}
+const outputs = (x: unknown) =>
+  Array.isArray(x) && x.every((v) => ['text', 'bilingual', 'monolingual'].includes(v))
+const nonnegativeInteger = (x: unknown): x is number => number(x) && Number.isSafeInteger(x)
+const page = (x: unknown): x is number => nonnegativeInteger(x) && x > 0
+const pageNumbers = (x: unknown) => x === undefined || (Array.isArray(x) && x.every(page))
+export function reviewSignals(x: unknown): x is NonNullable<Task['quality']> {
+  if (
+    !isObject(x) ||
+    x.semantic_review !== 'not_performed' ||
+    !['checked', 'review', 'retained_only'].includes(String(x.level))
+  )
+    return false
+  if (
+    !Array.isArray(x.page_mapping) ||
+    !x.page_mapping.every((v) => isObject(v) && page(v.source_page) && page(v.output_page))
+  )
+    return false
+  if (!Array.isArray(x.reasons)) return false
+  return x.reasons.every(
+    (r) =>
+      isObject(r) &&
+      string(r.code) &&
+      pageNumbers(r.source_pages) &&
+      pageNumbers(r.output_pages) &&
+      (r.fields === undefined || (Array.isArray(r.fields) && r.fields.every(string))) &&
+      (r.terminology_term_count == null || nonnegativeInteger(r.terminology_term_count)) &&
+      (r.unverified_block_count == null || nonnegativeInteger(r.unverified_block_count)) &&
+      (r.unverified_source_char_share == null ||
+        (number(r.unverified_source_char_share) && r.unverified_source_char_share <= 1)) &&
+      (r.terminology_terms === undefined ||
+        (Array.isArray(r.terminology_terms) &&
+          r.terminology_terms.every(
+            (term) =>
+              isObject(term) &&
+              string(term.src) &&
+              string(term.tgt) &&
+              nonnegativeInteger(term.rendered_rows) &&
+              nonnegativeInteger(term.source_rows),
+          ))),
+  )
+}
+export function task(x: unknown) {
+  check(
+    isObject(x) &&
+      string(x.model) &&
+      string(x.provider_id) &&
+      x.target_language === 'zh-CN' &&
+      (x.kind === 'summary' || x.kind === 'pdf') &&
+      isObject(x.source) &&
+      isPin(x.source_sha256) &&
+      limits(x.limits) &&
+      outputs(x.outputs) &&
+      outputs(x.available_outputs) &&
+      isObject(x.progress) &&
+      number(x.progress.percent) &&
+      x.progress.percent <= 100 &&
+      isObject(x.usage) &&
+      nonnegativeInteger(x.usage.model_requests) &&
+      nonnegativeInteger(x.usage.unreported_requests) &&
+      (x.usage.total_tokens == null || nonnegativeInteger(x.usage.total_tokens)) &&
+      (x.usage.estimated_cost_usd == null || number(x.usage.estimated_cost_usd)) &&
+      string(x.created_at) &&
+      string(x.expires_at),
+  )
+  uuidOf(x.id)
+  check(
+    ['queued', 'running', 'cancelling', 'cancelled', 'succeeded', 'failed'].includes(String(x.status)) &&
+      ['none', 'available', 'expired', 'deleted', 'unavailable'].includes(String(x.artifact_state)) &&
+      ['known', 'partial', 'unknown'].includes(String(x.usage_state)),
+  )
+  check(
+    x.pages == null ||
+      x.pages === 'all' ||
+      (isObject(x.pages) && page(x.pages.first) && page(x.pages.last) && x.pages.first <= x.pages.last),
+  )
+  check(x.quality == null || reviewSignals(x.quality))
+  check(
+    ['text', 'paper', 'upload'].includes(String(x.source.type)) && Object.values(x.source).every(string),
+  )
+  check(x.error == null || (isObject(x.error) && string(x.error.code) && string(x.error.message)))
+  return x as Task
+}
+export function history(x: unknown): History {
+  check(isObject(x) && Array.isArray(x.items) && (x.next_cursor === null || string(x.next_cursor)))
+  return { items: x.items.map(task), next_cursor: x.next_cursor }
+}
+export function translated(x: unknown) {
+  check(
+    isObject(x) &&
+      string(x.title) &&
+      typeof x.abstract === 'string' &&
+      x.abstract.length <= 150000 &&
+      x.target_language === 'zh-CN',
+  )
+  return x as TextArtifact
+}

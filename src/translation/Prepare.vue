@@ -1,0 +1,583 @@
+<script setup lang="ts">
+import { computed, ref, shallowRef, watch } from 'vue'
+import { FileText, Trash2, Upload as UploadIcon, ArrowUpRight } from '@lucide/vue'
+import { digest } from '../data/snapshot.ts'
+import type { Paper } from '../data/types.ts'
+import { t, count, language } from '../ui/preferences.ts'
+import {
+  connection,
+  pending,
+  sending,
+  uploadInfo,
+  remove,
+  serviceIssue,
+  sendOrder,
+  sendUpload,
+} from './client.ts'
+import type { Order, Task, Output, ModelLimits, Source } from './contract.ts'
+import { dollars } from './status.ts'
+const props = defineProps<{ paper?: Paper | undefined; snapshot: string; repeat?: Task | undefined }>()
+const emit = defineEmits<{ created: [task: Task] }>()
+const conn = connection.value!
+const { features, identity } = conn
+const caps = identity.limits
+const history = props.repeat
+const canFetch = Boolean(
+  features.paper_source && props.paper?.pdf_url && features.snapshot === props.snapshot,
+)
+const kind = ref<'summary' | 'pdf'>(
+  history?.kind === 'pdf' || !features.summary || !props.paper ? 'pdf' : 'summary',
+)
+const fromCatalog = ref(canFetch && history?.source.type === 'paper')
+const file = shallowRef<File>()
+const enabled = ref(false),
+  consent = ref(false)
+const busy = ref(false),
+  error = ref('')
+const password = ref('')
+const removeAsk = ref(false),
+  replaceAsk = ref(false)
+const acceptedUpload = ref('')
+const useUpload = computed(() =>
+  Boolean(uploadInfo.value && acceptedUpload.value === uploadInfo.value.upload_id),
+)
+function forgetRecent() {
+  acceptedUpload.value = ''
+  uploadInfo.value = undefined
+  removeAsk.value = false
+  replaceAsk.value = false
+}
+const preview = ref(history?.pages !== 'all')
+const first = ref(history?.pages && history.pages !== 'all' ? history.pages.first : 1)
+const last = ref(
+  history?.pages && history.pages !== 'all' ? history.pages.last : Math.min(2, caps.preview_pages),
+)
+const bilingual = ref(!history || history.outputs.includes('bilingual') || history.kind === 'summary')
+const mono = ref(history?.outputs.includes('monolingual') ?? false)
+const providerId = ref(
+  identity.providers.find((p) => p.id === history?.provider_id)?.id ?? identity.providers[0]!.id,
+)
+const provider = computed(() => identity.providers.find((p) => p.id === providerId.value)!)
+const model = ref(
+  history && provider.value.models.includes(history.model) ? history.model : provider.value.models[0]!,
+)
+const priced = computed(
+  () =>
+    provider.value.input_usd_per_million_tokens != null &&
+    provider.value.output_usd_per_million_tokens != null,
+)
+const money = ref<number | undefined>(
+  priced.value ? (caps.max_cost_usd ?? history?.limits.max_cost_usd ?? undefined) : undefined,
+)
+const maxPages = computed(() =>
+  fromCatalog.value ? caps.max_pdf_pages : (uploadInfo.value?.pages ?? 1),
+)
+const canSubmit = computed(() =>
+  kind.value === 'summary'
+    ? !!props.paper && features.summary
+    : features.pdf && (fromCatalog.value ? canFetch : useUpload.value),
+)
+const invalid = computed(
+  () =>
+    kind.value === 'pdf' &&
+    ((!bilingual.value && !mono.value) ||
+      (preview.value &&
+        (!Number.isSafeInteger(first.value) ||
+          !Number.isSafeInteger(last.value) ||
+          first.value < 1 ||
+          last.value < first.value ||
+          last.value > maxPages.value ||
+          last.value - first.value + 1 > caps.preview_pages))),
+)
+const fields = computed(
+  () =>
+    [
+      { key: 'requests', label: t('请求次数', 'Requests'), min: 1 },
+      { key: 'input_tokens', label: t('输入 Token', 'Input tokens'), min: 128 },
+      { key: 'output_tokens', label: t('输出 Token', 'Output tokens'), min: 128 },
+      { key: 'seconds', label: t('秒数', 'Seconds'), min: 1 },
+    ] as const,
+)
+function defaults() {
+  const summary = kind.value === 'summary'
+  return {
+    requests: Math.min(caps.requests, summary ? 4 : 20),
+    input_tokens: Math.min(caps.input_tokens, 40000),
+    output_tokens: Math.min(caps.output_tokens, 12000),
+    seconds: Math.min(caps.seconds, summary ? 120 : 300),
+  }
+}
+const budget = ref(defaults())
+if (history)
+  for (const f of fields.value) budget.value[f.key] = Math.min(caps[f.key], history.limits[f.key])
+const summaryText = computed(() =>
+  props.paper?.abstract ? t('题名和摘要', 'Title and abstract') : t('仅题名', 'Title only'),
+)
+const estimate = computed(() =>
+  priced.value
+    ? dollars(
+        (budget.value.input_tokens * provider.value.input_usd_per_million_tokens! +
+          budget.value.output_tokens * provider.value.output_usd_per_million_tokens!) /
+          1000000,
+      )
+    : '',
+)
+const locked = computed(() => busy.value || sending.value)
+watch(provider, (now) => {
+  model.value = now.models[0]!
+  password.value = ''
+  money.value = priced.value ? (caps.max_cost_usd ?? undefined) : undefined
+})
+watch(kind, () => {
+  budget.value = defaults()
+  password.value = ''
+  error.value = ''
+})
+watch(
+  [
+    kind,
+    file,
+    fromCatalog,
+    preview,
+    first,
+    last,
+    model,
+    providerId,
+    mono,
+    bilingual,
+    budget,
+    money,
+    password,
+    uploadInfo,
+    acceptedUpload,
+  ],
+  () => {
+    consent.value = false
+  },
+  { deep: true, flush: 'sync' },
+)
+watch(
+  uploadInfo,
+  (x) => {
+    removeAsk.value = false
+    replaceAsk.value = false
+    if (x) last.value = Math.min(x.pages, caps.preview_pages, Math.max(1, last.value))
+  },
+  { immediate: true },
+)
+function selectFile(e: Event) {
+  file.value = (e.target as HTMLInputElement).files?.[0]
+  enabled.value = false
+  error.value = ''
+  if (file.value && (!file.value.size || file.value.size > caps.max_pdf_bytes)) {
+    file.value = undefined
+    error.value = t('文件为空或超过服务大小上限。', 'Empty file or larger than the service limit.')
+  }
+}
+async function uploadFile() {
+  const chosen = file.value
+  if (!chosen || locked.value || !enabled.value) return
+  busy.value = true
+  error.value = ''
+  try {
+    const bytes = new Uint8Array(await chosen.arrayBuffer())
+    if (new TextDecoder().decode(bytes.slice(0, 5)) !== '%PDF-') {
+      error.value = t('请选择 PDF 文件。', 'Select a PDF file.')
+      return
+    }
+    const receipt = await sendUpload(chosen, await digest(bytes))
+    if (connection.value !== conn) return
+    uploadInfo.value = { ...receipt, name: chosen.name }
+    acceptedUpload.value = receipt.upload_id
+    file.value = undefined
+  } catch (e) {
+    error.value = serviceIssue(e)
+  } finally {
+    busy.value = false
+    enabled.value = false
+  }
+}
+async function deleteFile() {
+  if (!uploadInfo.value || locked.value) return
+  busy.value = true
+  error.value = ''
+  const previous = uploadInfo.value
+  try {
+    await remove('uploads', previous.upload_id)
+    if (uploadInfo.value === previous) forgetRecent()
+  } catch (e) {
+    error.value = serviceIssue(e)
+  } finally {
+    busy.value = false
+  }
+}
+async function submit() {
+  if (!canSubmit.value || invalid.value || locked.value || !consent.value || pending.value.length) return
+  const limits: ModelLimits = { ...budget.value }
+  if (
+    fields.value.some(
+      (f) =>
+        !Number.isSafeInteger(limits[f.key]) || limits[f.key] < f.min || limits[f.key] > caps[f.key],
+    )
+  ) {
+    error.value = t('请检查预算，需为上限内的整数。', 'Enter whole numbers within the limits.')
+    return
+  }
+  if (priced.value && money.value) limits.max_cost_usd = money.value
+  const paper = props.paper
+  const source: Source =
+    kind.value === 'summary'
+      ? {
+          type: 'text',
+          reader_paper_id: paper!.id,
+          title: paper!.title,
+          abstract: paper!.abstract ?? '',
+        }
+      : fromCatalog.value
+        ? { type: 'paper', paper_id: paper!.id, snapshot: props.snapshot }
+        : {
+            type: 'upload',
+            upload_id: uploadInfo.value!.upload_id,
+            ...(paper ? { reader_paper_id: paper.id } : {}),
+          }
+  const outputs: Output[] = []
+  if (source.type === 'text') outputs.push('text')
+  else {
+    if (bilingual.value) outputs.push('bilingual')
+    if (mono.value) outputs.push('monolingual')
+  }
+  const order: Order = {
+    kind: kind.value,
+    source,
+    provider_id: provider.value.id,
+    model: model.value,
+    target_language: 'zh-CN',
+    outputs,
+    limits,
+    rights_confirmed: true,
+  }
+  if (source.type !== 'text')
+    order.pages = preview.value ? { first: first.value, last: last.value } : 'all'
+  busy.value = true
+  error.value = ''
+  try {
+    emit('created', await sendOrder(order, provider.value.requires_key ? password.value.trim() : ''))
+  } catch (e) {
+    error.value = serviceIssue(e)
+  } finally {
+    password.value = ''
+    consent.value = false
+    busy.value = false
+  }
+}
+</script>
+<template>
+  <div class="form-flow">
+    <div
+      v-if="features.pdf && paper && features.summary"
+      class="tabs control-pair"
+      role="group"
+      :aria-label="t('翻译内容', 'Translate')"
+    >
+      <button :aria-pressed="kind === 'summary'" :disabled="locked" @click="kind = 'summary'">
+        {{ summaryText }}
+      </button>
+      <button :aria-pressed="kind === 'pdf'" :disabled="locked" @click="kind = 'pdf'">PDF</button>
+    </div>
+    <p v-if="paper" class="service-title" lang="en">{{ paper.title }}</p>
+    <p v-if="history" class="hint">
+      {{
+        t(
+          '重译会产生新任务。已按当前服务上限调整设置，请重新核对文件、模型和费用。',
+          'A new job will be created. Limits are capped by this service. Recheck the document, model and cost.',
+        )
+      }}
+    </p>
+    <p v-if="!features.pdf && !paper">
+      {{
+        t(
+          '此服务没有启用 PDF 翻译。请从一篇论文打开文本翻译，或查看任务记录。',
+          'PDF translation is disabled. Open a paper to translate text or check the job history.',
+        )
+      }}
+    </p>
+    <section v-if="kind === 'pdf' && features.pdf" class="setting-group">
+      <h3>{{ t('原文 PDF', 'Source PDF') }}</h3>
+      <label class="choice" v-if="canFetch">
+        <input type="checkbox" v-model="fromCatalog" :disabled="locked" />
+        {{ t('由服务从出版方获取原文', 'Allow service to retrieve the paper from its publisher') }}
+      </label>
+      <p class="hint" v-else-if="paper && features.paper_source && features.snapshot !== snapshot">
+        {{
+          t(
+            '目录版本不一致，请自行选择有权处理的文件。',
+            'Snapshot mismatch. Select a file you may process.',
+          )
+        }}
+      </p>
+      <p v-if="fromCatalog" class="hint">
+        {{ paper?.id }} ·
+        {{
+          t('提交后服务会取得完整 PDF。', 'The service will retrieve the complete PDF upon submission.')
+        }}
+      </p>
+      <template v-else-if="uploadInfo">
+        <div class="row">
+          <FileText />
+          <span>
+            {{ uploadInfo.name || t('已找回的上传文件', 'Recovered upload') }} · {{ uploadInfo.pages }}
+            {{ t('页', 'pages') }} · {{ count(uploadInfo.bytes) }} B
+          </span>
+          <button
+            class="icon danger grow"
+            :aria-label="t('移除上传文件', 'Remove upload')"
+            :disabled="locked"
+            @click="removeAsk = true"
+          >
+            <Trash2 />
+          </button>
+        </div>
+        <p class="hint">
+          {{ t('已上传至此服务，过期时间', 'Uploaded. Expires') }}
+          {{ new Date(uploadInfo.expires_at).toLocaleString(language) }} · SHA-256
+          {{ uploadInfo.sha256.slice(0, 12) }}…
+        </p>
+        <div v-if="!useUpload && !replaceAsk && !removeAsk" class="form-flow">
+          <p>
+            {{
+              t(
+                '原件来自之前的上传。请先核对文件名、页数和指纹，再决定是否用于这次翻译。',
+                'This file was uploaded earlier. Verify its name, pages and fingerprint before reuse.',
+              )
+            }}
+          </p>
+          <button
+            class="button align-left"
+            :disabled="locked"
+            @click="acceptedUpload = uploadInfo.upload_id"
+          >
+            {{ t('已核对，使用此文件', 'Verified, use this PDF') }}
+          </button>
+        </div>
+        <button
+          v-if="!removeAsk && !replaceAsk"
+          class="link align-left"
+          :disabled="locked"
+          @click="replaceAsk = true"
+        >
+          {{ t('选择其他文件', 'Choose another file') }}
+        </button>
+        <template v-if="replaceAsk && !removeAsk">
+          <p class="hint">
+            {{
+              t(
+                '更换后这里将不再显示原件。服务会保留到过期，也可先点上方删除。',
+                'Replacing hides this receipt. The upload remains on the service until expiry unless you delete it first.',
+              )
+            }}
+          </p>
+          <div class="row">
+            <button class="text" @click="replaceAsk = false">{{ t('取消', 'Cancel') }}</button>
+            <button class="button" :disabled="locked" @click="forgetRecent">
+              {{ t('继续更换', 'Replace file') }}
+            </button>
+          </div>
+        </template>
+        <div v-if="removeAsk" class="row">
+          <button class="text" @click="removeAsk = false">{{ t('取消', 'Cancel') }}</button>
+          <button class="button danger" :disabled="locked" @click="deleteFile">
+            {{ t('从服务删除原件', 'Delete original on service') }}
+          </button>
+        </div>
+      </template>
+      <template v-else>
+        <input
+          :aria-label="t('选择 PDF', 'Choose PDF')"
+          type="file"
+          accept="application/pdf,.pdf"
+          :disabled="locked"
+          @change="selectFile"
+        />
+        <p class="hint">
+          {{ t('上限', 'Limit') }} {{ Math.floor(caps.max_pdf_bytes / 1048576) }} MB ·
+          {{ caps.max_pdf_pages }} {{ t('页', 'pages') }} · {{ t('服务保留', 'Retained for') }}
+          {{ identity.retention_hours }} {{ t('小时', 'hours') }}
+        </p>
+        <label class="choice">
+          <input type="checkbox" v-model="enabled" :disabled="!file || locked" />
+          {{
+            t(
+              '我有权将整个文件发送至此服务以校验页数。此步不调用模型。',
+              'I may send the whole file to this service for inspection. This step does not use a model.',
+            )
+          }}
+        </label>
+        <button
+          class="button align-left"
+          :disabled="!enabled || !file || locked || !!pending.length"
+          @click="uploadFile"
+        >
+          <UploadIcon />
+          {{ locked ? t('上传中…', 'Uploading…') : t('确认上传', 'Upload PDF') }}
+        </button>
+      </template>
+    </section>
+    <form v-if="canSubmit" class="form-flow" @submit.prevent="submit">
+      <fieldset :disabled="locked" class="form-flow">
+        <section class="setting-group" v-if="kind === 'pdf'">
+          <h3>{{ t('送译范围', 'Translation scope') }}</h3>
+          <label class="choice">
+            <input v-model="preview" name="scope" type="radio" :value="true" />
+            {{ t('指定页码', 'Page range') }} ·
+            {{ t('最多 ', 'Up to ') + caps.preview_pages + t(' 页', ' pages') }}
+          </label>
+          <div v-if="preview" class="input-pair">
+            <label class="stack">
+              {{ t('起始页', 'First page') }}
+              <input required type="number" min="1" :max="maxPages" v-model.number="first" />
+            </label>
+            <label class="stack">
+              {{ t('结束页', 'Last page') }}
+              <input required type="number" :min="first" :max="maxPages" v-model.number="last" />
+            </label>
+          </div>
+          <label class="choice">
+            <input v-model="preview" name="scope" type="radio" :value="false" />
+            {{ t('全部页面', 'All pages') }}
+          </label>
+          <div class="row">
+            <label class="choice">
+              <input type="checkbox" v-model="bilingual" />
+              {{ t('双语 PDF', 'Bilingual PDF') }}
+            </label>
+            <label class="choice">
+              <input type="checkbox" v-model="mono" />
+              {{ t('译文 PDF', 'Translated PDF') }}
+            </label>
+          </div>
+          <p v-if="invalid" class="error">
+            {{
+              t(
+                '检查页码范围，并至少选择一种文件。',
+                'Check the page range and choose at least one output.',
+              )
+            }}
+          </p>
+        </section>
+        <section class="setting-group">
+          <h3>{{ t('模型与费用', 'Model and cost') }}</h3>
+          <div class="input-pair">
+            <label class="stack">
+              {{ t('提供方', 'Provider') }}
+              <select v-model="providerId">
+                <option v-for="v in identity.providers" :key="v.id" :value="v.id">{{ v.label }}</option>
+              </select>
+            </label>
+            <label class="stack">
+              {{ t('模型', 'Model') }}
+              <select v-model="model">
+                <option v-for="m in provider.models" :key="m">{{ m }}</option>
+              </select>
+            </label>
+          </div>
+          <p class="hint">
+            {{ provider.origin }} ·
+            {{
+              priced
+                ? t('按配置单价和 Token 上限估算为 ', 'Estimate at token limits ') + estimate
+                : t('未登记价格，费用未知。', 'Pricing unavailable. Cost unknown.')
+            }}
+          </p>
+          <p v-if="priced" class="hint">
+            {{ t('每百万 Token 估价', 'Rates per million tokens') }} · {{ t('输入', 'In') }}
+            {{ dollars(provider.input_usd_per_million_tokens) }} · {{ t('输出', 'Out') }}
+            {{ dollars(provider.output_usd_per_million_tokens) }}
+          </p>
+          <p class="hint">
+            {{ t('任务保留', 'Job retention') }} {{ identity.retention_hours }}
+            {{ t('小时', 'hours') }} · {{ t('回执保留', 'Receipt retention') }}
+            {{ identity.receipt_hours }} {{ t('小时', 'hours') }}
+          </p>
+          <label v-if="provider.requires_key" class="stack">
+            {{ t('此模型的密钥，仅用于本次提交', 'Provider key for this submission') }}
+            <input type="password" autocomplete="off" required v-model="password" />
+          </label>
+          <details class="budget">
+            <summary>
+              {{ t('调用上限', 'Limits') }} · {{ budget.requests }} {{ t('次', 'requests') }} ·
+              {{ budget.seconds }} s
+            </summary>
+            <div class="input-pair">
+              <label class="stack" v-for="f in fields" :key="f.key">
+                {{ f.label }}
+                <input
+                  type="number"
+                  required
+                  step="1"
+                  :min="f.min"
+                  :max="caps[f.key]"
+                  v-model.number="budget[f.key]"
+                />
+              </label>
+            </div>
+          </details>
+          <label v-if="priced" class="stack">
+            {{ t('最高估算费用（美元，可选）', 'Maximum estimated cost (USD, optional)') }}
+            <input
+              type="number"
+              min="0.000001"
+              :max="caps.max_cost_usd ?? 10000"
+              step="any"
+              v-model.number="money"
+            />
+          </label>
+        </section>
+        <section class="setting-group">
+          <p class="hint">
+            {{
+              kind === 'pdf'
+                ? t(
+                    '服务处理完整 PDF，模型按所选范围处理内容。',
+                    'The service processes the complete PDF. The model processes the selected range.',
+                  )
+                : t(
+                    '将发送' + summaryText + '及论文 ID。',
+                    'Sends ' + summaryText.toLowerCase() + ' and paper ID.',
+                  )
+            }}
+            {{
+              t(
+                '目标语言为简体中文。不发送笔记、检索历史。',
+                'Target is Simplified Chinese. No notes or history are shared.',
+              )
+            }}
+          </p>
+          <label class="choice">
+            <input type="checkbox" v-model="consent" />
+            {{
+              t(
+                '我有权处理所选内容，并同意发送至上述服务和模型，承担可能产生的费用。',
+                'I have the right to process this material and authorize the service, model and any charges.',
+              )
+            }}
+          </label>
+          <button
+            class="button primary"
+            type="submit"
+            :disabled="
+              locked ||
+              !consent ||
+              invalid ||
+              !!pending.length ||
+              (provider.requires_key && !password.trim())
+            "
+          >
+            {{ locked ? t('正在提交…', 'Submitting…') : t('确认并开始翻译', 'Confirm and translate') }}
+            <ArrowUpRight />
+          </button>
+        </section>
+      </fieldset>
+    </form>
+    <p v-if="error" class="error" role="alert">{{ error }}</p>
+  </div>
+</template>

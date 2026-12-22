@@ -1,0 +1,229 @@
+.form-flow,
+.setting-group {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.form-flow {
+  line-height: 1.65;
+  font-size: var(--base);
+}
+.form-flow .stack {
+  margin: 0;
+}
+.form-flow h3,
+.menu-list h3 {
+  font-size: 1rem;
+  line-height: 1.48;
+  font-weight: 625;
+  letter-spacing: -0.012em;
+}
+.form-flow p {
+  overflow-wrap: anywhere;
+}
+.form-flow .notice {
+  border-radius: 8px;
+  padding: 11px 13px;
+}
+.form-flow .choice {
+  align-items: center;
+}
+.form-flow .choice input {
+  margin-top: 0;
+}
+.form-flow summary,
+.review-notice summary {
+  color: var(--key);
+  font-size: var(--label);
+  min-height: 32px;
+  padding-block: 6px;
+}
+.form-flow input[type='file'] {
+  width: 100%;
+  font-size: var(--small);
+}
+.form-flow input[type='file']::file-selector-button {
+  padding: 7px 10px;
+  border-radius: 6px;
+  background: var(--wash);
+  color: var(--body);
+  margin-right: 8px;
+  border: 1px solid var(--line);
+  cursor: pointer;
+}
+.form-flow .align-left {
+  align-self: flex-start;
+  padding-left: 0;
+}
+.setting-group {
+  gap: 9px;
+}
+.setting-group:not(:first-child) {
+  border-top: 1px solid var(--line);
+  padding-top: 18px;
+}
+.setting-group h3 {
+  margin-bottom: 3px;
+}
+.setting-line {
+  overflow-wrap: normal;
+  justify-content: space-between;
+  min-height: 38px;
+  color: var(--body);
+  gap: 1rem;
+}
+.setting-line select {
+  max-width: 64%;
+  min-width: min(8.5rem, 100%);
+  min-height: 36px;
+  padding-block: 6px;
+}
+.facts {
+  display: grid;
+  grid-template-columns: minmax(6rem, auto) minmax(0, 1fr);
+  gap: 9px 20px;
+  align-items: start;
+  margin: 0;
+  font-size: var(--label);
+  font-variant-numeric: tabular-nums;
+}
+.facts dt {
+  color: var(--dim);
+}
+.facts dd {
+  margin: 0;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.code,
+.example-list code {
+  font:
+    0.84rem/1.62 ui-monospace,
+    'SFMono-Regular',
+    Consolas,
+    monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.code {
+  display: block;
+  width: 100%;
+  padding: 14px 15px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--body);
+  margin: 5px 0;
+}
+.example-list button {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  gap: 3px;
+  align-items: flex-start;
+  padding: 9px 11px;
+}
+.example-list button:hover {
+  background: var(--wash);
+}
+.example-list code {
+  color: var(--key);
+}
+.example-list small {
+  font-weight: 425;
+}
+.menu-list a,
+.menu-list button {
+  display: flex;
+  justify-content: flex-start;
+  align-items: center;
+  min-height: 43px;
+  padding: 6px 11px;
+  color: var(--body);
+  font-size: var(--label);
+  font-weight: 490;
+  gap: 12px;
+}
+.menu-list a:hover,
+.menu-list button:hover {
+  background: var(--wash);
+  text-decoration: none;
+  color: var(--ink);
+}
+.menu-list h3 {
+  padding: 0 11px 14px;
+  margin-bottom: 6px;
+  border-bottom: 1px solid var(--line);
+}
+.dialog:has(.menu-list) {
+  max-width: min(25rem, 100vw - 26px);
+}
+.dialog-inner:has(.menu-list) {
+  padding: 12px;
+}
+.dialog:has(.comparison) .dialog-inner {
+  padding-top: 9px;
+}
+.dialog-inner:has(.comparison) {
+  min-height: 0;
+  overflow: auto;
+}
+progress {
+  width: 100%;
+  accent-color: var(--key);
+  height: 8px;
+}
+@media (max-width: 49rem) {
+  .setting-line select {
+    min-height: 41px;
+  }
+  .form-flow .stack input,
+  .form-flow .stack textarea {
+    font-size: 1rem;
+  }
+  .form-flow .choice {
+    min-height: 41px;
+  }
+  .dialog-inner:has(.comparison) {
+    padding: 10px;
+  }
+  .dialog-foot {
+    gap: 8px;
+  }
+  .dialog-foot .button {
+    padding-inline: 10px;
+  }
+  .dialog-foot .text {
+    padding-inline: 6px;
+  }
+}
+
+.dialog-inner .button,
+.dialog-foot .button,
+.dialog-inner .text,
+.dialog-foot .text {
+  max-width: 100%;
+  white-space: normal;
+}
+@container panel (max-width:19rem) {
+  .form-flow .setting-line {
+    align-items: stretch;
+    flex-direction: column;
+    gap: 5px;
+  }
+  .form-flow .setting-line select {
+    width: 100%;
+    max-width: 100%;
+  }
+  .form-flow .facts {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 3px;
+  }
+  .form-flow .facts dd {
+    margin-bottom: 8px;
+  }
+  .form-flow input[type='file'] {
+    font-size: 0.78rem;
+  }
+}

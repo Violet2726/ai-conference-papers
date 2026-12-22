@@ -1,0 +1,43 @@
+{
+  "name": "ai-conference-papers-web",
+  "version": "1.0.0-rc.1",
+  "description": "Static, snapshot-bound research workspace for AI conference papers",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "typecheck": "vue-tsc --noEmit",
+    "build": "npm run typecheck && vite build",
+    "preview": "vite preview --host 127.0.0.1",
+    "test": "node --test tests/*.test.ts",
+    "test:e2e": "playwright test",
+    "format": "prettier --write \"src/**/*.{vue,css,ts}\" \"tests/*.ts\" \"tools/*.ts\" \"*.config.ts\" index.html package.json tsconfig.json vercel.json data-version.json",
+    "check": "npm run typecheck && npm test && prettier --check \"src/**/*.{vue,css,ts}\" \"tests/*.ts\" \"tools/*.ts\" \"*.config.ts\" index.html package.json tsconfig.json vercel.json data-version.json",
+    "catalog": "node tools/stage.ts",
+    "dev:demo": "vite --host 127.0.0.1 --mode demo",
+    "build:demo": "npm run typecheck && vite build --mode demo"
+  },
+  "dependencies": {
+    "@fontsource-variable/inter": "5.3.2",
+    "@lucide/vue": "1.94.0",
+    "katex": "0.19.1",
+    "vue": "3.5.48"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
+    "@playwright/test": "1.65.2",
+    "@types/node": "24.10.1",
+    "@vitejs/plugin-vue": "6.1.2",
+    "prettier": "3.10.3",
+    "typescript": "6.0.3",
+    "vite": "8.4.5",
+    "vue-tsc": "3.4.4"
+  },
+  "overrides": {
+    "playwright-core": "1.65.2"
+  }
+}

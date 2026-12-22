@@ -1,0 +1,133 @@
+.translation-sheet {
+  font-size: var(--label);
+  line-height: 1.65;
+}
+.translation-sheet .form-flow {
+  font-size: var(--label);
+}
+.translation-sheet .tabs {
+  margin: 14px 0 15px;
+}
+.translation-sheet .tabs button {
+  padding: 5px 0 10px;
+  min-height: 36px;
+}
+.translation-sheet fieldset {
+  padding: 0;
+  min-width: 0;
+  border: 0;
+}
+.translation-sheet .control-pair {
+  background: var(--wash);
+  gap: 3px;
+  border: 0;
+  margin: 0;
+  padding: 3px;
+  border-radius: 10px;
+}
+.translation-sheet .control-pair button {
+  padding: 7px 12px;
+  flex: 1;
+  justify-content: center;
+  border: 0;
+  min-height: 34px;
+  border-radius: 8px;
+}
+.translation-sheet .control-pair button[aria-pressed='true'] {
+  color: var(--ink);
+  background: var(--paper);
+  box-shadow: var(--shadow);
+}
+.service-address {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  color: var(--body);
+  overflow-wrap: anywhere;
+}
+.service-address span {
+  min-width: 0;
+}
+.translation-sheet .service-title {
+  font-weight: 570;
+  font-size: var(--base);
+  line-height: 1.5;
+}
+.translation-sheet .choice {
+  min-height: 32px;
+  line-height: 1.6;
+}
+.translation-sheet .job {
+  width: 100%;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--line);
+  padding: 13px 7px;
+  line-height: 1.55;
+  gap: 16px;
+}
+.job small {
+  display: block;
+  font-weight: 410;
+  margin-top: 3px;
+  overflow-wrap: anywhere;
+}
+.job span {
+  min-width: 0;
+}
+.job:hover {
+  background: var(--wash);
+}
+.translation-sheet .input-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.translation-sheet .budget {
+  padding-block: 4px;
+}
+.translated,
+.recovery {
+  padding: 15px 16px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.translated p {
+  font-size: var(--base);
+  margin-top: 10px;
+  line-height: 1.8;
+}
+.recovery {
+  margin-block: 14px;
+}
+.translation-sheet .error {
+  margin-block: 7px;
+}
+@media (max-width: 25rem) {
+  .translation-sheet .input-pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.quality-signal {
+  margin-top: 10px;
+  color: var(--body);
+}
+.quality-signal p:first-child {
+  font-weight: 580;
+}
+.page-map {
+  margin-top: 8px;
+}
+.page-map table {
+  width: 100%;
+  text-align: left;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+.page-map th,
+.page-map td {
+  padding: 6px 10px;
+  border-block-end: 1px solid var(--line);
+}

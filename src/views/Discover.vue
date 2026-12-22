@@ -1,0 +1,324 @@
+<script setup lang="ts">
+import { computed, ref } from 'vue'
+import { ChevronRight, ArrowRight, ChevronDown, BookOpen, Clock3, Info, X } from '@lucide/vue'
+import type { Edition } from '../data/types.ts'
+import { removeQuery, searches, recent } from '../library/library.ts'
+import { info, sheet, search, busy, stopSearch, go, submit } from '../workspace.ts'
+import { count, papers, t, recordVisits, small } from '../ui/preferences.ts'
+import SearchField from '../ui/SearchField.vue'
+defineProps<{ browse: boolean }>()
+const names: Record<string, string> = {
+  aaai: 'AAAI Conference on Artificial Intelligence',
+  acl: 'Annual Meeting of the Association for Computational Linguistics',
+  acmmm: 'ACM International Conference on Multimedia',
+  cvpr: 'IEEE/CVF Conference on Computer Vision and Pattern Recognition',
+  iccv: 'IEEE/CVF International Conference on Computer Vision',
+  iclr: 'International Conference on Learning Representations',
+  icml: 'International Conference on Machine Learning',
+  kdd: 'ACM SIGKDD Conference on Knowledge Discovery and Data Mining',
+  neurips: 'Conference on Neural Information Processing Systems',
+  sigir: 'ACM SIGIR Conference on Research and Development in Information Retrieval',
+  www: 'The Web Conference',
+}
+const all = computed(() => info.value!.editions)
+const years = computed(() => [...new Set(all.value.map((e) => e.year))].sort((a, b) => b - a))
+const mode = ref<'records' | 'abstract'>('records')
+const field = (e: Edition) => (mode.value === 'records' ? e.records : e.coverage.abstract)
+const rows = computed(() => {
+  const groups = new Map<string, Edition[]>()
+  for (const e of all.value) {
+    if (!groups.has(e.venue)) groups.set(e.venue, [])
+    groups.get(e.venue)!.push(e)
+  }
+  return [...groups.entries()]
+    .map(([venue, ed]) => ({
+      venue,
+      slug: ed[0]!.key.split('/')[0]!,
+      years: years.value.map((y) => ed.find((e) => e.year === y)),
+      total: ed.reduce((n, e) => n + field(e), 0),
+    }))
+    .sort((a, b) => a.slug.localeCompare(b.slug))
+})
+const summaries = computed(() => all.value.reduce((n, e) => n + e.coverage.abstract, 0))
+const lastQueries = computed(() =>
+  searches.value
+    .filter((s) => s.snapshot === info.value?.snapshot && (s.pinned || recordVisits.value === 'enabled'))
+    .slice(0, 3),
+)
+const lastPaper = computed(() =>
+  recordVisits.value === 'enabled'
+    ? recent.value.find((r) => r.snapshot === info.value?.snapshot)
+    : undefined,
+)
+const filterYear = ref(0)
+const directory = computed(() =>
+  rows.value.flatMap((row) => {
+    const year = row.years.find((e) => e?.year === filterYear.value)
+    if (filterYear.value && !year) return []
+    return [{ ...row, year, n: year ? year.records : row.total }]
+  }),
+)
+const suggestions = computed(() =>
+  info.value?.synthetic
+    ? ['RAG', 'C++']
+    : small.value
+      ? ['RAG', 'Diffusion', 'LLM']
+      : ['Retrieval-Augmented Generation', 'Diffusion', 'Multimodal'],
+)
+const selected = ref('')
+function viewEdition(e: Edition) {
+  void search({ editions: [e.key] })
+}
+function yearLabel() {
+  const ys = years.value
+  return ys.length < 2 ? String(ys[0]) : ys.at(-1) + '–' + ys[0]
+}
+const chartYear = computed(() => Number(selected.value) || years.value[0]!)
+</script>
+<template>
+  <div class="discover scroll" :class="{ browse }">
+    <div class="discovery-content">
+      <section v-if="!browse" class="intro">
+        <div class="intro-copy">
+          <h1 id="view-title" tabindex="-1">{{ t('查找 AI 会议论文', 'Find AI conference papers') }}</h1>
+          <p class="scope-line">
+            {{ yearLabel() }}
+            <span>·</span>
+            {{ count(rows.length) }} {{ t('个会议', rows.length === 1 ? 'conference' : 'conferences') }}
+            <span>·</span>
+            {{ papers(info!.records) }}{{ t('论文', '') }}
+          </p>
+        </div>
+        <SearchField query="" hero :busy="busy" @submit="submit" @cancel="stopSearch" />
+        <div class="suggestions">
+          <div>
+            <button
+              v-for="item in suggestions"
+              :key="item"
+              @click="search({ q: item }, { remember: true })"
+            >
+              {{ item }}
+            </button>
+          </div>
+          <button class="text" @click="sheet = 'help'">
+            {{ t('检索语法', 'Search tips') }}
+            <ChevronRight />
+          </button>
+        </div>
+      </section>
+      <header v-else class="page-heading">
+        <div>
+          <h1 id="view-title" tabindex="-1">{{ t('会议浏览', 'Conferences') }}</h1>
+          <p>
+            {{ yearLabel() }} · {{ all.length }} {{ t('届', 'editions') }} · {{ count(summaries) }}
+            {{ t('篇含摘要', 'available abstracts') }}
+          </p>
+        </div>
+        <button class="button" @click="sheet = 'sources'">
+          <Info />
+          {{ t('数据来源', 'Sources') }}
+        </button>
+      </header>
+      <section v-if="!browse && (lastPaper || lastQueries.length)" class="continue">
+        <header class="section-heading">
+          <h2>{{ t('最近查看', 'Recent activity') }}</h2>
+          <button class="text" @click="sheet = 'saved'">
+            {{ t('全部记录', 'History') }}
+            <ChevronRight />
+          </button>
+        </header>
+        <button
+          v-if="lastPaper"
+          class="resume"
+          @click="search({ q: lastPaper.card.id }, { anchor: lastPaper.card.id })"
+        >
+          <BookOpen />
+          <span lang="en">{{ lastPaper.card.title }}</span>
+          <ArrowRight />
+        </button>
+        <div class="recent-query">
+          <div v-for="q in lastQueries" :key="q.id">
+            <button @click="search(q.query, { remember: true })">
+              <Clock3 />
+              <span>{{ q.name }}</span>
+            </button>
+            <button
+              v-if="!q.pinned"
+              :aria-label="t('删除记录 ', 'Remove search ') + q.name"
+              @click="removeQuery(q.id)"
+            >
+              <X />
+            </button>
+          </div>
+        </div>
+      </section>
+      <section v-if="!browse" class="directory">
+        <header class="section-heading">
+          <h2>{{ t('浏览会议', 'Browse conferences') }}</h2>
+          <div class="years" role="group" :aria-label="t('浏览年份', 'Browse year')">
+            <button
+              v-for="y in [0, ...years]"
+              :key="y"
+              :aria-pressed="filterYear === y"
+              @click="filterYear = y"
+            >
+              {{ y || t('全部', 'All') }}
+            </button>
+          </div>
+        </header>
+        <div class="venue-index">
+          <button
+            class="venue-line"
+            v-for="row in directory"
+            :key="row.slug"
+            :data-conference="row.slug"
+            @click="row.year ? viewEdition(row.year) : search({ venues: [row.slug] })"
+          >
+            <span class="venue-content">
+              <strong>
+                {{ row.venue }}
+                <span v-if="filterYear" class="sr">{{ filterYear }}</span>
+              </strong>
+              <span class="venue-long" lang="en">{{ names[row.slug] }}</span>
+            </span>
+            <span class="paper-count">{{ count(row.n) }}{{ t(' 篇', '') }}</span>
+            <ChevronRight />
+          </button>
+          <button class="venue-line all-venues" @click="go('venues')">
+            {{ t('查看完整收录情况', 'Explore catalog coverage') }}
+            <ChevronRight />
+          </button>
+        </div>
+      </section>
+      <section v-else class="catalog-matrix">
+        <header class="section-heading">
+          <h2>{{ t('收录情况', 'Coverage') }}</h2>
+          <label class="select-wrap">
+            <select v-model="mode" :aria-label="t('统计内容', 'Metric')">
+              <option value="records">{{ t('论文总数', 'Paper count') }}</option>
+              <option value="abstract">{{ t('有摘要的论文', 'With abstracts') }}</option>
+            </select>
+            <ChevronDown />
+          </label>
+        </header>
+        <div class="matrix-box">
+          <table class="matrix">
+            <caption class="sr">
+              {{
+                mode === 'records'
+                  ? t('各届会议论文数', 'Papers by conference and year')
+                  : t('各届含摘要的论文数', 'Papers with abstracts by conference and year')
+              }}
+            </caption>
+            <thead>
+              <tr>
+                <th scope="col">{{ t('会议', 'Venue') }}</th>
+                <th v-for="year in years" :key="year" scope="col">
+                  <button @click="search({ years: [year] })">{{ year }}</button>
+                </th>
+                <th class="total-cell" scope="col">{{ t('合计', 'Total') }}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="row in rows" :key="row.slug">
+                <th scope="row">
+                  <button :title="names[row.slug]" @click="search({ venues: [row.slug] })">
+                    {{ row.venue }}
+                  </button>
+                </th>
+                <td v-for="(e, i) in row.years" :key="i">
+                  <button
+                    v-if="e"
+                    class="year-item"
+                    :title="
+                      e.venue +
+                      ' ' +
+                      e.year +
+                      ' · ' +
+                      papers(e.records) +
+                      ' · ' +
+                      count(e.coverage.abstract) +
+                      t(' 篇含摘要', ' abstracts')
+                    "
+                    :aria-label="e.venue + ' ' + e.year + ' ' + papers(field(e))"
+                    @click="viewEdition(e)"
+                  >
+                    {{ count(field(e)) }}
+                  </button>
+                  <span
+                    v-else
+                    :title="t('该年未收录此会议', 'Edition not listed')"
+                    class="not-held"
+                    :aria-label="t('未收录', 'Not in catalog')"
+                  >
+                    —
+                  </span>
+                </td>
+                <td class="total-cell">
+                  <button
+                    :aria-label="row.venue + ' ' + t('合计 ', 'total ') + count(row.total)"
+                    @click="search({ venues: [row.slug] })"
+                  >
+                    {{ count(row.total) }}
+                  </button>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="explain">
+          {{
+            t(
+              '选择年份或会议可查看对应论文。横线表示该届未收录。',
+              'Select a year or conference to browse its papers. A dash means no edition is listed.',
+            )
+          }}
+          {{
+            mode === 'abstract'
+              ? t(
+                  '零表示仅收录书目信息，点击仍可浏览该届全部论文。',
+                  'Zero means only metadata is available. Select to see all papers in that edition.',
+                )
+              : ''
+          }}
+        </p>
+        <section class="editions">
+          <header class="section-heading">
+            <h2>{{ t('会议详情', 'Edition details') }}</h2>
+            <label class="select-wrap">
+              <select v-model="selected" :aria-label="t('年份', 'Year')">
+                <option v-for="y in years" :key="y" :value="String(y)">{{ y }}</option>
+                <option hidden value="">{{ years[0] }}</option>
+              </select>
+              <ChevronDown />
+            </label>
+          </header>
+          <div v-for="e in all.filter((e) => e.year === chartYear)" :key="e.key" class="edition-info">
+            <div>
+              <button class="link" @click="viewEdition(e)">{{ e.venue }} {{ e.year }}</button>
+              <p lang="en">{{ names[e.key.split('/')[0]!] }}</p>
+              <small v-if="Object.keys(e.tracks).length > 1">
+                {{ Object.keys(e.tracks).join(' · ') }}
+              </small>
+            </div>
+            <div>
+              <p>
+                {{ papers(e.records) }} · {{ count(e.coverage.abstract) }}
+                {{ t('篇含摘要', 'abstracts') }}
+              </p>
+              <small>{{ t('核验于', 'Checked') }} {{ e.observed_on }}</small>
+            </div>
+          </div>
+        </section>
+      </section>
+      <footer class="subtle-foot">
+        <button @click="sheet = 'sources'">
+          {{ t('数据来源', 'Sources') }}
+          <Info />
+        </button>
+        <span>{{ t('更新于', 'Updated') }} {{ info!.observed_on }}</span>
+        <button @click="sheet = 'settings'">{{ t('本机数据与隐私', 'Local data & privacy') }}</button>
+      </footer>
+    </div>
+  </div>
+</template>

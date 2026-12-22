@@ -1,0 +1,47 @@
+import { shallowRef } from 'vue'
+import { digest } from '../data/snapshot.ts'
+import { translationKey } from './backup.ts'
+import { change, byPaper, subscribe } from './database.ts'
+import type { Translation } from './library.ts'
+import type { Task, TextArtifact } from '../translation/contract.ts'
+import type { Paper } from '../data/types.ts'
+import { fail } from '../data/types.ts'
+export const translationRevision = shallowRef(0)
+export const showTranslation = shallowRef('')
+subscribe(({ collection }) => {
+  if (collection === 'translations') translationRevision.value++
+})
+// Service checksum: JSON with keys in lexical order, stripped input, UTF-8.
+export function sourceHash(p: Paper) {
+  return digest(JSON.stringify({ abstract: (p.abstract ?? '').trim(), title: p.title.trim() }))
+}
+export async function storeTranslation(paper: Paper, task: Task, text: TextArtifact) {
+  if (
+    task.kind !== 'summary' ||
+    task.source.reader_paper_id !== paper.id ||
+    task.source_sha256 !== (await sourceHash(paper))
+  )
+    fail('INTEGRITY_FAILED')
+  const model = task.provider_id + ' / ' + task.model
+  const key = await translationKey(paper.id, task.source_sha256, task.target_language, model)
+  const item: Translation = {
+    signals: task.quality?.reasons.map(({ code, fields }) => ({ code, fields: fields ?? [] })) ?? [],
+    retainedOnly: task.quality?.level === 'retained_only',
+    paperId: paper.id,
+    sourceHash: task.source_sha256,
+    key,
+    title: text.title,
+    abstract: text.abstract,
+    created: Date.now(),
+    model,
+    target: task.target_language,
+  }
+  await change<Translation>('translations', key, () => item)
+}
+export async function latestFor(paper: Paper) {
+  const hash = await sourceHash(paper)
+  const list = await byPaper<Translation>(paper.id)
+  return list
+    .filter((x) => x.paperId === paper.id && x.sourceHash === hash && x.target === 'zh-CN')
+    .sort((a, b) => b.created - a.created)[0]
+}

@@ -1,0 +1,482 @@
+import { computed, nextTick, ref, shallowRef, watch } from 'vue'
+import { catalog } from './data/client.ts'
+import { parseSearch, searchPath } from './data/exchange.ts'
+import { queryFrom, emptyQuery } from './data/query.ts'
+import { CatalogFailure, fail, isId } from './data/types.ts'
+import type { CatalogInfo, Query, Page, Detail, Paper, Card, Review, Report } from './data/types.ts'
+import { initLibrary, items, rememberQuery, visit } from './library/library.ts'
+import { t, issue, notify, wide, language } from './ui/preferences.ts'
+
+export type View = 'home' | 'search' | 'venues' | 'library' | 'review'
+export type Route = { view: View; q: Query; page: number; paper: string | null }
+const initial = (): Route => ({ view: 'home', q: emptyQuery(), page: 1, paper: null })
+export const info = shallowRef<CatalogInfo>()
+export const route = shallowRef<Route>(initial())
+export const result = shallowRef<Page>()
+export const current = shallowRef<Detail>()
+export const preview = ref(false)
+export const focused = ref(false)
+export const busy = ref(false),
+  opening = ref(false)
+export const onlyUnread = ref(false)
+export const problem = shallowRef<unknown>()
+export const readerProblem = shallowRef<unknown>()
+export const size = ref(20)
+export const sheet = ref<
+  | ''
+  | 'help'
+  | 'settings'
+  | 'filters'
+  | 'library'
+  | 'export'
+  | 'compare'
+  | 'cite'
+  | 'review'
+  | 'sources'
+  | 'translate'
+  | 'saved'
+  | 'share'
+  | 'notes'
+  | 'tools'
+  | 'result'
+  | 'actions'
+>('')
+export const selected = shallowRef<Paper>()
+export const reviewState = shallowRef<{ document: Review; report: Report; cards: Card[] }>()
+export const libraryOrder = shallowRef<Card[]>([])
+export const readerId = computed(() => (preview.value ? current.value?.paper.id : route.value.paper))
+export const reading = computed(() => Boolean(readerId.value))
+export const split = computed(() => reading.value && wide.value && !focused.value)
+export const inSearch = computed(() => route.value.view === 'search')
+export const paperPosition = computed(() => {
+  const id = readerId.value
+  if (!id) return -1
+  if (!inSearch.value) return libraryOrder.value.findIndex((c) => c.id === id)
+  if (result.value?.position != null && route.value.paper === id) return result.value.position
+  const i = result.value?.hits.findIndex((h) => h.card.id === id) ?? -1
+  return i < 0 ? -1 : i + (result.value?.offset ?? 0)
+})
+export const shownTotal = computed(() =>
+  inSearch.value ? result.value?.total || 0 : libraryOrder.value.length,
+)
+let version = 0,
+  readTicket = 0,
+  restoring = false
+const searchHistory = new Map<string, string[]>()
+export const excluding = shallowRef<string[]>([])
+let priorAnchor: string | null = null
+let lastQuery: Route | undefined
+type HistoryMode = 'push' | 'replace' | 'pop'
+const session = globalThis.crypto?.randomUUID?.() ?? String(performance.timeOrigin)
+const savedScroll = new Map<string, number>()
+function scrollPane() {
+  return document.querySelector<HTMLElement>('.results-scroll,.library-scroll,.discover')
+}
+function anchorFocus(id: string | null) {
+  const target = id ? document.querySelector<HTMLElement>('[data-open="' + CSS.escape(id) + '"]') : null
+  const dest = target ?? document.querySelector<HTMLElement>('#view-title')
+  if (dest) {
+    dest.focus({ preventScroll: true })
+    if (target) target.scrollIntoView({ block: 'nearest', behavior: 'instant' })
+  }
+}
+function trackScroll() {
+  const el = scrollPane()
+  const key = history.state?.key
+  if (el && el.clientHeight && key) {
+    if (!savedScroll.has(key) && savedScroll.size >= 120)
+      savedScroll.delete(savedScroll.keys().next().value!)
+    savedScroll.set(key, el.scrollTop)
+  }
+}
+function locationFor(r: Route) {
+  if (r.view === 'home') return '#/'
+  if (r.view === 'search') {
+    const hash = searchPath(info.value!.snapshot, r.q, r.paper ?? undefined).slice(1)
+    return hash + (r.page > 1 ? '&page=' + r.page : '')
+  }
+  if (r.view === 'library' || r.view === 'review') return '#/' + r.view
+  return '#/venues'
+}
+function setRoute(r: Route, mode: HistoryMode, depth = 0) {
+  if (mode !== 'pop') {
+    trackScroll()
+    const state = {
+      session,
+      key: globalThis.crypto?.randomUUID?.() ?? String(Date.now() + Math.random()),
+      depth,
+      // Library and imported selection identity are local and never shared in URLs.
+      local: r.view === 'library' || r.view === 'review' ? r.paper : null,
+      unread: r.view === 'search' && onlyUnread.value,
+      size: size.value,
+    }
+    const target = locationFor(r)
+    if (state.unread) {
+      if (searchHistory.size >= 80) searchHistory.delete(searchHistory.keys().next().value!)
+      searchHistory.set(state.key, excluding.value)
+    }
+    if (mode === 'push') history.pushState(state, '', target)
+    else history.replaceState(state, '', target)
+  }
+  route.value = r
+}
+const mine = () => history.state?.session === session
+function depth() {
+  return mine() ? Number(history.state.depth) || 0 : 0
+}
+function clearReader() {
+  catalog.cancel('detail')
+  readTicket++
+  opening.value = false
+  readerProblem.value = undefined
+  current.value = undefined
+  preview.value = false
+  focused.value = false
+}
+function clearSearch() {
+  version++
+  catalog.cancel('query')
+  busy.value = false
+  result.value = undefined
+  problem.value = undefined
+  lastQuery = undefined
+}
+export function go(
+  view: Exclude<View, 'search'>,
+  mode: HistoryMode = 'push',
+  local: string | null = null,
+) {
+  const restore = mode === 'pop' ? priorAnchor : null
+  priorAnchor = null
+  if (restore) local = null
+  if (view === 'review' && !reviewState.value) view = 'home'
+  if (route.value.view !== view) libraryOrder.value = []
+  clearReader()
+  clearSearch()
+  onlyUnread.value = false
+  excluding.value = []
+  sheet.value = ''
+  const r: Route = { ...initial(), view, paper: local }
+  setRoute(r, mode)
+  if (local) void read(local, undefined, false)
+  void nextTick(() => {
+    const pane = scrollPane()
+    if (pane && mode === 'pop') pane.scrollTop = savedScroll.get(history.state?.key) ?? 0
+    if (!local) anchorFocus(restore)
+  })
+}
+async function read(id: string, q: Query | undefined, peek: boolean) {
+  const ticket = ++readTicket
+  const source = document.activeElement
+  opening.value = true
+  readerProblem.value = undefined
+  try {
+    const data = await catalog.call('detail', q ? { id, q } : { id }, { channel: 'detail' })
+    if (ticket !== readTicket) return
+    if (data.paper.id !== id) fail('INTEGRITY_FAILED', 'identity')
+    current.value = data
+    preview.value = peek
+    if (!peek) visit(data.paper, info.value!.snapshot)
+    await nextTick()
+    const el = document.querySelector<HTMLElement>('#reader-title')
+    if (
+      !peek &&
+      (!wide.value || source === document.activeElement || document.activeElement === document.body)
+    )
+      el?.focus({ preventScroll: true })
+  } catch (e) {
+    if (ticket === readTicket) {
+      if (peek) notify(issue(e))
+      else readerProblem.value = e
+    }
+  } finally {
+    if (ticket === readTicket) opening.value = false
+  }
+}
+export function openPaper(id: string, peek = false) {
+  if (!isId(id)) return
+  if (peek && !wide.value) return openPaper(id, false)
+  if (peek && route.value.paper) return
+  if (busy.value) stopSearch()
+  const r = route.value
+  if (!peek) {
+    preview.value = false
+    if (r.paper !== id) setRoute({ ...r, paper: id }, 'push', depth() + 1)
+    const page = result.value
+    if (page) {
+      const i = page.hits.findIndex((x) => x.card.id === id)
+      result.value = { ...page, position: i < 0 ? null : page.offset + i }
+    }
+    if (current.value?.paper.id !== id) current.value = undefined
+  }
+  void read(id, r.view === 'search' ? r.q : undefined, peek)
+}
+export function closeReader() {
+  if (busy.value) stopSearch()
+  if (preview.value) {
+    clearReader()
+    return
+  }
+  if (!reading.value) return
+  const id = readerId.value ?? null
+  const levels = depth()
+  if (levels > 0 && history.length > levels) {
+    priorAnchor = id
+    history.go(-levels)
+    return
+  }
+  clearReader()
+  setRoute({ ...route.value, paper: null }, 'replace')
+  void nextTick(() => anchorFocus(id))
+}
+export function stopSearch() {
+  version++
+  catalog.cancel('query')
+  busy.value = false
+  problem.value = undefined
+}
+type SearchOptions = {
+  mode?: HistoryMode
+  page?: number
+  anchor?: string | null
+  keep?: boolean
+  fromReader?: boolean
+  keepUnread?: boolean
+  remember?: boolean
+  unread?: boolean
+  retainOmissions?: boolean
+}
+export async function search(input: Partial<Query>, options: SearchOptions = {}) {
+  const mode = options.mode ?? 'push'
+  const ticket = ++version
+  busy.value = true
+  problem.value = undefined
+  // Closing a reader opened from a deep link can pop back to another
+  // reader entry. Restore the list on the last paper, even across pages.
+  const restore = mode === 'pop' ? priorAnchor : null
+  priorAnchor = null
+  const anchor = restore
+    ? null
+    : (options.anchor ?? (options.keep && inSearch.value ? route.value.paper : null))
+  const pageNo = options.page ?? 1
+  const before = document.activeElement
+  const unread = options.unread ?? (options.keepUnread || options.keep ? onlyUnread.value : false)
+  const cached =
+    mode === 'pop'
+      ? searchHistory.get(history.state?.key)
+      : options.retainOmissions
+        ? excluding.value
+        : undefined
+  const omit = unread ? (cached ?? [...items.values()].filter((r) => r.read).map((r) => r.card.id)) : []
+  const hadReader = route.value.paper
+  lastQuery = { view: 'search', q: { ...emptyQuery(), ...input }, page: pageNo, paper: anchor }
+  try {
+    const q = queryFrom(input)
+    const target = anchor || restore
+    const response = await catalog.call(
+      'page',
+      {
+        q,
+        offset: (pageNo - 1) * size.value,
+        limit: size.value,
+        firstVisible:
+          target || mode === 'pop'
+            ? 0
+            : Math.min(6, Math.max(1, Math.ceil((window.innerHeight - 160) / 160))),
+        ...(target ? { anchor: target } : {}),
+        ...(unread ? { omit } : {}),
+      },
+      { channel: 'query' },
+    )
+    if (ticket !== version) return
+    const pageIndex = Math.floor(response.offset / size.value) + 1
+    if (!anchor) clearReader()
+    else if (anchor !== current.value?.paper.id) {
+      clearReader()
+    }
+    onlyUnread.value = unread
+    excluding.value = omit
+    result.value = response
+    if (sheet.value === 'filters') sheet.value = ''
+    const next: Route = { view: 'search', q: response.query, page: pageIndex, paper: anchor }
+    const level = options.fromReader ? depth() + 1 : 0
+    setRoute(next, mode, level)
+    if (restore) history.replaceState({ ...history.state, depth: 0 }, '', locationFor(next))
+    if (options.remember && response.query.q) void rememberQuery(response.query, info.value!.snapshot)
+    if (anchor) {
+      if (hadReader !== anchor || mode === 'pop' || !options.fromReader)
+        void read(anchor, response.query, false)
+      else if (!current.value) void read(anchor, response.query, false)
+    }
+    await nextTick()
+    if (ticket !== version) return
+    const pane = scrollPane()
+    if (pane) pane.scrollTop = mode === 'pop' ? (savedScroll.get(history.state?.key) ?? 0) : 0
+    if (anchor)
+      document
+        .querySelector<HTMLElement>('[data-open="' + CSS.escape(anchor) + '"]')
+        ?.scrollIntoView({ block: 'nearest' })
+    else if (
+      restore ||
+      document.activeElement === document.body ||
+      (before === document.activeElement && !before?.closest('.rail'))
+    )
+      anchorFocus(restore)
+  } catch (e) {
+    if (ticket !== version) return
+    problem.value = e
+    if (mode === 'pop' || !result.value) {
+      clearReader()
+      result.value = undefined
+      const failed = { ...lastQuery, paper: null } as Route
+      if (mode === 'pop') route.value = failed
+      else route.value = { ...failed, q: { ...emptyQuery(), q: input.q || '' } }
+    }
+  } finally {
+    if (ticket === version) busy.value = false
+  }
+}
+export function retry() {
+  if (lastQuery)
+    void search(lastQuery.q, { page: lastQuery.page, anchor: lastQuery.paper, keepUnread: true })
+  else void launch()
+}
+export function submit(q: string) {
+  void search(
+    { ...(inSearch.value ? route.value.q : emptyQuery()), q },
+    { keep: inSearch.value, remember: true },
+  )
+}
+export function turn(page: number) {
+  void search(route.value.q, { page, keepUnread: true, retainOmissions: true })
+}
+export function apply(patch: Partial<Query>, unread = onlyUnread.value) {
+  void search({ ...route.value.q, ...patch }, { keep: true, unread })
+}
+export async function step(by: number) {
+  const next = paperPosition.value + by
+  if (next < 0 || next >= shownTotal.value || busy.value) return
+  if (!inSearch.value) {
+    const c = libraryOrder.value[next]
+    if (c) {
+      openPaper(c.id)
+      await nextTick()
+      document
+        .querySelector<HTMLElement>('[data-open="' + CSS.escape(c.id) + '"]')
+        ?.scrollIntoView({ block: 'nearest' })
+    }
+    return
+  }
+  const page = result.value!
+  const row = page.hits[next - page.offset]
+  if (row) {
+    openPaper(row.card.id)
+    await nextTick()
+    document
+      .querySelector<HTMLElement>('[data-open="' + CSS.escape(row.card.id) + '"]')
+      ?.scrollIntoView({ block: 'nearest' })
+  } else {
+    const ticket = ++version
+    busy.value = true
+    try {
+      const pre = await catalog.call(
+        'page',
+        {
+          q: page.query,
+          offset: Math.floor(next / page.limit) * page.limit,
+          limit: page.limit,
+          ...(onlyUnread.value ? { omit: excluding.value } : {}),
+        },
+        { channel: 'query' },
+      )
+      if (ticket !== version) return
+      const id = pre.hits[next - pre.offset]?.card.id
+      if (id)
+        await search(page.query, {
+          page: Math.floor(next / page.limit) + 1,
+          anchor: id,
+          fromReader: true,
+          keepUnread: true,
+          retainOmissions: true,
+        })
+    } catch (e) {
+      if (ticket === version) problem.value = e
+    } finally {
+      if (ticket === version) busy.value = false
+    }
+  }
+}
+async function locationChanged(mode: HistoryMode) {
+  if (!info.value) return
+  const [path, raw = ''] = location.hash.slice(1).split(/\?(.*)/s)
+  sheet.value = ''
+  focused.value = false
+  preview.value = false
+  if (mine() && mode === 'pop') size.value = history.state.size || 20
+  try {
+    if (path === '/search') {
+      const { q, pin, paper, page } = parseSearch(new URLSearchParams(raw))
+      if (pin && pin !== info.value.snapshot) {
+        priorAnchor = null
+        clearSearch()
+        clearReader()
+        route.value = { view: 'search', q, paper: null, page: 1 }
+        problem.value = new CatalogFailure('SNAPSHOT_MISMATCH')
+        return
+      }
+      onlyUnread.value = Boolean(mine() && history.state.unread)
+      await search(q, { page, anchor: paper, mode, keepUnread: true })
+    } else if (path === '/library' || path === '/review')
+      go(path === '/library' ? 'library' : 'review', mode, mine() ? history.state.local : null)
+    else go(path === '/venues' ? 'venues' : 'home', mode)
+  } catch (e) {
+    priorAnchor = null
+    clearReader()
+    clearSearch()
+    route.value = { ...initial(), view: 'search' }
+    problem.value = e
+  }
+}
+export async function launch() {
+  problem.value = undefined
+  try {
+    info.value = await catalog.open()
+    await locationChanged('replace')
+  } catch (e) {
+    problem.value = e
+  }
+}
+export function bootstrap() {
+  void initLibrary()
+  history.scrollRestoration = 'manual'
+  document.addEventListener(
+    'scroll',
+    (e) => {
+      if (
+        e.target instanceof HTMLElement &&
+        e.target.matches('.results-scroll,.library-scroll,.discover')
+      )
+        trackScroll()
+    },
+    { capture: true, passive: true },
+  )
+  window.addEventListener('popstate', () => {
+    restoring = true
+    void locationChanged('pop').finally(() =>
+      setTimeout(() => {
+        restoring = false
+      }, 0),
+    )
+  })
+  window.addEventListener('hashchange', () => {
+    if (!restoring && !mine()) void locationChanged('pop')
+  })
+  watch([route, language, current], () => {
+    const name =
+      current.value?.paper.title ||
+      (inSearch.value ? route.value.q.q : '') ||
+      t('论文检索', 'Paper search')
+    document.title = name + ' · AI Conference Papers'
+  })
+  void launch()
+}
