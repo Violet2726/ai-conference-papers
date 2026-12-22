@@ -42,6 +42,16 @@ llama-server --offline --host 127.0.0.1 --port 8080 --alias research --model /pa
 
 The operator controls origin, model list, rate limits, per-request output caps and optional prices. Both input and output prices in USD per million tokens must be supplied together. An absent price is unknown. Only use a zero price for a model with no metered charge. If you configure a remote provider, require HTTPS and the user's explicit authorization. Do not put API keys in the registry. The optional user-supplied key goes in the translation request header. There is no global environment key fallback.
 
+### Optional hosted provider
+
+The following example enables a single registered [OpenAI model](https://developers.openai.com/api/docs/models/gpt-6-luna). Confirm the model name, terms, current rates and available settings before use. This choice is optional and may incur a charge. It never runs during installation, search, capability discovery, health checks or PDF preflight.
+
+~~~dotenv
+PROVIDERS=[{"id":"hosted","label":"OpenAI","base_url":"https://api.openai.com/v1","models":["gpt-6-luna"],"requires_key":true,"supports_reasoning_effort":true,"max_parallel_requests":1}]
+~~~
+
+Set both operator prices before using a monetary cap. Request, token and elapsed-time limits apply without prices. See the [client example](frontend-integration.md#using-an-explicit-hosted-provider). A model connection can be reused within one task. A fresh task always creates its own gateway. A disconnected request may already have been accepted and is never retried by the transport.
+
 ### Registered models on DNS tunnels
 
 Leave `synthetic_dns` off on a normal network. A trusted tunnel on the service host may resolve the registered HTTPS model domain to addresses in the [IPv4](https://www.iana.org/assignments/iana-ipv4-special-registry/) or [IPv6](https://www.iana.org/assignments/iana-ipv6-special-registry/) benchmarking ranges. Verify the resolver configuration with the operator first. A non-public resolution alone does not establish that a tunnel is in use.

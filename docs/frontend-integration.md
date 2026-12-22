@@ -19,11 +19,14 @@ Start the service as described in the [README](../README.md). This example conta
 
 ~~~bash
 .venv/bin/python - <<'PY'
-from getpass import getpass
+from getpass import GetPassWarning, getpass
 from time import sleep
 from uuid import uuid4
+from warnings import simplefilter
 
 import httpx
+
+simplefilter("error", GetPassWarning)
 
 with httpx.Client(base_url="http://127.0.0.1:8000", trust_env=False, timeout=30) as c:
     caps = c.get("/v1/capabilities").raise_for_status().json()
@@ -57,6 +60,26 @@ PY
 ~~~
 
 An empty abstract is valid. The service does not invent text for it. An optional `reader_paper_id` on a text or upload source links history to a reading context. It says nothing about the provenance of the submitted bytes.
+
+### Using an explicit hosted provider
+
+The previous example runs locally. To test the hosted configuration from [Operations](operations.md#optional-hosted-provider), change the provider selection and POST as follows. Keep the checks for the service identity, rights, limits and operation key. Review the endpoint and payload before each new job. For a noninteractive client, use its own credential store and refuse a prompt when no private input channel exists.
+
+~~~python
+provider = next(p for p in session["providers"] if p["id"] == "hosted")
+if (provider["origin"], provider["models"], provider["requires_key"]) != (
+    "https://api.openai.com", ["gpt-6-luna"], True
+):
+    raise RuntimeError("Review the provider configuration")
+# Create the key and body as in the previous example, using this provider.
+response = c.post(
+    "/v1/translations",
+    json=body,
+    headers={"Idempotency-Key": key, "X-Provider-Key": getpass("Provider key: ")},
+)
+~~~
+
+Do not put the provider credential on the HTTP client itself. Look up a lost submission using the original operation key and the service client identity alone. Usage is authoritative only to the extent reported by the provider. A partial response can have a known subtotal and an unknown bill.
 
 ## Upload and translate a document
 

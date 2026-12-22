@@ -12,7 +12,7 @@ uv sync --locked --python 3.12 --no-dev
 .venv/bin/python -m scripts.recovery_acceptance
 ~~~
 
-The first HTTP test starts Uvicorn, exercises a CORS preflight, reads capabilities, authenticates a temporary client, translates a public sample using fixed responses, replays the operation, checks the artifact digest and deletes the result. The recovery test discards the response to a submission, restarts its own test instance during another job, and checks that recovery never causes another model request. No model quality can be inferred from these tests.
+The first HTTP test starts Uvicorn, exercises a CORS preflight, reads capabilities, authenticates a temporary client, translates a reference sample using fixed responses, replays the operation, checks the artifact digest and deletes the result. The recovery test discards the response to a submission, restarts its own test instance during another job, and checks that recovery never causes another model request. No model quality can be inferred from these tests.
 
 ## Engine and fixtures
 
@@ -41,3 +41,35 @@ export SCISVC_TEST_BWRAP=/usr/bin/bwrap
 .venv/bin/python -m scripts.layout_acceptance --sources "$SOURCES" --output "$OUT/layout" \
   --assets "$SCISVC_TEST_ASSETS" --bwrap "$SCISVC_TEST_BWRAP"
 ~~~
+
+## Identities, quotas and lookup
+
+Run these from the source checkout with the base environment. The CLI exercise uses three fresh server processes on the same temporary data directory. It creates a client, verifies that online rotation is refused, rotates the token offline and revokes the client. The claim test compares 200 altered passages with 200 controls across 20 authored patterns. It distinguishes structural rejection from an advisory review cue.
+
+~~~bash
+.venv/bin/python -m scripts.cli_acceptance
+.venv/bin/python -m scripts.corpus.claims
+~~~
+
+The catalog check needs a read-only copy of the SDK data and an independently trusted manifest SHA-256. It streams the record blocks, checks every locator field against its record, distinguishes missing links and refuses any network request. It cannot establish that a publisher will serve a PDF.
+
+~~~bash
+.venv/bin/python -m scripts.catalog_acceptance --catalog "$CATALOG" --snapshot "$SNAPSHOT"
+~~~
+
+## Reproducible page layouts
+
+Use the PDF environment with the fixtures group. Set OUT to a private working directory and create it first. The following commands generate their own English test documents without a provider key or network access outside loopback. Use a fresh output path. The driver deletes its test-service uploads and results but retains a separate copy of the synthetic outputs for inspection.
+
+~~~bash
+.venv/bin/python -m scripts.corpus.run --start 1 --count 60 \
+  --assets "$SCISVC_TEST_ASSETS" --bwrap "$SCISVC_TEST_BWRAP" --output "$OUT/layouts"
+.venv/bin/python -m scripts.corpus.report "$OUT/layouts" > "$OUT/summary.json"
+.venv/bin/python -m scripts.corpus.manuscript "$OUT/study.pdf"
+~~~
+
+The 60 five-page examples cover 15 layout families. The last three families are separate from the 48 development examples. Subsequent regression runs on the same inputs are no longer blind. The layout driver uses the real API, isolated renderer and local fixed replies. Only the runner uses the service. The report regenerates each input, verifies file hashes, reopens both outputs and checks page mappings, searchable text, number and phrase associations, relevant links, table cells, formula labels, chart geometry and margin numbers. Run the report only against the trusted synthetic files created by this procedure.
+
+Stage start times are observed by polling. Short stages can go unobserved. Timings include queue and local work. The fixed response timer excludes network and renderer time. The sampled RSS sum can count shared pages more than once. Neither the timing nor the stub token counts predict a remote model bill.
+
+The two-page study is separate. Generating it makes no translation request. For an authorized model trial, verify the target, set a budget and record the model, prompt revision, selection, measured usage, errors and any unanswered dispatches. Never substitute automated checks for an independent bilingual assessment. Have two readers review aligned source and target passages, record errors and their severity separately, and adjudicate disagreements before reporting a quality rate.
