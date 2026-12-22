@@ -86,3 +86,28 @@ def test_redundant_full_page_box_cannot_block_recovery_at_line_start():
     align_text_boxes(result, words, {1}, 612)
     assert len(result.boxes) == 2
     assert result.boxes[0].xyxy[0] <= 65
+
+
+@pytest.mark.parametrize("has_next", [False, True])
+def test_boundary_crossing_requires_proven_neighbour_ownership(has_next):
+    from scisvc.translation.formula_boxes import separate_formulas
+
+    def box(y1, y2):
+        return SimpleNamespace(cls=1, xyxy=[40, y1, 390, y2])
+
+    boxes = [box(101, 168)]
+    if has_next:
+        boxes.append(box(160, 176))
+    result = SimpleNamespace(boxes=boxes, names={0: "isolate_formula", 1: "plain text"})
+    blocks = [
+        (40, 101, 390, 115, "We repeat the study with more examples.", 0, 0),
+        (40, 131, 390, 145, "All participants completed the assessment.", 1, 0),
+        (40, 160, 390, 175, "An independent estimate was also available.", 2, 0),
+    ]
+    words = [(x, t, x + 38, b, text.split()[0], i, 0, 0) for x, t, _, b, text, i, _ in blocks]
+    separate_formulas(result, blocks, words, {1})
+    if has_next:
+        assert len(result.boxes) == 3
+        assert all(result.boxes[i].xyxy[3] < result.boxes[i + 1].xyxy[1] for i in (0, 1))
+    else:
+        assert [b.xyxy for b in result.boxes] == [[40, 101, 390, 168]]

@@ -153,19 +153,28 @@ def separate_formulas(result, source_blocks, source_words, text_label_ids) -> No
                 formula_box_replacements[id(formula_box)] = replacements
     if formula_box_replacements or text_box_source_regions:
         box_replacements = dict(formula_box_replacements)
+        formula_bounds = [
+            tuple(float(value) for value in other.xyxy[:4])
+            for other in result.boxes
+            if int(other.cls) in formula_label_ids
+        ]
+        # A broad paragraph can extend into the first line of the
+        # following paragraph. That line is safe to exclude only when
+        # a neighbouring detection also covers its actual source block.
+        clipped = {}
         for box in result.boxes:
-            if id(box) in box_replacements:
-                continue
             source_regions = text_box_source_regions.get(id(box))
-            if not source_regions:
-                continue
-            detector_bounds = tuple(float(value) for value in box.xyxy[:4])
-            merged_regions = merge_source_regions(
-                detector_bounds,
-                [bounds for _label, bounds in source_regions],
-            )
+            if source_regions:
+                clipped[id(box)] = merge_source_regions(
+                    tuple(float(value) for value in box.xyxy[:4]),
+                    [bounds for _label, bounds in source_regions],
+                )
+        owned_regions = [r for regions in clipped.values() for r in regions]
+        for box in result.boxes:
+            merged_regions = clipped.get(id(box))
             if not merged_regions:
                 continue
+            detector_bounds = tuple(float(value) for value in box.xyxy[:4])
             # Shrinking a detector box to its source regions is
             # only sound when no word the detector covered is
             # cut away: a region set built from the blocks that
@@ -180,11 +189,6 @@ def separate_formulas(result, source_blocks, source_words, text_label_ids) -> No
             # excluding them from the text region is the point
             # of shrinking. When coverage is incomplete the
             # detector box itself is the one text region.
-            formula_bounds = [
-                tuple(float(value) for value in other.xyxy[:4])
-                for other in result.boxes
-                if int(other.cls) in formula_label_ids
-            ]
             clips_prose = False
             for word in source_words:
                 if not isinstance(word[4], str) or not word[4].strip():
@@ -198,7 +202,7 @@ def separate_formulas(result, source_blocks, source_words, text_label_ids) -> No
                     continue
                 if any(
                     region[0] <= center_x <= region[2] and region[1] <= center_y <= region[3]
-                    for region in merged_regions
+                    for region in owned_regions
                 ):
                     continue
                 if any(
