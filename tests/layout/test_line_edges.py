@@ -73,3 +73,16 @@ def test_margin_numbers_keep_distinct_prose_detections():
     assert dedupe_plain_text_boxes(entries, words + counters) == [1, 2]
     broken = [(*w[:4], str(2 * i + 71), *w[5:]) for i, w in enumerate(counters)]
     assert dedupe_plain_text_boxes(entries, words + broken) == [0]
+
+
+def test_redundant_full_page_box_cannot_block_recovery_at_line_start():
+    words = _words() + [(x, y + 80, r, b + 80, t, 1, i, j) for x, y, r, b, t, _, i, j in _words()]
+    boxes = [
+        SimpleNamespace(cls=1, conf=0.5, xyxy=[40, 85, 430, 190]),
+        SimpleNamespace(cls=1, conf=0.8, xyxy=[91, 90, 426, 106]),
+        SimpleNamespace(cls=1, conf=0.8, xyxy=[65, 165, 426, 185]),
+    ]
+    result = SimpleNamespace(boxes=boxes, names={1: "plain text"})
+    align_text_boxes(result, words, {1}, 612)
+    assert len(result.boxes) == 2
+    assert result.boxes[0].xyxy[0] <= 65

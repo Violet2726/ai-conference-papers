@@ -9,7 +9,7 @@ from scisvc.classification.figures import (
 from scisvc.classification.provenance import bibliography_row_key
 from scisvc.translation.formula_boxes import separate_formulas
 from scisvc.translation.geometry import dedupe_plain_text_boxes, merge_caption_boxes, snap_edges
-from scisvc.translation.line_edges import expand_prose, prose_lines, same_line_detection
+from scisvc.translation.line_edges import expand_prose, prose_lines
 from scisvc.translation.line_groups import split_structured_rows
 
 
@@ -82,36 +82,6 @@ def register_figures(
 
 
 def align_text_boxes(result, source_words, text_label_ids, page_width) -> None:
-    # Snap text box edges out of any word they cut (see class
-    # docstring). Neighbour bounds are the pre-snap detector
-    # geometry, so snapping one box cannot move another's
-    # gutter midpoint.
-    if source_words:
-        detector_bounds = [tuple(float(value) for value in box.xyxy[:4]) for box in result.boxes]
-        lines = list(prose_lines(source_words))
-        for index, box in enumerate(result.boxes):
-            if int(box.cls) not in text_label_ids:
-                continue
-            neighbours = [
-                bounds
-                for position, bounds in enumerate(detector_bounds)
-                if position != index and int(result.boxes[position].cls) in text_label_ids
-            ]
-            bounds = detector_bounds[index]
-            if result.names[int(box.cls)] == "plain text":
-                obstacles = [
-                    b
-                    for i, b in enumerate(detector_bounds)
-                    if i != index
-                    and not (
-                        int(result.boxes[i].cls) == int(box.cls) and same_line_detection(bounds, b)
-                    )
-                ]
-                left, right = expand_prose(bounds, lines, obstacles)
-                bounds = (left, bounds[1], right, bounds[3])
-            left, right = snap_edges(bounds, source_words, neighbours, page_width)
-            box.xyxy[0] = left
-            box.xyxy[2] = right
     # Overlapping plain-text boxes compete for glyphs in the
     # paragraph builder; resolve container/entry duplication
     # before any region logic reads the boxes.
@@ -136,6 +106,32 @@ def align_text_boxes(result, source_words, text_label_ids, page_width) -> None:
                 for position, box in enumerate(result.boxes)
                 if position not in plain_positions or position in keep_positions
             ]
+    # An enclosing detection can cover a whole review page, including
+    # its line numbers. Remove it before it can veto a word repair on
+    # every individual paragraph below.
+    # Snap text box edges out of any word they cut (see class
+    # docstring). Neighbour bounds are the pre-snap detector
+    # geometry, so snapping one box cannot move another's
+    # gutter midpoint.
+    if source_words:
+        detector_bounds = [tuple(float(value) for value in box.xyxy[:4]) for box in result.boxes]
+        lines = list(prose_lines(source_words))
+        for index, box in enumerate(result.boxes):
+            if int(box.cls) not in text_label_ids:
+                continue
+            neighbours = [
+                bounds
+                for position, bounds in enumerate(detector_bounds)
+                if position != index and int(result.boxes[position].cls) in text_label_ids
+            ]
+            bounds = detector_bounds[index]
+            if result.names[int(box.cls)] == "plain text":
+                obstacles = [b for i, b in enumerate(detector_bounds) if i != index]
+                left, right = expand_prose(bounds, lines, obstacles)
+                bounds = (left, bounds[1], right, bounds[3])
+            left, right = snap_edges(bounds, source_words, neighbours, page_width)
+            box.xyxy[0] = left
+            box.xyxy[2] = right
 
 
 class TextBoxLayoutModel:

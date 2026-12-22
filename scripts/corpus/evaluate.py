@@ -12,11 +12,14 @@ from scripts.corpus.specimens import HEADINGS, Specimen
 
 def _pairs(text: str, anchors: list[tuple[str, str]]) -> dict:
     """Require a per-page one-to-one pairing of the passage's number and its Chinese cue."""
-    compact = re.sub(r"\s+", "", text)
-    found = []
-    terms = [part for pair in anchors for part in pair]
-    for match in re.finditer("|".join(map(re.escape, terms)), compact):
-        found.append(match.group())
+    # Chinese words may span lines, but whitespace between separate
+    # numbers is significant. Joining margin numbers 51, 52 and 53 would
+    # otherwise manufacture a second occurrence of the value 1525.
+    patterns = []
+    for number, cue in anchors:
+        patterns.append(rf"(?<!\d){re.escape(number)}(?!\d)")
+        patterns.append(r"\s*".join(map(re.escape, cue)))
+    found = [re.sub(r"\s+", "", m.group()) for m in re.finditer("|".join(patterns), text)]
     # In these author-written passages the number precedes the cue, except
     # for the control-group sentence. Either order is accepted. Original and
     # translated columns on a bilingual page are evaluated separately.

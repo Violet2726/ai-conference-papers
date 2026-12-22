@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from scisvc.translation.continuations import _is_continuation_slice
-from scisvc.translation.line_edges import margin_counters
+from scisvc.translation.line_edges import margin_counters, same_line_detection
 
 _WIDEN_POINTS = 24.0
 
@@ -162,6 +162,16 @@ def dedupe_plain_text_boxes(entries, words):
         centre_y = (float(word[1]) + float(word[3])) / 2
         return bounds[0] <= centre_x <= bounds[2] and bounds[1] <= centre_y <= bounds[3]
 
+    def matches_one_line(left, right):
+        # A narrow duplicate may miss the first word or two. Require
+        # both predictions to be supported by the same PDF text line.
+        if not same_line_detection(left, right):
+            return False
+        covered = [
+            w for w in words if len(w) >= 8 and (centre_inside(w, left) or centre_inside(w, right))
+        ]
+        return len(covered) >= 5 and len({(w[5], w[6]) for w in covered}) == 1
+
     kept = list(range(len(entries)))
     # Near-duplicates first: mutual containment would otherwise
     # read as a container/child pair.
@@ -173,7 +183,10 @@ def dedupe_plain_text_boxes(entries, words):
                 continue
             overlap = overlap_area(entries[index][0], entries[other][0])
             union = area(entries[index][0]) + area(entries[other][0]) - overlap
-            if union and overlap / union >= 0.85:
+            if union and (
+                overlap / union >= 0.85
+                or (overlap and matches_one_line(entries[index][0], entries[other][0]))
+            ):
                 drop = other if entries[index][1] >= entries[other][1] else index
                 kept.remove(drop)
                 if drop == index:
