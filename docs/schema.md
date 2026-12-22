@@ -18,6 +18,8 @@
 5. 题名、摘要、主题、作者权重分别为 6、1、2、2。一个原子匹配字段权重和乘 100，原词加 10，题名首词加 5。同义和前缀候选取最高贡献，组内去重求和，多个完整组取最大。默认分数降序、年降序、ID 升序。year 和 oldest 按年降序或升序，title 按发行时生成的全局序号。最终以 ID 决胜。
 6. `match` 是原文中的命中片段，区间按 Unicode 码点计，起含止不含。作者另给从零计的索引。结构化错误和各命令输入输出见 `confpapers schema <command>`。查询失败不能当作零结果。
 
+`Query.for_title` 和 CLI 的 `--title` 是标准查询的构造入口。组成 `title:"连续词"` 后，与普通查询使用相同的词位、排序、筛选、分页、复核和分享链接。JSON 请求对象不新增 title 字段。
+
 ## 静态块
 
 原始 manifest.json 的 SHA-256 是快照身份。根 files 数组记录角色、路径、压缩字节数、精确解压长度、记录数与 SHA-256。catalog 是逐届 JSONL.gz，locator 是服务端按届的最小来源记录，sources 为权利表。cards、details、identifiers、postings 先读受校验的目录，再按描述符读取子块。网页需要 search/、lookup/keys/、sources/ 和根清单。不要自动给二进制 gzip 块添加 HTTP 内容编码。

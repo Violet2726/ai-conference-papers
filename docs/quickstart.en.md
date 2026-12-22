@@ -14,6 +14,23 @@ confpapers get acl-2023-short.133 acl-2023-long.467 --fields title,authors,url,e
 
 The first search matches five records at ACL 2023. The phrase matches two. An empty result indicates zero lexical matches within the selected scope. Missing files and identifiers are separate failures.
 
+## Look up a title from a citation
+
+~~~python
+from confpapers import Catalog, Query
+
+title = "Back to the Future: Toward a Hybrid Architecture for Ad Hoc Teamwork"
+q = Query.for_title(title, years=[2023])
+with Catalog.open() as db:
+    page = db.search(q, fields=["title", "authors", "url"])
+    for hit in page.items:
+        print(hit.id, hit.title, hit.authors)
+~~~
+
+This example finds `aaai-2023-25070`. A matching title phrase may occur within a longer title. Check the authors and year before selecting an ID. To send the same request through JSON, use the standard query object returned by `q.json()`.
+
+CLI users can pass `--title` to search, export and link. Use an argument array with `"--title=" + title` to handle leading dashes without shell interpolation. The adapter accepts up to 504 Unicode code points, replaces double quotes and asterisks with word boundaries, and collapses whitespace. Choose either a title or a query expression. For longer titles use a distinctive excerpt or the DOI.
+
 ## Get one complete page at a time
 
 ~~~python

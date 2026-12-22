@@ -143,3 +143,32 @@ def test_first_read_requires_no_setup_network_or_writable_store(tmp_path, monkey
         assert db.get("iclr-2023-r90KYcuB7JS").year == 2023
         assert db.get("acl-2023-short.133").abstract
     assert not list(tmp_path.iterdir())
+
+
+def test_copied_title_cli_uses_the_same_wire_query_for_search_export_and_link(sample):
+    from urllib.parse import parse_qs, urlsplit
+
+    title = "Back to the Future: Toward a Hybrid Architecture for Ad Hoc Teamwork"
+    pid = "aaai-2023-25070"
+    page = run(sample, "search", "--title", title, "--year", "2023")
+    assert page["total"] == 1 and page["items"][0]["id"] == pid
+    assert page["query"]["q"] == 'title:"' + title + '"'
+    assert page == run(sample, "search", "--input", "-", data=json.dumps({"query": page["query"]}))
+    review = run(
+        sample, "export", "--title", title, "--year", "2023", "--format", "review", "--output", "-"
+    )
+    assert review["query"] == page["query"]
+    link = run(sample, "link", "--title", title, "--year", "2023", "--paper", pid)
+    assert parse_qs(urlsplit(link["link"]).fragment.partition("?")[2])["q"] == [page["query"]["q"]]
+
+
+def test_copied_title_requires_clear_intent(sample):
+    assert run(sample, "search", "--title", "***", code=2)["error"]["code"] == "INVALID_QUERY"
+    assert run(sample, "search", "--title=-No Such Term OR title:*")["total"] == 0
+    assert (
+        run(sample, "search", "other", "--title", "text", code=2)["error"]["code"] == "INVALID_ARGUMENT"
+    )
+    assert (
+        run(sample, "search", "--title", "a", "--input", "-", data="{}", code=2)["error"]["code"]
+        == "INVALID_ARGUMENT"
+    )

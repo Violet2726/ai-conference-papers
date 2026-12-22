@@ -58,6 +58,16 @@ HOSTS = frozenset(
 )
 
 
+def _checked_text(value: str, name: str, limit: int) -> str:
+    if (
+        not isinstance(value, str)
+        or len(value) > limit
+        or re.search(r"[\0-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff]", value)
+    ):
+        raise InvalidQuery("invalid_text", field=name, limit=limit)
+    return value.strip()
+
+
 @dataclass(frozen=True, slots=True)
 class Query:
     q: str = ""
@@ -75,13 +85,7 @@ class Query:
     def __post_init__(self) -> None:
         for name, limit in (("q", 512), ("author", 160)):
             value = getattr(self, name)
-            if (
-                not isinstance(value, str)
-                or len(value) > limit
-                or re.search(r"[\0-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff]", value)
-            ):
-                raise InvalidQuery("invalid_text", field=name, limit=limit)
-            object.__setattr__(self, name, value.strip())
+            object.__setattr__(self, name, _checked_text(value, name, limit))
         for name in MULTI:
             v = getattr(self, name)
             if not isinstance(v, (tuple, list, set, frozenset)) or len(v) > 128:
@@ -105,6 +109,20 @@ class Query:
             or type(self.include_inactive) is not bool
         ):
             raise InvalidQuery("invalid_option")
+
+    @classmethod
+    def for_title(cls, title: str, **options: Any) -> Query:
+        """Find a sequence of title words. A copied title never supplies query operators."""
+        if "q" in options:
+            raise InvalidQuery("exclusive", field="title")
+        raw = _checked_text(title, "title", 504)
+        # Both characters are word boundaries in the index. Replacing them
+        # with spaces keeps adjacent words apart without inventing an escape
+        # dialect that other readers would have to learn.
+        literal = re.sub(r'[\s"*]+', " ", raw).strip()
+        if not words(literal):
+            raise InvalidQuery("no_tokens", field="title")
+        return cls.parse({"q": f'title:"{literal}"', **options})
 
     @classmethod
     def parse(cls, value: Any) -> Query:

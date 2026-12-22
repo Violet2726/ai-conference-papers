@@ -9,13 +9,19 @@
 **源码树和 wheel 都自带全量目录**。用 Python 3.12 或更高版本，无需下载数据、初始化数据库或创建索引。从源码树运行 `python -m confpapers`，也可以在单独的虚拟环境里安装已取得的 wheel。
 
 ~~~sh
-python -m pip install --no-index ./confpapers-2026.12.1rc4-py3-none-any.whl
+python -m pip install --no-index ./confpapers-2026.12.1rc5-py3-none-any.whl
 confpapers status
 confpapers search '"retrieval augmented generation"' --edition acl/2023 --limit 5
 confpapers get acl-2023-short.133 --fields title,authors,abstract,url,evidence
 ~~~
 
 上面的检索限定了 ACL 2023 主会长、短文 1,075 条。短语命中 2 条。去掉短语引号后，三个词可分别出现在不同字段，共 5 条。省略 `--edition` 即可搜索全部会议。
+
+已经有原题名时，用 `--title` 保留词序。标题中的冒号、引号、星号和 `OR` 不会触发查询指令。[题名示例](docs/quickstart.md)也可直接用于 SDK、导出与分享链接。
+
+~~~sh
+confpapers search --title "Back to the Future: Toward a Hybrid Architecture for Ad Hoc Teamwork"
+~~~
 
 ## 确认数据范围
 

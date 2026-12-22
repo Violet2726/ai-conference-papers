@@ -43,6 +43,27 @@ with Catalog.open() as db:
 
 `max_bytes` 衡量整页紧凑 JSON 的 UTF-8 字节，包括查询、分面和游标。SDK 在条数上限内返回能放下的最长连续结果。最后一页没有续页游标，有时比尚未结束的短页更小。不能放下任何一条时，`error.details.minimum` 给出当前起点所需的最小预算。
 
+### 从完整题名找回一篇论文
+
+~~~sh
+confpapers search --title "Back to the Future: Toward a Hybrid Architecture for Ad Hoc Teamwork" --year 2023
+~~~
+
+~~~python
+from confpapers import Catalog, Query
+
+title = "Back to the Future: Toward a Hybrid Architecture for Ad Hoc Teamwork"
+q = Query.for_title(title, years=[2023])
+with Catalog.open() as db:
+    page = db.search(q, fields=["title", "authors", "url"])
+    for hit in page.items:
+        print(hit.id, hit.title, hit.authors)
+~~~
+
+这篇的 ID 是 `aaai-2023-25070`。题名按连续词查找，更长的题名也可能包含这段短语。引用前核对作者、年份及来源。CLI 的 `search`、`export`、`link` 都能使用 `--title`。题名以减号开头时，传一个完整的 `--title=原题名` 参数。将输入作为参数数组的一项，避免拼到 shell 命令里。
+
+原始题名最多 504 个 Unicode 码点。双引号和星号作为分词边界处理，连续空白会合并。SDK 生成的标准查询可用 `q.json()` 传递给 JSON 调用方。原题名与自定义的 `q` 不能同时提供。题名太长时，可选择有辨识度的连续片段，或直接解析 DOI。
+
 ## 3　交接
 
 ~~~sh

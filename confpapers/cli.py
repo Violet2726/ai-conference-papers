@@ -44,7 +44,9 @@ def parser() -> Parser:
             p.add_argument("--release", help="Published release tag. Requires --snapshot")
             p.add_argument("--max-download-bytes", type=int)
         elif name in ("search", "export", "link"):
-            p.add_argument(
+            search = p.add_mutually_exclusive_group()
+            search.add_argument("--title", help="A copied paper title, treated as a title phrase.")
+            search.add_argument(
                 "q", nargs="?", help='Space means AND. Use "quoted phrases", OR, -terms or title:word.'
             )
             for group in MULTI:
@@ -105,7 +107,8 @@ def _request(name: str, options: dict) -> dict:
     else:
         data = options
         if name in ("search", "export", "link"):
-            data["query"] = {k: data.pop(k) for k in list(data) if k in Query.__dataclass_fields__}
+            query = {k: data.pop(k) for k in list(data) if k in Query.__dataclass_fields__}
+            data["query"] = Query.for_title(data.pop("title"), **query) if "title" in data else query
         for k in ("fields", "facets"):
             if k in data:
                 data[k] = [v.strip() for v in data[k].split(",")]
