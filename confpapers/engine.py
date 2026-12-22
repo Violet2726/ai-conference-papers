@@ -3,18 +3,16 @@
 from __future__ import annotations
 
 from array import array
-from collections import Counter, OrderedDict
-from collections.abc import Iterable, Iterator
+from collections import Counter
+from collections.abc import Iterable
 from dataclasses import dataclass
 from functools import cached_property
 from typing import Any
 
-from .codec import AUTHOR_STRIDE
 from .errors import CatalogError, IntegrityError, InvalidQuery
+from .postings import PositionalIndex
 from .query import (
     SEARCH_FIELDS,
-    WEIGHTS,
-    Atom,
     Expression,
     Query,
     identifier,
@@ -22,21 +20,17 @@ from .query import (
     spans,
 )
 from .snapshot import Store
-from .verify import positions
 
 FACETS = ("venues", "years", "tracks", "topics", "presentations")
 UNKNOWN = "__unknown__"
 INACTIVE = ("withdrawn", "retracted")
-SCORES = tuple(
-    100 * sum(w for i, w in enumerate(WEIGHTS) if x & 2**i) + 5 * (x // 16) for x in range(32)
-)
 
 
 @dataclass(slots=True)
 class Results:
     query: Query
     order: list[int]
-    scores: dict[int, int]
+    scores: array | None
     scope: dict
     facets: dict
     warnings: list[str]
@@ -48,7 +42,7 @@ class Results:
         sort = self.query.sort
         if sort == "title" and self.titles is not None:
             return (self.titles[n], 0, n)
-        score = self.scores.get(n, 0) if sort == "relevance" else 0
+        score = self.scores[n] if self.scores is not None and sort == "relevance" else 0
         return (-score, year if sort == "oldest" else -year, n)
 
 
@@ -58,8 +52,7 @@ class Engine:
         self.editions = store.manifest["editions"]
         self.venues = [e["key"].split("/")[0] for e in self.editions]
         self.years = [e["year"] for e in self.editions]
-        self._terms: OrderedDict[str, array] = OrderedDict()
-        self._term_bytes = 0
+        self.index = PositionalIndex(store)
         self._last: tuple[Query, tuple[str, ...], Results] | None = None
 
     @cached_property
@@ -82,102 +75,9 @@ class Engine:
             },
         }
 
-    def blocks(self, word: str, prefix: bool = False) -> Iterator[dict]:
-        for entry in self.store.directory("postings"):
-            if entry["last"] < word:
-                continue
-            if entry["first"] > word and not (prefix and entry["first"].startswith(word)):
-                break
-            yield self.store.read(entry)
-
-    def term(self, word: str) -> array:
-        if word in self._terms:
-            self._terms.move_to_end(word)
-            return self._terms[word]
-        postings = array("Q")
-        for block in self.blocks(word):
-            if word in block:
-                for p in positions(block[word], self.store.size):
-                    if postings and p <= postings[-1]:
-                        raise IntegrityError("postings")
-                    postings.append(p)
-        amount = postings.itemsize * len(postings)
-        if amount <= 16 * 1024 * 1024:
-            while self._terms and (
-                self._term_bytes + amount > 16 * 1024 * 1024 or len(self._terms) >= 512
-            ):
-                removed = self._terms.popitem(last=False)[1]
-                self._term_bytes -= removed.itemsize * len(removed)
-            self._terms[word] = postings
-            self._term_bytes += amount
-        return postings
-
-    def variants(self, atom: Atom) -> Iterator[tuple[tuple[str, ...], bool]]:
-        if atom.prefix:
-            prefix = atom.terms[0]
-            seen = set()
-            for block in self.blocks(prefix, True):
-                for k in block:
-                    if k.startswith(prefix) and k not in seen:
-                        seen.add(k)
-                        if len(seen) > 32:
-                            raise InvalidQuery("too_many_prefix_terms", limit=32)
-                        yield (k,), True
-        else:
-            yield atom.terms, True
-            if atom.alias:
-                yield atom.alias, False
-
-    def phrase(self, terms: tuple[str, ...], field: int | None) -> dict[int, int]:
-        seq = [self.term(t) for t in terms]
-        anchor = min(range(len(seq)), key=lambda i: len(seq[i]))
-        if not seq[anchor]:
-            return {}
-        checks = sorted(
-            ((i, set(post)) for i, post in enumerate(seq) if i != anchor), key=lambda v: len(v[1])
-        )
-        masks: dict[int, int] = {}
-        for p in seq[anchor]:
-            start = p - anchor
-            n, local = divmod(start, 65536)
-            f, pos = divmod(local, 16384)
-            if (field is not None and field != f) or pos + len(seq) > 16384:
-                continue
-            if f == 3 and pos % AUTHOR_STRIDE + len(seq) > AUTHOR_STRIDE:
-                continue
-            if checks and not all(start + i in other for i, other in checks):
-                continue
-            masks[n] = masks.get(n, 0) | (1 << f) | (16 if local == 0 else 0)
-        return masks
-
-    def atom(self, atom: Atom) -> dict[int, int]:
-        result: dict[int, int] = {}
-        for variant, original in self.variants(atom):
-            for doc, mask in self.phrase(variant, atom.field).items():
-                result[doc] = max(SCORES[mask] + 10 * original, result.get(doc, 0))
-        return result
-
-    def _author(self, terms: tuple[str, ...]) -> set[int]:
-        authors: set[int] | None = None
-        for term in terms:
-            matches = {p // AUTHOR_STRIDE for p in self.term(term) if p % 65536 >= 49152}
-            authors = matches if authors is None else authors & matches
-        return {k // (65536 // AUTHOR_STRIDE) for k in authors or ()}
-
-    def _lexical(self, expr: Expression) -> dict[int, int] | None:
-        if not expr.groups[0]:
-            return None
-        all_scores: dict[int, int] = {}
-        for group in expr.groups:
-            matches = sorted((self.atom(atom) for atom in group), key=len)
-            for n, value in matches[0].items():
-                for others in matches[1:]:
-                    if n not in others:
-                        break
-                    value += others[n]
-                else:
-                    all_scores[n] = max(all_scores.get(n, 0), value)
-        return all_scores
+    @cached_property
+    def options(self) -> dict[str, frozenset]:
+        return {name: frozenset(self.columns[name]) for name in FACETS}
 
     def execute(self, query: Query, facets: tuple[str, ...] = ()) -> Results:
         if self._last and self._last[:2] == (query, facets):
@@ -210,21 +110,27 @@ class Engine:
             raise InvalidQuery("empty_scope")
         filters = {name: set(getattr(query, name)) for name in FACETS if getattr(query, name)}
         for name, values in filters.items():
-            if values - set(cols[name]):
+            if values - self.options[name]:
                 raise InvalidQuery("unknown_filter", field=name)
         scope = {
             "editions": len(allowed),
             "records": sum(self.editions[i]["records"] for i in allowed),
             "abstracts": sum(self.editions[i]["coverage"]["abstract"] for i in allowed),
         }
-        scores = self._lexical(expr)
+        scores = self.index.lexical(expr)
         excluded: set[int] = set()
         for atom in expr.excluded:
-            excluded.update(self.atom(atom))
-        authors = self._author(expr.author) if expr.author else None
-        candidates: Iterable[int] = (
-            ids if ids is not None else scores if scores is not None else range(self.store.size)
-        )
+            excluded.update(self.index.atom(atom).ids)
+        authors = self.index.author(expr.author) if expr.author else None
+        candidates: Iterable[int]
+        if ids is not None:
+            candidates = ids
+        elif scores is not None:
+            candidates = scores.ids
+        elif authors is not None:
+            candidates = authors
+        else:
+            candidates = range(self.store.size)
         counters: dict[str, Counter] = {name: Counter() for name in facets}
         order = []
         for n in candidates:
@@ -235,6 +141,9 @@ class Engine:
             ):
                 continue
             if ids is None and not query.include_inactive and cols["status"][n] in INACTIVE:
+                continue
+            if not filters and not counters:
+                order.append(n)
                 continue
             failed = None
             for name, values in filters.items():
@@ -262,7 +171,7 @@ class Engine:
         result = Results(
             query,
             order,
-            scores or {},
+            scores.scores if scores is not None else None,
             scope,
             {k: dict(v) for k, v in counters.items()},
             warnings,
@@ -291,7 +200,7 @@ class Engine:
             current = []
             for atom in group:
                 matches = []
-                for terms, original in self.variants(atom):
+                for terms, original in self.index.variants(atom):
                     for i, sources in enumerate(fields):
                         if atom.field is not None and atom.field != i:
                             continue

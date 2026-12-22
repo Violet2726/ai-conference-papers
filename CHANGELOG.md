@@ -1,7 +1,8 @@
 # Changelog
 
-## 2026.12.1rc3 · Local release candidate
+## 2026.12.1rc4 · Local release candidate
 
+- Reuse compact per-document scores across filters and narrow phrases from the rarest term. No changes to release data, ranking, projections or cursor keys.
 - Measure projected records once. Search and batch lookup now select the largest prefix within the requested byte budget, even when a shorter non-final page needs more room for its cursor. The snapshot and data format are unchanged.
 - A pinned, read-only catalog replaces implicit downloads and client-specific indexes.
 - Pure Python SDK and structured CLI support bounded projection, exact resolution, cursor pagination, review links, review files and six export formats.

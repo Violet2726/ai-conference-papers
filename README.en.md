@@ -9,7 +9,7 @@ Find conference papers offline, verify the source, and hand the same ordered can
 **The source checkout and wheel both contain the complete catalog.** Use Python 3.12 or later. Run `python -m confpapers` from the source root or install the supplied wheel into a new virtual environment.
 
 ~~~sh
-python -m pip install --no-index ./confpapers-2026.12.1rc3-py3-none-any.whl
+python -m pip install --no-index ./confpapers-2026.12.1rc4-py3-none-any.whl
 confpapers status
 confpapers search '"retrieval augmented generation"' --edition acl/2023 --limit 5
 confpapers get acl-2023-short.133 --fields title,authors,abstract,url,evidence

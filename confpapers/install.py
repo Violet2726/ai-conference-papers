@@ -7,9 +7,6 @@ import os
 import stat
 import sys
 import tempfile
-import urllib.error
-import urllib.request
-import zipfile
 from contextlib import contextmanager
 from pathlib import Path
 from typing import IO
@@ -74,6 +71,8 @@ def _unpack(source: Path, stage: Path, snapshot: str, limit: int) -> None:
         return
     if source.stat().st_size > limit:
         raise CatalogError(field="max_download_bytes", required=source.stat().st_size)
+    import zipfile
+
     try:
         with zipfile.ZipFile(source) as z:
             entries = z.infolist()
@@ -96,6 +95,9 @@ def _unpack(source: Path, stage: Path, snapshot: str, limit: int) -> None:
 
 
 def _download(release: str, dest: Path, limit: int) -> None:
+    import urllib.error
+    import urllib.request
+
     if not RELEASE.fullmatch(release):
         raise CatalogError(field="release")
     url = f"{REPOSITORY}/{release}/confpapers-{release}.zip"
