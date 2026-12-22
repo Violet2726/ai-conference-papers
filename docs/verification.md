@@ -41,13 +41,3 @@ export SCISVC_TEST_BWRAP=/usr/bin/bwrap
 .venv/bin/python -m scripts.layout_acceptance --sources "$SOURCES" --output "$OUT/layout" \
   --assets "$SCISVC_TEST_ASSETS" --bwrap "$SCISVC_TEST_BWRAP"
 ~~~
-
-An optional inference check runs a pinned local CPU model on the two public text fixtures, or a selected page of a pinned PDF. It refuses to run outside a loopback-only network namespace. It verifies the [weights](https://huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF/tree/a06e946bb6b655725eafa393f4a9745d460374c9) and [llama.cpp executable](https://github.com/ggml-org/llama.cpp/releases/tag/b13595) against the digests in [local_inference.py](../scripts/local_inference.py). Obtain these independently, set SERVER and WEIGHTS to their absolute paths and use a private output directory. Use the Ubuntu x64 CPU release, Qwen3-4B-Instruct-2507-Q4_K_M.gguf, six CPU threads and a context of 8192. Run only where unprivileged namespaces are supported.
-
-~~~bash
-unshare --user --map-root-user --net -- bash -ec 'ip link set lo up; exec "$@"' runner \
-  .venv/bin/python -m scripts.local_inference --server "$SERVER" --weights "$WEIGHTS" \
-  --output "$OUT/inference"
-~~~
-
-For the separately sourced PDF add `--document "$SOURCES/icml-2025-x5RQnF7Vw9.pdf" --page 1 --assets "$SCISVC_TEST_ASSETS" --bwrap "$SCISVC_TEST_BWRAP"` and choose a different output path. Read the per-case status, error, usage, quality and digest in measurements.json. A finished experiment may contain a failed translation. The sample size is too small for a general quality conclusion. Independent human review is still needed.

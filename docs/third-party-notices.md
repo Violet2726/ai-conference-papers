@@ -15,7 +15,6 @@ No external fonts, CMaps, model weights or inference binaries are included in th
 
 - The [DocLayout-YOLO DocStructBench ONNX card](https://huggingface.co/wybxc/DocLayout-YOLO-DocStructBench-onnx) lists Apache-2.0. The [training project](https://github.com/opendatalab/DocLayout-YOLO) is separate.
 - The [BabelDOC asset list](https://github.com/funstory-ai/BabelDOC-Assets/blob/main/README.md) links the individual font families. Source Han, Noto Sans and Serif, LXGW WenKai and Klee are listed under the SIL Open Font License. Go Noto Universal uses the Unlicense. Read the separate [MaruBuri terms](https://github.com/fonts-archive/MaruBuri/blob/main/README.md) and [Adobe CMap notices](https://github.com/adobe-type-tools/cmap-resources/blob/master/LICENSE.md).
-- The optional local experiment uses [llama.cpp](https://github.com/ggml-org/llama.cpp) and a separately downloaded [Qwen3-4B-Instruct-2507 quantization](https://huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF). See the [upstream Qwen model card](https://huggingface.co/Qwen/Qwen3-4B-Instruct-2507) for the Apache-2.0 model license. These components are optional and never downloaded by the API.
 
 ## Test material
 
