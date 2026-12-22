@@ -273,3 +273,19 @@ def test_a_right_aligned_number_gutter_keeps_step_ten_separate():
     assert structured_row_bands(bounds, lines) is None
     lines[-1] = (*lines[-1][:-1], None)
     assert structured_row_bands(bounds, lines) is None
+
+
+def test_numerator_above_a_numbered_step_stays_with_its_own_label():
+    lines = [
+        (113, 175.8, 120, 184.7, "8:", 182.6, 0, 120),
+        (140, 174.8, 229, 185.2, "for each row do", 182.6),
+        (194, 185.5, 217, 192.5, "len(X)", 190.6),
+        (113, 187.8, 120, 196.7, "9:", 194.6, 0, 120),
+        (155, 186.6, 190, 197.2, "c[j] ←", 194.6),
+        (192, 192.5, 219, 200.1, "len(Cj)", 198),
+        (108.5, 201, 120, 210, "10:", 207.8, 0, 120),
+    ]
+    bands = structured_row_bands([107, 173, 410, 212], lines)
+    assert len(bands) == 3
+    assert 182.6 < bands[0][3] < 185.5
+    assert bands[1][1] < 187.8 and bands[1][3] > 200.1

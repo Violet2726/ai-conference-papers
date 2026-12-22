@@ -62,53 +62,53 @@ def _split_title_translation(
     ]
 
 
+def _visible_widths(text: str) -> list[int]:
+    """Rendered prefix lengths, omitting the nonprinting font instructions."""
+    widths = [0]
+    start = 0
+    for tag in re.finditer(r"<[^>]+>", text):
+        width = widths[-1]
+        widths.extend(range(width + 1, width + 1 + tag.start() - start))
+        widths.extend([widths[-1]] * len(tag[0]))
+        start = tag.end()
+    width = widths[-1]
+    widths.extend(range(width + 1, width + 1 + len(text) - start))
+    return widths
+
+
 def _weighted_cut(
     translated: str,
     target: int,
     lower: int,
     upper: int,
     atomic_spans: list[tuple[int, int]],
-    extra_valid=None,
+    widths: list[int] | None = None,
 ) -> int | None:
-    """Boundary nearest the weighted target that splits nothing atomic.
-
-    A cut may not fall inside a protected value or rich tag (the
-    atomic spans), inside an ASCII word, or between a digit and the
-    punctuation that binds it ("50|%", "3|.5"). Whitespace-adjacent
-    cuts are penalized rather than forbidden: a part that begins or
-    ends with a space wastes its layout box, but forbidding them
-    outright can leave no candidate in ASCII-heavy text.
-    ``extra_valid`` adds a caller's ownership constraint on the
-    boundary (see _split_continuation_translation).
-    """
-
-    def valid(boundary: int) -> bool:
-        if extra_valid is not None and not extra_valid(boundary):
-            return False
-        if any(start < boundary < end for start, end in atomic_spans):
-            return False
+    """Choose a cut near the rendered target outside words, values and paired tags."""
+    spans = iter(sorted(atomic_spans))
+    start, stop = next(spans, (len(translated), 0))
+    blocked_until = 0
+    best = None
+    best_distance = float("inf")
+    for boundary in range(max(lower, 1), min(upper, len(translated) - 1) + 1):
+        while start < boundary:
+            blocked_until = max(blocked_until, stop)
+            start, stop = next(spans, (len(translated), 0))
+        if boundary < blocked_until:
+            continue
         left, right = translated[boundary - 1], translated[boundary]
         if left.isascii() and right.isascii() and not left.isspace() and not right.isspace():
-            if left.isalnum() and right.isalnum():
-                return False
-            if left.isdigit() or right.isdigit():
-                return False
-        return True
-
-    candidates = [
-        boundary
-        for boundary in range(max(lower, 1), min(upper, len(translated) - 1) + 1)
-        if valid(boundary)
-    ]
-    if not candidates:
-        return None
-    return min(
-        candidates,
-        key=lambda boundary: (
-            abs(boundary - target)
-            + (4 if translated[boundary - 1].isspace() or translated[boundary].isspace() else 0)
-        ),
-    )
+            if left.isalnum() and right.isalnum() or left.isdigit() or right.isdigit():
+                continue
+        offset = widths[boundary] if widths else boundary
+        # At a closing style boundary the adjacent space only separates runs.
+        # Moving the cut past the first Han glyph would split the following word.
+        space = left.isspace() or right.isspace()
+        penalty = 4 if space and left != ">" and right != "<" else 0
+        distance = abs(offset - target) + penalty
+        if distance < best_distance:
+            best, best_distance = boundary, distance
+    return best
 
 
 def _continuation_shape(previous_source: str, source: str) -> bool:
@@ -279,33 +279,34 @@ def _split_continuation_translation(
     ]
     cuts: list[int] = []
     total_weight = sum(weights)
-    for index in range(len(weights) - 1):
-        target = ceil(len(translated) * sum(weights[: index + 1]) / total_weight)
-        extra_valid = None
-        if placeholder_counts is not None:
-            expected_before = sum(placeholder_counts[: index + 1], Counter())
-            expected_after = sum(placeholder_counts[index + 1 :], Counter())
-
-            def extra_valid(
-                boundary: int,
-                expected_before=expected_before,
-                expected_after=expected_after,
-            ) -> bool:
-                if any(start < boundary < end for start, end, _ in occurrences):
-                    return False
-                before = Counter(name for start, _, name in occurrences if start < boundary)
-                after = Counter(name for start, _, name in occurrences if start >= boundary)
-                return before == expected_before and after == expected_after
-
+    widths = _visible_widths(translated)
+    cumulative = 0
+    taken = 0
+    if placeholder_counts is not None and (
+        len(placeholder_counts) != len(weights)
+        or sum(placeholder_counts, Counter()) != Counter(name for _, _, name in occurrences)
+    ):
+        raise ServiceError("MODEL_OUTPUT_INVALID", "The layout placeholder inventory changed.", 422)
+    for index, weight in enumerate(weights[:-1]):
+        cumulative += weight
+        target = ceil(widths[-1] * cumulative / total_weight)
         lower = (cuts[-1] + 1) if cuts else 1
-        cut = _weighted_cut(
-            translated,
-            target,
-            lower,
-            len(translated) - (len(weights) - index - 1),
-            atomic_spans,
-            extra_valid,
-        )
+        upper = len(translated) - (len(weights) - index - 1)
+        if placeholder_counts is not None:
+            # The owning slice fixes how many glyph clusters precede the cut.
+            # Compare that contiguous range once, not at every character.
+            expected = placeholder_counts[index]
+            end = taken + expected.total()
+            if Counter(name for _, _, name in occurrences[taken:end]) != expected:
+                raise ServiceError(
+                    "MODEL_OUTPUT_INVALID", "Formula ownership changed across layout slices.", 422
+                )
+            if end:
+                lower = max(lower, occurrences[end - 1][1])
+            if end < len(occurrences):
+                upper = min(upper, occurrences[end][0])
+            taken = end
+        cut = _weighted_cut(translated, target, lower, upper, atomic_spans, widths)
         if cut is None:
             raise ServiceError(
                 "MODEL_OUTPUT_INVALID",

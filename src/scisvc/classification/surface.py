@@ -293,8 +293,8 @@ class DocumentVocabulary:
         )
 
     def _restore_segment(self, segment: str) -> str:
-        segment = restore_spacing(segment, self._technical_terms)
-        return _GLUED_TOKEN.sub(lambda match: self._restore_token(match.group(0)), segment)
+        words = _GLUED_TOKEN.sub(lambda match: self._restore_token(match.group(0)), segment)
+        return restore_spacing(words, self._technical_terms)
 
     def _is_document_word(self, lowered: str) -> bool:
         if lowered in self._words:

@@ -261,10 +261,13 @@ def test_capacity_and_device_names_require_an_attested_document_boundary():
     from scisvc.classification.surface import DocumentVocabulary
 
     vocabulary = DocumentVocabulary.from_document_text(
-        "The system uses 8×80G A100 GPUs. We used RTX 8000 for training."
+        "The system uses 8×80G A100 GPUs. We used Quadro RTX 8000 for training."
     )
     assert vocabulary.restore_glued_spaces("{v1}GA100 GPUs") == "{v1} G A100 GPUs"
     assert vocabulary.restore_glued_spaces("RTX8000for training") == "RTX 8000 for training"
+    assert vocabulary.restore_glued_spaces("QuadroRTX8000for training") == (
+        "Quadro RTX 8000 for training"
+    )
     assert vocabulary.restore_glued_spaces("RTX9000for training") == "RTX9000for training"
     assert vocabulary.restore_glued_spaces("doi.org/test/GA100") == "doi.org/test/GA100"
     mixed = DocumentVocabulary.from_document_text(

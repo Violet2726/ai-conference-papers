@@ -193,9 +193,22 @@ def structured_row_bands(bounds, lines):
         ends = [rows[i]["label_end"] for i in markers]
         aligned = max(lefts) - min(lefts) <= 3 or (None not in ends and max(ends) - min(ends) <= 3)
         if aligned and all(b == a + 1 for a, b in zip(numbers, numbers[1:], strict=False)):
-            starts = [0, *markers[1:]]
+            # A numerator or superscript can precede the baseline of its
+            # numbered instruction. Assign overlapping lines to the closest
+            # marker before choosing the physical cut between adjacent steps.
+            starts = [0]
+            for prev, current in zip(markers, markers[1:], strict=False):
+                row = rows[current]
+                mid = (rows[prev]["baseline"] + row["baseline"]) / 2
+                first = current
+                while first > prev + 1:
+                    lead = rows[first - 1]
+                    if lead["baseline"] <= mid or lead["bottom"] <= row["top"]:
+                        break
+                    first -= 1
+                starts.append(first)
             groups = [
-                rows[index : markers[position + 1] if position + 1 < len(markers) else len(rows)]
+                rows[index : starts[position + 1] if position + 1 < len(starts) else len(rows)]
                 for position, index in enumerate(starts)
             ]
             return bands_for(groups)
