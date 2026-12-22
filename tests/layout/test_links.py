@@ -336,3 +336,45 @@ def test_pdf_link_restore_anchor_ignores_text_outside_link_rect(tmp_path):
     assert [link["uri"] for link in links] == ["https://example.com/faq"]
     assert metrics["restored_links"] == 1
     assert metrics["unmatched_links"] == 0
+
+
+def test_original_bilingual_image_link_keeps_its_clickable_region(tmp_path):
+    source_path = tmp_path / "source.pdf"
+    target_path = tmp_path / "combined.pdf"
+    box = pymupdf.Rect(25, 30, 78, 64)
+    url = "https://example.org/figure"
+    with pymupdf.open() as source:
+        page = source.new_page(width=400, height=600)
+        page.draw_rect(box, color=(0.4, 0.4, 0.4), fill=(0.8, 0.8, 0.8))
+        page.insert_link({"kind": pymupdf.LINK_URI, "from": box, "uri": url})
+        source.save(source_path)
+    with pymupdf.open() as target:
+        page = target.new_page(width=800, height=600)
+        page.draw_rect(box, color=(0.4, 0.4, 0.4), fill=(0.8, 0.8, 0.8))
+        target.save(target_path)
+
+    for _ in range(2):
+        metrics = restore_source_links(source_path, {"bilingual": target_path}, first_source_page=0)
+        assert metrics["bilingual"]["restored_links"] == 1
+        with pymupdf.open(target_path) as result:
+            links = result[0].get_links()
+            assert len(links) == 1
+            assert links[0]["uri"] == url
+            assert links[0]["from"] == box
+
+
+def test_bilingual_source_link_does_not_displace_an_existing_destination(tmp_path):
+    paths = [tmp_path / "source.pdf", tmp_path / "bilingual.pdf"]
+    box = pymupdf.Rect(25, 30, 78, 64)
+    for i, path in enumerate(paths):
+        with pymupdf.open() as doc:
+            page = doc.new_page(width=400 * (1 + i), height=600)
+            page.insert_link(
+                {"kind": pymupdf.LINK_URI, "from": box, "uri": f"https://example.org/{i}"}
+            )
+            doc.save(path)
+    metrics = restore_source_links(paths[0], {"bilingual": paths[1]}, first_source_page=0)
+    assert metrics["bilingual"]["conflicting_links"] == 1
+    assert metrics["bilingual"]["skipped_links"] == 1
+    with pymupdf.open(paths[1]) as doc:
+        assert [item["uri"] for item in doc[0].get_links()] == ["https://example.org/1"]
