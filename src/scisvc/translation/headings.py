@@ -17,8 +17,11 @@ if TYPE_CHECKING:
 # commands, formulas, references or the marker IDs of an unrelated batch.
 _SENTENCE = re.compile(r"[A-Z][a-zA-Z ,’'()–-]{25,188}[.!?](?=\s|$)")
 _GUIDE = (
-    " Use the surrounding research argument to interpret compact or figurative headings. "
-    "Express the intended meaning in idiomatic Chinese."
+    " Read the explanation for each heading before translating it. Silently reconstruct the "
+    "implied research question or comparison and any omitted verb. Write a concise, idiomatic "
+    "Chinese heading conveying that argument. Interpret figurative and elliptical wording "
+    "in the scientific sense supported by the passage. Do not invent events, deadlines, "
+    "actions or conclusions. Keep genuine ambiguity when the passage does not resolve it."
 )
 _CONTEXT = (
     " Context keyed by a heading's row ID "

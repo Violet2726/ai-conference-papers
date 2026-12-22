@@ -114,9 +114,19 @@ def submit(client, specimen, directory):
     task.raise_for_status()
     route = task.headers["location"]
     stages = []
+    last_percent = 0.0
+    monotone = True
+    phases = ["queued", "preflight", "render", "verify", "done"]
     while time.monotonic() - begin < 315:
         state = client.get(route).json()
         stage = state["progress"]["stage"]
+        percent = state["progress"]["percent"]
+        if stage in phases:
+            if stages and phases.index(stage) < phases.index(stages[-1][0]):
+                monotone = False
+            if not last_percent <= percent <= 100:
+                monotone = False
+            last_percent = percent
         if not stages or stages[-1][0] != stage:
             stages.append([stage, round(time.monotonic() - begin, 3)])
         if state["status"] in ("succeeded", "cancelled", "failed"):
@@ -145,6 +155,7 @@ def submit(client, specimen, directory):
         task_s=round(finished - begin, 3),
         total_s=round(time.monotonic() - start, 3),
         observed_stages=stages,
+        progress_monotone=monotone and last_percent == 100,
         status=state["status"],
         error=state["error"],
         quality=state["quality"],
@@ -211,7 +222,7 @@ def run(args):
                     (directory / "unknown.json").write_text(
                         json.dumps(model.unmatched_sources, indent=2, ensure_ascii=False)
                     )
-                report["passed"] = assess(report, sample, directory)
+                report["passed"] = assess(report, sample, directory) and report["progress_monotone"]
                 failures += int(not report["passed"])
                 with (args.output / "measurements.jsonl").open("a") as stream:
                     stream.write(json.dumps(report, sort_keys=True) + "\n")

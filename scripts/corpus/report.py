@@ -37,6 +37,7 @@ def summarize(root: Path) -> dict:
         raise ValueError("Duplicate source material")
     splits = Counter()
     counts = Counter()
+    stages = {}
     checks = Counter()
     failed = []
     levels = Counter()
@@ -80,6 +81,11 @@ def summarize(root: Path) -> dict:
         counts["observed_fixed_requests"] += row["calls_observed"]
         counts["cleanup"] += row["cleanup"]
         counts["same_task_on_replay"] += row["replay_same_task"]
+        counts["monotone_progress"] += row["progress_monotone"]
+        if not row["progress_monotone"]:
+            failed.append(dict(number=n, issue="progress"))
+        for phase, elapsed in row["observed_stages"]:
+            stages.setdefault(phase, []).append(elapsed)
         splits[prefix] += 1
         levels[row["quality"]["level"]] += 1
         reasons.update(item["code"] for item in row["quality"]["reasons"])
@@ -92,6 +98,10 @@ def summarize(root: Path) -> dict:
         basic_checks_passed=splits,
         counts=counts,
         additional_checks=checks,
+        observed_stage_start_seconds={
+            phase: dict(observed=len(values), **_durations(values))
+            for phase, values in stages.items()
+        },
         levels=levels,
         reasons=reasons,
         seconds={
