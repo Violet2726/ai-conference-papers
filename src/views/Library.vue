@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, ref, watch, onBeforeUnmount } from 'vue'
 import {
   Bookmark,
   ChevronRight,
@@ -11,7 +11,10 @@ import {
   SearchCheck,
   X,
 } from '@lucide/vue'
-import type { Hit } from '../data/types.ts'
+import { catalog } from '../data/client.ts'
+import { notebook } from '../library/notebook.ts'
+import { pending } from '../library/notes.ts'
+import type { Hit, Paper } from '../data/types.ts'
 import {
   info,
   go,
@@ -22,14 +25,18 @@ import {
   split,
   sheet,
   libraryOrder,
+  libraryTerm,
+  libraryUnread,
+  librarySection,
 } from '../workspace.ts'
 import { saved, annotated, recent, items } from '../library/library.ts'
-import { t, papers, recordVisits, fmtDate, count } from '../ui/preferences.ts'
+import { t, papers, recordVisits, fmtDate, count, download, notify } from '../ui/preferences.ts'
 import PaperRow from './PaperRow.vue'
 import SavedSearches from './SavedSearches.vue'
 type Group = 'saved' | 'notes' | 'recent' | 'queries'
-const group = ref<Group>('saved')
-const term = ref(''),
+const reviewMode = route.value.view === 'review'
+const group = reviewMode ? ref<Group>('saved') : librarySection
+const term = reviewMode ? ref('') : libraryTerm,
   limit = ref(30)
 const reviewing = computed(() => route.value.view === 'review' && reviewState.value)
 const groups = computed(
@@ -51,43 +58,109 @@ const groups = computed(
     ] as const,
 )
 const active = computed(() => groups.value.find((g) => g.key === group.value) ?? groups.value[0]!)
+const queue = computed(() => !reviewing.value && group.value === 'saved')
+const unread = computed(() => queue.value && libraryUnread.value)
 const records = computed(() => {
   const q = term.value.trim().toLowerCase()
   const list = reviewing.value ? reviewing.value.cards : active.value.entries.map((x) => x.card)
   return list.filter(
     (c) =>
-      !q ||
-      [c.title, ...c.authors, c.venue, c.year, items.get(c.id)?.note]
-        .join(' ')
-        .toLowerCase()
-        .includes(q),
+      (!unread.value || !items.get(c.id)?.read) &&
+      (!q ||
+        [c.title, ...c.authors, c.venue, c.year, items.get(c.id)?.note]
+          .join(' ')
+          .toLowerCase()
+          .includes(q)),
   )
 })
+const exporting = ref(false)
+const controller = new AbortController()
+onBeforeUnmount(() => controller.abort())
+async function downloadNotes() {
+  if (exporting.value || pending.value || reviewing.value || group.value !== 'notes') return
+  // Capture the exact visible selection before looking up source links.
+  const matches = records.value.flatMap((c) => {
+    const row = items.get(c.id)
+    return row?.note ? [row] : []
+  })
+  if (!matches.length) return
+  const ids = matches.filter((row) => row.snapshot === info.value!.snapshot).map((row) => row.card.id)
+  const sources = new Map<string, Paper>()
+  const { signal } = controller
+  exporting.value = true
+  try {
+    for (let i = 0; i < ids.length; i += 32) {
+      try {
+        const block = await catalog.call('papers', { ids: ids.slice(i, i + 32) }, { signal })
+        for (const p of block) sources.set(p.id, p)
+      } catch {
+        // The saved card, identifier and snapshot remain useful without a connection.
+        if (signal.aborted) return
+        break
+      }
+    }
+    if (signal.aborted) return
+    const rows = matches.map(({ card, note, snapshot }) => ({
+      card,
+      note,
+      snapshot,
+      source: sources.get(card.id),
+    }))
+    download(notebook(rows, t('我的论文笔记', 'My paper notes')), `paper-notes-${rows.length}.md`)
+    if (sources.size < rows.length)
+      notify(
+        t(
+          '部分论文暂缺原文链接，已保留题名、作者与论文 ID。',
+          'Some links were unavailable. Titles, authors and IDs are included.',
+        ),
+      )
+  } finally {
+    exporting.value = false
+  }
+}
+const keepOrder = computed(
+  () =>
+    readerId.value &&
+    !reviewing.value &&
+    (group.value === 'recent' || group.value === 'notes' || unread.value),
+)
+const shown = computed(() => (keepOrder.value ? libraryOrder.value : records.value))
 const heads = computed<Hit[]>(() =>
-  (readerId.value && group.value === 'recent' && !reviewing.value ? libraryOrder.value : records.value)
-    .slice(0, limit.value)
-    .map((c) => ({ card: c, hasAbstract: false, titleHits: [] })),
+  shown.value.slice(0, limit.value).map((c) => ({ card: c, hasAbstract: false, titleHits: [] })),
 )
 const old = (id: string) => !reviewing.value && items.get(id)?.snapshot !== info.value?.snapshot
 watch(
-  [records, readerId],
-  ([list, id]) => {
-    // Recently visited papers move when they are opened. Freeze the reading
-    // order until the reader closes, so "next" cannot bounce between two items.
-    if (!id || !libraryOrder.value.length || group.value !== 'recent')
+  [records, readerId, group, term, unread],
+  ([list, id, section, text, filter], previous) => {
+    const reset = section !== previous[2] || text !== previous[3] || filter !== previous[4]
+    if (reset) limit.value = 30
+    // Reading and note edits can reorder items. Freeze only until the user
+    // changes the list or filter, or returns from the reader.
+    if (reset || !keepOrder.value || !libraryOrder.value.length)
       libraryOrder.value = list.filter((c) => !old(c.id))
-    const i = id ? list.findIndex((x) => x.id === id) : -1
+    const i = id ? shown.value.findIndex((x) => x.id === id) : -1
     if (i >= limit.value) limit.value = i + 30
   },
   { immediate: true },
 )
-watch([group, term], () => {
-  limit.value = 30
-})
+function resetList() {
+  if (term.value) term.value = ''
+  else if (unread.value) libraryUnread.value = false
+  else go('home')
+}
 function change(g: Group) {
+  if (g === group.value) return
   group.value = g
   term.value = ''
+  history.replaceState({ ...history.state, section: g }, '')
 }
+watch(
+  recordVisits,
+  (value) => {
+    if (value === 'disabled' && group.value === 'recent') change('saved')
+  },
+  { immediate: true },
+)
 const imported = computed(() => (reviewing.value ? reviewing.value.document : null))
 const report = computed(() => (reviewing.value ? reviewing.value.report : null))
 const issues = computed(() =>
@@ -160,7 +233,7 @@ const issues = computed(() =>
       </div>
       <SavedSearches v-if="!reviewing && active.key === 'queries'" pinned />
       <template v-else>
-        <div v-if="term || records.length" class="within-list">
+        <div v-if="term || records.length || unread" class="within-list">
           <label>
             <Search />
             <input
@@ -173,7 +246,35 @@ const issues = computed(() =>
               <X />
             </button>
           </label>
-          <small v-if="term || reviewing">{{ papers(records.length) }}</small>
+          <button
+            v-if="!reviewing && group === 'notes' && records.length"
+            class="text download-notes"
+            :disabled="pending || exporting"
+            :title="
+              t(
+                '保存当前筛选出的私人笔记与论文出处（Markdown）',
+                'Save the filtered private notes with sources as Markdown',
+              )
+            "
+            @click="downloadNotes"
+          >
+            <Download />
+            {{
+              exporting
+                ? t('整理中…', 'Preparing…')
+                : t('下载笔记', 'Download notes') + ' · ' + count(records.length)
+            }}
+          </button>
+          <button
+            v-else-if="queue && (libraryUnread || saved.some((x) => x.read))"
+            class="text queue-control"
+            :aria-pressed="libraryUnread"
+            :class="{ on: libraryUnread }"
+            @click="libraryUnread = !libraryUnread"
+          >
+            {{ t('只看未读', 'Unread only') }}
+          </button>
+          <small v-else-if="term || reviewing">{{ papers(records.length) }}</small>
         </div>
         <div v-if="!heads.length" class="blank">
           <component :is="reviewing ? FileCheck2 : active.icon" />
@@ -181,16 +282,18 @@ const issues = computed(() =>
             {{
               term
                 ? t('没有匹配的记录', 'No matches')
-                : reviewing
-                  ? t('没有符合条件的论文', 'No matching papers')
-                  : group === 'notes'
-                    ? t('还没有笔记', 'No notes yet')
-                    : group === 'recent'
-                      ? t('还没有阅读记录', 'No history yet')
-                      : t('还没有收藏论文', 'No saved papers yet')
+                : unread
+                  ? t('没有未读的收藏', 'No unread bookmarks')
+                  : reviewing
+                    ? t('没有符合条件的论文', 'No matching papers')
+                    : group === 'notes'
+                      ? t('还没有笔记', 'No notes yet')
+                      : group === 'recent'
+                        ? t('还没有阅读记录', 'No history yet')
+                        : t('还没有收藏论文', 'No saved papers yet')
             }}
           </h2>
-          <p v-if="!term && !reviewing">
+          <p v-if="!term && !reviewing && !unread">
             {{
               group === 'notes'
                 ? t(
@@ -205,8 +308,14 @@ const issues = computed(() =>
                     )
             }}
           </p>
-          <button class="button" @click="term ? (term = '') : go('home')">
-            {{ term ? t('清除查询', 'Clear search') : t('查找论文', 'Find papers') }}
+          <button class="button" @click="resetList">
+            {{
+              term
+                ? t('清除查询', 'Clear search')
+                : unread
+                  ? t('查看全部收藏', 'Show all saved')
+                  : t('查找论文', 'Find papers')
+            }}
           </button>
         </div>
         <div v-else class="papers">
@@ -216,10 +325,11 @@ const issues = computed(() =>
             :hit="h"
             :unavailable="old(h.card.id)"
             :annotation="group === 'notes' ? items.get(h.card.id)?.note || '' : ''"
+            :note-term="term"
           />
         </div>
-        <button v-if="limit < records.length" class="button show-more" @click="limit += 30">
-          {{ t('显示更多', 'Show more') }} · {{ count(records.length - limit) }}
+        <button v-if="limit < shown.length" class="button show-more" @click="limit += 30">
+          {{ t('显示更多', 'Show more') }} · {{ count(shown.length - limit) }}
         </button>
       </template>
       <footer class="subtle-foot" v-if="!split && reviewing && imported">

@@ -218,10 +218,10 @@ export class Engine {
   // Each 32-paper detail block already contains the compact records. Fetch
   // only one representation per block. Subsequent visible rows reuse the
   // verified detail block for links, snippets and match offsets.
-  private async listCards(indices: number[], visible: number, signal?: AbortSignal): Promise<Card[]> {
-    if (!visible || !indices.length) return this.store.rows('cards', indices, signal)
+  private async listCards(indices: number[], priority: number[], signal?: AbortSignal): Promise<Card[]> {
+    if (!priority.length) return this.store.rows('cards', indices, signal)
     const block = (n: number) => Math.floor(n / this.store.manifest.page_size)
-    const primary = new Set(indices.slice(0, visible).map(block))
+    const primary = new Set(priority.map(block))
     const front = indices.filter((n) => primary.has(block(n)))
     const rest = indices.filter((n) => !primary.has(block(n)))
     const [rows, compact] = await Promise.all([
@@ -266,7 +266,10 @@ export class Engine {
         ? Math.floor(position / limit) * limit
         : Math.min(offset, Math.max(0, Math.floor((order.length - 1) / limit) * limit))
     const indices = order.slice(start, start + limit)
-    const data = await this.listCards(indices, input.firstVisible ?? 0, signal)
+    // On a direct link the item to read can be anywhere on the page. Its
+    // verified detail also supplies its card, including for a single-ID query.
+    const priority = position >= 0 ? [order[position]!] : indices.slice(0, input.firstVisible ?? 0)
+    const data = await this.listCards(indices, priority, signal)
     const cols = await this.columns(signal)
     const hits = data.map((card, i) => {
       const n = indices[i]!

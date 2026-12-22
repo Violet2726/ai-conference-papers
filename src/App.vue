@@ -177,7 +177,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', keyboard))
           :browse="route.view === 'venues'"
         />
         <Results v-else-if="inSearch" v-show="!reading || split" />
-        <Library v-else v-show="!reading || split" :key="route.view" />
+        <Library v-else-if="route.view !== 'compare'" v-show="!reading || split" :key="route.view" />
         <Reader v-if="reading" />
       </template>
     </main>
@@ -207,7 +207,10 @@ onBeforeUnmount(() => window.removeEventListener('keydown', keyboard))
     <Translator v-else-if="sheet === 'translate'" />
     <Settings v-else-if="sheet === 'settings'" />
     <Compare v-else-if="sheet === 'compare'" />
-    <Exchange v-else-if="['review', 'export', 'cite', 'share'].includes(sheet)" :key="sheet" />
+    <Exchange
+      v-else-if="['review', 'export', 'export-compare', 'cite', 'share'].includes(sheet)"
+      :key="sheet"
+    />
     <Information v-else-if="sheet" :key="sheet" />
   </template>
   <div class="toast" role="status">{{ announcement }}</div>

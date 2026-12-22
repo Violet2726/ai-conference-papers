@@ -150,8 +150,8 @@ function changeAddress() {
         <p>
           {{
             t(
-              '翻译由你选择的独立服务处理。检索、阅读和引用都可以离线使用。',
-              'Translation uses a service you choose. Search, reading and citations work without it.',
+              '翻译需要独立服务。使用本机服务时，请先启动它，再从启动窗口复制服务地址。',
+              'Translation uses a separate service. For a local service, start it and copy its address from the launcher.',
             )
           }}
         </p>
@@ -191,8 +191,8 @@ function changeAddress() {
           <p class="hint">
             {{
               t(
-                '仅连接可信服务。令牌只发往上方地址，刷新或断开后清除。',
-                'Only connect to a trusted service. Your token goes to this address only and is forgotten on reload or disconnect.',
+                '请填服务签发的客户端令牌。模型密钥另行填写。令牌只发往上方地址，刷新或断开后清除。',
+                'Enter the client token issued by the service. Model keys have a separate field. The token goes only to this address and is cleared on reload or disconnect.',
               )
             }}
           </p>

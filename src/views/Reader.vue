@@ -5,6 +5,7 @@ import {
   ChevronLeft,
   ChevronRight,
   ArrowLeft,
+  ArrowUp,
   ArrowUpRight,
   X,
   Maximize2,
@@ -39,9 +40,9 @@ import {
   paperPosition,
   shownTotal,
   info,
-  search,
-  apply,
+  findAuthor,
   inSearch,
+  inComparison,
 } from '../workspace.ts'
 import { toggleSave, items, toggleCompare, comparing, markRead } from '../library/library.ts'
 import { t, issue, readerSize, wide, copy, notify } from '../ui/preferences.ts'
@@ -85,11 +86,37 @@ watch(
   { immediate: true },
 )
 const entry = computed(() => (p.value ? items.get(p.value.id) : undefined))
+const returnLabel = computed(() =>
+  inComparison.value ? t('返回比较', 'Back to comparison') : t('返回列表', 'Back to results'),
+)
 const compare = computed(() => p.value && comparing.value.includes(p.value.id))
 const notes = ref<InstanceType<typeof NotePad>>()
 const pane = ref<HTMLElement>(),
   abstract = ref<HTMLElement>()
 rememberPosition(pane, () => p.value?.id)
+const heading = ref<HTMLElement>()
+const pastTitle = ref(false)
+watch(
+  heading,
+  (title, _, cleanup) => {
+    pastTitle.value = false
+    if (!title || !pane.value) return
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (entry?.rootBounds && title === heading.value)
+          pastTitle.value = entry.boundingClientRect.bottom <= entry.rootBounds.top
+      },
+      { root: pane.value },
+    )
+    observer.observe(title)
+    cleanup(() => observer.disconnect())
+  },
+  { flush: 'post' },
+)
+function toTitle() {
+  if (pane.value) pane.value.scrollTop = 0
+  heading.value?.focus({ preventScroll: true })
+}
 const matched = computed(
   () => current.value?.matches.filter((m): m is Match => m.field === 'abstract') || [],
 )
@@ -134,10 +161,6 @@ function nextMatch() {
     mark.scrollIntoView({ block: 'center' })
   }
 }
-function clickAuthor(name: string) {
-  if (inSearch.value) apply({ author: name })
-  else search({ author: name })
-}
 async function toggleFocus() {
   focused.value = !focused.value
   await nextTick()
@@ -180,15 +203,12 @@ onBeforeUnmount(() => document.removeEventListener('selectionchange', getSelecti
   <section class="reader" :aria-label="t('论文阅读', 'Paper')" :aria-busy="opening">
     <header class="reader-top">
       <div class="stepper">
-        <button
-          class="text return"
-          :title="t('返回列表', 'Back to results')"
-          :aria-label="t('返回列表', 'Back to results')"
-          @click="closeReader"
-        >
+        <button class="text return" :title="returnLabel" :aria-label="returnLabel" @click="closeReader">
           <X v-if="split" />
           <ArrowLeft v-else />
-          <span v-if="!split">{{ t('返回', 'Back') }}</span>
+          <span v-if="!split" :class="{ 'comparison-return': inComparison }">
+            {{ inComparison && wide ? returnLabel : t('返回', 'Back') }}
+          </span>
         </button>
         <span class="vline"></span>
         <template v-if="paperPosition >= 0">
@@ -211,8 +231,22 @@ onBeforeUnmount(() => document.removeEventListener('selectionchange', getSelecti
             <ChevronRight />
           </button>
         </template>
-        <span v-else-if="inSearch" class="outside">{{ t('不在当前结果中', 'Outside results') }}</span>
+        <span v-else-if="p && (inSearch || split)" class="outside">
+          {{
+            inSearch ? t('不在当前结果中', 'Outside results') : t('不在当前清单中', 'Outside this list')
+          }}
+        </span>
       </div>
+      <button
+        v-if="p && pastTitle"
+        class="reader-jump"
+        :title="p.title"
+        :aria-label="t('返回题名 ', 'Back to title ') + p.title"
+        @click="toTitle"
+      >
+        <span lang="en">{{ p.title }}</span>
+        <ArrowUp />
+      </button>
       <div v-if="p" class="reader-tools">
         <button
           class="icon paper-options"
@@ -223,7 +257,7 @@ onBeforeUnmount(() => document.removeEventListener('selectionchange', getSelecti
           <Ellipsis />
         </button>
         <button
-          v-if="wide"
+          v-if="wide && !inComparison"
           class="icon"
           :title="focused ? t('退出专注', 'Exit focus') : t('专注阅读', 'Focus mode')"
           :aria-label="t('专注阅读', 'Focus mode')"
@@ -271,15 +305,17 @@ onBeforeUnmount(() => document.removeEventListener('selectionchange', getSelecti
           <span v-if="p.track && p.track !== 'Main'">{{ p.track }}</span>
           <span v-if="p.presentation && p.presentation !== p.track">{{ p.presentation }}</span>
         </div>
-        <h1 id="reader-title" lang="en" tabindex="-1"><PaperText :text="p.title" math /></h1>
+        <h1 id="reader-title" ref="heading" lang="en" tabindex="-1">
+          <PaperText :text="p.title" math />
+        </h1>
         <p class="for-print" lang="en">{{ p.authors.join(', ') }}</p>
         <p class="author-list">
           <template v-for="(author, i) in p.authors.slice(0, showAllAuthors ? undefined : 12)" :key="i">
             <template v-if="i">{{ ', ' }}</template>
             <button
-              :title="t('检索作者 ', 'Search author ') + author"
+              :title="t('在全库查找署名 ', 'Find this name across the catalog ') + author"
               lang="en"
-              @click="clickAuthor(author)"
+              @click="findAuthor(author)"
             >
               {{ author }}
             </button>
@@ -483,7 +519,7 @@ onBeforeUnmount(() => document.removeEventListener('selectionchange', getSelecti
             <ChevronRight />
           </button>
           <button v-else class="button" @click="closeReader">
-            {{ t('返回列表', 'Back to results') }}
+            {{ returnLabel }}
           </button>
         </footer>
       </article>

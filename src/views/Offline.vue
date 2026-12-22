@@ -49,7 +49,7 @@ function removeCopy() {
       </p>
       <template v-if="state === 'downloading' || state === 'checking'">
         <progress
-          :value="progress"
+          :value="total ? progress : undefined"
           max="100"
           :aria-label="t('下载进度', 'Download progress')"
         ></progress>
@@ -58,7 +58,9 @@ function removeCopy() {
             {{
               state === 'checking'
                 ? t('正在核验离线检索…', 'Checking offline search…')
-                : mb(current) + ' / ' + mb(total) + ' · ' + progress + '%'
+                : total
+                  ? mb(current) + ' / ' + mb(total) + ' · ' + progress + '%'
+                  : t('正在读取离线文件清单…', 'Loading the list of offline files…')
             }}
           </small>
           <button v-if="state === 'downloading'" class="link grow" @click="stop">

@@ -23,9 +23,14 @@ import {
   inSearch,
 } from '../workspace.ts'
 import { comparing } from '../library/library.ts'
-import { count, papers, copy, download, jsonFile, t, issue } from '../ui/preferences.ts'
+import { count, papers, copy, download, jsonFile, t, issue, citationFormat } from '../ui/preferences.ts'
 import Modal from '../ui/Modal.vue'
 
+const fromCompare = sheet.value === 'export-compare'
+const isExport = fromCompare || sheet.value === 'export'
+function dismiss() {
+  sheet.value = fromCompare && comparing.value.length ? 'compare' : ''
+}
 const p = selected.value
 const pin = info.value!.snapshot
 const q = route.value.q
@@ -34,7 +39,7 @@ const subject = computed(() =>
     ? t('引用论文', 'Cite paper')
     : sheet.value === 'review'
       ? t('打开复核文件', 'Open review')
-      : sheet.value === 'export'
+      : isExport
         ? t('导出文献', 'Export papers')
         : t('分享检索', 'Share search'),
 )
@@ -44,15 +49,31 @@ const done = ref(false),
 const controller = new AbortController()
 onBeforeUnmount(() => controller.abort())
 const format = ref<Format>('bibtex')
-const labels: Record<Format, string> = {
+const labels: Record<Format | 'plain', string> = {
+  plain: t('纯文本简引', 'Plain text'),
   bibtex: 'BibTeX',
   ris: 'RIS',
   'csl-json': 'CSL JSON',
   csv: 'CSV',
   jsonl: 'JSONL',
 }
-const extension = computed(() => formats[format.value])
-const reference = computed(() => (p ? citations([p], format.value) : ''))
+const extension = computed(() =>
+  citationFormat.value === 'plain' ? 'txt' : formats[citationFormat.value],
+)
+const reference = computed(() => {
+  if (!p) return ''
+  if (citationFormat.value !== 'plain') return citations([p], citationFormat.value)
+  const venue = [
+    p.venue + ' ' + p.year,
+    p.track !== 'Main' && p.track,
+    p.status !== 'published' && p.status,
+  ]
+    .filter(Boolean)
+    .join(' · ')
+  return [p.title, p.authors.join(', '), venue, p.doi ? 'https://doi.org/' + p.doi : p.url]
+    .filter(Boolean)
+    .join('\n')
+})
 const text = ref<HTMLTextAreaElement>()
 function saveCitation() {
   if (p)
@@ -69,7 +90,9 @@ async function clipboard(value: string) {
     error.value = t('请选择文本手动复制。', 'Select and copy the text manually.')
   }
 }
-const range = ref<'page' | 'all' | 'library' | 'compare'>(!inSearch.value ? 'library' : 'page')
+const range = ref<'page' | 'all' | 'library' | 'compare'>(
+  fromCompare ? 'compare' : !inSearch.value ? 'library' : 'page',
+)
 const ids = computed(() =>
   range.value === 'library'
     ? libraryOrder.value.map((c) => c.id)
@@ -191,14 +214,14 @@ function resetFeedback() {
 }
 </script>
 <template>
-  <Modal :title="subject" @close="sheet = ''">
+  <Modal :title="subject" @close="dismiss">
     <div class="form-flow">
       <template v-if="sheet === 'cite' && p">
         <h3 lang="en">{{ p.title }}</h3>
         <label class="stack">
           {{ t('引用格式', 'Citation format') }}
-          <select v-model="format" @change="resetFeedback">
-            <option v-for="k in ['bibtex', 'ris', 'csl-json'] as const" :key="k" :value="k">
+          <select v-model="citationFormat" @change="resetFeedback">
+            <option v-for="k in ['bibtex', 'ris', 'csl-json', 'plain'] as const" :key="k" :value="k">
               {{ labels[k] }}
             </option>
           </select>
@@ -206,16 +229,25 @@ function resetFeedback() {
         <textarea
           class="code"
           ref="text"
-          rows="9"
-          :aria-label="labels[format]"
+          :rows="citationFormat === 'plain' ? 7 : 9"
+          :class="{ 'plain-citation': citationFormat === 'plain' }"
+          :aria-label="labels[citationFormat]"
           readonly
           :value="reference"
           spellcheck="false"
         ></textarea>
-        <a class="text align-left" :href="p.url" target="_blank" rel="noopener noreferrer">
-          {{ t('核对出版信息', 'Verify source') }}
-          <ArrowUpRight />
-        </a>
+        <p class="hint">
+          {{
+            t(
+              '题录来自当前目录。投稿前请核对出版信息与页码。',
+              'Check publication details and page numbers at the source before submitting.',
+            )
+          }}
+          <a :href="p.url" target="_blank" rel="noopener noreferrer">
+            {{ t('查看原文', 'View source') }}
+            <ArrowUpRight />
+          </a>
+        </p>
       </template>
       <template v-else-if="sheet === 'share'">
         <p class="muted">
@@ -276,13 +308,15 @@ function resetFeedback() {
           </div>
         </section>
       </template>
-      <template v-else-if="sheet === 'export'">
+      <template v-else-if="isExport">
         <label class="stack">
           {{ t('导出范围', 'What to export') }}
           <select v-model="range" :disabled="working">
             <option v-if="inSearch" value="page">{{ t('当前页', 'Current page') }}</option>
             <option v-if="inSearch" value="all">{{ t('全部公开结果', 'All public results') }}</option>
-            <option v-if="!inSearch" value="library">{{ t('当前清单', 'Current list') }}</option>
+            <option v-if="route.view === 'library' || route.view === 'review'" value="library">
+              {{ t('当前清单', 'Current list') }}
+            </option>
             <option v-if="comparing.length" value="compare">{{ t('已选比较', 'Comparison') }}</option>
           </select>
         </label>
@@ -303,7 +337,7 @@ function resetFeedback() {
         <p class="hint">
           {{
             t(
-              '只导出当前版本的公开论文资料，保留原始作者顺序。笔记与译文只出现在私人备份中。',
+              '仅导出当前目录的公开论文资料，保留原始作者顺序。文件不含私人笔记或译文。',
               'Public catalog data only, in the original author order. Notes and translations stay private.',
             )
           }}
@@ -404,15 +438,10 @@ function resetFeedback() {
               : t('复制链接', 'Copy link')
         }}
       </button>
-      <button v-if="sheet === 'export' || sheet === 'review'" class="text" @click="sheet = ''">
+      <button v-if="isExport || sheet === 'review'" class="text" @click="dismiss">
         {{ t('取消', 'Cancel') }}
       </button>
-      <button
-        v-if="sheet === 'export'"
-        class="button primary"
-        :disabled="!total || working"
-        @click="exportData"
-      >
+      <button v-if="isExport" class="button primary" :disabled="!total || working" @click="exportData">
         <Download />
         {{ working ? t('正在导出…', 'Exporting…') : t('导出 ', 'Export ') + papers(total) }}
       </button>

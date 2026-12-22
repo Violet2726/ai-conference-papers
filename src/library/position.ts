@@ -9,7 +9,7 @@ import { readerId, split, info, preview } from '../workspace.ts'
 // font and window. The source snapshot must still match, and previews leave no trail.
 export function rememberPosition(pane: Ref<HTMLElement | undefined>, paper: () => string | undefined) {
   let generation = 0
-  let editing = false
+  let restoring = false
   let waiting: ReturnType<typeof setTimeout> | undefined
   let last: { id: string; position: Position } | undefined
   const history = recordVisits
@@ -54,7 +54,11 @@ export function rememberPosition(pane: Ref<HTMLElement | undefined>, paper: () =
   }
   function moved() {
     const id = paper()
-    if (editing || !id || preview.value || readerId.value !== id || history.value !== 'enabled') return
+    if (!id || preview.value || readerId.value !== id || history.value !== 'enabled') return
+    // Ignore the reset to the top on article change. A reader who has
+    // already scrolled takes precedence over a pending IndexedDB lookup.
+    if (restoring && !pane.value?.scrollTop) return
+    restoring = false
     const position = capture()
     if (!position) return
     last = { id, position }
@@ -66,19 +70,19 @@ export function rememberPosition(pane: Ref<HTMLElement | undefined>, paper: () =
     async ([id, isPreview]) => {
       const ticket = ++generation
       flush()
-      editing = true
+      restoring = true
       await nextTick()
       if (ticket !== generation || !pane.value) return
       pane.value.scrollTop = 0
       if (!isPreview && id && history.value === 'enabled') {
         try {
           const prior = (await get<Entry>('papers', id))?.position
-          if (ticket === generation && prior && pane.value?.scrollTop === 0) apply(prior)
+          if (ticket === generation && restoring && prior && pane.value?.scrollTop === 0) apply(prior)
         } catch {
           /* Restoration is optional. */
         }
       }
-      if (ticket === generation) editing = false
+      if (ticket === generation) restoring = false
     },
     { immediate: true },
   )
@@ -86,7 +90,7 @@ export function rememberPosition(pane: Ref<HTMLElement | undefined>, paper: () =
     const pos = capture()
     const ticket = generation
     await nextTick()
-    if (ticket === generation && pos && !editing) apply(pos)
+    if (ticket === generation && pos && !restoring) apply(pos)
   })
   onMounted(() => {
     pane.value?.addEventListener('scroll', moved, { passive: true })

@@ -14,12 +14,14 @@ python -B AI-Conference-Papers-frontend.zip --open
 
 The default address is `http://127.0.0.1:8765/`. Use Ctrl+C to stop. Open the app over loopback HTTP or HTTPS so Web Workers and browser storage are available.
 
-- Paste a DOI, a source link or an ID such as `acl-2025-long.1106`. Search for `retrieval augmented generation` across fields or use `title:"retrieval augmented generation"` for a phrase in the title. The search tips panel contains runnable examples.
+- Paste a title, DOI, source link or paper ID such as `acl-2024-long.585`. Use the magnifying glass to select Title for a phrase, including titles with quotation marks, asterisks or `OR`. Search for `retrieval augmented generation` across fields or use `title:"retrieval augmented generation"` for a phrase in the title. Select an author name for matches across the catalog. Use the author filter to narrow the current results. A name match alone does not establish identity.
 - Select a year and a conference. The coverage view reports records and abstracts by edition. The [pinned snapshot](data-version.json) contains 97,155 records from 42 editions of 11 conferences in 2023–2026. Search covers titles, authors, topics and 20,328 available abstracts. Follow the source for the full paper.
-- Focus search with Ctrl/⌘ K. With a title focused, press the arrow keys or J/K to move, Space to preview on a wide screen, Enter to read, X to compare and Escape to return. Letter shortcuts are optional. Select an abstract passage to add it to a note.
-- Compare up to five papers. Export BibTeX, RIS, CSL JSON, CSV or JSONL. Share a search or open a public `review` file to identify repeated, missing or out-of-scope items. A snapshot change requires an explicit rerun. Opening a review never adds items to your library automatically.
+- Focus search with Ctrl/⌘ K. With a title focused, press the arrow keys or J/K to move, Space to preview on a wide screen, Enter to read, X to compare and Escape to return. Letter shortcuts are optional. Select an abstract passage to add it to a note. Mark a paper as read when you finish it. Filter bookmarks to see the unread ones.
+- Compare up to five papers across searches. Open a title to read in selection order and return to the comparison. Copy a plain text reference for a single paper or export BibTeX, RIS, CSL JSON, CSV or JSONL. Share a search or open a public `review` file to identify repeated, missing or out-of-scope items. A snapshot change requires an explicit rerun. Opening a review never adds items to your library automatically.
 
 ## Personal data and optional services
+
+Use the Notes section of the reading list to search notes, titles or authors. Open a matching passage to edit it or download the filtered notes as Markdown with source details. Public exports and reviews omit personal notes. Clearing history removes visits and reading positions while keeping deliberate read marks.
 
 Notes, reading positions, saved papers, searches and cached translations belong to the current browser profile and origin. Before changing browsers or clearing data, export an unencrypted private backup. Include translations only if you want them in the file. Large backups split into independently restorable parts. Restore adds missing records and preserves existing ones. Download unsaved drafts separately. A temporary session ends when you close the tab.
 

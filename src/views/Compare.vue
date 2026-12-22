@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, shallowRef, watch } from 'vue'
+import { computed, nextTick, ref, shallowRef, watch } from 'vue'
 import {
   ArrowUpRight,
   ChevronLeft,
@@ -13,19 +13,44 @@ import Modal from '../ui/Modal.vue'
 import PaperText from '../ui/PaperText.vue'
 import { catalog } from '../data/client.ts'
 import type { Paper } from '../data/types.ts'
-import { comparing, setCompare, toggleCompare } from '../library/library.ts'
-import { sheet, search } from '../workspace.ts'
-import { t, issue, download, small } from '../ui/preferences.ts'
-import { citations } from '../data/formats.ts'
-const aspect = ref('overview')
+import { comparing, items, setCompare, toggleCompare } from '../library/library.ts'
+import { searchPath } from '../data/exchange.ts'
+import { emptyQuery } from '../data/query.ts'
+import { go, sheet, inComparison, info } from '../workspace.ts'
+import { t, issue, small } from '../ui/preferences.ts'
+// Use the parent history entry as a single-use return point. No private note
+// or list of selected papers becomes part of the paper URL.
+type ReturnPoint = { id: string; x: number; y: number; aspect: string; mobile: boolean }
+let resume: ReturnPoint | undefined = history.state?.comparePosition
+if (resume) history.replaceState({ ...history.state, comparePosition: undefined }, '')
+const layout = ref<HTMLElement>()
+function scroller() {
+  return small.value ? layout.value?.closest<HTMLElement>('.dialog-inner') : layout.value
+}
+async function restoreColumn() {
+  if (!resume) return
+  const pos = resume
+  resume = undefined
+  await nextTick()
+  const pane = scroller()
+  const col = papers.value.findIndex((p) => p.id === pos.id)
+  const target = layout.value?.querySelectorAll<HTMLElement>('.compare-title')[col]
+  if (!pane || !target) return
+  if (pos.mobile === small.value) pane.scrollTo(pos.x, pos.y)
+  target.focus({ preventScroll: true })
+  target.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+}
+const showNotes = ref(false)
+const hasNotes = computed(() => comparing.value.some((id) => items.get(id)?.note))
+const aspect = ref(resume?.aspect || 'overview')
 const papers = shallowRef<Paper[]>([])
 const pending = ref(false),
   error = ref(''),
   ask = ref(false)
 const fields = computed(() =>
   [
-    { name: t('会议', 'Conference'), value: (p: Paper) => p.venue + ' ' + p.year },
-    { name: t('论文类别', 'Track'), value: (p: Paper) => p.track },
+    { name: t('会议', 'Conference'), value: (p: Paper) => p.venue + ' ' + p.year, heading: true },
+    { name: t('论文类别', 'Track'), value: (p: Paper) => p.track, heading: true },
     { name: t('报告形式', 'Presentation'), value: (p: Paper) => p.presentation },
     { name: t('研究方向', 'Topic'), value: (p: Paper) => p.topic },
     { name: t('作者', 'Authors'), value: (p: Paper) => p.authors.join(', ') },
@@ -35,9 +60,11 @@ const fields = computed(() =>
       : []),
   ].filter((f) => papers.value.some((p) => f.value(p))),
 )
+const bodyFields = computed(() => fields.value.filter((f) => !f.heading))
 const selection = computed(() => fields.value.find((f) => f.name === aspect.value))
 watch(fields, () => {
-  if (!selection.value && aspect.value !== 'abstract') aspect.value = 'overview'
+  if (!selection.value && aspect.value !== 'abstract' && aspect.value !== 'notes')
+    aspect.value = 'overview'
 })
 watch(
   comparing,
@@ -57,7 +84,10 @@ watch(
     } catch (e) {
       if (!job.signal.aborted) error.value = issue(e)
     } finally {
-      if (!job.signal.aborted) pending.value = false
+      if (!job.signal.aborted) {
+        pending.value = false
+        if (!error.value) void restoreColumn()
+      }
     }
   },
   { immediate: true },
@@ -68,15 +98,22 @@ function move(i: number, by: number) {
   ids.splice(i + by, 0, id)
   setCompare(ids)
 }
-function read(id: string) {
-  sheet.value = ''
-  void search({ q: id }, { anchor: id })
+function href(id: string) {
+  return searchPath(info.value!.snapshot, { ...emptyQuery(), q: id }, id).slice(1)
 }
-function save() {
-  download(
-    new Blob([citations(papers.value, 'bibtex')], { type: 'text/plain;charset=utf-8' }),
-    'comparison.bib',
-  )
+function read(id: string) {
+  const el = scroller()
+  if (el && !inComparison.value) {
+    const comparePosition: ReturnPoint = {
+      id,
+      x: el.scrollLeft,
+      y: el.scrollTop,
+      aspect: aspect.value === 'notes' ? 'overview' : aspect.value,
+      mobile: small.value,
+    }
+    history.replaceState({ ...history.state, comparePosition }, '')
+  }
+  go('compare', inComparison.value ? 'replace' : 'push', id)
 }
 </script>
 <template>
@@ -101,12 +138,13 @@ function save() {
           )
         }}
       </p>
-      <div v-if="small" class="comparison-mobile">
+      <div v-if="small" ref="layout" class="comparison-mobile">
         <label class="row compare-aspect">
           {{ t('比较内容', 'Compare by') }}
           <select v-model="aspect">
             <option value="overview">{{ t('概览', 'Overview') }}</option>
             <option v-for="f in fields" :key="f.name" :value="f.name">{{ f.name }}</option>
+            <option v-if="hasNotes" value="notes">{{ t('我的笔记', 'My notes') }}</option>
             <option value="abstract">{{ t('摘要', 'Abstract') }}</option>
           </select>
         </label>
@@ -138,11 +176,14 @@ function save() {
             </button>
           </header>
           <h3>
-            <button class="compare-title" lang="en" @click="read(p.id)">
+            <a class="compare-title" lang="en" :href="href(p.id)" @click.exact.prevent="read(p.id)">
               <PaperText :text="p.title" math />
-            </button>
+            </a>
           </h3>
           <p v-if="selection" class="comparison-value" dir="auto">{{ selection.value(p) || '—' }}</p>
+          <p v-else-if="aspect === 'notes'" class="comparison-value private-note" dir="auto">
+            {{ items.get(p.id)?.note || t('尚无笔记', 'No notes yet') }}
+          </p>
           <template v-else-if="aspect === 'abstract'">
             <p v-if="p.abstract" class="comparison-value" lang="en">
               <PaperText :text="p.abstract" math />
@@ -184,6 +225,7 @@ function save() {
       </div>
       <div
         v-else
+        ref="layout"
         class="compare-scroll"
         tabindex="0"
         role="region"
@@ -195,7 +237,11 @@ function save() {
             <tr>
               <th scope="col">{{ t('论文', 'Paper') }}</th>
               <th v-for="(p, i) in papers" :key="p.id" scope="col">
-                <div class="row">
+                <div class="row compare-metadata">
+                  <span lang="en">
+                    {{ p.venue }} {{ p.year }}
+                    <template v-if="p.track && p.track !== 'Main'">· {{ p.track }}</template>
+                  </span>
                   <button
                     class="icon mini"
                     :disabled="i === 0"
@@ -213,21 +259,37 @@ function save() {
                     <ChevronRight />
                   </button>
                   <button
-                    class="icon mini grow"
+                    class="icon mini"
                     :aria-label="t('移除 ', 'Remove ') + p.title"
                     @click="toggleCompare(p.id)"
                   >
                     <X />
                   </button>
                 </div>
-                <button class="compare-title" lang="en" @click="read(p.id)">
+                <a class="compare-title" lang="en" :href="href(p.id)" @click.exact.prevent="read(p.id)">
                   <PaperText :text="p.title" math />
-                </button>
+                </a>
               </th>
             </tr>
           </thead>
           <tbody>
-            <tr v-for="f in fields" :key="f.name">
+            <tr v-if="hasNotes">
+              <th scope="row">
+                {{ t('我的笔记', 'My notes') }}
+                <button class="link" v-if="showNotes" @click="showNotes = false">
+                  {{ t('隐藏', 'Hide') }}
+                </button>
+              </th>
+              <td v-if="!showNotes" :colspan="papers.length">
+                <button class="link" @click="showNotes = true">
+                  {{ t('显示本机笔记', 'Show local notes') }}
+                </button>
+              </td>
+              <td v-else v-for="p in papers" :key="p.id" class="private-note" dir="auto">
+                {{ items.get(p.id)?.note || '—' }}
+              </td>
+            </tr>
+            <tr v-for="f in bodyFields" :key="f.name">
               <th scope="row">{{ f.name }}</th>
               <td v-for="p in papers" :key="p.id">{{ f.value(p) || '—' }}</td>
             </tr>
@@ -279,9 +341,9 @@ function save() {
       <button class="text danger" @click="ask ? setCompare([]) : (ask = true)">
         {{ ask ? t('确认清空', 'Confirm clear') : t('清空选择', 'Clear selection') }}
       </button>
-      <button v-if="!pending && !error && !ask" class="button" @click="save">
+      <button v-if="!pending && !error && !ask" class="button" @click="sheet = 'export-compare'">
         <Download />
-        BibTeX
+        {{ t('导出', 'Export') }}
       </button>
       <button v-if="!ask" class="button primary" @click="sheet = ''">
         {{ t('继续选择', 'Back to papers') }}

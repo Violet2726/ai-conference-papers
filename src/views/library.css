@@ -54,11 +54,21 @@
 }
 .within-list {
   justify-content: space-between;
+  flex-wrap: wrap;
+  row-gap: 6px;
   margin-top: 16px;
 }
+.within-list .queue-control,
+.within-list .download-notes {
+  flex: none;
+  font-size: var(--small);
+  padding-inline: 2px;
+}
 .within-list label {
+  min-width: 0;
   gap: 9px;
-  width: min(100%, 23rem);
+  flex: 1 0 min(100%, 11rem);
+  max-width: 23rem;
   border: 1px solid var(--line);
   border-radius: 9px;
   color: var(--dim);
@@ -164,6 +174,10 @@
 .split .within-list {
   margin: 12px 0;
 }
+.private-note {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .comparison {
   border-spacing: 0;
   width: 100%;
@@ -191,9 +205,21 @@
 .comparison th:not(:first-child) {
   min-width: 16rem;
 }
-.comparison th .row {
-  justify-content: flex-start;
-  margin-left: -6px;
+.comparison .compare-metadata {
+  justify-content: flex-end;
+  gap: 4px;
+  margin-right: -4px;
+}
+.compare-metadata span {
+  margin-inline-end: auto;
+  font-size: var(--small);
+  color: var(--dim);
+  font-weight: 525;
+}
+.comparison th .link {
+  display: block;
+  margin-top: 5px;
+  font-size: var(--small);
 }
 .comparison thead th {
   padding-top: 1px;
@@ -225,6 +251,7 @@
   height: 1em;
 }
 .compare-title {
+  color: var(--ink);
   display: block;
   line-height: 1.52;
   font-size: 1.01rem;
@@ -322,5 +349,17 @@
   }
   .compare-title {
     font-size: 1rem;
+  }
+}
+@media (max-width: 24rem) {
+  :root[lang='en']:not([data-scale='normal']) .tabs,
+  :root[data-scale='larger'] .tabs {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 10px;
+  }
+  .within-list .download-notes,
+  .within-list .queue-control {
+    min-height: 38px;
   }
 }

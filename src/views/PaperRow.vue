@@ -13,12 +13,18 @@ import type { Hit, Detail, Query, Match } from '../data/types.ts'
 import { catalog } from '../data/client.ts'
 import { searchPath } from '../data/exchange.ts'
 import { emptyQuery } from '../data/query.ts'
-import { openPaper, readerId, route, split, info, sheet, selected, apply, search } from '../workspace.ts'
+import { openPaper, readerId, split, info, sheet, selected, findAuthor, search } from '../workspace.ts'
 import { toggleSave, items, comparing, toggleCompare } from '../library/library.ts'
 import { density, issue, notify, t, small, shortcuts } from '../ui/preferences.ts'
 import { excerpt } from '../ui/snippet.ts'
 import PaperText from '../ui/PaperText.vue'
-const props = defineProps<{ hit: Hit; q?: Query; annotation?: string; unavailable?: boolean }>()
+const props = defineProps<{
+  hit: Hit
+  q?: Query
+  annotation?: string
+  noteTerm?: string
+  unavailable?: boolean
+}>()
 const card = computed(() => props.hit.card)
 const active = computed(() => readerId.value === card.value.id)
 const entry = computed(() => items.get(card.value.id))
@@ -32,7 +38,43 @@ const el = ref<HTMLElement>()
 const data = shallowRef<Detail>()
 const error = ref(''),
   visible = ref(false)
-const rich = computed(() => !split.value && (density.value !== 'compact' || expanded.value))
+const rich = computed(
+  () => !split.value && ((!props.annotation && density.value !== 'compact') || expanded.value),
+)
+const passage = computed(() => {
+  const text = props.annotation || ''
+  const key = props.noteTerm?.trim()
+  const at = key ? text.toLowerCase().indexOf(key.toLowerCase()) : -1
+  const preview = (s: string) => {
+    const units = Array.from(s.slice(0, 512))
+    return units.length > 240 ? units.slice(0, 240).join('') + '…' : s
+  }
+  if (!key || at < 0) return { before: preview(text), hit: '', after: '' }
+  const lead = Array.from(text.slice(0, at))
+  let before = lead.slice(-16).join('')
+  if (lead.length > 16) {
+    if (/\S/u.test(lead.at(-17)!)) before = before.replace(/^\S+\s+(?=\S)/u, '')
+    before = '… ' + before.trimStart()
+  }
+  return {
+    before,
+    hit: text.slice(at, at + key.length),
+    after: preview(text.slice(at + key.length)),
+  }
+})
+async function editNote() {
+  const id = card.value.id
+  await openPaper(id)
+  if (readerId.value !== id) return
+  const note = document.querySelector<HTMLTextAreaElement>('#paper-notes')
+  if (!note) return
+  note.focus({ preventScroll: true })
+  if (passage.value.hit) {
+    const at = note.value.toLowerCase().indexOf(passage.value.hit.toLowerCase())
+    if (at >= 0) note.setSelectionRange(at, at + passage.value.hit.length)
+  }
+  note.scrollIntoView({ block: 'center' })
+}
 const url = computed(() =>
   searchPath(
     info.value!.snapshot,
@@ -119,10 +161,6 @@ watch(
     if (visible.value && !split.value) void load()
   },
 )
-function author(name: string) {
-  if (route.value.view === 'search') apply({ author: name })
-  else void search({ author: name })
-}
 async function action(which: 'cite' | 'actions') {
   await load()
   if (!el.value?.isConnected) return
@@ -197,6 +235,13 @@ function toggleAbstract() {
         </a>
       </h2>
       <div class="byline">
+        <span v-if="entry?.read && !split" class="read-tag">{{ t('已读', 'Read') }}</span>
+        <span v-if="entry?.note && !annotation && !unavailable" class="has-note">
+          <button :aria-label="t('编辑笔记 ', 'Edit note for ') + card.title" @click="editNote">
+            <NotebookPen />
+            {{ t('笔记', 'Note') }}
+          </button>
+        </span>
         <span v-if="showVenue" class="venue" lang="en">{{ card.venue }} {{ card.year }}</span>
         <span v-if="showTrack" lang="en">{{ card.track }}</span>
         <span
@@ -216,14 +261,18 @@ function toggleAbstract() {
         <span v-if="card.authors.length" class="author-names">
           <template v-for="(name, i) in card.authors.slice(0, authorLimit)" :key="i">
             <template v-if="i">{{ ', ' }}</template>
-            <button lang="en" :title="t('按作者检索 ', 'Search author ') + name" @click="author(name)">
+            <button
+              lang="en"
+              :title="t('在全库查找署名 ', 'Find this name across the catalog ') + name"
+              @click="findAuthor(name)"
+            >
               <mark v-if="matches.some((m) => m.author_index === i)">{{ name }}</mark>
               <template v-else>{{ name }}</template>
             </button>
           </template>
           <template v-if="otherAuthor != null">
             …
-            <button @click="author(card.authors[otherAuthor]!)">
+            <button @click="findAuthor(card.authors[otherAuthor]!)">
               <mark>{{ card.authors[otherAuthor] }}</mark>
             </button>
           </template>
@@ -243,8 +292,6 @@ function toggleAbstract() {
             {{ t('收起', 'Show fewer') }}
           </button>
         </span>
-        <NotebookPen v-if="entry?.note" :aria-label="t('有笔记', 'Has notes')" />
-        <span v-if="entry?.read && !split" class="read-tag">{{ t('已读', 'Read') }}</span>
       </div>
     </div>
     <button
@@ -261,7 +308,18 @@ function toggleAbstract() {
       <Bookmark v-else />
     </button>
     <template v-if="!split">
-      <p v-if="annotation" class="row-note">{{ annotation }}</p>
+      <p v-if="annotation && unavailable" class="row-note">{{ annotation }}</p>
+      <button
+        v-else-if="annotation"
+        class="row-note"
+        dir="auto"
+        :title="t('编辑笔记 ', 'Edit note for ') + card.title"
+        @click="editNote"
+      >
+        <span>{{ passage.before }}</span>
+        <mark v-if="passage.hit">{{ passage.hit }}</mark>
+        <span>{{ passage.after }}</span>
+      </button>
       <p v-if="topicMatch" class="matched-topic">{{ t('研究方向', 'Topic') }} · {{ card.topic }}</p>
       <div v-if="rich && context" class="snippet" :class="{ long: expanded }">
         <p lang="en"><PaperText :text="context.text" :hits="context.marks" :math="expanded" /></p>
@@ -293,7 +351,7 @@ function toggleAbstract() {
             target="_blank"
             rel="noreferrer noopener"
           >
-            {{ data.paper.pdf_url ? 'PDF' : t('论文主页', 'Paper page') }}
+            {{ data.paper.pdf_url ? 'PDF' : t('论文主页', small ? 'Source' : 'Paper page') }}
             <ArrowUpRight />
           </a>
           <span v-else class="source-wait"></span>

@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue'
 import {
   BookmarkPlus,
+  BookOpenCheck,
   Link2,
   List,
   ArrowUpRight,
@@ -31,8 +32,10 @@ import {
   route,
   search,
   apply,
+  onlyUnread,
+  reading,
 } from '../workspace.ts'
-import { rememberQuery, searches } from '../library/library.ts'
+import { rememberQuery, searches, items, markRead } from '../library/library.ts'
 import { count, copy, t, theme, night, language, density } from '../ui/preferences.ts'
 import { searchPath } from '../data/exchange.ts'
 import { emptyQuery } from '../data/query.ts'
@@ -103,6 +106,15 @@ const catalog = info.value!
 function toggleDensity() {
   density.value = density.value === 'regular' ? 'compact' : 'regular'
   sheet.value = ''
+}
+async function changeRead() {
+  if (!selected.value) return
+  const before = route.value
+  await markRead(selected.value, info.value!.snapshot)
+  if (sheet.value !== 'actions' || route.value !== before) return
+  sheet.value = ''
+  if (onlyUnread.value && !reading.value)
+    void search(before.q, { mode: 'replace', keepUnread: true, page: before.page })
 }
 function readSelection() {
   sheet.value = ''
@@ -177,6 +189,10 @@ function toggleExpansion() {
       <button v-if="route.paper !== selected.id" @click="readSelection">
         <FileText />
         {{ t('打开论文', 'Read paper') }}
+      </button>
+      <button @click="changeRead">
+        <BookOpenCheck />
+        {{ items.get(selected.id)?.read ? t('标为未读', 'Mark unread') : t('标为已读', 'Mark read') }}
       </button>
       <a target="_blank" :href="selected.url" rel="noreferrer">
         <ArrowUpRight />
@@ -285,8 +301,8 @@ function toggleExpansion() {
       <p>
         {{
           t(
-            '输入题名、作者、DOI、论文 ID 或原始链接。多个词默认同时匹配。选择下方示例会在全库检索。',
-            'Search by title, author, DOI, paper ID or source URL. All terms must match by default. Try these in the full catalog.',
+            '可直接粘贴论文题名、DOI、论文 ID 或原文链接。点放大镜可限定题名、作者或摘要，按输入顺序查找连续的词。',
+            'Paste a title, DOI, paper ID or source URL. Use the magnifying glass to search for a phrase in a title, author name or abstract.',
           )
         }}
       </p>
@@ -299,8 +315,8 @@ function toggleExpansion() {
       <p class="hint">
         {{
           t(
-            '字段有 title、abstract、topic 和 author。论文原文保留来源语言，建议使用英文术语。扩展缩写可在筛选中启用，默认关闭。',
-            'Use title, abstract, topic and author. Search original language terms. Acronym expansion is optional in filters.',
+            '综合检索默认同时匹配所有词。支持 title、abstract、topic 和 author。以上示例在全库中运行。',
+            'All terms must match by default. Use title, abstract, topic and author to combine fields. Examples search the whole catalog.',
           )
         }}
       </p>

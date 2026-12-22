@@ -21,6 +21,58 @@ test.describe('recovery and local state', () => {
       throw e
     })
   })
+  test('a restored paper link never replaces new typing or allows a stale result click', async ({
+    page,
+    context,
+  }) => {
+    async function hold(pattern: string) {
+      let unblock!: () => void, notify!: () => void
+      const wait = new Promise<void>((resolve) => {
+        unblock = resolve
+      })
+      const started = new Promise<void>((resolve) => {
+        notify = resolve
+      })
+      await context.route(
+        pattern,
+        async (r) => {
+          notify()
+          await wait
+          await r.continue()
+        },
+        { times: 1 },
+      )
+      return { started, unblock }
+    }
+    const initial = await hold('**/search/lexicon.json.gz')
+    await page.goto('/#/search?q=' + firstId + '&paper=' + firstId)
+    await initial.started
+    const box = page.locator('#query')
+    try {
+      await expect(box).toHaveValue(firstId)
+      await box.fill('C#')
+    } finally {
+      initial.unblock()
+    }
+    await expect(page.locator('#reader-title')).toBeVisible()
+    await expect(box).toHaveValue('C#')
+    await expect(box).toBeFocused()
+    const pending = await hold('**/search/terms/*.json.gz')
+    await box.press('Enter')
+    await pending.started
+    try {
+      await expect(rows(page).first()).toHaveAttribute('data-open', firstId)
+      await expect(page.locator('.papers')).toHaveJSProperty('inert', true)
+    } finally {
+      pending.unblock()
+    }
+    await expect(page.locator('.papers')).toHaveJSProperty('inert', false)
+    await expect(rows(page).first()).not.toHaveAttribute('data-open', firstId)
+    await rows(page).first().click()
+    await expect(page.locator('#reader-title')).toBeVisible()
+    expect(new URLSearchParams(page.url().split('?')[1]).get('q')).toBe('C#')
+  })
+
   test('a first request that stalls is superseded by a later query', async ({ page, context }) => {
     let release!: () => void, started!: () => void
     const held = new Promise<void>((r) => {
@@ -52,6 +104,29 @@ test.describe('recovery and local state', () => {
       await expect(page.locator('#view-title')).toHaveText('3 篇论文')
       await expect(page.getByRole('navigation', { name: '结果翻页' })).toHaveCount(0)
       await expect(page.locator('.snippet mark')).toHaveText(['C#', 'C#', 'C#'])
+    }
+  })
+  test('a stalled detail request recovers without leaving the selected paper', async ({
+    page,
+    context,
+  }) => {
+    let release!: () => void
+    const held = new Promise<void>((resolve) => (release = resolve))
+    let requests = 0
+    await context.route('**/search/details/*.json.gz', async (r) => {
+      requests++
+      if (requests === 1) {
+        await held
+        await r.abort()
+      } else await r.continue()
+    })
+    try {
+      await article(page)
+      await expect(page).toHaveURL(new RegExp('paper=' + firstId))
+      expect(requests).toBe(2)
+      await expect(page.getByRole('alert')).toHaveCount(0)
+    } finally {
+      release()
     }
   })
   for (const error of ['missing', 'corrupt']) {
@@ -178,12 +253,46 @@ test.describe('recovery and local state', () => {
   test('restores the reading position and hides previews from history', async ({ page }) => {
     test.skip(!full, 'requires an abstract longer than the viewport')
     await page.setViewportSize({ width: 1240, height: 640 })
-    await article(page)
+    await page.goto('/#/search?q=' + firstId)
+    await expect(rows(page).first()).toHaveAttribute('data-open', firstId)
+    // Hold a transaction open until the first real scroll event. An immediate
+    // scroll used to disappear whenever the previous position arrived late.
+    await page.evaluate(async (id) => {
+      const db = await new Promise<IDBDatabase>((resolve, reject) => {
+        const r = indexedDB.open('conference-papers')
+        r.onsuccess = () => resolve(r.result)
+        r.onerror = () => reject(r.error)
+      })
+      const tx = db.transaction('papers', 'readwrite')
+      tx.oncomplete = () => db.close()
+      let held = true
+      window.addEventListener(
+        'release-position',
+        () => {
+          held = false
+        },
+        { once: true },
+      )
+      const deadline = performance.now() + 15000
+      function hold() {
+        if (held && performance.now() < deadline) tx.objectStore('papers').get(id).onsuccess = hold
+      }
+      hold()
+    }, firstId)
     const pane = page.locator('.reader-body')
-    await page.locator('.abstract').waitFor()
-    await pane.evaluate((el) => {
-      el.scrollTop = 450
-    })
+    try {
+      await rows(page).first().click()
+      await page.locator('.abstract').waitFor()
+      await pane.evaluate(
+        (el) =>
+          new Promise<void>((resolve) => {
+            el.addEventListener('scroll', () => resolve(), { once: true })
+            el.scrollTop = 450
+          }),
+      )
+    } finally {
+      await page.evaluate(() => window.dispatchEvent(new Event('release-position')))
+    }
     await expect
       .poll(() =>
         page.evaluate(async (id) => {

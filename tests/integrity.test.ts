@@ -226,3 +226,30 @@ test('the first visible block serves both titles and details, while corrupt deta
     }
   }
 })
+
+test('a deep link shares its detail block between the result and reader', async () => {
+  for (const broken of [false, true]) {
+    const requests: string[] = []
+    const e = new Engine(
+      await Store.open(async (path) => {
+        requests.push(path)
+        const bytes = await raw(path)
+        if (broken && path.startsWith('search/details/')) bytes[0] = 0
+        return bytes
+      }, pin),
+    )
+    const found = await e.search({
+      q: queryFrom({ q: paper.id }),
+      anchor: paper.id,
+      offset: 0,
+      limit: 20,
+    })
+    assert.equal(found.hits[0]?.card.id, paper.id)
+    assert.equal(requests.includes('search/cards.json.gz'), broken)
+    if (broken) await assert.rejects(e.detail(paper.id), { code: 'INTEGRITY_FAILED' })
+    else {
+      assert.equal((await e.detail(paper.id)).paper.id, paper.id)
+      assert.equal(requests.filter((path) => path.startsWith('search/details/')).length, 1)
+    }
+  }
+})

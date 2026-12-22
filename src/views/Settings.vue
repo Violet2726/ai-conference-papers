@@ -276,8 +276,8 @@ function manageTranslations() {
             {{
               confirm === 'history'
                 ? t(
-                    '清除检索与阅读历史，保留已存检索、收藏和笔记。',
-                    'Clear search and reading history. Saved searches, bookmarks and notes are kept.',
+                    '清除检索历史、最近阅读和阅读位置。保留已存检索、收藏、已读标记和笔记。',
+                    'Clear recent searches, visits and reading positions. Keep saved searches, bookmarks, read marks and notes.',
                   )
                 : t(
                     '删除所有本机译文。服务上的文件和个人笔记不受影响。',

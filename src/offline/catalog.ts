@@ -1,5 +1,5 @@
 import { ref, shallowRef } from 'vue'
-import { digest, readLimited, pooled } from '../data/snapshot.ts'
+import { digest, readStatic, pooled } from '../data/snapshot.ts'
 import { isObject, isPin, ensure, fail, CatalogFailure } from '../data/types.ts'
 import type { CatalogInfo } from '../data/types.ts'
 import { t, issue } from '../ui/preferences.ts'
@@ -19,16 +19,19 @@ export const current = ref(0),
 export const progress = ref(0)
 export const failure = shallowRef<unknown>()
 let running: AbortController | undefined
+let inspection = 0
 const executable = (url: string) => url.split('?')[0] === worker
 async function localCaches() {
   return (await caches.keys()).filter((k) => k.startsWith(prefix) && isPin(k.slice(prefix.length)))
 }
 export async function inspectLocal() {
   if (!supported || running || state.value === 'deleting') return
+  const id = ++inspection
   try {
     const registration = await navigator.serviceWorker.getRegistration(base)
     const active = registration?.active?.scriptURL
     const available = await localCaches()
+    if (id !== inspection) return
     state.value =
       active &&
       executable(active) &&
@@ -38,7 +41,7 @@ export async function inspectLocal() {
           ? 'partial'
           : 'fresh'
   } catch (e) {
-    failure.value = e
+    if (id === inspection) failure.value = e
   }
 }
 export function failureText(e: unknown) {
@@ -67,16 +70,8 @@ export function failureText(e: unknown) {
 type Asset = [string, string, number]
 const safe =
   /^(?:index\.html|catalog\.json|NOTICE\.txt|assets\/[\w.-]+|snapshots\/[a-f0-9]{64}\/(?:manifest\.json|(?:[\w-]+\/)+[\w-]+\.json\.gz))$/
-async function resource(path: string, signal: AbortSignal, max: number) {
-  const r = await fetch(base + path, {
-    signal,
-    cache: 'no-store',
-    redirect: 'error',
-    credentials: 'omit',
-    referrerPolicy: 'no-referrer',
-  })
-  if (!r.ok || !r.body) fail('DATA_INCOMPLETE', path)
-  return { bytes: await readLimited(r.body, max), headers: r.headers }
+function resource(path: string, signal: AbortSignal, max: number) {
+  return readStatic(new URL(path, base), max, signal, 'no-store')
 }
 async function inventory(info: CatalogInfo, signal: AbortSignal) {
   const { bytes } = await resource('offline.json', signal, 12 * 1024 * 1024)
@@ -148,7 +143,8 @@ async function activate(version: string) {
     })
 }
 export async function install(info: CatalogInfo) {
-  if (running || !supported) return
+  if (running || !supported || state.value === 'deleting') return
+  inspection++
   running = new AbortController()
   const c = running
   failure.value = undefined
@@ -230,7 +226,8 @@ export function stop() {
   running?.abort()
 }
 export async function clearOffline() {
-  if (running || !supported) return
+  if (running || !supported || state.value === 'deleting') return
+  inspection++
   state.value = 'deleting'
   failure.value = undefined
   try {

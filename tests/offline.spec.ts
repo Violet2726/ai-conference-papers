@@ -20,8 +20,14 @@ test('offline installation, disconnected reload, previously unopened paper and s
   const search = async (q: string) => {
     await page.locator('#query').fill(q)
     await page.locator('#query').press('Enter')
-    await page.locator('[data-open]').first().click()
+    await expect.poll(() => new URLSearchParams(page.url().split('?')[1]).get('q')).toBe(q)
+    const first = page.locator('[data-open]').first()
+    if (example)
+      await expect(first).toHaveAttribute('data-open', q === 'C++' ? 'iclr-2025-a' : 'iclr-2025-b')
+    const target = await first.getAttribute('data-open')
+    await first.click()
     await expect(page.locator('#reader-title')).toBeVisible()
+    expect(new URLSearchParams(page.url().split('?')[1]).get('paper')).toBe(target)
   }
   await page.goto('/')
   await search('C++')
@@ -36,8 +42,8 @@ test('offline installation, disconnected reload, previously unopened paper and s
   if (!example) {
     await expect(dialog.locator('progress')).toBeVisible()
     await expect
-      .poll(() => dialog.locator('progress').getAttribute('value'), { timeout: 30000 })
-      .not.toBe('0')
+      .poll(() => dialog.locator('progress').getAttribute('value').then(Number), { timeout: 30000 })
+      .toBeGreaterThan(0)
     await btn('暂停').click()
     await btn('继续下载').click()
   }
@@ -64,4 +70,45 @@ test('offline installation, disconnected reload, previously unopened paper and s
   await search('C++')
   await expect(page.locator('#paper-notes')).toHaveValue('Offline test')
   expect(errors).toEqual([])
+})
+
+test('a late storage check cannot hide an active download or its pause button', async ({ page }) => {
+  await page.addInitScript(() => {
+    const keys = CacheStorage.prototype.keys
+    CacheStorage.prototype.keys = async function () {
+      CacheStorage.prototype.keys = keys
+      const names = await keys.call(this)
+      await new Promise<void>((resume) => {
+        addEventListener('resume-check', () => resume(), { once: true })
+        document.documentElement.dataset.check = 'pending'
+      })
+      return names
+    }
+  })
+  await page.goto('/')
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  await button('设置').click()
+  await expect(page.locator('html')).toHaveAttribute('data-check', 'pending')
+  let release!: () => void
+  const pending = new Promise<void>((resolve) => (release = resolve))
+  await page.route('**/offline.json', async (r) => {
+    await pending
+    await r.abort()
+  })
+  try {
+    const started = page.waitForRequest('**/offline.json')
+    await button('下载离线目录').click()
+    await started
+    await page.evaluate(() => {
+      dispatchEvent(new Event('resume-check'))
+      return new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
+    })
+    await expect(page.getByRole('dialog').locator('progress')).toBeVisible()
+    await expect(page.getByRole('dialog')).toContainText('正在读取离线文件清单')
+    await button('暂停').click()
+  } finally {
+    release()
+  }
+  await expect(button('下载离线目录')).toBeVisible()
+  await expect(page.getByRole('dialog').getByRole('alert')).toHaveCount(0)
 })

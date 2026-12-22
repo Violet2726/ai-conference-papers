@@ -3,7 +3,17 @@ import { computed, ref } from 'vue'
 import { ChevronRight, ArrowRight, ChevronDown, BookOpen, Clock3, Info, X } from '@lucide/vue'
 import type { Edition } from '../data/types.ts'
 import { removeQuery, searches, recent } from '../library/library.ts'
-import { info, sheet, search, busy, stopSearch, go, submit } from '../workspace.ts'
+import {
+  info,
+  sheet,
+  search,
+  busy,
+  stopSearch,
+  go,
+  submit,
+  catalogYears as years,
+  catalogPeriod,
+} from '../workspace.ts'
 import { count, papers, t, recordVisits, small } from '../ui/preferences.ts'
 import SearchField from '../ui/SearchField.vue'
 defineProps<{ browse: boolean }>()
@@ -21,7 +31,6 @@ const names: Record<string, string> = {
   www: 'The Web Conference',
 }
 const all = computed(() => info.value!.editions)
-const years = computed(() => [...new Set(all.value.map((e) => e.year))].sort((a, b) => b - a))
 const mode = ref<'records' | 'abstract'>('records')
 const field = (e: Edition) => (mode.value === 'records' ? e.records : e.coverage.abstract)
 const rows = computed(() => {
@@ -69,10 +78,6 @@ const selected = ref('')
 function viewEdition(e: Edition) {
   void search({ editions: [e.key] })
 }
-function yearLabel() {
-  const ys = years.value
-  return ys.length < 2 ? String(ys[0]) : ys.at(-1) + '–' + ys[0]
-}
 const chartYear = computed(() => Number(selected.value) || years.value[0]!)
 </script>
 <template>
@@ -82,7 +87,7 @@ const chartYear = computed(() => Number(selected.value) || years.value[0]!)
         <div class="intro-copy">
           <h1 id="view-title" tabindex="-1">{{ t('查找 AI 会议论文', 'Find AI conference papers') }}</h1>
           <p class="scope-line">
-            {{ yearLabel() }}
+            {{ catalogPeriod }}
             <span>·</span>
             {{ count(rows.length) }} {{ t('个会议', rows.length === 1 ? 'conference' : 'conferences') }}
             <span>·</span>
@@ -110,7 +115,7 @@ const chartYear = computed(() => Number(selected.value) || years.value[0]!)
         <div>
           <h1 id="view-title" tabindex="-1">{{ t('会议浏览', 'Conferences') }}</h1>
           <p>
-            {{ yearLabel() }} · {{ all.length }} {{ t('届', 'editions') }} · {{ count(summaries) }}
+            {{ catalogPeriod }} · {{ all.length }} {{ t('届', 'editions') }} · {{ count(summaries) }}
             {{ t('篇含摘要', 'available abstracts') }}
           </p>
         </div>

@@ -1,3 +1,9 @@
+.blank .empty-term {
+  font-size: var(--base);
+  color: var(--body);
+  font-weight: 550;
+  overflow-wrap: anywhere;
+}
 .search-page .bar-width {
   gap: clamp(22px, 3vw, 50px);
   max-width: none;
@@ -359,12 +365,20 @@
   padding: 0 0.55em;
   color: var(--dim);
 }
+.byline .has-note button {
+  color: var(--key);
+  padding: 0;
+}
+.byline .has-note {
+  color: var(--key);
+  white-space: nowrap;
+}
 .byline .lucide {
   width: 15px;
   height: 15px;
   vertical-align: -0.13em;
   color: var(--key);
-  margin-right: 7px;
+  margin-right: 3px;
 }
 .byline .venue {
   font-weight: 575;
@@ -410,11 +424,23 @@
 }
 .row-note {
   padding-left: 13px;
+  font-weight: 430;
+  text-align: start;
+  overflow-wrap: anywhere;
   color: var(--body);
   border-left: 2px solid var(--stroke);
   white-space: pre-wrap;
 }
 
+button.row-note {
+  border-radius: 0;
+  cursor: pointer;
+  width: 100%;
+}
+button.row-note:hover {
+  color: var(--key);
+  border-left-color: var(--key);
+}
 .snippet.long {
   margin-block: 0.7rem;
   font-family: var(--reading);
@@ -717,10 +743,11 @@
   :root:not([data-scale='normal']) .row-actions button:has(.lucide-ellipsis) {
     margin-inline-start: auto;
   }
+  :root:not([data-scale='normal']) .row-actions button .lucide:not(.lucide-ellipsis),
   :root:not([data-scale='normal']) .row-actions a .lucide {
     display: none;
   }
   :root:not([data-scale='normal']) .row-actions {
-    column-gap: 10px;
+    column-gap: 7px;
   }
 }

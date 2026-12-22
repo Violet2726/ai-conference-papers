@@ -166,31 +166,55 @@ export async function readLimited(stream: ReadableStream<Uint8Array>, limit: num
   }
   return out
 }
+// Only immutable public files are retried. Give a missing first response
+// one fresh request, within the same 25 s budget including the response body.
+export async function readStatic(
+  url: URL,
+  limit: number,
+  signal?: AbortSignal,
+  cache: RequestCache = 'default',
+) {
+  ensure(url.origin === location.origin, 'origin')
+  signal?.throwIfAborted()
+  const first = new AbortController()
+  const retry = new AbortController()
+  const cancel = () => {
+    first.abort()
+    retry.abort()
+  }
+  signal?.addEventListener('abort', cancel, { once: true })
+  const deadline = setTimeout(cancel, 25000)
+  const waiting = setTimeout(() => first.abort(), 5000)
+  const request = (signal: AbortSignal) =>
+    fetch(url, {
+      signal,
+      cache,
+      redirect: 'error',
+      credentials: 'omit',
+      referrerPolicy: 'no-referrer',
+    })
+  try {
+    const res = await request(first.signal).catch((error: unknown) => {
+      if (!first.signal.aborted || retry.signal.aborted) throw error
+      return request(retry.signal)
+    })
+    clearTimeout(waiting)
+    if (!res.ok || !res.body) fail('DATA_INCOMPLETE', url.pathname)
+    return { bytes: await readLimited(res.body, limit), headers: res.headers }
+  } finally {
+    clearTimeout(waiting)
+    clearTimeout(deadline)
+    signal?.removeEventListener('abort', cancel)
+  }
+}
 export function sameOriginReader(base: string): ReadAsset {
   return async (path, limit, signal) => {
-    const url = new URL(path, base)
-    ensure(url.origin === location.origin, 'origin')
-    const c = new AbortController(),
-      cancel = () => c.abort()
-    signal?.throwIfAborted()
-    signal?.addEventListener('abort', cancel, { once: true })
-    const timer = setTimeout(cancel, 25000)
     try {
-      const res = await fetch(url, {
-        redirect: 'error',
-        credentials: 'omit',
-        signal: c.signal,
-        referrerPolicy: 'no-referrer',
-      })
-      if (!res.ok || !res.body) fail('DATA_INCOMPLETE', path)
-      return await readLimited(res.body, limit)
+      return (await readStatic(new URL(path, base), limit, signal)).bytes
     } catch (e) {
       signal?.throwIfAborted()
       if (e instanceof CatalogFailure) throw e
       return fail('DATA_INCOMPLETE', path)
-    } finally {
-      clearTimeout(timer)
-      signal?.removeEventListener('abort', cancel)
     }
   }
 }

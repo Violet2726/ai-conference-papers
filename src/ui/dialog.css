@@ -95,6 +95,14 @@
   color: var(--ink);
   overflow-wrap: anywhere;
 }
+.code.plain-citation {
+  font: 400 var(--base)/1.65 var(--face);
+}
+.dialog .hint a svg {
+  width: 1em;
+  height: 1em;
+  vertical-align: -0.1em;
+}
 .code,
 .example-list code {
   font:

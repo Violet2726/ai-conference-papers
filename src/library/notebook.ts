@@ -1,0 +1,48 @@
+import type { Card, Paper } from '../data/types.ts'
+
+type Note = { card: Card; snapshot: string; note: string; source: Paper | undefined }
+
+// Notes are plain text. A pasted passage or a paper title must not become an
+// image, HTML, or a link when the researcher opens the file in a Markdown app.
+const escape = (s: string) => s.replace(/([\\`*_[\]<>|&#~])/g, '\\$1')
+const line = (s: string) => escape(s.replace(/\s+/g, ' ').trim())
+function reference(p: Paper) {
+  const url = p.doi ? 'https://doi.org/' + p.doi : p.url
+  if (!/^https?:\/\/[^\s<>\\]+$/iu.test(url)) return ''
+  if (!URL.canParse(url)) return ''
+  return `[${p.doi ? 'DOI ' + line(p.doi) : line(new URL(url).hostname)}](<${url}>)`
+}
+
+export function notebook(notes: Note[], heading: string) {
+  const parts = ['# ' + line(heading)]
+  const oneSnapshot = notes.every((n) => n.snapshot === notes[0]!.snapshot)
+  if (oneSnapshot && notes.length) parts.push('AI Conference Papers · `' + notes[0]!.snapshot + '`')
+  for (const { card, source, note, snapshot } of notes) {
+    const citation = [
+      line(card.venue) + ' ' + card.year,
+      card.track && card.track !== 'Main' && line(card.track),
+      source && reference(source),
+      '`' + card.id + '`',
+      !oneSnapshot && '`' + snapshot + '`',
+    ]
+      .filter(Boolean)
+      .join(' · ')
+    parts.push('## ' + line(card.title))
+    if (card.authors.length) parts.push(card.authors.map(line).join(', '))
+    parts.push(citation)
+    parts.push(
+      note
+        .replace(/\r\n?/g, '\n')
+        .split('\n')
+        .map(
+          (s) =>
+            '> ' +
+            escape(s)
+              .replace(/^(\s*)([-+])(?=\s)/, '$1\\$2')
+              .replace(/^(\s*\d+)([.)])(?=\s)/, '$1\\$2'),
+        )
+        .join('  \n'),
+    )
+  }
+  return new Blob([parts.join('\n\n') + '\n'], { type: 'text/markdown;charset=utf-8' })
+}

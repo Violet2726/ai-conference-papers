@@ -146,7 +146,7 @@ function edit(card: Card, snapshot: string, mutate: (row: Entry) => Entry) {
       read: x?.read ?? false,
       note: x?.note ?? '',
       version: x?.version ?? 0,
-      modified: Date.now(),
+      modified: x?.modified ?? Date.now(),
     })
     if (!result.saved && !result.note && !result.opened && !result.read && !result.version) return
     return result
@@ -168,11 +168,13 @@ export async function toggleSave(card: Card, snapshot: string) {
 }
 export function visit(card: Card, snapshot: string) {
   if (recordVisits.value === 'enabled')
-    void edit(card, snapshot, (row) => ({ ...row, opened: Date.now(), read: true })).catch(error)
+    void edit(card, snapshot, (row) => ({ ...row, opened: Date.now() })).catch(error)
 }
 export async function markRead(card: Card, snapshot: string) {
   try {
-    await edit(card, snapshot, (row) => ({ ...row, read: !row.read }))
+    const next = await edit(card, snapshot, (row) => ({ ...row, read: !row.read }))
+    if (next) items.set(card.id, next)
+    else items.delete(card.id)
   } catch {
     error()
   }
@@ -181,7 +183,7 @@ export async function saveNote(card: Card, snapshot: string, text: string, versi
   if (text.length > 64000) fail('TOO_LARGE')
   return edit(card, snapshot, (row) => {
     if (row.version !== version && row.note !== text) fail('CONFLICT')
-    return { ...row, note: text, version: row.version + 1 }
+    return { ...row, note: text, version: row.version + 1, modified: Date.now() }
   })
 }
 export async function rememberQuery(q: Query, snapshot: string, pin?: boolean) {
@@ -218,8 +220,8 @@ export async function clearHistory() {
   try {
     for (const x of recent.value)
       await change<Entry>('papers', x.card.id, (row) => {
-        if (!row || (!row.saved && !row.note && !row.version)) return
-        const next = { ...row, opened: 0, read: false }
+        if (!row || (!row.saved && !row.note && !row.version && !row.read)) return
+        const next = { ...row, opened: 0 }
         delete next.position
         return next
       })

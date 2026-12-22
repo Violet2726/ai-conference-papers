@@ -1,16 +1,24 @@
 import { computed, nextTick, ref, shallowRef, watch } from 'vue'
+import { searchFromBox } from './ui/search.ts'
 import { catalog } from './data/client.ts'
 import { parseSearch, searchPath } from './data/exchange.ts'
 import { queryFrom, emptyQuery } from './data/query.ts'
 import { CatalogFailure, fail, isId } from './data/types.ts'
 import type { CatalogInfo, Query, Page, Detail, Paper, Card, Review, Report } from './data/types.ts'
-import { initLibrary, items, rememberQuery, visit } from './library/library.ts'
+import { comparing, initLibrary, items, rememberQuery, visit } from './library/library.ts'
 import { t, issue, notify, wide, language } from './ui/preferences.ts'
 
-export type View = 'home' | 'search' | 'venues' | 'library' | 'review'
-export type Route = { view: View; q: Query; page: number; paper: string | null }
+export type View = 'home' | 'search' | 'venues' | 'library' | 'review' | 'compare'
+export type Route = { view: View; q: Query; page: number; paper: string | null; parent?: string }
 const initial = (): Route => ({ view: 'home', q: emptyQuery(), page: 1, paper: null })
 export const info = shallowRef<CatalogInfo>()
+export const catalogYears = computed(() =>
+  [...new Set(info.value?.editions.map((e) => e.year))].sort((a, b) => b - a),
+)
+export const catalogPeriod = computed(() => {
+  const years = catalogYears.value
+  return years.length < 2 ? String(years[0] ?? '') : years.at(-1) + '–' + years[0]
+})
 export const route = shallowRef<Route>(initial())
 export const result = shallowRef<Page>()
 export const current = shallowRef<Detail>()
@@ -30,6 +38,7 @@ export const sheet = ref<
   | 'library'
   | 'export'
   | 'compare'
+  | 'export-compare'
   | 'cite'
   | 'review'
   | 'sources'
@@ -44,20 +53,34 @@ export const sheet = ref<
 export const selected = shallowRef<Paper>()
 export const reviewState = shallowRef<{ document: Review; report: Report; cards: Card[] }>()
 export const libraryOrder = shallowRef<Card[]>([])
+type LibrarySection = 'saved' | 'notes' | 'recent' | 'queries'
+const restoredSection = history.state?.section
+export const librarySection = ref<LibrarySection>(
+  ['notes', 'recent', 'queries'].includes(restoredSection) ? restoredSection : 'saved',
+)
+// Note text and local searches stay out of both the URL and browser history.
+export const libraryTerm = ref('')
+export const libraryUnread = ref(false)
 export const readerId = computed(() => (preview.value ? current.value?.paper.id : route.value.paper))
 export const reading = computed(() => Boolean(readerId.value))
-export const split = computed(() => reading.value && wide.value && !focused.value)
+export const inComparison = computed(() => route.value.view === 'compare')
+export const split = computed(() => reading.value && !inComparison.value && wide.value && !focused.value)
 export const inSearch = computed(() => route.value.view === 'search')
 export const paperPosition = computed(() => {
   const id = readerId.value
   if (!id) return -1
+  if (inComparison.value) return comparing.value.indexOf(id)
   if (!inSearch.value) return libraryOrder.value.findIndex((c) => c.id === id)
   if (result.value?.position != null && route.value.paper === id) return result.value.position
   const i = result.value?.hits.findIndex((h) => h.card.id === id) ?? -1
   return i < 0 ? -1 : i + (result.value?.offset ?? 0)
 })
 export const shownTotal = computed(() =>
-  inSearch.value ? result.value?.total || 0 : libraryOrder.value.length,
+  inComparison.value
+    ? comparing.value.length
+    : inSearch.value
+      ? result.value?.total || 0
+      : libraryOrder.value.length,
 )
 let version = 0,
   readTicket = 0,
@@ -65,7 +88,7 @@ let version = 0,
 const searchHistory = new Map<string, string[]>()
 export const excluding = shallowRef<string[]>([])
 let priorAnchor: string | null = null
-let lastQuery: Route | undefined
+let repeatSearch: (() => void) | undefined
 type HistoryMode = 'push' | 'replace' | 'pop'
 const session = globalThis.crypto?.randomUUID?.() ?? String(performance.timeOrigin)
 const savedScroll = new Map<string, number>()
@@ -95,7 +118,7 @@ function locationFor(r: Route) {
     const hash = searchPath(info.value!.snapshot, r.q, r.paper ?? undefined).slice(1)
     return hash + (r.page > 1 ? '&page=' + r.page : '')
   }
-  if (r.view === 'library' || r.view === 'review') return '#/' + r.view
+  if (r.view === 'library' || r.view === 'review' || r.view === 'compare') return '#/' + r.view
   return '#/venues'
 }
 function setRoute(r: Route, mode: HistoryMode, depth = 0) {
@@ -106,7 +129,9 @@ function setRoute(r: Route, mode: HistoryMode, depth = 0) {
       key: globalThis.crypto?.randomUUID?.() ?? String(Date.now() + Math.random()),
       depth,
       // Library and imported selection identity are local and never shared in URLs.
-      local: r.view === 'library' || r.view === 'review' ? r.paper : null,
+      local: r.view === 'search' ? null : r.paper,
+      parent: r.parent,
+      section: r.view === 'library' ? librarySection.value : undefined,
       unread: r.view === 'search' && onlyUnread.value,
       size: size.value,
     }
@@ -139,7 +164,7 @@ function clearSearch() {
   busy.value = false
   result.value = undefined
   problem.value = undefined
-  lastQuery = undefined
+  repeatSearch = undefined
 }
 export function go(
   view: Exclude<View, 'search'>,
@@ -157,6 +182,7 @@ export function go(
   excluding.value = []
   sheet.value = ''
   const r: Route = { ...initial(), view, paper: local }
+  if (view === 'compare') r.parent = mode === 'push' ? history.state?.key : history.state?.parent
   setRoute(r, mode)
   if (local) void read(local, undefined, false)
   void nextTick(() => {
@@ -181,7 +207,10 @@ async function read(id: string, q: Query | undefined, peek: boolean) {
     const el = document.querySelector<HTMLElement>('#reader-title')
     if (
       !peek &&
-      (!wide.value || source === document.activeElement || document.activeElement === document.body)
+      (!wide.value ||
+        document.activeElement === document.body ||
+        (source === document.activeElement &&
+          !source?.closest('input,textarea,select,[contenteditable]')))
     )
       el?.focus({ preventScroll: true })
   } catch (e) {
@@ -193,7 +222,7 @@ async function read(id: string, q: Query | undefined, peek: boolean) {
     if (ticket === readTicket) opening.value = false
   }
 }
-export function openPaper(id: string, peek = false) {
+export function openPaper(id: string, peek = false): Promise<void> | undefined {
   if (!isId(id)) return
   if (peek && !wide.value) return openPaper(id, false)
   if (peek && route.value.paper) return
@@ -209,7 +238,7 @@ export function openPaper(id: string, peek = false) {
     }
     if (current.value?.paper.id !== id) current.value = undefined
   }
-  void read(id, r.view === 'search' ? r.q : undefined, peek)
+  return read(id, r.view === 'search' ? r.q : undefined, peek)
 }
 export function closeReader() {
   if (busy.value) stopSearch()
@@ -219,6 +248,14 @@ export function closeReader() {
   }
   if (!reading.value) return
   const id = readerId.value ?? null
+  if (inComparison.value) {
+    if (route.value.parent) history.back()
+    else {
+      go('home', 'replace')
+      if (comparing.value.length) sheet.value = 'compare'
+    }
+    return
+  }
   const levels = depth()
   if (levels > 0 && history.length > levels) {
     priorAnchor = id
@@ -234,8 +271,10 @@ export function stopSearch() {
   catalog.cancel('query')
   busy.value = false
   problem.value = undefined
+  if (inSearch.value && !result.value) go('home', 'replace')
 }
 type SearchOptions = {
+  fromInput?: 'text' | 'paste'
   mode?: HistoryMode
   page?: number
   anchor?: string | null
@@ -263,31 +302,42 @@ export async function search(input: Partial<Query>, options: SearchOptions = {})
   const unread = options.unread ?? (options.keepUnread || options.keep ? onlyUnread.value : false)
   const cached =
     mode === 'pop'
-      ? searchHistory.get(history.state?.key)
+      ? anchor
+        ? searchHistory.get(history.state?.key)
+        : undefined
       : options.retainOmissions
         ? excluding.value
         : undefined
   const omit = unread ? (cached ?? [...items.values()].filter((r) => r.read).map((r) => r.card.id)) : []
   const hadReader = route.value.paper
-  lastQuery = { view: 'search', q: { ...emptyQuery(), ...input }, page: pageNo, paper: anchor }
+  // A failed title check must retry the original intent, including its filters.
+  repeatSearch = () =>
+    void search(input, { ...options, mode: mode === 'pop' ? 'replace' : mode, anchor, unread })
   try {
     const q = queryFrom(input)
     const target = anchor || restore
-    const response = await catalog.call(
-      'page',
-      {
-        q,
-        offset: (pageNo - 1) * size.value,
-        limit: size.value,
-        firstVisible:
-          target || mode === 'pop'
-            ? 0
-            : Math.min(6, Math.max(1, Math.ceil((window.innerHeight - 160) / 160))),
-        ...(target ? { anchor: target } : {}),
-        ...(unread ? { omit } : {}),
-      },
-      { channel: 'query' },
-    )
+    const lookup = (value: string) => {
+      if (ticket !== version) throw new DOMException('Cancelled', 'AbortError')
+      const query = { ...q, q: value }
+      return catalog.call(
+        'page',
+        {
+          q: query,
+          offset: (pageNo - 1) * size.value,
+          limit: size.value,
+          firstVisible:
+            target || mode === 'pop'
+              ? 0
+              : Math.min(6, Math.max(1, Math.ceil((window.innerHeight - 160) / 160))),
+          ...(target ? { anchor: target } : {}),
+          ...(unread ? { omit } : {}),
+        },
+        { channel: 'query' },
+      )
+    }
+    const response = options.fromInput
+      ? await searchFromBox(q.q, options.fromInput === 'paste', lookup)
+      : await lookup(q.q)
     if (ticket !== version) return
     const pageIndex = Math.floor(response.offset / size.value) + 1
     if (!anchor) clearReader()
@@ -297,12 +347,16 @@ export async function search(input: Partial<Query>, options: SearchOptions = {})
     onlyUnread.value = unread
     excluding.value = omit
     result.value = response
+    // Only stale rows are inert. Enable the committed page in this render so
+    // focus can return to the item when the reader closes.
+    busy.value = false
     if (sheet.value === 'filters') sheet.value = ''
     const next: Route = { view: 'search', q: response.query, page: pageIndex, paper: anchor }
     const level = options.fromReader ? depth() + 1 : 0
     setRoute(next, mode, level)
     if (restore) history.replaceState({ ...history.state, depth: 0 }, '', locationFor(next))
-    if (options.remember && response.query.q) void rememberQuery(response.query, info.value!.snapshot)
+    if (options.remember && (response.query.q || response.query.author))
+      void rememberQuery(response.query, info.value!.snapshot)
     if (anchor) {
       if (hadReader !== anchor || mode === 'pop' || !options.fromReader)
         void read(anchor, response.query, false)
@@ -328,7 +382,12 @@ export async function search(input: Partial<Query>, options: SearchOptions = {})
     if (mode === 'pop' || !result.value) {
       clearReader()
       result.value = undefined
-      const failed = { ...lastQuery, paper: null } as Route
+      const failed: Route = {
+        view: 'search',
+        q: { ...emptyQuery(), ...input },
+        page: pageNo,
+        paper: null,
+      }
       if (mode === 'pop') route.value = failed
       else route.value = { ...failed, q: { ...emptyQuery(), q: input.q || '' } }
     }
@@ -337,15 +396,17 @@ export async function search(input: Partial<Query>, options: SearchOptions = {})
   }
 }
 export function retry() {
-  if (lastQuery)
-    void search(lastQuery.q, { page: lastQuery.page, anchor: lastQuery.paper, keepUnread: true })
+  if (repeatSearch) repeatSearch()
   else void launch()
 }
-export function submit(q: string) {
+export function submit(q: string, pasted = false) {
   void search(
     { ...(inSearch.value ? route.value.q : emptyQuery()), q },
-    { keep: inSearch.value, remember: true },
+    { keep: inSearch.value, remember: true, fromInput: pasted ? 'paste' : 'text' },
   )
+}
+export function findAuthor(author: string) {
+  void search({ author }, { remember: true })
 }
 export function turn(page: number) {
   void search(route.value.q, { page, keepUnread: true, retainOmissions: true })
@@ -356,6 +417,11 @@ export function apply(patch: Partial<Query>, unread = onlyUnread.value) {
 export async function step(by: number) {
   const next = paperPosition.value + by
   if (next < 0 || next >= shownTotal.value || busy.value) return
+  if (inComparison.value) {
+    const id = comparing.value[next]
+    if (id) go('compare', 'replace', id)
+    return
+  }
   if (!inSearch.value) {
     const c = libraryOrder.value[next]
     if (c) {
@@ -412,6 +478,8 @@ async function locationChanged(mode: HistoryMode) {
   sheet.value = ''
   focused.value = false
   preview.value = false
+  const backToComparison =
+    mode === 'pop' && inComparison.value && mine() && route.value.parent === history.state?.key
   if (mine() && mode === 'pop') size.value = history.state.size || 20
   try {
     if (path === '/search') {
@@ -424,11 +492,23 @@ async function locationChanged(mode: HistoryMode) {
         problem.value = new CatalogFailure('SNAPSHOT_MISMATCH')
         return
       }
+      // Mount the final search field before waiting for the index. Swapping
+      // a temporary home field for it would discard input made during reload.
+      if (!result.value) route.value = { view: 'search', q, page, paper }
       onlyUnread.value = Boolean(mine() && history.state.unread)
       await search(q, { page, anchor: paper, mode, keepUnread: true })
+    } else if (path === '/compare') {
+      const local = mine() && history.state.local
+      if (local && comparing.value.includes(local)) go('compare', mode, local)
+      else {
+        go('home', 'replace')
+        if (comparing.value.length) sheet.value = 'compare'
+      }
     } else if (path === '/library' || path === '/review')
       go(path === '/library' ? 'library' : 'review', mode, mine() ? history.state.local : null)
     else go(path === '/venues' ? 'venues' : 'home', mode)
+    if (backToComparison && comparing.value.length && !sheet.value && !inComparison.value)
+      sheet.value = 'compare'
   } catch (e) {
     priorAnchor = null
     clearReader()

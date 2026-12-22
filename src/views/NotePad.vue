@@ -3,6 +3,7 @@ import { computed, ref, onBeforeUnmount, onMounted, watch } from 'vue'
 import { Download, Check } from '@lucide/vue'
 import type { Paper } from '../data/types.ts'
 import { acceptExisting, draftOf, editDraft, flush } from '../library/notes.ts'
+import { notebook } from '../library/notebook.ts'
 import { items, durable } from '../library/library.ts'
 import { t, download } from '../ui/preferences.ts'
 const props = defineProps<{ paper: Paper; snapshot: string }>()
@@ -41,7 +42,13 @@ function bring(text?: string) {
   editor.value?.scrollIntoView({ block: 'center' })
 }
 function downloadNote() {
-  download(new Blob([draft.value.text], { type: 'text/plain;charset=utf-8' }), id + '.txt')
+  download(
+    notebook(
+      [{ card: props.paper, source: props.paper, snapshot: props.snapshot, note: draft.value.text }],
+      t('我的论文笔记', 'My paper notes'),
+    ),
+    id + '.md',
+  )
 }
 function keep() {
   draft.value.version = saved.value?.version || 0
@@ -94,7 +101,12 @@ function deleteNote() {
       <button v-if="draft.state === 'error'" class="button" @click="keep">
         {{ t('重新保存', 'Retry') }}
       </button>
-      <button v-if="draft.text || draft.state === 'conflict'" class="text" @click="downloadNote">
+      <button
+        v-if="draft.text || draft.state === 'conflict'"
+        class="text"
+        :title="t('保存带出处的 Markdown 笔记', 'Save Markdown with source')"
+        @click="downloadNote"
+      >
         <Download />
         {{ t('下载笔记', 'Download note') }}
       </button>

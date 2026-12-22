@@ -28,6 +28,32 @@
   border-bottom: 1px solid var(--line);
   --button: 2.18rem;
 }
+.reader-jump {
+  min-width: 0;
+  min-height: 30px;
+  padding-inline: 8px;
+  color: var(--body);
+  font-size: var(--small);
+}
+.reader-jump span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.reader-jump svg {
+  width: 1em;
+  height: 1em;
+  flex: none;
+  color: var(--dim);
+}
+.reader-jump:hover,
+.reader-jump:hover svg {
+  color: var(--key);
+}
+.reader-tools,
+.stepper {
+  flex: none;
+}
 .reader-tools .button,
 .reader-tools .text {
   font-size: var(--small);
@@ -244,8 +270,15 @@
 @media (max-width: 49rem) {
   .reader-top {
     padding-inline: 8px 12px;
+    flex-wrap: wrap;
     --button: 2.5rem;
     gap: 4px;
+  }
+  .reader-jump {
+    order: 3;
+    flex: 1 1 100%;
+    justify-content: space-between;
+    min-height: 28px;
   }
   .stepper .vline {
     display: none;
@@ -316,7 +349,7 @@
   }
 }
 @media (max-width: 28rem) {
-  .reader-top .return span,
+  .reader-top .return span:not(.comparison-return),
   .paper-actions .button.primary svg:last-child {
     display: none;
   }
@@ -342,6 +375,9 @@
   }
   .paper-actions .button {
     padding-inline: 7px;
+  }
+  .reader-top .return span.comparison-return {
+    display: none;
   }
   .stepper {
     gap: 1px;

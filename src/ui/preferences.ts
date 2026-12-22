@@ -25,6 +25,11 @@ export const language = setting(
   navigator.language.toLowerCase().startsWith('en') ? 'en' : 'zh-CN',
 )
 export const theme = setting('theme', ['system', 'light', 'dark'] as const, 'system')
+export const citationFormat = setting(
+  'citation',
+  ['bibtex', 'ris', 'csl-json', 'plain'] as const,
+  'bibtex',
+)
 export const density = setting('density', ['regular', 'compact'] as const, 'regular')
 export const textSize = setting('scale', ['normal', 'large', 'larger'] as const, 'normal')
 export const readingType = setting('reading-type', ['sans', 'serif'] as const, 'sans')
@@ -72,6 +77,21 @@ export function issue(e: unknown) {
   const message = e instanceof Error ? e.message : ''
   switch (k) {
     case 'INVALID_QUERY':
+      if (message === 'invalid_text')
+        return t(
+          '检索式含字段名最多 512 个字符。可截取题名中有辨识度的部分。',
+          'Use at most 512 characters including the field syntax. Try a distinctive part of the title.',
+        )
+      if (message === 'or_group')
+        return t(
+          '在 OR 两侧各写一个检索词，最多使用八组。',
+          'Enter a term on both sides of OR. Use up to eight groups.',
+        )
+      if (message === 'exclusion_needs_scope')
+        return t(
+          '请添加要查找的词，或先限定会议或年份，再排除关键词。',
+          'Add a search term or select a conference or year before excluding terms.',
+        )
       if (message.includes('prefix'))
         return t(
           '前缀至少要有 3 个字符，最多匹配 32 个词。请补充完整词。',
@@ -93,8 +113,8 @@ export function issue(e: unknown) {
       )
     case 'NOT_FOUND':
       return t(
-        '本目录未收录该标识。请核对原始链接或标识的大小写。',
-        'This identifier is absent from the catalog. Check capitalization or the source link.',
+        '当前目录未收录这个标识。可改用论文原题或出版方提供的 DOI。',
+        'This identifier is absent from the catalog. Try the original title or the publisher’s DOI.',
       )
     case 'AMBIGUOUS_ID':
       return t(
