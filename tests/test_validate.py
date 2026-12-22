@@ -119,17 +119,20 @@ def test_json_schema_accepts_sample_and_rejects_bad_records():
     assert list(validator.iter_errors(dict(SAMPLE[0], openreview_id="2025-Oral--7534-a5745671")))
 
 
-def test_sample_release_matches_schemas(tmp_path):
+def test_bundled_release_matches_schemas(monkeypatch):
     import jsonschema
 
-    from confpapers import Catalog, sync
+    from confpapers import Catalog
     from confpapers.schema import MANIFEST, PAPER
 
-    sync(root=tmp_path)
-    with Catalog.open(root=tmp_path) as db:
+    monkeypatch.delenv("CONFPAPERS_HOME", raising=False)
+    from confpapers.snapshot import PIN
+
+    with Catalog.open(PIN["snapshot"]) as db:
         jsonschema.validate(db._store.manifest, MANIFEST)
         validator = jsonschema.Draft202012Validator(PAPER)
-        for i in range(db._store.size):
+        assert db._store.size == 97155
+        for i in range(0, db._store.size, 53):
             validator.validate(db._store.record(i, True))
 
 

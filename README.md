@@ -4,28 +4,26 @@
 
 在固定版本的会议目录里检索论文、核对出处，把同一批候选交给研究者复核。SDK 和 CLI 运行时只用 Python 标准库。无需账户、联网搜索服务、模型或付费订阅。没有遥测。
 
-## 从一届真实会议开始
+## 离线查找第一篇论文
 
-在拿到的离线包目录中，用 Python 3.12 或更高版本运行下列命令。从源码开发时也可执行 `python -m pip install .`，或直接运行 `python -m confpapers`。
+**源码树和 wheel 都自带全量目录**。用 Python 3.12 或更高版本，无需下载数据、初始化数据库或创建索引。从源码树运行 `python -m confpapers`，也可以在单独的虚拟环境里安装已取得的 wheel。
 
 ~~~sh
-python -m pip install --no-index ./confpapers-2026.12.1rc1-py3-none-any.whl
-confpapers sync
+python -m pip install --no-index ./confpapers-2026.12.1rc2-py3-none-any.whl
 confpapers status
 confpapers search '"retrieval augmented generation"' --edition acl/2023 --limit 5
 confpapers get acl-2023-short.133 --fields title,authors,abstract,url,evidence
 ~~~
 
-不带参数的 `sync` 安装随包提供的 **ACL 2023 主会长、短文 1,075 条**，不访问网络。该短语命中 2 条。去掉短语引号后，三个词可分别出现在不同字段，共 5 条。先用这一届验证 Agent 工作流，再安装全量目录。
+上面的检索限定了 ACL 2023 主会长、短文 1,075 条。短语命中 2 条。去掉短语引号后，三个词可分别出现在不同字段，共 5 条。省略 `--edition` 即可搜索全部会议。
 
-## 安装全量候选
+## 确认数据范围
 
 这份本地候选覆盖 2023–2026 年 11 个会议的 42 个届次，共 **97,155 条书目**。其中 **20,328 条带可查摘要**，来自 ACL 主会和 ICML 的正式出版卷。其余记录会注明摘要缺失或仅提供链接的原因。检索字段不含 PDF 正文。会议录用日程与已出版卷册分开标记。
 
-在信任发行来源且核对指纹后执行下列命令。示例仅适用于本次提供的候选。
+数据位于 `confpapers/data/`，清单指纹在 `confpapers/pin.json`。普通查询只校验读取的分块。要检查全部文件、查阅各届覆盖范围，可运行下列命令。
 
 ~~~sh
-confpapers sync --from full-v1.zip --snapshot 264c062961a211b7eef092e738c3115d212bb9a518b12e053b8dc13aa06d0803
 confpapers verify
 confpapers status --detail
 confpapers search '"high dimensional spheres"' --edition iclr/2023
@@ -58,6 +56,6 @@ with Catalog.open() as db:
 
 ## 开源与内容边界
 
-代码使用 [MIT](LICENSE)，目录资料保留各自适用的条件。随包样本的题名、作者和摘要来自 [ACL Anthology](https://aclanthology.org/faq/#copyright)。全量候选还包含 [PMLR](https://proceedings.mlr.press/pmlr-license-agreement.html) 的出版文本。获准摘要按 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) 保留署名、原始链接与文本整理说明。引用时应标注原论文。其他来源的集合分发条件仍需单独复核，当前没有对外发行。链接不授予下载或改编原文的权限。
+代码使用 [MIT](LICENSE)，目录资料保留各自适用的条件。随包摘要取自 [ACL Anthology](https://aclanthology.org/faq/#copyright) 和 [PMLR](https://proceedings.mlr.press/pmlr-license-agreement.html) 的出版文本。获准摘要按 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) 保留署名、原始链接与文本整理说明。引用时应标注原论文。其他来源的集合分发条件仍需单独复核，当前没有对外发行。链接不授予下载或改编原文的权限。
 
 如发现错配或需要订正，请在[项目问题区](https://github.com/Violet2726/ai-conference-papers/issues)提供公开 ID、指纹和原站依据，无需上传 PDF、密钥、私人笔记或完整日志。

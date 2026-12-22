@@ -1,3 +1,5 @@
 * text=auto eol=lf
 *.zip binary
 contracts/*.json linguist-generated=true
+confpapers/data/**/*.gz binary linguist-generated=true
+confpapers/data/manifest.json -text linguist-generated=true

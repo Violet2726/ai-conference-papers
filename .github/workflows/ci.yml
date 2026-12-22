@@ -40,7 +40,7 @@ jobs:
           set -euo pipefail
           python -m pip install --no-index --no-deps dist/*.whl
           cd "$RUNNER_TEMP"
-          python -I -m confpapers --root smoke sync
-          python -I -m confpapers --root smoke verify
-          python -I -c "from confpapers import Catalog, Query; db = Catalog.open(root='smoke'); assert db.search(Query('retrieval augmented generation')).total == 5"
-          python -I -m confpapers --root smoke export retrieval --format review --output review.json
+          python -I -m confpapers status
+          python -I -m confpapers verify
+          python -I -c "from confpapers import Catalog, Query; db = Catalog.open(); assert db.search(Query('retrieval augmented generation', editions=['acl/2023'])).total == 5; assert db.search(Query('C++')).total == 11"
+          python -I -m confpapers export retrieval --edition acl/2023 --format review --output review.json

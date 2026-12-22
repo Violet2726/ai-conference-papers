@@ -6,22 +6,20 @@ Find conference papers offline, verify the source, and hand the same ordered can
 
 ## Start with a verified collection
 
-Use Python 3.12 or later. From a distribution folder containing the supplied wheel, start in a new virtual environment.
+**The source checkout and wheel both contain the complete catalog.** Use Python 3.12 or later. Run `python -m confpapers` from the source root or install the supplied wheel into a new virtual environment.
 
 ~~~sh
-python -m pip install --no-index ./confpapers-2026.12.1rc1-py3-none-any.whl
-confpapers sync
+python -m pip install --no-index ./confpapers-2026.12.1rc2-py3-none-any.whl
 confpapers status
 confpapers search '"retrieval augmented generation"' --edition acl/2023 --limit 5
 confpapers get acl-2023-short.133 --fields title,authors,abstract,url,evidence
 ~~~
 
-No-argument sync installs **ACL 2023 only**, bundled with the wheel. The sample contains 1,075 long and short papers. The phrase above matches 2 papers. Without quotes, the three terms can be in different fields and the sample has 5 hits. From a source checkout use `python -m pip install .` or `python -m confpapers`.
+The example restricts the search to 1,075 ACL 2023 long and short papers. The phrase matches 2 papers. Without quotes, the three terms can be in different fields and there are 5 hits. Omit `--edition` to search every conference.
 
-To install the full local candidate, check the manifest fingerprint against an independently trusted pin. The example below is specific to the supplied release. This branch does not publish packages automatically.
+Data lives in `confpapers/data/` and its manifest pin in `confpapers/pin.json`. Queries verify the blocks they read. To validate the whole catalog and locate a paper from a different venue, run the following commands.
 
 ~~~sh
-confpapers sync --from full-v1.zip --snapshot 264c062961a211b7eef092e738c3115d212bb9a518b12e053b8dc13aa06d0803
 confpapers verify
 confpapers search '"high dimensional spheres"' --edition iclr/2023
 ~~~
@@ -53,6 +51,6 @@ Share a review file or append the public fragment returned by `link` to a matchi
 
 ## Boundaries and licensing
 
-The SDK and compiler are [MIT licensed](LICENSE). Source content retains its own terms. The bundled ACL sample contains metadata and normalized abstracts from [ACL Anthology](https://aclanthology.org/faq/#copyright) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The full local candidate also draws normalized published text from [PMLR](https://proceedings.mlr.press/pmlr-license-agreement.html). Cite each paper using the stored title, authors, venue, year and URL. Retain the source and license notices when reusing excerpts. The candidate is for local review and has no blanket redistribution clearance. Data rights do not extend to linked PDFs, models or translated works.
+The SDK and compiler are [MIT licensed](LICENSE). Source content retains its own terms. The bundled abstracts contain normalized published text from [ACL Anthology](https://aclanthology.org/faq/#copyright) and [PMLR](https://proceedings.mlr.press/pmlr-license-agreement.html) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Cite each paper using the stored title, authors, venue, year and URL. Retain the source and license notices when reusing excerpts. The candidate is for local review and has no blanket redistribution clearance. Data rights do not extend to linked PDFs, models or translated works.
 
 The static reader and optional self-hosted translation service are developed separately. A model host may have its own cost and terms. The SDK neither installs nor calls either product. Report corrections with the public ID, snapshot and source through the [project issue tracker](https://github.com/Violet2726/ai-conference-papers/issues).

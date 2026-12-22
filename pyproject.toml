@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "confpapers"
-version = "2026.12.1rc1"
+version = "2026.12.1rc2"
 description = "Main-conference papers from 11 CCF-A AI venues (2023–2026) with offline, reproducible bibliographic search."
 readme = "README.en.md"
 license = "MIT"
@@ -26,15 +26,19 @@ confpapers = "confpapers.cli:main"
 [project.urls]
 Homepage = "https://github.com/Violet2726/ai-conference-papers"
 
+[tool.setuptools]
+include-package-data = false
+
 [tool.setuptools.packages.find]
-include = ["confpapers*"]
+include = ["confpapers"]
+namespaces = false
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
 
 [tool.setuptools.package-data]
-confpapers = ["py.typed","*.json","sample.zip","AGENT.md"]
+confpapers = ["py.typed","*.json","data/manifest.json","data/**/*.gz","AGENT.md"]
 
 [tool.ruff]
 line-length = 104

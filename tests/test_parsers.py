@@ -1,4 +1,4 @@
-from tools.acquire import aaai, acl, virtual
+from tools.acquire import aaai, acl, proceedings, virtual
 from tools.acquire.text import clean, title_key
 from tools.schema import check_record
 
@@ -307,7 +307,7 @@ def test_icml_pmlr_links_and_published_title():
   <a href="https://proceedings.mlr.press/v235/published24.html">abs</a>
 </div>
 """
-    pmlr = virtual.parse_pmlr_index(index, 2024)
+    pmlr = proceedings.parse_pmlr_index(index, 2024)
     pdf = "https://raw.githubusercontent.com/mlresearch/v235/main/assets/turing24a/turing24a.pdf"
     assert pmlr["https://proceedings.mlr.press/v235/turing24a.html"]["pdf_url"] == pdf
     program = {
@@ -360,7 +360,7 @@ def test_neurips_proceedings_track_and_pdf():
   </div>
 </li>
 """
-    papers = virtual.parse_neurips_index(html, virtual.NEURIPS_INDEX.format(year=2023))
+    papers = proceedings.parse_neurips_index(html, proceedings.NEURIPS_INDEX.format(year=2023))
     assert len(papers) == 1
     record = next(iter(papers.values()))
     assert record["track"] == "Datasets and Benchmarks"
@@ -385,7 +385,7 @@ def test_neurips_dois_page_past_ambiguous_titles():
                 {"message": {"items": items, "total-results": 1001, "next-cursor": "one+page"}}
             )
 
-    dois, _ = virtual.neurips_dois(2024, FakeFetcher())
+    dois, _ = proceedings.neurips_dois(2024, FakeFetcher())
     assert len(dois) == 999
     assert title_key("Paper 0") not in dois
     assert dois[title_key("Paper 999")] == "10.52202/test-999"

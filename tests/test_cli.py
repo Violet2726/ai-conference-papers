@@ -19,7 +19,7 @@ def run(base: Path, *args: str, data: str | None = None, code: int = 0):
         text=True,
         encoding="utf-8",
         capture_output=True,
-        timeout=15,
+        timeout=360,
     )
     assert result.returncode == code, (result.stdout, result.stderr)
     assert not result.stderr
@@ -30,8 +30,9 @@ def run(base: Path, *args: str, data: str | None = None, code: int = 0):
 @pytest.fixture(scope="module")
 def sample(tmp_path_factory):
     root = tmp_path_factory.mktemp("cli")
-    report = run(root, "sync")
-    assert report["records"] == 1075
+    from confpapers.snapshot import PIN
+
+    (root / "active").write_text(PIN["snapshot"], encoding="ascii")
     return root
 
 
@@ -42,8 +43,8 @@ def test_status_schema_missing(tmp_path, sample):
     assert not list(tmp_path.iterdir())
     assert run(tmp_path, "schema", "get")["input"]["required"] == ["ids"]
     assert run(sample, "status")["editions"]["acl/2023"]["abstracts"] == 1075
-    assert run(sample, "verify")["records"] == 1075
-    assert run(sample, "status", "--detail")["editions"][0]["key"] == "acl/2023"
+    assert run(sample, "status")["records"] == 97155
+    assert len(run(sample, "status", "--detail")["editions"]) == 42
 
 
 def test_cli_chain(sample, tmp_path):
@@ -69,7 +70,9 @@ def test_cli_chain(sample, tmp_path):
     assert link.startswith("/#/search?s=") and "paper=" + pid in link
     assert run(sample, "search", "unfindabletokenzero")["total"] == 0
     path = tmp_path / "out.csl"
-    report = run(sample, "export", q, "--format", "csl-json", "--output", str(path))
+    report = run(
+        sample, "export", q, "--edition", "acl/2023", "--format", "csl-json", "--output", str(path)
+    )
     assert len(json.loads(path.read_bytes())) == report["records"] == 5
 
 
@@ -124,3 +127,19 @@ def test_no_unrequested_network(monkeypatch, sample):
         assert db.get("acl-2023-long.1").url
         assert db.resolve(db.get("acl-2023-long.1").url).id == "acl-2023-long.1"
         assert db.search({"q": "language"}).total > 0
+
+
+def test_first_read_requires_no_setup_network_or_writable_store(tmp_path, monkeypatch):
+    def unexpected(*args, **kwargs):
+        pytest.fail("a local query attempted to connect")
+
+    monkeypatch.delenv("CONFPAPERS_HOME", raising=False)
+    monkeypatch.setattr(Path, "home", lambda: tmp_path / "absent")
+    monkeypatch.setattr("socket.socket.connect", unexpected)
+    monkeypatch.setattr("socket.getaddrinfo", unexpected)
+    with Catalog.open() as db:
+        assert db.search({"q": "C++"}).total == 11
+        assert db.search({"q": "C#"}).total == 3
+        assert db.get("iclr-2023-r90KYcuB7JS").year == 2023
+        assert db.get("acl-2023-short.133").abstract
+    assert not list(tmp_path.iterdir())

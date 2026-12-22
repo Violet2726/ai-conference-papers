@@ -4,15 +4,14 @@
 
 ## 1　先确认本地版本
 
-首次运行 `confpapers status` 会返回 `SNAPSHOT_MISSING` 和退出码 3。运行 `confpapers sync` 安装内置 ACL 2023，由本地文件解压，无需联网。通过环境变量 `CONFPAPERS_HOME` 或子命令前的 `--root` 指定一个独立的资料目录。不要把它放到待安装的源目录内。
+首次运行直接读取内置的 97,155 条记录，无需联网。先看版本、会议与摘要覆盖，必要时再执行完整校验。
 
 ~~~sh
-confpapers --root ./research sync
-confpapers --root ./research verify
-confpapers --root ./research status
+confpapers status
+confpapers verify
 ~~~
 
-下文省略 `--root`，使用默认目录。如果你选择了自定义目录，请在每次调用中使用相同设置。要直接读一份未安装的、可信的解压目录，请同时提供 `--root` 与子命令后的 `--snapshot`。
+通过环境变量 `CONFPAPERS_HOME` 或子命令前的 `--root` 选择独立资料目录。显式指定的空目录返回 `SNAPSHOT_MISSING` 和退出码 3。用 `confpapers --root ./research sync` 将其指向随包数据，无需复制数据。后续每次调用使用相同设置。要直接读一份未安装的、可信的解压目录，请同时提供 `--root` 与子命令后的 `--snapshot`。
 
 ## 2　先看候选，再取证据
 
@@ -54,6 +53,6 @@ confpapers export 'retrieval' --edition acl/2023 --format bibtex --output refs.b
 
 ## 4　更换和恢复
 
-`sync --from <目录或 ZIP> --snapshot <可信 SHA-256>` 在临时目录完成校验，再切换指针。旧版本保留。用 `Catalog.open(snapshot=旧指纹)` 读取某一已安装版本。重新执行旧包的安装命令可切回。要修复已安装文件，用已核对的原包再次安装相同指纹，损坏副本将保留在 `quarantine`。输入损坏时，先重新获得匹配文件，不编辑清单或手动改名绕过。
+`sync --from <目录或 ZIP> --snapshot <可信 SHA-256>` 在临时目录完成校验，再切换指针。旧版本保留。运行 `confpapers sync` 可切回随包数据。用 `Catalog.open(snapshot=旧指纹)` 读取某一已安装版本。重新执行旧包的安装命令可切回。要修复已安装文件，用已核对的原包再次安装相同指纹，损坏副本将保留在 `quarantine`。输入损坏时，先重新获得匹配文件，不编辑清单或手动改名绕过。
 
 显式的 `sync --release <发行标签> --snapshot <可信指纹>` 才会访问仓库 Release 附件。这个候选没有上传，使用离线包。其他查询命令不联网。范围外和未收录均不能推断某一方向没有研究成果。

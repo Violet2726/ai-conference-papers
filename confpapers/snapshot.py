@@ -22,6 +22,9 @@ from .codec import (
 )
 from .errors import CatalogError, IntegrityError
 
+BUNDLED = Path(__file__).resolve().parent / "data"
+PIN = json.loads(BUNDLED.with_name("pin.json").read_bytes())
+
 
 def home(root: str | Path | None) -> Path:
     return Path(
@@ -46,12 +49,17 @@ def locate(root: str | Path | None, snapshot: str | None) -> tuple[Path, str]:
         try:
             snapshot = (base / "active").read_text(encoding="ascii").strip()
         except FileNotFoundError:
+            if root is None and not os.environ.get("CONFPAPERS_HOME"):
+                return BUNDLED, PIN["snapshot"]
             raise CatalogError("SNAPSHOT_MISSING") from None
         except (UnicodeError, OSError):
             raise IntegrityError("active") from None
         if not DIGEST.fullmatch(snapshot):
             raise IntegrityError("active")
-    return base / "snapshots" / snapshot, snapshot
+    path = base / "snapshots" / snapshot
+    if snapshot == PIN["snapshot"] and not path.exists():
+        return BUNDLED, snapshot
+    return path, snapshot
 
 
 def _validate_manifest(value: dict) -> None:
@@ -117,7 +125,16 @@ def parse_manifest(data: bytes, snapshot: str) -> dict:
 def read_file(root: Path, relative: str, limit: int, role: str) -> bytes:
     path = root / relative
     try:
-        if path.is_symlink() or not path.resolve().is_relative_to(root.resolve()):
+        # The manifest path grammar disallows traversal. lstat only the finite chain
+        # below this root, avoiding two Windows handle walks for each of 6,583 files.
+        if (
+            path.is_symlink()
+            or path.is_junction()
+            or any(
+                parent.is_symlink() or parent.is_junction()
+                for parent in path.parents[: len(Path(relative).parts) - 1]
+            )
+        ):
             raise IntegrityError(role)
         with path.open("rb") as f:
             data = f.read(limit + 1)

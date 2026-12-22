@@ -18,7 +18,7 @@ uv run --no-sync python -m pytest -q
 SOURCE_DATE_EPOCH=1797897600 uv run --no-sync python -m build --wheel --no-isolation
 ~~~
 
-`python -m tools.oracle` 仅在刻意改变语义时重写合成向量。CI 重算判据并比较固定文件。新机器可以先安装 wheel，执行 `confpapers sync` 和 `confpapers verify`。开发工具和原始输入不是 SDK 的安装依赖。
+`python -m tools.oracle` 仅在刻意改变语义时重写合成向量。CI 重算判据并比较固定文件。新机器直接安装含全量数据的 wheel，执行 `confpapers verify`。源码和 wheel 的默认目录均为 `confpapers/data/`。更新前在独立目录构建、审阅并验证全部文件，在同一次提交替换目录与 `confpapers/pin.json`。构建 wheel 时从干净的检出目录开始，避免旧数据混入。开发工具和原始输入不是 SDK 的安装依赖。
 
 ## 复现一个已有发行包
 

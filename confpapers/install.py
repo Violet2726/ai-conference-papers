@@ -16,7 +16,7 @@ from typing import IO
 
 from .codec import MAX_FILE, MAX_MANIFEST, RELEASE, SAFE_PATH
 from .errors import CatalogError, IntegrityError
-from .snapshot import check_snapshot, home, parse_manifest
+from .snapshot import BUNDLED, PIN, check_snapshot, home, parse_manifest
 from .verify import verify
 
 MAX_PACKAGE = 2 * 1024**3
@@ -148,14 +148,11 @@ def sync(
         raise CatalogError(field="source")
     if source is not None and release is not None:
         raise CatalogError(field="release", reason="exclusive_source")
-    if source is None and release is None:
-        if not (DIST / "sample.zip").is_file() or not (DIST / "sample.json").is_file():
-            raise CatalogError("SNAPSHOT_MISSING", reason="use_local_package_with_pin")
-        source = DIST / "sample.zip"
-        pin = json.loads((DIST / "sample.json").read_bytes())
-        if snapshot is not None and snapshot != pin["snapshot"]:
+    builtin = source is None and release is None
+    if builtin:
+        if snapshot is not None and snapshot != PIN["snapshot"]:
             raise CatalogError("SNAPSHOT_MISSING")
-        snapshot = pin["snapshot"]
+        snapshot = PIN["snapshot"]
     if snapshot is None:
         raise CatalogError(field="snapshot")
     check_snapshot(snapshot)
@@ -165,6 +162,20 @@ def sync(
         raise CatalogError("SNAPSHOT_WITHDRAWN")
     base = home(root)
     try:
+        if builtin:
+            built_in_result = verify(BUNDLED, snapshot)
+            if (
+                root is None
+                and not os.environ.get("CONFPAPERS_HOME")
+                and not (base / "active").exists()
+            ):
+                return built_in_result
+            base.mkdir(parents=True, exist_ok=True)
+            with tempfile.TemporaryDirectory(dir=base, prefix=".sync-") as temp:
+                pointer = Path(temp) / "active"
+                pointer.write_bytes((snapshot + "\n").encode("ascii"))
+                os.replace(pointer, base / "active")
+            return built_in_result
         target = base / "snapshots" / snapshot
         target.parent.mkdir(parents=True, exist_ok=True)
         if target.is_symlink():

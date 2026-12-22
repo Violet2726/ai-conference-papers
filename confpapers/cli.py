@@ -23,7 +23,7 @@ class Parser(argparse.ArgumentParser):
 def parser() -> Parser:
     root = Parser(
         prog="confpapers",
-        description="Offline AI conference catalog. Run sync to install a pinned catalog.",
+        description="Offline AI conference catalog. Full data included. No initialization needed.",
         allow_abbrev=False,
     )
     root.add_argument("--version", action="version", version=__version__)

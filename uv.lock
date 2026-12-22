@@ -116,7 +116,7 @@ wheels = [
 
 [[package]]
 name = "confpapers"
-version = "2026.12.1rc1"
+version = "2026.12.1rc2"
 source = { editable = "." }
 
 [package.optional-dependencies]

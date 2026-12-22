@@ -1,6 +1,6 @@
 import json
 
-from tools.acquire import acm
+from tools.acquire import acm, acm_metadata
 from tools.schema import check_record
 
 
@@ -86,7 +86,7 @@ def test_dblp_preserves_signature_order_without_disambiguation_suffixes():
                 }
             ).encode()
 
-    records, _ = acm._dblp_records("3774904", FakeFetcher())
-    paper = acm._from_metadata(records["10.1145/3774904.101"], "www", 2026, "Main")
+    records, _ = acm_metadata.dblp_records("3774904", FakeFetcher())
+    paper = acm_metadata.from_metadata(records["10.1145/3774904.101"], "www", 2026, "Main")
     assert paper["authors"] == ["Ada Lovelace", "Grace Hopper"]
     assert paper["title"] == "Paper"

@@ -149,19 +149,23 @@ def benchmark(folder: Path, samples: int) -> dict:
 
 
 def smoke(folder: Path, home: Path) -> dict:
+    os.environ.pop("CONFPAPERS_HOME", None)
+    full_pin = json.loads((folder / "full.json").read_bytes())["snapshot"]
+    assert call("status")[0]["records"] == 97155
+    assert Catalog.open().snapshot == full_pin
+    assert call("search", "C++")[0]["total"] == 11
     os.environ["CONFPAPERS_HOME"] = str(home)
     missing = call("status", code=3)[0]
     assert missing["error"]["code"] == "SNAPSHOT_MISSING"
-    assert call("sync")[0]["records"] == 1075
+    sid = json.loads((folder / "acl.json").read_bytes())["snapshot"]
+    assert call("sync", "--from", str(folder / "acl"), "--snapshot", sid)[0]["records"] == 1075
     sample = call(
         "search", '"retrieval augmented generation"', "--edition", "acl/2023", "--limit", "5"
     )[0]
     assert sample["total"] == 2 and sample["items"][0]["id"] == "acl-2023-short.133"
     assert call("search", "nonexistenttermxy")[0]["total"] == 0
     sid = sample["snapshot"]
-    full_pin = json.loads((folder / "full.json").read_bytes())["snapshot"]
-    package = folder.parents[1] / "packages/full-v1.zip"
-    full = call("sync", "--from", str(package), "--snapshot", full_pin)[0]
+    full = call("sync")[0]
     assert full["records"] == 97155 and full["snapshot"] == full_pin
     assert call("verify")[0] == full
     query = Query('"high dimensional spheres"', editions=["iclr/2023"])
