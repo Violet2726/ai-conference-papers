@@ -9,6 +9,7 @@ from scisvc.classification.figures import (
 from scisvc.classification.provenance import bibliography_row_key
 from scisvc.translation.formula_boxes import separate_formulas
 from scisvc.translation.geometry import dedupe_plain_text_boxes, merge_caption_boxes, snap_edges
+from scisvc.translation.line_edges import expand_prose, prose_lines
 from scisvc.translation.line_groups import split_structured_rows
 
 
@@ -87,6 +88,7 @@ def align_text_boxes(result, source_words, text_label_ids, page_width) -> None:
     # gutter midpoint.
     if source_words:
         detector_bounds = [tuple(float(value) for value in box.xyxy[:4]) for box in result.boxes]
+        lines = list(prose_lines(source_words))
         for index, box in enumerate(result.boxes):
             if int(box.cls) not in text_label_ids:
                 continue
@@ -95,7 +97,12 @@ def align_text_boxes(result, source_words, text_label_ids, page_width) -> None:
                 for position, bounds in enumerate(detector_bounds)
                 if position != index and int(result.boxes[position].cls) in text_label_ids
             ]
-            left, right = snap_edges(detector_bounds[index], source_words, neighbours, page_width)
+            bounds = detector_bounds[index]
+            if result.names[int(box.cls)] == "plain text":
+                obstacles = [b for i, b in enumerate(detector_bounds) if i != index]
+                left, right = expand_prose(bounds, lines, obstacles)
+                bounds = (left, bounds[1], right, bounds[3])
+            left, right = snap_edges(bounds, source_words, neighbours, page_width)
             box.xyxy[0] = left
             box.xyxy[2] = right
     # Overlapping plain-text boxes compete for glyphs in the
@@ -106,7 +113,7 @@ def align_text_boxes(result, source_words, text_label_ids, page_width) -> None:
         for position, box in enumerate(result.boxes)
         if result.names.get(int(box.cls), "") == "plain text"
     ]
-    if len(plain_positions) >= 3:
+    if len(plain_positions) >= 2:
         entries = [
             (
                 tuple(float(value) for value in result.boxes[position].xyxy[:4]),

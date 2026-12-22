@@ -99,7 +99,7 @@ def _run_worker_with_engine_error(tmp_path, monkeypatch, capsys, *, with_parts):
         yield {"type": "error", "error": "merge failed"}
 
     monkeypatch.setattr(worker, "TrackingTranslationConfig", FakeConfig)
-    monkeypatch.setattr(worker.DocLayoutModel, "load_onnx", staticmethod(lambda: object()))
+    monkeypatch.setattr(worker, "CpuLayoutModel", object)
     monkeypatch.setattr(worker, "async_translate", fake_translate)
     payload = {
         "job_dir": str(job),
@@ -181,7 +181,7 @@ def _run_worker_with_post_engine_failure(tmp_path, monkeypatch, capsys, failure)
         raise failure
 
     monkeypatch.setattr(worker, "TrackingTranslationConfig", FakeConfig)
-    monkeypatch.setattr(worker.DocLayoutModel, "load_onnx", staticmethod(lambda: object()))
+    monkeypatch.setattr(worker, "CpuLayoutModel", object)
     monkeypatch.setattr(worker, "async_translate", fake_translate)
     monkeypatch.setattr(worker, "restore_source_links", failing_restore)
     payload = {

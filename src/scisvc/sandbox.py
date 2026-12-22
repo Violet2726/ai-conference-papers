@@ -14,6 +14,8 @@ from pathlib import Path
 from scisvc.config import Settings
 from scisvc.errors import SAFE_ERRORS, ServiceError
 
+LAYOUT_FILE = "models/doclayout_yolo_docstructbench_imgsz1024.onnx"
+
 
 def environment() -> dict[str, str]:
     return {
@@ -44,7 +46,7 @@ def asset_inventory() -> dict[str, str]:
     )
 
     return {
-        "models/doclayout_yolo_docstructbench_imgsz1024.onnx": MODEL_SHA3,
+        LAYOUT_FILE: MODEL_SHA3,
         **{"fonts/" + k: v["sha3_256"] for k, v in EMBEDDING_FONT_METADATA.items()},
         **{"cmap/" + k: v["sha3_256"] for k, v in CMAP_METADATA.items()},
         **{"tiktoken/" + k: v for k, v in TIKTOKEN_CACHES.items()},

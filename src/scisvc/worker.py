@@ -11,7 +11,6 @@ import threading
 import time
 from pathlib import Path
 
-from babeldoc.docvision.doclayout import DocLayoutModel
 from babeldoc.format.pdf.high_level import async_translate
 
 from scisvc.channel import WorkerChannel
@@ -22,6 +21,7 @@ from scisvc.errors import SAFE_ERRORS, ServiceError, classify_engine_error
 from scisvc.inspection.coverage import evaluate_coverage
 from scisvc.inspection.pages import SourcePages, read_outputs, within
 from scisvc.links import restore_source_links
+from scisvc.translation.detector import CpuLayoutModel
 from scisvc.translation.document import (
     _bibliography_spans,
     _document_bibliography_rows,
@@ -394,7 +394,7 @@ async def _run_task(payload: dict, progress_state: dict) -> int:
     engine_failure: tuple[str, dict] | None = None
     try:
         progress_state["stage"] = "engine"
-        layout_model = DocLayoutModel.load_onnx()
+        layout_model = CpuLayoutModel()
         phase_metrics["layout_model_init_seconds"] = round(
             time.perf_counter() - layout_init_started, 3
         )

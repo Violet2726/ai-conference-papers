@@ -18,6 +18,16 @@ def separate_formulas(result, source_blocks, source_words, text_label_ids) -> No
     }
     formula_box_replacements: dict[int, list] = {}
     source_blocks_by_number = {int(block[5]): block for block in source_blocks if len(block) >= 6}
+    decisions: dict[tuple[int, str], bool] = {}
+
+    def translates(block, label):
+        # All words in a block use the same classification. Keep the
+        # decision local to this page so a later paper cannot reuse it.
+        key = (int(block[5]), label)
+        if key not in decisions:
+            decisions[key] = classify_row(block[4], label).should_translate
+        return decisions[key]
+
     text_box_source_regions: dict[int, set[tuple[str, tuple[float, ...]]]] = {}
     if formula_label_ids and text_label_ids:
         for text_box in result.boxes:
@@ -42,7 +52,7 @@ def separate_formulas(result, source_blocks, source_words, text_label_ids) -> No
                 if not word_area or overlap_area(text_bounds, word_bounds) / word_area < 0.8:
                     continue
                 block = source_blocks_by_number.get(int(word[5]))
-                if not block or not classify_row(block[4], label).should_translate:
+                if not block or not translates(block, label):
                     continue
                 block_bounds = tuple(float(value) for value in block[:4])
                 block_area = max(
@@ -105,7 +115,7 @@ def separate_formulas(result, source_blocks, source_words, text_label_ids) -> No
                     block = source_blocks_by_number.get(int(word[5]))
                     if not block:
                         continue
-                    if not classify_row(block[4], label).should_translate:
+                    if not translates(block, label):
                         continue
                     block_bounds = tuple(float(value) for value in block[:4])
                     block_area = max(
