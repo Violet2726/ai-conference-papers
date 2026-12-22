@@ -23,7 +23,7 @@ from scisvc.inspection.rows import (
 )
 from scisvc.literals import literal_quoted_values
 from scisvc.paragraph_validation import validate_paragraph
-from scisvc.text_normalization import without_engine_apparatus
+from scisvc.quality.rich_text import visible_prose
 
 
 @dataclass(slots=True)
@@ -187,11 +187,10 @@ class UnitEvidence:
                         )
                         unit_texts.setdefault((translation_index, section, unit_id), []).append(
                             (
-                                without_engine_apparatus(restored_unit_source, style_tags=True),
-                                without_engine_apparatus(unit_source, style_tags=True),
-                                without_engine_apparatus(
+                                visible_prose(restored_unit_source),
+                                visible_prose(unit_source),
+                                visible_prose(
                                     unit_output if isinstance(unit_output, str) else "",
-                                    style_tags=True,
                                 ),
                                 # Judged before the apparatus strip above
                                 # deletes the slot/style evidence, exactly

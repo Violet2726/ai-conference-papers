@@ -80,7 +80,7 @@ Use the immutable `confpapers/data/` directory from the matching main source che
 
 ~~~dotenv
 CATALOG_DIR=/absolute/path/to/confpapers/data
-SNAPSHOT=264c062961a211b7eef092e738c3115d212bb9a518b12e053b8dc13aa06d0803
+SNAPSHOT=861e7018698c4c5803e1d8ec6e29a3fe34ba6b85dd91ef93470f6e77eff5c9f5
 PAPER_PDF_HOST_ALLOWLIST=aclanthology.org,proceedings.mlr.press
 ~~~
 

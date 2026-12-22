@@ -182,3 +182,51 @@ def test_pdf_engine_formula_placeholders_restore_before_numeric_validation():
     )
     assert restored == source
     validate_paragraph(source, f"公式保持为 {restored}。", required=True)
+
+
+@pytest.mark.parametrize(
+    "text,expected",
+    [
+        ("Step 8.<style>17: </style>Else", "Step 8. 17: Else"),
+        ("步骤 8.<style>17：</style>否则", "步骤 8. 17： 否则"),
+        ("0<style>.</style>05", "0.05"),
+        ("2,<style>145</style>", "2,145"),
+    ],
+)
+def test_instruction_labels_and_decimal_parts(text, expected):
+    from scisvc.quality.rich_text import flatten_rich_text
+
+    assert flatten_rich_text(text) == expected
+
+
+def test_named_fields_survive_translation_outside_quotes():
+    source = "Use {length_in_cm} and {height} to estimate the area of the rectangle."
+    masked, markers = protect(source)
+    assert "length_in_cm" not in masked and "height" not in masked
+    assert "estimate the area" in masked
+    assert restore(masked, markers) == source
+    target = "使用 {height} 和 {length_in_cm} 来估计这个矩形的面积。"
+    validate_paragraph(source, target)
+    for replacement in ("", "{长度}", "{height}", "{Length_in_cm}"):
+        with pytest.raises(ServiceError, match="template field"):
+            validate_paragraph(source, target.replace("{length_in_cm}", replacement))
+
+
+def test_field_names_can_span_styles_without_absorbing_nearby_text():
+    value = "Report the {base_<style>rate</style>} and the average score."
+    protected, markers = protect(value)
+    assert "base_" not in protected and "rate" not in protected
+    assert "average score" in protected
+    assert restore(protected, markers) == value
+
+
+def test_optimization_operator_is_one_value_even_in_a_numbered_instruction():
+    from scisvc.classification.decision import classify_row
+
+    row = "<style id='1'>15: </style>{v3}arg min{v4}"
+    assert classify_row(row, "plain text").preserve
+    sentence = "We select the point by computing the arg min of the losses."
+    assert classify_row(sentence, "plain text").should_translate
+    masked, values = protect(sentence)
+    assert "arg min" not in masked
+    assert restore(masked, values) == sentence

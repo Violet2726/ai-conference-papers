@@ -8,6 +8,7 @@ import hashlib
 import json
 import re
 from contextlib import asynccontextmanager
+from importlib.metadata import version
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -32,8 +33,6 @@ from scisvc.models import (
     TranslationRequest,
     UploadResponse,
 )
-
-from . import __version__
 
 bearer = HTTPBearer(
     auto_error=False, description="Ephemeral client token issued by the local operator."
@@ -111,7 +110,7 @@ def create_app(
 
     app = TranslationAPI(
         title="AI Conference Papers · Private translation",
-        version=__version__,
+        version=version("ai-conference-services"),
         lifespan=lifespan,
         docs_url=None,
         redoc_url=None,
@@ -200,7 +199,7 @@ def create_app(
 
     @app.delete("/v1/uploads/{upload_id}", status_code=204, tags=["sources"])
     async def delete_upload(upload_id: UUID, client_id: str = Depends(owner)):
-        manager.delete_upload(client_id, str(upload_id))
+        manager.intake.delete_upload(client_id, str(upload_id))
         return Response(status_code=204)
 
     @app.post(

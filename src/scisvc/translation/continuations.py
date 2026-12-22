@@ -128,6 +128,10 @@ def _continuation_shape(previous_source: str, source: str) -> bool:
     source_text = plain_text(source)
     if not previous_text or not source_text:
         return False
+    # Numbered instructions own their line. Reflow into an adjacent instruction
+    # can move an index, formula or control keyword away from its operation.
+    if re.match(r"^\d+\s*[:：](?:\s|$)", source_text):
+        return False
     first_letter = next(
         (index for index, character in enumerate(source_text) if character.isalpha()), None
     )
@@ -143,12 +147,11 @@ def _continuation_shape(previous_source: str, source: str) -> bool:
     if ending.endswith(("...", "…")):
         pass  # An ellipsis trails off; the sentence is still open.
     elif ending and ending[-1] in ".!?。！？":
-        # A slice opening with closing punctuation or a digit
-        # cannot start a sentence, so the full stop before it is
-        # not sentence-final: it is the decimal point of a number
-        # the layout cut in two ("values of 2.8, 3." / "{v1}, {v2}
-        # and ..." hiding "7, 6.0 and ..."), or an abbreviation.
-        if source_text[0] in ",;:，。；：" or source_text[0].isdigit():
+        # A leading number often labels the next table row or instruction.
+        # It can finish a decimal only immediately after a digit and a period.
+        if source_text[0] in ",;:，。；：" or (
+            source_text[0].isdigit() and re.search(r"\d\.$", ending)
+        ):
             return True
         # An abbreviation or initial ("et al.", "Fig.", "J.") ends a
         # word, not the sentence the next slice continues.

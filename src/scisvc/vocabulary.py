@@ -121,6 +121,7 @@ FUNCTION_WORDS = frozenset(
         "into",
         "over",
         "under",
+        "than",
         "between",
         "through",
         "without",

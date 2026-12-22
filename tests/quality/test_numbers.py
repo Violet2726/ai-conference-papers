@@ -5,6 +5,8 @@ from scisvc.paragraph_validation import validate_paragraph
 from scisvc.protection import protect, restore
 from scisvc.quality.language import required_han_count
 from scisvc.quality.numbers import _validate_preserved_numbers
+from scisvc.quality.rich_text import visible_prose
+from scisvc.text_normalization import without_engine_apparatus
 from scisvc.translation.contents import _render_dotted_leaders
 
 
@@ -254,3 +256,42 @@ def test_uppercase_title_accepts_concise_chinese_acronym_heading():
     source = "B.2 IMPLEMENTATION OFGCNII"
     assert required_han_count(source, layout_label="title") == 2
     validate_paragraph(source, "B.2 GCNII 的实现", layout_label="title")
+
+
+@pytest.mark.parametrize("gap", ["", "{v35}"])
+@pytest.mark.parametrize("quantity", ["100K", "4.5M", "12B"])
+def test_magnitude_at_end_of_rich_run(gap, quantity):
+    raw = f"<style>{quantity}</style>{gap}<style>context lengths</style>"
+    source = without_engine_apparatus(raw)
+    for value in (source, visible_prose(raw)):
+        _validate_preserved_numbers(value, f"{quantity} 上下文长度")
+        with pytest.raises(ServiceError, match="magnitude|attachment|numeric"):
+            _validate_preserved_numbers(value, f"{quantity[:-1]} 上下文长度")
+
+
+def test_formula_separator_does_not_attach_a_verb_to_an_identifier():
+    source = without_engine_apparatus("FB15k-{v4}is the subset of FB15k.")
+    translated = without_engine_apparatus("FB15k-{v4} 是 FB15k 的子集。")
+    _validate_preserved_numbers(source, translated)
+    with pytest.raises(ServiceError):
+        _validate_preserved_numbers(source, translated.replace("FB15k", "FB15m"))
+
+
+def test_closed_class_comparator_is_not_part_of_a_decimal_value():
+    source = "less than0.4% wall clock time"
+    protected, values = protect(source)
+    assert "less than " in protected
+    assert all("than" not in token for token in values.values())
+    _validate_preserved_numbers(source, "实际耗时低于 0.4%")
+
+
+def test_evaluation_folds_and_improvement_factors_are_different_roles():
+    _validate_preserved_numbers(
+        "We report 10-fold nested cross-validation on the outer 10 folds.",
+        "我们报告外层 10 折上的 10 折嵌套交叉验证结果。",
+    )
+    _validate_preserved_numbers("A 5-fold improvement.", "提高了 5 倍。")
+    with pytest.raises(ServiceError):
+        _validate_preserved_numbers("Use 5-fold cross validation.", "使用 5 倍交叉验证。")
+    with pytest.raises(ServiceError):
+        _validate_preserved_numbers("A 5-fold improvement.", "提高了 5 折。")

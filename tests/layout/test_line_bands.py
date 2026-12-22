@@ -259,3 +259,17 @@ def test_layout_model_splits_enumerated_text_box_on_real_page():
     assert bands[0][1] == 100.6 and bands[-1][3] == 142.0
     assert all(upper[3] == lower[1] for upper, lower in zip(bands, bands[1:], strict=False))
     assert result.boxes[4].xyxy == [111.3, 190.0, 400.0, 205.0]
+
+
+def test_a_right_aligned_number_gutter_keeps_step_ten_separate():
+    bounds = [100, 80, 400, 119]
+    lines = [
+        (113, 82, 350, 92, "8: select the next sample", 90, 0, 120),
+        (113, 94, 335, 104, "9: estimate the mean", 102, 0, 120),
+        (108.5, 106, 180, 116, "10: stop", 114, 0, 120),
+    ]
+    assert len(structured_row_bands(bounds, lines)) == 3
+    lines[-1] = (*lines[-1][:-1], 136)
+    assert structured_row_bands(bounds, lines) is None
+    lines[-1] = (*lines[-1][:-1], None)
+    assert structured_row_bands(bounds, lines) is None

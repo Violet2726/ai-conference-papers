@@ -3,6 +3,7 @@
 import re
 
 from scisvc.classification.people import _PROSE_MARKERS
+from scisvc.text_shape import OPTIMIZER_PATTERN
 
 _MATH_PROSE_WORDS = frozenset(
     {
@@ -414,6 +415,8 @@ def _is_math_only_fragment(text: str) -> bool:
     plain = re.sub(r"<[^>]*>|\{\s*[vf]\s*\d+\s*\}", " ", plain).strip()
     if plain.endswith("."):
         plain = plain[:-1].rstrip()
+    if OPTIMIZER_PATTERN.fullmatch(re.sub(r"^\d+\s*:\s*", "", plain)):
+        return True
     binary_unicode_minus = _unicode_minus_operands(plain)
     # A slash joining English words is a unit or label phrase
     # ("bits/dim", "nats/token", "encoder/decoder"), not division

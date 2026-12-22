@@ -6,7 +6,13 @@ from html.parser import HTMLParser
 
 from scisvc.errors import ServiceError
 from scisvc.protection import precedes_quantity
+from scisvc.text_normalization import ends_with_quantity, without_engine_apparatus
 from scisvc.text_shape import PAIRED_TAG_PATTERN, RICH_TAG_PATTERN
+
+
+def visible_prose(text: str) -> str:
+    """Strip formula markers before resolving decimal and word boundaries in styled runs."""
+    return flatten_rich_text(without_engine_apparatus(text))
 
 
 def flatten_rich_text(text: str) -> str:
@@ -42,7 +48,12 @@ def _boundary_joins(visible_before: str, segment: str) -> bool:
     which the rendered page separates.
     """
     left, right = visible_before[-1], segment[0]
+    if right.isalpha() and ends_with_quantity(visible_before):
+        return False
     if right.isdigit() and precedes_quantity(visible_before):
+        return False
+    # A numbered instruction after sentence punctuation starts a new token.
+    if left in ".," and re.match(r"\d+[:：](?:\s|$)", segment):
         return False
     return (
         (left.isascii() and left.isalpha() and right.isascii() and right.isalpha())

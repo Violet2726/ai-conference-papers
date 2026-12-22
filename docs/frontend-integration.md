@@ -103,7 +103,7 @@ An upload authorizes local storage and preflight. Translation requires a separat
 }
 ~~~
 
-For an approved publisher source, replace only `source` with `{"type":"paper","paper_id":"acl-2023-short.133","snapshot":"264c062961a211b7eef092e738c3115d212bb9a518b12e053b8dc13aa06d0803"}` on the matching release. A locator cannot guarantee publisher access or grant translation rights.
+For an approved publisher source, replace only `source` with `{"type":"paper","paper_id":"acl-2023-short.133","snapshot":"861e7018698c4c5803e1d8ec6e29a3fe34ba6b85dd91ef93470f6e77eff5c9f5"}` on the matching release. A locator cannot guarantee publisher access or grant translation rights.
 
 ## Recover and cancel
 
@@ -125,6 +125,12 @@ Task status moves from `queued` to `running` and then to `succeeded` or `failed`
 
 `usage_state` is `known`, `partial` or `unknown`. Unknown spending must be shown explicitly. An estimate uses operator-supplied prices and complete provider counters. It is not a bill. `max_cost_usd` requires both registered prices and is enforced on estimated reservations and reported usage.
 
-`quality.level` is `checked`, `review` or `retained_only`. No result is semantically certified. Show `semantic_review="not_performed"` accordingly. Map one-based source and output pages through `page_mapping`. A `claim_direction` finding identifies potentially changed negation, direction, bounds, paired measurements, significance or uncertainty in a field or on a page. Other findings cover alignment, untranslated material, links, terminology, text search and rule collisions. Show every reason and keep unfamiliar reasons visible. Quality is absent if no result is available.
+`quality.level` is `checked`, `review` or `retained_only`. No result is semantically certified. Show `semantic_review="not_performed"` accordingly. Map one-based source and output pages through `page_mapping`. A `claim_direction` finding identifies potentially changed numbers, units, negation, direction, bounds, paired measurements, significance or uncertainty in a field or on a page. Other findings cover alignment, untranslated material, links, terminology, text search and rule collisions. Show every reason and keep unfamiliar reasons visible. Quality is absent if no result is available.
 
 Errors use `application/problem+json` and a matching X-Request-ID. Handle 401 by reconnecting, 403 by checking the registered model or origin, 409 by checking the key or snapshot, 410 by reviewing retention, 413 by reducing input, 422 by correcting fields, 429 by waiting, and 503 by hiding unavailable features. A failure after admission appears inside the task. Check usage before offering another operation.
+
+### Reading review notices
+
+Show downloads for all available outputs of a successful task, including `review`. Review reasons refer to the source and output pages listed in each reason. Empty page lists indicate that the issue has no reliable location. A term or an identifier can span a line break, so let the reader compare the original. A service response cannot certify scientific accuracy.
+
+`coverage.required` counts physical rows needing translation. `verified` excludes unresolved rows and rows from pages with insufficient visible translation. Retained labels, code, formulas and references are separate. Counts alone do not determine whether the file is usable. Missing pages and exposed layout markers stop delivery. Localized text gaps, suspect measurements or altered identifiers need a verified majority in every requested artifact. The worker weights the original prose by word count and checks its translated Chinese character pairs in the final pages. A derived cross-page row never increases the verified total.

@@ -22,6 +22,10 @@ PAIRED_TAG_PATTERN = re.compile(
 # Engine placeholders hide a formula -- or, routinely, a single
 # accented glyph the layout engine could not typeset as text.
 ENGINE_PLACEHOLDER_PATTERN = re.compile(r"\{[vf]\d+\}", re.IGNORECASE)
+# Named fields are literal parts of prompts and data templates. Braced layout
+# operators have their own grammar and never represent user-supplied fields.
+TEMPLATE_FIELD_PATTERN = re.compile(r"\{(?![vf]\d+\})[A-Za-z_][A-Za-z0-9_-]{0,127}\}", re.I)
+OPTIMIZER_PATTERN = re.compile(r"(?<![A-Za-z])arg\s*(?:min|max)(?![A-Za-z])", re.I)
 
 
 # Extraction glue can weld an English prose word onto a digit-bearing
@@ -203,6 +207,21 @@ EMAIL_PATTERN = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 def strip_urls(text: str) -> str:
     """Remove URLs whole, including space-split slug continuations."""
     return URL_PATTERN.sub(" ", text)
+
+
+# A line break can split a numbered identifier at its hyphen
+# ("ViT- L/16", "Kinet- ics700", "JFT- 300M"). Protecting only the
+# digit-bearing tail leaves the head visible prose: the model drops
+# or translates it, the marker restores just the tail, and the
+# identifier gate -- which joins hyphen breaks -- then rejects every
+# candidate, repair included. The whole split identifier is one
+# protected value. A hyphen-broken ordinary word ("informa- tion",
+# "pre- trained") has no digit in its tail and stays translatable.
+SPLIT_IDENTIFIER = re.compile(
+    r"(?<![A-Za-z0-9_])\d+x[A-Z][A-Za-z]+-\s+[a-z]+|"
+    r"(?<![A-Za-z0-9_])[A-Za-z][A-Za-z0-9]*-\s+"
+    r"[A-Za-z0-9][A-Za-z0-9_./:+-]*\d[A-Za-z0-9_./:+-]*(?![A-Za-z0-9_])"
+)
 
 
 IDENTIFIER_WITH_DIGIT_PATTERN = re.compile(

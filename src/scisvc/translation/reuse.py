@@ -4,7 +4,7 @@ import re
 import threading
 from collections.abc import Callable
 
-from scisvc.classification.rows import terminal_formula_prose_source
+from scisvc.classification.rows import layout_label, terminal_formula_prose_source
 from scisvc.classification.surface import rejoin_line_break_hyphens
 from scisvc.errors import ServiceError
 from scisvc.paragraph_validation import validate_paragraph
@@ -17,6 +17,10 @@ def _title_key(text: str) -> str:
     return re.sub(r"\s+", " ", value).strip()
 
 
+def _continuation_key(rows: list[dict]) -> tuple[tuple[str, str], ...]:
+    return tuple((row["input"], layout_label(row)) for row in rows)
+
+
 class DocumentTranslations:
     """A repeated row can carry a new label. Validate the cached value under that label."""
 
@@ -25,6 +29,20 @@ class DocumentTranslations:
         self._lock = threading.Lock()
         self._rows: dict[str, tuple[str, str]] = {}
         self._titles: dict[str, str] = {}
+        self._groups: dict[tuple[tuple[str, str], ...], tuple[str, ...]] = {}
+
+    def continuation(self, rows: list[dict]) -> dict[int, str] | None:
+        """Chinese word order can put a neighbouring value in a different layout slice."""
+        with self._lock:
+            parts = self._groups.get(_continuation_key(rows))
+        if parts is None:
+            return None
+        return {row["id"]: part for row, part in zip(rows, parts, strict=True)}
+
+    def remember_continuation(self, rows: list[dict], parts: dict[int, str]) -> None:
+        with self._lock:
+            if len(self._groups) < _LIMIT:
+                self._groups[_continuation_key(rows)] = tuple(parts[row["id"]] for row in rows)
 
     def title(self, source: str) -> str | None:
         with self._lock:
@@ -38,7 +56,10 @@ class DocumentTranslations:
     def pairs(self) -> list[tuple[str, str]]:
         """A snapshot deduplicated by source text for the glossary check."""
         with self._lock:
-            return [(source, value) for source, (_, value) in self._rows.items()]
+            entries = {source: value for source, (_, value) in self._rows.items()}
+            for group, parts in self._groups.items():
+                entries[" ".join(source for source, _ in group)] = "".join(parts)
+            return list(entries.items())
 
     def lookup(self, source: str, label: str) -> str | None:
         with self._lock:

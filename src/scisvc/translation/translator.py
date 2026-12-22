@@ -18,7 +18,7 @@ from scisvc.classification.figures import (
     FigureTextProvenance,
     figure_retention_applies,
 )
-from scisvc.classification.provenance import BibliographyProvenance, bibliography_row_key
+from scisvc.classification.provenance import BibliographyProvenance
 from scisvc.classification.rows import (
     layout_label,
     paragraph_input,
@@ -26,7 +26,6 @@ from scisvc.classification.rows import (
 )
 from scisvc.classification.surface import (
     KEYWORD_LIST_LABEL,
-    TITLE_LABELS,
     DocumentVocabulary,
     plain_text,
     rejoin_line_break_hyphens,
@@ -51,7 +50,9 @@ from scisvc.translation.prompts import (
     _system_with_paper_boundary,
 )
 from scisvc.translation.recovery import restore_model_text
+from scisvc.translation.references import is_reference_row, retained_by_selection
 from scisvc.translation.reuse import DocumentTranslations
+from scisvc.translation.roles import marker_guidance
 from scisvc.translation.source import _restore_source_surface, _retained_source_text
 from scisvc.translation.terminology import DocumentGlossary
 
@@ -195,75 +196,6 @@ class BoundedOpenAITranslator(OpenAITranslator):
             response if response.strip() else self._completion(messages, request_kind=request_kind)
         )
 
-    def _retained_by_bibliography_selection(self, label: str) -> bool:
-        # Headings and captions are prose wherever they sit; every
-        # other row of a bibliography-only selection is a reference
-        # row. Mirrors bibliography_region membership.
-        return (
-            self.bibliography_only_selection
-            and label not in TITLE_LABELS
-            and not label.endswith("_caption")
-        )
-
-    def _is_document_bibliography_row(self, source: str, label: str) -> bool:
-        if (source, label) in getattr(self, "_retained_reference_fragments", ()):
-            # The registry is context-free: a slice retained inside a
-            # proven reference batch must not retain the same text
-            # elsewhere when classification requires it translated.
-            # A reference line's "Model" slice registered this way
-            # retained the body table header "Model" (same label),
-            # which echoed untranslated and failed coverage on a
-            # real paper. Mid-word slices classify as not requiring
-            # translation and keep their retry protection.
-            return not classify_row(source, label).should_translate
-        if (
-            not self.document_bibliography_rows
-            or label == KEYWORD_LIST_LABEL
-            or label in TITLE_LABELS
-            or label.endswith("_caption")
-        ):
-            return False
-        key = bibliography_row_key(source)
-        if self.document_bibliography_rows.proves_reference_row(source):
-            return True
-        # Mid-word slices of a reference line arrive as
-        # fallback_line rows too short for the span proof; the
-        # fragment proof (in the region, nowhere outside it) is
-        # scoped to that label so ordinary short body rows keep
-        # failing open to translation. A row classification
-        # requires translated is retained on this direct proof
-        # only when its shape is a slice of a larger line -- it
-        # starts lowercase mid-sentence ("lossy compression
-        # rates of", "aron van", "flow-based") or carries the
-        # internal punctuation of a cut author list ("Ke, Sur").
-        # Those slices reached the model and rendered
-        # half-translated inside retained entries on a real
-        # paper. A standalone residual word ("Model") has
-        # neither shape: occurring only inside references in the
-        # extracted text, it can still be a body table header
-        # the extraction missed, and retaining it failed
-        # coverage. Neighbour proofs (registry, batch voting)
-        # keep the stricter guard; this is direct evidence about
-        # the row itself. The exact-line and span proofs above
-        # are whole-line evidence and keep retaining reference
-        # prose. A long fragment needs no slice shape: at 16+
-        # alphanumeric characters occurring only inside the
-        # region ("Going deeper with convolu", cut mid-word at
-        # a column edge on a real CVPR paper) it cannot be a
-        # generic body label extraction missed, and sending it
-        # rendered a half-translated title inside the entry.
-        if label != "fallback_line" or not (
-            self.document_bibliography_rows.proves_reference_fragment(key)
-        ):
-            return False
-        if not classify_row(source, label).should_translate:
-            return True
-        if len(key) >= 16:
-            return True
-        plain = plain_text(source)
-        first_letter = next((character for character in plain if character.isalpha()), "")
-        return len(key) >= 5 and (first_letter.islower() or "," in plain or ";" in plain)
-
     def _assemble_inline_annotation(
         self, source: str, translated_annotation: str, label: str
     ) -> str:
@@ -302,7 +234,9 @@ class BoundedOpenAITranslator(OpenAITranslator):
         annotation = parts[2]
 
         protected, markers = self._protect_engine_input(annotation)
-        candidate = self._completion_with_empty_retry(self.prompt(protected))
+        messages = self.prompt(protected)
+        messages[0]["content"] += marker_guidance([markers])
+        candidate = self._completion_with_empty_retry(messages)
         translated_annotation, _candidate = restore_model_text(self, candidate, protected, markers)
         return self._assemble_inline_annotation(source, translated_annotation, label)
 
@@ -326,14 +260,14 @@ class BoundedOpenAITranslator(OpenAITranslator):
             return fixed_label
         if preserve_document_label(text, label, self.document_labels):
             return _retained_source_text(text)
-        if self._is_document_bibliography_row(text, label):
+        if is_reference_row(self, text, label):
             return _retained_source_text(text)
         if self._is_figure_row(text, label):
             return _retained_source_text(text)
         title_translation = self.translations.title(text)
         if title_translation is not None:
             return title_translation
-        if self._retained_by_bibliography_selection(label):
+        if retained_by_selection(self, label):
             return _retained_source_text(text)
         classification = classify_row(text, label)
         if classification.preserve:
@@ -366,6 +300,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
             ]
         else:
             messages = self.prompt(protected, preceding_context=preceding_context)
+        messages[0]["content"] += marker_guidance([markers])
         if label == KEYWORD_LIST_LABEL:
             messages[0]["content"] += _KEYWORD_LIST_GUIDANCE
         candidate = self._completion_with_empty_retry(messages)

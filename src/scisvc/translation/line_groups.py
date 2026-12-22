@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from copy import copy
 
 from scisvc.classification.annotations import (
     _is_pseudocode_block,
@@ -105,6 +104,7 @@ def structured_row_bands(bounds, lines):
         row["marker"] = int(match.group(1)) if match else None
         if match:
             markers.append(index)
+            row["label_end"] = ordered[0][7] if len(ordered[0]) > 7 else None
 
     def bands_for(groups):
         # Boundaries sit a quarter of the baseline pitch below the
@@ -188,10 +188,11 @@ def structured_row_bands(bounds, lines):
     if len(markers) >= 3 and leading_fragments:
         numbers = [rows[index]["marker"] for index in markers]
         lefts = [rows[index]["left"] for index in markers]
-        if (
-            all(later == earlier + 1 for earlier, later in zip(numbers, numbers[1:], strict=False))
-            and max(lefts) - min(lefts) <= 3.0
-        ):
+        # Multi-digit labels add columns on the left of a right-aligned gutter.
+        # Compare actual punctuation positions, independent of the instruction length.
+        ends = [rows[i]["label_end"] for i in markers]
+        aligned = max(lefts) - min(lefts) <= 3 or (None not in ends and max(ends) - min(ends) <= 3)
+        if aligned and all(b == a + 1 for a, b in zip(numbers, numbers[1:], strict=False)):
             starts = [0, *markers[1:]]
             groups = [
                 rows[index : markers[position + 1] if position + 1 < len(markers) else len(rows)]
@@ -251,102 +252,3 @@ def structured_row_bands(bounds, lines):
     if instructions < 2 or not _is_pseudocode_block(joined) or ragged * 5 < len(rows) * 2:
         return None
     return bands_for([[row] for row in rows])
-
-
-def split_structured_rows(result, source_page, source_blocks) -> None:
-    # Line-structured rows (enumerated steps, algorithm
-    # bodies, italic statement blocks) merged into one
-    # plain-text box lose their line structure: reflowed
-    # translation overprints retained formula glyphs, and a
-    # statement's formulas collapse into one placeholder.
-    # Split such boxes into per-row bands; the block-text
-    # prefilter keeps line geometry off pages without them.
-    if source_page is not None and any(
-        result.names.get(int(box.cls), "") == "plain text" for box in result.boxes
-    ):
-        marker_lines = sum(
-            1
-            for block in source_blocks
-            for line in str(block[4]).splitlines()
-            if _ENUMERATED_ROW.match(line.strip()) or _is_pseudocode_instruction_line(line.strip())
-        )
-        # Statement blocks need the same line geometry; only
-        # pages carrying inline mathematics can contain one,
-        # so the span-level extraction stays off other pages.
-        math_lines = sum(
-            1
-            for block in source_blocks
-            for line in str(block[4]).splitlines()
-            if any(unicodedata.category(char) == "Sm" or "Ͱ" <= char <= "Ͽ" for char in line)
-        )
-        # A tall plain-text box may be a hanging-indent entry
-        # region (bibliography) detected as one box; it needs
-        # the same line geometry to split into entry bands.
-        tall_plain_box = any(
-            result.names.get(int(box.cls), "") == "plain text"
-            and float(box.xyxy[3]) - float(box.xyxy[1]) >= 100.0
-            for box in result.boxes
-        )
-        if marker_lines >= 3 or math_lines >= 2 or tall_plain_box:
-            # Baseline = origin of the largest spans; line
-            # bounding boxes overlap adjacent rows (formula
-            # glyphs, ascenders), baselines do not.
-            def line_baseline(line):
-                largest = max(span["size"] for span in line["spans"])
-                origins = [
-                    float(span["origin"][1])
-                    for span in line["spans"]
-                    if span["size"] >= largest - 0.5
-                ]
-                return sorted(origins)[len(origins) // 2]
-
-            def italic_fraction(line):
-                # Share of prose-font characters set in an
-                # italic face. Math fonts (CM*, MS*, and the
-                # other TeX symbol families) are not prose:
-                # their glyphs must not make a roman paragraph
-                # read as an italic statement, and subscript
-                # sizes are not the prose size either.
-                largest = max(span["size"] for span in line["spans"])
-                prose = italic = 0
-                for span in line["spans"]:
-                    font = str(span.get("font", "")).split("+")[-1]
-                    if span["size"] < largest - 0.5 or re.match(
-                        r"(CM|MS|EU|LA|RS|XY|MT|BL)[A-Z]|rsfs|txsy|wasy|stmary",
-                        font,
-                    ):
-                        continue
-                    chars = sum(char.isalpha() for char in span["text"])
-                    prose += chars
-                    if "ital" in font.casefold() or "oblique" in font.casefold():
-                        italic += chars
-                return italic / prose if prose else 0.0
-
-            source_lines = [
-                (
-                    float(line["bbox"][0]),
-                    float(line["bbox"][1]),
-                    float(line["bbox"][2]),
-                    float(line["bbox"][3]),
-                    "".join(span["text"] for span in line["spans"]),
-                    line_baseline(line),
-                    italic_fraction(line),
-                )
-                for block in source_page.get_text("dict")["blocks"]
-                if block.get("type") == 0
-                for line in block["lines"]
-                if line["spans"]
-            ]
-            split_boxes = []
-            for box in result.boxes:
-                bands = None
-                if result.names.get(int(box.cls), "") == "plain text":
-                    bands = structured_row_bands(box.xyxy[:4], source_lines)
-                if not bands:
-                    split_boxes.append(box)
-                    continue
-                for band in bands:
-                    replacement = copy(box)
-                    replacement.xyxy = list(band)
-                    split_boxes.append(replacement)
-            result.boxes = split_boxes

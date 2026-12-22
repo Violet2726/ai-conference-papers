@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import hashlib
 from dataclasses import dataclass
 from pathlib import Path
 from uuid import uuid4
@@ -14,19 +13,18 @@ from scisvc.config import Settings
 from scisvc.database import Database, encode, missing, now_iso, sha
 from scisvc.errors import SAFE_ERRORS, ServiceError
 from scisvc.execution import generate
+from scisvc.intake import Intake, receipt_until
 from scisvc.models import (
-    PageRange,
     PaperSource,
-    TextSource,
     TranslationRequest,
     Usage,
 )
 from scisvc.provider.budget import RequestBudget, public_usage
 from scisvc.provider.profile import ProviderInput
 from scisvc.renderer import PageSelection
-from scisvc.sandbox import Sandbox, failure
+from scisvc.sandbox import Sandbox
 from scisvc.security import authorized
-from scisvc.storage import Artifacts, _copy, _remove, _uuid, publish, store_lock
+from scisvc.storage import Artifacts, _remove, _uuid, publish, store_lock
 
 
 @dataclass
@@ -49,10 +47,10 @@ class TaskManager:
         self.ready = False
         self._pdf = asyncio.Semaphore(1)
         self._text = asyncio.Semaphore(2)
-        self._upload = asyncio.Semaphore(2)
         # Source downloads may take seconds. A text job never waits behind a PDF transfer.
         self._submit = {"summary": asyncio.Lock(), "pdf": asyncio.Lock()}
         self.admission = Admission(settings, db)
+        self.intake = Intake(settings, db, self.sandbox, self.admission, self.cleanup)
         self._sweeper: asyncio.Task | None = None
         self._ownership = store_lock(settings.data_dir)
         self.healthy = True
@@ -137,129 +135,9 @@ class TaskManager:
         if not self.ready or not self.healthy or (pdf and not self.sandbox.ready):
             raise ServiceError("SERVICE_NOT_READY", "The requested capability is not ready.", 503)
 
-    def _directory(self) -> Path:
-        path = self.settings.intake_root / str(uuid4())
-        path.mkdir(mode=0o700)
-        return path
-
-    def _until(self) -> str:
-        return now_iso(self.settings.retention_hours + self.settings.receipt_hours)
-
     async def upload(self, owner: str, key: str, stream, content_length: int | None) -> dict:
         self._check_ready(pdf=True)
-        cap = self.settings.max_pdf_bytes
-        if content_length is not None and (content_length > cap or content_length <= 0):
-            raise ServiceError("PDF_TOO_LARGE", "Check the permitted document size.", 413)
-        async with self._upload:
-            slot = str(uuid4())
-            await self.admission.reserve(slot, owner, "upload", content_length or cap)
-            work = None
-            try:
-                work = self._directory()
-                path = work / "input.pdf"
-                checksum = hashlib.sha256()
-                size = 0
-                header = bytearray()
-                with path.open("xb") as out:
-                    async with asyncio.timeout(90):
-                        async for chunk in stream:
-                            size += len(chunk)
-                            if size > cap or (content_length is not None and size > content_length):
-                                raise ServiceError(
-                                    "PDF_TOO_LARGE", "The document exceeds its byte limit.", 413
-                                )
-                            if len(header) < 5:
-                                header.extend(chunk[: 5 - len(header)])
-                                if not b"%PDF-".startswith(header):
-                                    raise failure("INVALID_PDF")
-                            checksum.update(chunk)
-                            out.write(chunk)
-                if header != b"%PDF-" or (content_length is not None and size != content_length):
-                    raise failure("INVALID_PDF")
-                content = checksum.hexdigest()
-                old = self.db.lookup(owner, key, "upload", content)
-                if old:
-                    return old["upload"]
-
-                details = await self.sandbox.inspect(path, "inspect")
-                # Another upload may have completed while the sandbox inspected these bytes.
-                old = self.db.lookup(owner, key, "upload", content)
-                if old:
-                    return old["upload"]
-                count, client, global_size = self.db.upload_usage(owner)
-                if (
-                    count >= self.settings.max_pending_uploads_per_client
-                    or client + size > self.settings.max_pending_upload_bytes_per_client
-                    or global_size + size > self.settings.max_pending_upload_bytes_total
-                ):
-                    raise failure("UPLOAD_QUOTA_EXCEEDED")
-                upload = dict(
-                    upload_id=str(uuid4()),
-                    sha256=content,
-                    bytes=size,
-                    pages=details["pages"],
-                    expires_at=now_iso(self.settings.retention_hours),
-                )
-                destination = self.settings.upload_root / upload["upload_id"]
-                work.rename(destination)
-                try:
-                    self.db.record_upload(owner, key, upload, self._until())
-                except BaseException:
-                    self.cleanup(destination)
-                    raise
-                return upload
-            finally:
-                self.admission.release(slot)
-                if work is not None:
-                    self.cleanup(work)
-
-    def delete_upload(self, owner: str, rid: str):
-        self.db.drop_upload(owner, rid)
-        self.cleanup(self.settings.upload_root / rid)
-
-    async def _prepare(
-        self, owner: str, request: TranslationRequest, work: Path
-    ) -> tuple[dict, str, int | None, PageSelection | None]:
-        source = request.source
-        if isinstance(source, TextSource):
-            return (
-                source.model_dump(exclude={"title", "abstract"}, exclude_none=True),
-                sha(encode({"title": source.title, "abstract": source.abstract})),
-                None,
-                None,
-            )
-        file = work / "source.pdf"
-        if isinstance(source, PaperSource):
-            if self.catalog_error:
-                raise ServiceError("CATALOG_INTEGRITY_FAILED", "Reinstall the locator data.", 503)
-            paper = await asyncio.to_thread(self.catalog.resolve, source)
-            checksum, _ = await asyncio.to_thread(self.catalog.download, paper, file)
-        else:
-            rid = str(source.upload_id)
-            uploaded = self.db.upload(owner, rid)
-            checksum = uploaded["sha256"]
-            await asyncio.to_thread(
-                _copy,
-                self.settings.upload_root / rid / "input.pdf",
-                file,
-                checksum,
-                self.settings.max_pdf_bytes,
-            )
-        limits = request.pages.model_dump() if isinstance(request.pages, PageRange) else {}
-        details = await self.sandbox.inspect(file, "extract", **limits)
-        selection = PageSelection(
-            limits.get("first", 1),
-            limits.get("last", details["pages"]),
-            details.get("starts_in_references") is True,
-            details.get("references_only") is True,
-            details.get("links_incomplete") is True,
-        )
-        return (
-            source.model_dump(mode="json", exclude_none=True),
-            checksum,
-            details["pages"],
-            selection,
-        )
+        return await self.intake.upload(owner, key, stream, content_length)
 
     async def submit(
         self, owner: str, key: str, request: TranslationRequest, credential: str | None
@@ -279,7 +157,7 @@ class TaskManager:
                 return self.artifacts.get(owner, old["id"])
             self._check_ready(request.kind == "pdf")
             provider, limits = authorized(self.settings, request, credential)
-            duplicate = self.db.active(owner, fingerprint, key, self._until())
+            duplicate = self.db.active(owner, fingerprint, key, receipt_until(self.settings))
             if duplicate:
                 return duplicate
 
@@ -287,9 +165,11 @@ class TaskManager:
             reservation = await self.admission.reserve(rid, owner, request.kind)
             work = None
             try:
-                work = self._directory()
+                work = self.intake.directory()
                 async with asyncio.timeout(120):
-                    source, checksum, count, selection = await self._prepare(owner, request, work)
+                    source, checksum, count, selection = await self.intake.prepare(
+                        owner, request, work, None if self.catalog_error else self.catalog
+                    )
                 if self.db.lookup(owner, key, "translation", fingerprint):
                     raise ServiceError("IDEMPOTENCY_CONFLICT", "Key is already in use.", 409)
                 created = now_iso()
@@ -321,7 +201,7 @@ class TaskManager:
                     rate_limit_database=str(self.settings.database_path),
                     rate_limit_owner=rid,
                 )
-                self.db.enqueue(owner, key, fingerprint, info, self._until())
+                self.db.enqueue(owner, key, fingerprint, info, receipt_until(self.settings))
                 if request.kind == "summary":
                     self.admission.record_summary(owner)
                 active = Active(reservation, work, budget, selection)

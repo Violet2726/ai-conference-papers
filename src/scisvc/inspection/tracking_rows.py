@@ -3,13 +3,10 @@
 from __future__ import annotations
 
 import re
-from collections import Counter
-from dataclasses import dataclass, field
 
 from scisvc.classification.decision import classify_row
-from scisvc.classification.figures import FigureTextProvenance, figure_retention_applies
+from scisvc.classification.figures import figure_retention_applies
 from scisvc.classification.provenance import (
-    BibliographyProvenance,
     bibliography_row_key,
 )
 from scisvc.classification.rows import (
@@ -19,98 +16,24 @@ from scisvc.classification.rows import (
 from scisvc.classification.surface import (
     KEYWORD_LIST_LABEL,
     TITLE_LABELS,
-    DocumentVocabulary,
 )
 from scisvc.errors import ServiceError
+from scisvc.inspection.completeness import review_reason
 from scisvc.inspection.fidelity import (
     _duplicate_page_translation,
     han_sequence,
 )
+from scisvc.inspection.quantities import final_pdf_preserves_numbers
 from scisvc.inspection.rows import (
-    _final_pdf_preserves_source_numbers,
     _restore_babeldoc_placeholders,
     _restored_validation_source,
-    _tracker_error_category,
     _tracking_layout,
 )
-from scisvc.inspection.tracking_index import RegionEvidence, UnitEvidence
+from scisvc.inspection.tracking_state import InspectionContext, RowCounts, Verdict
 from scisvc.literals import literal_quoted_values
 from scisvc.paragraph_validation import validate_paragraph
 from scisvc.quality.claims import needs_claim_review
 from scisvc.text_normalization import without_engine_apparatus
-from scisvc.text_shape import MARKER_PATTERN
-
-type Verdict = tuple[dict[str, object], list[str], str | None]
-
-
-@dataclass(slots=True)
-class InspectionContext:
-    regions: RegionEvidence
-    units: UnitEvidence
-    page_translation_groups: list[tuple[int, list[dict]]]
-    document_labels: set[str]
-    document_vocabulary: DocumentVocabulary | None
-    bibliography_provenance: BibliographyProvenance | None
-    figure_provenance: FigureTextProvenance | None
-    figure_source_page_offset: int
-    source_pages: list[str] | None
-    final_translation_pages: dict[str, list[str]] | None
-    retained_texts: dict[int, list[tuple[str, ...]]] | None
-    tracked_pages: int
-    expected_pages: int | None
-
-
-@dataclass(slots=True)
-class RowCounts:
-    reference_evidence_outside_region: int = 0
-    translator_errors: int = 0
-    error_categories: set[str] = field(default_factory=set)
-    error_counts: Counter[str] = field(default_factory=Counter)
-    placeholder_errors: int = 0
-    placeholder_fragment_rows: int = 0
-    fallback_count: int = 0
-    preserved_source_fallbacks: int = 0
-    total_fallback_count: int = 0
-    fallback_reason_counts: Counter[str] = field(default_factory=Counter)
-    warning_count: int = 0
-    translatable_pages: list[int] = field(default_factory=list)
-    any_row_needs_translation: bool = False
-    required_rows: int = 0
-    claim_direction_pages: set[int] = field(default_factory=set)
-    translated_han_by_page: list[str] = field(default_factory=list)
-    preserved_document_label_count: int = 0
-    retained_source_rows: dict[str, int] = field(default_factory=dict)
-    numeric_checks_deferred_to_final_pdf: int = 0
-    fragment_integrity_deferred_to_unit: int = 0
-    completeness_deferred_to_unit: int = 0
-    cross_page_duplicate_outputs_reused: int = 0
-    absolute_page: int = 0
-
-    def record_trackers(self, trackers: list[dict], preserved_source: bool) -> None:
-        for tracker in trackers:
-            if tracker.get("has_error") or tracker.get("error_message"):
-                message = str(tracker.get("error_message") or "").casefold()
-                category = _tracker_error_category(message)
-                if not (preserved_source and category == "source_echo_or_low_edit_distance"):
-                    self.translator_errors += 1
-                    self.error_categories.add(category)
-                    self.error_counts[category] += 1
-            if (
-                tracker.get("input")
-                and MARKER_PATTERN.search(str(tracker.get("input")))
-                and tracker.get("placeholder_full_match") is False
-            ):
-                self.placeholder_errors += 1
-            if tracker.get("fallback_to_translate"):
-                self.total_fallback_count += 1
-                if preserved_source:
-                    self.preserved_source_fallbacks += 1
-                    continue
-                self.fallback_count += 1
-                message = str(tracker.get("error_message") or "").casefold()
-                self.fallback_reason_counts[
-                    _tracker_error_category(message) if message else "unspecified"
-                ] += 1
 
 
 def inspect_row(
@@ -198,61 +121,18 @@ def inspect_row(
             validation_output = checked_output
             minimum_han_source = terminal_formula_prose_source(source)
             counts.cross_page_duplicate_outputs_reused += 1
-    # Engine placeholder markers ({v7}) are not paper
-    # identifiers: BabelDOC renumbers them per tracking
-    # row and distributes them across the slices of a
-    # merged unit, so row-grain identifier validation
-    # reads a sibling slice's markers as missing or
-    # invented identifiers (Adam cross-page and theorem
-    # rows). Marker integrity is gated at unit grain by
-    # the adapter and placeholder_full_match; paper
-    # numbers and identifiers in the prose still
-    # validate here. The strip preserves intra-token
-    # contiguity: a placeholder hiding an accented
-    # glyph between name fragments
-    # ("K</style>{v13}<style>arkk", CLIP p21) drops
-    # without a space, or the fragments read as a
-    # lowercase prose pair the source never had.
-    # The row exists in two serializations: the raw
-    # engine input, which retained rows return
-    # byte-identical and optional rows return with
-    # only line-break hyphens rejoined, and the
-    # vocabulary-restored form protection and the
-    # model saw. Extraction glue ("arXivpreprint"
-    # "arXiv:1904.10509" in one style run) is an
-    # identifier only in the restored form, so an
-    # integrity check that reads the restored source
-    # against a raw-form output manufactures a
-    # missing/invented pair for a row nothing
-    # touched (DDPM gen-0845). Keep both; the
-    # integrity branch below accepts either exact
-    # preservation and nothing looser.
+    # Merged units renumber formula slots. Compare the prose on each side
+    # without slots, preserving both the extracted and vocabulary-restored
+    # form of a retained row. Marker integrity is checked at unit scope.
     unrestored_validation_source = without_engine_apparatus(validation_source)
     restored_validation_source = _restored_validation_source(
         validation_source, ctx.document_vocabulary
     )
-    # The quoted-literal judgement is made here, on
-    # the unstripped serialization protection read:
-    # the placeholder strip below deletes the slot
-    # morphology ("{v1}label{v2}") that is a plain
-    # row's only literal evidence, and re-deriving
-    # it from the stripped source counted CLIP p7's
-    # retained prompt template as untranslated
-    # prose. The styled cross-page row survived on
-    # its typeset signal; the plain row had none.
+    # Literal templates require the original style and slot boundaries.
     literal_values = literal_quoted_values(restored_validation_source)
     validation_source = without_engine_apparatus(restored_validation_source)
     validation_output = without_engine_apparatus(validation_output)
-    # Unchanged is judged within one serialization:
-    # against pdf_unicode, or byte-identical to the
-    # structured engine input the row was given.
-    # Comparing a byte-identical retained return
-    # (style tags, markers, extraction glue) only
-    # against pdf_unicode read it as changed, which
-    # both manufactured an integrity check against
-    # the restored source and kept the row out of
-    # the retained-text exemption the final-PDF
-    # check relies on.
+    # Retained rows may match the extraction or the structured engine input.
     unchanged = checked_output.strip() == source.strip() or (
         isinstance(output, str)
         and isinstance(structured_source, str)
@@ -277,17 +157,7 @@ def inspect_row(
         and not label.endswith("_caption")
         and bibliography_row_key(source) in ctx.bibliography_provenance
     ):
-        # The entry can exist only as a cross-page
-        # paragraph, with no page-row copy for the
-        # region text above to inherit from (a real
-        # 457-character entry failed a whole paper
-        # that way). Provenance is the same document
-        # structure -- between the References heading
-        # and its close in the original PDF, nowhere
-        # outside it -- read from the source lines
-        # rather than the tracking rows, so routing
-        # and the gate judge one evidence base instead
-        # of two serializations of it.
+        # A merged reference may have no physical row to inherit this region from.
         in_bibliography = True
     # Figure-interior retention rests on detector
     # geometry registered during layout, not on the
@@ -368,7 +238,7 @@ def inspect_row(
     if needs_translation:
         counts.any_row_needs_translation = True
         if section == "page":
-            counts.required_rows += 1
+            counts.coverage.record(counts.absolute_page, source, checked_output)
             if needs_claim_review(validation_source, validation_output):
                 counts.claim_direction_pages.add(counts.absolute_page)
             page_translated_han.append(han_sequence(checked_output))
@@ -393,33 +263,13 @@ def inspect_row(
                 )
             )
             unit_id = paragraph.get("multi_paragraph_id")
-            # Only the Han-volume shortfall defers to
-            # the merged unit (see unit_texts above);
-            # every other completeness failure --
-            # echo, residual English, repeated or
-            # missing content -- is provable from the
-            # slice alone and stands.
+            # A short slice can belong to a complete merged translation.
             han_shortfall = (
                 error.code == "MODEL_OUTPUT_INCOMPLETE"
                 and isinstance(error.details, dict)
                 and "required_han_characters" in error.details
             )
-            # Integrity-only rows may legitimately
-            # carry either serialization (see
-            # unrestored_validation_source): a
-            # retained or hyphen-rejoined return
-            # preserves the raw input's protected
-            # content exactly, a model-touched row
-            # the restored form's. The gate does not
-            # know which path the row took -- asking
-            # routing would make classification its
-            # own witness -- so it accepts exact
-            # preservation against either. A changed
-            # digit, a dropped or invented identifier
-            # matches neither and still fails; rows
-            # that must translate never get this
-            # branch, their output is judged against
-            # the restored form the model saw.
+            # Only untouched rows may match the unreconstructed input.
             raw_serialization_preserved = False
             if (
                 not needs_translation
@@ -453,7 +303,7 @@ def inspect_row(
             elif (
                 section == "cross_page"
                 and numeric_mismatch
-                and _final_pdf_preserves_source_numbers(
+                and final_pdf_preserves_numbers(
                     source, ctx.source_pages, ctx.final_translation_pages
                 )
             ):
@@ -461,27 +311,35 @@ def inspect_row(
             else:
                 counts.warning_count += 1
                 counts.error_categories.add(error.code.casefold())
-                return (
-                    {
-                        "translation_errors": counts.warning_count,
-                        "translation_error_categories": sorted(counts.error_categories),
-                        "failed_section": section,
-                        "failed_page": counts.absolute_page if section == "page" else None,
-                        "failed_paragraph_index": paragraph_index,
-                        "failed_paragraph_group_id": paragraph.get("multi_paragraph_id"),
-                        "failed_layout_label": label or "unknown",
-                        "failed_error_code": error.code,
-                        "failed_details": error.details,
-                        "failed_source_characters": len(source),
-                        "failed_output_characters": len(checked_output),
-                        "cross_page_duplicate_outputs_reused": (
-                            counts.cross_page_duplicate_outputs_reused
-                        ),
-                        "tracked_pages": ctx.tracked_pages,
-                        "expected_pages": ctx.expected_pages,
-                    },
-                    ["translation_coverage_failed"],
-                    "TRANSLATION_COVERAGE_FAILED",
+                issue = {
+                    "translation_errors": counts.warning_count,
+                    "translation_error_categories": sorted(counts.error_categories),
+                    "failed_section": section,
+                    "failed_page": counts.absolute_page if section == "page" else None,
+                    "failed_paragraph_index": paragraph_index,
+                    "failed_paragraph_group_id": paragraph.get("multi_paragraph_id"),
+                    "failed_layout_label": label or "unknown",
+                    "failed_error_code": error.code,
+                    "failed_details": error.details,
+                    "failed_source_characters": len(source),
+                    "failed_output_characters": len(checked_output),
+                    "cross_page_duplicate_outputs_reused": (
+                        counts.cross_page_duplicate_outputs_reused
+                    ),
+                    "tracked_pages": ctx.tracked_pages,
+                    "expected_pages": ctx.expected_pages,
+                }
+                reason = review_reason(error.code, error.details, needs_translation)
+                if reason is None:
+                    return issue, ["translation_coverage_failed"], "TRANSLATION_COVERAGE_FAILED"
+                counts.coverage.flag(
+                    counts.absolute_page if section == "page" else None,
+                    source,
+                    checked_output,
+                    ctx.source_pages,
+                    issue,
+                    reason,
+                    needs_translation,
                 )
 
     counts.record_trackers(trackers, preserved_source)

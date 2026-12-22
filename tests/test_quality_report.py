@@ -10,7 +10,9 @@ def test_quality_review_names_every_reason_with_source_pages():
                 "upstream_fallback_used",
             ],
             "possible_untranslated_pages": [2],
-            "alignment_unverified_pages": [1, 2],
+            "final_pdf_alignment_unverified": [
+                _alignment_record(page, largest_unverified_source_block_words=56) for page in (1, 2)
+            ],
             "identifier_fidelity_pages": [2],
             "pdf_unsearchable_pages": [2],
             "pdf_rule_collision_pages": [2],
@@ -56,7 +58,6 @@ def test_alignment_review_grades_by_magnitude_not_page_presence():
     # it must not turn the task into "needs review".
     small = quality_review_from_metrics(
         {
-            "alignment_unverified_pages": [1],
             "final_pdf_alignment_unverified": [_alignment_record(1)],
         }
     )
@@ -78,7 +79,6 @@ def test_alignment_review_grades_by_magnitude_not_page_presence():
     )
     review = quality_review_from_metrics(
         {
-            "alignment_unverified_pages": [1, 4],
             "final_pdf_alignment_unverified": [
                 _alignment_record(1),
                 large_record,
@@ -98,7 +98,6 @@ def test_alignment_review_fails_closed_on_large_block_and_unknown_magnitude():
     # One body-paragraph block flags its page however dense the page is.
     paragraph = quality_review_from_metrics(
         {
-            "alignment_unverified_pages": [5],
             "final_pdf_alignment_unverified": [
                 _alignment_record(
                     5,
@@ -115,7 +114,6 @@ def test_alignment_review_fails_closed_on_large_block_and_unknown_magnitude():
     # A large unmapped output side flags even with no source blocks.
     output_side = quality_review_from_metrics(
         {
-            "alignment_unverified_pages": [12],
             "final_pdf_alignment_unverified": [
                 _alignment_record(
                     12,
@@ -133,21 +131,15 @@ def test_alignment_review_fails_closed_on_large_block_and_unknown_magnitude():
     assert output_side.reasons[0].output_pages == [12]
     assert output_side.reasons[0].unverified_block_count == 2
 
-    # Truncated candidate scan and pre-magnitude metrics keep flagging,
-    # with magnitude reported as unknown rather than small.
-    for records in (
-        [_alignment_record(2, candidate_scan_truncated=True)],
-        [{"output_page": 2, "unverified_source_block_indices": [1]}],
-        [],
+    for record in (
+        _alignment_record(2, candidate_scan_truncated=True),
+        {"output_page": 2, "unverified_source_block_indices": [1]},
     ):
-        review = quality_review_from_metrics(
-            {"alignment_unverified_pages": [2], "final_pdf_alignment_unverified": records}
-        )
+        review = quality_review_from_metrics({"final_pdf_alignment_unverified": [record]})
         assert review.level == "review"
         assert review.reasons[0].output_pages == [2]
-    legacy = quality_review_from_metrics({"alignment_unverified_pages": [2]})
-    assert legacy.reasons[0].unverified_block_count is None
-    assert legacy.reasons[0].unverified_source_char_share is None
+        assert review.reasons[0].unverified_block_count is None
+        assert review.reasons[0].unverified_source_char_share is None
 
 
 def test_quality_review_checked_and_retained_only():

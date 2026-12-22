@@ -152,8 +152,16 @@ def comparison_surface(text: str) -> str:
     return _DIACRITIC_MARK_ANYWHERE.sub("", decomposed).translate(_FOLDED_LETTERS)
 
 
-def without_engine_apparatus(text: str, *, style_tags: bool = False) -> str:
-    """Text with engine placeholders (and optionally style tags) removed.
+_QUANTITY_END = re.compile(r"(?<![A-Za-z0-9_])\d+(?:[.,]\d+)*\s?[kKMB]\Z")
+
+
+def ends_with_quantity(text: str) -> bool:
+    """A rendered magnitude suffix ends the quantity even if the next run is prose."""
+    return bool(_QUANTITY_END.search(text))
+
+
+def without_engine_apparatus(text: str) -> str:
+    """Remove engine placeholders while preserving styled runs.
 
     A placeholder the gate strips must not manufacture a word
     boundary the serialization never had: one sitting directly
@@ -166,14 +174,6 @@ def without_engine_apparatus(text: str, *, style_tags: bool = False) -> str:
     way; residue judgement is source-backed, and the source
     serialization is where contiguity is typeset fact.
     """
-    pattern = (
-        re.compile(
-            rf"{ENGINE_PLACEHOLDER_PATTERN.pattern}|</?style\b[^>]*>",
-            re.IGNORECASE,
-        )
-        if style_tags
-        else ENGINE_PLACEHOLDER_PATTERN
-    )
 
     def intra_token(start: int, end: int) -> bool:
         # Neighbours are read across the whole apparatus sequence:
@@ -187,6 +187,8 @@ def without_engine_apparatus(text: str, *, style_tags: bool = False) -> str:
             left = left[: apparatus.start()]
         if not left or not re.search(rf"{_DIACRITIC_LETTER}$", left):
             return False
+        if ends_with_quantity(left):
+            return False
         right = text[end:]
         while True:
             apparatus = re.match(rf"{_APPARATUS}", right)
@@ -199,7 +201,7 @@ def without_engine_apparatus(text: str, *, style_tags: bool = False) -> str:
 
     pieces: list[str] = []
     cursor = 0
-    for match in pattern.finditer(text):
+    for match in ENGINE_PLACEHOLDER_PATTERN.finditer(text):
         pieces.append(text[cursor : match.start()])
         pieces.append("" if intra_token(match.start(), match.end()) else " ")
         cursor = match.end()

@@ -4,6 +4,7 @@ import pymupdf
 
 from scisvc.classification.rows import paragraph_input
 from scisvc.translation.document import DocumentContext
+from scisvc.translation.references import is_reference_row
 from tests.translation.support import _batch_prompt, _translator_with_completion
 
 
@@ -52,9 +53,9 @@ def test_document_reference_lines_route_only_exact_unique_provenance(monkeypatch
         # here used to mask.)
         translator.document_bibliography_rows = DocumentContext.read(document).bibliography
         assert translator.document_bibliography_rows
-        assert translator._is_document_bibliography_row(reference_one, "plain text")
-        assert translator._is_document_bibliography_row(reference_two, "plain text")
-        assert not translator._is_document_bibliography_row(appendix_body, "plain text")
+        assert is_reference_row(translator, reference_one, "plain text")
+        assert is_reference_row(translator, reference_two, "plain text")
+        assert not is_reference_row(translator, appendix_body, "plain text")
         assert translator.do_translate(reference_one) == reference_one
 
         first_reference_result = json.loads(
@@ -88,7 +89,7 @@ def test_document_reference_lines_route_only_exact_unique_provenance(monkeypatch
     next_job = _translator_with_completion(monkeypatch, completion)
     try:
         assert not next_job.document_bibliography_rows
-        assert not next_job._is_document_bibliography_row(reference_one, "plain text")
+        assert not is_reference_row(next_job, reference_one, "plain text")
     finally:
         next_job.gateway.close()
 
@@ -125,7 +126,7 @@ def test_duplicate_body_and_bibliography_rows_fail_open_to_translation(monkeypat
         # Exact author-shaped and prose rows occur both before and after
         # the heading, so content alone cannot prove which is a reference.
         for row in ambiguous_rows:
-            assert not translator._is_document_bibliography_row(row, "fallback_line")
+            assert not is_reference_row(translator, row, "fallback_line")
         result = json.loads(
             translator.do_llm_translate(
                 _batch_prompt(

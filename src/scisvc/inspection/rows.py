@@ -2,11 +2,9 @@
 
 import re
 import unicodedata
-from collections import Counter
 
 from scisvc.classification.rows import (
     layout_label,
-    normalize_text,
     paragraph_input,
     title_fragment_context,
 )
@@ -14,7 +12,6 @@ from scisvc.classification.surface import (
     DocumentVocabulary,
     rejoin_line_break_hyphens,
 )
-from scisvc.quality.numbers import numeric_tokens
 from scisvc.text_normalization import without_engine_apparatus
 
 
@@ -124,58 +121,3 @@ def _tracking_layout(paragraph: dict, trackers: list[dict]) -> tuple[str, bool]:
         row = rows[position]
         return layout_label(row), row.get("id") in forced_ids
     return "", False
-
-
-def _final_pdf_preserves_source_numbers(
-    source: str,
-    source_pages: list[str] | None,
-    final_translation_pages: dict[str, list[str]] | None,
-) -> bool:
-    if not source_pages or not final_translation_pages:
-        return False
-    source_text = normalize_text(source)
-    normalized_pages = [normalize_text(page) for page in source_pages]
-    page_window = next(
-        ([index] for index, page in enumerate(normalized_pages) if source_text in page),
-        None,
-    )
-    if page_window is None:
-        page_window = next(
-            (
-                [index, index + 1]
-                for index in range(len(normalized_pages) - 1)
-                if source_text
-                and source_text in normalized_pages[index] + " " + normalized_pages[index + 1]
-            ),
-            None,
-        )
-    if page_window is None:
-        source_words = Counter(re.findall(r"[^\W_]+", source_text, flags=re.UNICODE))
-        word_count = sum(source_words.values())
-        best_score = 0.0
-        best_window = None
-        for width in (1, 2):
-            for start in range(len(normalized_pages) - width + 1):
-                window = " ".join(normalized_pages[start : start + width])
-                page_words = Counter(re.findall(r"[^\W_]+", window, flags=re.UNICODE))
-                matched = sum(min(count, page_words[word]) for word, count in source_words.items())
-                score = matched / word_count if word_count else 0.0
-                if score > best_score:
-                    best_score = score
-                    best_window = list(range(start, start + width))
-        if best_score < 0.7:
-            return False
-        page_window = best_window
-    if not page_window:
-        return False
-
-    expected = Counter(numeric_tokens(source))
-    if not expected:
-        return False
-    for output_pages in final_translation_pages.values():
-        if len(output_pages) != len(source_pages):
-            return False
-        actual = Counter(numeric_tokens(" ".join(output_pages[index] for index in page_window)))
-        if any(actual[token] < count for token, count in expected.items()):
-            return False
-    return True

@@ -21,6 +21,7 @@ from scisvc.translation.prompts import (
     _split_babeldoc_prompt,
     _system_with_paper_boundary,
 )
+from scisvc.translation.roles import marker_guidance
 
 if TYPE_CHECKING:
     from scisvc.translation.translator import BoundedOpenAITranslator
@@ -38,6 +39,7 @@ def _complete_rows(
     user_prefix: str,
     leading_space: str,
     model_rows: list[dict],
+    markers: dict[int, dict[str, str]],
 ) -> list[dict]:
     guidance, notes = heading_hint(session.heading_contexts, model_rows)
     user_prompt = (
@@ -51,6 +53,7 @@ def _complete_rows(
         {
             "role": "system",
             "content": _system_with_paper_boundary(system_prompt, markers=True)
+            + marker_guidance(markers[row["id"]] for row in model_rows)
             + guidance
             + (
                 _KEYWORD_LIST_GUIDANCE
@@ -152,19 +155,21 @@ def translate_batch(
 
     model_translations: dict[int, str] = dict(plan.cached_translations)
     for group in plan.continuation_groups:
-        try:
-            parts = translate_continuation(session, group)
-        except ServiceError as error:
-            if first_error is None:
-                first_error = error
-            continue
-        for row in group:
-            translated = parts[row["id"]]
-            model_translations[row["id"]] = translated
-            session.translations.remember(row["input"], layout_label(row), translated)
+        parts = session.translations.continuation(group)
+        if parts is None:
+            try:
+                parts = translate_continuation(session, group)
+            except ServiceError as error:
+                if first_error is None:
+                    first_error = error
+                continue
+            session.translations.remember_continuation(group, parts)
+        model_translations.update(parts)
 
     if plan.model_rows:
-        parsed = _complete_rows(session, system_prompt, user_prefix, leading_space, plan.model_rows)
+        parsed = _complete_rows(
+            session, system_prompt, user_prefix, leading_space, plan.model_rows, plan.marker_maps
+        )
         for model_row in parsed:
             row_id = model_row["id"]
             source_row = source_rows_by_id[row_id]

@@ -105,7 +105,20 @@ def test_continuation_pair_translates_as_one_semantic_unit(monkeypatch):
                 {"request_json_mode": True},
             )
         )
-        cached_first = translator.translations.lookup(first, "plain text")
+        memory = translator.translations
+        assert memory.lookup(first, "plain text") is None
+        assert memory.lookup(second, "plain text") is None
+        repeated = [
+            {"id": 7, "input": first, "layout_label": "plain text"},
+            {"id": 8, "input": second, "layout_label": "plain text"},
+        ]
+        cached = json.loads(
+            translator.do_llm_translate(_batch_prompt(repeated), {"request_json_mode": True})
+        )
+        assert (
+            memory.continuation([repeated[0], dict(repeated[1], input="another section")]) is None
+        )
+        assert memory.continuation([repeated[0], dict(repeated[1], layout_label="abandon")]) is None
     finally:
         translator.gateway.close()
 
@@ -125,7 +138,19 @@ def test_continuation_pair_translates_as_one_semantic_unit(monkeypatch):
     # conservation holds over the merged unit, not per slice.
     assert "50%" not in parts[0]
     assert "50%" in parts[1]
-    assert cached_first == parts[0]
+    assert cached == [{"id": 7, "output": parts[0]}, {"id": 8, "output": parts[1]}]
+    assert memory.pairs() == [(first + " " + second, expected)]
+
+
+def test_a_numbered_label_after_a_sentence_is_not_a_decimal():
+    from scisvc.translation.continuations import _continuation_shape
+
+    assert not _continuation_shape("near several towns.", "10 bins")
+    assert not _continuation_shape("Is the value correct?", "30 samples in each class")
+    assert _continuation_shape("decreased to 4.", "7 percent on average")
+    assert not _continuation_shape("round r.", "13: for each sample")
+    assert not _continuation_shape("for each sample", "<style>14: </style>update weights")
+    assert _continuation_shape("We use a class imbalance ratio of", "50:1 for testing.")
 
 
 def test_continuation_seam_word_reaches_the_model_whole(monkeypatch):

@@ -38,6 +38,7 @@ from scisvc.translation.prompts import (
     _json_value,
     _system_with_paper_boundary,
 )
+from scisvc.translation.roles import marker_guidance
 
 if TYPE_CHECKING:
     from scisvc.translation.translator import BoundedOpenAITranslator
@@ -72,7 +73,8 @@ def translate_title(
                     + DISTRIBUTIONAL_TERM_GUIDANCE
                     + session.terminology.instruction(context["source_title"]),
                     markers=True,
-                ),
+                )
+                + marker_guidance([combined_markers]),
             },
             {
                 "role": "user",
@@ -181,6 +183,7 @@ def translate_continuation(
         )
     joined_protected, combined_markers = session._protect_engine_input(joined_raw)
     messages = session.prompt(joined_protected)
+    messages[0]["content"] += marker_guidance([combined_markers])
     messages[0]["content"] += (
         " The source is one continuous paragraph; translate it as a "
         "single unit and place every constituent where Chinese word "

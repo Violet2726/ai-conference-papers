@@ -17,7 +17,7 @@ from scisvc.quality.report import alignment_record_needs_review
 
 def _translation_coverage_status(
     parse_only: bool,
-    possible_untranslated_pages: list[int],
+    possible_untranslated_pages: bool,
 ) -> str:
     # Content completeness only. Alignment-unverified is a checker limit,
     # reported separately in quality_review; it must not make a complete
@@ -34,12 +34,11 @@ def _scan_alignment(
 ) -> tuple[list[int], list[dict]]:
     source_geometry_blocks_by_page = source.geometry
     reference_blocks_by_page = source.references
-    source_page_indexes = range(len(source.texts))
     final_text_blocks = {k: v.blocks for k, v in outputs.items()}
     final_geometry_blocks = {k: v.geometry for k, v in outputs.items()}
     bilingual_page_widths = outputs["bilingual"].widths if "bilingual" in outputs else []
     source_text_blocks_by_page = source.blocks
-    untranslated_english_runs = []
+    untranslated_pages: set[int] = set()
     alignment_unverified_records = []
     for kind, output_pages in final_text_blocks.items():
         for local_index, output_blocks in enumerate(output_pages):
@@ -51,12 +50,7 @@ def _scan_alignment(
                 -bilingual_page_widths[local_index] / 2 if kind == "bilingual" else 0.0
             )
             alignment_status = {}
-            (
-                unchanged_words,
-                _unchanged_excerpt,
-                unchanged_block_index,
-                unchanged_word_offset,
-            ) = _unchanged_english_run(
+            unchanged_words, *_ = _unchanged_english_run(
                 source_geometry_blocks_by_page[local_index],
                 output_geometry_blocks,
                 retained_texts=tracking_retained_texts.get(local_index + 1, ()),
@@ -98,7 +92,7 @@ def _scan_alignment(
                 record = {
                     "pdf_output": kind,
                     "output_page": local_index + 1,
-                    "source_page": source_page_indexes[local_index] + 1,
+                    "source_page": local_index + 1,
                     "geometry_anchor_count": alignment_status.get("geometry_anchor_count", 0),
                     "unverified_source_block_indices": source_indices,
                     "unverified_output_block_indices": output_indices,
@@ -122,31 +116,15 @@ def _scan_alignment(
                 }
                 alignment_unverified_records.append(record)
             if unchanged_words:
-                untranslated_english_runs.append(
-                    {
-                        "pdf_output": kind,
-                        "output_page": local_index + 1,
-                        "source_page": source_page_indexes[local_index] + 1,
-                        "unchanged_source_words": unchanged_words,
-                        "source_block_index": unchanged_block_index,
-                        "window_word_offset": unchanged_word_offset,
-                    }
-                )
+                untranslated_pages.add(local_index + 1)
 
-    # Isolated short words may be labels. Longer runs prevent delivery.
-    if any(run["unchanged_source_words"] >= 3 for run in untranslated_english_runs):
-        raise invalid("TRANSLATION_COVERAGE_FAILED")
-    residual_english_pages = {run["output_page"] for run in untranslated_english_runs}
-    untranslated_pages: list[int] = []
     for local_index, source_blocks in enumerate(source_text_blocks_by_page):
         if any(
             _has_retained_english_annotation(source_blocks, output_pages[local_index])
             for output_pages in final_text_blocks.values()
         ):
-            untranslated_pages.append(local_index + 1)
-    untranslated_pages = sorted(set(untranslated_pages) | residual_english_pages)
-
-    return untranslated_pages, alignment_unverified_records
+            untranslated_pages.add(local_index + 1)
+    return sorted(untranslated_pages), alignment_unverified_records
 
 
 def evaluate_coverage(
@@ -195,16 +173,19 @@ def evaluate_coverage(
                         (line,) for line in lines if not is_sentence_shaped_row(line)
                     )
         progress["stage"] = "final_validation"
-        residual, alignments = _scan_alignment(source, outputs, retained)
+        visible, alignments = _scan_alignment(source, outputs, retained)
+        residual = sorted(set(visible).union(tracking["uncertain_pages"]))
         ids = identifier_fidelity_records(source.texts, final_text)
     unsearchable = sorted({i for doc in outputs.values() for i in doc.unsearchable})
     collisions = sorted({i for doc in outputs.values() for i in doc.collisions})
+    identifier_pages = set(tracking.get("identifier_fidelity_pages", ()))
+    identifier_pages.update(row["output_page"] for row in ids)
     for present, flag in (
         (links_incomplete, "pdf_links_not_fully_preserved"),
-        (residual, "possible_untranslated_pages"),
-        (ids, "identifier_fidelity"),
+        (residual or tracking.get("unlocated_warning"), "possible_untranslated_pages"),
+        (identifier_pages, "identifier_fidelity"),
         (
-            any(alignment_record_needs_review(r) is not False for r in alignments),
+            any(alignment_record_needs_review(r) for r in alignments),
             "alignment_unverified",
         ),
         (unsearchable, "pdf_text_not_fully_searchable"),
@@ -220,8 +201,7 @@ def evaluate_coverage(
         if "monolingual" in outputs
         else 0,
         "possible_untranslated_pages": residual,
-        "identifier_fidelity_pages": sorted({r["output_page"] for r in ids}),
-        "alignment_unverified_pages": sorted({r["output_page"] for r in alignments}),
+        "identifier_fidelity_pages": sorted(identifier_pages),
         "final_pdf_alignment_unverified": alignments,
         "page_mapping": [{"output_page": i, "source_page": i} for i in range(1, page_count + 1)],
         "bilingual_original_region_token_coverage": dual.original_coverage if dual else [],
@@ -232,5 +212,7 @@ def evaluate_coverage(
         "pdf_rule_collision_pages": collisions,
         "quality_flags": sorted(flags),
         "output_pages": page_count,
-        "translation_coverage_status": _translation_coverage_status(parse_only, residual),
+        "translation_coverage_status": _translation_coverage_status(
+            parse_only, bool(residual or tracking.get("unlocated_warning"))
+        ),
     }

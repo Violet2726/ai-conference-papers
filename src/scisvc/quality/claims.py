@@ -131,12 +131,41 @@ def _suspicious(source: str, target: str) -> bool:
     return _opposed(source, target, _UP, _DOWN, _UP_ZH, _DOWN_ZH)
 
 
+_EVENT_YEAR = re.compile(
+    r"\b[A-Z]{2,}(?:[\s-]+[A-Z]{2,})*\s+((?:19|20)\d{2})\s+"
+    r"(?:assessors?|participants?|runs?|reviewers?|systems?|evaluators?)\b"
+)
+_TRAIN_FRACTION = re.compile(r"\b(\d{1,3}/\d{1,3})\s+(?:random\s+)?train(?:ing)?[- /]test\s+split")
+_BASE_SHARE = re.compile(
+    r"(?<![\d.])(\d+(?:\.\d+)?\s*%)\s+(?:of\s+(?:(?:the|its|their)\s+)?)?"
+    r"(?:(?:training|original|baseline|total|compute)\s+){0,2}(?:budget|time|cost|memory)\b"
+)
+
+
+def _quantity_role_changed(source: str, target: str) -> bool:
+    """Flag a change in what a preserved value measures, even across sentence breaks."""
+    if not any(c.isdecimal() for c in source):
+        return False
+    if any(re.search(rf"(?<!\d){y}\s*(?:名|位|次)", target) for y in _EVENT_YEAR.findall(source)):
+        return True
+    if any(re.search(rf"(?<!\d){r}\s*次", target) for r in _TRAIN_FRACTION.findall(source.lower())):
+        return True
+    for value in _BASE_SHARE.findall(source.lower()):
+        amount = re.escape(value.rstrip("%").rstrip())
+        if re.search(rf"(?:减少|降低|节省|少|低)(?:了|约|大约)?\s*{amount}\s*%", target):
+            return True
+    return False
+
+
 def needs_claim_review(source: str, translated: str) -> bool:
     """Flag clear reversals for inspection and abstain on ambiguous sentence alignment."""
     if not source or not translated:
         return False
-    source = unicodedata.normalize("NFKC", source).casefold()
+    source = unicodedata.normalize("NFKC", source)
     target = unicodedata.normalize("NFKC", translated)
+    if _quantity_role_changed(source, target):
+        return True
+    source = source.casefold()
     en = [s for s in _SENTENCE.split(source) if s.strip()]
     zh = [s for s in _SENTENCE.split(target) if s.strip()]
     if len(en) == len(zh):

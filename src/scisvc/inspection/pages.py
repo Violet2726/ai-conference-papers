@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from itertools import groupby
 from pathlib import Path
 
 import pymupdf
@@ -81,7 +82,12 @@ class OutputPages(PageText):
                 original_region_token_coverage=round(coverage, 4),
                 dual_to_source_page_width_ratio=round(ratio, 4),
             )
-        text = " ".join(w[4] for w in words if (w[0] + w[2]) / 2 >= midpoint)
+        # Retain line boundaries on both sides of a page break. Joined
+        # headers would make a continued formula indistinguishable from prose.
+        translated = (w for w in words if (w[0] + w[2]) / 2 >= midpoint)
+        text = "\n".join(
+            " ".join(w[4] for w in line) for _, line in groupby(translated, key=lambda w: w[5:7])
+        )
         blocks = [b for b in page.get_text("blocks") if (b[0] + b[2]) / 2 >= midpoint]
         self.add(page, text, blocks)
 

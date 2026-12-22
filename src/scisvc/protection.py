@@ -9,11 +9,15 @@ from scisvc.text_shape import (
     CODE_PATTERN,
     DOTTED_LEADERS_PATTERN,
     EMAIL_PATTERN,
+    ENGINE_PLACEHOLDER_PATTERN,
     FORMULA_PATTERN,
     IDENTIFIER_WITH_DIGIT_PATTERN,
     MARKER_PATTERN,
     NUMBER_PATTERN,
+    OPTIMIZER_PATTERN,
     RICH_TAG_PATTERN,
+    SPLIT_IDENTIFIER,
+    TEMPLATE_FIELD_PATTERN,
     URL_PATTERN,
     glued_prose_spans,
     is_uppercase_heading,
@@ -36,8 +40,12 @@ MARKER_CONTRACT = (
     "belongs. Never write the value a marker represents and never add "
     "digits or other characters inside a marker. Keep a space between a "
     "marker and an adjacent word or marker when they are separate in "
-    "the source; do not glue them together. Never invent, drop, "
-    "duplicate, or reorder markers. This holds even when a glossary, "
+    "the source. Never attach a marker to the wrong entity to preserve "
+    "word order. When the sentence order changes, keep each value with "
+    "its role, including variables, objects of comparisons and their units. "
+    "Move complete expressions together, keeping paired formatting tags "
+    "balanced and citations attached. Never invent, drop or duplicate "
+    "markers. This holds even when a glossary, "
     "another row, or surrounding context shows the value a marker "
     "represents: in this output the marker is its only representation."
 )
@@ -72,7 +80,6 @@ _NUMERIC_CITATION = re.compile(r"\[(?:\d+)(?:\s*[,;–-]\s*\d+)*\]")
 # The placeholder is one protected value, never its inner "v1" alone:
 # protecting only the identifier inside the braces left the braces and
 # the notation fragments around them as visible prose punctuation.
-_ENGINE_PLACEHOLDER = re.compile(r"\{[vf]\d+\}", re.IGNORECASE)
 
 
 # Dimensions ("256x256", "3×3") are one notation unit; the number
@@ -84,21 +91,6 @@ _DIMENSION = re.compile(
 
 
 _ACRONYM = re.compile(r"(?<![A-Za-z])[A-Z]{2,}(?:-[A-Z0-9]+)*(?:-)?(?![A-Za-z])")
-
-
-# A line break can split a numbered identifier at its hyphen
-# ("ViT- L/16", "Kinet- ics700", "JFT- 300M"). Protecting only the
-# digit-bearing tail leaves the head visible prose: the model drops
-# or translates it, the marker restores just the tail, and the
-# identifier gate -- which joins hyphen breaks -- then rejects every
-# candidate, repair included. The whole split identifier is one
-# protected value. A hyphen-broken ordinary word ("informa- tion",
-# "pre- trained") has no digit in its tail and stays translatable.
-_SPLIT_IDENTIFIER = re.compile(
-    r"(?<![A-Za-z0-9_])\d+x[A-Z][A-Za-z]+-\s+[a-z]+|"
-    r"(?<![A-Za-z0-9_])[A-Za-z][A-Za-z0-9]*-\s+"
-    r"[A-Za-z0-9][A-Za-z0-9_./:+-]*\d[A-Za-z0-9_./:+-]*(?![A-Za-z0-9_])"
-)
 
 
 # Fractions and their named approximation guarantees (for example,
@@ -149,7 +141,9 @@ def _protected_spans(text: str) -> list[tuple[int, int]]:
         match.span()
         for pattern in (
             MARKER_PATTERN,
-            _ENGINE_PLACEHOLDER,
+            ENGINE_PLACEHOLDER_PATTERN,
+            TEMPLATE_FIELD_PATTERN,
+            OPTIMIZER_PATTERN,
             _DIMENSION,
             FORMULA_PATTERN,
             _LATEX_REF,
@@ -161,7 +155,7 @@ def _protected_spans(text: str) -> list[tuple[int, int]]:
             CODE_PATTERN,
             URL_PATTERN,
             EMAIL_PATTERN,
-            _SPLIT_IDENTIFIER,
+            SPLIT_IDENTIFIER,
             IDENTIFIER_WITH_DIGIT_PATTERN,
             _FRACTION,
             NUMBER_PATTERN,
@@ -200,7 +194,9 @@ def _protected_spans(text: str) -> list[tuple[int, int]]:
                 spans.append((visible_offsets[start], visible_offsets[end - 1] + 1))
         visible_formula_spans = [match.span() for match in FORMULA_PATTERN.finditer(visible_text)]
         for pattern in (
-            _ENGINE_PLACEHOLDER,
+            ENGINE_PLACEHOLDER_PATTERN,
+            TEMPLATE_FIELD_PATTERN,
+            OPTIMIZER_PATTERN,
             _DIMENSION,
             FORMULA_PATTERN,
             _LATEX_REF,
@@ -210,7 +206,7 @@ def _protected_spans(text: str) -> list[tuple[int, int]]:
             _ACRONYM,
             URL_PATTERN,
             EMAIL_PATTERN,
-            _SPLIT_IDENTIFIER,
+            SPLIT_IDENTIFIER,
             IDENTIFIER_WITH_DIGIT_PATTERN,
             NUMBER_PATTERN,
             _UNIT,
@@ -296,9 +292,9 @@ def _notation_glue_merges(text: str, left: tuple[int, int], right: tuple[int, in
         return False
     if not re.search(r",\s", gap):
         return True
-    if _ENGINE_PLACEHOLDER.search(text[left[0] : left[1]]) or _ENGINE_PLACEHOLDER.search(
-        text[right[0] : right[1]]
-    ):
+    if ENGINE_PLACEHOLDER_PATTERN.search(
+        text[left[0] : left[1]]
+    ) or ENGINE_PLACEHOLDER_PATTERN.search(text[right[0] : right[1]]):
         return True
     # Bracket enclosure is judged by the characters immediately
     # outside the merged unit, allowing the whitespace extraction

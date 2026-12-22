@@ -62,6 +62,7 @@ def test_claim_review_uses_absolute_page_numbers():
         page_mapping=[dict(source_page=1, output_page=1)],
         tracked_pages=1,
         required_rows=2,
+        verified_rows=2,
         claim_direction_pages=[1],
     )
     report = quality(metrics, 10, 1)
@@ -115,3 +116,29 @@ def test_sentence_boundary_after_a_numeric_result():
     source = "The score increased to 8.3. The loss decreased to 7.2."
     assert not needs_claim_review(source, "分数提高至 8.3。损失下降至 7.2。")
     assert needs_claim_review(source, "分数下降至 8.3。损失提高至 7.2。")
+
+
+@pytest.mark.parametrize(
+    ("en", "bad", "good"),
+    [
+        (
+            "We compare TREC DL 2021 assessors.",
+            "我们比较 TREC DL 2021名评估者。",
+            "我们比较 TREC DL 2021 的评估者。",
+        ),
+        (
+            "Apply an 80/20 random train-test split.",
+            "进行 80/20 次随机划分。",
+            "按 80/20 随机划分训练集和测试集。",
+        ),
+        ("We need 1% of the original budget.", "预算少 1%。", "预算为原来的 1%。"),
+    ],
+)
+def test_numeric_roles(en, bad, good):
+    assert needs_claim_review(en, bad)
+    assert not needs_claim_review(en, good)
+
+
+def test_count_and_reduction_do_not_imply_event_or_share():
+    assert not needs_claim_review("There were 2021 participants.", "共有 2021 名参与者。")
+    assert not needs_claim_review("We reduced cost by 1%.", "成本降低了 1%。")

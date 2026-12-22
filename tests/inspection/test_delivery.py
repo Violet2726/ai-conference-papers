@@ -1,0 +1,186 @@
+"""A recoverable gap must not hide either the usable paper or the location of the gap."""
+
+import json
+
+import pytest
+
+from scisvc.errors import ServiceError
+from scisvc.inspection.completeness import _pages_for_fragment
+from scisvc.inspection.tracking import inspect_translation_tracking
+from scisvc.renderer import quality
+
+SOURCE = (
+    "We compare the results of a retrieval system with two independent baselines "
+    "on a collection of public queries. Human assessors evaluate the top results "
+    "and report the agreement between relevance judgements."
+)
+ZH = (
+    "我们用公开查询集，将检索系统的结果与两种独立基线进行比较。"
+    "人工评审者评估排名靠前的结果，并报告相关性判断的一致程度。"
+)
+SMALL = "We present the results."
+SHORT = "下文展示结果。"
+
+
+def inspect(folder, rows, visible):
+    path = folder / "translate_tracking.json"
+    path.write_text(
+        json.dumps({"page": [{"paragraph": [{"pdf_unicode": s, "output": o}]} for s, o in rows]})
+    )
+    return inspect_translation_tracking(
+        folder,
+        required=True,
+        expected_pages=len(rows),
+        source_pages=[r[0] for r in rows],
+        final_translation_pages=visible,
+    )
+
+
+def test_local_echo_has_coordinates_and_verified_row_count(tmp_path):
+    rows = [(SOURCE, ZH), (SMALL, SMALL)]
+    metrics, _, error = inspect(tmp_path, rows, {"monolingual": [ZH, SMALL]})
+    assert error is None
+    assert metrics["uncertain_pages"] == [2]
+    assert metrics["required_rows"] == 2 and metrics["verified_rows"] == 1
+    metrics.update(
+        possible_untranslated_pages=metrics["uncertain_pages"],
+        page_mapping=[{"output_page": n, "source_page": n} for n in [1, 2]],
+    )
+    q = quality(metrics, 8, 2)
+    assert q.coverage["verified"] == 1
+    assert q.level == "review"
+    assert len(q.reasons) == 1
+    issue = q.reasons[0]
+    assert issue.code == "possible_untranslated"
+    assert issue.source_pages == [10] and issue.output_pages == [2]
+    assert SOURCE not in q.model_dump_json() and SMALL not in q.model_dump_json()
+
+
+@pytest.mark.parametrize("bad", ["", SMALL])
+def test_missing_small_page_of_text_requires_review(tmp_path, bad):
+    metrics, _, err = inspect(
+        tmp_path,
+        [(SOURCE, ZH), (SMALL, SHORT)],
+        {"monolingual": [ZH, bad], "bilingual": [ZH, SHORT]},
+    )
+    assert err is None
+    assert metrics["verified_rows"] == 1
+    assert metrics["uncertain_pages"] == [2]
+
+
+def test_a_long_untranslated_paragraph_outweighs_several_short_headings(tmp_path):
+    rows = [(SOURCE, SOURCE), (SMALL, SHORT), (SMALL, SHORT)]
+    _, _, error = inspect(tmp_path, rows, {"monolingual": [SOURCE, SHORT, SHORT]})
+    assert error == "TRANSLATION_COVERAGE_FAILED"
+
+
+@pytest.mark.parametrize("missing", [0, 1])
+def test_both_requested_artifacts_need_a_translated_majority(tmp_path, missing):
+    outputs = [[ZH, SHORT], [ZH, SHORT]]
+    outputs[missing][0] = ""
+    _, _, error = inspect(
+        tmp_path,
+        [(SOURCE, ZH), (SMALL, SHORT)],
+        {"bilingual": outputs[0], "monolingual": outputs[1]},
+    )
+    assert error == "OUTPUT_TRANSLATION_MISSING"
+
+
+def test_a_local_number_mismatch_is_reviewable_only_in_a_translated_majority(tmp_path):
+    src = "Precision improved by 3.6 percent."
+    out = "精确率提高了 9.6%。"
+    stats, _, error = inspect(tmp_path, [(SOURCE, ZH), (src, out)], {"monolingual": [ZH, out]})
+    assert error is None
+    assert stats["uncertain_pages"] == []
+    assert stats["verified_rows"] == 1
+    stats["page_mapping"] = [dict(output_page=i, source_page=i) for i in [1, 2]]
+    report = quality(stats, 5, 2)
+    assert report.level == "review"
+    assert report.reasons[0].code == "claim_direction"
+    assert report.reasons[0].source_pages == [7]
+    assert report.reasons[0].output_pages == [2]
+    assert "9.6" not in report.model_dump_json()
+    _, _, error = inspect(tmp_path, [(src, out)], {"monolingual": [out]})
+    assert error == "TRANSLATION_COVERAGE_FAILED"
+
+
+def test_repeated_headers_are_not_proof_of_a_page_number():
+    assert _pages_for_fragment("Data overview", ["dataoverview", "dataoverview"]) == set()
+    assert _pages_for_fragment(
+        "a cross-column paragraph in the original document",
+        ["anunrelatedblock", "acrosscolumnparagraphintheoriginaldocument"],
+    ) == {2}
+
+
+def test_identifier_warning_is_visible_in_selected_page_coordinates():
+    stats = dict(
+        tracked_pages=1,
+        required_rows=7,
+        verified_rows=7,
+        page_mapping=[dict(source_page=1, output_page=1)],
+        identifier_fidelity_pages=[1],
+    )
+    report = quality(stats, 42, 1)
+    assert report.level == "review"
+    assert report.reasons[0].code == "identifier_fidelity"
+    assert report.reasons[0].source_pages == [43]
+    stats["page_mapping"] = [dict(source_page=1, output_page=1)]
+    with pytest.raises(ServiceError) as exc:
+        quality(dict(stats, placeholder_errors=1), 42, 1)
+    assert exc.value.code == "PROTECTED_CONTENT_MISMATCH"
+
+
+@pytest.mark.parametrize("verified", [None, -1, 3, True, 0.1, 1])
+def test_worker_must_support_its_coverage_claim(verified):
+    metrics = dict(
+        page_mapping=[dict(source_page=1, output_page=1)],
+        required_rows=2,
+        verified_rows=verified,
+        tracked_pages=1,
+    )
+    with pytest.raises(ServiceError) as exc:
+        quality(metrics, 8, 1)
+    assert exc.value.code == "TRANSLATION_TRACKING_INCOMPLETE"
+    assert metrics["page_mapping"][0]["source_page"] == 1
+
+
+def test_template_damage_is_localized_and_reviewed_as_an_identifier(tmp_path):
+    src = "Use {sample_weight} when comparing each pair."
+    out = "请在比较每一对样本时使用权重。"
+    stats, _, error = inspect(tmp_path, [(SOURCE, ZH), (src, out)], {"monolingual": [ZH, out]})
+    assert error is None
+    assert stats["identifier_fidelity_pages"] == [2]
+    assert stats["verified_rows"] == 1
+    stats["page_mapping"] = [dict(output_page=i, source_page=i) for i in [1, 2]]
+    report = quality(stats, 11, 2)
+    assert report.reasons[0].code == "identifier_fidelity"
+    assert report.reasons[0].source_pages == [13]
+    assert "sample_weight" not in report.model_dump_json()
+
+
+def test_a_cross_column_issue_without_a_location_is_not_assigned_a_page():
+    from scisvc.inspection.completeness import DocumentCoverage
+
+    coverage = DocumentCoverage()
+    coverage.flag(None, "Ambiguous", "", ["Ambiguous", "Ambiguous"], {}, "claim_direction", True)
+    assert coverage.unlocated == {"claim_direction"}
+    assert not coverage.locations["claim_direction"]
+    stats = dict(
+        tracked_pages=2,
+        required_rows=2,
+        verified_rows=2,
+        page_mapping=[dict(source_page=i, output_page=i) for i in (1, 2)],
+        unlocated_reasons=sorted(coverage.unlocated),
+    )
+    report = quality(stats, 5, 2)
+    assert report.level == "review"
+    assert report.reasons[0].code == "claim_direction"
+    assert not report.reasons[0].source_pages and not report.reasons[0].output_pages
+
+
+@pytest.mark.parametrize("short", ["monolingual", "bilingual"])
+def test_a_missing_output_page_is_not_a_reviewable_text_gap(tmp_path, short):
+    outputs = dict(monolingual=[ZH, SHORT], bilingual=[ZH, SHORT])
+    outputs[short] = [ZH]
+    _, _, error = inspect(tmp_path, [(SOURCE, ZH), (SMALL, SHORT)], outputs)
+    assert error == "OUTPUT_COVERAGE_FAILED"

@@ -74,24 +74,30 @@ def quality(metrics: dict, offset: int, expected: int) -> QualityReview:
         )
     ):
         raise failure("OUTPUT_COVERAGE_FAILED")
-    if metrics.get("placeholder_errors") or metrics.get("identifier_fidelity_pages"):
+    if metrics.get("placeholder_errors"):
         raise failure("PROTECTED_CONTENT_MISMATCH")
-    for r in mapping:
-        r["source_page"] += offset
-    result = quality_review_from_metrics(metrics)
-    result.page_mapping = mapping
+    mapped = [dict(r, source_page=r["source_page"] + offset) for r in mapping]
+    result = quality_review_from_metrics(dict(metrics, page_mapping=mapped))
+    result.page_mapping = mapped
     required = metrics.get("required_rows")
-    result.coverage = dict(
-        required=required,
-        verified=required,
-        retained=sum(metrics.get("retained_source_rows", {}).values()),
-        source_pages=expected,
-        checked_pages=metrics.get("tracked_pages"),
-    )
+    verified = metrics.get("verified_rows")
+    tracked = metrics.get("tracked_pages")
     if result.level != "retained_only" and (
-        metrics.get("tracked_pages") != expected or not isinstance(required, int)
+        type(tracked) is not int
+        or tracked != expected
+        or type(required) is not int
+        or type(verified) is not int
+        or not 0 <= verified <= required
+        or (verified != required and result.level != "review")
     ):
         raise failure("TRANSLATION_TRACKING_INCOMPLETE")
+    result.coverage = dict(
+        required=required,
+        verified=verified,
+        retained=sum(metrics.get("retained_source_rows", {}).values()),
+        source_pages=expected,
+        checked_pages=tracked,
+    )
     return result
 
 

@@ -3,6 +3,7 @@
 import re
 import unicodedata
 
+from scisvc.classification.technical_terms import attested_spacing, restore_spacing
 from scisvc.text_shape import MARKER_PATTERN
 
 TITLE_LABELS = {"title"}
@@ -216,6 +217,7 @@ class DocumentVocabulary:
         self._spaced_text = spaced_text
         self._words = words
         self._cache: dict[str, str] = {}
+        self._technical_terms: dict[str, str] = {}
 
     @classmethod
     def from_document_text(cls, raw_text: str) -> "DocumentVocabulary":
@@ -231,7 +233,9 @@ class DocumentVocabulary:
         # part had to be two letters, so it reached the model
         # whole. The spaced-phrase proof still guards the split.
         words = frozenset(re.findall(r"[a-z]{2,}|\b[a-z]\b", spaced))
-        return cls(spaced, words)
+        vocabulary = cls(spaced, words)
+        vocabulary._technical_terms = attested_spacing(text)
+        return vocabulary
 
     def attests_hyphenated(self, compound: str) -> bool:
         """Whether the document writes this compound hyphenated intact.
@@ -289,6 +293,7 @@ class DocumentVocabulary:
         )
 
     def _restore_segment(self, segment: str) -> str:
+        segment = restore_spacing(segment, self._technical_terms)
         return _GLUED_TOKEN.sub(lambda match: self._restore_token(match.group(0)), segment)
 
     def _is_document_word(self, lowered: str) -> bool:

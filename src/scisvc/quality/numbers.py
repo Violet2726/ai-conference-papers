@@ -10,6 +10,9 @@ from scisvc.text_shape import (
     DOTTED_LEADERS_PATTERN,
     IDENTIFIER_WITH_DIGIT_PATTERN,
     NUMBER_PATTERN,
+    RICH_TAG_PATTERN,
+    SPLIT_IDENTIFIER,
+    TEMPLATE_FIELD_PATTERN,
     URL_PATTERN,
 )
 
@@ -99,6 +102,12 @@ _MAGNITUDE_WORD = re.compile(r"\s*(thousand|million|billion|trillion)", re.IGNOR
 _HAN_MAGNITUDE = re.compile(r"\s*(万亿|十亿|百万|千万|千(?![米克瓦])|万|亿)")
 
 
+# Evaluation folds partition data. They do not multiply a measured value.
+_CV_FOLDS = re.compile(
+    r"\s*(?:[-‐‑]\s*)?(?:folds\b|fold(?=[-\s]+(?:(?:nested|stratified|repeated)\s+)*"
+    r"cross[-\s]?validat)|(?:个\s*)?折(?!扣))",
+    re.IGNORECASE,
+)
 _MULTIPLIER = re.compile(
     r"(?:[xX](?![A-Za-z])|\s[xX](?![A-Za-z0-9=+\-*/^_])|\s*[×✕]|\s*倍|\s*-?fold\b)",
     re.IGNORECASE,
@@ -149,7 +158,9 @@ def _numeric_attachments(text: str) -> Counter:
         if attachment is None and _FREQUENCY.match(rest):
             attachment = "frequency"
         if attachment is None:
-            if _MULTIPLIER.match(rest) or _FACTOR_OF.search(text[: match.start()]):
+            if _CV_FOLDS.match(rest):
+                attachment = "folds"
+            elif _MULTIPLIER.match(rest) or _FACTOR_OF.search(text[: match.start()]):
                 attachment = "multiplier"
             elif _TIMES.match(rest):
                 attachment = "times"
@@ -247,6 +258,20 @@ def _validate_part_whole_relations(source_text: str, translated_text: str) -> No
 
 
 def _validate_preserved_numbers(source: str, translated: str) -> None:
+    def fields(text):
+        return Counter(TEMPLATE_FIELD_PATTERN.findall(RICH_TAG_PATTERN.sub("", text)))
+
+    expected, actual = fields(source), fields(translated)
+    if expected != actual:
+        raise ServiceError(
+            "PROTECTED_CONTENT_MISMATCH",
+            "The translation changed a template field.",
+            422,
+            details={
+                "missing_identifiers": (expected - actual).total(),
+                "unexpected_identifiers": (actual - expected).total(),
+            },
+        )
     source_text = separate_model_name(DOTTED_LEADERS_PATTERN.sub(" ", flatten_rich_text(source)))
     # The same separation on both sides: a glued prose word the
     # translation kept ("to1", "L2-regularized") is residue for the
@@ -333,7 +358,9 @@ def _validate_preserved_numbers(source: str, translated: str) -> None:
     # rendered "Kinet-ics700"), so hyphenation is typography, not
     # identity: join hyphen-space splits and compare hyphen-free.
     def identifiers(text: str) -> Counter:
-        joined = re.sub(r"(?<=[A-Za-z])-\s+(?=[A-Za-z0-9])", "", text)
+        # Only reunite splits recognized by the same grammar as protection.
+        # A formula slot between an identifier and a verb leaves a boundary.
+        joined = SPLIT_IDENTIFIER.sub(lambda m: re.sub(r"-\s+", "", m[0]), text)
         return Counter(
             identifier.rstrip(".").replace("-", "")
             for identifier in IDENTIFIER_WITH_DIGIT_PATTERN.findall(joined)

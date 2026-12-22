@@ -7,10 +7,12 @@ from scisvc.classification.figures import (
     is_panel_caption_row,
 )
 from scisvc.classification.provenance import bibliography_row_key
+from scisvc.translation.diagram import add_panel, prose_panels
 from scisvc.translation.formula_boxes import separate_formulas
 from scisvc.translation.geometry import dedupe_plain_text_boxes, merge_caption_boxes, snap_edges
+from scisvc.translation.grids import align_tables
 from scisvc.translation.line_edges import expand_prose, prose_lines
-from scisvc.translation.line_groups import split_structured_rows
+from scisvc.translation.structure import split_structured_rows
 
 
 def register_figures(
@@ -34,11 +36,11 @@ def register_figures(
     # relative to the engine's part PDF, and trusting
     # it let later parts overwrite earlier parts'
     # registrations under the same small numbers.
-    figure_bounds = [
-        tuple(float(value) for value in box.xyxy[:4])
+    figure_bounds = {
+        tuple(float(value) for value in box.xyxy[:4]): box
         for box in result.boxes
         if result.names.get(int(box.cls), "") == "figure"
-    ]
+    }
     if figure_bounds:
         text_bounds = [
             tuple(float(value) for value in box.xyxy[:4])
@@ -57,6 +59,7 @@ def register_figures(
         for block in source_page.get_text("dict")["blocks"]:
             if block.get("type") != 0:
                 continue
+            interior = []
             for line in block["lines"]:
                 text = "".join(span["text"] for span in line["spans"]).strip()
                 if not text:
@@ -72,7 +75,19 @@ def register_figures(
                     and not any(centre_inside(bbox, bounds) for bounds in text_bounds)
                     and not is_panel_caption_row(text)
                 ):
-                    figure_lines.append(text)
+                    interior.append((bbox, text))
+            for bounds in prose_panels(interior):
+                parent = next(
+                    (box for rect, box in figure_bounds.items() if centre_inside(bounds, rect)),
+                    None,
+                )
+                if parent is not None:
+                    add_panel(result, bounds, parent, text_bounds)
+            figure_lines.extend(
+                text
+                for rect, text in interior
+                if not any(centre_inside(rect, bounds) for bounds in text_bounds)
+            )
         if figure_lines:
             figure_rows.register_layout_page(
                 page_number if isinstance(page_number, int) else -1,
@@ -189,6 +204,7 @@ class TextBoxLayoutModel:
                     source_words = []
 
             align_text_boxes(result, source_words, text_label_ids, page_width)
+            align_tables(result, source_words, source_blocks)
             if source_page is not None:
                 separate_formulas(result, source_blocks, source_words, text_label_ids)
             # Caption slices left by source-region shrinking (or a
@@ -197,7 +213,7 @@ class TextBoxLayoutModel:
             # attribution read the boxes (see merge_caption_boxes).
             result.boxes = merge_caption_boxes(result.boxes, result.names, source_blocks)
 
-            split_structured_rows(result, source_page, source_blocks)
+            split_structured_rows(result, source_page, source_blocks, source_words)
             if self._figure_rows is not None and source_page is not None:
                 register_figures(self._figure_rows, source_page, page_number, result)
             yield page, result

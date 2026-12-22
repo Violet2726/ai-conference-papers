@@ -7,6 +7,7 @@ from scisvc.paragraph_validation import validate_paragraph
 from scisvc.quality.residual import (
     _untranslated_english_fragments,
 )
+from scisvc.quality.rich_text import visible_prose
 from scisvc.text_normalization import comparison_surface, without_engine_apparatus
 
 
@@ -258,8 +259,8 @@ def test_residual_checker_folds_diacritic_split_retained_names():
             )
             assert (
                 _untranslated_english_fragments(
-                    without_engine_apparatus(source.format(name=source_form), style_tags=True),
-                    without_engine_apparatus(translated.format(name=output_form), style_tags=True),
+                    visible_prose(source.format(name=source_form)),
+                    visible_prose(translated.format(name=output_form)),
                 )
                 == []
             )
@@ -380,3 +381,29 @@ def test_residual_checker_rejects_a_source_backed_copula_adjective_tail():
         validate_paragraph(source, translated, required=True)
     assert error.value.code == "MODEL_OUTPUT_INCOMPLETE"
     assert _unchanged_english_run([source], [translated]) == (2, "is good", 0, 2)
+
+
+def test_compound_requires_source_match_and_chinese_context():
+    from scisvc.quality.names import without_retained_labels
+
+    label = "Needle-in-a-Haystack"
+    source = f"We used the {label} retrieval benchmark."
+    translated = f"我们使用 {label} 检索基准。"
+    assert label not in without_retained_labels(source, translated)
+    assert label in without_retained_labels(source, source)
+    assert label not in without_retained_labels(f"A {label} was found.", translated)
+    assert label in without_retained_labels(source, translated * 2)
+    ordinary = "A-very-ordinary-time"
+    assert ordinary in without_retained_labels(ordinary, f"译文 {ordinary}")
+    assert label in without_retained_labels("We ran another test.", translated)
+
+
+def test_subscripted_function_is_not_a_preposition():
+    f = "A<style id='7'>T</style>(·)"
+    source = f"Let the performance metric be denoted as {f}."
+    assert _untranslated_english_fragments(source, f"性能指标记为 {f}。") == []
+    padded = f.replace("T<", "T <")
+    assert _untranslated_english_fragments(source, f"性能指标记为 {padded}。") == []
+    assert _untranslated_english_fragments(
+        "The camera is at this position.", "摄像机位于 at 此处。"
+    ) == ["at"]

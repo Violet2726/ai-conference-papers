@@ -187,7 +187,11 @@ class Sandbox:
             )
         else:
             code += f"runpy.run_module('scisvc.{module}',run_name='__main__')"
-        return [*cmd, "--", sys.executable, "-IB", "-c", code]
+        # Prefix mounts use physical directories. Resolve links in the
+        # environment path but keep bin/python itself so Python sees pyvenv.cfg.
+        binary = Path(sys.executable)
+        interpreter = binary.parent.resolve() / binary.name
+        return [*cmd, "--", str(interpreter), "-IB", "-c", code]
 
     async def process(
         self, job: Path, module: str, input_path: Path | None = None

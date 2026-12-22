@@ -20,6 +20,7 @@ from scisvc.translation.prompts import (
     ACADEMIC_TRANSLATION_PROMPT,
     _json_value,
 )
+from scisvc.translation.roles import marker_guidance
 
 if TYPE_CHECKING:
     from scisvc.translation.translator import BoundedOpenAITranslator
@@ -41,7 +42,7 @@ def restore_model_text(
                         "Repair protected markers only. Return a JSON object with one string "
                         "field named output. Include each expected marker exactly once. "
                         "Keep every non-marker character from candidate unchanged. "
-                        "Do not translate or explain."
+                        "Do not translate or explain." + marker_guidance([markers])
                     ),
                 },
                 {
@@ -250,6 +251,7 @@ def repair_translation(
             if missing_count
             else ""
         )
+        + marker_guidance([expected_markers])
         + session.terminology.instruction(source_request)
     )
     request = {

@@ -21,7 +21,8 @@ from scisvc.inspection.rows import (
     _literal_style_tag_count,
 )
 from scisvc.inspection.tracking_index import UnitEvidence, index_regions
-from scisvc.inspection.tracking_rows import InspectionContext, RowCounts, Verdict, inspect_row
+from scisvc.inspection.tracking_rows import inspect_row
+from scisvc.inspection.tracking_state import InspectionContext, RowCounts, Verdict
 
 
 def inspect_translation_tracking(
@@ -161,6 +162,10 @@ def reconcile_pages(ctx: InspectionContext, counts: RowCounts) -> Verdict:
             "PROTECTED_CONTENT_MISMATCH",
         )
 
+    evidence = counts.coverage
+    if evidence.first_issue and not ctx.final_translation_pages:
+        return evidence.first_issue, ["translation_coverage_failed"], "TRANSLATION_COVERAGE_FAILED"
+
     final_pdf_translation_coverage = {}
     if ctx.final_translation_pages is not None:
         for kind, pages in ctx.final_translation_pages.items():
@@ -208,6 +213,7 @@ def reconcile_pages(ctx: InspectionContext, counts: RowCounts) -> Verdict:
                     "OUTPUT_INVALID",
                 )
             page_coverage = []
+            missing = set()
             for page_number in counts.translatable_pages:
                 expected_han = counts.translated_han_by_page[page_number - 1]
                 actual_han = han_sequence(pages[page_number - 1])
@@ -216,28 +222,27 @@ def reconcile_pages(ctx: InspectionContext, counts: RowCounts) -> Verdict:
                     {"page": page_number, "han_bigram_coverage": round(coverage, 4)}
                 )
                 if expected_han and coverage < 0.8:
+                    missing.add(page_number)
+            evidence.output_pages.update(missing)
+            final_pdf_translation_coverage[kind] = page_coverage
+            if evidence.first_issue or missing:
+                if not evidence.confirmed_majority(page_coverage):
+                    if evidence.first_issue:
+                        return (
+                            evidence.first_issue,
+                            ["translation_coverage_failed"],
+                            "TRANSLATION_COVERAGE_FAILED",
+                        )
                     return (
                         {
                             "tracked_pages": ctx.tracked_pages,
-                            "expected_pages": ctx.expected_pages,
                             "final_pdf_kind": kind,
-                            "failed_page": page_number,
-                            "expected_han_characters": len(expected_han),
-                            "final_han_characters": len(actual_han),
-                            "han_bigram_coverage": round(coverage, 4),
+                            "failed_page": min(missing),
                         },
                         ["translation_final_pdf_content_incomplete"],
                         "OUTPUT_TRANSLATION_MISSING",
                     )
-            final_pdf_translation_coverage[kind] = page_coverage
 
-    # No possible_untranslated flag here: a row that passed
-    # validate_paragraph with zero Han is one the validator judged to
-    # need no Han (identifier, numeric, or retained row), so flagging
-    # its page contradicted the gate and buried real signals. The one
-    # retained-English case a reader should review -- natural-language
-    # pseudocode steps kept for layout -- is detected from the final
-    # PDF in the worker, which owns possible_untranslated_pages.
     flags = []
     if not counts.any_row_needs_translation:
         # Every row stood on retention evidence (references, code,
@@ -258,7 +263,16 @@ def reconcile_pages(ctx: InspectionContext, counts: RowCounts) -> Verdict:
             "preserved_document_label_paragraphs": counts.preserved_document_label_count,
             "retained_source_rows": dict(sorted(counts.retained_source_rows.items())),
             "required_rows": counts.required_rows,
-            "claim_direction_pages": sorted(counts.claim_direction_pages),
+            "verified_rows": evidence.verified,
+            "uncertain_pages": sorted(
+                evidence.locations["possible_untranslated"] | evidence.output_pages
+            ),
+            "unlocated_warning": "possible_untranslated" in evidence.unlocated,
+            "unlocated_reasons": sorted(evidence.unlocated),
+            "identifier_fidelity_pages": sorted(evidence.locations["identifier_fidelity"]),
+            "claim_direction_pages": sorted(
+                counts.claim_direction_pages | evidence.locations["claim_direction"]
+            ),
             "bibliography_region_rows": ctx.regions.count,
             "reference_evidence_outside_bibliography_region": (
                 counts.reference_evidence_outside_region

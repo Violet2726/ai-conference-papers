@@ -310,3 +310,64 @@ def test_cross_page_reference_entry_inherits_the_bibliography_region(tmp_path):
             bibliography_provenance=provenance,
         )
         assert error == expected_error
+
+
+def test_reflowed_formula_needs_exact_binding_and_order_in_each_pdf():
+    from scisvc.inspection.quantities import final_pdf_preserves_numbers
+
+    src = "We use the following range 𝑙𝑟 = {0.1, 0.05, 0.001},"
+    pages = [src, "Other methods"]
+    first = "使用以下范围 𝑙𝑟="
+    second = "Running header\n{0.1,0.05,0.001}, n=10"
+    pdfs = {"monolingual": [first, second], "bilingual": [first, second]}
+    assert final_pdf_preserves_numbers(src, pages, pdfs)
+    for bad in [
+        ["使用以下范围 m=", second],
+        [first, "Other data 0.1, 0.05, 0.001"],
+        [first, "{0.1,0.05,0.002}"],
+        [first, "{0.1,0.001,0.05}"],
+        [first, "{0.1,0.05,0.001,0.01}"],
+        [first, "no\n" * 8 + second],
+    ]:
+        assert not final_pdf_preserves_numbers(src, pages, dict(pdfs, monolingual=bad))
+
+
+def test_translation_unit_preserves_styled_decimal_across_page_boundary():
+    from scisvc.inspection.tracking_index import UnitEvidence
+
+    rows = [
+        dict(multi_paragraph_id=4, input="We use 0<style>.</style>05 for", output="我们使用"),
+        dict(multi_paragraph_id=4, input="validation.", output="0.05 进行验证。"),
+    ]
+
+    def intact():
+        units = UnitEvidence([{"cross_page": [{"paragraph": rows}]}], None)
+        return units.integrity((0, "cross_page", 4))
+
+    assert intact()
+    rows[1]["output"] = "0.5 进行验证。"
+    assert not intact()
+    rows[1]["output"] = "0.05 进行验证。"
+    rows[1]["multi_paragraph_id"] = 5
+    assert not intact()
+
+
+def test_split_instruction_preserves_step_number_and_next_label():
+    from scisvc.inspection.tracking_index import UnitEvidence
+
+    rows = [
+        dict(multi_paragraph_id=3, input="16: Goto Step 8.", output="16: 转到步"),
+        dict(
+            multi_paragraph_id=3,
+            input="<style>17: </style>else",
+            output="骤 8.<style>17: </style>否则",
+        ),
+    ]
+
+    def intact():
+        units = UnitEvidence([{"page": [{"paragraph": rows}]}], None)
+        return units.integrity((0, "page", 3))
+
+    assert intact()
+    rows[1]["output"] = "骤 7.<style>17: </style>否则"
+    assert not intact()

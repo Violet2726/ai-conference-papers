@@ -51,6 +51,14 @@ uv sync --locked --no-dev --extra pdf --python 3.12
 
 The check creates one temporary page and renders it without model calls. Preflight and rendering use isolated processes. The renderer receives only the selected pages. Choose monolingual or side-by-side PDF output, or both. Scans without a text layer, encrypted documents, forms and embedded attachments are unsupported. Missing isolation or assets disable PDF jobs while leaving text available. Retrieval by paper ID additionally requires a pinned read-only catalog and an explicit publisher host list.
 
+## Reading a result
+
+The bilingual document places the source on the left and the translation on the right. Check the one-based page map and any review reasons before using a claim. Figures, code, equations and references may stay in the source language.
+
+A result marked `review` is available to download. For local gaps in the translation, suspected changes to values, or text absent after rendering, each requested PDF must show a verifiable majority of the source prose. The service weights rows by English words and measures visible Chinese text. Missing pages, damaged files, leaked markup and insufficient evidence of a translated majority prevent delivery. Counts of verified rows do not measure semantic accuracy. A selection with no translatable prose is marked `retained_only`.
+
+## Storage and recovery
+
 One service process owns each private data directory. Uploads and results expire after 24 hours by default. Operation receipts allow additional recovery time. After a disconnect, check the original operation key before taking further action. Interrupted tasks are never dispatched automatically after restart. Cancellation and deletion cannot undo material already sent to a provider.
 
 [OpenAPI](docs/openapi.json) · [Deployment and cleanup](docs/operations.md) · [Security boundary](docs/security.md) · [Third-party notices](docs/third-party-notices.md)
