@@ -137,7 +137,14 @@ class PinnedTransport(httpx.HTTPTransport):
         super().__init__(
             retries=0,
             trust_env=False,
-            limits=httpx.Limits(max_connections=8, max_keepalive_connections=0),
+            # A gateway is private to one job and one exact endpoint. Allow
+            # sequential completions to share its TLS connection. Publisher
+            # redirects can change the server name on the same IP and never pool.
+            limits=httpx.Limits(
+                max_connections=8,
+                max_keepalive_connections=1 if api_base else 0,
+                keepalive_expiry=15,
+            ),
         )
         self.api_base = api_base
         self.hosts = hosts or []
