@@ -12,9 +12,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 MiB = 1024**2
 GiB = 1024**3
-DEFAULT_ORIGINS = ",".join(
-    f"http://{host}:{port}" for host in ("127.0.0.1", "localhost") for port in (3000, 5173)
-)
+DEFAULT_ORIGINS = "http://127.0.0.1:8765"
 PROVIDER_ID = r"^[a-z][a-z0-9_-]{0,47}$"
 
 

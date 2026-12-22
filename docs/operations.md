@@ -26,6 +26,8 @@ uv sync --locked --no-dev --python 3.12
 
 The listener binds to 127.0.0.1. `GET /healthz` checks the process. `GET /readyz` checks local readiness. Use `GET /v1/capabilities` to determine what a client can actually submit. The operator diagnostic never contacts a provider. A configured provider can be offline even when the service reports the feature enabled.
 
+The default browser origin is the portable reader at `http://127.0.0.1:8765`. The API itself listens on port 8000. For any different site, set `CORS_ORIGINS` to its exact origin without a path or trailing slash. A comma-separated list replaces the default. Register only sites you trust. Native SDK and CLI requests do not require a browser origin.
+
 ### Models
 
 `PROVIDERS` is a JSON list. Use a provider's base path, typically ending in `/v1`. Do not append `/chat/completions`. Register model names exactly as served. Model servers must accept the Chat Completions format, the completion-token cap, optional JSON-object repair requests and nonstreaming text responses. Configure `supports_reasoning_effort` only if a server understands the explicit options.

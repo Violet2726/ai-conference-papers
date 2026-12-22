@@ -67,6 +67,16 @@ def serve(command, config, container):
                 raise TimeoutError("No readiness response from the test process")
             caps = http.get("/v1/capabilities").json()
             assert caps["ready"] and not (caps["pdf"] or caps["summary"] or caps["paper_source"])
+            preflight = {
+                "Origin": "http://127.0.0.1:8765",
+                "Access-Control-Request-Method": "GET",
+                "Access-Control-Request-Headers": "authorization",
+            }
+            reply = http.options("/v1/session", headers=preflight)
+            assert reply.status_code == 200
+            assert reply.headers["Access-Control-Allow-Origin"] == preflight["Origin"]
+            preflight["Origin"] = "http://127.0.0.1:8766"
+            assert http.options("/v1/session", headers=preflight).status_code == 400
             yield http, caps["instance_id"]
     finally:
         process.terminate()
@@ -127,6 +137,8 @@ def validate(container=False):
         readonly_app_verified=container,
         providers=0,
         boots=3,
+        portable_origin=True,
+        adjacent_origin_rejected=True,
         online_create=True,
         online_rotation_refused=True,
         offline_rotation=True,

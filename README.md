@@ -36,6 +36,8 @@ PROVIDERS=[{"id":"local","label":"本机模型","base_url":"http://127.0.0.1:808
 
 默认地址为 `http://127.0.0.1:8000`。调用方先读 `/v1/capabilities`，再用客户端令牌读取 `/v1/session`。只有显式提交翻译任务才会请求模型。服务接受部署者登记的模型 ID 和请求预算。每次任务记录已知用量，未收到用量时保留未知状态。如何在命令行请求第一条译文见[调用示例](docs/frontend-integration.md)。
 
+便携检索站点默认使用 `http://127.0.0.1:8765`。在该站点的服务设置中填 `http://127.0.0.1:8000` 与客户端令牌。若站点地址不同，请在服务端显式设置 `CORS_ORIGINS` 后重新启动。
+
 ## 按需使用托管模型
 
 已有 API 使用权时，按[部署说明](docs/operations.md#optional-hosted-provider)登记允许的模型与 HTTPS 地址。核对每次发送的文本和预算。仅在[明确提交翻译](docs/frontend-integration.md#using-an-explicit-hosted-provider)时传入临时密钥。不要把密钥写入配置、历史记录或公开复核文件。外部提供方可能计费。无需下载本机翻译模型。

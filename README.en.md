@@ -34,6 +34,8 @@ PROVIDERS=[{"id":"local","label":"Local model","base_url":"http://127.0.0.1:8080
 
 Save the client token when it is shown. Use an independent identity per client. Read capabilities at `http://127.0.0.1:8000/v1/capabilities`, then request `/v1/session` with the client token. A model is contacted only when a translation is explicitly submitted. The [HTTP guide](docs/frontend-integration.md) includes an example.
 
+The portable reader uses `http://127.0.0.1:8765`. Enter the service address `http://127.0.0.1:8000` and your client token in the reader. For a different site, configure its exact `CORS_ORIGINS` value and restart the service.
+
 ## Use a hosted model
 
 If authorized, [register an HTTPS provider](docs/operations.md#optional-hosted-provider) and confirm the material and budget before each submission. Supply a temporary model credential only for the [translation POST](docs/frontend-integration.md#using-an-explicit-hosted-provider). The provider may charge. No local language model is required for this configuration.

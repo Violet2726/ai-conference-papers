@@ -6,7 +6,7 @@ from uuid import uuid4
 from tests.service.support import headers, summary
 
 PATH = "/v1/translations"
-ALLOWED = "http://127.0.0.1:5173"
+ALLOWED = "http://127.0.0.1:8765"
 
 
 def test_cors_and_contract_describe_actual_errors_and_preflight(local):
@@ -27,7 +27,13 @@ def test_cors_and_contract_describe_actual_errors_and_preflight(local):
     assert ok.status_code == 200
     assert ok.headers["Access-Control-Allow-Origin"] == ALLOWED
     assert "Access-Control-Allow-Credentials" not in ok.headers
-    for origin in ("https://other.example", "null", "http://localhost:1080"):
+    for origin in (
+        "https://other.example",
+        "null",
+        "http://localhost:1080",
+        "http://localhost:8765",
+        "http://127.0.0.1:5173",
+    ):
         assert client.options(PATH, headers=request | {"Origin": origin}).status_code == 400
         denied = client.post(PATH, json=summary(), headers=headers(user) | {"Origin": origin})
         assert denied.status_code == 403
