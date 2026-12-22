@@ -3,7 +3,7 @@ import json
 import pymupdf
 
 from scisvc.classification.rows import paragraph_input
-from scisvc.translation.document import _document_bibliography_rows
+from scisvc.translation.document import DocumentContext
 from tests.translation.support import _batch_prompt, _translator_with_completion
 
 
@@ -50,7 +50,7 @@ def test_document_reference_lines_route_only_exact_unique_provenance(monkeypatch
         # dead code: BabelDOC passes it a ModelConfig wrapper with no
         # translator attribute, which a SimpleNamespace test double
         # here used to mask.)
-        translator.document_bibliography_rows = _document_bibliography_rows(document)
+        translator.document_bibliography_rows = DocumentContext.read(document).bibliography
         assert translator.document_bibliography_rows
         assert translator._is_document_bibliography_row(reference_one, "plain text")
         assert translator._is_document_bibliography_row(reference_two, "plain text")
@@ -121,7 +121,7 @@ def test_duplicate_body_and_bibliography_rows_fail_open_to_translation(monkeypat
     page.insert_text((72, 90), duplicate_prose, fontsize=9)
 
     try:
-        translator.document_bibliography_rows = _document_bibliography_rows(document)
+        translator.document_bibliography_rows = DocumentContext.read(document).bibliography
         # Exact author-shaped and prose rows occur both before and after
         # the heading, so content alone cannot prove which is a reference.
         for row in ambiguous_rows:
@@ -208,7 +208,7 @@ def test_reference_line_fragments_retained_by_provenance_and_batch(monkeypatch):
         )
 
     try:
-        translator.document_bibliography_rows = _document_bibliography_rows(document)
+        translator.document_bibliography_rows = DocumentContext.read(document).bibliography
         fragments = ["u, et a", "actoo", "etect"]
         assert batch(fragments) == [
             {"id": index, "output": row} for index, row in enumerate(fragments)
@@ -306,7 +306,7 @@ def test_pure_fragment_batch_from_venue_name_is_retained(monkeypatch):
         fontsize=9,
     )
     try:
-        translator.document_bibliography_rows = _document_bibliography_rows(document)
+        translator.document_bibliography_rows = DocumentContext.read(document).bibliography
         slices = ["vances", "eura", "ormat", "rocess"]
         result = json.loads(
             translator.do_llm_translate(

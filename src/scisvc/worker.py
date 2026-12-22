@@ -14,24 +14,14 @@ from pathlib import Path
 from babeldoc.format.pdf.high_level import async_translate
 
 from scisvc.channel import WorkerChannel
-from scisvc.classification.figures import FigureTextProvenance
-from scisvc.classification.provenance import BibliographyProvenance
-from scisvc.classification.surface import DocumentVocabulary
 from scisvc.errors import SAFE_ERRORS, ServiceError, classify_engine_error
 from scisvc.inspection.coverage import evaluate_coverage
-from scisvc.inspection.pages import SourcePages, read_outputs, within
+from scisvc.inspection.pages import read_outputs, within
 from scisvc.links import restore_source_links
 from scisvc.translation.detector import CpuLayoutModel
-from scisvc.translation.document import (
-    _bibliography_spans,
-    _document_bibliography_rows,
-    _document_figure_rows,
-    _document_keyword_rows,
-    _document_labels,
-)
+from scisvc.translation.document import DocumentContext
 from scisvc.translation.layout import TextBoxLayoutModel
 from scisvc.translation.prompts import ACADEMIC_TRANSLATION_PROMPT
-from scisvc.translation.source import _document_punctuation_text, _document_vocabulary
 from scisvc.translation.tracking import TrackingTranslationConfig
 from scisvc.translation.translator import BoundedOpenAITranslator
 
@@ -249,13 +239,6 @@ async def _run_task(payload: dict, progress_state: dict) -> int:
         return failed("INVALID_PDF")
 
     preflight_started = time.perf_counter()
-    document_labels: set[str] = set()
-    document_keyword_rows: set[str] = set()
-    document_text = ""
-    document_vocabulary = DocumentVocabulary()
-    document_bibliography_rows = BibliographyProvenance(frozenset(), "", ())
-    figure_rows = FigureTextProvenance()
-    bibliography_spans: list[tuple[int, int | None]] = []
     try:
         with pymupdf.open(source_path) as document:
             if not document.is_pdf or document.is_encrypted or document.page_count < 1:
@@ -263,53 +246,14 @@ async def _run_task(payload: dict, progress_state: dict) -> int:
             page_count = document.page_count
             if page_count > int(payload["max_pdf_pages"]):
                 return failed("PDF_PAGE_LIMIT_EXCEEDED")
-            document_labels = _document_labels(document)
-            document_keyword_rows = _document_keyword_rows(document)
-            try:
-                document_text = _document_punctuation_text(document)
-            except Exception:
-                # Auxiliary punctuation evidence: losing it only means
-                # placeholder-absorbed commas rely on the prompt rule.
-                document_text = ""
-            try:
-                document_vocabulary = _document_vocabulary(document)
-            except Exception:
-                # Auxiliary spacing evidence: losing it only means
-                # glued line joins reach the model as extracted.
-                document_vocabulary = DocumentVocabulary()
-            try:
-                document_bibliography_rows = _document_bibliography_rows(document)
-            except Exception:
-                # Auxiliary routing evidence: losing it falls back to
-                # per-row and same-batch classification, never to a
-                # failed task.
-                document_bibliography_rows = BibliographyProvenance(frozenset(), "", ())
-            try:
-                figure_rows = _document_figure_rows(document)
-            except Exception:
-                # Auxiliary attribution evidence: losing it falls
-                # back to per-row classification of figure lines,
-                # never to a failed task.
-                figure_rows = FigureTextProvenance()
-            try:
-                bibliography_spans = _bibliography_spans(document)
-            except Exception:
-                # Auxiliary structure evidence: losing it falls back
-                # to per-row classification, never to a failed task.
-                bibliography_spans = []
-    except Exception:
+            context = DocumentContext.read(document)
+    except (ValueError, RuntimeError, OSError):
         return failed("INVALID_PDF")
 
     # The broker has already sliced the PDF. Only these two booleans may convey
     # reference-section context from the preflight process across the selection boundary.
     bibliography_initial_inside = payload.get("starts_in_references") is True
     bibliography_only_selection = payload.get("references_only") is True
-    if bibliography_spans:
-        phase_metrics["bibliography_spans"] = [
-            [heading_page, closing_page] for heading_page, closing_page in bibliography_spans
-        ]
-        phase_metrics["bibliography_initial_inside"] = bibliography_initial_inside
-        phase_metrics["bibliography_only_selection"] = bibliography_only_selection
     phase_metrics["pdf_preflight_seconds"] = round(time.perf_counter() - preflight_started, 3)
 
     disk_required = _required_disk_bytes(source_path.stat().st_size, page_count)
@@ -330,22 +274,14 @@ async def _run_task(payload: dict, progress_state: dict) -> int:
     translator = None
     if not parse_only:
         translator = BoundedOpenAITranslator("broker", lang_in, lang_out, WorkerChannel(emit))
-        translator.document_labels = document_labels
-        translator.keyword_rows = document_keyword_rows
-        translator.document_text = document_text
-        translator.document_vocabulary = document_vocabulary
-        # Seeded here, from the full document, like labels and keyword
-        # rows. Seeding from the layout model never worked: BabelDOC
-        # hands it a ModelConfig wrapper with no translator attribute,
-        # so provenance stayed empty and merged reference rows reached
-        # the model on every real paper.
-        translator.document_bibliography_rows = document_bibliography_rows
+        translator.document_labels = context.labels
+        translator.keyword_rows = context.keywords
+        translator.document_text = context.punctuation
+        translator.document_vocabulary = context.vocabulary
+        translator.document_bibliography_rows = context.bibliography
         translator.bibliography_only_selection = bibliography_only_selection
-        # Seeded here and filled by the layout model below: the
-        # same registry object reaches translator, layout, and the
-        # coverage gate, so all three judge figure attribution on
-        # one geometry evidence base.
-        translator.figure_rows = figure_rows
+        # The detector and the coverage check share this exact registry.
+        translator.figure_rows = context.figures
 
     import cv2
 
@@ -405,7 +341,7 @@ async def _run_task(payload: dict, progress_state: dict) -> int:
             input_file=source_path,
             lang_in=lang_in,
             lang_out=lang_out,
-            doc_layout_model=TextBoxLayoutModel(layout_model, figure_rows=figure_rows),
+            doc_layout_model=TextBoxLayoutModel(layout_model, figure_rows=context.figures),
             output_dir=output_dir,
             working_dir=work_dir,
             no_dual=("bilingual" not in payload.get("outputs", [])),
@@ -534,7 +470,7 @@ async def _run_task(payload: dict, progress_state: dict) -> int:
     )
 
     progress_state["stage"] = "artifact_validation"
-    source = SourcePages.read(source_path, bibliography_spans)
+    source = context.source
     rendered = read_outputs(
         source,
         payload["outputs"],

@@ -5,7 +5,7 @@ from scisvc.errors import ServiceError
 from scisvc.protection import restore
 from scisvc.quality.numbers import _validate_preserved_numbers
 from scisvc.translation.contents import _render_dotted_leaders
-from scisvc.translation.document import _document_labels
+from scisvc.translation.document import DocumentContext
 from scisvc.translation.markers import _drop_literal_marker_duplicates, _duplicated_literals
 
 
@@ -85,4 +85,4 @@ def test_detached_author_requires_affiliation_in_original_block():
         page.insert_text((60, 100), "Feng Liu\nThe University of Melbourne")
         page.insert_text((60, 210), "Related Work\nThe University of Melbourne")
         page.insert_text((60, 310), "John Doe")
-        assert _document_labels(document) == {"feng liu"}
+        assert DocumentContext.read(document).labels == {"feng liu"}

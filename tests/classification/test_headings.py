@@ -14,7 +14,7 @@ from scisvc.errors import ServiceError
 from scisvc.paragraph_validation import validate_paragraph
 from scisvc.protection import protect
 from scisvc.text_shape import is_uppercase_heading
-from scisvc.translation.document import _document_labels
+from scisvc.translation.document import DocumentContext
 
 
 def test_small_caps_headings_translate_by_word_shape_not_vocabulary():
@@ -157,7 +157,7 @@ def test_title_repeated_as_running_head_is_not_preserved_by_text_alone():
         document.new_page().insert_text((72, 120), title)
         for _ in range(2):
             document.new_page().insert_text((72, 28), title)
-        labels = _document_labels(document)
+        labels = DocumentContext.read(document).labels
         assert title.lower() not in labels
         assert not preserve_document_label(title, "title", labels)
         assert not preserve_document_label(title, "plain text", labels)
@@ -170,7 +170,7 @@ def test_repeated_running_header_without_body_copy_is_preserved():
             page = document.new_page()
             page.insert_text((72, 28), header)
             page.insert_text((72, 120), "We study Bayesian models.")
-        labels = _document_labels(document)
+        labels = DocumentContext.read(document).labels
     assert header.lower() in labels
     assert preserve_document_label(header, "plain text", labels)
 
@@ -179,7 +179,7 @@ def test_author_row_mislabeled_as_title_is_still_preserved():
     author = "Feng Liu"
     with pymupdf.open() as document:
         document.new_page().insert_text((72, 120), f"{author}\nThe University of Melbourne")
-        labels = _document_labels(document)
+        labels = DocumentContext.read(document).labels
 
     assert author.lower() in labels
     assert preserve_document_label(f"<style id='1'>{author}</style>{{v1}}", "title", labels)

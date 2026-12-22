@@ -7,7 +7,7 @@ import pytest
 from scisvc.classification.rows import paragraph_input
 from scisvc.inspection.tracking import inspect_translation_tracking
 from scisvc.translation.contents import _translated_fixed_label
-from scisvc.translation.document import _document_labels
+from scisvc.translation.document import DocumentContext
 from tests.translation.support import _translator_with_completion
 
 
@@ -80,7 +80,7 @@ def test_document_labels_are_preserved_and_excluded_from_translation_coverage(
         page = document.new_page()
         page.insert_text((72, 28), header)
         page.insert_text((72, 120), "We study Bayesian models.")
-    document_labels = _document_labels(document)
+    document_labels = DocumentContext.read(document).labels
     document.close()
     assert "do bnns actually behave like bayesian models?" in document_labels
 

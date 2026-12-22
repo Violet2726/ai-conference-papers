@@ -8,7 +8,6 @@ from pathlib import Path
 import pymupdf
 
 from scisvc.errors import SAFE_ERRORS, ServiceError
-from scisvc.inspection.annotations import _split_reference_blocks
 from scisvc.inspection.fidelity import han_sequence
 from scisvc.inspection.rendered import (
     _embedded_cjk_fonts,
@@ -56,16 +55,6 @@ class PageText:
 class SourcePages(PageText):
     references: list[set[int]] = field(default_factory=list)
 
-    @classmethod
-    def read(cls, source: Path, bibliography_spans: list[tuple[int, int | None]]) -> SourcePages:
-        pages = cls()
-        with pymupdf.open(source) as document:
-            for number, page in enumerate(document, start=1):
-                blocks = page.get_text("blocks")
-                pages.add(page, page.get_text("text"), blocks)
-                pages.references.append(_split_reference_blocks(blocks, number, bibliography_spans))
-        return pages
-
 
 @dataclass(slots=True)
 class OutputPages(PageText):
@@ -106,16 +95,18 @@ class OutputPages(PageText):
                 if document.page_count != len(source.texts):
                     raise invalid("OUTPUT_COVERAGE_FAILED")
                 for index, page in enumerate(document):
-                    text = page.get_text("text")
+                    clip = None
                     if kind == "bilingual":
+                        width = _unrotated_page_width(page)
+                        clip = pymupdf.Rect(width / 2, 0, width, page.cropbox.height)
                         pages._bilingual(source, page, index)
                     else:
-                        pages.add(page, text, page.get_text("blocks"))
+                        pages.add(page, page.get_text("text"), page.get_text("blocks"))
                     # A bilingual source may itself contain Han characters. Test the
                     # translated region, not a match in the original half alone.
                     translated = pages.texts[index]
                     if not parse_only and han_sequence(translated):
-                        if _page_text_searchable(page, translated):
+                        if _page_text_searchable(page, translated, clip=clip):
                             pages.searchable += 1
                         else:
                             pages.unsearchable.append(index + 1)

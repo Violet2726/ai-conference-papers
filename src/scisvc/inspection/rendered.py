@@ -8,8 +8,8 @@ from scisvc.inspection.fidelity import han_sequence
 _HAN_RUN = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]{3,}")
 
 
-def _page_text_searchable(page, page_text: str) -> bool:
-    """Verify the rendered text layer is searchable across the whole page.
+def _page_text_searchable(page, page_text: str, *, clip=None) -> bool:
+    """Verify text search inside the requested output region.
 
     Sampling only the first few Han trigrams rejected valid pages whose
     first Han characters were figure labels separated by spaces or line
@@ -33,15 +33,17 @@ def _page_text_searchable(page, page_text: str) -> bool:
         # is fine -- a real 25-page paper failed whole-task
         # validation this way. Shorter probes still prove the
         # layer: a broken ToUnicode map finds no Han at all.
-        return any(page.search_for(run[:length]) for length in (3, 2, 1) for run in candidates)
+        return any(
+            page.search_for(run[:length], clip=clip) for length in (3, 2, 1) for run in candidates
+        )
     han = han_sequence(page_text)
     if len(han) < 3:
-        return bool(han)
+        return any(page.search_for(char, clip=clip) for char in han)
     if len(han) > 34:
         positions = sorted({round(index * (len(han) - 3) / 31) for index in range(32)})
     else:
         positions = list(range(len(han) - 2))
-    return any(page.search_for(han[position : position + 3]) for position in positions)
+    return any(page.search_for(han[position : position + 3], clip=clip) for position in positions)
 
 
 def rule_collision_pages(document) -> list[int]:

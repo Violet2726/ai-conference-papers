@@ -1,26 +1,14 @@
 from scisvc.translation.source import (
-    _document_punctuation_text,
     _drop_absorbed_placeholder_punctuation,
+    punctuation_text,
 )
-
-
-class _FakePage:
-    def __init__(self, text):
-        self._text = text
-
-    def get_text(self):
-        return self._text
-
-
-def _punctuation_evidence(text):
-    return _document_punctuation_text([_FakePage(text)])
 
 
 def test_absorbed_citation_comma_drops_stacked_chinese_comma():
     # BabelDOC absorbs the comma after [1, 9] into {v3}; the model
     # writes its own ， and typesetting would stack "[1, 9], ，".
     source = "the notorious problem of vanishing gradients {v3}which hamper convergence"
-    evidence = _punctuation_evidence(
+    evidence = punctuation_text(
         "the notorious problem of vanishing gradients [1, 9], which hamper convergence"
     )
     translated = "臭名昭著的梯度消失问题 {v3}，它们会阻碍收敛"
@@ -34,9 +22,7 @@ def test_absorbed_citation_comma_drops_stacked_sentence_period():
     # Reordered to sentence end, the model writes 。 after a
     # placeholder that already carries the source comma: "[14], 。".
     source = "We do not use dropout {v11}following the practice in the paper"
-    evidence = _punctuation_evidence(
-        "We do not use dropout [14], following the practice in the paper"
-    )
+    evidence = punctuation_text("We do not use dropout [14], following the practice in the paper")
     translated = "遵循文中的做法，我们不使用 dropout {v11}。"
     assert (
         _drop_absorbed_placeholder_punctuation(source, translated, evidence)
@@ -46,7 +32,7 @@ def test_absorbed_citation_comma_drops_stacked_sentence_period():
 
 def test_absorbed_footnote_and_formula_commas_drop_stacked_punctuation():
     footnote_source = "the foundation of our submissions {v1}where we also won prizes"
-    footnote_evidence = _punctuation_evidence(
+    footnote_evidence = punctuation_text(
         "the foundation of our submissions 1, where we also won prizes"
     )
     assert (
@@ -56,7 +42,7 @@ def test_absorbed_footnote_and_formula_commas_drop_stacked_punctuation():
         == "是我们提交方案的基础 {v1}我们还赢得了奖项"
     )
     formula_source = "the shorter side is sampled in {v2}for scale augmentation purposes"
-    formula_evidence = _punctuation_evidence(
+    formula_evidence = punctuation_text(
         "the shorter side is sampled in [256, 480], for scale augmentation purposes"
     )
     assert (
@@ -70,7 +56,7 @@ def test_absorbed_footnote_and_formula_commas_drop_stacked_punctuation():
 def test_legitimate_placeholder_punctuation_is_kept():
     # Visible source period converted by the model.
     source = "shortcut connections with gating functions {v1}. These gates are data dependent"
-    evidence = _punctuation_evidence(
+    evidence = punctuation_text(
         "shortcut connections with gating functions [15]. These gates are data dependent"
     )
     translated = "带门控函数的捷径连接 {v1}。这些门是数据依赖的"
@@ -78,14 +64,14 @@ def test_legitimate_placeholder_punctuation_is_kept():
     # Chinese comma the source never had, after a citation with no
     # absorbed comma: the document proves there is nothing to stack on.
     source = "It has been shown {v1}that these solvers converge much faster"
-    evidence = _punctuation_evidence("It has been shown [3, 45, 46] that these solvers converge")
+    evidence = punctuation_text("It has been shown [3, 45, 46] that these solvers converge")
     translated = "已有研究表明 {v1}，这些求解器收敛得更快"
     assert _drop_absorbed_placeholder_punctuation(source, translated, evidence) == translated
     # Visible source comma after a value (enumeration) is the model's
     # to convert; decimals and abbreviations carry no placeholder and
     # are never touched.
     source = "the channels are {v1}, 64 and 128 respectively in each stage"
-    evidence = _punctuation_evidence("the channels are 32, 64 and 128 respectively, e.g. 0.5")
+    evidence = punctuation_text("the channels are 32, 64 and 128 respectively, e.g. 0.5")
     translated = "各阶段通道数分别为 {v1}，64 和 128，例如 0.5"
     assert _drop_absorbed_placeholder_punctuation(source, translated, evidence) == translated
 
@@ -96,7 +82,7 @@ def test_unproven_or_ambiguous_absorption_keeps_punctuation():
     # No document evidence at all.
     assert _drop_absorbed_placeholder_punctuation(source, translated, "") == translated
     # The same context occurs both with and without an absorbed comma.
-    evidence = _punctuation_evidence(
+    evidence = punctuation_text(
         "vanishing gradients [1, 9], which hamper convergence; "
         "vanishing gradients [2] which hamper convergence"
     )
@@ -112,7 +98,7 @@ def test_absorbed_comma_proof_survives_repeated_context_word():
         "See Fig. 1 for CIFAR10 samples, Fig. 3 and Fig. 4 for LSUN "
         "{v2}samples {v3}and Appendix D for more"
     )
-    evidence = _punctuation_evidence(
+    evidence = punctuation_text(
         "See Fig. 1 for CIFAR10 samples, Fig. 3 and Fig. 4 for LSUN "
         "256 x 256 samples [71], and Appendix D for more"
     )
@@ -123,7 +109,7 @@ def test_absorbed_comma_proof_survives_repeated_context_word():
     )
     # A genuinely ambiguous repetition -- the same contexts once with
     # and once without an absorbed comma -- still keeps the mark.
-    ambiguous = _punctuation_evidence(
+    ambiguous = punctuation_text(
         "LSUN samples [71], and Appendix D for more; LSUN samples [72] and Appendix D for more"
     )
     assert _drop_absorbed_placeholder_punctuation(source, translated, ambiguous) == translated

@@ -62,7 +62,7 @@ def register_figures(
                 if not text:
                     continue
                 # Same line inventory the worker seeded
-                # the registry with (_document_text_lines
+                # the registry with (_text_lines
                 # joins spans with a space; the key is
                 # alphanumeric-only, so both agree).
                 page_line_keys.append(bibliography_row_key(text))

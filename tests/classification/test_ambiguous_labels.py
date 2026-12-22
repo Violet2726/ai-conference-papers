@@ -2,7 +2,7 @@ import pymupdf
 import pytest
 
 from scisvc.classification.decision import classify_row
-from scisvc.translation.document import _document_labels
+from scisvc.translation.document import DocumentContext
 
 
 def test_unverified_author_and_concept_lists_are_required_translation():
@@ -76,7 +76,7 @@ def test_document_labels_use_unrotated_crop_box_coordinates(rotation):
             page.insert_text((72, 760), footer)
         assert document[0].rect.height == 612
         assert document[0].cropbox.height == 792
-        labels = _document_labels(document)
+        labels = DocumentContext.read(document).labels
 
     assert header.casefold() in labels
     assert footer.casefold() in labels

@@ -4,30 +4,19 @@ import re
 import unicodedata
 
 from scisvc.classification.surface import (
-    DocumentVocabulary,
     plain_text,
     rejoin_line_break_hyphens,
 )
 
 
-def _document_punctuation_text(document) -> str:
+def punctuation_text(text: str) -> str:
     """Normalized source text used as punctuation-ownership evidence.
 
     Whitespace and hyphens are extraction layout, not content, so both
     are removed; commas and brackets stay, because they are exactly
     what the evidence must prove.
     """
-    text = " ".join(page.get_text() for page in document)
     return re.sub(r"[\s\-‐‑]+", "", unicodedata.normalize("NFKC", text))
-
-
-def _document_vocabulary(document) -> DocumentVocabulary:
-    """Document words as evidence for restoring line-join spaces.
-
-    The text layer carries the spaces BabelDOC's paragraph builder
-    sometimes drops between visual lines; see DocumentVocabulary.
-    """
-    return DocumentVocabulary.from_document_text("\n".join(page.get_text() for page in document))
 
 
 def _placeholder_absorbed_comma(source: str, placeholder: str, document_text: str) -> bool:

@@ -3,7 +3,7 @@ import json
 import pymupdf
 
 from scisvc.classification.rows import paragraph_input
-from scisvc.translation.document import _document_bibliography_rows
+from scisvc.translation.document import DocumentContext
 from tests.translation.support import _batch_prompt, _translator_with_completion
 
 
@@ -40,7 +40,7 @@ def test_merged_reference_row_provenance_and_split_appendix_heading(monkeypatch)
     page.insert_text((72, 130), appendix_body, fontsize=9)
     try:
         assert _bibliography_spans(document) == [(1, 2)]
-        provenance = _document_bibliography_rows(document)
+        provenance = DocumentContext.read(document).bibliography
         merged = " ".join(author_lines)
         middle = " ".join(author_lines[1:3])
         assert bibliography_row_key(merged) in provenance
@@ -103,7 +103,7 @@ def test_reference_venue_and_ligature_slices_are_proven_by_unique_span():
         fontsize=9,
     )
     try:
-        provenance = _document_bibliography_rows(document)
+        provenance = DocumentContext.read(document).bibliography
         venue = "Advances in Neural Information Processing Systems"
         ligature_title = "Improving flow-based generative models"
         body_phrase = "generative adversarial nets in detail"
@@ -164,7 +164,7 @@ def test_reference_line_slices_retained_on_direct_fragment_proof(monkeypatch):
         fontsize=9,
     )
     try:
-        translator.document_bibliography_rows = _document_bibliography_rows(document)
+        translator.document_bibliography_rows = DocumentContext.read(document).bibliography
         for slice_row in ("lossy compression rates of", "flow-based", "Ke, Sur"):
             result = json.loads(
                 translator.do_llm_translate(

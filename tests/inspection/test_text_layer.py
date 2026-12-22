@@ -7,7 +7,7 @@ from scisvc.inspection.tracking import inspect_translation_tracking
 
 def test_searchable_check_samples_han_runs_across_the_page():
     class FakePage:
-        def search_for(self, text):
+        def search_for(self, text, *, clip=None):
             return [object()] if text == "注意力机制"[:3] else []
 
     page_text = "词 元 问 题 段 落 " + " ".join(f"标签{index}" for index in range(30))
@@ -15,7 +15,7 @@ def test_searchable_check_samples_han_runs_across_the_page():
     assert _page_text_searchable(FakePage(), page_text)
 
     class UnsearchablePage:
-        def search_for(self, text):
+        def search_for(self, text, *, clip=None):
             return []
 
     assert not _page_text_searchable(UnsearchablePage(), page_text)
@@ -25,7 +25,7 @@ def test_searchable_check_samples_han_runs_across_the_page():
     # trigram is searchable although the text layer is intact.
     # A shorter probe still proves searchability.
     class SpacedPage:
-        def search_for(self, text):
+        def search_for(self, text, *, clip=None):
             return [object()] if len(text) == 1 else []
 
     assert _page_text_searchable(SpacedPage(), page_text)
@@ -278,3 +278,18 @@ def test_rule_collision_pages_flags_rule_through_text_only():
     clean.draw_line(pymupdf.Point(108, 130), pymupdf.Point(140, 130))
     clean.insert_text((108, 138), "numerator over denominator", fontsize=10)
     assert rule_collision_pages(document) == [1]
+
+
+def test_searchable_bilingual_text_cannot_borrow_hits_from_the_source_half():
+    import pymupdf
+
+    with pymupdf.open() as doc:
+        page = doc.new_page(width=800, height=400)
+        page.insert_text((30, 100), "因果关系", fontname="china-s", fontsize=11)
+        right = pymupdf.Rect(400, 0, 800, 400)
+        assert _page_text_searchable(page, "因果关系")
+        assert not _page_text_searchable(page, "因果关系", clip=right)
+        assert not _page_text_searchable(page, "因", clip=right)
+        page.insert_text((440, 100), "因果关系", fontname="china-s", fontsize=11)
+        assert _page_text_searchable(page, "因果关系", clip=right)
+        assert _page_text_searchable(page, "因", clip=right)

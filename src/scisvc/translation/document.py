@@ -1,6 +1,11 @@
 """Collect document-wide label, bibliography, figure and keyword evidence."""
 
+from __future__ import annotations
+
 import re
+from dataclasses import dataclass
+
+import pymupdf
 
 from scisvc.classification.annotations import (
     keyword_row_key,
@@ -19,19 +24,20 @@ from scisvc.classification.rows import (
     normalize_text,
 )
 from scisvc.classification.surface import (
+    DocumentVocabulary,
     plain_text,
 )
+from scisvc.inspection.annotations import _split_reference_blocks
+from scisvc.inspection.pages import SourcePages
+from scisvc.translation.source import punctuation_text
 
 
-def _document_labels(document) -> set[str]:
+def _document_labels(layouts) -> set[str]:
     authors: set[str] = set()
     page_occurrences: dict[str, set[int]] = {}
     body_text: set[str] = set()
-    for page_number, page in enumerate(document):
-        # Text blocks use PyMuPDF's unrotated crop-box coordinates;
-        # page.rect is rotation-aware and swaps width/height at 90/270°.
-        height = float(page.cropbox.height)
-        for block in page.get_text("blocks"):
+    for page_number, (height, blocks) in enumerate(layouts):
+        for block in blocks:
             if len(block) < 5:
                 continue
             text = str(block[4]).strip()
@@ -60,26 +66,23 @@ def _document_labels(document) -> set[str]:
     }
 
 
-def _document_text_lines(document) -> list[tuple[int, str, float]]:
-    lines: list[tuple[int, str, float]] = []
-    for page_number, page in enumerate(document):
-        for block in page.get_text("dict")["blocks"]:
-            if block.get("type") != 0:
-                continue
-            for line in block["lines"]:
-                spans = line.get("spans", [])
-                text = " ".join(span["text"] for span in spans).strip()
-                if text and spans:
-                    lines.append(
-                        (page_number + 1, text, max(float(span["size"]) for span in spans))
-                    )
-    return lines
+type Line = tuple[int, str, float]
 
 
-def _document_bibliography_rows(document) -> BibliographyProvenance:
+def _text_lines(number: int, layer: pymupdf.TextPage):
+    for block in layer.extractDICT()["blocks"]:
+        if block.get("type") != 0:
+            continue
+        for line in block["lines"]:
+            spans = line.get("spans", [])
+            text = " ".join(span["text"] for span in spans).strip()
+            if text and spans:
+                yield number, text, max(float(span["size"]) for span in spans)
+
+
+def _document_bibliography_rows(lines: list[Line]) -> BibliographyProvenance:
     reference_lines: list[str] = []
     non_reference_lines: dict[int, list[str]] = {}
-    lines = _document_text_lines(document)
     for (page_number, text, _size), inside in zip(
         lines, bibliography_line_regions(lines), strict=True
     ):
@@ -98,7 +101,7 @@ def _document_bibliography_rows(document) -> BibliographyProvenance:
     return BibliographyProvenance(exact, "".join(reference_lines), non_reference_text)
 
 
-def _document_figure_rows(document) -> FigureTextProvenance:
+def _document_figure_rows(lines: list[Line], page_count: int) -> FigureTextProvenance:
     """Seed figure provenance with the full document line inventory.
 
     The layout model registers figure-interior lines as it reaches
@@ -107,24 +110,22 @@ def _document_figure_rows(document) -> FigureTextProvenance:
     is inside a figure, even for pages layout has not processed
     yet, and what identifies a callback batch's page from its
     whole-line rows. Page numbers here are zero-based source
-    pages, matching layout registration; _document_text_lines
+    pages, matching layout registration; _text_lines
     reports one-based pages.
     """
-    page_keys: list[list[str]] = [[] for _ in range(document.page_count)]
-    for page_number, text, _size in _document_text_lines(document):
+    page_keys: list[list[str]] = [[] for _ in range(page_count)]
+    for page_number, text, _size in lines:
         key = bibliography_row_key(text)
         if key and 1 <= page_number <= len(page_keys):
             page_keys[page_number - 1].append(key)
     return FigureTextProvenance(document_page_line_keys=page_keys)
 
 
-def _document_keyword_rows(document) -> set[str]:
+def _document_keyword_rows(layouts) -> set[str]:
     rows: set[str] = set()
-    for page in document:
+    for _, page_blocks in layouts:
         blocks = [
-            block
-            for block in page.get_text("blocks")
-            if len(block) >= 7 and block[6] == 0 and block[4].strip()
+            block for block in page_blocks if len(block) >= 7 and block[6] == 0 and block[4].strip()
         ]
         for index, heading in enumerate(blocks):
             heading_text = plain_text(str(heading[4]))
@@ -152,10 +153,54 @@ def _document_keyword_rows(document) -> set[str]:
 
 
 def _bibliography_spans(document) -> list[tuple[int, int | None]]:
-    """Bibliography page spans of the full source document.
+    """Preflight only. Return section boundaries without retaining the unselected text."""
+    lines = []
+    for number, page in enumerate(document, 1):
+        layer = page.get_textpage(flags=pymupdf.TEXTFLAGS_TEXT)
+        lines.extend(_text_lines(number, layer))
+    return bibliography_spans(lines)
 
-    Line-level extraction: a small-caps References heading shares
-    its block with the first entries, so block text never
-    full-matches the heading, while the heading line does.
-    """
-    return bibliography_spans(_document_text_lines(document))
+
+@dataclass(slots=True)
+class DocumentContext:
+    """Text and layout evidence for the authorized selection, independent of the PDF handle."""
+
+    source: SourcePages
+    labels: set[str]
+    keywords: set[str]
+    punctuation: str
+    vocabulary: DocumentVocabulary
+    bibliography: BibliographyProvenance
+    figures: FigureTextProvenance
+    spans: list[tuple[int, int | None]]
+
+    @classmethod
+    def read(cls, document: pymupdf.Document) -> DocumentContext:
+        pages = SourcePages()
+        lines: list[Line] = []
+        layouts = []
+        for number, page in enumerate(document, 1):
+            # Extract one text layer without image buffers. PyMuPDF block
+            # coordinates refer to the unrotated crop box.
+            layer = page.get_textpage(flags=pymupdf.TEXTFLAGS_TEXT)
+            blocks = layer.extractBLOCKS()
+            pages.add(page, layer.extractText(), blocks)
+            layouts.append((float(page.cropbox.height), blocks))
+            lines.extend(_text_lines(number, layer))
+
+        spans = bibliography_spans(lines)
+        pages.references = [
+            _split_reference_blocks(blocks, number, spans)
+            for number, (_, blocks) in enumerate(layouts, 1)
+        ]
+        full_text = "\n".join(pages.texts)
+        return cls(
+            source=pages,
+            labels=_document_labels(layouts),
+            keywords=_document_keyword_rows(layouts),
+            punctuation=punctuation_text(full_text),
+            vocabulary=DocumentVocabulary.from_document_text(full_text),
+            bibliography=_document_bibliography_rows(lines),
+            figures=_document_figure_rows(lines, len(layouts)),
+            spans=spans,
+        )
