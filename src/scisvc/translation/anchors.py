@@ -127,6 +127,17 @@ class PageSearch:
         self.page = page
         self.layer = None
         self.cache = {}
+        self.urls: dict[str, set[tuple]] | None = None
+
+    def literal_url(self, target: dict, rect, clip) -> Anchor:
+        """Use complete, case-sensitive URL tokens on the translated half only."""
+        if self.urls is None:
+            self.urls = {}
+            for x0, y0, x1, y1, word, *_ in self.page.get_text("words", clip=clip):
+                if word.lower().startswith(("https://", "http://")):
+                    self.urls.setdefault(word, set()).add((x0, y0, x1, y1))
+        uri = target["uri"]
+        return Anchor(target, rect, self.urls.get(uri, set()), False, len(uri))
 
     def _matches(self, variant: str):
         if variant not in self.cache:
@@ -172,7 +183,7 @@ def assign(entries: list[Anchor], source_rect, target_rect) -> dict[int, tuple]:
     limit_sq = 0.3**2 * (target_rect.width**2 + target_rect.height**2)
     candidates = []
     for i, entry in enumerate(entries):
-        sx = (entry.source.x0 + entry.source.x1) * scale_x / 2
+        sx = target_rect.x0 + (entry.source.x0 + entry.source.x1) * scale_x / 2
         sy = (entry.source.y0 + entry.source.y1) * scale_y / 2
         for box in entry.matches:
             x = (box[0] + box[2]) / 2

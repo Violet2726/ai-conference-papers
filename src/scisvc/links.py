@@ -99,7 +99,7 @@ def _destination(link: dict, offset: int, count: int, metrics: dict) -> dict | N
     return None
 
 
-def _put(page, target: dict, rect, existing: list[dict], metrics: dict) -> bool:
+def _put(page, target: dict, rect, existing: list[dict], metrics: dict, *, mirror=False) -> bool:
     overlapping = [
         link
         for link in existing
@@ -116,7 +116,10 @@ def _put(page, target: dict, rect, existing: list[dict], metrics: dict) -> bool:
         new = {**target, "from": rect}
         page.insert_link(new)
         existing.append(new)
-    metrics["restored_links" if "uri" in target else "internal_links_restored"] += 1
+    if mirror:
+        metrics["translated_url_links"] += 1
+    else:
+        metrics["restored_links" if "uri" in target else "internal_links_restored"] += 1
     return not overlapping
 
 
@@ -131,6 +134,9 @@ def _restore_page(source, output, offset: int, count: int, bilingual: bool, metr
     )
     changed = False
     entries = []
+    translated = output.rect
+    if intact:
+        translated.x0 = translated.width / 2
     search = PageSearch(output)
     existing = output.get_links()
     for link in links:
@@ -142,17 +148,26 @@ def _restore_page(source, output, offset: int, count: int, bilingual: bool, metr
             # The source half retains its coordinates, including image
             # anchors that have no searchable text in either language.
             changed |= _put(output, destination, rect, existing, metrics)
+            # A link with different display text (or a translated label)
+            # has no certain second position. Never paste its rectangle.
+            if "uri" in destination and source.get_text(clip=rect).strip() == destination["uri"]:
+                entries.append(search.literal_url(destination, rect, translated))
         else:
             visible = re.sub(r"\s+", " ", source.get_text("text", clip=rect)).strip()
             entries.append(search.anchor(destination, rect, visible, existing))
-    assigned = assign(entries, source.rect, output.rect)
+    assigned = assign(entries, source.rect, translated)
     for i, entry in enumerate(entries):
         if i not in assigned:
+            if intact:
+                # Its source anchor is already handled above.
+                continue
             metrics[
                 "unmatched_links" if "uri" in entry.target else "internal_links_not_restored"
             ] += 1
             continue
-        changed |= _put(output, entry.target, pymupdf.Rect(assigned[i]), existing, metrics)
+        changed |= _put(
+            output, entry.target, pymupdf.Rect(assigned[i]), existing, metrics, mirror=intact
+        )
     return changed
 
 
@@ -166,6 +181,7 @@ def restore_source_links(
             metrics = dict(
                 source_links=0,
                 restored_links=0,
+                translated_url_links=0,
                 internal_links_restored=0,
                 internal_links_not_restored=0,
                 unmatched_links=0,
