@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 import httpx
 from pydantic import SecretStr
 
-from scisvc.config import Settings, origin
+from scisvc.config import Settings, origin, supports_synthetic_dns
 from scisvc.errors import ServiceError
 from scisvc.models import Limits, TranslationOptions
 from scisvc.provider.profile import ProviderInput
@@ -86,9 +86,21 @@ def validate_download_url(url: str, allowed_hosts: list[str]) -> str:
     )
 
 
-def _address(host: str, port: int, *, local: bool) -> str:
+# Some operator-managed DNS tunnels return addresses from the IANA
+# benchmarking ranges for all external names. This mode applies only to
+# one registered HTTPS model endpoint. It never changes publisher policy.
+_SYNTHETIC = (ipaddress.ip_network("198.18.0.0/15"), ipaddress.ip_network("2001:2::/48"))
+
+
+def _address(host: str, port: int, *, local: bool, synthetic_dns: bool = False) -> str:
     if local and host == "localhost":
         return "127.0.0.1"
+    try:
+        literal = ipaddress.ip_address(host)
+    except ValueError:
+        literal = None
+    if local and literal is not None and literal.is_loopback:
+        return str(literal)
     try:
         addresses = [
             ipaddress.ip_address(r[4][0])
@@ -96,11 +108,15 @@ def _address(host: str, port: int, *, local: bool) -> str:
         ]
     except (OSError, ValueError):
         addresses = []
-    if local and addresses and all(a.is_loopback for a in addresses):
-        return str(addresses[0])
-    if not addresses or not all(
-        a.is_global and not a.is_multicast and not a.is_reserved for a in addresses
-    ):
+    public = all(a.is_global and not a.is_multicast and not a.is_reserved for a in addresses)
+    tunnel = (
+        local
+        and synthetic_dns
+        and port == 443
+        and literal is None
+        and all(any(a in prefix for prefix in _SYNTHETIC) for a in addresses)
+    )
+    if not addresses or not (public or tunnel):
         raise ServiceError(
             "EGRESS_DENIED", "The selected destination is unavailable under the local policy.", 403
         )
@@ -110,7 +126,14 @@ def _address(host: str, port: int, *, local: bool) -> str:
 class PinnedTransport(httpx.HTTPTransport):
     """Resolve once, use that IP for the connection and the requested name for TLS/Host."""
 
-    def __init__(self, *, api_base: str | None = None, hosts: list[str] | None = None):
+    def __init__(
+        self,
+        *,
+        api_base: str | None = None,
+        hosts: list[str] | None = None,
+        synthetic_dns: bool = False,
+    ):
+        self.synthetic_dns = bool(synthetic_dns and api_base and supports_synthetic_dns(api_base))
         super().__init__(
             retries=0,
             trust_env=False,
@@ -135,6 +158,7 @@ class PinnedTransport(httpx.HTTPTransport):
             name,
             request.url.port or (443 if request.url.scheme == "https" else 80),
             local=self.api_base is not None,
+            synthetic_dns=self.synthetic_dns,
         )
         headers = {
             k: v

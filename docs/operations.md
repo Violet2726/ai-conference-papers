@@ -42,6 +42,12 @@ llama-server --offline --host 127.0.0.1 --port 8080 --alias research --model /pa
 
 The operator controls origin, model list, rate limits, per-request output caps and optional prices. Both input and output prices in USD per million tokens must be supplied together. An absent price is unknown. Only use a zero price for a model with no metered charge. If you configure a remote provider, require HTTPS and the user's explicit authorization. Do not put API keys in the registry. The optional user-supplied key goes in the translation request header. There is no global environment key fallback.
 
+### Registered models on DNS tunnels
+
+Leave `synthetic_dns` off on a normal network. A trusted tunnel on the service host may resolve the registered HTTPS model domain to addresses in the [IPv4](https://www.iana.org/assignments/iana-ipv4-special-registry/) or [IPv6](https://www.iana.org/assignments/iana-ipv6-special-registry/) benchmarking ranges. Verify the resolver configuration with the operator first. A non-public resolution alone does not establish that a tunnel is in use.
+
+For this deployment only, add `"synthetic_dns":true` to that model's operator profile in `PROVIDERS`. The model must have a registered HTTPS hostname on port 443. The option admits a resolution set wholly within 198.18.0.0/15 and 2001:2::/48. The client still pins the resolved address, authenticates TLS with the original hostname and refuses redirects. Mixed address sets and private LAN routes are rejected. This setting cannot be supplied in a user task. It has no effect on publication downloads.
+
 ### PDF engine
 
 Run `uv sync --locked --no-dev --extra pdf --python 3.12` before enabling PDF work. Keep the `--extra pdf` selection on subsequent syncs. Install Bubblewrap from the host distribution, and verify that unprivileged user, mount, PID and network namespaces work under the deployment policy. Do not disable the host security policy or run the service with extra privileges to work around a failed probe. Text translation remains independent.

@@ -28,6 +28,7 @@ class ProviderInput(ApiModel):
     # (medium for translation work, low/none for mechanical repairs and
     # checks); when false the parameter is omitted entirely.
     supports_reasoning_effort: bool = False
+    synthetic_dns: bool = Field(False, strict=True)
 
     @field_validator("base_url", "model")
     @classmethod

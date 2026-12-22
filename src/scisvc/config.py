@@ -46,6 +46,18 @@ def origin(url: str, *, base: bool = False) -> str:
     return f"{parts.scheme}://{parts.netloc}"
 
 
+def supports_synthetic_dns(url: str) -> bool:
+    parts = urlsplit(url)
+    name = parts.hostname or ""
+    if parts.scheme != "https" or "." not in name or name.endswith(".localhost"):
+        return False
+    try:
+        ipaddress.ip_address(name)
+    except ValueError:
+        return True
+    return False
+
+
 class ProviderProfile(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     id: str = Field(pattern=PROVIDER_ID)
@@ -54,6 +66,7 @@ class ProviderProfile(BaseModel):
     models: list[str] = Field(min_length=1, max_length=32)
     requires_key: bool = False
     supports_reasoning_effort: bool = False
+    synthetic_dns: bool = Field(False, strict=True)
     input_usd_per_million_tokens: float | None = Field(None, ge=0, le=100000)
     output_usd_per_million_tokens: float | None = Field(None, ge=0, le=100000)
     timeout_seconds: int = Field(90, ge=5, le=300)
@@ -65,6 +78,8 @@ class ProviderProfile(BaseModel):
     @model_validator(mode="after")
     def registered(self):
         origin(self.base_url, base=True)
+        if self.synthetic_dns and not supports_synthetic_dns(self.base_url):
+            raise ValueError("Synthetic DNS requires an explicitly registered HTTPS hostname")
         self.base_url = self.base_url.rstrip("/")
         if (
             self.base_url.endswith("/chat/completions")

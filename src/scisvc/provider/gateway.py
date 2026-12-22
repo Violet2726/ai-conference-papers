@@ -32,15 +32,15 @@ class _Completion(BaseModel):
     usage: _Count | None = None
 
 
-def make_client(provider: ProviderInput, base_url: str | None = None) -> httpx.Client:
-    base = (base_url or provider.base_url).rstrip("/")
+def make_client(provider: ProviderInput) -> httpx.Client:
+    base = provider.base_url.rstrip("/")
     timeout = httpx.Timeout(provider.timeout_seconds, connect=min(provider.timeout_seconds, 10))
     return httpx.Client(
         base_url=base + "/",
         timeout=timeout,
         follow_redirects=False,
         trust_env=False,
-        transport=PinnedTransport(api_base=base),
+        transport=PinnedTransport(api_base=base, synthetic_dns=provider.synthetic_dns),
     )
 
 
@@ -80,14 +80,13 @@ class ModelGateway:
         self,
         provider: ProviderInput,
         budget: RequestBudget | None = None,
-        base_url: str | None = None,
     ):
         self.provider = provider
         self.budget = budget or RequestBudget(provider)
-        self.client = make_client(provider, base_url)
+        self.client = make_client(provider)
         self._gate = _ModelRequestGate(
             provider,
-            base_url or provider.base_url,
+            provider.base_url,
             self.budget.rate_limit_database,
             self.budget.rate_limit_owner,
         )
