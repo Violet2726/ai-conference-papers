@@ -19,6 +19,7 @@ from scisvc.inspection.pages import invalid, read_outputs, within
 from scisvc.links import restore_source_links
 from scisvc.translation.document import DocumentContext
 from scisvc.translation.engine import run_engine
+from scisvc.translation.headings import heading_contexts
 from scisvc.translation.translator import BoundedOpenAITranslator
 
 _stdout_lock = threading.Lock()
@@ -178,6 +179,8 @@ async def _run_task(payload: dict, progress_state: dict) -> int:
     translator = None
     if not parse_only:
         translator = BoundedOpenAITranslator("broker", "en", "zh-CN", WorkerChannel(emit))
+        if not (bibliography_initial_inside or bibliography_only_selection):
+            translator.heading_contexts = heading_contexts(context.source)
         translator.document_labels = context.labels
         translator.keyword_rows = context.keywords
         translator.document_text = context.punctuation

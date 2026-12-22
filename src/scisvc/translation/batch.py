@@ -26,6 +26,7 @@ if TYPE_CHECKING:
     from scisvc.translation.translator import BoundedOpenAITranslator
 
 from scisvc.translation.fragments import translate_continuation, translate_title
+from scisvc.translation.headings import heading_hint
 from scisvc.translation.paragraphs import validate_candidate
 from scisvc.translation.recovery import restore_model_text
 from scisvc.translation.routing import plan_batch
@@ -38,16 +39,19 @@ def _complete_rows(
     leading_space: str,
     model_rows: list[dict],
 ) -> list[dict]:
+    guidance, notes = heading_hint(session.heading_contexts, model_rows)
     user_prompt = (
         user_prefix
+        + notes
         + _INPUT_ROWS_DELIMITER
         + leading_space
-        + json.dumps(model_rows, ensure_ascii=False, indent=2)
+        + json.dumps(model_rows, ensure_ascii=False, separators=(",", ":"))
     )
     messages = [
         {
             "role": "system",
             "content": _system_with_paper_boundary(system_prompt, markers=True)
+            + guidance
             + (
                 _KEYWORD_LIST_GUIDANCE
                 if any(layout_label(row) == KEYWORD_LIST_LABEL for row in model_rows)

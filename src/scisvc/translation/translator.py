@@ -76,6 +76,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
         self._batch_row_pages: dict[str, frozenset[int]] = {}
         self._batch_row_preceding_context: dict[tuple[str, str], str] = {}
         self.fatal_provider_error: ServiceError | None = None
+        self.heading_contexts: dict[str, str] = {}
         self.document_labels: set[str] = set()
         self.keyword_rows: set[str] = set()
         self.document_text = ""
