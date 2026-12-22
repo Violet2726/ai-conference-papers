@@ -1,5 +1,7 @@
 # AI Conference Papers · 自托管翻译
 
+[在线检索](https://ai-conference-papers-web.vercel.app/) · [服务发行包](https://github.com/Violet2726/ai-conference-papers/releases/tag/services-1.0.0) · [SDK 和目录](https://github.com/Violet2726/ai-conference-papers/tree/sdk) · [网页源码](https://github.com/Violet2726/ai-conference-papers/tree/frontend)
+
 [English](README.en.md) · [接口](docs/frontend-integration.md) · [部署](docs/operations.md) · [数据与安全](docs/security.md) · [验收](docs/verification.md)
 
 在自己的机器上把英文论文题名、摘要或指定 PDF 页面译成简体中文。可以从一页预览开始，核对原文后再决定是否处理全文。检索、引用和公开复核文件独立于这项服务。
@@ -36,7 +38,7 @@ PROVIDERS=[{"id":"local","label":"本机模型","base_url":"http://127.0.0.1:808
 
 默认地址为 `http://127.0.0.1:8000`。调用方先读 `/v1/capabilities`，再用客户端令牌读取 `/v1/session`。只有显式提交翻译任务才会请求模型。服务接受部署者登记的模型 ID 和请求预算。每次任务记录已知用量，未收到用量时保留未知状态。如何在命令行请求第一条译文见[调用示例](docs/frontend-integration.md)。
 
-便携检索站点默认使用 `http://127.0.0.1:8765`。在该站点的服务设置中填 `http://127.0.0.1:8000` 与客户端令牌。若站点地址不同，请在服务端显式设置 `CORS_ORIGINS` 后重新启动。
+便携检索站点默认使用 `http://127.0.0.1:8765`。在该站点的服务设置中填 `http://127.0.0.1:8000` 与客户端令牌。若还要连接[在线检索站](https://ai-conference-papers-web.vercel.app/)，请先确认信任该来源，再把 `.env` 中的 `CORS_ORIGINS` 设为 `http://127.0.0.1:8765,https://ai-conference-papers-web.vercel.app` 并重启。按浏览器提示允许访问本机服务。网站不提供公共翻译账户。
 
 ## 按需使用托管模型
 

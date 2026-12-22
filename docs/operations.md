@@ -26,7 +26,7 @@ uv sync --locked --no-dev --python 3.12
 
 The listener binds to 127.0.0.1. `GET /healthz` checks the process. `GET /readyz` checks local readiness. Use `GET /v1/capabilities` to determine what a client can actually submit. The operator diagnostic never contacts a provider. A configured provider can be offline even when the service reports the feature enabled.
 
-The default browser origin is the portable reader at `http://127.0.0.1:8765`. The API itself listens on port 8000. For any different site, set `CORS_ORIGINS` to its exact origin without a path or trailing slash. A comma-separated list replaces the default. Register only sites you trust. Native SDK and CLI requests do not require a browser origin.
+The default browser origin is the portable reader at `http://127.0.0.1:8765`. The API itself listens on port 8000. For any different site, set `CORS_ORIGINS` to its exact origin without a path or trailing slash. A comma-separated list replaces the default. Register only sites you trust. To opt into the hosted reader while keeping the portable origin, set `CORS_ORIGINS=http://127.0.0.1:8765,https://ai-conference-papers-web.vercel.app` and restart. Your browser may ask whether that origin may access a local service. The public website has no shared model or service account. Native SDK and CLI requests do not require a browser origin.
 
 ### Models
 

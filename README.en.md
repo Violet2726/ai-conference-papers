@@ -1,5 +1,7 @@
 # AI Conference Papers · Self-hosted translation
 
+[Search papers](https://ai-conference-papers-web.vercel.app/) · [Service release](https://github.com/Violet2726/ai-conference-papers/releases/tag/services-1.0.0) · [SDK and catalog](https://github.com/Violet2726/ai-conference-papers/tree/sdk) · [Web source](https://github.com/Violet2726/ai-conference-papers/tree/frontend)
+
 [中文](README.md) · [HTTP contract](docs/frontend-integration.md) · [Operations](docs/operations.md) · [Privacy](docs/security.md) · [Verification](docs/verification.md)
 
 Translate English titles, abstracts and selected PDF pages into Simplified Chinese on a personal installation. Compare a one- or two-page preview with the original before starting a full translation. Search, citation exports and public review files work independently of this service.
