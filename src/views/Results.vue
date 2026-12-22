@@ -32,21 +32,17 @@ import {
   search,
   retry,
   turn,
-  size,
+  pageSizes,
+  queryDraft,
   stopSearch,
 } from '../workspace.ts'
 import { density, issue, t, papers, count, wide, small } from '../ui/preferences.ts'
 import { rememberQuery, searches } from '../library/library.ts'
+import { filterLabel, sortLabels } from '../ui/criteria.ts'
 import { searchInput } from '../ui/search.ts'
 import PaperRow from './PaperRow.vue'
 import Filters from './Filters.vue'
 const folded = ref(false)
-const labels = computed(() => ({
-  relevance: t('相关度', 'Relevance'),
-  year: t('最新优先', 'Newest'),
-  oldest: t('最早优先', 'Oldest'),
-  title: t('题名 A–Z', 'Title A–Z'),
-}))
 const pageNumber = computed(() =>
   result.value ? Math.floor(result.value.offset / result.value.limit) + 1 : 1,
 )
@@ -62,16 +58,9 @@ const saved = computed(() =>
 )
 const active = computed(() => {
   const tags: { label: string; clear: () => void }[] = []
-  const actual = new Map(info.value!.editions.map((e) => [e.key.split('/')[0], e.venue]))
   for (const key of ['editions', ...facets] as const) {
     for (const v of q.value[key]) {
-      let label = String(v)
-      if (key === 'venues') label = actual.get(label) ?? label
-      if (key === 'editions') {
-        const e = info.value!.editions.find((e) => e.key === v)
-        if (e) label = e.venue + ' ' + e.year
-      }
-      if (v === '__unknown__') label = t('未标注', 'Unspecified') + ' · ' + key
+      const label = filterLabel(key, v)
       tags.push({ label, clear: () => apply({ [key]: q.value[key].filter((i) => i !== v) }) })
     }
   }
@@ -112,21 +101,35 @@ const showRail = computed(
     !inputError.value,
 )
 const phrase = computed(() => searchInput(q.value.q))
+const editing = computed(
+  () =>
+    !!q.value.q &&
+    (queryDraft.value.text.trim() !== phrase.value.text ||
+      queryDraft.value.field !== phrase.value.field),
+)
+// Preserve v1 unquoted expansion and prefix semantics when switching fields.
+const titleAlternative = computed(() =>
+  result.value?.scope.records &&
+  !result.value.scope.abstracts &&
+  /^abstract:(?:"[^"]+"|[^\s"]+)$/u.test(q.value.q)
+    ? q.value.q.replace(/^abstract:/u, 'title:')
+    : '',
+)
 const noMatch = computed(() => {
   if (result.value?.warnings.includes('OUTSIDE_SCOPE'))
     return t(
       '目录里有这篇论文。移除筛选即可查看。',
       'This paper is in the catalog. Remove the filters to see it.',
     )
+  if (titleAlternative.value)
+    return t(
+      '此范围仅收录书目信息。可保留筛选改查题名，或在全库查摘要。',
+      'Only bibliographic details are available here. Search titles in this scope or abstracts across the catalog.',
+    )
   if (/\p{Script=Han}/u.test(q.value.q))
     return t(
       '目录按原文检索。试试英文术语、论文原题或 DOI。',
       'Search uses source text. Try the original title, an English term or a DOI.',
-    )
-  if (phrase.value.field === 'abstract' && !result.value?.scope.abstracts)
-    return t(
-      '当前范围没有可检索的摘要。可改查题名，或扩大会议和年份范围。',
-      'This scope has no searchable abstracts. Try a title or a broader scope.',
     )
   if (phrase.value.field)
     return t(
@@ -155,11 +158,14 @@ function changeSort(e: Event) {
   apply({ sort: (e.target as HTMLSelectElement).value as Sort })
 }
 function perPage(e: Event) {
-  size.value = Number((e.target as HTMLSelectElement).value)
-  turn(1)
+  if (!result.value) return
+  const select = e.target as HTMLSelectElement
+  const length = Number(select.value)
+  select.value = String(result.value.limit)
+  turn(Math.floor(result.value.offset / length) + 1, length)
 }
 function clear() {
-  search({ q: q.value.q })
+  search({ q: q.value.q, sort: q.value.sort })
 }
 function filter() {
   if (!wide.value || split.value) sheet.value = 'filters'
@@ -200,7 +206,7 @@ function save() {
               </button>
               <label v-if="result.total > 1" class="select-wrap">
                 <select :value="q.sort" @change="changeSort" :aria-label="t('结果排序', 'Sort results')">
-                  <option v-for="s in sorts" :key="s" :value="s">{{ labels[s] }}</option>
+                  <option v-for="s in sorts" :key="s" :value="s">{{ sortLabels[s] }}</option>
                 </select>
                 <ChevronDown />
               </label>
@@ -261,6 +267,10 @@ function save() {
               </template>
             </div>
           </div>
+          <p v-if="editing && result && !busy && !inputError" class="showing-query" :title="q.q">
+            {{ t('当前结果对应', 'Showing results for') }}
+            <bdi>{{ q.q }}</bdi>
+          </p>
           <div v-if="active.length && !inputError" class="criteria">
             <button
               v-for="(tag, k) in active"
@@ -349,14 +359,32 @@ function save() {
               {{
                 result.warnings.includes('OUTSIDE_SCOPE')
                   ? t('这篇论文在当前范围之外', 'Paper outside this scope')
-                  : t('没有匹配的论文', 'No matching papers')
+                  : titleAlternative
+                    ? t('当前范围没有可检索的摘要', 'No searchable abstracts in this scope')
+                    : t('没有匹配的论文', 'No matching papers')
               }}
             </h2>
             <p v-if="phrase.text" class="empty-term" dir="auto">{{ phrase.text }}</p>
             <p>{{ noMatch }}</p>
             <div class="row">
-              <button v-if="active.length" class="button primary" @click="clear">
-                {{ t('移除筛选后重搜', 'Search without filters') }}
+              <button
+                v-if="titleAlternative"
+                class="button primary"
+                @click="apply({ q: titleAlternative })"
+              >
+                {{ t('改查题名', 'Search titles') }}
+              </button>
+              <button
+                v-if="active.length"
+                class="button"
+                :class="{ primary: !titleAlternative }"
+                @click="clear"
+              >
+                {{
+                  titleAlternative
+                    ? t('全库查摘要', 'Search all abstracts')
+                    : t('移除筛选后重搜', 'Search without filters')
+                }}
               </button>
               <button v-else-if="phrase.field" class="button" @click="searchAllFields">
                 {{ t('改用综合检索', 'Search all fields') }}
@@ -383,7 +411,7 @@ function save() {
           >
             <label class="select-wrap">
               <select :value="result.limit" :aria-label="t('每页数量', 'Page size')" @change="perPage">
-                <option v-for="n in [10, 20, 50]" :key="n" :value="n">
+                <option v-for="n in pageSizes" :key="n" :value="n">
                   {{ n }}{{ t(' 篇 / 页', ' per page') }}
                 </option>
               </select>
@@ -398,7 +426,7 @@ function save() {
               >
                 <ChevronLeft />
               </button>
-              <span>{{ pageNumber }} / {{ pages }}</span>
+              <span aria-current="page">{{ pageNumber }} / {{ pages }}</span>
               <button
                 class="icon"
                 :disabled="pageNumber >= pages || busy"

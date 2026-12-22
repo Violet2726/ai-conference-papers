@@ -4,9 +4,10 @@ import { PanelLeftClose, ChevronDown, RotateCcw } from '@lucide/vue'
 import type { Query, Facet, Page } from '../data/types.ts'
 import { facets } from '../data/types.ts'
 import { emptyQuery, queryFrom } from '../data/query.ts'
-import { route, result, apply, sheet, info, onlyUnread } from '../workspace.ts'
+import { route, result, apply, sheet, onlyUnread } from '../workspace.ts'
 import { items } from '../library/library.ts'
 import { count, t, papers, issue } from '../ui/preferences.ts'
+import { facetLabels, filterLabel } from '../ui/criteria.ts'
 import { catalog } from '../data/client.ts'
 const emit = defineEmits<{ collapse: [] }>()
 const props = defineProps<{ draft?: boolean }>()
@@ -19,16 +20,6 @@ const waiting = ref(false),
 const more = ref<Facet[]>([])
 let timer: ReturnType<typeof setTimeout>,
   serial = 0
-const labels = computed(() => ({
-  venues: t('会议', 'Venue'),
-  years: t('年份', 'Year'),
-  tracks: t('论文类别', 'Track'),
-  topics: t('研究方向', 'Topic'),
-  presentations: t('报告形式', 'Presentation'),
-}))
-const keyNames = computed(() =>
-  Object.fromEntries(info.value!.editions.map((e) => [e.key.split('/')[0], e.venue])),
-)
 const list = computed(() => {
   const total = detail.value ?? result.value
   return facets
@@ -40,18 +31,13 @@ const list = computed(() => {
       )
       return {
         key,
-        title: labels.value[key],
+        title: facetLabels.value[key],
         picked,
         options: options
           .filter((x) => x !== '__unknown__' || options.length !== 1 || picked.includes(x))
           .map((raw) => ({
             raw,
-            label:
-              raw === '__unknown__'
-                ? t('未标注', 'Not specified')
-                : key === 'venues'
-                  ? (keyNames.value[raw] ?? raw)
-                  : raw,
+            label: filterLabel(key, raw, true),
             n: data[raw] ?? 0,
             active: picked.includes(raw),
           })),
@@ -149,7 +135,7 @@ function clearEdition() {
     <section v-if="state.editions.length" class="facet">
       <h3>{{ t('已限定届次', 'Editions') }}</h3>
       <div class="row">
-        {{ state.editions.map((s) => s.replace('/', ' ').toUpperCase()).join(', ') }}
+        {{ state.editions.map((s) => filterLabel('editions', s)).join(', ') }}
       </div>
       <button class="link" @click="clearEdition">
         {{ t('移除届次限制', 'Remove edition scope') }}

@@ -144,9 +144,30 @@
   background: var(--wash);
 }
 .abstract-head .locate {
+  display: flex;
+  align-items: center;
   margin-right: auto;
+  color: var(--dim);
   font-size: var(--small);
+  font-variant-numeric: tabular-nums;
+}
+.locate span {
+  text-align: center;
+  min-width: 3em;
+  margin-right: 4px;
+}
+.locate .icon {
   color: var(--key);
+}
+@media screen and (min-height: 30rem) {
+  .abstract-head.searchable {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    background: var(--paper);
+    padding-block: 5px;
+    margin-block: -5px 9px;
+  }
 }
 .abstract {
   font-size: var(--reader-size);
@@ -157,6 +178,9 @@
   color: color-mix(in srgb, var(--ink) 86%, var(--body));
   overflow-wrap: anywhere;
   white-space: pre-line;
+}
+.abstract-block a {
+  scroll-margin-top: 5.5rem;
 }
 .abstract mark {
   scroll-margin: 100px;
@@ -169,17 +193,12 @@
   line-height: 1.8;
   color: var(--dim);
 }
-.missing a,
 .snippet small a,
 .form-flow p a,
-.source-list > a {
+.source-list dd a,
+.rich a {
   text-decoration: underline;
   text-underline-offset: 0.2em;
-}
-.missing .lucide {
-  vertical-align: -0.15em;
-  width: 1em;
-  height: 1em;
 }
 .attribution {
   margin-top: 18px;
@@ -249,9 +268,6 @@
 }
 .source-list dd .lucide {
   width: 1rem;
-}
-.source-list > a {
-  font-size: var(--label);
 }
 .reader-end {
   flex-wrap: wrap;
@@ -398,16 +414,14 @@
 }
 
 @container reading (max-width:19rem) {
+  .abstract-head {
+    gap: 5px;
+  }
   .abstract-head .locate {
-    min-width: 38px;
-    justify-content: center;
+    --button: 1.85rem;
   }
-  .abstract-head .locate span {
-    display: none;
-  }
-  .abstract-head .locate svg {
-    width: 1.08rem;
-    height: 1.08rem;
+  .locate span {
+    margin-right: 0;
   }
   :lang(en).paper-actions {
     gap: 4px 6px;
@@ -483,7 +497,7 @@
   .reader-page .author-list,
   .row-note,
   .reader-page > button,
-  .abstract-head button,
+  .abstract-head .locate,
   .abstract-head .font-pair,
   .bookmark,
   .pager,

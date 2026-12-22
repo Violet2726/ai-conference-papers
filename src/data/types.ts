@@ -119,8 +119,9 @@ export type Match = {
   author_index?: number
 }
 export type Evidence = Match | { field: 'identifier'; term: string }
-export type Hit = { card: Card; hasAbstract: boolean; titleHits: Match[] }
-export type Detail = { paper: Paper; matches: Evidence[] }
+export type CardMarks = { titleHits: Match[]; authorHits: Match[]; topicHits: Match[] }
+export type Hit = { card: Card; hasAbstract: boolean } & CardMarks
+export type Detail = { paper: Paper; matches: Evidence[]; abstractHits: Match[] }
 export type Page = {
   query: Query
   total: number

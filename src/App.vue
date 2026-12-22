@@ -104,7 +104,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', keyboard))
             <span v-if="saved.length" class="pill">{{ saved.length }}</span>
           </a>
         </nav>
-        <SearchField v-else :query="route.q.q" :busy="busy" @submit="submit" @cancel="stopSearch" />
+        <SearchField v-else :busy="busy" @submit="submit" @cancel="stopSearch" />
         <div class="utilities" v-if="info">
           <button v-if="comparing.length" class="text comparison-link on" @click="sheet = 'compare'">
             <Scale />

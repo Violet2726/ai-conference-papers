@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { ChevronRight, ArrowRight, ChevronDown, BookOpen, Clock3, Info, X } from '@lucide/vue'
 import type { Edition } from '../data/types.ts'
 import { removeQuery, searches, recent } from '../library/library.ts'
@@ -15,6 +15,7 @@ import {
   catalogPeriod,
 } from '../workspace.ts'
 import { count, papers, t, recordVisits, small } from '../ui/preferences.ts'
+import { describeQuery } from '../ui/criteria.ts'
 import SearchField from '../ui/SearchField.vue'
 defineProps<{ browse: boolean }>()
 const names: Record<string, string> = {
@@ -31,7 +32,8 @@ const names: Record<string, string> = {
   www: 'The Web Conference',
 }
 const all = computed(() => info.value!.editions)
-const mode = ref<'records' | 'abstract'>('records')
+const directoryState = history.state?.directory
+const mode = ref<'records' | 'abstract'>(directoryState?.metric === 'abstract' ? 'abstract' : 'records')
 const field = (e: Edition) => (mode.value === 'records' ? e.records : e.coverage.abstract)
 const rows = computed(() => {
   const groups = new Map<string, Edition[]>()
@@ -50,16 +52,19 @@ const rows = computed(() => {
 })
 const summaries = computed(() => all.value.reduce((n, e) => n + e.coverage.abstract, 0))
 const lastQueries = computed(() =>
-  searches.value
-    .filter((s) => s.snapshot === info.value?.snapshot && (s.pinned || recordVisits.value === 'enabled'))
-    .slice(0, 3),
+  recordVisits.value === 'enabled'
+    ? searches.value
+        .filter((s) => s.snapshot === info.value?.snapshot)
+        .slice(0, 3)
+        .map((s) => ({ ...s, ...describeQuery(s.query) }))
+    : [],
 )
 const lastPaper = computed(() =>
   recordVisits.value === 'enabled'
     ? recent.value.find((r) => r.snapshot === info.value?.snapshot)
     : undefined,
 )
-const filterYear = ref(0)
+const filterYear = ref<number>(years.value.includes(directoryState?.year) ? directoryState.year : 0)
 const directory = computed(() =>
   rows.value.flatMap((row) => {
     const year = row.years.find((e) => e?.year === filterYear.value)
@@ -74,7 +79,10 @@ const suggestions = computed(() =>
       ? ['RAG', 'Diffusion', 'LLM']
       : ['Retrieval-Augmented Generation', 'Diffusion', 'Multimodal'],
 )
-const selected = ref('')
+const selected = ref(years.value.includes(directoryState?.detail) ? String(directoryState.detail) : '')
+watch([mode, filterYear, selected], ([metric, year, detail]) => {
+  history.replaceState({ ...history.state, directory: { metric, year, detail: Number(detail) } }, '')
+})
 function viewEdition(e: Edition) {
   void search({ editions: [e.key] })
 }
@@ -94,7 +102,7 @@ const chartYear = computed(() => Number(selected.value) || years.value[0]!)
             {{ papers(info!.records) }}{{ t('论文', '') }}
           </p>
         </div>
-        <SearchField query="" hero :busy="busy" @submit="submit" @cancel="stopSearch" />
+        <SearchField hero :busy="busy" @submit="submit" @cancel="stopSearch" />
         <div class="suggestions">
           <div>
             <button
@@ -143,13 +151,17 @@ const chartYear = computed(() => Number(selected.value) || years.value[0]!)
         </button>
         <div class="recent-query">
           <div v-for="q in lastQueries" :key="q.id">
-            <button @click="search(q.query, { remember: true })">
+            <button
+              :title="[q.main, q.detail].filter(Boolean).join(' · ')"
+              @click="search(q.query, { remember: true })"
+            >
               <Clock3 />
-              <span>{{ q.name }}</span>
+              <span>{{ q.main }}</span>
+              <small v-if="q.detail">{{ q.detail }}</small>
             </button>
             <button
               v-if="!q.pinned"
-              :aria-label="t('删除记录 ', 'Remove search ') + q.name"
+              :aria-label="t('删除记录 ', 'Remove search ') + q.main"
               @click="removeQuery(q.id)"
             >
               <X />
@@ -206,6 +218,19 @@ const chartYear = computed(() => Number(selected.value) || years.value[0]!)
             <ChevronDown />
           </label>
         </header>
+        <p class="explain">
+          {{
+            mode === 'abstract'
+              ? t(
+                  '0 表示仅收录书目信息，横线表示该届未收录。点会议或年份可看全部论文。',
+                  '0 means metadata only. A dash means no edition is listed. Select a conference or year to browse all papers.',
+                )
+              : t(
+                  '选择年份或会议可查看对应论文。横线表示该届未收录。',
+                  'Select a year or conference to browse its papers. A dash means no edition is listed.',
+                )
+          }}
+        </p>
         <div class="matrix-box">
           <table class="matrix">
             <caption class="sr">
@@ -233,7 +258,7 @@ const chartYear = computed(() => Number(selected.value) || years.value[0]!)
                 </th>
                 <td v-for="(e, i) in row.years" :key="i">
                   <button
-                    v-if="e"
+                    v-if="e && field(e) && field(e) === e.records"
                     class="year-item"
                     :title="
                       e.venue +
@@ -251,6 +276,22 @@ const chartYear = computed(() => Number(selected.value) || years.value[0]!)
                     {{ count(field(e)) }}
                   </button>
                   <span
+                    v-else-if="e"
+                    class="not-held"
+                    :title="
+                      e.venue +
+                      ' ' +
+                      e.year +
+                      ' · ' +
+                      papers(e.records) +
+                      ' · ' +
+                      count(field(e)) +
+                      t(' 篇含摘要', ' abstracts')
+                    "
+                  >
+                    {{ count(field(e)) }}
+                  </span>
+                  <span
                     v-else
                     :title="t('该年未收录此会议', 'Edition not listed')"
                     class="not-held"
@@ -261,32 +302,18 @@ const chartYear = computed(() => Number(selected.value) || years.value[0]!)
                 </td>
                 <td class="total-cell">
                   <button
+                    v-if="mode === 'records'"
                     :aria-label="row.venue + ' ' + t('合计 ', 'total ') + count(row.total)"
                     @click="search({ venues: [row.slug] })"
                   >
                     {{ count(row.total) }}
                   </button>
+                  <span v-else>{{ count(row.total) }}</span>
                 </td>
               </tr>
             </tbody>
           </table>
         </div>
-        <p class="explain">
-          {{
-            t(
-              '选择年份或会议可查看对应论文。横线表示该届未收录。',
-              'Select a year or conference to browse its papers. A dash means no edition is listed.',
-            )
-          }}
-          {{
-            mode === 'abstract'
-              ? t(
-                  '零表示仅收录书目信息，点击仍可浏览该届全部论文。',
-                  'Zero means only metadata is available. Select to see all papers in that edition.',
-                )
-              : ''
-          }}
-        </p>
         <section class="editions">
           <header class="section-heading">
             <h2>{{ t('会议详情', 'Edition details') }}</h2>

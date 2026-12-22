@@ -1,16 +1,14 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, ref } from 'vue'
 import { Search, X, ArrowRight, ChevronDown } from '@lucide/vue'
 import { t, small } from './preferences.ts'
-import { searchInput, searchText } from './search.ts'
+import { searchText } from './search.ts'
+import { queryDraft as draft, resetInput } from '../workspace.ts'
 
-const props = defineProps<{ query: string; hero?: boolean; busy?: boolean }>()
+defineProps<{ hero?: boolean; busy?: boolean }>()
 const emit = defineEmits<{ submit: [value: string, pasted: boolean]; cancel: [] }>()
-const draft = ref(searchInput(props.query))
 const input = ref<HTMLInputElement>()
 const composing = ref(false)
-let wholePaste = ''
-let picked = false
 const shortcut = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘ K' : 'Ctrl K'
 const labels = computed(() => ({
   '': t('综合检索', 'All fields'),
@@ -35,19 +33,11 @@ const placeholder = computed(() => {
           )
   }
 })
-watch(
-  () => props.query,
-  (v) => {
-    wholePaste = ''
-    picked = false
-    draft.value = searchInput(v)
-  },
-)
 function submit() {
   if (composing.value) return
   const q = searchText(draft.value.field, draft.value.text)
-  emit('submit', q, Boolean(wholePaste && wholePaste === q))
-  wholePaste = ''
+  emit('submit', q, Boolean(draft.value.wholePaste && draft.value.wholePaste === q))
+  draft.value.wholePaste = ''
 }
 function enter(event: KeyboardEvent) {
   if (event.isComposing || event.keyCode === 229 || composing.value) return
@@ -55,20 +45,18 @@ function enter(event: KeyboardEvent) {
   submit()
 }
 function chooseField() {
-  picked = true
+  draft.value.picked = true
   if (!document.activeElement?.matches('select:focus-visible')) input.value?.focus()
 }
 // Replacing a whole previous search starts a new query. Editing a word or
 // deliberately picking a field keeps that scope.
 function replaceSelection() {
   const el = input.value
-  if (!picked && el?.value && el.selectionStart === 0 && el.selectionEnd === el.value.length)
+  if (!draft.value.picked && el?.value && el.selectionStart === 0 && el.selectionEnd === el.value.length)
     draft.value.field = ''
 }
 function clearInput() {
-  picked = false
-  wholePaste = ''
-  draft.value = searchInput('')
+  resetInput()
   input.value?.focus()
 }
 function paste(e: ClipboardEvent) {
@@ -77,7 +65,8 @@ function paste(e: ClipboardEvent) {
   // Browsers strip line breaks in search inputs, joining words copied from PDFs.
   if (!value || !el || composing.value) return
   const text = value.replace(/[\r\n\t]+/g, ' ')
-  wholePaste = el.selectionStart === 0 && el.selectionEnd === el.value.length ? text.trim() : ''
+  draft.value.wholePaste =
+    el.selectionStart === 0 && el.selectionEnd === el.value.length ? text.trim() : ''
   replaceSelection()
   if (text === value) return
   e.preventDefault()

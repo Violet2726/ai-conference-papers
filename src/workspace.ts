@@ -1,10 +1,10 @@
 import { computed, nextTick, ref, shallowRef, watch } from 'vue'
-import { searchFromBox } from './ui/search.ts'
+import { listFilter, searchFromBox, searchInput } from './ui/search.ts'
 import { catalog } from './data/client.ts'
 import { parseSearch, searchPath } from './data/exchange.ts'
 import { queryFrom, emptyQuery } from './data/query.ts'
 import { CatalogFailure, fail, isId } from './data/types.ts'
-import type { CatalogInfo, Query, Page, Detail, Paper, Card, Review, Report } from './data/types.ts'
+import type { CatalogInfo, Query, Page, Detail, Paper, Card, Hit, Review, Report } from './data/types.ts'
 import { comparing, initLibrary, items, rememberQuery, visit } from './library/library.ts'
 import { t, issue, notify, wide, language } from './ui/preferences.ts'
 
@@ -20,6 +20,12 @@ export const catalogPeriod = computed(() => {
   return years.length < 2 ? String(years[0] ?? '') : years.at(-1) + '–' + years[0]
 })
 export const route = shallowRef<Route>(initial())
+// The home and results views edit the same draft. Only submitted queries
+// go into the route, search history, exports and share links.
+export const queryDraft = ref({ ...searchInput(''), wholePaste: '', picked: false })
+export function resetInput(q = '') {
+  queryDraft.value = { ...searchInput(q), wholePaste: '', picked: false }
+}
 export const result = shallowRef<Page>()
 export const current = shallowRef<Detail>()
 export const preview = ref(false)
@@ -29,7 +35,9 @@ export const busy = ref(false),
 export const onlyUnread = ref(false)
 export const problem = shallowRef<unknown>()
 export const readerProblem = shallowRef<unknown>()
-export const size = ref(20)
+// Page length is local navigation state. Only a successful query may change it.
+export const pageSizes = [10, 20, 50]
+let pageSize = 20
 export const sheet = ref<
   | ''
   | 'help'
@@ -51,7 +59,7 @@ export const sheet = ref<
   | 'actions'
 >('')
 export const selected = shallowRef<Paper>()
-export const reviewState = shallowRef<{ document: Review; report: Report; cards: Card[] }>()
+export const reviewState = shallowRef<{ document: Review; report: Report; hits: Map<string, Hit> }>()
 export const libraryOrder = shallowRef<Card[]>([])
 type LibrarySection = 'saved' | 'notes' | 'recent' | 'queries'
 const restoredSection = history.state?.section
@@ -59,7 +67,23 @@ export const librarySection = ref<LibrarySection>(
   ['notes', 'recent', 'queries'].includes(restoredSection) ? restoredSection : 'saved',
 )
 // Note text and local searches stay out of both the URL and browser history.
-export const libraryTerm = ref('')
+const privateTerm = ref(''),
+  reviewTerm = ref('')
+watch(reviewState, () => {
+  reviewTerm.value = ''
+})
+const activeTerm = () => (route.value.view === 'review' ? reviewTerm : privateTerm)
+export const libraryTerm = computed({
+  get: () => activeTerm().value,
+  set: (s: string) => {
+    activeTerm().value = s
+  },
+})
+export const localFilter = computed(() =>
+  route.value.view === 'library' || route.value.view === 'review'
+    ? listFilter(libraryTerm.value)
+    : undefined,
+)
 export const libraryUnread = ref(false)
 export const readerId = computed(() => (preview.value ? current.value?.paper.id : route.value.paper))
 export const reading = computed(() => Boolean(readerId.value))
@@ -133,7 +157,7 @@ function setRoute(r: Route, mode: HistoryMode, depth = 0) {
       parent: r.parent,
       section: r.view === 'library' ? librarySection.value : undefined,
       unread: r.view === 'search' && onlyUnread.value,
-      size: size.value,
+      size: pageSize,
     }
     const target = locationFor(r)
     if (state.unread) {
@@ -174,21 +198,29 @@ export function go(
   const restore = mode === 'pop' ? priorAnchor : null
   priorAnchor = null
   if (restore) local = null
-  if (view === 'review' && !reviewState.value) view = 'home'
-  if (route.value.view !== view) libraryOrder.value = []
+  const backToItem = mode === 'pop' && route.value.view === view && !local ? route.value.paper : null
+  if (view === 'review') {
+    if (local && !reviewState.value?.hits.has(local)) local = null
+    if (!reviewState.value) view = 'home'
+  }
+  if (route.value.view !== view) {
+    libraryOrder.value = []
+    resetInput()
+  }
   clearReader()
   clearSearch()
   onlyUnread.value = false
   excluding.value = []
   sheet.value = ''
   const r: Route = { ...initial(), view, paper: local }
+  if (view === 'review' && reviewState.value) r.q = queryFrom(reviewState.value.document.query)
   if (view === 'compare') r.parent = mode === 'push' ? history.state?.key : history.state?.parent
   setRoute(r, mode)
-  if (local) void read(local, undefined, false)
+  if (local) void read(local, view === 'review' ? r.q : undefined, false)
   void nextTick(() => {
     const pane = scrollPane()
     if (pane && mode === 'pop') pane.scrollTop = savedScroll.get(history.state?.key) ?? 0
-    if (!local) anchorFocus(restore)
+    if (!local) anchorFocus(restore ?? backToItem)
   })
 }
 async function read(id: string, q: Query | undefined, peek: boolean) {
@@ -238,7 +270,7 @@ export function openPaper(id: string, peek = false): Promise<void> | undefined {
     }
     if (current.value?.paper.id !== id) current.value = undefined
   }
-  return read(id, r.view === 'search' ? r.q : undefined, peek)
+  return read(id, r.view === 'search' || r.view === 'review' ? r.q : undefined, peek)
 }
 export function closeReader() {
   if (busy.value) stopSearch()
@@ -277,6 +309,7 @@ type SearchOptions = {
   fromInput?: 'text' | 'paste'
   mode?: HistoryMode
   page?: number
+  limit?: number | undefined
   anchor?: string | null
   keep?: boolean
   fromReader?: boolean
@@ -298,7 +331,11 @@ export async function search(input: Partial<Query>, options: SearchOptions = {})
     ? null
     : (options.anchor ?? (options.keep && inSearch.value ? route.value.paper : null))
   const pageNo = options.page ?? 1
+  const limit = options.limit ?? pageSize
+  const firstOnPage =
+    options.limit && mode === 'push' && result.value?.offset ? result.value.hits[0]?.card.id : null
   const before = document.activeElement
+  const { field, text } = queryDraft.value
   const unread = options.unread ?? (options.keepUnread || options.keep ? onlyUnread.value : false)
   const cached =
     mode === 'pop'
@@ -323,8 +360,8 @@ export async function search(input: Partial<Query>, options: SearchOptions = {})
         'page',
         {
           q: query,
-          offset: (pageNo - 1) * size.value,
-          limit: size.value,
+          offset: (pageNo - 1) * limit,
+          limit,
           firstVisible:
             target || mode === 'pop'
               ? 0
@@ -339,7 +376,27 @@ export async function search(input: Partial<Query>, options: SearchOptions = {})
       ? await searchFromBox(q.q, options.fromInput === 'paste', lookup)
       : await lookup(q.q)
     if (ticket !== version) return
-    const pageIndex = Math.floor(response.offset / size.value) + 1
+    // A slow lookup may finish after the user has started composing the next one.
+    const active = document.activeElement
+    const edited = queryDraft.value.text !== text || queryDraft.value.field !== field
+    const caret =
+      edited && active instanceof HTMLInputElement && active.id === 'query'
+        ? ([active.selectionStart, active.selectionEnd] as const)
+        : null
+    if (!edited && (!inSearch.value || options.fromInput || response.query.q !== route.value.q.q))
+      resetInput(response.query.q)
+    pageSize = response.limit
+    const pageIndex = Math.floor(response.offset / pageSize) + 1
+    // Native Back should restore the same tab stop as the reader's return
+    // button, without changing the older history entry's query or page.
+    const backToItem =
+      mode === 'pop' &&
+      !anchor &&
+      inSearch.value &&
+      JSON.stringify(route.value.q) === JSON.stringify(response.query)
+        ? hadReader
+        : null
+    const returnTo = restore ?? backToItem ?? firstOnPage ?? null
     if (!anchor) clearReader()
     else if (anchor !== current.value?.paper.id) {
       clearReader()
@@ -366,16 +423,26 @@ export async function search(input: Partial<Query>, options: SearchOptions = {})
     if (ticket !== version) return
     const pane = scrollPane()
     if (pane) pane.scrollTop = mode === 'pop' ? (savedScroll.get(history.state?.key) ?? 0) : 0
+    if (edited) {
+      // The home field was replaced by the header field. Restore its cursor
+      // only if it still had focus at the time the results arrived.
+      if (caret && !active?.isConnected) {
+        const input = document.querySelector<HTMLInputElement>('#query')
+        input?.focus({ preventScroll: true })
+        input?.setSelectionRange(...caret)
+      }
+      return
+    }
     if (anchor)
       document
         .querySelector<HTMLElement>('[data-open="' + CSS.escape(anchor) + '"]')
         ?.scrollIntoView({ block: 'nearest' })
     else if (
-      restore ||
+      returnTo ||
       document.activeElement === document.body ||
       (before === document.activeElement && !before?.closest('.rail'))
     )
-      anchorFocus(restore)
+      anchorFocus(returnTo)
   } catch (e) {
     if (ticket !== version) return
     problem.value = e
@@ -408,8 +475,8 @@ export function submit(q: string, pasted = false) {
 export function findAuthor(author: string) {
   void search({ author }, { remember: true })
 }
-export function turn(page: number) {
-  void search(route.value.q, { page, keepUnread: true, retainOmissions: true })
+export function turn(page: number, limit?: number) {
+  void search(route.value.q, { page, limit, keepUnread: true, retainOmissions: true })
 }
 export function apply(patch: Partial<Query>, unread = onlyUnread.value) {
   void search({ ...route.value.q, ...patch }, { keep: true, unread })
@@ -480,10 +547,10 @@ async function locationChanged(mode: HistoryMode) {
   preview.value = false
   const backToComparison =
     mode === 'pop' && inComparison.value && mine() && route.value.parent === history.state?.key
-  if (mine() && mode === 'pop') size.value = history.state.size || 20
   try {
     if (path === '/search') {
       const { q, pin, paper, page } = parseSearch(new URLSearchParams(raw))
+      if (!result.value || (pin && pin !== info.value.snapshot)) resetInput(q.q)
       if (pin && pin !== info.value.snapshot) {
         priorAnchor = null
         clearSearch()
@@ -496,7 +563,9 @@ async function locationChanged(mode: HistoryMode) {
       // a temporary home field for it would discard input made during reload.
       if (!result.value) route.value = { view: 'search', q, page, paper }
       onlyUnread.value = Boolean(mine() && history.state.unread)
-      await search(q, { page, anchor: paper, mode, keepUnread: true })
+      const saved = history.state?.size
+      const limit = pageSizes.includes(saved) ? saved : 20
+      await search(q, { page, limit, anchor: paper, mode, keepUnread: true })
     } else if (path === '/compare') {
       const local = mine() && history.state.local
       if (local && comparing.value.includes(local)) go('compare', mode, local)

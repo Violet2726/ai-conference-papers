@@ -1,33 +1,20 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { Bookmark, BookmarkCheck, Search, Trash2 } from '@lucide/vue'
+import { describeQuery } from '../ui/criteria.ts'
 import { searches, rememberQuery, removeQuery } from '../library/library.ts'
 import type { SavedQuery } from '../library/library.ts'
 import { info, search, sheet } from '../workspace.ts'
 import { t, fmtDate, recordVisits } from '../ui/preferences.ts'
 const props = defineProps<{ pinned?: boolean }>()
 const list = computed(() =>
-  searches.value.filter((s) => s.pinned || (!props.pinned && recordVisits.value === 'enabled')),
+  searches.value
+    .filter((s) => s.pinned || (!props.pinned && recordVisits.value === 'enabled'))
+    .map((s) => ({ ...s, ...describeQuery(s.query) })),
 )
 function run(s: SavedQuery) {
   sheet.value = ''
   void search(s.query, { remember: true })
-}
-function conditions(s: SavedQuery) {
-  const q = s.query
-  return [
-    q.author,
-    ...q.editions,
-    ...q.venues,
-    ...q.years,
-    ...q.tracks,
-    ...q.topics,
-    ...q.presentations,
-    q.expand ? t('扩展缩写', 'Expand') : '',
-    q.include_inactive ? t('含撤回', 'Include inactive') : '',
-  ]
-    .filter(Boolean)
-    .join(' · ')
 }
 </script>
 <template>
@@ -47,11 +34,11 @@ function conditions(s: SavedQuery) {
   </div>
   <div v-for="s in list" :key="s.id" class="query-line">
     <button class="open-query" @click="run(s)">
-      <span>{{ s.name }}</span>
+      <span>{{ s.main }}</span>
       <small v-if="s.snapshot !== info?.snapshot" class="error">
         {{ t('来自其他目录 · 在本版重查', 'Another snapshot · Run in current catalog') }}
       </small>
-      <small v-if="conditions(s) && s.name !== conditions(s)">{{ conditions(s) }}</small>
+      <small v-if="s.detail">{{ s.detail }}</small>
       <small>{{ fmtDate(s.at) }}</small>
     </button>
     <button

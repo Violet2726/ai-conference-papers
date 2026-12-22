@@ -29,7 +29,6 @@ export type SavedQuery = {
   id: string
   query: Query
   snapshot: string
-  name: string
   at: number
   pinned: boolean
 }
@@ -189,15 +188,10 @@ export async function saveNote(card: Card, snapshot: string, text: string, versi
 export async function rememberQuery(q: Query, snapshot: string, pin?: boolean) {
   if (pin === undefined && recordVisits.value === 'disabled') return
   const query = queryFrom(q)
-  const name =
-    query.q ||
-    [query.author, ...query.editions, ...query.venues, ...query.years].filter(Boolean).join(' · ') ||
-    t('全部论文', 'All papers')
   const id = await digest(JSON.stringify([snapshot, query]))
   try {
     await change<SavedQuery>('queries', id, (x) => ({
       id,
-      name,
       query,
       snapshot,
       at: Date.now(),

@@ -76,7 +76,14 @@ function resource(path: string, signal: AbortSignal, max: number) {
 async function inventory(info: CatalogInfo, signal: AbortSignal) {
   const { bytes } = await resource('offline.json', signal, 12 * 1024 * 1024)
   const index: unknown = JSON.parse(new TextDecoder().decode(bytes))
-  ensure(isObject(index) && Array.isArray(index.files), 'index')
+  ensure(
+    isObject(index) &&
+      Array.isArray(index.files) &&
+      index.files.length > 0 &&
+      isPin(index.snapshot) &&
+      typeof index.release === 'string',
+    'index',
+  )
   if (index.snapshot !== info.snapshot || index.release !== info.release) fail('SNAPSHOT_MISMATCH')
   const names = new Set<string>()
   const files: Asset[] = index.files
@@ -107,6 +114,21 @@ async function inventory(info: CatalogInfo, signal: AbortSignal) {
   )
   return { files, version: await digest(bytes) }
 }
+// Only an explicit user action asks the serving origin for its inventory.
+// The offline worker does not intercept offline.json. A match covers the
+// application as well as the paper snapshot, and never modifies the cache.
+export async function sameSiteVersion(info: CatalogInfo, signal: AbortSignal) {
+  const active = (await navigator.serviceWorker.getRegistration(base))?.active?.scriptURL
+  const installed = active && executable(active) && new URL(active).searchParams.get('release')
+  ensure(isPin(installed), 'installation')
+  try {
+    return (await inventory(info, signal)).version === installed
+  } catch (e) {
+    if (e instanceof CatalogFailure && e.code === 'SNAPSHOT_MISMATCH') return false
+    throw e
+  }
+}
+
 async function exclusive(fn: () => Promise<void>) {
   await navigator.locks.request(prefix, { ifAvailable: true }, async (lock) => {
     if (!lock) fail('BUSY')

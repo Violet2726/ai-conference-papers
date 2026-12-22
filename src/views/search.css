@@ -387,6 +387,7 @@
   padding: 0;
 }
 .byline .by-more {
+  color: inherit;
   font-size: var(--small);
   margin-left: 0.52em;
   white-space: nowrap;
@@ -512,6 +513,18 @@ button.row-note:hover {
 }
 .row-actions .error {
   color: var(--attention);
+}
+.showing-query {
+  margin-top: 6px;
+  color: var(--dim);
+  font-size: var(--small);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.showing-query bdi {
+  color: var(--body);
+  font-weight: 560;
 }
 .pager {
   padding-top: 20px;

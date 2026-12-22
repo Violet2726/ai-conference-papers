@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { ref, onMounted, onBeforeUnmount } from 'vue'
 import { Download } from '@lucide/vue'
 import { t } from '../ui/preferences.ts'
 import { sheet, info } from '../workspace.ts'
 import {
   supported,
   inspectLocal,
+  sameSiteVersion,
   state,
   install,
   clearOffline,
@@ -18,10 +19,26 @@ import {
   failureText,
 } from '../offline/catalog.ts'
 const ask = ref(false)
-const mb = (v: number) => (v / 1048576).toFixed(1) + ' MB'
+const mb = (v: number) => (v / 1048576).toFixed(1) + ' MiB'
+const version = ref<'checking' | 'same' | 'different' | 'unavailable'>()
+let check: AbortController | undefined
+async function compareVersion() {
+  const job = new AbortController()
+  check = job
+  version.value = 'checking'
+  try {
+    const same = await sameSiteVersion(info.value!, job.signal)
+    if (!job.signal.aborted) version.value = same ? 'same' : 'different'
+  } catch {
+    if (!job.signal.aborted) version.value = 'unavailable'
+  }
+}
 onMounted(inspectLocal)
+onBeforeUnmount(() => check?.abort())
 function removeCopy() {
   ask.value = false
+  check?.abort()
+  version.value = undefined
   void clearOffline()
 }
 </script>
@@ -75,14 +92,33 @@ function removeCopy() {
       </template>
       <p v-else-if="state === 'deleting'" class="hint">{{ t('正在移除…', 'Removing…') }}</p>
       <template v-else>
-        <p v-if="state === 'ready'" role="status">
-          {{
-            t(
-              '离线目录已就绪。移除后再刷新可使用站点新版。',
-              'Offline copy ready. Remove it and refresh to use an updated site.',
-            )
-          }}
-        </p>
+        <template v-if="state === 'ready'">
+          <div class="row">
+            <span role="status">{{ t('离线目录已就绪', 'Offline copy ready') }}</span>
+            <button class="link" :disabled="version === 'checking'" @click="compareVersion">
+              {{
+                version === 'checking'
+                  ? t('正在核对…', 'Checking…')
+                  : t('核对站点版本', 'Check site version')
+              }}
+            </button>
+          </div>
+          <p v-if="version && version !== 'checking'" class="hint version-result" role="status">
+            {{
+              version === 'same'
+                ? t('离线副本与站点版本一致。', 'Your offline copy matches the site.')
+                : version === 'different'
+                  ? t(
+                      '站点与离线版本不同。要切换版本，请保持站点可用，移除离线目录后刷新。',
+                      'The site and offline copy differ. To switch, keep the site available, remove the offline copy and reload.',
+                    )
+                  : t(
+                      '未能核对站点。请检查网络或本机服务。现有离线副本已保留。',
+                      'Could not check the site. Check your connection or local server. Your offline copy is unchanged.',
+                    )
+            }}
+          </p>
+        </template>
         <button class="button align-left" v-else @click="install(info!)">
           <Download />
           {{
@@ -98,8 +134,8 @@ function removeCopy() {
           <p class="hint">
             {{
               t(
-                '仅移除可重新下载的目录和应用缓存，个人笔记、收藏与译文不受影响。',
-                'Only the public catalog and app cache are removed. Your library stays intact.',
+                '移除后需要连接站点才能重新打开。个人笔记、收藏与译文会保留。',
+                'You will need access to the site to reopen it. Your notes, bookmarks and translations will stay on this device.',
               )
             }}
           </p>

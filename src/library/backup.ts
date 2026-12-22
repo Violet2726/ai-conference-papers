@@ -111,16 +111,11 @@ export async function validateBackup(x: unknown): Promise<Batch[]> {
         }
       } else if (table === 'queries') {
         const q = queryFrom(v.query)
-        if (
-          !isPin(v.snapshot) ||
-          !bounded(v.name, 2048) ||
-          !goodTime(v.at) ||
-          typeof v.pinned !== 'boolean'
-        )
+        if (!isPin(v.snapshot) || !goodTime(v.at) || typeof v.pinned !== 'boolean')
           fail('INVALID_BACKUP')
         key = await digest(JSON.stringify([v.snapshot, q]))
         if (key !== v.id) fail('INVALID_BACKUP')
-        value = { id: key, name: v.name, snapshot: v.snapshot, query: q, at: v.at, pinned: v.pinned }
+        value = { id: key, snapshot: v.snapshot, query: q, at: v.at, pinned: v.pinned }
       } else {
         if (
           !isId(v.paperId) ||

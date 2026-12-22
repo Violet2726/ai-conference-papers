@@ -10,10 +10,11 @@ import type {
   Report,
   Review,
   Detail,
+  Hit,
   Card,
 } from './types.ts'
 import { identifier, parse, queryFrom } from './query.ts'
-import { explain, prepare, score, titleHits } from './matching.ts'
+import { cardMarks, explain, prepare, score } from './matching.ts'
 import type { Pattern } from './matching.ts'
 import { pooled } from './snapshot.ts'
 import type { Store } from './snapshot.ts'
@@ -40,6 +41,7 @@ type Results = {
   counts: Filters
   warnings: string[]
   pattern: Pattern
+  groups: Uint8Array | undefined
 }
 const inactive = new Set(['withdrawn', 'retracted'])
 const blank = (): Record<string, number> => Object.create(null)
@@ -162,7 +164,8 @@ export class Engine {
         'titles',
       )
     signal?.throwIfAborted()
-    const scores = score(expression, prepared, records)
+    const groups = expression.groups.length > 1 ? new Uint8Array(records) : undefined
+    const scores = score(expression, prepared, records, groups)
     const counts: Filters = {
         years: blank(),
         venues: blank(),
@@ -210,6 +213,7 @@ export class Engine {
       counts,
       warnings,
       scope,
+      groups,
       pattern: { expression, variants: prepared.variants, exact: exact !== undefined, lexicon },
     }
     this.last = { key, result }
@@ -245,6 +249,23 @@ export class Engine {
     let i = 0
     return indices.map((n) => byOrdinal.get(n) ?? compact[i++]!)
   }
+  private async hits(
+    indices: number[],
+    data: Card[],
+    result: Results,
+    signal?: AbortSignal,
+  ): Promise<Hit[]> {
+    const cols = await this.columns(signal)
+    return data.map((card, i) => {
+      const n = indices[i]!
+      this.knownIDs.set(card.id, n)
+      return {
+        card,
+        hasAbstract: cols.abstract[n] === 1,
+        ...cardMarks(card, result.pattern, result.groups?.[n]),
+      }
+    })
+  }
   async search(input: Poll, signal?: AbortSignal): Promise<Page> {
     const { anchor, omit, only, limit, offset } = input
     if (!Number.isInteger(offset) || offset < 0 || !Number.isInteger(limit) || limit < 1 || limit > 100)
@@ -270,12 +291,7 @@ export class Engine {
     // verified detail also supplies its card, including for a single-ID query.
     const priority = position >= 0 ? [order[position]!] : indices.slice(0, input.firstVisible ?? 0)
     const data = await this.listCards(indices, priority, signal)
-    const cols = await this.columns(signal)
-    const hits = data.map((card, i) => {
-      const n = indices[i]!
-      this.knownIDs.set(card.id, n)
-      return { card, hasAbstract: cols.abstract[n] === 1, titleHits: titleHits(card, result.pattern) }
-    })
+    const hits = await this.hits(indices, data, result, signal)
     return {
       query: result.q,
       total: order.length,
@@ -297,14 +313,18 @@ export class Engine {
     const result = query ? await this.evaluate(queryFrom(query), signal) : null
     return {
       paper: row,
-      matches: result && result.order.includes(n) ? explain(row, result.pattern) : [],
+      ...(result && result.order.includes(n)
+        ? explain(row, result.pattern)
+        : { matches: [], abstractHits: [] }),
     }
   }
-  async getCards(ids: string[], signal?: AbortSignal): Promise<Card[]> {
+  async reviewHits(ids: string[], q: Query, signal?: AbortSignal) {
+    // The verified subset has an explicit order independent of result rank.
+    const result = await this.evaluate(queryFrom(q), signal)
     const ns = await pooled(ids, 8, (id) => this.resolve(id, signal))
     const valid = ns.filter((n) => n !== undefined)
-    const cards = await this.store.rows('cards', valid, signal)
-    return cards
+    ensure(valid.length === ids.length, 'identity')
+    return this.hits(valid, await this.store.rows('cards', valid, signal), result, signal)
   }
   async review(doc: Review, signal?: AbortSignal): Promise<Report> {
     if (doc.snapshot !== this.store.pin.snapshot) fail('SNAPSHOT_MISMATCH')

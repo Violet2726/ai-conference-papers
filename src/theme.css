@@ -970,7 +970,7 @@ mark {
   font-weight: 630;
   color: var(--ink);
 }
-.matrix .total-cell button {
+.matrix .total-cell :is(button, span) {
   font-weight: 605;
 }
 .year-item {
@@ -993,7 +993,7 @@ mark {
 .explain {
   color: var(--dim);
   font-size: var(--small);
-  margin-top: 14px;
+  margin: 0 0 14px;
 }
 .subtle-foot {
   margin: 36px auto 0;
@@ -1066,10 +1066,19 @@ mark {
   font-weight: 465;
   color: var(--dim);
 }
-.recent-query button:first-child {
-  max-width: 18rem;
+.recent-query > div {
+  max-width: 100%;
 }
-.recent-query button span {
+.recent-query button:first-child {
+  max-width: 22rem;
+}
+.recent-query button small {
+  flex-shrink: 0;
+  max-width: min(11rem, 48vw);
+  padding-left: 6px;
+  border-left: 1px solid var(--stroke);
+}
+.recent-query button :is(span, small) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1380,6 +1389,12 @@ mark {
   }
   .matrix .total-cell {
     display: none;
+  }
+  .matrix td {
+    text-align: center;
+  }
+  .matrix .not-held {
+    padding: 0;
   }
   .matrix .year-item,
   .matrix thead th:not(:first-child),

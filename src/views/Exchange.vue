@@ -120,7 +120,9 @@ function reviewFile(scope: 'all' | 'current' | 'custom') {
       : scope === 'current'
         ? result.value?.hits.map((h) => h.card.id)
         : ids.value
-  const conditions = scope === 'custom' && range.value !== 'page' ? emptyQuery() : q
+  // A comparison can span unrelated searches. A review subset, in contrast,
+  // has already been checked against the file's public query.
+  const conditions = scope === 'custom' && range.value === 'compare' ? emptyQuery() : q
   try {
     download(jsonFile(review(pin, conditions, chosen)), 'papers.review.json')
   } catch (e) {
@@ -195,11 +197,15 @@ async function open() {
   working.value = true
   error.value = ''
   try {
-    const cards = await catalog.call('cards', { ids: rep.matched }, { signal: controller.signal })
+    const hits = await catalog.call(
+      'reviewHits',
+      { ids: rep.matched, q: queryFrom(item.query) },
+      { signal: controller.signal },
+    )
     if (controller.signal.aborted) return
-    if (cards.length !== rep.matched.length || cards.some((entry, i) => entry.id !== rep.matched[i]))
+    if (hits.length !== rep.matched.length || hits.some((hit, i) => hit.card.id !== rep.matched[i]))
       fail('INTEGRITY_FAILED')
-    reviewState.value = { document: item, report: rep, cards }
+    reviewState.value = { document: item, report: rep, hits: new Map(hits.map((h) => [h.card.id, h])) }
     libraryOrder.value = []
     go('review')
   } catch (e) {
@@ -339,6 +345,14 @@ function resetFeedback() {
             t(
               '仅导出当前目录的公开论文资料，保留原始作者顺序。文件不含私人笔记或译文。',
               'Public catalog data only, in the original author order. Notes and translations stay private.',
+            )
+          }}
+        </p>
+        <p class="hint" v-if="range === 'library' && route.view === 'review'">
+          {{
+            t(
+              '复核文件保留原检索条件和当前清单的顺序。文件说明与清单内查找的文字不会转发。',
+              'The review keeps the original query and current order. The file note and local filter text are omitted.',
             )
           }}
         </p>

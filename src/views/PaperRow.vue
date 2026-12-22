@@ -9,47 +9,59 @@ import {
   NotebookPen,
   Ellipsis,
 } from '@lucide/vue'
-import type { Hit, Detail, Query, Match } from '../data/types.ts'
+import type { Hit, Detail, Query } from '../data/types.ts'
 import { catalog } from '../data/client.ts'
 import { searchPath } from '../data/exchange.ts'
 import { emptyQuery } from '../data/query.ts'
-import { openPaper, readerId, split, info, sheet, selected, findAuthor, search } from '../workspace.ts'
+import {
+  openPaper,
+  readerId,
+  split,
+  info,
+  sheet,
+  selected,
+  route,
+  localFilter,
+  search,
+} from '../workspace.ts'
 import { toggleSave, items, comparing, toggleCompare } from '../library/library.ts'
 import { density, issue, notify, t, small, shortcuts } from '../ui/preferences.ts'
 import { excerpt } from '../ui/snippet.ts'
+import AuthorNames from './AuthorNames.vue'
 import PaperText from '../ui/PaperText.vue'
 const props = defineProps<{
   hit: Hit
-  q?: Query
+  q?: Query | undefined
   annotation?: string
-  noteTerm?: string
   unavailable?: boolean
 }>()
 const card = computed(() => props.hit.card)
 const active = computed(() => readerId.value === card.value.id)
 const entry = computed(() => items.get(card.value.id))
 const checked = computed(() => comparing.value.includes(card.value.id))
-const expanded = ref(false),
-  allAuthors = ref(false)
-const authorLimit = computed(() =>
-  allAuthors.value ? card.value.authors.length : small.value || split.value ? 2 : 4,
+const expanded = ref(false)
+const venue = computed(() => card.value.venue + ' ' + card.value.year)
+const noteMatch = computed(
+  () => route.value.view === 'library' && localFilter.value?.test(entry.value?.note || ''),
 )
 const el = ref<HTMLElement>()
 const data = shallowRef<Detail>()
 const error = ref(''),
   visible = ref(false)
 const rich = computed(
-  () => !split.value && ((!props.annotation && density.value !== 'compact') || expanded.value),
+  () =>
+    !split.value &&
+    ((!props.annotation && !noteMatch.value && density.value !== 'compact') || expanded.value),
 )
 const passage = computed(() => {
   const text = props.annotation || ''
-  const key = props.noteTerm?.trim()
-  const at = key ? text.toLowerCase().indexOf(key.toLowerCase()) : -1
+  const match = localFilter.value?.exec(text)
   const preview = (s: string) => {
     const units = Array.from(s.slice(0, 512))
     return units.length > 240 ? units.slice(0, 240).join('') + '…' : s
   }
-  if (!key || at < 0) return { before: preview(text), hit: '', after: '' }
+  if (!match) return { before: preview(text), hit: '', after: '' }
+  const at = match.index
   const lead = Array.from(text.slice(0, at))
   let before = lead.slice(-16).join('')
   if (lead.length > 16) {
@@ -58,8 +70,8 @@ const passage = computed(() => {
   }
   return {
     before,
-    hit: text.slice(at, at + key.length),
-    after: preview(text.slice(at + key.length)),
+    hit: match[0],
+    after: preview(text.slice(at + match[0].length)),
   }
 })
 async function editNote() {
@@ -69,9 +81,21 @@ async function editNote() {
   const note = document.querySelector<HTMLTextAreaElement>('#paper-notes')
   if (!note) return
   note.focus({ preventScroll: true })
-  if (passage.value.hit) {
-    const at = note.value.toLowerCase().indexOf(passage.value.hit.toLowerCase())
-    if (at >= 0) note.setSelectionRange(at, at + passage.value.hit.length)
+  const match = localFilter.value?.exec(note.value)
+  if (match) {
+    note.setSelectionRange(match.index, match.index + match[0].length)
+    if (note.scrollHeight > note.clientHeight) {
+      // Some engines select the right text but leave it out of view. Measure
+      // the wrapped prefix without changing the value or undo history.
+      const prefix = note.cloneNode(false) as HTMLTextAreaElement
+      prefix.removeAttribute('id')
+      prefix.style.cssText =
+        'position:absolute;visibility:hidden;height:0;min-height:0;width:' + note.offsetWidth + 'px'
+      prefix.value = note.value.slice(0, match.index)
+      note.after(prefix)
+      note.scrollTop = prefix.scrollHeight - note.clientHeight * 0.6
+      prefix.remove()
+    }
   }
   note.scrollIntoView({ block: 'center' })
 }
@@ -84,32 +108,23 @@ const url = computed(() =>
 )
 const showVenue = computed(
   () =>
+    route.value.view !== 'search' ||
     !props.q ||
     !(props.q.editions.length === 1 || (props.q.venues.length === 1 && props.q.years.length === 1)),
 )
 const showTrack = computed(
   () => card.value.track && card.value.track !== 'Main' && !split.value && props.q?.tracks.length !== 1,
 )
-const matches = computed(
-  () => data.value?.matches.filter((m): m is Match => m.field !== 'identifier') ?? [],
-)
 const context = computed(() => {
   const text = data.value?.paper.abstract
   if (!text) return
-  return excerpt(
-    text,
-    matches.value.filter((m) => m.field === 'abstract'),
-    small.value,
-    expanded.value,
-  )
+  return excerpt(text, localFilter.value ? [] : data.value!.abstractHits, small.value, expanded.value)
 })
-const otherAuthor = computed(
-  () =>
-    matches.value.find((m) => m.field === 'author' && (m.author_index ?? -1) >= authorLimit.value)
-      ?.author_index,
-)
-const topicMatch = computed(
-  () => matches.value.some((m) => m.field === 'topic') && !props.hit.titleHits.length,
+const topicMatch = computed(() =>
+  props.hit.topicHits.some(
+    (hit) =>
+      !props.hit.titleHits.some((m) => m.term === hit.term) || /(?:^|\s)topic:/u.test(props.q?.q || ''),
+  ),
 )
 let observer: IntersectionObserver | undefined, controller: AbortController | undefined
 let task: Promise<void> | undefined
@@ -157,7 +172,6 @@ watch(
     data.value = undefined
     error.value = ''
     expanded.value = false
-    allAuthors.value = false
     if (visible.value && !split.value) void load()
   },
 )
@@ -236,13 +250,26 @@ function toggleAbstract() {
       </h2>
       <div class="byline">
         <span v-if="entry?.read && !split" class="read-tag">{{ t('已读', 'Read') }}</span>
-        <span v-if="entry?.note && !annotation && !unavailable" class="has-note">
-          <button :aria-label="t('编辑笔记 ', 'Edit note for ') + card.title" @click="editNote">
+        <span
+          v-if="entry?.note && !annotation && !unavailable && route.view !== 'review'"
+          class="has-note"
+        >
+          <button
+            :aria-label="
+              (noteMatch
+                ? t('定位笔记中的匹配 ', 'Find match in note for ')
+                : t('编辑笔记 ', 'Edit note for ')) + card.title
+            "
+            @click="editNote"
+          >
             <NotebookPen />
-            {{ t('笔记', 'Note') }}
+            {{ noteMatch ? t('查看笔记中的匹配', 'See match in note') : t('笔记', 'Note') }}
           </button>
         </span>
-        <span v-if="showVenue" class="venue" lang="en">{{ card.venue }} {{ card.year }}</span>
+        <span v-if="showVenue" class="venue" lang="en">
+          <mark v-if="localFilter?.test(venue)">{{ venue }}</mark>
+          <template v-else>{{ venue }}</template>
+        </span>
         <span v-if="showTrack" lang="en">{{ card.track }}</span>
         <span
           v-if="
@@ -259,41 +286,14 @@ function toggleAbstract() {
           {{ card.status }}
         </span>
         <span v-if="card.authors.length" class="author-names">
-          <template v-for="(name, i) in card.authors.slice(0, authorLimit)" :key="i">
-            <template v-if="i">{{ ', ' }}</template>
-            <button
-              lang="en"
-              :title="t('在全库查找署名 ', 'Find this name across the catalog ') + name"
-              @click="findAuthor(name)"
-            >
-              <mark v-if="matches.some((m) => m.author_index === i)">{{ name }}</mark>
-              <template v-else>{{ name }}</template>
-            </button>
-          </template>
-          <template v-if="otherAuthor != null">
-            …
-            <button @click="findAuthor(card.authors[otherAuthor]!)">
-              <mark>{{ card.authors[otherAuthor] }}</mark>
-            </button>
-          </template>
-          <button
-            v-if="card.authors.length > authorLimit + (otherAuthor == null ? 0 : 1)"
-            class="by-more"
-            @click="allAuthors = true"
-          >
-            {{
-              t(
-                '等 ' + card.authors.length + ' 人',
-                '+' + (card.authors.length - authorLimit - (otherAuthor == null ? 0 : 1)) + ' more',
-              )
-            }}
-          </button>
-          <button v-else-if="allAuthors" class="by-more" @click="allAuthors = false">
-            {{ t('收起', 'Show fewer') }}
-          </button>
+          <AuthorNames :names="card.authors" :hits="hit.authorHits" :limit="small || split ? 2 : 4" />
         </span>
       </div>
     </div>
+    <p v-if="topicMatch && card.topic" class="matched-topic">
+      {{ t('研究方向', 'Topic') }} ·
+      <PaperText :text="card.topic" :hits="hit.topicHits" topic />
+    </p>
     <button
       class="icon bookmark"
       :aria-label="
@@ -320,9 +320,10 @@ function toggleAbstract() {
         <mark v-if="passage.hit">{{ passage.hit }}</mark>
         <span>{{ passage.after }}</span>
       </button>
-      <p v-if="topicMatch" class="matched-topic">{{ t('研究方向', 'Topic') }} · {{ card.topic }}</p>
       <div v-if="rich && context" class="snippet" :class="{ long: expanded }">
-        <p lang="en"><PaperText :text="context.text" :hits="context.marks" :math="expanded" /></p>
+        <p lang="en">
+          <PaperText :text="context.text" :hits="context.marks" :math="expanded" :links="expanded" />
+        </p>
         <small v-if="expanded && data?.paper.evidence.abstract.license">
           <a :href="data.paper.url" target="_blank" rel="noreferrer">{{ card.venue }} {{ card.year }}</a>
           ·
@@ -360,7 +361,13 @@ function toggleAbstract() {
             :aria-expanded="expanded"
             @click="toggleAbstract"
           >
-            {{ expanded ? t('收起摘要', 'Collapse') : t('摘要', 'Abstract') }}
+            {{
+              expanded
+                ? t('收起摘要', 'Collapse')
+                : !rich && !localFilter && data?.abstractHits.length
+                  ? t('摘要命中', 'In abstract')
+                  : t('摘要', 'Abstract')
+            }}
             <ChevronDown :class="{ up: expanded }" />
           </button>
           <button @click="action('cite')">{{ t('引用', 'Cite') }}</button>

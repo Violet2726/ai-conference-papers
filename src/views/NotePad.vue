@@ -1,11 +1,11 @@
 <script setup lang="ts">
-import { computed, ref, onBeforeUnmount, onMounted, watch } from 'vue'
+import { computed, ref, nextTick, onBeforeUnmount, onMounted, watch } from 'vue'
 import { Download, Check } from '@lucide/vue'
 import type { Paper } from '../data/types.ts'
 import { acceptExisting, draftOf, editDraft, flush } from '../library/notes.ts'
 import { notebook } from '../library/notebook.ts'
 import { items, durable } from '../library/library.ts'
-import { t, download } from '../ui/preferences.ts'
+import { t, download, notify } from '../ui/preferences.ts'
 const props = defineProps<{ paper: Paper; snapshot: string }>()
 const id = props.paper.id
 const draft = ref(draftOf(id))
@@ -37,9 +37,30 @@ function update(value: string) {
   ask.value = false
 }
 function bring(text?: string) {
-  if (text) update((draft.value.text ? draft.value.text + '\n\n' : '') + '“' + text + '”\n')
-  editor.value?.focus({ preventScroll: true })
-  editor.value?.scrollIntoView({ block: 'center' })
+  const field = editor.value
+  if (!field) return false
+  if (text) {
+    const value = (draft.value.text ? draft.value.text + '\n\n' : '') + '“' + text + '”\n'
+    if (value.length > field.maxLength) {
+      notify(
+        t(
+          '摘录会超过笔记长度上限。请缩短选段或先整理笔记。',
+          'This excerpt exceeds the note limit. Shorten the selection or edit the note first.',
+        ),
+      )
+      return false
+    }
+    update(value)
+  }
+  field.focus({ preventScroll: true })
+  field.scrollIntoView({ block: 'center' })
+  if (text)
+    void nextTick(() => {
+      if (document.activeElement !== field) return
+      field.setSelectionRange(field.value.length, field.value.length)
+      field.scrollTop = field.scrollHeight
+    })
+  return true
 }
 function downloadNote() {
   download(

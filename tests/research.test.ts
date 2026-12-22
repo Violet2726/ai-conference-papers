@@ -3,9 +3,16 @@ import { test } from 'node:test'
 import { CatalogFailure } from '../src/data/types.ts'
 import { parse, queryFrom } from '../src/data/query.ts'
 import type { Card, Paper, Match } from '../src/data/types.ts'
-import { titleHits } from '../src/data/matching.ts'
-import { fragments } from '../src/ui/snippet.ts'
-import { searchFromBox, searchText, searchInput } from '../src/ui/search.ts'
+import { cardMarks, score, explain } from '../src/data/matching.ts'
+import { fragments, linkedText } from '../src/ui/snippet.ts'
+import {
+  searchFromBox,
+  searchText,
+  searchInput,
+  listFilter,
+  listMarks,
+  inList,
+} from '../src/ui/search.ts'
 import { notebook } from '../src/library/notebook.ts'
 
 test('the field selector is a reversible projection of a single v1 phrase', () => {
@@ -167,7 +174,10 @@ test('title marks cover repeated terms, respect scope and preserve the original 
     expression.groups.flat().map((atom) => [atom, [{ words: atom.terms, expanded: false }]]),
   )
   const title = '🧠 Retrieval-Augmented Generation and Other Generation'
-  const hits = titleHits({ title }, { expression, variants, lexicon, exact: false })
+  const hits = cardMarks(
+    { title, authors: [], topic: null },
+    { expression, variants, lexicon, exact: false },
+  ).titleHits
   const chunks = fragments(title, hits)
   assert.deepEqual(
     chunks.filter((x) => x.mark).map((x) => x.text),
@@ -201,4 +211,169 @@ test('typesetting stays intact and separate abstract hits keep their jump target
     abstract.filter((x) => x.mark).map((x) => x.text),
     ['one', 'two'],
   )
+})
+
+test('only complete query groups contribute marks on compact cards, independent of the detail request', () => {
+  const lexicon = { unicode: '', aliases: {}, greek: {}, forms: {}, exceptions: {} }
+  const expression = parse(
+    queryFrom({ q: 'dialog topic:graph OR title:memory', author: 'Tao Zhao' }),
+    lexicon,
+  )
+  const variants = new Map(
+    expression.groups.flat().map((atom) => [atom, [{ words: atom.terms, expanded: false }]]),
+  )
+  const positions = new Map([
+    ['dialog', new Float64Array([0, 65536])],
+    ['graph', new Float64Array([65536 + 32768])],
+    ['memory', new Float64Array([1, 65537])],
+    ['tao', new Float64Array([49152 + 64, 65536 + 49152 + 64])],
+    ['zhao', new Float64Array([49152 + 65, 65536 + 49152 + 65])],
+  ])
+  const groups = new Uint8Array(2)
+  const scores = score(expression, { variants, positions }, 2, groups)
+  assert.deepEqual(scores, score(expression, { variants, positions }, 2))
+  assert.deepEqual([...groups], [2, 3])
+  const pattern = { expression, variants, lexicon, exact: false }
+  const card = {
+    title: 'Dialog Memory',
+    topic: 'Speech->Dialog',
+    authors: ['Tao Li', 'Ming Zhao', 'Tao Zhao'],
+  }
+  const first = cardMarks(card, pattern, groups[0])
+  assert.deepEqual(
+    first.titleHits.map((m) => m.text),
+    ['Memory'],
+  )
+  assert.deepEqual(first.topicHits, [])
+  assert.deepEqual(
+    first.authorHits.map((m) => m.author_index),
+    [2, 2],
+  )
+  const other = cardMarks({ ...card, topic: 'Graph' }, pattern, groups[1])
+  assert.deepEqual(
+    other.titleHits.map((m) => m.text),
+    ['Dialog', 'Memory'],
+  )
+  assert.deepEqual(
+    other.topicHits.map((m) => m.text),
+    ['Graph'],
+  )
+})
+
+test('abstract display includes repeated matches without changing SDK evidence, offsets, or math', () => {
+  const lexicon = { unicode: '', aliases: {}, greek: {}, forms: {}, exceptions: {} }
+  const expression = parse(
+    queryFrom({ q: 'abstract:memory OR abstract:memory OR title:nope dialog' }),
+    lexicon,
+  )
+  const variants = new Map(
+    expression.groups.flat().map((atom) => [atom, [{ words: atom.terms, expanded: false }]]),
+  )
+  const abstract = '🧪 Memory. Dialog $memory^2$ and MEMORY.'
+  const { matches, abstractHits } = explain(
+    { id: 'acl-2026-demo', title: 'A comparison', abstract, topic: null, authors: [] },
+    { expression, variants, lexicon, exact: false },
+  )
+  assert.equal(matches.length, 1)
+  assert.deepEqual(matches[0], abstractHits[0])
+  assert.deepEqual(
+    abstractHits.map((h) => h.text),
+    ['Memory', 'memory', 'MEMORY'],
+  )
+  const parts = fragments(abstract, abstractHits)
+  assert.deepEqual(
+    parts.filter((h) => h.mark).map((h) => h.text),
+    ['Memory', '$memory^2$', 'MEMORY'],
+  )
+  assert.equal(parts.map((h) => h.text).join(''), abstract)
+})
+
+test('local search is literal and does not merge author boundaries, venues, or private notes', () => {
+  const card = {
+    title: 'İ 🧠 C++ and c++',
+    authors: ['John Li', 'Ming Zhao'],
+    venue: 'ACL',
+    year: 2026,
+    topic: null,
+  } as Card
+  const term = listFilter('C++')!
+  assert.ok(inList(card, term))
+  assert.equal(inList(card, listFilter('Li Ming')!), false)
+  assert.equal(inList(card, listFilter('Zhao ACL')!), false)
+  assert.ok(inList(card, listFilter('acl 2026')!))
+  assert.equal(inList(card, listFilter('private')!), false)
+  assert.ok(inList(card, listFilter('PRIVATE')!, 'private note'))
+  assert.ok(!inList(card, listFilter('.*')!))
+  assert.ok(listFilter('C# [a-z] \\')!.test('C# [a-z] \\'))
+  const { titleHits } = listMarks(card, term)
+  assert.deepEqual(
+    fragments(card.title, titleHits)
+      .filter((m) => m.mark)
+      .map((m) => m.text),
+    ['C++', 'c++'],
+  )
+  assert.deepEqual(
+    listMarks(card, listFilter('Zhao')).authorHits.map((m) => [m.text, m.author_index]),
+    [['Zhao', 1]],
+  )
+})
+
+test('source links preserve text, literal destinations, nearby marks and punctuation', () => {
+  const url = 'https://github.com/AvatarMemory/UnifiedMem'
+  const second = 'https://huggingface.co/org/demo?lang=en&v=3'
+  const text = '🧠 Code (' + url + '). Data: ' + second + '. Memory'
+  const matches = ['github', 'UnifiedMem', 'Memory'].map((word, i) => {
+    const at = i === 2 ? text.lastIndexOf(word) : text.indexOf(word)
+    const start = Array.from(text.slice(0, at)).length
+    return {
+      field: 'abstract',
+      text: word,
+      term: word.toLowerCase(),
+      expanded: false,
+      start,
+      end: start + word.length,
+    } satisfies Match
+  })
+  const joined = linkedText(text, matches)
+  assert.deepEqual(
+    joined.flatMap((v) => ('href' in v ? [v.href] : [])),
+    [url, second],
+  )
+  const parts = joined.flatMap((v) => ('href' in v ? v.parts : [v]))
+  assert.equal(parts.map((x) => x.text).join(''), text)
+  assert.deepEqual(
+    parts.filter((x) => x.mark).map((x) => x.text),
+    ['github', 'UnifiedMem', 'Memory'],
+  )
+  for (const [raw, destination] of [
+    [`[${url}](${url}).`, url],
+    [`‘${url}‘.`, url],
+    [`(${url}/versions_(v2)).`, url + '/versions_(v2)'],
+  ] as const) {
+    const items = linkedText(raw)
+    assert.deepEqual(
+      items.flatMap((item) => ('href' in item ? [item.href] : [])),
+      [destination],
+    )
+    assert.equal(
+      items
+        .flatMap((item) => ('href' in item ? item.parts : [item]))
+        .map((x) => x.text)
+        .join(''),
+      raw,
+    )
+  }
+  for (const value of [
+    url + url,
+    'https://github.com/ BGU-CS-VIL/TimePoint.',
+    'https://github.com/https://github.com/name/repo',
+    'javascript:example()',
+    'http://example.org',
+    'https://name@host.com',
+    'https://127.0.0.1/',
+    '$https://example.org$',
+    'https://localhost/a',
+  ]) {
+    assert.ok(!linkedText(value).some((x) => 'href' in x))
+  }
 })

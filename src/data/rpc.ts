@@ -1,11 +1,11 @@
-import type { Card, CatalogInfo, Detail, Page, Paper, Poll, Query, Report, Review } from './types.ts'
+import type { Hit, CatalogInfo, Detail, Page, Paper, Poll, Query, Report, Review } from './types.ts'
 import type { Format } from './formats.ts'
 
 export type Calls = {
   init: [{ base: string }, CatalogInfo]
   page: [Poll, Page]
   detail: [{ id: string; q?: Query }, Detail]
-  cards: [{ ids: string[] }, Card[]]
+  reviewHits: [{ ids: string[]; q: Query }, Hit[]]
   review: [Review, Report]
   export: [{ format: Format; q: Query; ids?: string[] }, { file: Blob; count: number }]
   papers: [{ ids: string[] }, Paper[]]

@@ -315,3 +315,49 @@ test.describe('recovery and local state', () => {
     await expect.poll(() => pane.evaluate((el) => el.scrollTop)).toBeGreaterThan(310)
   })
 })
+
+test('finishing a search keeps later edits separate from the submitted query', async ({
+  page,
+  context,
+}) => {
+  for (const initial of full ? [true, false] : [true]) {
+    await page.goto('/')
+    if (!initial) {
+      await lookup(page, 'memory')
+      await expect(page).toHaveURL(/q=memory/)
+    }
+    let release!: () => void
+    const held = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const pattern = '**/search/terms/*.json.gz'
+    await context.route(
+      pattern,
+      async (route) => {
+        await held
+        await route.continue().catch(() => {})
+      },
+      { times: 1 },
+    )
+    const waiting = page.waitForRequest(pattern)
+    const box = page.locator('#query')
+    await lookup(page, 'RAG')
+    await waiting
+    const edit = initial ? 'RAG evaluation' : ''
+    try {
+      await box.fill(edit)
+      if (initial) await box.press('ArrowLeft')
+    } finally {
+      release()
+    }
+    await expect(page).toHaveURL(/q=RAG/)
+    await expect(box).toHaveValue(edit)
+    await expect(box).toBeFocused()
+    await expect(page.locator('.showing-query')).toContainText('RAG')
+    if (initial)
+      expect(await box.evaluate((e) => (e as HTMLInputElement).selectionStart)).toBe(edit.length - 1)
+    await lookup(page, 'C#')
+    await expect(page).toHaveURL(/q=C%23/)
+    await expect(page.locator('.showing-query')).toHaveCount(0)
+  }
+})

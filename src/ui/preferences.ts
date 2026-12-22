@@ -52,6 +52,21 @@ export const en = computed(() => language.value === 'en')
 export function t(zh: string, eng: string) {
   return en.value ? eng : zh
 }
+export const topicLabel = (raw: string) => raw.replaceAll('->', ' › ')
+export function statusLabel(raw: string) {
+  switch (raw) {
+    case 'accepted':
+      return t('已录用', 'Accepted')
+    case 'published':
+      return t('已发表', 'Published')
+    case 'withdrawn':
+      return t('已撤回', 'Withdrawn')
+    case 'retracted':
+      return t('已撤稿', 'Retracted')
+    default:
+      return raw
+  }
+}
 export const count = (v: number) => v.toLocaleString('en-US')
 export const papers = (v: number) => t(count(v) + ' 篇', count(v) + (v === 1 ? ' paper' : ' papers'))
 export const fmtDate = (v: number) =>

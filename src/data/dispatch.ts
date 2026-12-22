@@ -28,8 +28,8 @@ export async function dispatch(
       return engine.search(msg.data, signal)
     case 'detail':
       return engine.detail(msg.data.id, msg.data.q, signal)
-    case 'cards':
-      return engine.getCards(msg.data.ids, signal)
+    case 'reviewHits':
+      return engine.reviewHits(msg.data.ids, msg.data.q, signal)
     case 'papers':
       return pooled(msg.data.ids, 6, async (id) => (await engine.detail(id, undefined, signal)).paper)
     case 'review':

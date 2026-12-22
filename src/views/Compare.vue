@@ -2,6 +2,8 @@
 import { computed, nextTick, ref, shallowRef, watch } from 'vue'
 import {
   ArrowUpRight,
+  ArrowLeft,
+  ArrowRight,
   ChevronLeft,
   ChevronRight,
   ChevronUp,
@@ -10,6 +12,7 @@ import {
   X,
 } from '@lucide/vue'
 import Modal from '../ui/Modal.vue'
+import AuthorNames from './AuthorNames.vue'
 import PaperText from '../ui/PaperText.vue'
 import { catalog } from '../data/client.ts'
 import type { Paper } from '../data/types.ts'
@@ -17,13 +20,38 @@ import { comparing, items, setCompare, toggleCompare } from '../library/library.
 import { searchPath } from '../data/exchange.ts'
 import { emptyQuery } from '../data/query.ts'
 import { go, sheet, inComparison, info } from '../workspace.ts'
-import { t, issue, small } from '../ui/preferences.ts'
+import { t, issue, small, topicLabel, statusLabel, papers as paperCount } from '../ui/preferences.ts'
 // Use the parent history entry as a single-use return point. No private note
 // or list of selected papers becomes part of the paper URL.
 type ReturnPoint = { id: string; x: number; y: number; aspect: string; mobile: boolean }
 let resume: ReturnPoint | undefined = history.state?.comparePosition
 if (resume) history.replaceState({ ...history.state, comparePosition: undefined }, '')
 const layout = ref<HTMLElement>()
+const canLeft = ref(false),
+  canRight = ref(false)
+function columns() {
+  const pane = layout.value
+  if (!pane) return
+  canLeft.value = pane.scrollLeft > 1
+  canRight.value = pane.scrollWidth - pane.clientWidth - pane.scrollLeft > 1
+}
+watch(
+  layout,
+  (pane, _, cleanup) => {
+    const table = pane?.querySelector('table')
+    if (!pane || !table) return
+    const size = new ResizeObserver(columns)
+    size.observe(pane)
+    size.observe(table)
+    cleanup(() => size.disconnect())
+  },
+  { flush: 'post' },
+)
+function pan(by: number) {
+  const pane = layout.value
+  const cell = pane?.querySelector<HTMLElement>('thead th:nth-child(2)')
+  if (pane && cell) pane.scrollBy({ left: by * cell.offsetWidth })
+}
 function scroller() {
   return small.value ? layout.value?.closest<HTMLElement>('.dialog-inner') : layout.value
 }
@@ -47,16 +75,18 @@ const papers = shallowRef<Paper[]>([])
 const pending = ref(false),
   error = ref(''),
   ask = ref(false)
-const fields = computed(() =>
+const fields = computed<
+  { name: string; value: (p: Paper) => string | null; heading?: boolean; authors?: boolean }[]
+>(() =>
   [
     { name: t('会议', 'Conference'), value: (p: Paper) => p.venue + ' ' + p.year, heading: true },
-    { name: t('论文类别', 'Track'), value: (p: Paper) => p.track, heading: true },
+    { name: t('论文类别', 'Track'), value: (p: Paper) => p.track },
     { name: t('报告形式', 'Presentation'), value: (p: Paper) => p.presentation },
-    { name: t('研究方向', 'Topic'), value: (p: Paper) => p.topic },
-    { name: t('作者', 'Authors'), value: (p: Paper) => p.authors.join(', ') },
+    { name: t('研究方向', 'Topic'), value: (p: Paper) => p.topic && topicLabel(p.topic) },
+    { name: t('作者', 'Authors'), authors: true, value: (p: Paper) => p.authors.join(', ') },
     { name: 'DOI', value: (p: Paper) => p.doi },
     ...(papers.value.some((p) => p.status !== 'published')
-      ? [{ name: t('状态', 'Status'), value: (p: Paper) => p.status }]
+      ? [{ name: t('状态', 'Status'), value: (p: Paper) => statusLabel(p.status) }]
       : []),
   ].filter((f) => papers.value.some((p) => f.value(p))),
 )
@@ -73,11 +103,19 @@ watch(
       sheet.value = ''
       return
     }
+    // Reordering or removing a paper should not unmount the table or
+    // fetch data again. Keep the current scroll position and expanded names.
+    ask.value = false
+    error.value = ''
+    const ordered = ids.flatMap((id) => papers.value.filter((p) => p.id === id))
+    if (ordered.length === ids.length) {
+      pending.value = false
+      papers.value = ordered
+      return
+    }
     const job = new AbortController()
     cleanup(() => job.abort())
     pending.value = true
-    error.value = ''
-    ask.value = false
     try {
       const list = await catalog.call('papers', { ids }, { signal: job.signal })
       if (!job.signal.aborted) papers.value = list
@@ -92,11 +130,22 @@ watch(
   },
   { immediate: true },
 )
-function move(i: number, by: number) {
+async function rearrange(i: number, by: -1 | 0 | 1) {
   const ids = [...comparing.value],
     id = ids.splice(i, 1)[0]!
-  ids.splice(i + by, 0, id)
+  if (by) ids.splice(i + by, 0, id)
+  const control = document.activeElement
   setCompare(ids)
+  await nextTick()
+  const at = Math.min(i + by, ids.length - 1)
+  const title = layout.value?.querySelectorAll<HTMLElement>('.compare-title')[at]
+  if (!title) return
+  const target =
+    by && control instanceof HTMLButtonElement && !control.disabled && layout.value?.contains(control)
+      ? control
+      : title
+  target.focus({ preventScroll: true })
+  target.scrollIntoView({ block: 'nearest', inline: 'nearest' })
 }
 function href(id: string) {
   return searchPath(info.value!.snapshot, { ...emptyQuery(), q: id }, id).slice(1)
@@ -155,7 +204,7 @@ function read(id: string) {
               class="icon grow"
               :disabled="i === 0"
               :aria-label="t('上移 ', 'Move up ') + p.title"
-              @click="move(i, -1)"
+              @click="rearrange(i, -1)"
             >
               <ChevronUp />
             </button>
@@ -163,15 +212,11 @@ function read(id: string) {
               class="icon"
               :disabled="i === papers.length - 1"
               :aria-label="t('下移 ', 'Move down ') + p.title"
-              @click="move(i, 1)"
+              @click="rearrange(i, 1)"
             >
               <ChevronDown />
             </button>
-            <button
-              class="icon"
-              :aria-label="t('移除 ', 'Remove ') + p.title"
-              @click="toggleCompare(p.id)"
-            >
+            <button class="icon" :aria-label="t('移除 ', 'Remove ') + p.title" @click="rearrange(i, 0)">
               <X />
             </button>
           </header>
@@ -180,13 +225,16 @@ function read(id: string) {
               <PaperText :text="p.title" math />
             </a>
           </h3>
-          <p v-if="selection" class="comparison-value" dir="auto">{{ selection.value(p) || '—' }}</p>
+          <p v-if="selection" class="comparison-value" dir="auto">
+            <AuthorNames v-if="selection.authors && p.authors.length" :names="p.authors" :limit="12" />
+            <template v-else>{{ selection.value(p) || '—' }}</template>
+          </p>
           <p v-else-if="aspect === 'notes'" class="comparison-value private-note" dir="auto">
             {{ items.get(p.id)?.note || t('尚无笔记', 'No notes yet') }}
           </p>
           <template v-else-if="aspect === 'abstract'">
             <p v-if="p.abstract" class="comparison-value" lang="en">
-              <PaperText :text="p.abstract" math />
+              <PaperText :text="p.abstract" math links />
             </p>
             <p v-else class="hint">
               {{ t('此目录未收录摘要，请核对原文。', 'Abstract unavailable. Check the source.') }}
@@ -208,7 +256,10 @@ function read(id: string) {
           <dl v-else class="facts">
             <template v-for="f in fields.slice(1)" :key="f.name">
               <dt>{{ f.name }}</dt>
-              <dd dir="auto">{{ f.value(p) || '—' }}</dd>
+              <dd dir="auto">
+                <AuthorNames v-if="f.authors && p.authors.length" :names="p.authors" :limit="4" />
+                <template v-else>{{ f.value(p) || '—' }}</template>
+              </dd>
             </template>
           </dl>
           <div class="row">
@@ -227,46 +278,77 @@ function read(id: string) {
         v-else
         ref="layout"
         class="compare-scroll"
+        @scroll.passive="columns"
         tabindex="0"
         role="region"
         :aria-label="t('论文对照表', 'Paper comparison')"
       >
-        <table class="comparison">
+        <table class="comparison" :style="{ '--papers': papers.length }">
           <caption class="sr">{{ t('按字段比较所选论文', 'Compare selected papers by field') }}</caption>
           <thead>
             <tr>
-              <th scope="col">{{ t('论文', 'Paper') }}</th>
+              <th scope="col">
+                <template v-if="canLeft || canRight">
+                  {{ paperCount(papers.length) }}
+                  <div class="row pan-columns">
+                    <button
+                      class="icon mini"
+                      :disabled="!canLeft"
+                      :aria-label="t('查看前一列', 'Scroll to previous column')"
+                      :title="t('查看前一列', 'Scroll to previous column')"
+                      @click="pan(-1)"
+                    >
+                      <ChevronLeft />
+                    </button>
+                    <button
+                      class="icon mini"
+                      :disabled="!canRight"
+                      :aria-label="t('查看后一列', 'Scroll to next column')"
+                      :title="t('查看后一列', 'Scroll to next column')"
+                      @click="pan(1)"
+                    >
+                      <ChevronRight />
+                    </button>
+                  </div>
+                </template>
+                <template v-else>{{ t('论文', 'Paper') }}</template>
+              </th>
               <th v-for="(p, i) in papers" :key="p.id" scope="col">
                 <div class="row compare-metadata">
-                  <span lang="en">
-                    {{ p.venue }} {{ p.year }}
-                    <template v-if="p.track && p.track !== 'Main'">· {{ p.track }}</template>
-                  </span>
+                  <span lang="en">{{ p.venue }} {{ p.year }}</span>
                   <button
                     class="icon mini"
                     :disabled="i === 0"
+                    :title="t('将论文左移', 'Move paper left')"
                     :aria-label="t('左移 ', 'Move left ') + p.title"
-                    @click="move(i, -1)"
+                    @click="rearrange(i, -1)"
                   >
-                    <ChevronLeft />
+                    <ArrowLeft />
                   </button>
                   <button
                     class="icon mini"
                     :disabled="i === papers.length - 1"
+                    :title="t('将论文右移', 'Move paper right')"
                     :aria-label="t('右移 ', 'Move right ') + p.title"
-                    @click="move(i, 1)"
+                    @click="rearrange(i, 1)"
                   >
-                    <ChevronRight />
+                    <ArrowRight />
                   </button>
                   <button
                     class="icon mini"
                     :aria-label="t('移除 ', 'Remove ') + p.title"
-                    @click="toggleCompare(p.id)"
+                    @click="rearrange(i, 0)"
                   >
                     <X />
                   </button>
                 </div>
-                <a class="compare-title" lang="en" :href="href(p.id)" @click.exact.prevent="read(p.id)">
+                <a
+                  class="compare-title"
+                  lang="en"
+                  :href="href(p.id)"
+                  :title="p.title"
+                  @click.exact.prevent="read(p.id)"
+                >
                   <PaperText :text="p.title" math />
                 </a>
               </th>
@@ -291,7 +373,10 @@ function read(id: string) {
             </tr>
             <tr v-for="f in bodyFields" :key="f.name">
               <th scope="row">{{ f.name }}</th>
-              <td v-for="p in papers" :key="p.id">{{ f.value(p) || '—' }}</td>
+              <td v-for="p in papers" :key="p.id">
+                <AuthorNames v-if="f.authors && p.authors.length" :names="p.authors" :limit="6" />
+                <template v-else>{{ f.value(p) || '—' }}</template>
+              </td>
             </tr>
             <tr>
               <th scope="row">{{ t('原文', 'Source') }}</th>
@@ -312,7 +397,7 @@ function read(id: string) {
               <th scope="row">{{ t('摘要', 'Abstract') }}</th>
               <td v-for="p in papers" :key="p.id">
                 <template v-if="p.abstract">
-                  <PaperText :text="p.abstract" math />
+                  <PaperText :text="p.abstract" math links />
                   <p class="attribution">
                     <a :href="p.url" target="_blank" rel="noreferrer">{{ p.venue }} {{ p.year }}</a>
                     ·

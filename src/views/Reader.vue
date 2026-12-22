@@ -18,7 +18,7 @@ import {
   Quote,
   Languages,
   FileText,
-  TextSearch,
+  ChevronUp,
   ChevronDown,
   Copy,
   Highlighter,
@@ -26,6 +26,8 @@ import {
 } from '@lucide/vue'
 import {
   current,
+  reviewState,
+  route,
   result,
   closeReader,
   readerId,
@@ -41,18 +43,20 @@ import {
   paperPosition,
   shownTotal,
   info,
-  findAuthor,
+  localFilter,
   inSearch,
   inComparison,
 } from '../workspace.ts'
 import { toggleSave, items, toggleCompare, comparing, markRead } from '../library/library.ts'
-import { t, issue, readerSize, wide, copy, notify } from '../ui/preferences.ts'
+import { t, issue, readerSize, wide, copy, notify, topicLabel, statusLabel } from '../ui/preferences.ts'
 import PaperText from '../ui/PaperText.vue'
 import { rememberPosition } from '../library/position.ts'
 import NotePad from './NotePad.vue'
 import { latestFor, translationRevision, showTranslation } from '../library/translations.ts'
 import type { Translation } from '../library/library.ts'
-import type { Match } from '../data/types.ts'
+import { texSelection } from '../ui/snippet.ts'
+import { listMarks } from '../ui/search.ts'
+import AuthorNames from './AuthorNames.vue'
 const p = computed(() => current.value?.paper)
 const translation = ref<Translation>()
 const show = ref(false)
@@ -118,16 +122,28 @@ function toTitle() {
   if (pane.value) pane.value.scrollTop = 0
   heading.value?.focus({ preventScroll: true })
 }
-// Reuse the visible row's ranges, including repeated words and phrases.
-const titleMatches = computed(() =>
-  inSearch.value ? (result.value?.hits.find((h) => h.card.id === p.value?.id)?.titleHits ?? []) : [],
-)
-const matched = computed(
-  () => current.value?.matches.filter((m): m is Match => m.field === 'abstract') || [],
-)
-const matchPos = ref(-1)
+const marks = computed(() => {
+  const paper = p.value
+  if (!paper) return
+  if (inSearch.value) return result.value?.hits.find((h) => h.card.id === paper.id)
+  if (route.value.view === 'review' && !localFilter.value) return reviewState.value?.hits.get(paper.id)
+  return listMarks(paper, localFilter.value)
+})
+const matched = computed(() => (localFilter.value ? [] : (current.value?.abstractHits ?? [])))
+const matchPos = ref(-1),
+  matchCount = ref(0)
 const selection = ref('')
-const showAllAuthors = ref(false)
+// Count rendered passages. Overlapping terms and one intact formula each
+// have a single destination, regardless of how many words matched.
+watch(
+  [abstract, matched],
+  () => {
+    abstract.value?.querySelector('mark[data-current]')?.removeAttribute('data-current')
+    matchPos.value = -1
+    matchCount.value = abstract.value?.querySelectorAll('mark').length ?? 0
+  },
+  { flush: 'post' },
+)
 const sourceOpen = computed(() => !!p.value && !p.value.abstract)
 const scopeText = computed(() =>
   p.value?.evidence.missing.abstract === 'withheld_rights'
@@ -148,19 +164,19 @@ function getSelection() {
     s.focusNode &&
     abstract.value?.contains(s.anchorNode) &&
     abstract.value?.contains(s.focusNode)
-  selection.value = valid ? s.toString().trim().slice(0, 3600) : ''
+  selection.value = valid ? (texSelection(s) ?? s.toString()).trim() : ''
 }
 function excerpt() {
-  const text = selection.value
+  if (!selection.value || !notes.value?.bring(selection.value)) return
   window.getSelection()?.removeAllRanges()
-  if (text) notes.value?.bring(text)
   selection.value = ''
 }
-function nextMatch() {
+function moveMatch(direction: number) {
   const marks = abstract.value?.querySelectorAll('mark')
   if (marks?.length) {
     marks[matchPos.value]?.removeAttribute('data-current')
-    matchPos.value = (matchPos.value + 1) % marks.length
+    const from = matchPos.value < 0 && direction < 0 ? 0 : matchPos.value
+    matchPos.value = (from + direction + marks.length) % marks.length
     const mark = marks[matchPos.value]!
     mark.dataset.current = ''
     mark.scrollIntoView({ block: 'center' })
@@ -187,17 +203,18 @@ const rows = computed(() =>
         ['DOI', p.value.doi],
         ['OpenReview', p.value.openreview_id],
         [t('论文类别', 'Track'), p.value.track],
-        [t('研究方向', 'Topic'), p.value.topic],
+        [
+          t('研究方向', 'Topic'),
+          !marks.value?.topicHits.length && p.value.topic && topicLabel(p.value.topic),
+        ],
         [t('来源核验', 'Source checked'), p.value.evidence.observed_on],
-        [t('收录状态', 'Status'), p.value.status],
+        [t('收录状态', 'Status'), statusLabel(p.value.status)],
       ].filter((x) => !!x[1]) as [string, string][])
     : [],
 )
 watch(
   () => p.value?.id,
   () => {
-    showAllAuthors.value = false
-    matchPos.value = -1
     selection.value = ''
   },
 )
@@ -306,44 +323,27 @@ onBeforeUnmount(() => document.removeEventListener('selectionchange', getSelecti
           <ChevronRight />
         </button>
         <div class="metadata">
-          <span class="venue">{{ p.venue }} {{ p.year }}</span>
+          <span class="venue">
+            <mark v-if="localFilter?.test(p.venue + ' ' + p.year)">{{ p.venue }} {{ p.year }}</mark>
+            <template v-else>{{ p.venue }} {{ p.year }}</template>
+          </span>
           <span v-if="p.track && p.track !== 'Main'">{{ p.track }}</span>
           <span v-if="p.presentation && p.presentation !== p.track">{{ p.presentation }}</span>
         </div>
         <h1 id="reader-title" ref="heading" lang="en" tabindex="-1">
-          <PaperText :text="p.title" :hits="titleMatches" math />
+          <PaperText :text="p.title" :hits="marks?.titleHits || []" math />
         </h1>
         <p class="for-print" lang="en">{{ p.authors.join(', ') }}</p>
         <p class="author-list">
-          <template v-for="(author, i) in p.authors.slice(0, showAllAuthors ? undefined : 12)" :key="i">
-            <template v-if="i">{{ ', ' }}</template>
-            <button
-              :title="t('在全库查找署名 ', 'Find this name across the catalog ') + author"
-              lang="en"
-              @click="findAuthor(author)"
-            >
-              {{ author }}
-            </button>
-          </template>
-          <button
-            v-if="p.authors.length > 12 && !showAllAuthors"
-            class="link"
-            @click="showAllAuthors = true"
-            :aria-expanded="false"
-          >
-            {{ t('等 ' + p.authors.length + ' 位作者', 'Show all ' + p.authors.length + ' authors') }}
-          </button>
-          <button
-            v-else-if="showAllAuthors"
-            class="link"
-            :aria-expanded="true"
-            @click="showAllAuthors = false"
-          >
-            {{ t('收起作者', 'Show fewer authors') }}
-          </button>
+          <AuthorNames :names="p.authors" :hits="marks?.authorHits || []" :limit="12" />
+        </p>
+        <p v-if="p.topic && marks?.topicHits.length" class="matched-topic">
+          {{ t('研究方向', 'Topic') }} ·
+          <PaperText :text="p.topic" :hits="marks.topicHits" topic />
         </p>
         <div v-if="['withdrawn', 'retracted'].includes(p.status) || p.evidence.notice" class="notice">
-          {{ p.status }} · {{ p.evidence.notice }}
+          {{ statusLabel(p.status) }}
+          <template v-if="p.evidence.notice">· {{ p.evidence.notice }}</template>
         </div>
         <div class="paper-actions">
           <a
@@ -420,26 +420,42 @@ onBeforeUnmount(() => document.removeEventListener('selectionchange', getSelecti
           </p>
         </section>
         <section class="abstract-block">
-          <div class="abstract-head">
+          <div v-if="p.abstract" class="abstract-head" :class="{ searchable: matchCount }">
             <h2>
-              {{
-                !p.abstract
-                  ? t('原文', 'Original')
-                  : show && translation
-                    ? t('原文摘要', 'Original abstract')
-                    : t('摘要', 'Abstract')
-              }}
+              {{ show && translation ? t('原文摘要', 'Original abstract') : t('摘要', 'Abstract') }}
             </h2>
-            <button
-              v-if="matched.length"
-              class="text locate"
-              :aria-label="t('定位命中', 'Find matches')"
-              @click="nextMatch"
+            <div
+              v-if="matchCount"
+              class="locate"
+              role="group"
+              :aria-label="t('定位摘要命中', 'Find matches in abstract')"
             >
-              <TextSearch />
-              <span>{{ t('定位命中', 'Find matches') }}</span>
-            </button>
-            <div v-if="p.abstract" class="font-pair">
+              <span role="status" aria-atomic="true">
+                {{
+                  matchPos < 0
+                    ? t(matchCount + ' 处', matchCount === 1 ? '1 match' : matchCount + ' matches')
+                    : matchPos + 1 + ' / ' + matchCount
+                }}
+              </span>
+              <button
+                v-if="matchCount > 1"
+                class="icon"
+                :aria-label="t('上一处命中', 'Previous match')"
+                :title="t('上一处命中', 'Previous match')"
+                @click="moveMatch(-1)"
+              >
+                <ChevronUp />
+              </button>
+              <button
+                class="icon"
+                :aria-label="t('下一处命中', 'Next match')"
+                :title="t('下一处命中', 'Next match')"
+                @click="moveMatch(1)"
+              >
+                <ChevronDown />
+              </button>
+            </div>
+            <div class="font-pair">
               <button
                 :disabled="readerSize <= 15"
                 :aria-label="t('A− 缩小正文', 'A− Smaller text')"
@@ -457,15 +473,9 @@ onBeforeUnmount(() => document.removeEventListener('selectionchange', getSelecti
             </div>
           </div>
           <p v-if="p.abstract" ref="abstract" class="abstract" lang="en">
-            <PaperText :text="p.abstract" :hits="matched" math />
+            <PaperText :text="p.abstract" :hits="matched" math links />
           </p>
-          <p v-else class="missing">
-            {{ scopeText }}
-            <a :href="p.url" rel="noopener noreferrer" target="_blank">
-              {{ t('查看原始来源', 'View source') }}
-              <ArrowUpRight />
-            </a>
-          </p>
+          <p v-else class="missing">{{ scopeText }}</p>
           <p v-if="p.abstract && p.evidence.abstract.license" class="attribution">
             <a :href="p.url" target="_blank" rel="noopener noreferrer">{{ p.venue }} {{ p.year }}</a>
             <template v-if="p.evidence.abstract.license.includes('creativecommons.org/licenses/by/4.0')">
@@ -496,7 +506,15 @@ onBeforeUnmount(() => document.removeEventListener('selectionchange', getSelecti
             <template v-for="[key, value] in rows" :key="key">
               <dt>{{ key }}</dt>
               <dd>
-                {{ value }}
+                <a
+                  v-if="value === p.doi"
+                  :href="'https://doi.org/' + value"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  {{ value }}
+                </a>
+                <template v-else>{{ value }}</template>
                 <button
                   v-if="value === p.id || value === p.doi || value === p.openreview_id"
                   class="icon mini"
@@ -508,7 +526,6 @@ onBeforeUnmount(() => document.removeEventListener('selectionchange', getSelecti
               </dd>
             </template>
           </dl>
-          <a :href="p.url" rel="noopener noreferrer" target="_blank">{{ p.url }}</a>
         </details>
         <NotePad ref="notes" :paper="p" :snapshot="info!.snapshot" />
         <footer class="reader-end">

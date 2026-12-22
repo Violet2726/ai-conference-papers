@@ -12,6 +12,8 @@ import {
   X,
 } from '@lucide/vue'
 import { catalog } from '../data/client.ts'
+import { describeQuery } from '../ui/criteria.ts'
+import { inList, listMarks } from '../ui/search.ts'
 import { notebook } from '../library/notebook.ts'
 import { pending } from '../library/notes.ts'
 import type { Hit, Paper } from '../data/types.ts'
@@ -25,7 +27,8 @@ import {
   split,
   sheet,
   libraryOrder,
-  libraryTerm,
+  libraryTerm as term,
+  localFilter,
   libraryUnread,
   librarySection,
 } from '../workspace.ts'
@@ -36,9 +39,9 @@ import SavedSearches from './SavedSearches.vue'
 type Group = 'saved' | 'notes' | 'recent' | 'queries'
 const reviewMode = route.value.view === 'review'
 const group = reviewMode ? ref<Group>('saved') : librarySection
-const term = reviewMode ? ref('') : libraryTerm,
-  limit = ref(30)
+const limit = ref(30)
 const reviewing = computed(() => route.value.view === 'review' && reviewState.value)
+const origin = computed(() => describeQuery(route.value.q))
 const groups = computed(
   () =>
     [
@@ -61,16 +64,14 @@ const active = computed(() => groups.value.find((g) => g.key === group.value) ??
 const queue = computed(() => !reviewing.value && group.value === 'saved')
 const unread = computed(() => queue.value && libraryUnread.value)
 const records = computed(() => {
-  const q = term.value.trim().toLowerCase()
-  const list = reviewing.value ? reviewing.value.cards : active.value.entries.map((x) => x.card)
+  const filter = localFilter.value
+  const list = reviewing.value
+    ? Array.from(reviewing.value.hits.values(), (h) => h.card)
+    : active.value.entries.map((x) => x.card)
   return list.filter(
     (c) =>
       (!unread.value || !items.get(c.id)?.read) &&
-      (!q ||
-        [c.title, ...c.authors, c.venue, c.year, items.get(c.id)?.note]
-          .join(' ')
-          .toLowerCase()
-          .includes(q)),
+      (!filter || inList(c, filter, reviewing.value ? undefined : items.get(c.id)?.note)),
   )
 })
 const exporting = ref(false)
@@ -126,7 +127,10 @@ const keepOrder = computed(
 )
 const shown = computed(() => (keepOrder.value ? libraryOrder.value : records.value))
 const heads = computed<Hit[]>(() =>
-  shown.value.slice(0, limit.value).map((c) => ({ card: c, hasAbstract: false, titleHits: [] })),
+  shown.value.slice(0, limit.value).map((c) => {
+    if (reviewing.value && !localFilter.value) return reviewing.value.hits.get(c.id)!
+    return { card: c, hasAbstract: false, ...listMarks(c, localFilter.value) }
+  }),
 )
 const old = (id: string) => !reviewing.value && items.get(id)?.snapshot !== info.value?.snapshot
 watch(
@@ -200,24 +204,28 @@ const issues = computed(() =>
         </div>
       </header>
       <div v-if="reviewing && report && imported" class="review-notice">
-        <p>
-          {{ t('按文件原序核对', 'In file order') }} · {{ papers(report.matched.length)
-          }}{{ t('符合条件', ' matched') }}
+        <div class="source-query row">
+          <p>
+            <bdi>{{ origin.main }}</bdi>
+            <template v-if="origin.detail">· {{ origin.detail }}</template>
+          </p>
+          <button class="link" @click="search(imported.query)">
+            {{ t('查看原始检索', 'View source query') }} · {{ papers(report.count) }}
+            <ChevronRight />
+          </button>
+        </div>
+        <p class="hint">
+          {{ t('已核对 ', 'Verified ') + papers(report.matched.length) }}
+          · {{ t('按文件顺序', 'In file order') }}
+          <template v-if="!split">· {{ t('未自动收藏', 'No automatic bookmarks') }}</template>
         </p>
         <p v-if="imported.reason" class="hint">
           {{ t('文件说明', 'File note') }} · {{ imported.reason }}
-        </p>
-        <p v-if="!split" class="hint">
-          {{ t('仅供查看，未自动加入个人清单。', 'Preview only. Nothing added to your library.') }}
         </p>
         <details v-for="g in issues" :key="g.label">
           <summary>{{ g.label }} · {{ g.ids.length }}</summary>
           <p v-for="(id, i) in g.ids" :key="i">{{ id }}</p>
         </details>
-        <button class="link" @click="search(imported.query)">
-          {{ t('查看原始检索', 'View source query') }} · {{ papers(report.count) }}
-          <ChevronRight />
-        </button>
       </div>
       <div v-else class="tabs" role="group" :aria-label="t('清单分类', 'Library sections')">
         <button
@@ -240,7 +248,12 @@ const issues = computed(() =>
               v-model="term"
               type="search"
               :aria-label="t('清单内查找', 'Find in list')"
-              :placeholder="t('查找题名、作者或笔记', 'Find a title, author or note')"
+              :placeholder="
+                reviewing
+                  ? t('查找题名、作者或会议', 'Find a title, author or conference')
+                  : t('查找题名、作者或笔记', 'Find a title, author or note')
+              "
+              maxlength="512"
             />
             <button v-if="term" class="icon mini" :aria-label="t('清空', 'Clear')" @click="term = ''">
               <X />
@@ -323,9 +336,9 @@ const issues = computed(() =>
             v-for="h in heads"
             :key="h.card.id"
             :hit="h"
+            :q="reviewing ? route.q : undefined"
             :unavailable="old(h.card.id)"
             :annotation="group === 'notes' ? items.get(h.card.id)?.note || '' : ''"
-            :note-term="term"
           />
         </div>
         <button v-if="limit < shown.length" class="button show-more" @click="limit += 30">

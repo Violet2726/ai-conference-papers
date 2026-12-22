@@ -150,6 +150,17 @@
   font-size: var(--label);
   line-height: 1.65;
 }
+.review-notice .source-query {
+  gap: 2px 14px;
+  flex-wrap: wrap;
+  margin: 5px 0;
+  overflow-wrap: anywhere;
+  color: var(--body);
+}
+.source-query bdi {
+  font-weight: 580;
+  color: var(--ink);
+}
 .review-notice details {
   margin-top: 8px;
 }
@@ -181,7 +192,8 @@
 .comparison {
   border-spacing: 0;
   width: 100%;
-  table-layout: auto;
+  min-width: calc(8rem + var(--papers) * 17rem);
+  table-layout: fixed;
 }
 .comparison th,
 .comparison td {
@@ -202,8 +214,8 @@
   font-weight: 560;
   z-index: 2;
 }
-.comparison th:not(:first-child) {
-  min-width: 16rem;
+.comparison :is(th, td) {
+  overflow-wrap: anywhere;
 }
 .comparison .compare-metadata {
   justify-content: flex-end;
@@ -215,6 +227,14 @@
   font-size: var(--small);
   color: var(--dim);
   font-weight: 525;
+}
+.comparison .by-more,
+.comparison-mobile .by-more {
+  display: inline;
+  font: inherit;
+  margin-left: 0.45em;
+  color: var(--key);
+  white-space: nowrap;
 }
 .comparison th .link {
   display: block;
@@ -260,13 +280,30 @@
   text-align: left;
   margin-top: 5px;
 }
+.comparison .compare-title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  overflow: hidden;
+}
+.comparison tbody :is(a, button) {
+  scroll-margin-top: 11rem;
+}
 .compare-title:hover {
   color: var(--key);
+}
+.pan-columns {
+  margin: 6px 0 0 -4px;
+  gap: 6px;
+}
+.pan-columns .icon {
+  border: 1px solid var(--line);
 }
 .compare-scroll {
   overflow: auto;
   overscroll-behavior: contain;
   max-height: min(64dvh, 52rem);
+  scroll-padding-inline-start: 8.4rem;
   font-variant-numeric: tabular-nums;
 }
 .compare-scroll:focus-visible {
@@ -321,14 +358,17 @@
     gap: 5px 14px;
     font-size: var(--label);
   }
-  .comparison-mobile article a {
+  .comparison-mobile article :is(a, button) {
+    scroll-margin-top: 5rem;
+  }
+  .comparison-mobile article .row a {
     display: inline-flex;
     align-items: center;
     gap: 4px;
     margin-right: 1rem;
     min-height: 36px;
   }
-  .comparison-mobile article a svg {
+  .comparison-mobile article .row a svg {
     width: 0.94em;
     height: 0.94em;
   }

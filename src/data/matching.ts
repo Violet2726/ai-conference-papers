@@ -1,5 +1,5 @@
 import { compareUnicode, ensure, fail, isObject, known, searchFields } from './types.ts'
-import type { Card, Evidence, Lexicon, Match, Paper } from './types.ts'
+import type { Card, CardMarks, Detail, Lexicon, Match, Paper } from './types.ts'
 import type { Store } from './snapshot.ts'
 import { pooled } from './snapshot.ts'
 import { spans } from './query.ts'
@@ -160,18 +160,23 @@ function sameAuthor(words: string[], b: Prepared) {
   }
   return new Set(Array.from(people, (s) => Math.floor(s / 2048)))
 }
-export function score(expr: Expression, b: Prepared, n: number) {
+export function score(expr: Expression, b: Prepared, n: number, groups?: Uint8Array) {
   const result = new Int32Array(n)
   if (expr.groups[0]!.length) {
     result.fill(-1)
-    for (const group of expr.groups) {
+    for (const [index, group] of expr.groups.entries()) {
       const partial = new Int32Array(n)
       for (const atom of group) {
         const part = atomScores(atom, b, n)
         for (let i = 0; i < n; i++)
           partial[i] = part[i] && partial[i]! >= 0 ? partial[i]! + part[i]! : -1
       }
-      for (let i = 0; i < n; i++) result[i] = Math.max(result[i]!, partial[i]!)
+      for (let i = 0; i < n; i++) {
+        result[i] = Math.max(result[i]!, partial[i]!)
+        // The query grammar allows at most eight OR groups. A partial match
+        // in an unsuccessful group is not a reason to mark a search result.
+        if (groups && partial[i]! >= 0) groups[i] = groups[i]! | (1 << index)
+      }
     }
   }
   if (expr.author.length) {
@@ -184,7 +189,7 @@ export function score(expr: Expression, b: Prepared, n: number) {
   }
   return result
 }
-type FieldValue = { value: string; tokens: Token[]; author?: number }
+type FieldValue = { value: string; tokens: Token[]; author?: number | undefined }
 function* occurrences(s: FieldValue, alt: Variant, field: Match['field']): Generator<Match> {
   let chars: string[] | undefined
   for (let pos = 0; pos < s.tokens.length; pos++) {
@@ -210,22 +215,47 @@ function findMatch(s: FieldValue, alt: Variant, field: Match['field']): Match | 
   return occurrences(s, alt, field).next().value
 }
 export type Pattern = { expression: Expression; variants: Variants; exact: boolean; lexicon: Lexicon }
-export function titleHits(card: Pick<Card, 'title'>, pattern: Pattern) {
-  const value = card.title,
-    tokens = spans(value, pattern.lexicon)
-  const output: Match[] = []
-  for (const atom of pattern.expression.groups.flat()) {
-    if (atom.field !== null && atom.field !== 0) continue
-    for (const variant of pattern.variants.get(atom)!) {
-      for (const hit of occurrences({ value, tokens }, variant, 'title')) output.push(hit)
-    }
-  }
-  return output
-}
-export function explain(p: Paper, pattern: Pattern): Evidence[] {
-  if (pattern.exact) return [{ field: 'identifier', term: p.id }]
+// Compute marks from the compact card, including in split view where the
+// abstract may never be loaded. Only mark authors satisfying the name filter.
+export function cardMarks(
+  card: Pick<Card, 'title' | 'authors' | 'topic'>,
+  pattern: Pattern,
+  groups = 1,
+): CardMarks {
   const { expression, variants, lexicon } = pattern
-  if (!expression.groups[0]?.length && !expression.author.length) return []
+  if (!expression.groups[0]?.length && !expression.author.length)
+    return { titleHits: [], authorHits: [], topicHits: [] }
+  const atoms = expression.groups.flatMap((group, i) => (groups & (1 << i) ? group : []))
+  function hits(value: string | null, field: 'title' | 'topic' | 'author', author?: number) {
+    const name = field === 'author' ? expression.author : []
+    const index = searchFields.indexOf(field)
+    const relevant = atoms.filter((a) => a.field === null || a.field === index)
+    if (!value || (!relevant.length && !name.length)) return []
+    const source = { value, tokens: spans(value, lexicon), author }
+    const out: Match[] = []
+    for (const atom of relevant) {
+      for (const alt of variants.get(atom)!) out.push(...occurrences(source, alt, field))
+    }
+    if (name.length && name.every((w) => source.tokens.some((token) => token.s === w))) {
+      for (const word of name)
+        out.push(...occurrences(source, { words: [word], expanded: false }, field))
+    }
+    return out
+  }
+  return {
+    titleHits: hits(card.title, 'title'),
+    topicHits: hits(card.topic, 'topic'),
+    authorHits: card.authors.flatMap((a, i) => hits(a, 'author', i)),
+  }
+}
+export function explain(
+  p: Pick<Paper, 'id' | 'title' | 'abstract' | 'topic' | 'authors'>,
+  pattern: Pattern,
+): Pick<Detail, 'matches' | 'abstractHits'> {
+  const abstractHits: Match[] = []
+  if (pattern.exact) return { matches: [{ field: 'identifier', term: p.id }], abstractHits }
+  const { expression, variants, lexicon } = pattern
+  if (!expression.groups[0]?.length && !expression.author.length) return { matches: [], abstractHits }
   const parse = (value: string) => ({ value, tokens: spans(value, lexicon) })
   const byAuthor = p.authors.map((v, i) => ({ ...parse(v), author: i }))
   const fields: FieldValue[][] = [
@@ -238,15 +268,18 @@ export function explain(p: Paper, pattern: Pattern): Evidence[] {
   const seen = new Set<string>()
   groups: for (const group of expression.groups) {
     const block: Match[] = []
+    const repeated = new Map<Match, Match[]>()
     for (const atom of group) {
       const size = block.length
       for (const alt of variants.get(atom)!) {
         for (const [index, sources] of fields.entries()) {
           if (atom.field !== null && atom.field !== index) continue
           for (const source of sources) {
-            const m = findMatch(source, alt, searchFields[index]!)
+            const all = occurrences(source, alt, searchFields[index]!)
+            const m = all.next().value
             if (m) {
               block.push(m)
+              if (m.field === 'abstract') repeated.set(m, [m, ...all])
               break
             }
           }
@@ -258,6 +291,7 @@ export function explain(p: Paper, pattern: Pattern): Evidence[] {
       const key = JSON.stringify(m)
       if (!seen.has(key)) {
         out.push(m)
+        if (m.field === 'abstract') abstractHits.push(...repeated.get(m)!)
         seen.add(key)
       }
     }
@@ -268,5 +302,5 @@ export function explain(p: Paper, pattern: Pattern): Evidence[] {
       for (const word of expression.author)
         out.push(findMatch(a, { words: [word], expanded: false }, 'author')!)
   }
-  return out
+  return { matches: out, abstractHits }
 }

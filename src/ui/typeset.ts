@@ -22,6 +22,7 @@ export function typeset(el: HTMLElement) {
           throwOnError: true,
           strict: 'error',
         })
+        math.className = 'tex'
         math.title = m[0]
         out.append(value.slice(head, m.index), math)
         head = m.index + m[0].length

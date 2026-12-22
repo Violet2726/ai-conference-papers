@@ -1,12 +1,24 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch, nextTick } from 'vue'
 import type { Match } from '../data/types.ts'
-import { fragments } from './snippet.ts'
-const props = defineProps<{ text: string; hits?: Match[]; math?: boolean }>()
+import { fragments, linkedText, texSelection } from './snippet.ts'
+import { topicLabel } from './preferences.ts'
+const props = defineProps<{
+  text: string
+  hits?: Match[]
+  math?: boolean
+  topic?: boolean
+  links?: boolean
+}>()
 const host = ref<HTMLElement>()
 // KaTeX replaces text nodes. On any change to the marked text, give Vue a clean subtree.
-const renderKey = computed(() => JSON.stringify([props.text, props.math, props.hits]))
-const chunks = computed(() => fragments(props.text, props.hits))
+const renderKey = computed(() => JSON.stringify([props.text, props.math, props.hits, props.links]))
+const chunks = computed(() => {
+  if (props.links && /https:\/\//i.test(props.text)) return linkedText(props.text, props.hits)
+  const parts = fragments(props.text, props.hits)
+  // Resolve catalog offsets before displaying taxonomy separators.
+  return props.topic ? parts.map((p) => ({ ...p, text: topicLabel(p.text) })) : parts
+})
 async function formula() {
   if (!props.math || !/\$[^\n$]+\$|\\\(|\\\[/.test(props.text)) return
   await nextTick()
@@ -19,13 +31,34 @@ async function formula() {
     /* Retain the original TeX if optional fonts or math code are unavailable. */
   }
 }
+function copyMath(event: ClipboardEvent) {
+  const s = window.getSelection()
+  if (
+    !event.clipboardData ||
+    !s ||
+    !host.value?.contains(s.anchorNode) ||
+    !host.value.contains(s.focusNode)
+  )
+    return
+  const text = texSelection(s)
+  if (text) {
+    event.clipboardData.setData('text/plain', text)
+    event.preventDefault()
+  }
+}
 onMounted(formula)
 watch(renderKey, formula, { flush: 'post' })
 </script>
 <template>
-  <span ref="host" :key="renderKey" class="rich" dir="auto">
+  <span ref="host" :key="renderKey" class="rich" dir="auto" @copy="copyMath">
     <template v-for="(chunk, i) in chunks" :key="i">
-      <mark v-if="chunk.mark" :class="{ expanded: chunk.expanded }">{{ chunk.text }}</mark>
+      <a v-if="'href' in chunk" :href="chunk.href" target="_blank" rel="noopener noreferrer">
+        <template v-for="(part, k) in chunk.parts" :key="k">
+          <mark v-if="part.mark" :class="{ expanded: part.expanded }">{{ part.text }}</mark>
+          <template v-else>{{ part.text }}</template>
+        </template>
+      </a>
+      <mark v-else-if="chunk.mark" :class="{ expanded: chunk.expanded }">{{ chunk.text }}</mark>
       <template v-else>{{ chunk.text }}</template>
     </template>
   </span>
