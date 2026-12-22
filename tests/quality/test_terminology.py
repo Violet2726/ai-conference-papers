@@ -179,3 +179,16 @@ def test_glossary_filter_shares_classification_affiliation_vocabulary():
         source,
     )
     assert terms == [{"src": "attention mechanisms", "tgt": "注意力机制"}]
+
+
+def test_protected_units_do_not_create_impossible_rendering_targets():
+    # Literal units are restored after generation. They cannot also be
+    # translated as prose in the same slots.
+    candidates = [
+        {"src": "ms", "tgt": "毫秒"},
+        {"src": "kHz", "tgt": "千赫"},
+        {"src": "milliseconds", "tgt": "毫秒"},
+        {"src": "median delay", "tgt": "中位延迟"},
+    ]
+    source = "The median delay was 55 ms. We use milliseconds and sample at 20 kHz."
+    assert _supported_glossary_terms(candidates, source) == candidates[2:]

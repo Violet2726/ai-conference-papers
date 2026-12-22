@@ -164,10 +164,14 @@ def _supported_glossary_terms(
         # marker -- the duplication the marker contract forbids. The
         # marker already preserves the value exactly; such entries
         # are dropped, not injected.
+        masked, source_values = protect(src)
+        if MARKER_PATTERN.fullmatch(masked) and tgt != src:
+            # The model cannot translate a literal unit hidden behind a
+            # slot. A glossary instruction to expand it causes false alerts.
+            continue
         if any(
             any(character.isdigit() for character in original)
-            for text in (src, tgt)
-            for original in protect(text)[1].values()
+            for original in (*source_values.values(), *protect(tgt)[1].values())
         ):
             continue
         previous = accepted.get(key)
