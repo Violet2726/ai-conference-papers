@@ -8,6 +8,8 @@ import type { CatalogInfo, Query, Page, Detail, Paper, Card, Hit, Review, Report
 import { comparing, initLibrary, items, rememberQuery, visit } from './library/library.ts'
 import { t, issue, notify, wide, language } from './ui/preferences.ts'
 
+export const repositoryUrl = 'https://github.com/Violet2726/ai-conference-papers'
+
 export type View = 'home' | 'search' | 'venues' | 'library' | 'review' | 'compare'
 export type Route = { view: View; q: Query; page: number; paper: string | null; parent?: string }
 const initial = (): Route => ({ view: 'home', q: emptyQuery(), page: 1, paper: null })

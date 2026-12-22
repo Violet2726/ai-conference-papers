@@ -5,6 +5,19 @@
 .translation-sheet .form-flow {
   font-size: var(--label);
 }
+.translation-sheet .setup-guide {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 2rem;
+  font-weight: 540;
+  vertical-align: middle;
+  white-space: nowrap;
+}
+.setup-guide .lucide {
+  width: 1em;
+  height: 1em;
+}
 .translation-sheet .tabs {
   margin: 14px 0 15px;
 }

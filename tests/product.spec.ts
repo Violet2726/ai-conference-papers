@@ -975,3 +975,44 @@ test('a review from an agent keeps source matches, submitted filters and the sel
   await page.goBack()
   await expect(rows).toHaveCount(2)
 })
+
+test('repository and translation setup links work in both languages at phone and desktop widths', async ({
+  page,
+}) => {
+  const root = 'https://github.com/Violet2726/ai-conference-papers'
+  await page.goto('/')
+  for (const size of [1440, 390, 320]) {
+    await page.setViewportSize({ width: size, height: 800 })
+    const repo = page.getByRole('banner').getByRole('link', { name: 'GitHub 仓库' })
+    await expect(repo).toBeVisible()
+    await expect(repo).toHaveAttribute('href', root)
+    await expect(repo).toHaveAttribute('target', '_blank')
+    await expect(repo).toHaveAttribute('rel', /noreferrer/)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  }
+  await lookup(page)
+  await expect(page.getByRole('banner').getByRole('link', { name: 'GitHub 仓库' })).toBeVisible()
+  for (const en of [false, true]) {
+    const menu = btn(page, en ? 'More' : '更多')
+    await menu.click()
+    await btn(modal(page), en ? 'Translation and jobs' : '翻译与任务').click()
+    const guide = modal(page).getByRole('link', { name: en ? 'Setup guide' : '查看配置教程' })
+    await expect(guide).toBeVisible()
+    const expected = en ? 'README.en.md#connect-a-translation-service' : 'README.md#连接翻译服务'
+    expect(decodeURI(await guide.evaluate((a) => (a as HTMLAnchorElement).href))).toBe(
+      root + '/blob/frontend/' + expected,
+    )
+    await expect(guide).toHaveAttribute('target', '_blank')
+    await expect(guide).toHaveAttribute('rel', /noreferrer/)
+    expect(await guide.evaluate((a) => a.getBoundingClientRect().right <= innerWidth)).toBe(true)
+    await page.keyboard.press('Escape')
+    if (!en) {
+      await menu.click()
+      await btn(modal(page), 'English').click()
+      await page.keyboard.press('Escape')
+      await expect(
+        page.getByRole('banner').getByRole('link', { name: 'GitHub repository' }),
+      ).toBeVisible()
+    }
+  }
+})

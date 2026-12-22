@@ -23,6 +23,7 @@ import {
 } from '@lucide/vue'
 import {
   sheet,
+  repositoryUrl,
   info,
   problem,
   busy,
@@ -286,12 +287,7 @@ function toggleExpansion() {
       </details>
       <div class="row">
         <button class="button" @click="go('venues')">{{ t('查看会议覆盖', 'View coverage') }}</button>
-        <a
-          class="text"
-          href="https://github.com/Violet2726/ai-conference-papers"
-          target="_blank"
-          rel="noreferrer"
-        >
+        <a class="text" :href="repositoryUrl" target="_blank" rel="noreferrer">
           GitHub
           <ArrowUpRight />
         </a>

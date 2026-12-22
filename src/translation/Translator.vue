@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, shallowRef } from 'vue'
-import { ChevronRight, RefreshCw, Unplug, ArrowLeft, Check, Languages } from '@lucide/vue'
-import { selected, sheet, info } from '../workspace.ts'
+import { ChevronRight, RefreshCw, Unplug, ArrowLeft, ArrowUpRight, Check, Languages } from '@lucide/vue'
+import { selected, sheet, info, repositoryUrl } from '../workspace.ts'
 import { t, language } from '../ui/preferences.ts'
 import Modal from '../ui/Modal.vue'
 import {
@@ -149,11 +149,31 @@ function changeAddress() {
       <form v-if="!connection" class="form-flow" @submit.prevent="login">
         <p>
           {{
-            t(
-              '翻译需要独立服务。使用本机服务时，请先启动它，再从启动窗口复制服务地址。',
-              'Translation uses a separate service. For a local service, start it and copy its address from the launcher.',
-            )
+            target
+              ? t(
+                  '确认下方地址后，使用该服务的客户端令牌连接。',
+                  'Confirm the address and use the token issued by this service.',
+                )
+              : t(
+                  '请先启动独立翻译服务，再填入服务地址。',
+                  'Start your translation service, then enter its address.',
+                )
           }}
+          <a
+            class="setup-guide"
+            :href="
+              repositoryUrl +
+              t(
+                '/blob/frontend/README.md#连接翻译服务',
+                '/blob/frontend/README.en.md#connect-a-translation-service',
+              )
+            "
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            {{ t('查看配置教程', 'Setup guide') }}
+            <ArrowUpRight aria-hidden="true" />
+          </a>
         </p>
         <template v-if="!target">
           <label class="stack">

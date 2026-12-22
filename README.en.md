@@ -1,6 +1,6 @@
 # AI Conference Papers
 
-[Search papers](https://ai-conference-papers-web.vercel.app/) · [Offline reader](https://github.com/Violet2726/ai-conference-papers/releases/tag/frontend-1.0.0) · [Agent SDK](https://github.com/Violet2726/ai-conference-papers/tree/sdk) · [Optional translation service](https://github.com/Violet2726/ai-conference-papers/tree/services)
+[Search papers](https://ai-conference-papers-web.vercel.app/) · [Offline reader](https://github.com/Violet2726/ai-conference-papers/releases/tag/frontend-1.0.1) · [Agent SDK](https://github.com/Violet2726/ai-conference-papers/tree/sdk) · [Optional translation service](https://github.com/Violet2726/ai-conference-papers/tree/services)
 
 [简体中文](README.md) · [Interface and interaction](docs/design-system.md) · [Third-party notices](docs/third-party-notices.md)
 
@@ -31,6 +31,38 @@ Notes, reading positions, saved papers, searches and cached translations belong 
 The complete site can be served from a local machine without internet access. In a production build, Settings also offers a verified offline installation for use when the server is unavailable. Keep the tab open during installation. Use Check site version to compare the installed app and catalog with the serving site without replacing them. To switch versions, keep the server available, remove the pinned installation and reload. Removing the offline copy preserves personal data. Browsers may reclaim storage.
 
 Translation is optional. Check the service, operator, provider, model, price, retention and content before submitting. The browser keeps the service token in tab memory. Inspecting an uploaded PDF and starting a model job require separate confirmation. Reconcile missing replies by checking the receipt before submitting again. Providers may charge fees. Always verify claims and figures against the original.
+
+## Connect a translation service
+
+**Already have a service address and client token?** Open **More → Translation and jobs** in the upper right. Enter the service origin, such as `http://127.0.0.1:8000`, without a `/v1` path. Select **Check service**. Verify the address and capabilities, enter the client token issued by that service, and select **Connect**. Confirm the site and the local service before allowing local network access.
+
+**Setting up a personal service for the first time?** On Linux or WSL use [uv](https://docs.astral.sh/uv/getting-started/installation/) with Python 3.12. Only one Python version is needed.
+
+~~~sh
+git clone --branch services --single-branch https://github.com/Violet2726/ai-conference-papers.git papers-service
+cd papers-service
+uv sync --locked --no-dev --python 3.12
+test -f .env || cp .env.example .env
+~~~
+
+Edit `.env` before starting the service.
+
+- **Reader access.** The default origin is the portable reader at `http://127.0.0.1:8765`. To allow the [hosted reader](https://ai-conference-papers-web.vercel.app/) as well, use the setting below after verifying that you trust that site. Keep only the origins you use. Omit trailing slashes.
+- **Model.** Configure `PROVIDERS` for a [local model](https://github.com/Violet2726/ai-conference-papers/blob/services/README.en.md#register-a-local-model) or [hosted model](https://github.com/Violet2726/ai-conference-papers/blob/services/docs/operations.md#optional-hosted-provider) with the actual address and model name. An empty list disables translation. Use the service token to connect. A model key, if required, is entered separately when submitting a task.
+
+~~~dotenv
+CORS_ORIGINS=http://127.0.0.1:8765,https://ai-conference-papers-web.vercel.app
+~~~
+
+Run the commands below once. Store the client token privately when it appears. Keep the terminal open and return to the connection steps above. For later starts, use only the last command. Restart after configuration changes.
+
+~~~sh
+.venv/bin/scisvc doctor
+.venv/bin/scisvc create-client --label reader
+.venv/bin/scisvc serve
+~~~
+
+If the check fails, open the [readiness endpoint](http://127.0.0.1:8000/readyz) on the service host. If it is ready, check the browser's local network permission, allowed origins and configured providers. PDF translation requires [additional setup](https://github.com/Violet2726/ai-conference-papers/blob/services/README.en.md#add-documents). Third-party providers may charge for requests. Check the document, provider and budget before submitting.
 
 ## Build and verify
 

@@ -1,6 +1,6 @@
 # AI Conference Papers
 
-[在线检索](https://ai-conference-papers-web.vercel.app/) · [离线版](https://github.com/Violet2726/ai-conference-papers/releases/tag/frontend-1.0.0) · [Agent SDK](https://github.com/Violet2726/ai-conference-papers/tree/sdk) · [可选翻译服务](https://github.com/Violet2726/ai-conference-papers/tree/services)
+[在线检索](https://ai-conference-papers-web.vercel.app/) · [离线版](https://github.com/Violet2726/ai-conference-papers/releases/tag/frontend-1.0.1) · [Agent SDK](https://github.com/Violet2726/ai-conference-papers/tree/sdk) · [可选翻译服务](https://github.com/Violet2726/ai-conference-papers/tree/services)
 
 [English](README.en.md) · [界面与交互](docs/design-system.md) · [第三方声明](docs/third-party-notices.md)
 
@@ -36,6 +36,38 @@ python -B AI-Conference-Papers-frontend.zip --open
 浏览器可以使用整份本地站点，不需要外部网络。要在关闭站点进程或断网后继续用原地址，可在正式构建的设置中下载并校验离线目录。安装期间保持页面打开。完成后离线版固定到这次构建。点“核对站点版本”比较本机副本与站点当前的界面和数据。核对不会更换已装版本。若要切换，保持站点可用，移除离线目录后刷新，再按需下载。离线目录和个人资料分开管理。浏览器仍有可能回收空间。
 
 可选翻译由使用者选择的独立服务提供。检查服务能力后再连接，服务令牌只留在当前标签页内存。PDF 上传校验和提交模型分开确认。提交前核对原文、服务、模型、范围、费用与保留期。提交结果不明时先查回执。翻译未经人工核对，重要结论请回看原文。模型提供方可能收费。浏览器不自动请求翻译。
+
+## 连接翻译服务
+
+**已有服务地址和客户端令牌**　打开网页右上角的「更多 → 翻译与任务」。填入服务地址，例如 `http://127.0.0.1:8000`，点击「检查服务」。确认服务地址和能力后，填入服务签发的客户端令牌，点击「连接服务」。如果系统提示访问本地网络，先核对网站来源和本机服务。服务地址只能填写根地址，无需追加 `/v1`。
+
+**第一次在本机配置**　以下命令在 Linux 或 WSL 中运行。使用 [uv](https://docs.astral.sh/uv/getting-started/installation/) 安装 Python 3.12 和锁定的依赖。只需一个 Python 版本。
+
+~~~sh
+git clone --branch services --single-branch https://github.com/Violet2726/ai-conference-papers.git papers-service
+cd papers-service
+uv sync --locked --no-dev --python 3.12
+test -f .env || cp .env.example .env
+~~~
+
+打开 `.env`，完成两项设置。
+
+- **允许网页访问**　便携版默认允许 `http://127.0.0.1:8765`。使用[在线站点](https://ai-conference-papers-web.vercel.app/)时，确认信任该网站后，将 `CORS_ORIGINS` 改为下方值。只保留需要的来源，末尾不加斜杠。
+- **提供翻译模型**　按[本机模型示例](https://github.com/Violet2726/ai-conference-papers/blob/services/README.md#接入自己的本机模型)或[托管模型示例](https://github.com/Violet2726/ai-conference-papers/blob/services/docs/operations.md#optional-hosted-provider)填写 `PROVIDERS`，替换为实际模型名和地址。保留空列表时翻译不可用。模型密钥仅在提交任务时按需填写，不能代替客户端令牌。
+
+~~~dotenv
+CORS_ORIGINS=http://127.0.0.1:8765,https://ai-conference-papers-web.vercel.app
+~~~
+
+首次运行以下命令，私下保存只显示一次的客户端令牌。保持服务窗口开启，回到上方的连接步骤。下次只需执行最后一行。修改配置后重启服务。
+
+~~~sh
+.venv/bin/scisvc doctor
+.venv/bin/scisvc create-client --label reader
+.venv/bin/scisvc serve
+~~~
+
+检查失败时先在服务所在电脑打开 [就绪检查](http://127.0.0.1:8000/readyz)。服务已就绪但网页无法连接时，核对访问来源、浏览器的本地网络权限和模型设置。翻译 PDF 还需[配置隔离与资源](https://github.com/Violet2726/ai-conference-papers/blob/services/README.md#选装-pdf)。第三方模型可能收费，提交前核对论文内容、提供方与预算。
 
 ## 从源码构建
 
