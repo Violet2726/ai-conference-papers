@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from scisvc.translation.continuations import _is_continuation_slice
+from scisvc.translation.line_edges import margin_counters
 
 _WIDEN_POINTS = 24.0
 
@@ -203,6 +204,9 @@ def dedupe_plain_text_boxes(entries, words):
             and word[4].strip()
             and centre_inside(word, bounds)
         ]
+        ignored = margin_counters(region_words, [entries[c][0] for c in children])
+        if ignored:
+            region_words = [w for i, w in enumerate(region_words) if i not in ignored]
         if region_words:
             covered = sum(
                 any(centre_inside(word, entries[child][0]) for child in children)

@@ -61,3 +61,53 @@ def expand_prose(bounds, lines, obstacles):
             else:
                 right = max(right, end + 0.5)
     return left, right
+
+
+def margin_counters(words, children):
+    """Identify line numbers when comparing a container with the paragraphs inside it.
+
+    A run of consecutive standalone integers outside *every* child is common in
+    review manuscripts. Counting them as orphan prose makes the broad, low
+    confidence detection win and merges an entire page into one paragraph.
+    They remain on the page when the individual paragraph detections win.
+    """
+    if not children:
+        return set()
+    left = min(box[0] for box in children)
+    right = max(box[2] for box in children)
+    candidates = []
+    for i, w in enumerate(words):
+        token = w[4].strip()
+        if not token.isascii() or not token.isdigit() or len(token) > 4:
+            continue
+        if w[2] + 8 <= left:
+            edge = w[2]
+        elif w[0] >= right + 8:
+            edge = w[0]
+        else:
+            continue
+        candidates.append((w[1], edge, int(token), i))
+    ignored = set()
+    run = []
+    for row in sorted(candidates):
+        top, edge, num, _ = row
+        if run and (num != run[-1][2] + 1 or abs(edge - run[0][1]) > 2.5 or top <= run[-1][0]):
+            if len(run) >= 5:
+                ignored.update(item[3] for item in run)
+            run.clear()
+        run.append(row)
+    if len(run) >= 5:
+        ignored.update(item[3] for item in run)
+    return ignored
+
+
+def same_line_detection(a, b):
+    """Competing predictions of almost the same text cannot veto each other's correction."""
+    width = min(a[2], b[2]) - max(a[0], b[0])
+    height = min(a[3], b[3]) - max(a[1], b[1])
+    return (
+        width > 0
+        and height > 0
+        and width >= 0.72 * max(a[2] - a[0], b[2] - b[0])
+        and height >= 0.8 * max(a[3] - a[1], b[3] - b[1])
+    )

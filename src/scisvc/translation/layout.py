@@ -9,7 +9,7 @@ from scisvc.classification.figures import (
 from scisvc.classification.provenance import bibliography_row_key
 from scisvc.translation.formula_boxes import separate_formulas
 from scisvc.translation.geometry import dedupe_plain_text_boxes, merge_caption_boxes, snap_edges
-from scisvc.translation.line_edges import expand_prose, prose_lines
+from scisvc.translation.line_edges import expand_prose, prose_lines, same_line_detection
 from scisvc.translation.line_groups import split_structured_rows
 
 
@@ -99,7 +99,14 @@ def align_text_boxes(result, source_words, text_label_ids, page_width) -> None:
             ]
             bounds = detector_bounds[index]
             if result.names[int(box.cls)] == "plain text":
-                obstacles = [b for i, b in enumerate(detector_bounds) if i != index]
+                obstacles = [
+                    b
+                    for i, b in enumerate(detector_bounds)
+                    if i != index
+                    and not (
+                        int(result.boxes[i].cls) == int(box.cls) and same_line_detection(bounds, b)
+                    )
+                ]
                 left, right = expand_prose(bounds, lines, obstacles)
                 bounds = (left, bounds[1], right, bounds[3])
             left, right = snap_edges(bounds, source_words, neighbours, page_width)

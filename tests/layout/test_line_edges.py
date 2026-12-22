@@ -51,3 +51,25 @@ def test_overlapping_detection_discarded_even_if_page_only_contains_two_regions(
     result = SimpleNamespace(boxes=boxes, names={1: "plain text"})
     align_text_boxes(result, _words(), {1}, 612)
     assert result.boxes == [boxes[0]]
+
+
+def test_nested_single_line_does_not_bisect_first_word():
+    boxes = [
+        SimpleNamespace(cls=1, conf=0.69, xyxy=[65, 91, 424, 103]),
+        SimpleNamespace(cls=1, conf=0.72, xyxy=[111, 91, 424, 103]),
+    ]
+    result = SimpleNamespace(boxes=boxes, names={1: "plain text"})
+    align_text_boxes(result, _words(), {1}, 612)
+    assert len(result.boxes) == 1
+    assert result.boxes[0].xyxy[0] <= 65
+
+
+def test_margin_numbers_keep_distinct_prose_detections():
+    from scisvc.translation.geometry import dedupe_plain_text_boxes
+
+    entries = [((45, 80, 430, 240), 0.35), ((65, 90, 425, 105), 0.9), ((65, 165, 424, 185), 0.8)]
+    words = _words() + [(x, y + 80, r, b + 80, t, 1, i, j) for x, y, r, b, t, _, i, j in _words()]
+    counters = [(45, 90 + 20 * i, 54, 99 + 20 * i, str(i + 71), i + 3, 0, 0) for i in range(7)]
+    assert dedupe_plain_text_boxes(entries, words + counters) == [1, 2]
+    broken = [(*w[:4], str(2 * i + 71), *w[5:]) for i, w in enumerate(counters)]
+    assert dedupe_plain_text_boxes(entries, words + broken) == [0]
