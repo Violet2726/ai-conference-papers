@@ -289,3 +289,24 @@ def test_numerator_above_a_numbered_step_stays_with_its_own_label():
     assert len(bands) == 3
     assert 182.6 < bands[0][3] < 185.5
     assert bands[1][1] < 187.8 and bands[1][3] > 200.1
+
+
+def test_stacked_assignments_freeze_only_the_math_and_leave_the_comment_for_translation():
+    from scisvc.translation.structure import formula_region
+
+    bounds = (50, 105, 340, 130)
+    words = [
+        (55, 110, 66, 120, "9:"),
+        (76, 110, 98, 120, "x[j]"),
+        (104, 110, 114, 120, "←"),
+        (120, 105, 148, 114, "len(X)"),
+        (118, 115, 150, 125, "len(Cj)"),
+    ]
+    bar = [(117, 151, 114.5)]
+    assert formula_region(bounds, words, bar) == bounds[2]
+    annotated = [*words, (165, 110, 250, 120, "▷ length of each segment")]
+    assert 151 < formula_region(bounds, annotated, bar) < 165
+    assert formula_region(bounds, words[:-1], bar) is None
+    assert formula_region(bounds, words, [(117, 151, 145)]) is None
+    assert formula_region(bounds, words[1:], bar) is None
+    assert formula_region(bounds, [*words, (160, 110, 265, 120, "if x equals zero")], bar) is None

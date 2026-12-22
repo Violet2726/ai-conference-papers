@@ -10,6 +10,43 @@ from scisvc.classification.annotations import _is_pseudocode_instruction_line
 from scisvc.translation.line_groups import _ENUMERATED_ROW, structured_row_bands
 
 
+def _fraction_rules(page):
+    # A fraction bar belongs to the vector layer, separate from its glyphs.
+    for drawing in page.get_cdrawings():
+        x0, y0, x1, y1 = drawing["rect"]
+        if y1 - y0 <= 1 and x1 - x0 >= 4:
+            yield x0, x1, (y0 + y1) / 2
+
+
+def formula_region(bounds, words, rules):
+    """Keep a stacked assignment in place. Leave its inline comment editable."""
+    left, top, right, bottom = bounds
+    bars = [(a, b, y) for a, b, y in rules if left <= a < b <= right and top < y < bottom]
+    if not bars:
+        return None
+    row = [
+        (x0, (x0 + x1) / 2, (y0 + y1) / 2, text)
+        for x0, y0, x1, y1, text, *_ in words
+        if left <= (x0 + x1) / 2 <= right and top <= (y0 + y1) / 2 <= bottom
+    ]
+    if not any(_ENUMERATED_ROW.fullmatch(w[3]) for w in row):
+        return None
+    end = min((x0 - 0.2 for x0, _, _, t in row if t.startswith("▷")), default=right)
+    expression = " ".join(t for _, x, _, t in row if x < end)
+    if "←" not in expression or re.search(r"\b(?:if|then|for|while|return)\b", expression, re.I):
+        return None
+    if any(
+        token.lower() not in {"arg", "len", "log", "exp", "max", "min", "sum", "argmax", "argmin"}
+        for token in re.findall(r"[A-Za-z]{3,}", expression)
+    ):
+        return None
+    for a, b, y in bars:
+        centres = [cy for _, x, cy, _ in row if a <= x <= b]
+        if b <= end and centres and min(centres) < y - 0.5 and max(centres) > y + 0.5:
+            return end
+    return None
+
+
 def split_structured_rows(result, source_page, source_blocks, words) -> None:
     # Line-structured rows (enumerated steps, algorithm
     # bodies, italic statement blocks) merged into one
@@ -103,6 +140,10 @@ def split_structured_rows(result, source_page, source_blocks, words) -> None:
                 if line["spans"]
             ]
             split_boxes = []
+            # Keep the complete assignment in the graphic layer with its rule.
+            # Formula detection alone can absorb glyphs from neighbouring lines.
+            graphic = next((k for k, v in result.names.items() if v == "figure"), None)
+            rules = None
             for box in result.boxes:
                 bands = None
                 if result.names.get(int(box.cls), "") == "plain text":
@@ -110,7 +151,22 @@ def split_structured_rows(result, source_page, source_blocks, words) -> None:
                 if not bands:
                     split_boxes.append(box)
                     continue
+                if rules is None:
+                    rules = (
+                        list(_fraction_rules(source_page))
+                        if graphic is not None and marker_lines >= 3
+                        else []
+                    )
                 for band in bands:
+                    end = formula_region(band, words, rules)
+                    if end is not None:
+                        fixed = copy(box)
+                        fixed.cls = graphic
+                        fixed.xyxy = [band[0], band[1], end, band[3]]
+                        split_boxes.append(fixed)
+                        if end == band[2]:
+                            continue
+                        band = end, band[1], band[2], band[3]
                     replacement = copy(box)
                     replacement.xyxy = list(band)
                     split_boxes.append(replacement)
