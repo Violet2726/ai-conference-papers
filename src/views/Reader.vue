@@ -318,215 +318,219 @@ onBeforeUnmount(() => document.removeEventListener('selectionchange', getSelecti
       </div>
       <div v-else-if="!p" class="blank" role="status">{{ t('打开论文中…', 'Opening paper…') }}</div>
       <article v-else :key="p.id" class="reader-page">
-        <button v-if="preview" class="link" @click="openPaper(p.id)">
-          {{ t('预览中 · 打开论文', 'Preview · Open paper') }}
-          <ChevronRight />
-        </button>
-        <div class="metadata">
-          <span class="venue">
-            <mark v-if="localFilter?.test(p.venue + ' ' + p.year)">{{ p.venue }} {{ p.year }}</mark>
-            <template v-else>{{ p.venue }} {{ p.year }}</template>
-          </span>
-          <span v-if="p.track && p.track !== 'Main'">{{ p.track }}</span>
-          <span v-if="p.presentation && p.presentation !== p.track">{{ p.presentation }}</span>
-        </div>
-        <h1 id="reader-title" ref="heading" lang="en" tabindex="-1">
-          <PaperText :text="p.title" :hits="marks?.titleHits || []" math />
-        </h1>
-        <p class="for-print" lang="en">{{ p.authors.join(', ') }}</p>
-        <p class="author-list">
-          <AuthorNames :names="p.authors" :hits="marks?.authorHits || []" :limit="12" />
-        </p>
-        <p v-if="p.topic && marks?.topicHits.length" class="matched-topic">
-          {{ t('研究方向', 'Topic') }} ·
-          <PaperText :text="p.topic" :hits="marks.topicHits" topic />
-        </p>
-        <div v-if="['withdrawn', 'retracted'].includes(p.status) || p.evidence.notice" class="notice">
-          {{ statusLabel(p.status) }}
-          <template v-if="p.evidence.notice">· {{ p.evidence.notice }}</template>
-        </div>
-        <div class="paper-actions">
-          <a
-            v-if="p.pdf_url"
-            class="button primary"
-            :href="p.pdf_url"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <FileText />
-            PDF
-            <ArrowUpRight />
-          </a>
-          <a
-            class="button"
-            :class="{ primary: !p.pdf_url }"
-            :href="p.url"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            {{ t('论文主页', 'Paper page') }}
-            <ArrowUpRight />
-          </a>
-          <button class="text" @click="usePaper('cite')">
-            <Quote />
-            {{ t('引用', 'Cite') }}
+        <div class="reader-paper">
+          <button v-if="preview" class="link" @click="openPaper(p.id)">
+            {{ t('预览中 · 打开论文', 'Preview · Open paper') }}
+            <ChevronRight />
           </button>
-          <button
-            class="text"
-            :class="{ on: compare }"
-            :aria-pressed="!!compare"
-            @click="toggleCompare(p.id)"
-          >
-            <Check v-if="compare" />
-            <Columns2 v-else />
-            {{ compare ? t('已选', 'Selected') : t('比较', 'Compare') }}
-          </button>
-          <button
-            v-if="translation"
-            class="text"
-            :class="{ on: show }"
-            :aria-pressed="show"
-            @click="show = !show"
-          >
-            <Languages />
-            {{ show ? t('收起译文', 'Hide translation') : t('查看译文', 'Show translation') }}
-          </button>
-          <button v-else class="text" @click="usePaper('translate')">
-            <Languages />
-            {{ t('翻译', 'Translate') }}
-          </button>
-        </div>
-        <section v-if="translation && show" class="translation-block">
-          <div class="section-heading">
-            <h2>{{ t('机器译文', 'Machine translation') }}</h2>
-            <button class="text" @click="usePaper('translate')">
-              {{ t('翻译与任务', 'Translation and jobs') }}
+          <div class="metadata">
+            <span class="venue">
+              <mark v-if="localFilter?.test(p.venue + ' ' + p.year)">{{ p.venue }} {{ p.year }}</mark>
+              <template v-else>{{ p.venue }} {{ p.year }}</template>
+            </span>
+            <span v-if="p.track && p.track !== 'Main'">{{ p.track }}</span>
+            <span v-if="p.presentation && p.presentation !== p.track">{{ p.presentation }}</span>
+          </div>
+          <h1 id="reader-title" ref="heading" lang="en" tabindex="-1">
+            <PaperText :text="p.title" :hits="marks?.titleHits || []" math />
+          </h1>
+          <p class="for-print" lang="en">{{ p.authors.join(', ') }}</p>
+          <p class="author-list">
+            <AuthorNames :names="p.authors" :hits="marks?.authorHits || []" :limit="12" />
+          </p>
+          <p v-if="p.topic && marks?.topicHits.length" class="matched-topic">
+            {{ t('研究方向', 'Topic') }} ·
+            <PaperText :text="p.topic" :hits="marks.topicHits" topic />
+          </p>
+          <div v-if="['withdrawn', 'retracted'].includes(p.status) || p.evidence.notice" class="notice">
+            {{ statusLabel(p.status) }}
+            <template v-if="p.evidence.notice">· {{ p.evidence.notice }}</template>
+          </div>
+          <div class="paper-actions">
+            <a
+              v-if="p.pdf_url"
+              class="button primary"
+              :href="p.pdf_url"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              <FileText />
+              PDF
+              <ArrowUpRight />
+            </a>
+            <a
+              class="button"
+              :class="{ primary: !p.pdf_url }"
+              :href="p.url"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              {{ t('论文主页', 'Paper page') }}
+              <ArrowUpRight />
+            </a>
+            <button class="text" @click="usePaper('cite')">
+              <Quote />
+              {{ t('引用', 'Cite') }}
+            </button>
+            <button
+              class="text"
+              :class="{ on: compare }"
+              :aria-pressed="!!compare"
+              @click="toggleCompare(p.id)"
+            >
+              <Check v-if="compare" />
+              <Columns2 v-else />
+              {{ compare ? t('已选', 'Selected') : t('比较', 'Compare') }}
+            </button>
+            <button
+              v-if="translation"
+              class="text"
+              :class="{ on: show }"
+              :aria-pressed="show"
+              @click="show = !show"
+            >
+              <Languages />
+              {{ show ? t('收起译文', 'Hide translation') : t('查看译文', 'Show translation') }}
+            </button>
+            <button v-else class="text" @click="usePaper('translate')">
+              <Languages />
+              {{ t('翻译', 'Translate') }}
             </button>
           </div>
-          <p v-if="translation.retainedOnly" class="notice">
-            {{ t('本次只保留了原文。', 'Only original content was retained.') }}
-          </p>
-          <p v-for="(item, i) in translation.signals" :key="i" class="hint">{{ reasonText(item) }}</p>
-          <h3 lang="zh-CN">{{ translation.title }}</h3>
-          <p v-if="translation.abstract" lang="zh-CN" class="abstract">{{ translation.abstract }}</p>
-          <p class="hint">
-            {{ translation.model }} ·
-            {{
-              t(
-                '仅供参考，未经人工语义核对。请对照原文。',
-                'For reference only. Not reviewed by a human.',
-              )
-            }}
-          </p>
-        </section>
-        <section class="abstract-block">
-          <div v-if="p.abstract" class="abstract-head" :class="{ searchable: matchCount }">
-            <h2>
-              {{ show && translation ? t('原文摘要', 'Original abstract') : t('摘要', 'Abstract') }}
-            </h2>
-            <div
-              v-if="matchCount"
-              class="locate"
-              role="group"
-              :aria-label="t('定位摘要命中', 'Find matches in abstract')"
-            >
-              <span role="status" aria-atomic="true">
-                {{
-                  matchPos < 0
-                    ? t(matchCount + ' 处', matchCount === 1 ? '1 match' : matchCount + ' matches')
-                    : matchPos + 1 + ' / ' + matchCount
-                }}
-              </span>
-              <button
-                v-if="matchCount > 1"
-                class="icon"
-                :aria-label="t('上一处命中', 'Previous match')"
-                :title="t('上一处命中', 'Previous match')"
-                @click="moveMatch(-1)"
-              >
-                <ChevronUp />
-              </button>
-              <button
-                class="icon"
-                :aria-label="t('下一处命中', 'Next match')"
-                :title="t('下一处命中', 'Next match')"
-                @click="moveMatch(1)"
-              >
-                <ChevronDown />
+          <section v-if="translation && show" class="translation-block">
+            <div class="section-heading">
+              <h2>{{ t('机器译文', 'Machine translation') }}</h2>
+              <button class="text" @click="usePaper('translate')">
+                {{ t('翻译与任务', 'Translation and jobs') }}
               </button>
             </div>
-            <div class="font-pair">
-              <button
-                :disabled="readerSize <= 15"
-                :aria-label="t('A− 缩小正文', 'A− Smaller text')"
-                @click="readerSize--"
+            <p v-if="translation.retainedOnly" class="notice">
+              {{ t('本次只保留了原文。', 'Only original content was retained.') }}
+            </p>
+            <p v-for="(item, i) in translation.signals" :key="i" class="hint">{{ reasonText(item) }}</p>
+            <h3 lang="zh-CN">{{ translation.title }}</h3>
+            <p v-if="translation.abstract" lang="zh-CN" class="abstract">{{ translation.abstract }}</p>
+            <p class="hint">
+              {{ translation.model }} ·
+              {{
+                t(
+                  '仅供参考，未经人工语义核对。请对照原文。',
+                  'For reference only. Not reviewed by a human.',
+                )
+              }}
+            </p>
+          </section>
+          <section class="abstract-block">
+            <div v-if="p.abstract" class="abstract-head" :class="{ searchable: matchCount }">
+              <h2>
+                {{ show && translation ? t('原文摘要', 'Original abstract') : t('摘要', 'Abstract') }}
+              </h2>
+              <div
+                v-if="matchCount"
+                class="locate"
+                role="group"
+                :aria-label="t('定位摘要命中', 'Find matches in abstract')"
               >
-                A−
-              </button>
-              <button
-                :disabled="readerSize >= 24"
-                :aria-label="t('A+ 放大正文', 'A+ Larger text')"
-                @click="readerSize++"
-              >
-                A+
-              </button>
+                <span role="status" aria-atomic="true">
+                  {{
+                    matchPos < 0
+                      ? t(matchCount + ' 处', matchCount === 1 ? '1 match' : matchCount + ' matches')
+                      : matchPos + 1 + ' / ' + matchCount
+                  }}
+                </span>
+                <button
+                  v-if="matchCount > 1"
+                  class="icon"
+                  :aria-label="t('上一处命中', 'Previous match')"
+                  :title="t('上一处命中', 'Previous match')"
+                  @click="moveMatch(-1)"
+                >
+                  <ChevronUp />
+                </button>
+                <button
+                  class="icon"
+                  :aria-label="t('下一处命中', 'Next match')"
+                  :title="t('下一处命中', 'Next match')"
+                  @click="moveMatch(1)"
+                >
+                  <ChevronDown />
+                </button>
+              </div>
+              <div class="font-pair">
+                <button
+                  :disabled="readerSize <= 15"
+                  :aria-label="t('A− 缩小正文', 'A− Smaller text')"
+                  @click="readerSize--"
+                >
+                  A−
+                </button>
+                <button
+                  :disabled="readerSize >= 24"
+                  :aria-label="t('A+ 放大正文', 'A+ Larger text')"
+                  @click="readerSize++"
+                >
+                  A+
+                </button>
+              </div>
             </div>
-          </div>
-          <p v-if="p.abstract" ref="abstract" class="abstract" lang="en">
-            <PaperText :text="p.abstract" :hits="matched" math links />
-          </p>
-          <p v-else class="missing">{{ scopeText }}</p>
-          <p v-if="p.abstract && p.evidence.abstract.license" class="attribution">
-            <a :href="p.url" target="_blank" rel="noopener noreferrer">{{ p.venue }} {{ p.year }}</a>
-            <template v-if="p.evidence.abstract.license.includes('creativecommons.org/licenses/by/4.0')">
-              ·
-              <a
-                href="https://creativecommons.org/licenses/by/4.0/"
-                target="_blank"
-                rel="noopener noreferrer"
+            <p v-if="p.abstract" ref="abstract" class="abstract" lang="en">
+              <PaperText :text="p.abstract" :hits="matched" math links />
+            </p>
+            <p v-else class="missing">{{ scopeText }}</p>
+            <p v-if="p.abstract && p.evidence.abstract.license" class="attribution">
+              <a :href="p.url" target="_blank" rel="noopener noreferrer">{{ p.venue }} {{ p.year }}</a>
+              <template
+                v-if="p.evidence.abstract.license.includes('creativecommons.org/licenses/by/4.0')"
               >
-                CC BY 4.0
-              </a>
-            </template>
-            <template v-else>· {{ p.evidence.abstract.license }}</template>
-            <span>· {{ t('原文排版已规范化', 'Text layout normalized') }}</span>
-          </p>
-        </section>
-        <footer class="for-print print-source">
-          <p v-if="p.doi">DOI {{ p.doi }}</p>
-          <p>{{ p.url }}</p>
-          <p>{{ p.id }} · AI Conference Papers · {{ info!.release }}</p>
-        </footer>
-        <details class="source-list" :open="sourceOpen">
-          <summary>
-            {{ t('论文信息', 'Paper details') }}
-            <ChevronDown />
-          </summary>
-          <dl>
-            <template v-for="[key, value] in rows" :key="key">
-              <dt>{{ key }}</dt>
-              <dd>
+                ·
                 <a
-                  v-if="value === p.doi"
-                  :href="'https://doi.org/' + value"
+                  href="https://creativecommons.org/licenses/by/4.0/"
                   target="_blank"
                   rel="noopener noreferrer"
                 >
-                  {{ value }}
+                  CC BY 4.0
                 </a>
-                <template v-else>{{ value }}</template>
-                <button
-                  v-if="value === p.id || value === p.doi || value === p.openreview_id"
-                  class="icon mini"
-                  :aria-label="t('复制 ', 'Copy ') + key"
-                  @click="copyID(value)"
-                >
-                  <Copy />
-                </button>
-              </dd>
-            </template>
-          </dl>
-        </details>
+              </template>
+              <template v-else>· {{ p.evidence.abstract.license }}</template>
+              <span>· {{ t('原文排版已规范化', 'Text layout normalized') }}</span>
+            </p>
+          </section>
+          <footer class="for-print print-source">
+            <p v-if="p.doi">DOI {{ p.doi }}</p>
+            <p>{{ p.url }}</p>
+            <p>{{ p.id }} · AI Conference Papers · {{ info!.release }}</p>
+          </footer>
+          <details class="source-list" :open="sourceOpen">
+            <summary>
+              {{ t('论文信息', 'Paper details') }}
+              <ChevronDown />
+            </summary>
+            <dl>
+              <template v-for="[key, value] in rows" :key="key">
+                <dt>{{ key }}</dt>
+                <dd>
+                  <a
+                    v-if="value === p.doi"
+                    :href="'https://doi.org/' + value"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    {{ value }}
+                  </a>
+                  <template v-else>{{ value }}</template>
+                  <button
+                    v-if="value === p.id || value === p.doi || value === p.openreview_id"
+                    class="icon mini"
+                    :aria-label="t('复制 ', 'Copy ') + key"
+                    @click="copyID(value)"
+                  >
+                    <Copy />
+                  </button>
+                </dd>
+              </template>
+            </dl>
+          </details>
+        </div>
         <NotePad ref="notes" :paper="p" :snapshot="info!.snapshot" />
         <footer class="reader-end">
           <button class="text" @click="markRead(p, info!.snapshot)">

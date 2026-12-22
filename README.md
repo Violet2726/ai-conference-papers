@@ -1,6 +1,6 @@
 # AI Conference Papers
 
-[在线检索](https://ai-conference-papers-web.vercel.app/) · [离线版](https://github.com/Violet2726/ai-conference-papers/releases/tag/frontend-1.0.1) · [Agent SDK](https://github.com/Violet2726/ai-conference-papers/tree/sdk) · [可选翻译服务](https://github.com/Violet2726/ai-conference-papers/tree/services)
+[在线检索](https://ai-conference-papers-web.vercel.app/) · [离线版](https://github.com/Violet2726/ai-conference-papers/releases/tag/frontend-1.0.2) · [Agent SDK](https://github.com/Violet2726/ai-conference-papers/tree/sdk) · [可选翻译服务](https://github.com/Violet2726/ai-conference-papers/tree/services)
 
 [English](README.en.md) · [界面与交互](docs/design-system.md) · [第三方声明](docs/third-party-notices.md)
 

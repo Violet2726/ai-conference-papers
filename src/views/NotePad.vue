@@ -78,10 +78,18 @@ function keep() {
   save()
 }
 defineExpose({ bring })
+// When the notes move below the paper, keep an active edit in view.
+const resize = new ResizeObserver(() => {
+  const field = editor.value
+  if (field && field === document.activeElement)
+    field.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+})
 onMounted(() => {
   window.addEventListener('pagehide', save)
+  if (editor.value) resize.observe(editor.value)
 })
 onBeforeUnmount(() => {
+  resize.disconnect()
   window.removeEventListener('pagehide', save)
   save()
 })

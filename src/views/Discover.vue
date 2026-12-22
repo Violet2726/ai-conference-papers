@@ -149,7 +149,7 @@ const chartYear = computed(() => Number(selected.value) || years.value[0]!)
           <span lang="en">{{ lastPaper.card.title }}</span>
           <ArrowRight />
         </button>
-        <div class="recent-query">
+        <div v-if="lastQueries.length" class="recent-query">
           <div v-for="q in lastQueries" :key="q.id">
             <button
               :title="[q.main, q.detail].filter(Boolean).join(' · ')"
@@ -208,111 +208,113 @@ const chartYear = computed(() => Number(selected.value) || years.value[0]!)
         </div>
       </section>
       <section v-else class="catalog-matrix">
-        <header class="section-heading">
-          <h2>{{ t('收录情况', 'Coverage') }}</h2>
-          <label class="select-wrap">
-            <select v-model="mode" :aria-label="t('统计内容', 'Metric')">
-              <option value="records">{{ t('论文总数', 'Paper count') }}</option>
-              <option value="abstract">{{ t('有摘要的论文', 'With abstracts') }}</option>
-            </select>
-            <ChevronDown />
-          </label>
-        </header>
-        <p class="explain">
-          {{
-            mode === 'abstract'
-              ? t(
-                  '0 表示仅收录书目信息，横线表示该届未收录。点会议或年份可看全部论文。',
-                  '0 means metadata only. A dash means no edition is listed. Select a conference or year to browse all papers.',
-                )
-              : t(
-                  '选择年份或会议可查看对应论文。横线表示该届未收录。',
-                  'Select a year or conference to browse its papers. A dash means no edition is listed.',
-                )
-          }}
-        </p>
-        <div class="matrix-box">
-          <table class="matrix">
-            <caption class="sr">
-              {{
-                mode === 'records'
-                  ? t('各届会议论文数', 'Papers by conference and year')
-                  : t('各届含摘要的论文数', 'Papers with abstracts by conference and year')
-              }}
-            </caption>
-            <thead>
-              <tr>
-                <th scope="col">{{ t('会议', 'Venue') }}</th>
-                <th v-for="year in years" :key="year" scope="col">
-                  <button @click="search({ years: [year] })">{{ year }}</button>
-                </th>
-                <th class="total-cell" scope="col">{{ t('合计', 'Total') }}</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="row in rows" :key="row.slug">
-                <th scope="row">
-                  <button :title="names[row.slug]" @click="search({ venues: [row.slug] })">
-                    {{ row.venue }}
-                  </button>
-                </th>
-                <td v-for="(e, i) in row.years" :key="i">
-                  <button
-                    v-if="e && field(e) && field(e) === e.records"
-                    class="year-item"
-                    :title="
-                      e.venue +
-                      ' ' +
-                      e.year +
-                      ' · ' +
-                      papers(e.records) +
-                      ' · ' +
-                      count(e.coverage.abstract) +
-                      t(' 篇含摘要', ' abstracts')
-                    "
-                    :aria-label="e.venue + ' ' + e.year + ' ' + papers(field(e))"
-                    @click="viewEdition(e)"
-                  >
-                    {{ count(field(e)) }}
-                  </button>
-                  <span
-                    v-else-if="e"
-                    class="not-held"
-                    :title="
-                      e.venue +
-                      ' ' +
-                      e.year +
-                      ' · ' +
-                      papers(e.records) +
-                      ' · ' +
-                      count(field(e)) +
-                      t(' 篇含摘要', ' abstracts')
-                    "
-                  >
-                    {{ count(field(e)) }}
-                  </span>
-                  <span
-                    v-else
-                    :title="t('该年未收录此会议', 'Edition not listed')"
-                    class="not-held"
-                    :aria-label="t('未收录', 'Not in catalog')"
-                  >
-                    —
-                  </span>
-                </td>
-                <td class="total-cell">
-                  <button
-                    v-if="mode === 'records'"
-                    :aria-label="row.venue + ' ' + t('合计 ', 'total ') + count(row.total)"
-                    @click="search({ venues: [row.slug] })"
-                  >
-                    {{ count(row.total) }}
-                  </button>
-                  <span v-else>{{ count(row.total) }}</span>
-                </td>
-              </tr>
-            </tbody>
-          </table>
+        <div class="matrix-summary">
+          <header class="section-heading">
+            <h2>{{ t('收录情况', 'Coverage') }}</h2>
+            <label class="select-wrap">
+              <select v-model="mode" :aria-label="t('统计内容', 'Metric')">
+                <option value="records">{{ t('论文总数', 'Paper count') }}</option>
+                <option value="abstract">{{ t('有摘要的论文', 'With abstracts') }}</option>
+              </select>
+              <ChevronDown />
+            </label>
+          </header>
+          <p class="explain">
+            {{
+              mode === 'abstract'
+                ? t(
+                    '0 表示仅收录书目信息，横线表示该届未收录。点会议或年份可看全部论文。',
+                    '0 means metadata only. A dash means no edition is listed. Select a conference or year to browse all papers.',
+                  )
+                : t(
+                    '选择年份或会议可查看对应论文。横线表示该届未收录。',
+                    'Select a year or conference to browse its papers. A dash means no edition is listed.',
+                  )
+            }}
+          </p>
+          <div class="matrix-box">
+            <table class="matrix">
+              <caption class="sr">
+                {{
+                  mode === 'records'
+                    ? t('各届会议论文数', 'Papers by conference and year')
+                    : t('各届含摘要的论文数', 'Papers with abstracts by conference and year')
+                }}
+              </caption>
+              <thead>
+                <tr>
+                  <th scope="col">{{ t('会议', 'Venue') }}</th>
+                  <th v-for="year in years" :key="year" scope="col">
+                    <button @click="search({ years: [year] })">{{ year }}</button>
+                  </th>
+                  <th class="total-cell" scope="col">{{ t('合计', 'Total') }}</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="row in rows" :key="row.slug">
+                  <th scope="row">
+                    <button :title="names[row.slug]" @click="search({ venues: [row.slug] })">
+                      {{ row.venue }}
+                    </button>
+                  </th>
+                  <td v-for="(e, i) in row.years" :key="i">
+                    <button
+                      v-if="e && field(e) && field(e) === e.records"
+                      class="year-item"
+                      :title="
+                        e.venue +
+                        ' ' +
+                        e.year +
+                        ' · ' +
+                        papers(e.records) +
+                        ' · ' +
+                        count(e.coverage.abstract) +
+                        t(' 篇含摘要', ' abstracts')
+                      "
+                      :aria-label="e.venue + ' ' + e.year + ' ' + papers(field(e))"
+                      @click="viewEdition(e)"
+                    >
+                      {{ count(field(e)) }}
+                    </button>
+                    <span
+                      v-else-if="e"
+                      class="not-held"
+                      :title="
+                        e.venue +
+                        ' ' +
+                        e.year +
+                        ' · ' +
+                        papers(e.records) +
+                        ' · ' +
+                        count(field(e)) +
+                        t(' 篇含摘要', ' abstracts')
+                      "
+                    >
+                      {{ count(field(e)) }}
+                    </span>
+                    <span
+                      v-else
+                      :title="t('该年未收录此会议', 'Edition not listed')"
+                      class="not-held"
+                      :aria-label="t('未收录', 'Not in catalog')"
+                    >
+                      —
+                    </span>
+                  </td>
+                  <td class="total-cell">
+                    <button
+                      v-if="mode === 'records'"
+                      :aria-label="row.venue + ' ' + t('合计 ', 'total ') + count(row.total)"
+                      @click="search({ venues: [row.slug] })"
+                    >
+                      {{ count(row.total) }}
+                    </button>
+                    <span v-else>{{ count(row.total) }}</span>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
         </div>
         <section class="editions">
           <header class="section-heading">

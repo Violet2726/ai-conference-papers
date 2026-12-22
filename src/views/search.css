@@ -5,24 +5,29 @@
   overflow-wrap: anywhere;
 }
 .search-page .bar-width {
-  gap: clamp(22px, 3vw, 50px);
-  max-width: none;
+  --bar-gap: clamp(22px, 2.25vw, 50px);
+  gap: var(--bar-gap);
+}
+@container topbar (width > 69rem) {
+  .search-page .brand {
+    min-width: calc(var(--filter-lane) - var(--bar-gap));
+  }
 }
 .search-page .searchbox {
-  max-width: 46rem;
+  max-width: 68rem;
   margin-right: auto;
 }
 .search-work {
   display: flex;
   flex: 1;
   overflow: hidden;
-  max-width: 78rem;
+  max-width: var(--frame);
   margin-inline: auto;
 }
 .rail {
-  width: clamp(226px, 20vw, 268px);
+  width: calc(var(--gutter) + var(--filter-lane) - 1rem);
   flex: none;
-  padding: 33px clamp(19px, 1.75vw, 32px) 54px;
+  padding: 33px clamp(1.55rem, 2.65vw, 3.1rem) 54px var(--gutter);
   background: var(--paper);
 }
 .filters .filter-heading,
@@ -162,9 +167,12 @@
   scroll-padding-block: 20px;
 }
 .result-area {
-  width: min(100%, 53rem + 2 * var(--gutter));
+  width: 100%;
   padding: 28px var(--gutter) 60px;
   margin: auto;
+}
+.withrail .result-area {
+  padding-inline-start: 1rem;
 }
 .results-head {
   margin: 0;
@@ -398,6 +406,9 @@
   text-decoration: underline;
   text-underline-offset: 0.2em;
 }
+.snippet {
+  max-width: 118ch;
+}
 .snippet,
 .row-note,
 .matched-topic {
@@ -548,7 +559,7 @@ button.row-note:hover {
 }
 #content.split > .search-work,
 #content.split > .library-scroll {
-  width: clamp(23rem, 35vw, 35rem);
+  width: clamp(24rem, 38vw, 60rem);
   flex: none;
   border-right: 1px solid var(--line);
   height: 100%;
@@ -601,13 +612,13 @@ button.row-note:hover {
   width: 1rem;
 }
 .split .paper-row h2 {
-  font-size: 1rem;
+  font-size: clamp(1rem, 0.72rem + 0.38vw, 1.2rem);
   font-weight: 555;
   line-height: 1.47;
   letter-spacing: -0.013em;
 }
 .split .paper-row .byline {
-  font-size: var(--small);
+  font-size: clamp(var(--small), 0.54rem + 0.35vw, var(--label));
   margin-top: 6px;
 }
 .paper-row.active {

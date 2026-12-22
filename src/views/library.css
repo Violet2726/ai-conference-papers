@@ -1,6 +1,8 @@
-/* Lists use the same text measure and title hierarchy as search. */
+.library-scroll {
+  container: library / inline-size;
+}
 .library-content {
-  max-width: calc(53rem + 2 * var(--gutter));
+  max-width: var(--frame);
   padding: 40px var(--gutter) 60px;
   margin: auto;
 }
@@ -401,5 +403,49 @@
   .within-list .download-notes,
   .within-list .queue-control {
     min-height: 38px;
+  }
+}
+
+@container library (min-width:70rem) {
+  .library-content:has(> .tabs) {
+    display: grid;
+    grid-template-columns: calc(var(--filter-lane) - var(--column-gap)) minmax(0, 1fr);
+    column-gap: var(--column-gap);
+    align-items: start;
+  }
+  .library-content:has(> .tabs) > .page-heading {
+    grid-column: 1/-1;
+    border-bottom: 1px solid var(--line);
+    padding-bottom: 22px;
+    margin-bottom: 25px;
+  }
+  .library-content > .tabs {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 4px;
+    margin: 0;
+    border: 0;
+    position: sticky;
+    top: 1.5rem;
+  }
+  .library-content > .tabs button {
+    border: 0;
+    justify-content: flex-start;
+    min-height: 46px;
+    padding-inline: 14px;
+    border-radius: 9px;
+    gap: 12px;
+  }
+  .library-content > .tabs button span {
+    margin-left: auto;
+  }
+  .library-content > .tabs button[aria-pressed='true'] {
+    background: var(--tint);
+  }
+  .library-content:has(> .tabs) .within-list {
+    margin: 0;
+  }
+  .within-list label {
+    max-width: 33rem;
   }
 }

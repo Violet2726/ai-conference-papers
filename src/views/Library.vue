@@ -239,112 +239,114 @@ const issues = computed(() =>
           <span v-if="g.key === 'saved'">{{ count(g.entries.length) }}</span>
         </button>
       </div>
-      <SavedSearches v-if="!reviewing && active.key === 'queries'" pinned />
-      <template v-else>
-        <div v-if="term || records.length || unread" class="within-list">
-          <label>
-            <Search />
-            <input
-              v-model="term"
-              type="search"
-              :aria-label="t('清单内查找', 'Find in list')"
-              :placeholder="
-                reviewing
-                  ? t('查找题名、作者或会议', 'Find a title, author or conference')
-                  : t('查找题名、作者或笔记', 'Find a title, author or note')
+      <div class="library-entries">
+        <SavedSearches v-if="!reviewing && active.key === 'queries'" pinned />
+        <template v-else>
+          <div v-if="term || records.length || unread" class="within-list">
+            <label>
+              <Search />
+              <input
+                v-model="term"
+                type="search"
+                :aria-label="t('清单内查找', 'Find in list')"
+                :placeholder="
+                  reviewing
+                    ? t('查找题名、作者或会议', 'Find a title, author or conference')
+                    : t('查找题名、作者或笔记', 'Find a title, author or note')
+                "
+                maxlength="512"
+              />
+              <button v-if="term" class="icon mini" :aria-label="t('清空', 'Clear')" @click="term = ''">
+                <X />
+              </button>
+            </label>
+            <button
+              v-if="!reviewing && group === 'notes' && records.length"
+              class="text download-notes"
+              :disabled="pending || exporting"
+              :title="
+                t(
+                  '保存当前筛选出的私人笔记与论文出处（Markdown）',
+                  'Save the filtered private notes with sources as Markdown',
+                )
               "
-              maxlength="512"
-            />
-            <button v-if="term" class="icon mini" :aria-label="t('清空', 'Clear')" @click="term = ''">
-              <X />
+              @click="downloadNotes"
+            >
+              <Download />
+              {{
+                exporting
+                  ? t('整理中…', 'Preparing…')
+                  : t('下载笔记', 'Download notes') + ' · ' + count(records.length)
+              }}
             </button>
-          </label>
-          <button
-            v-if="!reviewing && group === 'notes' && records.length"
-            class="text download-notes"
-            :disabled="pending || exporting"
-            :title="
-              t(
-                '保存当前筛选出的私人笔记与论文出处（Markdown）',
-                'Save the filtered private notes with sources as Markdown',
-              )
-            "
-            @click="downloadNotes"
-          >
-            <Download />
-            {{
-              exporting
-                ? t('整理中…', 'Preparing…')
-                : t('下载笔记', 'Download notes') + ' · ' + count(records.length)
-            }}
-          </button>
-          <button
-            v-else-if="queue && (libraryUnread || saved.some((x) => x.read))"
-            class="text queue-control"
-            :aria-pressed="libraryUnread"
-            :class="{ on: libraryUnread }"
-            @click="libraryUnread = !libraryUnread"
-          >
-            {{ t('只看未读', 'Unread only') }}
-          </button>
-          <small v-else-if="term || reviewing">{{ papers(records.length) }}</small>
-        </div>
-        <div v-if="!heads.length" class="blank">
-          <component :is="reviewing ? FileCheck2 : active.icon" />
-          <h2>
-            {{
-              term
-                ? t('没有匹配的记录', 'No matches')
-                : unread
-                  ? t('没有未读的收藏', 'No unread bookmarks')
-                  : reviewing
-                    ? t('没有符合条件的论文', 'No matching papers')
-                    : group === 'notes'
-                      ? t('还没有笔记', 'No notes yet')
-                      : group === 'recent'
-                        ? t('还没有阅读记录', 'No history yet')
-                        : t('还没有收藏论文', 'No saved papers yet')
-            }}
-          </h2>
-          <p v-if="!term && !reviewing && !unread">
-            {{
-              group === 'notes'
-                ? t(
-                    '在论文中写下想法，或选中摘要中的原句摘录到笔记。',
-                    'Write a note or select an excerpt while reading.',
-                  )
-                : group === 'recent'
-                  ? t('打开论文后，可以在这里继续阅读。', 'Opened papers will appear here.')
-                  : t(
-                      '点题名旁的书签，留到这里继续读。',
-                      'Use the bookmark next to a title to keep it here.',
+            <button
+              v-else-if="queue && (libraryUnread || saved.some((x) => x.read))"
+              class="text queue-control"
+              :aria-pressed="libraryUnread"
+              :class="{ on: libraryUnread }"
+              @click="libraryUnread = !libraryUnread"
+            >
+              {{ t('只看未读', 'Unread only') }}
+            </button>
+            <small v-else-if="term || reviewing">{{ papers(records.length) }}</small>
+          </div>
+          <div v-if="!heads.length" class="blank">
+            <component :is="reviewing ? FileCheck2 : active.icon" />
+            <h2>
+              {{
+                term
+                  ? t('没有匹配的记录', 'No matches')
+                  : unread
+                    ? t('没有未读的收藏', 'No unread bookmarks')
+                    : reviewing
+                      ? t('没有符合条件的论文', 'No matching papers')
+                      : group === 'notes'
+                        ? t('还没有笔记', 'No notes yet')
+                        : group === 'recent'
+                          ? t('还没有阅读记录', 'No history yet')
+                          : t('还没有收藏论文', 'No saved papers yet')
+              }}
+            </h2>
+            <p v-if="!term && !reviewing && !unread">
+              {{
+                group === 'notes'
+                  ? t(
+                      '在论文中写下想法，或选中摘要中的原句摘录到笔记。',
+                      'Write a note or select an excerpt while reading.',
                     )
-            }}
-          </p>
-          <button class="button" @click="resetList">
-            {{
-              term
-                ? t('清除查询', 'Clear search')
-                : unread
-                  ? t('查看全部收藏', 'Show all saved')
-                  : t('查找论文', 'Find papers')
-            }}
+                  : group === 'recent'
+                    ? t('打开论文后，可以在这里继续阅读。', 'Opened papers will appear here.')
+                    : t(
+                        '点题名旁的书签，留到这里继续读。',
+                        'Use the bookmark next to a title to keep it here.',
+                      )
+              }}
+            </p>
+            <button class="button" @click="resetList">
+              {{
+                term
+                  ? t('清除查询', 'Clear search')
+                  : unread
+                    ? t('查看全部收藏', 'Show all saved')
+                    : t('查找论文', 'Find papers')
+              }}
+            </button>
+          </div>
+          <div v-else class="papers">
+            <PaperRow
+              v-for="h in heads"
+              :key="h.card.id"
+              :hit="h"
+              :q="reviewing ? route.q : undefined"
+              :unavailable="old(h.card.id)"
+              :annotation="group === 'notes' ? items.get(h.card.id)?.note || '' : ''"
+            />
+          </div>
+          <button v-if="limit < shown.length" class="button show-more" @click="limit += 30">
+            {{ t('显示更多', 'Show more') }} · {{ count(shown.length - limit) }}
           </button>
-        </div>
-        <div v-else class="papers">
-          <PaperRow
-            v-for="h in heads"
-            :key="h.card.id"
-            :hit="h"
-            :q="reviewing ? route.q : undefined"
-            :unavailable="old(h.card.id)"
-            :annotation="group === 'notes' ? items.get(h.card.id)?.note || '' : ''"
-          />
-        </div>
-        <button v-if="limit < shown.length" class="button show-more" @click="limit += 30">
-          {{ t('显示更多', 'Show more') }} · {{ count(shown.length - limit) }}
-        </button>
-      </template>
+        </template>
+      </div>
       <footer class="subtle-foot" v-if="!split && reviewing && imported">
         <span>{{ fmtDate(Date.parse(imported.created_at)) }}</span>
         <button @click="sheet = 'review'">{{ t('打开其他文件', 'Open another file') }}</button>

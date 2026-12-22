@@ -1016,3 +1016,82 @@ test('repository and translation setup links work in both languages at phone and
     }
   }
 })
+
+test('reader uses available width and keeps a note through live layout changes', async ({ page }) => {
+  await page.setViewportSize({ width: 2048, height: 1000 })
+  await page.goto('/')
+  const frame = page.locator('.discovery-content')
+  const directory = page.locator('.venue-index')
+  await expect(directory).toBeVisible()
+  const size = (loc: Locator) => loc.evaluate((e) => e.getBoundingClientRect().width)
+  expect(await size(directory)).toBeGreaterThan(2048 * 0.8)
+  const columns = () =>
+    directory.evaluate((e) => getComputedStyle(e).gridTemplateColumns.split(' ').length)
+  expect(await columns()).toBe(2)
+  const input = page.locator('#query')
+  await input.fill(q)
+  await page.setViewportSize({ width: 960, height: 800 })
+  expect(await columns()).toBe(1)
+  await expect(input).toHaveValue(q)
+  await expect(input).toBeFocused()
+  await page.setViewportSize({ width: 2560, height: 1280 })
+  expect(await columns()).toBe(3)
+  expect(await frame.evaluate((e) => e.scrollWidth <= e.clientWidth + 1)).toBe(true)
+  await page.setViewportSize({ width: 2048, height: 960 })
+  await input.press('Enter')
+  await expect(title(page).first()).toBeVisible()
+  expect(await size(page.locator('.paper-row').first())).toBeGreaterThan(1200)
+  await title(page).first().click()
+  const notes = page.locator('#paper-notes')
+  await expect(notes).toBeVisible()
+  const beside = () =>
+    page.locator('.reader-paper').evaluate((p) => {
+      const text = p.getBoundingClientRect()
+      const note = document.querySelector('.notes-area')!.getBoundingClientRect()
+      return note.left >= text.right && note.top < text.bottom
+    })
+  expect(await beside()).toBe(true)
+  await notes.fill('Keep the setup and evaluation separate.')
+  await page.setViewportSize({ width: 1366, height: 768 })
+  await expect.poll(beside).toBe(false)
+  await expect(notes).toHaveValue('Keep the setup and evaluation separate.')
+  await expect(notes).toBeFocused()
+  await expect(notes).toBeInViewport()
+  await page.setViewportSize({ width: 2048, height: 960 })
+  await expect.poll(beside).toBe(true)
+  await expect(notes).toHaveValue('Keep the setup and evaluation separate.')
+  await notes.blur()
+  await expect(page.locator('.notes-area small')).toHaveText('已保存在本机')
+})
+test('conference details and library tabs reflow with window width and text scale', async ({ page }) => {
+  await page.setViewportSize({ width: 1920, height: 1000 })
+  await page.goto('/#/venues')
+  await expect(page.locator('.matrix')).toBeVisible()
+  const beside = () =>
+    page
+      .locator('.editions')
+      .evaluate(
+        (el) =>
+          el.getBoundingClientRect().left >=
+          document.querySelector('.matrix-box')!.getBoundingClientRect().right,
+      )
+  expect(await beside()).toBe(true)
+  const picker = page.locator('.editions select')
+  const year = await picker.inputValue()
+  await page.setViewportSize({ width: 980, height: 760 })
+  expect(await beside()).toBe(false)
+  await expect(picker).toHaveValue(year)
+  await page.goto('/#/library')
+  await expect(page.locator('.library-content .tabs')).toHaveCSS('flex-direction', 'row')
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await expect(page.locator('.library-content .tabs')).toHaveCSS('flex-direction', 'column')
+  await page.evaluate(() => {
+    localStorage.setItem('papers.scale', 'larger')
+    localStorage.setItem('papers.language', 'en')
+  })
+  await page.reload()
+  await page.setViewportSize({ width: 1105, height: 740 })
+  await expect(page.locator('.library-content .tabs')).toHaveCSS('flex-direction', 'row')
+  await expect(page.locator('.main-more')).toBeInViewport()
+  expect(await page.locator('.bar-width').evaluate((e) => e.scrollWidth <= e.clientWidth + 1)).toBe(true)
+})
