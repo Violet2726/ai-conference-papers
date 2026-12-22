@@ -6,7 +6,8 @@ import argparse
 import json
 import secrets
 import sys
-from typing import Never
+from contextlib import suppress
+from typing import BinaryIO, Never
 
 from . import Catalog, Query, __version__, sync
 from .codec import CONTRACT, encode
@@ -112,6 +113,10 @@ def _request(name: str, options: dict) -> dict:
         for k in ("fields", "facets"):
             if k in data:
                 data[k] = [v.strip() for v in data[k].split(",")]
+    return data
+
+
+def _validate(name: str, data: dict) -> None:
     spec = REQUESTS[name]
     if set(data) - set(spec["properties"]) or set(spec["required"]) - set(data):
         raise CatalogError(field="input", reason="unknown_or_missing_field")
@@ -129,7 +134,6 @@ def _request(name: str, options: dict) -> dict:
             raise CatalogError(field=field)
     if "query" in data:
         data["query"] = Query.parse(data["query"])
-    return data
 
 
 def _run(name: str, data: dict, root: str | None) -> dict:
@@ -171,10 +175,29 @@ def _render(response: dict, display: str) -> bytes:
     return json.dumps(response, ensure_ascii=False, indent=2).encode()
 
 
-def main(argv: list[str] | None = None) -> int:
-    raw = False
+def _emit(stream: BinaryIO, data: bytes) -> bool:
     try:
-        options = vars(parser().parse_args(argv))
+        stream.write(data + b"\n")
+        stream.flush()
+        return True
+    except OSError:
+        # A second flush at interpreter shutdown would replace exit 5
+        # with 120 and append a traceback to the JSON diagnostic.
+        with suppress(OSError):
+            stream.close()
+        return False
+
+
+def main(argv: list[str] | None = None) -> int:
+    # Even an argument parser failure must not turn a redirected bibliography
+    # into an apparently successful file containing a JSON error.
+    args = sys.argv[1:] if argv is None else argv
+    raw = "export" in args and (
+        "--output=-" in args
+        or any(a == "--output" and b == "-" for a, b in zip(args, args[1:], strict=False))
+    )
+    try:
+        options = vars(parser().parse_args(args))
         name = options.pop("cmd")
         root = options.pop("root")
         display = options.pop("display", "json")
@@ -184,9 +207,11 @@ def main(argv: list[str] | None = None) -> int:
             raw = name == "export" and options.get("output") == "-"
             data = _request(name, options)
             raw = name == "export" and data.get("output") == "-"
+            _validate(name, data)
             response = _run(name, data, root)
-        if not raw:
-            sys.stdout.buffer.write(_render(response, display) + b"\n")
+        if not raw and not _emit(sys.stdout.buffer, _render(response, display)):
+            raw = True
+            raise CatalogError("IO_ERROR")
         return 0 if response.get("ok") else CatalogError(response["error"]["code"]).exit_code
     except CatalogError as exc:
         error = exc
@@ -196,6 +221,13 @@ def main(argv: list[str] | None = None) -> int:
         error = CatalogError("IO_ERROR")
     except Exception:
         error = CatalogError("UNEXPECTED", diagnostic=secrets.token_hex(6))
+    if raw and error.code == "IO_ERROR" and not sys.stdout.closed:
+        try:
+            sys.stdout.buffer.flush()
+        except OSError:
+            with suppress(OSError):
+                sys.stdout.buffer.close()
     stream = sys.stderr if raw else sys.stdout
-    stream.buffer.write(encode(dict(ok=False, error=error.as_dict())) + b"\n")
+    if not _emit(stream.buffer, encode(dict(ok=False, error=error.as_dict()))):
+        return CatalogError("IO_ERROR").exit_code
     return error.exit_code

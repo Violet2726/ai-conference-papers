@@ -1,7 +1,8 @@
 # Changelog
 
-## 2026.12.1rc5 · Local release candidate
+## 2026.12.1rc6 · Local release candidate
 
+- Stream exports to stdout in bounded batches without requiring a writable temporary directory. Report a closed pipe as an I/O error. Keep file exports and receipts on their existing no-overwrite path.
 - Look up copied paper titles through `Query.for_title` and `--title` in search, export and link. The adapter uses the existing phrase syntax and leaves the snapshot and request schema unchanged.
 - Reuse compact per-document scores across filters and narrow phrases from the rarest term. No changes to release data, ranking, projections or cursor keys.
 - Measure projected records once. Search and batch lookup now select the largest prefix within the requested byte budget, even when a shorter non-final page needs more room for its cursor. The snapshot and data format are unchanged.

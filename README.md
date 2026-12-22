@@ -9,7 +9,7 @@
 **源码树和 wheel 都自带全量目录**。用 Python 3.12 或更高版本，无需下载数据、初始化数据库或创建索引。从源码树运行 `python -m confpapers`，也可以在单独的虚拟环境里安装已取得的 wheel。
 
 ~~~sh
-python -m pip install --no-index ./confpapers-2026.12.1rc5-py3-none-any.whl
+python -m pip install --no-index ./confpapers-2026.12.1rc6-py3-none-any.whl
 confpapers status
 confpapers search '"retrieval augmented generation"' --edition acl/2023 --limit 5
 confpapers get acl-2023-short.133 --fields title,authors,abstract,url,evidence

@@ -6,13 +6,12 @@ import csv
 import hashlib
 import io
 import os
-import shutil
 import sys
 import tempfile
 from collections.abc import Iterator, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, BinaryIO
 
 from .codec import CONTRACT, encode
 from .errors import CatalogError
@@ -108,6 +107,30 @@ def csv_line(values: Sequence) -> bytes:
     return output.getvalue().encode()
 
 
+def _write_stream(sink: BinaryIO, chunks: Iterator[bytes]) -> tuple[int, str]:
+    """Write in bounded batches without needing scratch space for a pipe."""
+    size = 0
+    checksum = hashlib.sha256()
+    pending = bytearray()
+
+    def send() -> None:
+        nonlocal size
+        if sink.write(pending) != len(pending):
+            raise OSError("Incomplete export")
+        checksum.update(pending)
+        size += len(pending)
+        pending.clear()
+
+    for chunk in chunks:
+        pending.extend(chunk)
+        if len(pending) >= 64 * 1024:
+            send()
+    if pending:
+        send()
+    sink.flush()
+    return size, checksum.hexdigest()
+
+
 def export(
     db: Catalog,
     query: Query,
@@ -182,45 +205,45 @@ def export(
             yield b"]\n"
 
     dest = None if str(output) == "-" else Path(output)
-    receipt_path = dest.with_name(dest.name + ".receipt.json") if dest else None
-    if dest and (dest.exists() or (receipt_path and receipt_path.exists())):
-        raise CatalogError(field="output", reason="already_exists")
+
+    def write_to(sink: BinaryIO) -> dict:
+        length, digest = _write_stream(sink, stream())
+        return dict(
+            ok=True,
+            **meta,
+            format=format,
+            records=len(order),
+            total=len(results.order),
+            bytes=length,
+            sha256=digest,
+            warnings=warnings,
+            inactive_ids=inactive,
+            sources=sorted(
+                {db._engine.editions[db._engine.columns["edition"][n]]["key"] for n in order}
+            ),
+        )
+
     try:
-        with tempfile.TemporaryDirectory(dir=dest.parent if dest else None) as temp:
+        if dest is None:
+            return write_to(sys.stdout.buffer)
+        if not dest.name:
+            raise CatalogError(field="output")
+        receipt_path = dest.with_name(dest.name + ".receipt.json")
+        if dest.exists() or receipt_path.exists():
+            raise CatalogError(field="output", reason="already_exists")
+        with tempfile.TemporaryDirectory(dir=dest.parent) as temp:
             data = Path(temp) / "data"
-            checksum = hashlib.sha256()
-            with data.open("xb") as f:
-                for chunk in stream():
-                    f.write(chunk)
-                    checksum.update(chunk)
-            receipt = dict(
-                ok=True,
-                **meta,
-                format=format,
-                records=len(order),
-                total=len(results.order),
-                bytes=data.stat().st_size,
-                sha256=checksum.hexdigest(),
-                warnings=warnings,
-                inactive_ids=inactive,
-                sources=sorted(
-                    {db._engine.editions[db._engine.columns["edition"][n]]["key"] for n in order}
-                ),
-            )
-            if dest is None:
-                with data.open("rb") as source_file:
-                    shutil.copyfileobj(source_file, sys.stdout.buffer)
-            else:
-                meta_file = Path(temp) / "receipt"
-                meta_file.write_bytes(encode(receipt) + b"\n")
-                os.link(data, dest)
-                try:
-                    if receipt_path:
-                        os.link(meta_file, receipt_path)
-                except BaseException:
-                    if dest.exists() and dest.samefile(data):
-                        dest.unlink()
-                    raise
+            with data.open("xb") as file:
+                receipt = write_to(file)
+            meta_file = Path(temp) / "receipt"
+            meta_file.write_bytes(encode(receipt) + b"\n")
+            os.link(data, dest)
+            try:
+                os.link(meta_file, receipt_path)
+            except BaseException:
+                if dest.exists() and dest.samefile(data):
+                    dest.unlink()
+                raise
             return receipt
     except OSError:
         raise CatalogError("IO_ERROR") from None

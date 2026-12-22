@@ -72,7 +72,7 @@ confpapers export 'retrieval' --edition acl/2023 --format review --select acl-20
 confpapers export 'retrieval' --edition acl/2023 --format bibtex --output refs.bib
 ~~~
 
-每个输出都有附带校验摘要的 `.receipt.json` 回执。默认不覆盖文件。用 `--output -` 将目标文件写到 stdout，此时不额外写回执，需检查进程退出是否成功。复核文件只列公开条件及选择，收件方须按相同指纹重新执行。链接的片段仍会留在历史记录中，分享前检查条件。笔记、模型请求和令牌不属于公开复核。
+每个输出都有附带校验摘要的 `.receipt.json` 回执。默认不覆盖文件。用 `--output -` 直接流式写出内容，无需可写临时目录，也不额外写回执。错误写入 stderr。中途出错可能已输出部分数据，接收方仅在退出码为 0 时采用结果。复核文件只列公开条件及选择，收件方须按相同指纹重新执行。链接的片段仍会留在历史记录中，分享前检查条件。笔记、模型请求和令牌不属于公开复核。
 
 ## 4　更换和恢复
 

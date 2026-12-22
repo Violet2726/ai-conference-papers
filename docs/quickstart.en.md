@@ -60,7 +60,7 @@ confpapers export 'retrieval' --edition acl/2023 --format review --select acl-20
 confpapers export 'retrieval' --edition acl/2023 --format bibtex --output refs.bib
 ~~~
 
-Only public query conditions belong in a review file. The recipient reruns the query against the pinned snapshot. Shared fragments are visible in browser history. The receipt next to a file reports total and exported counts, source editions, warnings and a digest. Raw stdout export requires a successful exit status.
+Only public query conditions belong in a review file. The recipient reruns the query against the pinned snapshot. Shared fragments are visible in browser history. The receipt next to a file reports total and exported counts, source editions, warnings and a digest. Raw stdout export works without a writable temporary directory. Check the exit status before using the result. On a late failure, discard any bytes already received and read the diagnostic on stderr.
 
 ## Restore an installation
 
