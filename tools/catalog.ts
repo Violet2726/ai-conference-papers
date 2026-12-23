@@ -95,6 +95,7 @@ async function notices() {
   const text = [
     (await readFile('LICENSE', 'utf8')).trim(),
     (await readFile('docs/third-party-notices.md', 'utf8')).trim(),
+    (await readFile('docs/data-disclaimer.md', 'utf8')).trim(),
   ]
   for (const [license, names] of groups) text.push(names.join(', ') + '\n\n' + license)
   text.push('KaTeX fonts\n\n' + (await readFile('docs/katex-fonts-LICENSE.txt', 'utf8')).trim())

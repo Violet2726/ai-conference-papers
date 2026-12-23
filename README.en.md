@@ -2,7 +2,7 @@
 
 [Search papers](https://ai-conference-papers-web.vercel.app/) · [Offline reader](https://github.com/Violet2726/ai-conference-papers/releases/tag/frontend-1.0.2) · [Agent SDK](https://github.com/Violet2726/ai-conference-papers/tree/sdk) · [Optional translation service](https://github.com/Violet2726/ai-conference-papers/tree/services)
 
-[简体中文](README.md) · [Interface and interaction](docs/design-system.md) · [Third-party notices](docs/third-party-notices.md)
+[简体中文](README.md) · [Interface and interaction](docs/design-system.md) · [Third-party notices](docs/third-party-notices.md) · [Data disclaimer](docs/data-disclaimer.md)
 
 Find AI conference papers, check their sources, compare candidates and export citations in your browser. No account, model or search backend is required. Choose English or Chinese for the interface. Titles, tracks and presentation names retain their source wording.
 
@@ -10,14 +10,14 @@ Find AI conference papers, check their sources, compare candidates and export ci
 
 A complete release ZIP runs with Python 3.10 or newer using the standard library. On Windows, you can also extract it and double-click `Start.cmd`.
 
-~~~sh
+```sh
 python -B AI-Conference-Papers-frontend.zip --open
-~~~
+```
 
 The default address is `http://127.0.0.1:8765/`. Use Ctrl+C to stop. Open the app over loopback HTTP or HTTPS so Web Workers and browser storage are available.
 
 - Paste a title, DOI, source link or paper ID such as `acl-2024-long.585`. ICLR proceedings pages, PDF links and corresponding OpenReview links resolve to the same record. Matching title words stay highlighted in the list and reader. Use the magnifying glass to select Title for a phrase, including titles with quotation marks, asterisks or `OR`. Search for `retrieval augmented generation` across fields or use `title:"retrieval augmented generation"` for a phrase in the title. Select an author name for matches across the catalog. Use the author filter to narrow the current results. A name match alone does not establish identity. When the title only explains part of a match, check the highlighted author, topic or abstract.
-- Select a year and a conference. The coverage view reports records and abstracts by edition. The [pinned snapshot](data-version.json) contains 97,150 records from 42 editions of 11 conferences in 2023–2026. Search covers titles, authors, topics and 20,330 available abstracts. Zero abstracts means metadata only. A dash indicates an unlisted edition. Switch to title search to keep the same scope when no abstracts are available. Follow the source for the full paper.
+- Select a year and a conference. The coverage view reports records and abstracts by edition. The [pinned snapshot](data-version.json) contains 97,150 records from 42 editions of 11 conferences in 2023–2026. Search covers titles, authors, topics and 96,706 available abstracts, including 76,376 educational source abstracts for study use. Zero abstracts means metadata only. A dash indicates an unlisted edition. Switch to title search to keep the same scope when no abstracts are available. Follow the source for the full paper.
 - Focus search with Ctrl/⌘ K. With a title focused, press the arrow keys or J/K to move, Space to preview on a wide screen, Enter to read, X to compare and Escape to return. Letter shortcuts are optional. Use the arrows beside the abstract to visit individual matches. Select a passage to add it to a note with the original TeX. Explicit HTTPS links in abstracts open in a new tab. Mark a paper as read when you finish it. Filter bookmarks to see the unread ones.
 - Compare up to five papers across searches. Open a title to read in selection order and return to the comparison. Copy a plain text reference for a single paper or export BibTeX, RIS, CSL JSON, CSV or JSONL. Share a search or open a public `review` file to identify repeated, missing or out-of-scope items. A snapshot change requires an explicit rerun. Opening a review never adds items to your library automatically.
 - Open an agent’s review file in the reading list. Check each match against the source query in file order. Exporting the filtered review includes the original public query and the selected IDs. The file note and the local filter text stay out of the new file. A comparison spanning multiple queries yields an ID selection without a query restriction.
@@ -38,29 +38,29 @@ Translation is optional. Check the service, operator, provider, model, price, re
 
 **Setting up a personal service for the first time?** On Linux or WSL use [uv](https://docs.astral.sh/uv/getting-started/installation/) with Python 3.12. Only one Python version is needed.
 
-~~~sh
+```sh
 git clone --branch services --single-branch https://github.com/Violet2726/ai-conference-papers.git papers-service
 cd papers-service
 uv sync --locked --no-dev --python 3.12
 test -f .env || cp .env.example .env
-~~~
+```
 
 Edit `.env` before starting the service.
 
 - **Reader access.** The default origin is the portable reader at `http://127.0.0.1:8765`. To allow the [hosted reader](https://ai-conference-papers-web.vercel.app/) as well, use the setting below after verifying that you trust that site. Keep only the origins you use. Omit trailing slashes.
 - **Model.** Configure `PROVIDERS` for a [local model](https://github.com/Violet2726/ai-conference-papers/blob/services/README.en.md#register-a-local-model) or [hosted model](https://github.com/Violet2726/ai-conference-papers/blob/services/docs/operations.md#optional-hosted-provider) with the actual address and model name. An empty list disables translation. Use the service token to connect. A model key, if required, is entered separately when submitting a task.
 
-~~~dotenv
+```dotenv
 CORS_ORIGINS=http://127.0.0.1:8765,https://ai-conference-papers-web.vercel.app
-~~~
+```
 
 Run the commands below once. Store the client token privately when it appears. Keep the terminal open and return to the connection steps above. For later starts, use only the last command. Restart after configuration changes.
 
-~~~sh
+```sh
 .venv/bin/scisvc doctor
 .venv/bin/scisvc create-client --label reader
 .venv/bin/scisvc serve
-~~~
+```
 
 If the check fails, open the [readiness endpoint](http://127.0.0.1:8000/readyz) on the service host. If it is ready, check the browser's local network permission, allowed origins and configured providers. PDF translation requires [additional setup](https://github.com/Violet2726/ai-conference-papers/blob/services/README.en.md#add-documents). Third-party providers may charge for requests. Check the document, provider and budget before submitting.
 
@@ -68,21 +68,21 @@ If the check fails, open the [readiness endpoint](http://127.0.0.1:8000/readyz) 
 
 Use Node.js 24 with npm. The `sdk` branch provides the Agent SDK and immutable catalog. The `services` branch exposes the optional translation API. The site runs independently of both checkouts.
 
-~~~sh
+```sh
 npm ci
 npm run catalog -- /path/to/confpapers/data
 npm run dev
-~~~
+```
 
 Supply the compiled root containing `manifest.json` and referenced files from an unpacked catalog or the corresponding SDK. The build validates the pin, SHA-256 digests, lengths and record counts, and stages only public site files in `.catalog/`. The original input can be removed after staging. Check issuer, terms and withdrawals before changing the pin.
 
-~~~sh
+```sh
 npm run check
 npm run build
 python3 -B tools/serve.py --check
 python3 -B tools/serve.py --bundle AI-Conference-Papers-frontend.zip
 npm run preview
-~~~
+```
 
 Use `npm run dev:demo` or `npm run build:demo` with the three synthetic test papers. A standard build stops when the pinned catalog is unavailable.
 
@@ -90,4 +90,4 @@ Deploy only `dist/` at a dedicated HTTPS origin. Preserve relative paths. Send `
 
 After a build, run `npx playwright install --with-deps chromium firefox webkit` followed by `npm run test:e2e -- --workers 1`. The tests use Python 3.10 or later to start the same local server as the portable site. Use `ACP_OFFLINE_ALL=1` for full offline checks in all engines. For SDK parity, point `ACP_CONTRACTS` at the directory containing the corresponding `*-expected.json` files and set `ACP_SUITE`. `ACP_DATA` and `ACP_PIN` override build inputs for controlled integration tests. To exercise the local translation fixture, set `ACP_TEST_SERVICE` to its checkout with `.venv` and `scripts.local_session`. PDF testing additionally uses `ACP_TEST_PDF`, `ACP_TEST_ASSETS` and `ACP_TEST_BWRAP`. Tests use temporary identities and local fixed responses.
 
-See [MIT](LICENSE) and the [third-party notices](docs/third-party-notices.md) for code and data provenance.
+See [MIT](LICENSE) and the [third-party notices](docs/third-party-notices.md · [Data disclaimer](docs/data-disclaimer.md)) for code and data provenance.

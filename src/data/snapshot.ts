@@ -128,7 +128,8 @@ export function checkPaper(v: unknown): asserts v is Paper {
   ensure(isWebURL(p.url) && (p.pdf_url === null || isWebURL(p.pdf_url)), 'invalid_url')
   ensure(
     (p.abstract === null ||
-      (typeof p.abstract === 'string' && p.evidence.abstract.decision === 'publish')) &&
+      (typeof p.abstract === 'string' &&
+        ['publish', 'educational'].includes(p.evidence.abstract.decision))) &&
       (p.doi === null || typeof p.doi === 'string'),
     'paper',
   )

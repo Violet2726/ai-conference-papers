@@ -2,7 +2,7 @@
 
 [在线检索](https://ai-conference-papers-web.vercel.app/) · [离线版](https://github.com/Violet2726/ai-conference-papers/releases/tag/frontend-1.0.2) · [Agent SDK](https://github.com/Violet2726/ai-conference-papers/tree/sdk) · [可选翻译服务](https://github.com/Violet2726/ai-conference-papers/tree/services)
 
-[English](README.en.md) · [界面与交互](docs/design-system.md) · [第三方声明](docs/third-party-notices.md)
+[English](README.en.md) · [界面与交互](docs/design-system.md) · [第三方声明](docs/third-party-notices.md) · [数据免责声明](docs/data-disclaimer.md)
 
 在浏览器中检索 AI 会议论文，核对出处，比较候选，整理阅读清单，导出文献。无需账号、模型或常驻检索服务。界面有中文与英文，论文保留来源语言。
 
@@ -12,9 +12,9 @@
 
 已经取得完整站点压缩包时，可以直接运行下列命令。需要 Python 3.10 或更高版本的标准库。在 Windows 上也可以完整解压，双击 `Start.cmd`。
 
-~~~sh
+```sh
 python -B AI-Conference-Papers-frontend.zip --open
-~~~
+```
 
 本地地址为 `http://127.0.0.1:8765/`。按 Ctrl+C 关闭。网页使用 Worker、Web Crypto 和浏览器存储，请通过本机 HTTP 或 HTTPS 打开。直接双击 HTML 无法运行。
 
@@ -25,7 +25,7 @@ python -B AI-Conference-Papers-frontend.zip --open
 - **复核与导出**。从不同检索中选择最多五篇。点对照表里的题名，按选择顺序阅读，返回比较后可导出公开复核文件。单篇引用可复制带出处的纯文本简引。批量导出支持 BibTeX、RIS、CSL JSON、CSV 和 JSONL。分享检索可以附上当前论文。打开 `review` 文件会先核对指纹和条件，列出重复、未收录和范围外的论文。不同快照只能主动重查，复核不会自动收藏。
 - **接收 Agent 的清单**。在“阅读清单”打开复核文件。按文件顺序核对原检索条件与标记，在清单内查找可进一步缩小范围。导出当前清单的复核文件会保留原公开条件与筛出的 ID，省略文件说明和清单内查找词。跨检索比较生成的复核文件只限定 ID。
 
-本版固定到 [data-version.json](data-version.json)。覆盖 2023–2026 年的 11 个会议、42 届、97,150 条书目。其中 20,330 条有可搜索的摘要。检索覆盖题名、作者、研究方向和可用摘要。全文请从原始来源获取。不能仅凭未命中断言论文没有讨论某一主题。
+本版固定到 [data-version.json](data-version.json)。覆盖 2023–2026 年的 11 个会议、42 届、97,150 条书目。其中 96,706 条有可搜索的摘要，76,376 条标记为 educational，仅供学习使用。检索覆盖题名、作者、研究方向和可用摘要。全文请从原始来源获取。不能仅凭未命中断言论文没有讨论某一主题。
 
 ## 个人资料和离线使用
 
@@ -43,29 +43,29 @@ python -B AI-Conference-Papers-frontend.zip --open
 
 **第一次在本机配置**　以下命令在 Linux 或 WSL 中运行。使用 [uv](https://docs.astral.sh/uv/getting-started/installation/) 安装 Python 3.12 和锁定的依赖。只需一个 Python 版本。
 
-~~~sh
+```sh
 git clone --branch services --single-branch https://github.com/Violet2726/ai-conference-papers.git papers-service
 cd papers-service
 uv sync --locked --no-dev --python 3.12
 test -f .env || cp .env.example .env
-~~~
+```
 
 打开 `.env`，完成两项设置。
 
 - **允许网页访问**　便携版默认允许 `http://127.0.0.1:8765`。使用[在线站点](https://ai-conference-papers-web.vercel.app/)时，确认信任该网站后，将 `CORS_ORIGINS` 改为下方值。只保留需要的来源，末尾不加斜杠。
 - **提供翻译模型**　按[本机模型示例](https://github.com/Violet2726/ai-conference-papers/blob/services/README.md#接入自己的本机模型)或[托管模型示例](https://github.com/Violet2726/ai-conference-papers/blob/services/docs/operations.md#optional-hosted-provider)填写 `PROVIDERS`，替换为实际模型名和地址。保留空列表时翻译不可用。模型密钥仅在提交任务时按需填写，不能代替客户端令牌。
 
-~~~dotenv
+```dotenv
 CORS_ORIGINS=http://127.0.0.1:8765,https://ai-conference-papers-web.vercel.app
-~~~
+```
 
 首次运行以下命令，私下保存只显示一次的客户端令牌。保持服务窗口开启，回到上方的连接步骤。下次只需执行最后一行。修改配置后重启服务。
 
-~~~sh
+```sh
 .venv/bin/scisvc doctor
 .venv/bin/scisvc create-client --label reader
 .venv/bin/scisvc serve
-~~~
+```
 
 检查失败时先在服务所在电脑打开 [就绪检查](http://127.0.0.1:8000/readyz)。服务已就绪但网页无法连接时，核对访问来源、浏览器的本地网络权限和模型设置。翻译 PDF 还需[配置隔离与资源](https://github.com/Violet2726/ai-conference-papers/blob/services/README.md#选装-pdf)。第三方模型可能收费，提交前核对论文内容、提供方与预算。
 
@@ -73,27 +73,27 @@ CORS_ORIGINS=http://127.0.0.1:8765,https://ai-conference-papers-web.vercel.app
 
 使用 Node.js 24 和 npm。站点只读取固定快照中的公开资源。`sdk` 提供 Agent 使用的 SDK 和数据，`services` 提供可选接口。这两个工作树都不是站点运行时依赖。
 
-~~~sh
+```sh
 npm ci
 npm run catalog -- /path/to/confpapers/data
 npm run dev
-~~~
+```
 
 传入目录应包含 `manifest.json` 及所引用的文件，可以是已解压的同版目录包，或从 SDK 发行包取得的 `confpapers/data`。构建工具校验固定清单、分块长度、SHA-256 和记录数，只复制网页需要的文件到本机 `.catalog/`。之后可移走输入目录。首次接入其他发行时，应先核对发布者、许可和撤回登记，再更新固定版本，并重做验收。
 
-~~~sh
+```sh
 npm run check
 npm run build
 python3 -B tools/serve.py --check
 python3 -B tools/serve.py --bundle AI-Conference-Papers-frontend.zip
 npm run preview
-~~~
+```
 
 只需体验界面或运行 CI 时可用 `npm run dev:demo` 或 `npm run build:demo`，内置三条明确标注的合成记录。正常构建缺少目录时会停止，不能把演示样本误发为正式站点。
 
 ## 部署和测试
 
-- 仅部署 `dist/`。将其作为独立站点放在 HTTPS 静态主机上。保留相对路径。`.json.gz` 按 `application/gzip` 原样传输，勿添加 `Content-Encoding` 或二次转码。入口、`catalog.json`、`offline.json` 和 `offline.js` 需重新验证，带内容指纹的资源可以长期缓存。`vercel.json` 定义构建和响应头。Vercel 从 `frontend` 构建。`npm run build:release` 用 Node.js 24 下载 [GitHub 发行页](https://github.com/Violet2726/ai-conference-papers/releases/tag/data-2026.12.22)的固定目录包，核对整个 ZIP 的 SHA-256 后用 Python 3 标准库解包，再检查清单与分块。普通的 `npm run build` 只读本机输入。
+- 仅部署 `dist/`。将其作为独立站点放在 HTTPS 静态主机上。保留相对路径。`.json.gz` 按 `application/gzip` 原样传输，勿添加 `Content-Encoding` 或二次转码。入口、`catalog.json`、`offline.json` 和 `offline.js` 需重新验证，带内容指纹的资源可以长期缓存。`vercel.json` 定义构建和响应头。Vercel 从 `frontend` 构建。`npm run build:release` 用 Node.js 24 下载 [GitHub 发行页](https://github.com/Violet2726/ai-conference-papers/releases/tag/data-2026.12.23)的固定目录包，核对整个 ZIP 的 SHA-256 后用 Python 3 标准库解包，再检查清单与分块。普通的 `npm run build` 只读本机输入。
 - `npm run check` 运行严格类型检查、独立查询向量、完整性、备份和格式检查。`npx playwright install --with-deps chromium firefox webkit` 后用 `npm run test:e2e -- --workers 1` 检查刚构建的站点。测试会用 Python 3.10 或更高版本启动交付包所用的本机服务器。全量离线测试默认只在 Chromium 执行，设置 `ACP_OFFLINE_ALL=1` 可覆盖其他两个引擎。
 - 对照 SDK 时，`ACP_CONTRACTS` 指向含 `full-expected.json` 等向量的目录，`ACP_SUITE` 指定相应名称。`ACP_DATA` 和 `ACP_PIN` 可指定用于本地联调的编译目录和固定文件。接入本机测试服务时，`ACP_TEST_SERVICE` 指向含虚拟环境与 `scripts.local_session` 的独立服务源码。PDF 场景还需 `ACP_TEST_PDF`、`ACP_TEST_ASSETS`、`ACP_TEST_BWRAP`。浏览器测试使用一次性身份和本机固定应答。
-- 应用代码以 [MIT](LICENSE) 开源。作者、出版物、论文摘要与外部链接各有其来源和使用条件，见[第三方声明](docs/third-party-notices.md)和记录中的证据。
+- 应用代码以 [MIT](LICENSE) 开源。作者、出版物、论文摘要与外部链接各有其来源和使用条件，见[第三方声明](docs/third-party-notices.md) · [数据免责声明](docs/data-disclaimer.md)和记录中的证据。

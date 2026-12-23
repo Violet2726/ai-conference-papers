@@ -250,8 +250,16 @@ function toggleExpansion() {
       <p v-else>
         {{
           t(
-            '书目来自公开会议资料、论文集和出版页。可用摘要来自 ACL Anthology 与 PMLR 的正式卷册，已整理换行和空白。请以每篇论文的作者和原始出处为准。',
-            'Bibliographic records come from conference and publication sources. Available abstracts are taken from ACL Anthology and PMLR proceedings with normalized spacing. See the credited authors and original source on each paper.',
+            '书目来自公开会议资料、论文集和出版页。当前快照恢复了既有来源中的摘要，分为开放出版摘要和仅供学习的来源摘要两类，统一整理了换行和空白。摘要不是项目作者撰写的总结，请以每篇论文的作者和原始出处为准。',
+            'Bibliographic records come from conference and publication sources. This snapshot restores source-derived abstracts for study, with normalized spacing. Some are marked educational because the project does not grant a separate content license. Check the credited authors and original source on each paper.',
+          )
+        }}
+      </p>
+      <p class="notice">
+        {{
+          t(
+            '本项目仅供学习、研究和教学使用。摘要和论文链接仍受原始来源条件约束，请核对原文，不要将目录当作专业建议。',
+            'For study, research, and teaching only. Abstracts and paper links remain subject to their original source terms. Check the original paper and do not treat this catalog as professional advice.',
           )
         }}
       </p>
