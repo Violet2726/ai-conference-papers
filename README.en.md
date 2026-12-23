@@ -1,6 +1,6 @@
 # AI Conference Papers
 
-[Search papers](https://ai-conference-papers-web.vercel.app/) · [Offline reader](https://github.com/Violet2726/ai-conference-papers/releases/tag/frontend-1.0.2) · [Agent SDK](https://github.com/Violet2726/ai-conference-papers/tree/sdk) · [Optional translation service](https://github.com/Violet2726/ai-conference-papers/tree/services)
+[Search papers](https://ai-conference-papers-web.vercel.app/) · [Offline reader](https://github.com/Violet2726/ai-conference-papers/releases/tag/frontend-1.0.3) · [Agent SDK](https://github.com/Violet2726/ai-conference-papers/tree/sdk) · [Optional translation service](https://github.com/Violet2726/ai-conference-papers/tree/services)
 
 [简体中文](README.md) · [Interface and interaction](docs/design-system.md) · [Third-party notices](docs/third-party-notices.md) · [Data disclaimer](docs/data-disclaimer.md)
 
