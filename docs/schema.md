@@ -7,7 +7,7 @@
 - 必需的书目信息为 `id, title, venue, year, track, authors, url`。会议年和展示名按登记表给出。署名原序保留，同名不合并。同一研究的不同版本可有独立条目。
 - `abstract, topic, presentation, doi, openreview_id, pdf_url` 可空。省略表示没有请求，null 表示本次不可用。`evidence.missing` 说明缺失、未核验或权利限制。仅请求摘要也会附带缺失原因。
 - `status` 为 accepted、published、withdrawn 或 retracted。录用日程不等于正式卷册。被确认撤回或撤稿的记录默认隐藏，精确解析仍保留状态。`relations` 只记录有来源的方向关系。
-- `evidence` 含来源届次、落地页、核验日期、正式卷册、权利和变换。题名与作者等是书目定位，摘要是规范化文本。缺少再分发依据时，先移除表达性内容再生成所有派生物。其余来源的批量重发条件仍需核查。
+- `evidence` 含来源届次、落地页、核验日期、正式卷册、权利和变换。题名与作者等是书目定位，摘要是规范化文本。摘要证据的 decision 为 `publish`、`educational` 或 `link_only`。`educational` 只表示项目学习用途的来源记录，不是许可证。缺少再分发依据时，先移除表达性内容再生成所有派生物。其余来源的批量重发条件仍需核查。
 
 ## 查询与排序
 

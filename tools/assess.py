@@ -117,7 +117,7 @@ def tasks(db: Catalog) -> dict:
         "sigir/2026",
     ]:
         first = db.get(db.search(Query(editions=[key]), limit=1).items[0].id)
-        allowed = key.split("/")[0] in ("acl", "icml")
+        venue = key.split("/")[0]
         record(
             "source",
             key,
@@ -125,8 +125,11 @@ def tasks(db: Catalog) -> dict:
             and first.evidence["locator"] == first.url
             and (
                 bool(first.abstract and first.evidence["abstract"]["license"])
-                if allowed
-                else first.abstract is None and first.abstract_missing == "withheld_rights"
+                if venue in ("acl", "icml")
+                else (
+                    bool(first.abstract and first.evidence["abstract"]["decision"] == "educational")
+                    or first.abstract is None and first.abstract_missing == "withheld_rights"
+                )
             ),
         )
     for limit in range(1, 11):

@@ -63,7 +63,7 @@ EVIDENCE = obj(
         "metadata": TEXT,
         "abstract": obj(
             {
-                "decision": {"enum": ["publish", "link_only"]},
+                "decision": {"enum": ["publish", "educational", "link_only"]},
                 "license": NULLABLE,
                 "terms": NULLABLE,
                 "transform": NULLABLE,

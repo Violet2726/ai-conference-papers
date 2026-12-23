@@ -153,7 +153,7 @@ def smoke(folder: Path, home: Path) -> dict:
     full_pin = json.loads((folder / "full.json").read_bytes())["snapshot"]
     assert call("status")[0]["records"] == 97150
     assert Catalog.open().snapshot == full_pin
-    assert call("search", "C++")[0]["total"] == 11
+    assert call("search", "C++")[0]["total"] == 51
     os.environ["CONFPAPERS_HOME"] = str(home)
     missing = call("status", code=3)[0]
     assert missing["error"]["code"] == "SNAPSHOT_MISSING"

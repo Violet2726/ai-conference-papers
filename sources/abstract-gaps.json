@@ -1,0 +1,4448 @@
+{
+  "snapshot": "765fee216c9d1e802e3b69205b6252749f39498e612f6f159630708f16a45471",
+  "release": "data-2026.12.23",
+  "count": 444,
+  "reason": "no_reliable_abstract_in_release",
+  "records": [
+    {
+      "id": "acmmm-2023-3581783.3612187",
+      "title": "Dynamic Low-Rank Instance Adaptation for Universal Neural Image Compression",
+      "venue": "ACM MM",
+      "year": 2023,
+      "url": "https://doi.org/10.1145/3581783.3612187",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "acmmm-2024-3664647.3680736",
+      "title": "Advancing Quantization Steps Estimation: A Two-Stream Network Approach for Enhancing Robustness",
+      "venue": "ACM MM",
+      "year": 2024,
+      "url": "https://doi.org/10.1145/3664647.3680736",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "acmmm-2024-3664647.3681499",
+      "title": "AraLive: Automatic Reward Adaption for Learning-based Live Video Streaming",
+      "venue": "ACM MM",
+      "year": 2024,
+      "url": "https://doi.org/10.1145/3664647.3681499",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "acmmm-2025-3746027.3754501",
+      "title": "SAM based Region-Word Clustering and Inference Score Adjusting for Open-Vocabulary Object Detection",
+      "venue": "ACM MM",
+      "year": 2025,
+      "url": "https://doi.org/10.1145/3746027.3754501",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "acmmm-2025-3746027.3754502",
+      "title": "Multi-Object Sketch Animation with Grouping and Motion Trajectory Priors",
+      "venue": "ACM MM",
+      "year": 2025,
+      "url": "https://doi.org/10.1145/3746027.3754502",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "acmmm-2025-3746027.3754503",
+      "title": "TF-ATM: Training-Free Adaptive Token Merging",
+      "venue": "ACM MM",
+      "year": 2025,
+      "url": "https://doi.org/10.1145/3746027.3754503",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "acmmm-2025-3746027.3754979",
+      "title": "DCNOT: Diffusion-Cascaded Neural Optimal Transport for Scalable Multi-Domain Image-to-Image Translation",
+      "venue": "ACM MM",
+      "year": 2025,
+      "url": "https://doi.org/10.1145/3746027.3754979",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "acmmm-2025-3746027.3754987",
+      "title": "The Overlooked Matters: Revisiting Background, Prototype, and Activation in Few-Shot Medical Image Segmentation",
+      "venue": "ACM MM",
+      "year": 2025,
+      "url": "https://doi.org/10.1145/3746027.3754987",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "acmmm-2025-3746027.3755001",
+      "title": "GOES: 3D Gaussian-based One-shot Head Animation with Any Emotion and Any Style",
+      "venue": "ACM MM",
+      "year": 2025,
+      "url": "https://doi.org/10.1145/3746027.3755001",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "acmmm-2025-3746027.3755013",
+      "title": "Positional Prompt Tuning for Efficient 3D Representation Learning",
+      "venue": "ACM MM",
+      "year": 2025,
+      "url": "https://doi.org/10.1145/3746027.3755013",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "acmmm-2025-3746027.3755014",
+      "title": "ISDrama: Immersive Spatial Drama Generation through Multimodal Prompting",
+      "venue": "ACM MM",
+      "year": 2025,
+      "url": "https://doi.org/10.1145/3746027.3755014",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "acmmm-2025-3746027.3755015",
+      "title": "Trusted Open-World Multi-View Classification with Dynamic Opinion Aggregation",
+      "venue": "ACM MM",
+      "year": 2025,
+      "url": "https://doi.org/10.1145/3746027.3755015",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "acmmm-2025-3746027.3755016",
+      "title": "FAB-Attack: Fabric-Aware Adversarial Attacks on Person Detectors under Motion Blur",
+      "venue": "ACM MM",
+      "year": 2025,
+      "url": "https://doi.org/10.1145/3746027.3755016",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "acmmm-2025-3746027.3755019",
+      "title": "BoxSeg: Quality-Aware and Peer-Assisted Learning for Box-supervised Instance Segmentation",
+      "venue": "ACM MM",
+      "year": 2025,
+      "url": "https://doi.org/10.1145/3746027.3755019",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "acmmm-2025-3746027.3755039",
+      "title": "Interpreting Radiologist's Intention from Eye Movements in Chest X-ray Diagnosis",
+      "venue": "ACM MM",
+      "year": 2025,
+      "url": "https://doi.org/10.1145/3746027.3755039",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "acmmm-2025-3746027.3755064",
+      "title": "Uni-Layout: Integrating Human Feedback in Unified Layout Generation and Evaluation",
+      "venue": "ACM MM",
+      "year": 2025,
+      "url": "https://doi.org/10.1145/3746027.3755064",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "acmmm-2025-3746027.3755065",
+      "title": "Learning Evidential Delta Denoising Scores for Video Editing",
+      "venue": "ACM MM",
+      "year": 2025,
+      "url": "https://doi.org/10.1145/3746027.3755065",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "acmmm-2025-3746027.3755068",
+      "title": "Reversible Privacy Preserving on Vision-Language Models via Adversarial Multimodal Key",
+      "venue": "ACM MM",
+      "year": 2025,
+      "url": "https://doi.org/10.1145/3746027.3755068",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "acmmm-2025-3746027.3755071",
+      "title": "Scalable Multi-view Clustering based on Tight Anchor Distribution",
+      "venue": "ACM MM",
+      "year": 2025,
+      "url": "https://doi.org/10.1145/3746027.3755071",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "acmmm-2025-3746027.3755072",
+      "title": "FreeInsert: Disentangled Text-Guided Object Insertion in 3D Gaussian Scene without Spatial Priors",
+      "venue": "ACM MM",
+      "year": 2025,
+      "url": "https://doi.org/10.1145/3746027.3755072",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "acmmm-2025-3746027.3755073",
+      "title": "Deep Multi-Level Contrastive Clustering for Multi-Modal Remote Sensing Images",
+      "venue": "ACM MM",
+      "year": 2025,
+      "url": "https://doi.org/10.1145/3746027.3755073",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "acmmm-2025-3746027.3755074",
+      "title": "B4DL: A Benchmark for 4D LiDAR LLM in Spatio-Temporal Understanding",
+      "venue": "ACM MM",
+      "year": 2025,
+      "url": "https://doi.org/10.1145/3746027.3755074",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "acmmm-2025-3746027.3755078",
+      "title": "Dual-Constraint Multi-view Fuzzy Clustering with Scalable Anchor Graph Learning",
+      "venue": "ACM MM",
+      "year": 2025,
+      "url": "https://doi.org/10.1145/3746027.3755078",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "acmmm-2025-3746027.3755086",
+      "title": "BridgeGLM: Bridging Graph and Language Spaces for Domain Generalization",
+      "venue": "ACM MM",
+      "year": 2025,
+      "url": "https://doi.org/10.1145/3746027.3755086",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "acmmm-2025-3746027.3755464",
+      "title": "Implicit Retinex Decomposition with Chromaticity Disentanglement for Low-Light Image Enhancement",
+      "venue": "ACM MM",
+      "year": 2025,
+      "url": "https://doi.org/10.1145/3746027.3755464",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "acmmm-2025-3746027.3755465",
+      "title": "Multi-modal Prototype Guided Few-shot Object Detection",
+      "venue": "ACM MM",
+      "year": 2025,
+      "url": "https://doi.org/10.1145/3746027.3755465",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "acmmm-2025-3746027.3755474",
+      "title": "AnchorSync: Global Consistency Optimization for Long Video Editing",
+      "venue": "ACM MM",
+      "year": 2025,
+      "url": "https://doi.org/10.1145/3746027.3755474",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "acmmm-2025-3746027.3755485",
+      "title": "NIVM: Real-time View Morphing via Neural Implicit Function",
+      "venue": "ACM MM",
+      "year": 2025,
+      "url": "https://doi.org/10.1145/3746027.3755485",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "acmmm-2025-3746027.3755498",
+      "title": "Mitigating the Evolving Semantic Entanglement in Continual Learning of Vision-Language Models",
+      "venue": "ACM MM",
+      "year": 2025,
+      "url": "https://doi.org/10.1145/3746027.3755498",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "acmmm-2025-3746027.3755499",
+      "title": "DEPO: Enhancing E-commerce Image Background Generation with Short Trajectory Direct Expected Preference Optimization",
+      "venue": "ACM MM",
+      "year": 2025,
+      "url": "https://doi.org/10.1145/3746027.3755499",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "acmmm-2025-3746027.3755520",
+      "title": "EvoVLMA: Evolutionary Vision-Language Model Adaptation",
+      "venue": "ACM MM",
+      "year": 2025,
+      "url": "https://doi.org/10.1145/3746027.3755520",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "acmmm-2025-3746027.3755521",
+      "title": "Freq-RWKV: Granularity-Aware Spatial-Frequency Synergy via Dual-Domain Recurrent Scanning for Pan-sharpening",
+      "venue": "ACM MM",
+      "year": 2025,
+      "url": "https://doi.org/10.1145/3746027.3755521",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "acmmm-2025-3746027.3755522",
+      "title": "EmoDETective: Detecting, Exploring, and Thinking Emotional Cause in Videos",
+      "venue": "ACM MM",
+      "year": 2025,
+      "url": "https://doi.org/10.1145/3746027.3755522",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "acmmm-2025-3746027.3755527",
+      "title": "Exploring Palette based Color Guidance in Diffusion Models",
+      "venue": "ACM MM",
+      "year": 2025,
+      "url": "https://doi.org/10.1145/3746027.3755527",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "acmmm-2025-3746027.3755528",
+      "title": "Discovering Maximum Frequency Consensus: Lightweight Federated Learning for Medical Image Segmentation",
+      "venue": "ACM MM",
+      "year": 2025,
+      "url": "https://doi.org/10.1145/3746027.3755528",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "acmmm-2025-3746027.3755529",
+      "title": "StrandDesigner: Towards Practical Strand Generation with Sketch Guidance",
+      "venue": "ACM MM",
+      "year": 2025,
+      "url": "https://doi.org/10.1145/3746027.3755529",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "acmmm-2025-3746027.3755531",
+      "title": "DSP: Dense-Sparse Parallel Networks for Self-supervised 3D Multi-person Pose Estimation from Multiple Views",
+      "venue": "ACM MM",
+      "year": 2025,
+      "url": "https://doi.org/10.1145/3746027.3755531",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "acmmm-2025-3746027.3755532",
+      "title": "InterAnimate: Taming Region-Aware Diffusion Model for Realistic Human Interaction Animation",
+      "venue": "ACM MM",
+      "year": 2025,
+      "url": "https://doi.org/10.1145/3746027.3755532",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "acmmm-2025-3746027.3755536",
+      "title": "MoTAS: MoE-Guided Feature Selection from TTS-Augmented Speech for Enhanced Multimodal Alzheimer's Early Screening",
+      "venue": "ACM MM",
+      "year": 2025,
+      "url": "https://doi.org/10.1145/3746027.3755536",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "acmmm-2025-3746027.3755804",
+      "title": "LSFDNet: A Single-Stage Fusion and Detection Network for Ships Using SWIR and LWIR",
+      "venue": "ACM MM",
+      "year": 2025,
+      "url": "https://doi.org/10.1145/3746027.3755804",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "acmmm-2025-3746027.3755805",
+      "title": "Skynet-V1: Towards Early Warning of Video Abnormal Events via A Spatial-temporal Causal-enhanced MoE Framework",
+      "venue": "ACM MM",
+      "year": 2025,
+      "url": "https://doi.org/10.1145/3746027.3755805",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "acmmm-2025-3746027.3755827",
+      "title": "Accelerating Diffusion Models via Parallel Denoising",
+      "venue": "ACM MM",
+      "year": 2025,
+      "url": "https://doi.org/10.1145/3746027.3755827",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "acmmm-2025-3746027.3755833",
+      "title": "Through Someone Else's Eyes: Lifelogging Meets Narrative Virtual Reality",
+      "venue": "ACM MM",
+      "year": 2025,
+      "url": "https://doi.org/10.1145/3746027.3755833",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "acmmm-2025-3746027.3758141",
+      "title": "Compliance Rating Scheme: A Data Provenance Framework for Generative AI Datasets",
+      "venue": "ACM MM",
+      "year": 2025,
+      "url": "https://doi.org/10.1145/3746027.3758141",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "acmmm-2025-3746027.3758142",
+      "title": "A Novel Perspective on Low-Light Image Enhancement: Leveraging Artifact Regularization and Walsh-Hadamard Transform",
+      "venue": "ACM MM",
+      "year": 2025,
+      "url": "https://doi.org/10.1145/3746027.3758142",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "acmmm-2025-3746027.3758148",
+      "title": "Singing Timbre Popularity Assessment Based on Multimodal Large Foundation Model",
+      "venue": "ACM MM",
+      "year": 2025,
+      "url": "https://doi.org/10.1145/3746027.3758148",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "acmmm-2025-3746027.3758158",
+      "title": "Abstractive Visual Understanding of Multi-modal Structured Knowledge: A New Perspective for MLLM Evaluation",
+      "venue": "ACM MM",
+      "year": 2025,
+      "url": "https://doi.org/10.1145/3746027.3758158",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "acmmm-2025-3746027.3758194",
+      "title": "A Large-scale Universal Evaluation Benchmark For Face Forgery Detection",
+      "venue": "ACM MM",
+      "year": 2025,
+      "url": "https://doi.org/10.1145/3746027.3758194",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "acmmm-2026-3767308.3834905",
+      "title": "Adaptive Action Unit Injection for Context-Based Emotion Recognition with Large Vision-Language Models",
+      "venue": "ACM MM",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3767308.3834905",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "acmmm-2026-3767308.3835075",
+      "title": "Learning Drone Videography Planning by Watching Videos",
+      "venue": "ACM MM",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3767308.3835075",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "acmmm-2026-3767308.3835090",
+      "title": "Multimodal-Guided Diffusion Model for Composite Image Lighting Adaptation via Curriculum Lighting Learning",
+      "venue": "ACM MM",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3767308.3835090",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "acmmm-2026-3767308.3835166",
+      "title": "HonestFace: Towards Honest Face Restoration with One-Step Diffusion Model",
+      "venue": "ACM MM",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3767308.3835166",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "acmmm-2026-3767308.3835240",
+      "title": "Open Multimodal Retrieval-Augmented Factual Image Generation",
+      "venue": "ACM MM",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3767308.3835240",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "acmmm-2026-3767308.3835256",
+      "title": "ZoomV: Temporal Zoom-in for Efficient Long Video Understanding",
+      "venue": "ACM MM",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3767308.3835256",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "acmmm-2026-3767308.3835347",
+      "title": "Omni-SafetyBench: A Benchmark for Safety Evaluation of Audio-Visual Large Language Models",
+      "venue": "ACM MM",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3767308.3835347",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "acmmm-2026-3767308.3835377",
+      "title": "Non-Uniform Class-Wise Coreset Selection for Vision Model Fine-tuning",
+      "venue": "ACM MM",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3767308.3835377",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "acmmm-2026-3767308.3835421",
+      "title": "DSPO: Direct Semantic Preference Optimization for Real-World Image Super-Resolution",
+      "venue": "ACM MM",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3767308.3835421",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "acmmm-2026-3767308.3835496",
+      "title": "CAPT: Class-Aware Prompt Tuning for Federated Long-Tailed Learning with Vision-Language Model",
+      "venue": "ACM MM",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3767308.3835496",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "acmmm-2026-3767308.3835605",
+      "title": "EgoDemoGen: Egocentric Demonstration Generation for Viewpoint Generalization in Robotic Manipulation",
+      "venue": "ACM MM",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3767308.3835605",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "acmmm-2026-3767308.3835665",
+      "title": "Hierarchical Dual-Teacher Distillation for Spatial Reasoning of MLLM-Based Agents in Embodied Tasks",
+      "venue": "ACM MM",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3767308.3835665",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "acmmm-2026-3767308.3835698",
+      "title": "SplitGaussian: Reconstructing Dynamic Scenes via Visual Geometry Decomposition",
+      "venue": "ACM MM",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3767308.3835698",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "acmmm-2026-3767308.3835753",
+      "title": "SIR-HVINet: Simulated Infrared Guided HVI Color Space for Low-Light Image Enhancement",
+      "venue": "ACM MM",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3767308.3835753",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "acmmm-2026-3767308.3835778",
+      "title": "THG-Track: Temporal Heterogeneous Graph Structure Learning for Satellite-Video Multi-Object Tracking",
+      "venue": "ACM MM",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3767308.3835778",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "acmmm-2026-3767308.3835802",
+      "title": "ASDG: MLLM-based Audio Semantics for Dance Generation",
+      "venue": "ACM MM",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3767308.3835802",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "acmmm-2026-3767308.3835867",
+      "title": "I 2 RSTD: Benchmark and A Prompt-Based Approach for Incremental Infrared Small Target Detection",
+      "venue": "ACM MM",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3767308.3835867",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "acmmm-2026-3767308.3835890",
+      "title": "Mitigating Hallucinations in Large Multimodal Reasoning Models by Regulating Parametric Prior Drift",
+      "venue": "ACM MM",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3767308.3835890",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "acmmm-2026-3767308.3835911",
+      "title": "Local Manifold Sensitivity and Regularization in Long-Tailed Recognition",
+      "venue": "ACM MM",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3767308.3835911",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "acmmm-2026-3767308.3835918",
+      "title": "FedTIS: Federated Text-to-Image Stylization via Topology-Guided Multi-Attribute Composition",
+      "venue": "ACM MM",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3767308.3835918",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "acmmm-2026-3767308.3835978",
+      "title": "DPE-Align: Fine-Grained Emotional Alignment through Dual-Process Verification and Strategic Planning",
+      "venue": "ACM MM",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3767308.3835978",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "acmmm-2026-3767308.3835985",
+      "title": "Debiased Causal Reasoning Hypergraphs for Multimodal Emotion-Cause Pair Extraction in Conversations",
+      "venue": "ACM MM",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3767308.3835985",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "acmmm-2026-3767308.3835986",
+      "title": "CityRiSE: Reasoning Urban Socio-Economic Status in Large Vision-Language Models via Reinforcement Learning",
+      "venue": "ACM MM",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3767308.3835986",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "acmmm-2026-3767308.3835993",
+      "title": "Med-OR: Curriculum Reinforcement Learning for Open-Ended Medical Visual Reasoning",
+      "venue": "ACM MM",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3767308.3835993",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "acmmm-2026-3767308.3835997",
+      "title": "S2WAM: A Self-Supervised World Action Model from Sequential Multimodal Observations for Autonomous Driving",
+      "venue": "ACM MM",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3767308.3835997",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "acmmm-2026-3767308.3836059",
+      "title": "U-HSR: A Unified Paradigm for Hyperspectral Image Super-Resolution Across Diverse Spatial Morphologies",
+      "venue": "ACM MM",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3767308.3836059",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "acmmm-2026-3767308.3836064",
+      "title": "AIMRater: AI-Powered Multimodal Clinical Skill Assessment in Mixed Reality",
+      "venue": "ACM MM",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3767308.3836064",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "acmmm-2026-3767308.3836084",
+      "title": "SpatialGS: Relative Spatial Regularization in Gaussian Splatting for Layout-guided text-to-3D generation",
+      "venue": "ACM MM",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3767308.3836084",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "acmmm-2026-3767308.3836156",
+      "title": "Bridging Language and Geometry: Entropy-Aware Training for Text-to-CAD Generation",
+      "venue": "ACM MM",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3767308.3836156",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "acmmm-2026-3767308.3836157",
+      "title": "Preserving Geometric Fidelity in Efficient Transformer-Based PDE Solvers",
+      "venue": "ACM MM",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3767308.3836157",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "acmmm-2026-3767308.3836204",
+      "title": "Towards Generalizable Deepfake Detection: Mitigating Training Bias via Generalization Bound Tightening",
+      "venue": "ACM MM",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3767308.3836204",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "acmmm-2026-3767308.3836215",
+      "title": "BLM 1 : A Boundless Large Model for Cross-Space, Cross-Task, and Cross-Embodiment Learning",
+      "venue": "ACM MM",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3767308.3836215",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "acmmm-2026-3767308.3836224",
+      "title": "High-Efficiency Coding for Multi-Agent Communication via Characteristic-Aware Latent Rectification",
+      "venue": "ACM MM",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3767308.3836224",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "acmmm-2026-3767308.3836358",
+      "title": "CDR-GS: 3D Gaussian Splatting for Cross-Device Rendering",
+      "venue": "ACM MM",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3767308.3836358",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "acmmm-2026-3767308.3836360",
+      "title": "KLT-GS: Just Noticeable Difference Perceptual Prior-Guided Compression for 3D Gaussian Splatting",
+      "venue": "ACM MM",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3767308.3836360",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "acmmm-2026-3767308.3836436",
+      "title": "Speak on Cue, Remember on Point: Event-Aware Streaming Video Commentary",
+      "venue": "ACM MM",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3767308.3836436",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "acmmm-2026-3767308.3836462",
+      "title": "Memory-Guided Multi-Token Semantic Decomposition for Open-world Person Re-identification",
+      "venue": "ACM MM",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3767308.3836462",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "acmmm-2026-3767308.3836467",
+      "title": "TriVLA: A Triple-System-Based Unified Vision-Language-Action Model with Episodic World Modeling for General Robot Control",
+      "venue": "ACM MM",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3767308.3836467",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "acmmm-2026-3767308.3836530",
+      "title": "Attention Switch is All You Need: Collaborative Token and KV Compression for Long Video Inference in Hybrid MLLMs",
+      "venue": "ACM MM",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3767308.3836530",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "acmmm-2026-3767308.3836566",
+      "title": "Globally Robust Incomplete Multi-View Clustering under Complex Noise",
+      "venue": "ACM MM",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3767308.3836566",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "acmmm-2026-3767308.3838638",
+      "title": "CASTER: A Multimodal Dataset and Benchmark for Observation-Grounded StarCraft Commentary Generation",
+      "venue": "ACM MM",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3767308.3838638",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "acmmm-2026-3767308.3838639",
+      "title": "DDL: A Large-Scale Dataset for Deepfake Detection and Localization in Diversified Real-World Scenarios",
+      "venue": "ACM MM",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3767308.3838639",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "acmmm-2026-3767308.3838647",
+      "title": "Hitchcock-300K: A Master-Level Camera Control Dataset for Video Generation and Editing",
+      "venue": "ACM MM",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3767308.3838647",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "acmmm-2026-3767308.3838656",
+      "title": "MedMKG: Benchmarking Medical Knowledge Exploitation with Multimodal Knowledge Graph",
+      "venue": "ACM MM",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3767308.3838656",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "kdd-2026-3770854.3780161",
+      "title": "CSSG: A Continuous Spatio-temporal Graph Learning Framework with Scalable Spatial Granularity",
+      "venue": "KDD",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3770854.3780161",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "kdd-2026-3770854.3780266",
+      "title": "SIGHP: Scalable Information-Guided Hypergraph Partitioner",
+      "venue": "KDD",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3770854.3780266",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "kdd-2026-3770854.3780297",
+      "title": "Awaken the Giant: Activating LLMs via Deep Model Guidance for Boundary-aware Medication Recommendation",
+      "venue": "KDD",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3770854.3780297",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "kdd-2026-3770854.3783920",
+      "title": "KBest: Efficient Vector Search on Kunpeng CPU",
+      "venue": "KDD",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3770854.3783920",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "kdd-2026-3770854.3783948",
+      "title": "ACT: An Adaptive Combinatorial Testing Framework at Scale",
+      "venue": "KDD",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3770854.3783948",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "kdd-2026-3770854.3783954",
+      "title": "MCGrad : Multicalibration at Web Scale",
+      "venue": "KDD",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3770854.3783954",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "kdd-2026-3770855.3817472",
+      "title": "SATA-Bench : Select All That Apply Benchmark For Multiple Choice Questions",
+      "venue": "KDD",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3770855.3817472",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "kdd-2026-3770855.3817487",
+      "title": "Automating End-to-End Hybrid Query Processing: Benchmark, Solution, and Insights",
+      "venue": "KDD",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3770855.3817487",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "kdd-2026-3770855.3817496",
+      "title": "MirrorBench: A Benchmark to Evaluate Conversational User-Proxy Agents for Human-Likeness",
+      "venue": "KDD",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3770855.3817496",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "kdd-2026-3770855.3817511",
+      "title": "PhotoBench: Beyond Visual Matching Towards Personalized Intent-Driven Photo Retrieval",
+      "venue": "KDD",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3770855.3817511",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "kdd-2026-3770855.3817537",
+      "title": "MicrobeQuest: A Context-Aware Multimodal Benchmark for Microbiology Information Extraction",
+      "venue": "KDD",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3770855.3817537",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "kdd-2026-3770855.3817547",
+      "title": "AgentCity: An AI-Maintained Continuous Benchmark for Traffic Prediction",
+      "venue": "KDD",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3770855.3817547",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "kdd-2026-3770855.3817555",
+      "title": "Agent-Diff: Benchmarking LLM Agents on Enterprise API Tasks via Code Execution with State-Diff-Based Evaluation",
+      "venue": "KDD",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3770855.3817555",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "kdd-2026-3770855.3817560",
+      "title": "Towards Quantum Program Bug Datasets and Benchmarking",
+      "venue": "KDD",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3770855.3817560",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "kdd-2026-3770855.3817561",
+      "title": "PolySpeech-100: A Large-Scale Benchmark for Speech Understanding Across 100+ Languages and Dialects",
+      "venue": "KDD",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3770855.3817561",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "kdd-2026-3770855.3817610",
+      "title": "Mitigating Anomaly Hallucination: A Model-Agnostic Framework for Unsupervised Anomaly Detection on Dynamic Graphs",
+      "venue": "KDD",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3770855.3817610",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "kdd-2026-3770855.3817624",
+      "title": "SigFJProp: Lightweight and Scalable Signed Graph Learning via Opinion Dynamics",
+      "venue": "KDD",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3770855.3817624",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "kdd-2026-3770855.3817627",
+      "title": "Learning Graph Rationales to Compress Long Chains of Thought in Multimodal Reasoning",
+      "venue": "KDD",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3770855.3817627",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "kdd-2026-3770855.3817645",
+      "title": "Two-Stage Auctions with Bid Refinement for Online Advertising",
+      "venue": "KDD",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3770855.3817645",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "kdd-2026-3770855.3817650",
+      "title": "Think Less, Act Warranted: Efficient Tool-Integrated Reasoning via Dual-Efficiency Regularization",
+      "venue": "KDD",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3770855.3817650",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "kdd-2026-3770855.3817651",
+      "title": "Towards Efficient Embodied Reasoning: Mixture-of-Depth Compute Allocation for Vision-Language-Action Model",
+      "venue": "KDD",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3770855.3817651",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "kdd-2026-3770855.3817661",
+      "title": "HeimdaLLM: Efficient Cloud-assisted Federated Fine-tuning with Zeroth-Order Rectification for LLMs",
+      "venue": "KDD",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3770855.3817661",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "kdd-2026-3770855.3817667",
+      "title": "CAST-Norm: Coupled Adaptive Spatio-Temporal Normalization for Multivariate Time Series Forecasting",
+      "venue": "KDD",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3770855.3817667",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "kdd-2026-3770855.3817688",
+      "title": "A Progressive Visual-Logic-Aligned Framework for Ride-Hailing Adjudication",
+      "venue": "KDD",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3770855.3817688",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "kdd-2026-3770855.3817703",
+      "title": "CDRRM: Contrast-Driven Rubric Generation for Reliable and Interpretable Reward Modeling",
+      "venue": "KDD",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3770855.3817703",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "kdd-2026-3770855.3817717",
+      "title": "Self-Regulating Prompt Expansion for Continual Learning",
+      "venue": "KDD",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3770855.3817717",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "kdd-2026-3770855.3817722",
+      "title": "Adaptive Pseudo-Labeling via Word Coherence for Topic Modeling",
+      "venue": "KDD",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3770855.3817722",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "kdd-2026-3770855.3817724",
+      "title": "Beyond Semantic Understanding: Preserving Collaborative Frequency Components in LLM-based Recommendation",
+      "venue": "KDD",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3770855.3817724",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "kdd-2026-3770855.3817735",
+      "title": "Offline Long-Term Causal Effect Estimation with Short-Term Experimental Data for Recommendation Systems",
+      "venue": "KDD",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3770855.3817735",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "kdd-2026-3770855.3817747",
+      "title": "HURST: Heterogeneity-Adaptive Urban Foundation Models for Spatiotemporal Prediction via Self-Partitional Mixture-of-Spatial-Experts",
+      "venue": "KDD",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3770855.3817747",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "kdd-2026-3770855.3817753",
+      "title": "PolarFormer: Radial-Angular Latent Modeling for Unconditional Time Series Generation",
+      "venue": "KDD",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3770855.3817753",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "kdd-2026-3770855.3817771",
+      "title": "Taming Multi-Dimensional Tail: A Factorized Tail-Interaction Framework for Hyperscale Cloud Workload Forecasting",
+      "venue": "KDD",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3770855.3817771",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "kdd-2026-3770855.3817786",
+      "title": "AnchorMoE: Interpretable Time Series Classification via Anchor-Routed MoE",
+      "venue": "KDD",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3770855.3817786",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "kdd-2026-3770855.3817787",
+      "title": "Effective Intra-Inter Interaction Learning for Relational Tables",
+      "venue": "KDD",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3770855.3817787",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "kdd-2026-3770855.3817811",
+      "title": "Diffusion-based Spatio-temporal Interpolation with Dynamic Sensor Sets",
+      "venue": "KDD",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3770855.3817811",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "kdd-2026-3770855.3817832",
+      "title": "FreqCore: A Frequency Domain Perspective on Coreset Selection",
+      "venue": "KDD",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3770855.3817832",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "kdd-2026-3770855.3817838",
+      "title": "Rethinking Generalization in Graphs: A Hierarchical Interaction Perspective for Generalist Detection",
+      "venue": "KDD",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3770855.3817838",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "kdd-2026-3770855.3817843",
+      "title": "Decentralized Stochastic Nonconvex Optimization under the (L 0 ,L 1 )-Smoothness",
+      "venue": "KDD",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3770855.3817843",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "kdd-2026-3770855.3817855",
+      "title": "Intuition-Guided Latent Reasoning for LLM-Based Recommendation",
+      "venue": "KDD",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3770855.3817855",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "kdd-2026-3770855.3817877",
+      "title": "Physically-Constrained Mamba-SDE for Remaining Useful Life Prediction under Irregular Observations",
+      "venue": "KDD",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3770855.3817877",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "kdd-2026-3770855.3817886",
+      "title": "UCB-Based Feature Engineering for Cold-Start in Recommenders",
+      "venue": "KDD",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3770855.3817886",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "kdd-2026-3770855.3817905",
+      "title": "UniAd: Unified Adversarial Alignment for Unsupervised Cross-Domain Industrial Anomaly Detection",
+      "venue": "KDD",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3770855.3817905",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "kdd-2026-3770855.3817932",
+      "title": "LEAP: Learning-Dynamics-Guided Open-Loop Pricing for LLM Data Acquisition",
+      "venue": "KDD",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3770855.3817932",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "kdd-2026-3770855.3817933",
+      "title": "Label-consistent Clustering for Evolving Data",
+      "venue": "KDD",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3770855.3817933",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "kdd-2026-3770855.3817948",
+      "title": "SpotAgent: Grounding Visual Geo-localization in Large Vision-Language Models through Agentic Reasoning",
+      "venue": "KDD",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3770855.3817948",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "kdd-2026-3770855.3817959",
+      "title": "End-to-End Structured Information Extraction from Mixed-Script Documents in Open Compositional Symbol Systems",
+      "venue": "KDD",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3770855.3817959",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "kdd-2026-3770855.3817970",
+      "title": "Semantic-Symbolic Knowledge Consensus for Multilingual Question Answering",
+      "venue": "KDD",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3770855.3817970",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "kdd-2026-3770855.3817987",
+      "title": "TuneAgent: Agentic Operating System Kernel Tuning with Reinforcement Learning",
+      "venue": "KDD",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3770855.3817987",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "kdd-2026-3770855.3817988",
+      "title": "Mitigating Neuro-Symbolic Reasoning Shortcuts with Data-Driven Knowledge Augmentation",
+      "venue": "KDD",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3770855.3817988",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "kdd-2026-3770855.3818038",
+      "title": "Certified Signed Graph Unlearning",
+      "venue": "KDD",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3770855.3818038",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "kdd-2026-3770855.3818059",
+      "title": "Latent Causal Flow: Continuous Backdoor Adjustment for Time Series Generation",
+      "venue": "KDD",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3770855.3818059",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "kdd-2026-3770855.3818060",
+      "title": "MGTA: Multi-scale Graph Tokens Alignment for CTR Prediction via Pre-trained Language Models",
+      "venue": "KDD",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3770855.3818060",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "kdd-2026-3770855.3818065",
+      "title": "RaceMED: A Race-Aware Approach to Accurate and Fair Medication Recommendation",
+      "venue": "KDD",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3770855.3818065",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "kdd-2026-3770855.3818124",
+      "title": "FedTT: A Federated Spatio-Temporal Learning Framework for Cross-City Traffic Knowledge Transfer",
+      "venue": "KDD",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3770855.3818124",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "kdd-2026-3770855.3818135",
+      "title": "Entrywise Error Bounds for Spectral Ranking with Semi-Random Adversaries",
+      "venue": "KDD",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3770855.3818135",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "kdd-2026-3770855.3818136",
+      "title": "ActivationBackdoor: Backdooring Large Language Models in Collaborative Inference via Intermediate Activations",
+      "venue": "KDD",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3770855.3818136",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "kdd-2026-3770855.3818146",
+      "title": "SAGEO Arena: A Realistic Environment for Evaluating Search-Augmented Generative Engine Optimization",
+      "venue": "KDD",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3770855.3818146",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "kdd-2026-3770855.3818172",
+      "title": "EmergentBridge: Improving Zero-Shot Cross-Modal Transfer in Unified Multimodal Embedding Models",
+      "venue": "KDD",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3770855.3818172",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "kdd-2026-3770855.3818176",
+      "title": "Text-Guided Visual Representation Learning for Robust Multimodal E-Commerce Recommendation",
+      "venue": "KDD",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3770855.3818176",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "kdd-2026-3770855.3818196",
+      "title": "Semantic Association vs. Position: Which Information Do Attention Heads Prefer?",
+      "venue": "KDD",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3770855.3818196",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "kdd-2026-3770855.3818198",
+      "title": "Hyper-KGGen: A Skill-Driven Knowledge Extractor for High-Quality Knowledge Hypergraph Generation",
+      "venue": "KDD",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3770855.3818198",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "kdd-2026-3770855.3818203",
+      "title": "DA 2 -Unlearn: Dual-Adaptive Forget-Repair-Based Recommendation Unlearning",
+      "venue": "KDD",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3770855.3818203",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "kdd-2026-3770855.3818326",
+      "title": "Breaking the Likelihood Trap: Consistent Generative Recommendation with Graph-structured Model",
+      "venue": "KDD",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3770855.3818326",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "kdd-2026-3770855.3818350",
+      "title": "D 3 -Subsidy: Online and Sequential Driver Subsidy Decision-Making for Large-Scale Ride-Hailing Market",
+      "venue": "KDD",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3770855.3818350",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "kdd-2026-3770855.3818383",
+      "title": "DuCCAE: A Hybrid Engine for Immersive Conversation via Collaboration, Augmentation, and Evolution",
+      "venue": "KDD",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3770855.3818383",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "kdd-2026-3770855.3818425",
+      "title": "GPR: Towards a Generative Pre-trained One-Model Paradigm for Large-Scale Advertising Recommendation",
+      "venue": "KDD",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3770855.3818425",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "kdd-2026-3770855.3818441",
+      "title": "LineLM: An Operational Language Model for Minimizing Expert Curation Effort in Large-Scale Geospatial Vector Lines",
+      "venue": "KDD",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3770855.3818441",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "kdd-2026-3770855.3818453",
+      "title": "NSR-Boost: A Neuro-Symbolic Residual Boosting Framework for Industrial Legacy Models",
+      "venue": "KDD",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3770855.3818453",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "kdd-2026-3770855.3818465",
+      "title": "Ranking Anomalous Subsequences in Large Scale Streaming Data for Efficient Triage",
+      "venue": "KDD",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3770855.3818465",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "kdd-2026-3770855.3818466",
+      "title": "RAPID: A Scalable and Controllable Physics-Informed Diffusion Framework for Real-Time Pedestrian Trajectory Generation",
+      "venue": "KDD",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3770855.3818466",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "kdd-2026-3770855.3818471",
+      "title": "Retrieval-Augmented Generation with Covariate Time Series",
+      "venue": "KDD",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3770855.3818471",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "kdd-2026-3770855.3818480",
+      "title": "SHERLOCK: Towards Dynamic Knowledge Adaptation in LLM-enhanced E-commerce Risk Management",
+      "venue": "KDD",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3770855.3818480",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "kdd-2026-3770855.3818486",
+      "title": "Stop Treating Collisions Equally: Qualification-Aware Semantic ID Learning for Recommendation at Industrial Scale",
+      "venue": "KDD",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3770855.3818486",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "kdd-2026-3770855.3818656",
+      "title": "Riemannian Geometry Speaks Louder Than Words: From Graph Foundation Model to Next-Generation Graph Intelligence",
+      "venue": "KDD",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3770855.3818656",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "kdd-2026-3770855.3818662",
+      "title": "Towards Resilient and Autonomous Networks: A BlueSky Vision on AI-Native 6G",
+      "venue": "KDD",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3770855.3818662",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "kdd-2026-3770855.3818826",
+      "title": "Don't Just Encode But See: A Data-Centric Paradigm for Visual Molecular Understanding in Large Language Models",
+      "venue": "KDD",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3770855.3818826",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "kdd-2026-3770855.3818827",
+      "title": "SurfDesign: Effective Protein Design on Molecular Surfaces",
+      "venue": "KDD",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3770855.3818827",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "kdd-2026-3770855.3818837",
+      "title": "ProtoPSR: Prototype-guided Pairwise Similarity Regularization for Robust Spatial Multi-Omics Integration",
+      "venue": "KDD",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3770855.3818837",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "kdd-2026-3770855.3818845",
+      "title": "Enhancing Protein Representation Learning via Manifold Restore Mixing",
+      "venue": "KDD",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3770855.3818845",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "kdd-2026-3770855.3818874",
+      "title": "Dynamic Discard Deep Learning for Rice Yield Prediction on Mixed-Accuracy Datasets",
+      "venue": "KDD",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3770855.3818874",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "kdd-2026-3770855.3818878",
+      "title": "UniEdit: A Graph-based MoE Alternative to Sequence Generation for Molecular Editing",
+      "venue": "KDD",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3770855.3818878",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "kdd-2026-3770855.3818879",
+      "title": "OmniPlan: An Adaptive Framework for Timely and Near-Optimal Network Planning Optimization",
+      "venue": "KDD",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3770855.3818879",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "kdd-2026-3770855.3818907",
+      "title": "Mitigating Spurious Correlations in Mental Health Analysis: A Contrastive Learning Approach for Cross-Domain Robustness",
+      "venue": "KDD",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3770855.3818907",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "kdd-2026-3770855.3818909",
+      "title": "ASPI-DiT: An Amortized Diffusion-Transformer Framework for Ill-Posed Mechanistic Parameter Inversion",
+      "venue": "KDD",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3770855.3818909",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "kdd-2026-3770855.3818923",
+      "title": "Neural Gaussian Radio Fields for Channel Estimation",
+      "venue": "KDD",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3770855.3818923",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "kdd-2026-3770855.3818944",
+      "title": "Designing A Scalable LLM Agent Framework for Large-scale Urban Segregation Simulation",
+      "venue": "KDD",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3770855.3818944",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "kdd-2026-3770855.3818949",
+      "title": "MindAdapter: Few-Shot Parameter-Efficient Residual Calibration of Cross-Subject Brain-to-Visual Decoding Models",
+      "venue": "KDD",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3770855.3818949",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "kdd-2026-3770855.3818969",
+      "title": "ENGGT: An Edge-Node Guided Graph Transformer for Spatial Domain Parsing with Accurate Boundaries",
+      "venue": "KDD",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3770855.3818969",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "kdd-2026-3770855.3818980",
+      "title": "GALS-Fold: Geometry-Aware Long-Short RNA Inverse Folding with Linear Scaling",
+      "venue": "KDD",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3770855.3818980",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "kdd-2026-3770855.3819039",
+      "title": "TrustPPI: Deformation Stability as an Architecture-Spanning Reliability Signal for Protein-Protein Interaction Prediction",
+      "venue": "KDD",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3770855.3819039",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "kdd-2026-3770855.3819040",
+      "title": "BindCLIP: A Unified Contrastive-Generative Representation Learning Framework for Virtual Screening",
+      "venue": "KDD",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3770855.3819040",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "kdd-2026-3770855.3819054",
+      "title": "The Words of Proteins: Motif-Level Language Modeling for Interpretable Protein Generation",
+      "venue": "KDD",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3770855.3819054",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "neurips-2026-t3VdYykgSV",
+      "title": "Evaluating Uncertainty Calibration in Probabilistic Time Series Foundation Models",
+      "venue": "NeurIPS",
+      "year": 2026,
+      "url": "https://openreview.net/forum?id=t3VdYykgSV",
+      "decision": "link_only",
+      "terms": "https://proceedings.neurips.cc/",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "sigir-2026-3805712.3809584",
+      "title": "Minimal-Perturbation Counterfactuals through Guided Denoising Diffusion for Recommender Systems Explanation",
+      "venue": "SIGIR",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3805712.3809584",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792102",
+      "title": "The Devil Within, The Cure Without: Securing Locally Private Graph Learning under Poisoning",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792102",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792108",
+      "title": "A Graph Foundation Model for Unified Anomaly Detection",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792108",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792206",
+      "title": "Multi-Granularity Multi-Modal Knowledge Graph Representation Learning via Subgraph-Aware Adaptive Fusion and Hierarchical Relation Modeling",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792206",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792242",
+      "title": "CausalSKyHop: Knowledge-Aware Causal Explanation of Dynamic GNNs via Higher-Order Semantic Reasoning",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792242",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792246",
+      "title": "Triple-R: Iterative Query Rewriting and Refinement for Retrieval-Augmented Fake News Detection",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792246",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792260",
+      "title": "LiquidityPool: Game-Theoretic Analysis of Stakeholder Revenue in Ranking-Dependent DeFi",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792260",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792301",
+      "title": "Toward Generalized Web Agent Training: A Deep Dive into Entropy-Balanced Reinforcement Learning",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792301",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792303",
+      "title": "Rhythm of Opinion: Interpretable Hawkes-Graph Networks for Hierarchical Opinion Propagation",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792303",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792324",
+      "title": "Towards Practical LLM Unlearning: Efficient, Modular, and Retain-Free",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792324",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792338",
+      "title": "The Promise vs. Reality of NFT Decentralization: An Empirical Study of Storage Strategies and Defects",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792338",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792364",
+      "title": "Beyond Factual Queries: A Novel Predictive Retrieval-Augmented Generation",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792364",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792391",
+      "title": "STARK: Structure-Aware and Adaptive Representation Learning for Continual Knowledge Graph Embedding",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792391",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792407",
+      "title": "Retracing and Restoring: Chronological Context Preservation for Effective Dynamic Recommendation",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792407",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792429",
+      "title": "Generalizable Graph-level Anomaly Detection via Prompted Anomaly Expansion and Normality Extraction",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792429",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792441",
+      "title": "DeepUL: Deep Unlearning via Model Sparsity",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792441",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792511",
+      "title": "Shift-Resilient Diffusive Imputation for Variable Subset Forecasting",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792511",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792532",
+      "title": "A Dual-Channel Contrastive Learning Framework for Anomaly Detection in Dynamic Graph Structures",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792532",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792546",
+      "title": "LLM-enhanced Federated Graph Learning with Geometry-aware Graph Projection and Shared Subspace Aggregation",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792546",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792564",
+      "title": "DualDis: A Dual Disentanglement Network for Vehicle Re-identification",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792564",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792582",
+      "title": "IConMoE: Modeling Intents of Misinformation using Concept Activation Vector-based Mixture of Experts",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792582",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792584",
+      "title": "StreamFP: Fingerprint-guided Data Selection for Efficient Stream Learning",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792584",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792591",
+      "title": "WPIS: From In-the-Wild Web Images to Physics-Aware 3D Scene Graphs for Physical Reasoning",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792591",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792600",
+      "title": "DyMRL: Dynamic Multispace Representation Learning for Multimodal Event Forecasting in Knowledge Graph",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792600",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792601",
+      "title": "GIANT: Structure-Agnostic Practical Adversarial Attacks for Graph-based Network Intrusion Detection Systems",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792601",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792602",
+      "title": "Talos: Optimizing Top-K Accuracy in Recommender Systems",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792602",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792603",
+      "title": "Causality Enhancement for Cross-Domain Recommendation",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792603",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792604",
+      "title": "Beyond Denial-of-Service: The Puppeteer's Attack for Fine-Grained Control in Ranking-Based Federated Learning",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792604",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792605",
+      "title": "Empowering LLMs for Structure-Based Drug Design via Exploration-Augmented Latent Inference",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792605",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792607",
+      "title": "Does LLM Focus on the Right Words? Mitigating Context Bias in LLM-based Recommenders",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792607",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792610",
+      "title": "From Token to Item: Enhancing Large Language Models for Recommendation via Item-aware Attention Mechanism",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792610",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792611",
+      "title": "PRoH: Dynamic Planning and Reasoning over Knowledge Hypergraphs for Retrieval-Augmented Generation",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792611",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792612",
+      "title": "GenCI: Generative Modeling of User Interest Shift via Cohort-based Intent Learning for CTR Prediction",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792612",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792613",
+      "title": "CoLOR-DP: Conjugate Low-Rank Differential Privacy for Structure-Aware LoRA Fine-Tuning",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792613",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792614",
+      "title": "Balancing Privacy and Security of QNAME Minimisation",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792614",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792615",
+      "title": "A Unified and Time-Efficient Multi-Agent Framework for Data Discovery",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792615",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792616",
+      "title": "Following the TRAIL: Predicting and Explaining Tomorrow's Hits with a Fine-Tuned LLM",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792616",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792617",
+      "title": "RMBRec: Robust Multi-Behavior Recommendation towards Target Behaviors",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792617",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792618",
+      "title": "Time-TK: A Multi-Offset Temporal Interaction Framework Combining Transformer and Kolmogorov-Arnold Networks for Time Series Forecasting",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792618",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792619",
+      "title": "CA-PFL: Client-adaptive Parameter-efficient Fine-tuning for Personalized Federated Learning",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792619",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792620",
+      "title": "Is Contextual Advertising Safe? Analyzing Systemic Risks with Ads on YouTube",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792620",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792621",
+      "title": "Be Responsible in Your Answers! Monitoring Out-of-Domain Behaviors in Domain-Specific LLMs",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792621",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792622",
+      "title": "Do You Really Know What I Am Doing? Backdoor Attacks on Provenance-Based Intrusion Detection Systems",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792622",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792623",
+      "title": "Single-Sample Bilateral Trade with a Broker",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792623",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792624",
+      "title": "Trust on Reload: Securing Browser-Based End-to-End Encryption",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792624",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792625",
+      "title": "Is Misinformation More Open? A Study of robots.txt Gatekeeping on the Web",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792625",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792626",
+      "title": "Prototype-Aligned Federated Soft-Prompts for Continual Web Personalization",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792626",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792627",
+      "title": "Bias Mitigation for Harmful Meme Detection using Front-door Adjustment",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792627",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792628",
+      "title": "Modeling Stage-wise Evolution of User Interests for News Recommendation",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792628",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792629",
+      "title": "Fast or Secure? Push the Limit of Privacy Leakage Threat via Charging Side-Channel Attacks",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792629",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792630",
+      "title": "Experience is the Best Teacher: Augmenting LLM Reasoning with Knowledge Learned from the Past",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792630",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792631",
+      "title": "MetaKube: An Experience-Aware LLM Framework for Kubernetes Failure Diagnosis",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792631",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792632",
+      "title": "Revisiting and Enhancing Graph Neural Networks through the Lens of Amortized Flows",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792632",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792633",
+      "title": "Multistage Feedback-Driven Causal Discovery from Textual Data with Large Language Models",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792633",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792634",
+      "title": "STELA: Spatiotemporal Forecasting via Graph Learning and Entropy-Guided LLM Adaptation",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792634",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792635",
+      "title": "Resisting Manipulative Bots in Meme Coin Copy Trading: A Multi-Agent Approach with Chain-of-Thought Reasoning",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792635",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792636",
+      "title": "D-Models and E-Models: Diversity-Stability Trade-offs in the Sampling Behavior of Large Language Models",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792636",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792637",
+      "title": "Amortized Predictability-aware Training Framework for Time Series Forecasting and Classification",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792637",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792638",
+      "title": "Expectation-Guided Self-Verification for Aligning Large Reasoning Models with Domain Knowledge",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792638",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792639",
+      "title": "SEMixer: Semantics Enhanced MLP-Mixer for Multiscale Mixing and Long-term Time Series Forecasting",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792639",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792640",
+      "title": "QDDR: Quality-Driven Intent Disentanglement with Dual-Path Modeling for Recommendation",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792640",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792641",
+      "title": "Evidential Matching, Uncertainty Calibration: Towards Robust Composed Video Retrieval with Noisy Triplets",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792641",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792642",
+      "title": "IMPerSumm: Information-Modulated User Preference Modeling for Personalized Text Summarization",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792642",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792643",
+      "title": "FovRL: Joint Foveation and Quality Control for Immersive VR Streaming Using Reinforcement Learning",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792643",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792644",
+      "title": "Unifying Diversity and Fairness in Re-ranking via Economic Growth Theory",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792644",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792645",
+      "title": "Playing Close to the Vest: Competitive Information Propagation in Partially Observed Dual-Population Mean-Field Games",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792645",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792646",
+      "title": "SuperEar: Eavesdropping on Mobile Voice Calls via Stealthy Acoustic Metamaterials",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792646",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792647",
+      "title": "CCL-Diff: Representation-Consistent Diffusion with Intrinsic Contrastive Learning for Recommender Systems",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792647",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792648",
+      "title": "Fairness in Opinion-Formation Dynamics",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792648",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792649",
+      "title": "PeriNet: Periodic Deep Learning Framework for Modality-Agnostic Privacy Preserving",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792649",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792650",
+      "title": "Social Deliberation: Democratic Deliberation Through Unbiased Social Interactions",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792650",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792651",
+      "title": "SemaCDR: LLM-Powered Transferable Semantics for Cross-Domain Sequential Recommendation",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792651",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792652",
+      "title": "LLM-Driven Semantic ID for Information Diffusion Prediction",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792652",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792653",
+      "title": "Inferential Question Answering",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792653",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792654",
+      "title": "KG-BiLM: Knowledge Graph Embedding via Bidirectional Language Models",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792654",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792655",
+      "title": "Towards Geometry-Consistent Federated Graph Learning",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792655",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792656",
+      "title": "Towards A Universal Graph Structural Encoder",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792656",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792657",
+      "title": "PairSem: LLM-Guided Pairwise Semantic Matching for Scientific Document Retrieval",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792657",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792658",
+      "title": "SoftHateBench: Evaluating Moderation Models Against Reasoning-Driven, Policy-Compliant Hostility",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792658",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792659",
+      "title": "Tracing Belief-Driven Thoughts with Theory-of-Mind Agents: An Opinion Analysis Framework",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792659",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792660",
+      "title": "Inferring Users' Demographics and Sensitive Interests Using the Topics API",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792660",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792661",
+      "title": "Exploration Sizing via Model-Predictive Control",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792661",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792662",
+      "title": "Incentivizing Agentic Reasoning Capability with Outcome Supervision for Knowledge Base Question Answering",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792662",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792663",
+      "title": "FedDis: A Causal Disentanglement Framework for Federated Traffic Prediction",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792663",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792664",
+      "title": "Emergence of Structural Disparities in the Web of Scientific Citations",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792664",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792665",
+      "title": "Dynamics of Human-AI Collective Knowledge on the Web: A Scalable Model and Insights for Sustainable Growth",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792665",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792666",
+      "title": "IO-X: Detecting and Attributing Content-Duplicating Influence Operations on X (Twitter)",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792666",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792667",
+      "title": "CogAgent: Self-Evolving Cognitive Agents for Multi-Source Fraud Detection in Heterogeneous Financial Networks",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792667",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792668",
+      "title": "JANUS: A Dual-Constraint Generative Framework for Stealthy Node Injection Attacks",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792668",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792669",
+      "title": "Causality Guided Representation Learning for Cross-Style Hate Speech Detection",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792669",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792670",
+      "title": "Post-hoc Popularity Bias Correction in GNN-based Collaborative Filtering",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792670",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792671",
+      "title": "The Algorithmic Self-Portrait: Deconstructing Memory in ChatGPT",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792671",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792672",
+      "title": "Differentially Private Anonymous Bandits for Multi-User Systems",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792672",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792673",
+      "title": "A Unified Framework for Rule Learning: Integrating Commonsense Knowledge from LLMs with Structured Knowledge from Knowledge Graphs",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792673",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792674",
+      "title": "TaxoBell: Gaussian Box Embeddings for Self-Supervised Taxonomy Expansion",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792674",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792675",
+      "title": "Stuart-Landau Oscillatory Graph Neural Network",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792675",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792676",
+      "title": "Learning to Route: A Rule-Driven Agent Framework for Hybrid-Source Retrieval-Augmented Generation",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792676",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792678",
+      "title": "Understanding Strategic Platform Entry and Seller Exploration: A Stackelberg Model",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792678",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792679",
+      "title": "Identifying and Upweighting Power-Niche Users to Mitigate Popularity Bias in Recommendations",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792679",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792680",
+      "title": "MixRAG : Mixture-of-Experts Retrieval-Augmented Generation for Textual Graph Understanding and Question Answering",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792680",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792681",
+      "title": "DREAMS: A Social Exchange Theory-Informed Modeling of Misinformation Engagement on Social Media",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792681",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792682",
+      "title": "A Structure-Agnostic Co-Tuning Framework for LLMs and SLMs in Cloud-Edge Systems",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792682",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792683",
+      "title": "Inference Cost Attacks for Retrieval-Augmented Large Language Models",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792683",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792684",
+      "title": "Reasoning by Exploration: A Unified Approach to Retrieval and Generation over Graphs",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792684",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792685",
+      "title": "AdaQE-CG: Adaptive Query Expansion for Web-Scale Generative AI Model and Data Card Generation",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792685",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792686",
+      "title": "Efficient Content-based Recommendation Model Training via Noise-aware Coreset Selection",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792686",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792687",
+      "title": "Understanding Server-side Commercial Fingerprinting",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792687",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792688",
+      "title": "DrunkAgent: Stealthy Memory Corruption in LLM-Powered Recommender Agents",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792688",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792689",
+      "title": "SliceGX: Layer-wise GNN Explanation with Model-slicing",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792689",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792690",
+      "title": "FediScan: Collaborative Social Bot Detection in the Fediverse",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792690",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792691",
+      "title": "From Retrieval to Generation: Unifying External and Parametric Knowledge for Medical Question Answering",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792691",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792692",
+      "title": "Learning to Evolve: Bayesian-Guided Continual Knowledge Graph Embedding",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792692",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792693",
+      "title": "Cost-Aware Retrieval-Augmentation Reasoning Models with Adaptive Retrieval Depth",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792693",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792694",
+      "title": "Dual-View Hypercube Alignment Framework for Open-World Entity Typing",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792694",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792695",
+      "title": "WiNELL: Wikipedia Never-Ending Updating with LLM Agents",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792695",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792696",
+      "title": "Counterfactual Meta-task Augmentation for Few-shot Graph Node Classification",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792696",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792697",
+      "title": "Cross-Platform Narrative Prediction: Leveraging Platform-Invariant Discourse Networks",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792697",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792699",
+      "title": "Characterizing Iran's Phased National Internet Shutdown in 2025: A Progressive and Distributed Action",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792699",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792705",
+      "title": "SketchMind: Understanding Abstract Sketches with MLLMs for Fine-Grained Sketch-Based Image Retrieval",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792705",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792820",
+      "title": "Multi-Domain Marker Aggregation for Threat Detection in Cloud Environments",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792820",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792821",
+      "title": "When Agents Trade: Live Multi-Market Trading Arena for LLM Agents",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792821",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792822",
+      "title": "Orchestration-Free Customer Service Automation: A Privacy-Preserving and Flowchart-Guided Framework",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792822",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792823",
+      "title": "Improving Multi Task Recommendations via Cross User Learning with a Hybrid Pointwise and Pairwise Ranking Loss",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792823",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792824",
+      "title": "Warmer for Less: A Cost-Efficient Strategy for Cold-Start Recommendations at Pinterest",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792824",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792825",
+      "title": "Not All Candidates are Created Equal: A Heterogeneity-Aware Approach to Pre-ranking in Recommender Systems",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792825",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792826",
+      "title": "Large Reasoning Embedding Models: Towards Next-Generation Dense Retrieval Paradigm",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792826",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792827",
+      "title": "Bridging Visual Dynamics and Narrative Reasoning: Multimodal Large Language Models for Short Drama Quality Assessment",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792827",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792828",
+      "title": "A Creator-Aware Recommendation System for Content Platforms",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792828",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792829",
+      "title": "Delay-Aware Graph Neural Stochastic Differential Equations for Financial Time Series Modeling and Forecasting",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792829",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792830",
+      "title": "A Long-term Value Prediction Framework In Video Ranking",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792830",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792831",
+      "title": "When Rules Fall Short: Agent-Driven Discovery of Emerging Content Issues in Short Video Platforms",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792831",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792832",
+      "title": "FRiskGPT: A Generative Foundation Model for Financial Risk Detection",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792832",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792833",
+      "title": "FishFlow: A LLM-Empowered Dynamic Pricing Framework for Online Fleamarket Platform",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792833",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792834",
+      "title": "LSIG: Long Semantic IDs for Generative Recommendation",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792834",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792835",
+      "title": "TRABL: A Unified Framework for Travel Domain Aspect-Based Sentiment Analysis Applications of Large Language Models",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792835",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792836",
+      "title": "Unbiased Multimodal Reranking for Long-Tail Short-Video Search",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792836",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792837",
+      "title": "iQ-Guard: An Effective and Noise-Resistant Framework for Graph Fraud Detection on iQIYI Platform",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792837",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792838",
+      "title": "OneTrans: Unified Feature Interaction and Sequence Modeling with One Transformer in Industrial Recommender",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792838",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792839",
+      "title": "Financial Wind Tunnel: A Retrieval-Augmented Market Simulator",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792839",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792840",
+      "title": "DG-MCTS: Dual-Guidance Monte Carlo Tree Search for Adaptive Emotional Support Dialogue Planning",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792840",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792841",
+      "title": "BanditLP: Large-Scale Stochastic Optimization for Personalized Recommendations",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792841",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792842",
+      "title": "From Modularity to Unity: Towards Industrial-Scale Generative Recommendation",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792842",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792843",
+      "title": "Hierarchical Semantic RL: Tackling the Problem of Dynamic Action Space for RL-based Recommendations",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792843",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792844",
+      "title": "GRADE: Personalized Multi-Task Fusion via Group-Relative Reinforcement Learning with Adaptive Dirichlet Exploration",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792844",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792845",
+      "title": "DOS: Dual-Flow Orthogonal Semantic IDs for Recommendation in Meituan",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792845",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792846",
+      "title": "RASTP: Representation-Aware Semantic Token Pruning for Generative Recommendation with Semantic Identifiers",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792846",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792847",
+      "title": "Few-shot and Zero-shot Audience Expansion with User and Task Model Pre-training on Tabular Data",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792847",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792848",
+      "title": "Learning To Generate Effective Health Advertisements",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792848",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792849",
+      "title": "Decentralized in Name Only: The Centralization of DAO Labor",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792849",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792850",
+      "title": "A Reinforcement Learning Based Hyper-Parameter Generation System Guided by LLM-Powered Virtual Users",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792850",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792851",
+      "title": "DualGR: Generative Retrieval with Long and Short-Term Interests Modeling",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792851",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792852",
+      "title": "Cascaded Verification Framework: A Progressive Approach for Mitigating Hallucinations in Large Language Models",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792852",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792853",
+      "title": "Hidden-in-Plain-Text: A Benchmark for Social-Web Indirect Prompt Injection in RAG",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792853",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792854",
+      "title": "Activation Caching for Retrieval-Augmented Generation",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792854",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792855",
+      "title": "PH-EMO: Decoding Emotions from the Brain Inward - EEG-Grounded Multimodal Reasoning with LLMs",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792855",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792856",
+      "title": "GPR: Empowering Generation with Graph-Pretrained Retriever",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792856",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792857",
+      "title": "Graph Discrete Prompt Optimization for Knowledge Graph Question Answering",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792857",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792859",
+      "title": "Improving the Accuracy of Community Detection on Signed Networks via Community Refinement and Contrastive Learning",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792859",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792860",
+      "title": "AIMER: Affective Intention-guided Multimodal Emotion Reasoner for Visual Emotion Analysis in Social Media",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792860",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792861",
+      "title": "SIR-Teach: Student-Implicit Reward Teaching",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792861",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792862",
+      "title": "Generative Retrieval for E?commerce: Jointly Learning Embedding and Codebook with Same Product Cluster",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792862",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792863",
+      "title": "Rethink Web Service Resilience in Space: A Radiation-Aware and Sustainable Transmission Solution",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792863",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792865",
+      "title": "Infer As You Train: A Symmetric Paradigm of Masked Generative for Click-Through Rate Prediction",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792865",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792866",
+      "title": "Learning Probabilistic Distributions for CTR Uncertainty",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792866",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792867",
+      "title": "Structure Over Scale: Diagnosing Liquidity Fragility in Concentrated-Liquidity AMMs",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792867",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792868",
+      "title": "Fedivertex: a Graph Dataset based on Decentralized Social Media",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792868",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792869",
+      "title": "Cost Ratio Aware Algorithm for Representative Subset Selection",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792869",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792870",
+      "title": "Let It Try First: Uncertainty-Guided Retrieval Switching for Retrieval-Augmented Question Answering",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792870",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792871",
+      "title": "DiffusionGS: Generative Search with Query Conditioned Diffusion in Kuaishou",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792871",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792872",
+      "title": "LLM Reasoning for Cold-Start Item Recommendation",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792872",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792873",
+      "title": "HierCon: Hierarchical Contrastive Attention for Audio Deepfake Detection",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792873",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792874",
+      "title": "Online Bidding Algorithms with Strict Return on Spend (ROS) Constraint",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792874",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792875",
+      "title": "OMGRec: One-time Matching-based Generative Rerank with Permutation-level Modeling in E-commerce",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792875",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792876",
+      "title": "LPEdit: Locality-Preserving Knowledge Editing for MultiModal Large Language Models",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792876",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792877",
+      "title": "Img2KG: Ontology-Driven Correction of Visual Triples",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792877",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792878",
+      "title": "A Life?Cycle Assessment of the Hidden Environmental Cost of Selfies",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792878",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792879",
+      "title": "We May Not Need Much Visual Encoding of Web Data for Question Answering",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792879",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792880",
+      "title": "CityVerse: A Unified Data Framework for Evaluating Large Language Models in Urban Computing",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792880",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792881",
+      "title": "An Improved Combinatorial Algorithm for Edge-Colored Clustering in Hypergraphs",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792881",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792882",
+      "title": "BitHeteroNet: A Heterogeneous Network Benchmark for Enhanced Anomaly Detection in Bitcoin Transactions",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792882",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792883",
+      "title": "Feature-PI: A Data Repository for Learning-based Feature Importance Estimation",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792883",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792884",
+      "title": "BiCare: Bi-Objective Set Similarity with Box Embeddings for Safe and Effective Healthcare Decision Support",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792884",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792885",
+      "title": "ReMi-ReMath: A Reverse-Mutual Reasoning Framework for Enhancing Mathematical Thinking in Small Language Models",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792885",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792886",
+      "title": "Beyond Isolated Clients: Integrating Graph-Based Embeddings into Event Sequence Models",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792886",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792887",
+      "title": "GlotWeb: Web Indexing for Minority Languages",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792887",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792888",
+      "title": "Graph Poisoning for Node Rank Manipulation",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792888",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792889",
+      "title": "P-Aligner: Pre-Aligning LLMs via Principled Instruction Synthesis",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792889",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792890",
+      "title": "Interaction-level Membership Inference Attack for Recommender Systems via Cluster-based User Modeling",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792890",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792891",
+      "title": "CytoCrowd: A Multi-Annotator Benchmark Dataset for Cytology Image Analysis",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792891",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792892",
+      "title": "FilterRec: An Intent-Aware Framework for Dynamic Filter Recommendation",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792892",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792893",
+      "title": "MCP vs RAG vs NLWeb vs HTML: A Comparison of the Effectiveness and Efficiency of Different Agent Interfaces to the Web",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792893",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792894",
+      "title": "SIT-KGED: Simply Inject Topology into LLM for Knowledge Graph Error Detection",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792894",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792895",
+      "title": "ReFuGe: Feature Generation for Prediction Tasks on Relational Databases with LLM Agents",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792895",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792896",
+      "title": "Suppression or Deletion: A Restoration-Based Representation-Level Analysis of Machine Unlearning",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792896",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792897",
+      "title": "C2-SFL: Class-Balanced and Cost-Aware Split Federated Learning for Mobile Edge Computing",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792897",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792898",
+      "title": "SAGE-Prompt: Structured Attribution Guarded Explanation for Explainable Deepfake Question Answering",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792898",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792899",
+      "title": "Multi-source Multi-level Multi-token Ethereum Dataset and Benchmark Platform",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792899",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792954",
+      "title": "From Random Forget-Sets to Realistic Natural-Language Deletion Requests",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792954",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792982",
+      "title": "COMA: A Collaborative Multi-Role Agent Framework for Automated Lesson Plan Generation",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792982",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792992",
+      "title": "DAPWeb: Construct-Aligned Evaluation of MLLMs for Web-Based Child Mental Screening",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792992",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3792998",
+      "title": "Energy-Efficient Training-Free Zero-Inflation Correction for Rainfall Forecasting with Time-Series Foundation Models",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3792998",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3793000",
+      "title": "Enhancing Rare Event Detection via Counterfactual Generation with Exogenous Variables",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3793000",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3793001",
+      "title": "Fair and Carbon-Aware LLM Routing for Web Services",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3793001",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3793002",
+      "title": "Fairer AI Carbon Accounting: Incorporating Market-based Attribution and Uncertainty in Embodied and Operational Carbon Footprint",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3793002",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3793004",
+      "title": "FairGU: Fairness-aware Graph Unlearning in Social Networks",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3793004",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3793005",
+      "title": "Fine-Grained Traceability for Transparent ML Pipelines",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3793005",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3793006",
+      "title": "From Insight to Intervention: Interpretable Neuron Steering for Controlling Popularity Bias in Recommender Systems",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3793006",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3793007",
+      "title": "From Native Memes to Global Moderation: Cross-Cultural Evaluation of Vision-Language Models for Hateful Meme Detection",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3793007",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3793008",
+      "title": "From Words to Worlds: Measuring Cultural Narrative Bias in LLMs via a Structural-Value Pipeline",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3793008",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3793009",
+      "title": "FUSED: Toward Federated Multimodal Retrieval across Sovereign Data Domains",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3793009",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3793010",
+      "title": "Genomic-Informed Heterogeneous Graph Learning for Spatiotemporal Avian Influenza Outbreak Forecasting",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3793010",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3793011",
+      "title": "GORAG: Graph-based Online Retrieval Augmented Generation for Dynamic Few-shot Social Media Text Classification",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3793011",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3793012",
+      "title": "GRAND: A Robust Diffusion Framework for Multi-Granularity Graph Anomaly Detection in Web Platforms",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3793012",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3793013",
+      "title": "Green Industrial Engineering on the Web: Agent-Driven Ant Colony Optimization Tuning for Energy-Efficient 3D Pipe Routing",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3793013",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3793014",
+      "title": "GreenTune: Energy-Efficient Low-Rank Tuning of LLMs with ThreeE Evaluation under 4-/8-bit Quantization",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3793014",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3793015",
+      "title": "HAAF: Hierarchical Adaptation and Alignment of Foundation Models for Few-Shot Pathology Anomaly Detection",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3793015",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3793016",
+      "title": "HCSL: Rumor Detection by Integrating Intra-Sample Curriculum Learning and Hierarchical Semantic Learning",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3793016",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3793017",
+      "title": "How Green Is Your Login? A Cross-Protocol Benchmark of Authentication Energy & Latency",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3793017",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3793018",
+      "title": "IndicAG: An Explainable Agentic Framework for Indic-Multilingual Multidimensional Aggression Detection",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3793018",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3793019",
+      "title": "Intelli-Planner: Towards Customized Urban Planning via Large Language Model Empowered Reinforcement Learning",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3793019",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3793020",
+      "title": "Invisible Walls in Cities: Designing LLM Agent to Predict Urban Segregation Experience with Social Media Content",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3793020",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3793021",
+      "title": "K&L: Penetrating Backdoor Defense with Key and Locks",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3793021",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3793022",
+      "title": "Kardia-R1: Unleashing LLMs to Reason toward Understanding and Empathy for Emotional Support via Rubric-as-Judge Reinforcement Learning",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3793022",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3793023",
+      "title": "Language-Guided Game-Theoretic Fairness in Web-Enabled Energy Networks",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3793023",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3793024",
+      "title": "LEAP: LLM-Enhanced E-commerce Demand Prediction under Emergent Events",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3793024",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3793026",
+      "title": "Longitudinal Trends in Global Climate Change Discourse on Facebook",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3793026",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3793027",
+      "title": "Mind the Ambiguity: Aleatoric Uncertainty Quantification in LLMs for Safe Medical Question Answering",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3793027",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3793028",
+      "title": "Mining Citywide Dengue Spread Patterns in Singapore Through Hotspot Dynamics from Open Web Data",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3793028",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3793029",
+      "title": "Mitigating Fine-tuning Bias: A Parameter-Efficient Debiasing Framework for Large Language Models",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3793029",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3793030",
+      "title": "Modeling Multimodal Information Cascade on Social Media with Interpretable Mixture of Experts",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3793030",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3793031",
+      "title": "MultiCheck: Strengthening Web Trust with Unified Multimodal Fact Verification",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3793031",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3793032",
+      "title": "MultiHateLoc: Towards Temporal Localisation of Multimodal Hate Content in Online Videos",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3793032",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3793033",
+      "title": "Multimodal Spatiotemporal Forecasting of Deepfake Propagation on Social Media",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3793033",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3793034",
+      "title": "Online GPU Energy Optimization with Switching-Aware Bandits",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3793034",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3793035",
+      "title": "Physics-Aware Multimodal Urban Heat Mapping with Open Web Imagery and Mobility Data",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3793035",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3793036",
+      "title": "RegimeGuard: Continual Learning Queue Scheduling for Socially Critical Web Services",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3793036",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3793037",
+      "title": "ReRule: Temporal Rule-Augmented Language Modeling for Causal Event Chain Completion",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3793037",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3793038",
+      "title": "Route-and-Reason: Energy-Efficient Scaling of LLM Reasoning via Reinforced Model Routing",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3793038",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3793039",
+      "title": "S²KT: Modeling Uncertainty in Knowledge Tracing via Semantic-aware Structured Gaussian Distributions",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3793039",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3793040",
+      "title": "Safeguarding Children at Scale: Cost-Effective Multimodal LLM Detection of Inappropriate YouTube Advertising",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3793040",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3793041",
+      "title": "SAGE: Sustainable Agent-Guided Expert-tuning for Culturally Attuned Translation in Low-Resource Southeast Asia",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3793041",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3793042",
+      "title": "SEP-Attack: A Simple and Effective Paradigm for Transfer-Based Textual Adversarial Attack",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3793042",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3793043",
+      "title": "SMART: A Social Movement Analysis & Reasoning Tool with Case Studies on #MeToo and #BlackLivesMatter",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3793043",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3793044",
+      "title": "Spiking Graph Predictive Coding for Reliable OOD Generalization",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3793044",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3793045",
+      "title": "STPWR: A Spatiotemporal Prediction-based Worker Pre-Recruitment Framework for Mobile Crowd Sensing",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3793045",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3793046",
+      "title": "StreamSense: Streaming Social Task Detection with Selective Vision-Language Model Routing",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3793046",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3793047",
+      "title": "Sustainable and Responsible ECG-Based AI Diagnostics: Masked Frequency Reconstruction with Peak-Aware Transformers",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3793047",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3793048",
+      "title": "The Chatbot Knows It's You: Dialogue Attribution in Unauthenticated Human-LLM Sessions",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3793048",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3793049",
+      "title": "TheraMind: A Strategic and Adaptive Agent for Longitudinal Psychological Counseling",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3793049",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3793050",
+      "title": "Think Then Recommend: An LLM-Powered Multi-Agent Framework for Personalized Conversational Recommender System in E-Commerce",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3793050",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3793051",
+      "title": "Toward Green Computing: General Carbon Intensity Forecasting via Dual Graph Empowered Time Series Foundation Model",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3793051",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3793052",
+      "title": "Towards Fair Large Language Model-based Recommender Systems without Costly Retraining",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3793052",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3793053",
+      "title": "Towards Glaucoma Screening in Decentralized Clinics: A Dynamic Expert-Assisted Domain-Incremental Approach",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3793053",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3793054",
+      "title": "TravelReasoner: Leveraging Large Reasoning Models to Address Mobility Data Gap",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3793054",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3793055",
+      "title": "Trust in One Round: Confidence Estimation for Large Language Models via Structural Signals",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3793055",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3793056",
+      "title": "Understanding the Consequences of VTuber Reincarnation",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3793056",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3793057",
+      "title": "Unleashing the Recommendation Power of Large Language Model via Progressive Best Subset Selection",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3793057",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3793058",
+      "title": "VC-Soup: Value-Consistency Guided Multi-Value Alignment for Large Language Models",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3793058",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    },
+    {
+      "id": "www-2026-3774904.3793059",
+      "title": "WED-Net: A Weather-Effect Disentanglement Network with Causal Augmentation for Urban Flow Prediction",
+      "venue": "WWW",
+      "year": 2026,
+      "url": "https://doi.org/10.1145/3774904.3793059",
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access",
+      "reason": "no_reliable_abstract_in_release"
+    }
+  ]
+}

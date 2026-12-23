@@ -42,7 +42,7 @@ def audit(source: Path, release: Path, snapshot: str) -> dict:
             r["evidence"]["missing"]["abstract"] for r in after.values() if not r["abstract"]
         )
         if any(
-            r["abstract"] and r["evidence"]["abstract"]["decision"] != "publish" for r in after.values()
+            r["abstract"] and r["evidence"]["abstract"]["decision"] not in ("publish", "educational") for r in after.values()
         ):
             raise ValueError("restricted field in catalog")
         unsafe = bool(

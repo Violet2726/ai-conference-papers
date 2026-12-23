@@ -2,7 +2,7 @@
 
 ## 发行内容与维护工具
 
-源码树和 Python wheel 均自带完整固定目录，包含 11 个会议的 42 个届次、97,150 条书目和 20,330 条可分发摘要。首次查询直接读取 `confpapers/data/`，无需初始化或联网。ACL 2023 的 1,075 条主会论文是验收时可单独装入的小库。执行 `confpapers sync` 可将活动指针切回内置全量目录。
+源码树和 Python wheel 均自带完整固定目录，包含 11 个会议的 42 个届次、97,150 条书目和 96,706 条摘要，其中 76,376 条标记为 educational，仅供学习使用。首次查询直接读取 `confpapers/data/`，无需初始化或联网。ACL 2023 的 1,075 条主会论文是验收时可单独装入的小库。执行 `confpapers sync` 可将活动指针切回内置全量目录。
 
 wheel 同时包含只读 SDK、CLI、机器可读契约、目录指纹与撤回登记。维护工具位于源码树的 `tools/`。网页和可选服务可从同一份清单中选择所需文件，运行时相互独立。私有采集文件、模型、个人资料与站点构建物不进入此分支。
 
@@ -51,8 +51,8 @@ python3.12 -m tools.assess work/rebuilt --snapshot "$PIN" --reports work/reports
 
 ~~~sh
 python3.12 -m tools.compile --example --release contract-1-example --output work/example
-python3.12 -m tools.compile --input work/input --edition acl/2023 --release data-2026.12.22-acl23 --output work/acl
-python3.12 -m tools.compile --input work/input --release data-2026.12.22 --output work/full
+python3.12 -m tools.compile --input work/input --edition acl/2023 --release data-2026.12.23-acl23 --output work/acl
+python3.12 -m tools.compile --input work/input --release data-2026.12.23 --output work/full
 python3.12 -m tools.audit --input work/input --release work/full --snapshot "$PIN" > work/audit.json
 python3.12 -m tools.package work/full work/full-v1.zip
 ~~~

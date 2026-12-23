@@ -74,7 +74,7 @@ def _verify(store: Store) -> dict:
                 ):
                     raise IntegrityError("facets")
             if cols["abstract"][n] != int(bool(r["abstract"])) or (
-                r["abstract"] and r["evidence"]["abstract"]["decision"] != "publish"
+                r["abstract"] and r["evidence"]["abstract"]["decision"] not in ("publish", "educational")
             ):
                 raise IntegrityError("rights")
             ids.append(pid)

@@ -22,7 +22,7 @@ confpapers resolve 'https://aclanthology.org/2023.acl-short.133/'
 confpapers get acl-2023-short.133 acl-2023-long.467 --fields title,authors,abstract,url,evidence
 ~~~
 
-在全量目录的 ACL 2023 主会范围内，第一条的总数为 5，第二条为 2。前者允许跨字段，后者要求同一字段且连续。摘要没有进入本次发行时，读取 `abstract_missing`，从原始条目核对。不向用户声称已读全文。
+在全量目录的 ACL 2023 主会范围内，第一条的总数为 5，第二条为 2。前者允许跨字段，后者要求同一字段且连续。摘要没有进入本次发行时，读取 `abstract_missing`，从原始条目核对。看到 `evidence.abstract.decision=educational` 时，必须按学习用途和来源条款处理，不把它当作许可证。不向用户声称已读全文。
 
 ~~~python
 from confpapers import Catalog, Query
