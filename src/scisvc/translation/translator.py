@@ -84,6 +84,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
         self.section_designators: set[str] = set()
         self.document_labels: set[str] = set()
         self.keyword_rows: set[str] = set()
+        self.display_breaks: set[str] = set()
         self.document_text = ""
         self.wrapped_urls: dict[str, str] = {}
         self.document_vocabulary = DocumentVocabulary()
@@ -163,7 +164,9 @@ class BoundedOpenAITranslator(OpenAITranslator):
             return None
         previous = source_rows[row_index - 1].get("input") or ""
         source = source_rows[row_index].get("input") or ""
-        if not _is_continuation_slice(previous, layout_label(source_rows[row_index - 1]), source):
+        if not _is_continuation_slice(
+            previous, layout_label(source_rows[row_index - 1]), source, self.display_breaks
+        ):
             return None
         # Context is model input too: the same glued clusters the
         # row path restores must not re-enter through the context.

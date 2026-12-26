@@ -309,3 +309,34 @@ def test_preserved_or_cached_neighbour_does_not_merge(monkeypatch):
         assert result[1]["output"] == (
             second if mode == "preserved" else "训练以防止每次运行过拟合"
         )
+
+
+def test_display_cuts_both_the_batch_and_fallback_context_at_the_column(monkeypatch):
+    from types import SimpleNamespace
+
+    from scisvc.translation.continuations import display_boundaries
+    from scisvc.translation.routing import group_continuations
+
+    before = "The normalized error {v1} is calculated as"
+    neighbour = "The method depends on the following"
+    after = "where the index denotes the true label of the sample."
+    boxes = SimpleNamespace(
+        names={1: "isolate_formula"},
+        boxes=[SimpleNamespace(cls=1, xyxy=[42, 132, 189, 155])],
+    )
+    blocks = [
+        (20, 100, 220, 122, "The normalized error EAVG is calculated as"),
+        (260, 108, 480, 130, neighbour),
+    ]
+    session = _translator_with_completion(monkeypatch, lambda *_: "")
+    try:
+        session.display_breaks.update(display_boundaries(boxes, blocks))
+        for text, joined in [(before, False), (neighbour, True)]:
+            rows = [
+                {"id": 1, "input": text, "layout_label": "plain text"},
+                {"id": 2, "input": after, "layout_label": "plain text"},
+            ]
+            assert bool(group_continuations(session, rows, rows, {}, set())) is joined
+            assert bool(session._preceding_fragment_context(rows, 1)) is joined
+    finally:
+        session.gateway.close()

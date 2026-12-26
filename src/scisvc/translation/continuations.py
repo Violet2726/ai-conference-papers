@@ -118,8 +118,43 @@ def _weighted_cut(
     return best
 
 
-def _continuation_shape(previous_source: str, source: str) -> bool:
+def _prose_end(text: str) -> str:
+    # Variables and subscript labels may be formula placeholders in the
+    # batch, and visible as separate capitals in the PDF text layer.
+    words = re.findall(r"[a-zA-Z]{2,}", plain_text(text))
+    return "".join(word for word in words if not word.isupper()).casefold()[-24:]
+
+
+def display_boundaries(result, blocks) -> set[str]:
+    """Identify text leading directly into displayed equations in its own column."""
+    endings = set()
+    for box in result.boxes:
+        if result.names.get(int(box.cls)) != "isolate_formula":
+            continue
+        x, y, right, _ = box.xyxy
+        above = max(
+            (b for b in blocks if b[0] < right and b[2] > x and b[3] <= y + 1 and b[4].strip()),
+            key=lambda b: b[3],
+            default=None,
+        )
+        if above is None:
+            continue
+        # Allow the normal space around a display. A distant paragraph
+        # in the same column is not evidence of a broken sentence.
+        leading = (above[3] - above[1]) / len(above[4].strip().splitlines())
+        if y - above[3] <= 2 * leading:
+            end = _prose_end(above[4])
+            if len(end) >= 10:
+                endings.add(end)
+    return endings
+
+
+def _continuation_shape(
+    previous_source: str, source: str, displays: set[str] | None = None
+) -> bool:
     """Use the first prose word after layout marks, quantities or a bound identifier."""
+    if displays and _prose_end(previous_source) in displays:
+        return False
     previous_text = plain_text(previous_source)
     source_text = plain_text(source)
     if not previous_text or not source_text:
@@ -168,7 +203,9 @@ def _continuation_shape(previous_source: str, source: str) -> bool:
     return True
 
 
-def _is_continuation_slice(previous_source: str, previous_label: str, source: str) -> bool:
+def _is_continuation_slice(
+    previous_source: str, previous_label: str, source: str, displays: set[str] | None = None
+) -> bool:
     """Whether ``source`` continues the sentence ``previous_source`` left open.
 
     The one shape standard for a layout-sliced paragraph: the
@@ -180,7 +217,7 @@ def _is_continuation_slice(previous_source: str, previous_label: str, source: st
     possible.
     """
     return (
-        _continuation_shape(previous_source, source)
+        _continuation_shape(previous_source, source, displays)
         and classify_row(previous_source, previous_label).should_translate
     )
 

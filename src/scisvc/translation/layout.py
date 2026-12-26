@@ -7,6 +7,7 @@ from scisvc.classification.figures import (
     is_panel_caption_row,
 )
 from scisvc.classification.provenance import bibliography_row_key
+from scisvc.translation.continuations import display_boundaries
 from scisvc.translation.diagram import add_panel, prose_panels
 from scisvc.translation.formula_boxes import separate_formulas
 from scisvc.translation.geometry import dedupe_plain_text_boxes, merge_caption_boxes, snap_edges
@@ -152,7 +153,13 @@ def align_text_boxes(result, source_words, text_label_ids, page_width) -> None:
 class TextBoxLayoutModel:
     """Recover clipped glyphs without merging neighbouring columns in a paper."""
 
-    def __init__(self, model, figure_rows: FigureTextProvenance | None = None):
+    def __init__(
+        self,
+        model,
+        figure_rows: FigureTextProvenance | None = None,
+        display_breaks: set[str] | None = None,
+    ):
+        self._display_breaks = display_breaks
         self._model = model
         self._figure_rows = figure_rows
 
@@ -216,4 +223,6 @@ class TextBoxLayoutModel:
             split_structured_rows(result, source_page, source_blocks, source_words)
             if self._figure_rows is not None and source_page is not None:
                 register_figures(self._figure_rows, source_page, page_number, result)
+            if self._display_breaks is not None:
+                self._display_breaks.update(display_boundaries(result, source_blocks))
             yield page, result

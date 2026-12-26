@@ -105,7 +105,7 @@ def group_continuations(
         while row_index + len(group) < len(source_rows):
             following = source_rows[row_index + len(group)]
             if not _group_slice(following) or not _continuation_shape(
-                group[-1]["input"], following["input"]
+                group[-1]["input"], following["input"], session.display_breaks
             ):
                 break
             group.append(following)
