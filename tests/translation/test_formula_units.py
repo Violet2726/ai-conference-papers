@@ -123,3 +123,17 @@ def test_formula_markers_in_theorem_prose_trigger_repair_after_echo(monkeypatch)
     assert "因此" in translated[0]["output"]
     assert "以概率一成立" in translated[0]["output"]
     assert "with probability one" not in translated[0]["output"]
+
+
+def test_functions_keep_arguments_punctuation_and_style_inside_one_slot():
+    from scisvc.protection import protect, restore
+
+    call = "{v1}({v2}<style id='3'>,</style>{v5})"
+    equation = f"{call} {{v6}}({{v7}}, {{v8}})"
+    text = f"By the inequality, {equation}. Thus, {{v9}} (the initial value) remains."
+    protected, markers = protect(text)
+    assert (
+        protected == "By the inequality, [[V1]] [[V2]]. Thus, [[V3]] (the initial value) remains."
+    )
+    assert markers["[[V1]]"] == call
+    assert restore(protected, markers) == text

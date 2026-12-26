@@ -133,6 +133,12 @@ _OPERAND = (
 MEASUREMENT = re.compile(rf"{_OPERAND}\s*(?:±\s*{_OPERAND}|\(\s*(?:±\s*)?{_OPERAND}\s*\))")
 
 
+# Keep a formula token and its argument list together even
+# when commas have their own PDF style runs. A prose argument is visible.
+_SLOT = ENGINE_PLACEHOLDER_PATTERN.pattern
+_APPLICATION = re.compile(rf"{_SLOT}\(\s*{_SLOT}(?:\s*,\s*{_SLOT})+\s*\)", re.I)
+
+
 def _protected_spans(text: str) -> list[tuple[int, int]]:
     # Single-letter units can also be prose or variables in a markerized formula.
     formula_spans = [match.span() for match in FORMULA_PATTERN.finditer(text)]
@@ -205,6 +211,7 @@ def _protected_spans(text: str) -> list[tuple[int, int]]:
         visible_formula_spans = [match.span() for match in FORMULA_PATTERN.finditer(visible_text)]
         for pattern in (
             MEASUREMENT,
+            _APPLICATION,
             ENGINE_PLACEHOLDER_PATTERN,
             TEMPLATE_FIELD_PATTERN,
             OPTIMIZER_PATTERN,

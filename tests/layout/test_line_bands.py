@@ -310,3 +310,23 @@ def test_stacked_assignments_freeze_only_the_math_and_leave_the_comment_for_tran
     assert formula_region(bounds, words, [(117, 151, 145)]) is None
     assert formula_region(bounds, words[1:], bar) is None
     assert formula_region(bounds, [*words, (160, 110, 265, 120, "if x equals zero")], bar) is None
+
+
+def test_wrapped_operator_is_separated_only_when_its_ink_overlaps_the_next_operand():
+    bounds = [8, 14, 225, 58]
+    lines = [
+        (10, 14, 220, 24, "We can prove this as follows.", 23),
+        (10, 25, 220, 36, "By the triangle inequality, 𝑝(𝑎, 𝑏) +", 34),
+        (10, 35, 220, 46, "𝑝(𝑏, 𝑐) ≥ 𝑝(𝑎, 𝑐). Hence the", 45),
+        (10, 47, 181, 57, "result follows.", 56),
+    ]
+    assert structured_row_bands(bounds, lines) == [(8, 14, 225, 36.75), (8, 36.75, 225, 58)]
+    lines[1] = (*lines[1][:3], 34, lines[1][4], 34)
+    assert structured_row_bands(bounds, lines) is None
+    for ending in (
+        "We studied the estimation of 𝑝.",
+        "https://example.org/?i=",
+        "The query includes <SLOT>",
+    ):
+        lines[1] = (10, 25, 220, 36, ending, 34)
+        assert structured_row_bands(bounds, lines) is None
