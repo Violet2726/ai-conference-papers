@@ -4,7 +4,7 @@ import json
 import re
 import unicodedata
 
-from scisvc.classification.people import is_author_line
+from scisvc.classification.people import is_author_line, is_contact_block
 from scisvc.classification.surface import plain_text
 from scisvc.protection import protect
 
@@ -89,6 +89,8 @@ def preserve_document_label(text: str, label: str, labels: set[str]) -> bool:
     if label == "title":
         author_name = re.sub(r"[0-9¹²³⁴⁵⁶⁷⁸⁹∗*†‡§¶]+$", "", normalized).strip()
         return author_name in labels and is_author_line(text, allow_single=True)
+    if label == "plain text" and "@" in plain and is_contact_block(plain, labels):
+        return True
     return normalized in labels
 
 

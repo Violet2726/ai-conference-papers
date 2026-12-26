@@ -28,6 +28,7 @@ from scisvc.classification.surface import (
     plain_text,
 )
 from scisvc.inspection.pages import SourcePages
+from scisvc.text_shape import EMAIL_PATTERN
 from scisvc.translation.source import punctuation_text
 
 
@@ -43,6 +44,13 @@ def _document_labels(layouts) -> set[str]:
             # Layout detection can detach an author from the affiliation
             # printed immediately beneath it in the original PDF block.
             if page_number == 0 and block[1] < height / 2:
+                # A standalone address supplies layout evidence independent
+                # of a callback which can merge names, affiliations and emails.
+                authors.update(
+                    normalize_text(line)
+                    for line in text.splitlines()
+                    if EMAIL_PATTERN.fullmatch(line.strip())
+                )
                 name, _, affiliation = text.partition("\n")
                 if (
                     affiliation

@@ -4,7 +4,7 @@ import re
 from collections import Counter
 
 from scisvc.errors import ServiceError
-from scisvc.protection import separate_model_name
+from scisvc.protection import localized_counts, separate_model_name
 from scisvc.quality.rich_text import flatten_rich_text
 from scisvc.text_shape import (
     DOTTED_LEADERS_PATTERN,
@@ -46,7 +46,9 @@ _MONTH_NUMBERS = {
 
 def numeric_tokens(text: str) -> list[str]:
     """Numeric values in rich-tagged text, by rendered value."""
-    return NUMBER_PATTERN.findall(DOTTED_LEADERS_PATTERN.sub(" ", flatten_rich_text(text)))
+    return NUMBER_PATTERN.findall(
+        localized_counts(DOTTED_LEADERS_PATTERN.sub(" ", flatten_rich_text(text)))
+    )
 
 
 _PART_WHOLE = re.compile(r"(?<!\d)(\d[\d,]*)\s+out of\s+(?:the\s+)?(\d[\d,]*)(?!\d)")
@@ -60,7 +62,7 @@ _PART_WHOLE = re.compile(r"(?<!\d)(\d[\d,]*)\s+out of\s+(?:the\s+)?(\d[\d,]*)(?!
 # counted as the same class: k/K/thousand/千， M/million/百万，
 # B/billion/十亿， trillion/万亿， and x/X/×/倍/fold. Chinese
 # magnitudes with no English letter form （万/千万/亿） are their own
-# classes, so "12.8 billion" rendered "12.8 亿" -- a hundredfold
+# classes, so "12.8 billion" rendered "12.8 亿" -- a tenfold
 # error value fidelity cannot see -- is a binding mismatch, not a
 # localization. Attachments Chinese routinely drops or reshapes
 # (ordinal -th, a trailing +, units) are not judged: replaying the
@@ -301,7 +303,6 @@ def _validate_preserved_numbers(source: str, translated: str) -> None:
             translated_text = translated_text[:start] + translated_text[end:]
 
     for identifier in set(IDENTIFIER_WITH_DIGIT_PATTERN.findall(source_text)):
-        identifier = identifier.rstrip(".")
         digit_suffix = re.search(r"\d+$", identifier)
         if digit_suffix is None or digit_suffix.start() == 0:
             continue
@@ -322,6 +323,10 @@ def _validate_preserved_numbers(source: str, translated: str) -> None:
         if reglue > 0:
             translated_text = spaced_suffix.sub(identifier, translated_text, count=reglue)
 
+    # The expected coefficient changes only for a Chinese 万 or 亿 count.
+    # The numeric and magnitude checks below still require an exact match.
+    if re.search(r"\d\s*(?:万(?!亿)|亿)", translated_text):
+        source_text = localized_counts(source_text)
     source_numbers = Counter(NUMBER_PATTERN.findall(source_text))
     translated_numbers = Counter(NUMBER_PATTERN.findall(translated_text))
     # A month name localized as a number ("Dec 10th" -> "12月10日") is
@@ -352,9 +357,7 @@ def _validate_preserved_numbers(source: str, translated: str) -> None:
         }
         raise error
 
-    # A final period after a numbered section such as J.4. is sentence
-    # punctuation, not part of the identifier itself. PDF line breaks
-    # also split identifiers ("Kinet- ics700" in the source, faithfully
+    # PDF line breaks split identifiers ("Kinet- ics700" in the source, faithfully
     # rendered "Kinet-ics700"), so hyphenation is typography, not
     # identity: join hyphen-space splits and compare hyphen-free.
     def identifiers(text: str) -> Counter:
@@ -362,7 +365,7 @@ def _validate_preserved_numbers(source: str, translated: str) -> None:
         # A formula slot between an identifier and a verb leaves a boundary.
         joined = SPLIT_IDENTIFIER.sub(lambda m: re.sub(r"-\s+", "", m[0]), text)
         return Counter(
-            identifier.rstrip(".").replace("-", "")
+            identifier.replace("-", "")
             for identifier in IDENTIFIER_WITH_DIGIT_PATTERN.findall(joined)
         )
 

@@ -6,20 +6,26 @@ import re
 from collections import defaultdict
 
 _CAPACITY = re.compile(r"(?<=\d)(?:[KMGT](?:i?B)?|[kMGT]?Hz)\s+[A-Z]{1,8}\d{2,6}[A-Za-z]?\b")
-_MODEL_CONTEXT = re.compile(
-    r"\b[A-Z]{1,8}\s*\d{2,7}\s+(?:for|with|and|in|by|to|on|at|from|is|was|are|were)\b"
-)
 _AMOUNT = r"\d+(?:[.,]\d+)?(?:[KMGTB](?:i?B)?)?"
-_PROSE_QUANTITY = re.compile(rf"(?<![\w./-])[a-z]{{2,}}\s+{_AMOUNT}(?![\w/-])")
-_CODE = re.compile(
-    rf"(?<![\w./-])(?:[A-Z]{{1,12}}\d{{2,7}}[A-Za-z]{{0,5}}|[a-z]{{2,}}{_AMOUNT})(?![\w/-])"
+_NAME = r"(?=[A-Za-z0-9-]*\d)[A-Z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)*"
+_WORD = r"[a-z]{2,}"
+# Keep punctuation that can belong to a path outside the token boundary.
+_ATOM = r"[A-Za-z0-9]+(?:[-.,][A-Za-z0-9]+)*"
+_CODE = re.compile(rf"(?<![\w./-]){_ATOM}(?![\w/-])")
+_TRANSITION = re.compile(
+    rf"(?<![\w./-])({_ATOM})(</style><style\s+id=['\"]\d+['\"]>)({_ATOM})(?![\w/-])"
+)
+_SPELLED = (
+    _CAPACITY,
+    re.compile(rf"(?<![\w./-]){_WORD}\s+(?:{_AMOUNT}|{_NAME})(?![\w/-])"),
+    re.compile(rf"(?<![\w./-])(?:[A-Z]+\s+\d+|{_NAME})\s+{_WORD}(?![\w/-])"),
 )
 
 
 def attested_spacing(text: str) -> dict[str, str]:
     """Accept one unambiguous spaced spelling. A real joined code vetoes a split."""
     candidates: dict[str, set[str]] = defaultdict(set)
-    for pattern in (_CAPACITY, _MODEL_CONTEXT, _PROSE_QUANTITY):
+    for pattern in _SPELLED:
         for match in pattern.finditer(text):
             spaced = " ".join(match[0].split())
             candidates[spaced.replace(" ", "")].add(spaced)
@@ -34,3 +40,17 @@ def restore_spacing(text: str, terms: dict[str, str]) -> str:
     if not terms:
         return text
     return _CODE.sub(lambda m: terms.get(m[0], m[0]), text)
+
+
+def restore_styled_spacing(text: str, terms: dict[str, str]) -> str:
+    """Keep attached prose out of protected names across a change of font."""
+    if not terms or "</style><style" not in text:
+        return text
+
+    def split(match: re.Match[str]) -> str:
+        left, tags, right = match.groups()
+        if terms.get(left + right) == f"{left} {right}":
+            return f"{left}{tags} {right}"
+        return match[0]
+
+    return _TRANSITION.sub(split, text)

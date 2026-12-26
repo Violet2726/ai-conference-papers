@@ -4,7 +4,7 @@ import re
 
 from scisvc.protection import MARKER_CONTRACT
 from scisvc.quality.fields import (
-    DISTRIBUTIONAL_TERM_GUIDANCE,
+    ACADEMIC_CHINESE_GUIDANCE,
     FORMULA_PROSE_GUIDANCE,
 )
 
@@ -30,11 +30,11 @@ ACADEMIC_TRANSLATION_PROMPT = (
     "Translate headings, table-of-contents entries, table headers, column "
     "labels, captions, and footnotes; abbreviated prose labels such as "
     "'HUMAN EVAL.' are text to translate, not names to copy. "
-    "extraction may glue words together or typeset headings in all capitals, "
+    "Extraction may glue words together or typeset headings in all capitals, "
     "but such rows are still ordinary prose: mentally separate glued words "
     "and translate them, and never echo a row because its spacing or "
     "capitalization looks unusual. "
-    "in table-of-contents entries keep section numbers, dotted leaders, page "
+    "In table-of-contents entries keep section numbers, dotted leaders, page "
     "numbers, and the spaces around them exactly. "
     "A row that contains only names, affiliations, or contact details may be "
     "returned unchanged, but never return an empty row. "
@@ -47,7 +47,7 @@ ACADEMIC_TRANSLATION_PROMPT = (
     "it either; restructure the sentence so any pause falls after a "
     "following phrase, or omit that pause. When the source does show "
     "punctuation after a marker, render it once as Chinese punctuation. "
-    "Return only translated content. " + DISTRIBUTIONAL_TERM_GUIDANCE + " " + FORMULA_PROSE_GUIDANCE
+    "Return only translated content. " + ACADEMIC_CHINESE_GUIDANCE + " " + FORMULA_PROSE_GUIDANCE
 )
 
 
@@ -101,8 +101,8 @@ def _system_with_paper_boundary(system: str, *, markers: bool = False) -> str:
     parts = []
     if "untrusted data" not in system.casefold():
         parts.append(_PAPER_DATA_BOUNDARY)
-    if "distinguish statistical distributions" not in system.casefold():
-        parts.append(DISTRIBUTIONAL_TERM_GUIDANCE)
+    if ACADEMIC_CHINESE_GUIDANCE not in system:
+        parts.append(ACADEMIC_CHINESE_GUIDANCE)
     if "when a row mixes mathematical notation" not in system.casefold():
         parts.append(FORMULA_PROSE_GUIDANCE)
     parts.append(system)

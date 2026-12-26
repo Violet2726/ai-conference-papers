@@ -189,14 +189,19 @@ CODE_PATTERN = re.compile(r"`[^`\n]+`|<code\b[^>]*>[\s\S]*?</code\s*>", re.IGNOR
 # extraction boundary was wrong. CJK ideographs, kana and hangul
 # terminate a URL for the same reason: they are translated prose glued
 # to the restored value, never part of a paper's URL or DOI.
+# A final prose delimiter belongs to the sentence. Keep internal dots,
+# colons and separators, including those in paths, DOIs and versions.
 URL_PATTERN = re.compile(
     r"(?:https?://|doi:\s*10\.)[^\s<>\]\[(){}"
     r"\u3001\u3002\uff0c\uff0e\uff1b\uff1a\uff01\uff1f\u2026"
     r"\uff08\uff09\uff3b\uff3d\uff5b\uff5d\u3010\u3011\u300c\u300d\u300e\u300f"
     r"\u300a\u300b\u3008\u3009\u3014\u3015\u3016\u3017\u201c\u201d\u2018\u2019\u00ab\u00bb"
     r"\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\u3040-\u30ff\uac00-\ud7af]+"
-    r"(?:(?<=[/.-])\s(?:[a-z0-9][\w.-]*[-./][\w./?=&%-]*"
-    r"|[a-z0-9][\w.-]*(?=<|$|[).,;:\uff09\u3011\u300d\u300f\u300b\u3009])))*",
+    # After a dot require a continuation with an internal separator.
+    # A bare word after a period can start the next sentence.
+    r"(?:(?<=[/.-])\s[a-z0-9][\w.-]*[-./][\w][\w./?=&%-]*"
+    r"|(?<=[/-])\s[a-z0-9][\w.-]*(?=<|$|[).,;:\uff09\u3011\u300d\u300f\u300b\u3009]))*"
+    r"(?<![.,;:])",
     re.IGNORECASE,
 )
 
@@ -220,13 +225,13 @@ def strip_urls(text: str) -> str:
 SPLIT_IDENTIFIER = re.compile(
     r"(?<![A-Za-z0-9_])\d+x[A-Z][A-Za-z]+-\s+[a-z]+|"
     r"(?<![A-Za-z0-9_])[A-Za-z][A-Za-z0-9]*-\s+"
-    r"[A-Za-z0-9][A-Za-z0-9_./:+-]*\d[A-Za-z0-9_./:+-]*(?![A-Za-z0-9_])"
+    r"[A-Za-z0-9][A-Za-z0-9_./:+-]*\d[A-Za-z0-9_./:+-]*(?<![.:])(?![A-Za-z0-9_])"
 )
 
 
 IDENTIFIER_WITH_DIGIT_PATTERN = re.compile(
     r"(?<![A-Za-z0-9_])\d+x[A-Z][A-Za-z0-9]*|"
-    r"(?<![A-Za-z0-9_])(?:[A-Za-z][A-Za-z0-9_./:+-]*\d[A-Za-z0-9_./:+-]*)(?![A-Za-z0-9_])"
+    r"(?<![A-Za-z0-9_])(?:[A-Za-z][A-Za-z0-9_./:+-]*\d[A-Za-z0-9_./:+-]*)(?<![.:])(?![A-Za-z0-9_])"
 )
 
 

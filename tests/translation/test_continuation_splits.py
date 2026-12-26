@@ -16,6 +16,8 @@ from tests.translation.support import _batch_prompt, _translator_with_completion
 
 def test_continuation_slice_shape():
     merging = [
+        ("We obtain an additional gain on", "ABC-2 compared with previous systems."),
+        ("The results were measured with", "<style id='1'>ResNet50</style> using the same split."),
         ("The noise is applied to the features during", "training to prevent over-fitting."),
         ("The bound holds for every", "function in the hypothesis class."),
         ("We evaluate on a large", "dataset of held-out reviews."),
@@ -43,6 +45,10 @@ def test_continuation_slice_shape():
     for previous, source in merging:
         assert _is_continuation_slice(previous, "plain text", source), (previous, source)
     not_merging = [
+        ("This is the last experiment.", "ABC-2 improves the score."),
+        ("We evaluate several systems", "GPU usage and latency"),
+        ("The networks were evaluated on", "ABC-2 Results and Discussion"),
+        ("We evaluate three models on", "Fig. 4 shows the scores."),
         # Ordinary neighbours: a finished sentence, or a new one.
         ("The model converged.", "training then stops for every run."),
         ("The noise is applied during", "Training prevents over-fitting."),

@@ -3,7 +3,11 @@
 import re
 import unicodedata
 
-from scisvc.classification.technical_terms import attested_spacing, restore_spacing
+from scisvc.classification.technical_terms import (
+    attested_spacing,
+    restore_spacing,
+    restore_styled_spacing,
+)
 from scisvc.text_shape import MARKER_PATTERN
 
 TITLE_LABELS = {"title"}
@@ -273,7 +277,7 @@ class DocumentVocabulary:
             pieces.append(apparatus.group(0))
             cursor = apparatus.end()
         pieces.append(self._restore_segment(text[cursor:]))
-        restored = "".join(pieces)
+        restored = restore_styled_spacing("".join(pieces), self._technical_terms)
         # A letter welded to an engine placeholder is the same
         # dropped word boundary (see the class docstring); the
         # placeholder's value stood between words in the source.

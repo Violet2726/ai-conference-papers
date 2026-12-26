@@ -333,14 +333,16 @@ class BoundedOpenAITranslator(OpenAITranslator):
         if label in TITLE_LABELS and normalize_text(value) in self.section_designators:
             prefix, body = value.split(maxsplit=1)
             slot = f"[[V{start}]]"
-            rest, tokens = protect(self._restore_input_spaces(body), start=start + 1)
+            rest, tokens = protect(
+                self._restore_input_spaces(body), start=start + 1, translate_counts=True
+            )
             return f"{slot} {rest}", {slot: prefix, **tokens}
         value = self._restore_input_spaces(value)
         # protect() owns engine placeholders as atomic spans and merges
         # notation units fragmented across them into one marker, so a
         # decimal split across font runs -- or an interval split
         # across placeholders -- stays one immutable value.
-        return protect(value, start=start)
+        return protect(value, start=start, translate_counts=True)
 
     def do_llm_translate(self, text, rate_limit_params=None):
         if text is None:

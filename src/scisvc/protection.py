@@ -2,6 +2,7 @@
 
 import re
 from collections import Counter
+from decimal import Decimal
 
 from scisvc.errors import ServiceError
 from scisvc.literals import _literal_quoted_spans, _visible_stream
@@ -352,7 +353,39 @@ def separate_residual_prose_prefixes(text: str) -> str:
     )
 
 
-def protect(text: str, *, start: int = 1) -> tuple[str, dict[str, str]]:
+_COUNT = re.compile(
+    r"(?<![\w.,/+−–-])([0-9]{1,9}(?:\.[0-9]{1,9})?)\s+(million|billion)\b(?![-/])",
+    re.IGNORECASE,
+)
+_SHARED_SCALE = re.compile(r"\d\s*(?:[,–−-]|to|or|and)\s*$", re.IGNORECASE)
+
+
+def _render_count(match: re.Match[str]) -> str:
+    # If endpoints share one multiplier ("3 to 5 million"), changing
+    # only the second coefficient would silently change the interval.
+    if _SHARED_SCALE.search(match.string[: match.start()]):
+        return match[0]
+    number = Decimal(match[1])
+    power = 6 if match[2].casefold() == "million" else 9
+    if number.scaleb(power) < 10_000:
+        return match[0]
+    scale = 8 if number.scaleb(power) >= 100_000_000 else 4
+    value = format(number.scaleb(power - scale), "f")
+    if "." in value:
+        value = value.rstrip("0").rstrip(".")
+    return value + (" 亿" if scale == 8 else " 万")
+
+
+def localized_counts(text: str) -> str:
+    """Expected Chinese numerical surface for explicitly scaled prose counts."""
+    if not _COUNT.search(text):
+        return text
+    return restore(*protect(text, translate_counts=True))
+
+
+def protect(
+    text: str, *, start: int = 1, translate_counts: bool = False
+) -> tuple[str, dict[str, str]]:
     """Assign a compact slot to each span, including any literal slot in the original.
 
     A caller packing several rows passes the next free number for each row.
@@ -363,10 +396,22 @@ def protect(text: str, *, start: int = 1) -> tuple[str, dict[str, str]]:
     tokens: dict[str, str] = {}
     parts = []
     cursor = 0
-    for index, (left, right) in enumerate(spans, start):
-        token = f"[[V{index}]]"
+    for i, (left, right) in enumerate(spans):
+        token = f"[[V{start + i}]]"
         parts.extend((text[cursor:left], token))
-        tokens[token] = text[left:right]
+        value = text[left:right]
+        # Only an isolated numeric slot can consume the following
+        # magnitude. Formulas, literal templates and URLs stay opaque.
+        if (
+            translate_counts
+            and (count := _COUNT.match(text, left))
+            and count.end(1) == right
+            and (i + 1 == len(spans) or count.end() <= spans[i + 1][0])
+        ):
+            rendered = _render_count(count)
+            if rendered != count[0]:
+                value, right = rendered, count.end()
+        tokens[token] = value
         cursor = right
     parts.append(text[cursor:])
     return "".join(parts), tokens
@@ -395,5 +440,14 @@ def restore(text: str, tokens: dict[str, str]) -> str:
             "The model returned an unexpected protected-content marker.",
             422,
             details={"expected_marker_count": len(tokens), "unexpected_marker_count": unexpected},
+        )
+    # The model sees a single numerical marker. A space it inserts
+    # after that number would separate the restored Han scale from
+    # its following Chinese measure word.
+    if any(value.endswith((" 万", " 亿")) for value in tokens.values()):
+        text = re.sub(
+            rf"({MARKER_PATTERN.pattern})[ \t]+(?=[\u3400-\u9fff])",
+            lambda m: m[1] if tokens[m[1]].endswith((" 万", " 亿")) else m[0],
+            text,
         )
     return MARKER_PATTERN.sub(lambda m: tokens[m.group()], text)

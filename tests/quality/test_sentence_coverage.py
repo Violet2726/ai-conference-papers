@@ -8,7 +8,7 @@ from scisvc.paragraph_validation import validate_paragraph
 from scisvc.provider.budget import CompletionUsage
 from scisvc.provider.summary import translate_summary
 from scisvc.quality.fields import (
-    DISTRIBUTIONAL_TERM_GUIDANCE,
+    ACADEMIC_CHINESE_GUIDANCE,
     TITLE_COMPLETENESS_GUIDANCE,
     _validate_translation_field,
     has_unwanted_translation_prefix,
@@ -115,10 +115,9 @@ def test_title_abstract_prompt_states_marker_contract_and_repairs_value_duplicat
     assert [kind for kind, _ in calls] == ["title_abstract", "title_abstract_repair"]
     assert "protected-content markers" in calls[0][1][0]["content"]
     assert "do not leave English prose untranslated" in calls[0][1][0]["content"]
-    assert DISTRIBUTIONAL_TERM_GUIDANCE in calls[0][1][0]["content"]
+    assert ACADEMIC_CHINESE_GUIDANCE in calls[0][1][0]["content"]
     assert TITLE_COMPLETENESS_GUIDANCE in calls[0][1][0]["content"]
-    assert "Translate modifier relations, not just words" in calls[0][1][0]["content"]
-    assert "Actor-Critic' into natural Chinese (演员—评论家)" in calls[0][1][0]["content"]
+    assert ACADEMIC_CHINESE_GUIDANCE in calls[1][1][0]["content"]
 
 
 def test_source_echo_detector_rejects_chinese_prefix_plus_unchanged_academic_text():

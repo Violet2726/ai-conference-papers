@@ -11,6 +11,7 @@ from scisvc.classification.surface import (
 from scisvc.errors import ServiceError
 from scisvc.text_shape import MARKER_PATTERN
 from scisvc.translation.pieces import _SENTENCE_ABBREVIATIONS
+from scisvc.vocabulary import FUNCTION_WORDS
 
 
 def _split_title_translation(
@@ -112,18 +113,7 @@ def _weighted_cut(
 
 
 def _continuation_shape(previous_source: str, source: str) -> bool:
-    """Whether ``source`` opens mid-sentence after ``previous_source``.
-
-    The shape half of the continuation standard, without judging
-    either slice's classification: the preceding slice does not
-    end a sentence, and this slice opens mid-sentence -- its
-    first letter is lowercase, whatever closing punctuation,
-    quantity, or placeholder fragment precedes that letter. The
-    batch router judges a merged group by its joined
-    classification, so a middle slice that alone reads as layout
-    residue (a footnote's value list, ", and for , , and") can
-    still continue the group its neighbours prove is prose.
-    """
+    """Use the first prose word after layout marks, quantities or a bound identifier."""
     previous_text = plain_text(previous_source)
     source_text = plain_text(source)
     if not previous_text or not source_text:
@@ -132,6 +122,12 @@ def _continuation_shape(previous_source: str, source: str) -> bool:
     # can move an index, formula or control keyword away from its operation.
     if re.match(r"^\d+\s*[:：](?:\s|$)", source_text):
         return False
+    # An open grammatical dependency can cross a column before a
+    # dataset or model name. It must still lead into lowercase prose.
+    if previous_text.split()[-1].casefold() in FUNCTION_WORDS:
+        first, _, rest = source_text.partition(" ")
+        if re.fullmatch(r"[A-Z][A-Za-z0-9_-]*[A-Z0-9][A-Za-z0-9_-]*", first) and rest[:1].islower():
+            source_text = rest
     first_letter = next(
         (index for index, character in enumerate(source_text) if character.isalpha()), None
     )

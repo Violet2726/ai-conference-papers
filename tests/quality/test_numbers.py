@@ -4,7 +4,7 @@ from scisvc.errors import ServiceError
 from scisvc.paragraph_validation import validate_paragraph
 from scisvc.protection import protect, restore
 from scisvc.quality.language import required_han_count
-from scisvc.quality.numbers import _validate_preserved_numbers
+from scisvc.quality.numbers import _validate_preserved_numbers, numeric_tokens
 from scisvc.quality.rich_text import visible_prose
 from scisvc.text_normalization import without_engine_apparatus
 from scisvc.translation.contents import _render_dotted_leaders
@@ -295,3 +295,36 @@ def test_evaluation_folds_and_improvement_factors_are_different_roles():
         _validate_preserved_numbers("Use 5-fold cross validation.", "使用 5 倍交叉验证。")
     with pytest.raises(ServiceError):
         _validate_preserved_numbers("A 5-fold improvement.", "提高了 5 折。")
+
+
+def test_prose_counts_are_bound_and_rendered_exactly_in_chinese():
+    source = (
+        "From 500 million to 5 billion tokens, plus 12.8 billion images and 0.121 million pairs."
+    )
+    protected, markers = protect(source, translate_counts=True)
+    assert protected == "From [[V1]] to [[V2]] tokens, plus [[V3]] images and [[V4]] pairs."
+    assert list(markers.values()) == ["5 亿", "50 亿", "128 亿", "12.1 万"]
+    result = restore("从 [[V1]] 到 [[V2]] 个词元，另有 [[V3]] 张图和 [[V4]] 对。", markers)
+    _validate_preserved_numbers(source, result)
+    assert numeric_tokens(source) == numeric_tokens(result)
+    _validate_preserved_numbers("400 million pairs and 4 million images", "4 亿对和 400 万幅图像")
+    for wrong in ("12.8 亿", "128 万", "128", "128 十亿", "1280 亿"):
+        with pytest.raises(ServiceError):
+            _validate_preserved_numbers(source, result.replace("128 亿", wrong))
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "3 to 5 million samples and 6–8 billion labels",
+        "GPT-5, 32K, 400M, 7B or 128 GB",
+        "Version 1.2.3 millionth, 5/8 million",
+        "https://test.org/5 million",
+        "$5 million$",
+        "Train on 1e5 million examples.",
+        "9.5-million-parameter model",
+    ],
+)
+def test_counts_never_rewrite_shared_scales_identifiers_or_literals(source):
+    protected, tokens = protect(source, translate_counts=True)
+    assert restore(protected, tokens) == source

@@ -33,7 +33,8 @@ def test_style_transitions_bind_only_the_connected_markers_in_a_row():
         ]
     )
     assert "exact order" in guide
-    assert "[[V1]] [[V3]] [[V4]] / [[V5]] [[V6]]" in guide
+    assert "[[V1]] [[V4]] / [[V5]] [[V6]]" in guide
+    assert "inline expressions" in guide and "[[V3]]" in guide
     for value in ("[[V2]]", "[[V7]]", "plain", "italic", "<style", "v28", "v31"):
         assert value not in guide
     assert marker_guidance([{"[[V1]]": "<b>confidential</b>"}]) == ""

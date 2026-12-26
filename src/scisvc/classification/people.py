@@ -3,7 +3,7 @@
 import re
 import unicodedata
 
-from scisvc.classification.signatures import _author_segment_ok
+from scisvc.classification.signatures import _NAME_PARTICLES, _author_segment_ok
 from scisvc.protection import protect
 from scisvc.text_shape import CODE_PATTERN, MARKER_PATTERN, strip_urls
 from scisvc.vocabulary import FUNCTION_WORDS, HEADING_WORDS
@@ -137,8 +137,8 @@ def is_author_line(text: str, *, allow_single: bool = False) -> bool:
     plain = re.sub(r"\{[vf]\d+\}", " ", plain)
     if any(char in plain for char in "!?"):
         return False
-    plain = re.sub(r"(?:\{[^}]*\}|[\w.+-]+(?:\s*,\s*[\w.+-]+)+)\s*@[\w.-]+", " ", plain)
-    plain = re.sub(r"\b[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}\b", " ", plain)
+    plain = _EMAIL_LIKE.sub(" ", plain)
+    plain = _SINGLE_EMAIL.sub(" ", plain)
     plain = strip_urls(plain)
     plain = plain.replace("\ufffd", " ")
     # A leading section number ("3 Model Architecture") is not an
@@ -216,13 +216,27 @@ def is_author_line(text: str, *, allow_single: bool = False) -> bool:
     )
 
 
+def is_contact_block(plain: str, labels: set[str]) -> bool:
+    """Retain names and addresses together only with an independent PDF address line."""
+    if not any(email.casefold() in labels for email in _SINGLE_EMAIL.findall(plain)):
+        return False
+    names = _SINGLE_EMAIL.sub(" ", _EMAIL_LIKE.sub(" ", plain))
+    if re.search(r"[!?;:@]|\.\s+[a-z]", names):
+        return False
+    words = re.findall(r"[^\W\d_]+", names)
+    return sum(w[:1].isupper() for w in words) >= 3 and all(
+        not w.islower() or w in _NAME_PARTICLES or w in {"of", "the", "and", "for", "at", "in"}
+        for w in words
+    )
+
+
 def is_affiliation_line(text: str) -> bool:
     plain = MARKER_PATTERN.sub(" ", re.sub(r"<[^>]*>", " ", text))
     # Author blocks combine name, affiliation, and email in one row, with
     # BabelDOC placeholders for superscript markers. Emails and
     # placeholders are not prose and must not disqualify the row.
-    plain = re.sub(r"(?:\{[^}]*\}|[\w.+-]+(?:\s*,\s*[\w.+-]+)+)\s*@[\w.-]+", " ", plain)
-    plain = re.sub(r"\b[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}\b", " ", plain)
+    plain = _EMAIL_LIKE.sub(" ", plain)
+    plain = _SINGLE_EMAIL.sub(" ", plain)
     plain = re.sub(r"\{[vf]\d+\}", " ", plain)
     plain = plain.strip().removesuffix(".").rstrip()
     plain = re.sub(r"\b([A-Z])\.", r"\1", plain)

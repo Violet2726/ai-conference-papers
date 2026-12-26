@@ -6,11 +6,17 @@ import re
 from collections import defaultdict
 from collections.abc import Iterable
 
-from scisvc.text_shape import MARKER_PATTERN, RICH_TAG_PATTERN
+from scisvc.text_shape import ENGINE_PLACEHOLDER_PATTERN, MARKER_PATTERN, RICH_TAG_PATTERN
 
 _YEAR = re.compile(r"(?:19|20)\d{2}[a-z]?")
 _PERCENT = re.compile(r"[+−-]?\d+(?:\.\d+)?[%‰]")
 _RATIO = re.compile(r"\d{1,3}/\d{1,3}")
+
+
+_INLINE = re.compile(
+    rf"</style>\s*{ENGINE_PLACEHOLDER_PATTERN.pattern}\s*<style\s+id=['\"]\d+['\"]>",
+    re.IGNORECASE,
+)
 
 
 def _format_boundary(value: str) -> bool:
@@ -39,6 +45,13 @@ def marker_guidance(groups: Iterable[dict[str, str]]) -> str:
                 kinds["percentage or rate, including its unit"].append(token)
             elif _RATIO.fullmatch(value):
                 kinds["fraction or split ratio"].append(token)
+            elif ENGINE_PLACEHOLDER_PATTERN.fullmatch(value) or _INLINE.fullmatch(value):
+                # A complete expression between two styles is movable.
+                # Ordering it like a tag can exchange the variables when
+                # Chinese reverses the order of two noun phrases.
+                kinds[
+                    "inline expressions (move each with its referent when reordering clauses)"
+                ].append(token)
             elif _format_boundary(value):
                 ordered.append(token)
         if len(ordered) > 1:

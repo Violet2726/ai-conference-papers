@@ -8,7 +8,7 @@ from scisvc.classification.surface import DocumentVocabulary
 from scisvc.errors import ServiceError
 from scisvc.paragraph_validation import validate_paragraph
 from scisvc.protection import protect
-from scisvc.quality.fields import DISTRIBUTIONAL_TERM_GUIDANCE, FORMULA_PROSE_GUIDANCE
+from scisvc.quality.fields import ACADEMIC_CHINESE_GUIDANCE, FORMULA_PROSE_GUIDANCE
 from scisvc.translation.recovery import repair_translation, restore_model_text
 from tests.translation.support import _translator_with_completion
 
@@ -196,7 +196,7 @@ def test_marker_contract_reaches_batch_and_repair_prompts(monkeypatch):
     for system in systems:
         assert "protected-content markers" in system
         assert "Never write the value a marker represents" in system
-        assert DISTRIBUTIONAL_TERM_GUIDANCE in system
+        assert ACADEMIC_CHINESE_GUIDANCE in system
         assert FORMULA_PROSE_GUIDANCE in system
         assert "even if extraction splits the following noun" in system
     # The repair request names the literal copy to remove, and no

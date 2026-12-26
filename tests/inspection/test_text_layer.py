@@ -328,7 +328,7 @@ def _rule_example(path, *, reflow=False, bilingual=False, obstacle=False, crowde
 def test_single_span_and_short_rule_are_verified_after_reflow(tmp_path):
     import pymupdf as pdf
 
-    from scisvc.translation.rules import separate_rules
+    from scisvc.translation.rules import repair_reflow
 
     source = tmp_path / "source.pdf"
     _rule_example(source)
@@ -337,8 +337,8 @@ def test_single_span_and_short_rule_are_verified_after_reflow(tmp_path):
         _rule_example(p, reflow=True, bilingual=kind == "bilingual")
         with pdf.open(p) as d:
             assert rule_collision_pages(d) == [1]
-    assert separate_rules(source, paths) == 2
-    assert separate_rules(source, paths) == 0
+    assert repair_reflow(source, paths) == 2
+    assert repair_reflow(source, paths) == 0
     with pdf.open(source) as original:
         for kind, p in paths.items():
             with pdf.open(p) as out:
@@ -358,24 +358,71 @@ def test_single_span_and_short_rule_are_verified_after_reflow(tmp_path):
 def test_intersecting_artwork_is_left_intact_for_review(tmp_path):
     import pymupdf as pdf
 
-    from scisvc.translation.rules import separate_rules
+    from scisvc.translation.rules import repair_reflow
 
     source, dest = tmp_path / "source.pdf", tmp_path / "output.pdf"
     _rule_example(source, obstacle=True)
     _rule_example(dest, reflow=True, obstacle=True)
     before = dest.read_bytes()
-    assert separate_rules(source, {"monolingual": dest}) == 0
+    assert repair_reflow(source, {"monolingual": dest}) == 0
     assert dest.read_bytes() == before
     with pdf.open(dest) as out:
         assert rule_collision_pages(out) == [1]
 
 
 def test_no_space_between_lines_means_no_layout_change(tmp_path):
-    from scisvc.translation.rules import separate_rules
+    from scisvc.translation.rules import repair_reflow
 
     source, dest = tmp_path / "source.pdf", tmp_path / "output.pdf"
     _rule_example(source)
     _rule_example(dest, reflow=True, crowded=True)
     before = dest.read_bytes()
-    assert separate_rules(source, {"monolingual": dest}) == 0
+    assert repair_reflow(source, {"monolingual": dest}) == 0
     assert dest.read_bytes() == before
+
+
+def test_reflow_clears_only_displaced_inline_backgrounds(tmp_path):
+    import pymupdf as pdf
+
+    from scisvc.translation.rules import repair_reflow
+
+    def create(path, *, translated=False, dual=False):
+        with pdf.open() as doc:
+            page = doc.new_page(width=660 if dual else 330, height=200)
+            for offset in [0, 330] if dual else [0]:
+                moved = translated and (not dual or offset)
+                x = 25 + offset
+                label = "Labelled cells show "
+                text = "-0.01"
+                left = x + pdf.get_text_length(label, fontsize=11)
+                right = left + pdf.get_text_length(text, fontname="hebo", fontsize=11)
+                box = pdf.Rect(left - 1, 47, right + 1, 64)
+                color = (0.4, 0.9, 0.6)
+                if moved:
+                    page.insert_text((left, 60), "-0.02", fontsize=11)
+                page.draw_rect(box, color=None, fill=color)
+                if not moved:
+                    page.insert_text((x, 60), label, fontsize=11)
+                    page.insert_text((left, 60), text, fontname="hebo", fontsize=11)
+                    page.insert_text((right, 60), " or a greater loss.", fontsize=11)
+                # A highlighted number in a separate table cell is not inline prose.
+                page.draw_rect(box + (0, 60, 0, 60), color=None, fill=color)
+                page.insert_text((left, 120), text, fontname="hebo", fontsize=11)
+            doc.save(path)
+
+    source = tmp_path / "original.pdf"
+    create(source)
+    paths = {key: tmp_path / f"{key}.pdf" for key in ("bilingual", "monolingual")}
+    for name, path in paths.items():
+        create(path, translated=True, dual=name == "bilingual")
+    assert repair_reflow(source, paths) == 2
+    assert repair_reflow(source, paths) == 0
+    for name, path in paths.items():
+        with pdf.open(path) as out, pdf.open(source) as original:
+            page = out[0]
+            assert "-0.02" in page.get_text()
+            assert len(page.get_drawings()) == (3 if name == "bilingual" else 1)
+            if name == "bilingual":
+                assert (
+                    page.get_pixmap(clip=original[0].rect).digest == original[0].get_pixmap().digest
+                )

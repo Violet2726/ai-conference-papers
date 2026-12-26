@@ -290,3 +290,20 @@ def test_verified_spaces_keep_prose_out_of_numeric_placeholders():
     assert words.restore_glued_spaces("https://example.org/size10 file-size10 size11") == (
         "https://example.org/size10 file-size10 size11"
     )
+
+
+def test_prose_attached_to_numbered_names_requires_one_unambiguous_spelling():
+    from scisvc.classification.surface import DocumentVocabulary
+    from scisvc.protection import protect
+
+    doc = DocumentVocabulary.from_document_text(
+        "Both A2B-DEV and Z3-ALT contain data. For Z3-ALT the code uses "
+        "the score for A2B-DEV. We study with A12 and withA12 separately."
+    )
+    assert doc.restore_glued_spaces("forA2B-DEV andZ3-ALT") == "for A2B-DEV and Z3-ALT"
+    styled = "<style id='1'>Z3-ALT</style><style id='2'>contain data.</style>"
+    fixed = doc.restore_glued_spaces(styled)
+    assert " contain data" in protect(fixed)[0]
+    assert doc.restore_glued_spaces("withA12 andZ3-NEW") == "withA12 andZ3-NEW"
+    address = "https://example.org/forA2B-DEV"
+    assert doc.restore_glued_spaces(address) == address

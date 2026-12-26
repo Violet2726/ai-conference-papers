@@ -183,3 +183,22 @@ def test_author_row_mislabeled_as_title_is_still_preserved():
 
     assert author.lower() in labels
     assert preserve_document_label(f"<style id='1'>{author}</style>{{v1}}", "title", labels)
+
+
+def test_contact_layout_requires_an_address_line_and_no_prose():
+    name = "Jana Keller, Sam Patel"
+    address = "jk23@example.edu"
+    block = f"<style id='1'>{name}</style>{{v2}}<style id='3'>University of Bonn</style>{address}"
+    with pymupdf.open() as document:
+        page = document.new_page()
+        page.insert_text((72, 120), f"{name}\nUniversity of Bonn\n{address}")
+        page.insert_text((72, 240), "Contact another@example.edu for training data.")
+        page.insert_text((72, 620), "notes@example.edu")
+        labels = DocumentContext.read(document).labels
+    assert preserve_document_label(block, "plain text", labels)
+    assert not preserve_document_label(block, "title", labels)
+    assert not preserve_document_label(block, "figure_caption", labels)
+    for other in ("another@example.edu", "notes@example.edu", "jk24@example.edu"):
+        assert not preserve_document_label(block.replace(address, other), "plain text", labels)
+    assert not preserve_document_label(block + " requested data.", "plain text", labels)
+    assert not preserve_document_label("Contact " + block + " for details.", "plain text", labels)

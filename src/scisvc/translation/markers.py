@@ -43,6 +43,15 @@ def _drop_literal_marker_duplicates(
             continue
         if protected_source and plain in protected_source:
             continue
+        # The delimiter can be copied along with a leading label.
+        # Require both the original delimiter and an adjacent exact
+        # repeat, so labels at different positions stay independent.
+        if re.match(rf"{re.escape(marker)}\s*[:：]", protected_source.lstrip()):
+            candidate = re.sub(
+                rf"^(\s*){re.escape(marker)}\s*[:：]\s*{re.escape(plain)}\s*([:：])",
+                rf"\g<1>{marker}\g<2>",
+                candidate,
+            )
         for variant in _literal_variants(plain):
             if variant in protected_source:
                 continue

@@ -86,3 +86,14 @@ def test_detached_author_requires_affiliation_in_original_block():
         page.insert_text((60, 210), "Related Work\nThe University of Melbourne")
         page.insert_text((60, 310), "John Doe")
         assert DocumentContext.read(document).labels == {"feng liu"}
+
+
+def test_a_leading_label_and_its_colon_can_be_duplicated_as_one_unit():
+    markers = {"[[V3]]": "AB-CD"}
+    candidate = "[[V3]]：AB-CD：双向检索"
+    assert (
+        _drop_literal_marker_duplicates(candidate, markers, "[[V3]]: Retrieval")
+        == "[[V3]]：双向检索"
+    )
+    for original in ("[[V3]] vs. a baseline", "[[V3]]: AB-CD: a benchmark"):
+        assert _drop_literal_marker_duplicates(candidate, markers, original) == candidate

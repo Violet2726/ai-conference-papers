@@ -18,7 +18,7 @@ def test_touching_protected_spans_merge_into_one_marker():
         "<style id='13'>.</style>"
     )
     protected, markers = protect(source)
-    assert len(markers) == 4
+    assert protected == "[[V1]]Our [[V2]] results are obtained from [[V3]]and [[V4]].[[V5]]"
     assert "leaderboard" not in protected
     assert restore(protected, markers) == source
 
@@ -114,3 +114,22 @@ def test_email_addresses_are_protected_markers():
     assert "llion@google.com" not in protected
     assert "aidan@cs.toronto.edu" not in protected
     assert restore(protected, markers) == source
+
+
+def test_sentence_delimiters_can_move_without_changing_protected_names_or_urls():
+    source = "Compare GPT-4.1: runs on Test2-v3. See https://example.org/a.v2/run.html."
+    protected, tokens = protect(source)
+    assert list(tokens.values()) == ["GPT-4.1", "Test2-v3", "https://example.org/a.v2/run.html"]
+    assert restore(protected, tokens) == source
+    text = "在 Test2-v3 上比较 GPT-4.1，详见 https://example.org/a.v2/run.html。"
+    _validate_preserved_numbers(source, text)
+    with pytest.raises(ServiceError):
+        _validate_preserved_numbers(source, text.replace("run.html", "runhtml"))
+    with pytest.raises(ServiceError):
+        _validate_preserved_numbers(source, text.replace("GPT-4.1", "GPT-41"))
+
+    source = "Compare doi:10.1093/abc.2025.1. See https://archive.org/paper. Next."
+    protected, tokens = protect(source)
+    assert list(tokens.values()) == ["doi:10.1093/abc.2025.1", "https://archive.org/paper"]
+    assert protected.endswith(". Next.")
+    assert restore(protected, tokens) == source

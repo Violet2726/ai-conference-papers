@@ -18,7 +18,7 @@ from scisvc.errors import ServiceError
 from scisvc.json_input import model_json
 from scisvc.protection import restore
 from scisvc.quality.fields import (
-    DISTRIBUTIONAL_TERM_GUIDANCE,
+    ACADEMIC_CHINESE_GUIDANCE,
     TITLE_COMPLETENESS_GUIDANCE,
     _validate_translation_field,
 )
@@ -70,7 +70,7 @@ def translate_title(
                     "Return JSON with title and abstract string keys. "
                     + TITLE_COMPLETENESS_GUIDANCE
                     + " "
-                    + DISTRIBUTIONAL_TERM_GUIDANCE
+                    + ACADEMIC_CHINESE_GUIDANCE
                     + session.terminology.instruction(context["source_title"]),
                     markers=True,
                 )

@@ -20,7 +20,7 @@ from scisvc.links import restore_source_links
 from scisvc.translation.document import DocumentContext
 from scisvc.translation.engine import run_engine
 from scisvc.translation.headings import heading_contexts, section_designators
-from scisvc.translation.rules import separate_rules
+from scisvc.translation.rules import repair_reflow
 from scisvc.translation.translator import BoundedOpenAITranslator
 
 _stdout_lock = threading.Lock()
@@ -203,7 +203,7 @@ async def _run_task(payload: dict, progress_state: dict) -> int:
         if within(output_dir, path) and path.is_file()
     }
     if not parse_only:
-        phase_metrics["separators_repositioned"] = separate_rules(source_path, link_candidates)
+        phase_metrics["reflow_corrections"] = repair_reflow(source_path, link_candidates)
     progress_state["stage"] = "link_restore"
     hyperlink_metrics = restore_source_links(
         source_path,

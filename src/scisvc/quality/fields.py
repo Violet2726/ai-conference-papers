@@ -17,24 +17,21 @@ from scisvc.quality.residual import _unexpected_english_tokens
 from scisvc.quality.rich_text import _validate_rich_tags
 from scisvc.text_shape import CODE_PATTERN, MARKER_PATTERN
 
-DISTRIBUTIONAL_TERM_GUIDANCE = (
-    "Distinguish statistical distributions from distributed computing. When "
-    "'distributional' describes a probability, policy, logit, or reward distribution, "
-    "express that distribution explicitly in Simplified Chinese; do not imply that "
-    "the work is distributed across machines."
+ACADEMIC_CHINESE_GUIDANCE = (
+    "请按中文学术论文的行文习惯表达。先理清每个动作的主体、对象和条件，再组织句子。"
+    "长定语可拆成短句，列举时先交代共同的主干，再让各项与编号对应。"
+    "比较要明确谁在什么条件下优于谁，严守原文的肯定程度、适用范围、否定和不确定性。"
+    "保留限制、可能性和程度的差别，勿把相对结论绝对化，也勿把改善幅度当成统计显著性。"
+    "采用该领域通行的译法，同一概念前后一致。区分概率分布与分布式计算。"
+    "避免照搬英语语序、叠加最高级或补充评价。中文与英文、阿拉伯数字或网址之间留一个空格。"
 )
 
 
 TITLE_COMPLETENESS_GUIDANCE = (
-    "Translate every part of a title. Preserve its scope, granularity, comparison, "
-    "task, and method qualifiers; do not omit them to make the title more concise. "
-    "Translate modifier relations, not just words: reorder task or domain phrases into "
-    "natural Chinese and keep each technical qualifier next to the method it describes. "
-    "For a title beginning with a protected symbol and a hyphenated property, followed by "
-    "'for [task]', put the task phrase before the method and keep the symbol with its "
-    "property; do not leave a dangling hyphen before '用于'. Translate common method "
-    "labels such as 'Actor-Critic' into natural Chinese (演员—评论家) instead of preserving "
-    "their English hyphen structure."
+    "Preserve the full scope, task, method, granularity and comparison in the title. "
+    "Express the relationship between the task and method in natural Chinese. Keep "
+    "every symbol with the property it qualifies. Use established Chinese method "
+    "names and Chinese punctuation, without copying English modifier hyphens."
 )
 
 
