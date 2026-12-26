@@ -103,7 +103,22 @@ def _position(source, page, offset, drawing, crossed, spans, paths):
     ]
     if not edges or top - max(edges) <= drawing["width"]:
         return
-    y = (top + max(edges)) / 2
+    # Preserve the original clearance above the note. Moving to the
+    # midpoint of a newly large gap can put the separator in the body
+    # of the article, far from the text it belongs to.
+    clearance = min(
+        (
+            s["bbox"][1] - original.y0
+            for s in source_text
+            if s["bbox"][0] < original.x1
+            and s["bbox"][2] > original.x0
+            and s["bbox"][1] > original.y0
+        ),
+        default=None,
+    )
+    if clearance is None:
+        return
+    y = max((top + max(edges)) / 2, top - max(clearance, drawing["width"]))
     if not 0 < rule.y0 - y <= size:
         return
     strip = pdf.Rect(rule.x0 - 3, y - 3, rule.x1 + 3, rule.y0 + 3)
@@ -343,6 +358,9 @@ def _adjust(document, original, offset):
         detached.extend(_underlines(source, page, dx, paths))
         moves = []
         for drawing, crossed, spans, _ in crossed_rules(page, paths):
+            # A detached underline is removed, never moved as a separator.
+            if drawing["rect"] in detached:
+                continue
             y = _position(source, page, dx, drawing, crossed, spans, paths)
             if y is not None:
                 moves.append((drawing["rect"], y, drawing["width"]))

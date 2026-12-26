@@ -479,3 +479,53 @@ def test_reflow_does_not_edit_a_form_shared_across_pages(tmp_path):
     data = output.read_bytes()
     assert repair_reflow(tmp_path / "original.pdf", {"monolingual": output}) == 0
     assert output.read_bytes() == data
+
+
+def test_reflow_keeps_a_footnote_rule_close_to_its_note_across_a_wider_gap(tmp_path):
+    import pymupdf as pdf
+
+    from scisvc.translation.rules import repair_reflow
+
+    source, target = tmp_path / "source.pdf", tmp_path / "out.pdf"
+    _rule_example(source)
+    with pdf.open() as doc:
+        page = doc.new_page(width=290, height=380)
+        page.insert_text((30, 40), "The preceding paragraph ends earlier.", fontsize=10)
+        page.draw_line((32, 72), (102, 72), width=0.4)
+        page.insert_text((28, 77), "A text span crossing multiple words.", fontsize=10)
+        doc.save(target)
+
+    assert repair_reflow(source, {"monolingual": target}) == 1
+    with pdf.open(target) as doc:
+        assert rule_collision_pages(doc) == []
+        assert abs(doc[0].get_drawings()[0]["rect"].y0 - 64) < 0.1
+
+
+def test_a_displaced_underline_cannot_also_become_a_movable_separator(tmp_path):
+    import pymupdf as pdf
+
+    from scisvc.translation.rules import repair_reflow
+
+    source, target = tmp_path / "source.pdf", tmp_path / "out.pdf"
+    for path in (source, target):
+        with pdf.open() as doc:
+            p = doc.new_page(width=320, height=160)
+            phrase = "several important words"
+            p.insert_text(
+                (24, 60 if path == source else 52),
+                "Note " + phrase + " here." if path == source else "A different line of prose.",
+                fontsize=10,
+            )
+            x = 24 + pdf.get_text_length("Note ", fontsize=10)
+            p.draw_line((x, 63.5), (x + pdf.get_text_length(phrase, fontsize=10), 63.5), width=0.4)
+            p.insert_text(
+                (24, 75 if path == source else 68),
+                "This new line occupies the full column.",
+                fontsize=10,
+            )
+            doc.save(path)
+    with pdf.open(target) as doc:
+        assert rule_collision_pages(doc) == [1]
+    assert repair_reflow(source, {"monolingual": target}) == 1
+    with pdf.open(target) as doc:
+        assert not doc[0].get_drawings()
