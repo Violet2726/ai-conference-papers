@@ -426,3 +426,56 @@ def test_reflow_clears_only_displaced_inline_backgrounds(tmp_path):
                 assert (
                     page.get_pixmap(clip=original[0].rect).digest == original[0].get_pixmap().digest
                 )
+
+
+def test_reflow_keeps_numeric_emphasis_and_drops_only_an_orphan_prose_underline(tmp_path):
+    import pymupdf as pdf
+
+    from scisvc.translation.rules import repair_reflow
+
+    def render(path, *, reflow):
+        with pdf.open() as doc:
+            p = doc.new_page(width=410, height=200)
+            for i, word in enumerate(("scale jitter", "fixed label", "0.899")):
+                y = 42 + 38 * i
+                line = f"Examples include {word} in the next column."
+                if reflow and i != 1:
+                    line = "The paragraph has moved to the left."
+                p.insert_text((30, y), line, fontsize=10)
+                x = 30 + pdf.get_text_length("Examples include ", fontsize=10)
+                p.draw_line(
+                    (x, y + 2), (x + pdf.get_text_length(word, fontsize=10), y + 2), width=0.45
+                )
+            p.insert_text((30, 166), "Unchanged text with literal PDF operators S f* Q n")
+            doc.save(path)
+
+    source = tmp_path / "source.pdf"
+    path = tmp_path / "translated.pdf"
+    render(source, reflow=False)
+    render(path, reflow=True)
+    with pdf.open(path) as doc:
+        data = doc[0].get_text()
+    assert repair_reflow(source, {"monolingual": path}) == 1
+    with pdf.open(path) as doc:
+        assert doc[0].get_text() == data
+        assert [round(d["rect"].y0) for d in doc[0].get_drawings()] == [82, 120]
+    assert repair_reflow(source, {"monolingual": path}) == 0
+
+
+def test_reflow_does_not_edit_a_form_shared_across_pages(tmp_path):
+    import pymupdf as pdf
+
+    from scisvc.translation.rules import repair_reflow
+
+    src, moved, output = (tmp_path / name for name in ("src.pdf", "moved.pdf", "output.pdf"))
+    _rule_example(src)
+    _rule_example(moved, reflow=True)
+    for old, name in [(src, tmp_path / "original.pdf"), (moved, output)]:
+        with pdf.open(old) as part, pdf.open() as doc:
+            for _ in range(2):
+                pg = doc.new_page(width=290, height=380)
+                pg.show_pdf_page(pg.rect, part, 0)
+            doc.save(name)
+    data = output.read_bytes()
+    assert repair_reflow(tmp_path / "original.pdf", {"monolingual": output}) == 0
+    assert output.read_bytes() == data

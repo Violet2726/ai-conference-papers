@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import os
+import re
+from bisect import bisect_left, bisect_right
+from collections import Counter
 from pathlib import Path
 
 import pymupdf as pdf
@@ -46,22 +49,27 @@ def crossed_rules(page, paths=None):
             yield path, crossed, spans, paths
 
 
+def _plain_stroke(drawing, offset):
+    rule = drawing["rect"]
+    return (
+        drawing["type"] == "s"
+        and len(drawing["items"]) == 1
+        and drawing["items"][0][0] == "l"
+        and rule.height <= 0.01
+        and 0 < drawing["width"] <= 1
+        and drawing.get("color") == (0.0, 0.0, 0.0)
+        and drawing.get("stroke_opacity") == 1
+        and drawing.get("dashes") == "[] 0"
+        and drawing.get("lineCap") == (0, 0, 0)
+        and rule.x0 >= offset
+    )
+
+
 def _position(source, page, offset, drawing, crossed, spans, paths):
     """Only an isolated source stroke in a prose gap may move to an adjacent gap."""
-    rule = drawing["rect"]
-    if (
-        drawing["type"] != "s"
-        or len(drawing["items"]) != 1
-        or drawing["items"][0][0] != "l"
-        or rule.height > 0.01
-        or not 0 < drawing["width"] <= 1
-        or drawing.get("color") != (0.0, 0.0, 0.0)
-        or drawing.get("stroke_opacity") != 1
-        or drawing.get("dashes") != "[] 0"
-        or drawing.get("lineCap") != (0, 0, 0)
-        or rule.x0 < offset
-    ):
+    if not _plain_stroke(drawing, offset):
         return
+    rule = drawing["rect"]
     original = rule + (-offset, 0, -offset, 0)
     if not any(
         max(abs(a - b) for a, b in zip(path["rect"], original, strict=True)) < 0.25
@@ -178,6 +186,68 @@ def _detached(source, page, dx, paths):
     return masks
 
 
+def _underlines(source, page, dx, paths):
+    """Omit a prose underline only if its exact words no longer sit above it."""
+
+    def key(rect):
+        return tuple(round(v, 1) for v in rect)
+
+    rules = {key(p["rect"] + (-dx, 0, -dx, 0)): p["rect"] for p in paths if _plain_stroke(p, dx)}
+    if not rules:
+        return []
+    rows = sorted(
+        (
+            p["rect"]
+            for p in source.get_drawings()
+            if _plain_stroke(p, 0) and key(p["rect"]) in rules
+        ),
+        key=lambda r: r.y0,
+    )
+    if not rows:
+        return []
+    heights = [r.y0 for r in rows]
+    masks = []
+    for block in source.get_text("rawdict", flags=pdf.TEXTFLAGS_TEXT)["blocks"]:
+        for line in block.get("lines", ()):
+            if line["dir"] != (1.0, 0.0):
+                continue
+            x, y, right, bottom = line["bbox"]
+            first = bisect_left(heights, y)
+            last = bisect_right(heights, bottom + 0.5 * (bottom - y))
+            nearby = [r for r in rows[first:last] if x - 1 <= r.x0 < r.x1 <= right + 1]
+            if not nearby:
+                continue
+            glyphs = [(g, span["size"]) for span in line["spans"] for g in span["chars"]]
+            text = "".join(g["c"] for g, _ in glyphs)
+            if len(re.findall(r"\b[A-Za-z]{3,}", text)) < 3:
+                continue
+            for r in nearby:
+                hit = [
+                    (g, size)
+                    for g, size in glyphs
+                    if not g["c"].isspace() and r.x0 < (g["bbox"][0] + g["bbox"][2]) / 2 < r.x1
+                ]
+                if (
+                    not hit
+                    or max(abs(hit[0][0]["bbox"][0] - r.x0), abs(hit[-1][0]["bbox"][2] - r.x1))
+                    > 0.5
+                ):
+                    continue
+                if not all(0 < r.y0 - g["origin"][1] < 0.5 * size for g, size in hit):
+                    continue
+                phrase = "".join(g["c"] for g, _ in hit)
+                if phrase == "".join(text.split()) or not re.fullmatch(
+                    "[A-Za-z][A-Za-z-]{2,}", phrase
+                ):
+                    continue
+                rect = rules[key(r)]
+                size = hit[0][1]
+                zone = rect + (-1, -1.5 * size, 1, 0.4 * size)
+                if phrase not in "".join(page.get_text(clip=zone).split()):
+                    masks.append(rect)
+    return masks
+
+
 def _proof(page, masks):
     pix = page.get_pixmap(colorspace=pdf.csRGB)
     for box in masks:
@@ -187,7 +257,77 @@ def _proof(page, masks):
     return pix.digest, page.get_text("text", flags=pdf.TEXTFLAGS_TEXT), page.get_links()
 
 
+def _paint_sites(page):
+    """Resolve paint operators in display order without parsing text as PDF code."""
+    mupdf = pdf.mupdf
+    forms = {(owner, name.encode()): xr for xr, name, owner, _ in page.get_xobjects()}
+    visited = set()
+    paints = []
+
+    def read(xr, owner):
+        if xr in visited:
+            return False
+        visited.add(xr)
+        data = page.parent.xref_stream(xr)
+        source = mupdf.fz_open_buffer(mupdf.fz_new_buffer_from_copied_data(data))
+        lexer = mupdf.PdfLexbuf(mupdf.PDF_LEXBUF_SMALL)
+        name = b""
+        while True:
+            start = mupdf.fz_tell(source)
+            kind = mupdf.pdf_lex(source, lexer)
+            if kind == mupdf.PDF_TOK_EOF:
+                return True
+            if kind == mupdf.PDF_TOK_ERROR:
+                return False
+            if kind not in (mupdf.PDF_TOK_NAME, mupdf.PDF_TOK_KEYWORD):
+                continue
+            end = mupdf.fz_tell(source)
+            token = data[start:end].strip()
+            if kind == mupdf.PDF_TOK_NAME:
+                name = token[1:]
+            elif token == b"BI":
+                return False
+            elif token == b"Do":
+                form = forms.get((owner, name))
+                if form and not read(form, form):
+                    return False
+            elif token in (b"S", b"s", b"f", b"F", b"f*"):
+                paints.append(("s" if token in (b"S", b"s") else "f", xr, end - len(token), end))
+
+    if all(read(xr, 0) for xr in page.get_contents()):
+        return paints
+    return []
+
+
+def _unpaint(page, paths, boxes, uses):
+    # Redacting even a small graphic can rewrite distant text matrices.
+    # End only these paths without painting them, leaving all text intact.
+    sites = _paint_sites(page)
+    drawings = [d for d in paths if d["type"] in {"s", "f"}]
+    if len(drawings) != len(sites):
+        return False
+    streams = {}
+    changes = 0
+    for drawing, (kind, xr, start, end) in zip(drawings, sites, strict=True):
+        if drawing["type"] != kind:
+            return False
+        if drawing["rect"] not in boxes:
+            continue
+        if uses[xr] != 1:
+            return False
+        if xr not in streams:
+            streams[xr] = bytearray(page.parent.xref_stream(xr))
+        streams[xr][start:end] = b"n".ljust(end - start)
+        changes += 1
+    if changes != len(boxes):
+        return False
+    for xr, data in streams.items():
+        page.parent.update_stream(xr, bytes(data))
+    return True
+
+
 def _adjust(document, original, offset):
+    uses = None
     changes = 0
     for page in document:
         if page.rotation or page.first_annot:
@@ -200,6 +340,7 @@ def _adjust(document, original, offset):
             continue
         paths = page.get_drawings()
         detached = _detached(source, page, dx, paths)
+        detached.extend(_underlines(source, page, dx, paths))
         moves = []
         for drawing, crossed, spans, _ in crossed_rules(page, paths):
             y = _position(source, page, dx, drawing, crossed, spans, paths)
@@ -212,15 +353,15 @@ def _adjust(document, original, offset):
         ]
         masks.extend(r + (-1, -1, 1, 1) for r in detached)
         before = _proof(page, masks)
-        for r in detached:
-            page.add_redact_annot(r + (-0.3, -0.3, 0.3, 0.3), fill=False, cross_out=False)
-        for r, _, _ in moves:
-            page.add_redact_annot(r + (-2.5, -2.5, 2.5, 2.5), fill=False, cross_out=False)
-        page.apply_redactions(
-            images=pdf.PDF_REDACT_IMAGE_NONE,
-            graphics=pdf.PDF_REDACT_LINE_ART_REMOVE_IF_COVERED,
-            text=pdf.PDF_REDACT_TEXT_NONE,
-        )
+        if uses is None:
+            # Never edit a path painted by another page from the same stream.
+            uses = Counter(
+                xr
+                for pg in document
+                for xr in [*pg.get_contents(), *(r[0] for r in pg.get_xobjects())]
+            )
+        if not _unpaint(page, paths, detached + [mv[0] for mv in moves], uses):
+            continue
         for r, y, width in moves:
             page.draw_line((r.x0, y), (r.x1, y), width=width)
         if _proof(page, masks) != before or any(crossed_rules(page)):
