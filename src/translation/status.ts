@@ -102,20 +102,20 @@ function pageList(pages?: number[]) {
     ranges.push(first === current ? String(first) : first + '–' + current)
     first = pages[i + 1]!
   }
-  return ranges.join(', ')
+  return ranges.join(t('、', ', '))
 }
-export function reasonText(x: Reason, linkPages = false) {
+export function reasonText(x: Reason) {
   const reasons: Record<string, string> = {
     claim_direction: t(
       '检查否定、增减、限定词和因果方向',
       'Check negation, comparison and causal claims',
     ),
     possible_untranslated: t('部分原文可能未翻译', 'Some text may not have been translated'),
-    alignment_unverified: t('部分段落未确认对应关系', 'Unverified paragraph alignment'),
+    alignment_unverified: t('部分段落未能与原文自动匹配', 'Unverified paragraph alignment'),
     identifier_fidelity: t('核对标识符及数字', 'Verify identifiers and numbers'),
     upstream_fallback_used: t(
-      '部分段落单独处理，请核对衔接',
-      'Some passages were processed separately. Check continuity.',
+      '单独翻译的段落需检查衔接',
+      'Check continuity across separately translated passages.',
     ),
     no_translatable_content: t('未识别到可翻译的正文', 'No translatable text found'),
     pdf_links_not_fully_preserved: t('部分链接可能丢失', 'Some links may be missing'),
@@ -123,33 +123,51 @@ export function reasonText(x: Reason, linkPages = false) {
     pdf_rule_collision: t('核对横线与文字是否重叠', 'Check text and rule overlaps'),
     terminology_inconsistent: t('术语译法可能不一致', 'Check terminology consistency'),
   }
-  const source = pageList(x.source_pages)
-  const output = pageList(x.output_pages)
   return [
     Object.hasOwn(reasons, x.code) ? reasons[x.code] : x.code,
     x.fields
       ?.map((f) => (f === 'title' ? t('题名', 'Title') : f === 'abstract' ? t('摘要', 'Abstract') : f))
       .join(' · '),
-    x.unverified_block_count != null
-      ? t('待复核段落 ', 'Unverified blocks ') + x.unverified_block_count
-      : '',
-    x.unverified_source_char_share != null
-      ? t('原文字数占比 ', 'Source text share ') +
-        (x.unverified_source_char_share * 100).toFixed(1) +
-        '%'
-      : '',
     x.terminology_term_count != null
       ? t('待核验术语 ', 'Terms to verify ') + x.terminology_term_count
-      : '',
-    source && (!linkPages || source !== output)
-      ? t('原文页 ', x.source_pages?.length === 1 ? 'Source page ' : 'Source pages ') + source
-      : '',
-    !linkPages && output && output !== source
-      ? t('输出页 ', x.output_pages?.length === 1 ? 'Output page ' : 'Output pages ') + output
       : '',
   ]
     .filter(Boolean)
     .join(' · ')
+}
+export function alignmentText(x: Reason) {
+  const blocks = x.unverified_block_count
+  const share = x.unverified_source_char_share
+  const percent = share ? Number((share * 100).toFixed(2)) + '%' : ''
+  return [
+    blocks == null
+      ? ''
+      : t(blocks + ' 个文本块', blocks + (blocks === 1 ? ' text block' : ' text blocks')),
+    percent ? t('最多占单页原文的 ' + percent, 'Up to ' + percent + ' of a page’s source text') : '',
+  ]
+    .filter(Boolean)
+    .join(' · ')
+}
+export function reviewPages(x: Reason) {
+  const source = pageList(x.source_pages)
+  const output = pageList(x.output_pages)
+  if (source && source === output)
+    return t('第 ' + source + ' 页', (x.source_pages?.length === 1 ? 'Page ' : 'Pages ') + source)
+  return [
+    source &&
+      t(
+        '原文第 ' + source + ' 页',
+        (x.source_pages?.length === 1 ? 'Source page ' : 'Source pages ') + source,
+      ),
+    output &&
+      output !== source &&
+      t(
+        'PDF 第 ' + output + ' 页',
+        (x.output_pages?.length === 1 ? 'PDF page ' : 'PDF pages ') + output,
+      ),
+  ]
+    .filter(Boolean)
+    .join(' → ')
 }
 export function dollars(n: number | null | undefined) {
   return n == null ? t('未知', 'Unknown') : '$' + n.toLocaleString('en-US', { maximumFractionDigits: 8 })

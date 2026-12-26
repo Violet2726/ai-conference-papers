@@ -217,6 +217,15 @@ test('service report distinguishes one-based source/output pages and preserves u
   assert.ok(
     !reviewSignals({ ...report, reasons: [{ code: 'alignment_unverified', output_pages: [2] }] }),
   )
+  assert.ok(
+    !reviewSignals({
+      ...report,
+      reasons: [{ code: 'pdf_links_not_fully_preserved', source_pages: [10] }],
+    }),
+  )
+  assert.ok(
+    !reviewSignals({ ...report, reasons: [{ code: 'upstream_fallback_used', output_pages: [1, 1] }] }),
+  )
   assert.ok(!reviewSignals({ ...report, semantic_review: 'approved' }))
   assert.ok(!reviewSignals({ ...report, page_mapping: [{ source_page: 0, output_page: 1 }] }))
   assert.ok(!reviewSignals({ ...report, reasons: [{ code: 'claim_direction', fields: 42 }] }))

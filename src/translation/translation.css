@@ -127,7 +127,7 @@
   }
 }
 
-.quality-signal p:first-child {
+.quality-text p:first-child {
   color: var(--body);
   font-weight: 460;
 }
@@ -151,28 +151,86 @@
   gap: 0.32rem;
   min-height: 1.85rem;
 }
+.quality-signal {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 0.15rem 1rem;
+}
+.quality-signal + .quality-signal {
+  border-top: 1px solid var(--line);
+  padding-top: 0.52rem;
+}
+.quality-text {
+  min-width: 0;
+}
+.quality-text p + p {
+  margin-top: 0.15rem;
+}
+.review-location,
+.review-pages {
+  max-width: 16.7rem;
+  font-variant-numeric: tabular-nums;
+}
+.review-location {
+  text-align: right;
+}
+.review-pages[open] {
+  grid-column: 1/-1;
+  max-width: none;
+}
+.review-pages summary {
+  color: var(--key);
+  cursor: pointer;
+  min-height: 1.75rem;
+}
+.review-targets {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.15rem;
+}
+.review-targets span {
+  margin-right: 0.3rem;
+}
 .review-jump {
   display: inline-flex;
   align-items: center;
-  margin-inline-start: 0.65rem;
-  min-height: 1.6rem;
-  vertical-align: baseline;
+  justify-content: center;
+  min-height: 2rem;
+  min-width: 2rem;
+  padding-inline: 0.25rem;
+  border-radius: 6px;
   color: var(--key);
-  text-decoration: underline;
-  text-decoration-thickness: 1px;
-  text-underline-offset: 0.2em;
+  font-weight: 550;
+  border: 1px solid var(--line);
+  background: var(--paper);
 }
-.review-jump svg {
-  display: inline;
-  vertical-align: middle;
-  margin-inline-start: 0.15em;
+.review-jump:hover {
+  background: var(--tint);
+  border-color: var(--key);
 }
-.file-receipt svg,
-.review-jump svg {
+@container panel (max-width:32rem) {
+  .quality-signal {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .review-location,
+  .review-pages {
+    max-width: none;
+    text-align: left;
+  }
+  .review-targets {
+    gap: 0.24rem;
+  }
+  .review-jump {
+    min-height: 2.18rem;
+    min-width: 2.18rem;
+  }
+}
+.file-receipt svg {
   width: 1.05em;
   height: 1.05em;
 }
-
 .translation-sheet .output-options {
   column-gap: 1.5rem;
   row-gap: 2px;

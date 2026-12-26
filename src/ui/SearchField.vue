@@ -121,7 +121,7 @@ function paste(e: ClipboardEvent) {
 <template>
   <form class="searchbox" :class="{ hero }" role="search" @submit.prevent="submit">
     <label class="search-field" :class="{ restricted: draft.field }">
-      <LoaderCircle v-if="busy" class="search-activity" aria-hidden="true" />
+      <LoaderCircle v-if="busy" class="activity-indicator" aria-hidden="true" />
       <Search v-else-if="!draft.field" />
       <component v-else :is="fieldIcons[draft.field]" class="field-icon" />
       <span v-if="draft.field || (hero && !small)">{{ labels[draft.field] }}</span>

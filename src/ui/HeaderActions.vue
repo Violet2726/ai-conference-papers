@@ -19,7 +19,7 @@ import {
 import { info, repositoryUrl, selected, sheet } from '../workspace.ts'
 import { night, theme, language, t } from './preferences.ts'
 import { progress, state as offline } from '../offline/catalog.ts'
-import { activityLabel } from '../translation/activity.ts'
+import { activityLabel, activityNotice } from '../translation/activity.ts'
 import { comparing } from '../library/library.ts'
 const tools = ref<HTMLElement>()
 const transfer = computed(() =>
@@ -49,6 +49,7 @@ function translationJobs() {
 </script>
 <template>
   <div class="header-actions" @focusout="leaveTools">
+    <span class="sr" role="status">{{ activityNotice }}</span>
     <div class="utilities" v-if="info">
       <button v-if="comparing.length" class="text comparison-link on" @click="sheet = 'compare'">
         <Scale />
@@ -58,6 +59,7 @@ function translationJobs() {
         class="text job-link"
         :class="{ on: activityLabel }"
         :aria-label="activityLabel || t('翻译与任务', 'Translation and jobs')"
+        :title="activityLabel ? t('翻译与任务', 'Translation and jobs') : undefined"
         @click="translationJobs"
       >
         <Languages />

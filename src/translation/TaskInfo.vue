@@ -28,7 +28,17 @@ import { activity, follow, checkProgress, interrupted } from './activity.ts'
 import { catalog } from '../data/client.ts'
 import { isId } from '../data/types.ts'
 import type { Task, TextArtifact, Output } from './contract.ts'
-import { statusOf, reasonText, pageLabel, rangeOf, dollars, documentName, outputName } from './status.ts'
+import {
+  statusOf,
+  reasonText,
+  alignmentText,
+  reviewPages,
+  pageLabel,
+  rangeOf,
+  dollars,
+  documentName,
+  outputName,
+} from './status.ts'
 import { sourceHash, showTranslation, storeTranslation } from '../library/translations.ts'
 import { durable } from '../library/library.ts'
 import { sheet, search, readerId } from '../workspace.ts'
@@ -157,6 +167,13 @@ function act() {
 }
 function pdfName(kind: PdfKind) {
   return kind === 'bilingual' ? t('双语 PDF', 'Bilingual PDF') : t('译文 PDF', 'Translated PDF')
+}
+function reviewTitle(kind: PdfKind, page: number) {
+  const source = task.value.quality?.page_mapping[page - 1]?.source_page
+  const target = pdfName(kind) + ' · ' + pageLabel(page, page)
+  return source && source !== page
+    ? t('原文第 ' + source + ' 页', 'Source page ' + source) + ' → ' + target
+    : target
 }
 function pdf(kind: PdfKind) {
   void command(async () => {
@@ -330,29 +347,60 @@ function downloadText() {
       </p>
       <section v-if="task.quality?.reasons.length" class="job-review">
         <div v-for="(item, i) in task.quality?.reasons" :key="i" class="quality-signal">
-          <p>
-            {{ reasonText(item, !!ready?.url) }}
-            <template v-if="ready?.url && item.output_pages?.length">
+          <div class="quality-text">
+            <p>{{ reasonText(item) }}</p>
+            <p v-if="item.unverified_block_count != null || item.unverified_source_char_share">
+              {{ alignmentText(item) }}
+            </p>
+            <p v-for="(term, index) in item.terminology_terms" :key="index">
+              <bdi>{{ term.src }}</bdi>
+              →
+              <bdi>{{ term.tgt }}</bdi>
+              · {{ t('译文采用', 'Rendered') }} {{ term.rendered_rows }} / {{ term.source_rows }}
+            </p>
+          </div>
+          <component
+            v-if="ready?.url && item.output_pages?.length"
+            :is="item.output_pages.length > 6 ? 'details' : 'div'"
+            class="review-pages"
+          >
+            <summary v-if="item.output_pages.length > 6">
+              {{
+                t(
+                  '涉及 ' + item.output_pages.length + ' 页',
+                  item.output_pages.length + ' pages to check',
+                )
+              }}
+            </summary>
+            <div class="review-targets">
+              <span>
+                {{
+                  t(
+                    task.pages && task.pages !== 'all' && task.pages.first > 1 ? 'PDF 页码' : '页码',
+                    item.output_pages.length === 1 ? 'Page' : 'Pages',
+                  )
+                }}
+              </span>
               <a
                 v-for="page in item.output_pages"
                 :key="page"
                 :href="ready.url + '#page=' + page"
-                :aria-label="pdfName(ready.kind) + ' · ' + pageLabel(page, page)"
+                :aria-label="reviewTitle(ready.kind, page)"
+                :title="reviewTitle(ready.kind, page)"
                 target="_blank"
                 rel="noopener noreferrer"
                 class="review-jump"
               >
-                {{ pageLabel(page, page) }}
-                <ArrowUpRight />
+                {{ page }}
               </a>
-            </template>
-          </p>
-          <p v-for="(term, index) in item.terminology_terms" :key="index">
-            <bdi>{{ term.src }}</bdi>
-            →
-            <bdi>{{ term.tgt }}</bdi>
-            · {{ t('译文采用', 'Rendered') }} {{ term.rendered_rows }} / {{ term.source_rows }}
-          </p>
+            </div>
+          </component>
+          <span
+            v-else-if="item.source_pages?.length || item.output_pages?.length"
+            class="review-location"
+          >
+            {{ reviewPages(item) }}
+          </span>
         </div>
       </section>
     </div>

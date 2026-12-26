@@ -159,7 +159,7 @@ export function issue(e: unknown) {
       )
     case 'INTEGRITY_FAILED':
       return t(
-        '目录文件和快照不一致，无法确认完整结果。请重新取得数据。',
+        '目录文件与当前快照不一致。请重新获取目录数据。',
         'Catalog integrity check failed. Download the verified data and try again.',
       )
     case 'SNAPSHOT_MISMATCH':
@@ -169,7 +169,7 @@ export function issue(e: unknown) {
       )
     case 'DATA_INCOMPLETE':
       return t(
-        '部分目录文件读取失败，结果数量尚不能确定。请检查网络或离线包。',
+        '部分目录文件读取失败。请检查网络或离线包后重试。',
         'Some catalog files are unavailable. Check your connection or offline archive.',
       )
     case 'WORKER_STOPPED':

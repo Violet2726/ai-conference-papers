@@ -119,6 +119,16 @@
 .author-list .link {
   margin-left: 8px;
 }
+.reader-feedback {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  color: var(--dim);
+  font-size: var(--label);
+  line-height: 1.6;
+  margin-top: 22px;
+}
 .reader-page .paper-actions {
   margin-top: 22px;
   font-size: var(--label);

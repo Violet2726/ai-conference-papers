@@ -773,11 +773,11 @@ mark.expanded {
   background: var(--tint);
   border-color: transparent;
 }
-.search-activity {
+.activity-indicator {
   color: var(--key);
-  animation: search-activity 1s linear infinite;
+  animation: activity-indicator 1s linear infinite;
 }
-@keyframes search-activity {
+@keyframes activity-indicator {
   to {
     transform: rotate(1turn);
   }

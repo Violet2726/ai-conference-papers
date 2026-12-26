@@ -13,9 +13,9 @@ const lookup = async (page: Page, s: string) => {
 }
 const article = async (page: Page) => {
   await page.goto('/#/search?s=' + pin.snapshot + '&q=' + firstId + '&paper=' + firstId)
-  await expect(page.locator('#reader-title')).toBeVisible()
+  await expect(page.locator('.reader[aria-busy="false"] #reader-title')).toBeVisible()
 }
-async function hold(context: BrowserContext, pattern: string) {
+async function hold(context: BrowserContext, pattern: string, once = true) {
   let unblock!: () => void, notify!: () => void
   const wait = new Promise<void>((resolve) => {
     unblock = resolve
@@ -30,7 +30,7 @@ async function hold(context: BrowserContext, pattern: string) {
       await wait
       await r.continue().catch(() => {})
     },
-    { times: 1 },
+    once ? { times: 1 } : {},
   )
   return { started, unblock }
 }
@@ -143,6 +143,31 @@ test.describe('recovery and local state', () => {
       await expect(page.getByRole('navigation', { name: '结果翻页' })).toHaveCount(0)
       await expect(page.locator('.snippet mark').first()).toHaveText('C#')
     }
+  })
+  test('a delayed paper retains its byline without blocking navigation', async ({ page, context }) => {
+    test.skip(!full, 'needs records outside the first viewport')
+    await page.setViewportSize({ width: 390, height: 740 })
+    await page.goto('/#/search?q=long-term+dialog+memory')
+    const links = rows(page)
+    const last = links.last()
+    const title = await last.innerText()
+    const previous = await links.nth(-2).innerText()
+    const pending = await hold(context, '**/search/details/*.json.gz', false)
+    try {
+      await last.click()
+      await pending.started
+      const reader = page.locator('.reader')
+      await expect(reader.locator('#reader-title')).toHaveText(title)
+      await expect(reader.getByRole('status')).toContainText('论文详情')
+      await expect(reader.locator('.author-list')).toBeVisible()
+      await expect(reader.locator('.paper-actions, .abstract-block, #paper-notes')).toHaveCount(0)
+      await control(page, '上一篇').click()
+      await expect(reader.locator('#reader-title')).toHaveText(previous)
+    } finally {
+      pending.unblock()
+    }
+    await expect(page.locator('.reader .source-list')).toHaveCount(1)
+    await expect(page.locator('#reader-title')).toHaveText(previous)
   })
   test('a stalled detail request recovers without leaving the selected paper', async ({
     page,

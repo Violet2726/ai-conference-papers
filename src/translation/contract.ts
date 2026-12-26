@@ -198,7 +198,7 @@ const outputs = (x: unknown) =>
 const nonnegativeInteger = (x: unknown): x is number => number(x) && Number.isSafeInteger(x)
 const page = (x: unknown): x is number => nonnegativeInteger(x) && x > 0
 const pageNumbers = (x: unknown): x is number[] | undefined =>
-  x === undefined || (Array.isArray(x) && x.every(page))
+  x === undefined || (Array.isArray(x) && x.every((n, i) => page(n) && (i === 0 || n > x[i - 1])))
 export function reviewSignals(x: unknown): x is NonNullable<Task['quality']> {
   if (
     !isObject(x) ||
@@ -220,6 +220,13 @@ export function reviewSignals(x: unknown): x is NonNullable<Task['quality']> {
     return false
   const mapped = (source: unknown, output: unknown) => {
     if (!pageNumbers(source) || !pageNumbers(output)) return false
+    if (
+      source?.length &&
+      (!mapping.length ||
+        source[0]! < mapping[0].source_page ||
+        source.at(-1)! > mapping.at(-1).source_page)
+    )
+      return false
     if (!output?.length) return true
     if (source?.length && source.length !== output.length) return false
     return output.every(
