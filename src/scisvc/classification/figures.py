@@ -28,14 +28,18 @@ def is_sentence_shaped_row(text: str) -> bool:
     The bound only ever fails open to translation; attribution
     itself comes from layout geometry, never from this shape.
     """
-    words = re.findall(r"[A-Za-z]+", plain_text(text))
-    if len(words) < 8:
+    value = plain_text(text).strip()
+    words = re.findall(r"[A-Za-z]+", value)
+    # A short instruction can fill just one line. Require sentence
+    # punctuation as well as grammatical words before claiming it.
+    minimum = 6 if value.endswith((".", "!", "?")) else 8
+    if len(words) < minimum:
         return False
     function_words = sum(word.casefold() in FUNCTION_WORDS for word in words)
     return function_words >= 2
 
 
-_PANEL_CAPTION = re.compile(r"^\s*(?:\([A-Za-z0-9]{1,3}\)|[A-Za-z0-9]{1,3}\))\s+(.+)$")
+PANEL_DESIGNATOR = re.compile(r"^\s*\(?[A-Za-z0-9]{1,3}\)(?=\s|$)")
 
 
 def is_panel_caption_row(text: str) -> bool:
@@ -52,10 +56,11 @@ def is_panel_caption_row(text: str) -> bool:
     than two prose words ("(a) Accuracy", "(1) x + y") is a label
     or notation and stays figure text.
     """
-    match = _PANEL_CAPTION.match(plain_text(text))
+    value = plain_text(text)
+    match = PANEL_DESIGNATOR.match(value)
     if not match:
         return False
-    return len(re.findall(r"[A-Za-z]{2,}", match.group(1))) >= 2
+    return len(re.findall(r"[A-Za-z]{2,}", value[match.end() :])) >= 2
 
 
 class FigureTextProvenance:

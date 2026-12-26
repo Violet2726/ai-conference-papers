@@ -71,23 +71,22 @@ def register_figures(
                 # alphanumeric-only, so both agree).
                 page_line_keys.append(bibliography_row_key(text))
                 bbox = line["bbox"]
-                if (
-                    any(centre_inside(bbox, bounds) for bounds in figure_bounds)
-                    and not any(centre_inside(bbox, bounds) for bounds in text_bounds)
-                    and not is_panel_caption_row(text)
+                if any(centre_inside(bbox, bounds) for bounds in figure_bounds) and not any(
+                    centre_inside(bbox, bounds) for bounds in text_bounds
                 ):
                     interior.append((bbox, text))
-            for bounds in prose_panels(interior):
+            for label, bounds in prose_panels(interior):
                 parent = next(
                     (box for rect, box in figure_bounds.items() if centre_inside(bounds, rect)),
                     None,
                 )
                 if parent is not None:
-                    add_panel(result, bounds, parent, text_bounds)
+                    add_panel(result, bounds, parent, text_bounds, label)
             figure_lines.extend(
                 text
                 for rect, text in interior
-                if not any(centre_inside(rect, bounds) for bounds in text_bounds)
+                if not is_panel_caption_row(text)
+                and not any(centre_inside(rect, bounds) for bounds in text_bounds)
             )
         if figure_lines:
             figure_rows.register_layout_page(
