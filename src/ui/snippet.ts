@@ -44,7 +44,7 @@ export function excerpt(text: string, matches: Match[], compact: boolean, full =
   // complete formulas, even when a cut would land inside a TeX command.
   let end = Math.min(units.length, begin + (compact ? 192 : 320))
   while (end < units.length && !/\s/u.test(units[end]!)) end++
-  for (const formula of formulaRanges(text)) {
+  for (const formula of formulaRanges(text, true)) {
     if (formula.start < begin && begin < formula.end)
       begin = formula.end <= anchor ? formula.end : formula.start
     if (formula.start < end && end < formula.end) end = formula.end
@@ -61,8 +61,9 @@ export function excerpt(text: string, matches: Match[], compact: boolean, full =
 }
 
 // KaTeX contains parallel visual and accessible trees. When a selection
-// intersects a rendered formula, take its exact source once, delimiters included.
-// Work on a clone so the user's selection does not change.
+// touches a formula, take its exact source once, delimiters included.
+// Prose stays selectable word by word. Only restore its markup for a
+// complete group. Work on a clone so the user's selection does not change.
 export function texSelection(s: Selection) {
   if (!s.rangeCount || s.isCollapsed) return
   const range = s.getRangeAt(0).cloneRange()
@@ -73,15 +74,25 @@ export function texSelection(s: Selection) {
   if (start) range.setStartBefore(start)
   if (end) range.setEndAfter(end)
   const fragment = range.cloneContents()
-  const equations = fragment.querySelectorAll<HTMLSpanElement>('span.tex')
-  if (!equations.length) return
-  for (const eq of equations) eq.replaceWith(eq.title)
+  const rendered = fragment.querySelectorAll<HTMLElement>('span.tex, .tex-prose')
+  if (!rendered.length) return
+  for (const eq of rendered) {
+    if (eq.classList.contains('tex') || eq.textContent?.length === Number(eq.dataset.length))
+      eq.replaceWith(eq.title)
+  }
   return fragment.textContent
+}
+
+interface Formula {
+  index: number
+  end: number
+  body: string
+  display: boolean
 }
 
 // Dollar signs can delimit formulas or denote money. Parse each balanced
 // span before marking, linking, clipping or typesetting any part of it.
-export function* mathSpans(text: string) {
+export function* mathSpans(text: string): Generator<Formula> {
   if (text.length > 100000) return
   const start = /(?<!\\)(?:\$\$?|\\[[(])/g
   let match: RegExpExecArray | null
@@ -129,10 +140,55 @@ export function* mathSpans(text: string) {
   }
 }
 
-function formulaRanges(text: string) {
+// Read only groups composed of styled text. A formula inside the group,
+// an embedded address or an unknown command needs its original context.
+function readProse(text: string, index: number) {
+  const token =
+    /\\(emph|textit|textbf|texttt|textsf|textrm|underline)[ \t]*\{|\\([%&#_{}])|\}|[^{}$\\^_~%&#\n]+/gy
+  token.lastIndex = index
+  const nested: string[] = []
+  const pieces: { index: number; end: number; style: string }[] = []
+  let m: RegExpExecArray | null
+  while ((m = token.exec(text)) && token.lastIndex - index <= 900) {
+    if (m[1]) {
+      nested.push(m[1])
+    } else if (m[0] === '}') {
+      nested.pop()
+      if (!nested.length) return { end: token.lastIndex, pieces }
+    } else {
+      if (m[0].includes('://')) return
+      pieces.push({ index: m.index + (m[2] ? 1 : 0), end: token.lastIndex, style: nested.join(' ') })
+    }
+  }
+}
+
+function* textRuns(text: string, formulas: Formula[]) {
+  if (!text.includes('\\') || text.length > 100000) return
+  const commands = /(?<!\\)\\[a-zA-Z]+[ \t]*\{/g
+  let m: RegExpExecArray | null
+  while ((m = commands.exec(text))) {
+    const start = m.index
+    const prose = readProse(text, start)
+    if (!prose?.pieces.length) continue
+    const math = formulas.find((f) => f.index <= start && start < f.end)
+    if (math && (math.display || math.body.trim() !== text.slice(start, prose.end))) continue
+    const index = math?.index ?? start
+    const end = math?.end ?? prose.end
+    commands.lastIndex = end
+    yield { index, end, math, pieces: prose.pieces }
+  }
+}
+
+function formulaRanges(text: string, prose = false) {
   let previous = 0,
     point = 0
-  return Array.from(mathSpans(text), (m) => {
+  const formulas = [...mathSpans(text)]
+  const spans = prose
+    ? [...formulas, ...[...textRuns(text, formulas)].filter((run) => !run.math)].sort(
+        (a, b) => a.index - b.index,
+      )
+    : formulas
+  return spans.map((m) => {
     const start = point + Array.from(text.slice(previous, m.index)).length
     point = start + Array.from(text.slice(m.index, m.end)).length
     previous = m.end
@@ -178,25 +234,10 @@ export function fragments(text: string, matches: Match[] = []) {
   return parts
 }
 
-// Keep the literal URL visible. Only link explicit HTTPS references, never
-// turn a label, a math expression or the middle of a match into a link.
-export function linkedText(text: string, matches: Match[] = []) {
-  type Parts = ReturnType<typeof fragments>
-  const out: (Parts[number] | { href: string; parts: Parts })[] = []
+// Keep explicit HTTPS destinations visible. Never turn a label or a
+// formula into a link.
+function* sourceLinks(text: string, formulas: Formula[]) {
   const urls = /(?<![\p{L}\p{N}/@])https:\/\/[^\s<>"'{}\\[\]‘’“”]+/giu
-  const formulas = [...mathSpans(text)]
-  let offset = 0,
-    point = 0
-  function take(end: number) {
-    const slice = text.slice(offset, end)
-    const next = point + Array.from(slice).length
-    const local = matches
-      .filter((m) => m.start >= point && m.end <= next)
-      .map((m) => ({ ...m, start: m.start - point, end: m.end - point }))
-    offset = end
-    point = next
-    return fragments(slice, local)
-  }
   for (const m of text.matchAll(urls)) {
     // Some published abstracts contain literal Markdown, duplicate addresses
     // without a separator, or a space in the middle of a repository path.
@@ -210,12 +251,62 @@ export function linkedText(text: string, matches: Match[] = []) {
     if (extra) href = href.slice(0, -extra)
     if (!isWebURL(href) || !/^https:\/\/[a-z0-9.-]+\.[a-z]{2,}(?:[/?#]|$)/iu.test(href)) continue
     if (formulas.some((f) => f.index <= m.index && m.index < f.end)) continue
-    const start = point + Array.from(text.slice(offset, m.index)).length
-    const end = start + Array.from(href).length
-    if (matches.some((h) => (h.start < start && h.end > start) || (h.start < end && h.end > end)))
+    yield { index: m.index, end: m.index + href.length, href }
+  }
+}
+
+export function richText(text: string, matches: Match[] = [], links = false) {
+  type Parts = ReturnType<typeof fragments>
+  const out: (
+    | Parts[number]
+    | { href: string; parts: Parts }
+    | { source: string; length: number; parts: (Parts[number] & { style: string })[] }
+  )[] = []
+  const formulas = [...mathSpans(text)]
+  const runs = [...textRuns(text, formulas), ...(links ? sourceLinks(text, formulas) : [])].sort(
+    (a, b) => a.index - b.index,
+  )
+  let offset = 0,
+    point = 0
+  let consumed = 0
+  function take(end: number, begin = offset) {
+    const slice = text.slice(begin, end)
+    const from = point + Array.from(text.slice(offset, begin)).length
+    const next = from + Array.from(slice).length
+    const local = matches
+      .filter((m) => m.start >= from && m.end <= next)
+      .map((m) => ({ ...m, start: m.start - from, end: m.end - from }))
+    consumed += local.length
+    offset = end
+    point = next
+    return fragments(slice, local)
+  }
+  for (const run of runs) {
+    if (run.index < offset) continue
+    const start = point + Array.from(text.slice(offset, run.index)).length
+    const end = start + Array.from(text.slice(run.index, run.end)).length
+    if (matches.some((m) => (m.start < start && m.end > start) || (m.start < end && m.end > end)))
       continue
-    if (offset < m.index) out.push(...take(m.index))
-    out.push({ href, parts: take(m.index + href.length) })
+    if (offset < run.index) out.push(...take(run.index))
+    if ('href' in run) out.push({ href: run.href, parts: take(run.end) })
+    else {
+      const before = consumed
+      const parts = run.pieces.flatMap((piece) =>
+        take(piece.end, piece.index).map((p) => ({ ...p, style: piece.style })),
+      )
+      const source = text.slice(run.index, run.end)
+      // Hits on the markup itself must remain searchable.
+      if (matches.filter((m) => m.start >= start && m.end <= end).length > consumed - before) {
+        offset = run.index
+        point = start
+        consumed = before
+        out.push(...take(run.end))
+      } else {
+        out.push({ source, parts, length: parts.reduce((a, b) => a + b.text.length, 0) })
+        offset = run.end
+        point = end
+      }
+    }
   }
   if (offset < text.length) out.push(...take(text.length))
   return out

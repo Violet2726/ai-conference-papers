@@ -1,6 +1,16 @@
 import katex from 'katex'
 import 'katex/dist/katex.min.css'
 import { mathSpans } from './snippet.ts'
+
+// Some catalog sources double-escape control sequences. A bare pair is
+// a hard line break in KaTeX. Restrict decoding to inline commands and
+// leave environments, explicit rows and ambiguous escapes untouched.
+function presentation(body: string, display: boolean) {
+  if (display || !body.includes('\\\\') || /&|\\(?:begin|end)\b|\\\\(?![a-zA-Z{}|%#,!])/.test(body))
+    return body
+  return body.replaceAll('\\\\', '\\')
+}
+
 function render(el: HTMLElement) {
   for (const child of [...el.childNodes]) {
     if (child instanceof HTMLElement && child.tagName === 'MARK') render(child)
@@ -14,7 +24,7 @@ function render(el: HTMLElement) {
       if (!remaining--) break
       try {
         const math = document.createElement('span')
-        katex.render(m.body, math, {
+        katex.render(presentation(m.body, m.display), math, {
           displayMode: m.display,
           trust: false,
           maxExpand: 200,

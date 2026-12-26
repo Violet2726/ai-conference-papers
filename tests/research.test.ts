@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import { parse, queryFrom } from '../src/data/query.ts'
 import type { Card, Paper, Match } from '../src/data/types.ts'
 import { cardMarks, score, explain } from '../src/data/matching.ts'
-import { excerpt, fragments, linkedText, mathSpans } from '../src/ui/snippet.ts'
+import { excerpt, fragments, richText, mathSpans } from '../src/ui/snippet.ts'
 import { searchText, searchInput, listFilter, listMarks, inList } from '../src/ui/search.ts'
 import { notebook } from '../src/library/notebook.ts'
 
@@ -374,12 +374,12 @@ test('source links preserve text, literal destinations, nearby marks and punctua
       end: start + word.length,
     } satisfies Match
   })
-  const joined = linkedText(text, matches)
+  const joined = richText(text, matches, true)
   assert.deepEqual(
     joined.flatMap((v) => ('href' in v ? [v.href] : [])),
     [url, second],
   )
-  const parts = joined.flatMap((v) => ('href' in v ? v.parts : [v]))
+  const parts = joined.flatMap((v) => ('parts' in v ? v.parts : [v]))
   assert.equal(parts.map((x) => x.text).join(''), text)
   assert.deepEqual(
     parts.filter((x) => x.mark).map((x) => x.text),
@@ -390,14 +390,14 @@ test('source links preserve text, literal destinations, nearby marks and punctua
     [`‘${url}‘.`, url],
     [`(${url}/versions_(v2)).`, url + '/versions_(v2)'],
   ] as const) {
-    const items = linkedText(raw)
+    const items = richText(raw, [], true)
     assert.deepEqual(
       items.flatMap((item) => ('href' in item ? [item.href] : [])),
       [destination],
     )
     assert.equal(
       items
-        .flatMap((item) => ('href' in item ? item.parts : [item]))
+        .flatMap((item) => ('parts' in item ? item.parts : [item]))
         .map((x) => x.text)
         .join(''),
       raw,
@@ -414,6 +414,51 @@ test('source links preserve text, literal destinations, nearby marks and punctua
     '$https://example.org$',
     'https://localhost/a',
   ]) {
-    assert.ok(!linkedText(value).some((x) => 'href' in x))
+    assert.ok(!richText(value, [], true).some((x) => 'href' in x))
   }
+})
+
+test('styled prose keeps exact Unicode hit offsets, adjacent links and copyable markup', () => {
+  const text = String.raw`🧭 $\textbf{\textit{(i)} reliable and \textit{(ii)} robust}$ on \emph{Vision} at https://example.org/ACM, \textbf{89.2\% precision}.`
+  const hits: Match[] = ['reliable', 'robust', 'Vision', 'ACM', 'precision'].map((word) => {
+    const start = Array.from(text.slice(0, text.indexOf(word))).length
+    return {
+      field: 'abstract',
+      term: word,
+      expanded: false,
+      text: word,
+      start,
+      end: start + word.length,
+    }
+  })
+  const runs = richText(text, hits, true)
+  assert.equal(
+    runs.map((run) => ('href' in run ? run.href : 'source' in run ? run.source : run.text)).join(''),
+    text,
+  )
+  const parts = runs.flatMap((run) => ('parts' in run ? run.parts : [run]))
+  assert.equal(
+    parts.map((p) => p.text).join(''),
+    '🧭 (i) reliable and (ii) robust on Vision at https://example.org/ACM, 89.2% precision.',
+  )
+  assert.deepEqual(
+    parts.filter((p) => p.mark).map((p) => p.text),
+    hits.map((h) => h.text),
+  )
+  assert.deepEqual(
+    runs.filter((p) => 'href' in p).map((p) => p.href),
+    ['https://example.org/ACM'],
+  )
+  const preview = excerpt(text, hits.slice(1), true)
+  assert.ok(preview.text.includes('$\\textbf{'))
+  assert.equal(preview.marks[0]?.text, 'robust')
+  for (const value of [
+    String.raw`$x_i+\textbf{a phrase}$`,
+    String.raw`\textbf{broken`,
+    String.raw`\emph{mix $A$ with text}`,
+    String.raw`\\textit{literal}`,
+    String.raw`\textbf{\unknown{x}}`,
+    String.raw`\textbf{https://example.org}`,
+  ])
+    assert.ok(!richText(value).some((x) => 'source' in x), value)
 })

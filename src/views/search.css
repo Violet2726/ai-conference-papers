@@ -553,6 +553,28 @@ button.row-note:hover {
     linear-gradient(var(--wash), var(--wash)) 0 0.38em/93% 0.85em no-repeat,
     linear-gradient(var(--wash), var(--wash)) 0 2em/72% 0.85em no-repeat;
 }
+.tex-prose [data-style~='emph'],
+.tex-prose [data-style~='textit'] {
+  font-style: italic;
+}
+.tex-prose [data-style~='textbf'] {
+  font-weight: 650;
+}
+.tex-prose [data-style~='texttt'] {
+  font:
+    0.91em/1.4 ui-monospace,
+    'SFMono-Regular',
+    Consolas,
+    monospace;
+  letter-spacing: normal;
+}
+.tex-prose [data-style~='textsf'] {
+  font-family: var(--face);
+}
+.tex-prose [data-style~='underline'] {
+  text-decoration: underline;
+  text-underline-offset: 0.1em;
+}
 .rich .tex {
   display: inline-flex;
   max-width: 100%;

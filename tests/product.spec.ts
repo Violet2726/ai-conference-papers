@@ -1051,6 +1051,78 @@ test('small math shares the text baseline and only oversized formulas scroll', a
   await expect(paragraph.locator('.tex')).toHaveCount(11)
 })
 
+async function copyRange(area: Locator) {
+  return area.evaluate((el) => {
+    const selection = window.getSelection()!
+    selection.removeAllRanges()
+    const r = document.createRange()
+    r.selectNodeContents(el)
+    selection.addRange(r)
+    const data = new DataTransfer()
+    const event = new ClipboardEvent('copy', { clipboardData: data, bubbles: true, cancelable: true })
+    el.dispatchEvent(event)
+    return event.clipboardData?.getData('text/plain') || data.getData('text/plain')
+  })
+}
+
+test('inline operator escapes display the notation while copying the catalog source', async ({
+  page,
+}) => {
+  test.skip(!full, 'ICLR and ACL abstracts with escaped commands')
+  await lookup(page, 'iclr-2025-oCdIo9757e')
+  await title(page).first().click()
+  const area = page.locator('.reader p.abstract .rich')
+  const math = area.locator('.tex')
+  await expect(math.locator('.katex-html')).toContainText('∑')
+  await expect(math.locator('.katex-html')).toContainText('∀')
+  await expect(math.locator('.katex-newline')).toHaveCount(0)
+  const raw = await math.getAttribute('title')
+  expect(raw).toContain(String.raw`\\sum`)
+  const copied = await copyRange(area)
+  expect(Array.from(copied)).toHaveLength(1315)
+  expect(copied).toContain(raw)
+  await lookup(page, 'acl-2026-long.2122')
+  await title(page).first().click()
+  await expect(math.locator('.katex-html')).toHaveText('10%')
+  await expect(math).toHaveAttribute('title', String.raw`$10\\%$`)
+})
+
+test('styled sentences reflow and a partial excerpt does not acquire unselected words', async ({
+  page,
+}) => {
+  test.skip(!full, 'long and nested prose emphasis in real papers')
+  await page.setViewportSize({ width: 390, height: 844 })
+  await lookup(page, 'iclr-2026-5GimteSrgW')
+  await title(page).first().click()
+  const area = page.locator('.reader p.abstract .rich')
+  const sentence = area.locator('.tex-prose').filter({ hasText: 'This method yields' })
+  await expect(sentence).toBeVisible()
+  expect(await sentence.evaluate((e) => e.getClientRects().length)).toBeGreaterThan(1)
+  await expect(area.locator('.tex.wide')).toHaveCount(0)
+  await expect(area.locator('.tex-prose span').filter({ hasText: '(ii)' })).toHaveCSS(
+    'font-style',
+    'italic',
+  )
+  const copied = await copyRange(area)
+  expect(Array.from(copied)).toHaveLength(2277)
+  expect(copied).toContain(
+    String.raw`$\textbf{\textit{(i)} compression-aware and \textit{(ii)} temporally robust}$`,
+  )
+  await sentence.scrollIntoViewIfNeeded()
+  await sentence.evaluate((el) => {
+    const range = document.createRange(),
+      node = el.querySelector('span')!.firstChild!
+    const start = node.textContent!.indexOf('unified adapter')
+    range.setStart(node, start)
+    range.setEnd(node, start + 'unified adapter'.length)
+    const selection = getSelection()!
+    selection.removeAllRanges()
+    selection.addRange(range)
+  })
+  await btn(page, '摘录到笔记').click()
+  await expect(page.locator('#paper-notes')).toHaveValue('“unified adapter”\n')
+})
+
 test('copying or excerpting a typeset abstract preserves original TeX and the visible caret', async ({
   page,
 }) => {
@@ -1059,21 +1131,7 @@ test('copying or excerpting a typeset abstract preserves original TeX and the vi
   await title(page).first().click()
   const area = page.locator('.reader p.abstract .rich')
   await expect(area.locator('.katex')).toHaveCount(9)
-  const selectAbstract = () =>
-    area.evaluate((el) => {
-      const selection = window.getSelection()!
-      selection.removeAllRanges()
-      const r = document.createRange()
-      r.selectNodeContents(el)
-      selection.addRange(r)
-    })
-  await selectAbstract()
-  const copied = await area.evaluate((el) => {
-    const data = new DataTransfer()
-    const event = new ClipboardEvent('copy', { clipboardData: data, bubbles: true, cancelable: true })
-    el.dispatchEvent(event)
-    return event.clipboardData?.getData('text/plain') || data.getData('text/plain')
-  })
+  const copied = await copyRange(area)
   expect(Array.from(copied)).toHaveLength(2599)
   expect(copied).toContain('$\\mathcal O(\\epsilon_n^2)$')
   expect(copied).not.toContain('\u200b')
@@ -1089,7 +1147,7 @@ test('copying or excerpting a typeset abstract preserves original TeX and the vi
   await editor.blur()
   await expect(page.locator('.notes-area small')).toHaveText('已保存在本机')
   await area.scrollIntoViewIfNeeded()
-  await selectAbstract()
+  await copyRange(area)
   await excerpt.click()
   await expect(page.locator('.toast')).toContainText('超过笔记长度上限')
   expect((await editor.inputValue()).length).toBe(63997)
