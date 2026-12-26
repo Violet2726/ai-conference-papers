@@ -1,6 +1,6 @@
 # AI Conference Papers
 
-[Search papers](https://ai-conference-papers-web.vercel.app/) · [Offline reader](https://github.com/Violet2726/ai-conference-papers/releases/tag/frontend-1.0.4) · [Agent SDK](https://github.com/Violet2726/ai-conference-papers/tree/sdk) · [Optional translation service](https://github.com/Violet2726/ai-conference-papers/tree/services)
+[Search papers](https://ai-conference-papers-web.vercel.app/) · [Agent SDK](https://github.com/Violet2726/ai-conference-papers/tree/sdk) · [Optional translation service](https://github.com/Violet2726/ai-conference-papers/tree/services)
 
 [简体中文](README.md) · [Interface and interaction](docs/design-system.md) · [Third-party notices](docs/third-party-notices.md) · [Data disclaimer](docs/data-disclaimer.md)
 
@@ -8,16 +8,20 @@ Find AI conference papers, check their sources, compare candidates and export ci
 
 ## Open the site
 
-Use Python 3.12 or newer to run the complete release ZIP. Only the standard library is needed. On Windows, you can also extract it and double-click `Start.cmd`.
+Open the [website](https://ai-conference-papers-web.vercel.app/) to start. Install the offline catalog in Settings to keep reading without a connection. To run locally, use Git, Node.js 24 and Python 3.12.
 
-```sh
-python -B AI-Conference-Papers-frontend.zip --open
-```
+~~~sh
+git clone --depth 1 --branch frontend https://github.com/Violet2726/ai-conference-papers.git papers-web
+cd papers-web
+npm ci
+npm run build
+python -B tools/serve.py --open
+~~~
 
 The default address is `http://127.0.0.1:8765/`. Use Ctrl+C to stop. Open the app over loopback HTTP or HTTPS so Web Workers and browser storage are available.
 
 - Paste a title, DOI, source link or paper ID such as `acl-2024-long.585`. ICLR proceedings pages, PDF links and corresponding OpenReview links resolve to the same record. Matching title words stay highlighted in the list and reader. Use the magnifying glass to select Title for a phrase, including titles with quotation marks, asterisks or `OR`. Search for `retrieval augmented generation` across fields or use `title:"retrieval augmented generation"` for a phrase in the title. Select an author name for matches across the catalog. Use the author filter to narrow the current results. A name match alone does not establish identity. When the title only explains part of a match, check the highlighted author, topic or abstract.
-- The [pinned release](data-version.json) contains 97,150 records from 42 editions of 11 conferences in 2023–2026, including 83,028 abstracts. Select an abstract count or use the abstract availability filter to restrict results. A credited arXiv link opens the corresponding conference paper. Check the linked revision before citing a preprint abstract.
+- The [pinned catalog](data-version.json) contains 97,150 records from 42 editions of 11 conferences in 2023–2026, including 83,028 abstracts. Select an abstract count or use the abstract availability filter to restrict results. A credited arXiv link opens the corresponding conference paper. Check the linked revision before citing a preprint abstract.
 - Focus search with Ctrl/⌘ K. With a title focused, press the arrow keys or J/K to move, Space to preview on a wide screen, Enter to read, X to compare and Escape to return. Letter shortcuts are optional. Use the arrows beside the abstract to visit individual matches. Select a passage to add it to a note with the original TeX. Explicit HTTPS links in abstracts open in a new tab. Mark a paper as read when you finish it. Filter bookmarks to see the unread ones.
 - Compare up to five papers across searches. Open a title to read in selection order and return to the comparison. Copy a plain text reference for a single paper or export BibTeX, RIS, CSL JSON, CSV or JSONL. Share a search or open a public `review` file to identify repeated, missing or out-of-scope items. A snapshot change requires an explicit rerun. Opening a review never adds items to your library automatically.
 - Open an agent’s review file in the reading list. Check each match against the source query in file order. Exporting the filtered review includes the original public query and the selected IDs. The file note and the local filter text stay out of the new file. A comparison spanning multiple queries yields an ID selection without a query restriction.
@@ -66,32 +70,30 @@ If the check fails, open the [readiness endpoint](http://127.0.0.1:8000/readyz) 
 
 ## Build and verify
 
-Use Node.js 24 with npm. The `sdk` branch provides the Agent SDK and immutable catalog. The `services` branch exposes the optional translation API. The site runs independently of both checkouts.
+Use Git and Node.js 24 with npm. The `sdk` branch provides the Agent SDK and immutable catalog. The `services` branch exposes the optional translation API. The site runs independently of both checkouts.
 
 ```sh
 npm ci
-npm run catalog -- /path/to/confpapers/data
 npm run dev
 ```
 
-Supply the compiled root containing `manifest.json` and referenced files from an unpacked catalog or the corresponding SDK. The build validates the pin, SHA-256 digests, lengths and record counts, and stages only public site files in `.catalog/`. The original input can be removed after staging. Check issuer, terms and withdrawals before changing the pin.
+The first start or build fetches the pinned SDK commit with Git. Later builds reuse the local snapshot. To prepare for an offline build using an existing SDK, run `npm run catalog -- /path/to/confpapers/data` before starting. The build validates the pin, SHA-256 digests, lengths and record counts, and stages only public site files in `.catalog/`. The original input can be removed after staging. Check issuer, terms and withdrawals before changing the pin.
 
 ```sh
 npm run check
 npm run build
 python3 -B tools/serve.py --check
-python3 -B tools/serve.py --bundle AI-Conference-Papers-frontend.zip
 npm run preview
 ```
 
 Use `npm run dev:demo` or `npm run build:demo` with the three synthetic test papers. A standard build stops when the pinned catalog is unavailable.
 
-Deploy only `dist/` at a dedicated HTTPS origin. Preserve relative paths. Send `.json.gz` as raw `application/gzip` without `Content-Encoding`. Revalidate the HTML entry point, `catalog.json`, `offline.json` and `offline.js`. Content-addressed files can be cached long-term. Vercel builds the `frontend` branch with `npm run build:release`. Node.js 24 downloads the pinned archive from GitHub Releases and checks its SHA-256 before Python 3 extracts it. The regular staging step checks the manifest and data blocks. Plain `npm run build` uses local files only.
+Deploy only `dist/` at a dedicated HTTPS origin. Preserve relative paths. Send `.json.gz` as raw `application/gzip` without `Content-Encoding`. Revalidate the HTML entry point, `catalog.json`, `offline.json` and `offline.js`. Content-addressed files can be cached long-term. Vercel builds the `frontend` branch with `npm run build`. On a cache miss, Git fetches the exact SDK commit in `data-version.json` at depth one. The build reads only the catalog, SDK pin and withdrawal list. It checks the revision, active snapshot, manifest and every browser data block.
 
-After a build, run `npx playwright install --with-deps chromium firefox webkit` followed by `npm run test:e2e -- --workers 1`. CI uses Python 3.12 to start the same local server as the portable site. Use `ACP_OFFLINE_ALL=1` for full offline checks in all engines. For SDK parity, point `ACP_CONTRACTS` at the directory containing the corresponding `*-expected.json` files and set `ACP_SUITE`. `ACP_DATA` and `ACP_PIN` override build inputs for controlled integration tests. To exercise the local translation fixture, set `ACP_TEST_SERVICE` to its checkout with `.venv` and `scripts.local_session`. PDF testing additionally uses `ACP_TEST_PDF`, `ACP_TEST_ASSETS` and `ACP_TEST_BWRAP`. Tests use temporary identities and local fixed responses.
+After a build, run `npx playwright install --with-deps chromium firefox webkit` followed by `npm run test:e2e -- --workers 1`. CI uses Python 3.12 to start the local server. Use `ACP_OFFLINE_ALL=1` for full offline checks in all engines. For SDK parity, point `ACP_CONTRACTS` at the directory containing the corresponding `*-expected.json` files and set `ACP_SUITE`. `ACP_DATA` and `ACP_PIN` override build inputs for controlled integration tests. To exercise the local translation fixture, set `ACP_TEST_SERVICE` to its checkout with `.venv` and `scripts.local_session`. PDF testing additionally uses `ACP_TEST_PDF`, `ACP_TEST_ASSETS` and `ACP_TEST_BWRAP`. Tests use temporary identities and local fixed responses.
 
 See [MIT](LICENSE) and the [third-party notices](docs/third-party-notices.md) and [data use](docs/data-disclaimer.md) for code and data provenance.
 
-## Release checks
+## Browser checks
 
-The demo and release builds run independently in Chromium, Firefox and WebKit. Run `npm ci`, `npm run check` and `npm run build:release` with Node 24 and Python 3.12+. Install the Playwright browsers and set `ACP_OFFLINE_ALL=1` before `npm run test:e2e` for full offline coverage. The release checks compare the built worker with `tests/production.json.gz` generated by the matching SDK wheel. Optional service integration needs an independent local checkout. See [verification](README.md#部署和测试).
+The demo and full catalog builds run independently in Chromium, Firefox and WebKit. Run `npm ci`, `npm run check` and `npm run build` with Node 24 and Python 3.12+. Install the Playwright browsers and set `ACP_OFFLINE_ALL=1` before `npm run test:e2e` for full offline coverage. The full catalog checks compare the built worker with `tests/production.json.gz` generated by the matching SDK installation. Optional service integration needs an independent local checkout. See [verification](README.md#部署和测试).

@@ -1,6 +1,6 @@
 # AI Conference Papers
 
-[在线检索](https://ai-conference-papers-web.vercel.app/) · [离线版](https://github.com/Violet2726/ai-conference-papers/releases/tag/frontend-1.0.4) · [Agent SDK](https://github.com/Violet2726/ai-conference-papers/tree/sdk) · [可选翻译服务](https://github.com/Violet2726/ai-conference-papers/tree/services)
+[在线检索](https://ai-conference-papers-web.vercel.app/) · [Agent SDK](https://github.com/Violet2726/ai-conference-papers/tree/sdk) · [可选翻译服务](https://github.com/Violet2726/ai-conference-papers/tree/services)
 
 [English](README.en.md) · [界面与交互](docs/design-system.md) · [第三方声明](docs/third-party-notices.md) · [数据使用与署名](docs/data-disclaimer.md)
 
@@ -10,11 +10,15 @@
 
 ## 第一次使用
 
-已经取得完整站点压缩包时，可以直接运行下列命令。推荐使用 Python 3.12 或更高版本，无需安装额外依赖。在 Windows 上也可以完整解压，双击 `Start.cmd`。
+直接打开[在线站点](https://ai-conference-papers-web.vercel.app/)即可使用。需要断网阅读时，进入设置安装离线目录。也可以用 Git、Node.js 24 和 Python 3.12 在本机运行。
 
-```sh
-python -B AI-Conference-Papers-frontend.zip --open
-```
+~~~sh
+git clone --depth 1 --branch frontend https://github.com/Violet2726/ai-conference-papers.git papers-web
+cd papers-web
+npm ci
+npm run build
+python -B tools/serve.py --open
+~~~
 
 本地地址为 `http://127.0.0.1:8765/`。按 Ctrl+C 关闭。网页使用 Worker、Web Crypto 和浏览器存储，请通过本机 HTTP 或 HTTPS 打开。直接双击 HTML 无法运行。
 
@@ -52,7 +56,7 @@ test -f .env || cp .env.example .env
 
 打开 `.env`，完成两项设置。
 
-- **允许网页访问**　便携版默认允许 `http://127.0.0.1:8765`。使用[在线站点](https://ai-conference-papers-web.vercel.app/)时，确认信任该网站后，将 `CORS_ORIGINS` 改为下方值。只保留需要的来源，末尾不加斜杠。
+- **允许网页访问**　本机服务默认允许 `http://127.0.0.1:8765`。使用[在线站点](https://ai-conference-papers-web.vercel.app/)时，确认信任该网站后，将 `CORS_ORIGINS` 改为下方值。只保留需要的来源，末尾不加斜杠。
 - **提供翻译模型**　按[本机模型示例](https://github.com/Violet2726/ai-conference-papers/blob/services/README.md#接入自己的本机模型)或[托管模型示例](https://github.com/Violet2726/ai-conference-papers/blob/services/docs/operations.md#optional-hosted-provider)填写 `PROVIDERS`，替换为实际模型名和地址。保留空列表时翻译不可用。模型密钥仅在提交任务时按需填写，不能代替客户端令牌。
 
 ```dotenv
@@ -71,21 +75,19 @@ CORS_ORIGINS=http://127.0.0.1:8765,https://ai-conference-papers-web.vercel.app
 
 ## 从源码构建
 
-使用 Node.js 24 和 npm。站点只读取固定快照中的公开资源。`sdk` 提供 Agent 使用的 SDK 和数据，`services` 提供可选接口。这两个工作树都不是站点运行时依赖。
+使用 Git、Node.js 24 和 npm。站点只读取固定快照中的公开资源。`sdk` 提供 Agent 使用的 SDK 和数据，`services` 提供可选接口。这两个工作树都不是站点运行时依赖。
 
 ```sh
 npm ci
-npm run catalog -- /path/to/confpapers/data
 npm run dev
 ```
 
-传入目录应包含 `manifest.json` 及所引用的文件，可以是已解压的同版目录包，或从 SDK 发行包取得的 `confpapers/data`。构建工具校验固定清单、分块长度、SHA-256 和记录数，只复制网页需要的文件到本机 `.catalog/`。之后可移走输入目录。首次接入其他发行时，应先核对发布者、许可和撤回登记，再更新固定版本，并重做验收。
+首次启动和构建从 Git 获取 `data-version.json` 固定的 SDK 提交。以后自动复用同一指纹的本地数据。已有 SDK 时，用 `npm run catalog -- /path/to/confpapers/data` 预置目录即可断网构建。构建工具校验固定清单、分块长度、SHA-256 和记录数，只复制网页需要的文件到本机 `.catalog/`。之后可移走输入目录。首次接入其他发行时，应先核对发布者、许可和撤回登记，再更新固定版本，并重做验收。
 
 ```sh
 npm run check
 npm run build
 python3 -B tools/serve.py --check
-python3 -B tools/serve.py --bundle AI-Conference-Papers-frontend.zip
 npm run preview
 ```
 
@@ -93,8 +95,8 @@ npm run preview
 
 ## 部署和测试
 
-- 仅部署 `dist/`。将其作为独立站点放在 HTTPS 静态主机上。保留相对路径。`.json.gz` 按 `application/gzip` 原样传输，勿添加 `Content-Encoding` 或二次转码。入口、`catalog.json`、`offline.json` 和 `offline.js` 需重新验证，带内容指纹的资源可以长期缓存。`vercel.json` 定义构建和响应头。Vercel 从 `frontend` 构建。`npm run build:release` 用 Node.js 24 下载 [GitHub 发行页](https://github.com/Violet2726/ai-conference-papers/releases/tag/data-2026.12.26)的固定目录包，核对整个 ZIP 的 SHA-256 后用 Python 3 标准库解包，再检查清单与分块。普通的 `npm run build` 只读本机输入。
-- `npm run check` 运行严格类型检查、独立查询向量、完整性、备份和格式检查。`npx playwright install --with-deps chromium firefox webkit` 后用 `npm run test:e2e -- --workers 1` 检查刚构建的站点。CI 使用 Python 3.12 启动交付包所用的本机服务器。全量离线测试默认只在 Chromium 执行，设置 `ACP_OFFLINE_ALL=1` 可覆盖其他两个引擎。
-- CI 分别构建演示目录和正式目录，三个浏览器引擎均运行离线安装。正式构建必须匹配 `tests/production.json.gz`。更新目录时，在安装了同版 wheel 的环境中执行 `python -I "$SDK/tools/handoff.py" --installed "$FRONTEND/tests/production.json.gz"`，再核对 `data-version.json` 的清单指纹与发行包散列。可用 `ACP_CONTRACTS` 和 `ACP_SUITE` 校验独立候选目录。
+- 仅部署 `dist/`。将其作为独立站点放在 HTTPS 静态主机上。保留相对路径。`.json.gz` 按 `application/gzip` 原样传输，勿添加 `Content-Encoding` 或二次转码。入口、`catalog.json`、`offline.json` 和 `offline.js` 需重新验证，带内容指纹的资源可以长期缓存。`vercel.json` 定义构建和响应头。Vercel 从 `frontend` 构建。`npm run build` 在本机没有目录时按 `data-version.json` 里的完整提交号浅抓取 SDK，仅检出数据、指纹及撤回登记。构建会核对提交号、快照状态、清单及全部网页分块。
+- `npm run check` 运行严格类型检查、独立查询向量、完整性、备份和格式检查。`npx playwright install --with-deps chromium firefox webkit` 后用 `npm run test:e2e -- --workers 1` 检查刚构建的站点。CI 使用 Python 3.12 启动本机服务器。全量离线测试默认只在 Chromium 执行，设置 `ACP_OFFLINE_ALL=1` 可覆盖其他两个引擎。
+- CI 分别构建演示目录和正式目录，三个浏览器引擎均运行离线安装。正式构建必须匹配 `tests/production.json.gz`。更新目录时，在安装了同一提交 SDK 的环境中执行 `python -I "$SDK/tools/handoff.py" --installed "$FRONTEND/tests/production.json.gz"`，再核对 `data-version.json` 的清单指纹与 SDK 提交号。可用 `ACP_CONTRACTS` 和 `ACP_SUITE` 校验独立候选目录。
 - 接入本机测试服务时，`ACP_TEST_SERVICE` 指向含虚拟环境与 `scripts.local_session` 的独立服务源码。PDF 场景还需 `ACP_TEST_PDF`、`ACP_TEST_ASSETS`、`ACP_TEST_BWRAP`。浏览器测试使用一次性身份和本机固定应答。
 - 应用代码以 [MIT](LICENSE) 开源。作者、出版物、论文摘要与外部链接各有其来源和使用条件，见[第三方声明](docs/third-party-notices.md) · [数据使用与署名](docs/data-disclaimer.md)和记录中的证据。
