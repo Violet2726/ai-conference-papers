@@ -53,6 +53,14 @@ function increment(c: Record<string, number>, value: string | number) {
   c[value] = (c[value] ?? 0) + 1
 }
 
+// Cards have independently verified hashes. If full details are unavailable,
+// keep titles usable and surface the error when the reader requests the paper.
+function missingDetails(error: unknown) {
+  if (error instanceof CatalogFailure && ['DATA_INCOMPLETE', 'INTEGRITY_FAILED'].includes(error.code))
+    return null
+  throw error
+}
+
 export class Engine {
   readonly store: Store
   private cols?: Columns
@@ -116,8 +124,23 @@ export class Engine {
   private async idSet(ids: string[], signal?: AbortSignal) {
     return new Set(await pooled(ids, 8, (id) => this.resolve(id, signal)))
   }
-  private async titleMatches(value: string, signal?: AbortSignal) {
+  private async lexicon(signal?: AbortSignal) {
     const lexicon = await this.store.root<Lexicon>('lexicon', signal)
+    ensure(
+      isObject(lexicon?.aliases) &&
+        isObject(lexicon?.greek) &&
+        isObject(lexicon?.forms) &&
+        isObject(lexicon?.exceptions) &&
+        isObject(lexicon?.inflections) &&
+        isObject(lexicon?.related) &&
+        isObject(lexicon?.author_spellings) &&
+        Array.isArray(lexicon?.stop),
+      'lexicon',
+    )
+    return lexicon
+  }
+  private async titleMatches(value: string, signal?: AbortSignal) {
+    const lexicon = await this.lexicon(signal)
     const key = normalize(value, lexicon).trim().replace(/\s+/gu, ' ')
     return this.store.find('title:' + key, signal)
   }
@@ -158,24 +181,15 @@ export class Engine {
     const single = exact ?? uniqueTitle
     if (!allowed.length) fail('INVALID_QUERY', 'empty_scope')
     const [lexicon, cols] = await Promise.all([
-      this.store.root<Lexicon>('lexicon', signal),
+      (q.q && exact === undefined) || q.author ? this.lexicon(signal) : undefined,
       this.columns(signal),
       // Phrase and author searches need the same small term directory. Fetch
       // it with the lexicon, after identifier and edition checks have passed.
       (q.q && single === undefined) || q.author ? this.store.directory('postings', signal) : null,
     ])
-    ensure(
-      isObject(lexicon?.aliases) &&
-        isObject(lexicon?.greek) &&
-        isObject(lexicon?.forms) &&
-        isObject(lexicon?.exceptions) &&
-        isObject(lexicon?.inflections) &&
-        isObject(lexicon?.related) &&
-        isObject(lexicon?.author_spellings) &&
-        Array.isArray(lexicon?.stop),
-      'lexicon',
-    )
-    const expression = parse(q, lexicon, exact !== undefined, phrase.length ? candidate : undefined)
+    const expression = lexicon
+      ? parse(q, lexicon, exact !== undefined, phrase.length ? candidate : undefined)
+      : { groups: [[]], negative: [], author: [], exploration: [] }
     // A title phrase can occur in longer titles. Only skip the postings
     // if the complete corpus has one hit. Author and scope still apply.
     const ranking = uniqueTitle === undefined ? expression : { ...expression, groups: [[]] }
@@ -276,24 +290,20 @@ export class Engine {
   private async listCards(indices: number[], priority: number[], signal?: AbortSignal): Promise<Card[]> {
     if (!priority.length) return this.store.rows('cards', indices, signal)
     const block = (n: number) => Math.floor(n / this.store.manifest.page_size)
-    const primary = new Set(priority.map(block))
+    // A contiguous page of at most one block's length can touch just
+    // two blocks. Reuse their details instead of also fetching the
+    // complete card directory for the tail of the same page.
+    const contiguous =
+      indices.length <= this.store.manifest.page_size && indices.every((n, i) => n === indices[0]! + i)
+    const primary = new Set((contiguous ? indices : priority).map(block))
     const front = indices.filter((n) => primary.has(block(n)))
     const rest = indices.filter((n) => !primary.has(block(n)))
     const [rows, compact] = await Promise.all([
       this.store
         .rows('details', front, signal)
         .then((items) => items.map(minimal))
-        .catch((e) => {
-          signal?.throwIfAborted()
-          if (
-            !(e instanceof CatalogFailure) ||
-            !['DATA_INCOMPLETE', 'INTEGRITY_FAILED'].includes(e.code)
-          )
-            throw e
-          // The two representations have separately pinned hashes. A missing detail
-          // block shouldn't hide valid titles. Row actions surface the source error.
-          return this.store.rows('cards', front, signal)
-        }),
+        .catch(missingDetails)
+        .then((items) => items ?? this.store.rows('cards', front, signal)),
       this.store.rows('cards', rest, signal),
     ])
     const byOrdinal = new Map(front.map((n, i) => [n, rows[i]!]))
@@ -321,7 +331,15 @@ export class Engine {
     const { anchor, omit, only, limit, offset } = input
     if (!Number.isInteger(offset) || offset < 0 || !Number.isInteger(limit) || limit < 1 || limit > 100)
       fail('INVALID_ARGUMENT', 'page')
-    const result = await this.evaluate(queryFrom(input.q), signal, input.fromInput)
+    const q = queryFrom(input.q)
+    // Browsing needs facets and the visible detail directory independently.
+    // For text searches, determine whether anything matched before fetching rows.
+    const [result, details] = await Promise.all([
+      this.evaluate(q, signal, input.fromInput),
+      !q.q && !q.author && input.firstVisible
+        ? this.store.directory('details', signal).catch(missingDetails)
+        : undefined,
+    ])
     let order = result.order
     if (omit?.length) {
       const ignored = await this.idSet(omit, signal)
@@ -341,7 +359,7 @@ export class Engine {
     // On a direct link the item to read can be anywhere on the page. Its
     // verified detail also supplies its card, including for a single-ID query.
     const priority = position >= 0 ? [order[position]!] : indices.slice(0, input.firstVisible ?? 0)
-    const data = await this.listCards(indices, priority, signal)
+    const data = await this.listCards(indices, details === null ? [] : priority, signal)
     const hits = await this.hits(indices, data, result, signal)
     const { expression } = result.pattern
     const { years } = await this.columns(signal)

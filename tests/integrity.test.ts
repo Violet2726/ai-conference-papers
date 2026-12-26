@@ -233,22 +233,24 @@ test('service report distinguishes one-based source/output pages and preserves u
 test('the first visible block serves both titles and details, while corrupt detail bytes stay unavailable', async () => {
   const query = { q: queryFrom({}), offset: 0, limit: 20 }
   const expected = await engine.search(query)
-  for (const broken of [false, true]) {
+  for (const broken of ['', 'search/details/', 'search/details.json.gz']) {
     const names: string[] = []
     const s = new Engine(
       await Store.open(async (path) => {
         names.push(path)
         const body = await raw(path)
-        if (broken && path.includes('search/details/')) body[0] = 0
+        if (broken && path.startsWith(broken)) body[0] = 0
         return body
       }, pin),
     )
     const result = await s.search({ ...query, firstVisible: 1 })
     assert.deepEqual(result, expected)
+    assert.ok(!names.includes('search/lexicon.json.gz'))
     assert.equal(
       names.some((v) => v.startsWith('search/cards/')),
-      broken,
+      !!broken,
     )
+    assert.equal(names.filter((v) => v === 'search/details.json.gz').length, 1)
     if (broken) await assert.rejects(s.detail(paper.id), { code: 'INTEGRITY_FAILED' })
     else {
       const before = names.length
@@ -277,6 +279,7 @@ test('a deep link shares its detail block between the result and reader', async 
     })
     assert.equal(found.hits[0]?.card.id, paper.id)
     assert.equal(requests.includes('search/cards.json.gz'), broken)
+    assert.ok(!requests.includes('search/lexicon.json.gz'))
     if (broken) await assert.rejects(e.detail(paper.id), { code: 'INTEGRITY_FAILED' })
     else {
       assert.equal((await e.detail(paper.id)).paper.id, paper.id)

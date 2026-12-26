@@ -45,7 +45,7 @@ test.describe('recovery and local state', () => {
     page,
     context,
   }) => {
-    const initial = await hold(context, '**/search/lexicon.json.gz')
+    const initial = await hold(context, '**/search/facets.json.gz')
     await page.goto('/#/search?q=' + firstId + '&paper=' + firstId)
     await initial.started
     const box = page.locator('#query')

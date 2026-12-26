@@ -386,7 +386,12 @@ function* evidence(variants: Variants, atom: Atom): Generator<Variant> {
   }
 }
 
-export type Pattern = { expression: Expression; variants: Variants; exact: boolean; lexicon: Lexicon }
+export type Pattern = {
+  expression: Expression
+  variants: Variants
+  exact: boolean
+  lexicon: Lexicon | undefined
+}
 // Compute marks from the compact card, including in split view where the
 // abstract may never be loaded. Only mark authors satisfying the name filter.
 export function cardMarks(
@@ -394,9 +399,8 @@ export function cardMarks(
   pattern: Pattern,
   groups = 1,
 ): CardMarks {
+  if (!pattern.lexicon) return { titleHits: [], authorHits: [], topicHits: [] }
   const { expression, variants, lexicon } = pattern
-  if (!expression.groups[0]?.length && !expression.author.length)
-    return { titleHits: [], authorHits: [], topicHits: [] }
   const atoms = expression.groups.flatMap((group, i) => (groups & (1 << i) ? group : []))
   function hits(value: string | null, field: 'title' | 'topic' | 'author', author?: number) {
     const name = field === 'author' ? expression.author : []
@@ -423,8 +427,8 @@ export function explain(
 ): Pick<Detail, 'matches' | 'abstractHits'> {
   const abstractHits: Match[] = []
   if (pattern.exact) return { matches: [{ field: 'identifier', term: p.id }], abstractHits }
+  if (!pattern.lexicon) return { matches: [], abstractHits }
   const { expression, variants, lexicon } = pattern
-  if (!expression.groups[0]?.length && !expression.author.length) return { matches: [], abstractHits }
   const parse = (value: string) => ({ value, tokens: spans(value, lexicon) })
   const byAuthor = p.authors.map((v, i) => ({ ...parse(v), author: i }))
   const fields: FieldValue[][] = [

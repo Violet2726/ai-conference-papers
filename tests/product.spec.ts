@@ -946,7 +946,12 @@ test('private list matches stay findable and cannot change an imported review', 
   await expect(title(page).locator('mark')).toHaveCount(2)
 })
 
-test('all papers opens a clean, shareable catalog from either discovery page', async ({ page }) => {
+test('all papers opens a clean, shareable catalog from either discovery page', async ({
+  page,
+  context,
+}) => {
+  const requests: string[] = []
+  context.on('request', (request) => requests.push(request.url()))
   const all = page.getByRole('link', { name: /^全部 [\d,]+ 篇论文/ })
   const hash = '#/search?s=' + pin.snapshot
   await page.goto('/')
@@ -959,6 +964,8 @@ test('all papers opens a clean, shareable catalog from either discovery page', a
   expect(new URL(page.url()).hash).toBe(hash)
   const first = await title(page).first().getAttribute('data-open')
   const total = await page.locator('#view-title').textContent()
+  expect(requests.some((url) => url.endsWith('/search/lexicon.json.gz'))).toBe(false)
+  expect(requests.some((url) => url.endsWith('/search/cards.json.gz'))).toBe(false)
   const sort = page.getByLabel('结果排序')
   await expect(sort).toHaveValue('year')
   await expect(sort.locator('option')).toHaveText(
@@ -1103,7 +1110,7 @@ test('a pending conference lookup can be cancelled without leaving the catalog',
     release = resolve
   })
   await context.route(
-    '**/search/lexicon.json.gz',
+    '**/search/facets.json.gz',
     async (route) => {
       await held
       await route.continue()
