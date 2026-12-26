@@ -7,6 +7,7 @@ import unicodedata
 from scisvc.classification.people import is_author_line, is_contact_block
 from scisvc.classification.surface import plain_text
 from scisvc.protection import protect
+from scisvc.vocabulary import COMMON_HEADINGS, FUNCTION_WORDS
 
 # --- Engine row protocol -------------------------------------------------
 # Rows arrive from BabelDOC as JSON inside its prompt; the adapter and
@@ -95,26 +96,17 @@ def preserve_document_label(text: str, label: str, labels: set[str]) -> bool:
 
 
 def title_fragment_context(rows: list[dict]) -> tuple[list[dict], set[int]]:
-    """Contexts for titles BabelDOC split across two visual rows.
+    """Join a broken title word or an unfinished title across visual rows.
 
-    Only a split title needs unit translation: its fragments must be
-    translated together and the result distributed back across the
-    layout. A single title-labelled row (the paper title, a section
-    heading) is an ordinary batch row -- it shares the paragraph
-    request with its neighbouring prose, which also gives it the
-    context and glossary terms the isolated request lacked. Sending
-    every heading as its own title/abstract-shaped request cost 31 of
-    146 requests on the BERT full-paper run, and its field-level Han
-    heuristic rejected faithful concise headings ("5 Ablation Studies"
-    -> "5 消融研究") that the title-label paragraph rule accepts, so
-    failures fell back to the paragraph path anyway. The coverage gate
-    is unchanged: ``_should_translate`` requires title-labelled rows
-    independently of this routing.
+    Separate headings stay in the normal batch. A word split across a
+    fallback row and a heading rejoins without a space. Consecutive title
+    lines can also split at a grammatical dependency. Translating each
+    alone can silently lose the predicate when Chinese changes word order.
     """
     contexts = []
     required_ids: set[int] = set()
     for prefix_row, title_row in zip(rows, rows[1:], strict=False):
-        if layout_label(prefix_row) != "fallback_line" or layout_label(title_row) != "title":
+        if layout_label(title_row) != "title" or prefix_row["id"] in required_ids:
             continue
         prefix = prefix_row["input"]
         continuation = title_row["input"]
@@ -122,17 +114,32 @@ def title_fragment_context(rows: list[dict]) -> tuple[list[dict], set[int]]:
             continuation
         ):
             continue
-        if re.search(r"\s$", prefix) or not re.match(r"[a-z]", continuation):
+        label = layout_label(prefix_row)
+        if label == "fallback_line":
+            if not re.search(r"[A-Za-z]{2,}$", prefix) or not re.match(r"[a-z]", continuation):
+                continue
+            separator = ""
+        elif label == "title":
+            words = prefix.split()
+            if (
+                len(words) < 3
+                or words[-1].casefold() not in FUNCTION_WORDS
+                or not re.match(r"[A-Za-z]", continuation)
+                or normalize_text(continuation).rstrip(":") in COMMON_HEADINGS
+            ):
+                continue
+            separator = " "
+        else:
             continue
-        if not re.search(r"[A-Za-z]{2,}$", prefix):
-            continue
-        _, markers = protect(prefix + continuation)
+        title = separator.join((prefix, continuation))
+        _, markers = protect(title)
         if markers:
             continue
         contexts.append(
             {
                 "ids_in_reading_order": [prefix_row["id"], title_row["id"]],
-                "source_title": prefix + continuation,
+                "source_title": title,
+                "separator": separator,
             }
         )
         required_ids.update((prefix_row["id"], title_row["id"]))

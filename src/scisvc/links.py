@@ -117,7 +117,7 @@ def _put(page, target: dict, rect, existing: list[dict], metrics: dict, *, mirro
         page.insert_link(new)
         existing.append(new)
     if mirror:
-        metrics["translated_url_links"] += 1
+        metrics["translated_url_links" if "uri" in target else "translated_internal_links"] += 1
     else:
         metrics["restored_links" if "uri" in target else "internal_links_restored"] += 1
     return not overlapping
@@ -137,14 +137,15 @@ def _restore_page(source, output, offset: int, count: int, bilingual: bool, metr
     translated = output.rect
     if intact:
         translated.x0 = translated.width / 2
-    search = PageSearch(output)
+    search = PageSearch(output, translated)
+    printed = PageSearch(source, source.rect)
     existing = output.get_links()
     for link in links:
         destination = _destination(link, offset, count, metrics)
         if destination is None:
             continue
         rect = pymupdf.Rect(link["from"])
-        visible = re.sub(r"\s+", " ", source.get_text("text", clip=rect)).strip()
+        visible, colors, context = printed.source_anchor(rect)
         literal = "uri" in destination and (
             re.sub(r"^[0-9]{1,3}(?=https?://)", "", visible) == destination["uri"]
         )
@@ -152,14 +153,14 @@ def _restore_page(source, output, offset: int, count: int, bilingual: bool, metr
             # The source half retains its coordinates, including image
             # anchors that have no searchable text in either language.
             changed |= _put(output, destination, rect, existing, metrics)
-            # A link with different display text (or a translated label)
-            # has no certain second position. Never paste its rectangle.
-            if not literal:
+            # Never mirror a URL hidden behind a label. Internal jumps
+            # and printed addresses must earn their own translated anchor.
+            if not literal and "uri" in destination:
                 continue
         if literal:
             entries.append(search.literal_url(destination, rect, translated))
         else:
-            entries.append(search.anchor(destination, rect, visible, existing))
+            entries.append(search.anchor(destination, rect, visible, colors, context))
     assigned = assign(entries, source.rect, translated)
     for i, entry in enumerate(entries):
         if i not in assigned:
@@ -187,6 +188,7 @@ def restore_source_links(
                 source_links=0,
                 restored_links=0,
                 translated_url_links=0,
+                translated_internal_links=0,
                 internal_links_restored=0,
                 internal_links_not_restored=0,
                 unmatched_links=0,

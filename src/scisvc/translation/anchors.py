@@ -1,8 +1,11 @@
 """Search and assign original PDF link anchors after text reflow."""
 
 import re
+import unicodedata
 from dataclasses import dataclass
+from functools import cached_property
 from itertools import groupby
+from os.path import commonprefix
 
 import pymupdf
 
@@ -20,50 +23,40 @@ def _rect_overlap_fraction(
     return width * height / area
 
 
-_FULLWIDTH_ANCHOR_PUNCTUATION = str.maketrans(
-    {"(": "（", ")": "）", "[": "［", "]": "］", ",": "，", ";": "；", ":": "：", ".": "。"}
-)
+def _compact(label: str) -> str:
+    return "".join(unicodedata.normalize("NFKC", label).replace("。", ".").split())
 
 
-_HALFWIDTH_ANCHOR_PUNCTUATION = str.maketrans(
-    {"（": "(", "）": ")", "［": "[", "］": "]", "，": ",", "；": ";", "：": ":", "。": "."}
-)
-
-
-def _anchor_search_variants(anchor: str) -> tuple[list[str], list[str]]:
-    """Search spellings for a source link anchor in the translated PDF.
-
-    The first tier is the anchor itself plus its full/half-width
-    punctuation spellings: translated text mixes both (an equation
-    reference may render as ``(5)`` in one paragraph and ``（5）`` in
-    the next), so every spelling is searched and the occurrences are
-    pooled. The second tier strips edge punctuation, for anchors whose
-    source link rect covered only part of the marker (``3.2)``,
-    ``2,``); it is searched only when the first tier finds nothing,
-    because the stripped token is less specific.
-    """
-    exact = list(
-        dict.fromkeys(
-            (
-                anchor,
-                anchor.translate(_FULLWIDTH_ANCHOR_PUNCTUATION),
-                anchor.translate(_HALFWIDTH_ANCHOR_PUNCTUATION),
-            )
-        )
-    )
-    stripped = re.sub(r"^[\s.,;:)\]}(\[{]+|[\s.,;:)\]}(\[{]+$", "", anchor)
-    reduced = [
-        variant
-        for variant in dict.fromkeys(
-            (
-                stripped,
-                stripped.translate(_FULLWIDTH_ANCHOR_PUNCTUATION),
-                stripped.translate(_HALFWIDTH_ANCHOR_PUNCTUATION),
-            )
-        )
-        if variant and variant not in exact
-    ]
-    return exact, reduced
+def _embedded(text: str, start: int, end: int) -> bool:
+    """An appendix letter or figure number must not link a piece of a model or a decimal."""
+    # A source link can include punctuation immediately after a
+    # figure number. Test the number itself on both sides of the
+    # match, even if the decimal separator fell inside the box.
+    while start < end and text[start] in ".,":
+        start += 1
+    while end > start and text[end - 1] in ".,":
+        end -= 1
+    if start == end:
+        return True
+    for before, inner, after in (
+        (text[max(0, start - 2) : start], text[start], False),
+        (text[end : end + 2][::-1], text[end - 1], True),
+    ):
+        if not inner.isascii() or not inner.isalnum() or not before:
+            continue
+        outer = before[-1]
+        if outer.isascii() and (outer.isalnum() or outer == "_"):
+            return True
+        if inner.isdigit():
+            if after and outer in "%‰":
+                return True
+            if len(before) >= 2:
+                neighbor = before[-2]
+                if outer in ".," and neighbor.isdigit():
+                    return True
+                if outer == "-" and neighbor.isascii() and neighbor.isalnum():
+                    return True
+    return False
 
 
 def _anchor_is_weak(anchor: str, *, reduced: bool) -> bool:
@@ -124,10 +117,10 @@ class Anchor:
 class PageSearch:
     """Share one lazy search text page and the result for each spelling."""
 
-    def __init__(self, page):
+    def __init__(self, page, clip):
         self.page = page
-        self.layer = None
-        self.cache = {}
+        self.clip = clip
+        self.cache: dict[tuple[str, bool], dict[tuple, tuple]] = {}
         self.urls: dict[str, set[tuple]] | None = None
 
     def literal_url(self, target: dict, rect, clip) -> Anchor:
@@ -146,7 +139,7 @@ class PageSearch:
                         # with the URL. Keep the marker outside the link.
                         self.urls.setdefault(token, set()).update(
                             hit
-                            for hit in self._matches(token)
+                            for hit in self._matches(token, literal=True)
                             if _rect_overlap_fraction(hit, word[:4]) > 0.95
                         )
                         continue
@@ -169,41 +162,113 @@ class PageSearch:
         uri = target["uri"]
         return Anchor(target, rect, self.urls.get(uri, set()), False, len(uri))
 
-    def _matches(self, variant: str):
-        if variant not in self.cache:
-            if self.layer is None:
-                # Use the same dehyphenation and ligature handling as search_for.
-                self.layer = self.page.get_textpage(
-                    flags=(
-                        pymupdf.TEXT_DEHYPHENATE
-                        | pymupdf.TEXT_PRESERVE_WHITESPACE
-                        | pymupdf.TEXT_PRESERVE_LIGATURES
-                        | pymupdf.TEXT_MEDIABOX_CLIP
+    @cached_property
+    def lines(self):
+        # PDF search returns a rectangle per font run. A bare closing
+        # bracket can share a hit with a year, but is never its anchor.
+        # Record glyph positions on the translated side once per page.
+        output = []
+        for block in self.page.get_text("rawdict", clip=self.clip, flags=pymupdf.TEXTFLAGS_TEXT)[
+            "blocks"
+        ]:
+            for line in block.get("lines", ()):
+                raw = []
+                letters = []
+                positions = []
+                for span in line["spans"]:
+                    for char in span["chars"]:
+                        for c in unicodedata.normalize("NFKC", char["c"]):
+                            if not c.isspace():
+                                letters.append("." if c == "。" else c)
+                                positions.append((len(raw), char["bbox"], span["color"]))
+                            raw.append(c)
+                if positions:
+                    output.append(
+                        ("".join(letters), "".join(raw), positions, pymupdf.Rect(line["bbox"]))
                     )
-                )
-            self.cache[variant] = {
-                key(rect) for rect in self.page.search_for(variant, textpage=self.layer)
-            }
-        return self.cache[variant]
+        return output
 
-    def anchor(self, target: dict, rect, visible: str, existing: list[dict]) -> Anchor:
-        hits = {
-            key(item["from"])
-            for item in existing
-            if item.get("from") is not None and same_link(item, target)
-        }
-        reduced = False
-        if visible:
-            for tier, variants in enumerate(_anchor_search_variants(visible)):
-                found = set()
-                for word in variants:
-                    found.update(self._matches(word))
-                if found:
-                    hits.update(found)
-                    reduced = tier == 1
-                    break
-        weak = bool(visible) and "uri" not in target and _anchor_is_weak(visible, reduced=reduced)
-        return Anchor(target, rect, hits, weak, len(visible))
+    def source_anchor(self, rect):
+        """Use one actual line. A link box may brush a footnote or a neighbouring line."""
+        best = ("", set(), ("", ""))
+        for text, raw, positions, line in self.lines:
+            if not line.intersects(rect):
+                continue
+            selected = [
+                i
+                for i, (_, (x, y, xx, yy), _) in enumerate(positions)
+                if rect.x0 <= (x + xx) / 2 <= rect.x1 and rect.y0 <= (y + yy) / 2 <= rect.y1
+            ]
+            if len(selected) > len(best[0]):
+                first, end = selected[0], selected[-1] + 1
+                colors = {c for _, _, c in positions[first:end] if c}
+                # Keep the printed spelling for literal URL checks. Only
+                # citation labels tolerate changes to spacing and punctuation.
+                label = raw[positions[first][0] : positions[end - 1][0] + 1]
+                best = (label, colors, _edges(text, first, end))
+        return best
+
+    def _matches(self, label: str, *, literal: bool = False):
+        needle = _compact(label)
+        if not needle or not any(c.isalnum() for c in needle):
+            return {}
+        cache_key = (needle, literal)
+        if cache_key in self.cache:
+            return self.cache[cache_key]
+        hits = {}
+        for text, raw, positions, _ in self.lines:
+            start = 0
+            while (at := text.find(needle, start)) >= 0:
+                start = at + len(needle)
+                first, last = positions[at][0], positions[start - 1][0] + 1
+                if not literal and _embedded(raw, first, last):
+                    continue
+                box = pymupdf.Rect()
+                colors = set()
+                for _, bounds, ink in positions[at:start]:
+                    box.include_rect(bounds)
+                    if ink:
+                        colors.add(ink)
+                hits[tuple(box)] = colors, _edges(text, at, start)
+        self.cache[cache_key] = hits
+        return hits
+
+    def anchor(
+        self, target: dict, rect, label: str, colors: set[int], context: tuple[str, str]
+    ) -> Anchor:
+        # Repeated years are common. Nearby unchanged names identify
+        # their citations even if reflow lost the link's font color.
+        label = _compact(label)
+        reduced = label.strip(".,;:)]}([{")
+        weak = False
+        matches = set()
+        for spelling in dict.fromkeys((label, reduced)):
+            weak = "uri" not in target and _anchor_is_weak(label, reduced=label != spelling)
+            ranked = {}
+            for box, (ink, edges) in self._matches(spelling).items():
+                shared = max(len(commonprefix(pair)) for pair in zip(context, edges, strict=True))
+                colored = bool(colors & ink)
+                if (
+                    colors
+                    and not colored
+                    and shared < 4
+                    and len(re.sub("[^a-zA-Z]", "", spelling)) < 5
+                ):
+                    continue
+                ranked[box] = (shared if shared >= 4 else 0, colored)
+            if ranked:
+                best = max(ranked.values())
+                matches = {box for box, evidence in ranked.items() if evidence == best}
+                break
+        return Anchor(target, rect, matches, weak, len(label))
+
+
+def _edges(text: str, start: int, end: int) -> tuple[str, str]:
+    """A short run immediately to each side, read outwards from the link."""
+    return (
+        re.sub("[^a-zA-Z0-9]", "", text[max(0, start - 24) : start])[::-1],
+        re.sub("[^a-zA-Z0-9]", "", text[end : end + 24]),
+    )
 
 
 def assign(entries: list[Anchor], source_rect, target_rect) -> dict[int, tuple]:

@@ -324,3 +324,13 @@ def test_visible_length_controls_page_split_after_a_densely_styled_citation():
     assert remaining in first
     assert "研究观察" not in second
     assert first + second == full
+
+
+def test_layout_cut_prefers_complete_glossary_terms_without_blocking_a_required_cut():
+    from scisvc.translation.continuations import _weighted_cut
+    from scisvc.translation.fragments import _term_interiors
+
+    text = "分析多模态检索策略"
+    inside = _term_interiors(text, [{"src": "multimodal", "tgt": "多模态"}])
+    assert _weighted_cut(text, 3, 1, 6, [], term_interiors=inside) == 2
+    assert _weighted_cut(text, 3, 3, 3, [], term_interiors=inside) == 3

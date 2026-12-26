@@ -18,7 +18,7 @@ from scisvc.classification.decision import classify_row
 from scisvc.classification.figures import (
     FigureTextProvenance,
 )
-from scisvc.classification.people import has_readable_prose, is_author_line
+from scisvc.classification.people import address_line, has_readable_prose, is_author_line
 from scisvc.classification.provenance import BibliographyProvenance, bibliography_row_key
 from scisvc.classification.rows import (
     normalize_text,
@@ -28,7 +28,6 @@ from scisvc.classification.surface import (
     plain_text,
 )
 from scisvc.inspection.pages import SourcePages
-from scisvc.text_shape import EMAIL_PATTERN
 from scisvc.translation.source import punctuation_text
 
 
@@ -46,11 +45,9 @@ def _document_labels(layouts) -> set[str]:
             if page_number == 0 and block[1] < height / 2:
                 # A standalone address supplies layout evidence independent
                 # of a callback which can merge names, affiliations and emails.
-                authors.update(
-                    normalize_text(line)
-                    for line in text.splitlines()
-                    if EMAIL_PATTERN.fullmatch(line.strip())
-                )
+                if "@" in text:
+                    for line in text.splitlines():
+                        authors.update(address_line(normalize_text(line)))
                 name, _, affiliation = text.partition("\n")
                 if (
                     affiliation

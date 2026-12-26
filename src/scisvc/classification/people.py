@@ -216,11 +216,27 @@ def is_author_line(text: str, *, allow_single: bool = False) -> bool:
     )
 
 
+def _contact_parts(text: str) -> tuple[set[str], str]:
+    # Read complete addresses before lists sharing a domain. Otherwise
+    # the domain of the first in "a@x.edu, b@y.edu" becomes a username.
+    singles = _SINGLE_EMAIL.findall(text)
+    rest = _SINGLE_EMAIL.sub(" ", text)
+    groups = _EMAIL_LIKE.findall(rest)
+    return {v.casefold() for v in (*singles, *groups)}, _EMAIL_LIKE.sub(" ", rest)
+
+
+def address_line(text: str) -> set[str]:
+    if "@" not in text:
+        return set()
+    addresses, other = _contact_parts(text)
+    return set() if other.strip(" ,;") else addresses
+
+
 def is_contact_block(plain: str, labels: set[str]) -> bool:
-    """Retain names and addresses together only with an independent PDF address line."""
-    if not any(email.casefold() in labels for email in _SINGLE_EMAIL.findall(plain)):
+    """Retain names and addresses together only with independent PDF address lines."""
+    addresses, names = _contact_parts(plain)
+    if not addresses or not addresses.issubset(labels):
         return False
-    names = _SINGLE_EMAIL.sub(" ", _EMAIL_LIKE.sub(" ", plain))
     if re.search(r"[!?;:@]|\.\s+[a-z]", names):
         return False
     words = re.findall(r"[^\W\d_]+", names)

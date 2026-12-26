@@ -378,3 +378,82 @@ def test_bilingual_source_link_does_not_displace_an_existing_destination(tmp_pat
     assert metrics["bilingual"]["skipped_links"] == 1
     with pymupdf.open(paths[1]) as doc:
         assert [item["uri"] for item in doc[0].get_links()] == ["https://example.org/1"]
+
+
+def test_reflow_requires_complete_anchor_not_a_font_run_or_decimal(tmp_path):
+    source, output = tmp_path / "source.pdf", tmp_path / "translated.pdf"
+    with pymupdf.open() as doc:
+        page = doc.new_page()
+        page.insert_text((24, 72), "See Fig. 2.")
+        page.insert_text((24, 130), "See [Ames 2022).")
+        for label in ("2.", "2022)"):
+            rect = page.search_for(label)[0]
+            page.insert_link(
+                {"kind": pymupdf.LINK_GOTO, "from": rect, "page": 0, "to": pymupdf.Point(24, 240)}
+            )
+        doc.save(source)
+    with pymupdf.open() as doc:
+        page = doc.new_page()
+        page.insert_text((24, 72), "R2.1, 2.0, and v2.1 show similar results.")
+        page.insert_text((54, 130), ")", fontsize=11)
+        page.insert_text((120, 130), "Ames 2022", color=(0, 0, 1), fontsize=11)
+        right = 120 + pymupdf.get_text_length("Ames 2022", fontsize=11)
+        page.insert_text((right, 130), ")", fontname="tiro", fontsize=10)
+        doc.save(output)
+    stats = restore_source_links(source, {"monolingual": output}, first_source_page=0)[
+        "monolingual"
+    ]
+    assert stats["internal_links_not_restored"] == 1
+    with pymupdf.open(output) as doc:
+        page = doc[0]
+        (ref,) = page.get_links()
+        assert "2022" in page.get_text(clip=ref["from"]).strip()
+
+
+def test_reordered_citation_years_follow_the_authors_on_both_sides(tmp_path):
+    source = tmp_path / "years.pdf"
+    with pymupdf.open() as doc:
+        for _ in range(3):
+            doc.new_page(width=360, height=450)
+        page = doc[0]
+        for line, name in enumerate(("Garcia", "Kumar")):
+            page.insert_text((30, 70 + line * 40), f"{name} (2024)")
+            page.insert_link(
+                {
+                    "kind": pymupdf.LINK_GOTO,
+                    "page": line + 1,
+                    "to": pymupdf.Point(30, 90),
+                    "from": page.search_for("2024")[line],
+                }
+            )
+        doc.save(source)
+    for dual in (True, False):
+        output = tmp_path / f"years-{dual}.pdf"
+        with pymupdf.open() as doc:
+            for _ in range(3):
+                doc.new_page(width=720 if dual else 360, height=450)
+            page = doc[0]
+            for line, name in enumerate(("Kumar", "Garcia")):
+                x = 390 if dual else 30
+                page.insert_text((x, 70 + 40 * line), f"{name} (2024)")
+            doc.save(output)
+        kind = "bilingual" if dual else "monolingual"
+        for _ in range(2):
+            restore_source_links(source, {kind: output}, first_source_page=0)
+        with pymupdf.open(output) as doc:
+            links = [link for link in doc[0].get_links() if not dual or link["from"].x0 > 360]
+            assert [link["page"] for link in sorted(links, key=lambda link: link["from"].y0)] == [
+                2,
+                1,
+            ]
+
+
+def test_figure_suffix_can_touch_a_label_but_never_a_decimal():
+    from scisvc.translation.anchors import PageSearch
+
+    with pymupdf.open() as doc:
+        page = doc.new_page()
+        page.insert_text((25, 80), "Fig.3 and 2.3 and v3 plus Model-3")
+        search = PageSearch(page, page.rect)
+        assert len(search._matches(".3")) == 1
+        assert len(search._matches("3")) == 1

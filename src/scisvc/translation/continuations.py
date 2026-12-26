@@ -19,6 +19,7 @@ def _split_title_translation(
     ids: list[int],
     source_rows_by_id: dict[int, dict],
     marker_maps: dict[int, dict[str, str]],
+    term_interiors: frozenset[int],
 ) -> list[str]:
     if len(ids) == 1:
         return [translated]
@@ -50,7 +51,9 @@ def _split_title_translation(
                 422,
             )
         target = ceil(len(translated) * cumulative_weight / total_weight)
-        cut = _weighted_cut(translated, target, lower, upper, list(spans.values()))
+        cut = _weighted_cut(
+            translated, target, lower, upper, list(spans.values()), term_interiors=term_interiors
+        )
         if cut is None:
             raise ServiceError(
                 "MODEL_OUTPUT_INVALID", "The translated title cannot be split across its layout."
@@ -84,6 +87,7 @@ def _weighted_cut(
     upper: int,
     atomic_spans: list[tuple[int, int]],
     widths: list[int] | None = None,
+    term_interiors: frozenset[int] = frozenset(),
 ) -> int | None:
     """Choose a cut near the rendered target outside words, values and paired tags."""
     spans = iter(sorted(atomic_spans))
@@ -106,7 +110,9 @@ def _weighted_cut(
         # Moving the cut past the first Han glyph would split the following word.
         space = left.isspace() or right.isspace()
         penalty = 4 if space and left != ">" and right != "<" else 0
-        distance = abs(offset - target) + penalty
+        # Moving a few glyphs is preferable to breaking a term across
+        # rows. A mandatory formula boundary still takes precedence.
+        distance = abs(offset - target) + penalty + (4 if boundary in term_interiors else 0)
         if distance < best_distance:
             best, best_distance = boundary, distance
     return best
@@ -250,6 +256,7 @@ def _split_continuation_translation(
     weights: list[int],
     atomic_spans: list[tuple[int, int]],
     placeholder_counts: list[Counter] | None = None,
+    term_interiors: frozenset[int] = frozenset(),
 ) -> list[str]:
     """Distribute a merged paragraph translation back over its slices.
 
@@ -302,7 +309,7 @@ def _split_continuation_translation(
             if end < len(occurrences):
                 upper = min(upper, occurrences[end][0])
             taken = end
-        cut = _weighted_cut(translated, target, lower, upper, atomic_spans, widths)
+        cut = _weighted_cut(translated, target, lower, upper, atomic_spans, widths, term_interiors)
         if cut is None:
             raise ServiceError(
                 "MODEL_OUTPUT_INVALID",

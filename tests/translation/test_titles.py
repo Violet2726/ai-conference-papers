@@ -4,7 +4,7 @@ import re
 import pymupdf
 import pytest
 
-from scisvc.classification.rows import paragraph_input
+from scisvc.classification.rows import paragraph_input, title_fragment_context
 from scisvc.inspection.tracking import inspect_translation_tracking
 from scisvc.translation.contents import _translated_fixed_label
 from scisvc.translation.document import DocumentContext
@@ -311,3 +311,33 @@ def test_layout_labels_do_not_suppress_readable_prose_translation(monkeypatch, l
         translator.gateway.close()
     assert observed["row"]["input"] == source
     assert result == [{"id": 0, "output": "我们评估该情境下的预测不确定性。"}]
+
+
+def test_title_ending_with_a_preposition_translates_the_complete_method(monkeypatch):
+    pair = [
+        {"id": 0, "input": "Discovering Long Term Interests in", "layout_label": "title"},
+        {"id": 1, "input": "Recommendation Systems", "layout_label": "title"},
+    ]
+    prompt = "Role.\n## Structure Rules\nKeep IDs.\n## Here is the input:\n" + json.dumps(pair)
+    full = "在推荐系统中发现长期兴趣"
+
+    def complete(messages, *, json_mode=False):
+        data = json.loads(messages[-1]["content"])
+        assert data["title"] == "Discovering Long Term Interests in Recommendation Systems"
+        return json.dumps({"title": full, "abstract": ""})
+
+    translator = _translator_with_completion(monkeypatch, complete)
+    try:
+        result = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
+    finally:
+        translator.gateway.close()
+    assert [x["id"] for x in result] == [0, 1]
+    assert all(x["output"] for x in result)
+    assert "".join(x["output"] for x in result) == full
+    for prefix, suffix in (
+        ("Scientific Abstracts", "Related Work"),
+        ("Diversity in Recommenders", "Experimental Results"),
+        ("Discovering Long Term Interests in", "Abstract"),
+    ):
+        pair[0]["input"], pair[1]["input"] = prefix, suffix
+        assert title_fragment_context(pair) == ([], set())

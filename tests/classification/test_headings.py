@@ -202,3 +202,20 @@ def test_contact_layout_requires_an_address_line_and_no_prose():
         assert not preserve_document_label(block.replace(address, other), "plain text", labels)
     assert not preserve_document_label(block + " requested data.", "plain text", labels)
     assert not preserve_document_label("Contact " + block + " for details.", "plain text", labels)
+
+
+def test_combined_byline_needs_the_entire_set_of_addresses_in_independent_lines():
+    mail = "x@college.edu, y@institute.org"
+    shared = "{amy, bob}@lab.edu"
+    with pymupdf.open() as doc:
+        page = doc.new_page()
+        page.insert_text((72, 110), mail)
+        page.insert_text((72, 132), shared)
+        labels = DocumentContext.read(doc).labels
+    group = "June Lee{v1} Vic Jones{v2} Faculty of Science "
+    assert preserve_document_label(group + mail, "plain text", labels)
+    assert preserve_document_label(group + shared, "plain text", labels)
+    assert not preserve_document_label(group + mail + ", a@other.org", "plain text", labels)
+    assert not preserve_document_label(
+        group + " collected these data. " + mail, "plain text", labels
+    )

@@ -46,6 +46,15 @@ if TYPE_CHECKING:
 from scisvc.translation.paragraphs import validate_candidate
 
 
+def _term_interiors(text: str, entries: list[dict[str, str]]) -> frozenset[int]:
+    return frozenset(
+        boundary
+        for term in {row["tgt"] for row in entries if len(row["tgt"]) > 1}
+        for match in re.finditer(re.escape(term), text)
+        for boundary in range(match.start() + 1, match.end())
+    )
+
+
 def translate_title(
     session: BoundedOpenAITranslator,
     context: dict,
@@ -55,7 +64,7 @@ def translate_title(
 ) -> dict[int, str]:
     ids = context["ids_in_reading_order"]
     fragments = [protected_inputs[row_id] for row_id in ids]
-    protected_title = "".join(fragments)
+    protected_title = context["separator"].join(fragments)
     combined_markers = {
         marker: original for row_id in ids for marker, original in marker_maps[row_id].items()
     }
@@ -102,7 +111,13 @@ def translate_title(
     protected_translation = parsed["title"].strip()
     full_translation = restore(protected_translation, combined_markers).strip()
     _validate_translation_field(context["source_title"], full_translation, "title")
-    parts = _split_title_translation(protected_translation, ids, source_rows_by_id, marker_maps)
+    parts = _split_title_translation(
+        protected_translation,
+        ids,
+        source_rows_by_id,
+        marker_maps,
+        _term_interiors(protected_translation, session.terminology.entries),
+    )
     title_parts = {
         row_id: space_rich_boundaries(restore(part, marker_maps[row_id]).strip())
         for row_id, part in zip(ids, parts, strict=True)
@@ -210,6 +225,7 @@ def translate_continuation(
         weights,
         _atomic_value_spans(translated, combined_markers),
         placeholder_counts,
+        _term_interiors(translated, session.terminology.entries),
     )
     parts = [
         _strip_foreign_style_tags(part, set(_STYLE_ID.findall(row["input"])))
