@@ -56,6 +56,7 @@ export function statusOf(v: Task) {
   if (v.artifact_state === 'unavailable') return t('产物不可用', 'File unavailable')
   if (v.status === 'succeeded' && v.quality?.level === 'retained_only')
     return t('仅保留原文', 'Original only')
+  if (v.status === 'succeeded' && v.quality?.level === 'review') return t('译文待核对', 'Needs review')
   if (v.status === 'running') {
     switch (v.progress.stage) {
       case 'preflight':

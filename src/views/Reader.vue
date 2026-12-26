@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { activityFor, activityLabel } from '../translation/activity.ts'
 import { reasonText } from '../translation/status.ts'
 import { computed, ref, nextTick, watch, onBeforeUnmount, onMounted } from 'vue'
 import {
@@ -439,9 +440,14 @@ onBeforeUnmount(() => document.removeEventListener('selectionchange', getSelecti
                 <Languages />
                 {{ show ? t('收起译文', 'Hide translation') : t('查看译文', 'Show translation') }}
               </button>
-              <button v-else class="text" @click="usePaper('translate')">
+              <button
+                v-if="!translation || activityFor(p.id)"
+                class="text"
+                :class="{ on: !!activityFor(p.id) }"
+                @click="usePaper('translate')"
+              >
                 <Languages />
-                {{ t('翻译', 'Translate') }}
+                {{ activityFor(p.id) ? activityLabel : t('翻译', 'Translate') }}
               </button>
             </div>
           </div>

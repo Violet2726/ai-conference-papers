@@ -40,6 +40,8 @@ The complete site can be served from a local machine without internet access. In
 
 Translation is optional. Check the service, operator, provider, model, price, retention and content before submitting. The browser keeps the service token in tab memory. PDF upload and model submission require separate confirmation. The browser keeps the local filename out of requests. It identifies the most recent upload in this tab by its receipt. After reconnecting, check the page count and fingerprint. Reconcile missing replies by checking the receipt before submitting again. Providers may charge fees. Always verify claims and figures against the original.
 
+Close the translation dialog to keep reading. This tab follows the most recent running job you opened. Return via the progress indicator in the header or under **More** on small screens. Progress checks pause while the tab is hidden. If a check fails, use **Check status**. Find other jobs in **Job history**.
+
 Choose **Read side by side** for the source and machine-translated abstracts. In a narrower column, switch between the two at approximately the same reading position. Sentences are not individually aligned. Translated excerpts are labeled in your notes. Printing keeps the original only.
 
 ## Connect a translation service

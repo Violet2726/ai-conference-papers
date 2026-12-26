@@ -19,6 +19,7 @@ import {
 import { info, repositoryUrl, selected, sheet } from '../workspace.ts'
 import { night, theme, language, t } from './preferences.ts'
 import { progress, state as offline } from '../offline/catalog.ts'
+import { activityLabel } from '../translation/activity.ts'
 import { comparing } from '../library/library.ts'
 const tools = ref<HTMLElement>()
 const transfer = computed(() =>
@@ -55,11 +56,12 @@ function translationJobs() {
       </button>
       <button
         class="text job-link"
-        :aria-label="t('翻译与任务', 'Translation and jobs')"
+        :class="{ on: activityLabel }"
+        :aria-label="activityLabel || t('翻译与任务', 'Translation and jobs')"
         @click="translationJobs"
       >
         <Languages />
-        {{ t('翻译', 'Translate') }}
+        {{ activityLabel || t('翻译', 'Translate') }}
       </button>
       <span class="vline"></span>
       <button
@@ -98,6 +100,8 @@ function translationJobs() {
     <button
       v-if="info"
       class="icon main-more"
+      :class="{ 'has-job': activityLabel }"
+      :aria-description="activityLabel || undefined"
       :aria-label="t('更多', 'More')"
       :title="t('更多', 'More')"
       aria-haspopup="dialog"
@@ -123,7 +127,7 @@ function translationJobs() {
         </button>
         <button class="tool-narrow" @click="translationJobs">
           <Languages />
-          {{ t('翻译与任务', 'Translation and jobs') }}
+          {{ activityLabel || t('翻译与任务', 'Translation and jobs') }}
         </button>
         <button @click="sheet = 'review'">
           <FolderOpen />

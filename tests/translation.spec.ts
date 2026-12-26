@@ -202,6 +202,50 @@ test('real local session, explicit consent, disconnected acknowledgement and pri
     expect(external).toEqual([])
   })
 })
+test('a background job returns to its source after an interrupted progress check', async ({
+  page,
+  baseURL,
+}) => {
+  test.setTimeout(120000)
+  await integration(page, baseURL!, async (origin, login) => {
+    await openSummary(page)
+    await login()
+    const submissions: string[] = []
+    let lost = false
+    page.on('request', (request) => {
+      if (request.url().startsWith(origin + '/v1/') && request.method() === 'POST')
+        submissions.push(request.url())
+    })
+    await page.route(origin + '/v1/translations/*', (route) => {
+      if (route.request().method() === 'GET' && !lost) {
+        lost = true
+        return route.abort('failed')
+      }
+      return route.continue()
+    })
+    await d(page)
+      .getByLabel(/我有权处理/)
+      .check()
+    await button(page, '确认并开始翻译').click()
+    await expect(d(page).getByRole('progressbar')).toBeVisible()
+    await page.keyboard.press('Escape')
+    await page.getByRole('link', { name: '会议浏览' }).click()
+    await expect(page.locator('.matrix')).toBeVisible()
+    const check = page.getByRole('button', { name: '核对进度', exact: true })
+    await expect(check).toBeVisible({ timeout: 16000 })
+    await check.click()
+    await expect(d(page).getByRole('alert')).toContainText('连接中断')
+    await expect(d(page).getByRole('progressbar')).toHaveCount(0)
+    await button(page, '重新获取进度').click()
+    await expect(button(page, '对照阅读')).toBeVisible({ timeout: 30000 })
+    await expect(d(page).locator('.job-heading')).toContainText('Bayesian')
+    await button(page, '对照阅读').click()
+    await expect(page.locator('#reader-title')).toContainText('Bayesian')
+    await expect(page.locator('.translation-block')).toContainText('reference')
+    expect(submissions).toEqual([origin + '/v1/translations'])
+  })
+})
+
 test('closing during local PDF validation stops the pending upload', async ({ page, baseURL }) => {
   test.skip(!assets || !bwrap, 'Local PDF engine required')
   await integration(

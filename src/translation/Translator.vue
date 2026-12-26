@@ -23,15 +23,17 @@ import type { Task } from './contract.ts'
 import { rangeOf, statusOf, documentName } from './status.ts'
 import Prepare from './Prepare.vue'
 import TaskInfo from './TaskInfo.vue'
+import { activityFor } from './activity.ts'
 import './translation.css'
 const paper = selected.value
-const mode = ref<'new' | 'history' | 'task'>('new')
+const resume = activityFor(paper?.id)
+const mode = ref<'new' | 'history' | 'task'>(resume ? 'task' : 'new')
 const target = shallowRef<Awaited<ReturnType<typeof inspect>>>()
 const origin = ref('http://127.0.0.1:8000')
 const token = ref(''),
   error = ref(''),
   busy = ref(false)
-const current = shallowRef<Task>(),
+const current = shallowRef<Task | undefined>(resume),
   repeat = shallowRef<Task>()
 const history = shallowRef<Task[]>([])
 const filter = ref(!!paper)
@@ -167,7 +169,7 @@ function changeAddress() {
 </script>
 <template>
   <Modal :title="title" :locked="sending" @close="sheet = ''">
-    <div class="translation-sheet" ref="body">
+    <div class="translation-sheet" ref="body" :class="{ connected: connection }">
       <form v-if="!connection" class="form-flow" @submit.prevent="login">
         <p>
           {{
@@ -223,8 +225,15 @@ function changeAddress() {
             </button>
           </div>
           <p class="hint">
-            {{ target.features.summary ? t('题名和摘要', 'Titles and abstracts') : '' }}
-            {{ target.features.pdf ? ' · PDF' : '' }} · {{ t('简体中文', 'Simplified Chinese') }}
+            {{
+              [
+                target.features.summary ? t('题名和摘要', 'Titles and abstracts') : '',
+                target.features.pdf ? 'PDF' : '',
+                t('简体中文', 'Simplified Chinese'),
+              ]
+                .filter(Boolean)
+                .join(' · ')
+            }}
           </p>
           <label class="stack">
             {{ t('服务令牌', 'Service token') }}
@@ -245,7 +254,7 @@ function changeAddress() {
         <p v-if="error" class="error" role="alert">{{ error }}</p>
       </form>
       <template v-else>
-        <div class="service-address">
+        <div class="service-address service-active">
           <Languages />
           <span>
             {{ connection.origin }}
@@ -334,6 +343,7 @@ function changeAddress() {
           :key="current.id"
           :paper="paper"
           @history="loadHistory()"
+          @create="create()"
           @again="retry"
         />
         <div v-else-if="mode === 'history'">

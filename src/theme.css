@@ -978,7 +978,24 @@ mark.expanded {
 .menu-list > button:hover {
   background: var(--wash);
 }
+.utilities .job-link {
+  font-variant-numeric: tabular-nums;
+}
 @container topbar (max-width: 69rem) {
+  .main-more.has-job {
+    position: relative;
+  }
+  .main-more.has-job::after {
+    content: '';
+    position: absolute;
+    right: 0.3rem;
+    top: 0.35rem;
+    width: 0.4rem;
+    height: 0.4rem;
+    background: var(--key);
+    border-radius: 50%;
+    box-shadow: 0 0 0 2px var(--paper);
+  }
   .utilities .vline,
   .utilities .job-link,
   .utilities .extra {

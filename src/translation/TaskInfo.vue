@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import PaperText from '../ui/PaperText.vue'
 import { onBeforeUnmount, ref, shallowRef, computed, watch } from 'vue'
-import { Download, RefreshCw, Trash2, BookOpen, TriangleAlert, ArrowLeft } from '@lucide/vue'
+import { Download, RefreshCw, Trash2, BookOpen, TriangleAlert, ArrowLeft, Plus } from '@lucide/vue'
 import { t, count, download, language } from '../ui/preferences.ts'
 import {
   uploadInfo,
@@ -14,6 +14,9 @@ import {
   remove,
 } from './client.ts'
 import { ongoing } from './contract.ts'
+import { activity, follow, checkProgress, interrupted } from './activity.ts'
+import { catalog } from '../data/client.ts'
+import { isId } from '../data/types.ts'
 import type { Task, TextArtifact } from './contract.ts'
 import { statusOf, reasonText, rangeOf, dollars, documentName, outputName } from './status.ts'
 import { sourceHash, showTranslation, storeTranslation } from '../library/translations.ts'
@@ -21,24 +24,22 @@ import { durable } from '../library/library.ts'
 import { sheet, search, readerId } from '../workspace.ts'
 import type { Paper } from '../data/types.ts'
 const props = defineProps<{ initial: Task; paper?: Paper | undefined }>()
-const emit = defineEmits<{ history: []; again: [task: Task] }>()
+const emit = defineEmits<{ history: []; create: []; again: [task: Task] }>()
 const task = shallowRef(props.initial),
   text = shallowRef<TextArtifact>()
 const error = ref(''),
   working = ref(false),
   ask = ref<'cancel' | 'delete' | ''>(''),
-  attached = ref(false)
+  attached = shallowRef<Paper>()
+const lookupProblem = ref('')
 const id = props.initial.id
 const life = new AbortController()
-let timer: ReturnType<typeof setTimeout>,
-  ticket = 0
-const paperId = computed(() => task.value.source.reader_paper_id ?? task.value.source.paper_id)
-const canRead = computed(() => props.paper && paperId.value === props.paper.id && attached.value)
-onBeforeUnmount(() => {
-  clearTimeout(timer)
-  life.abort()
-  ticket++
+const tracking = computed(() => activity.value?.id === id)
+const paused = computed(() => tracking.value && interrupted.value)
+watch(activity, (item) => {
+  if (item?.id === id) task.value = item
 })
+onBeforeUnmount(() => life.abort())
 async function command(fn: () => Promise<void>) {
   if (working.value) return
   working.value = true
@@ -52,59 +53,76 @@ async function command(fn: () => Promise<void>) {
   }
 }
 async function refresh() {
-  clearTimeout(timer)
-  const version = ++ticket
-  try {
+  if (tracking.value) {
     error.value = ''
-    const item = await fetchTask(id, life.signal)
-    if (version === ticket) task.value = item
-  } catch (e) {
-    if (version === ticket) error.value = serviceIssue(e)
+    await checkProgress()
+    return
   }
+  await command(async () => {
+    const item = await fetchTask(id, life.signal)
+    if (!life.signal.aborted) task.value = item
+  })
 }
 async function getSummary() {
   await command(async () => {
-    const result = await getText(id)
+    const result = text.value ?? (await getText(id))
     if (life.signal.aborted) return
     text.value = result
-    if (
-      props.paper &&
-      props.paper.id === paperId.value &&
-      task.value.source_sha256 === (await sourceHash(props.paper))
-    ) {
-      try {
-        await storeTranslation(props.paper, task.value, result)
-        attached.value = true
-      } catch {
-        error.value = t(
-          '译文已取回但本机保存失败，请先下载。',
-          'Translation retrieved but not saved. Download a copy.',
+    lookupProblem.value = ''
+    const paperId = task.value.source.reader_paper_id
+    if (!isId(paperId)) return
+    let source = props.paper
+    try {
+      if (source?.id !== paperId)
+        source = (await catalog.call('detail', { id: paperId }, { signal: life.signal })).paper
+      if (source.id !== paperId || task.value.source_sha256 !== (await sourceHash(source))) {
+        lookupProblem.value = t(
+          '原文版本与当前目录不同，译文未关联到论文。',
+          'The source differs from this catalog. Translation kept separate.',
         )
+        return
       }
+    } catch {
+      lookupProblem.value = t(
+        '暂时无法从目录核对原文。',
+        'Unable to check the source against this catalog.',
+      )
+      return
+    }
+    if (life.signal.aborted) return
+    try {
+      await storeTranslation(source, task.value, result)
+      attached.value = source
+    } catch {
+      error.value = t(
+        '译文已取回但本机保存失败，请先下载。',
+        'Translation retrieved but not saved. Download a copy.',
+      )
     }
   })
 }
 watch(
   task,
   (item) => {
-    clearTimeout(timer)
-    if (ask.value === 'cancel' && !ongoing(item)) ask.value = ''
-    if (ongoing(item)) timer = setTimeout(refresh, 1600)
-    else if (
-      item.artifact_state === 'available' &&
-      item.available_outputs.includes('text') &&
-      !text.value
-    )
+    if (ongoing(item)) {
+      if (activity.value !== item) follow(item)
+      return
+    }
+    if (tracking.value) follow()
+    if (ask.value === 'cancel') ask.value = ''
+    if (item.artifact_state === 'available' && item.available_outputs.includes('text') && !text.value)
       void getSummary()
   },
   { immediate: true },
 )
 function act() {
   void command(async () => {
-    clearTimeout(timer)
-    ticket++
     const action = ask.value
-    if (action === 'cancel') task.value = await cancelJob(id)
+    if (action === 'cancel') {
+      const item = await cancelJob(id)
+      if (tracking.value) follow(item)
+      if (!life.signal.aborted) task.value = item
+    }
     if (action === 'delete') {
       await remove('translations', id)
       if (!life.signal.aborted) emit('history')
@@ -120,10 +138,11 @@ function pdf(kind: 'bilingual' | 'monolingual') {
   })
 }
 function read() {
-  if (!canRead.value || !props.paper) return
-  showTranslation.value = props.paper.id
+  const paper = attached.value
+  if (!paper) return
+  showTranslation.value = paper.id
   sheet.value = ''
-  if (readerId.value !== props.paper.id) void search({ q: props.paper.id }, { anchor: props.paper.id })
+  if (readerId.value !== paper.id) void search({ q: paper.id }, { anchor: paper.id })
 }
 function downloadText() {
   if (text.value)
@@ -142,7 +161,16 @@ function downloadText() {
           {{ t('任务记录', 'Job history') }}
         </button>
         <button
-          class="icon grow"
+          class="text grow new-job"
+          :disabled="working"
+          :aria-label="t('新建翻译', 'New translation')"
+          @click="emit('create')"
+        >
+          <Plus />
+          <span>{{ t('新建', 'New') }}</span>
+        </button>
+        <button
+          class="icon"
           :disabled="working"
           :aria-label="t('刷新任务', 'Refresh job')"
           @click="refresh"
@@ -150,20 +178,26 @@ function downloadText() {
           <RefreshCw />
         </button>
       </div>
-      <h3 class="job-heading" tabindex="-1">
+      <h3 data-first class="job-heading" tabindex="-1">
         <bdi>
           <PaperText
-            :text="documentName(task, uploadInfo, paper)"
+            :text="documentName(task, uploadInfo, attached ?? paper)"
             :math="task.source.type !== 'upload'"
           />
         </bdi>
       </h3>
       <div class="row">
-        <span role="status">{{ statusOf(task) }}</span>
-        <span class="hint">· {{ rangeOf(task) }}</span>
-        <strong v-if="ongoing(task)" class="grow">{{ Math.floor(task.progress.percent) }}%</strong>
+        <span role="status">{{ paused ? t('进度未更新', 'Status unavailable') : statusOf(task) }}</span>
+        <span class="hint job-range">{{ rangeOf(task) }}</span>
+        <strong v-if="ongoing(task) && !paused" class="grow">
+          {{ Math.floor(task.progress.percent) }}%
+        </strong>
       </div>
-      <template v-if="ongoing(task)">
+      <p v-if="paused" class="error" role="alert">
+        {{ serviceIssue(paused) }}
+        <button class="link" @click="refresh">{{ t('重新获取进度', 'Check again') }}</button>
+      </p>
+      <template v-else-if="ongoing(task)">
         <progress
           :max="100"
           :value="task.progress.percent"
@@ -172,8 +206,8 @@ function downloadText() {
         <p class="hint">
           {{
             t(
-              '可以关闭此窗口。服务会继续处理，进度可在任务记录中查看。',
-              'You can close this window. The service keeps working. Check progress in job history.',
+              '可关闭窗口继续阅读，任务会继续运行。',
+              'You can close this dialog and keep reading while the job runs.',
             )
           }}
         </p>
@@ -186,33 +220,8 @@ function downloadText() {
     <p v-if="task.error" class="error" role="alert">
       {{ serviceMessage(task.error.code) || task.error.message }} ({{ task.error.code }})
     </p>
-    <div
-      v-if="task.status === 'succeeded' && task.artifact_state === 'available'"
-      class="quality-report"
-    >
-      <p v-if="task.quality?.level === 'retained_only'" class="error">
-        {{
-          t(
-            '文件仅包含原始内容，未生成译文。',
-            'The file contains only original content. No translation was produced.',
-          )
-        }}
-      </p>
-      <p v-else-if="task.quality?.level === 'review'" class="review-flag">
-        <TriangleAlert />
-        {{ t('机器译文有待核对的内容，请参照原文。', 'Check flagged passages against the original.') }}
-      </p>
-      <p v-else class="hint">
-        {{
-          t(
-            '机器译文未经人工核对，请参照原文。',
-            'Machine translation, not reviewed by a person. Check the original.',
-          )
-        }}
-      </p>
-    </div>
     <div v-if="task.artifact_state === 'available'" class="row job-files">
-      <button v-if="canRead" class="button primary" @click="read">
+      <button v-if="attached" class="button primary" @click="read">
         <BookOpen />
         {{ t('对照阅读', 'Read side by side') }}
       </button>
@@ -238,40 +247,69 @@ function downloadText() {
         </button>
       </template>
     </div>
-    <section v-if="task.quality?.reasons.length || task.quality?.page_mapping.length" class="job-review">
-      <div v-for="(item, i) in task.quality?.reasons" :key="i" class="quality-signal">
-        <p>{{ reasonText(item) }}</p>
-        <p v-for="(term, index) in item.terminology_terms" :key="index">
-          <bdi>{{ term.src }}</bdi>
-          →
-          <bdi>{{ term.tgt }}</bdi>
-          · {{ t('译文采用', 'Rendered') }} {{ term.rendered_rows }} / {{ term.source_rows }}
-        </p>
-      </div>
-      <details v-if="task.quality?.page_mapping.length" class="page-map">
-        <summary>
-          {{ t('页码对照', 'Page mapping') }} · {{ task.quality.page_mapping.length }}
-          {{ t('页', task.quality.page_mapping.length === 1 ? 'page' : 'pages') }}
-        </summary>
-        <table>
-          <thead>
-            <tr>
-              <th scope="col">{{ t('原文页', 'Source page') }}</th>
-              <th scope="col">{{ t('输出页', 'Output page') }}</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="v in task.quality.page_mapping" :key="v.output_page">
-              <td>{{ v.source_page }}</td>
-              <td>{{ v.output_page }}</td>
-            </tr>
-          </tbody>
-        </table>
-      </details>
-    </section>
+    <div
+      v-if="task.status === 'succeeded' && task.artifact_state === 'available'"
+      class="quality-report"
+    >
+      <p v-if="task.quality?.level === 'retained_only'" class="error">
+        {{
+          t(
+            '文件仅包含原始内容，未生成译文。',
+            'The file contains only original content. No translation was produced.',
+          )
+        }}
+      </p>
+      <p v-else-if="task.quality?.level === 'review'" class="review-flag">
+        <TriangleAlert />
+        {{ t('请对照原文核对以下内容', 'Check these items against the original') }}
+      </p>
+      <p v-else class="hint">
+        {{
+          t(
+            '机器译文未经人工核对，请参照原文。',
+            'Machine translation, not reviewed by a person. Check the original.',
+          )
+        }}
+      </p>
+      <section
+        v-if="task.quality?.reasons.length || task.quality?.page_mapping.length"
+        class="job-review"
+      >
+        <div v-for="(item, i) in task.quality?.reasons" :key="i" class="quality-signal">
+          <p>{{ reasonText(item) }}</p>
+          <p v-for="(term, index) in item.terminology_terms" :key="index">
+            <bdi>{{ term.src }}</bdi>
+            →
+            <bdi>{{ term.tgt }}</bdi>
+            · {{ t('译文采用', 'Rendered') }} {{ term.rendered_rows }} / {{ term.source_rows }}
+          </p>
+        </div>
+        <details v-if="task.quality?.page_mapping.length" class="page-map">
+          <summary>
+            {{ t('页码对照', 'Page mapping') }} · {{ task.quality.page_mapping.length }}
+            {{ t('页', task.quality.page_mapping.length === 1 ? 'page' : 'pages') }}
+          </summary>
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">{{ t('原文页', 'Source page') }}</th>
+                <th scope="col">{{ t('输出页', 'Output page') }}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="v in task.quality.page_mapping" :key="v.output_page">
+                <td>{{ v.source_page }}</td>
+                <td>{{ v.output_page }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </details>
+      </section>
+    </div>
     <div v-if="text" class="translated">
       <h3 lang="zh-CN"><PaperText :text="text.title" math /></h3>
       <p lang="zh-CN" v-if="text.abstract"><PaperText :text="text.abstract" math /></p>
+      <p v-if="lookupProblem" class="hint">{{ lookupProblem }}</p>
       <small v-if="attached">
         {{ durable ? t('已保存至本机', 'Saved locally') : t('仅当前页可用', 'Available in this tab') }}
       </small>

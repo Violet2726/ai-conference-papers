@@ -326,7 +326,7 @@ async function submit() {
 }
 </script>
 <template>
-  <div class="form-flow">
+  <div class="form-flow preparation">
     <div
       v-if="features.pdf && paper && features.summary"
       class="tabs control-pair"
@@ -481,51 +481,62 @@ async function submit() {
     </section>
     <form v-if="canSubmit" class="form-flow" @submit.prevent="submit">
       <fieldset :disabled="locked" class="form-flow">
-        <section class="setting-group" v-if="kind === 'pdf'">
-          <h3>{{ t('送译范围', 'Translation scope') }}</h3>
-          <div class="row output-options">
-            <label class="choice">
-              <input v-model="preview" name="scope" type="radio" :value="true" />
-              {{ t('指定页码', 'Page range') }}
-            </label>
-            <label class="choice">
-              <input v-model="preview" name="scope" type="radio" :value="false" />
-              {{ t('全部页面', 'All pages') }}
-            </label>
+        <section class="setting-group scope-output" v-if="kind === 'pdf'">
+          <div class="setting-group">
+            <h3>{{ t('送译范围', 'Translation scope') }}</h3>
+            <div class="row output-options">
+              <label class="choice">
+                <input v-model="preview" name="scope" type="radio" :value="true" />
+                {{ t('指定页码', 'Page range') }}
+              </label>
+              <label class="choice">
+                <input v-model="preview" name="scope" type="radio" :value="false" />
+                {{ t('全部页面', 'All pages') }}
+              </label>
+            </div>
+            <div v-if="preview" class="input-pair page-range">
+              <label class="stack">
+                {{ t('起始页', 'First page') }}
+                <input required type="number" min="1" :max="maxPages" v-model.number="first" />
+              </label>
+              <label class="stack">
+                {{ t('结束页', 'Last page') }}
+                <input required type="number" :min="first" :max="maxPages" v-model.number="last" />
+              </label>
+            </div>
+            <p v-if="pageError" class="error" role="alert">{{ pageError }}</p>
+            <small v-else-if="preview">
+              {{ t('最多预览 ', 'Preview up to ') + caps.preview_pages + t(' 页。', ' pages. ') }}
+              {{ t('仅保留所选页之间的文内跳转。', 'Internal links only work between selected pages.') }}
+            </small>
           </div>
-          <div v-if="preview" class="input-pair page-range">
-            <label class="stack">
-              {{ t('起始页', 'First page') }}
-              <input required type="number" min="1" :max="maxPages" v-model.number="first" />
-            </label>
-            <label class="stack">
-              {{ t('结束页', 'Last page') }}
-              <input required type="number" :min="first" :max="maxPages" v-model.number="last" />
-            </label>
+          <div class="setting-group">
+            <h3>{{ t('输出文件', 'Output files') }}</h3>
+            <div class="row output-options">
+              <label class="choice">
+                <input type="checkbox" v-model="bilingual" />
+                {{ t('双语 PDF', 'Bilingual PDF') }}
+              </label>
+              <label class="choice">
+                <input type="checkbox" v-model="mono" />
+                {{ t('译文 PDF', 'Translated PDF') }}
+              </label>
+            </div>
+            <p v-if="needsOutput" class="error" role="alert">
+              {{ t('至少选择一种输出文件。', 'Choose at least one output file.') }}
+            </p>
           </div>
-          <p v-if="pageError" class="error" role="alert">{{ pageError }}</p>
-          <small v-else-if="preview">
-            {{ t('最多预览 ', 'Preview up to ') + caps.preview_pages + t(' 页。', ' pages. ') }}
-            {{ t('仅保留所选页之间的文内跳转。', 'Internal links only work between selected pages.') }}
-          </small>
-          <h3>{{ t('输出文件', 'Output files') }}</h3>
-          <div class="row output-options">
-            <label class="choice">
-              <input type="checkbox" v-model="bilingual" />
-              {{ t('双语 PDF', 'Bilingual PDF') }}
-            </label>
-            <label class="choice">
-              <input type="checkbox" v-model="mono" />
-              {{ t('译文 PDF', 'Translated PDF') }}
-            </label>
-          </div>
-          <p v-if="needsOutput" class="error" role="alert">
-            {{ t('至少选择一种输出文件。', 'Choose at least one output file.') }}
-          </p>
         </section>
-        <section class="setting-group">
+        <section class="setting-group model-choice">
           <h3>{{ t('模型与费用', 'Model and cost') }}</h3>
-          <div class="input-pair">
+          <p
+            class="provider-name"
+            v-if="identity.providers.length === 1 && provider.models.length === 1"
+          >
+            {{ provider.label }} ·
+            <bdi>{{ model }}</bdi>
+          </p>
+          <div v-else class="input-pair">
             <label class="stack">
               {{ t('提供方', 'Provider') }}
               <select v-model="providerId">
@@ -620,7 +631,7 @@ async function submit() {
             />
           </label>
         </section>
-        <section class="setting-group">
+        <section class="setting-group job-confirm">
           <strong v-if="!pageError">
             {{
               kind === 'summary'
