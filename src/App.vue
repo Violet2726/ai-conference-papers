@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
+import { computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { Search, Library as VenueIcon, Bookmark, Scale } from '@lucide/vue'
 import {
   info,
@@ -40,6 +40,11 @@ watch(offlineState, (next, previous) => {
   else if (next === 'partial' && offlineFailure.value)
     notify(t('离线下载中断，可在设置中继续。', 'Offline download interrupted. Resume it in Settings.'))
 })
+// A full-page reader hides the search box and its cancel action.
+const waiting = computed(
+  () =>
+    busy.value && route.value.view !== 'home' && (!inSearch.value || (reading.value && !split.value)),
+)
 function keyboard(e: KeyboardEvent) {
   const tools = document.querySelector<HTMLElement>('#work-tools:popover-open')
   if (tools) {
@@ -173,10 +178,10 @@ onBeforeUnmount(() => window.removeEventListener('keydown', keyboard))
     />
     <Information v-else-if="sheet" :key="sheet" />
   </template>
-  <div class="toast" role="status" :class="{ waiting: busy && !inSearch }">
-    <template v-if="busy && !inSearch">
+  <div class="toast" role="status" :class="{ waiting }">
+    <template v-if="waiting">
       {{ t('正在检索…', 'Searching…') }}
-      <button v-if="route.view !== 'home'" @click="stopSearch">
+      <button @click="stopSearch">
         {{ t('取消检索', 'Cancel search') }}
       </button>
     </template>

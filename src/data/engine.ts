@@ -343,8 +343,12 @@ export class Engine {
     const priority = position >= 0 ? [order[position]!] : indices.slice(0, input.firstVisible ?? 0)
     const data = await this.listCards(indices, priority, signal)
     const hits = await this.hits(indices, data, result, signal)
+    const { expression } = result.pattern
+    const { years } = await this.columns(signal)
     return {
       query: result.q,
+      rankable: !!expression.author.length || expression.groups.some((g) => g.length > 0),
+      multipleYears: order.some((n) => years[n] !== years[order[0]!]),
       total: order.length,
       publicTotal: result.order.length,
       scope: result.scope,

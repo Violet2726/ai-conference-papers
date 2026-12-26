@@ -101,8 +101,7 @@
 .leader,
 .pager,
 .result-tools,
-.scope-info,
-.loading-line {
+.scope-info {
   display: flex;
   align-items: center;
 }
@@ -484,14 +483,10 @@
 .criteria button:hover {
   border-color: var(--key);
 }
-.loading-line {
-  gap: 12px;
-  padding: 10px 16px;
-  border-radius: 10px;
-  background: var(--tint);
-  color: var(--strong);
-  font-size: var(--label);
-  margin-bottom: 16px;
+.results-scroll[aria-busy='true'] .papers,
+.rail[inert] {
+  opacity: 0.74;
+  transition: opacity var(--duration) 0.16s;
 }
 .papers {
   display: grid;

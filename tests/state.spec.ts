@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test'
-import type { Page } from '@playwright/test'
+import type { BrowserContext, Page } from '@playwright/test'
 import { readFileSync } from 'node:fs'
 const pin = JSON.parse(readFileSync('dist/catalog.json', 'utf8'))
 import { full, expectedPage } from './production.ts'
@@ -15,6 +15,26 @@ const article = async (page: Page) => {
   await page.goto('/#/search?s=' + pin.snapshot + '&q=' + firstId + '&paper=' + firstId)
   await expect(page.locator('#reader-title')).toBeVisible()
 }
+async function hold(context: BrowserContext, pattern: string) {
+  let unblock!: () => void, notify!: () => void
+  const wait = new Promise<void>((resolve) => {
+    unblock = resolve
+  })
+  const started = new Promise<void>((resolve) => {
+    notify = resolve
+  })
+  await context.route(
+    pattern,
+    async (r) => {
+      notify()
+      await wait
+      await r.continue().catch(() => {})
+    },
+    { times: 1 },
+  )
+  return { started, unblock }
+}
+
 test.describe('recovery and local state', () => {
   test.beforeEach(async ({ page }) => {
     page.on('pageerror', (e) => {
@@ -25,26 +45,7 @@ test.describe('recovery and local state', () => {
     page,
     context,
   }) => {
-    async function hold(pattern: string) {
-      let unblock!: () => void, notify!: () => void
-      const wait = new Promise<void>((resolve) => {
-        unblock = resolve
-      })
-      const started = new Promise<void>((resolve) => {
-        notify = resolve
-      })
-      await context.route(
-        pattern,
-        async (r) => {
-          notify()
-          await wait
-          await r.continue()
-        },
-        { times: 1 },
-      )
-      return { started, unblock }
-    }
-    const initial = await hold('**/search/lexicon.json.gz')
+    const initial = await hold(context, '**/search/lexicon.json.gz')
     await page.goto('/#/search?q=' + firstId + '&paper=' + firstId)
     await initial.started
     const box = page.locator('#query')
@@ -57,7 +58,7 @@ test.describe('recovery and local state', () => {
     await expect(page.locator('#reader-title')).toBeVisible()
     await expect(box).toHaveValue('C#')
     await expect(box).toBeFocused()
-    const pending = await hold('**/search/terms/*.json.gz')
+    const pending = await hold(context, '**/search/terms/*.json.gz')
     await box.press('Enter')
     await pending.started
     try {
@@ -73,30 +74,65 @@ test.describe('recovery and local state', () => {
     expect(new URLSearchParams(page.url().split('?')[1]).get('q')).toBe('C#')
   })
 
+  for (const action of ['submit', 'cancel', 'escape']) {
+    test(action + ' while the browser is restoring another search scope', async ({ page, context }) => {
+      const start = '/#/search?s=' + pin.snapshot + (sample ? '' : '&venue=acl') + '&sort=oldest'
+      const venue = sample ? 'iclr' : 'aaai'
+      await page.goto(start)
+      const first = rows(page).first()
+      await expect(first).toBeVisible()
+      const committed = page.url(),
+        id = await first.getAttribute('data-open')
+      const top = (await first.boundingBox())!.y
+      const pending = await hold(context, '**/search/terms/*.json.gz')
+      await page.evaluate(
+        (hash) => {
+          location.hash = hash
+        },
+        '#/search?s=' + pin.snapshot + '&q=RAG&venue=' + venue,
+      )
+      await pending.started
+      try {
+        await expect(page.locator('#query')).toHaveValue('RAG')
+        await expect(page.locator('.rail')).toHaveJSProperty('inert', true)
+        expect((await first.boundingBox())!.y).toBeCloseTo(top, 0)
+        if (action === 'submit') await lookup(page, 'retrieval')
+        else if (action === 'cancel') await control(page, '取消').click()
+        else {
+          await page.locator('#query').fill('new draft')
+          await page.locator('#query').press('Escape')
+        }
+      } finally {
+        pending.unblock()
+      }
+      await expect(page.locator('.results-scroll')).toHaveAttribute('aria-busy', 'false')
+      await expect(page.locator('.rail')).toHaveJSProperty('inert', false)
+      if (action !== 'submit') {
+        await expect(page).toHaveURL(committed)
+        await expect(first).toHaveAttribute('data-open', id!)
+        await expect(page.locator('#query')).toHaveValue(action === 'escape' ? 'new draft' : '')
+        await expect(page.locator('#query')).toBeFocused()
+        await expect(page.getByLabel('结果排序')).toHaveValue('oldest')
+      } else {
+        await expect(page).toHaveURL(/q=retrieval/)
+        const params = new URLSearchParams(page.url().split('?')[1])
+        expect(params.get('venue')).toBe(venue)
+        expect(params.has('sort')).toBe(false)
+        await expect(first).toHaveAttribute('data-open', new RegExp('^' + venue + '-'))
+        await expect(page.getByLabel('结果排序')).toHaveValue('relevance')
+      }
+    })
+  }
+
   test('a first request that stalls is superseded by a later query', async ({ page, context }) => {
-    let release!: () => void, started!: () => void
-    const held = new Promise<void>((r) => {
-      release = r
-    })
-    const seen = new Promise<void>((r) => {
-      started = r
-    })
-    await context.route(
-      '**/search/terms/*.json.gz',
-      async (route) => {
-        started()
-        await held
-        await route.continue().catch(() => {})
-      },
-      { times: 1 },
-    )
+    const pending = await hold(context, '**/search/terms/*.json.gz')
     await page.goto('/')
     await lookup(page, 'RAG')
-    await seen
+    await pending.started
     await lookup(page, 'C#')
     await expect(page.locator('.search-page #query')).toHaveValue('C#')
     await expect(rows(page).first()).toBeVisible()
-    release()
+    pending.unblock()
     await expect(page).toHaveURL(/q=C%23/)
     await expect(page.locator('[role=alert]')).toHaveCount(0)
     if (full) {

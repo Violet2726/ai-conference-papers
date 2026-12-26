@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue'
 import {
   Search,
+  LoaderCircle,
   Compass,
   X,
   ArrowRight,
@@ -14,7 +15,7 @@ import { t, small } from './preferences.ts'
 import { searchText } from './search.ts'
 import { queryDraft as draft, resetInput } from '../workspace.ts'
 
-defineProps<{ hero?: boolean; busy?: boolean }>()
+const props = defineProps<{ hero?: boolean; busy?: boolean }>()
 const emit = defineEmits<{ submit: [value: string, pasted: boolean]; cancel: [] }>()
 const input = ref<HTMLInputElement>()
 const composing = ref(false)
@@ -68,6 +69,15 @@ function enter(event: KeyboardEvent) {
   event.preventDefault()
   submit()
 }
+function cancel() {
+  emit('cancel')
+  input.value?.focus()
+}
+function escape(event: KeyboardEvent) {
+  if (event.isComposing || composing.value) return
+  event.preventDefault()
+  if (props.busy) cancel()
+}
 function chooseField() {
   draft.value.wholePaste = ''
   draft.value.picked = true
@@ -111,7 +121,8 @@ function paste(e: ClipboardEvent) {
 <template>
   <form class="searchbox" :class="{ hero }" role="search" @submit.prevent="submit">
     <label class="search-field" :class="{ restricted: draft.field }">
-      <Search v-if="!draft.field" />
+      <LoaderCircle v-if="busy" class="search-activity" aria-hidden="true" />
+      <Search v-else-if="!draft.field" />
       <component v-else :is="fieldIcons[draft.field]" class="field-icon" />
       <span v-if="draft.field || (hero && !small)">{{ labels[draft.field] }}</span>
       <ChevronDown aria-hidden="true" />
@@ -141,7 +152,7 @@ function paste(e: ClipboardEvent) {
       @beforeinput="replaceSelection"
       @paste="paste"
       @keydown.enter="enter"
-      @keydown.esc="!$event.isComposing && $event.preventDefault()"
+      @keydown.esc="escape"
     />
     <button
       v-if="draft.text"
@@ -153,7 +164,8 @@ function paste(e: ClipboardEvent) {
       <X />
     </button>
     <kbd v-else>{{ shortcut }}</kbd>
-    <button v-if="busy" type="button" class="button" @click="emit('cancel')">
+    <span class="sr" role="status">{{ busy ? t('正在检索', 'Searching') : '' }}</span>
+    <button v-if="busy" type="button" class="button cancel-search" @click="cancel">
       {{ t('取消', 'Cancel') }}
     </button>
     <button v-else type="submit" class="button primary" :aria-label="t('检索', 'Search')">

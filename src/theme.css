@@ -672,10 +672,10 @@ mark.expanded {
   align-items: center;
   gap: 1rem;
   padding-block: 0.62rem;
-  white-space: nowrap;
   animation: show-search 0.18s step-end;
 }
 .toast.waiting button {
+  flex: none;
   min-height: 2rem;
   pointer-events: auto;
   font-size: inherit;
@@ -767,6 +767,20 @@ mark.expanded {
 .searchbox .button svg {
   width: 1.15rem;
   height: 1.15rem;
+}
+.searchbox .cancel-search {
+  color: var(--strong);
+  background: var(--tint);
+  border-color: transparent;
+}
+.search-activity {
+  color: var(--key);
+  animation: search-activity 1s linear infinite;
+}
+@keyframes search-activity {
+  to {
+    transform: rotate(1turn);
+  }
 }
 .searchbox.hero {
   height: 3.8125rem;

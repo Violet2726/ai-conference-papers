@@ -959,6 +959,12 @@ test('all papers opens a clean, shareable catalog from either discovery page', a
   expect(new URL(page.url()).hash).toBe(hash)
   const first = await title(page).first().getAttribute('data-open')
   const total = await page.locator('#view-title').textContent()
+  const sort = page.getByLabel('结果排序')
+  await expect(sort).toHaveValue('year')
+  await expect(sort.locator('option')).toHaveText(
+    example ? ['目录顺序', '题名 A–Z'] : ['最新优先', '最早优先', '题名 A–Z'],
+  )
+  await expect(page.locator('.scope-info')).not.toContainText(total!.replace('论文', ''))
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto('/#/venues')
   const metric = page.getByLabel('统计内容')
@@ -970,6 +976,28 @@ test('all papers opens a clean, shareable catalog from either discovery page', a
   await expect(page.locator('#view-title')).toHaveText(total!)
   await page.goBack()
   await expect(metric).toHaveValue('abstract')
+})
+
+test('ranking choices follow the actual matches and preserve explicit sort choices', async ({
+  page,
+}) => {
+  test.skip(!full, 'Requires a multi-year catalog')
+  const url = '/#/search?s=' + pin.snapshot
+  const sort = page.getByLabel('结果排序')
+  await page.goto(url + '&q=-diffusion&venue=aaai')
+  await expect(sort).toHaveValue('year')
+  await expect(sort.locator('option')).toHaveText(['最新优先', '最早优先', '题名 A–Z'])
+  await page.goto(url + '&year=2024&q=diffusion')
+  await expect(sort.locator('option')).toHaveText(['相关度', '目录顺序', '题名 A–Z'])
+  await expect(sort).toHaveValue('relevance')
+  await page.goto(url + '&author=Yann%20LeCun')
+  await expect(sort.locator('option')).toHaveText(['相关度', '最新优先', '最早优先', '题名 A–Z'])
+  await sort.selectOption('oldest')
+  await expect(page).toHaveURL(/sort=oldest/)
+  await page.locator('#query').fill('learning')
+  await page.locator('#query').press('Enter')
+  await expect(page).toHaveURL(/q=learning/)
+  await expect(sort).toHaveValue('oldest')
 })
 
 test('combine specific editions without adding the other years and pass the scope to a review', async ({

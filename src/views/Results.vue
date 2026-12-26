@@ -25,6 +25,7 @@ import {
   catalogPeriod,
   route,
   result,
+  restoringSearch,
   busy,
   split,
   apply,
@@ -54,6 +55,29 @@ const pageNumber = computed(() =>
 )
 const pages = computed(() => (result.value ? Math.ceil(result.value.total / result.value.limit) : 1))
 const q = computed(() => route.value.q)
+const sortOptions = computed(() => {
+  const page = result.value
+  const direction = q.value.sort === 'oldest' ? 'oldest' : 'year'
+  return sorts.flatMap((key) => {
+    if (key === 'relevance' && !page?.rankable) return []
+    const sameYear = !page?.multipleYears && (key === 'year' || key === 'oldest')
+    if (sameYear && key !== direction) return []
+    return [{ key, label: sameYear ? t('目录顺序', 'Catalog order') : sortLabels.value[key] }]
+  })
+})
+const scopeSummary = computed(() => {
+  if (!result.value) return ''
+  const { scope, total } = result.value
+  const { editions, venues, years } = q.value
+  const scoped = editions.length || venues.length || years.length
+  const notes = []
+  if (!scoped) notes.push(t('全库 ', 'Catalog ') + catalogPeriod.value)
+  if (total !== scope.records)
+    notes.push((scoped ? t('范围内 ', 'In scope ') : '') + papers(scope.records))
+  if (scope.abstracts !== scope.records)
+    notes.push(count(scope.abstracts) + t(' 篇含摘要', ' with abstracts'))
+  return notes.join(' · ') || t('目录与来源', 'Catalog and sources')
+})
 const active = computed(() => {
   const tags: { label: string; clear: () => void }[] = []
   for (const key of ['editions', ...facets] as const) {
@@ -204,7 +228,12 @@ function save() {
 </script>
 <template>
   <div class="search-work" :class="{ withrail: showRail }">
-    <aside class="rail scroll" v-if="showRail" :aria-label="t('筛选结果', 'Refine results')">
+    <aside
+      class="rail scroll"
+      v-if="showRail"
+      :inert="restoringSearch"
+      :aria-label="t('筛选结果', 'Refine results')"
+    >
       <Filters @collapse="folded = true" />
     </aside>
     <div class="results-pane">
@@ -263,9 +292,7 @@ function save() {
         <HeaderActions v-if="small" />
       </div>
       <div class="results-scroll scroll" :aria-busy="busy">
-        <span class="sr" role="status">
-          {{ busy ? t('正在检索', 'Searching') : result ? papers(result.total) : '' }}
-        </span>
+        <span class="sr" role="status">{{ !busy && result ? papers(result.total) : '' }}</span>
         <section class="result-area">
           <header class="results-head">
             <div class="leader">
@@ -275,7 +302,7 @@ function save() {
                 </template>
                 <template v-else>{{ t('论文检索', 'Search papers') }}</template>
               </h1>
-              <div class="result-summary">
+              <div class="result-summary" :inert="restoringSearch">
                 <div v-if="active.length && !inputError" class="criteria">
                   <button
                     v-for="(tag, k) in active"
@@ -292,17 +319,7 @@ function save() {
                 </div>
 
                 <button class="scope-info" v-if="result && !inputError" @click="sheet = 'sources'">
-                  <span>
-                    {{
-                      q.editions.length || q.venues.length || q.years.length
-                        ? t('范围内', 'In scope')
-                        : t('全库', 'Catalog') + ' ' + catalogPeriod + ' ·'
-                    }}
-                    {{ papers(result.scope.records) }}
-                    <template v-if="result.scope.abstracts !== result.scope.records">
-                      · {{ count(result.scope.abstracts) }} {{ t('篇含摘要', 'with abstracts') }}
-                    </template>
-                  </span>
+                  <span>{{ scopeSummary }}</span>
                   <Info />
                 </button>
               </div>
@@ -319,11 +336,13 @@ function save() {
                 </button>
                 <label v-if="result.total > 1" class="select-wrap">
                   <select
-                    :value="q.sort"
+                    :value="!result.rankable && q.sort === 'relevance' ? 'year' : q.sort"
                     @change="changeSort"
                     :aria-label="t('结果排序', 'Sort results')"
                   >
-                    <option v-for="s in sorts" :key="s" :value="s">{{ sortLabels[s] }}</option>
+                    <option v-for="entry in sortOptions" :key="entry.key" :value="entry.key">
+                      {{ entry.label }}
+                    </option>
                   </select>
                   <ChevronDown />
                 </label>
@@ -389,10 +408,6 @@ function save() {
           </header>
           <div v-if="busy && !result" class="blank" aria-hidden="true">
             <p>{{ t('正在检索…', 'Searching…') }}</p>
-          </div>
-          <div v-if="busy && result" class="loading-line" role="status">
-            {{ t('正在检索，仍显示上次结果', 'Searching. Previous results shown.') }}
-            <button @click="stopSearch">{{ t('取消', 'Cancel') }}</button>
           </div>
           <div v-if="inputError" class="blank" role="alert">
             <SearchX />

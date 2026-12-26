@@ -131,6 +131,10 @@ let version = 0,
   restoring = false
 const searchHistory = new Map<string, string[]>()
 export const excluding = shallowRef<string[]>([])
+// The URL changes before its results arrive. Keep the visible route committed
+// for cancellation, but never submit new input against its obsolete scope.
+const destination = shallowRef<{ q: Query; paper: string | null; limit: number; unread: boolean }>()
+export const restoringSearch = computed(() => !!destination.value)
 let priorAnchor: string | null = null
 let repeatSearch: (() => void) | undefined
 type HistoryMode = 'push' | 'replace' | 'pop'
@@ -166,6 +170,7 @@ function locationFor(r: Route) {
   return '#/venues'
 }
 function setRoute(r: Route, mode: HistoryMode, depth = 0) {
+  destination.value = undefined
   if (mode !== 'pop') {
     trackScroll()
     const state = {
@@ -203,6 +208,7 @@ function clearReader() {
   focused.value = false
 }
 function clearSearch() {
+  destination.value = undefined
   version++
   catalog.cancel('query')
   busy.value = false
@@ -364,7 +370,16 @@ export function closeReader() {
   setRoute({ ...route.value, paper: null }, 'replace')
   void nextTick(() => anchorFocus(id))
 }
+function restoreCommittedLocation() {
+  if (!destination.value) return
+  const before = route.value
+  const { text, field } = searchInput(destination.value.q.q, destination.value.q.explore)
+  if (queryDraft.value.text === text && queryDraft.value.field === field)
+    resetInput(before.q.q, before.q.explore)
+  setRoute(before, 'replace')
+}
 export function stopSearch() {
+  restoreCommittedLocation()
   version++
   catalog.cancel('query')
   busy.value = false
@@ -394,16 +409,19 @@ export async function search(input: Partial<Query>, options: SearchOptions = {})
   // reader entry. Restore the list on the last paper, even across pages.
   const restore = mode === 'pop' ? priorAnchor : null
   priorAnchor = null
+  const pending = destination.value
   const anchor = restore
     ? null
-    : (options.anchor ?? (options.keep && inSearch.value ? route.value.paper : null))
+    : (options.anchor ?? (options.keep && inSearch.value ? (pending ?? route.value).paper : null))
   const pageNo = options.page ?? 1
-  const limit = options.limit ?? pageSize
+  const limit = options.limit ?? pending?.limit ?? pageSize
   const firstOnPage =
     options.limit && mode === 'push' && result.value?.offset ? result.value.hits[0]?.card.id : null
   const before = document.activeElement
   const { field, text } = queryDraft.value
-  const unread = options.unread ?? (options.keepUnread || options.keep ? onlyUnread.value : false)
+  const unread =
+    options.unread ??
+    (options.keepUnread || options.keep ? (pending?.unread ?? onlyUnread.value) : false)
   const cached =
     mode === 'pop'
       ? anchor
@@ -525,13 +543,13 @@ export async function search(input: Partial<Query>, options: SearchOptions = {})
         page: pageNo,
         paper: null,
       }
-      if (mode === 'pop') route.value = failed
+      if (mode === 'pop') setRoute(failed, mode)
       else
         route.value = {
           ...failed,
           q: { ...emptyQuery(), q: input.q || '', explore: input.explore === true },
         }
-    }
+    } else restoreCommittedLocation()
   } finally {
     if (ticket === version) busy.value = false
   }
@@ -544,7 +562,7 @@ export function submit(q: string, pasted = false) {
   const { field } = queryDraft.value
   void search(
     {
-      ...(inSearch.value ? route.value.q : emptyQuery()),
+      ...(inSearch.value ? (destination.value ?? route.value).q : emptyQuery()),
       q,
       explore: field === 'explore' && !!q,
       ...(field === 'author' ? { q: '', author: q } : {}),
@@ -630,8 +648,11 @@ async function locationChanged(mode: HistoryMode) {
   try {
     if (path === '/search') {
       const { q, pin, paper, page } = parseSearch(new URLSearchParams(raw))
-      if (!result.value || (pin && pin !== info.value.snapshot)) resetInput(q.q, q.explore)
-      if (pin && pin !== info.value.snapshot) {
+      const prior = (destination.value ?? route.value).q
+      const mismatch = pin && pin !== info.value.snapshot
+      if (!result.value || mismatch || q.q !== prior.q || q.explore !== prior.explore)
+        resetInput(q.q, q.explore)
+      if (mismatch) {
         priorAnchor = null
         clearSearch()
         clearReader()
@@ -641,11 +662,14 @@ async function locationChanged(mode: HistoryMode) {
       }
       // Mount the final search field before waiting for the index. Swapping
       // a temporary home field for it would discard input made during reload.
-      if (!result.value) route.value = { view: 'search', q, page, paper }
-      onlyUnread.value = Boolean(mine() && history.state.unread)
+      const unread = Boolean(mine() && history.state.unread)
       const saved = history.state?.size
       const limit = pageSizes.includes(saved) ? saved : 20
-      await search(q, { page, limit, anchor: paper, mode, keepUnread: true })
+      if (!result.value) {
+        route.value = { view: 'search', q, page, paper }
+        onlyUnread.value = unread
+      } else destination.value = { q, paper, limit, unread }
+      await search(q, { page, limit, anchor: paper, mode, unread })
     } else if (path === '/compare') {
       const local = mine() && history.state.local
       if (local && comparing.value.includes(local)) go('compare', mode, local)

@@ -142,6 +142,8 @@ export type Hit = { card: Card; hasAbstract: boolean } & CardMarks
 export type Detail = { paper: Paper; matches: Evidence[]; abstractHits: Match[] }
 export type Page = {
   query: Query
+  rankable: boolean
+  multipleYears: boolean
   total: number
   publicTotal: number
   scope: Scope
