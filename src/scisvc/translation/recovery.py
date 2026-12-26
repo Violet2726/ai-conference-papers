@@ -41,7 +41,9 @@ def restore_model_text(
                     "content": (
                         "Repair protected markers only. Return a JSON object with one string "
                         "field named output. Include each expected marker exactly once. "
-                        "Keep every non-marker character from candidate unchanged. "
+                        "Insert missing markers at their source referents. Keep each expected "
+                        "marker already present once in candidate at its current position. "
+                        "Never sort markers by number. Keep all non-marker text unchanged. "
                         "Do not translate or explain." + marker_guidance([markers])
                     ),
                 },
@@ -76,8 +78,23 @@ def restore_model_text(
                 surface = surface.replace(original, "")
             return re.sub(r"[^\w]", "", surface)
 
-        original_surface = marker_free_surface(candidate)
-        repaired_surface = marker_free_surface(parsed["output"])
+        # The source order is not the target order. Filling one missing
+        # marker must not move a correctly placed expression to another noun.
+        counts = Counter(MARKER_PATTERN.findall(candidate))
+        stable = {token for token in markers if counts[token] == 1}
+
+        def anchored_surface(value: str) -> str:
+            pieces = []
+            pos = 0
+            for mark in MARKER_PATTERN.finditer(value):
+                if mark[0] in stable:
+                    pieces.extend((marker_free_surface(value[pos : mark.start()]), mark[0]))
+                    pos = mark.end()
+            pieces.append(marker_free_surface(value[pos:]))
+            return "".join(pieces)
+
+        original_surface = anchored_surface(candidate)
+        repaired_surface = anchored_surface(parsed["output"])
         if repaired_surface != original_surface:
             mismatch_index = next(
                 (
@@ -92,7 +109,7 @@ def restore_model_text(
             context_start = max(0, mismatch_index - 32)
             raise ServiceError(
                 "MODEL_OUTPUT_INVALID",
-                "The marker repair changed translated text.",
+                "The marker repair changed translated text or moved an existing marker.",
                 422,
                 details={
                     "candidate_surface_characters": len(original_surface),

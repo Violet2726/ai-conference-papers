@@ -327,3 +327,32 @@ def test_empty_paragraph_repair_retries_once_before_failing_closed(monkeypatch):
 
     assert repair_calls == 2
     assert translated == "证据仍不确定，且无法确立因果关系。"
+
+
+@pytest.mark.parametrize("move", [False, True])
+def test_missing_marker_repair_preserves_existing_concept_positions(monkeypatch, move):
+    markers = {"[[V1]]": "{v1}", "[[label_V2]]": "{v2}", "[[sample_V3]]": "{v3}"}
+    source = "Model [[V1]] predicts a label [[label_V2]] for each sample [[sample_V3]]."
+    candidate = "模型为每个样本[[sample_V3]]预测标签[[label_V2]]。"
+    proposed = (
+        "模型[[V1]]为每个样本预测标签[[label_V2]][[sample_V3]]。"
+        if move
+        else "模型[[V1]]为每个样本[[sample_V3]]预测标签[[label_V2]]。"
+    )
+
+    def complete(messages, *, json_mode):
+        assert json_mode
+        return json.dumps({"output": proposed}, ensure_ascii=False)
+
+    session = _translator_with_completion(monkeypatch, complete)
+    try:
+        if move:
+            with pytest.raises(ServiceError, match="moved an existing marker"):
+                restore_model_text(session, candidate, source, markers)
+        else:
+            assert (
+                restore_model_text(session, candidate, source, markers)[0]
+                == "模型{v1}为每个样本{v3}预测标签{v2}。"
+            )
+    finally:
+        session.gateway.close()

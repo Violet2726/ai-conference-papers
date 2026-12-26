@@ -33,7 +33,7 @@ from scisvc.vocabulary import FUNCTION_WORDS, REFERENCE_LABEL_WORDS, RESIDUAL_EN
 # validation rejects a translation the user already paid for. Every
 # request that carries markers must state this contract.
 MARKER_CONTRACT = (
-    "Tokens of the form [[V1]] are protected-content markers: each one "
+    "Tokens such as [[V1]] are protected-content markers: each one "
     "stands for a value (a number, citation, formula, identifier, or a "
     "quoted literal string such as a prompt template) that "
     "is restored automatically after translation. Copy every marker into "
@@ -301,10 +301,11 @@ def _notation_glue_merges(text: str, left: tuple[int, int], right: tuple[int, in
     gap = text[left[1] : right[0]]
     if not _is_notation_glue(gap):
         return False
-    # Closing punctuation next to a bare style transition belongs to the
-    # sentence. Hiding it leaves an unmatched opening bracket in the prompt.
+    # A punctuation run that only closes a style is a prose boundary.
+    # Including it in the preceding expression would pin that expression
+    # to the end of the clause, even when its referent moves in translation.
     if (
-        gap.strip() in _BRACKET_PAIRS.values()
+        gap.strip() in (")", "]", "}", ",", ";", ":")
         and not RICH_TAG_PATTERN.sub("", text[right[0] : right[1]]).strip()
     ):
         return False

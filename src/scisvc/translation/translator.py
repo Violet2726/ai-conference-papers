@@ -55,7 +55,7 @@ from scisvc.translation.prompts import (
 from scisvc.translation.recovery import restore_model_text
 from scisvc.translation.references import is_reference_row, retained_by_selection
 from scisvc.translation.reuse import DocumentTranslations
-from scisvc.translation.roles import marker_guidance
+from scisvc.translation.roles import label_expressions, marker_guidance
 from scisvc.translation.source import _restore_source_surface, _retained_source_text
 from scisvc.translation.terminology import DocumentGlossary
 
@@ -353,7 +353,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
         # notation units fragmented across them into one marker, so a
         # decimal split across font runs -- or an interval split
         # across placeholders -- stays one immutable value.
-        return protect(value, start=start, translate_counts=True)
+        return label_expressions(*protect(value, start=start, translate_counts=True))
 
     def do_llm_translate(self, text, rate_limit_params=None):
         if text is None:

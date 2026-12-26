@@ -135,7 +135,7 @@ def comparison_surface(text: str) -> str:
     word boundaries, tags around whole words, placeholders between
     words -- is preserved for the checks that read it.
     """
-    if text.isascii() and "<" not in text and "{" not in text and "[[V" not in text:
+    if text.isascii() and "<" not in text and "{" not in text and "[[" not in text:
         return text
     rejoined = text
     while True:

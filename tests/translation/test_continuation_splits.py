@@ -5,6 +5,7 @@ from collections import Counter
 import pytest
 
 from scisvc.errors import ServiceError
+from scisvc.text_shape import MARKER_PATTERN
 from scisvc.translation.continuations import (
     _atomic_value_spans,
     _is_continuation_slice,
@@ -159,7 +160,7 @@ def test_continuation_pair_with_placeholders_keeps_ownership(monkeypatch):
 
     def completion(messages, *, json_mode=False):
         requests.append(messages)
-        markers = re.findall(r"\[\[V[1-9][0-9]*\]\]", messages[-1]["content"])
+        markers = MARKER_PATTERN.findall(messages[-1]["content"])
         assert len(markers) == 4
         return (
             f"且该方法生成的任意{markers[0]}之间的距离有界，{markers[1]}，"
@@ -212,7 +213,7 @@ def test_footnote_slices_merge_across_decimal_seam(monkeypatch):
     def completion(messages, *, json_mode=False):
         requests.append(messages)
         user = messages[-1]["content"]
-        markers = re.findall(r"\[\[V[1-9][0-9]*\]\]", user)
+        markers = MARKER_PATTERN.findall(user)
         # The rejoined decimal is one protected value: footnote
         # marker, 2.8, 3.7, 6.0, 9.5, TFLOPS, and four device
         # names. A spaced seam ("3. 7") would protect 3 and 7 as
@@ -265,7 +266,7 @@ def test_continuation_split_strips_foreign_style_tags(monkeypatch):
 
     def completion(messages, *, json_mode=False):
         requests.append(messages)
-        markers = re.findall(r"\[\[V[1-9][0-9]*\]\]", messages[-1]["content"])
+        markers = MARKER_PATTERN.findall(messages[-1]["content"])
         assert len(markers) == 3
         return (
             "该方法在基准上进行了评估，报告的结果覆盖了语料的每一个划分，"

@@ -174,3 +174,22 @@ def test_formula_placeholder_keeps_definition_prose_translatable(monkeypatch):
 
     assert len(observed["markers"]) == 1
     assert result == [{"id": 0, "output": "预测准确率为{v1}。"}]
+
+
+def test_sentence_punctuation_leaves_the_last_inline_expression_movable():
+    from scisvc.translation.roles import marker_guidance
+
+    for delimiter in (":", ",", ";"):
+        source = (
+            "<style id='2'>Return the label </style>{v3}<style id='4'>"
+            "for each vector </style>{v7}<style id='8'>" + delimiter + "</style>"
+        )
+        masked, markers = protect(source)
+        assert masked.endswith("[[V3]]" + delimiter + "[[V4]]")
+        assert "[[V2]] [[V3]]" in marker_guidance([markers])
+        chinese = "[[V1]]为每个向量[[V3]]返回标签[[V2]]：[[V4]]"
+        assert restore(chinese, markers) == (
+            "<style id='2'>为每个向量</style>{v7}<style id='8'>"
+            "返回标签</style>{v3}<style id='4'>：</style>"
+        )
+        assert restore(masked, markers) == source

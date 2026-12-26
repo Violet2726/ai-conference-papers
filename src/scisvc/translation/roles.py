@@ -8,6 +8,7 @@ from collections.abc import Iterable
 
 from scisvc.protection import MEASUREMENT
 from scisvc.text_shape import ENGINE_PLACEHOLDER_PATTERN, MARKER_PATTERN, RICH_TAG_PATTERN
+from scisvc.vocabulary import FUNCTION_WORDS
 
 _YEAR = re.compile(r"(?:19|20)\d{2}[a-z]?")
 _PERCENT = re.compile(r"[+−-]?\d+(?:\.\d+)?[%‰]")
@@ -30,14 +31,52 @@ def _format_boundary(value: str) -> bool:
     return depth != 0
 
 
+_BEFORE_EXPRESSION = re.compile(
+    rf"\b([A-Za-z][A-Za-z-]{{1,24}})\s*\(?\s*({MARKER_PATTERN.pattern})"
+)
+_EXPRESSION = re.compile(
+    rf"{ENGINE_PLACEHOLDER_PATTERN.pattern}(?:\s*,\s*{ENGINE_PLACEHOLDER_PATTERN.pattern})*"
+)
+
+
+def _movable(value: str) -> bool:
+    if _INLINE.fullmatch(value):
+        return True
+    return bool(
+        _EXPRESSION.fullmatch(RICH_TAG_PATTERN.sub("", value)) and not _format_boundary(value)
+    )
+
+
+def label_expressions(text: str, markers: dict[str, str]) -> tuple[str, dict[str, str]]:
+    """Bind independent inline expressions to their local source words.
+
+    Only competing expressions need disambiguating. The word travels in
+    the protected marker in the user text and is never an instruction.
+    """
+    labels = {}
+    for word, token in _BEFORE_EXPRESSION.findall(text):
+        if word.casefold() not in FUNCTION_WORDS and _movable(markers[token].strip()):
+            labels[token] = f"[[{word}_{token[2:]}"
+    if len(labels) < 2:
+        return text, markers
+    return (
+        MARKER_PATTERN.sub(lambda m: labels.get(m[0], m[0]), text),
+        {labels.get(k, k): value for k, value in markers.items()},
+    )
+
+
 def marker_guidance(groups: Iterable[dict[str, str]]) -> str:
     """Only generated marker names and a closed set of categories enter the role prompt."""
     kinds: dict[str, list[str]] = defaultdict(list)
     boundaries: list[str] = []
+    named = False
     for markers in groups:
         ordered: list[str] = []
         for token, value in markers.items():
             if not MARKER_PATTERN.fullmatch(token):
+                continue
+            if "_" in token:
+                named = True
                 continue
             value = value.strip()
             if _YEAR.fullmatch(value):
@@ -46,7 +85,7 @@ def marker_guidance(groups: Iterable[dict[str, str]]) -> str:
                 kinds["percentage or rate, including its unit"].append(token)
             elif _RATIO.fullmatch(value):
                 kinds["fraction or split ratio"].append(token)
-            elif ENGINE_PLACEHOLDER_PATTERN.fullmatch(value) or _INLINE.fullmatch(value):
+            elif _movable(value):
                 # A complete expression between two styles is movable.
                 # Ordering it like a tag can exchange the variables when
                 # Chinese reverses the order of two noun phrases.
@@ -74,5 +113,11 @@ def marker_guidance(groups: Iterable[dict[str, str]]) -> str:
             "Keep them in this exact order within each row. Rephrase the Chinese around them "
             "to keep each variable with its referent. If the last boundary ends the source, "
             "end the translation at that boundary. Sequences: " + " / ".join(boundaries) + "."
+        )
+    if named:
+        hints.append(
+            "A marker may include a source word to identify the expression it stands for. "
+            "Keep the whole marker verbatim with its corresponding concept, including when "
+            "Chinese reverses their order. Translate the neighbouring prose normally."
         )
     return "".join("\n" + hint for hint in hints)

@@ -1,6 +1,10 @@
 """Role guidance communicates structure, never document-controlled values."""
 
-from scisvc.translation.roles import marker_guidance
+import pytest
+
+from scisvc.errors import ServiceError
+from scisvc.protection import protect, restore
+from scisvc.translation.roles import label_expressions, marker_guidance
 
 
 def test_role_hints_come_only_from_closed_categories():
@@ -54,3 +58,24 @@ def test_measurement_hint_keeps_style_order_without_revealing_the_numbers():
     assert "[[V1]] [[V2]] [[V3]]" in guide
     for value in ("0.981", "v17", ".3%", "style"):
         assert value not in guide
+
+
+def test_expression_labels_move_with_their_referents_but_never_enter_the_system_prompt():
+    source = "Predict label {v3} for each input ({v6}<style id='7'>,</style>{v9})."
+    masked, markers = label_expressions(*protect(source, start=5))
+    assert masked == "Predict label [[label_V5]] for each input ([[input_V6]])."
+    assert restore(masked, markers) == source
+    assert restore("针对每个输入（[[input_V6]]）预测标签[[label_V5]]。", markers) == (
+        "针对每个输入（{v6}<style id='7'>,</style>{v9}）预测标签{v3}。"
+    )
+    system = marker_guidance([markers])
+    assert "label" not in system and "input" not in system and "{v" not in system
+    with pytest.raises(ServiceError):
+        restore("[[V5]] [[input_V6]]", markers)
+
+
+def test_one_expression_and_literal_marker_names_are_not_role_annotations():
+    source = "Given a vector {v2} and {v4} in [[vector_V1]], find the mean."
+    masked, markers = protect(source)
+    assert label_expressions(masked, markers) == (masked, markers)
+    assert restore(masked, markers) == source

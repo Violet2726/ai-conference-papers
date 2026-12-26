@@ -4,7 +4,7 @@ import re
 
 from scisvc.vocabulary import COMMON_HEADINGS, FUNCTION_WORDS, HEADING_WORDS, REFERENCE_LABEL_WORDS
 
-MARKER_PATTERN = re.compile(r"\[\[V[1-9][0-9]*\]\]")
+MARKER_PATTERN = re.compile(r"\[\[(?:[A-Za-z][A-Za-z-]{1,24}_)?V[1-9][0-9]*\]\]")
 
 
 RICH_TAG_PATTERN = re.compile(
