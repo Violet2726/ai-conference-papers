@@ -243,7 +243,7 @@ const issues = computed(() =>
             </button>
             <button
               class="text to-data"
-              @click="sheet = 'settings'"
+              @click="sheet = 'backup'"
               :aria-label="t('备份与恢复', 'Backup and restore')"
             >
               <DatabaseBackup />

@@ -1,11 +1,11 @@
 <script setup lang="ts">
-import { shallowRef, useId } from 'vue'
+import { useId } from 'vue'
 import { FolderOpen } from '@lucide/vue'
 import { fileSize } from './preferences.ts'
 defineProps<{ label: string; accept: string; disabled: boolean }>()
 const emit = defineEmits<{ pick: [file: File] }>()
 const hint = useId()
-const picked = shallowRef<Pick<File, 'name' | 'size'>>()
+const picked = defineModel<Pick<File, 'name' | 'size'> | undefined>()
 function choose(event: Event) {
   const input = event.target as HTMLInputElement
   const file = input.files?.[0]

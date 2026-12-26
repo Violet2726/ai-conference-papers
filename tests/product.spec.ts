@@ -138,12 +138,14 @@ test('private backup restores into a new context, keeps existing notes and rejec
   await page.locator('#paper-notes').blur()
   await expect(page.locator('.notes-area small')).toHaveText('已保存在本机')
   await btn(page, '设置').click()
+  await modal(page).getByRole('tab', { name: '资料与备份' }).click()
   const data = await downloadText(page, btn(modal(page), '导出私人备份'))
   expect(data).toContain('Keep in backup')
   const second = await browser.newPage({ locale: 'zh-CN' })
   try {
     await second.goto('/')
     await btn(second, '设置').click()
+    await modal(second).getByRole('tab', { name: '资料与备份' }).click()
     const upload = async (s: string) =>
       modal(second)
         .locator('input[type=file]')
@@ -468,7 +470,11 @@ test('reading queue distinguishes visits from deliberate marks and retains them 
   await back.click()
   await btn(page, '查看全部收藏').click()
   await expect(page.locator('.read-tag')).toHaveCount(2)
-  await btn(page, '设置').click()
+  await btn(page, '备份与恢复').click()
+  await expect(modal(page).getByRole('tab', { name: '资料与备份' })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  )
   await btn(modal(page), '清除历史记录').click()
   await btn(modal(page), '确认清除').click()
   await expect(modal(page)).toContainText('已清除所选记录')
@@ -1138,6 +1144,7 @@ test('similar saved searches are distinguishable and history can stay off the ho
   await expect(recent).toContainText('ICML 2026')
   await expect(recent).toContainText('最早优先')
   await btn(page, '设置').click()
+  await modal(page).getByRole('tab', { name: '资料与备份' }).click()
   await modal(page).getByLabel('记录最近的检索和阅读').uncheck()
   await page.keyboard.press('Escape')
   await expect(page.locator('.continue')).toHaveCount(0)
@@ -1949,4 +1956,79 @@ test('every work tool opens without a second trip to the server, including the i
   await btn(panel, 'English').click()
   await expect(btn(page, 'More')).toBeVisible()
   await expect(panel).toHaveCount(0)
+})
+
+test('settings keep the active section reachable by keyboard and reflect reading changes in place', async ({
+  page,
+}) => {
+  await page.goto('/')
+  const trigger = btn(page, '设置')
+  await trigger.focus()
+  await page.keyboard.press('Enter')
+  const panel = modal(page)
+  const reading = panel.getByRole('tab', { name: '阅读与外观' })
+  await expect(reading).toBeFocused()
+  await page.keyboard.press('ArrowLeft')
+  await expect(panel.getByRole('tab', { name: '离线与服务' })).toBeFocused()
+  await expect(panel.getByRole('tabpanel')).toHaveAccessibleName('离线与服务')
+  await page.keyboard.press('Home')
+  await expect(reading).toHaveAttribute('aria-selected', 'true')
+  await page.keyboard.press('Tab')
+  await expect(panel.getByLabel('界面语言')).toBeFocused()
+  await panel.getByLabel('正文字号').selectOption('21')
+  await expect(page.locator('html')).toHaveCSS('--reader-size', '1.3125rem')
+  await panel.getByLabel('界面语言').selectOption('en')
+  await expect(panel.getByRole('tab', { name: 'Reading & display' })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  )
+  await page.keyboard.press('Escape')
+  await expect(btn(page, 'Settings')).toBeFocused()
+  await page.reload()
+  await expect(page.locator('html')).toHaveCSS('--reader-size', '1.3125rem')
+})
+
+test('interrupted history cleanup keeps both visits and queries until retry', async ({ page }) => {
+  await lookup(page)
+  await title(page).first().click()
+  await page.locator('#paper-notes').fill('Keep this finding')
+  await page.locator('#paper-notes').blur()
+  await expect(page.locator('.notes-area small')).toHaveText('已保存在本机')
+  await btn(page, '设置').click()
+  const panel = modal(page)
+  await panel.getByRole('tab', { name: '资料与备份' }).click()
+  const records = async () => {
+    const { papers, queries } = JSON.parse(await downloadText(page, btn(panel, '导出私人备份')))
+    return { papers, queries }
+  }
+  const before = await records()
+  expect(before.queries[0].query.q).toBe(q)
+  expect(before.papers[0].opened).toBeGreaterThan(0)
+  await btn(panel, '清除历史记录').click()
+  await page.evaluate(() => {
+    const real = IDBDatabase.prototype.transaction
+    IDBDatabase.prototype.transaction = function (...args) {
+      const tx = real.apply(this, args)
+      if (
+        this.name === 'conference-papers' &&
+        tx.mode === 'readwrite' &&
+        tx.objectStoreNames.contains('queries')
+      ) {
+        IDBDatabase.prototype.transaction = real
+        queueMicrotask(() => tx.abort())
+      }
+      return tx
+    }
+  })
+  await btn(panel, '确认清除').click()
+  await expect(panel.getByRole('alert')).toBeVisible()
+  await expect(panel).not.toContainText('已清除所选记录')
+  expect(await records()).toEqual(before)
+  await btn(panel, '清除历史记录').click()
+  await btn(panel, '确认清除').click()
+  await expect(panel).toContainText('已清除所选记录')
+  const after = await records()
+  expect(after.papers[0]).toMatchObject({ note: 'Keep this finding', opened: 0 })
+  expect(after.papers[0].position).toBeUndefined()
+  expect(after.queries).toEqual([])
 })

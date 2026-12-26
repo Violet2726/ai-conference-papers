@@ -42,6 +42,7 @@ onBeforeUnmount(() => {
           <X />
         </button>
       </header>
+      <slot name="navigation" />
       <div class="dialog-inner"><slot /></div>
       <footer v-if="$slots.actions" class="dialog-foot"><slot name="actions" /></footer>
     </dialog>

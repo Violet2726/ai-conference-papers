@@ -80,8 +80,7 @@
 
 .tabs,
 .within-list,
-.query-line,
-.setting-line {
+.query-line {
   display: flex;
   gap: 12px;
   align-items: center;

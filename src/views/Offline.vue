@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, onMounted, onBeforeUnmount } from 'vue'
 import { Download } from '@lucide/vue'
-import { t } from '../ui/preferences.ts'
+import { t, papers } from '../ui/preferences.ts'
 import { sheet, info } from '../workspace.ts'
 import {
   supported,
@@ -54,13 +54,15 @@ function removeCopy() {
       }}
     </p>
     <template v-else>
+      <p class="offline-meta">
+        {{ papers(info!.records) }}{{ t('论文', '') }} · {{ t('目录 ', 'Catalog ') }}{{ mb(downloadSize)
+        }}{{ t('，另加界面文件', ' plus app files') }}
+      </p>
       <p class="hint">
-        {{ t('保存整份公开目录与应用，约 ', 'Save the complete public catalog and app, about ')
-        }}{{ mb(downloadSize)
-        }}{{
+        {{
           t(
-            ' 数据，另加界面资源。离线版固定当前版本。浏览器可能回收空间，请另外备份个人资料。',
-            ' of data plus the app. The offline version stays pinned. Browsers may evict data. Back up your personal library separately.',
+            '离线副本固定当前版本。浏览器可能回收空间，个人资料请另行备份。',
+            'The offline copy keeps this version. Browsers may reclaim space. Back up your library separately.',
           )
         }}
       </p>
@@ -119,7 +121,7 @@ function removeCopy() {
             }}
           </p>
         </template>
-        <button class="button align-left" v-else @click="install(info!)">
+        <button class="button primary align-left" v-else @click="install(info!)">
           <Download />
           {{
             state === 'partial'

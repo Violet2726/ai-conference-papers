@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import {
   Settings2,
+  Download,
   History,
   Scale,
   Ellipsis,
@@ -17,8 +18,19 @@ import {
 } from '@lucide/vue'
 import { info, repositoryUrl, selected, sheet } from '../workspace.ts'
 import { night, theme, language, t } from './preferences.ts'
+import { progress, state as offline } from '../offline/catalog.ts'
 import { comparing } from '../library/library.ts'
 const tools = ref<HTMLElement>()
+const transfer = computed(() =>
+  offline.value === 'downloading'
+    ? t('离线下载 ', 'Downloading ') + progress.value + '%'
+    : offline.value === 'checking'
+      ? t('核验离线目录', 'Verifying offline catalog')
+      : '',
+)
+function openSettings() {
+  sheet.value = transfer.value ? 'offline' : 'settings'
+}
 function leaveTools(event: FocusEvent) {
   if (
     event.relatedTarget instanceof Node &&
@@ -60,11 +72,13 @@ function translationJobs() {
       </button>
       <button
         class="icon"
-        :title="t('设置', 'Settings')"
+        :title="transfer || t('设置', 'Settings')"
         :aria-label="t('设置', 'Settings')"
-        @click="sheet = 'settings'"
+        :aria-description="transfer || undefined"
+        @click="openSettings"
       >
-        <Settings2 />
+        <Download v-if="transfer" class="transfer-icon" />
+        <Settings2 v-else />
       </button>
     </div>
     <a
@@ -140,9 +154,10 @@ function translationJobs() {
           <Globe />
           {{ t('English', '简体中文') }}
         </button>
-        <button class="tool-mobile" @click="sheet = 'settings'">
-          <Settings2 />
-          {{ t('设置与备份', 'Settings and backup') }}
+        <button class="tool-mobile" @click="openSettings">
+          <Download v-if="transfer" class="transfer-icon" />
+          <Settings2 v-else />
+          {{ transfer || t('设置与备份', 'Settings and backup') }}
         </button>
       </div>
     </div>

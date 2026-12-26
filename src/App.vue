@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, onBeforeUnmount, nextTick } from 'vue'
+import { watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { Search, Library as VenueIcon, Bookmark, Scale } from '@lucide/vue'
 import {
   info,
@@ -18,7 +18,8 @@ import {
   split,
   closeReader,
 } from './workspace.ts'
-import { announcement, issue, small, t } from './ui/preferences.ts'
+import { state as offlineState, failure as offlineFailure } from './offline/catalog.ts'
+import { notify, announcement, issue, small, t } from './ui/preferences.ts'
 import { comparing, durable, saved } from './library/library.ts'
 import HeaderActions from './ui/HeaderActions.vue'
 import Reader from './views/Reader.vue'
@@ -33,6 +34,12 @@ import Translator from './translation/Translator.vue'
 import Settings from './views/Settings.vue'
 import Compare from './views/Compare.vue'
 import Exchange from './views/Exchange.vue'
+watch(offlineState, (next, previous) => {
+  if (sheet.value === 'offline' || (previous !== 'downloading' && previous !== 'checking')) return
+  if (next === 'ready') notify(t('离线目录已就绪', 'Offline copy ready'))
+  else if (next === 'partial' && offlineFailure.value)
+    notify(t('离线下载中断，可在设置中继续。', 'Offline download interrupted. Resume it in Settings.'))
+})
 function keyboard(e: KeyboardEvent) {
   const tools = document.querySelector<HTMLElement>('#work-tools:popover-open')
   if (tools) {
@@ -158,7 +165,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', keyboard))
       <Filters draft />
     </Modal>
     <Translator v-else-if="sheet === 'translate'" />
-    <Settings v-else-if="sheet === 'settings'" />
+    <Settings v-else-if="sheet === 'settings' || sheet === 'backup' || sheet === 'offline'" />
     <Compare v-else-if="sheet === 'compare'" />
     <Exchange
       v-else-if="['review', 'export', 'export-compare', 'cite', 'share'].includes(sheet)"

@@ -8,7 +8,7 @@ Find AI conference papers, check their sources, compare candidates and export ci
 
 ## Open the site
 
-Open the [website](https://ai-conference-papers-web.vercel.app/) to start. Install the offline catalog in Settings to keep reading without a connection. To run locally, use Git, Node.js 24 and Python 3.12.
+Open the [website](https://ai-conference-papers-web.vercel.app/) to start. Install the offline catalog in **Settings → Offline & services** to keep reading without a connection. To run locally, use Git, Node.js 24 and Python 3.12.
 
 ~~~sh
 git clone --depth 1 --branch frontend https://github.com/Violet2726/ai-conference-papers.git papers-web
@@ -34,9 +34,9 @@ The default address is `http://127.0.0.1:8765/`. Use Ctrl+C to stop. Open the ap
 
 Search your reading list by title, author, conference, year or note. Choose See match in note to jump to the matching text or use the Notes section to see excerpts. Open a matching passage to edit it or download the filtered notes as Markdown with source details. Public exports and reviews omit personal notes. Clearing history removes visits and reading positions while keeping deliberate read marks.
 
-Notes, reading positions, saved papers, searches and cached translations belong to the current browser profile and origin. Before changing browsers or clearing data, export an unencrypted private backup. Include translations only if you want them in the file. Large backups split into independently restorable parts. Restore adds missing records and preserves existing ones. Download unsaved drafts separately. A temporary session ends when you close the tab.
+Notes, reading positions, saved papers, searches and cached translations belong to the current browser profile and origin. Before changing browsers or clearing data, export an unencrypted private backup from **Settings → Data & backup**. Include translations only if you want them in the file. Large backups split into independently restorable parts. Check the paper, search and translation counts before restoring. Only missing records are added. Download unsaved drafts separately. A temporary session ends when you close the tab.
 
-The complete site can be served from a local machine without internet access. In a production build, Settings also offers a verified offline installation for use when the server is unavailable. Keep the tab open during installation. Use Check site version to compare the installed app and catalog with the serving site without replacing them. To switch versions, keep the server available, remove the pinned installation and reload. Removing the offline copy preserves personal data. Browsers may reclaim storage.
+The complete site can be served from a local machine without internet access. In a production build, Settings also offers a verified offline installation for use when the server is unavailable. Keep the tab open during installation. You can close Settings and use the download icon to check progress or pause. Use Check site version to compare the installed app and catalog with the serving site without replacing them. To switch versions, keep the server available, remove the pinned installation and reload. Removing the offline copy preserves personal data. Browsers may reclaim storage.
 
 Translation is optional. Check the service, operator, provider, model, price, retention and content before submitting. The browser keeps the service token in tab memory. PDF upload and model submission require separate confirmation. The browser keeps the local filename out of requests. It identifies the most recent upload in this tab by its receipt. After reconnecting, check the page count and fingerprint. Reconcile missing replies by checking the receipt before submitting again. Providers may charge fees. Always verify claims and figures against the original.
 

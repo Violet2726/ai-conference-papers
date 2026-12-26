@@ -405,7 +405,7 @@ function removeEdition(key: string) {
           <Info />
         </button>
         <span>{{ t('更新于', 'Updated') }} {{ info!.observed_on }}</span>
-        <button @click="sheet = 'settings'">{{ t('本机数据与隐私', 'Local data & privacy') }}</button>
+        <button @click="sheet = 'backup'">{{ t('本机数据与隐私', 'Local data & privacy') }}</button>
       </footer>
     </div>
   </div>

@@ -127,6 +127,42 @@ export async function change<T>(table: Collection, key: string, fn: Mutate<T>): 
     }
   })
 }
+// Both halves of reading history must commit together. Iterate the stored
+// records themselves so a newer bookmark or note from another tab survives.
+export async function editHistory<T>(edit: (row: T) => T | undefined) {
+  const tables = ['papers', 'queries'] as const
+  await connect()
+  if (!database) {
+    for (const table of tables) {
+      const rows = volatile.get(table)!
+      for (const [key, row] of rows) {
+        const next = edit(row as T)
+        if (next === undefined) rows.delete(key)
+        else if (next !== row) rows.set(key, next)
+      }
+    }
+  } else {
+    await new Promise<void>((resolve, reject) => {
+      const tx = database!.transaction([...tables], 'readwrite')
+      tx.onabort = () => reject(tx.error ?? new Error('storage aborted'))
+      tx.oncomplete = () => resolve()
+      for (const table of tables) {
+        const req = tx.objectStore(table).openCursor()
+        req.onsuccess = () => {
+          const cursor = req.result
+          if (!cursor) return
+          const row = cursor.value as T
+          const next = edit(row)
+          if (next === undefined) cursor.delete()
+          else if (next !== row) cursor.update(next)
+          cursor.continue()
+        }
+      }
+    })
+  }
+  for (const collection of tables) announce({ collection, key: null })
+}
+
 export async function wipe(table: Collection) {
   await connect()
   if (!database) volatile.get(table)!.clear()

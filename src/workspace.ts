@@ -54,8 +54,9 @@ export const sheet = ref<
   | ''
   | 'help'
   | 'settings'
+  | 'backup'
+  | 'offline'
   | 'filters'
-  | 'library'
   | 'export'
   | 'compare'
   | 'export-compare'
@@ -65,7 +66,6 @@ export const sheet = ref<
   | 'translate'
   | 'saved'
   | 'share'
-  | 'notes'
   | 'result'
   | 'actions'
 >('')

@@ -37,6 +37,7 @@ test('offline installation, disconnected reload, previously unopened paper and s
   await page.locator('.reader-top').getByRole('button', { name: '返回列表', exact: true }).click()
   await expect(page.locator('.reader')).toHaveCount(0)
   await btn('设置').click()
+  await page.getByRole('tab', { name: '离线与服务' }).click()
   const started = Date.now()
   await btn('下载离线目录').click()
   if (!example) {
@@ -65,6 +66,7 @@ test('offline installation, disconnected reload, previously unopened paper and s
     await expect(page.locator('.abstract mark').first()).toHaveText('C#')
   }
   await btn('设置').click()
+  await page.getByRole('tab', { name: '离线与服务' }).click()
   await btn('核对站点版本').click()
   await expect(version).toContainText('现有离线副本已保留')
   await context.setOffline(false)
@@ -95,6 +97,7 @@ test('a late storage check cannot hide an active download or its pause button', 
   await page.goto('/')
   const button = (name: string) => page.getByRole('button', { name, exact: true })
   await button('设置').click()
+  await page.getByRole('tab', { name: '离线与服务' }).click()
   await expect(page.locator('html')).toHaveAttribute('data-check', 'pending')
   let release!: () => void
   const pending = new Promise<void>((resolve) => (release = resolve))
@@ -106,6 +109,11 @@ test('a late storage check cannot hide an active download or its pause button', 
     const started = page.waitForRequest('**/offline.json')
     await button('下载离线目录').click()
     await started
+    await page.keyboard.press('Escape')
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    await expect(button('设置')).toHaveAttribute('aria-description', /离线下载/)
+    await button('设置').click()
+    await expect(page.getByRole('tab', { name: '离线与服务' })).toHaveAttribute('aria-selected', 'true')
     await page.evaluate(() => {
       dispatchEvent(new Event('resume-check'))
       return new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))

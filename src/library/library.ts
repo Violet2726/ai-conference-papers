@@ -5,7 +5,7 @@ import { queryFrom } from '../data/query.ts'
 import { backupFiles } from './backup.ts'
 import { digest } from '../data/snapshot.ts'
 import { notify, t, recordVisits } from '../ui/preferences.ts'
-import { change, connect, get, getAll, subscribe, restore } from './database.ts'
+import { change, connect, editHistory, get, getAll, subscribe, restore } from './database.ts'
 import type { Batch } from './database.ts'
 
 export type Position = {
@@ -222,21 +222,16 @@ export function removeQuery(id: string) {
   return change<SavedQuery>('queries', id, () => undefined).catch(error)
 }
 export async function clearHistory() {
-  try {
-    for (const x of recent.value)
-      await change<Entry>('papers', x.card.id, (row) => {
-        if (!row || (!row.saved && !row.note && !row.version && !row.read)) return
-        const next = { ...row, opened: 0 }
-        delete next.position
-        delete next.searchId
-        return next
-      })
-    for (const x of searches.value)
-      if (!x.pinned) await change<SavedQuery>('queries', x.id, (s) => (s?.pinned ? s : undefined))
-    await refresh()
-  } catch {
-    error()
-  }
+  await editHistory<Entry | SavedQuery>((row) => {
+    if ('pinned' in row) return row.pinned ? row : undefined
+    if (!row.opened && !row.position && !row.searchId) return row
+    if (!row.saved && !row.note && !row.version && !row.read) return
+    const next = { ...row, opened: 0 }
+    delete next.position
+    delete next.searchId
+    return next
+  })
+  await refresh()
 }
 export async function makeBackup(withTranslations = false) {
   const [papers, queries, translations] = await Promise.all([
