@@ -17,7 +17,7 @@ import {
 import { count, papers, t, recordVisits, small } from '../ui/preferences.ts'
 import { describeQuery } from '../ui/criteria.ts'
 import SearchField from '../ui/SearchField.vue'
-defineProps<{ browse: boolean }>()
+const props = defineProps<{ browse: boolean }>()
 const names: Record<string, string> = {
   aaai: 'AAAI Conference on Artificial Intelligence',
   acl: 'Annual Meeting of the Association for Computational Linguistics',
@@ -34,7 +34,8 @@ const names: Record<string, string> = {
 const all = computed(() => info.value!.editions)
 const directoryState = history.state?.directory
 const mode = ref<'records' | 'abstract'>(directoryState?.metric === 'abstract' ? 'abstract' : 'records')
-const field = (e: Edition) => (mode.value === 'records' ? e.records : e.coverage.abstract)
+const field = (e: Edition) =>
+  props.browse && mode.value === 'abstract' ? e.coverage.abstract : e.records
 const rows = computed(() => {
   const groups = new Map<string, Edition[]>()
   for (const e of all.value) {
@@ -83,8 +84,8 @@ const selected = ref(years.value.includes(directoryState?.detail) ? String(direc
 watch([mode, filterYear, selected], ([metric, year, detail]) => {
   history.replaceState({ ...history.state, directory: { metric, year, detail: Number(detail) } }, '')
 })
-function viewEdition(e: Edition) {
-  void search({ editions: [e.key] })
+function viewEdition(e: Edition, onlyAbstracts = false) {
+  void search({ editions: [e.key], with_abstract: onlyAbstracts })
 }
 const chartYear = computed(() => Number(selected.value) || years.value[0]!)
 </script>
@@ -223,8 +224,8 @@ const chartYear = computed(() => Number(selected.value) || years.value[0]!)
             {{
               mode === 'abstract'
                 ? t(
-                    '0 表示仅收录书目信息，横线表示该届未收录。点会议或年份可看全部论文。',
-                    '0 means metadata only. A dash means no edition is listed. Select a conference or year to browse all papers.',
+                    '选择会议、年份或数量，只看目录中有摘要的论文。横线表示该届未收录。',
+                    'Choose a venue, year or count to see papers with abstracts. A dash marks an unlisted edition.',
                   )
                 : t(
                     '选择年份或会议可查看对应论文。横线表示该届未收录。',
@@ -245,7 +246,9 @@ const chartYear = computed(() => Number(selected.value) || years.value[0]!)
                 <tr>
                   <th scope="col">{{ t('会议', 'Venue') }}</th>
                   <th v-for="year in years" :key="year" scope="col">
-                    <button @click="search({ years: [year] })">{{ year }}</button>
+                    <button @click="search({ years: [year], with_abstract: mode === 'abstract' })">
+                      {{ year }}
+                    </button>
                   </th>
                   <th class="total-cell" scope="col">{{ t('合计', 'Total') }}</th>
                 </tr>
@@ -253,13 +256,16 @@ const chartYear = computed(() => Number(selected.value) || years.value[0]!)
               <tbody>
                 <tr v-for="row in rows" :key="row.slug">
                   <th scope="row">
-                    <button :title="names[row.slug]" @click="search({ venues: [row.slug] })">
+                    <button
+                      :title="names[row.slug]"
+                      @click="search({ venues: [row.slug], with_abstract: mode === 'abstract' })"
+                    >
                       {{ row.venue }}
                     </button>
                   </th>
                   <td v-for="(e, i) in row.years" :key="i">
                     <button
-                      v-if="e && field(e) && field(e) === e.records"
+                      v-if="e && field(e)"
                       class="year-item"
                       :title="
                         e.venue +
@@ -272,7 +278,7 @@ const chartYear = computed(() => Number(selected.value) || years.value[0]!)
                         t(' 篇含摘要', ' abstracts')
                       "
                       :aria-label="e.venue + ' ' + e.year + ' ' + papers(field(e))"
-                      @click="viewEdition(e)"
+                      @click="viewEdition(e, mode === 'abstract')"
                     >
                       {{ count(field(e)) }}
                     </button>
@@ -303,9 +309,9 @@ const chartYear = computed(() => Number(selected.value) || years.value[0]!)
                   </td>
                   <td class="total-cell">
                     <button
-                      v-if="mode === 'records'"
+                      v-if="row.total"
                       :aria-label="row.venue + ' ' + t('合计 ', 'total ') + count(row.total)"
-                      @click="search({ venues: [row.slug] })"
+                      @click="search({ venues: [row.slug], with_abstract: mode === 'abstract' })"
                     >
                       {{ count(row.total) }}
                     </button>

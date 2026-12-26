@@ -6,7 +6,7 @@ import { fail } from '../data/types.ts'
 import { catalog } from '../data/client.ts'
 import { emptyQuery, queryFrom } from '../data/query.ts'
 import { searchPath, review, parseReview } from '../data/exchange.ts'
-import { formats, citations } from '../data/formats.ts'
+import { formats, citations, citationLink } from '../data/formats.ts'
 import type { Format } from '../data/formats.ts'
 import {
   reviewState,
@@ -70,9 +70,7 @@ const reference = computed(() => {
   ]
     .filter(Boolean)
     .join(' · ')
-  return [p.title, p.authors.join(', '), venue, p.doi ? 'https://doi.org/' + p.doi : p.url]
-    .filter(Boolean)
-    .join('\n')
+  return [p.title, p.authors.join(', '), venue, citationLink(p)].filter(Boolean).join('\n')
 })
 const text = ref<HTMLTextAreaElement>()
 function saveCitation() {

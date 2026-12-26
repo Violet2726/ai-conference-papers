@@ -16,6 +16,7 @@ export type Query = {
   sort: Sort
   expand: boolean
   include_inactive: boolean
+  with_abstract: boolean
 }
 export type WireQuery = Pick<Query, 'q' | 'editions' | 'expand' | 'sort'> & Partial<Query>
 export type Filters = Record<Facet, Record<string, number>>
@@ -96,10 +97,14 @@ export interface Paper extends Card {
     source: string
     locator: string
     observed_on: string
+    doi_unresolved_on?: string
     publication: string | null
     metadata: string
     abstract: {
-      decision: string
+      decision: 'publish' | 'link_only'
+      provider?: 'openreview' | 'arxiv' | 'crossref'
+      locator?: string
+      observed_on?: string
       license: string | null
       terms: string | null
       transform: string | null

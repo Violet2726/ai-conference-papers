@@ -29,6 +29,7 @@ import { density, issue, notify, t, small, shortcuts } from '../ui/preferences.t
 import { excerpt } from '../ui/snippet.ts'
 import AuthorNames from './AuthorNames.vue'
 import PaperText from '../ui/PaperText.vue'
+import AbstractSource from './AbstractSource.vue'
 const props = defineProps<{
   hit: Hit
   q?: Query | undefined
@@ -324,20 +325,7 @@ function toggleAbstract() {
         <p lang="en">
           <PaperText :text="context.text" :hits="context.marks" :math="expanded" :links="expanded" />
         </p>
-        <small v-if="expanded && data?.paper.evidence.abstract.license">
-          <a :href="data.paper.url" target="_blank" rel="noreferrer">{{ card.venue }} {{ card.year }}</a>
-          ·
-          <a
-            v-if="data.paper.evidence.abstract.license.includes('creativecommons.org/licenses/by/4.0')"
-            href="https://creativecommons.org/licenses/by/4.0/"
-            rel="noreferrer"
-            target="_blank"
-          >
-            CC BY 4.0
-          </a>
-          <template v-else>{{ data.paper.evidence.abstract.license }}</template>
-          · {{ t('原文排版已规范化', 'Text layout normalized') }}
-        </small>
+        <AbstractSource v-if="expanded && data" :paper="data.paper" />
       </div>
       <div v-else-if="hit.hasAbstract && rich && !error" class="skeleton" aria-hidden="true"></div>
       <div v-if="!unavailable" class="row-actions">
@@ -352,7 +340,13 @@ function toggleAbstract() {
             target="_blank"
             rel="noreferrer noopener"
           >
-            {{ data.paper.pdf_url ? 'PDF' : t('论文主页', small ? 'Source' : 'Paper page') }}
+            {{
+              data.paper.pdf_url
+                ? 'PDF'
+                : data.paper.evidence.doi_unresolved_on
+                  ? 'DBLP'
+                  : t('论文主页', small ? 'Source' : 'Paper page')
+            }}
             <ArrowUpRight />
           </a>
           <span v-else class="source-wait"></span>
@@ -366,7 +360,9 @@ function toggleAbstract() {
                 ? t('收起摘要', 'Collapse')
                 : !rich && !localFilter && data?.abstractHits.length
                   ? t('摘要命中', 'In abstract')
-                  : t('摘要', 'Abstract')
+                  : data?.paper.evidence.abstract.provider === 'arxiv'
+                    ? t('预印本摘要', 'Preprint abstract')
+                    : t('摘要', 'Abstract')
             }}
             <ChevronDown :class="{ up: expanded }" />
           </button>

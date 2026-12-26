@@ -148,6 +148,25 @@ function atomScores(atom: Atom, b: Prepared, n: number) {
   }
   return scores
 }
+// Only the original terms can constitute a whole title. The length column
+// rules out longer titles without fetching a card for each candidate.
+export function promoteTitles(
+  expr: Expression,
+  prepared: Prepared,
+  order: number[],
+  lengths: number[],
+  scores: Int32Array,
+) {
+  if (expr.groups.length !== 1 || expr.negative.length) return
+  const group = expr.groups[0]!
+  if (group.some((a) => a.prefix || (a.field !== null && a.field !== 0))) return
+  const terms = group.flatMap((a) => a.terms)
+  if (terms.length < 2 || !order.some((n) => lengths[n] === terms.length)) return
+  const hits = computeVariant(terms, 0, prepared.positions, lengths.length)
+  for (const n of order) {
+    if (lengths[n] === terms.length && hits[n]! & 16) scores[n] = 32768
+  }
+}
 function sameAuthor(words: string[], b: Prepared) {
   const signed = words.map((w) => b.positions.get(w)!).sort((a, c) => a.length - c.length)
   const people = new Set<number>()

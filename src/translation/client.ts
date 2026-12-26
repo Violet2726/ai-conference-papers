@@ -76,6 +76,21 @@ function friendly(code: string) {
         '已达设定上限，核对用量后再决定是否重译。',
         'Budget reached. Check usage before retranslating.',
       )
+    case 'INVALID_PAGE_RANGE':
+      return t(
+        '请选择一页或连续两页预览，也可选择全文。',
+        'Preview one page or two adjacent pages, or choose the full paper.',
+      )
+    case 'PAGE_RANGE_OUT_OF_BOUNDS':
+      return t(
+        '页码超出原文范围，请按 PDF 实际页数选择。',
+        'Use physical PDF page numbers within the document.',
+      )
+    case 'INVALID_LIMITS':
+      return t(
+        '请核对请求次数、输入输出词元和处理时长上限。',
+        'Check the request, token and time limits.',
+      )
     case 'INVALID_PDF':
       return t('请选择有效、未加密的 PDF。', 'Choose a readable, unencrypted PDF.')
     case 'ARTIFACT_UNAVAILABLE':

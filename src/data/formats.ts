@@ -1,6 +1,9 @@
 import type { Paper } from './types.ts'
 export const formats = { bibtex: 'bib', ris: 'ris', 'csl-json': 'json', csv: 'csv', jsonl: 'jsonl' }
 export type Format = keyof typeof formats
+export function citationLink(p: Paper) {
+  return p.doi && !p.evidence.doi_unresolved_on ? 'https://doi.org/' + p.doi : p.url
+}
 export function citeKey(id: string) {
   return 'p' + Array.from(new TextEncoder().encode(id), (v) => v.toString(16).padStart(2, '0')).join('')
 }

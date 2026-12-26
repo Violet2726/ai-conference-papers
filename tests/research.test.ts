@@ -111,7 +111,12 @@ test('Markdown notes retain attribution even when sources are missing, without a
     authors: ['X Li', 'Y Lee'],
     status: 'published',
   }
-  const source = { ...card, url: 'https://aclanthology.org/test/', doi: '10.1000/example' } as Paper
+  const source = {
+    ...card,
+    url: 'https://aclanthology.org/test/',
+    doi: '10.1000/example',
+    evidence: {},
+  } as Paper
   const snapshot = 'a'.repeat(64)
   const file = notebook(
     [
@@ -132,6 +137,14 @@ test('Markdown notes retain attribution even when sources are missing, without a
   )
   const text = await file.text()
   assert.ok(text.includes('https://doi.org/10.1000/example'))
+  const fallback = {
+    ...source,
+    url: 'https://dblp.org/rec/conf/test/Paper25',
+    evidence: { ...source.evidence, doi_unresolved_on: '2026-12-26' },
+  }
+  const note = await notebook([{ card, source: fallback, snapshot, note: 'Follow up' }], 'Notes').text()
+  assert.ok(note.includes(fallback.url))
+  assert.ok(!note.includes('doi.org/'))
   assert.match(text, /X Li, Y Lee/)
   assert.match(text, /ACL 2025 · Long/)
   assert.ok(text.includes(snapshot) && text.includes('b'.repeat(64)))

@@ -102,6 +102,7 @@ const hasActive = computed(
     state.value.author ||
     state.value.expand ||
     state.value.include_inactive ||
+    state.value.with_abstract ||
     unread.value,
 )
 onUnmounted(() => {
@@ -191,6 +192,10 @@ function clearEdition() {
       <label class="choice">
         <input type="checkbox" v-model="unread" @change="update" />
         {{ t('只看未读', 'Unread only') }}
+      </label>
+      <label class="choice">
+        <input type="checkbox" v-model="state.with_abstract" @change="update" />
+        {{ t('只看有摘要的论文', 'With abstracts only') }}
       </label>
       <label class="choice">
         <input type="checkbox" v-model="state.expand" @change="update" />

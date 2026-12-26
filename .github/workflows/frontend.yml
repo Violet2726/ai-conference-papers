@@ -1,7 +1,7 @@
 name: Frontend
 on:
   push:
-    branches: [frontend, dev/refactor-frontend]
+    branches: [frontend]
   pull_request:
     branches: [frontend]
   workflow_dispatch:
@@ -12,7 +12,13 @@ permissions:
 jobs:
   browser:
     runs-on: ubuntu-latest
-    timeout-minutes: 24
+    timeout-minutes: 32
+    strategy:
+      fail-fast: false
+      matrix:
+        catalog: [demo, release]
+    env:
+      ACP_OFFLINE_ALL: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -21,10 +27,10 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run check
-      - run: npm run build:demo
+      - run: npm run build:${{ matrix.catalog }}
       - run: npx --no-install playwright install --with-deps chromium firefox webkit
-      - run: npm run test:e2e -- --workers 1
-      - run: python3 tools/serve.py --check
-      - name: Verify the pinned production catalog
-        if: github.event_name == 'push' && github.ref == 'refs/heads/frontend'
-        run: npm run build:release && python3 tools/serve.py --check
+      - run: npm run test:e2e -- --workers 2
+      - name: Package and verify the standalone reader
+        run: |
+          python3 tools/serve.py --bundle reader.zip
+          python3 -I reader.zip --check

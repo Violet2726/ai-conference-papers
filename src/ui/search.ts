@@ -75,7 +75,7 @@ export async function searchFromBox<T extends Matches>(
 ): Promise<T> {
   if (!/\s/u.test(value) || Array.from(value).length > 504 || !/[\p{L}\p{N}]/u.test(value))
     return lookup(value)
-  if (/^(?:doi\s*:|10\.\d{4,}|openreview:)|:\/\//iu.test(value)) return lookup(value)
+  if (/^(?:doi\s*:|10\.\d{4,}|openreview:|arxiv:)|:\/\//iu.test(value)) return lookup(value)
   // v1 field names are case-sensitive. "Seeing the Abstract: ..." is a title.
   if (/(?:^|\s)-?(?:title|abstract|author|topic):/u.test(value)) return lookup(value)
 

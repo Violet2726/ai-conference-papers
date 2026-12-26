@@ -152,12 +152,8 @@ test('real local session, explicit consent, disconnected acknowledgement and pri
 test('real local PDF preview, separate upload, two output types and deletion', async ({
   page,
   baseURL,
-  browserName,
 }) => {
-  test.skip(
-    !pdf || !assets || !bwrap || browserName !== 'chromium',
-    'Local PDF engine and sample required, run once',
-  )
+  test.skip(!pdf || !assets || !bwrap, 'Local PDF engine and sample required')
   test.setTimeout(300000)
   await integration(
     page,

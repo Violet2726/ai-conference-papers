@@ -1,8 +1,8 @@
 # AI Conference Papers
 
-[在线检索](https://ai-conference-papers-web.vercel.app/) · [离线版](https://github.com/Violet2726/ai-conference-papers/releases/tag/frontend-1.0.3) · [Agent SDK](https://github.com/Violet2726/ai-conference-papers/tree/sdk) · [可选翻译服务](https://github.com/Violet2726/ai-conference-papers/tree/services)
+[在线检索](https://ai-conference-papers-web.vercel.app/) · [离线版](https://github.com/Violet2726/ai-conference-papers/releases/tag/frontend-1.0.4) · [Agent SDK](https://github.com/Violet2726/ai-conference-papers/tree/sdk) · [可选翻译服务](https://github.com/Violet2726/ai-conference-papers/tree/services)
 
-[English](README.en.md) · [界面与交互](docs/design-system.md) · [第三方声明](docs/third-party-notices.md) · [数据免责声明](docs/data-disclaimer.md)
+[English](README.en.md) · [界面与交互](docs/design-system.md) · [第三方声明](docs/third-party-notices.md) · [数据使用与署名](docs/data-disclaimer.md)
 
 在浏览器中检索 AI 会议论文，核对出处，比较候选，整理阅读清单，导出文献。无需账号、模型或常驻检索服务。界面有中文与英文，论文保留来源语言。
 
@@ -25,7 +25,7 @@ python -B AI-Conference-Papers-frontend.zip --open
 - **复核与导出**。从不同检索中选择最多五篇。点对照表里的题名，按选择顺序阅读，返回比较后可导出公开复核文件。单篇引用可复制带出处的纯文本简引。批量导出支持 BibTeX、RIS、CSL JSON、CSV 和 JSONL。分享检索可以附上当前论文。打开 `review` 文件会先核对指纹和条件，列出重复、未收录和范围外的论文。不同快照只能主动重查，复核不会自动收藏。
 - **接收 Agent 的清单**。在“阅读清单”打开复核文件。按文件顺序核对原检索条件与标记，在清单内查找可进一步缩小范围。导出当前清单的复核文件会保留原公开条件与筛出的 ID，省略文件说明和清单内查找词。跨检索比较生成的复核文件只限定 ID。
 
-本版固定到 [data-version.json](data-version.json)。覆盖 2023–2026 年的 11 个会议、42 届、97,150 条书目。其中 96,706 条有可搜索的摘要，76,376 条标记为 educational，仅供学习使用。检索覆盖题名、作者、研究方向和可用摘要。全文请从原始来源获取。不能仅凭未命中断言论文没有讨论某一主题。
+[当前目录](data-version.json)收录 2023–2026 年 11 个会议、42 届的 97,150 条书目，其中 83,028 条有摘要。会议浏览页中选择摘要数或在检索结果中勾选“有摘要”，可只读有摘要的论文。预印本摘要有单独标记，结论请核对出版稿。支持解析目录已采用的 arXiv 版本、DOI 与论文链接。
 
 ## 个人资料和离线使用
 
@@ -89,11 +89,12 @@ python3 -B tools/serve.py --bundle AI-Conference-Papers-frontend.zip
 npm run preview
 ```
 
-只需体验界面或运行 CI 时可用 `npm run dev:demo` 或 `npm run build:demo`，内置三条明确标注的合成记录。正常构建缺少目录时会停止，不能把演示样本误发为正式站点。
+只需体验界面时可用 `npm run dev:demo` 或 `npm run build:demo`，内置三条明确标注的合成记录。正常构建缺少目录时会停止，不能把演示样本误发为正式站点。
 
 ## 部署和测试
 
-- 仅部署 `dist/`。将其作为独立站点放在 HTTPS 静态主机上。保留相对路径。`.json.gz` 按 `application/gzip` 原样传输，勿添加 `Content-Encoding` 或二次转码。入口、`catalog.json`、`offline.json` 和 `offline.js` 需重新验证，带内容指纹的资源可以长期缓存。`vercel.json` 定义构建和响应头。Vercel 从 `frontend` 构建。`npm run build:release` 用 Node.js 24 下载 [GitHub 发行页](https://github.com/Violet2726/ai-conference-papers/releases/tag/data-2026.12.23)的固定目录包，核对整个 ZIP 的 SHA-256 后用 Python 3 标准库解包，再检查清单与分块。普通的 `npm run build` 只读本机输入。
+- 仅部署 `dist/`。将其作为独立站点放在 HTTPS 静态主机上。保留相对路径。`.json.gz` 按 `application/gzip` 原样传输，勿添加 `Content-Encoding` 或二次转码。入口、`catalog.json`、`offline.json` 和 `offline.js` 需重新验证，带内容指纹的资源可以长期缓存。`vercel.json` 定义构建和响应头。Vercel 从 `frontend` 构建。`npm run build:release` 用 Node.js 24 下载 [GitHub 发行页](https://github.com/Violet2726/ai-conference-papers/releases/tag/data-2026.12.26)的固定目录包，核对整个 ZIP 的 SHA-256 后用 Python 3 标准库解包，再检查清单与分块。普通的 `npm run build` 只读本机输入。
 - `npm run check` 运行严格类型检查、独立查询向量、完整性、备份和格式检查。`npx playwright install --with-deps chromium firefox webkit` 后用 `npm run test:e2e -- --workers 1` 检查刚构建的站点。测试会用 Python 3.10 或更高版本启动交付包所用的本机服务器。全量离线测试默认只在 Chromium 执行，设置 `ACP_OFFLINE_ALL=1` 可覆盖其他两个引擎。
-- 对照 SDK 时，`ACP_CONTRACTS` 指向含 `full-expected.json` 等向量的目录，`ACP_SUITE` 指定相应名称。`ACP_DATA` 和 `ACP_PIN` 可指定用于本地联调的编译目录和固定文件。接入本机测试服务时，`ACP_TEST_SERVICE` 指向含虚拟环境与 `scripts.local_session` 的独立服务源码。PDF 场景还需 `ACP_TEST_PDF`、`ACP_TEST_ASSETS`、`ACP_TEST_BWRAP`。浏览器测试使用一次性身份和本机固定应答。
-- 应用代码以 [MIT](LICENSE) 开源。作者、出版物、论文摘要与外部链接各有其来源和使用条件，见[第三方声明](docs/third-party-notices.md) · [数据免责声明](docs/data-disclaimer.md)和记录中的证据。
+- CI 分别构建演示目录和正式目录，三个浏览器引擎均运行离线安装。正式构建必须匹配 `tests/production.json.gz`。更新目录时，在安装了同版 wheel 的环境中执行 `python -I "$SDK/tools/handoff.py" --installed "$FRONTEND/tests/production.json.gz"`，再核对 `data-version.json` 的清单指纹与发行包散列。可用 `ACP_CONTRACTS` 和 `ACP_SUITE` 校验独立候选目录。
+- 接入本机测试服务时，`ACP_TEST_SERVICE` 指向含虚拟环境与 `scripts.local_session` 的独立服务源码。PDF 场景还需 `ACP_TEST_PDF`、`ACP_TEST_ASSETS`、`ACP_TEST_BWRAP`。浏览器测试使用一次性身份和本机固定应答。
+- 应用代码以 [MIT](LICENSE) 开源。作者、出版物、论文摘要与外部链接各有其来源和使用条件，见[第三方声明](docs/third-party-notices.md) · [数据使用与署名](docs/data-disclaimer.md)和记录中的证据。

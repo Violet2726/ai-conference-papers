@@ -48,8 +48,19 @@ import {
   inComparison,
 } from '../workspace.ts'
 import { toggleSave, items, toggleCompare, comparing, markRead } from '../library/library.ts'
-import { t, issue, readerSize, wide, copy, notify, topicLabel, statusLabel } from '../ui/preferences.ts'
+import {
+  t,
+  count,
+  issue,
+  readerSize,
+  wide,
+  copy,
+  notify,
+  topicLabel,
+  statusLabel,
+} from '../ui/preferences.ts'
 import PaperText from '../ui/PaperText.vue'
+import AbstractSource from './AbstractSource.vue'
 import { rememberPosition } from '../library/position.ts'
 import NotePad from './NotePad.vue'
 import { latestFor, translationRevision, showTranslation } from '../library/translations.ts'
@@ -146,15 +157,25 @@ watch(
 )
 const sourceOpen = computed(() => !!p.value && !p.value.abstract)
 const scopeText = computed(() =>
-  p.value?.evidence.missing.abstract === 'withheld_rights'
+  p.value?.evidence.missing.abstract === 'ambiguous'
     ? t(
-        '当前目录仅提供该论文的书目信息。摘要请在出版页查看。',
-        'This catalog can share bibliographic details only. Read the abstract at the publisher.',
+        '摘要与出版稿不符，已暂停展示。请以论文原文为准。',
+        'The source abstract conflicts with the paper. Check the published PDF.',
       )
-    : t(
-        '本条记录没有提供摘要，请在原始来源核对。',
-        'No abstract was supplied. Check the original source.',
-      ),
+    : p.value?.evidence.missing.abstract === 'unverified'
+      ? t(
+          '预印本有撤回或更正信息，已停用其摘要。会议论文的收录状态单独核验。',
+          'The preprint has a withdrawal or correction notice. Its abstract is withheld. Conference publication status is checked separately.',
+        )
+      : p.value?.evidence.missing.abstract === 'withheld_rights'
+        ? t(
+            '当前目录仅提供该论文的书目信息。请在原始来源核对摘要。',
+            'This catalog includes bibliographic details only. Check the abstract at its source.',
+          )
+        : t(
+            '本条记录没有提供摘要，请在原始来源核对。',
+            'No abstract was supplied. Check the original source.',
+          ),
 )
 function getSelection() {
   const s = window.getSelection()
@@ -201,13 +222,15 @@ const rows = computed(() =>
     ? ([
         [t('论文 ID', 'Paper ID'), p.value.id],
         ['DOI', p.value.doi],
+        [t('DOI 未解析', 'DOI unresolved on'), p.value.evidence.doi_unresolved_on],
         ['OpenReview', p.value.openreview_id],
         [t('论文类别', 'Track'), p.value.track],
         [
           t('研究方向', 'Topic'),
           !marks.value?.topicHits.length && p.value.topic && topicLabel(p.value.topic),
         ],
-        [t('来源核验', 'Source checked'), p.value.evidence.observed_on],
+        [t('书目核验', 'Record checked'), p.value.evidence.observed_on],
+        [t('摘要核验', 'Abstract source checked'), p.value.evidence.abstract.observed_on],
         [t('收录状态', 'Status'), statusLabel(p.value.status)],
       ].filter((x) => !!x[1]) as [string, string][])
     : [],
@@ -243,6 +266,12 @@ onBeforeUnmount(() => document.removeEventListener('selectionchange', getSelecti
           >
             <ChevronLeft />
           </button>
+          <span class="ordinal" v-if="shownTotal > 1">
+            {{ count(paperPosition + 1) }}
+            <span aria-hidden="true">/</span>
+            <span class="sr">{{ t('，共', ' of ') }}</span>
+            {{ count(shownTotal) }}
+          </span>
           <button
             class="icon"
             :aria-label="t('下一篇', 'Next paper')"
@@ -342,9 +371,11 @@ onBeforeUnmount(() => document.removeEventListener('selectionchange', getSelecti
             {{ t('研究方向', 'Topic') }} ·
             <PaperText :text="p.topic" :hits="marks.topicHits" topic />
           </p>
-          <div v-if="['withdrawn', 'retracted'].includes(p.status) || p.evidence.notice" class="notice">
+          <div v-if="['withdrawn', 'retracted'].includes(p.status)" class="notice">
             {{ statusLabel(p.status) }}
-            <template v-if="p.evidence.notice">· {{ p.evidence.notice }}</template>
+            <a v-if="p.evidence.notice" :href="p.evidence.notice" target="_blank" rel="noreferrer">
+              {{ t('查看公告', 'View notice') }}
+            </a>
           </div>
           <div class="paper-actions">
             <a
@@ -365,7 +396,11 @@ onBeforeUnmount(() => document.removeEventListener('selectionchange', getSelecti
               target="_blank"
               rel="noopener noreferrer"
             >
-              {{ t('论文主页', 'Paper page') }}
+              {{
+                p.evidence.doi_unresolved_on
+                  ? t('DBLP 书目', 'DBLP record')
+                  : t('论文主页', 'Paper page')
+              }}
               <ArrowUpRight />
             </a>
             <button class="text" @click="usePaper('cite')">
@@ -423,7 +458,13 @@ onBeforeUnmount(() => document.removeEventListener('selectionchange', getSelecti
           <section class="abstract-block">
             <div v-if="p.abstract" class="abstract-head" :class="{ searchable: matchCount }">
               <h2>
-                {{ show && translation ? t('原文摘要', 'Original abstract') : t('摘要', 'Abstract') }}
+                {{
+                  p.evidence.abstract.provider === 'arxiv'
+                    ? t('预印本摘要', 'Preprint abstract')
+                    : show && translation
+                      ? t('原文摘要', 'Original abstract')
+                      : t('摘要', 'Abstract')
+                }}
               </h2>
               <div
                 v-if="matchCount"
@@ -477,23 +518,7 @@ onBeforeUnmount(() => document.removeEventListener('selectionchange', getSelecti
               <PaperText :text="p.abstract" :hits="matched" math links />
             </p>
             <p v-else class="missing">{{ scopeText }}</p>
-            <p v-if="p.abstract && p.evidence.abstract.license" class="attribution">
-              <a :href="p.url" target="_blank" rel="noopener noreferrer">{{ p.venue }} {{ p.year }}</a>
-              <template
-                v-if="p.evidence.abstract.license.includes('creativecommons.org/licenses/by/4.0')"
-              >
-                ·
-                <a
-                  href="https://creativecommons.org/licenses/by/4.0/"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                >
-                  CC BY 4.0
-                </a>
-              </template>
-              <template v-else>· {{ p.evidence.abstract.license }}</template>
-              <span>· {{ t('原文排版已规范化', 'Text layout normalized') }}</span>
-            </p>
+            <AbstractSource :paper="p" />
           </section>
           <footer class="for-print print-source">
             <p v-if="p.doi">DOI {{ p.doi }}</p>
@@ -510,7 +535,7 @@ onBeforeUnmount(() => document.removeEventListener('selectionchange', getSelecti
                 <dt>{{ key }}</dt>
                 <dd>
                   <a
-                    v-if="value === p.doi"
+                    v-if="value === p.doi && !p.evidence.doi_unresolved_on"
                     :href="'https://doi.org/' + value"
                     target="_blank"
                     rel="noopener noreferrer"
@@ -526,6 +551,21 @@ onBeforeUnmount(() => document.removeEventListener('selectionchange', getSelecti
                   >
                     <Copy />
                   </button>
+                </dd>
+              </template>
+              <template v-if="p.evidence.notice && !['withdrawn', 'retracted'].includes(p.status)">
+                <dt>{{ t('订正依据', 'Correction') }}</dt>
+                <dd>
+                  <a :href="p.evidence.notice" target="_blank" rel="noreferrer">
+                    {{
+                      p.evidence.missing.abstract === 'unverified'
+                        ? t('预印本记录', 'Preprint record')
+                        : p.evidence.missing.abstract === 'ambiguous'
+                          ? t('摘要核对', 'Abstract checked')
+                          : t('署名核对', 'Byline checked')
+                    }}
+                    · {{ p.evidence.effective_on }}
+                  </a>
                 </dd>
               </template>
             </dl>

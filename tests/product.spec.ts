@@ -6,7 +6,7 @@ import { review } from '../src/data/exchange.ts'
 import { queryFrom } from '../src/data/query.ts'
 const pin = JSON.parse(readFileSync('dist/catalog.json', 'utf8'))
 const example = pin.snapshot === JSON.parse(readFileSync('tests/sample/pin.json', 'utf8')).snapshot
-const full = pin.snapshot === JSON.parse(readFileSync('data-version.json', 'utf8')).snapshot
+import { full, expectedPage } from './production.ts'
 const q = 'retrieval augmented generation'
 const title = (p: Page) => p.locator('[data-open]')
 const modal = (p: Page) => p.getByRole('dialog')
@@ -194,8 +194,7 @@ test('review reports duplicates, unknown and outside items without saving', asyn
   await expect(page.locator('.bookmark')).toHaveAttribute('aria-pressed', 'false')
   expect(page.url()).not.toContain(selected)
 })
-test('keyboard, logical order, contrast and names', async ({ page, browserName }) => {
-  test.skip(browserName !== 'chromium', 'axe scan once')
+test('keyboard, logical order, contrast and names', async ({ page }) => {
   await page.goto('/')
   await expect(page.locator('#query')).toBeVisible()
   await verifyAccessibility(page)
@@ -209,10 +208,7 @@ test('keyboard, logical order, contrast and names', async ({ page, browserName }
   await expect(page.locator('#reader-title')).toBeVisible()
   await verifyAccessibility(page)
 })
-test('reading a published abstract and printing its bibliographic details', async ({
-  page,
-  browserName,
-}) => {
+test('reading a published abstract and printing its bibliographic details', async ({ page }) => {
   test.skip(!full, 'A published abstract with stable author order')
   await page.goto('/#/search?s=' + pin.snapshot + '&q=acl-2025-long.1106&paper=acl-2025-long.1106')
   const heading = page.locator('#reader-title')
@@ -225,7 +221,7 @@ test('reading a published abstract and printing its bibliographic details', asyn
   await expect.poll(size).toBeGreaterThan(initial)
   await btn(page, 'A− 缩小正文').click()
   await expect.poll(size).toEqual(initial)
-  if (browserName === 'chromium') await verifyAccessibility(page)
+  await verifyAccessibility(page)
   await page.locator('#paper-notes').fill('Do not print this private note')
   await page.locator('#paper-notes').blur()
   await expect(page.locator('.notes-area small')).toHaveText('已保存在本机')
@@ -301,7 +297,7 @@ test('pasted title, scoped phrase, advanced query and an author pivot on a phone
   const query = 'title:hallucination RAG'
   await input.fill(query)
   await input.press('Enter')
-  await expect(title(page)).toHaveCount(11)
+  await expect(title(page)).toHaveCount(expectedPage({ q: query }).ids.length)
   expect(params().get('q')).toBe(query)
   await expect(field).toHaveValue('')
   await input.fill('title:"unclosed field')
@@ -569,7 +565,9 @@ test('a pasted title beats a popular topic and still allows broadening to every 
   await expect(page.locator('[data-open="neurips-2025-KnqiC0znVF"]')).toBeVisible()
   await field.selectOption('')
   await input.press('Enter')
-  await expect(page.locator('#view-title')).toContainText('227')
+  await expect(page.locator('#view-title')).toHaveText(
+    expectedPage({ q: 'Large Language Diffusion Models' }).total.toLocaleString('en-US') + ' 篇论文',
+  )
   expect(new URLSearchParams(page.url().split('?')[1]).get('q')).toBe('Large Language Diffusion Models')
   await page.goBack()
   await expect(field).toHaveValue('title')
@@ -595,7 +593,9 @@ test('matched title text remains visible on the list, in the split view and on p
   await marked(first, [phrase])
   const original = await first.textContent()
   if (full) {
-    await expect(page.locator('#view-title')).toHaveText('592 篇论文')
+    await expect(page.locator('#view-title')).toHaveText(
+      expectedPage({ q: phrase }).total.toLocaleString('en-US') + ' 篇论文',
+    )
     await expect(first).toHaveAttribute('data-open', 'sigir-2024-3626772.3657760')
     await marked(heads.nth(1), ['Retrieval Augmented Generation'])
     await marked(heads.nth(2), ['Retrieval-Augmented', 'Generation'])
@@ -651,8 +651,11 @@ test('results show why a paper matched and a reader can traverse every occurrenc
   })
   await lookup(page, 'long-term dialog memory')
   const rows = page.locator('.paper-row')
-  await expect(rows).toHaveCount(6)
-  await expect(rows.nth(1).locator('.matched-topic mark')).toHaveText('Dialog')
+  const result = expectedPage({ q: 'long-term dialog memory' })
+  await expect(rows).toHaveCount(result.ids.length)
+  const topic = result.ids.indexOf('neurips-2026-NCIPC3ZEFB')
+  expect(topic).toBeGreaterThan(0)
+  await expect(rows.nth(topic).locator('.matched-topic mark')).toHaveText('Dialog')
   await btn(page, '紧凑列表').click()
   await expect(rows.first().locator('.snippet')).toHaveCount(0)
   await btn(rows.first(), '摘要命中').click()
@@ -685,8 +688,11 @@ test('results show why a paper matched and a reader can traverse every occurrenc
   await expect(hits.first()).toBeInViewport()
   await expect(r.locator('.locate [role=status]')).toHaveText('1 / 9')
   await btn(r.locator('.stepper'), '下一篇').click()
+  await expect(r.locator('#reader-title')).toHaveText(await title(page).nth(1).innerText())
+  await btn(r.locator('.stepper'), '返回列表').click()
+  await title(page).nth(topic).click()
   await expect(r.locator('.matched-topic mark')).toHaveText('Dialog')
-  await expect(r.locator('.locate')).toHaveCount(0)
+  await expect(r.locator('.locate')).toBeVisible()
   await expect(r.locator('.source-list')).toContainText('已录用')
   expect(outside).toEqual([])
 })
@@ -748,29 +754,31 @@ test('private list matches stay findable and cannot change an imported review', 
   await expect(title(page).locator('mark')).toHaveCount(2)
 })
 
-test('conference coverage distinguishes zero abstracts and preserves scope on recovery', async ({
-  page,
-}) => {
-  test.skip(!full, 'different real abstract coverages')
+test('conference coverage and scoped abstract search agree with the SDK', async ({ page }) => {
+  test.skip(!full, 'published edition required')
+  const catalog = JSON.parse(readFileSync('dist/snapshots/' + pin.snapshot + '/manifest.json', 'utf8'))
+  const edition = catalog.editions.find((e: { key: string }) => e.key === 'iclr/2026')
   await page.goto('/#/venues')
   const metric = page.getByLabel('统计内容')
   await metric.selectOption('abstract')
-  const iclr = page.locator('.matrix tbody tr').filter({ hasText: 'ICLR' })
-  await expect(iclr.locator('td').first()).toHaveText('0')
-  await expect(iclr.locator('td button')).toHaveCount(0)
-  await page.locator('.matrix tbody .year-item').first().click()
+  const cell = page.locator('.matrix tbody tr').filter({ hasText: 'ICLR' }).locator('td').first()
+  await expect(cell).toHaveText(edition.coverage.abstract.toLocaleString('en-US'))
+  await cell.getByRole('button').click()
+  await expect(page).toHaveURL(/with_abstract=1/)
+  await expect(page.locator('#view-title')).toHaveText(
+    edition.coverage.abstract.toLocaleString('en-US') + ' 篇论文',
+  )
   await expect(title(page).first()).toBeVisible()
   await page.goBack()
   await expect(metric).toHaveValue('abstract')
-  for (const value of ['abstract:graph', 'abstract:"graph network"']) {
-    await page.goto('/#/search?edition=iclr%2F2026&q=' + encodeURIComponent(value))
-    await expect(page.locator('.blank h2')).toContainText('当前范围没有可检索的摘要')
-    await btn(page, '改查题名').click()
-    await expect(title(page).first()).toBeVisible()
-    const params = new URLSearchParams(page.url().split('?')[1])
-    expect(params.get('q')).toBe(value.replace('abstract:', 'title:'))
-    expect(params.get('edition')).toBe('iclr/2026')
-    await expect(title(page).first().locator('mark').first()).toBeVisible()
+  for (const q of ['abstract:graph', 'abstract:"graph network"']) {
+    const expected = expectedPage({ q, editions: ['iclr/2026'] })
+    await page.goto('/#/search?edition=iclr%2F2026&q=' + encodeURIComponent(q))
+    await expect(page.locator('#view-title')).toHaveText(
+      expected.total.toLocaleString('en-US') + ' 篇论文',
+    )
+    await expect(title(page).first()).toHaveAttribute('data-open', expected.ids[0]!)
+    await expect(page.locator('.snippet mark').first()).toBeVisible()
   }
 })
 
@@ -971,7 +979,7 @@ test('a review from an agent keeps source matches, submitted filters and the sel
   await filter.fill('')
   await expect(rows.locator('mark')).toHaveCount(4)
   await page.locator('.review-notice button').click()
-  await expect(rows).toHaveCount(5)
+  await expect(rows).toHaveCount(expectedPage({ q: query.q, years: [2026] }).ids.length)
   await page.goBack()
   await expect(rows).toHaveCount(2)
 })
@@ -1094,4 +1102,36 @@ test('conference details and library tabs reflow with window width and text scal
   await expect(page.locator('.library-content .tabs')).toHaveCSS('flex-direction', 'row')
   await expect(page.locator('.main-more')).toBeInViewport()
   expect(await page.locator('.bar-width').evaluate((e) => e.scrollWidth <= e.clientWidth + 1)).toBe(true)
+})
+
+test('preprint identity and unresolved identifiers stay distinct from the conference record', async ({
+  page,
+}) => {
+  test.skip(!full, 'Requires the reviewed bibliography')
+  const search = async (q: string, id: string) => {
+    const query = new URLSearchParams({ s: pin.snapshot, q, paper: id })
+    await page.goto('/#/search?' + query)
+    await expect(page.locator('#reader-title')).toBeVisible()
+  }
+  await search('arXiv:2302.02091', 'aaai-2023-25071')
+  await expect(page.locator('.reader .attribution a').first()).toHaveAttribute(
+    'href',
+    'https://arxiv.org/abs/2302.02091v1',
+  )
+  await expect(page.locator('.reader .attribution')).toContainText('摘要可能与出版稿不同')
+  await search('10.1145/3774904.3792600', 'www-2026-3774904.3792600')
+  const reader = page.locator('.reader')
+  await expect(reader.getByRole('link', { name: /DBLP/ })).toHaveAttribute(
+    'href',
+    'https://dblp.org/rec/conf/www/ZhaoLPYX26',
+  )
+  await reader.locator('.source-list summary').click()
+  await expect(reader.locator('.source-list')).toContainText('DOI 未解析')
+  await expect(reader.locator('a[href="https://doi.org/10.1145/3774904.3792600"]')).toHaveCount(0)
+  await search('iclr-2026-Bp3I456do5', 'iclr-2026-Bp3I456do5')
+  await expect(reader.locator('.abstract-block')).toContainText('摘要与出版稿不符')
+  await search('10.1145/3637528.3671703', 'kdd-2024-3637528.3671703')
+  await expect(reader.locator('.abstract-block')).toContainText('预印本有撤回或更正信息')
+  await expect(reader.locator('.source-list a[href="https://arxiv.org/abs/2406.12501"]')).toBeVisible()
+  await expect(reader.locator('.source-list')).toContainText('已发表')
 })

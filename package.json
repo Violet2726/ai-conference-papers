@@ -1,6 +1,6 @@
 {
   "name": "ai-conference-papers-web",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "description": "Static, snapshot-bound research workspace for AI conference papers",
   "license": "MIT",
   "private": true,

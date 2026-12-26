@@ -236,7 +236,9 @@ const issues = computed(() =>
         >
           <component :is="g.icon" />
           {{ g.name }}
-          <span v-if="g.key === 'saved'">{{ count(g.entries.length) }}</span>
+          <span v-if="g.key === 'saved' || (g.key === 'notes' && g.entries.length)" aria-hidden="true">
+            {{ count(g.entries.length) }}
+          </span>
         </button>
       </div>
       <div class="library-entries">

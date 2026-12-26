@@ -48,6 +48,7 @@ export function describeQuery(q: Query) {
       { title: t('题名', 'Title'), abstract: t('摘要', 'Abstract'), author: t('作者', 'Author') }[field],
     )
   if (q.expand) scope.push(t('缩写扩展', 'Acronyms'))
+  if (q.with_abstract) scope.push(t('有摘要', 'With abstracts'))
   if (q.include_inactive) scope.push(t('含撤稿', 'Includes retractions'))
   if (q.sort !== 'relevance') scope.push(sortLabels.value[q.sort])
   return { main, detail: scope.join(' · ') }

@@ -18,6 +18,7 @@ export function searchPath(snapshot: string, q: Query, paper?: string): string {
   if (q.sort !== 'relevance') add('sort', q.sort)
   if (q.expand) add('expand', 1)
   if (q.include_inactive) add('include_inactive', 1)
+  if (q.with_abstract) add('with_abstract', 1)
   if (paper) add('paper', paper)
   return '/#/search?' + pairs.join('&')
 }
@@ -33,7 +34,7 @@ export function parseSearch(params: URLSearchParams) {
     if (values.length !== 1) fail('INVALID_QUERY', 'repeated_key')
     const value = values[0]!
     if (['author', 'sort', 'q'].includes(key)) input[key] = value
-    else if (key === 'include_inactive' || key === 'expand') {
+    else if (key === 'include_inactive' || key === 'expand' || key === 'with_abstract') {
       if (!['0', '1'].includes(value)) fail('INVALID_QUERY', 'invalid_flag')
       input[key] = value === '1'
     } else if (!['s', 'paper', 'page'].includes(key)) fail('INVALID_QUERY', 'unknown_field')

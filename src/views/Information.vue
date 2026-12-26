@@ -250,16 +250,8 @@ function toggleExpansion() {
       <p v-else>
         {{
           t(
-            '书目来自公开会议资料、论文集和出版页。当前快照恢复了既有来源中的摘要，分为开放出版摘要和仅供学习的来源摘要两类，统一整理了换行和空白。摘要不是项目作者撰写的总结，请以每篇论文的作者和原始出处为准。',
-            'Bibliographic records come from conference and publication sources. This snapshot restores source-derived abstracts for study, with normalized spacing. Some are marked educational because the project does not grant a separate content license. Check the credited authors and original source on each paper.',
-          )
-        }}
-      </p>
-      <p class="notice">
-        {{
-          t(
-            '本项目仅供学习、研究和教学使用。摘要和论文链接仍受原始来源条件约束，请核对原文，不要将目录当作专业建议。',
-            'For study, research, and teaching only. Abstracts and paper links remain subject to their original source terms. Check the original paper and do not treat this catalog as professional advice.',
+            '书目来自会议日程和正式论文集。摘要取自许可明确的出版稿、OpenReview 或 arXiv 元数据。预印本与出版稿可能不同，阅读时可从摘要下方核对具体版本和许可。',
+            'Records come from conference programs and proceedings. Abstracts come from licensed publications or OpenReview and arXiv metadata. Preprints may differ from the published work. Check the source and terms beneath each abstract.',
           )
         }}
       </p>
@@ -273,6 +265,14 @@ function toggleExpansion() {
           target="_blank"
         >
           PMLR
+        </a>
+        <a href="https://openreview.net/legal/terms" rel="noreferrer" target="_blank">OpenReview</a>
+        <a
+          href="https://info.arxiv.org/help/license/index.html#metadata-license"
+          rel="noreferrer"
+          target="_blank"
+        >
+          arXiv
         </a>
         <a href="https://creativecommons.org/licenses/by/4.0/" rel="noreferrer" target="_blank">
           CC BY 4.0

@@ -1,3 +1,4 @@
+import { citationLink } from '../data/formats.ts'
 import type { Card, Paper } from '../data/types.ts'
 
 type Note = { card: Card; snapshot: string; note: string; source: Paper | undefined }
@@ -7,10 +8,10 @@ type Note = { card: Card; snapshot: string; note: string; source: Paper | undefi
 const escape = (s: string) => s.replace(/([\\`*_[\]<>|&#~])/g, '\\$1')
 const line = (s: string) => escape(s.replace(/\s+/g, ' ').trim())
 function reference(p: Paper) {
-  const url = p.doi ? 'https://doi.org/' + p.doi : p.url
+  const url = citationLink(p)
   if (!/^https?:\/\/[^\s<>\\]+$/iu.test(url)) return ''
   if (!URL.canParse(url)) return ''
-  return `[${p.doi ? 'DOI ' + line(p.doi) : line(new URL(url).hostname)}](<${url}>)`
+  return `[${p.doi && !p.evidence.doi_unresolved_on ? 'DOI ' + line(p.doi) : line(new URL(url).hostname)}](<${url}>)`
 }
 
 export function notebook(notes: Note[], heading: string) {

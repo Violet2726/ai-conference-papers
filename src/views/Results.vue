@@ -68,6 +68,8 @@ const active = computed(() => {
     tags.push({ label: t('作者 · ', 'Author · ') + q.value.author, clear: () => apply({ author: '' }) })
   if (q.value.expand)
     tags.push({ label: t('缩写扩展', 'Acronyms'), clear: () => apply({ expand: false }) })
+  if (q.value.with_abstract)
+    tags.push({ label: t('有摘要', 'With abstracts'), clear: () => apply({ with_abstract: false }) })
   if (q.value.include_inactive)
     tags.push({
       label: t('含撤稿', 'Includes retractions'),

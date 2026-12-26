@@ -14,6 +14,7 @@ import {
 import Modal from '../ui/Modal.vue'
 import AuthorNames from './AuthorNames.vue'
 import PaperText from '../ui/PaperText.vue'
+import AbstractSource from './AbstractSource.vue'
 import { catalog } from '../data/client.ts'
 import type { Paper } from '../data/types.ts'
 import { comparing, items, setCompare, toggleCompare } from '../library/library.ts'
@@ -239,19 +240,7 @@ function read(id: string) {
             <p v-else class="hint">
               {{ t('此目录未收录摘要，请核对原文。', 'Abstract unavailable. Check the source.') }}
             </p>
-            <p v-if="p.abstract" class="attribution">
-              <a :href="p.url" target="_blank" rel="noreferrer">{{ p.venue }} {{ p.year }}</a>
-              ·
-              <a
-                v-if="p.evidence.abstract.license?.includes('creativecommons.org/licenses/by/4.0')"
-                href="https://creativecommons.org/licenses/by/4.0/"
-                target="_blank"
-                rel="noreferrer"
-              >
-                CC BY 4.0
-              </a>
-              · {{ t('排版已规范化', 'Layout normalized') }}
-            </p>
+            <AbstractSource :paper="p" />
           </template>
           <dl v-else class="facts">
             <template v-for="f in fields.slice(1)" :key="f.name">
@@ -264,7 +253,11 @@ function read(id: string) {
           </dl>
           <div class="row">
             <a target="_blank" rel="noreferrer" :href="p.url">
-              {{ t('论文主页', 'Paper page') }}
+              {{
+                p.evidence.doi_unresolved_on
+                  ? t('DBLP 书目', 'DBLP record')
+                  : t('论文主页', 'Paper page')
+              }}
               <ArrowUpRight />
             </a>
             <a v-if="p.pdf_url" target="_blank" rel="noreferrer" :href="p.pdf_url">
@@ -383,7 +376,11 @@ function read(id: string) {
               <td v-for="p in papers" :key="p.id">
                 <div class="row">
                   <a target="_blank" rel="noreferrer" :href="p.url">
-                    {{ t('论文主页', 'Paper page') }}
+                    {{
+                      p.evidence.doi_unresolved_on
+                        ? t('DBLP 书目', 'DBLP record')
+                        : t('论文主页', 'Paper page')
+                    }}
                     <ArrowUpRight />
                   </a>
                   <a v-if="p.pdf_url" target="_blank" rel="noreferrer" :href="p.pdf_url">
@@ -398,19 +395,7 @@ function read(id: string) {
               <td v-for="p in papers" :key="p.id">
                 <template v-if="p.abstract">
                   <PaperText :text="p.abstract" math links />
-                  <p class="attribution">
-                    <a :href="p.url" target="_blank" rel="noreferrer">{{ p.venue }} {{ p.year }}</a>
-                    ·
-                    <a
-                      v-if="p.evidence.abstract.license?.includes('creativecommons.org/licenses/by/4.0')"
-                      href="https://creativecommons.org/licenses/by/4.0/"
-                      target="_blank"
-                      rel="noreferrer"
-                    >
-                      CC BY 4.0
-                    </a>
-                    · {{ t('排版已规范化', 'Layout normalized') }}
-                  </p>
+                  <AbstractSource :paper="p" />
                 </template>
                 <a v-else :href="p.url" target="_blank" rel="noreferrer">
                   {{ t('在来源页核对', 'Check source') }}

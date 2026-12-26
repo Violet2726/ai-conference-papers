@@ -14,6 +14,7 @@ export function emptyQuery(): Query {
     sort: 'relevance',
     expand: false,
     include_inactive: false,
+    with_abstract: false,
   }
 }
 const stringFields = ['editions', 'venues', 'tracks', 'topics', 'presentations'] as const
@@ -39,18 +40,21 @@ export function queryFrom(raw: unknown): Query {
   if ('author' in raw) q.author = cleanText(raw.author, 160)
   for (const key of stringFields) {
     if (!(key in raw)) continue
-    q[key] = filterList(key, raw[key])
-      .map((v) => {
-        if (
-          typeof v !== 'string' ||
-          !v ||
-          Array.from(v).length > 512 ||
-          /[\u0000-\u001f\ud800-\udfff]/u.test(v)
-        )
-          return invalid('invalid_filter:' + key)
-        return v
-      })
-      .sort(compareUnicode)
+    const values = filterList(key, raw[key]).map((v) => {
+      if (
+        typeof v !== 'string' ||
+        !v ||
+        Array.from(v).length > 512 ||
+        /[\u0000-\u001f\ud800-\udfff]/u.test(v)
+      )
+        return invalid('invalid_filter:' + key)
+      if (key === 'venues' || key === 'editions') {
+        const slug = v.toLowerCase().replaceAll(' ', '')
+        return slug || invalid('invalid_filter:' + key)
+      }
+      return v
+    })
+    q[key] = [...new Set(values)].sort(compareUnicode)
   }
   if ('years' in raw)
     q.years = filterList('years', raw.years)
@@ -64,7 +68,7 @@ export function queryFrom(raw: unknown): Query {
     if (!sorts.includes(raw.sort as Sort)) return invalid('invalid_option')
     q.sort = raw.sort as Sort
   }
-  for (const k of ['expand', 'include_inactive'] as const)
+  for (const k of ['expand', 'include_inactive', 'with_abstract'] as const)
     if (k in raw) {
       const value = raw[k]
       if (typeof value !== 'boolean') return invalid('invalid_option')
@@ -77,12 +81,14 @@ export function wireQuery(q: Query): WireQuery {
   for (const k of facets) if (q[k].length) Object.assign(w, { [k]: q[k] })
   if (q.author) w.author = q.author
   if (q.include_inactive) w.include_inactive = true
+  if (q.with_abstract) w.with_abstract = true
   return w
 }
 
 export const PAPER_ID = /^([A-Za-z][a-zA-Z0-9]{1,15})-(\d{4})-([A-Za-z0-9_-][\w.-]*)$/
 const forum = /^[-_A-Za-z0-9]{8,14}$/
 const doi = /^10\.\d{4,9}\/[^\s<>]+$/u
+const arxiv = /^[0-9]{2}(?:0[1-9]|1[0-2])\.[0-9]{4,5}(?:v[1-9][0-9]*)?$/
 const originHosts = new Set([
   'papers.example.invalid',
   'openaccess.thecvf.com',
@@ -93,6 +99,7 @@ const originHosts = new Set([
   'proceedings.mlr.press',
   'ojs.aaai.org',
   'dl.acm.org',
+  'dblp.org',
   'arxiv.org',
   'raw.githubusercontent.com',
 ])
@@ -105,11 +112,15 @@ export function identifier(text: string): { key: string; optional: boolean } | n
     const d = text.replace(/^doi\s*:\s*/i, '')
     return doi.test(d) ? target('doi:' + d.toLowerCase()) : invalid('invalid_doi')
   }
+  if (/^arxiv:/i.test(text)) {
+    const code = text.slice(text.indexOf(':') + 1).trim()
+    return arxiv.test(code) ? target('arxiv:' + code) : invalid('invalid_identifier')
+  }
   if (/^openreview:/i.test(text)) {
     const f = text.slice(text.indexOf(':') + 1).trim()
     return forum.test(f) ? target('or:' + f) : invalid('invalid_identifier')
   }
-  if (/^(?:[a-z]+:\/\/|(?:dx\.)?doi\.org\/|openreview\.net\/)/i.test(text)) {
+  if (/^(?:[a-z]+:\/\/|(?:dx\.)?doi\.org\/|openreview\.net\/|arxiv\.org\/)/i.test(text)) {
     try {
       const raw = text.includes('://') ? text : 'https://' + text
       const parsed = new URL(raw),
@@ -121,7 +132,8 @@ export function identifier(text: string): { key: string; optional: boolean } | n
         raw.split('/')[2]?.split('?')[0]?.toLowerCase() !== host
       )
         return invalid('invalid_link')
-      const path = decodeURIComponent(parsed.pathname)
+      let path = decodeURIComponent(parsed.pathname)
+      if (host === 'dblp.org' && path.startsWith('/rec/')) path = path.replace(/\.html$/, '')
       if ((host === 'doi.org' || host === 'dx.doi.org') && !parsed.search && doi.test(path.slice(1)))
         return target('doi:' + path.slice(1).toLowerCase())
       if (
@@ -131,6 +143,12 @@ export function identifier(text: string): { key: string; optional: boolean } | n
       ) {
         const code = parsed.searchParams.get('id')
         if (code && forum.test(code) && !parsed.search.includes('&')) return target('or:' + code)
+      }
+      if (host === 'arxiv.org' && !parsed.search) {
+        const ref = /^\/(abs|pdf)\/([^/]+)\/?$/.exec(path)
+        if (!ref) return invalid('invalid_link')
+        const code = ref[1] === 'pdf' ? ref[2]!.replace(/\.pdf$/, '') : ref[2]!
+        return arxiv.test(code) ? target('arxiv:' + code) : invalid('invalid_link')
       }
       if (originHosts.has(host) && path.replaceAll('/', '') && !parsed.search)
         return target('url:' + host + path.replace(/\/+$/, ''))

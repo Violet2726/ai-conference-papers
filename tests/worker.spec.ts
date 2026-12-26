@@ -1,4 +1,6 @@
 import { test, expect } from '@playwright/test'
+import { production } from './production.ts'
+import { review } from '../src/data/exchange.ts'
 import { readFile, readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { queryFrom, wireQuery } from '../src/data/query.ts'
@@ -8,6 +10,7 @@ import type { Page, Detail } from '../src/data/types.ts'
 
 const parse = async (p: string) => JSON.parse(await readFile(p, 'utf8'))
 test('production worker matches SDK in the browser', async ({ page }) => {
+  test.setTimeout(360_000)
   const file = (await readdir('dist/assets')).find((p) => /^worker-.*\.js$/.test(p))
   expect(file).toBeTruthy()
   const pin = await parse('dist/catalog.json')
@@ -19,8 +22,8 @@ test('production worker matches SDK in the browser', async ({ page }) => {
       ? await parse('tests/sample/cases.json')
       : folder
         ? await parse(join(folder, key + '-expected.json'))
-        : null
-  test.skip(!expected, 'Pass the SDK test cases for this snapshot through ACP_CONTRACTS and ACP_SUITE')
+        : production
+  if (!expected) throw Error('No SDK comparison for the staged snapshot')
   expect(expected.snapshot).toBe(pin.snapshot)
   await page.goto('/')
   // Exercise the exact bundled worker without a public test channel in the app.
@@ -29,7 +32,10 @@ test('production worker matches SDK in the browser', async ({ page }) => {
     let id = 0
     function ask(method: string, data: unknown) {
       return new Promise<any>((resolve, reject) => {
-        w.onmessage = ({ data: r }) => resolve(r)
+        w.onmessage = ({ data: r }) => {
+          if ('progress' in r) return
+          resolve(r)
+        }
         w.onerror = () => reject(new Error('worker error'))
         w.postMessage({ id: ++id, method, data })
       })
@@ -67,6 +73,37 @@ test('production worker matches SDK in the browser', async ({ page }) => {
       expect(reply.ok, tag).toBe(true)
       const detail: Detail = reply.data
       expect(detail.matches, tag).toEqual(matches)
+    }
+    if (c.exports) {
+      const { review: fromSDK, sha256 } = c.exports
+      const { created_at, ...fromWeb } = review(pin.snapshot, data.query, fromSDK.ids)
+      expect(fromWeb, tag).toEqual(fromSDK)
+      const imported = await engine.evaluate((w, doc) => w.ask('review', doc), {
+        ...fromSDK,
+        created_at,
+      })
+      expect(imported.data, tag).toEqual({
+        matched: fromSDK.ids,
+        count: c.total,
+        outside: [],
+        missing: [],
+        duplicate: [],
+      })
+      for (const [format, expectedDigest] of Object.entries(sha256)) {
+        const bytes = await engine.evaluate(
+          async (worker, args) => {
+            const response = await worker.ask('export', args)
+            if (!response.ok) throw Error(response.code)
+            const hash = await crypto.subtle.digest('SHA-256', await response.data.file.arrayBuffer())
+            return {
+              count: response.data.count,
+              digest: Array.from(new Uint8Array(hash), (v) => v.toString(16).padStart(2, '0')).join(''),
+            }
+          },
+          { format, q: c.input, ids: fromSDK.ids },
+        )
+        expect(bytes, tag + ' ' + format).toEqual({ count: fromSDK.ids.length, digest: expectedDigest })
+      }
     }
     if (c.next_ids) {
       const r = await engine.evaluate(

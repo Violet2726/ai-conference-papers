@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test'
 import type { Page } from '@playwright/test'
 import { readFileSync } from 'node:fs'
 const pin = JSON.parse(readFileSync('dist/catalog.json', 'utf8'))
-const full = pin.snapshot === JSON.parse(readFileSync('data-version.json', 'utf8')).snapshot
+import { full, expectedPage } from './production.ts'
 const sample = JSON.parse(readFileSync('tests/sample/pin.json', 'utf8')).snapshot === pin.snapshot
 const firstId = sample ? 'iclr-2025-a' : 'acl-2025-long.873'
 const rows = (page: Page) => page.locator('[data-open]')
@@ -100,10 +100,12 @@ test.describe('recovery and local state', () => {
     await expect(page).toHaveURL(/q=C%23/)
     await expect(page.locator('[role=alert]')).toHaveCount(0)
     if (full) {
-      await expect(rows(page)).toHaveCount(3)
-      await expect(page.locator('#view-title')).toHaveText('3 篇论文')
+      const cpp = expectedPage({ q: 'C#' })
+      await expect(rows(page)).toHaveCount(cpp.ids.length)
+      expect(await rows(page).evaluateAll((ns) => ns.map((n) => n.dataset.open))).toEqual(cpp.ids)
+      await expect(page.locator('#view-title')).toHaveText(cpp.total + ' 篇论文')
       await expect(page.getByRole('navigation', { name: '结果翻页' })).toHaveCount(0)
-      await expect(page.locator('.snippet mark')).toHaveText(['C#', 'C#', 'C#'])
+      await expect(page.locator('.snippet mark').first()).toHaveText('C#')
     }
   })
   test('a stalled detail request recovers without leaving the selected paper', async ({

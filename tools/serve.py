@@ -117,12 +117,19 @@ class Site:
         if self.archive or dest.suffix.lower() != ".zip":
             raise ValueError("Use tools/serve.py --bundle <new-file.zip> in a built checkout")
         with zipfile.ZipFile(dest, "x", compression=zipfile.ZIP_DEFLATED) as bundle:
-            bundle.write(__file__, "__main__.py")
-            bundle.writestr("Start.cmd", START)
-            bundle.writestr("README.txt", INSTRUCTIONS)
+            def add(name: str, data: bytes, mode: int = zipfile.ZIP_DEFLATED) -> None:
+                # Stable timestamp, permissions and entry order on all release hosts.
+                entry = zipfile.ZipInfo(name)
+                entry.create_system = 3
+                entry.external_attr = 0o100644 << 16
+                bundle.writestr(entry, data, compress_type=mode)
+
+            add("__main__.py", Path(__file__).read_bytes())
+            add("Start.cmd", START.encode())
+            add("README.txt", INSTRUCTIONS.encode())
             for name in sorted(self.files):
                 mode = zipfile.ZIP_STORED if name.endswith((".gz", ".woff2")) else zipfile.ZIP_DEFLATED
-                bundle.writestr("dist/" + name, self.checked(name), compress_type=mode)
+                add("dist/" + name, self.checked(name), mode)
         print(f"Wrote {dest}")
 
 

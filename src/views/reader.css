@@ -28,6 +28,22 @@
   border-bottom: 1px solid var(--line);
   --button: 2.18rem;
 }
+.stepper .ordinal {
+  color: var(--dim);
+  font-size: var(--small);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+@media (max-width: 27rem) {
+  .stepper .ordinal {
+    font-size: 0.75rem;
+  }
+}
+@media (max-width: 23.5rem) {
+  .stepper .ordinal {
+    display: none;
+  }
+}
 .reader-jump {
   min-width: 0;
   min-height: 30px;
@@ -202,6 +218,9 @@
   text-underline-offset: 0.2em;
 }
 .attribution {
+  display: block;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
   margin-top: 18px;
   color: var(--dim);
   font-size: var(--small);

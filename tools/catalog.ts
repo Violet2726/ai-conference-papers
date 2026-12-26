@@ -1,3 +1,4 @@
+import { checkCard, checkPaper } from '../src/data/snapshot.ts'
 import { readFile, realpath, stat, copyFile, mkdir, writeFile, readdir } from 'node:fs/promises'
 import { createReadStream, existsSync } from 'node:fs'
 import { dirname, join, relative, isAbsolute, resolve } from 'node:path'
@@ -58,7 +59,14 @@ export async function collect(source: string, pinPath: string) {
   }
   ensure(new Set(parts.map((p) => p.path)).size === parts.length, 'overlapping blocks')
   await pooled(parts, 12, async (e) => {
-    await readEntry(e)
+    const block = await readEntry(e)
+    if (e.role === 'cards' || e.role === 'details') {
+      ensure(Array.isArray(block), e.path)
+      for (const record of block) {
+        if (e.role === 'cards') checkCard(record)
+        else checkPaper(record)
+      }
+    }
   })
   return { files, id, manifest: m, prefix: 'snapshots/' + id.snapshot + '/' }
 }

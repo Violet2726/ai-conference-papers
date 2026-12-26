@@ -14,20 +14,21 @@ import type {
   Card,
 } from './types.ts'
 import { identifier, parse, queryFrom } from './query.ts'
-import { cardMarks, explain, prepare, score } from './matching.ts'
+import { cardMarks, explain, prepare, promoteTitles, score } from './matching.ts'
 import type { Pattern } from './matching.ts'
 import { pooled } from './snapshot.ts'
 import type { Store } from './snapshot.ts'
 
 type ColumnKey = 'edition' | 'abstract' | 'status' | 'track' | 'topic' | 'presentation'
 type RawFacets = {
-  columns: Record<ColumnKey, number[]>
+  columns: Record<ColumnKey, number[]> & { title_words: number[] }
   values: Record<Exclude<ColumnKey, 'abstract'>, (string | null)[]>
 }
 type Columns = {
   edition: number[]
   status: string[]
   abstract: number[]
+  title_words: number[]
   years: number[]
   venues: string[]
   tracks: string[]
@@ -77,12 +78,19 @@ export class Engine {
         'facets.' + name,
       )
     }
+    ensure(
+      Array.isArray(c.title_words) &&
+        c.title_words.length === records &&
+        c.title_words.every((length) => Number.isInteger(length) && length >= 0 && length <= 16384),
+      'title_words',
+    )
     const expand = (name: 'status' | 'track' | 'topic' | 'presentation') =>
       c[name].map((idx) => values[name][idx] || '__unknown__')
     const venues = editions.map((e) => e.key.split('/')[0]!)
     const cols: Columns = {
       edition: c.edition,
       abstract: c.abstract,
+      title_words: c.title_words,
       status: expand('status'),
       tracks: expand('track'),
       topics: expand('topic'),
@@ -179,6 +187,7 @@ export class Engine {
       if (
         scores[n]! < 0 ||
         !frozen[cols.edition[n]!] ||
+        (q.with_abstract && !cols.abstract[n]) ||
         (exact === undefined && !q.include_inactive && inactive.has(cols.status[n]!))
       )
         continue
@@ -202,6 +211,7 @@ export class Engine {
     if (expression.groups.some((g) => g.some((a) => a.alias.length))) warnings.push('EXPANDED')
     const dir = q.sort === 'oldest' ? 1 : -1,
       rank = q.sort === 'relevance'
+    if (rank) promoteTitles(expression, prepared, order, cols.title_words, scores)
     order.sort((a, b) =>
       titles
         ? titles[a]! - titles[b]! || a - b

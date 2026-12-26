@@ -441,6 +441,9 @@ async function submit() {
               <input required type="number" :min="first" :max="maxPages" v-model.number="last" />
             </label>
           </div>
+          <small v-if="preview">
+            {{ t('仅保留所选页之间的文内跳转。', 'Internal links only work between selected pages.') }}
+          </small>
           <label class="choice">
             <input v-model="preview" name="scope" type="radio" :value="false" />
             {{ t('全部页面', 'All pages') }}

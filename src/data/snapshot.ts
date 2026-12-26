@@ -126,13 +126,81 @@ export function checkPaper(v: unknown): asserts v is Paper {
     'evidence',
   )
   ensure(isWebURL(p.url) && (p.pdf_url === null || isWebURL(p.pdf_url)), 'invalid_url')
+  ensure(p.doi === null || typeof p.doi === 'string', 'doi')
   ensure(
-    (p.abstract === null ||
-      (typeof p.abstract === 'string' &&
-        ['publish', 'educational'].includes(p.evidence.abstract.decision))) &&
-      (p.doi === null || typeof p.doi === 'string'),
-    'paper',
+    p.url === p.evidence.locator && (p.evidence.notice === null || isWebURL(p.evidence.notice)),
+    'record source',
   )
+  if (p.evidence.doi_unresolved_on !== undefined)
+    ensure(
+      p.doi &&
+        p.url.startsWith('https://dblp.org/rec/conf/') &&
+        /^\d{4}-\d{2}-\d{2}$/.test(p.evidence.doi_unresolved_on),
+      'doi resolution',
+    )
+  const credit = p.evidence.abstract
+  if (p.abstract === null) {
+    ensure(
+      !!p.evidence.missing.abstract &&
+        credit.transform === null &&
+        !credit.provider &&
+        (credit.decision === 'link_only' ? credit.license === null : credit.decision === 'publish'),
+      'missing abstract',
+    )
+    return
+  }
+  ensure(
+    typeof p.abstract === 'string' &&
+      p.abstract.trim() &&
+      !p.evidence.missing.abstract &&
+      credit.decision === 'publish' &&
+      credit.transform === 'normalized_plain_text',
+    'abstract',
+  )
+  if (p.evidence.metadata === 'synthetic') {
+    ensure(
+      p.url.startsWith('https://papers.example.invalid/') &&
+        credit.license === 'CC0-1.0' &&
+        !credit.locator,
+      'fixture',
+    )
+    return
+  }
+  const cc0 = 'https://creativecommons.org/publicdomain/zero/1.0/'
+  const ccBy = 'https://creativecommons.org/licenses/by/4.0/'
+  ensure(isWebURL(credit.terms) && !['withdrawn', 'retracted'].includes(p.status), 'rights')
+  if (credit.provider === undefined) {
+    ensure(credit.license === ccBy && !credit.locator && isWebURL(p.evidence.publication), 'publication')
+    return
+  }
+  ensure(isWebURL(credit.locator) && /^\d{4}-\d{2}-\d{2}$/.test(credit.observed_on ?? ''), 'evidence')
+  switch (credit.provider) {
+    case 'openreview':
+      ensure(
+        credit.license === cc0 &&
+          p.openreview_id &&
+          credit.locator === 'https://openreview.net/forum?id=' + p.openreview_id,
+        'forum',
+      )
+      break
+    case 'arxiv':
+      ensure(
+        credit.license === cc0 &&
+          /^https:\/\/arxiv\.org\/abs\/\d{4}\.\d{4,5}v[1-9]\d*$/.test(credit.locator),
+        'preprint',
+      )
+      break
+    case 'crossref':
+      ensure(
+        credit.license === ccBy &&
+          p.doi?.startsWith('10.1145/') &&
+          credit.locator === 'https://doi.org/' + p.doi.toLowerCase(),
+        'deposit',
+      )
+      break
+    default:
+      fail('INTEGRITY_FAILED', 'abstract provider')
+  }
 }
 export async function digest(data: Uint8Array<ArrayBuffer> | string) {
   if (!globalThis.crypto?.subtle) fail('UNSUPPORTED_BROWSER')

@@ -47,7 +47,6 @@ async function stageRelease() {
   const response = await fetch(url, { signal: AbortSignal.timeout(180_000) })
   if (!response.ok || !response.body || !response.url.startsWith('https://'))
     throw Error(`Catalog download failed for ${pin.release} (HTTP ${response.status})`)
-  // The enriched catalog contains source-derived abstracts and is larger than the metadata-only release.
   const bytes = await readLimited(response.body, 256 * 1024 * 1024)
   if (createHash('sha256').update(bytes).digest('hex') !== pin.archiveSha256)
     throw Error('Release archive digest mismatch.')
