@@ -375,3 +375,44 @@ test('finishing a search keeps later edits separate from the submitted query', a
     await expect(page.locator('.showing-query')).toHaveCount(0)
   }
 })
+
+test('bulk export retries an interrupted block once and never downloads partial data', async ({
+  page,
+  context,
+}) => {
+  test.skip(!full, 'Requires a result set spread over many detail blocks')
+  await page.goto('/#/search?edition=acl%2F2024&edition=icml%2F2025&q=memory')
+  await expect(rows(page).first()).toBeVisible()
+  const title = await page.locator('#view-title').innerText()
+  const total = Number(title.replace(/\D/g, ''))
+  expect(total).toBeGreaterThan(20)
+  await control(page, '导出结果').click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByLabel('导出范围').selectOption('all')
+  await dialog.getByLabel('文件格式').selectOption('jsonl')
+  const submit = dialog.locator('.dialog-foot .primary')
+  const downloads: string[] = []
+  page.on('download', (file) => downloads.push(file.suggestedFilename()))
+  let path = '',
+    attempts = 0
+  await context.route('**/search/details/*.json.gz', async (route) => {
+    const url = route.request().url()
+    if (!path) path = url
+    if (url === path && ++attempts <= 3) await route.abort('connectionreset')
+    else await route.continue()
+  })
+  await submit.click()
+  await expect(dialog.getByRole('alert')).toContainText('未生成文件')
+  expect(attempts).toBe(2)
+  expect(downloads).toEqual([])
+  await expect(page.locator('#view-title')).toHaveText(title)
+  const [file] = await Promise.all([page.waitForEvent('download'), submit.click()])
+  expect(attempts).toBe(4)
+  const ids = readFileSync(await file.path(), 'utf8')
+    .trim()
+    .split('\n')
+    .map((line) => JSON.parse(line).id)
+  expect(ids.length).toBe(total)
+  expect(new Set(ids).size).toBe(total)
+  expect(downloads).toHaveLength(1)
+})

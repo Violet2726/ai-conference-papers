@@ -30,6 +30,8 @@ self.onmessage = async ({ data: msg }: MessageEvent<Request>) => {
     if (!ctrl.signal.aborted) send({ id, ok: true, data })
   } catch (e) {
     if (ctrl.signal.aborted) return
+    // The failed operation no longer needs its other in-flight blocks.
+    ctrl.abort()
     send({
       id,
       ok: false,

@@ -246,8 +246,8 @@ export async function readLimited(stream: ReadableStream<Uint8Array>, limit: num
   }
   return out
 }
-// Only immutable public files are retried. Give a missing first response
-// one fresh request, within the same 25 s budget including the response body.
+// Retry an interrupted public GET once, including a dropped response body.
+// Both attempts share the 25 s deadline. HTTP errors and bad data remain visible.
 export async function readStatic(
   url: URL,
   limit: number,
@@ -265,22 +265,25 @@ export async function readStatic(
   signal?.addEventListener('abort', cancel, { once: true })
   const deadline = setTimeout(cancel, 25000)
   const waiting = setTimeout(() => first.abort(), 5000)
-  const request = (signal: AbortSignal) =>
-    fetch(url, {
-      signal,
+  async function request(attempt: AbortSignal) {
+    const response = await fetch(url, {
+      signal: attempt,
       cache,
       redirect: 'error',
       credentials: 'omit',
       referrerPolicy: 'no-referrer',
     })
-  try {
-    const res = await request(first.signal).catch((error: unknown) => {
-      if (!first.signal.aborted || retry.signal.aborted) throw error
-      return request(retry.signal)
-    })
     clearTimeout(waiting)
-    if (!res.ok || !res.body) fail('DATA_INCOMPLETE', url.pathname)
-    return { bytes: await readLimited(res.body, limit), headers: res.headers }
+    if (!response.ok || !response.body) fail('DATA_INCOMPLETE', url.pathname)
+    return { bytes: await readLimited(response.body, limit), headers: response.headers }
+  }
+  try {
+    return await request(first.signal)
+  } catch (e) {
+    const interrupted =
+      e instanceof TypeError || (e instanceof DOMException && e.name === 'NetworkError')
+    if (retry.signal.aborted || (!first.signal.aborted && !interrupted)) throw e
+    return await request(retry.signal)
   } finally {
     clearTimeout(waiting)
     clearTimeout(deadline)

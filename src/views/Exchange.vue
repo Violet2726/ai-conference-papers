@@ -4,7 +4,7 @@ import PaperText from '../ui/PaperText.vue'
 import { computed, onBeforeUnmount, ref, shallowRef } from 'vue'
 import { ClipboardCheck, Copy, Download, FileCheck2, ArrowUpRight } from '@lucide/vue'
 import type { Review, Report } from '../data/types.ts'
-import { fail } from '../data/types.ts'
+import { CatalogFailure, fail } from '../data/types.ts'
 import { catalog } from '../data/client.ts'
 import { emptyQuery, queryFrom } from '../data/query.ts'
 import { searchPath, review, parseReview } from '../data/exchange.ts'
@@ -152,7 +152,14 @@ async function exportData() {
       dismiss()
     }
   } catch (e) {
-    if (!controller.signal.aborted) error.value = issue(e)
+    if (controller.signal.aborted) return
+    error.value =
+      e instanceof CatalogFailure && e.code === 'DATA_INCOMPLETE'
+        ? t(
+            '部分论文资料无法读取，未生成文件。请检查网络或离线目录后重试。',
+            'Some papers could not be loaded. No file was created. Check your connection or offline catalog and retry.',
+          )
+        : issue(e)
   } finally {
     working.value = false
   }
@@ -313,7 +320,7 @@ function resetFeedback() {
       <template v-else-if="isExport">
         <label class="stack">
           {{ t('导出范围', 'What to export') }}
-          <select v-model="range" :disabled="working">
+          <select v-model="range" :disabled="working" @change="resetFeedback">
             <option v-if="inSearch" value="page">{{ t('当前页', 'Current page') }}</option>
             <option v-if="inSearch" value="all">{{ t('全部公开结果', 'All public results') }}</option>
             <option v-if="route.view === 'library' || route.view === 'review'" value="library">
@@ -324,7 +331,7 @@ function resetFeedback() {
         </label>
         <label class="stack">
           {{ t('文件格式', 'File format') }}
-          <select v-model="format" :disabled="working">
+          <select v-model="format" :disabled="working" @change="resetFeedback">
             <option v-for="(_, k) in formats" :value="k" :key="k">{{ labels[k] }}</option>
           </select>
         </label>
@@ -370,8 +377,18 @@ function resetFeedback() {
           {{ t('下载这些论文的复核文件', 'Download a review with these IDs') }}
         </button>
         <div v-if="working">
-          <progress :value="progress" :max="total"></progress>
-          <p class="hint">{{ count(progress) }} / {{ count(total) }}</p>
+          <progress
+            :value="progress || undefined"
+            :max="total"
+            :aria-label="t('导出进度', 'Export progress')"
+          ></progress>
+          <p class="hint" role="status">
+            {{
+              progress
+                ? count(progress) + ' / ' + count(total)
+                : t('正在读取和核验论文资料…', 'Loading and verifying papers…')
+            }}
+          </p>
         </div>
       </template>
       <template v-else-if="sheet === 'review'">

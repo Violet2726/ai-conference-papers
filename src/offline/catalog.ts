@@ -189,33 +189,23 @@ export async function install(info: CatalogInfo) {
         const url = base + path
         const old = saved.has(url) ? await cache.match(url) : undefined
         if (!old || (await digest(new Uint8Array(await old.arrayBuffer()))) !== hash) {
-          let ok = false
-          for (let i = 0; i < 2; i++) {
-            try {
-              const file = await resource(path, c.signal, bytes)
-              ensure(
-                file.bytes.byteLength === bytes && (await digest(file.bytes)) === hash,
-                'offline ' + path,
-              )
-              const headers = new Headers()
-              for (const key of [
-                'Content-Type',
-                'Content-Security-Policy',
-                'Referrer-Policy',
-                'X-Content-Type-Options',
-              ]) {
-                const v = file.headers.get(key)
-                if (v) headers.set(key, v)
-              }
-              c.signal.throwIfAborted()
-              await cache.put(url, new Response(file.bytes, { headers }))
-              ok = true
-              break
-            } catch (e) {
-              if (i || c.signal.aborted || e instanceof DOMException) throw e
-            }
+          const file = await resource(path, c.signal, bytes)
+          ensure(
+            file.bytes.byteLength === bytes && (await digest(file.bytes)) === hash,
+            'offline ' + path,
+          )
+          const headers = new Headers()
+          for (const key of [
+            'Content-Type',
+            'Content-Security-Policy',
+            'Referrer-Policy',
+            'X-Content-Type-Options',
+          ]) {
+            const v = file.headers.get(key)
+            if (v) headers.set(key, v)
           }
-          ensure(ok, path)
+          c.signal.throwIfAborted()
+          await cache.put(url, new Response(file.bytes, { headers }))
         }
         done += bytes
         if (++completed % 10 === 0 || completed === files.length) {
