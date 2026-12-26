@@ -26,6 +26,7 @@ export async function prepare(store: Store, expr: Expression, signal?: AbortSign
     if (atom.inflection) variantsForAtom.push({ words: [atom.inflection], expanded: true })
     if (atom.alias.length) variantsForAtom.push({ words: atom.alias, expanded: true })
     variants.set(atom, variantsForAtom)
+    for (const family of atom.support ?? []) for (const word of family) wanted.add(word)
     for (const variant of variantsForAtom) for (const w of variant.words) wanted.add(w)
   }
   const covers = (w: string, lo: string, hi: string) =>
@@ -288,11 +289,22 @@ export function score(expr: Expression, b: Prepared, lengths: Lengths, groups?: 
         if (coverage) {
           ;(idf ? terms : unmatched).push(atom.terms[0]!)
           mass += idf
-          for (let i = 0; i < n; i++)
-            if (points[i]) {
-              coverage[i] = coverage[i]! + idf
-              partial[i] = partial[i]! + points[i]!
+          if (!idf) continue
+          for (let i = 0; i < n; i++) if (points[i]) coverage[i] = coverage[i]! + idf
+          // Only the original clause affects admission or full coverage.
+          // Compare each related family at 65% of the original IDF.
+          const best = atom.support?.length ? points.slice() : points
+          for (const family of atom.support ?? []) {
+            const forms = family.map((word, i) => ({ words: [word], expanded: i > 0 }))
+            const other = evaluate(forms, atom.fields)
+            if (!other) continue
+            for (let i = 0; i < n; i++) {
+              if (!points[i]) continue
+              const value = Math.floor((points[i]! * 13 * idf + 10 * other) / (20 * other))
+              if (value > best[i]!) best[i] = value
             }
+          }
+          for (let i = 0; i < n; i++) partial[i] = partial[i]! + best[i]!
         } else {
           for (let i = 0; i < n; i++)
             partial[i] = points[i] && partial[i]! >= 0 ? partial[i]! + points[i]! : -1
@@ -367,6 +379,13 @@ function authorMatches(source: FieldValue, choices: string[][]) {
   }
   return { quality, matches }
 }
+function* evidence(variants: Variants, atom: Atom): Generator<Variant> {
+  yield* variants.get(atom)!
+  for (const family of atom.support ?? []) {
+    for (const word of family) yield { words: [word], expanded: true }
+  }
+}
+
 export type Pattern = { expression: Expression; variants: Variants; exact: boolean; lexicon: Lexicon }
 // Compute marks from the compact card, including in split view where the
 // abstract may never be loaded. Only mark authors satisfying the name filter.
@@ -387,7 +406,7 @@ export function cardMarks(
     const source = { value, tokens: spans(value, lexicon), author }
     const out: Match[] = []
     for (const atom of relevant) {
-      for (const alt of variants.get(atom)!) out.push(...occurrences(source, alt, field))
+      for (const alt of evidence(variants, atom)) out.push(...occurrences(source, alt, field))
     }
     if (name.length) out.push(...(authorMatches(source, name)?.matches ?? []))
     return out
@@ -421,7 +440,7 @@ export function explain(
     const repeated = new Map<Match, Match[]>()
     for (const atom of group) {
       const size = block.length
-      for (const alt of variants.get(atom)!) {
+      for (const alt of evidence(variants, atom)) {
         for (const [index, sources] of fields.entries()) {
           if (!(atom.fields & (1 << index))) continue
           for (const source of sources) {

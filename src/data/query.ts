@@ -168,6 +168,7 @@ export type Atom = {
   prefix: boolean
   alias: string[]
   inflection: string
+  support?: string[][]
 }
 export type Expression = {
   groups: Atom[][]
@@ -262,6 +263,13 @@ export function parse(q: Query, lex: Lexicon, exact = false, literal?: string): 
         fields: 7,
         prefix: false,
         inflection,
+        support:
+          content.length > 1
+            ? (known(lex.related, word)?.map((term) => {
+                const other = known(lex.inflections, term)
+                return other ? [term, other] : [term]
+              }) ?? [])
+            : [],
         alias: q.expand ? (known(lex.aliases, word) ?? known(lex.aliases, inflection) ?? []) : [],
       }
     })

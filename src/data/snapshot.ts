@@ -1,4 +1,14 @@
-import { CatalogFailure, ensure, fail, isId, isObject, isPin, isWebURL, known } from './types.ts'
+import {
+  CONTRACT,
+  CatalogFailure,
+  ensure,
+  fail,
+  isId,
+  isObject,
+  isPin,
+  isWebURL,
+  known,
+} from './types.ts'
 import type { Card, Entry, Manifest, Paper, Pin } from './types.ts'
 
 export type ReadAsset = (
@@ -27,7 +37,7 @@ export function checkEntry(v: unknown): asserts v is Entry {
 }
 export function checkManifest(x: unknown, pin: Pin): asserts x is Manifest {
   ensure(isObject(x) && x.release === pin.release && isPin(pin.snapshot), 'manifest')
-  if (x.contract !== 4) fail('CONTRACT_UNSUPPORTED')
+  if (x.contract !== CONTRACT) fail('CONTRACT_UNSUPPORTED')
   ensure(
     x.page_size === 32 &&
       safeInt(x.records) &&

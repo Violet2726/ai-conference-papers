@@ -18,6 +18,7 @@ test('the field selector is a reversible projection of a single phrase', () => {
     const ast = parse(queryFrom({ q }), {
       unicode: '',
       inflections: {},
+      related: {},
       author_spellings: {},
       stop: [],
       aliases: {},
@@ -106,6 +107,7 @@ test('title marks cover repeated terms, respect scope and preserve the original 
   const lexicon = {
     unicode: '',
     inflections: {},
+    related: {},
     author_spellings: {},
     stop: [],
     aliases: {},
@@ -161,6 +163,7 @@ test('only complete query groups contribute marks on compact cards, independent 
   const lexicon = {
     unicode: '',
     inflections: {},
+    related: {},
     author_spellings: {},
     stop: [],
     aliases: {},
@@ -225,6 +228,7 @@ test('abstract display includes repeated matches without changing SDK evidence, 
   const lexicon = {
     unicode: '',
     inflections: {},
+    related: {},
     author_spellings: {},
     stop: [],
     aliases: {},

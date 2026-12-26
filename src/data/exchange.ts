@@ -1,5 +1,5 @@
 import type { Query, Review } from './types.ts'
-import { fail, isObject, isPin, isId, facets } from './types.ts'
+import { CONTRACT, fail, isObject, isPin, isId, facets } from './types.ts'
 import { queryFrom, wireQuery } from './query.ts'
 
 function encoded(v: string) {
@@ -68,7 +68,7 @@ export function parseReview(data: unknown): Review {
     !isObject(data) ||
     Object.keys(data).some((k) => !allowed.has(k)) ||
     data.kind !== 'review' ||
-    data.contract !== 4 ||
+    data.contract !== CONTRACT ||
     !isPin(data.snapshot) ||
     typeof data.created_at !== 'string' ||
     !Number.isFinite(Date.parse(data.created_at)) ||
@@ -78,7 +78,7 @@ export function parseReview(data: unknown): Review {
     return fail('INVALID_REVIEW')
   const doc: Review = {
     kind: 'review',
-    contract: 4,
+    contract: CONTRACT,
     snapshot: data.snapshot,
     selection: data.selection,
     query: wireQuery(queryFrom(data.query)),
@@ -105,7 +105,7 @@ export function parseReview(data: unknown): Review {
 export function review(snapshot: string, query: Query, ids?: string[]): Review {
   return parseReview({
     kind: 'review',
-    contract: 4,
+    contract: CONTRACT,
     snapshot,
     query: wireQuery(query),
     selection: ids ? 'selected' : 'all',

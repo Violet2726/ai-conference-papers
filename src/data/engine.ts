@@ -170,6 +170,7 @@ export class Engine {
         isObject(lexicon?.forms) &&
         isObject(lexicon?.exceptions) &&
         isObject(lexicon?.inflections) &&
+        isObject(lexicon?.related) &&
         isObject(lexicon?.author_spellings) &&
         Array.isArray(lexicon?.stop),
       'lexicon',
