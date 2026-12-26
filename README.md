@@ -10,7 +10,7 @@
 
 ## 第一次使用
 
-已经取得完整站点压缩包时，可以直接运行下列命令。需要 Python 3.10 或更高版本的标准库。在 Windows 上也可以完整解压，双击 `Start.cmd`。
+已经取得完整站点压缩包时，可以直接运行下列命令。推荐使用 Python 3.12 或更高版本，无需安装额外依赖。在 Windows 上也可以完整解压，双击 `Start.cmd`。
 
 ```sh
 python -B AI-Conference-Papers-frontend.zip --open
@@ -94,7 +94,7 @@ npm run preview
 ## 部署和测试
 
 - 仅部署 `dist/`。将其作为独立站点放在 HTTPS 静态主机上。保留相对路径。`.json.gz` 按 `application/gzip` 原样传输，勿添加 `Content-Encoding` 或二次转码。入口、`catalog.json`、`offline.json` 和 `offline.js` 需重新验证，带内容指纹的资源可以长期缓存。`vercel.json` 定义构建和响应头。Vercel 从 `frontend` 构建。`npm run build:release` 用 Node.js 24 下载 [GitHub 发行页](https://github.com/Violet2726/ai-conference-papers/releases/tag/data-2026.12.26)的固定目录包，核对整个 ZIP 的 SHA-256 后用 Python 3 标准库解包，再检查清单与分块。普通的 `npm run build` 只读本机输入。
-- `npm run check` 运行严格类型检查、独立查询向量、完整性、备份和格式检查。`npx playwright install --with-deps chromium firefox webkit` 后用 `npm run test:e2e -- --workers 1` 检查刚构建的站点。测试会用 Python 3.10 或更高版本启动交付包所用的本机服务器。全量离线测试默认只在 Chromium 执行，设置 `ACP_OFFLINE_ALL=1` 可覆盖其他两个引擎。
+- `npm run check` 运行严格类型检查、独立查询向量、完整性、备份和格式检查。`npx playwright install --with-deps chromium firefox webkit` 后用 `npm run test:e2e -- --workers 1` 检查刚构建的站点。CI 使用 Python 3.12 启动交付包所用的本机服务器。全量离线测试默认只在 Chromium 执行，设置 `ACP_OFFLINE_ALL=1` 可覆盖其他两个引擎。
 - CI 分别构建演示目录和正式目录，三个浏览器引擎均运行离线安装。正式构建必须匹配 `tests/production.json.gz`。更新目录时，在安装了同版 wheel 的环境中执行 `python -I "$SDK/tools/handoff.py" --installed "$FRONTEND/tests/production.json.gz"`，再核对 `data-version.json` 的清单指纹与发行包散列。可用 `ACP_CONTRACTS` 和 `ACP_SUITE` 校验独立候选目录。
 - 接入本机测试服务时，`ACP_TEST_SERVICE` 指向含虚拟环境与 `scripts.local_session` 的独立服务源码。PDF 场景还需 `ACP_TEST_PDF`、`ACP_TEST_ASSETS`、`ACP_TEST_BWRAP`。浏览器测试使用一次性身份和本机固定应答。
 - 应用代码以 [MIT](LICENSE) 开源。作者、出版物、论文摘要与外部链接各有其来源和使用条件，见[第三方声明](docs/third-party-notices.md) · [数据使用与署名](docs/data-disclaimer.md)和记录中的证据。

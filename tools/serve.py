@@ -41,7 +41,7 @@ START = (
 INSTRUCTIONS = """AI Conference Papers
 
 Windows users can extract the entire archive and run Start.cmd.
-You can also run the ZIP directly with Python 3.10 or newer.
+You can also run the ZIP directly with Python 3.12 or newer.
 
     python -B AI-Conference-Papers-frontend.zip --open
 
@@ -54,7 +54,7 @@ The dist/ directory is a standalone static site. The .json.gz files
 must be sent as application/gzip without Content-Encoding. Serve from
 a dedicated HTTPS origin, or use loopback locally. See dist/NOTICE.txt.
 
-检索、阅读和导出可离线使用。无需启动 SDK 或翻译服务。
+本机启动推荐使用 Python 3.12 或更新版本。检索、阅读和导出无需网络、SDK 或翻译服务。
 完整解压后在 Windows 双击 Start.cmd 即可打开。按 Ctrl+C 关闭服务。
 个人资料保存在浏览器里。更换设备、浏览器或地址前，请从设置导出私人备份。
 """
