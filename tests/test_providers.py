@@ -330,7 +330,14 @@ def test_title_abstract_parser_rejects_json_embedded_in_extra_text():
     assert error.value.code == "MODEL_OUTPUT_INVALID"
 
 
-def test_title_abstract_retries_a_new_english_word_in_chinese_prose():
+@pytest.mark.parametrize(
+    ("phrase", "reason"),
+    [
+        (" formulization ", {"unexpected_english_tokens": ["formulization"]}),
+        ("表\ufffd述", {"replacement_character": True}),
+    ],
+)
+def test_only_the_damaged_abstract_is_retranslated(phrase, reason):
     calls = []
 
     class StubBudget:
@@ -346,13 +353,13 @@ def test_title_abstract_retries_a_new_english_word_in_chinese_prose():
                 return json.dumps(
                     {
                         "title": "评估新语言模型",
-                        "abstract": "物理学中引力定律的 formulization 影响了后续科学思想。",
+                        "abstract": f"物理学中引力定律的{phrase}影响了后续科学思想。",
                     },
                     ensure_ascii=False,
                 ), None
             assert request_kind == "title_abstract_repair"
             request = json.loads(messages[1]["content"])
-            assert request["details"]["unexpected_english_tokens"] == ["formulization"]
+            assert request["details"] == reason
             return "物理学中对引力定律的表述影响了后续科学思想。", None
 
     title, abstract, _usage = translate_summary(

@@ -169,6 +169,19 @@ def _validate_sentence_completeness(source: str, translated: str, field: str) ->
         )
 
 
+def validate_text_integrity(source: str, translated: str) -> None:
+    """Keep values and formatting intact and reject new decoding damage."""
+    if translated.count("\ufffd") > source.count("\ufffd"):
+        raise ServiceError(
+            "MODEL_OUTPUT_INCOMPLETE",
+            "The model returned a Unicode replacement character.",
+            422,
+            details={"replacement_character": True},
+        )
+    _validate_preserved_numbers(source, translated)
+    _validate_rich_tags(source, translated)
+
+
 def _validate_translation_field(source: str, translated: str, field: str) -> None:
     if not source:
         if translated:
@@ -202,8 +215,7 @@ def _validate_translation_field(source: str, translated: str, field: str) -> Non
         )
         error.details = {"missing_title_qualifiers": ["Token-Level"]}
         raise error
-    _validate_preserved_numbers(source, translated)
-    _validate_rich_tags(source, translated)
+    validate_text_integrity(source, translated)
     if _looks_like_repeated_placeholder(source, translated):
         raise ServiceError(
             "MODEL_OUTPUT_INCOMPLETE",

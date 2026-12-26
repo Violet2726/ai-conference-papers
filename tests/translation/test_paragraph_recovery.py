@@ -8,7 +8,8 @@ from scisvc.errors import ServiceError
 from tests.translation.support import _translator_with_completion
 
 
-def test_incomplete_paragraph_uses_one_targeted_repair(monkeypatch):
+@pytest.mark.parametrize("broken", ["", "我们研究不确定性，结果不能证\ufffd明因果效应。"])
+def test_incomplete_paragraph_uses_one_targeted_repair(monkeypatch, broken):
     source = "We study uncertainty and the result does not prove a causal effect."
     prompt = "Role block.\n\n## Structure Rules\nKeep IDs.\n## Here is the input:\n\n" + json.dumps(
         [{"id": 0, "input": source, "layout_label": "plain text"}]
@@ -22,7 +23,7 @@ def test_incomplete_paragraph_uses_one_targeted_repair(monkeypatch):
                 {"translation": "我们研究不确定性，结果不能证明因果效应。"}, ensure_ascii=False
             )
         rows = paragraph_input(messages[-1]["content"])[1]
-        return json.dumps([{"id": rows[0]["id"], "output": source}])
+        return json.dumps([{"id": rows[0]["id"], "output": broken or source}])
 
     translator = _translator_with_completion(monkeypatch, completion)
     try:

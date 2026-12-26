@@ -146,6 +146,7 @@ def _supported_glossary_terms(
             not key
             or len(src) > 160
             or len(tgt) > 240
+            or "\ufffd" in tgt
             or not _term_occurs(source, src)
             or _is_legal_notice(src)
             or is_author_line(src)

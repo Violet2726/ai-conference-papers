@@ -20,6 +20,7 @@ from scisvc.quality.fields import (
     _is_refusal,
     _validate_sentence_completeness,
     has_unwanted_translation_prefix,
+    validate_text_integrity,
 )
 from scisvc.quality.language import (
     _han_count,
@@ -30,12 +31,10 @@ from scisvc.quality.language import (
     retained_name_credit,
     source_was_echoed,
 )
-from scisvc.quality.numbers import _validate_preserved_numbers
 from scisvc.quality.residual import (
     _repeated_cjk_term_before_enumeration,
     _untranslated_english_fragments,
 )
-from scisvc.quality.rich_text import _validate_rich_tags
 from scisvc.text_shape import MARKER_PATTERN, is_uppercase_heading, uppercase_styled_ranges
 from scisvc.vocabulary import FUNCTION_WORDS, HEADING_WORDS
 
@@ -203,8 +202,7 @@ def validate_paragraph(
     # venue line that drops its year is as wrong as a dropped value in
     # prose. Only the language/completeness demands below are limited
     # to rows that must be translated.
-    _validate_preserved_numbers(source, translated)
-    _validate_rich_tags(source, translated)
+    validate_text_integrity(source, translated)
     if integrity_only:
         return
     if _looks_like_repeated_placeholder(source, translated):
