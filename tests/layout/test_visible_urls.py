@@ -113,7 +113,7 @@ def test_preview_preserves_only_jumps_inside_its_page_range():
             )
         with pymupdf.open(stream=original.tobytes(), filetype="pdf") as src:
             preview.insert_pdf(src, from_page=1, to_page=2, links=False)
-            assert _copy_selection_links(src, preview, 1)
+            assert _copy_selection_links(src, preview, 1) == []
         with pymupdf.open(stream=preview.tobytes(), filetype="pdf") as out:
             assert sorted(dest["page"] for dest in out[0].get_links()) == [0, 1]
 
@@ -224,3 +224,23 @@ def test_only_restore_breaks_proven_too_wide_for_the_original_column(tmp_path, m
     assert t.layout_text(raw, raw) == raw
     assert t.layout_text(raw, "代码见" + URI + "。") == "代码见" + split + "。"
     assert t.layout_text(raw, URI + "/more") == URI + "/more"
+
+
+def test_unsupported_links_report_their_page_inside_the_selected_range():
+    from scisvc.preflight import _copy_selection_links
+
+    with pymupdf.open() as doc, pymupdf.open() as selected:
+        for _ in range(4):
+            doc.new_page()
+        for y in (80, 120):
+            doc[2].insert_link(
+                {
+                    "kind": pymupdf.LINK_URI,
+                    "uri": "mailto:reader@example.org",
+                    "from": pymupdf.Rect(40, y, 80, y + 10),
+                }
+            )
+        with pymupdf.open(stream=doc.tobytes(), filetype="pdf") as src:
+            selected.insert_pdf(src, from_page=1, to_page=3, links=False)
+            assert _copy_selection_links(src, selected, 1) == [2]
+            assert not selected[1].get_links()

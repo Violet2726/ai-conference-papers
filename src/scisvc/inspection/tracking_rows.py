@@ -342,5 +342,7 @@ def inspect_row(
                     needs_translation,
                 )
 
-    counts.record_trackers(trackers, preserved_source)
+    counts.record_trackers(
+        trackers, preserved_source, counts.absolute_page if section == "page" else None
+    )
     return None

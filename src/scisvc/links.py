@@ -2,6 +2,7 @@
 
 import os
 import re
+from collections import Counter
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -213,12 +214,13 @@ def _restore_page(source, output, offset: int, count: int, bilingual: bool, metr
 
 def restore_source_links(
     source_path: Path, artifacts: dict[str, Path], *, first_source_page: int
-) -> dict[str, dict[str, int]]:
+) -> dict[str, dict[str, int | list[int]]]:
     """Copy intact source geometry or reassign reflowed link anchors by page."""
     result = {}
     with pymupdf.open(source_path) as source:
         for kind, path in artifacts.items():
-            metrics = dict(
+            incomplete_pages = []
+            metrics = Counter(
                 source_links=0,
                 restored_links=0,
                 translated_url_links=0,
@@ -236,14 +238,22 @@ def restore_source_links(
                 for index, page in enumerate(output):
                     original = index + first_source_page
                     if 0 <= original < source.page_count:
+                        page_metrics: Counter[str] = Counter()
                         changed |= _restore_page(
                             source[original],
                             page,
                             first_source_page,
                             output.page_count,
                             kind == "bilingual",
-                            metrics,
+                            page_metrics,
                         )
+                        metrics.update(page_metrics)
+                        if (
+                            page_metrics["unmatched_links"]
+                            or page_metrics["skipped_links"]
+                            or page_metrics["internal_links_not_restored"]
+                        ):
+                            incomplete_pages.append(index + 1)
                 metrics["toc_entries_restored"] = _restore_source_toc(
                     source, output, first_source_page=first_source_page
                 )
@@ -252,5 +262,5 @@ def restore_source_links(
                     output.save(temporary, garbage=0, deflate=False)
             if changed:
                 os.replace(temporary, path)
-            result[kind] = metrics
+            result[kind] = {**metrics, "incomplete_pages": incomplete_pages}
     return result

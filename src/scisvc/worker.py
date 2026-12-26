@@ -211,12 +211,11 @@ async def _run_task(payload: dict, progress_state: dict) -> int:
         link_candidates,
         first_source_page=0,
     )
-    links_incomplete = payload.get("links_incomplete") is True or any(
-        values["unmatched_links"]
-        or values["skipped_links"]
-        or values["internal_links_not_restored"]
-        for values in hyperlink_metrics.values()
-    )
+    # Both extraction and reflow use one-based pages within the selection.
+    # The renderer applies the original page offset once for the whole report.
+    incomplete_link_pages = set(payload["incomplete_link_pages"])
+    for artifact in hyperlink_metrics.values():
+        incomplete_link_pages.update(artifact["incomplete_pages"])
 
     progress_state["stage"] = "artifact_validation"
     source = context.source
@@ -234,7 +233,7 @@ async def _run_task(payload: dict, progress_state: dict) -> int:
         translator,
         work_dir,
         bibliography_initial_inside,
-        links_incomplete,
+        sorted(incomplete_link_pages),
         progress_state,
     )
     if translator:

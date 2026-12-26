@@ -152,9 +152,10 @@ def quality_review_from_metrics(metrics: dict) -> QualityReview:
                     terminology_terms=low_terms[:10],
                 )
             )
-    for code in ("upstream_fallback_used", "pdf_links_not_fully_preserved"):
-        if code in flags:
-            reasons.append(QualityReviewReason(code=code))
+    if "upstream_fallback_used" in flags:
+        reasons.append(reason("upstream_fallback_used", metrics["translated_fallback_pages"]))
+    if "pdf_links_not_fully_preserved" in flags:
+        reasons.append(reason("pdf_links_not_fully_preserved", metrics["incomplete_link_pages"]))
     if "no_translatable_content" in flags:
         return QualityReview(
             level="retained_only",

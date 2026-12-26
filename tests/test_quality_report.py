@@ -8,6 +8,7 @@ def test_quality_review_names_every_reason_with_source_pages():
                 "possible_untranslated_pages",
                 "alignment_unverified",
                 "upstream_fallback_used",
+                "pdf_links_not_fully_preserved",
             ],
             "possible_untranslated_pages": [2],
             "final_pdf_alignment_unverified": [
@@ -16,6 +17,8 @@ def test_quality_review_names_every_reason_with_source_pages():
             "identifier_fidelity_pages": [2],
             "pdf_unsearchable_pages": [2],
             "pdf_rule_collision_pages": [2],
+            "translated_fallback_pages": [1],
+            "incomplete_link_pages": [1, 2],
             "page_mapping": [
                 {"output_page": 1, "source_page": 19},
                 {"output_page": 2, "source_page": 20},
@@ -29,7 +32,8 @@ def test_quality_review_names_every_reason_with_source_pages():
         ("identifier_fidelity", [20], [2]),
         ("pdf_text_not_fully_searchable", [20], [2]),
         ("pdf_rule_collision", [20], [2]),
-        ("upstream_fallback_used", [], []),
+        ("upstream_fallback_used", [19], [1]),
+        ("pdf_links_not_fully_preserved", [19, 20], [1, 2]),
     ]
 
 

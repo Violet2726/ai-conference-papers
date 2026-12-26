@@ -109,7 +109,7 @@ class PageSelection:
     last: int
     starts_in_references: bool = False
     references_only: bool = False
-    links_incomplete: bool = False
+    incomplete_link_pages: tuple[int, ...] = ()
 
     @property
     def count(self) -> int:
@@ -134,7 +134,7 @@ async def render(
         parse_only=gateway is None,
         starts_in_references=selection.starts_in_references,
         references_only=selection.references_only,
-        links_incomplete=selection.links_incomplete,
+        incomplete_link_pages=selection.incomplete_link_pages,
     )
     proc = await sandbox.process(job, "worker")
     monitor = asyncio.create_task(sandbox.monitor(proc, job))

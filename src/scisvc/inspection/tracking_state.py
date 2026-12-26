@@ -42,6 +42,7 @@ class RowCounts:
     placeholder_errors: int = 0
     placeholder_fragment_rows: int = 0
     fallback_count: int = 0
+    fallback_pages: set[int] = field(default_factory=set)
     preserved_source_fallbacks: int = 0
     total_fallback_count: int = 0
     fallback_reason_counts: Counter[str] = field(default_factory=Counter)
@@ -63,7 +64,9 @@ class RowCounts:
     def required_rows(self) -> int:
         return self.coverage.required.total()
 
-    def record_trackers(self, trackers: list[dict], preserved_source: bool) -> None:
+    def record_trackers(
+        self, trackers: list[dict], preserved_source: bool, page: int | None
+    ) -> None:
         for tracker in trackers:
             if tracker.get("has_error") or tracker.get("error_message"):
                 message = str(tracker.get("error_message") or "").casefold()
@@ -84,6 +87,8 @@ class RowCounts:
                     self.preserved_source_fallbacks += 1
                     continue
                 self.fallback_count += 1
+                if page is not None:
+                    self.fallback_pages.add(page)
                 message = str(tracker.get("error_message") or "").casefold()
                 self.fallback_reason_counts[
                     _tracker_error_category(message) if message else "unspecified"

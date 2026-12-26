@@ -151,7 +151,7 @@ class Intake:
             limits.get("last", details["pages"]),
             details.get("starts_in_references") is True,
             details.get("references_only") is True,
-            details.get("links_incomplete") is True,
+            tuple(details["incomplete_link_pages"]),
         )
         return (
             source.model_dump(mode="json", exclude_none=True),

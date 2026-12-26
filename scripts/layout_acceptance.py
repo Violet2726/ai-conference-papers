@@ -111,7 +111,7 @@ async def run(args):
                     args.last,
                     info.get("starts_in_references", False),
                     info.get("references_only", False),
-                    info.get("links_incomplete", False),
+                    tuple(info["incomplete_link_pages"]),
                 )
                 peaks = dict(rss_sum_bytes=0, processes=0, workspace_bytes=0)
                 sampler = asyncio.create_task(profile(job, peaks))
@@ -130,7 +130,7 @@ async def run(args):
                     source_sha256=digest,
                     source_pages=info["pages"],
                     selected=[args.first, args.last],
-                    cropped_links=sel.links_incomplete,
+                    incomplete_link_pages=sel.incomplete_link_pages,
                     preflight_s=round(preflight, 3),
                     total_s=round(time.monotonic() - started, 3),
                     peak=peaks,

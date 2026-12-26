@@ -109,6 +109,7 @@ def _run_worker_with_engine_error(tmp_path, monkeypatch, capsys, *, with_parts):
         "max_output_bytes": 10_000_000,
         "outputs": ["monolingual"],
         "parse_only": True,
+        "incomplete_link_pages": [2],
     }
     exit_code = asyncio.run(worker.run(payload))
     events = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
@@ -121,6 +122,8 @@ def test_engine_error_recovers_from_complete_part_outputs(tmp_path, monkeypatch,
     assert event["type"] == "complete"
     metrics = event["metrics"]
     assert metrics["output_recovered_from_parts"] == ["monolingual"]
+    assert metrics["incomplete_link_pages"] == [2]
+    assert "pdf_links_not_fully_preserved" in metrics["quality_flags"]
     assert metrics["recovered_after_engine_failure"] == "TRANSLATION_FAILED"
     assert metrics["engine_error_type"] == "engine_event"
     assert metrics["engine_error_log"] == ["TRANSLATION_FAILED"]

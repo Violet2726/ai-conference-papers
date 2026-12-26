@@ -278,6 +278,7 @@ def reconcile_pages(ctx: InspectionContext, counts: RowCounts) -> Verdict:
                 counts.reference_evidence_outside_region
             ),
             "translated_paragraph_fallbacks": counts.fallback_count,
+            "translated_fallback_pages": sorted(counts.fallback_pages),
             "upstream_fallback_reason_counts": dict(sorted(counts.fallback_reason_counts.items())),
             "translation_warnings": counts.warning_count,
             "tracking_numeric_checks_deferred_to_final_pdf": (

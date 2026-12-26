@@ -133,7 +133,7 @@ def evaluate_coverage(
     translator,
     work_dir: Path,
     bibliography_initial_inside: bool,
-    links_incomplete: bool,
+    incomplete_link_pages: list[int],
     progress: dict,
 ) -> dict:
     parse_only = translator is None
@@ -181,7 +181,7 @@ def evaluate_coverage(
     identifier_pages = set(tracking.get("identifier_fidelity_pages", ()))
     identifier_pages.update(row["output_page"] for row in ids)
     for present, flag in (
-        (links_incomplete, "pdf_links_not_fully_preserved"),
+        (incomplete_link_pages, "pdf_links_not_fully_preserved"),
         (residual or tracking.get("unlocated_warning"), "possible_untranslated_pages"),
         (identifier_pages, "identifier_fidelity"),
         (
@@ -210,6 +210,7 @@ def evaluate_coverage(
         "searchable_text_pages": {k: d.searchable for k, d in outputs.items()},
         "pdf_unsearchable_pages": unsearchable,
         "pdf_rule_collision_pages": collisions,
+        "incomplete_link_pages": incomplete_link_pages,
         "quality_flags": sorted(flags),
         "output_pages": page_count,
         "translation_coverage_status": _translation_coverage_status(

@@ -373,3 +373,28 @@ def test_tracking_does_not_flag_a_page_for_a_preserved_math_expression(tmp_path)
     assert error is None
     assert "possible_untranslated_pages" not in flags
     assert "possible_untranslated_pages" not in _metrics
+
+
+def test_only_translated_rows_with_an_identified_page_locate_a_fallback(tmp_path):
+    formula = "δ ← min{g, (Aj − τ)/k, mina:ca>0 Ra/ca}"
+    source = "The model learned to recognize new objects."
+
+    def row(text, output):
+        return dict(
+            pdf_unicode=text,
+            input=text,
+            output=output,
+            llm_translate_trackers=[{"fallback_to_translate": True}],
+        )
+
+    record = {
+        "page": [
+            {"paragraph": [row(formula, formula)]},
+            {"paragraph": [row(source, "模型学会了识别新物体。")]},
+        ]
+    }
+    (tmp_path / "translate_tracking.json").write_text(json.dumps(record), encoding="utf-8")
+    metrics, flags, error = inspect_translation_tracking(tmp_path, required=True, expected_pages=2)
+    assert error is None
+    assert "upstream_fallback_used" in flags
+    assert metrics["translated_fallback_pages"] == [2]

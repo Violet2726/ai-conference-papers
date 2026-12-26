@@ -24,9 +24,9 @@ def _opening_view(doc, xref: int) -> bool:
     )
 
 
-def _copy_selection_links(doc, selected, offset: int) -> bool:
+def _copy_selection_links(doc, selected, offset: int) -> list[int]:
     """Rebuild safe links only. Destinations outside the preview stay outside it."""
-    complete = True
+    missing: set[int] = set()
     for index in range(selected.page_count):
         target = selected[index]
         for link in doc[index + offset].get_links():
@@ -48,14 +48,14 @@ def _copy_selection_links(doc, selected, offset: int) -> bool:
                     to=link.get("to") or pymupdf.Point(0, 0),
                 )
             else:
-                complete = False
+                missing.add(index + 1)
                 continue
             item["from"] = link["from"]
             try:
                 target.insert_link(item)
             except (TypeError, ValueError, RuntimeError):
-                complete = False
-    return complete
+                missing.add(index + 1)
+    return sorted(missing)
 
 
 def inspect(payload: dict) -> dict:
@@ -131,7 +131,7 @@ def inspect(payload: dict) -> dict:
                 )
                 if selected.page_count != last - start + 1:
                     return {"error": "OUTPUT_COVERAGE_FAILED"}
-                result["links_incomplete"] = not _copy_selection_links(doc, selected, start - 1)
+                result["incomplete_link_pages"] = _copy_selection_links(doc, selected, start - 1)
                 _restore_source_toc(doc, selected, first_source_page=start - 1)
                 selected.save("/job/selected.pdf", garbage=4, deflate=True)
         if payload.get("mode") == "output":

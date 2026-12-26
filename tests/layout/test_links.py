@@ -142,6 +142,8 @@ def test_bilingual_pdf_restores_page_mapped_internal_links(tmp_path):
     assert metrics["monolingual"]["internal_links_restored"] == 1
     assert metrics["monolingual"]["internal_links_not_restored"] == 1
     assert metrics["monolingual"]["skipped_links"] == 0
+    assert metrics["monolingual"]["incomplete_pages"] == [1]
+    assert metrics["bilingual"]["incomplete_pages"] == []
 
 
 def test_monolingual_internal_links_match_fullwidth_anchors_one_to_one(tmp_path):
