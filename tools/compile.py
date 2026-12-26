@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import itertools
 import json
+import re
 import sys
 import tempfile
 import unicodedata
@@ -28,6 +29,7 @@ from confpapers.query import (
     ALIASES,
     FORMS,
     GREEK,
+    STOP,
     normalize,
     record_keys,
     words,
@@ -60,7 +62,73 @@ def fixture() -> tuple[list[dict], list[dict]]:
     return [admit(r, meta["key"], meta, synthetic=True) for r in raw], [meta]
 
 
-def forms() -> dict:
+def inflections(rows: list[dict]) -> dict[str, str]:
+    """Pair only attested forms, without folding names or altering exact postings."""
+    # Short lower-case words are ambiguous. For initials, require the
+    # capitalized base and a literal lower-case plural s in the source.
+    tokens = re.compile(r"\b[a-zA-Z]{2,}\b(?!://)")
+    counts: Counter[str] = Counter()
+    for row in rows:
+        counts.update(
+            {
+                t.lower() if t.istitle() else t
+                for t in tokens.findall(row["title"] + " " + (row["abstract"] or ""))
+            }
+        )
+    total: Counter[str] = Counter()
+    for term, frequency in counts.items():
+        total[term.lower()] += frequency
+    pairs: dict[str, set[str]] = defaultdict(set)
+    for word, frequency in counts.items():
+        if (
+            frequency < 3
+            or not re.fullmatch(r"(?:[a-z]{4,}|[A-Z]{2,})s", word)
+            or word.endswith(("ss", "is", "us"))
+        ):
+            continue
+        forms = [word[:-1]]
+        if word.endswith("ies"):
+            forms.append(word[:-3] + "y")
+        if word.endswith(("ses", "xes", "zes", "ches", "shes")):
+            forms.append(word[:-2])
+        base = max(forms, key=lambda w: counts[w])
+        folded = word.lower()
+        # Both spellings must be used predominantly in the same way.
+        # Case folding alone confuses method names with ordinary nouns.
+        if (
+            counts[base] < 12
+            or folded in FORMS
+            or base.lower() in FORMS
+            or counts[base] * 2 <= total[base.lower()]
+            or frequency * 2 <= total[folded]
+        ):
+            continue
+        pairs[folded].add(base.lower())
+        pairs[base.lower()].add(folded)
+    # A spelling may have several different uses. Only reversible
+    # one-to-one pairs are useful for exploration.
+    return {w: v for w in sorted(pairs) if len(pairs[w]) == 1 for v in pairs[w] if len(pairs[v]) == 1}
+
+
+def author_spellings(rows: list[dict]) -> dict[str, list[str]]:
+    """Index only variants actually used in bylines. Preserve the printed names."""
+    variants: dict[str, set[str]] = defaultdict(set)
+    for row in rows:
+        for name in row["authors"]:
+            if name.isascii():
+                continue
+            for term in words(name):
+                if term.isascii():
+                    continue
+                plain = "".join(
+                    c for c in unicodedata.normalize("NFD", term) if not unicodedata.combining(c)
+                )
+                if plain and plain.isascii():
+                    variants[plain].add(term)
+    return {k: sorted(v) for k, v in sorted(variants.items())}
+
+
+def forms(rows: list[dict]) -> dict:
     # The same lexical exceptions ship to the browser. Lowercase and casefold differ.
     exceptions = {
         c: c.casefold() for c in map(chr, range(sys.maxunicode + 1)) if c.lower() != c.casefold()
@@ -71,6 +139,9 @@ def forms() -> dict:
         "greek": GREEK,
         "forms": FORMS,
         "aliases": ALIASES,
+        "stop": sorted(STOP),
+        "inflections": inflections(rows),
+        "author_spellings": author_spellings(rows),
     }
 
 
@@ -163,8 +234,8 @@ def facets(rows: list[dict], editions: list[dict]) -> dict:
         name: [d[row["evidence"]["source"] if name == "edition" else row[name]] for row in rows]
         for name, d in indices.items()
     }
-    columns["abstract"] = [int(bool(row["abstract"])) for row in rows]
-    columns["title_words"] = [len(words(row["title"])) for row in rows]
+    for key in ("title", "abstract"):
+        columns[key + "_words"] = [len(words(row[key] or "")) for row in rows]
     return {"values": tables, "columns": columns}
 
 
@@ -232,7 +303,7 @@ def compile_into(
     if not definitions:
         raise ValueError("no contracts found")
     files.append(write("contracts", "contracts/definitions.json.gz", definitions))
-    files.append(write("lexicon", "search/lexicon.json.gz", forms()))
+    files.append(write("lexicon", "search/lexicon.json.gz", forms(rows)))
     files.append(write("facets", "search/facets.json.gz", facets(rows, editions)))
     order = sorted(range(len(rows)), key=lambda i: normalize(rows[i]["title"]))
     rank = [0] * len(rows)

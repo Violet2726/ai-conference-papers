@@ -11,6 +11,7 @@ from confpapers.query import identifier, parse_expression, words
 @pytest.mark.parametrize(
     "raw",
     [
+        "A* vs Q* and ScanNet++ with QuIP#",
         "Back to the Future: Toward a Hybrid Architecture for Ad Hoc Teamwork",
         'Why "x" OR -title:"y" (a* b) and abstract:text?',
         "C++\nand\tC# *without* accidental:filters",
@@ -30,7 +31,7 @@ def test_for_title_preserves_one_literal_atom_and_all_original_terms(raw):
     assert not identifier(query.q)
     result = parse_expression(query)
     [[atom]] = result.groups
-    assert not result.excluded and atom.field == 0
+    assert not result.excluded and atom.fields == 1
     assert not atom.alias and not atom.prefix
     assert atom.terms == words(raw)
     assert Query.parse(query.json()) == query

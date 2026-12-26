@@ -1,4 +1,4 @@
-"""Contract 2 discovery. CLI requests, responses and release definitions share these schemas."""
+"""Contract discovery. CLI requests, responses and release definitions share these schemas."""
 
 from __future__ import annotations
 
@@ -50,6 +50,11 @@ QUERY = obj(
         "author": {**TEXT, "maxLength": 160, "default": ""},
         "sort": {"enum": list(SORTS), "default": "relevance"},
         "expand": {**YES, "default": False},
+        "explore": {
+            **YES,
+            "default": False,
+            "description": "Rank a free-text topic by partial matches in titles, abstracts and topics. No query operators.",
+        },
         "include_inactive": {**YES, "default": False},
         "with_abstract": {**YES, "default": False},
     },
@@ -267,6 +272,8 @@ OUTPUTS = {
             "scope": obj({"editions": ONE, "records": NUM, "abstracts": NUM}),
             "facets": {"type": "object"},
             "expansions": {"type": "object"},
+            "terms": arr(TEXT),
+            "unmatched": arr(TEXT),
         },
         (*PAGE, "query", "scope"),
     ),

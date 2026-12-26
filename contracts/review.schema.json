@@ -17,7 +17,7 @@
   },
   "properties": {
     "contract": {
-      "const": 2
+      "const": 3
     },
     "created_at": {
       "format": "date-time",
@@ -55,6 +55,11 @@
         },
         "expand": {
           "default": false,
+          "type": "boolean"
+        },
+        "explore": {
+          "default": false,
+          "description": "Rank a free-text topic by partial matches in titles, abstracts and topics. No query operators.",
           "type": "boolean"
         },
         "include_inactive": {

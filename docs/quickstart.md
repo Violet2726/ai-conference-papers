@@ -22,7 +22,7 @@ confpapers resolve 'https://aclanthology.org/2023.acl-short.133/'
 confpapers get acl-2023-short.133 acl-2023-long.467 --fields title,authors,abstract,url,evidence
 ~~~
 
-在全量目录的 ACL 2023 主会范围内，第一条的总数为 5，第二条为 2。前者允许跨字段，后者要求同一字段且连续。摘要没有进入本次发行时，读取 `abstract_missing`，从原始条目核对。复用摘要时核对 `evidence.abstract` 中的出处、版本和条件。不向用户声称已读全文。
+在全量目录的 ACL 2023 主会范围内，第一条的总数为 5，第二条为 2。前者允许跨字段，后者要求同一字段且连续。目录中缺少摘要时，读取 `abstract_missing`，从原始条目核对。沿 `evidence.abstract.locator` 核对实际出处和版本。不向用户声称已读全文。
 
 ~~~python
 from confpapers import Catalog, Query
@@ -43,6 +43,21 @@ with Catalog.open() as db:
 
 `max_bytes` 衡量整页紧凑 JSON 的 UTF-8 字节，包括查询、分面和游标。SDK 在条数上限内返回能放下的最长连续结果。最后一页没有续页游标，有时比尚未结束的短页更小。不能放下任何一条时，`error.details.minimum` 给出当前起点所需的最小预算。
 
+### 从问题找候选
+
+~~~python
+from confpapers import Catalog, Query
+
+with Catalog.open() as db:
+    q = Query("How can retrieval help question answering?", explore=True, venues=["acl"])
+    page = db.search(q, fields=["title", "match"], limit=5)
+    print(page.terms, page.as_dict().get("unmatched", []))
+    for hit in page.items:
+        print(hit.title, [(m["field"], m["text"]) for m in hit.match])
+~~~
+
+主题探索接受英文问句或关键词，允许部分匹配。`terms` 是能在目录里检索的词，`unmatched` 在有未收录词时出现。逐条核对命中语境和原文，避免从排序推断论文结论。需要限定署名可加 `author="Bernhard Scholkopf"`，输入 `Schölkopf` 则只匹配带该重音的拼写。同名仍需核对。
+
 ### 从完整题名找回一篇论文
 
 ~~~sh
@@ -62,7 +77,7 @@ with Catalog.open() as db:
 
 这篇的 ID 是 `aaai-2023-25070`。题名按连续词查找，更长的题名也可能包含这段短语。引用前核对作者、年份及来源。CLI 的 `search`、`export`、`link` 都能使用 `--title`。题名以减号开头时，传一个完整的 `--title=原题名` 参数。将输入作为参数数组的一项，避免拼到 shell 命令里。
 
-原始题名最多 504 个 Unicode 码点。双引号和星号作为分词边界处理，连续空白会合并。SDK 生成的标准查询可用 `q.json()` 传递给 JSON 调用方。原题名与自定义的 `q` 不能同时提供。题名太长时，可选择有辨识度的连续片段，或直接解析 DOI。
+原始题名最多 504 个 Unicode 码点。双引号作为分词边界，连续空白会合并。`A*`、`ScanNet++` 等保留技术符号。SDK 生成的标准查询可用 `q.json()` 传递给 JSON 调用方。原题名与自定义的 `q` 不能同时提供。题名太长时，可选择有辨识度的连续片段，或直接解析 DOI。
 
 ### 只读有摘要的论文
 

@@ -38,7 +38,7 @@ def test_all_utf8_boundaries_match_the_actual_longest_response(partial_at, limit
         for i in range(1, 13)
     ]
     total = len(records) + 7
-    meta = dict(ok=True, total=total, snapshot="a" * 64, contract=2, warnings=["β"])
+    meta = dict(ok=True, total=total, snapshot="a" * 64, contract=3, warnings=["β"])
     binding = "z" * 64
 
     def key(i: int):

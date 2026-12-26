@@ -7,22 +7,30 @@ from types import SimpleNamespace
 
 from confpapers import Catalog, Query
 from confpapers.codec import encode
-from confpapers.postings import SCORES, Hits, PositionalIndex
+from confpapers.postings import Hits, PositionalIndex
 from confpapers.query import Atom, Expression, parse_expression
 
 
-def test_compact_scores_hold_the_maximum_query_weight(monkeypatch):
+def test_individual_and_combined_scores_do_not_overflow(monkeypatch):
     index = PositionalIndex(SimpleNamespace(size=1))
-    expr = parse_expression(Query(" ".join(f"word{i}" for i in range(24))))
-    assert len(expr.groups[0]) == 24
-    monkeypatch.setattr(index, "phrase", lambda terms, field: iter([(0, 31)]))
+    expr = parse_expression(Query(" ".join(f"word{i}" for i in range(48)), explore=True))
+
+    def hit(atom):
+        match = Hits(1)
+        match.scores[0] = 45000
+        match.idf = 15000
+        match.ids.append(0)
+        return match
+
+    monkeypatch.setattr(index, "atom", hit)
     result = index.lexical(expr)
     assert result is not None and list(result.ids) == [0]
-    assert result.scores[0] == (max(SCORES) + 10) * 24
-    assert result.scores.itemsize == 2
+    assert result.scores[0] == 45000 * 48 + 47 * 11250
+    assert result.scores.itemsize == 4
+    assert Hits(1).scores.itemsize == 2
 
 
-def test_phrase_masks_match_a_field_and_author_scanner(monkeypatch):
+def test_phrase_counts_match_a_field_and_author_scanner(monkeypatch):
     rng = Random(7919)
     index = PositionalIndex(SimpleNamespace(size=75))
     positions = defaultdict(lambda: array("Q"))
@@ -36,17 +44,20 @@ def test_phrase_masks_match_a_field_and_author_scanner(monkeypatch):
     monkeypatch.setattr(index, "term", lambda term: positions[term])
     for _ in range(100):
         terms = tuple(rng.choices(("a", "b", "c", "d", "absent"), k=rng.randint(1, 6)))
-        requested = rng.choice([None, 0, 1, 2, 3])
-        expected = defaultdict(int)
+        requested = rng.choice([1, 2, 3, 4, 7, 8, 15])
+        expected = defaultdict(lambda: [0, 0, 0])
         for number, field, words in fields:
-            if requested is not None and field != requested:
+            if not requested & (1 << field):
                 continue
             for start in range(len(words) - len(terms) + 1):
                 if words[start : start + len(terms)] == terms:
-                    expected[number] |= 1 << field
-                    if field == start == 0:
-                        expected[number] |= 16
-        assert list(index.phrase(terms, requested)) == sorted(expected.items())
+                    if field < 2:
+                        expected[number][field] += 1
+                    else:
+                        expected[number][2] |= 1 << field
+        assert list(index.phrase(terms, requested)) == sorted(
+            (n, *value) for n, value in expected.items()
+        )
 
 
 def test_adjacent_slots_from_distinct_records_or_fields_do_not_match(monkeypatch):
@@ -56,7 +67,7 @@ def test_adjacent_slots_from_distinct_records_or_fields_do_not_match(monkeypatch
         "b": array("Q", [16384, 32768, 49152, 49184, 65536]),
     }
     monkeypatch.setattr(index, "term", lambda term: positions[term])
-    assert not list(index.phrase(("a", "b"), None))
+    assert not list(index.phrase(("a", "b"), 15))
 
 
 def test_evict_or_skip_oversized_entries_without_changing_the_query(monkeypatch):
@@ -90,8 +101,8 @@ def test_evict_or_skip_oversized_entries_without_changing_the_query(monkeypatch)
 
 def test_duplicate_paths_take_best_score_once(monkeypatch):
     index = PositionalIndex(SimpleNamespace(size=4))
-    single = Atom(("x",), None)
-    pair = Atom(("y",), None)
+    single = Atom(("x",), 1)
+    pair = Atom(("y",), 2)
 
     def score(atom):
         value = Hits(4)

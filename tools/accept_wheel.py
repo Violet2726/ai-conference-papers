@@ -45,6 +45,18 @@ def check_install():
         assert acl.total == 5 and acl.items[0].id == "acl-2023-short.133"
         assert db.resolve("10.18653/v1/2023.acl-short.133").id == acl.items[0].id
 
+        topic = db.search(
+            Query("How do language models use retrieved evidence?", explore=True, venues=["acl"]),
+            fields=["match", "venue"],
+            limit=5,
+        )
+        assert topic.terms and len(topic.items) == 5
+        assert all(
+            r.venue == "ACL" and r.match and all(m["field"] != "author" for m in r.match)
+            for r in topic.items
+        )
+        assert "explore=1" in db.review_link(Query(**topic.query), paper=topic.items[0].id)
+
         # Independent scan of the shipped records. Abstract coverage can legitimately
         # change between releases. A search count alone would miss swapped hits.
         cpp = re.compile(r"(?<![^\W_])c\+\+(?![^\W_])")

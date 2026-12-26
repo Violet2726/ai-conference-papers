@@ -125,7 +125,15 @@ def _verify(store: Store) -> dict:
     values = fac["values"]
     if values["edition"] != [e["key"] for e in store.manifest["editions"]] or any(
         len(cols[name]) != store.size
-        for name in ("edition", "track", "topic", "presentation", "abstract", "status", "title_words")
+        for name in (
+            "edition",
+            "track",
+            "topic",
+            "presentation",
+            "abstract_words",
+            "status",
+            "title_words",
+        )
     ):
         raise IntegrityError("facets")
     for i, info in enumerate(store.directory("details")):
@@ -147,10 +155,14 @@ def _verify(store: Store) -> dict:
                     != (r["evidence"]["source"] if name == "edition" else r[name])
                 ):
                     raise IntegrityError("facets")
-            if cols["abstract"][n] != int(bool(r["abstract"])):
-                raise IntegrityError("abstract")
-            if cols["title_words"][n] != len(words(r["title"])):
-                raise IntegrityError("title_words")
+            for key in ("title", "abstract"):
+                count = cols[key + "_words"][n]
+                if (
+                    type(count) is not int
+                    or count != len(words(r[key] or ""))
+                    or (count == 0) != (r[key] is None)
+                ):
+                    raise IntegrityError(key + "_words")
             check_abstract(r, synthetic=store.manifest["synthetic"])
             previous_id = pid
             key = r["evidence"]["source"]
@@ -218,8 +230,9 @@ def _verify(store: Store) -> dict:
             raise IntegrityError("postings")
         for term, deltas in block.items():
             for p in positions(deltas, store.size):
-                if (p >> 14) & 3 == 1 and not cols["abstract"][p >> 16]:
-                    raise IntegrityError("abstract")
+                field = (p >> 14) & 3
+                if field < 2 and (p & 16383) >= cols[("title_words", "abstract_words")[field]][p >> 16]:
+                    raise IntegrityError("postings")
                 if term == previous and p <= last:
                     raise IntegrityError("postings")
                 previous, last = term, p

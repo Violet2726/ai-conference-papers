@@ -466,3 +466,58 @@ def test_conference_names_canonicalize_before_deduplication():
     with pytest.raises(InvalidQuery):
         Query(venues=["   "])
     assert Query(tracks=["Main"]).tracks == ("Main",)
+
+
+def test_exploration_matches_content_and_reports_what_can_be_searched(db):
+    q = Query("How can retrieval help an author named Wei?", explore=True)
+    first = db.search(q, limit=1, fields=["match", "title", "abstract"])
+    assert first.terms == ["retrieval"]
+    assert first.unmatched == ["help", "author", "named", "wei"]
+    assert first.total == 3 and first.next_cursor
+    assert first.query["explore"] and "explore=1" in db.review_link(q)
+    for hit in first.items:
+        assert hit.match
+        assert all(m["field"] in ("title", "abstract", "topic") for m in hit.match)
+    with pytest.raises(CatalogError) as err:
+        db.search(Query(q.q), fields=["match", "title", "abstract"], cursor=first.next_cursor)
+    assert err.value.code == "CURSOR_MISMATCH"
+    assert db.search(Query("Wei Li", explore=True)).total == 0
+    assert db.search(Query("retrieval", author="Wei Li", explore=True)).total == 1
+    assert db.search(Query("C++ (retrieval)", explore=True)).total > 0
+    for invalid in ("in the", "!!!", " ".join(f"x{i}" for i in range(49))):
+        with pytest.raises(InvalidQuery):
+            db.search(Query(invalid, explore=True))
+    with pytest.raises(InvalidQuery):
+        Query.for_title("retrieval", explore=True)
+
+
+def test_technical_symbols_and_combining_marks_are_searchable():
+    from confpapers.query import parse_expression
+
+    text = "A* vs ScanNet++ and QuIP# by İşler"
+    terms = words(text)
+    assert terms == ("a*", "vs", "scannet++", "and", "quip#", "by", "i\u0307şler")
+    assert [text[a:b] for _, a, b in spans(text)] == text.split()
+    assert parse_expression(Query("A*")).groups[0][0].prefix is False
+    assert parse_expression(Query("scan*")).groups[0][0].prefix
+    for syntax in ("ab*", "ab*c", "ab**"):
+        with pytest.raises(InvalidQuery):
+            parse_expression(Query(syntax))
+
+
+def test_name_filter_prefers_original_spelling_and_preserves_ambiguity(tmp_path):
+    rows, editions = fixture()
+    for item, authors in zip(
+        rows, [["Zoë Müller"], ["Zoe Muller"], ["Zoë Black", "Sam Müller"]], strict=True
+    ):
+        item["authors"] = authors
+    path = tmp_path / "names"
+    pin = build_release(path, rows, editions, "names", example=True)
+    with Catalog.open(pin["snapshot"], path) as db:
+        result = db.search(Query(author="Muller Zoe"), fields=["match", "authors"])
+        assert [hit.id for hit in result.items] == [B, A]
+        assert [m["text"] for m in result.items[1].match] == ["Müller", "Zoë"]
+        assert all(m["expanded"] for m in result.items[1].match)
+        assert db.search(Query(author="Zoë Müller")).total == 1
+        assert db.search(Query('author:"Zoe Muller"')).total == 1
+        assert db.search(Query(author="Sam Black")).total == 0

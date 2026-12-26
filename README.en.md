@@ -22,6 +22,14 @@ Run `git pull --ff-only` in this checkout to update the code and data together. 
 
 The example restricts the search to 1,075 ACL 2023 long and short papers. The phrase matches 2 papers. Without quotes, the three terms can be in different fields and there are 5 hits. Omit `--edition` to search every conference.
 
+For a research question, use `--explore` to rank partial matches in titles, abstracts and topics. Structured filters still apply. Leave the flag off for a strict search with phrases, exclusions or Boolean operators.
+
+~~~sh
+confpapers search --explore "How can retrieval help question answering?" --venue ACL --fields title,match
+confpapers search 'ScanNet++' --venue ICCV
+confpapers search --author 'Bernhard Scholkopf' --fields title,authors,match
+~~~
+
 Data lives in `confpapers/data/` and its manifest pin in `confpapers/pin.json`. Queries verify the blocks they read. To validate the whole catalog and locate a paper from a different venue, run the following commands.
 
 ~~~sh

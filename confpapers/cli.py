@@ -60,7 +60,14 @@ def parser() -> Parser:
                 )
             p.add_argument("--sort", choices=("title", "relevance", "year", "oldest"))
             p.add_argument("--author")
-            p.add_argument("--expand", action="store_true")
+            p.add_argument(
+                "--expand", action="store_true", help="Also match registered acronym expansions."
+            )
+            p.add_argument(
+                "--explore",
+                action="store_true",
+                help="Find related papers from a free-text question or topic. Partial matches, no query operators.",
+            )
             p.add_argument("--include-inactive", action="store_true")
             p.add_argument(
                 "--with-abstract",

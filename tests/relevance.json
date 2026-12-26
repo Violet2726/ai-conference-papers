@@ -1,0 +1,395 @@
+[
+  {
+    "query": {
+      "q": "incomplete multi view clustering",
+      "venues": [
+        "aaai"
+      ]
+    },
+    "intent": "multi-view clustering",
+    "criterion": "missing or absent views",
+    "grades": {
+      "aaai-2026-37967": 3,
+      "aaai-2025-34207": 3,
+      "aaai-2026-40091": 3,
+      "aaai-2026-39235": 3,
+      "aaai-2025-33725": 3,
+      "aaai-2026-39865": 3,
+      "aaai-2024-29595": 3,
+      "aaai-2026-39251": 3,
+      "aaai-2025-34424": 3,
+      "aaai-2024-29000": 3,
+      "aaai-2023-26340": 3,
+      "aaai-2026-39117": 3,
+      "aaai-2025-35431": 3,
+      "aaai-2025-34439": 3,
+      "aaai-2024-29548": 3,
+      "aaai-2024-29310": 3
+    }
+  },
+  {
+    "query": {
+      "q": "audio visual event localization",
+      "venues": [
+        "acmmm"
+      ]
+    },
+    "intent": "temporal localization of audio-visual events",
+    "criterion": "joint sound and video or weak labels",
+    "grades": {
+      "acmmm-2025-3746027.3755518": 3,
+      "acmmm-2026-3767308.3836262": 1,
+      "acmmm-2023-3581783.3611722": 1,
+      "acmmm-2024-3664647.3680795": 1,
+      "acmmm-2024-3664647.3681232": 3,
+      "acmmm-2026-3767308.3835994": 3,
+      "acmmm-2025-3746027.3755563": 1,
+      "acmmm-2023-3581783.3612506": 3,
+      "acmmm-2024-3664647.3681503": 3,
+      "acmmm-2026-3767308.3835302": 3
+    }
+  },
+  {
+    "query": {
+      "q": "hallucination detection summarization",
+      "venues": [
+        "acl"
+      ]
+    },
+    "intent": "detecting unsupported content in summaries",
+    "criterion": "automatic detection or a specialized benchmark",
+    "grades": {
+      "acl-2026-long.1542": 2,
+      "acl-2026-long.680": 1,
+      "acl-2024-long.178": 1,
+      "acl-2025-long.880": 1,
+      "acl-2024-long.677": 3,
+      "acl-2026-long.704": 3,
+      "acl-2026-long.899": 1,
+      "acl-2025-short.93": 1,
+      "acl-2026-long.286": 1,
+      "acl-2025-long.1058": 1
+    }
+  },
+  {
+    "query": {
+      "q": "open vocabulary instance segmentation",
+      "venues": [
+        "cvpr"
+      ]
+    },
+    "intent": "segmenting individual object instances",
+    "criterion": "open vocabulary or novel unseen classes",
+    "grades": {
+      "cvpr-2026-Tao_GeoGuide_Hierarchical_Geometric_Guidance_for_Open-Vocabulary_3D_Semantic_Segmentation_CVPR_2026_paper": 2,
+      "cvpr-2026-Li_MARIS_Marine_Open-Vocabulary_Instance_Segmentation_CVPR_2026_paper": 3,
+      "cvpr-2025-Nguyen_Any3DIS_Class-Agnostic_3D_Instance_Segmentation_by_2D_Mask_Tracking_CVPR_2025_paper": 3,
+      "cvpr-2024-Yan_MaskClustering_View_Consensus_based_Mask_Graph_Clustering_for_Open-Vocabulary_3D_CVPR_2024_paper": 3,
+      "cvpr-2023-VS_Mask-Free_OVIS_Open-Vocabulary_Instance_Segmentation_Without_Manual_Mask_Annotations_CVPR_2023_paper": 3,
+      "cvpr-2024-Nguyen_Open3DIS_Open-Vocabulary_3D_Instance_Segmentation_with_2D_Mask_Guidance_CVPR_2024_paper": 3,
+      "cvpr-2025-Lee_Mosaic3D_Foundation_Dataset_and_Model_for_Open-Vocabulary_3D_Segmentation_CVPR_2025_paper": 3,
+      "cvpr-2023-Qin_FreeSeg_Unified_Universal_and_Open-Vocabulary_Image_Segmentation_CVPR_2023_paper": 3,
+      "cvpr-2026-Deng_OVI-MAP_Open-Vocabulary_Instance-Semantic_Mapping_CVPR_2026_paper": 2,
+      "cvpr-2024-Cheng_YOLO-World_Real-Time_Open-Vocabulary_Object_Detection_CVPR_2024_paper": 3,
+      "cvpr-2025-Zhai_PanoGS_Gaussian-based_Panoptic_Segmentation_for_3D_Open_Vocabulary_Scene_Understanding_CVPR_2025_paper": 3
+    }
+  },
+  {
+    "query": {
+      "q": "depth estimation monocular video",
+      "venues": [
+        "iccv"
+      ]
+    },
+    "intent": "monocular depth estimation",
+    "criterion": "temporal or geometric consistency in video",
+    "grades": {
+      "iccv-2025-Liang_Instance-Level_Video_Depth_in_Groups_Beyond_Occlusions_ICCV_2025_paper": 3,
+      "iccv-2025-Zhang_StableDepth_Scene-Consistent_and_Scale-Invariant_Monocular_Depth_ICCV_2025_paper": 3,
+      "iccv-2025-Kim_GeoMan_Temporally_Consistent_Human_Geometry_Estimation_using_Image-to-Video_Diffusion_ICCV_2025_paper": 3,
+      "iccv-2025-Stotko_SAFT_Shape_and_Appearance_of_Fabrics_from_Template_via_Differentiable_ICCV_2025_paper": 1,
+      "iccv-2023-Zhao_GasMono_Geometry-Aided_Self-Supervised_Monocular_Depth_Estimation_for_Indoor_Scenes_ICCV_2023_paper": 3,
+      "iccv-2023-Nam_Cyclic_Test-Time_Adaptation_on_Monocular_Video_for_3D_Human_Mesh_ICCV_2023_paper": 1,
+      "iccv-2023-Varghese_Self-supervised_Monocular_Underwater_Depth_Recovery_Image_Restoration_and_a_Real-sea_ICCV_2023_paper": 2,
+      "iccv-2025-Zhou_MonoMobility_Zero-Shot_3D_Mobility_Analysis_from_Monocular_Videos_ICCV_2025_paper": 1,
+      "iccv-2023-Yasarla_MAMo_Leveraging_Memory_and_Attention_for_Monocular_Video_Depth_Estimation_ICCV_2023_paper": 3,
+      "iccv-2023-Hornauer_Out-of-Distribution_Detection_for_Monocular_Depth_Estimation_ICCV_2023_paper": 2,
+      "iccv-2023-Zhou_Two-in-One_Depth_Bridging_the_Gap_Between_Monocular_and_Binocular_Self-Supervised_ICCV_2023_paper": 2,
+      "iccv-2023-Yang_GEDepth_Ground_Embedding_for_Monocular_Depth_Estimation_ICCV_2023_paper": 2,
+      "iccv-2023-Guizilini_Towards_Zero-Shot_Scale-Aware_Monocular_Depth_Estimation_ICCV_2023_paper": 2,
+      "iccv-2023-Shao_NDDepth_Normal-Distance_Assisted_Monocular_Depth_Estimation_ICCV_2023_paper": 2,
+      "iccv-2023-Saunders_Self-supervised_Monocular_Depth_Estimation_Lets_Talk_About_The_Weather_ICCV_2023_paper": 2,
+      "iccv-2025-Yuan_Self-Supervised_Monocular_4D_Scene_Reconstruction_for_Egocentric_Videos_ICCV_2025_paper": 3
+    }
+  },
+  {
+    "query": {
+      "q": "in context learning transformers",
+      "venues": [
+        "iclr"
+      ]
+    },
+    "intent": "how transformers learn from examples in their prompt",
+    "criterion": "mechanism or controlled theory, not an application",
+    "grades": {
+      "iclr-2026-guKWBA2HWf": 3,
+      "iclr-2024-ikwEDva1JZ": 3,
+      "iclr-2026-lqrpmqrTnH": 3,
+      "iclr-2026-SHidElLSVt": 3,
+      "iclr-2025-yEox25xAED": 0,
+      "iclr-2024-HX5ujdsSon": 3,
+      "iclr-2024-yN4Wv17ss3": 3,
+      "iclr-2025-wkbx7BRAsM": 2,
+      "iclr-2025-OvoCm1gGhN": 1,
+      "iclr-2025-MbX0t1rUlp": 1,
+      "iclr-2025-yOhNLIqTEF": 3,
+      "iclr-2024-Qwq4cpLtoX": 3,
+      "iclr-2024-ekeyCgeRfC": 3,
+      "iclr-2023-0g0X4H8yN4I": 3,
+      "iclr-2026-bpF8zgSt41": 3,
+      "iclr-2026-X63V2CWjj3": 3,
+      "iclr-2025-Pj06mxCXPl": 3
+    }
+  },
+  {
+    "query": {
+      "q": "differential privacy federated learning",
+      "venues": [
+        "icml"
+      ]
+    },
+    "intent": "formal privacy in federated learning",
+    "criterion": "privacy/utility tradeoff or client-level accounting",
+    "grades": {
+      "icml-2024-32908": 3,
+      "icml-2025-C7dmhyTDrx": 3,
+      "icml-2025-ULZHqJU4ZC": 3,
+      "icml-2025-Nv6mOSqUVA": 3,
+      "icml-2026-3i4xYPxtTf": 2,
+      "icml-2023-24096": 3,
+      "icml-2025-PjadKnUson": 3,
+      "icml-2024-32733": 3,
+      "icml-2024-32910": 3,
+      "icml-2023-23509": 3,
+      "icml-2024-35182": 2
+    }
+  },
+  {
+    "query": {
+      "q": "sequential recommendation contrastive learning",
+      "venues": [
+        "kdd"
+      ]
+    },
+    "intent": "user sequence or next-item recommendation",
+    "criterion": "contrastive objective trained on these sequences",
+    "grades": {
+      "kdd-2024-3637528.3671775": 3,
+      "kdd-2023-3580305.3599253": 2,
+      "kdd-2024-3637528.3671698": 2,
+      "kdd-2024-3637528.3671601": 1,
+      "kdd-2025-3711896.3737029": 2,
+      "kdd-2023-3580305.3599519": 2,
+      "kdd-2025-3711896.3736893": 3,
+      "kdd-2024-3637528.3671800": 3,
+      "kdd-2025-3711896.3737059": 2,
+      "kdd-2026-3770854.3780333": 3,
+      "kdd-2026-3770855.3817720": 3,
+      "kdd-2026-3770855.3818142": 2,
+      "kdd-2023-3580305.3599798": 2
+    }
+  },
+  {
+    "query": {
+      "q": "test time adaptation distribution shift",
+      "venues": [
+        "neurips"
+      ]
+    },
+    "intent": "adaptation at inference under a shift",
+    "criterion": "uses deployment observations without target annotations",
+    "grades": {
+      "neurips-2025-w9gEF4Iwtx": 2,
+      "neurips-2025-rYv42fDKQi": 3,
+      "neurips-2023-rbw9xCU6Ci": 3,
+      "neurips-2025-zFGdHL9pcD": 3,
+      "neurips-2025-hyolWgWWyg": 2,
+      "neurips-2024-giXUx4VH9t": 2,
+      "neurips-2025-TzHX2RWUdE": 3,
+      "neurips-2026-kG41FPloKc": 3,
+      "neurips-2026-jUrzOPgzZq": 2,
+      "neurips-2026-Lelz20rA0P": 3,
+      "neurips-2024-qamfjyhPeg": 3,
+      "neurips-2026-7k7qq6Pj9e": 3,
+      "neurips-2026-ujUYtJK5LG": 3,
+      "neurips-2024-ojIhvhQBAQ": 1,
+      "neurips-2023-bGcdjXrU2w": 2,
+      "neurips-2026-K2jfY9Iy5I": 3,
+      "neurips-2023-9mJXDcr17V": 3
+    }
+  },
+  {
+    "query": {
+      "q": "dense retrieval hard negatives",
+      "venues": [
+        "sigir"
+      ]
+    },
+    "intent": "dense passage or document retrieval",
+    "criterion": "mining or learning from hard negative examples",
+    "grades": {
+      "sigir-2026-3805712.3809628": 3,
+      "sigir-2026-3805712.3809734": 3,
+      "sigir-2024-3626772.3657854": 3,
+      "sigir-2026-3805712.3809843": 2,
+      "sigir-2026-3805712.3808621": 3,
+      "sigir-2023-3539618.3591651": 2,
+      "sigir-2025-3726302.3730182": 3,
+      "sigir-2026-3805712.3809869": 1,
+      "sigir-2026-3805712.3808441": 1,
+      "sigir-2023-3539618.3592028": 2
+    }
+  },
+  {
+    "query": {
+      "q": "graph anomaly detection fraud",
+      "venues": [
+        "www"
+      ]
+    },
+    "intent": "anomalies in graphs",
+    "criterion": "fraud identification or evaluation on fraud networks",
+    "grades": {
+      "www-2025-3696410.3714575": 2,
+      "www-2025-3696410.3714776": 2,
+      "www-2026-3774904.3792340": 2,
+      "www-2026-3774904.3792482": 3,
+      "www-2023-3543507.3583268": 2,
+      "www-2026-3774904.3792214": 2,
+      "www-2026-3774904.3792122": 3,
+      "www-2025-3696410.3714567": 2,
+      "www-2026-3774904.3792369": 2,
+      "www-2024-3589334.3645673": 2
+    }
+  },
+  {
+    "query": {
+      "q": "retrieval augmented generation citations"
+    },
+    "intent": "linking generated claims to retrieved sources",
+    "criterion": "citation accuracy or verifiability",
+    "grades": {
+      "icml-2026-CUURF3uF5M": 1,
+      "iclr-2025-Iyrtb9EJBp": 3,
+      "sigir-2025-3726302.3730165": 3,
+      "aaai-2025-34599": 3,
+      "sigir-2026-3805712.3808601": 3,
+      "icml-2026-cEA9yswzZf": 3,
+      "sigir-2025-3726302.3729907": 1,
+      "icml-2026-IXV8eAZsKc": 3,
+      "acl-2026-long.282": 3,
+      "neurips-2026-I2bqIi1pI6": 3,
+      "www-2026-3774904.3792075": 1,
+      "sigir-2025-3726302.3729920": 1,
+      "acl-2026-long.763": 2,
+      "acl-2024-long.79": 3,
+      "sigir-2026-3805712.3809540": 3,
+      "kdd-2025-3711896.3737028": 1,
+      "neurips-2026-PL3EWYRq36": 3,
+      "aaai-2026-40801": 1
+    }
+  },
+  {
+    "query": {
+      "q": "video temporal grounding language"
+    },
+    "intent": "localize an interval or moment in video",
+    "criterion": "use a natural language query",
+    "grades": {
+      "neurips-2025-gJ05Gm5VxQ": 3,
+      "icml-2026-Y4jQjDnVSd": 3,
+      "iclr-2024-liuqDwmbQJ": 1,
+      "iccv-2025-Sun_Moment_Quantization_for_Video_Temporal_Grounding_ICCV_2025_paper": 3,
+      "neurips-2026-JDoWHmhvEd": 3,
+      "iccv-2025-Zhang_VTimeCoT_Thinking_by_Drawing_for_Video_Temporal_Grounding_and_Reasoning_ICCV_2025_paper": 3,
+      "iccv-2023-Lin_UniVTG_Towards_Unified_Video-Language_Temporal_Grounding_ICCV_2023_paper": 3,
+      "aaai-2026-37956": 2,
+      "iclr-2026-vIecIscDJf": 3,
+      "acmmm-2026-3767308.3835231": 2,
+      "neurips-2025-FS3FzdrFZ7": 3,
+      "iclr-2024-5dlfiJIXoh": 1,
+      "cvpr-2026-Guo_T2SGrid_Temporal-to-Spatial_Gridification_for_Video_Temporal_Grounding_CVPR_2026_paper": 3,
+      "neurips-2025-RfNiN2rENM": 3,
+      "iccv-2025-Pramanick_Enrich_and_Detect_Video_Temporal_Grounding_with_Multimodal_LLMs_ICCV_2025_paper": 3,
+      "cvpr-2026-Fan_GroundVTS_Visual_Token_Sampling_in_Multimodal_Large_Language_Models_for_CVPR_2026_paper": 3,
+      "cvpr-2023-Wang_ProTeGe_Untrimmed_Pretraining_for_Video_Temporal_Grounding_by_Video_Temporal_CVPR_2023_paper": 3,
+      "cvpr-2025-Hannan_ReVisionLLM_Recursive_Vision-Language_Model_for_Temporal_Grounding_in_Hour-Long_Videos_CVPR_2025_paper": 3
+    }
+  },
+  {
+    "query": {
+      "q": "automatic evaluation machine translation"
+    },
+    "intent": "measure machine translation quality",
+    "criterion": "comparison with human ratings or reference-free metrics",
+    "grades": {
+      "acl-2026-long.1171": 3,
+      "acl-2026-long.1503": 2,
+      "acl-2023-long.47": 2,
+      "acl-2026-long.1953": 3,
+      "neurips-2026-2dn1HhrPeN": 1,
+      "acl-2025-long.351": 3,
+      "acl-2023-long.730": 2,
+      "acl-2026-long.1553": 2,
+      "acl-2025-short.63": 3,
+      "acl-2026-long.1916": 3,
+      "acl-2023-long.866": 3,
+      "acl-2023-short.60": 2
+    }
+  },
+  {
+    "query": {
+      "q": "llm unlearning privacy"
+    },
+    "intent": "removing knowledge from a large language model",
+    "criterion": "privacy of forgotten data or recovery after unlearning",
+    "grades": {
+      "icml-2025-x2lm33kdrZ": 3,
+      "www-2026-3774904.3792324": 2,
+      "iclr-2026-wec4qy2XIF": 3,
+      "aaai-2026-40045": 2,
+      "iclr-2026-Sswng2ToR4": 3,
+      "neurips-2026-SMV2Fossl2": 2,
+      "neurips-2024-tYdR1lTWqh": 2,
+      "neurips-2026-YRlb8TydTR": 2,
+      "iclr-2025-huo8MqVH6t": 2,
+      "neurips-2025-Gy67Zh5X1i": 2,
+      "icml-2025-NsU6MKwbis": 3,
+      "kdd-2025-3690624.3709312": 2,
+      "iclr-2025-6ESRicalFE": 2,
+      "neurips-2026-CBwCf8daZF": 2,
+      "iclr-2026-VIMW3eys6x": 3
+    }
+  },
+  {
+    "query": {
+      "q": "speech recognition low resource"
+    },
+    "intent": "automatic speech transcription",
+    "criterion": "evaluation on low-resource languages",
+    "grades": {
+      "aaai-2023-26571": 0,
+      "iclr-2023-BPwIgvf5iQ": 2,
+      "acl-2025-long.1487": 1,
+      "acmmm-2024-3664647.3681347": 2,
+      "acl-2026-long.1940": 1,
+      "icml-2025-xnPW7yYomF": 3,
+      "acl-2026-long.1194": 2,
+      "acl-2025-long.135": 3,
+      "acl-2023-long.42": 3,
+      "icml-2026-LezLGW8UFX": 1,
+      "aaai-2023-26603": 0,
+      "neurips-2026-rwHd9hxvoh": 1
+    }
+  }
+]

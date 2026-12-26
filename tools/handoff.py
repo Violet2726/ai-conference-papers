@@ -33,7 +33,11 @@ def cases(name: str):
         dict(q="retriev*"),
         dict(q="title:retrieval", presentations=["__unknown__"]),
         dict(q="iclr-2025-missing"),
-        dict(q="x*"),
+        dict(q="xx*"),
+        dict(q="How does retrieval improve generation?", explore=True),
+        dict(q="C++ extrapolatedterm RAG", explore=True, expand=True),
+        dict(q="Wei Li", explore=True),
+        dict(q="in the", explore=True),
         dict(q='"oops'),
         dict(q="invalid:field"),
         dict(q="RAG", editions=["iccv/2024"]),
@@ -121,6 +125,24 @@ def cases(name: str):
                 dict(q="https://arxiv.org/abs/2302.02091v99"),
                 dict(q="arxiv:2302.02091", venues=["kdd"]),
                 dict(q="Large Language Model Unlearning"),
+                dict(q="ScanNet++"),
+                dict(q="A* search"),
+                dict(q="QuIP#"),
+                dict(q="LLMs for code generation", explore=True),
+                dict(q="RAG for question answering", explore=True, expand=True, venues=["acl"]),
+                dict(
+                    q="How can a vision transformer detect open-vocabulary objects?",
+                    explore=True,
+                    years=[2024, 2025],
+                ),
+                dict(q="Does diffusion improve sampling?", explore=True, sort="oldest"),
+                dict(q="Contrastive learning for recommender systems", explore=True, author="Wei Wang"),
+                dict(q="", author="Bernhard Scholkopf"),
+                dict(q="", author="Devris Isler"),
+                dict(q="", author="Günnemann Stephan"),
+                dict(q="graph", author="Peter Richtarik"),
+                dict(q="retrieval augmented generation", explore=True),
+                dict(q="acl-2023-short.133", explore=True),
                 dict(q="", editions=["iclr/2026"], with_abstract=True),
                 dict(q="vision", with_abstract=True, years=[2024], venues=["cvpr"], sort="title"),
                 dict(q="iclr-2026-Bp3I456do5", with_abstract=True),
@@ -176,6 +198,9 @@ def generate(name: str, folder: Path | None = None) -> dict:
                     matches=[r.match for r in page.items[:3]],
                     cite_keys=[cite_key(i) for i in ids[:3]],
                 )
+                if "terms" in page.as_dict():
+                    item["terms"] = page.terms
+                    item["unmatched"] = page.as_dict().get("unmatched", [])
                 if page.next_cursor:
                     second = db.search(
                         query,

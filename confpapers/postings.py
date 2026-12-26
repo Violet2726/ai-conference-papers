@@ -2,15 +2,16 @@
 
 from __future__ import annotations
 
+import math
 from array import array
 from bisect import bisect_left
 from collections import OrderedDict
 from collections.abc import Iterable, Iterator
+from functools import cached_property
 
 from .codec import AUTHOR_STRIDE
 from .errors import IntegrityError, InvalidQuery
 from .query import (
-    WEIGHTS,
     Atom,
     Expression,
 )
@@ -19,23 +20,22 @@ from .verify import positions
 
 _POSITION_BYTES = 16 * 1024**2
 _SCORE_BYTES = 12 * 1024**2
-SCORES = tuple(
-    100 * sum(w for i, w in enumerate(WEIGHTS) if x & 2**i) + 5 * (x // 16) for x in range(32)
-)
 
 
 class Hits:
-    """Iterate matching ordinals and probe any document score in constant time.
+    """A zero score means no hit. Single atoms fit in 16 bits.
 
-    Zero means no hit. At most 24 atoms can contribute up to 1115
-    points each, so the sum fits in an unsigned 16-bit slot.
+    For at most two million records the largest IDF is below 15. BM25
+    saturates below 3, so thousandths fit. Use 32 bits for the sum.
     """
 
-    __slots__ = ("ids", "scores")
+    __slots__ = ("ids", "scores", "idf", "unmatched")
 
-    def __init__(self, size: int):
+    def __init__(self, size: int, *, combined: bool = False):
         self.ids = array("I")
-        self.scores = array("H", [0]) * size
+        self.scores = array("I" if combined else "H", [0]) * size
+        self.idf = 0
+        self.unmatched: tuple[str, ...] = ()
 
     def __len__(self) -> int:
         return len(self.ids)
@@ -54,6 +54,29 @@ class PositionalIndex:
         self._term_bytes = 0
         self._scored: OrderedDict[Atom, Hits] = OrderedDict()
         self._scored_size = 0
+
+    @cached_property
+    def lexicon(self) -> dict:
+        return self.store.read(self.store.files["lexicon"])
+
+    @cached_property
+    def facets(self) -> dict:
+        return self.store.read(self.store.files["facets"], cache=False)
+
+    @cached_property
+    def norms(self) -> tuple[list[float], list[float]]:
+        """Length normalization by field. The table is indexed by length, not ordinal."""
+
+        def factors(name: str, weight: float, b: float) -> list[float]:
+            lengths = self.facets["columns"][name]
+            if len(lengths) != self.store.size or any(
+                type(n) is not int or not 0 <= n <= 16384 for n in lengths
+            ):
+                raise IntegrityError(name)
+            mean = sum(lengths) / self.store.size or 1
+            return [weight / (1 - b + b * length / mean) for length in range(max(lengths) + 1)]
+
+        return factors("title_words", 4, 0.3), factors("abstract_words", 1, 0.7)
 
     def blocks(self, word: str, prefix: bool = False) -> Iterator[dict]:
         for entry in self.store.directory("postings"):
@@ -98,20 +121,20 @@ class PositionalIndex:
                         yield (k,), True
         else:
             yield atom.terms, True
+            if atom.inflection:
+                yield (atom.inflection,), False
             if atom.alias:
                 yield atom.alias, False
 
-    def phrase(self, terms: tuple[str, ...], field: int | None) -> Iterator[tuple[int, int]]:
-        # Positions are sorted. Fold matching fields into the current
-        # document until the ordinal changes, without a document map.
-        aligned = self._starts(terms)
+    def phrase(self, terms: tuple[str, ...], fields: int) -> Iterator[tuple[int, int, int, int]]:
+        """Group sorted starts into title TF, abstract TF and metadata flags."""
         previous = -1
-        mask = 0
+        title = abstract = flags = 0
         width = len(terms)
-        for start in aligned:
+        for start in self._starts(terms):
             local = start & 65535
             f = local >> 14
-            if field is not None and field != f:
+            if not (fields & (1 << f)):
                 continue
             if width > 1 and (
                 (local & 16383) + width > 16384
@@ -121,41 +144,52 @@ class PositionalIndex:
                 continue
             n = start >> 16
             if n != previous:
-                if mask:
-                    yield previous, mask
+                if previous >= 0:
+                    yield previous, title, abstract, flags
                 previous = n
-                mask = 0
-            mask |= (1 << f) | (16 if local == 0 else 0)
-        if mask:
-            yield previous, mask
+                title = abstract = flags = 0
+            if f == 0:
+                title += 1
+            elif f == 1:
+                abstract += 1
+            else:
+                flags |= 1 << f
+        if previous >= 0:
+            yield previous, title, abstract, flags
 
     def _starts(self, terms: tuple[str, ...]) -> Iterable[int]:
-        """Narrow the rarest term by shifted positions, keeping at most one set.
-
-        When only a few candidates remain, binary search the packed
-        positions directly instead of expanding a common term to a set.
-        """
+        """Intersect shifted positions without materializing sets of common words."""
         if len(terms) == 1:
             return self.term(terms[0])
         seq = [self.term(t) for t in terms]
         anchor, *offsets = sorted(range(len(seq)), key=lambda i: len(seq[i]))
-        narrowed = [p - anchor for p in seq[anchor]]
+        matches = seq[anchor]
         for offset in offsets:
-            if not narrowed:
+            if not matches:
                 break
             other = seq[offset]
-            if len(narrowed) * 10 < len(other):
-                narrowed = [
-                    start
-                    for start in narrowed
-                    if (at := bisect_left(other, start + offset)) < len(other)
-                    and other[at] == start + offset
-                ]
+            shift = offset - anchor
+            aligned = array("Q")
+            if len(matches) * 10 < len(other):
+                for p in matches:
+                    at = bisect_left(other, p + shift)
+                    if at < len(other) and other[at] == p + shift:
+                        aligned.append(p)
             else:
-                allowed = set(other)
-                narrowed = [start for start in narrowed if start + offset in allowed]
-                del allowed
-        return narrowed
+                # Linear merge for lists of comparable density. Keep only
+                # the surviving anchors, packed in native unsigned integers.
+                values = iter(other)
+                current = next(values, -1)
+                for p in matches:
+                    target = p + shift
+                    while current >= 0 and current < target:
+                        current = next(values, -1)
+                    if current < 0:
+                        break
+                    if current == target:
+                        aligned.append(p)
+            matches = aligned
+        return (p - anchor for p in matches)
 
     def atom(self, atom: Atom) -> Hits:
         if atom in self._scored:
@@ -163,13 +197,30 @@ class PositionalIndex:
             return self._scored[atom]
         scored = Hits(self.store.size)
         scores = scored.scores
+        title_norm, abstract_norm = self.norms
+        title_length = self.facets["columns"]["title_words"]
+        abstract_length = self.facets["columns"]["abstract_words"]
         for variant, original in self.variants(atom):
-            for n, mask in self.phrase(variant, atom.field):
+            scale = 3000 if original else 2550
+            for n, title, abstract, flags in self.phrase(variant, atom.fields):
                 if scores[n] == 0:
                     scored.ids.append(n)
-                value = SCORES[mask] + (10 if original else 0)
+                # Combine fields before saturation. An author list or topic
+                # label contributes at most once, regardless of repetitions.
+                frequency = (
+                    title * title_norm[title_length[n]]
+                    + abstract * abstract_norm[abstract_length[n]]
+                    + flags.bit_count()
+                )
+                value = max(1, int(scale * frequency / (frequency + 2) + 0.5))
                 if value > scores[n]:
                     scores[n] = value
+        if scored.ids:
+            # All variants share one document frequency. A rare prefix
+            # completion cannot outrank a useful literal just by being rare.
+            scored.idf = max(1, int(1000 * math.log((self.store.size + 1) / (len(scored) + 0.5)) + 0.5))
+            for n in scored.ids:
+                scores[n] = max(1, (scores[n] * scored.idf + 500) // 1000)
         if scored.bytes <= _SCORE_BYTES:
             while self._scored and (
                 self._scored_size + scored.bytes > _SCORE_BYTES or len(self._scored) >= 256
@@ -179,22 +230,50 @@ class PositionalIndex:
             self._scored_size += scored.bytes
         return scored
 
-    def author(self, terms: tuple[str, ...]) -> set[int]:
-        authors: set[int] | None = None
+    def spellings(self, word: str) -> tuple[str, ...]:
+        return (word, *self.lexicon["author_spellings"].get(word, ()))
+
+    def author(self, terms: tuple[str, ...]) -> Hits:
+        """Intersect by person, then keep each paper's best spelling match.
+
+        The two preference bits describe spelling and the start of the
+        byline. Neither depends on the order in which the name was entered.
+        """
+        people: dict[int, int] | None = None
         for term in terms:
-            matches = {p // AUTHOR_STRIDE for p in self.term(term) if p % 65536 >= 49152}
-            authors = matches if authors is None else authors & matches
-        return {k // (65536 // AUTHOR_STRIDE) for k in authors or ()}
+            matches: dict[int, int] = {}
+            for spelling in self.spellings(term):
+                literal = 2 if spelling == term else 0
+                for p in self.term(spelling):
+                    if (p & 65535) < 49152:
+                        continue
+                    person = p // AUTHOR_STRIDE
+                    quality = literal | int(p % AUTHOR_STRIDE < len(terms))
+                    if people is None or person in people:
+                        matches[person] = max(matches.get(person, -1), quality)
+            if people is not None:
+                for person in matches:
+                    matches[person] &= people[person]
+            people = matches
+            if not matches:
+                break
+        result = Hits(self.store.size)
+        for person, quality in (people or {}).items():
+            n = person // (65536 // AUTHOR_STRIDE)
+            if not result.scores[n]:
+                result.ids.append(n)
+            result.scores[n] = max(result.scores[n], 1 + quality)
+        return result
 
     def whole_titles(self, expr: Expression, order: list[int], lengths: list[int]) -> set[int]:
         """Prioritize complete literal titles without fetching any display cards."""
-        if len(expr.groups) != 1 or expr.excluded:
+        if expr.exploration or len(expr.groups) != 1 or expr.excluded:
             return set()
         group = expr.groups[0]
-        if any(a.prefix or a.field not in (None, 0) for a in group):
+        if any(a.prefix or not a.fields & 1 for a in group):
             return set()
         terms = [word for a in group for word in a.terms]
-        if len(terms) < 2:
+        if not terms:
             return set()
         candidates = [n for n in order if lengths[n] == len(terms)]
         if not candidates:
@@ -216,22 +295,69 @@ class PositionalIndex:
     def lexical(self, expr: Expression) -> Hits | None:
         if not expr.groups[0]:
             return None
-        if len(expr.groups) == 1 and len(expr.groups[0]) == 1:
+        if not expr.exploration and len(expr.groups) == 1 and len(expr.groups[0]) == 1:
             return self.atom(expr.groups[0][0])
-        result = Hits(self.store.size)
+        result = Hits(self.store.size, combined=True)
         scores = result.scores
         for group in expr.groups:
-            first, *rest = sorted((self.atom(atom) for atom in group), key=len)
-            rows = [r.scores for r in rest]
-            for n in first.ids:
-                value = first.scores[n]
-                for row in rows:
-                    if not row[n]:
-                        break
-                    value += row[n]
-                else:
+            parts = {a: self.atom(a) for a in dict.fromkeys(group)}
+            # An OR group contributes as a unit. Never combine scores
+            # or adjacent pairs from separate branches.
+            branch = result if len(expr.groups) == 1 else Hits(self.store.size, combined=True)
+            if expr.exploration:
+                branch.unmatched = tuple(a.terms[0] for a, h in parts.items() if not h.ids)
+                self._explore(branch, parts.values())
+            else:
+                self._require_all(branch, parts.values())
+            if not branch.ids:
+                continue
+            for left, right in expr.pairs(group):
+                if not parts[left].ids or not parts[right].ids:
+                    continue
+                # Score each literal bigram as a phrase in its own right.
+                # Its IDF, length normalization and saturation come from the
+                # same corpus as the unigrams, independent of active filters.
+                pair = self.atom(Atom((left.terms[0], right.terms[0]), left.fields & right.fields & 3))
+                for n in pair.ids:
+                    if branch.scores[n]:
+                        branch.scores[n] += (pair.scores[n] + 2) // 4
+            if branch is not result:
+                for n in branch.ids:
                     if not scores[n]:
                         result.ids.append(n)
-                    if value > scores[n]:
-                        scores[n] = value
+                    if branch.scores[n] > scores[n]:
+                        scores[n] = branch.scores[n]
         return result
+
+    @staticmethod
+    def _require_all(branch: Hits, parts: Iterable[Hits]) -> None:
+        first, *rest = sorted(parts, key=len)
+        rows = [r.scores for r in rest]
+        for n in first.ids:
+            value = first.scores[n]
+            for row in rows:
+                if not row[n]:
+                    break
+                value += row[n]
+            else:
+                branch.ids.append(n)
+                branch.scores[n] = value
+
+    @staticmethod
+    def _explore(branch: Hits, parts: Iterable[Hits]) -> None:
+        """Cover at least a fifth of the available information in the query."""
+        scores = branch.scores
+        mass = array("I", [0]) * len(scores)
+        total = 0
+        for part in parts:
+            total += part.idf
+            for n in part.ids:
+                mass[n] += part.idf
+                scores[n] += part.scores[n]
+        if not total:
+            return
+        for n, weight in enumerate(mass):
+            if weight * 5 >= total:
+                branch.ids.append(n)
+            else:
+                scores[n] = 0

@@ -21,6 +21,11 @@
       "default": false,
       "type": "boolean"
     },
+    "explore": {
+      "default": false,
+      "description": "Rank a free-text topic by partial matches in titles, abstracts and topics. No query operators.",
+      "type": "boolean"
+    },
     "include_inactive": {
       "default": false,
       "type": "boolean"

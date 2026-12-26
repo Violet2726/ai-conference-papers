@@ -47,6 +47,9 @@ class Page:
     facets: dict[str, dict[str, int]]
     query: dict
     scope: dict
+    terms: list[str]
+    unmatched: list[str]
+    expansions: dict[str, str]
     error: dict
 
     def __init__(self, **values: Any) -> None:

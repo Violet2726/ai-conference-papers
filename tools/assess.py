@@ -1,17 +1,19 @@
-"""Raw field scan, deterministic agent tasks and an unscored, blinded relevance worksheet."""
+"""Replay strings, client operations and independently judged research intents."""
 
 from __future__ import annotations
 
 import argparse
-import csv
 import hashlib
 import json
+import math
 from pathlib import Path
+from statistics import fmean
 from tempfile import TemporaryDirectory
 
 from confpapers import Catalog, CatalogError, Query
 
-from .oracle import check_atom, expression, prepare, tokenize, whole_title
+from .dataset import REPO_DIR
+from .oracle import scan_many
 
 SEARCHES = [
     "C++",
@@ -32,36 +34,22 @@ PAPER = "iclr-2023-r90KYcuB7JS"
 
 def independent(db: Catalog) -> dict:
     tests = [dict(q=q) for q in SEARCHES] + [dict(q="RAG", expand=True), dict(q="", author="Wei Li")]
-    compiled = []
-    outputs = []
-    for query in tests:
-        groups, excluded = expression(query["q"], query.get("expand", False))
-        compiled.append((groups, excluded, set(tokenize(query.get("author", "")))))
-        outputs.append([])
-    for r in db._store.records():
-        if r["status"] in {"withdrawn", "retracted"}:
-            continue
-        doc = prepare(r)
-        for (groups, neg, names), target in zip(compiled, outputs, strict=True):
-            if names and not any(names <= set(x) for x in doc[3]):
-                continue
-            if any(check_atom(doc, token) for token in neg):
-                continue
-            highest = -1
-            for group in groups:
-                score = 0
-                for atom in group:
-                    part = check_atom(doc, atom)
-                    if part == 0:
-                        break
-                    score += part
-                else:
-                    highest = max(score, highest)
-            if highest >= 0:
-                target.append((not whole_title(groups, neg, doc[0][0]), -highest, -r["year"], r["id"]))
+    tests += [
+        dict(q="", author="Bernhard Scholkopf"),
+        dict(q="", author="Devris Isler"),
+        dict(q="", author="Schölkopf Bernhard"),
+        dict(q="ScanNet++"),
+        dict(q="QuIP#"),
+        dict(q="A*"),
+        dict(q="LLMs for code generation", explore=True),
+        dict(q="How can retrieval improve generation?", explore=True),
+        dict(q="diffusion guidance for image editing", explore=True),
+        dict(q="graph representation learning with missing features", explore=True),
+        dict(q="RAG for question answering", explore=True, expand=True),
+    ]
+    outputs = scan_many(db._store.records(), tests, db._store.read(db._store.files["lexicon"]))
     report = []
-    for query, expected in zip(tests, outputs, strict=True):
-        ordered = [x[-1] for x in sorted(expected)]
+    for query, ordered in zip(tests, outputs, strict=True):
         page = db.search(Query(**query), limit=20)
         idx = db._engine.execute(Query(**query)).order
         actual = [db._store.record(i)["id"] for i in idx]
@@ -189,163 +177,42 @@ def tasks(db: Catalog) -> dict:
     }
 
 
-def worksheet(db: Catalog, path: Path) -> None:
-    """Prepare a 120-intent adjudication set. Grading cells intentionally remain blank."""
-    ids = []
-    venues = [
-        key
-        for key in sorted(db.describe()["editions"])
-        if key.split("/")[0] in ("acl", "icml", "iclr", "cvpr", "neurips")
-    ]
-    for edition in venues:
-        page = db.search(Query(editions=[edition]), limit=5)
-        ids.append(page.items[4].id)
-    groups = {
-        "known": [dict(q=pid) for pid in ids],
-        "technical": [
-            dict(q=q)
-            for q in [
-                "C++",
-                "C#",
-                "RAG",
-                "LoRA",
-                "RLHF",
-                "ASR",
-                "LLM",
-                "β-VAE",
-                "CLIP",
-                "diffusion",
-                "transformers",
-                "OOD",
-                "VLM",
-                "MoE",
-                "GNN",
-                "BERT",
-                "LSTM",
-                "NLP",
-                "ViT",
-                "GAN",
-            ]
-        ],
-        "author": [
-            dict(author=name)
-            for name in [
-                "Wei Li",
-                "Li Wei",
-                "Ian Goodfellow",
-                "Yoshua Bengio",
-                "Chelsea Finn",
-                "Percy Liang",
-                "Kaiming He",
-                "Fei-Fei Li",
-                "Jianfeng Gao",
-                "Yann LeCun",
-                "Diyi Yang",
-                "Satoshi Nakamura",
-                "Ming Zhou",
-                "Jürgen Schmidhuber",
-                "Yejin Choi",
-                "Yoshimasa Tsuruoka",
-                "Sergey Levine",
-                "Andrew Ng",
-                "Danqi Chen",
-                "Tianqi Chen",
-            ]
-        ],
-        "theme": [
-            dict(q=q)
-            for q in [
-                "retrieval augmented generation",
-                "question answering",
-                "vision language",
-                "image generation",
-                "text summarization",
-                "graph neural networks",
-                "document retrieval",
-                "reinforcement learning",
-                "representation learning",
-                "object detection",
-                "federated learning",
-                "multilingual translation",
-                "model compression",
-                "recommendation",
-                "visual reasoning",
-                "long context",
-                "video understanding",
-                "natural language inference",
-                "speech recognition",
-                "few shot learning",
-            ]
-        ],
-        "boundary": [
-            dict(q=q)
-            for q in [
-                "RAG -survey",
-                '"retrieval augmented generation"',
-                'title:agent safety OR "model evaluation" -survey',
-                "language -title:model",
-                "α",
-                "\\alpha",
-                "Ｃ＋＋",
-                "C sharp",
-                "C++ -title:survey",
-                'author:"Wei Li"',
-                '"graph neural network"',
-                "title:RAG",
-                "retriev*",
-                "title:survey -review",
-                "abstract:transformer",
-                "RAG OR retrieval",
-                '"machine translation"',
-                "title:language -abstract:language",
-                "C# OR C++",
-                "title:transformer OR title:diffusion",
-            ]
-        ],
-        "low_coverage": [
-            dict(q=q, venues=[venue])
-            for venue in ["aaai", "iclr", "acmmm", "kdd", "sigir"]
-            for q in ["agent", "retrieval", "graph", "vision"]
-        ],
-    }
-    with path.open("w", encoding="utf-8", newline="") as f:
-        writer = csv.writer(f)
-        writer.writerow(
-            [
-                "intent_id",
-                "split",
-                "group",
-                "query_json",
-                "pool_position",
-                "paper_id",
-                "grade_0_3",
-                "adjudication",
-            ]
-        )
-        i = 0
-        for family, queries in groups.items():
-            if len(queries) != 20:
-                raise ValueError(family)
-            for spec in queries:
-                i += 1
-                page = db.search(Query(**spec), limit=10)
-                order = sorted(
-                    [hit.id for hit in page.items],
-                    key=lambda k: hashlib.sha256(f"{i}/{k}".encode()).hexdigest(),
-                )
-                for j, pid in enumerate(order or [""]):
-                    writer.writerow(
-                        [
-                            i,
-                            "holdout" if i % 3 == 0 else "dev",
-                            family,
-                            json.dumps(spec, ensure_ascii=False),
-                            j + 1,
-                            pid,
-                            "",
-                            "",
-                        ]
-                    )
+def relevance(db: Catalog, cases: list[dict]) -> dict:
+    """Keep pooling gaps visible. A missing judgment never becomes a negative label."""
+
+    def gain(values: list[int]) -> float:
+        return sum((2**g - 1) / math.log2(i + 2) for i, g in enumerate(values[:10]))
+
+    results: dict = {"snapshot": db.snapshot, "intents": len(cases)}
+    if not cases:
+        raise ValueError("no judgments")
+    for explore in (False, True):
+        rows = []
+        for case in cases:
+            grades = case["grades"]
+            if not grades or not all(type(g) is int and 0 <= g <= 3 for g in grades.values()):
+                raise ValueError("invalid grades")
+            ideal = gain(sorted(grades.values(), reverse=True))
+            if not any(g >= 2 for g in grades.values()):
+                raise ValueError("no positive judgment")
+            query = Query(**case["query"], explore=explore)
+            page = db.search(query, fields=["id"], limit=10)
+            ids = [hit.id for hit in page.items]
+            missing = [pid for pid in ids if pid not in grades]
+            row = dict(query=query.json(), ids=ids, unjudged=missing)
+            if not missing:
+                labels = [grades[pid] for pid in ids]
+                row["precision_at_10"] = sum(g >= 2 for g in labels) / 10
+                row["ndcg_at_10"] = gain(labels) / ideal
+            rows.append(row)
+        complete = not any(row["unjudged"] for row in rows)
+        results["explore" if explore else "strict"] = {
+            "complete": complete,
+            "precision_at_10": fmean(r["precision_at_10"] for r in rows) if complete else None,
+            "ndcg_at_10": fmean(r["ndcg_at_10"] for r in rows) if complete else None,
+            "cases": rows,
+        }
+    return results
 
 
 if __name__ == "__main__":
@@ -353,6 +220,7 @@ if __name__ == "__main__":
     parser.add_argument("root", type=Path)
     parser.add_argument("--snapshot", required=True)
     parser.add_argument("--reports", required=True, type=Path)
+    parser.add_argument("--judgments", type=Path, default=REPO_DIR / "tests/relevance.json")
     args = parser.parse_args()
     args.reports.mkdir(exist_ok=True, parents=True)
     with Catalog.open(args.snapshot, args.root) as catalog:
@@ -362,5 +230,9 @@ if __name__ == "__main__":
                 json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
             )
             print(name, "OK", flush=True)
-        worksheet(catalog, args.reports / "intents-unscored.csv")
-        print("worksheet OK", flush=True)
+        quality = relevance(catalog, json.loads(args.judgments.read_bytes()))
+        (args.reports / "relevance.json").write_text(
+            json.dumps(quality, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+        )
+        for mode in ("strict", "explore"):
+            print(mode, {k: v for k, v in quality[mode].items() if k != "cases"}, flush=True)

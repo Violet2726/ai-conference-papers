@@ -1,4 +1,4 @@
-"""Contract 2. Parsing, normalization and identifier routing are deliberately separate."""
+"""Parsing, normalization and identifier routing are deliberately separate."""
 
 from __future__ import annotations
 
@@ -6,13 +6,23 @@ import re
 import unicodedata
 from collections.abc import Iterable, Iterator
 from dataclasses import asdict, dataclass, fields
+from itertools import pairwise
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from .errors import InvalidQuery
 
 SEARCH_FIELDS = ("title", "abstract", "topic", "author")
-WEIGHTS = (6, 1, 2, 2)
+ALL_FIELDS = 0b1111
+CONTENT_FIELDS = 0b0111
+# Grammatical words are ignored only in topic exploration. Keep them in
+# the sequence so a missing preposition never invents a phrase match.
+STOP = frozenset(
+    "a an and are as at be been being but by can could did do does for from has have had he her "
+    "here how i if in into is it its may me my of on or our she should such that the their them "
+    "there these they this those to was we were what when where which who why will with would "
+    "you your".split()
+)
 MULTI = ("editions", "venues", "years", "tracks", "topics", "presentations")
 SORTS = ("relevance", "year", "oldest", "title")
 ALIASES = {
@@ -37,7 +47,9 @@ GREEK = dict(
         strict=True,
     )
 )
-TOKEN = re.compile(r"c(?:\+\+|#)(?![^\W_])|[^\W_]+")
+# Keep suffixes in method names (ScanNet++, QuIP#, A*). A combining
+# mark after a letter belongs to it, including marks produced by casefold.
+TOKEN = re.compile(r"[^\W\d_]\*(?![^\W_])|[^\W_](?:[^\W_]|[\u0300-\u036f])*(?:(?:\+\+|#)(?![^\W_]))?")
 LEXEME = re.compile(r'(-?)(?:([A-Za-z]+):)?(?:"([^"]*)"|([^\s"]+))(?=$|\s)')
 PAPER_ID = re.compile(r"([a-zA-Z][a-zA-Z0-9]{1,15})-([0-9]{4})-([A-Za-z0-9_-][\w.-]*)", re.ASCII)
 ARXIV = re.compile(r"[0-9]{2}(?:0[1-9]|1[0-2])\.[0-9]{4,5}(?:v[1-9][0-9]*)?")
@@ -83,6 +95,7 @@ class Query:
     author: str = ""
     sort: str = "relevance"
     expand: bool = False
+    explore: bool = False
     include_inactive: bool = False
     with_abstract: bool = False
 
@@ -116,6 +129,7 @@ class Query:
         if (
             self.sort not in SORTS
             or type(self.expand) is not bool
+            or type(self.explore) is not bool
             or type(self.include_inactive) is not bool
             or type(self.with_abstract) is not bool
         ):
@@ -124,13 +138,12 @@ class Query:
     @classmethod
     def for_title(cls, title: str, **options: Any) -> Query:
         """Find a sequence of title words. A copied title never supplies query operators."""
-        if "q" in options:
+        if "q" in options or options.get("explore"):
             raise InvalidQuery("exclusive", field="title")
         raw = _checked_text(title, "title", 504)
-        # Both characters are word boundaries in the index. Replacing them
-        # with spaces keeps adjacent words apart without inventing an escape
-        # dialect that other readers would have to learn.
-        literal = re.sub(r'[\s"*]+', " ", raw).strip()
+        # Quotes are word boundaries. Preserve scientific symbols inside
+        # the literal, where no part of the title can become an operator.
+        literal = re.sub(r'[\s"]+', " ", raw).strip()
         if not words(literal):
             raise InvalidQuery("no_tokens", field="title")
         return cls.parse({"q": f'title:"{literal}"', **options})
@@ -200,9 +213,10 @@ def spans(value: str) -> Iterator[tuple[str, int, int]]:
 @dataclass(frozen=True, slots=True)
 class Atom:
     terms: tuple[str, ...]
-    field: int | None
+    fields: int = ALL_FIELDS
     prefix: bool = False
     alias: tuple[str, ...] = ()
+    inflection: str = ""
 
 
 @dataclass(slots=True)
@@ -210,10 +224,46 @@ class Expression:
     groups: list[list[Atom]]
     excluded: list[Atom]
     author: tuple[str, ...]
+    exploration: tuple[str, ...] = ()
+
+    def pairs(self, group: list[Atom]) -> Iterator[tuple[Atom, Atom]]:
+        """Only neighboring query words can earn a positional boost."""
+        if self.exploration:
+            atoms = {a.terms[0]: a for a in group}
+            for x, y in dict.fromkeys(pairwise(self.exploration)):
+                if x in atoms and y in atoms:
+                    yield atoms[x], atoms[y]
+        else:
+            for a, b in dict.fromkeys(pairwise(group)):
+                if (
+                    not a.prefix
+                    and not b.prefix
+                    and len(a.terms) == len(b.terms) == 1
+                    and a.fields & b.fields & 3
+                ):
+                    yield a, b
 
 
-def parse_expression(query: Query, *, identifier: bool = False) -> Expression:
+def parse_expression(
+    query: Query, *, identifier: bool = False, inflections: dict[str, str] | None = None
+) -> Expression:
     q = "" if identifier else query.q
+    author = tuple(dict.fromkeys(words(query.author)))
+    if query.author and (not author or len(author) > 24):
+        raise InvalidQuery("invalid_author", field="author")
+    if query.explore and q:
+        sequence = words(q)
+        terms = tuple(w for w in dict.fromkeys(sequence) if w not in STOP)
+        if not terms:
+            raise InvalidQuery("no_tokens", field="q")
+        if len(terms) > 48:
+            raise InvalidQuery("too_many_atoms", limit=48)
+        atoms = []
+        for w in terms:
+            other = (inflections or {}).get(w, "")
+            expansion = (ALIASES.get(w) or ALIASES.get(other)) if query.expand else None
+            atoms.append(Atom((w,), CONTENT_FIELDS, alias=tuple(expansion or ()), inflection=other))
+        return Expression([atoms], [], author, sequence)
     groups: list[list[Atom]] = [[]]
     excluded: list[Atom] = []
     i = count = 0
@@ -238,16 +288,12 @@ def parse_expression(query: Query, *, identifier: bool = False) -> Expression:
         text = plain if plain is not None else phrase
         if plain is not None and any(x in text for x in "():"):
             raise InvalidQuery("unsupported_syntax", position=start)
-        prefix = "*" in text
-        terms = words(text.removesuffix("*"))
+        terms = words(text)
+        prefix = plain is not None and text.count("*") > sum(t.endswith("*") for t in terms)
         if not terms:
             raise InvalidQuery("no_tokens", position=start)
         if prefix and (
-            plain is None
-            or text.count("*") != 1
-            or not text.endswith("*")
-            or len(terms) != 1
-            or len(terms[0]) < 3
+            text.count("*") != 1 or not text.endswith("*") or len(terms) != 1 or len(terms[0]) < 3
         ):
             raise InvalidQuery("prefix", position=start)
         count += 1
@@ -260,17 +306,13 @@ def parse_expression(query: Query, *, identifier: bool = False) -> Expression:
             and not (neg or prefix or phrase is not None or field == 3)
             else []
         )
-        atom = Atom(terms, field, prefix, tuple(alias))
+        atom = Atom(terms, ALL_FIELDS if field is None else 1 << field, prefix, tuple(alias))
         target = excluded if neg else groups[-1]
-        if atom not in target:
-            target.append(atom)
+        target.append(atom)
     if len(groups) > 1 and not groups[-1]:
         raise InvalidQuery("or_group", position=len(q))
     if excluded and not groups[0] and not (query.venues or query.years or query.editions):
         raise InvalidQuery("exclusion_needs_scope")
-    author = tuple(dict.fromkeys(words(query.author)))
-    if query.author and (not author or len(author) > 24):
-        raise InvalidQuery("invalid_author", field="author")
     return Expression(groups, excluded, author)
 
 

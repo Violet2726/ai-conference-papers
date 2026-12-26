@@ -7,9 +7,11 @@ interpreter for that subset. Add single-purpose assertions for the other contrac
 from __future__ import annotations
 
 import json
+import math
 import re
 import unicodedata
-from itertools import product
+from collections.abc import Iterable
+from itertools import pairwise, product
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -35,11 +37,28 @@ PHRASES = (
     '"retrieval improves"',
 )
 FIELDS = ("title", "abstract", "topic", "author")
-WEIGHT = (6, 1, 2, 2)
 
 
 def tokenize(value: str) -> list[str]:
-    terms = re.findall(r"c\+\+|c#|[^\W_]+", unicodedata.normalize("NFKC", value).casefold())
+    text = unicodedata.normalize("NFKC", value).casefold()
+    # Read normalized words with a cursor, independent of the search lexer.
+    terms = []
+    i = 0
+    while i < len(text):
+        if not text[i].isalnum():
+            i += 1
+            continue
+        at = i
+        i += 1
+        while i < len(text) and (text[i].isalnum() or "\u0300" <= text[i] <= "\u036f"):
+            i += 1
+        suffix = "++" if text.startswith("++", i) else text[i : i + 1]
+        end = i + len(suffix)
+        if (suffix in ("++", "#") or suffix == "*" and i == at + 1 and not text[at].isdecimal()) and (
+            end == len(text) or not text[end].isalnum()
+        ):
+            i = end
+        terms.append(text[at:i])
     return [
         {
             "agents": "agent",
@@ -64,7 +83,26 @@ def prepare(row: dict) -> list[list[list[str]]]:
     return [[tokenize(row[key] or "")] for key in FIELDS[:3]] + [[tokenize(a) for a in row["authors"]]]
 
 
-def expression(q: str, expand: bool) -> tuple:
+def expression(query: dict, lexicon: dict) -> tuple:
+    """Interpret the deliberately small grammar used by the independent cases."""
+    q = query.get("q", "")
+    expand = query.get("expand", False)
+    if query.get("explore"):
+        sequence = tokenize(q)
+        keep = {
+            word: ("content", (word,), False, expand and word == "rag")
+            for word in sequence
+            if word not in lexicon["stop"]
+        }
+        return (
+            [list(keep.values())],
+            [],
+            list(
+                dict.fromkeys(
+                    (keep[a], keep[b]) for a, b in pairwise(sequence) if a in keep and b in keep
+                )
+            ),
+        )
     groups = []
     excluded = []
     for group in q.split(" OR "):
@@ -73,96 +111,191 @@ def expression(q: str, expand: bool) -> tuple:
             r'(-?)(?:(title|abstract|topic|author):)?("[^"]+"|[^\s]+)', group
         ):
             target = excluded if neg else atoms
-            item = (
-                field,
-                tokenize(raw),
-                raw.endswith("*"),
-                expand and not neg and field != "author" and raw.casefold() == "rag",
+            target.append(
+                (
+                    field,
+                    tuple(tokenize(raw)),
+                    raw.endswith("*") and not tokenize(raw)[-1].endswith("*"),
+                    expand and not neg and field != "author" and raw.casefold() == "rag",
+                )
             )
-            if item not in target:
-                target.append(item)
         groups.append(atoms)
-    return groups, excluded
+    return groups, excluded, []
 
 
-def check_atom(paper: list, atom: tuple) -> int:
-    label, tokens, prefix, expansion = atom
-    options = [tokens] + ([["retrieval", "augmented", "generation"]] if expansion else [])
-    best = 0
-    for variant, needle in enumerate(options):
-        score = 0
-        for idx, sections in enumerate(paper):
-            if label and FIELDS[idx] != label:
+def adjacent(group: list, pairs: list, exploring: bool):
+    for left, right in pairs if exploring else dict.fromkeys(pairwise(group)):
+        if left[2] or right[2] or len(left[1]) != 1 or len(right[1]) != 1:
+            continue
+        fields = [
+            field
+            for field in ("title", "abstract")
+            if left[0] in ("", field, "content") and right[0] in ("", field, "content")
+        ]
+        if fields:
+            yield ("text" if len(fields) == 2 else fields[0], left[1] + right[1], False, False)
+
+
+def observations(paper: list, atom: tuple, vocab: set[str], lexicon: dict):
+    label, terms, prefix, expand = atom
+    variants = [terms]
+    if prefix:
+        variants = [(w,) for w in vocab if w.startswith(terms[0])]
+    if label == "content" and terms[0] in lexicon["inflections"]:
+        variants.append((lexicon["inflections"][terms[0]],))
+    if expand:
+        variants.append(("retrieval", "augmented", "generation"))
+    for option, needle in enumerate(variants):
+        if needle[0] not in vocab:
+            continue
+        counts = [0] * 4
+        for i, sections in enumerate(paper):
+            if (
+                label == "content"
+                and i == 3
+                or label == "text"
+                and i > 1
+                or label not in ("", "text", "content", FIELDS[i])
+            ):
                 continue
-            for words in sections:
-                if prefix:
-                    locations = [j for j, w in enumerate(words) if w.startswith(needle[0])]
-                else:
-                    if needle[0] not in words:
-                        continue
-                    locations = [
-                        j
-                        for j, w in enumerate(words)
-                        if w == needle[0] and words[j : j + len(needle)] == needle
-                    ]
-                if locations:
-                    score += 100 * WEIGHT[idx] + 5 * (idx == 0 and locations[0] == 0)
-                    break
-        if score:
-            best = max(best, score + 10 * (variant == 0))
-    return best
-
-
-def whole_title(groups: list, excluded: list, title: list[str]) -> bool:
-    return (
-        len(groups) == 1
-        and not excluded
-        and len(title) >= 2
-        and all(not prefix and field in ("", "title") for field, _, prefix, _ in groups[0])
-        and [word for _, tokens, _, _ in groups[0] for word in tokens] == title
-    )
-
-
-def scan(rows: list[dict], query: dict) -> list[str]:
-    groups, exclude = expression(query.get("q", ""), query.get("expand", False))
-    author = set(tokenize(query.get("author", "")))
-    scored = []
-    for row in rows:
-        paper = prepare(row)
-        if author and not any(author <= set(a) for a in paper[3]):
-            continue
-        if any(check_atom(paper, t) for t in exclude):
-            continue
-        best = -1
-        for group in groups:
-            score = 0
-            for atom in group:
-                contribution = check_atom(paper, atom)
-                if not contribution:
-                    break
-                score += contribution
-            else:
-                best = max(score, best)
-        if best >= 0:
-            match query.get("sort"):
-                case "title":
-                    key = (row["title"].casefold(), row["id"])
-                case "year":
-                    key = (-row["year"], row["id"])
-                case "oldest":
-                    key = (row["year"], row["id"])
-                case _:
-                    key = (
-                        not whole_title(groups, exclude, paper[0][0]),
-                        -best,
-                        -row["year"],
-                        row["id"],
+            for tokens in sections:
+                if len(needle) == 1:
+                    counts[i] += tokens.count(needle[0])
+                elif needle[0] in tokens:
+                    counts[i] += sum(
+                        tuple(tokens[j : j + len(needle)]) == needle
+                        for j, word in enumerate(tokens)
+                        if word == needle[0]
                     )
-            scored.append((key, row["id"]))
-    return [pid for key, pid in sorted(scored)]
+        if any(counts):
+            yield (
+                counts[0],
+                counts[1],
+                int(bool(counts[2])) + bool(counts[3]),
+                bool(option and not prefix),
+            )
+
+
+def scan_many(rows: Iterable[dict], queries: list[dict], lexicon: dict) -> list[list[str]]:
+    """Compute corpus statistics from strings. Never read a production index or score."""
+    plans = [expression(q, lexicon) for q in queries]
+    atoms = set()
+    for (groups, exclude, pairs), spec in zip(plans, queries, strict=True):
+        atoms.update(exclude)
+        for group in groups:
+            atoms.update(group)
+            atoms.update(adjacent(group, pairs, spec.get("explore", False)))
+    names = {tuple(tokenize(q["author"])): {} for q in queries if q.get("author")}
+    stats: dict[tuple, dict[int, list]] = {atom: {} for atom in atoms}
+    ids, years, titles, lengths = [], [], [], []
+    active = set()
+    for n, row in enumerate(rows):
+        paper = prepare(row)
+        ids.append(row["id"])
+        years.append(row["year"])
+        titles.append(paper[0][0])
+        lengths.append((len(titles[-1]), len(paper[1][0])))
+        if row.get("status") not in {"withdrawn", "retracted"}:
+            active.add(n)
+        for person, docs in names.items():
+            for author in paper[3]:
+                positions = []
+                exact = True
+                for requested in person:
+                    if requested in author:
+                        positions.append(author.index(requested))
+                    else:
+                        plain = [
+                            "".join(
+                                c
+                                for c in unicodedata.normalize("NFD", v)
+                                if not unicodedata.combining(c)
+                            )
+                            for v in author
+                        ]
+                        if not requested.isascii() or requested not in plain:
+                            break
+                        exact = False
+                        positions.append(plain.index(requested))
+                else:
+                    rank = 1 + 2 * exact + (max(positions) < len(person))
+                    docs[n] = max(rank, docs.get(n, 0))
+        vocab = {w for sections in paper for tokens in sections for w in tokens}
+        for atom in atoms:
+            if found := list(observations(paper, atom, vocab, lexicon)):
+                stats[atom][n] = found
+    size = len(ids)
+    lt, la = [sum(x) / size or 1 for x in zip(*lengths, strict=True)]
+    idf = {
+        a: max(1, int(1000 * math.log((size + 1) / (len(d) + 0.5)) + 0.5)) if d else 0
+        for a, d in stats.items()
+    }
+
+    def score(atom: tuple, n: int) -> int:
+        best = 0
+        for t, a, other, expanded in stats[atom][n]:
+            total = (
+                t * (4 / (1 - 0.3 + 0.3 * lengths[n][0] / lt))
+                + a * (1 / (1 - 0.7 + 0.7 * lengths[n][1] / la))
+                + other
+            )
+            base = max(1, int((2550 if expanded else 3000) * total / (2 + total) + 0.5))
+            best = max(best, 1, (base * idf[atom] + 500) // 1000)
+        return best
+
+    results = []
+    for (groups, exclude, pairs), spec in zip(plans, queries, strict=True):
+        allowed = active.copy()
+        if spec.get("author"):
+            allowed.intersection_update(names[tuple(tokenize(spec["author"]))])
+        for atom in exclude:
+            allowed.difference_update(stats[atom])
+        explore = spec.get("explore", False)
+        best: dict[int, int] = {}
+        for group in groups:
+            extras = list(adjacent(group, pairs, explore))
+            required = set(group)
+            total = sum(idf[a] for a in required)
+            candidates = allowed.copy()
+            if not explore:
+                for a in required:
+                    candidates.intersection_update(stats[a])
+            for n in candidates:
+                matches = [a for a in required if n in stats[a]]
+                if explore and (not total or 5 * sum(idf[a] for a in matches) < total):
+                    continue
+                strength = sum(score(a, n) for a in matches)
+                strength += sum((score(pair, n) + 2) // 4 for pair in extras if n in stats[pair])
+                if not required and spec.get("author"):
+                    strength = names[tuple(tokenize(spec["author"]))][n]
+                best[n] = max(best.get(n, -1), strength)
+        literal = []
+        if (
+            len(groups) == 1
+            and not exclude
+            and not explore
+            and all(a[0] in ("", "title") and not a[2] for a in groups[0])
+        ):
+            literal = [word for a in groups[0] for word in a[1]]
+
+        def key(n: int, spec=spec, literal=literal, best=best) -> tuple:
+            match spec.get("sort"):
+                case "title":
+                    return (titles[n], ids[n])
+                case "year":
+                    return (-years[n], ids[n])
+                case "oldest":
+                    return (years[n], ids[n])
+                case _:
+                    return (titles[n] != literal, -best[n], -years[n], ids[n])
+
+        results.append([ids[n] for n in sorted(best, key=key)])
+    return results
 
 
 def generate() -> list[dict]:
+    from .compile import forms
+
     rows = json.loads((ROOT / "sources/example.json").read_bytes())
     queries = [
         {"q": f"{field}{term}"}
@@ -193,11 +326,30 @@ def generate() -> list[dict]:
             ("title", "year", "relevance", "oldest"),
         )
     )
+    queries.extend(
+        {"q": q, "explore": True, "expand": expand}
+        for q, expand in product(
+            (
+                "How can retrieval improve generation?",
+                "RAG for C++",
+                "Wei Li",
+                "retrieval unknown",
+                "retrieval retrieval generation",
+                "C# (retrieval) and survey",
+                "missing",
+            ),
+            (False, True),
+        )
+    )
     unique = {json.dumps(q, sort_keys=True): q for q in queries}
-    results = [{"query": q, "ids": scan(rows, q)} for q in unique.values()]
+    inputs = list(unique.values())
+    results = [
+        {"query": q, "ids": ids}
+        for q, ids in zip(inputs, scan_many(rows, inputs, forms(rows)), strict=True)
+    ]
     for text, code in [
         ('"unclosed', "INVALID_QUERY"),
-        ("x*", "INVALID_QUERY"),
+        ("xx*", "INVALID_QUERY"),
         ("author:", "INVALID_QUERY"),
         ("RAG OR", "INVALID_QUERY"),
         ("-survey", "INVALID_QUERY"),

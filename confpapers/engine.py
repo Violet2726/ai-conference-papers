@@ -38,16 +38,16 @@ class Results:
     exact: bool
     titles: list[int] | None
     whole_titles: set[int]
+    unmatched: tuple[str, ...]
 
     def key(self, n: int, year: int) -> tuple[int, int, int]:
         sort = self.query.sort
         if sort == "title" and self.titles is not None:
             return (self.titles[n], 0, n)
         score = self.scores[n] if self.scores is not None and sort == "relevance" else 0
-        # The highest ordinary score is 24 × 1115. Keep cursor ordering
-        # identical to the first page, without changing cached word scores.
+        # A full title precedes all lexical scores, including on resumed pages.
         if n in self.whole_titles:
-            score = 32768
+            score = 2**31 - 1
         return (-score, year if sort == "oldest" else -year, n)
 
 
@@ -64,7 +64,7 @@ class Engine:
     def columns(self) -> dict:
         # Retain the encoded columns. A query rarely needs all five facets,
         # and the labels are shared by many thousands of records.
-        data = self.store.read(self.store.files["facets"], cache=False)
+        data = self.index.facets
         values, cols = data["values"], data["columns"]
         if any(len(col) != self.store.size for col in cols.values()) or values["edition"] != [
             e["key"] for e in self.editions
@@ -78,7 +78,7 @@ class Engine:
         )
         return {
             "edition": cols["edition"],
-            "abstract": cols["abstract"],
+            "abstract_words": cols["abstract_words"],
             "title_words": cols["title_words"],
             "inactive": inactive,
             "facets": {
@@ -106,7 +106,11 @@ class Engine:
                 ids = None
             elif len(ids) > 1:
                 raise CatalogError("AMBIGUOUS_ID", candidates=[self.store.record(n)["id"] for n in ids])
-        expr = parse_expression(query, identifier=ids is not None)
+        expr = parse_expression(
+            query,
+            identifier=ids is not None,
+            inflections=self.index.lexicon["inflections"] if query.explore and not ids else None,
+        )
         cols = self.columns
         selected = set(query.editions)
         if selected - {e["key"] for e in self.editions}:
@@ -145,7 +149,7 @@ class Engine:
         elif scores is not None:
             candidates = scores.ids
         elif authors is not None:
-            candidates = authors
+            candidates = authors.ids
         else:
             candidates = range(self.store.size)
         counters: dict[str, Counter] = {name: Counter() for name in facets}
@@ -154,8 +158,8 @@ class Engine:
         for n in candidates:
             if (
                 n in excluded
-                or (query.with_abstract and not cols["abstract"][n])
-                or (authors is not None and n not in authors)
+                or (query.with_abstract and not cols["abstract_words"][n])
+                or (authors is not None and not authors.scores[n])
                 or cols["edition"][n] not in frozen
             ):
                 continue
@@ -192,7 +196,7 @@ class Engine:
         result = Results(
             query,
             order,
-            scores.scores if scores is not None else None,
+            scores.scores if scores is not None else authors.scores if authors is not None else None,
             scope,
             {k: dict(v) for k, v in counters.items()},
             warnings,
@@ -202,6 +206,7 @@ class Engine:
             self.index.whole_titles(expr, order, cols["title_words"])
             if query.sort == "relevance"
             else set(),
+            scores.unmatched if scores is not None else (),
         )
         editions = cols["edition"]
         years = self.years
@@ -223,11 +228,11 @@ class Engine:
         fields.append([(a, list(spans(name)), name) for a, name in enumerate(row["authors"])])
         for group in groups:
             current = []
-            for atom in group:
+            for atom in dict.fromkeys(group):
                 matches = []
                 for terms, original in self.index.variants(atom):
                     for i, sources in enumerate(fields):
-                        if atom.field is not None and atom.field != i:
+                        if not atom.fields & (1 << i):
                             continue
                         for author, tokens, value in sources:
                             offset = first(tokens, terms)
@@ -236,19 +241,33 @@ class Engine:
                                     evidence(i, terms, original, author, tokens, value, offset)
                                 )
                                 break
-                if not matches:
+                if not matches and not result.expression.exploration:
                     break
                 current.extend(matches)
             else:
                 output.extend(m for m in current if m not in output)
-        if result.expression.author:
+        if requested := result.expression.author:
+            best = -1
+            selected = []
             for a, ts, name in fields[-1]:
-                if set(result.expression.author) <= {t[0] for t in ts}:
-                    for word in result.expression.author:
-                        offset = first(ts, (word,))
+                quality = 3
+                matched = []
+                for word in requested:
+                    for spelling in self.index.spellings(word):
+                        offset = first(ts, (spelling,))
                         if offset is not None:
-                            output.append(evidence(3, (word,), True, a, ts, name, offset))
-                    break
+                            quality &= (2 if spelling == word else 0) | int(offset < len(requested))
+                            matched.append(
+                                evidence(3, (spelling,), word == spelling, a, ts, name, offset)
+                            )
+                            break
+                    else:
+                        break
+                else:
+                    if quality > best:
+                        best = quality
+                        selected = matched
+            output.extend(m for m in selected if m not in output)
         return output
 
 

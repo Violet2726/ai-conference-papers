@@ -29,7 +29,15 @@ with Catalog.open() as db:
 
 This example finds `aaai-2023-25070`. A matching title phrase may occur within a longer title. Check the authors and year before selecting an ID. To send the same request through JSON, use the standard query object returned by `q.json()`.
 
-CLI users can pass `--title` to search, export and link. Use an argument array with `"--title=" + title` to handle leading dashes without shell interpolation. The adapter accepts up to 504 Unicode code points, replaces double quotes and asterisks with word boundaries, and collapses whitespace. Choose either a title or a query expression. For longer titles use a distinctive excerpt or the DOI.
+CLI users can pass `--title` to search, export and link. Use an argument array with `"--title=" + title` to handle leading dashes without shell interpolation. The adapter accepts up to 504 Unicode code points, uses double quotes as word boundaries, preserves technical terms such as `A*` and `ScanNet++`, and collapses whitespace. Choose either a title or a query expression. For longer titles use a distinctive excerpt or the DOI.
+
+## Search from a research question
+
+~~~sh
+confpapers search --explore "How can retrieval help question answering?" --venue ACL --fields title,match
+~~~
+
+In Python, pass `Query("How can retrieval help question answering?", explore=True, venues=["acl"])`. The answer lists the searchable `terms` and any `unmatched` vocabulary. Inspect each paper’s `match` entries to see which subset actually matched. Switch to strict search to require every term or use operators. An author filter matches words within a single byline in either order. `Scholkopf` can find `Schölkopf`. Use an accented spelling to narrow the search.
 
 ## Get one complete page at a time
 

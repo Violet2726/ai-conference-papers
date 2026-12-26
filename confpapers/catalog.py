@@ -216,6 +216,12 @@ class Catalog:
         }
         if aliases:
             meta["expansions"] = aliases
+        if result.expression.exploration:
+            meta["terms"] = [
+                a.terms[0] for a in result.expression.groups[0] if a.terms[0] not in result.unmatched
+            ]
+            if result.unmatched:
+                meta["unmatched"] = list(result.unmatched)
         rows = (self._project(n, names, result) for n in result.order[start : start + limit])
         return fit_page(
             meta, rows, budget=max_bytes, limit=limit, start=start, key=key, binding=binding

@@ -175,3 +175,24 @@ def test_copied_title_requires_clear_intent(sample):
         run(sample, "search", "--title", "a", "--input", "-", data="{}", code=2)["error"]["code"]
         == "INVALID_ARGUMENT"
     )
+
+
+def test_exploration_round_trip(sample):
+    q = "How can retrieval help question answering?"
+    result = run(
+        sample, "search", q, "--explore", "--venue", "ACL", "--fields", "title,match", "--limit", "2"
+    )
+    assert result["terms"] and result["query"]["explore"] and result["next_cursor"]
+    assert all(
+        m["field"] in ("title", "abstract", "topic") for r in result["items"] for m in r["match"]
+    )
+    link = run(
+        sample,
+        "link",
+        "--input",
+        "-",
+        data=json.dumps({"query": result["query"], "paper": result["items"][0]["id"]}),
+    )
+    assert "explore=1" in link["link"]
+    conflict = run(sample, "search", "--title", "question answering", "--explore", code=2)
+    assert conflict["error"]["code"] == "INVALID_QUERY"
