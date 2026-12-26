@@ -31,6 +31,7 @@ onBeforeUnmount(() => {
       class="dialog"
       :class="{ broad: wide }"
       :aria-label="title"
+      @keydown.stop
       @cancel.prevent="close"
       @click="outside"
     >
