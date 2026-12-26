@@ -78,14 +78,33 @@ export function rangeOf(task: Task) {
           task.source_pages === 1 ? '1 page' : 'All ' + task.source_pages + ' pages',
         )
       : t('全文', 'All pages')
-  return pageLabel(task.pages.first, task.pages.last)
+  const { first, last } = task.pages
+  const map = task.quality?.page_mapping
+  if (first > 1 && map?.length) {
+    const src = first === last ? String(first) : first + '–' + last
+    const out = map.length === 1 ? '1' : '1–' + map.length
+    return t('原文第 ' + src + ' 页 → PDF 第 ' + out + ' 页', 'Source ' + src + ' → PDF ' + out)
+  }
+  return pageLabel(first, last)
 }
 export function pageLabel(first: number, last: number) {
   return first === last
     ? t('第 ' + first + ' 页', 'Page ' + first)
     : t('第 ' + first + '–' + last + ' 页', 'Pages ' + first + '–' + last)
 }
-export function reasonText(x: Reason) {
+function pageList(pages?: number[]) {
+  if (!pages?.length) return ''
+  const ranges: string[] = []
+  let first = pages[0]!
+  for (let i = 0; i < pages.length; i++) {
+    const current = pages[i]!
+    if (pages[i + 1] === current + 1) continue
+    ranges.push(first === current ? String(first) : first + '–' + current)
+    first = pages[i + 1]!
+  }
+  return ranges.join(', ')
+}
+export function reasonText(x: Reason, linkPages = false) {
   const reasons: Record<string, string> = {
     claim_direction: t(
       '检查否定、增减、限定词和因果方向',
@@ -94,15 +113,18 @@ export function reasonText(x: Reason) {
     possible_untranslated: t('部分原文可能未翻译', 'Some text may not have been translated'),
     alignment_unverified: t('部分段落未确认对应关系', 'Unverified paragraph alignment'),
     identifier_fidelity: t('核对标识符及数字', 'Verify identifiers and numbers'),
-    upstream_fallback_used: t('部分内容由备用流程保留', 'Fallback processing used'),
+    upstream_fallback_used: t(
+      '部分段落单独处理，请核对衔接',
+      'Some passages were processed separately. Check continuity.',
+    ),
     no_translatable_content: t('未识别到可翻译的正文', 'No translatable text found'),
     pdf_links_not_fully_preserved: t('部分链接可能丢失', 'Some links may be missing'),
     pdf_text_not_fully_searchable: t('部分文字无法检索', 'Some text may not be searchable'),
-    pdf_rule_collision: t('检查图表和文字是否重叠', 'Check text and rule overlaps'),
+    pdf_rule_collision: t('核对横线与文字是否重叠', 'Check text and rule overlaps'),
     terminology_inconsistent: t('术语译法可能不一致', 'Check terminology consistency'),
   }
-  const source = x.source_pages?.join(', ')
-  const output = x.output_pages?.join(', ')
+  const source = pageList(x.source_pages)
+  const output = pageList(x.output_pages)
   return [
     Object.hasOwn(reasons, x.code) ? reasons[x.code] : x.code,
     x.fields
@@ -119,8 +141,10 @@ export function reasonText(x: Reason) {
     x.terminology_term_count != null
       ? t('待核验术语 ', 'Terms to verify ') + x.terminology_term_count
       : '',
-    source ? t('原文页 ', x.source_pages?.length === 1 ? 'Source page ' : 'Source pages ') + source : '',
-    output && output !== source
+    source && (!linkPages || source !== output)
+      ? t('原文页 ', x.source_pages?.length === 1 ? 'Source page ' : 'Source pages ') + source
+      : '',
+    !linkPages && output && output !== source
       ? t('输出页 ', x.output_pages?.length === 1 ? 'Output page ' : 'Output pages ') + output
       : '',
   ]

@@ -42,6 +42,8 @@ Translation is optional. Check the service, operator, provider, model, price, re
 
 Close the translation dialog to keep reading. This tab follows the most recent running job you opened. Return via the progress indicator in the header or under **More** on small screens. Progress checks pause while the tab is hidden. If a check fails, use **Check status**. Find other jobs in **Job history**.
 
+Choose **Bilingual PDF** or **Translated PDF** to download a verified file. For page selections, the job shows the original and output ranges. With an inline PDF reader, open the last verified file or follow the page links in the review notes. Page navigation depends on the browser and PDF settings.
+
 Choose **Read side by side** for the source and machine-translated abstracts. In a narrower column, switch between the two at approximately the same reading position. Sentences are not individually aligned. Translated excerpts are labeled in your notes. Printing keeps the original only.
 
 ## Connect a translation service

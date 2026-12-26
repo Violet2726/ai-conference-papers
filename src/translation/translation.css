@@ -131,19 +131,46 @@
   color: var(--body);
   font-weight: 460;
 }
-.page-map {
-  margin-top: 8px;
+.file-receipt {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 1rem;
+  font-size: var(--small);
+  color: var(--dim);
 }
-.page-map table {
-  width: 100%;
-  text-align: left;
-  border-collapse: collapse;
-  font-variant-numeric: tabular-nums;
+.file-receipt:empty {
+  display: none;
 }
-.page-map th,
-.page-map td {
-  padding: 6px 10px;
-  border-block-end: 1px solid var(--line);
+.job-files + .file-receipt {
+  margin-top: -0.48rem;
+}
+.file-receipt :is(span, a) {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.32rem;
+  min-height: 1.85rem;
+}
+.review-jump {
+  display: inline-flex;
+  align-items: center;
+  margin-inline-start: 0.65rem;
+  min-height: 1.6rem;
+  vertical-align: baseline;
+  color: var(--key);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.2em;
+}
+.review-jump svg {
+  display: inline;
+  vertical-align: middle;
+  margin-inline-start: 0.15em;
+}
+.file-receipt svg,
+.review-jump svg {
+  width: 1.05em;
+  height: 1.05em;
 }
 
 .translation-sheet .output-options {

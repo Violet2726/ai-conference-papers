@@ -195,6 +195,28 @@ test('service report distinguishes one-based source/output pages and preserves u
     page_mapping: [{ source_page: 9, output_page: 1 }],
   }
   assert.ok(reviewSignals(report))
+  assert.ok(
+    reviewSignals({
+      ...report,
+      reasons: [{ code: 'alignment_unverified', source_pages: [9], output_pages: [1] }],
+    }),
+  )
+  assert.ok(
+    !reviewSignals({
+      ...report,
+      reasons: [{ code: 'alignment_unverified', source_pages: [8], output_pages: [1] }],
+    }),
+  )
+  assert.ok(
+    !reviewSignals({
+      ...report,
+      page_mapping: [...report.page_mapping, { source_page: 11, output_page: 2 }],
+    }),
+  )
+  assert.ok(!reviewSignals({ ...report, page_mapping: [{ source_page: 9, output_page: 3 }] }))
+  assert.ok(
+    !reviewSignals({ ...report, reasons: [{ code: 'alignment_unverified', output_pages: [2] }] }),
+  )
   assert.ok(!reviewSignals({ ...report, semantic_review: 'approved' }))
   assert.ok(!reviewSignals({ ...report, page_mapping: [{ source_page: 0, output_page: 1 }] }))
   assert.ok(!reviewSignals({ ...report, reasons: [{ code: 'claim_direction', fields: 42 }] }))

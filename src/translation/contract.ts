@@ -197,7 +197,8 @@ const outputs = (x: unknown) =>
   Array.isArray(x) && x.every((v) => ['text', 'bilingual', 'monolingual'].includes(v))
 const nonnegativeInteger = (x: unknown): x is number => number(x) && Number.isSafeInteger(x)
 const page = (x: unknown): x is number => nonnegativeInteger(x) && x > 0
-const pageNumbers = (x: unknown) => x === undefined || (Array.isArray(x) && x.every(page))
+const pageNumbers = (x: unknown): x is number[] | undefined =>
+  x === undefined || (Array.isArray(x) && x.every(page))
 export function reviewSignals(x: unknown): x is NonNullable<Task['quality']> {
   if (
     !isObject(x) ||
@@ -205,18 +206,32 @@ export function reviewSignals(x: unknown): x is NonNullable<Task['quality']> {
     !['checked', 'review', 'retained_only'].includes(String(x.level))
   )
     return false
+  const mapping = x.page_mapping
   if (
-    !Array.isArray(x.page_mapping) ||
-    !x.page_mapping.every((v) => isObject(v) && page(v.source_page) && page(v.output_page))
+    !Array.isArray(mapping) ||
+    !mapping.every(
+      (v, i) =>
+        isObject(v) &&
+        page(v.source_page) &&
+        v.output_page === i + 1 &&
+        v.source_page === mapping[0].source_page + i,
+    )
   )
     return false
+  const mapped = (source: unknown, output: unknown) => {
+    if (!pageNumbers(source) || !pageNumbers(output)) return false
+    if (!output?.length) return true
+    if (source?.length && source.length !== output.length) return false
+    return output.every(
+      (p, i) => p <= mapping.length && (!source?.length || mapping[p - 1].source_page === source[i]),
+    )
+  }
   if (!Array.isArray(x.reasons)) return false
   return x.reasons.every(
     (r) =>
       isObject(r) &&
       string(r.code) &&
-      pageNumbers(r.source_pages) &&
-      pageNumbers(r.output_pages) &&
+      mapped(r.source_pages, r.output_pages) &&
       (r.fields === undefined || (Array.isArray(r.fields) && r.fields.every(string))) &&
       (r.terminology_term_count == null || nonnegativeInteger(r.terminology_term_count)) &&
       (r.unverified_block_count == null || nonnegativeInteger(r.unverified_block_count)) &&
@@ -273,6 +288,17 @@ export function task(x: unknown) {
       (isObject(x.pages) && page(x.pages.first) && page(x.pages.last) && x.pages.first <= x.pages.last),
   )
   check(x.quality == null || reviewSignals(x.quality))
+  if (x.quality?.page_mapping.length) {
+    const map = x.quality.page_mapping
+    const range = x.pages && x.pages !== 'all' ? x.pages : null
+    check(
+      x.kind === 'pdf' &&
+        map[0]!.source_page === (range?.first ?? 1) &&
+        (range
+          ? map.at(-1)!.source_page === range.last && (!x.source_pages || range.last <= x.source_pages)
+          : !x.source_pages || map.length === x.source_pages),
+    )
+  }
   check(
     ['text', 'paper', 'upload'].includes(String(x.source.type)) && Object.values(x.source).every(string),
   )

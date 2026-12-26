@@ -58,6 +58,11 @@ export function serviceMessage(code: string) {
         '请输入 HTTPS 服务根地址。本机可用 http://127.0.0.1:8000。',
         'Enter an HTTPS origin or a localhost HTTP address.',
       )
+    case 'INTEGRITY_FAILED':
+      return t(
+        '翻译服务返回的内容未通过完整性校验，请核对服务和任务记录。',
+        'The translation response failed integrity checks. Check the service and job history.',
+      )
     case 'INVALID_SERVICE_RESPONSE':
       return t(
         '未能核对服务响应，请检查服务版本和任务记录。',
@@ -342,11 +347,11 @@ export async function cancelJob(id: string) {
   if (result.id !== id) fail('INVALID_SERVICE_RESPONSE')
   return result
 }
-export async function getText(id: string) {
-  return translated(await call('translations/' + uuidOf(id) + '/artifacts/text'))
+export async function getText(id: string, signal: AbortSignal) {
+  return translated(await call('translations/' + uuidOf(id) + '/artifacts/text', { signal }))
 }
-export async function getPDF(id: string, kind: Exclude<Output, 'text'>) {
-  const file = await call('translations/' + uuidOf(id) + '/artifacts/' + kind, { pdf: true })
+export async function getPDF(id: string, kind: Exclude<Output, 'text'>, signal: AbortSignal) {
+  const file = await call('translations/' + uuidOf(id) + '/artifacts/' + kind, { pdf: true, signal })
   if (!(file instanceof Blob)) fail('INVALID_SERVICE_RESPONSE')
   return file
 }

@@ -355,9 +355,24 @@ test('real local PDF preview, separate upload, two output types and deletion', a
       await expect(button(page, '刷新记录').locator('svg')).toBeVisible()
       await d(page).locator('.job').click()
       await expect(d(page).locator('.job-heading')).toBeFocused()
-      await d(page).locator('.page-map summary').click()
-      await expect(d(page).locator('.page-map tbody td')).toHaveText(['1', '1'])
+      await expect(d(page).locator('.job-range')).toHaveText('第 1 页')
+      await expect(d(page).locator('.file-receipt a')).toHaveCount(0)
       expect(got).toEqual(['/v1/uploads', '/v1/translations'])
+      const reads: string[] = []
+      const downloads: string[] = []
+      page.on('download', (file) => downloads.push(file.suggestedFilename()))
+      const path = origin + '/v1/translations/*/artifacts/*'
+      await page.route(path, async (route) => {
+        if (route.request().method() !== 'GET') return route.continue()
+        reads.push(route.request().url().split('/').at(-1)!)
+        if (reads.length > 1) return route.continue()
+        const response = await route.fetch()
+        await route.fulfill({ response, body: Buffer.from('%PDF-truncated') })
+      })
+      await button(page, '双语 PDF').click()
+      await expect(d(page).getByRole('alert')).toContainText('未通过完整性校验')
+      await expect(d(page).locator('.file-receipt a')).toHaveCount(0)
+      expect(downloads).toEqual([])
       for (const title of ['双语 PDF', '译文 PDF']) {
         const [file] = await Promise.all([page.waitForEvent('download'), button(page, title).click()])
         expect(file.suggestedFilename()).toBe(
@@ -368,7 +383,18 @@ test('real local PDF preview, separate upload, two output types and deletion', a
             .subarray(0, 5)
             .toString(),
         ).toBe('%PDF-')
+        const receipt = d(page).locator('.file-receipt')
+        await expect(receipt).toContainText('已校验')
+        if (await page.evaluate(() => navigator.pdfViewerEnabled)) {
+          const open = receipt.getByRole('link')
+          await expect(open).toHaveText('打开' + title)
+          await expect(open).toHaveAttribute('href', /^blob:/)
+          await expect(open).toHaveAttribute('rel', 'noopener noreferrer')
+        }
       }
+      await Promise.all([page.waitForEvent('download'), button(page, '译文 PDF').click()])
+      expect(downloads).toHaveLength(3)
+      expect(reads).toEqual(['bilingual', 'bilingual', 'monolingual'])
       const storage = await page.context().storageState({ indexedDB: true })
       expect(JSON.stringify(storage)).not.toContain(filename)
       await button(page, '删除服务任务').click()

@@ -1,8 +1,18 @@
 <script setup lang="ts">
 import PaperText from '../ui/PaperText.vue'
 import { onBeforeUnmount, ref, shallowRef, computed, watch } from 'vue'
-import { Download, RefreshCw, Trash2, BookOpen, TriangleAlert, ArrowLeft, Plus } from '@lucide/vue'
-import { t, count, download, language } from '../ui/preferences.ts'
+import {
+  Download,
+  RefreshCw,
+  Trash2,
+  BookOpen,
+  TriangleAlert,
+  ArrowLeft,
+  Plus,
+  ArrowUpRight,
+  Check,
+} from '@lucide/vue'
+import { t, count, download, language, fileSize } from '../ui/preferences.ts'
 import {
   uploadInfo,
   serviceMessage,
@@ -17,8 +27,8 @@ import { ongoing } from './contract.ts'
 import { activity, follow, checkProgress, interrupted } from './activity.ts'
 import { catalog } from '../data/client.ts'
 import { isId } from '../data/types.ts'
-import type { Task, TextArtifact } from './contract.ts'
-import { statusOf, reasonText, rangeOf, dollars, documentName, outputName } from './status.ts'
+import type { Task, TextArtifact, Output } from './contract.ts'
+import { statusOf, reasonText, pageLabel, rangeOf, dollars, documentName, outputName } from './status.ts'
 import { sourceHash, showTranslation, storeTranslation } from '../library/translations.ts'
 import { durable } from '../library/library.ts'
 import { sheet, search, readerId } from '../workspace.ts'
@@ -39,7 +49,17 @@ const paused = computed(() => tracking.value && interrupted.value)
 watch(activity, (item) => {
   if (item?.id === id) task.value = item
 })
-onBeforeUnmount(() => life.abort())
+type PdfKind = Exclude<Output, 'text'>
+const fetching = ref<PdfKind>()
+const ready = shallowRef<{ kind: PdfKind; file: Blob; url: string }>()
+function release() {
+  if (ready.value?.url) URL.revokeObjectURL(ready.value.url)
+  ready.value = undefined
+}
+onBeforeUnmount(() => {
+  life.abort()
+  release()
+})
 async function command(fn: () => Promise<void>) {
   if (working.value) return
   working.value = true
@@ -65,7 +85,7 @@ async function refresh() {
 }
 async function getSummary() {
   await command(async () => {
-    const result = text.value ?? (await getText(id))
+    const result = text.value ?? (await getText(id, life.signal))
     if (life.signal.aborted) return
     text.value = result
     lookupProblem.value = ''
@@ -104,6 +124,11 @@ async function getSummary() {
 watch(
   task,
   (item) => {
+    if (
+      ready.value &&
+      (item.artifact_state !== 'available' || !item.available_outputs.includes(ready.value.kind))
+    )
+      release()
     if (ongoing(item)) {
       if (activity.value !== item) follow(item)
       return
@@ -130,11 +155,23 @@ function act() {
     ask.value = ''
   })
 }
-function pdf(kind: 'bilingual' | 'monolingual') {
+function pdfName(kind: PdfKind) {
+  return kind === 'bilingual' ? t('双语 PDF', 'Bilingual PDF') : t('译文 PDF', 'Translated PDF')
+}
+function pdf(kind: PdfKind) {
   void command(async () => {
-    const file = await getPDF(id, kind)
-    if (life.signal.aborted) return
-    download(file, outputName(task.value, uploadInfo.value, kind))
+    fetching.value = kind
+    try {
+      if (ready.value?.kind !== kind) {
+        const file = await getPDF(id, kind, life.signal)
+        if (life.signal.aborted) return
+        release()
+        ready.value = { kind, file, url: navigator.pdfViewerEnabled ? URL.createObjectURL(file) : '' }
+      }
+      download(ready.value.file, outputName(task.value, uploadInfo.value, kind))
+    } finally {
+      fetching.value = undefined
+    }
   })
 }
 function read() {
@@ -243,8 +280,28 @@ function downloadText() {
           @click="pdf(kind)"
         >
           <Download />
-          {{ kind === 'bilingual' ? t('双语 PDF', 'Bilingual PDF') : t('译文 PDF', 'Translated PDF') }}
+          {{ pdfName(kind) }}
         </button>
+      </template>
+    </div>
+    <div
+      v-if="task.kind === 'pdf' && task.artifact_state === 'available'"
+      role="status"
+      class="file-receipt"
+    >
+      <span v-if="fetching">
+        {{ t('正在取回并校验', 'Retrieving and verifying ') }}{{ pdfName(fetching) }}…
+      </span>
+      <template v-else-if="ready">
+        <a v-if="ready.url" class="link" :href="ready.url" target="_blank" rel="noopener noreferrer">
+          {{ t('打开', 'Open ') }}{{ pdfName(ready.kind) }}
+          <ArrowUpRight />
+        </a>
+        <span v-else>{{ pdfName(ready.kind) }}</span>
+        <span>
+          <Check />
+          {{ t('已校验', 'Verified') }} · {{ fileSize(ready.file.size) }}
+        </span>
       </template>
     </div>
     <div
@@ -271,12 +328,25 @@ function downloadText() {
           )
         }}
       </p>
-      <section
-        v-if="task.quality?.reasons.length || task.quality?.page_mapping.length"
-        class="job-review"
-      >
+      <section v-if="task.quality?.reasons.length" class="job-review">
         <div v-for="(item, i) in task.quality?.reasons" :key="i" class="quality-signal">
-          <p>{{ reasonText(item) }}</p>
+          <p>
+            {{ reasonText(item, !!ready?.url) }}
+            <template v-if="ready?.url && item.output_pages?.length">
+              <a
+                v-for="page in item.output_pages"
+                :key="page"
+                :href="ready.url + '#page=' + page"
+                :aria-label="pdfName(ready.kind) + ' · ' + pageLabel(page, page)"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="review-jump"
+              >
+                {{ pageLabel(page, page) }}
+                <ArrowUpRight />
+              </a>
+            </template>
+          </p>
           <p v-for="(term, index) in item.terminology_terms" :key="index">
             <bdi>{{ term.src }}</bdi>
             →
@@ -284,26 +354,6 @@ function downloadText() {
             · {{ t('译文采用', 'Rendered') }} {{ term.rendered_rows }} / {{ term.source_rows }}
           </p>
         </div>
-        <details v-if="task.quality?.page_mapping.length" class="page-map">
-          <summary>
-            {{ t('页码对照', 'Page mapping') }} · {{ task.quality.page_mapping.length }}
-            {{ t('页', task.quality.page_mapping.length === 1 ? 'page' : 'pages') }}
-          </summary>
-          <table>
-            <thead>
-              <tr>
-                <th scope="col">{{ t('原文页', 'Source page') }}</th>
-                <th scope="col">{{ t('输出页', 'Output page') }}</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="v in task.quality.page_mapping" :key="v.output_page">
-                <td>{{ v.source_page }}</td>
-                <td>{{ v.output_page }}</td>
-              </tr>
-            </tbody>
-          </table>
-        </details>
       </section>
     </div>
     <div v-if="text" class="translated">
