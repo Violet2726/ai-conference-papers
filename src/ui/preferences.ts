@@ -97,6 +97,16 @@ export function issue(e: unknown) {
           '检索式含字段名最多 512 个字符。可截取题名中有辨识度的部分。',
           'Use at most 512 characters including the field syntax. Try a distinctive part of the title.',
         )
+      if (message === 'no_tokens')
+        return t(
+          '请输入有辨识度的术语。主题探索会略过英文功能词。',
+          'Enter a specific term. Explore skips common English function words.',
+        )
+      if (message === 'too_many_atoms')
+        return t(
+          '请缩短检索式。综合检索最多 24 个条件，主题探索最多 48 个不同的实词。',
+          'Shorten the query. Use up to 24 conditions or 48 distinct content words in Explore.',
+        )
       if (message === 'or_group')
         return t(
           '在 OR 两侧各写一个检索词，最多使用八组。',

@@ -1555,6 +1555,24 @@ mark {
   .search-page .bar-width .searchbox .button {
     padding-inline: 8px;
   }
+  /* Keep the controls in tab order. While editing, the search field
+     uses the full row, including the space normally occupied by actions. */
+  .search-page .bar-width {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .search-page .bar-width .searchbox {
+    grid-area: 1 / 1 / 2 / 2;
+    width: 100%;
+    margin-right: 0;
+  }
+  .search-page .bar-width .header-actions {
+    grid-area: 1 / 2 / 2 / 3;
+  }
+  .search-page .bar-width .searchbox:focus-within {
+    grid-column-end: -1;
+    z-index: 1;
+  }
 }
 @media (max-width: 23rem) {
   .years {

@@ -1,4 +1,4 @@
-/** Contract 1. Ordinals are an implementation detail and never leave the reader. */
+/** Ordinals are an implementation detail and never leave the reader. */
 export const facets = ['venues', 'years', 'tracks', 'topics', 'presentations'] as const
 export type Facet = (typeof facets)[number]
 export const searchFields = ['title', 'abstract', 'topic', 'author'] as const
@@ -15,6 +15,7 @@ export type Query = {
   author: string
   sort: Sort
   expand: boolean
+  explore: boolean
   include_inactive: boolean
   with_abstract: boolean
 }
@@ -54,7 +55,7 @@ export type Entry = {
   edition?: string
 }
 export type Manifest = {
-  contract: 2
+  contract: 3
   observed_on: string
   release: string
   synthetic: boolean
@@ -70,6 +71,9 @@ export type Lexicon = {
   greek: Record<string, string>
   forms: Record<string, string>
   aliases: Record<string, string[]>
+  inflections: Record<string, string>
+  author_spellings: Record<string, string[]>
+  stop: string[]
 }
 export interface Card {
   id: string
@@ -141,6 +145,8 @@ export type Page = {
   scope: Scope
   facets: Filters
   warnings: string[]
+  terms?: string[]
+  unmatched?: string[]
   hits: Hit[]
   offset: number
   limit: number
@@ -148,7 +154,7 @@ export type Page = {
 }
 export type Review = {
   kind: 'review'
-  contract: 2
+  contract: 3
   snapshot: string
   query: WireQuery
   selection: 'all' | 'selected'

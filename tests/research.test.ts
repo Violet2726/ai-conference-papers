@@ -15,16 +15,19 @@ import {
 } from '../src/ui/search.ts'
 import { notebook } from '../src/library/notebook.ts'
 
-test('the field selector is a reversible projection of a single v1 phrase', () => {
-  for (const field of ['title', 'abstract', 'author'] as const) {
+test('the field selector is a reversible projection of a single phrase', () => {
+  for (const field of ['title', 'abstract'] as const) {
     const raw = '  A* "study" OR -specific:\r\nWhose (C++) model? '
     const q = searchText(field, raw)
-    assert.equal(q, field + ':"A study OR -specific: Whose (C++) model?"')
+    assert.equal(q, field + ':"A* study OR -specific: Whose (C++) model?"')
     const input = searchInput(q)
     assert.equal(input.field, field)
     assert.equal(searchText(input.field, input.text), q)
     const ast = parse(queryFrom({ q }), {
       unicode: '',
+      inflections: {},
+      author_spellings: {},
+      stop: [],
       aliases: {},
       greek: {},
       forms: {},
@@ -33,7 +36,15 @@ test('the field selector is a reversible projection of a single v1 phrase', () =
     assert.equal(ast.groups.length, 1)
     assert.equal(ast.groups[0]!.length, 1)
     assert.equal(ast.negative.length, 0)
-    assert.deepEqual(ast.groups[0]![0]!.terms, ['a', 'study', 'or', 'specific', 'whose', 'c++', 'model'])
+    assert.deepEqual(ast.groups[0]![0]!.terms, [
+      'a*',
+      'study',
+      'or',
+      'specific',
+      'whose',
+      'c++',
+      'model',
+    ])
   }
   for (const q of [
     'title:"RAG" -survey',
@@ -181,7 +192,16 @@ test('a pasted full title takes priority over newer papers with similar words, n
 })
 
 test('title marks cover repeated terms, respect scope and preserve the original Unicode title', () => {
-  const lexicon = { unicode: '', aliases: {}, greek: {}, forms: {}, exceptions: {} }
+  const lexicon = {
+    unicode: '',
+    inflections: {},
+    author_spellings: {},
+    stop: [],
+    aliases: {},
+    greek: {},
+    forms: {},
+    exceptions: {},
+  }
   const expression = parse(queryFrom({ q: 'retrieval augmented generation abstract:other' }), lexicon)
   const variants = new Map(
     expression.groups.flat().map((atom) => [atom, [{ words: atom.terms, expanded: false }]]),
@@ -227,7 +247,16 @@ test('typesetting stays intact and separate abstract hits keep their jump target
 })
 
 test('only complete query groups contribute marks on compact cards, independent of the detail request', () => {
-  const lexicon = { unicode: '', aliases: {}, greek: {}, forms: {}, exceptions: {} }
+  const lexicon = {
+    unicode: '',
+    inflections: {},
+    author_spellings: {},
+    stop: [],
+    aliases: {},
+    greek: {},
+    forms: {},
+    exceptions: {},
+  }
   const expression = parse(
     queryFrom({ q: 'dialog topic:graph OR title:memory', author: 'Tao Zhao' }),
     lexicon,
@@ -243,8 +272,16 @@ test('only complete query groups contribute marks on compact cards, independent 
     ['zhao', new Float64Array([49152 + 65, 65536 + 49152 + 65])],
   ])
   const groups = new Uint8Array(2)
-  const scores = score(expression, { variants, positions }, 2, groups)
-  assert.deepEqual(scores, score(expression, { variants, positions }, 2))
+  const scores = score(
+    expression,
+    { variants, positions },
+    { title_words: [2, 2], abstract_words: [0, 0] },
+    groups,
+  )
+  assert.deepEqual(
+    scores,
+    score(expression, { variants, positions }, { title_words: [2, 2], abstract_words: [0, 0] }),
+  )
   assert.deepEqual([...groups], [2, 3])
   const pattern = { expression, variants, lexicon, exact: false }
   const card = {
@@ -274,7 +311,16 @@ test('only complete query groups contribute marks on compact cards, independent 
 })
 
 test('abstract display includes repeated matches without changing SDK evidence, offsets, or math', () => {
-  const lexicon = { unicode: '', aliases: {}, greek: {}, forms: {}, exceptions: {} }
+  const lexicon = {
+    unicode: '',
+    inflections: {},
+    author_spellings: {},
+    stop: [],
+    aliases: {},
+    greek: {},
+    forms: {},
+    exceptions: {},
+  }
   const expression = parse(
     queryFrom({ q: 'abstract:memory OR abstract:memory OR title:nope dialog' }),
     lexicon,

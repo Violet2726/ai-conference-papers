@@ -97,6 +97,8 @@ export type Task = {
   usage: {
     model_requests: number
     total_tokens: number | null
+    prompt_tokens: number | null
+    completion_tokens: number | null
     unreported_requests: number
     estimated_cost_usd: number | null
   }
@@ -251,6 +253,8 @@ export function task(x: unknown) {
       nonnegativeInteger(x.usage.model_requests) &&
       nonnegativeInteger(x.usage.unreported_requests) &&
       (x.usage.total_tokens == null || nonnegativeInteger(x.usage.total_tokens)) &&
+      (x.usage.prompt_tokens == null || nonnegativeInteger(x.usage.prompt_tokens)) &&
+      (x.usage.completion_tokens == null || nonnegativeInteger(x.usage.completion_tokens)) &&
       (x.usage.estimated_cost_usd == null || number(x.usage.estimated_cost_usd)) &&
       string(x.created_at) &&
       string(x.expires_at),

@@ -27,7 +27,7 @@ export function checkEntry(v: unknown): asserts v is Entry {
 }
 export function checkManifest(x: unknown, pin: Pin): asserts x is Manifest {
   ensure(isObject(x) && x.release === pin.release && isPin(pin.snapshot), 'manifest')
-  if (x.contract !== 2) fail('CONTRACT_UNSUPPORTED')
+  if (x.contract !== 3) fail('CONTRACT_UNSUPPORTED')
   ensure(
     x.page_size === 32 &&
       safeInt(x.records) &&
@@ -216,19 +216,17 @@ export async function readLimited(stream: ReadableStream<Uint8Array>, limit: num
   const reader = stream.getReader(),
     parts: Uint8Array[] = []
   let count = 0
-  try {
-    while (true) {
-      const { value, done } = await reader.read()
-      if (done) break
-      count += value.byteLength
-      if (count > limit) {
-        await reader.cancel()
-        fail('INTEGRITY_FAILED', 'oversize')
-      }
-      parts.push(value)
+  // Consume this single-use stream to EOF or cancel it. Releasing a closed
+  // reader can stall WebKit workers after large gzip blocks.
+  while (true) {
+    const { value, done } = await reader.read()
+    if (done) break
+    count += value.byteLength
+    if (count > limit) {
+      await reader.cancel()
+      fail('INTEGRITY_FAILED', 'oversize')
     }
-  } finally {
-    reader.releaseLock()
+    parts.push(value)
   }
   const out = new Uint8Array(count)
   let off = 0

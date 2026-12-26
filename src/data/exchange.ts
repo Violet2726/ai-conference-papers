@@ -17,6 +17,7 @@ export function searchPath(snapshot: string, q: Query, paper?: string): string {
   if (q.author) add('author', q.author)
   if (q.sort !== 'relevance') add('sort', q.sort)
   if (q.expand) add('expand', 1)
+  if (q.explore) add('explore', 1)
   if (q.include_inactive) add('include_inactive', 1)
   if (q.with_abstract) add('with_abstract', 1)
   if (paper) add('paper', paper)
@@ -34,7 +35,12 @@ export function parseSearch(params: URLSearchParams) {
     if (values.length !== 1) fail('INVALID_QUERY', 'repeated_key')
     const value = values[0]!
     if (['author', 'sort', 'q'].includes(key)) input[key] = value
-    else if (key === 'include_inactive' || key === 'expand' || key === 'with_abstract') {
+    else if (
+      key === 'include_inactive' ||
+      key === 'expand' ||
+      key === 'explore' ||
+      key === 'with_abstract'
+    ) {
       if (!['0', '1'].includes(value)) fail('INVALID_QUERY', 'invalid_flag')
       input[key] = value === '1'
     } else if (!['s', 'paper', 'page'].includes(key)) fail('INVALID_QUERY', 'unknown_field')
@@ -62,7 +68,7 @@ export function parseReview(data: unknown): Review {
     !isObject(data) ||
     Object.keys(data).some((k) => !allowed.has(k)) ||
     data.kind !== 'review' ||
-    data.contract !== 2 ||
+    data.contract !== 3 ||
     !isPin(data.snapshot) ||
     typeof data.created_at !== 'string' ||
     !Number.isFinite(Date.parse(data.created_at)) ||
@@ -72,7 +78,7 @@ export function parseReview(data: unknown): Review {
     return fail('INVALID_REVIEW')
   const doc: Review = {
     kind: 'review',
-    contract: 2,
+    contract: 3,
     snapshot: data.snapshot,
     selection: data.selection,
     query: wireQuery(queryFrom(data.query)),
@@ -99,7 +105,7 @@ export function parseReview(data: unknown): Review {
 export function review(snapshot: string, query: Query, ids?: string[]): Review {
   return parseReview({
     kind: 'review',
-    contract: 2,
+    contract: 3,
     snapshot,
     query: wireQuery(query),
     selection: ids ? 'selected' : 'all',

@@ -90,7 +90,12 @@ function pick(f: Facet, x: string) {
   update()
 }
 function reset() {
-  state.value = { ...emptyQuery(), q: route.value.q.q, sort: route.value.q.sort }
+  state.value = {
+    ...emptyQuery(),
+    q: route.value.q.q,
+    explore: route.value.q.explore,
+    sort: route.value.q.sort,
+  }
   unread.value = false
   more.value = []
   update()

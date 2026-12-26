@@ -5,6 +5,7 @@ import type { Edition } from '../data/types.ts'
 import { removeQuery, searches, recent } from '../library/library.ts'
 import {
   info,
+  queryDraft,
   sheet,
   search,
   busy,
@@ -77,9 +78,15 @@ const suggestions = computed(() =>
   info.value?.synthetic
     ? ['RAG', 'C++']
     : small.value
-      ? ['RAG', 'Diffusion', 'LLM']
-      : ['Retrieval-Augmented Generation', 'Diffusion', 'Multimodal'],
+      ? ['RAG', 'Diffusion']
+      : ['Retrieval-Augmented Generation', 'Diffusion'],
 )
+function toggleExplore() {
+  const draft = queryDraft.value
+  draft.field = draft.field === 'explore' ? '' : 'explore'
+  draft.picked = true
+  document.querySelector<HTMLInputElement>('#query')?.focus()
+}
 const selected = ref(years.value.includes(directoryState?.detail) ? String(directoryState.detail) : '')
 watch([mode, filterYear, selected], ([metric, year, detail]) => {
   history.replaceState({ ...history.state, directory: { metric, year, detail: Number(detail) } }, '')
@@ -106,6 +113,13 @@ const chartYear = computed(() => Number(selected.value) || years.value[0]!)
         <SearchField hero :busy="busy" @submit="submit" @cancel="stopSearch" />
         <div class="suggestions">
           <div>
+            <button class="mode-link" @click="toggleExplore">
+              {{
+                queryDraft.field === 'explore'
+                  ? t('综合检索', 'All fields')
+                  : t('主题探索', 'Explore topics')
+              }}
+            </button>
             <button
               v-for="item in suggestions"
               :key="item"

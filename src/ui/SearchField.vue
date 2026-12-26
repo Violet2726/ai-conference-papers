@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { Search, X, ArrowRight, ChevronDown } from '@lucide/vue'
+import { Search, Compass, X, ArrowRight, ChevronDown } from '@lucide/vue'
 import { t, small } from './preferences.ts'
 import { searchText } from './search.ts'
 import { queryDraft as draft, resetInput } from '../workspace.ts'
@@ -12,16 +12,24 @@ const composing = ref(false)
 const shortcut = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘ K' : 'Ctrl K'
 const labels = computed(() => ({
   '': t('综合检索', 'All fields'),
+  explore: t('主题探索', 'Explore'),
   title: t('题名', 'Title'),
   author: t('作者', 'Author'),
   abstract: t('摘要', 'Abstract'),
 }))
 const placeholder = computed(() => {
   switch (draft.value.field) {
+    case 'explore':
+      return small.value
+        ? t('英文问题或关键词', 'Topic or question')
+        : t(
+            '输入英文研究问题或关键词，允许部分匹配',
+            'Enter a research question or keywords for partial matches',
+          )
     case 'title':
       return t('粘贴完整题名或连续片段', 'Full title or a phrase from it')
     case 'author':
-      return t('按署名顺序输入姓名', 'Name in publication order')
+      return t('同一作者的姓名，顺序不限', 'Author name in either order')
     case 'abstract':
       return t('输入摘要中的连续片段', 'Phrase in the abstract')
     default:
@@ -52,7 +60,13 @@ function chooseField() {
 // deliberately picking a field keeps that scope.
 function replaceSelection() {
   const el = input.value
-  if (!draft.value.picked && el?.value && el.selectionStart === 0 && el.selectionEnd === el.value.length)
+  if (
+    draft.value.field !== 'explore' &&
+    !draft.value.picked &&
+    el?.value &&
+    el.selectionStart === 0 &&
+    el.selectionEnd === el.value.length
+  )
     draft.value.field = ''
 }
 function clearInput() {
@@ -78,6 +92,7 @@ function paste(e: ClipboardEvent) {
   <form class="searchbox" :class="{ hero }" role="search" @submit.prevent="submit">
     <label class="search-field" :class="{ restricted: draft.field }">
       <Search v-if="!draft.field" aria-hidden="true" />
+      <Compass v-else-if="small && draft.field === 'explore'" aria-hidden="true" />
       <span v-else>{{ labels[draft.field] }}</span>
       <ChevronDown aria-hidden="true" />
       <select
@@ -100,6 +115,7 @@ function paste(e: ClipboardEvent) {
       autocapitalize="off"
       :aria-label="t('论文检索', 'Search papers')"
       :placeholder="placeholder"
+      :title="draft.text || placeholder"
       @compositionstart="composing = true"
       @compositionend="composing = false"
       @beforeinput="replaceSelection"

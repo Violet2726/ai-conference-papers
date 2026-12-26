@@ -102,15 +102,29 @@ const showRail = computed(
     (result.value.total || active.value.length) &&
     !inputError.value,
 )
-const phrase = computed(() => searchInput(q.value.q))
+const phrase = computed(() => searchInput(q.value.q, q.value.explore))
 const editing = computed(
   () =>
     !!q.value.q &&
     (queryDraft.value.text.trim() !== phrase.value.text ||
       queryDraft.value.field !== phrase.value.field),
 )
-// Preserve v1 unquoted expansion and prefix semantics when switching fields.
+// A broader search is an explicit choice. Never reinterpret filters or operators.
+const canExplore = computed(() => {
+  const { field, text } = queryDraft.value
+  return (
+    !field &&
+    (!editing.value || inputError.value?.code === 'INVALID_QUERY') &&
+    /[a-z]/i.test(text) &&
+    /\S+\s+\S+/.test(text.trim()) &&
+    !/(?:^|\s)(?:OR(?=\s|$)|-\S)|[":*]/.test(text)
+  )
+})
+function explore() {
+  apply({ q: queryDraft.value.text.trim(), explore: true })
+}
 const titleAlternative = computed(() =>
+  !q.value.explore &&
   result.value?.scope.records &&
   !result.value.scope.abstracts &&
   /^abstract:(?:"[^"]+"|[^\s"]+)$/u.test(q.value.q)
@@ -133,7 +147,12 @@ const noMatch = computed(() => {
       '目录按原文检索。试试英文术语、论文原题或 DOI。',
       'Search uses source text. Try the original title, an English term or a DOI.',
     )
-  if (phrase.value.field)
+  if (q.value.explore && !result.value?.terms?.length)
+    return t(
+      '目录中没有这些词。请核对拼写或换用原文中的术语。',
+      'These terms are absent from the catalog. Check the spelling or try terms from the original paper.',
+    )
+  if (phrase.value.field && !q.value.explore)
     return t(
       '所选字段需按顺序匹配连续的词。可以缩短片段，或改用综合检索。',
       'Words must appear together in this field. Shorten the phrase or search all fields.',
@@ -167,7 +186,7 @@ function perPage(e: Event) {
   turn(Math.floor(result.value.offset / length) + 1, length)
 }
 function clear() {
-  search({ q: q.value.q, sort: q.value.sort })
+  search({ q: q.value.q, explore: q.value.explore, sort: q.value.sort })
 }
 function filter() {
   if (!wide.value || split.value) sheet.value = 'filters'
@@ -304,6 +323,26 @@ function save() {
             </span>
             <Info />
           </button>
+          <details v-if="result?.terms?.length && !inputError" class="topic-info">
+            <summary>
+              {{ t('主题探索 · 允许部分匹配', 'Explore · partial matches') }} ·
+              {{
+                t(
+                  result.terms.length + ' 个检索词',
+                  result.terms.length === 1 ? '1 search term' : result.terms.length + ' search terms',
+                )
+              }}
+              <template v-if="result.unmatched?.length">
+                · {{ t(result.unmatched.length + ' 个未收录', result.unmatched.length + ' absent') }}
+              </template>
+            </summary>
+            <p v-if="small" class="topic-query" dir="auto">{{ result.query.q }}</p>
+            <p dir="auto">{{ result.terms.join(' · ') }}</p>
+            <p v-if="result.unmatched?.length">
+              {{ t('目录中未找到', 'Absent from the catalog') }} ·
+              <bdi>{{ result.unmatched.join(' · ') }}</bdi>
+            </p>
+          </details>
           <p v-if="onlyUnread && result && !inputError" class="hint">
             {{
               t('本机未读筛选 · 公开检索 ', 'Unread on this device · Public result ') +
@@ -331,6 +370,13 @@ function save() {
           </h2>
           <p>{{ issue(inputError) }}</p>
           <div class="row">
+            <button
+              v-if="canExplore && inputError.code === 'INVALID_QUERY'"
+              class="button primary"
+              @click="explore"
+            >
+              {{ t('按主题探索', 'Explore this topic') }}
+            </button>
             <button class="button" @click="editQuery">{{ t('修改检索词', 'Edit query') }}</button>
             <button class="text" @click="sheet = 'help'">{{ t('检索帮助', 'Search help') }}</button>
           </div>
@@ -388,13 +434,20 @@ function save() {
                     : t('移除筛选后重搜', 'Search without filters')
                 }}
               </button>
-              <button v-else-if="phrase.field" class="button" @click="searchAllFields">
+              <button v-else-if="phrase.field && !q.explore" class="button" @click="searchAllFields">
                 {{ t('改用综合检索', 'Search all fields') }}
               </button>
-              <button v-else class="button" @click="editQuery">
+              <button v-else-if="!canExplore" class="button" @click="editQuery">
                 {{ t('修改检索词', 'Edit query') }}
               </button>
-              <button v-if="active.length || phrase.field" class="text" @click="editQuery">
+              <button v-if="canExplore" class="button primary" @click="explore">
+                {{ t('按主题探索', 'Explore this topic') }}
+              </button>
+              <button
+                v-if="active.length || (phrase.field && !q.explore) || canExplore"
+                class="text"
+                @click="editQuery"
+              >
                 {{ t('修改检索词', 'Edit query') }}
               </button>
               <button v-else class="text" @click="sheet = 'help'">

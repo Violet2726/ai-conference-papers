@@ -710,9 +710,15 @@ test('results show why a paper matched and a reader can traverse every occurrenc
 
 test('private list matches stay findable and cannot change an imported review', async ({ page }) => {
   test.skip(!full, 'published authors and metadata')
-  await lookup(page, 'long-term dialog memory')
   const cards = page.locator('.paper-row')
-  for (const n of [0, 1]) await cards.nth(n).locator('.bookmark').click()
+  // The note and the byline check need distinct papers. Select by public
+  // identity so changing the ranking cannot change the private library.
+  for (const id of ['iclr-2026-i2yIvZARnG', 'acl-2026-long.1232']) {
+    await page.goto('/#/search?q=' + id)
+    await expect(title(page)).toHaveAttribute('data-open', id)
+    await cards.locator('.bookmark').click()
+    await expect(cards.locator('.bookmark')).toHaveAttribute('aria-pressed', 'true')
+  }
   await title(page).first().click()
   const note = page.locator('#paper-notes')
   const key = '检索预算'
@@ -1153,4 +1159,100 @@ test('preprint identity and unresolved identifiers stay distinct from the confer
     await details.locator('summary').click()
   await expect(reader.locator('.source-list a[href="https://arxiv.org/abs/2406.12501"]')).toBeVisible()
   await expect(reader.locator('.source-list')).toContainText('已发表')
+})
+
+test('exploring a question keeps its scope, evidence and mode through history and reading', async ({
+  page,
+}) => {
+  const question = 'How does retrieval improve generation?'
+  await page.goto('/')
+  const field = page.getByLabel('检索字段'),
+    input = page.locator('#query')
+  await btn(page, '主题探索').click()
+  await expect(field).toHaveValue('explore')
+  await expect(input).toBeFocused()
+  await input.fill(question)
+  await input.press('Enter')
+  await expect(page).toHaveURL(/explore=1/)
+  const reason = page.locator('.topic-info')
+  await reason.locator('summary').click()
+  await expect(reason).toContainText('retrieval')
+  await expect(reason).toContainText('generation')
+  if (full)
+    await expect(title(page).first()).toHaveAttribute(
+      'data-open',
+      expectedPage({ q: question, explore: true }).ids[0]!,
+    )
+  await verifyAccessibility(page)
+  const saved = btn(page, '保存检索')
+  await saved.click()
+  await expect(saved).toHaveAttribute('aria-pressed', 'true')
+  const url = page.url()
+  await title(page).first().click()
+  await expect(page.locator('#reader-title')).toBeVisible()
+  await page.goBack()
+  await expect(page).toHaveURL(url)
+  await expect(field).toHaveValue('explore')
+  await expect(input).toHaveValue(question)
+  await page.reload()
+  await expect(field).toHaveValue('explore')
+  await expect(saved).toHaveAttribute('aria-pressed', 'true')
+  await expect(title(page).first()).toBeVisible()
+  await page.locator('.brand').click()
+  await expect(page.locator('.recent-query')).toContainText('主题探索')
+})
+
+test('zero results can broaden explicitly without losing filters, and a name search keeps accents', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  const venue = full ? 'acl' : 'iclr'
+  await page.goto('/#/search?q=retrieval+unknownexampleterm&venue=' + venue)
+  await expect(title(page)).toHaveCount(0)
+  await btn(page, '按主题探索').click()
+  await expect(title(page).first()).toBeVisible()
+  await expect(page).toHaveURL(new RegExp('venue=' + venue + '&explore=1'))
+  const info = page.locator('.topic-info')
+  await info.locator('summary').click()
+  await expect(info).toContainText('unknownexampleterm')
+  await expect(info.locator('.topic-query')).toHaveText('retrieval unknownexampleterm')
+  await expect(page.locator('.criteria')).toContainText(venue.toUpperCase())
+  await page.goBack()
+  await expect(btn(page, '按主题探索')).toBeVisible()
+  await page.goto('/')
+  const field = page.getByLabel('检索字段'),
+    input = page.locator('#query')
+  await field.selectOption('author')
+  await input.fill(full ? 'Scholkopf Bernhard' : 'Li Wei')
+  await input.press('Enter')
+  await expect(title(page).first()).toBeVisible()
+  await expect(page.locator('.author-names mark').first()).toHaveText(
+    full ? 'Bernhard Schölkopf' : 'Wei Li',
+  )
+  await expect(page).toHaveURL(/author=/)
+  await expect(page).not.toHaveURL(/explore=1/)
+})
+
+test('a narrow search gives editing the full row and preserves the original question', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 710 })
+  await lookup(page, 'retrieval')
+  await page.addStyleTag({ content: 'html{font-size:125% !important}' })
+  const field = page.getByLabel('检索字段'),
+    input = page.locator('#query')
+  await field.selectOption('explore')
+  const question = 'How can retrieval improve text generation?'
+  await input.fill(question)
+  await input.focus()
+  expect(await input.evaluate((e) => e.clientWidth)).toBeGreaterThan(140)
+  await btn(page.getByRole('search'), '检索').click()
+  await expect(page).toHaveURL(/explore=1/)
+  await page.locator('.topic-info summary').click()
+  await expect(page.locator('.topic-query')).toHaveText(question)
+  await expect(page.getByRole('banner').getByRole('link', { name: 'GitHub 仓库' })).toBeVisible()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  await input.focus()
+  await btn(page, '清空输入').click()
+  await expect(input).toHaveValue('')
 })

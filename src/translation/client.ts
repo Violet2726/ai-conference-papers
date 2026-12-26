@@ -51,7 +51,7 @@ class ServiceFailure extends Error {
     this.status = status
   }
 }
-function friendly(code: string) {
+export function serviceMessage(code: string) {
   switch (code) {
     case 'SERVICE_ORIGIN':
       return t(
@@ -71,10 +71,14 @@ function friendly(code: string) {
         'Catalog snapshots differ. Fetch by paper ID unavailable.',
       )
     case 'MODEL_BUDGET_EXCEEDED':
+      return t(
+        '请求上限已到，或剩余 Token 不足以预留下次调用。请核对用量，调整上限或缩小翻译范围。',
+        'The request limit was reached or the next call would exceed the remaining tokens. Check usage and adjust the limits or page range.',
+      )
     case 'MODEL_COST_BUDGET_EXCEEDED':
       return t(
-        '已达设定上限，核对用量后再决定是否重译。',
-        'Budget reached. Check usage before retranslating.',
+        '下次调用可能超过估算费用上限。请核对单价与用量，再决定是否重译。',
+        'The next call could exceed the estimated cost limit. Check the rates and usage before starting again.',
       )
     case 'INVALID_PAGE_RANGE':
       return t(
@@ -117,7 +121,7 @@ function friendly(code: string) {
 }
 export function serviceIssue(e: unknown) {
   if (e instanceof ServiceFailure) {
-    const label = friendly(e.message)
+    const label = serviceMessage(e.message)
     const reasons: Record<number, string> = {
       400: t('请求无效，请核对输入。', 'Check the request.'),
       401: t('服务令牌无效，请重新连接。', 'Invalid service token. Reconnect.'),
@@ -133,7 +137,7 @@ export function serviceIssue(e: unknown) {
       (label || reasons[e.status] || t('服务未完成请求。', 'Service request failed.')) + ' ' + e.message
     )
   }
-  if (e instanceof CatalogFailure) return friendly(e.code) || issue(e)
+  if (e instanceof CatalogFailure) return serviceMessage(e.code) || issue(e)
   return t(
     '连接中断。请检查服务地址、允许的网页来源与服务状态。',
     'Connection interrupted. Check the service address, allowed origin and availability.',
@@ -334,7 +338,9 @@ export async function remove(kind: 'translations' | 'uploads', id: string) {
   await call(kind + '/' + uuidOf(id), { method: 'DELETE' })
 }
 export async function cancelJob(id: string) {
-  return task(await call('translations/' + uuidOf(id) + '/cancel', { method: 'POST' }))
+  const result = task(await call('translations/' + uuidOf(id) + '/cancel', { method: 'POST' }))
+  if (result.id !== id) fail('INVALID_SERVICE_RESPONSE')
+  return result
 }
 export async function getText(id: string) {
   return translated(await call('translations/' + uuidOf(id) + '/artifacts/text'))

@@ -23,6 +23,8 @@ type Sample = {
   total: number
   facets: unknown
   warnings: string[]
+  terms?: string[]
+  unmatched?: string[]
   scope: unknown
 }
 const path = process.env.ACP_CONTRACTS
@@ -74,6 +76,8 @@ for (const key of path ? ['example', 'acl', 'full'] : ['example']) {
       )
       assert.deepEqual(page.scope, c.scope)
       assert.deepEqual(page.warnings, c.warnings)
+      assert.deepEqual(page.terms, c.terms)
+      assert.deepEqual(page.unmatched, c.unmatched)
       assert.deepEqual(JSON.parse(JSON.stringify(page.facets)), c.facets)
       assert.deepEqual(c.ids.slice(0, 3).map(citeKey), c.cite_keys)
       if (c.url) {

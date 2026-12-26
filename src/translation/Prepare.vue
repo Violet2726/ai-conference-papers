@@ -66,8 +66,11 @@ const priced = computed(
     provider.value.input_usd_per_million_tokens != null &&
     provider.value.output_usd_per_million_tokens != null,
 )
+const previousCost = history?.limits.max_cost_usd
 const money = ref<number | undefined>(
-  priced.value ? (caps.max_cost_usd ?? history?.limits.max_cost_usd ?? undefined) : undefined,
+  previousCost == null
+    ? (caps.max_cost_usd ?? undefined)
+    : Math.min(previousCost, caps.max_cost_usd ?? previousCost),
 )
 const maxPages = computed(() =>
   fromCatalog.value ? caps.max_pdf_pages : (uploadInfo.value?.pages ?? 1),
@@ -98,18 +101,27 @@ const fields = computed(
       { key: 'seconds', label: t('秒数', 'Seconds'), min: 1 },
     ] as const,
 )
-function defaults() {
-  const summary = kind.value === 'summary'
+// A PDF can involve dozens of batches, even for a short preview. Use
+// the operator's limits. The API allows at most four calls for a summary.
+function limitsFor(type: Order['kind']) {
   return {
-    requests: Math.min(caps.requests, summary ? 4 : 20),
-    input_tokens: Math.min(caps.input_tokens, 40000),
-    output_tokens: Math.min(caps.output_tokens, 12000),
-    seconds: Math.min(caps.seconds, summary ? 120 : 300),
+    requests: type === 'summary' ? Math.min(4, caps.requests) : caps.requests,
+    input_tokens: caps.input_tokens,
+    output_tokens: caps.output_tokens,
+    seconds: caps.seconds,
   }
 }
-const budget = ref(defaults())
-if (history)
-  for (const f of fields.value) budget.value[f.key] = Math.min(caps[f.key], history.limits[f.key])
+const budgets = ref({ summary: limitsFor('summary'), pdf: limitsFor('pdf') })
+if (history) {
+  const previous = budgets.value[history.kind]
+  for (const { key } of fields.value) previous[key] = Math.min(previous[key], history.limits[key])
+}
+const ceiling = computed(() => limitsFor(kind.value))
+const budget = computed(() => budgets.value[kind.value])
+const changed = computed(() => fields.value.some(({ key }) => budget.value[key] !== ceiling.value[key]))
+const previousLimit =
+  history?.error?.code === 'MODEL_BUDGET_EXCEEDED' ||
+  history?.error?.code === 'MODEL_COST_BUDGET_EXCEEDED'
 const summaryText = computed(() =>
   props.paper?.abstract ? t('题名和摘要', 'Title and abstract') : t('仅题名', 'Title only'),
 )
@@ -126,10 +138,8 @@ const locked = computed(() => busy.value || sending.value)
 watch(provider, (now) => {
   model.value = now.models[0]!
   password.value = ''
-  money.value = priced.value ? (caps.max_cost_usd ?? undefined) : undefined
 })
 watch(kind, () => {
-  budget.value = defaults()
   password.value = ''
   error.value = ''
 })
@@ -217,7 +227,9 @@ async function submit() {
   if (
     fields.value.some(
       (f) =>
-        !Number.isSafeInteger(limits[f.key]) || limits[f.key] < f.min || limits[f.key] > caps[f.key],
+        !Number.isSafeInteger(limits[f.key]) ||
+        limits[f.key] < f.min ||
+        limits[f.key] > ceiling.value[f.key],
     )
   ) {
     error.value = t('请检查预算，需为上限内的整数。', 'Enter whole numbers within the limits.')
@@ -505,11 +517,22 @@ async function submit() {
             {{ t('此模型的密钥，仅用于本次提交', 'Provider key for this submission') }}
             <input type="password" autocomplete="off" required v-model="password" />
           </label>
-          <details class="budget">
+          <details class="budget" :open="previousLimit">
             <summary>
               {{ t('调用上限', 'Limits') }} · {{ budget.requests }} {{ t('次', 'requests') }} ·
               {{ budget.seconds }} s
+              <br />
+              {{ t('输入', 'Input') }} {{ count(budget.input_tokens || 0) }} · {{ t('输出', 'Output') }}
+              {{ count(budget.output_tokens || 0) }} Token
             </summary>
+            <p class="hint" v-if="previousLimit">
+              {{
+                t(
+                  '上次任务因额度不足而停止。重译将重新计费，请先核对上限。',
+                  'The previous job stopped at a limit. Check the limits before starting a new, potentially billable job.',
+                )
+              }}
+            </p>
             <div class="input-pair">
               <label class="stack" v-for="f in fields" :key="f.key">
                 {{ f.label }}
@@ -518,11 +541,27 @@ async function submit() {
                   required
                   step="1"
                   :min="f.min"
-                  :max="caps[f.key]"
+                  :max="ceiling[f.key]"
                   v-model.number="budget[f.key]"
                 />
               </label>
             </div>
+            <p class="hint">
+              {{
+                t(
+                  '每次调用前会预留输入和输出额度。剩余额度不足时任务会停止。',
+                  'The service reserves input and output capacity before each call. A job stops if the next call cannot fit.',
+                )
+              }}
+            </p>
+            <button v-if="changed" type="button" class="link" @click="budgets[kind] = limitsFor(kind)">
+              {{
+                t(
+                  '恢复服务的请求、Token 和时间上限',
+                  'Restore service limits for calls, tokens and time',
+                )
+              }}
+            </button>
           </details>
           <label v-if="priced" class="stack">
             {{ t('最高估算费用（美元，可选）', 'Maximum estimated cost (USD, optional)') }}
@@ -581,6 +620,6 @@ async function submit() {
         </section>
       </fieldset>
     </form>
-    <p v-if="error" class="error" role="alert">{{ error }}</p>
+    <p v-if="error && !pending.length" class="error" role="alert">{{ error }}</p>
   </div>
 </template>

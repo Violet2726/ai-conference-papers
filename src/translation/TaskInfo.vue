@@ -2,7 +2,7 @@
 import { onBeforeUnmount, ref, shallowRef, computed, watch } from 'vue'
 import { Download, RefreshCw, Trash2, BookOpen } from '@lucide/vue'
 import { t, count, download, language } from '../ui/preferences.ts'
-import { serviceIssue, getPDF, getText, fetchTask, cancelJob, remove } from './client.ts'
+import { serviceMessage, serviceIssue, getPDF, getText, fetchTask, cancelJob, remove } from './client.ts'
 import { ongoing } from './contract.ts'
 import type { Task, TextArtifact } from './contract.ts'
 import { statusOf, reasonText, rangeOf, dollars } from './status.ts'
@@ -153,7 +153,9 @@ function downloadText() {
         }}
       </p>
     </template>
-    <p v-if="task.error" class="error">{{ task.error.message }} ({{ task.error.code }})</p>
+    <p v-if="task.error" class="error" role="alert">
+      {{ serviceMessage(task.error.code) || task.error.message }} ({{ task.error.code }})
+    </p>
     <div v-if="text" class="translated">
       <h3 lang="zh-CN">{{ text.title }}</h3>
       <p lang="zh-CN" v-if="text.abstract">{{ text.abstract }}</p>
@@ -232,19 +234,28 @@ function downloadText() {
       <dd>{{ task.provider_id }} / {{ task.model }}</dd>
       <dt>{{ t('模型请求', 'Requests') }}</dt>
       <dd>{{ task.usage.model_requests ?? '—' }} / {{ task.limits.requests }}</dd>
-      <dt>Token</dt>
+      <dt>{{ t('输入 Token', 'Input tokens') }}</dt>
       <dd>
         {{
-          task.usage.total_tokens == null ? t('未报告', 'Not reported') : count(task.usage.total_tokens)
+          task.usage.prompt_tokens == null
+            ? t('未报告', 'Not reported')
+            : count(task.usage.prompt_tokens)
         }}
-        {{
-          task.usage_state === 'partial'
-            ? t('（部分）', '(partial)')
-            : task.usage_state === 'unknown'
-              ? t('（未知）', '(unknown)')
-              : ''
-        }}
+        / {{ count(task.limits.input_tokens) }}
       </dd>
+      <dt>{{ t('输出 Token', 'Output tokens') }}</dt>
+      <dd>
+        {{
+          task.usage.completion_tokens == null
+            ? t('未报告', 'Not reported')
+            : count(task.usage.completion_tokens)
+        }}
+        / {{ count(task.limits.output_tokens) }}
+      </dd>
+      <template v-if="task.usage_state === 'partial'">
+        <dt>{{ t('用量', 'Usage') }}</dt>
+        <dd>{{ t('仅含已报告的用量', 'Reported usage only') }}</dd>
+      </template>
       <dt>{{ t('估算费用', 'Est. cost') }}</dt>
       <dd>
         {{ dollars(task.usage.estimated_cost_usd) }}

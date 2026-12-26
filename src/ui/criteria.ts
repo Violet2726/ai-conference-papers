@@ -37,7 +37,7 @@ export function filterLabel(key: Facet | 'editions', raw: string | number, inGro
 }
 
 export function describeQuery(q: Query) {
-  const { field, text } = searchInput(q.q)
+  const { field, text } = searchInput(q.q, q.explore)
   const scope = [
     q.author && t('作者 ', 'Author ') + q.author,
     ...(['editions', ...facets] as const).flatMap((key) => q[key].map((v) => filterLabel(key, v))),
@@ -45,7 +45,12 @@ export function describeQuery(q: Query) {
   const main = text || scope.shift() || t('全部论文', 'All papers')
   if (field)
     scope.unshift(
-      { title: t('题名', 'Title'), abstract: t('摘要', 'Abstract'), author: t('作者', 'Author') }[field],
+      {
+        explore: t('主题探索', 'Explore'),
+        title: t('题名', 'Title'),
+        abstract: t('摘要', 'Abstract'),
+        author: t('作者', 'Author'),
+      }[field],
     )
   if (q.expand) scope.push(t('缩写扩展', 'Acronyms'))
   if (q.with_abstract) scope.push(t('有摘要', 'With abstracts'))

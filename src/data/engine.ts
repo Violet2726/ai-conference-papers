@@ -19,15 +19,15 @@ import type { Pattern } from './matching.ts'
 import { pooled } from './snapshot.ts'
 import type { Store } from './snapshot.ts'
 
-type ColumnKey = 'edition' | 'abstract' | 'status' | 'track' | 'topic' | 'presentation'
+type ColumnKey = 'edition' | 'status' | 'track' | 'topic' | 'presentation'
 type RawFacets = {
-  columns: Record<ColumnKey, number[]> & { title_words: number[] }
-  values: Record<Exclude<ColumnKey, 'abstract'>, (string | null)[]>
+  columns: Record<ColumnKey, number[]> & { title_words: number[]; abstract_words: number[] }
+  values: Record<ColumnKey, (string | null)[]>
 }
 type Columns = {
   edition: number[]
   status: string[]
-  abstract: number[]
+  abstract_words: number[]
   title_words: number[]
   years: number[]
   venues: string[]
@@ -41,6 +41,8 @@ type Results = {
   scope: Scope
   counts: Filters
   warnings: string[]
+  terms?: string[]
+  unmatched?: string[]
   pattern: Pattern
   groups: Uint8Array | undefined
 }
@@ -69,8 +71,8 @@ export class Engine {
         editions.every((e, i) => values.edition[i] === e.key),
       'editions',
     )
-    for (const name of ['edition', 'abstract', 'status', 'track', 'topic', 'presentation'] as const) {
-      const domain = name === 'abstract' ? 2 : values[name]?.length
+    for (const name of ['edition', 'status', 'track', 'topic', 'presentation'] as const) {
+      const domain = values[name]?.length
       ensure(
         Array.isArray(c[name]) &&
           c[name].length === records &&
@@ -78,18 +80,19 @@ export class Engine {
         'facets.' + name,
       )
     }
-    ensure(
-      Array.isArray(c.title_words) &&
-        c.title_words.length === records &&
-        c.title_words.every((length) => Number.isInteger(length) && length >= 0 && length <= 16384),
-      'title_words',
-    )
+    for (const key of ['title_words', 'abstract_words'] as const)
+      ensure(
+        Array.isArray(c[key]) &&
+          c[key].length === records &&
+          c[key].every((n) => Number.isInteger(n) && n >= 0 && n <= 16384),
+        key,
+      )
     const expand = (name: 'status' | 'track' | 'topic' | 'presentation') =>
       c[name].map((idx) => values[name][idx] || '__unknown__')
     const venues = editions.map((e) => e.key.split('/')[0]!)
     const cols: Columns = {
       edition: c.edition,
-      abstract: c.abstract,
+      abstract_words: c.abstract_words,
       title_words: c.title_words,
       status: expand('status'),
       tracks: expand('track'),
@@ -146,7 +149,10 @@ export class Engine {
       isObject(lexicon?.aliases) &&
         isObject(lexicon?.greek) &&
         isObject(lexicon?.forms) &&
-        isObject(lexicon?.exceptions),
+        isObject(lexicon?.exceptions) &&
+        isObject(lexicon?.inflections) &&
+        isObject(lexicon?.author_spellings) &&
+        Array.isArray(lexicon?.stop),
       'lexicon',
     )
     const expression = parse(q, lexicon, exact !== undefined)
@@ -173,7 +179,7 @@ export class Engine {
       )
     signal?.throwIfAborted()
     const groups = expression.groups.length > 1 ? new Uint8Array(records) : undefined
-    const scores = score(expression, prepared, records, groups)
+    const { scores, terms, unmatched } = score(expression, prepared, cols, groups)
     const counts: Filters = {
         years: blank(),
         venues: blank(),
@@ -187,7 +193,7 @@ export class Engine {
       if (
         scores[n]! < 0 ||
         !frozen[cols.edition[n]!] ||
-        (q.with_abstract && !cols.abstract[n]) ||
+        (q.with_abstract && !cols.abstract_words[n]) ||
         (exact === undefined && !q.include_inactive && inactive.has(cols.status[n]!))
       )
         continue
@@ -224,6 +230,7 @@ export class Engine {
       warnings,
       scope,
       groups,
+      ...(expression.exploration.length ? { terms, unmatched } : {}),
       pattern: { expression, variants: prepared.variants, exact: exact !== undefined, lexicon },
     }
     this.last = { key, result }
@@ -271,7 +278,7 @@ export class Engine {
       this.knownIDs.set(card.id, n)
       return {
         card,
-        hasAbstract: cols.abstract[n] === 1,
+        hasAbstract: !!cols.abstract_words[n],
         ...cardMarks(card, result.pattern, result.groups?.[n]),
       }
     })
@@ -309,6 +316,7 @@ export class Engine {
       scope: result.scope,
       facets: result.counts,
       warnings: result.warnings,
+      ...(result.terms ? { terms: result.terms, unmatched: result.unmatched ?? [] } : {}),
       hits,
       offset: start,
       limit,

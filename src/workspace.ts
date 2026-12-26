@@ -25,8 +25,8 @@ export const route = shallowRef<Route>(initial())
 // The home and results views edit the same draft. Only submitted queries
 // go into the route, search history, exports and share links.
 export const queryDraft = ref({ ...searchInput(''), wholePaste: '', picked: false })
-export function resetInput(q = '') {
-  queryDraft.value = { ...searchInput(q), wholePaste: '', picked: false }
+export function resetInput(q = '', explore = false) {
+  queryDraft.value = { ...searchInput(q, explore), wholePaste: '', picked: false }
 }
 export const result = shallowRef<Page>()
 export const current = shallowRef<Detail>()
@@ -374,9 +374,10 @@ export async function search(input: Partial<Query>, options: SearchOptions = {})
         { channel: 'query' },
       )
     }
-    const response = options.fromInput
-      ? await searchFromBox(q.q, options.fromInput === 'paste', lookup)
-      : await lookup(q.q)
+    const response =
+      options.fromInput && !q.explore
+        ? await searchFromBox(q.q, options.fromInput === 'paste', lookup)
+        : await lookup(q.q)
     if (ticket !== version) return
     // A slow lookup may finish after the user has started composing the next one.
     const active = document.activeElement
@@ -385,8 +386,14 @@ export async function search(input: Partial<Query>, options: SearchOptions = {})
       edited && active instanceof HTMLInputElement && active.id === 'query'
         ? ([active.selectionStart, active.selectionEnd] as const)
         : null
-    if (!edited && (!inSearch.value || options.fromInput || response.query.q !== route.value.q.q))
-      resetInput(response.query.q)
+    if (
+      !edited &&
+      (!inSearch.value ||
+        options.fromInput ||
+        response.query.q !== route.value.q.q ||
+        response.query.explore !== route.value.q.explore)
+    )
+      resetInput(response.query.q, response.query.explore)
     pageSize = response.limit
     const pageIndex = Math.floor(response.offset / pageSize) + 1
     // Native Back should restore the same tab stop as the reader's return
@@ -458,7 +465,11 @@ export async function search(input: Partial<Query>, options: SearchOptions = {})
         paper: null,
       }
       if (mode === 'pop') route.value = failed
-      else route.value = { ...failed, q: { ...emptyQuery(), q: input.q || '' } }
+      else
+        route.value = {
+          ...failed,
+          q: { ...emptyQuery(), q: input.q || '', explore: input.explore === true },
+        }
     }
   } finally {
     if (ticket === version) busy.value = false
@@ -469,8 +480,14 @@ export function retry() {
   else void launch()
 }
 export function submit(q: string, pasted = false) {
+  const { field } = queryDraft.value
   void search(
-    { ...(inSearch.value ? route.value.q : emptyQuery()), q },
+    {
+      ...(inSearch.value ? route.value.q : emptyQuery()),
+      q,
+      explore: field === 'explore' && !!q,
+      ...(field === 'author' ? { q: '', author: q } : {}),
+    },
     { keep: inSearch.value, remember: true, fromInput: pasted ? 'paste' : 'text' },
   )
 }
@@ -552,7 +569,7 @@ async function locationChanged(mode: HistoryMode) {
   try {
     if (path === '/search') {
       const { q, pin, paper, page } = parseSearch(new URLSearchParams(raw))
-      if (!result.value || (pin && pin !== info.value.snapshot)) resetInput(q.q)
+      if (!result.value || (pin && pin !== info.value.snapshot)) resetInput(q.q, q.explore)
       if (pin && pin !== info.value.snapshot) {
         priorAnchor = null
         clearSearch()

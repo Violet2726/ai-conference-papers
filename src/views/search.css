@@ -216,6 +216,28 @@
   min-height: 34px;
   font-weight: 510;
 }
+.topic-info {
+  margin-top: 4px;
+  color: var(--dim);
+  font-size: var(--small);
+  overflow-wrap: anywhere;
+}
+.topic-info summary {
+  cursor: pointer;
+  width: fit-content;
+  min-height: 24px;
+}
+.topic-info summary:hover {
+  color: var(--key);
+}
+.topic-info .topic-query {
+  color: var(--ink);
+  font-weight: 500;
+}
+.topic-info p {
+  margin: 3px 0;
+  line-height: 1.5;
+}
 .scope-info {
   margin-top: 6px;
   color: var(--dim);

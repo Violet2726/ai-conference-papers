@@ -4,8 +4,8 @@
       "q": "retrieval"
     },
     "ids": [
-      "iclr-2025-a",
       "iclr-2025-b",
+      "iclr-2025-a",
       "iclr-2025-c"
     ]
   },
@@ -24,8 +24,8 @@
     },
     "ids": [
       "iclr-2025-a",
-      "iclr-2025-b",
-      "iclr-2025-c"
+      "iclr-2025-c",
+      "iclr-2025-b"
     ]
   },
   {
@@ -259,8 +259,8 @@
       "q": "title:retrieval"
     },
     "ids": [
-      "iclr-2025-a",
-      "iclr-2025-b"
+      "iclr-2025-b",
+      "iclr-2025-a"
     ]
   },
   {
@@ -396,8 +396,8 @@
       "q": "abstract:generation"
     },
     "ids": [
-      "iclr-2025-b",
-      "iclr-2025-c"
+      "iclr-2025-c",
+      "iclr-2025-b"
     ]
   },
   {
@@ -611,8 +611,8 @@
       "q": "retrieval OR generation"
     },
     "ids": [
-      "iclr-2025-a",
       "iclr-2025-b",
+      "iclr-2025-a",
       "iclr-2025-c"
     ]
   },
@@ -716,9 +716,9 @@
       "q": "retrieval OR survey"
     },
     "ids": [
-      "iclr-2025-a",
+      "iclr-2025-c",
       "iclr-2025-b",
-      "iclr-2025-c"
+      "iclr-2025-a"
     ]
   },
   {
@@ -726,8 +726,8 @@
       "q": "retrieval -survey"
     },
     "ids": [
-      "iclr-2025-a",
-      "iclr-2025-b"
+      "iclr-2025-b",
+      "iclr-2025-a"
     ]
   },
   {
@@ -745,8 +745,8 @@
     },
     "ids": [
       "iclr-2025-a",
-      "iclr-2025-b",
-      "iclr-2025-c"
+      "iclr-2025-c",
+      "iclr-2025-b"
     ]
   },
   {
@@ -772,8 +772,8 @@
     },
     "ids": [
       "iclr-2025-a",
-      "iclr-2025-b",
-      "iclr-2025-c"
+      "iclr-2025-c",
+      "iclr-2025-b"
     ]
   },
   {
@@ -896,8 +896,8 @@
       "q": "augmented OR survey"
     },
     "ids": [
-      "iclr-2025-a",
       "iclr-2025-c",
+      "iclr-2025-a",
       "iclr-2025-b"
     ]
   },
@@ -968,8 +968,8 @@
     },
     "ids": [
       "iclr-2025-a",
-      "iclr-2025-b",
-      "iclr-2025-c"
+      "iclr-2025-c",
+      "iclr-2025-b"
     ]
   },
   {
@@ -978,8 +978,8 @@
     },
     "ids": [
       "iclr-2025-a",
-      "iclr-2025-b",
-      "iclr-2025-c"
+      "iclr-2025-c",
+      "iclr-2025-b"
     ]
   },
   {
@@ -1002,8 +1002,8 @@
     },
     "ids": [
       "iclr-2025-a",
-      "iclr-2025-b",
-      "iclr-2025-c"
+      "iclr-2025-c",
+      "iclr-2025-b"
     ]
   },
   {
@@ -1011,8 +1011,8 @@
       "q": "generation -c++"
     },
     "ids": [
-      "iclr-2025-b",
-      "iclr-2025-c"
+      "iclr-2025-c",
+      "iclr-2025-b"
     ]
   },
   {
@@ -1082,8 +1082,8 @@
       "q": "generation OR survey"
     },
     "ids": [
-      "iclr-2025-a",
       "iclr-2025-c",
+      "iclr-2025-a",
       "iclr-2025-b"
     ]
   },
@@ -1164,8 +1164,8 @@
     },
     "ids": [
       "iclr-2025-a",
-      "iclr-2025-b",
-      "iclr-2025-c"
+      "iclr-2025-c",
+      "iclr-2025-b"
     ]
   },
   {
@@ -1207,8 +1207,8 @@
       "q": "c++ OR c#"
     },
     "ids": [
-      "iclr-2025-a",
-      "iclr-2025-b"
+      "iclr-2025-b",
+      "iclr-2025-a"
     ]
   },
   {
@@ -1253,8 +1253,8 @@
       "q": "c++ OR survey"
     },
     "ids": [
-      "iclr-2025-a",
-      "iclr-2025-c"
+      "iclr-2025-c",
+      "iclr-2025-a"
     ]
   },
   {
@@ -1346,8 +1346,8 @@
       "q": "c# OR c++"
     },
     "ids": [
-      "iclr-2025-a",
-      "iclr-2025-b"
+      "iclr-2025-b",
+      "iclr-2025-a"
     ]
   },
   {
@@ -1687,8 +1687,8 @@
       "author": "Li"
     },
     "ids": [
-      "iclr-2025-a",
-      "iclr-2025-c"
+      "iclr-2025-c",
+      "iclr-2025-a"
     ]
   },
   {
@@ -2022,8 +2022,8 @@
       "expand": true
     },
     "ids": [
-      "iclr-2025-a",
       "iclr-2025-b",
+      "iclr-2025-a",
       "iclr-2025-c"
     ]
   },
@@ -2071,8 +2071,8 @@
     },
     "ids": [
       "iclr-2025-a",
-      "iclr-2025-b",
-      "iclr-2025-c"
+      "iclr-2025-c",
+      "iclr-2025-b"
     ]
   },
   {
@@ -2158,9 +2158,9 @@
       "expand": true
     },
     "ids": [
+      "iclr-2025-b",
       "iclr-2025-c",
-      "iclr-2025-a",
-      "iclr-2025-b"
+      "iclr-2025-a"
     ]
   },
   {
@@ -2177,13 +2177,161 @@
   },
   {
     "query": {
+      "q": "How can retrieval improve generation?",
+      "explore": true,
+      "expand": false
+    },
+    "ids": [
+      "iclr-2025-a",
+      "iclr-2025-b",
+      "iclr-2025-c"
+    ]
+  },
+  {
+    "query": {
+      "q": "How can retrieval improve generation?",
+      "explore": true,
+      "expand": true
+    },
+    "ids": [
+      "iclr-2025-a",
+      "iclr-2025-b",
+      "iclr-2025-c"
+    ]
+  },
+  {
+    "query": {
+      "q": "RAG for C++",
+      "explore": true,
+      "expand": false
+    },
+    "ids": [
+      "iclr-2025-a",
+      "iclr-2025-c"
+    ]
+  },
+  {
+    "query": {
+      "q": "RAG for C++",
+      "explore": true,
+      "expand": true
+    },
+    "ids": [
+      "iclr-2025-a",
+      "iclr-2025-c"
+    ]
+  },
+  {
+    "query": {
+      "q": "Wei Li",
+      "explore": true,
+      "expand": false
+    },
+    "ids": []
+  },
+  {
+    "query": {
+      "q": "Wei Li",
+      "explore": true,
+      "expand": true
+    },
+    "ids": []
+  },
+  {
+    "query": {
+      "q": "retrieval unknown",
+      "explore": true,
+      "expand": false
+    },
+    "ids": [
+      "iclr-2025-b",
+      "iclr-2025-a",
+      "iclr-2025-c"
+    ]
+  },
+  {
+    "query": {
+      "q": "retrieval unknown",
+      "explore": true,
+      "expand": true
+    },
+    "ids": [
+      "iclr-2025-b",
+      "iclr-2025-a",
+      "iclr-2025-c"
+    ]
+  },
+  {
+    "query": {
+      "q": "retrieval retrieval generation",
+      "explore": true,
+      "expand": false
+    },
+    "ids": [
+      "iclr-2025-a",
+      "iclr-2025-b",
+      "iclr-2025-c"
+    ]
+  },
+  {
+    "query": {
+      "q": "retrieval retrieval generation",
+      "explore": true,
+      "expand": true
+    },
+    "ids": [
+      "iclr-2025-a",
+      "iclr-2025-b",
+      "iclr-2025-c"
+    ]
+  },
+  {
+    "query": {
+      "q": "C# (retrieval) and survey",
+      "explore": true,
+      "expand": false
+    },
+    "ids": [
+      "iclr-2025-b",
+      "iclr-2025-c"
+    ]
+  },
+  {
+    "query": {
+      "q": "C# (retrieval) and survey",
+      "explore": true,
+      "expand": true
+    },
+    "ids": [
+      "iclr-2025-b",
+      "iclr-2025-c"
+    ]
+  },
+  {
+    "query": {
+      "q": "missing",
+      "explore": true,
+      "expand": false
+    },
+    "ids": []
+  },
+  {
+    "query": {
+      "q": "missing",
+      "explore": true,
+      "expand": true
+    },
+    "ids": []
+  },
+  {
+    "query": {
       "q": "\"unclosed"
     },
     "error": "INVALID_QUERY"
   },
   {
     "query": {
-      "q": "x*"
+      "q": "xx*"
     },
     "error": "INVALID_QUERY"
   },

@@ -13,6 +13,7 @@ export function emptyQuery(): Query {
     author: '',
     sort: 'relevance',
     expand: false,
+    explore: false,
     include_inactive: false,
     with_abstract: false,
   }
@@ -68,7 +69,7 @@ export function queryFrom(raw: unknown): Query {
     if (!sorts.includes(raw.sort as Sort)) return invalid('invalid_option')
     q.sort = raw.sort as Sort
   }
-  for (const k of ['expand', 'include_inactive', 'with_abstract'] as const)
+  for (const k of ['expand', 'explore', 'include_inactive', 'with_abstract'] as const)
     if (k in raw) {
       const value = raw[k]
       if (typeof value !== 'boolean') return invalid('invalid_option')
@@ -80,6 +81,7 @@ export function wireQuery(q: Query): WireQuery {
   const w: WireQuery = { q: q.q, editions: q.editions, sort: q.sort, expand: q.expand }
   for (const k of facets) if (q[k].length) Object.assign(w, { [k]: q[k] })
   if (q.author) w.author = q.author
+  if (q.explore) w.explore = true
   if (q.include_inactive) w.include_inactive = true
   if (q.with_abstract) w.with_abstract = true
   return w
@@ -160,9 +162,21 @@ export function identifier(text: string): { key: string; optional: boolean } | n
   return forum.test(text) ? target('or:' + text, true) : null
 }
 
-export type Atom = { terms: string[]; field: number | null; prefix: boolean; alias: string[] }
-export type Expression = { groups: Atom[][]; negative: Atom[]; author: string[] }
-const tokenRE = /c(?:\+\+|#)(?![\p{L}\p{N}])|[\p{L}\p{N}]+/gu
+export type Atom = {
+  terms: string[]
+  fields: number
+  prefix: boolean
+  alias: string[]
+  inflection: string
+}
+export type Expression = {
+  groups: Atom[][]
+  negative: Atom[]
+  author: string[][]
+  exploration: string[]
+}
+const tokenRE =
+  /\p{L}\*(?![\p{L}\p{N}])|[\p{L}\p{N}][\p{L}\p{N}\u0300-\u036f]*(?:(?:\+\+|#)(?![\p{L}\p{N}]))?/gu
 export function normalize(x: string, lex: Lexicon) {
   return Array.from(x.normalize('NFKC'), (ch) => known(lex.exceptions, ch) ?? ch.toLowerCase()).join('')
 }
@@ -203,6 +217,29 @@ export function spans(value: string, lex: Lexicon): Token[] {
 }
 export function parse(q: Query, lex: Lexicon, exact = false): Expression {
   const value = exact ? '' : q.q
+  const author = [...new Set(words(q.author, lex))].map((word) => [
+    word,
+    ...(known(lex.author_spellings, word) ?? []),
+  ])
+  if (q.author && (author.length < 1 || author.length > 24)) return invalid('invalid_author')
+  if (q.explore && value) {
+    const exploration = words(value, lex)
+    const content = [...new Set(exploration)].filter((word) => !lex.stop.includes(word))
+    if (!content.length) return invalid('no_tokens')
+    if (content.length > 48) return invalid('too_many_atoms')
+    const atoms = content.map((word) => {
+      const inflection = known(lex.inflections, word) ?? ''
+      return {
+        terms: [word],
+        fields: 7,
+        prefix: false,
+        inflection,
+        alias: q.expand ? (known(lex.aliases, word) ?? known(lex.aliases, inflection) ?? []) : [],
+      }
+    })
+    return { groups: [atoms], negative: [], author, exploration }
+  }
+  const atoms = new Map<string, Atom>()
   const groups: Atom[][] = [[]],
     negative: Atom[] = []
   const re = /(-?)(?:([A-Za-z]+):)?(?:"([^"]*)"|([^\s"]+))(?=$|\s)/uy
@@ -227,8 +264,9 @@ export function parse(q: Query, lex: Lexicon, exact = false): Expression {
     if (f === -1) return invalid('field')
     const text = (plain ?? quote)!
     if (plain !== undefined && /[():]/.test(text)) return invalid('unsupported_syntax')
-    const prefix = text.includes('*'),
-      terms = words(text.replace(/\*$/, ''), lex)
+    const terms = words(text, lex)
+    const prefix =
+      plain !== undefined && text.split('*').length - 1 > terms.filter((t) => t.endsWith('*')).length
     if (!terms.length) return invalid('no_tokens')
     if (
       prefix &&
@@ -243,14 +281,17 @@ export function parse(q: Query, lex: Lexicon, exact = false): Expression {
       q.expand && terms.length === 1 && !neg && !prefix && quote === undefined && f !== 3
         ? (known(lex.aliases, terms[0]!) ?? [])
         : []
-    const atom: Atom = { terms, field: f, prefix, alias }
+    const atom: Atom = { terms, fields: f === null ? 15 : 1 << f, prefix, alias, inflection: '' }
+    const key = JSON.stringify(atom)
+    // Keep the original order for title and phrase checks. Repetitions
+    // share the same atom so their frequency never inflates the score.
+    const item = atoms.get(key) ?? atom
+    atoms.set(key, item)
     const dest = neg ? negative : groups.at(-1)!
-    if (!dest.some((a) => JSON.stringify(a) === JSON.stringify(atom))) dest.push(atom)
+    dest.push(item)
   }
   if (groups.length > 1 && !groups.at(-1)!.length) return invalid('or_group')
   if (negative.length && !groups[0]!.length && !q.venues.length && !q.editions.length && !q.years.length)
     return invalid('exclusion_needs_scope')
-  const author = [...new Set(words(q.author, lex))]
-  if (q.author && (author.length < 1 || author.length > 24)) return invalid('invalid_author')
-  return { groups, negative, author }
+  return { groups, negative, author, exploration: [] }
 }

@@ -95,9 +95,9 @@ async function duplicate(value: string) {
   success.value = await copy(value)
   if (!success.value) manual.value = value
 }
-function example(q: string) {
+function example(q: string, explore = false) {
   sheet.value = ''
-  void search({ q }, { remember: true })
+  void search({ q, explore }, { remember: true })
 }
 function translate() {
   selected.value = undefined
@@ -282,12 +282,16 @@ function toggleExpansion() {
       <p>
         {{
           t(
-            '可直接粘贴论文题名、DOI、论文 ID 或原文链接。点放大镜可限定题名、作者或摘要，按输入顺序查找连续的词。',
-            'Paste a title, DOI, paper ID or source URL. Use the magnifying glass to search for a phrase in a title, author name or abstract.',
+            '可直接粘贴题名、DOI、论文 ID 或原文链接。点放大镜可查题名或摘要中的连续词。按作者检索时姓名顺序不限，可省略重音。',
+            'Paste a title, DOI, paper ID or source URL. Use the magnifying glass to find a phrase in a title or abstract. Enter an author’s name in either order, with or without accents.',
           )
         }}
       </p>
       <div class="example-list">
+        <button @click="example('How can retrieval help question answering?', true)">
+          <code>How can retrieval help question answering?</code>
+          <small>{{ t('主题探索 · 允许部分匹配', 'Explore topics · partial matches') }}</small>
+        </button>
         <button v-for="e in examples" :key="e[0]" @click="example(e[0]!)">
           <code>{{ e[0] }}</code>
           <small>{{ e[1] }}</small>
@@ -296,8 +300,8 @@ function toggleExpansion() {
       <p class="hint">
         {{
           t(
-            '综合检索默认同时匹配所有词。支持 title、abstract、topic 和 author。以上示例在全库中运行。',
-            'All terms must match by default. Use title, abstract, topic and author to combine fields. Examples search the whole catalog.',
+            '综合检索要求所有词都匹配。主题探索按题名、摘要和主题中的词及相邻短语排序，不解析检索语法。以上示例在全库中运行。',
+            'All terms must match by default. Explore ranks partial matches and adjacent phrases in titles, abstracts and topics. Operators are treated as text. Examples search the whole catalog.',
           )
         }}
       </p>
