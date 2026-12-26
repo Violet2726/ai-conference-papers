@@ -1,5 +1,5 @@
 import { computed, shallowRef, watch } from 'vue'
-import { connection, fetchTask } from './client.ts'
+import { connection, fetchTask, canResumeProgress } from './client.ts'
 import { ongoing, type Task } from './contract.ts'
 import { statusOf } from './status.ts'
 import { t } from '../ui/preferences.ts'
@@ -26,28 +26,35 @@ export function activityFor(id?: string) {
   const item = activity.value
   if (!id || id === (item?.source.reader_paper_id ?? item?.source.paper_id)) return item
 }
+const interval = 2500
+let delay = interval
 let pending: AbortController | undefined
 let timer: ReturnType<typeof setTimeout> | undefined
 function stop() {
   clearTimeout(timer)
   document.removeEventListener('visibilitychange', visibility)
+  window.removeEventListener('online', visibility)
   pending?.abort()
   pending = undefined
 }
 function visibility() {
   if (!document.hidden) void checkProgress()
 }
+function schedule() {
+  document.addEventListener('visibilitychange', visibility)
+  if (interrupted.value) window.addEventListener('online', visibility)
+  timer = setTimeout(visibility, delay)
+}
 export function follow(item?: Task) {
   stop()
   activity.value = item
   interrupted.value = undefined
-  if (!item || !ongoing(item)) return
-  document.addEventListener('visibilitychange', visibility)
-  timer = setTimeout(visibility, 2500)
+  delay = interval
+  if (item && ongoing(item)) schedule()
 }
 export async function checkProgress() {
   const job = activity.value
-  if (!job) return
+  if (!job || !ongoing(job)) return
   stop()
   const request = new AbortController()
   pending = request
@@ -55,7 +62,12 @@ export async function checkProgress() {
     const item = await fetchTask(job.id, request.signal)
     if (!request.signal.aborted) follow(item)
   } catch (e) {
-    if (!request.signal.aborted) interrupted.value = e
+    if (request.signal.aborted) return
+    interrupted.value = e
+    if (canResumeProgress(e)) {
+      delay = Math.min(delay * 2, 60000)
+      schedule()
+    }
   }
 }
 watch(connection, () => follow(), { flush: 'sync' })

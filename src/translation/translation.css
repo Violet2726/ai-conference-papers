@@ -131,25 +131,118 @@
   color: var(--body);
   font-weight: 460;
 }
-.file-receipt {
+.job-context {
   display: flex;
-  flex-wrap: wrap;
+  gap: 0.5rem;
   align-items: center;
-  column-gap: 1rem;
+  max-width: 100%;
+  text-align: left;
+  color: var(--key);
+  padding: 0.35rem 0;
+  font-size: var(--small);
+}
+.job-context bdi {
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.job-context span {
+  flex: none;
+}
+.job-context svg {
+  width: 1.08em;
+  height: 1.08em;
+  flex: none;
+}
+.job-context:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.job-identity .job-state {
+  margin-top: 0.45rem;
+}
+.job-page .job-files:has(.job-document) {
+  display: grid;
+  gap: 0;
+  border-block: 1px solid var(--line);
+  padding: 0.25rem 0;
+}
+.job-document {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  min-width: 0;
+  padding: 0.65rem 0;
+  --button: 2.15rem;
+}
+.job-document + .job-document {
+  border-top: 1px solid var(--line);
+}
+.job-document > svg {
+  color: var(--dim);
+  width: 1.24rem;
+  height: 1.24rem;
+}
+.document-description {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  gap: 0.12rem 0.9rem;
+  align-items: baseline;
+  flex-wrap: wrap;
+}
+.document-description b {
+  font-weight: 590;
+}
+.job-document .button {
+  font-size: var(--label);
+  gap: 0.24rem;
+  padding-inline: 0.8rem;
+}
+.job-document .button svg {
+  width: 0.9em;
+  height: 0.9em;
+}
+.job-document .save-document {
+  font-size: var(--label);
+}
+.file-receipt {
+  display: inline-flex;
+  gap: 0.27rem;
+  align-items: center;
   font-size: var(--small);
   color: var(--dim);
 }
 .file-receipt:empty {
   display: none;
 }
-.job-files + .file-receipt {
-  margin-top: -0.48rem;
+.job-document.verified > svg {
+  color: var(--key);
 }
-.file-receipt :is(span, a) {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.32rem;
-  min-height: 1.85rem;
+@container panel (max-width:25rem) {
+  .job-document {
+    gap: 0.5rem;
+    --button: 2.35rem;
+  }
+  .job-document > svg,
+  .save-document span {
+    display: none;
+  }
+  .job-document .save-document {
+    padding-inline: 0;
+    min-width: var(--button);
+  }
+  .job-document .button {
+    padding-inline: 0.56rem;
+  }
+}
+@container panel (max-width:18rem) {
+  .job-document .button svg {
+    display: none;
+  }
+  .job-document {
+    gap: 0.33rem;
+  }
 }
 .quality-signal {
   display: grid;
@@ -260,9 +353,6 @@
   overflow-wrap: anywhere;
   text-wrap: pretty;
 }
-.job-identity > h3 + .row {
-  margin-top: 4px;
-}
 .job-identity progress {
   display: block;
   height: 0.75rem;
@@ -339,7 +429,7 @@
   }
 }
 @container panel (max-width: 21rem) {
-  .job-identity > h3 + .row {
+  .job-identity .job-state {
     column-gap: 0.78rem;
     row-gap: 0;
   }

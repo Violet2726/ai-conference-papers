@@ -40,9 +40,9 @@ The complete site can be served from a local machine without internet access. In
 
 Translation is optional. Check the service, operator, provider, model, price, retention and content before submitting. The browser keeps the service token in tab memory. PDF upload and model submission require separate confirmation. The browser keeps the local filename out of requests. It identifies the most recent upload in this tab by its receipt. After reconnecting, check the page count and fingerprint. Reconcile missing replies by checking the receipt before submitting again. Providers may charge fees. Always verify claims and figures against the original.
 
-Close the translation dialog to keep reading. This tab follows the most recent running job you opened. Return via the progress indicator in the header or under **More** on small screens. Progress checks pause while the tab is hidden. If a check fails, use **Check status**. Find other jobs in **Job history**.
+Close the translation dialog to keep reading. This tab follows the last running job you opened. Return via the header or **More** on small screens. Status checks pause while the tab is hidden and resume after a temporary connection loss. Only progress is requested again. Find other jobs in **Job history**.
 
-Choose **Bilingual PDF** or **Translated PDF** to download a verified file. For page selections, the job shows the original and output ranges. With an inline PDF reader, open the last verified file or follow the page links in the review notes. Page navigation depends on the browser and PDF settings.
+The browser verifies each PDF before opening or downloading it. If your browser supports PDF viewing, you can go straight to a flagged page, initially in the bilingual copy when available. Page navigation depends on the browser. For a page selection, check the source and output ranges. **Related paper** takes you back to the catalog entry you were reading. An uploaded file may be a different version.
 
 Choose **Read side by side** for the source and machine-translated abstracts. In a narrower column, switch between the two at approximately the same reading position. Sentences are not individually aligned. Translated excerpts are labeled in your notes. Printing keeps the original only.
 

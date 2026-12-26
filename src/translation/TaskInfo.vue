@@ -6,6 +6,10 @@ import {
   RefreshCw,
   Trash2,
   BookOpen,
+  FileText,
+  Columns2,
+  ChevronRight,
+  LoaderCircle,
   TriangleAlert,
   ArrowLeft,
   Plus,
@@ -15,6 +19,7 @@ import {
 import { t, count, download, language, fileSize } from '../ui/preferences.ts'
 import {
   uploadInfo,
+  canResumeProgress,
   serviceMessage,
   serviceIssue,
   getPDF,
@@ -41,7 +46,7 @@ import {
 } from './status.ts'
 import { sourceHash, showTranslation, storeTranslation } from '../library/translations.ts'
 import { durable } from '../library/library.ts'
-import { sheet, returnToPaper } from '../workspace.ts'
+import { sheet, returnToPaper, current, result, libraryOrder, readerId } from '../workspace.ts'
 import type { Paper } from '../data/types.ts'
 const props = defineProps<{ initial: Task; paper?: Paper | undefined }>()
 const emit = defineEmits<{ history: []; create: []; again: [task: Task, paper: Paper | undefined] }>()
@@ -60,6 +65,24 @@ watch(activity, (item) => {
   if (item?.id === id) task.value = item
 })
 type PdfKind = Exclude<Output, 'text'>
+const canOpen = navigator.pdfViewerEnabled
+// A file keeps its own identity. A reading association is only navigation.
+const related = computed(() => {
+  const { source, kind } = task.value
+  if (kind !== 'pdf') return
+  const id = source.type === 'paper' ? source.paper_id : source.reader_paper_id
+  if (!isId(id)) return
+  const card =
+    [props.paper, current.value?.paper].find((p) => p?.id === id) ??
+    result.value?.hits.find((h) => h.card.id === id)?.card ??
+    libraryOrder.value.find((c) => c.id === id)
+  return { id, title: card?.title }
+})
+function toReader() {
+  if (!related.value) return
+  sheet.value = ''
+  void returnToPaper(related.value.id)
+}
 const fetching = ref<PdfKind>()
 const ready = shallowRef<{ kind: PdfKind; file: Blob; url: string }>()
 function release() {
@@ -192,21 +215,65 @@ function reviewTitle(kind: PdfKind, page: number) {
     ? t('原文第 ' + source + ' 页', 'Source page ' + source) + ' → ' + target
     : target
 }
-function pdf(kind: PdfKind) {
+const reviewKind = computed<PdfKind>(
+  () =>
+    ready.value?.kind ??
+    (task.value.available_outputs.includes('bilingual') ? 'bilingual' : 'monolingual'),
+)
+function pdfURL(kind: PdfKind, page?: number) {
+  const source = ready.value
+  if (source?.kind === kind && source.url) return source.url + (page ? '#page=' + page : '')
+}
+function pdf(kind: PdfKind, action: 'read' | 'download', page?: number) {
   void command(async () => {
+    // Reserve a tab in the click event. Only the verified local blob may be
+    // navigated to, never a service URL carrying a job ID or credentials.
+    const viewer = action === 'read' ? window.open('about:blank', '_blank') : null
+    const waiting = viewer?.document
+    if (viewer && waiting) {
+      viewer.opener = null
+      waiting.title = pdfName(kind)
+      waiting.documentElement.lang = language.value
+      waiting.body.textContent = t('正在取回并校验 PDF…', 'Retrieving and verifying PDF…')
+      waiting.body.style.cssText =
+        'font:1rem/1.6 system-ui;color-scheme:light dark;margin:3rem auto;padding:0 1.25rem;max-width:40rem'
+    }
     fetching.value = kind
     try {
       if (ready.value?.kind !== kind) {
         const file = await getPDF(id, kind, life.signal)
         if (life.signal.aborted) return
         release()
-        ready.value = { kind, file, url: navigator.pdfViewerEnabled ? URL.createObjectURL(file) : '' }
+        ready.value = { kind, file, url: canOpen ? URL.createObjectURL(file) : '' }
       }
-      download(ready.value.file, outputName(task.value, uploadInfo.value, kind))
+      const filename = outputName(task.value, uploadInfo.value, kind)
+      if (action === 'download') download(ready.value.file, filename)
+      else if (!waiting)
+        error.value = t(
+          '已校验文件。新标签页被阻止，请再次选择打开。',
+          'File verified. The browser blocked the new tab. Select Open again.',
+        )
+      else if (waiting.location) {
+        // A browser may hand the document to its download manager instead.
+        waiting.title = filename
+        waiting.body.textContent = t(
+          'PDF 已通过校验。若浏览器选择下载，请从下载记录中打开。',
+          'PDF verified. If your browser downloaded it, open the file from Downloads.',
+        )
+        waiting.location.replace(pdfURL(kind, page)!)
+      }
     } finally {
+      if (waiting?.location && (life.signal.aborted || ready.value?.kind !== kind))
+        waiting.defaultView?.close()
       fetching.value = undefined
     }
   })
+}
+function pdfLink(kind: PdfKind, page?: number) {
+  const href = pdfURL(kind, page)
+  return href
+    ? { href, target: '_blank', rel: 'noopener noreferrer' }
+    : { disabled: working.value, onClick: () => pdf(kind, 'read', page) }
 }
 function read() {
   const paper = attached.value
@@ -257,7 +324,18 @@ function downloadText() {
           />
         </bdi>
       </h3>
-      <div class="row">
+      <button
+        v-if="related && (related.id !== readerId || !related.title || task.source.type === 'upload')"
+        class="job-context"
+        :disabled="working"
+        @click="toReader"
+      >
+        <BookOpen />
+        <span>{{ t('关联论文', 'Related paper') }}</span>
+        <bdi v-if="related.title" lang="en"><PaperText :text="related.title" math /></bdi>
+        <ChevronRight />
+      </button>
+      <div class="row job-state">
         <span role="status">{{ paused ? t('进度未更新', 'Status unavailable') : statusOf(task) }}</span>
         <span class="hint job-range">{{ rangeOf(task) }}</span>
         <strong v-if="ongoing(task) && !paused" class="grow">
@@ -265,7 +343,14 @@ function downloadText() {
         </strong>
       </div>
       <p v-if="paused" class="error" role="alert">
-        {{ serviceIssue(paused) }}
+        {{
+          canResumeProgress(paused)
+            ? t(
+                '连接中断，将自动重新获取进度。',
+                'Connection interrupted. Status checks will resume automatically.',
+              )
+            : serviceIssue(paused)
+        }}
         <button class="link" @click="refresh">{{ t('重新获取进度', 'Check again') }}</button>
       </p>
       <template v-else-if="ongoing(task)">
@@ -306,36 +391,44 @@ function downloadText() {
           <Download />
           {{ text ? t('下载译文', 'Download text') : t('获取译文', 'Retrieve text') }}
         </button>
-        <button
-          v-else
-          class="button"
-          :class="{ primary: kind === 'bilingual' || !task.available_outputs.includes('bilingual') }"
-          :disabled="working"
-          @click="pdf(kind)"
-        >
-          <Download />
-          {{ pdfName(kind) }}
-        </button>
-      </template>
-    </div>
-    <div
-      v-if="task.kind === 'pdf' && task.artifact_state === 'available'"
-      role="status"
-      class="file-receipt"
-    >
-      <span v-if="fetching">
-        {{ t('正在取回并校验', 'Retrieving and verifying ') }}{{ pdfName(fetching) }}…
-      </span>
-      <template v-else-if="ready">
-        <a v-if="ready.url" class="link" :href="ready.url" target="_blank" rel="noopener noreferrer">
-          {{ t('打开', 'Open ') }}{{ pdfName(ready.kind) }}
-          <ArrowUpRight />
-        </a>
-        <span v-else>{{ pdfName(ready.kind) }}</span>
-        <span>
-          <Check />
-          {{ t('已校验', 'Verified') }} · {{ fileSize(ready.file.size) }}
-        </span>
+        <div v-else class="job-document" :class="{ verified: ready?.kind === kind }">
+          <Columns2 v-if="kind === 'bilingual'" />
+          <FileText v-else />
+          <div class="document-description">
+            <b>{{ pdfName(kind) }}</b>
+            <span role="status" class="file-receipt">
+              <template v-if="fetching === kind">
+                <LoaderCircle class="activity-indicator" />
+                {{ t('正在校验…', 'Verifying…') }}
+              </template>
+              <template v-else-if="ready?.kind === kind">
+                <Check />
+                {{ t('已校验', 'Verified') }} · {{ fileSize(ready.file.size) }}
+              </template>
+            </span>
+          </div>
+          <component
+            v-if="canOpen"
+            :is="pdfURL(kind) ? 'a' : 'button'"
+            v-bind="pdfLink(kind)"
+            class="button"
+            :class="{ primary: kind === reviewKind }"
+            :aria-label="t('打开', 'Open ') + pdfName(kind)"
+          >
+            {{ t('打开', 'Open') }}
+            <ArrowUpRight />
+          </component>
+          <button
+            class="text save-document"
+            :disabled="working"
+            :title="t('下载', 'Download ') + pdfName(kind)"
+            :aria-label="t('下载', 'Download ') + pdfName(kind)"
+            @click="pdf(kind, 'download')"
+          >
+            <Download />
+            <span>{{ t('下载', 'Download') }}</span>
+          </button>
+        </div>
       </template>
     </div>
     <div
@@ -352,7 +445,11 @@ function downloadText() {
       </p>
       <p v-else-if="task.quality?.level === 'review'" class="review-flag">
         <TriangleAlert />
-        {{ t('请对照原文核对以下内容', 'Check these items against the original') }}
+        {{
+          task.kind === 'pdf' && canOpen && task.quality?.reasons.some((r) => r.output_pages?.length)
+            ? t('对照原文核对', 'Check against the original') + ' · ' + pdfName(reviewKind)
+            : t('请对照原文核对以下内容', 'Check these items against the original')
+        }}
       </p>
       <p v-else class="hint">
         {{
@@ -377,7 +474,12 @@ function downloadText() {
             </p>
           </div>
           <component
-            v-if="ready?.url && item.output_pages?.length"
+            v-if="
+              canOpen &&
+              task.kind === 'pdf' &&
+              task.available_outputs.length &&
+              item.output_pages?.length
+            "
             :is="item.output_pages.length > 6 ? 'details' : 'div'"
             class="review-pages"
           >
@@ -398,18 +500,17 @@ function downloadText() {
                   )
                 }}
               </span>
-              <a
+              <component
                 v-for="page in item.output_pages"
+                :is="pdfURL(reviewKind) ? 'a' : 'button'"
                 :key="page"
-                :href="ready.url + '#page=' + page"
-                :aria-label="reviewTitle(ready.kind, page)"
-                :title="reviewTitle(ready.kind, page)"
-                target="_blank"
-                rel="noopener noreferrer"
+                :aria-label="reviewTitle(reviewKind, page)"
+                :title="reviewTitle(reviewKind, page)"
+                v-bind="pdfLink(reviewKind, page)"
                 class="review-jump"
               >
                 {{ page }}
-              </a>
+              </component>
             </div>
           </component>
           <span

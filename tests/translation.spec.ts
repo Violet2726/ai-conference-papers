@@ -341,9 +341,9 @@ test('real local PDF preview, separate upload, two output types and deletion', a
         if (r.url().startsWith(origin + '/v1/') && r.method() === 'POST')
           got.push(new URL(r.url()).pathname)
       })
-      await page.goto('/')
-      await tools(page)
+      await openSummary(page)
       await login()
+      await button(page, 'PDF').click()
       const filename = 'Conférence 研究-案例.pdf'
       await d(page)
         .getByLabel('选择 PDF')
@@ -356,6 +356,13 @@ test('real local PDF preview, separate upload, two output types and deletion', a
       expect(got).toEqual([])
       await button(page, '确认上传').click()
       await expect(button(page, '确认并开始翻译')).toBeDisabled({ timeout: 100000 })
+      // Drop the first status read, then let the real service reply.
+      // Finishing outside the dialog must not require another submission.
+      let readsOfStatus = 0
+      await page.route(origin + '/v1/translations/*', (route) => {
+        if (route.request().method() === 'GET' && ++readsOfStatus === 1) return route.abort('failed')
+        return route.continue()
+      })
       expect(got).toEqual(['/v1/uploads'])
       await d(page).locator('.budget summary').click()
       const requests = d(page).getByLabel('请求次数', { exact: true })
@@ -380,14 +387,21 @@ test('real local PDF preview, separate upload, two output types and deletion', a
       await expect(d(page).getByRole('progressbar')).toBeVisible()
       await page.keyboard.press('Escape')
       const job = page.locator('.job-link')
+      await expect(job).toHaveAccessibleName('核对进度', { timeout: 30000 })
       await expect(job).toHaveAccessibleName(/^(翻译完成|译文待核对|仅保留原文)$/, { timeout: 180000 })
+      expect(readsOfStatus).toBeGreaterThan(1)
       await expect(job).toHaveText((await job.getAttribute('aria-label'))!)
       const announcement = page.locator('.header-actions [role=status]')
       await expect(announcement).toHaveText((await job.innerText()).trim())
       await job.click()
-      await expect(button(page, '双语 PDF')).toBeVisible()
+      await expect(button(page, '下载双语 PDF')).toBeVisible()
       await expect(announcement).toBeEmpty()
       await expect(d(page).locator('.job-heading')).toHaveText(filename)
+      // A reader hint is navigation, never evidence that a PDF is the catalog copy.
+      await expect(d(page).locator('.job-context')).toContainText('Bayesian')
+      await d(page).locator('.job-context').click()
+      await expect(page.locator('#reader-title')).toContainText('Bayesian')
+      await tools(page)
       await button(page, '任务记录').click()
       await expect(d(page).locator('.job')).toContainText(filename)
       await page.setViewportSize({ width: 350, height: 740 })
@@ -395,7 +409,7 @@ test('real local PDF preview, separate upload, two output types and deletion', a
       await d(page).locator('.job').click()
       await expect(d(page).locator('.job-heading')).toBeFocused()
       await expect(d(page).locator('.job-range')).toHaveText('第 1 页')
-      await expect(d(page).locator('.file-receipt a')).toHaveCount(0)
+      await expect(d(page).locator('.job-document a')).toHaveCount(0)
       expect(got).toEqual(['/v1/uploads', '/v1/translations'])
       const reads: string[] = []
       const downloads: string[] = []
@@ -408,12 +422,29 @@ test('real local PDF preview, separate upload, two output types and deletion', a
         const response = await route.fetch()
         await route.fulfill({ response, body: Buffer.from('%PDF-truncated') })
       })
-      await button(page, '双语 PDF').click()
+      await button(page, '下载双语 PDF').click()
       await expect(d(page).getByRole('alert')).toContainText('未通过完整性校验')
-      await expect(d(page).locator('.file-receipt a')).toHaveCount(0)
+      await expect(d(page).locator('.job-document a')).toHaveCount(0)
       expect(downloads).toEqual([])
+      if (await page.evaluate(() => navigator.pdfViewerEnabled)) {
+        // A blocked new tab leaves a verified link in the dialog. No
+        // implicit downloads or duplicate transfers when saving it later.
+        await page.evaluate(() => {
+          window.open = () => null
+        })
+        await button(page, '打开双语 PDF').click()
+        await expect(d(page).getByRole('link', { name: '打开双语 PDF' })).toHaveAttribute(
+          'href',
+          /^blob:/,
+        )
+        await expect(d(page).getByRole('alert')).toContainText('新标签页被阻止')
+        expect(downloads).toEqual([])
+      }
       for (const title of ['双语 PDF', '译文 PDF']) {
-        const [file] = await Promise.all([page.waitForEvent('download'), button(page, title).click()])
+        const [file] = await Promise.all([
+          page.waitForEvent('download'),
+          button(page, '下载' + title).click(),
+        ])
         expect(file.suggestedFilename()).toBe(
           'Conférence_研究-案例-1-1-' + (title === '双语 PDF' ? 'bilingual' : 'monolingual') + '.pdf',
         )
@@ -422,16 +453,16 @@ test('real local PDF preview, separate upload, two output types and deletion', a
             .subarray(0, 5)
             .toString(),
         ).toBe('%PDF-')
-        const receipt = d(page).locator('.file-receipt')
+        const receipt = d(page).locator('.job-document.verified')
         await expect(receipt).toContainText('已校验')
         if (await page.evaluate(() => navigator.pdfViewerEnabled)) {
           const open = receipt.getByRole('link')
-          await expect(open).toHaveText('打开' + title)
+          await expect(open).toHaveAccessibleName('打开' + title)
           await expect(open).toHaveAttribute('href', /^blob:/)
           await expect(open).toHaveAttribute('rel', 'noopener noreferrer')
         }
       }
-      await Promise.all([page.waitForEvent('download'), button(page, '译文 PDF').click()])
+      await Promise.all([page.waitForEvent('download'), button(page, '下载译文 PDF').click()])
       expect(downloads).toHaveLength(3)
       expect(reads).toEqual(['bilingual', 'bilingual', 'monolingual'])
       const storage = await page.context().storageState({ indexedDB: true })

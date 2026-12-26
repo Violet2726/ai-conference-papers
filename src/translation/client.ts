@@ -124,6 +124,15 @@ export function serviceMessage(code: string) {
       return ''
   }
 }
+// Only reads of an existing task can be polled again. A rejected
+// credential, record or response contract needs a decision by the user.
+export function canResumeProgress(e: unknown) {
+  return (
+    e instanceof TypeError ||
+    (e instanceof DOMException && e.name === 'AbortError') ||
+    (e instanceof ServiceFailure && [502, 503, 504].includes(e.status))
+  )
+}
 export function serviceIssue(e: unknown) {
   if (e instanceof ServiceFailure) {
     const label = serviceMessage(e.message)
@@ -215,7 +224,14 @@ async function request(
       const checksum = res.headers.get('X-Content-SHA256')
       if (!isPin(checksum) || (await digest(bytes)) !== checksum) fail('INTEGRITY_FAILED')
     }
-    const result: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes))
+    let result: unknown
+    try {
+      result = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes))
+    } catch {
+      // A gateway may return text in place of a JSON service error.
+      if (!res.ok) throw new ServiceFailure(res.status, 'HTTP ' + res.status)
+      fail('INVALID_SERVICE_RESPONSE')
+    }
     if (!res.ok) {
       const code =
         isObject(result) && typeof result.code === 'string' && /^[A-Z][A-Z0-9_]{0,95}$/.test(result.code)
