@@ -250,34 +250,11 @@ function toggleExpansion() {
       <p v-else>
         {{
           t(
-            '书目来自会议日程和正式论文集。摘要取自许可明确的出版稿、OpenReview 或 arXiv 元数据。预印本与出版稿可能不同，阅读时可从摘要下方核对具体版本和许可。',
-            'Records come from conference programs and proceedings. Abstracts come from licensed publications or OpenReview and arXiv metadata. Preprints may differ from the published work. Check the source and terms beneath each abstract.',
+            '书目来自会议日程和正式论文集。每篇摘要都附有来源。预印本可能与出版稿不同，引用结论时请核对原文。',
+            'Records come from conference programs and proceedings. Each abstract links to its source. Preprints may differ from the published work. Verify claims in the paper before citing them.',
           )
         }}
       </p>
-      <div v-if="!catalog.synthetic" class="row">
-        <a href="https://aclanthology.org/faq/#copyright" rel="noreferrer" target="_blank">
-          ACL Anthology
-        </a>
-        <a
-          href="https://proceedings.mlr.press/pmlr-license-agreement.html"
-          rel="noreferrer"
-          target="_blank"
-        >
-          PMLR
-        </a>
-        <a href="https://openreview.net/legal/terms" rel="noreferrer" target="_blank">OpenReview</a>
-        <a
-          href="https://info.arxiv.org/help/license/index.html#metadata-license"
-          rel="noreferrer"
-          target="_blank"
-        >
-          arXiv
-        </a>
-        <a href="https://creativecommons.org/licenses/by/4.0/" rel="noreferrer" target="_blank">
-          CC BY 4.0
-        </a>
-      </div>
       <p class="hint">
         {{
           t(

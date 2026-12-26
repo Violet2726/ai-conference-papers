@@ -2,7 +2,7 @@
 
 [在线检索](https://ai-conference-papers-web.vercel.app/) · [Agent SDK](https://github.com/Violet2726/ai-conference-papers/tree/sdk) · [可选翻译服务](https://github.com/Violet2726/ai-conference-papers/tree/services)
 
-[English](README.en.md) · [界面与交互](docs/design-system.md) · [第三方声明](docs/third-party-notices.md) · [数据使用与署名](docs/data-disclaimer.md)
+[English](README.en.md) · [界面与交互](docs/design-system.md) · [第三方声明](docs/third-party-notices.md) · [署名与来源](docs/data-disclaimer.md)
 
 在浏览器中检索 AI 会议论文，核对出处，比较候选，整理阅读清单，导出文献。无需账号、模型或常驻检索服务。界面有中文与英文，论文保留来源语言。
 
@@ -29,7 +29,7 @@ python -B tools/serve.py --open
 - **复核与导出**。从不同检索中选择最多五篇。点对照表里的题名，按选择顺序阅读，返回比较后可导出公开复核文件。单篇引用可复制带出处的纯文本简引。批量导出支持 BibTeX、RIS、CSL JSON、CSV 和 JSONL。分享检索可以附上当前论文。打开 `review` 文件会先核对指纹和条件，列出重复、未收录和范围外的论文。不同快照只能主动重查，复核不会自动收藏。
 - **接收 Agent 的清单**。在“阅读清单”打开复核文件。按文件顺序核对原检索条件与标记，在清单内查找可进一步缩小范围。导出当前清单的复核文件会保留原公开条件与筛出的 ID，省略文件说明和清单内查找词。跨检索比较生成的复核文件只限定 ID。
 
-[当前目录](data-version.json)收录 2023–2026 年 11 个会议、42 届的 97,150 条书目，其中 83,028 条有摘要。会议浏览页中选择摘要数或在检索结果中勾选“有摘要”，可只读有摘要的论文。预印本摘要有单独标记，结论请核对出版稿。支持解析目录已采用的 arXiv 版本、DOI 与论文链接。
+[当前目录](data-version.json)收录 2023–2026 年 11 个会议、42 届的 97,150 条书目，其中 97,033 条有摘要。会议浏览页中选择摘要数或在检索结果中勾选“有摘要”，可只读有摘要的论文。预印本摘要有单独标记，结论请核对出版稿。支持解析目录已采用的 arXiv 版本、DOI 与论文链接。
 
 ## 个人资料和离线使用
 
@@ -82,7 +82,7 @@ npm ci
 npm run dev
 ```
 
-首次启动和构建从 Git 获取 `data-version.json` 固定的 SDK 提交。以后自动复用同一指纹的本地数据。已有 SDK 时，用 `npm run catalog -- /path/to/confpapers/data` 预置目录即可断网构建。构建工具校验固定清单、分块长度、SHA-256 和记录数，只复制网页需要的文件到本机 `.catalog/`。之后可移走输入目录。首次接入其他发行时，应先核对发布者、许可和撤回登记，再更新固定版本，并重做验收。
+首次启动和构建从 Git 获取 `data-version.json` 固定的 SDK 提交。以后自动复用同一指纹的本地数据。已有 SDK 时，用 `npm run catalog -- /path/to/confpapers/data` 预置目录即可断网构建。构建工具校验固定清单、分块长度、SHA-256 和记录数，只复制网页需要的文件到本机 `.catalog/`。之后可移走输入目录。更新目录时，请核对论文来源、提交号和清单指纹，重新运行全量测试。
 
 ```sh
 npm run check
@@ -99,4 +99,4 @@ npm run preview
 - `npm run check` 运行严格类型检查、独立查询向量、完整性、备份和格式检查。`npx playwright install --with-deps chromium firefox webkit` 后用 `npm run test:e2e -- --workers 1` 检查刚构建的站点。CI 使用 Python 3.12 启动本机服务器。全量离线测试默认只在 Chromium 执行，设置 `ACP_OFFLINE_ALL=1` 可覆盖其他两个引擎。
 - CI 分别构建演示目录和正式目录，三个浏览器引擎均运行离线安装。正式构建必须匹配 `tests/production.json.gz`。更新目录时，在安装了同一提交 SDK 的环境中执行 `python -I "$SDK/tools/handoff.py" --installed "$FRONTEND/tests/production.json.gz"`，再核对 `data-version.json` 的清单指纹与 SDK 提交号。可用 `ACP_CONTRACTS` 和 `ACP_SUITE` 校验独立候选目录。
 - 接入本机测试服务时，`ACP_TEST_SERVICE` 指向含虚拟环境与 `scripts.local_session` 的独立服务源码。PDF 场景还需 `ACP_TEST_PDF`、`ACP_TEST_ASSETS`、`ACP_TEST_BWRAP`。浏览器测试使用一次性身份和本机固定应答。
-- 应用代码以 [MIT](LICENSE) 开源。作者、出版物、论文摘要与外部链接各有其来源和使用条件，见[第三方声明](docs/third-party-notices.md) · [数据使用与署名](docs/data-disclaimer.md)和记录中的证据。
+- 应用代码以 [MIT](LICENSE) 开源。作者、出版物、论文摘要与外部链接各有其来源和使用条件，见[第三方声明](docs/third-party-notices.md) · [署名与来源](docs/data-disclaimer.md)和记录中的证据。

@@ -164,18 +164,13 @@ const scopeText = computed(() =>
       )
     : p.value?.evidence.missing.abstract === 'unverified'
       ? t(
-          '预印本有撤回或更正信息，已停用其摘要。会议论文的收录状态单独核验。',
-          'The preprint has a withdrawal or correction notice. Its abstract is withheld. Conference publication status is checked separately.',
+          '尚未核实完整摘要，请查看原始来源。',
+          'The complete abstract could not be verified. Check the original source.',
         )
-      : p.value?.evidence.missing.abstract === 'withheld_rights'
-        ? t(
-            '当前目录仅提供该论文的书目信息。请在原始来源核对摘要。',
-            'This catalog includes bibliographic details only. Check the abstract at its source.',
-          )
-        : t(
-            '本条记录没有提供摘要，请在原始来源核对。',
-            'No abstract was supplied. Check the original source.',
-          ),
+      : t(
+          '本条记录没有提供摘要，请在原始来源核对。',
+          'No abstract was supplied. Check the original source.',
+        ),
 )
 function getSelection() {
   const s = window.getSelection()
@@ -230,7 +225,7 @@ const rows = computed(() =>
           !marks.value?.topicHits.length && p.value.topic && topicLabel(p.value.topic),
         ],
         [t('书目核验', 'Record checked'), p.value.evidence.observed_on],
-        [t('摘要核验', 'Abstract source checked'), p.value.evidence.abstract.observed_on],
+        [t('摘要核验', 'Abstract source checked'), p.value.evidence.abstract?.observed_on],
         [t('收录状态', 'Status'), statusLabel(p.value.status)],
       ].filter((x) => !!x[1]) as [string, string][])
     : [],
@@ -459,7 +454,7 @@ onBeforeUnmount(() => document.removeEventListener('selectionchange', getSelecti
             <div v-if="p.abstract" class="abstract-head" :class="{ searchable: matchCount }">
               <h2>
                 {{
-                  p.evidence.abstract.provider === 'arxiv'
+                  p.evidence.abstract?.provider === 'arxiv'
                     ? t('预印本摘要', 'Preprint abstract')
                     : show && translation
                       ? t('原文摘要', 'Original abstract')
@@ -553,16 +548,24 @@ onBeforeUnmount(() => document.removeEventListener('selectionchange', getSelecti
                   </button>
                 </dd>
               </template>
+              <template v-if="p.evidence.preprint">
+                <dt>{{ t('预印本', 'Preprint') }}</dt>
+                <dd>
+                  <a :href="p.evidence.preprint" target="_blank" rel="noreferrer">
+                    arXiv {{ p.evidence.preprint.split('/').at(-1) }}
+                  </a>
+                </dd>
+              </template>
               <template v-if="p.evidence.notice && !['withdrawn', 'retracted'].includes(p.status)">
                 <dt>{{ t('订正依据', 'Correction') }}</dt>
                 <dd>
                   <a :href="p.evidence.notice" target="_blank" rel="noreferrer">
                     {{
-                      p.evidence.missing.abstract === 'unverified'
+                      p.evidence.notice.startsWith('https://arxiv.org/')
                         ? t('预印本记录', 'Preprint record')
-                        : p.evidence.missing.abstract === 'ambiguous'
+                        : p.evidence.abstract?.provider === 'publisher_pdf'
                           ? t('摘要核对', 'Abstract checked')
-                          : t('署名核对', 'Byline checked')
+                          : t('书目核对', 'Record checked')
                     }}
                     · {{ p.evidence.effective_on }}
                   </a>

@@ -54,7 +54,7 @@ export type Entry = {
   edition?: string
 }
 export type Manifest = {
-  contract: 1
+  contract: 2
   observed_on: string
   release: string
   synthetic: boolean
@@ -100,15 +100,22 @@ export interface Paper extends Card {
     doi_unresolved_on?: string
     publication: string | null
     metadata: string
+    preprint?: string
     abstract: {
-      decision: 'publish' | 'link_only'
-      provider?: 'openreview' | 'arxiv' | 'crossref'
-      locator?: string
-      observed_on?: string
-      license: string | null
-      terms: string | null
-      transform: string | null
-    }
+      provider:
+        | 'archive'
+        | 'proceedings'
+        | 'openreview'
+        | 'arxiv'
+        | 'program'
+        | 'semanticscholar'
+        | 'openalex'
+        | 'publisher_pdf'
+        | 'synthetic'
+      locator: string
+      observed_on: string
+      transform: 'normalized_plain_text'
+    } | null
     missing: Record<string, string>
     notice: string | null
     effective_on: string | null
@@ -141,7 +148,7 @@ export type Page = {
 }
 export type Review = {
   kind: 'review'
-  contract: 1
+  contract: 2
   snapshot: string
   query: WireQuery
   selection: 'all' | 'selected'

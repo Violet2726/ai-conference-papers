@@ -8,7 +8,7 @@ export type ReadAsset = (
 ) => Promise<Uint8Array<ArrayBuffer>>
 export const directoryRoles = ['cards', 'details', 'postings', 'identifiers'] as const
 export type Directory = (typeof directoryRoles)[number]
-export const webRoles = new Set<string>([...directoryRoles, 'facets', 'lexicon', 'titles', 'sources'])
+export const webRoles = new Set<string>([...directoryRoles, 'facets', 'lexicon', 'titles'])
 const safeInt = (v: unknown): v is number => Number.isSafeInteger(v) && Number(v) >= 0
 export const pathSafe = (s: unknown): s is string =>
   typeof s === 'string' && /^(?:[a-zA-Z0-9_-]+\/)+[a-zA-Z0-9_-]+\.json(?:l)?\.gz$/.test(s)
@@ -27,7 +27,7 @@ export function checkEntry(v: unknown): asserts v is Entry {
 }
 export function checkManifest(x: unknown, pin: Pin): asserts x is Manifest {
   ensure(isObject(x) && x.release === pin.release && isPin(pin.snapshot), 'manifest')
-  if (x.contract !== 1) fail('CONTRACT_UNSUPPORTED')
+  if (x.contract !== 2) fail('CONTRACT_UNSUPPORTED')
   ensure(
     x.page_size === 32 &&
       safeInt(x.records) &&
@@ -121,10 +121,7 @@ export function checkCard(v: unknown): asserts v is Card {
 export function checkPaper(v: unknown): asserts v is Paper {
   checkCard(v)
   const p = v as Paper
-  ensure(
-    isObject(p.evidence) && isObject(p.evidence.abstract) && isObject(p.evidence.missing),
-    'evidence',
-  )
+  ensure(isObject(p.evidence) && isObject(p.evidence.missing), 'evidence')
   ensure(isWebURL(p.url) && (p.pdf_url === null || isWebURL(p.pdf_url)), 'invalid_url')
   ensure(p.doi === null || typeof p.doi === 'string', 'doi')
   ensure(
@@ -138,13 +135,12 @@ export function checkPaper(v: unknown): asserts v is Paper {
         /^\d{4}-\d{2}-\d{2}$/.test(p.evidence.doi_unresolved_on),
       'doi resolution',
     )
-  const credit = p.evidence.abstract
+  const { abstract: credit, missing, preprint } = p.evidence
   if (p.abstract === null) {
     ensure(
-      !!p.evidence.missing.abstract &&
-        credit.transform === null &&
-        !credit.provider &&
-        (credit.decision === 'link_only' ? credit.license === null : credit.decision === 'publish'),
+      credit === null &&
+        !preprint &&
+        ['ambiguous', 'not_provided', 'unverified'].includes(missing.abstract ?? ''),
       'missing abstract',
     )
     return
@@ -152,50 +148,57 @@ export function checkPaper(v: unknown): asserts v is Paper {
   ensure(
     typeof p.abstract === 'string' &&
       p.abstract.trim() &&
-      !p.evidence.missing.abstract &&
-      credit.decision === 'publish' &&
-      credit.transform === 'normalized_plain_text',
-    'abstract',
+      !missing.abstract &&
+      isObject(credit) &&
+      Object.keys(credit).length === 4 &&
+      credit.transform === 'normalized_plain_text' &&
+      isWebURL(credit.locator) &&
+      /^\d{4}-\d{2}-\d{2}$/.test(credit.observed_on),
+    'abstract source',
   )
+  const arxiv = /^https:\/\/arxiv\.org\/abs\/\d{4}\.\d{4,5}v[1-9]\d*$/
+  if (preprint !== undefined) ensure(credit.provider !== 'arxiv' && arxiv.test(preprint), 'preprint')
   if (p.evidence.metadata === 'synthetic') {
     ensure(
-      p.url.startsWith('https://papers.example.invalid/') &&
-        credit.license === 'CC0-1.0' &&
-        !credit.locator,
+      credit.provider === 'synthetic' &&
+        credit.locator.startsWith('https://papers.example.invalid/') &&
+        !preprint,
       'fixture',
     )
     return
   }
-  const cc0 = 'https://creativecommons.org/publicdomain/zero/1.0/'
-  const ccBy = 'https://creativecommons.org/licenses/by/4.0/'
-  ensure(isWebURL(credit.terms) && !['withdrawn', 'retracted'].includes(p.status), 'rights')
-  if (credit.provider === undefined) {
-    ensure(credit.license === ccBy && !credit.locator && isWebURL(p.evidence.publication), 'publication')
-    return
-  }
-  ensure(isWebURL(credit.locator) && /^\d{4}-\d{2}-\d{2}$/.test(credit.observed_on ?? ''), 'evidence')
+  ensure(!['withdrawn', 'retracted'].includes(p.status), 'inactive abstract')
   switch (credit.provider) {
+    case 'proceedings':
+    case 'archive':
+      ensure(credit.locator === p.url, 'paper')
+      break
+    case 'publisher_pdf':
+      ensure(credit.locator === p.pdf_url, 'first page')
+      break
     case 'openreview':
       ensure(
-        credit.license === cc0 &&
-          p.openreview_id &&
-          credit.locator === 'https://openreview.net/forum?id=' + p.openreview_id,
+        p.openreview_id && credit.locator === 'https://openreview.net/forum?id=' + p.openreview_id,
         'forum',
       )
       break
     case 'arxiv':
+      ensure(arxiv.test(credit.locator), 'preprint')
+      break
+    case 'openalex':
+      ensure(p.doi && /^https:\/\/openalex\.org\/W[0-9]+$/.test(credit.locator), 'OpenAlex')
+      break
+    case 'semanticscholar':
       ensure(
-        credit.license === cc0 &&
-          /^https:\/\/arxiv\.org\/abs\/\d{4}\.\d{4,5}v[1-9]\d*$/.test(credit.locator),
-        'preprint',
+        p.doi && /^https:\/\/www\.semanticscholar\.org\/paper\/[0-9a-f]{40}$/.test(credit.locator),
+        'Semantic Scholar',
       )
       break
-    case 'crossref':
+    case 'program':
       ensure(
-        credit.license === ccBy &&
-          p.doi?.startsWith('10.1145/') &&
-          credit.locator === 'https://doi.org/' + p.doi.toLowerCase(),
-        'deposit',
+        p.venue === 'ACM MM' &&
+          credit.locator === 'https://' + p.year + '.acmmm.org/site/technical-programme.html',
+        'program',
       )
       break
     default:

@@ -360,7 +360,7 @@ function toggleAbstract() {
                 ? t('收起摘要', 'Collapse')
                 : !rich && !localFilter && data?.abstractHits.length
                   ? t('摘要命中', 'In abstract')
-                  : data?.paper.evidence.abstract.provider === 'arxiv'
+                  : data?.paper.evidence.abstract?.provider === 'arxiv'
                     ? t('预印本摘要', 'Preprint abstract')
                     : t('摘要', 'Abstract')
             }}

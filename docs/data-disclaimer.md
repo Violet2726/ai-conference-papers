@@ -1,9 +1,11 @@
-# Data use and attribution · 数据使用与署名
+# 署名与来源 · Attribution
 
-The MIT license covers the reader code. The static reader contains a selected conference catalog. Titles, author order, venue, year, identifiers and source links identify the original work. Cite that work and record the catalog fingerprint. Publication status is assessed at the recorded date.
+代码许可证见 [LICENSE](../LICENSE)。论文作者、题名、出版物和来源链接随记录提供。引用时按原署名顺序引用论文，记录版本与目录指纹。摘要经过排版整理，预印本与出版稿可能不同。
 
-- For text under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), retain the authors, title, source and license and indicate changes, including formatting normalization. See the [ACL terms](https://aclanthology.org/faq/#copyright) and [PMLR terms](https://proceedings.mlr.press/pmlr-license-agreement.html). ACM abstracts require an effective license for the published version in the matching DOI deposit.
-- The metadata dedications of [OpenReview](https://openreview.net/legal/terms) and [arXiv](https://info.arxiv.org/help/license/index.html#metadata-license) cover the supplied metadata to the extent the contributors can grant those rights. An arXiv abstract refers to the linked revision. Check the published version for scientific claims.
-- A publisher link grants no permission to download in bulk or translate a paper. The public catalog contains no PDFs, private notes, credentials or model output. Private backups can contain notes and translation history. Store them separately.
+外部分享时保留原始署名和声明，核对所用版本的适用条款。系统不会替权利人授予后续使用权限。使用公开复核文件可分享检索条件和论文 ID，不包含个人资料或论文正文。
 
-复用摘要时请核对对应来源、许可和版本，保留署名及规范化说明。预印本与会议论文分别核验。未确认依据、存在错配或收到撤回通知的文字不进入分发数据。需要订正时，请向[维护者](https://github.com/Violet2726/ai-conference-papers/issues)提供公开记录 ID、快照指纹与公开证据，请勿附带受限文本或私人资料。
+See the original source for terms applying to the work you use. The code license does not cover third-party text. Preserve attribution, source notices and the record of any changes. A public review file contains the search and selection, without private notes or article text.
+
+[ACL Anthology](https://aclanthology.org/faq/#copyright) · [PMLR](https://proceedings.mlr.press/pmlr-license-agreement.html) · [OpenReview](https://openreview.net/legal/terms) · [arXiv](https://info.arxiv.org/help/license/index.html#metadata-license) · [AAAI](https://aaai.org/aaai-publications/) · [CVF](https://openaccess.thecvf.com/) · [ACM](https://www.acm.org/publications/policies) · [OpenAlex](https://help.openalex.org/data/works/attributes/) · [Semantic Scholar](https://www.semanticscholar.org/product/api)
+
+[报告订正](https://github.com/Violet2726/ai-conference-papers/issues)时请提供论文 ID、目录指纹和可核对的公开来源。不要发送私人笔记、密钥或受限文件。

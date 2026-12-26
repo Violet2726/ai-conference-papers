@@ -590,16 +590,27 @@ test('matched title text remains visible on the list, in the split view and on p
       await expect(m).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
     }
   }
+  if (full) {
+    const expected = expectedPage({ q: phrase })
+    await expect(page.locator('#view-title')).toHaveText(
+      expected.total.toLocaleString('en-US') + ' 篇论文',
+    )
+    await expect(first).toHaveAttribute('data-open', expected.ids[0]!)
+    // Select concrete spellings independently of the global relevance order.
+    const select = async (id: string, author: string) => {
+      const edition = id.split('-').slice(0, 2).join('/')
+      const params = new URLSearchParams({ s: pin.snapshot, q: phrase, edition, author })
+      await page.goto('/#/search?' + params)
+      await expect(first).toHaveAttribute('data-open', id)
+    }
+    await select('sigir-2024-3626772.3657853', 'Shuai Wang')
+    await marked(first, ['Retrieval Augmented Generation'])
+    await select('sigir-2023-3539618.3591687', 'Sebastian Hofstätter')
+    await marked(first, ['Retrieval-Augmented', 'Generation'])
+    await select('sigir-2024-3626772.3657760', 'Diji Yang')
+  }
   await marked(first, [phrase])
   const original = await first.textContent()
-  if (full) {
-    await expect(page.locator('#view-title')).toHaveText(
-      expectedPage({ q: phrase }).total.toLocaleString('en-US') + ' 篇论文',
-    )
-    await expect(first).toHaveAttribute('data-open', 'sigir-2024-3626772.3657760')
-    await marked(heads.nth(1), ['Retrieval Augmented Generation'])
-    await marked(heads.nth(2), ['Retrieval-Augmented', 'Generation'])
-  }
   await first.click()
   await marked(page.locator('#reader-title'), [phrase])
   await expect(page.locator('#reader-title')).toHaveText(original!)
@@ -1114,24 +1125,32 @@ test('preprint identity and unresolved identifiers stay distinct from the confer
     await expect(page.locator('#reader-title')).toBeVisible()
   }
   await search('arXiv:2302.02091', 'aaai-2023-25071')
-  await expect(page.locator('.reader .attribution a').first()).toHaveAttribute(
+  const details = page.locator('.reader .source-list')
+  await expect(page.locator('.reader .attribution')).toContainText('AAAI 2023')
+  await details.locator('summary').click()
+  await expect(details.getByRole('link', { name: /2302.02091v1/ })).toHaveAttribute(
     'href',
     'https://arxiv.org/abs/2302.02091v1',
   )
-  await expect(page.locator('.reader .attribution')).toContainText('摘要可能与出版稿不同')
   await search('10.1145/3774904.3792600', 'www-2026-3774904.3792600')
   const reader = page.locator('.reader')
   await expect(reader.getByRole('link', { name: /DBLP/ })).toHaveAttribute(
     'href',
     'https://dblp.org/rec/conf/www/ZhaoLPYX26',
   )
-  await reader.locator('.source-list summary').click()
+  await expect(reader.locator('.attribution')).toContainText('摘要可能与出版稿不同')
+  if (!(await details.evaluate((el) => (el as HTMLDetailsElement).open)))
+    await details.locator('summary').click()
   await expect(reader.locator('.source-list')).toContainText('DOI 未解析')
   await expect(reader.locator('a[href="https://doi.org/10.1145/3774904.3792600"]')).toHaveCount(0)
   await search('iclr-2026-Bp3I456do5', 'iclr-2026-Bp3I456do5')
-  await expect(reader.locator('.abstract-block')).toContainText('摘要与出版稿不符')
+  await expect(reader.locator('.abstract-block')).toContainText('DDR-IMVC')
+  await expect(reader.locator('.abstract-block')).not.toContainText('LLM-DAMVC')
+  await expect(reader.locator('.attribution')).toContainText('出版稿首页')
   await search('10.1145/3637528.3671703', 'kdd-2024-3637528.3671703')
-  await expect(reader.locator('.abstract-block')).toContainText('预印本有撤回或更正信息')
+  await expect(reader.locator('.attribution')).toContainText('KDD 2024')
+  if (!(await details.evaluate((el) => (el as HTMLDetailsElement).open)))
+    await details.locator('summary').click()
   await expect(reader.locator('.source-list a[href="https://arxiv.org/abs/2406.12501"]')).toBeVisible()
   await expect(reader.locator('.source-list')).toContainText('已发表')
 })
