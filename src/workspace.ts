@@ -5,7 +5,17 @@ import { parseSearch, searchPath } from './data/exchange.ts'
 import { queryFrom, emptyQuery } from './data/query.ts'
 import { CatalogFailure, fail, isId } from './data/types.ts'
 import type { CatalogInfo, Query, Page, Detail, Paper, Card, Hit, Review, Report } from './data/types.ts'
-import { comparing, initLibrary, items, rememberQuery, visit } from './library/library.ts'
+import {
+  comparing,
+  initLibrary,
+  items,
+  rememberQuery,
+  visit,
+  saved,
+  annotated,
+  searches,
+  recordedSearch,
+} from './library/library.ts'
 import { t, issue, notify, wide, language } from './ui/preferences.ts'
 
 export const repositoryUrl = 'https://github.com/Violet2726/ai-conference-papers'
@@ -64,10 +74,19 @@ export const selected = shallowRef<Paper>()
 export const reviewState = shallowRef<{ document: Review; report: Report; hits: Map<string, Hit> }>()
 export const libraryOrder = shallowRef<Card[]>([])
 type LibrarySection = 'saved' | 'notes' | 'recent' | 'queries'
-const restoredSection = history.state?.section
-export const librarySection = ref<LibrarySection>(
-  ['notes', 'recent', 'queries'].includes(restoredSection) ? restoredSection : 'saved',
-)
+function restoredSection(): LibrarySection | undefined {
+  const section = history.state?.section
+  return ['saved', 'notes', 'recent', 'queries'].includes(section) ? section : undefined
+}
+export const librarySection = ref<LibrarySection>(restoredSection() ?? 'saved')
+function preferredSection(): LibrarySection {
+  if (!saved.value.length) {
+    if (annotated.value.length) return 'notes'
+    if (searches.value.some((s) => s.pinned)) return 'queries'
+  }
+  return 'saved'
+}
+export const searchPinned = computed(() => !!recordedSearch(route.value.q, info.value?.snapshot)?.pinned)
 // Note text and local searches stay out of both the URL and browser history.
 const privateTerm = ref(''),
   reviewTerm = ref('')
@@ -205,6 +224,12 @@ export function go(
     if (local && !reviewState.value?.hits.has(local)) local = null
     if (!reviewState.value) view = 'home'
   }
+  if (view === 'library') {
+    const previous = mode !== 'push' && restoredSection()
+    if (previous) librarySection.value = previous
+    else if (route.value.view !== view && librarySection.value === 'saved' && !privateTerm.value)
+      librarySection.value = preferredSection()
+  }
   if (route.value.view !== view) {
     libraryOrder.value = []
     resetInput()
@@ -236,7 +261,14 @@ async function read(id: string, q: Query | undefined, peek: boolean) {
     if (data.paper.id !== id) fail('INTEGRITY_FAILED', 'identity')
     current.value = data
     preview.value = peek
-    if (!peek) visit(data.paper, info.value!.snapshot)
+    if (!peek) {
+      const retainSearch =
+        inSearch.value &&
+        !onlyUnread.value &&
+        result.value?.position != null &&
+        !data.matches.some((m) => m.field === 'identifier')
+      void visit(data.paper, info.value!.snapshot, retainSearch ? q : undefined)
+    }
     await nextTick()
     const el = document.querySelector<HTMLElement>('#reader-title')
     if (
@@ -608,7 +640,19 @@ export async function launch() {
   }
 }
 export function bootstrap() {
-  void initLibrary()
+  const initial = restoredSection()
+  void initLibrary().then(() => {
+    if (
+      !initial &&
+      route.value.view === 'library' &&
+      !reading.value &&
+      librarySection.value === 'saved' &&
+      !privateTerm.value
+    ) {
+      librarySection.value = preferredSection()
+      history.replaceState({ ...history.state, section: librarySection.value }, '')
+    }
+  })
   history.scrollRestoration = 'manual'
   document.addEventListener(
     'scroll',

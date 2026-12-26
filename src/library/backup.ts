@@ -72,6 +72,7 @@ export async function validateBackup(x: unknown): Promise<Batch[]> {
           !goodTime(v.version) ||
           !goodTime(v.modified) ||
           !goodTime(v.opened) ||
+          (v.searchId !== undefined && (!v.opened || !isPin(v.searchId))) ||
           !goodTime(v.saved) ||
           !bounded(v.note) ||
           typeof v.read !== 'boolean'
@@ -105,6 +106,7 @@ export async function validateBackup(x: unknown): Promise<Batch[]> {
           version: v.version,
           modified: v.modified,
           opened: v.opened,
+          ...(v.searchId ? { searchId: v.searchId } : {}),
           saved: v.saved,
           note: v.note,
           read: v.read,

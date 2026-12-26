@@ -66,6 +66,12 @@ const lastPaper = computed(() =>
     ? recent.value.find((r) => r.snapshot === info.value?.snapshot)
     : undefined,
 )
+const resumeQuery = computed(() => {
+  const paper = lastPaper.value
+  if (!paper) return
+  const from = searches.value.find((s) => s.id === paper.searchId && s.snapshot === paper.snapshot)
+  return from?.query ?? { q: paper.card.id }
+})
 const filterYear = ref<number>(years.value.includes(directoryState?.year) ? directoryState.year : 0)
 const directory = computed(() =>
   rows.value.flatMap((row) => {
@@ -158,7 +164,7 @@ const chartYear = computed(() => Number(selected.value) || years.value[0]!)
         <button
           v-if="lastPaper"
           class="resume"
-          @click="search({ q: lastPaper.card.id }, { anchor: lastPaper.card.id })"
+          @click="search(resumeQuery!, { anchor: lastPaper.card.id })"
         >
           <BookOpen />
           <span lang="en">{{ lastPaper.card.title }}</span>

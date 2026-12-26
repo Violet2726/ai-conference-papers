@@ -25,6 +25,7 @@ import {
   sheet,
   repositoryUrl,
   info,
+  searchPinned as saved,
   problem,
   busy,
   selected,
@@ -36,20 +37,12 @@ import {
   onlyUnread,
   reading,
 } from '../workspace.ts'
-import { rememberQuery, searches, items, markRead } from '../library/library.ts'
+import { rememberQuery, items, markRead } from '../library/library.ts'
 import { count, copy, t, theme, night, language, density } from '../ui/preferences.ts'
 import { searchPath } from '../data/exchange.ts'
 import { emptyQuery } from '../data/query.ts'
 import Modal from '../ui/Modal.vue'
 import SavedSearches from './SavedSearches.vue'
-const saved = computed(() =>
-  searches.value.find(
-    (s) =>
-      s.pinned &&
-      s.snapshot === info.value?.snapshot &&
-      JSON.stringify(s.query) === JSON.stringify(route.value.q),
-  ),
-)
 function save() {
   void rememberQuery(route.value.q, info.value!.snapshot, !saved.value)
   sheet.value = ''

@@ -16,6 +16,7 @@ export type Position = {
 }
 export type Entry = {
   position?: Position
+  searchId?: string
   card: Card
   snapshot: string
   saved: number
@@ -165,9 +166,25 @@ export async function toggleSave(card: Card, snapshot: string) {
     error()
   }
 }
-export function visit(card: Card, snapshot: string) {
-  if (recordVisits.value === 'enabled')
-    void edit(card, snapshot, (row) => ({ ...row, opened: Date.now() })).catch(error)
+export function recordedSearch(query: Query, snapshot?: string) {
+  const key = JSON.stringify(query)
+  return searches.value.find((s) => s.snapshot === snapshot && JSON.stringify(s.query) === key)
+}
+export async function visit(card: Card, snapshot: string, query?: Query) {
+  if (recordVisits.value !== 'enabled') return
+  const opened = Date.now()
+  // Keep a reference, never a second copy of a query the user may delete.
+  // A filter change enters history only when a paper is actually opened.
+  const searchId =
+    query && (recordedSearch(query, snapshot)?.id ?? (await rememberQuery(query, snapshot)))
+  if (recordVisits.value !== 'enabled') return
+  await edit(card, snapshot, (row) => {
+    if (row.opened > opened) return row
+    const next = { ...row, opened }
+    if (searchId) next.searchId = searchId
+    else delete next.searchId
+    return next
+  }).catch(error)
 }
 export async function markRead(card: Card, snapshot: string) {
   try {
@@ -203,6 +220,7 @@ export async function rememberQuery(q: Query, snapshot: string, pin?: boolean) {
     await Promise.all(
       old.map((s) => change<SavedQuery>('queries', s.id, (x) => (x?.pinned ? x : undefined))),
     )
+    return id
   } catch {
     error()
   }
@@ -217,6 +235,7 @@ export async function clearHistory() {
         if (!row || (!row.saved && !row.note && !row.version && !row.read)) return
         const next = { ...row, opened: 0 }
         delete next.position
+        delete next.searchId
         return next
       })
     for (const x of searches.value)

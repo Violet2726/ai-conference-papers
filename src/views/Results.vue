@@ -20,6 +20,7 @@ import { facets, sorts, CatalogFailure } from '../data/types.ts'
 import type { Sort } from '../data/types.ts'
 import {
   info,
+  searchPinned as saved,
   catalogPeriod,
   route,
   result,
@@ -37,7 +38,7 @@ import {
   stopSearch,
 } from '../workspace.ts'
 import { density, issue, t, papers, count, wide, small } from '../ui/preferences.ts'
-import { rememberQuery, searches } from '../library/library.ts'
+import { rememberQuery } from '../library/library.ts'
 import { filterLabel, sortLabels } from '../ui/criteria.ts'
 import { searchInput } from '../ui/search.ts'
 import PaperRow from './PaperRow.vue'
@@ -48,14 +49,6 @@ const pageNumber = computed(() =>
 )
 const pages = computed(() => (result.value ? Math.ceil(result.value.total / result.value.limit) : 1))
 const q = computed(() => route.value.q)
-const saved = computed(() =>
-  searches.value.find(
-    (s) =>
-      s.pinned &&
-      s.snapshot === info.value?.snapshot &&
-      JSON.stringify(s.query) === JSON.stringify(q.value),
-  ),
-)
 const active = computed(() => {
   const tags: { label: string; clear: () => void }[] = []
   for (const key of ['editions', ...facets] as const) {
