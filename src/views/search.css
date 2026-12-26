@@ -4,6 +4,11 @@
   font-weight: 550;
   overflow-wrap: anywhere;
 }
+#content.split {
+  width: 100%;
+  margin-inline: auto;
+  max-width: 130rem;
+}
 .search-page .bar-width {
   --bar-gap: clamp(22px, 2.25vw, 50px);
   gap: var(--bar-gap);
@@ -441,7 +446,7 @@
   text-underline-offset: 0.2em;
 }
 .snippet {
-  max-width: 118ch;
+  max-width: 100ch;
 }
 .snippet,
 .row-note,
@@ -593,7 +598,7 @@ button.row-note:hover {
 }
 #content.split > .search-work,
 #content.split > .library-scroll {
-  width: clamp(24rem, 38vw, 60rem);
+  width: clamp(24rem, 38vw, 42rem);
   flex: none;
   border-right: 1px solid var(--line);
   height: 100%;

@@ -1332,3 +1332,57 @@ test('notes are discoverable without a bookmark and an explicit list choice surv
   await expect(page.locator('.library-content')).toContainText('还没有收藏论文')
   await expect(title(page)).toHaveCount(0)
 })
+
+test('search examples use the selected field and reading survives a change of resolution', async ({
+  page,
+}) => {
+  await page.goto('/')
+  const input = page.locator('#query')
+  const field = page.getByLabel('检索字段')
+  for (const scope of ['title', 'author', 'abstract', 'explore']) {
+    await field.selectOption(scope)
+    const example = page.locator('.suggestions > div button').first()
+    const text = await example.innerText()
+    await example.click()
+    await expect(title(page).first()).toBeVisible()
+    const params = new URLSearchParams(page.url().split('?')[1])
+    if (scope === 'author') expect(params.get('author')).toBe(text)
+    else if (scope === 'explore') {
+      expect(params.get('explore')).toBe('1')
+      expect(params.get('q')).toBe(text)
+    } else expect(params.get('q')).toBe(scope + ':"' + text + '"')
+    await page.locator('.brand').click()
+  }
+  await page.setViewportSize({ width: 320, height: 710 })
+  const scale = await page.addStyleTag({ content: 'html{font-size:125% !important}' })
+  const years = page.locator('.years')
+  expect(await years.evaluate((e) => e.scrollWidth <= e.clientWidth + 1)).toBe(true)
+  await scale.evaluate((el) => el.parentNode?.removeChild(el))
+  await input.fill('retrieval')
+  await input.press('Enter')
+  const first = title(page).first()
+  await expect(first).toBeVisible()
+  await page.setViewportSize({ width: 2560, height: 1440 })
+  const brand = async () => page.locator('.brand').evaluate((el) => el.getBoundingClientRect().left)
+  const x = await brand()
+  await first.click()
+  await expect(page.locator('#reader-title')).toBeVisible()
+  expect(await brand()).toBeCloseTo(x, 0)
+  const note = page.locator('#paper-notes')
+  await note.fill('Check dataset overlap.')
+  await page.setViewportSize({ width: 3840, height: 2160 })
+  await expect(note).toBeFocused()
+  await expect(note).toHaveValue('Check dataset overlap.')
+  const dims = await page.locator('.reader-paper').evaluate((el) => {
+    const r = el.getBoundingClientRect()
+    const region = document.querySelector('.reader')!.getBoundingClientRect()
+    return {
+      inset: r.left - region.left,
+      width: r.width,
+      right: r.right,
+      note: document.querySelector('.notes-area')!.getBoundingClientRect().left,
+    }
+  })
+  expect(dims.inset).toBeLessThan(dims.width / 4)
+  expect(dims.note).toBeGreaterThan(dims.right)
+})

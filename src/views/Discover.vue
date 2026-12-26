@@ -1,6 +1,16 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { ChevronRight, ArrowRight, ChevronDown, BookOpen, Clock3, Info, X } from '@lucide/vue'
+import {
+  ChevronRight,
+  ArrowRight,
+  ChevronDown,
+  Clock3,
+  Info,
+  X,
+  Compass,
+  Search,
+  CircleHelp,
+} from '@lucide/vue'
 import type { Edition } from '../data/types.ts'
 import { removeQuery, searches, recent } from '../library/library.ts'
 import {
@@ -17,6 +27,7 @@ import {
 } from '../workspace.ts'
 import { count, papers, t, recordVisits, small } from '../ui/preferences.ts'
 import { describeQuery } from '../ui/criteria.ts'
+import { searchText } from '../ui/search.ts'
 import SearchField from '../ui/SearchField.vue'
 const props = defineProps<{ browse: boolean }>()
 const names: Record<string, string> = {
@@ -80,16 +91,35 @@ const directory = computed(() =>
     return [{ ...row, year, n: year ? year.records : row.total }]
   }),
 )
-const suggestions = computed(() =>
-  info.value?.synthetic
-    ? ['RAG', 'C++']
-    : small.value
-      ? ['RAG', 'Diffusion']
-      : ['Retrieval-Augmented Generation', 'Diffusion'],
-)
+const suggestions = computed(() => {
+  const demo = info.value?.synthetic
+  switch (queryDraft.value.field) {
+    case 'title':
+      return demo ? ['C# retrieval', 'RAG survey'] : ['Segment Anything', 'Visual Instruction Tuning']
+    case 'author':
+      return demo ? ['Wei Li', 'Ziwei Liu'] : ['Kaiming He', 'Fei-Fei Li']
+    case 'abstract':
+      return demo ? ['Augmented generation'] : ['human feedback', 'out of distribution']
+    case 'explore':
+      return [
+        demo ? 'How does retrieval improve generation?' : 'How can we detect hallucinations in RAG?',
+      ]
+    default:
+      return demo
+        ? ['RAG', 'C++']
+        : [small.value ? 'RAG' : 'Retrieval-Augmented Generation', 'Diffusion']
+  }
+})
+function runExample(text: string) {
+  const draft = queryDraft.value
+  draft.text = text
+  draft.wholePaste = ''
+  submit(searchText(draft.field, text))
+}
 function toggleExplore() {
   const draft = queryDraft.value
   draft.field = draft.field === 'explore' ? '' : 'explore'
+  draft.wholePaste = ''
   draft.picked = true
   document.querySelector<HTMLInputElement>('#query')?.focus()
 }
@@ -109,34 +139,31 @@ const chartYear = computed(() => Number(selected.value) || years.value[0]!)
         <div class="intro-copy">
           <h1 id="view-title" tabindex="-1">{{ t('查找 AI 会议论文', 'Find AI conference papers') }}</h1>
           <p class="scope-line">
-            {{ catalogPeriod }}
-            <span>·</span>
-            {{ count(rows.length) }} {{ t('个会议', rows.length === 1 ? 'conference' : 'conferences') }}
-            <span>·</span>
-            {{ papers(info!.records) }}{{ t('论文', '') }}
+            <span>{{ catalogPeriod }}</span>
+            <span>
+              {{ count(rows.length) }}
+              {{ t('个会议', rows.length === 1 ? 'conference' : 'conferences') }}
+            </span>
+            <span>{{ papers(info!.records) }}{{ t('论文', '') }}</span>
           </p>
         </div>
         <SearchField hero :busy="busy" @submit="submit" @cancel="stopSearch" />
-        <div class="suggestions">
+        <div class="suggestions" :class="{ scoped: queryDraft.field }">
+          <button class="mode-link" @click="toggleExplore">
+            <Search v-if="queryDraft.field === 'explore'" />
+            <Compass v-else />
+            {{
+              queryDraft.field === 'explore'
+                ? t('综合检索', 'All fields')
+                : t('主题探索', 'Explore topics')
+            }}
+          </button>
           <div>
-            <button class="mode-link" @click="toggleExplore">
-              {{
-                queryDraft.field === 'explore'
-                  ? t('综合检索', 'All fields')
-                  : t('主题探索', 'Explore topics')
-              }}
-            </button>
-            <button
-              v-for="item in suggestions"
-              :key="item"
-              @click="search({ q: item }, { remember: true })"
-            >
-              {{ item }}
-            </button>
+            <button v-for="item in suggestions" :key="item" @click="runExample(item)">{{ item }}</button>
           </div>
           <button class="text" @click="sheet = 'help'">
+            <CircleHelp />
             {{ t('检索语法', 'Search tips') }}
-            <ChevronRight />
           </button>
         </div>
       </section>
@@ -166,8 +193,12 @@ const chartYear = computed(() => Number(selected.value) || years.value[0]!)
           class="resume"
           @click="search(resumeQuery!, { anchor: lastPaper.card.id })"
         >
-          <BookOpen />
-          <span lang="en">{{ lastPaper.card.title }}</span>
+          <span class="sr">{{ t('继续阅读', 'Continue reading') }}</span>
+          <span class="resume-venue">
+            {{ lastPaper.card.venue }}
+            <small>{{ lastPaper.card.year }}</small>
+          </span>
+          <strong lang="en">{{ lastPaper.card.title }}</strong>
           <ArrowRight />
         </button>
         <div v-if="lastQueries.length" class="recent-query">

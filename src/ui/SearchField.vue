@@ -21,7 +21,7 @@ const placeholder = computed(() => {
   switch (draft.value.field) {
     case 'explore':
       return small.value
-        ? t('英文问题或关键词', 'Topic or question')
+        ? t('英文问题或关键词', 'Research topic')
         : t(
             '输入英文研究问题或关键词，允许部分匹配',
             'Enter a research question or keywords for partial matches',
@@ -34,7 +34,7 @@ const placeholder = computed(() => {
       return t('输入摘要中的连续片段', 'Phrase in the abstract')
     default:
       return small.value
-        ? t('题名、作者或 DOI', 'Title or DOI')
+        ? t('题名或 DOI', 'Title or DOI')
         : t(
             '搜索英文题名、作者、摘要、DOI 或论文链接',
             'Search titles, authors, abstracts, DOI or paper URL',
@@ -53,6 +53,7 @@ function enter(event: KeyboardEvent) {
   submit()
 }
 function chooseField() {
+  draft.value.wholePaste = ''
   draft.value.picked = true
   if (!document.activeElement?.matches('select:focus-visible')) input.value?.focus()
 }
@@ -70,7 +71,10 @@ function replaceSelection() {
     draft.value.field = ''
 }
 function clearInput() {
-  resetInput()
+  if (draft.value.picked) {
+    draft.value.text = ''
+    draft.value.wholePaste = ''
+  } else resetInput()
   input.value?.focus()
 }
 function paste(e: ClipboardEvent) {
@@ -91,9 +95,9 @@ function paste(e: ClipboardEvent) {
 <template>
   <form class="searchbox" :class="{ hero }" role="search" @submit.prevent="submit">
     <label class="search-field" :class="{ restricted: draft.field }">
-      <Search v-if="!draft.field" aria-hidden="true" />
-      <Compass v-else-if="small && draft.field === 'explore'" aria-hidden="true" />
-      <span v-else>{{ labels[draft.field] }}</span>
+      <Search v-if="!draft.field" />
+      <Compass v-if="small && draft.field === 'explore'" />
+      <span v-else-if="draft.field || (hero && !small)">{{ labels[draft.field] }}</span>
       <ChevronDown aria-hidden="true" />
       <select
         v-model="draft.field"
@@ -124,7 +128,7 @@ function paste(e: ClipboardEvent) {
       @keydown.esc="!$event.isComposing && $event.preventDefault()"
     />
     <button
-      v-if="draft.text || draft.field"
+      v-if="draft.text"
       type="button"
       class="icon mini"
       :aria-label="t('清空输入', 'Clear input')"

@@ -33,7 +33,7 @@
   --base: clamp(0.9375rem, 0.72rem + 0.27vw, 1.0625rem);
   --card: clamp(1.16rem, 0.83rem + 0.41vw, 1.375rem);
   --button: 2.375rem;
-  --frame: 150rem;
+  --frame: 136rem;
   --gutter: clamp(22px, 8vw - 48px, 8rem);
   --column-gap: clamp(2rem, 3.6vw, 4.5rem);
   --filter-lane: clamp(16.5rem, 17vw, 22rem);
@@ -41,8 +41,9 @@
   --shadow: 0 2px 5px #17294305, 0 12px 35px #22375106;
   --focus: #4177d4;
   --duration: 0.14s;
-  --header: clamp(68px, 4vw, 76px);
+  --header: clamp(4.25rem, 4vw, 4.75rem);
   font-family: var(--face);
+  font-size: calc(var(--canvas-size, 100%) * var(--text-scale, 1));
   background: var(--paper);
   color: var(--ink);
   font-synthesis: none;
@@ -71,11 +72,18 @@
   --shadow: 0 2px 4px #0002, 0 10px 32px #0001;
   --focus: #97c2ff;
 }
+/* Grow only when both dimensions leave room. A wide but shallow
+   window must still fit a full row of tools and a useful reading area. */
+@media screen {
+  :root {
+    --canvas-size: clamp(100%, min(50% + 0.4vw, 50% + 0.75vh), 150%);
+  }
+}
 :root[data-scale='large'] {
-  font-size: 112.5%;
+  --text-scale: 1.125;
 }
 :root[data-scale='larger'] {
-  font-size: 125%;
+  --text-scale: 1.25;
 }
 :root[data-reading='serif'] {
   --reading: Georgia, 'Songti SC', 'Noto Serif CJK SC', serif;
@@ -597,7 +605,7 @@ mark {
   border: 1px solid var(--line);
   padding: 4px 5px 4px 15px;
   background: var(--bg);
-  height: 44px;
+  height: 2.75rem;
   border-radius: 11px;
   --button: 2.07rem;
   color: var(--dim);
@@ -629,7 +637,7 @@ mark {
   height: 1.15rem;
 }
 .searchbox.hero {
-  height: 61px;
+  height: 3.8125rem;
   border-radius: 15px;
   --button: 2.8rem;
   background: var(--paper);
@@ -677,7 +685,19 @@ mark {
   font-size: var(--label);
   font-weight: 550;
 }
-.search-field svg:nth-child(2) {
+.searchbox.hero .search-field:has(span) {
+  font-size: var(--label);
+  gap: 6px;
+  font-weight: 525;
+  padding-inline: 0.45rem;
+  margin-left: -0.45rem;
+}
+.searchbox.hero .search-field:has(span) + input {
+  border-left: 1px solid var(--line);
+  padding-left: 1rem;
+  height: 64%;
+}
+.search-field svg:last-of-type:not(:first-child) {
   height: 14px;
   width: 14px;
 }
@@ -707,7 +727,7 @@ mark {
 .discovery-content {
   container: discovery / inline-size;
   max-width: var(--frame);
-  padding: clamp(36px, 5.2vh, 72px) var(--gutter) 24px;
+  padding: clamp(2.25rem, 5.2vh, 5rem) var(--gutter) 1.5rem;
   margin: 0 auto;
 }
 .browse .discovery-content {
@@ -728,19 +748,23 @@ mark {
 }
 .scope-line {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  justify-content: center;
-  gap: 11px;
+  gap: 0.2em 1.45em;
   font-size: var(--label);
   color: var(--dim);
-  font-weight: 435;
   font-variant-numeric: tabular-nums;
-  flex-wrap: wrap;
+  overflow: hidden;
 }
 .scope-line span {
-  opacity: 0.66;
+  position: relative;
 }
-.suggestions,
+.scope-line span + span::before {
+  content: '·';
+  position: absolute;
+  left: -0.86em;
+  color: var(--dim);
+}
 .section-heading,
 .page-heading,
 .edition-info,
@@ -752,21 +776,28 @@ mark {
   gap: 12px;
 }
 .suggestions {
-  margin: 10px 1px 0;
-  font-size: var(--small);
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 0 1rem;
+  align-items: center;
+  margin: 8px 1px 0;
   color: var(--dim);
 }
 .suggestions > div {
   display: flex;
-  gap: 1.12rem;
+  gap: 0 1.12rem;
   align-items: center;
   flex-wrap: wrap;
 }
-.suggestions > div button {
-  color: var(--dim);
+.suggestions button {
   min-height: 32px;
   font-size: var(--small);
-  font-weight: 455;
+  font-weight: 465;
+}
+.suggestions .mode-link {
+  font-weight: 550;
+  gap: 0.33rem;
+  color: var(--key);
 }
 .suggestions > div button:hover {
   color: var(--key);
@@ -792,7 +823,7 @@ mark {
   color: var(--key);
 }
 .directory {
-  margin-top: clamp(35px, 5.4vh, 60px);
+  margin-top: clamp(2rem, 4.6vh, 4.25rem);
 }
 .venue-index {
   border-top: 1px solid var(--line);
@@ -906,7 +937,7 @@ mark {
 .catalog-matrix,
 .editions,
 .continue {
-  margin-top: clamp(34px, 5.5vh, 62px);
+  margin-top: clamp(2rem, 4.6vh, 4.25rem);
 }
 /* Adapt to the usable column, including the user's text size. */
 @container discovery (min-width: 66rem) {
@@ -990,7 +1021,7 @@ mark {
     padding-block: clamp(6px, 0.54cqi, 10px);
   }
 }
-@container discovery (min-width: 126rem) {
+@container discovery (min-width: 116rem) {
   .venue-index {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
@@ -1139,9 +1170,32 @@ mark {
   gap: 14px;
   justify-content: flex-start;
 }
-.resume span {
+.resume:hover {
+  background: var(--tint);
+}
+.resume-venue {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 2px;
+  color: var(--key);
+  font-size: var(--small);
+  font-weight: 615;
+  border-right: 1px solid var(--line);
+  padding-right: 1rem;
+}
+.resume strong {
+  display: block;
   font-size: var(--base);
-  font-weight: 555;
+  line-height: 1.45;
+  font-weight: 570;
+  letter-spacing: -0.01em;
+}
+.resume small {
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+  font-weight: 475;
 }
 .resume .lucide:last-child {
   margin-left: auto;
@@ -1154,8 +1208,10 @@ mark {
   min-width: 0;
 }
 .recent-query {
-  gap: 12px;
-  flex-wrap: wrap;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
+  gap: 0.15rem;
   margin-top: 12px;
 }
 .recent-query button {
@@ -1168,7 +1224,18 @@ mark {
   max-width: 100%;
 }
 .recent-query button:first-child {
-  max-width: 22rem;
+  justify-content: flex-start;
+  gap: 0.6rem;
+}
+.recent-query button:nth-child(2) {
+  flex-shrink: 0;
+  width: 32px;
+}
+.recent-query button:nth-child(2):hover {
+  background: var(--wash);
+}
+.recent-query button:first-child:hover {
+  color: var(--key);
 }
 .recent-query button small {
   flex-shrink: 0;
@@ -1180,9 +1247,6 @@ mark {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-.recent-query button:hover {
-  color: var(--key);
 }
 .recent-query .lucide {
   width: 15px;
@@ -1370,21 +1434,15 @@ mark {
   }
   .scope-line {
     font-size: 0.81rem;
-    gap: 6px;
+    column-gap: 1.18em;
     margin-top: 9px;
   }
   .intro-copy {
-    margin-bottom: 21px;
+    display: block;
+    margin-bottom: 20px;
   }
   .directory {
     margin-top: 32px;
-  }
-  .intro-copy {
-    display: block;
-    text-align: left;
-  }
-  .intro-copy .scope-line {
-    justify-content: flex-start;
   }
   .venue-line {
     gap: 10px;
@@ -1399,22 +1457,42 @@ mark {
     font-weight: 595;
     width: auto;
   }
+  .resume {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 0.42rem;
+    padding: 0.8rem 0.875rem;
+  }
+  .resume-venue {
+    flex-direction: row;
+    border: 0;
+    gap: 0.35em;
+  }
+  .resume strong {
+    grid-area: 2 / 1 / 3 / -1;
+  }
+  .resume .lucide {
+    width: 1rem;
+    height: 1rem;
+    color: var(--key);
+  }
   .directory .section-heading {
     flex-wrap: wrap;
     gap: 9px;
   }
   .years {
+    flex: 1 1 14rem;
     max-width: 100%;
-    overflow-x: auto;
+    margin-left: auto;
+    justify-content: space-between;
   }
   .years button {
-    padding-inline: 0.42rem;
+    flex: 1;
+    min-width: 0;
+    padding-inline: 0.21rem;
     font-size: 0.78rem;
     min-height: 32px;
     white-space: nowrap;
-  }
-  .searchbox.hero .button {
-    padding-inline: 13px;
   }
   .intro {
     margin-top: 10px;
@@ -1422,7 +1500,7 @@ mark {
 
   .searchbox.hero {
     padding-inline: 12px 5px;
-    height: 53px;
+    height: max(53px, 3.15rem);
     --button: 2.55rem;
     gap: 8px;
     border-radius: 13px;
@@ -1436,19 +1514,16 @@ mark {
     display: none;
   }
   .suggestions {
-    align-items: center;
-    gap: 6px;
-    margin: 6px 2px 0;
+    column-gap: 0.88rem;
+    margin: 6px 1px 0;
   }
   .suggestions > div {
-    gap: 13px;
+    column-gap: 0.72rem;
   }
-  .suggestions > div button {
-    font-size: 0.77rem;
-    min-height: 30px;
-  }
+  .suggestions button,
   .suggestions > .text {
-    font-size: 0.78rem;
+    font-size: 0.8rem;
+    min-height: 36px;
   }
   .section-heading h2 {
     font-size: 1.05rem;
@@ -1523,6 +1598,30 @@ mark {
     font-size: 1.65rem;
   }
 }
+@container discovery (max-width: 30rem) {
+  .suggestions.scoped > div {
+    grid-area: 2/1/3/-1;
+  }
+  .suggestions > .text {
+    grid-column: 3;
+  }
+}
+@container discovery (max-width: 21rem) {
+  .suggestions:not(.scoped) > div button:nth-child(n + 2) {
+    display: none;
+  }
+  .intro h1 {
+    text-wrap: balance;
+  }
+}
+@container discovery (max-width: 17.5rem) {
+  .suggestions:not(.scoped) > div {
+    display: none;
+  }
+  .searchbox.hero .button {
+    --button: 2.2rem;
+  }
+}
 @media (max-width: 25rem) {
   :root {
     --gutter: 16px;
@@ -1575,14 +1674,6 @@ mark {
   }
 }
 @media (max-width: 23rem) {
-  .years {
-    flex-basis: 100%;
-    justify-content: space-between;
-  }
-  .years button {
-    flex: 1;
-    font-size: 0.81rem;
-  }
   .matrix {
     min-width: max(280px, 14.85rem);
     font-variant-numeric: tabular-nums;
@@ -1625,21 +1716,10 @@ mark {
   }
 }
 
-@media (max-width: 23rem) {
-  .suggestions > div button:nth-child(n + 3) {
-    display: none;
-  }
-}
 @media (max-width: 49rem) {
-  .suggestions > div button {
-    min-height: 36px;
-  }
   .subtle-foot {
     margin-top: 14px;
     padding-top: 7px;
-  }
-  .intro .scope-line {
-    line-height: 1.5;
   }
   .matrix button {
     min-height: 36px;
