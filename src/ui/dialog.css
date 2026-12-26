@@ -240,15 +240,15 @@ progress {
   .dialog-foot .button {
     padding-inline: 10px;
   }
-  .dialog-foot .text {
+  .dialog-foot :where(button, a).text {
     padding-inline: 6px;
   }
 }
 
 .dialog-inner .button,
 .dialog-foot .button,
-.dialog-inner .text,
-.dialog-foot .text {
+.dialog-inner :where(button, a).text,
+.dialog-foot :where(button, a).text {
   max-width: 100%;
   white-space: normal;
 }

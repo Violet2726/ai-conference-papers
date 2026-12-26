@@ -334,7 +334,7 @@ mark.expanded {
 }
 .button,
 .icon,
-.text {
+:where(button, a).text {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -355,7 +355,7 @@ mark.expanded {
 }
 .button:hover,
 .icon:not(:disabled):hover,
-.text:not(:disabled):hover {
+:where(button, a).text:not(:disabled):hover {
   color: var(--ink);
   background: var(--wash);
   text-decoration: none;
@@ -363,7 +363,7 @@ mark.expanded {
 .button:hover {
   border-color: var(--stroke);
 }
-.text {
+:where(button, a).text {
   padding-inline: 0.55rem;
 }
 .button.primary {
@@ -404,7 +404,7 @@ mark.expanded {
   color: var(--attention);
 }
 .icon.on,
-.text.on,
+:where(button, a).text.on,
 .button.on {
   color: var(--key);
   background: var(--tint);
@@ -1750,7 +1750,7 @@ mark.expanded {
 @media (forced-colors: active) {
   button,
   .button,
-  .text,
+  :where(button, a).text,
   .icon {
     border: 1px solid ButtonText;
   }

@@ -1010,6 +1010,47 @@ test('similar saved searches are distinguishable and history can stay off the ho
   await expect(page.getByLabel('结果排序')).toHaveValue('oldest')
 })
 
+test('small math shares the text baseline and only oversized formulas scroll', async ({ page }) => {
+  test.skip(!full, 'real title with a KaTeX text subscript and a wide bound')
+  await lookup(page, 'icml-2024-35005')
+  async function checkSubscript(root: Locator) {
+    const equation = root.locator('.tex')
+    await expect(equation).toHaveCount(1)
+    await expect(equation).toHaveAttribute('title', '$\\bf{Φ}_\\textrm{Flow}$')
+    await expect(equation.locator('.katex-html')).toContainText('Flow')
+    // Headless browsers can hide both scrollbars even on broken layouts.
+    // Check the scrolling boxes and the subscript itself.
+    expect(
+      await equation.evaluate((el) => {
+        const label = el.querySelector('.katex-html .text')!
+        return {
+          overflow: [el, el.querySelector('.katex')!].map((node) => getComputedStyle(node).overflow),
+          padding: getComputedStyle(label).paddingInlineStart,
+          display: getComputedStyle(label).display,
+        }
+      }),
+    ).toEqual({ overflow: ['visible', 'visible'], padding: '0px', display: 'inline' })
+  }
+  await checkSubscript(title(page).first())
+  await title(page).first().click()
+  await checkSubscript(page.locator('#reader-title'))
+  await page.setViewportSize({ width: 390, height: 844 })
+  await checkSubscript(page.locator('#reader-title'))
+  await lookup(page, 'iclr-2025-h6ktwCPYxE')
+  await title(page).first().click()
+  const paragraph = page.locator('.reader p.abstract')
+  const wide = paragraph.locator('.tex.wide').first()
+  await expect(wide).toBeVisible()
+  await expect(wide).toHaveCSS('overflow-x', 'auto')
+  expect(await paragraph.evaluate((p) => p.scrollWidth - p.clientWidth)).toBeLessThanOrEqual(2)
+  await wide.focus()
+  await page.keyboard.press('ArrowRight')
+  await expect.poll(() => wide.evaluate((x) => x.scrollLeft)).toBeGreaterThan(0)
+  await page.setViewportSize({ width: 1600, height: 920 })
+  await expect(paragraph.locator('.tex.wide')).toHaveCount(0)
+  await expect(paragraph.locator('.tex')).toHaveCount(11)
+})
+
 test('copying or excerpting a typeset abstract preserves original TeX and the visible caret', async ({
   page,
 }) => {

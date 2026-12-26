@@ -1,9 +1,9 @@
 import katex from 'katex'
 import 'katex/dist/katex.min.css'
 import { mathSpans } from './snippet.ts'
-export function typeset(el: HTMLElement) {
+function render(el: HTMLElement) {
   for (const child of [...el.childNodes]) {
-    if (child instanceof HTMLElement && child.tagName === 'MARK') typeset(child)
+    if (child instanceof HTMLElement && child.tagName === 'MARK') render(child)
     if (child.nodeType !== Node.TEXT_NODE) continue
     const value = child.textContent ?? ''
     if (!value || value.length > 100000) continue
@@ -35,4 +35,26 @@ export function typeset(el: HTMLElement) {
       child.replaceWith(out)
     }
   }
+}
+
+export function typeset(el: HTMLElement) {
+  render(el)
+  // KaTeX uses offset boxes for scripts and accents. Their scrollWidth
+  // includes invisible spacers. Compare the actual typeset width instead.
+  const observer = new ResizeObserver((entries) => {
+    for (const { target } of entries) {
+      const frame = target.closest<HTMLElement>('.tex')!
+      const content = frame.firstElementChild as HTMLElement
+      const wide = content.offsetWidth > frame.clientWidth
+      if (wide === frame.classList.contains('wide')) continue
+      frame.classList.toggle('wide', wide)
+      if (wide && !frame.closest('a, button')) frame.tabIndex = 0
+      else frame.removeAttribute('tabindex')
+    }
+  })
+  for (const frame of el.querySelectorAll('.tex')) {
+    observer.observe(frame)
+    observer.observe(frame.firstElementChild!)
+  }
+  return () => observer.disconnect()
 }

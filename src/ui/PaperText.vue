@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch, nextTick } from 'vue'
+import { computed, ref, watch } from 'vue'
 import type { Match } from '../data/types.ts'
 import { fragments, linkedText, mathSpans, texSelection } from './snippet.ts'
 import { topicLabel, t } from './preferences.ts'
@@ -19,18 +19,19 @@ const chunks = computed(() => {
   // Resolve catalog offsets before displaying taxonomy separators.
   return props.topic ? parts.map((p) => ({ ...p, text: topicLabel(p.text) })) : parts
 })
-async function formula() {
-  if (!props.math || mathSpans(props.text).next().done) return
-  await nextTick()
-  const el = host.value
-  if (!el) return
-  try {
-    const { typeset } = await import('./typeset.ts')
-    if (el === host.value && el.isConnected) typeset(el)
-  } catch {
-    /* Retain the original TeX if optional fonts or math code are unavailable. */
-  }
-}
+watch(
+  host,
+  async (el, _, onCleanup) => {
+    if (!el || !props.math || mathSpans(props.text).next().done) return
+    try {
+      const { typeset } = await import('./typeset.ts')
+      if (el === host.value && el.isConnected) onCleanup(typeset(el))
+    } catch {
+      /* Retain the original TeX if optional fonts or math code are unavailable. */
+    }
+  },
+  { flush: 'post' },
+)
 function copyMath(event: ClipboardEvent) {
   const s = window.getSelection()
   if (
@@ -46,8 +47,6 @@ function copyMath(event: ClipboardEvent) {
     event.preventDefault()
   }
 }
-onMounted(formula)
-watch(renderKey, formula, { flush: 'post' })
 </script>
 <template>
   <span

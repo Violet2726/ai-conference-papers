@@ -553,16 +553,25 @@ button.row-note:hover {
     linear-gradient(var(--wash), var(--wash)) 0 0.38em/93% 0.85em no-repeat,
     linear-gradient(var(--wash), var(--wash)) 0 2em/72% 0.85em no-repeat;
 }
+.rich .tex {
+  display: inline-flex;
+  max-width: 100%;
+  vertical-align: baseline;
+  letter-spacing: normal;
+}
+.rich .tex:has(> .katex-display) {
+  display: flex;
+  margin-block: 0.5rem;
+}
 .rich .katex {
   font-size: 1.08em;
-  max-width: 100%;
-  display: inline-block;
-  overflow-x: auto;
-  vertical-align: middle;
 }
 .rich .katex-display {
-  max-width: 100%;
-  margin: 0.5rem auto;
+  margin: 0 auto;
+  min-width: max-content;
+}
+.rich .tex.wide {
+  overflow: auto hidden;
 }
 .row-actions {
   display: flex;
