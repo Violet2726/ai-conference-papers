@@ -46,3 +46,38 @@ def test_grid_is_graphic_and_the_caption_remains_separate():
     assert table.cls == 0 and table.xyxy == BOUNDS
     assert text.cls == 2 and text.xyxy == BOUNDS
     assert caption.cls == 3 and caption.xyxy == [10, 70, 202, 90]
+
+
+def test_compact_numeric_units_belong_to_the_grid():
+    words = [
+        (x, y, x + 25, y + 8, item)
+        for y in (4, 21, 40)
+        for x, item in zip((0, 40, 80, 120), ("Model", "80K", "9.1", "88.4"), strict=True)
+    ]
+    assert numeric_grid(BOUNDS, words)
+
+
+def test_algorithm_table_keeps_the_code_column_separate_from_comments():
+    def table(words):
+        layout = SimpleNamespace(
+            names={0: "figure", 1: "table"}, boxes=[SimpleNamespace(xyxy=BOUNDS.copy(), cls=1)]
+        )
+        align_tables(layout, words, [])
+        return [(b.cls, b.xyxy) for b in layout.boxes]
+
+    rows = [
+        (1, 0, 9, 8, "1:"),
+        (10, 0, 55, 8, "Input:"),
+        (1, 12, 9, 20, "2:"),
+        (10, 12, 50, 20, "total"),
+        (52, 12, 99, 20, "←max(x)"),
+        (128, 12, 190, 20, "▷Compute"),
+        (1, 24, 9, 32, "3:"),
+        (10, 24, 50, 32, "scale"),
+        (52, 24, 111, 32, "←total/n"),
+        (120, 24, 200, 32, "▷Rescale"),
+    ]
+    assert table(rows) == [(0, [0, 0, 120, 60]), (1, [120, 0, 210, 60])]
+    assert table(rows[:6]) == [(1, BOUNDS)]
+    # A comment cannot be split into its own column if other code overlaps it.
+    assert table(rows + [(119, 0, 151, 8, "value")]) == [(0, BOUNDS)]

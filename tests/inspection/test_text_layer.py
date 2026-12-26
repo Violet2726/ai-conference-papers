@@ -293,3 +293,89 @@ def test_searchable_bilingual_text_cannot_borrow_hits_from_the_source_half():
         page.insert_text((440, 100), "因果关系", fontname="china-s", fontsize=11)
         assert _page_text_searchable(page, "因果关系", clip=right)
         assert _page_text_searchable(page, "因", clip=right)
+
+
+def _rule_example(path, *, reflow=False, bilingual=False, obstacle=False, crowded=False):
+    import pymupdf as pdf
+
+    with pdf.open() as doc:
+        page = doc.new_page(width=580 if bilingual else 290, height=380)
+        for offset in [0, 290] if bilingual else [0]:
+            page.insert_text(
+                (offset + 30, 66 if crowded else 61),
+                "The preceding paragraph ends here.",
+                fontsize=10,
+            )
+            page.draw_line((offset + 32, 72), (offset + 102, 72), width=0.4)
+            if obstacle:
+                page.draw_line((offset + 32, 66), (offset + 32, 85), width=0.4)
+            translated = reflow and (not bilingual or offset)
+            page.insert_text(
+                (offset + 28, 77 if translated else 85),
+                "A text span crossing multiple words.",
+                fontsize=10,
+            )
+            page.insert_link(
+                {
+                    "kind": pdf.LINK_URI,
+                    "from": pdf.Rect(offset + 31, 110, offset + 85, 120),
+                    "uri": "https://example.org/record",
+                }
+            )
+        doc.save(path)
+
+
+def test_single_span_and_short_rule_are_verified_after_reflow(tmp_path):
+    import pymupdf as pdf
+
+    from scisvc.translation.rules import separate_rules
+
+    source = tmp_path / "source.pdf"
+    _rule_example(source)
+    paths = {kind: tmp_path / (kind + ".pdf") for kind in ("monolingual", "bilingual")}
+    for kind, p in paths.items():
+        _rule_example(p, reflow=True, bilingual=kind == "bilingual")
+        with pdf.open(p) as d:
+            assert rule_collision_pages(d) == [1]
+    assert separate_rules(source, paths) == 2
+    assert separate_rules(source, paths) == 0
+    with pdf.open(source) as original:
+        for kind, p in paths.items():
+            with pdf.open(p) as out:
+                assert rule_collision_pages(out) == []
+                assert (
+                    out[0].get_text().count("A text span")
+                    == len(out[0].get_links())
+                    == (2 if kind == "bilingual" else 1)
+                )
+                if kind == "bilingual":
+                    assert (
+                        out[0].get_pixmap(clip=original[0].rect).digest
+                        == original[0].get_pixmap().digest
+                    )
+
+
+def test_intersecting_artwork_is_left_intact_for_review(tmp_path):
+    import pymupdf as pdf
+
+    from scisvc.translation.rules import separate_rules
+
+    source, dest = tmp_path / "source.pdf", tmp_path / "output.pdf"
+    _rule_example(source, obstacle=True)
+    _rule_example(dest, reflow=True, obstacle=True)
+    before = dest.read_bytes()
+    assert separate_rules(source, {"monolingual": dest}) == 0
+    assert dest.read_bytes() == before
+    with pdf.open(dest) as out:
+        assert rule_collision_pages(out) == [1]
+
+
+def test_no_space_between_lines_means_no_layout_change(tmp_path):
+    from scisvc.translation.rules import separate_rules
+
+    source, dest = tmp_path / "source.pdf", tmp_path / "output.pdf"
+    _rule_example(source)
+    _rule_example(dest, reflow=True, crowded=True)
+    before = dest.read_bytes()
+    assert separate_rules(source, {"monolingual": dest}) == 0
+    assert dest.read_bytes() == before

@@ -9,13 +9,17 @@ _CAPACITY = re.compile(r"(?<=\d)(?:[KMGT](?:i?B)?|[kMGT]?Hz)\s+[A-Z]{1,8}\d{2,6}
 _MODEL_CONTEXT = re.compile(
     r"\b[A-Z]{1,8}\s*\d{2,7}\s+(?:for|with|and|in|by|to|on|at|from|is|was|are|were)\b"
 )
-_CODE = re.compile(r"(?<![\w./-])[A-Z]{1,12}\d{2,7}[A-Za-z]{0,5}(?![\w/-])")
+_AMOUNT = r"\d+(?:[.,]\d+)?(?:[KMGTB](?:i?B)?)?"
+_PROSE_QUANTITY = re.compile(rf"(?<![\w./-])[a-z]{{2,}}\s+{_AMOUNT}(?![\w/-])")
+_CODE = re.compile(
+    rf"(?<![\w./-])(?:[A-Z]{{1,12}}\d{{2,7}}[A-Za-z]{{0,5}}|[a-z]{{2,}}{_AMOUNT})(?![\w/-])"
+)
 
 
 def attested_spacing(text: str) -> dict[str, str]:
     """Accept one unambiguous spaced spelling. A real joined code vetoes a split."""
     candidates: dict[str, set[str]] = defaultdict(set)
-    for pattern in (_CAPACITY, _MODEL_CONTEXT):
+    for pattern in (_CAPACITY, _MODEL_CONTEXT, _PROSE_QUANTITY):
         for match in pattern.finditer(text):
             spaced = " ".join(match[0].split())
             candidates[spaced.replace(" ", "")].add(spaced)

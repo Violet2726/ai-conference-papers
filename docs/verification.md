@@ -73,3 +73,9 @@ The 60 five-page examples cover 15 layout families. The last three families are 
 Stage start times are observed by polling. Short stages can go unobserved. Timings include queue and local work. The fixed response timer excludes network and renderer time. The sampled RSS sum can count shared pages more than once. Neither the timing nor the stub token counts predict a remote model bill.
 
 The two-page study is separate. Generating it makes no translation request. For an authorized model trial, verify the target, set a budget and record the model, prompt revision, selection, measured usage, errors and any unanswered dispatches. Never substitute automated checks for an independent bilingual assessment. Have two readers review aligned source and target passages, record errors and their severity separately, and adjudicate disagreements before reporting a quality rate.
+
+## Visual checks on translated pages
+
+Compare the source, translated page and both halves of the bilingual output at reading size. Check an algorithm's identifiers, aligned comments and line numbers together. In a measurement grid, compare row and column order, metric names, units, decimal points and emphasised scores. The renderer can preserve the numeric grid while translating its caption. A retained label can still require interpretation.
+
+A thin separator can land across text after reflow. The worker moves an isolated source stroke only into a measured neighbouring gap. It checks the ordered text, links and rendered page outside the two stroke locations. An unverified adjustment is discarded. Check any reported overlap on the downloaded page, including near footnotes. Pixel checks at one scale cannot guarantee correctness in every viewer.

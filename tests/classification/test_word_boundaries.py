@@ -274,3 +274,19 @@ def test_capacity_and_device_names_require_an_attested_document_boundary():
         "The 4×80G A100 GPUs were compared with a GA100 chip."
     )
     assert mixed.restore_glued_spaces("{v1}GA100") == "{v1} GA100"
+
+
+def test_verified_spaces_keep_prose_out_of_numeric_placeholders():
+    from scisvc.classification.surface import DocumentVocabulary
+    from scisvc.protection import protect
+
+    words = DocumentVocabulary.from_document_text(
+        "A minibatch size 10. Sequences around 10K. We use step 2.5, version 20 and version20."
+    )
+    repaired = words.restore_glued_spaces("minibatch size10. Length around10K, step2.5, version20.")
+    assert repaired == "minibatch size 10. Length around 10K, step 2.5, version20."
+    prompt, _ = protect(repaired)
+    assert "size " in prompt and "around " in prompt
+    assert words.restore_glued_spaces("https://example.org/size10 file-size10 size11") == (
+        "https://example.org/size10 file-size10 size11"
+    )
