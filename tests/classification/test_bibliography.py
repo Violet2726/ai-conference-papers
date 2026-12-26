@@ -1,8 +1,7 @@
 from scisvc.classification.bibliography import (
     bibliography_line_regions,
+    bibliography_prefix,
     bibliography_region,
-    bibliography_selection_state,
-    bibliography_spans,
 )
 from scisvc.classification.provenance import BibliographyProvenance, bibliography_row_key
 
@@ -74,7 +73,7 @@ def test_bibliography_region_closes_on_mislabelled_appendix_heading():
     assert bibliography_region(fragment) == [False]
 
 
-def test_bibliography_spans_from_document_lines():
+def test_selection_carries_only_leading_reference_lines():
     lines = [
         (1, "Attention Is All You Need", 17.0),
         (9, "We conclude the paper here.", 10.0),
@@ -84,30 +83,24 @@ def test_bibliography_spans_from_document_lines():
         (12, "A PPENDIX", 12.0),
         (12, "We report further results.", 10.0),
     ]
-    assert bibliography_spans(lines) == [(9, 12)]
-    assert bibliography_spans(lines[:4]) == [(9, None)]
-    assert bibliography_spans(lines[:2]) == []
-    # A merged supplement carries its own References after the
-    # appendix: the second bibliography is a second span, and a
-    # selection starting inside it carries the region state just
-    # like the first -- while appendix prose between the spans
-    # carries nothing.
+    assert bibliography_prefix(lines, 9, 12) == 0
+    assert bibliography_prefix(lines, 10, 12) == 2
+    assert bibliography_prefix(lines, 12, 12) == 0
+    # A selection may start on the very page where the appendix begins.
+    mixed = lines[:5] + [(12, "R. Ng. An experiment. 2024.", 9.0)] + lines[5:]
+    assert bibliography_prefix(mixed, 12, 12) == 1
+    assert bibliography_prefix(mixed, 10, 12) == 3
+    assert bibliography_prefix(mixed, 10, 11) == 2
+
     supplement = lines + [
         (14, "A.1 Additional Results", 12.0),
         (15, "REFERENCES", 12.0),
         (16, "Doe, J. Another paper title. 2021.", 9.0),
     ]
-    spans = bibliography_spans(supplement)
-    assert spans == [(9, 12), (15, None)]
-    assert bibliography_selection_state(spans, 16, 16) == (True, True)
-    assert bibliography_selection_state(spans, 13, 14) == (False, False)
-    assert bibliography_selection_state(spans, 10, 11) == (True, True)
-    # Crossing the closing heading keeps the carry, not the
-    # bibliography-only routing fact; starting on a heading page
-    # needs no carry at all.
-    assert bibliography_selection_state(spans, 10, 13) == (True, False)
-    assert bibliography_selection_state(spans, 9, 10) == (False, False)
-    assert bibliography_selection_state(spans, 15, 16) == (False, False)
+    assert bibliography_prefix(supplement, 16, 16) == 1
+    assert bibliography_prefix(supplement, 13, 14) == 0
+    assert bibliography_prefix(supplement, 10, 16) == 2
+    assert bibliography_prefix(supplement, 15, 16) == 0
     # Numbered appendix headings after the bibliography close the
     # span too -- extraction may split the bare number onto its
     # own line ("7" / "COVE - FURTHER DETAILS", both at heading
@@ -121,7 +114,7 @@ def test_bibliography_spans_from_document_lines():
         (13, "COVE - FURTHER DETAILS", 12.0),
         (13, "We report further results.", 10.0),
     ]
-    assert bibliography_spans(numbered) == [(10, 13)]
+    assert bibliography_prefix(numbered, 11, 13) == 1
     rows = [
         ("REFERENCES", "title"),
         ("Smith, J. A paper title. 2020.", "plain text"),
@@ -136,7 +129,7 @@ def test_bibliography_spans_from_document_lines():
     # table value split from its cited-method cell ("37.52" /
     # "StyleGAN [28]") both closed it early, stripping later
     # reference lines of provenance. The real appendix heading
-    # at heading size still closes it, and spans agree.
+    # at heading size still closes it.
     guarded = [
         (9, "References", 12.0),
         (9, "P. Benchmarking deep reinforcement learning for", 9.9),
@@ -157,7 +150,7 @@ def test_bibliography_spans_from_document_lines():
         False,
         False,
     ]
-    assert bibliography_spans(guarded) == [(9, 13)]
+    assert bibliography_prefix(guarded, 13, 13) == 2
     # A peer section heading at the References heading's own
     # size closes the region whatever its words: "Extra
     # information" opening a supplement before the lettered
@@ -173,7 +166,7 @@ def test_bibliography_spans_from_document_lines():
         (13, "FID scores are included in Table 3.", 10.0),
     ]
     assert bibliography_line_regions(peer) == [False, True, False, False]
-    assert bibliography_spans(peer) == [(9, 13)]
+    assert bibliography_prefix(peer, 13, 13) == 0
 
 
 def test_bibliography_provenance_proves_row_across_protected_spans():

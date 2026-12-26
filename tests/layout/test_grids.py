@@ -81,3 +81,22 @@ def test_algorithm_table_keeps_the_code_column_separate_from_comments():
     assert table(rows[:6]) == [(1, BOUNDS)]
     # A comment cannot be split into its own column if other code overlaps it.
     assert table(rows + [(119, 0, 151, 8, "value")]) == [(0, BOUNDS)]
+
+
+def test_unclaimed_captions_need_an_adjacent_graphic_and_an_empty_text_region():
+    graphic = SimpleNamespace(xyxy=[23, 14, 244, 100], cls=0)
+    body = SimpleNamespace(xyxy=[250, 12, 401, 123], cls=3)
+    layout = SimpleNamespace(
+        names={0: "figure", 1: "figure_caption", 2: "table_caption", 3: "plain text"},
+        boxes=[graphic, body],
+    )
+    blocks = [
+        (24, 109, 194, 119, "Figure 2: Summary statistics."),
+        (24, 158, 194, 168, "Figure 3. A distant mention."),
+        (253, 108, 373, 118, "Table I: Existing text."),
+        (13, 3, 150, 13, "Figure 6 shows the results."),
+    ]
+    align_tables(layout, [], blocks)
+    align_tables(layout, [], blocks)
+    assert [box.cls for box in layout.boxes] == [0, 3, 1]
+    assert layout.boxes[-1].xyxy == [24, 109, 194, 119]

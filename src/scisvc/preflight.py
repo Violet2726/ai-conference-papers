@@ -112,14 +112,9 @@ def inspect(payload: dict) -> dict:
             return {"error": "UNSUPPORTED_SCANNED_PDF"}
         result = {"pages": doc.page_count, "text_pages": visible}
         if payload.get("mode") == "extract":
-            if start > 1:
-                # Carry structural context across a selection as booleans only.
-                # Page text and metadata outside the range never reach the renderer.
-                from scisvc.classification.bibliography import bibliography_selection_state
-                from scisvc.translation.document import _bibliography_spans
+            from scisvc.translation.document import selected_reference_prefix
 
-                inside, only = bibliography_selection_state(_bibliography_spans(doc), start, last)
-                result.update(starts_in_references=inside, references_only=only)
+            result["reference_prefix"] = selected_reference_prefix(doc, start, last)
             with pymupdf.open() as selected:
                 selected.insert_pdf(
                     doc,

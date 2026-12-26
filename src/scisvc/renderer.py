@@ -107,8 +107,7 @@ class PageSelection:
 
     first: int
     last: int
-    starts_in_references: bool = False
-    references_only: bool = False
+    reference_prefix: int = 0
     incomplete_link_pages: tuple[int, ...] = ()
 
     @property
@@ -132,8 +131,7 @@ async def render(
         max_output_bytes=settings.max_task_output_bytes,
         outputs=outputs,
         parse_only=gateway is None,
-        starts_in_references=selection.starts_in_references,
-        references_only=selection.references_only,
+        reference_prefix=selection.reference_prefix,
         incomplete_link_pages=selection.incomplete_link_pages,
     )
     proc = await sandbox.process(job, "worker")

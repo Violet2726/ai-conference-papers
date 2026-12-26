@@ -12,7 +12,7 @@ from scisvc.classification.annotations import (
 )
 from scisvc.classification.bibliography import (
     bibliography_line_regions,
-    bibliography_spans,
+    bibliography_prefix,
 )
 from scisvc.classification.decision import classify_row
 from scisvc.classification.figures import (
@@ -174,13 +174,15 @@ def _wrapped_urls(layer, blocks) -> dict[str, str]:
     return breaks
 
 
-def _bibliography_spans(document) -> list[tuple[int, int | None]]:
-    """Preflight only. Return section boundaries without retaining the unselected text."""
+def selected_reference_prefix(document, first: int, last: int) -> int:
+    """Only a count within the selected text layer leaves preflight."""
+    if first == 1:
+        return 0
     lines = []
-    for number, page in enumerate(document, 1):
-        layer = page.get_textpage(flags=pymupdf.TEXTFLAGS_TEXT)
+    for number in range(1, last + 1):
+        layer = document[number - 1].get_textpage(flags=pymupdf.TEXTFLAGS_TEXT)
         lines.extend(line for _, line in _text_lines(number, layer))
-    return bibliography_spans(lines)
+    return bibliography_prefix(lines, first, last)
 
 
 @dataclass(slots=True)
@@ -194,10 +196,11 @@ class DocumentContext:
     wrapped_urls: dict[str, str]
     vocabulary: DocumentVocabulary
     bibliography: BibliographyProvenance
+    references_only: bool
     figures: FigureTextProvenance
 
     @classmethod
-    def read(cls, document: pymupdf.Document) -> DocumentContext:
+    def read(cls, document: pymupdf.Document, reference_prefix: int = 0) -> DocumentContext:
         pages = SourcePages()
         lines: list[Line] = []
         block_ids: list[tuple[int, int]] = []
@@ -217,7 +220,9 @@ class DocumentContext:
 
         # Routing and final inspection must agree on the exact same lines.
         # A block straddling a section boundary is never exempt as a whole.
-        regions = bibliography_line_regions(lines)
+        if type(reference_prefix) is not int or not 0 <= reference_prefix <= len(lines):
+            raise ValueError("invalid bibliography boundary")
+        regions = [True] * reference_prefix + bibliography_line_regions(lines[reference_prefix:])
         outside = {block for block, inside in zip(block_ids, regions, strict=True) if not inside}
         references = set(block_ids) - outside
         pages.references = [
@@ -233,5 +238,6 @@ class DocumentContext:
             wrapped_urls=wrapped_urls,
             vocabulary=DocumentVocabulary.from_document_text(full_text),
             bibliography=_document_bibliography_rows(lines, regions),
+            references_only=0 < reference_prefix == len(lines),
             figures=_document_figure_rows(lines, len(layouts)),
         )

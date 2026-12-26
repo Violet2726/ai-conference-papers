@@ -109,8 +109,7 @@ async def run(args):
                 sel = PageSelection(
                     args.first,
                     args.last,
-                    info.get("starts_in_references", False),
-                    info.get("references_only", False),
+                    info["reference_prefix"],
                     tuple(info["incomplete_link_pages"]),
                 )
                 peaks = dict(rss_sum_bytes=0, processes=0, workspace_bytes=0)

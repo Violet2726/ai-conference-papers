@@ -149,8 +149,7 @@ class Intake:
         selection = PageSelection(
             limits.get("first", 1),
             limits.get("last", details["pages"]),
-            details.get("starts_in_references") is True,
-            details.get("references_only") is True,
+            details["reference_prefix"],
             tuple(details["incomplete_link_pages"]),
         )
         return (

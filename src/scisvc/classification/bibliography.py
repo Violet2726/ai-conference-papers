@@ -237,59 +237,13 @@ def _is_strong_section_heading(text: str) -> bool:
     return bool(re.match(r"^(?:[A-Z]\.\d|\d+\.\d)", plain))
 
 
-def bibliography_spans(
-    lines: Sequence[tuple[int, str, float]],
-) -> list[tuple[int, int | None]]:
-    """Bibliography page spans from full-document text lines.
-
-    ``lines`` are (page, text, font_size) in document order, as
-    extracted before translation. Returns one (heading_page,
-    closing_page) per bibliography -- a merged supplement often
-    carries its own References after the appendix, and
-    ``bibliography_region`` already reopens there, so the span
-    evidence must too. closing_page is None when no later section
-    heading closes the span. This is the worker's evidence for a
-    page selection that starts inside a bibliography: the heading
-    itself is outside the selection, so neither routing nor the
-    coverage gate can derive the region from the selected rows
-    alone. A second References heading closes the previous span
-    at its own page and opens the next.
-    """
-    regions = bibliography_line_regions(lines)
-    spans: list[tuple[int, int | None]] = []
-    opened_page: int | None = None
-    inside = False
-    for (page, text, _size), member in zip(lines, regions, strict=True):
-        if is_bibliography_heading(text):
-            if opened_page is not None:
-                spans.append((opened_page, page))
-            opened_page = page
-            inside = True
+def bibliography_prefix(lines: Sequence[tuple[int, str, float]], first: int, last: int) -> int:
+    """Count selected lines belonging to a bibliography opened before the selection."""
+    count = 0
+    for (page, _, _), member in zip(lines, bibliography_line_regions(lines), strict=True):
+        if page < first:
             continue
-        if inside and not member and opened_page is not None:
-            spans.append((opened_page, page))
-            opened_page = None
-            inside = False
-    if opened_page is not None:
-        spans.append((opened_page, None))
-    return spans
-
-
-def bibliography_selection_state(
-    spans: Sequence[tuple[int, int | None]], start_page: int, end_page: int
-) -> tuple[bool, bool]:
-    """(initial_inside, only_selection) for a page selection.
-
-    ``initial_inside`` carries the region state into a selection
-    starting past a References heading; starting on the heading
-    page itself needs no carry -- the heading row is in the
-    selection and opens the region there. ``only_selection`` is
-    the stronger routing fact: the whole selection lies inside
-    one span, before any closing section heading page, so every
-    non-heading row is a reference row. A selection crossing a
-    closing heading keeps the carry but not the routing fact.
-    """
-    for heading_page, closing_page in spans:
-        if start_page > heading_page and (closing_page is None or start_page < closing_page):
-            return True, closing_page is None or end_page < closing_page
-    return False, False
+        if page > last or not member:
+            break
+        count += 1
+    return count

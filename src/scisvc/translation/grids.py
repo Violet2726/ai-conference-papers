@@ -86,6 +86,36 @@ def caption_bounds(bounds, blocks):
     return [min(left, x0), top, max(right, x1), bottom]
 
 
+def _unassigned_captions(result, blocks) -> None:
+    # Some numbered captions have no layout box. A caption next to a
+    # graphic needs its own region even when the graphic floats through
+    # a bibliography. Never claim text already assigned to another box.
+    labels = {value: key for key, value in result.names.items()}
+    for left, top, right, bottom, text, *_ in blocks:
+        if not _CAPTION.match(text.strip()):
+            continue
+        kind = "table_caption" if text.lstrip().lower().startswith("table") else "figure_caption"
+        if kind not in labels:
+            continue
+        parent = None
+        line_height = (bottom - top) / max(1, len(text.strip().splitlines()))
+        for box in result.boxes:
+            a, b, c, d = box.xyxy[:4]
+            if min(right, c) <= max(left, a):
+                continue
+            gap = max(top - d, b - bottom)
+            if gap < 0:
+                parent = None
+                break
+            if gap <= 1.5 * line_height and result.names.get(int(box.cls)) in {"figure", "table"}:
+                parent = box
+        if parent is not None:
+            caption = copy(parent)
+            caption.cls = labels[kind]
+            caption.xyxy = [left, top, right, bottom]
+            result.boxes.append(caption)
+
+
 def align_tables(result, words, blocks) -> None:
     # In the layout engine a figure is a graphic region. A single paragraph
     # spanning several numeric columns would typeset the labels across rules.
@@ -108,3 +138,4 @@ def align_tables(result, words, blocks) -> None:
                 result.boxes.append(comments)
             box.xyxy = [left, top, edge, bottom]
             box.cls = graphic
+    _unassigned_captions(result, blocks)

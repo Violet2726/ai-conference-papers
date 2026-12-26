@@ -3,7 +3,7 @@ import json
 import pymupdf
 
 from scisvc.classification.rows import paragraph_input
-from scisvc.translation.document import DocumentContext
+from scisvc.translation.document import DocumentContext, selected_reference_prefix
 from tests.translation.support import _batch_prompt, _translator_with_completion
 
 
@@ -17,7 +17,6 @@ def test_merged_reference_row_provenance_and_split_appendix_heading(monkeypatch)
     # the split heading must close the region -- appendix prose
     # after it is not reference content.
     from scisvc.classification.provenance import bibliography_row_key
-    from scisvc.translation.document import _bibliography_spans
 
     author_lines = [
         "[1] Y. Bai, A. Jones, K. Ndousse, A. Askell, A. Chen,",
@@ -39,7 +38,7 @@ def test_merged_reference_row_provenance_and_split_appendix_heading(monkeypatch)
     page.insert_text((72, 92), "Mathematical Derivations", fontsize=12)
     page.insert_text((72, 130), appendix_body, fontsize=9)
     try:
-        assert _bibliography_spans(document) == [(1, 2)]
+        assert selected_reference_prefix(document, 2, 2) == 0
         provenance = DocumentContext.read(document).bibliography
         merged = " ".join(author_lines)
         middle = " ".join(author_lines[1:3])
@@ -192,3 +191,27 @@ def test_reference_line_slices_retained_on_direct_fragment_proof(monkeypatch):
     finally:
         document.close()
         translator.gateway.close()
+
+
+def test_a_sliced_page_keeps_the_reference_tail_and_translates_the_appendix():
+    reference = "A new approach to sentence alignment for scholarly documents."
+    appendix = "We evaluate alignment on three additional datasets."
+    with pymupdf.open() as full, pymupdf.open() as selected:
+        before = full.new_page()
+        before.insert_text((60, 45), "Private page outside the selection", fontsize=9)
+        before.insert_text((60, 90), "References", fontsize=12)
+        before.insert_text((60, 104), "[21] Lee and Kumar. 2023.", fontsize=8)
+        page = full.new_page()
+        page.insert_text((60, 40), reference, fontsize=8)
+        page.insert_text((60, 100), "A", fontsize=12)
+        page.insert_text((60, 116), "More experiments", fontsize=12)
+        page.insert_text((60, 145), appendix, fontsize=9)
+        prefix = selected_reference_prefix(full, 2, 2)
+        assert prefix == 1
+        selected.insert_pdf(full, from_page=1, to_page=1)
+        context = DocumentContext.read(selected, prefix)
+        assert not context.references_only
+        assert context.bibliography.proves_reference_row(reference)
+        assert not context.bibliography.proves_reference_row(appendix)
+        assert "Private" not in context.source.texts[0]
+        assert context.source.references == [{0}]

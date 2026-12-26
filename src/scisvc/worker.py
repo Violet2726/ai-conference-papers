@@ -148,6 +148,7 @@ async def _run_task(payload: dict, progress_state: dict) -> int:
         raise invalid("INVALID_PDF")
 
     preflight_started = time.perf_counter()
+    reference_prefix = payload.get("reference_prefix", 0)
     try:
         with pymupdf.open(source_path) as document:
             if not document.is_pdf or document.is_encrypted or document.page_count < 1:
@@ -155,14 +156,10 @@ async def _run_task(payload: dict, progress_state: dict) -> int:
             page_count = document.page_count
             if page_count > int(payload["max_pdf_pages"]):
                 raise invalid("PDF_PAGE_LIMIT_EXCEEDED")
-            context = DocumentContext.read(document)
+            context = DocumentContext.read(document, reference_prefix)
     except (ValueError, RuntimeError, OSError):
         raise invalid("INVALID_PDF") from None
 
-    # The broker has already sliced the PDF. Only these two booleans may convey
-    # reference-section context from the preflight process across the selection boundary.
-    bibliography_initial_inside = payload.get("starts_in_references") is True
-    bibliography_only_selection = payload.get("references_only") is True
     phase_metrics["pdf_preflight_seconds"] = round(time.perf_counter() - preflight_started, 3)
 
     disk_required = _required_disk_bytes(source_path.stat().st_size, page_count)
@@ -180,7 +177,7 @@ async def _run_task(payload: dict, progress_state: dict) -> int:
     translator = None
     if not parse_only:
         translator = BoundedOpenAITranslator("broker", "en", "zh-CN", WorkerChannel(emit))
-        if not (bibliography_initial_inside or bibliography_only_selection):
+        if not reference_prefix:
             translator.heading_contexts = heading_contexts(context.source)
         translator.section_designators = section_designators(context.source)
         translator.document_labels = context.labels
@@ -189,7 +186,7 @@ async def _run_task(payload: dict, progress_state: dict) -> int:
         translator.wrapped_urls = context.wrapped_urls
         translator.document_vocabulary = context.vocabulary
         translator.document_bibliography_rows = context.bibliography
-        translator.bibliography_only_selection = bibliography_only_selection
+        translator.bibliography_only_selection = context.references_only
         # The detector and the coverage check share this exact registry.
         translator.figure_rows = context.figures
 
@@ -232,7 +229,7 @@ async def _run_task(payload: dict, progress_state: dict) -> int:
         rendered,
         translator,
         work_dir,
-        bibliography_initial_inside,
+        bool(reference_prefix),
         sorted(incomplete_link_pages),
         progress_state,
     )
