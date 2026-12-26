@@ -70,7 +70,7 @@ def write_catalog(root: Path) -> str:
             )
         )
     manifest = json.dumps(
-        dict(contract=1, records=sum(e["records"] for e in entries), editions=entries, files=files)
+        dict(contract=2, records=sum(e["records"] for e in entries), editions=entries, files=files)
     ).encode()
     (root / "manifest.json").write_bytes(manifest)
     return hashlib.sha256(manifest).hexdigest()

@@ -1,6 +1,6 @@
 # AI Conference Papers · 自托管翻译
 
-[在线检索](https://ai-conference-papers-web.vercel.app/) · [服务发行包](https://github.com/Violet2726/ai-conference-papers/releases/tag/services-1.0.1) · [SDK 和目录](https://github.com/Violet2726/ai-conference-papers/tree/sdk) · [网页源码](https://github.com/Violet2726/ai-conference-papers/tree/frontend)
+[在线检索](https://ai-conference-papers-web.vercel.app/) · [SDK 和目录](https://github.com/Violet2726/ai-conference-papers/tree/sdk) · [网页源码](https://github.com/Violet2726/ai-conference-papers/tree/frontend)
 
 [English](README.en.md) · [接口](docs/frontend-integration.md) · [部署](docs/operations.md) · [数据与安全](docs/security.md) · [验收](docs/verification.md)
 
@@ -9,6 +9,13 @@
 服务以 [AGPL-3.0](LICENSE) 开源。无需注册、订阅或购买额度。允许部署者接入已有的本机模型，默认没有模型提供方。使用第三方服务时，数据处理和费用由所选提供方决定。**自动检查只覆盖部分结构和用词风险，不能证明语义准确。** 重要结论请对照原文。
 
 ## 先试一次，无需模型
+
+首次使用时只需克隆 `services` 分支。
+
+~~~sh
+git clone --depth 1 --branch services https://github.com/Violet2726/ai-conference-papers.git papers-service
+cd papers-service
+~~~
 
 推荐在 Linux 或 WSL 用 Python 3.12 和 [uv](https://docs.astral.sh/uv/getting-started/installation/)。从本分支根目录运行。首次安装依赖需要软件包来源，可以使用已有的本地缓存。
 

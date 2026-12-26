@@ -50,7 +50,7 @@ class PaperCatalog:
             if hashlib.sha256(raw).hexdigest() != self.settings.snapshot:
                 raise invalid()
             data = json.loads(raw)
-            if type(data["contract"]) is not int or data["contract"] != 1:
+            if type(data["contract"]) is not int or data["contract"] != 2:
                 raise invalid()
             rows = {e["key"]: e["records"] for e in data["editions"]}
             if (

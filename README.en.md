@@ -1,6 +1,6 @@
 # AI Conference Papers · Self-hosted translation
 
-[Search papers](https://ai-conference-papers-web.vercel.app/) · [Service release](https://github.com/Violet2726/ai-conference-papers/releases/tag/services-1.0.1) · [SDK and catalog](https://github.com/Violet2726/ai-conference-papers/tree/sdk) · [Web source](https://github.com/Violet2726/ai-conference-papers/tree/frontend)
+[Search papers](https://ai-conference-papers-web.vercel.app/) · [SDK and catalog](https://github.com/Violet2726/ai-conference-papers/tree/sdk) · [Web source](https://github.com/Violet2726/ai-conference-papers/tree/frontend)
 
 [中文](README.md) · [HTTP contract](docs/frontend-integration.md) · [Operations](docs/operations.md) · [Privacy](docs/security.md) · [Verification](docs/verification.md)
 
@@ -9,6 +9,13 @@ Translate English titles, abstracts and selected PDF pages into Simplified Chine
 The code is free under the [GNU AGPL v3](LICENSE). A local OpenAI-compatible model can run without a hosted API key. No provider is enabled by default. A remote provider may charge for requests and retain submitted material. **Automated checks do not certify semantic accuracy.** Verify important claims against the source.
 
 ## Try the service without a model
+
+Start from the `services` branch.
+
+~~~sh
+git clone --depth 1 --branch services https://github.com/Violet2726/ai-conference-papers.git papers-service
+cd papers-service
+~~~
 
 From this checkout, use Python 3.12 on Linux or WSL and [uv](https://docs.astral.sh/uv/getting-started/installation/). Initial dependency installation uses a package index or a populated local cache.
 
