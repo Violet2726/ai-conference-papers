@@ -209,7 +209,7 @@ async def _run_task(payload: dict, progress_state: dict) -> int:
     )
     links_incomplete = payload.get("links_incomplete") is True or any(
         values["unmatched_links"]
-        or values["conflicting_links"]
+        or values["skipped_links"]
         or values["internal_links_not_restored"]
         for values in hyperlink_metrics.values()
     )

@@ -2,6 +2,7 @@
 
 import re
 from dataclasses import dataclass
+from itertools import groupby
 
 import pymupdf
 
@@ -130,12 +131,41 @@ class PageSearch:
         self.urls: dict[str, set[tuple]] | None = None
 
     def literal_url(self, target: dict, rect, clip) -> Anchor:
-        """Use complete, case-sensitive URL tokens on the translated half only."""
+        """Match complete, case-sensitive addresses after inline font changes."""
         if self.urls is None:
             self.urls = {}
-            for x0, y0, x1, y1, word, *_ in self.page.get_text("words", clip=clip):
-                if word.lower().startswith(("https://", "http://")):
-                    self.urls.setdefault(word, set()).add((x0, y0, x1, y1))
+            words = self.page.get_text("words", clip=clip)
+            for _, line in groupby(words, key=lambda w: w[5:7]):
+                parts = list(line)
+                for i, word in enumerate(parts):
+                    token = re.sub(r"^[0-9]{1,3}(?=https?://)", "", word[4])
+                    if not token.lower().startswith(("https://", "http://")):
+                        continue
+                    if token != word[4]:
+                        # A superscript footnote marker can share a PDF word
+                        # with the URL. Keep the marker outside the link.
+                        self.urls.setdefault(token, set()).update(
+                            hit
+                            for hit in self._matches(token)
+                            if _rect_overlap_fraction(hit, word[:4]) > 0.95
+                        )
+                        continue
+                    self.urls.setdefault(token, set()).add(word[:4])
+                    # Subscripts and symbols can split a visible address into
+                    # multiple runs. Only index the entire contiguous suffix.
+                    box = pymupdf.Rect(word[:4])
+                    end = i + 1
+                    while end < len(parts):
+                        nxt = parts[end]
+                        if nxt[4].lower().startswith(("https://", "http://")) or not (
+                            -1 <= nxt[0] - box.x1 <= box.height
+                        ):
+                            break
+                        box.include_rect(nxt[:4])
+                        end += 1
+                    if end > i + 1:
+                        token = "".join(part[4] for part in parts[i:end])
+                        self.urls.setdefault(token, set()).add(tuple(box))
         uri = target["uri"]
         return Anchor(target, rect, self.urls.get(uri, set()), False, len(uri))
 

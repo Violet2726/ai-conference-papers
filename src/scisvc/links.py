@@ -144,16 +144,21 @@ def _restore_page(source, output, offset: int, count: int, bilingual: bool, metr
         if destination is None:
             continue
         rect = pymupdf.Rect(link["from"])
+        visible = re.sub(r"\s+", " ", source.get_text("text", clip=rect)).strip()
+        literal = "uri" in destination and (
+            re.sub(r"^[0-9]{1,3}(?=https?://)", "", visible) == destination["uri"]
+        )
         if intact:
             # The source half retains its coordinates, including image
             # anchors that have no searchable text in either language.
             changed |= _put(output, destination, rect, existing, metrics)
             # A link with different display text (or a translated label)
             # has no certain second position. Never paste its rectangle.
-            if "uri" in destination and source.get_text(clip=rect).strip() == destination["uri"]:
-                entries.append(search.literal_url(destination, rect, translated))
+            if not literal:
+                continue
+        if literal:
+            entries.append(search.literal_url(destination, rect, translated))
         else:
-            visible = re.sub(r"\s+", " ", source.get_text("text", clip=rect)).strip()
             entries.append(search.anchor(destination, rect, visible, existing))
     assigned = assign(entries, source.rect, translated)
     for i, entry in enumerate(entries):

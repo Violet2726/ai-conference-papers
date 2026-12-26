@@ -35,9 +35,13 @@ def _copy_selection_links(doc, selected, offset: int) -> bool:
                 item = dict(kind=kind, uri=link["uri"])
             elif (
                 kind in (pymupdf.LINK_GOTO, pymupdf.LINK_NAMED)
-                and isinstance(link.get("page"), int)
-                and offset <= link["page"] < offset + selected.page_count
+                and type(link.get("page")) is int
+                and 0 <= link["page"] < doc.page_count
             ):
+                # A preview has no pages beyond its requested range. These links
+                # are intentionally excluded, unlike a lost in-range jump.
+                if not offset <= link["page"] < offset + selected.page_count:
+                    continue
                 item = dict(
                     kind=pymupdf.LINK_GOTO,
                     page=link["page"] - offset,

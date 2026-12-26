@@ -70,3 +70,57 @@ def test_existing_right_hand_target_is_never_overwritten(tmp_path):
     restore_source_links(src, {"bilingual": dst}, first_source_page=0)
     with pymupdf.open(dst) as doc:
         assert sorted(link["uri"] for link in doc[0].get_links()) == [URI, "https://other.example"]
+
+
+@pytest.mark.parametrize("kind", ["monolingual", "bilingual"])
+def test_footnote_with_split_runs_matches_only_the_complete_url(tmp_path, kind):
+    source, output = page_pair(tmp_path, "1" + URI, [])
+    with pymupdf.open() as doc:
+        offset = WIDTH if kind == "bilingual" else 0
+        page = doc.new_page(width=WIDTH + offset, height=500)
+        if offset:
+            page.insert_text((40, 100), "1" + URI)
+        for i, suffix in enumerate(("2", "/extra", "")):
+            page.insert_text(
+                (offset + 40, 120 + i * 35), "1 " + URI.replace("/29/", " / 29 / ") + suffix
+            )
+        doc.save(output)
+    metrics = restore_source_links(source, {kind: output}, first_source_page=0)[kind]
+    assert not metrics["unmatched_links"]
+    with pymupdf.open(output) as doc:
+        matches = [link for link in doc[0].get_links() if link["from"].x0 > offset]
+        assert len(matches) == 1
+        assert matches[0]["uri"] == URI
+        rect = matches[0]["from"]
+        assert 173 < rect.y0 < 190
+        assert "".join(doc[0].get_text(clip=rect).split()) == URI
+
+
+def test_preview_preserves_only_jumps_inside_its_page_range():
+    from scisvc.preflight import _copy_selection_links
+
+    with pymupdf.open() as original, pymupdf.open() as preview:
+        for _ in range(4):
+            original.new_page()
+        for i in range(4):
+            original[1].insert_link(
+                dict(
+                    kind=pymupdf.LINK_GOTO,
+                    page=i,
+                    to=pymupdf.Point(0, 0),
+                    **{"from": pymupdf.Rect(10, 10 + i * 30, 30, 25 + i * 30)},
+                )
+            )
+        with pymupdf.open(stream=original.tobytes(), filetype="pdf") as src:
+            preview.insert_pdf(src, from_page=1, to_page=2, links=False)
+            assert _copy_selection_links(src, preview, 1)
+        with pymupdf.open(stream=preview.tobytes(), filetype="pdf") as out:
+            assert sorted(dest["page"] for dest in out[0].get_links()) == [0, 1]
+
+
+def test_footnote_marker_does_not_become_part_of_the_address(tmp_path):
+    source, output = page_pair(tmp_path, "2" + URI, ["2" + URI])
+    restore_source_links(source, {"bilingual": output}, first_source_page=0)
+    with pymupdf.open(output) as doc:
+        (mirror,) = [x for x in doc[0].get_links() if x["from"].x0 > WIDTH]
+        assert doc[0].get_text(clip=mirror["from"]).strip() == mirror["uri"] == URI
