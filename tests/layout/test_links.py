@@ -508,3 +508,72 @@ def test_commas_in_measurements_and_different_groups_do_not_create_citation_link
         page.insert_text((30, 88), "12,000   [4,12,18]    [5,112,8]    12.4")
         search = PageSearch(page, page.rect)
         assert not search._matches("12", group="[5,12,8]")
+
+
+def test_internal_references_follow_localized_labels_not_captions_or_neighboring_numbers(tmp_path):
+    source = tmp_path / "source.pdf"
+    output = tmp_path / "translated.pdf"
+    targets = {"Figure 1": "图1", "Table 1": "表1", "Theorem 3.2": "定理3.2", "Equation 5": "方程5"}
+    with pymupdf.open() as pdf:
+        pdf.new_page()
+        pdf.new_page()
+        page = pdf[0]
+        for i, label in enumerate(targets):
+            page.insert_text((52, 100 + i * 35), "See " + label + ".")
+            page.insert_link(
+                {
+                    "kind": pymupdf.LINK_GOTO,
+                    "from": page.search_for(label)[0],
+                    "page": 1,
+                    "to": pymupdf.Point(25, 60 + i * 30),
+                }
+            )
+        pdf.save(source)
+    with pymupdf.open() as pdf:
+        pdf.new_page()
+        pdf.new_page()
+        page = pdf[0]
+        for i, line in enumerate(
+            [
+                "图1：实验流程",
+                "表11 的数值",
+                "定理3.21 的证明",
+                "见方程5.2",
+                "与表1中的数值相比。",
+                "如图1所示。",
+                "根据方程5计算。",
+                "见定理3.2。",
+            ]
+        ):
+            page.insert_text((52, 100 + i * 20), line, fontname="china-s")
+        pdf.save(output)
+    counts = restore_source_links(source, {"monolingual": output}, first_source_page=0)[
+        "monolingual"
+    ]
+    assert counts["incomplete_pages"] == []
+    with pymupdf.open(output) as pdf:
+        page = pdf[0]
+        jumps = sorted(page.get_links(), key=lambda j: j["to"].y)
+        assert len(jumps) == len(targets)
+        for i, (link, expected) in enumerate(zip(jumps, targets.values(), strict=True)):
+            assert link["page"] == 1 and tuple(link["to"]) == (25, 60 + i * 30)
+            assert link["from"].y0 >= 160
+            assert any(
+                max(abs(x - y) for x, y in zip(rect, link["from"], strict=True)) < 0.01
+                for rect in page.search_for(expected)
+            )
+
+
+def test_a_translated_caption_alone_never_acquires_an_internal_or_external_link():
+    from scisvc.translation.anchors import PageSearch
+
+    with pymupdf.open() as pdf:
+        page = pdf.new_page()
+        page.insert_text((70, 70), "图1：结果", fontname="china-s")
+        page.insert_text((70, 90), "见图2。", fontname="china-s")
+        search = PageSearch(page, page.rect)
+        for target, label in (
+            ({"page": 0}, "Figure 1"),
+            ({"uri": "https://example.org"}, "Figure 2"),
+        ):
+            assert not search.anchor(target, page.rect, label, set(), ("", "", "")).matches

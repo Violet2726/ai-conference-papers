@@ -26,6 +26,27 @@ def _compact(label: str) -> str:
     return "".join(unicodedata.normalize("NFKC", label).replace("。", ".").split())
 
 
+_REFERENCE_NAMES = {
+    "figure": ("图",),
+    "fig": ("图",),
+    "table": ("表",),
+    "equation": ("方程", "公式"),
+    "eq": ("方程", "公式"),
+    "theorem": ("定理",),
+    "lemma": ("引理",),
+    "algorithm": ("算法",),
+}
+
+
+def _translated_refs(label: str) -> tuple[str, ...]:
+    """A numbered reference changes language, but not kind or identifier."""
+    match = re.fullmatch(r"([A-Za-z]+)\.?(\d+(?:\.\d+)*[a-z]?)", label)
+    if not match:
+        return ()
+    name, number = match.groups()
+    return tuple(noun + number for noun in _REFERENCE_NAMES.get(name.casefold(), ()))
+
+
 def _embedded(text: str, start: int, end: int) -> bool:
     """An appendix letter or figure number must not link a piece of a model or a decimal."""
     # A source link can include punctuation immediately after a
@@ -119,7 +140,7 @@ class PageSearch:
     def __init__(self, page, clip):
         self.page = page
         self.clip = clip
-        self.cache: dict[tuple[str, str], dict[tuple, tuple]] = {}
+        self.cache: dict[tuple[str, str, bool], dict[tuple, tuple]] = {}
         self.urls: dict[str, set[tuple]] = {}
 
     def _address(self, uri: str, line: int, start: int) -> tuple:
@@ -266,11 +287,11 @@ class PageSearch:
                 best = (label, colors, self._edges(index, first, end))
         return best
 
-    def _matches(self, label: str, *, group: str = ""):
+    def _matches(self, label: str, *, group: str = "", reference: bool = False):
         needle = _compact(label)
         if not needle or not any(c.isalnum() for c in needle):
             return {}
-        cache_key = (needle, group)
+        cache_key = (needle, group, reference)
         if cache_key in self.cache:
             return self.cache[cache_key]
         hits = {}
@@ -278,6 +299,9 @@ class PageSearch:
             start = 0
             while (at := text.find(needle, start)) >= 0:
                 start = at + len(needle)
+                # A matching caption at the top of a column is not a body reference.
+                if reference and at == 0 and text[start : start + 1] in {"", ":", "."}:
+                    continue
                 first, last = positions[at][0], positions[start - 1][0] + 1
                 edges = self._edges(index, at, start)
                 if (not group or edges[2] != group) and _embedded(raw, first, last):
@@ -301,11 +325,14 @@ class PageSearch:
         reduced = label.strip(".,;:)]}([{")
         weak = False
         matches = set()
-        for spelling in dict.fromkeys((label, reduced)):
+        localized = _translated_refs(reduced) if "uri" not in target else ()
+        for spelling in dict.fromkeys((label, reduced, *localized)):
             weak = "uri" not in target and _anchor_is_weak(label, reduced=label != spelling)
             ranked = {}
             group = context[2] if "uri" not in target else ""
-            for box, (ink, edges) in self._matches(spelling, group=group).items():
+            for box, (ink, edges) in self._matches(
+                spelling, group=group, reference=spelling in localized
+            ).items():
                 shared = max(
                     len(commonprefix(pair)) for pair in zip(context[:2], edges[:2], strict=True)
                 )
