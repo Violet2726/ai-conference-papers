@@ -321,13 +321,17 @@ function toggleAbstract() {
         <mark v-if="passage.hit">{{ passage.hit }}</mark>
         <span>{{ passage.after }}</span>
       </button>
-      <div v-if="rich && context" class="snippet" :class="{ long: expanded }">
-        <p lang="en">
+      <!-- Keep one box while text loads so scroll anchoring never sees a removed row preview. -->
+      <div
+        v-if="rich && (context || (hit.hasAbstract && !error))"
+        :class="context ? { snippet: true, long: expanded } : 'skeleton'"
+        :aria-hidden="context ? undefined : true"
+      >
+        <p v-if="context" lang="en">
           <PaperText :text="context.text" :hits="context.marks" math :links="expanded" />
         </p>
-        <AbstractSource v-if="expanded && data" :paper="data.paper" />
+        <AbstractSource v-if="expanded && context && data" :paper="data.paper" />
       </div>
-      <div v-else-if="hit.hasAbstract && rich && !error" class="skeleton" aria-hidden="true"></div>
       <div v-if="!unavailable" class="row-actions">
         <button v-if="error" class="link error" @click="load">
           {{ t('出处读取失败，重试', 'Could not load source. Retry') }}

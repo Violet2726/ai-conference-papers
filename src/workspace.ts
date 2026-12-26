@@ -16,7 +16,7 @@ import {
   searches,
   recordedSearch,
 } from './library/library.ts'
-import { t, issue, notify, wide, language } from './ui/preferences.ts'
+import { t, issue, notify, wide, language, recordVisits } from './ui/preferences.ts'
 
 export const repositoryUrl = 'https://github.com/Violet2726/ai-conference-papers'
 
@@ -66,7 +66,6 @@ export const sheet = ref<
   | 'saved'
   | 'share'
   | 'notes'
-  | 'tools'
   | 'result'
   | 'actions'
 >('')
@@ -211,6 +210,30 @@ function clearSearch() {
   problem.value = undefined
   repeatSearch = undefined
 }
+// Navigation between sections suspends just the submitted results in this
+// tab. Neither a draft nor the library filter becomes a public query.
+const suspended = shallowRef<{
+  route: Route
+  top: number
+  unread: boolean
+  recorded: string | undefined
+}>()
+watch([recordVisits, searches], ([enabled, records]) => {
+  const id = suspended.value?.recorded
+  if (enabled !== 'enabled' || (id && !records.some((s) => s.id === id))) suspended.value = undefined
+})
+export const searchTab = computed(() =>
+  suspended.value && !suspended.value.unread && !inSearch.value
+    ? locationFor(suspended.value.route)
+    : '#/',
+)
+export function showSearch() {
+  const previous = suspended.value
+  if (inSearch.value || !previous) return go('home')
+  const { q, page, paper } = previous.route
+  void search(q, { page, anchor: paper, unread: previous.unread, scrollTop: previous.top })
+}
+
 export function go(
   view: Exclude<View, 'search'>,
   mode: HistoryMode = 'push',
@@ -229,6 +252,15 @@ export function go(
     if (previous) librarySection.value = previous
     else if (route.value.view !== view && librarySection.value === 'saved' && !privateTerm.value)
       librarySection.value = preferredSection()
+  }
+  if (view === 'home') suspended.value = undefined
+  else if (inSearch.value && result.value && recordVisits.value === 'enabled') {
+    suspended.value = {
+      route: route.value,
+      top: scrollPane()?.scrollTop ?? 0,
+      unread: onlyUnread.value,
+      recorded: recordedSearch(route.value.q, info.value?.snapshot)?.id,
+    }
   }
   if (route.value.view !== view) {
     libraryOrder.value = []
@@ -351,6 +383,7 @@ type SearchOptions = {
   remember?: boolean
   unread?: boolean
   retainOmissions?: boolean
+  scrollTop?: number
 }
 export async function search(input: Partial<Query>, options: SearchOptions = {}) {
   const mode = options.mode ?? 'push'
@@ -437,6 +470,7 @@ export async function search(input: Partial<Query>, options: SearchOptions = {})
     }
     onlyUnread.value = unread
     excluding.value = omit
+    suspended.value = undefined
     result.value = response
     // Only stale rows are inert. Enable the committed page in this render so
     // focus can return to the item when the reader closes.
@@ -456,7 +490,9 @@ export async function search(input: Partial<Query>, options: SearchOptions = {})
     await nextTick()
     if (ticket !== version) return
     const pane = scrollPane()
-    if (pane) pane.scrollTop = mode === 'pop' ? (savedScroll.get(history.state?.key) ?? 0) : 0
+    if (pane)
+      pane.scrollTop =
+        mode === 'pop' ? (savedScroll.get(history.state?.key) ?? 0) : (options.scrollTop ?? 0)
     if (edited) {
       // The home field was replaced by the header field. Restore its cursor
       // only if it still had focus at the time the results arrived.

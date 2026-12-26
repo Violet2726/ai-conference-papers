@@ -72,7 +72,10 @@ test('find, move between titles, preview, save, take a note and return', async (
   await btn(page.locator('.reader-top'), '返回列表').click()
   await expect(page.locator('.reader')).toHaveCount(0)
   await expect(rows.first()).toBeFocused()
-  await page.locator('.utilities button').filter({ hasText: '阅读清单' }).click()
+  await page
+    .getByRole('navigation', { name: '主导航' })
+    .getByRole('link', { name: /阅读清单/ })
+    .click()
   await expect(rows.first()).toHaveText(first)
   await page.reload()
   await expect(rows.first()).toHaveText(first)
@@ -452,7 +455,10 @@ test('reading queue distinguishes visits from deliberate marks and retains them 
     .click()
   await btn(modal(page), '标为已读').click()
   await expect(page.locator('.read-tag')).toHaveCount(1)
-  await page.locator('.utilities button').filter({ hasText: '阅读清单' }).click()
+  await page
+    .getByRole('navigation', { name: '主导航' })
+    .getByRole('link', { name: /阅读清单/ })
+    .click()
   await expect(papers).toHaveCount(2)
   await btn(page, '只看未读').click()
   await expect(papers).toHaveCount(1)
@@ -496,7 +502,10 @@ test('notebook links, local note search and the public export are separate', asy
   await note.blur()
   await expect(saved).toHaveText('已保存在本机')
   await btn(page.locator('.stepper'), '返回列表').click()
-  await page.locator('.utilities button').filter({ hasText: '阅读清单' }).click()
+  await page
+    .getByRole('navigation', { name: '主导航' })
+    .getByRole('link', { name: /阅读清单/ })
+    .click()
   await btn(page, '有笔记').click()
   await expect(page.locator('.row-note')).toHaveCount(2)
   const local = page.getByLabel('清单内查找')
@@ -515,7 +524,7 @@ test('notebook links, local note search and the public export are separate', asy
   const both = await downloadText(page, page.locator('.download-notes'))
   expect(both).toContain('second private study')
   expect(both).toContain('group meeting')
-  await btn(page, '导出').click()
+  await btn(page, '导出文献').click()
   const bib = await downloadText(page, modal(page).locator('.dialog-foot .primary'))
   expect(bib).not.toMatch(/second private study|group meeting/)
   await page.reload()
@@ -577,7 +586,10 @@ test('the recent list keeps reading order but updates live when filtered in spli
     await back.click()
     await expect(page.locator('.reader')).toHaveCount(0)
   }
-  await page.locator('.utilities button').filter({ hasText: '阅读清单' }).click()
+  await page
+    .getByRole('navigation', { name: '主导航' })
+    .getByRole('link', { name: /阅读清单/ })
+    .click()
   await btn(page, '最近阅读').click()
   await expect(title(page)).toHaveCount(2)
   await title(page).first().click()
@@ -880,7 +892,10 @@ test('private list matches stay findable and cannot change an imported review', 
   await note.blur()
   await expect(page.locator('.notes-area small')).toHaveText('已保存在本机')
   await btn(page.locator('.reader-top'), '返回列表').click()
-  await page.locator('.utilities button').filter({ hasText: '阅读清单' }).click()
+  await page
+    .getByRole('navigation', { name: '主导航' })
+    .getByRole('link', { name: /阅读清单/ })
+    .click()
   const field = page.getByLabel('清单内查找')
   await field.fill('Zhao')
   await expect(cards).toHaveCount(1)
@@ -904,7 +919,7 @@ test('private list matches stay findable and cannot change an imported review', 
   await expect(field).toHaveValue(key)
   expect(decodeURIComponent(page.url())).not.toContain(key)
   expect(await page.evaluate(() => JSON.stringify(history.state))).not.toContain(key)
-  await btn(page, '导出').click()
+  await btn(page, '导出文献').click()
   const file = await downloadText(page, btn(modal(page), '下载这些论文的复核文件'))
   expect(file).not.toContain(key)
   expect(JSON.parse(file).ids).toEqual(['acl-2026-long.1232'])
@@ -1318,10 +1333,13 @@ test('repository and translation setup links work in both languages at phone and
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   }
   await lookup(page)
-  await expect(page.getByRole('banner').getByRole('link', { name: 'GitHub 仓库' })).toBeVisible()
+  await expect(page.locator('.repo-link')).toBeHidden()
   for (const en of [false, true]) {
     const menu = btn(page, en ? 'More' : '更多')
     await menu.click()
+    await expect(
+      modal(page).getByRole('link', { name: en ? 'GitHub repository' : 'GitHub 仓库' }),
+    ).toHaveAttribute('href', root)
     await btn(modal(page), en ? 'Translation and jobs' : '翻译与任务').click()
     const guide = modal(page).getByRole('link', { name: en ? 'Setup guide' : '查看配置教程' })
     await expect(guide).toBeVisible()
@@ -1336,10 +1354,8 @@ test('repository and translation setup links work in both languages at phone and
     if (!en) {
       await menu.click()
       await btn(modal(page), 'English').click()
-      await page.keyboard.press('Escape')
-      await expect(
-        page.getByRole('banner').getByRole('link', { name: 'GitHub repository' }),
-      ).toBeVisible()
+      await expect(modal(page)).toHaveCount(0)
+      await expect(btn(page, 'More')).toBeVisible()
     }
   }
 })
@@ -1552,7 +1568,9 @@ test('a narrow search gives editing the full row and preserves the original ques
   await expect(page).toHaveURL(/explore=1/)
   await page.locator('.topic-info summary').click()
   await expect(page.locator('.topic-query')).toHaveText(question)
-  await expect(page.getByRole('banner').getByRole('link', { name: 'GitHub 仓库' })).toBeVisible()
+  await btn(page, '更多').click()
+  await expect(modal(page).getByRole('link', { name: 'GitHub 仓库' })).toBeVisible()
+  await page.keyboard.press('Escape')
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   await input.focus()
   await btn(page, '清空输入').click()
@@ -1687,4 +1705,113 @@ test('search examples use the selected field and reading survives a change of re
   })
   expect(dims.inset).toBeLessThan(dims.width / 4)
   expect(dims.note).toBeGreaterThan(dims.right)
+})
+
+test('the search destination returns to committed work without publishing a library filter', async ({
+  page,
+}) => {
+  test.skip(!full, 'catalog with several ACL pages')
+  await page.setViewportSize({ width: 1366, height: 768 })
+  await lookup(page)
+  const top = page.getByRole('navigation', { name: '主导航' })
+  await expect(top.getByRole('link', { name: '论文检索' })).toHaveAttribute('aria-current', 'page')
+  await page.locator('.rail .facet-option').filter({ hasText: 'ACL' }).click()
+  await expect(page.locator('.criteria')).toContainText('ACL')
+  await page.getByLabel('结果排序').selectOption('oldest')
+  await expect(page).toHaveURL(/sort=oldest/)
+  await btn(page, '下一页').click()
+  await expect(page).toHaveURL(/page=2/)
+  const row = page.locator('.paper-row').nth(5)
+  const expected = page.url()
+  await row.locator('.bookmark').click()
+  await expect(row.locator('.bookmark')).toHaveAttribute('aria-pressed', 'true')
+  const pane = page.locator('.results-scroll')
+  await pane.evaluate((e) => (e.scrollTop = 685))
+  const topBefore = await pane.evaluate((e) => e.scrollTop)
+  expect(topBefore).toBeGreaterThan(400)
+  await page.locator('#query').fill('not yet submitted')
+  await top.getByRole('link', { name: /阅读清单/ }).click()
+  await page.getByLabel('清单内查找').fill('private notes')
+  await top.getByRole('link', { name: '会议浏览' }).click()
+  await expect(page.locator('.matrix')).toBeVisible()
+  await top.getByRole('link', { name: '论文检索' }).click()
+  await expect(page).toHaveURL(expected)
+  await expect(page.locator('#query')).toHaveValue(q)
+  await expect(page.locator('.criteria')).toContainText('ACL')
+  await expect(page.getByLabel('结果排序')).toHaveValue('oldest')
+  await expect.poll(() => pane.evaluate((e) => e.scrollTop)).toBeCloseTo(topBefore, 0)
+  await title(page).nth(5).click()
+  const selected = page.url()
+  await expect(page.locator('#reader-title')).toBeVisible()
+  await top.getByRole('link', { name: /阅读清单/ }).click()
+  await expect(page.getByLabel('清单内查找')).toHaveValue('private notes')
+  await page.setViewportSize({ width: 390, height: 844 })
+  await btn(page.locator('.below'), '检索').click()
+  await expect(page).toHaveURL(selected)
+  await expect(page.locator('#reader-title')).toBeVisible()
+  await btn(page.locator('.reader-top'), '返回列表').click()
+  await expect(page).toHaveURL(expected)
+  await btn(page.locator('.below'), '检索').click()
+  await expect(page.locator('.intro')).toBeVisible()
+  expect(await page.evaluate(() => JSON.stringify(history.state))).not.toMatch(
+    /private notes|not yet submitted/,
+  )
+})
+
+test('work tools stay at their trigger, dismiss without changing the view and return focus', async ({
+  page,
+}) => {
+  await page.goto('/')
+  const menu = btn(page, '更多')
+  await menu.focus()
+  await page.keyboard.press('Enter')
+  const panel = modal(page)
+  await expect(panel).toBeVisible()
+  await page.keyboard.press('Tab')
+  await expect(btn(panel, '打开复核文件')).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(menu).toBeFocused()
+  await menu.click()
+  await page.locator('#query').click()
+  await expect(panel).toHaveCount(0)
+  await expect(page.locator('#query')).toBeFocused()
+  await expect(btn(page, '翻译与任务')).toBeVisible()
+  await btn(page, '翻译与任务').click()
+  await expect(panel).toHaveAccessibleName('连接翻译服务')
+  await page.keyboard.press('Escape')
+})
+
+test('every work tool opens without a second trip to the server, including the icon inside the button', async ({
+  page,
+  context,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/#/venues')
+  await expect(page.locator('.matrix')).toBeVisible()
+  const menu = btn(page, '更多')
+  const panel = modal(page)
+  await context.setOffline(true)
+  for (const [command, heading] of [
+    ['检索记录', '检索记录'],
+    ['翻译与任务', '连接翻译服务'],
+    ['打开复核文件', '打开复核文件'],
+    ['检索帮助', '检索帮助'],
+    ['目录与来源', '目录与来源'],
+    ['设置与备份', '设置'],
+  ] as const) {
+    await menu.click()
+    await btn(panel, command).locator('svg').click()
+    await expect(panel).toHaveAccessibleName(heading)
+    await page.keyboard.press('Escape')
+    await expect(panel).toHaveCount(0)
+    await expect(menu).toBeFocused()
+  }
+  await menu.click()
+  await btn(panel, '深色外观').locator('svg').click()
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
+  await expect(panel).toHaveCount(0)
+  await menu.click()
+  await btn(panel, 'English').click()
+  await expect(btn(page, 'More')).toBeVisible()
+  await expect(panel).toHaveCount(0)
 })

@@ -7,6 +7,9 @@ import {
   NotebookPen,
   History,
   FileCheck2,
+  DatabaseBackup,
+  FileDown,
+  HardDrive,
   SearchCheck,
 } from '@lucide/vue'
 import { catalog } from '../data/client.ts'
@@ -17,7 +20,7 @@ import { pending } from '../library/notes.ts'
 import type { Hit, Paper } from '../data/types.ts'
 import {
   info,
-  go,
+  showSearch,
   search,
   reviewState,
   readerId,
@@ -30,7 +33,7 @@ import {
   libraryUnread,
   librarySection,
 } from '../workspace.ts'
-import { saved, annotated, recent, items } from '../library/library.ts'
+import { saved, annotated, recent, items, searches } from '../library/library.ts'
 import { t, papers, recordVisits, fmtDate, count, download, notify } from '../ui/preferences.ts'
 import LocalSearch from '../ui/LocalSearch.vue'
 import PaperRow from './PaperRow.vue'
@@ -59,6 +62,7 @@ const groups = computed(
       { key: 'queries', icon: SearchCheck, name: t('已存检索', 'Searches'), entries: [] },
     ] as const,
 )
+const pinned = computed(() => searches.value.filter((s) => s.pinned).length)
 const active = computed(() => groups.value.find((g) => g.key === group.value) ?? groups.value[0]!)
 const queue = computed(() => !reviewing.value && group.value === 'saved')
 const unread = computed(() => queue.value && libraryUnread.value)
@@ -149,7 +153,7 @@ watch(
 function resetList() {
   if (term.value) term.value = ''
   else if (unread.value) libraryUnread.value = false
-  else go('home')
+  else showSearch()
 }
 function change(g: Group) {
   if (g === group.value) return
@@ -178,29 +182,13 @@ const issues = computed(() =>
 </script>
 <template>
   <div class="library-scroll scroll">
-    <section class="library-content">
-      <header class="page-heading">
-        <div>
-          <h1 id="view-title" tabindex="-1">
-            {{ reviewing ? t('论文复核', 'Review papers') : t('阅读清单', 'Reading list') }}
-          </h1>
-          <p v-if="!split && !reviewing">
-            {{ t('收藏和笔记保存在当前浏览器。', 'Your bookmarks and notes live in this browser.') }}
-            <button class="link" @click="sheet = 'settings'">
-              {{ t('备份与恢复', 'Backup and restore') }}
-            </button>
-          </p>
-        </div>
-        <div class="row">
-          <button v-if="!reviewing && !split" class="text" @click="sheet = 'review'">
-            <FileCheck2 />
-            {{ t('打开复核文件', 'Open review') }}
-          </button>
-          <button v-if="heads.length && group !== 'queries'" class="button" @click="sheet = 'export'">
-            <Download />
-            {{ t('导出', 'Export') }}
-          </button>
-        </div>
+    <section class="library-content" :class="{ personal: !reviewing }">
+      <header v-if="reviewing" class="page-heading">
+        <h1 id="view-title" tabindex="-1">{{ t('论文复核', 'Review papers') }}</h1>
+        <button v-if="heads.length" class="button" @click="sheet = 'export'">
+          <Download />
+          {{ t('导出', 'Export') }}
+        </button>
       </header>
       <div v-if="reviewing && report && imported" class="review-notice">
         <div class="source-query row">
@@ -226,22 +214,61 @@ const issues = computed(() =>
           <p v-for="(id, i) in g.ids" :key="i">{{ id }}</p>
         </details>
       </div>
-      <div v-else class="tabs" role="group" :aria-label="t('清单分类', 'Library sections')">
-        <button
-          v-for="g in groups"
-          :key="g.key"
-          :aria-pressed="active.key === g.key"
-          @click="change(g.key)"
-        >
-          <component :is="g.icon" />
-          {{ g.name }}
-          <span v-if="g.key === 'saved' || (g.key === 'notes' && g.entries.length)" aria-hidden="true">
-            {{ count(g.entries.length) }}
-          </span>
-        </button>
-      </div>
+
+      <aside v-else class="library-side">
+        <div class="library-side-inner">
+          <h1 id="view-title" tabindex="-1">{{ t('阅读清单', 'Reading list') }}</h1>
+          <div class="tabs" role="group" :aria-label="t('清单分类', 'Library sections')">
+            <button
+              v-for="g in groups"
+              :key="g.key"
+              :aria-pressed="active.key === g.key"
+              @click="change(g.key)"
+            >
+              <component :is="g.icon" />
+              {{ g.name }}
+              <span
+                v-if="g.entries.length || g.key === 'saved' || (g.key === 'queries' && pinned)"
+                aria-hidden="true"
+              >
+                {{ count(g.key === 'queries' ? pinned : g.entries.length) }}
+              </span>
+            </button>
+          </div>
+
+          <div class="library-admin" v-if="!split">
+            <button class="text import-review" @click="sheet = 'review'">
+              <FileCheck2 />
+              <span>{{ t('打开复核文件', 'Open review') }}</span>
+            </button>
+            <button
+              class="text to-data"
+              @click="sheet = 'settings'"
+              :aria-label="t('备份与恢复', 'Backup and restore')"
+            >
+              <DatabaseBackup />
+              <span>{{ t('备份与恢复', 'Backup and restore') }}</span>
+              <span>{{ t('本机资料', 'Your data') }}</span>
+            </button>
+            <small>
+              <HardDrive />
+              {{ t('仅保存在当前浏览器', 'Stored in this browser') }}
+            </small>
+          </div>
+        </div>
+      </aside>
       <div class="library-entries">
-        <SavedSearches v-if="!reviewing && active.key === 'queries'" pinned />
+        <template v-if="!reviewing && active.key === 'queries'">
+          <div class="library-summary" v-if="!split">
+            <h2>{{ active.name }}</h2>
+            <span>{{ count(pinned) }}</span>
+            <button v-if="recordVisits === 'enabled'" class="text grow" @click="sheet = 'saved'">
+              <History />
+              {{ t('全部记录', 'All searches') }}
+            </button>
+          </div>
+          <SavedSearches pinned />
+        </template>
         <template v-else>
           <div v-if="term || records.length || unread" class="within-list">
             <LocalSearch
@@ -253,35 +280,54 @@ const issues = computed(() =>
                   : t('查找题名、作者或笔记', 'Find a title, author or note')
               "
             />
-            <button
-              v-if="!reviewing && group === 'notes' && records.length"
-              class="text download-notes"
-              :disabled="pending || exporting"
-              :title="
-                t(
-                  '保存当前筛选出的私人笔记与论文出处（Markdown）',
-                  'Save the filtered private notes with sources as Markdown',
-                )
-              "
-              @click="downloadNotes"
-            >
-              <Download />
-              {{
-                exporting
-                  ? t('整理中…', 'Preparing…')
-                  : t('下载笔记', 'Download notes') + ' · ' + count(records.length)
-              }}
-            </button>
-            <button
-              v-else-if="queue && (libraryUnread || saved.some((x) => x.read))"
-              class="text queue-control"
-              :aria-pressed="libraryUnread"
-              :class="{ on: libraryUnread }"
-              @click="libraryUnread = !libraryUnread"
-            >
-              {{ t('只看未读', 'Unread only') }}
-            </button>
-            <small v-else-if="term || reviewing">{{ papers(records.length) }}</small>
+            <div v-if="!reviewing" class="library-actions">
+              <button
+                v-if="group === 'notes' && records.length"
+                class="text download-notes"
+                :aria-label="t('下载笔记', 'Download notes') + ' · ' + count(records.length)"
+                :disabled="pending || exporting"
+                :title="
+                  t(
+                    '保存当前筛选出的私人笔记与论文出处（Markdown）',
+                    'Save the filtered private notes with sources as Markdown',
+                  )
+                "
+                @click="downloadNotes"
+              >
+                <FileDown />
+                <span>
+                  {{
+                    exporting
+                      ? t('整理中…', 'Preparing…')
+                      : t('下载笔记', 'Download notes') + ' · ' + count(records.length)
+                  }}
+                </span>
+              </button>
+              <button
+                v-else-if="queue && (libraryUnread || saved.some((x) => x.read))"
+                class="text queue-control"
+                :aria-pressed="libraryUnread"
+                :class="{ on: libraryUnread }"
+                @click="libraryUnread = !libraryUnread"
+              >
+                {{ t('只看未读', 'Unread only') }}
+              </button>
+              <button
+                v-if="heads.length"
+                class="text export-list"
+                @click="sheet = 'export'"
+                :aria-label="t('导出文献', 'Export papers')"
+                :title="t('导出文献', 'Export papers')"
+              >
+                <Download />
+                <span>{{ t('导出文献', 'Export papers') }}</span>
+              </button>
+            </div>
+            <small v-else>{{ papers(records.length) }}</small>
+          </div>
+          <div class="library-summary" v-if="!reviewing && heads.length && !split">
+            <h2>{{ active.name }}</h2>
+            <span>{{ papers(records.length) }}</span>
           </div>
           <div v-if="!heads.length" class="blank">
             <component :is="reviewing ? FileCheck2 : active.icon" />

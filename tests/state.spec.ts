@@ -209,8 +209,20 @@ test.describe('recovery and local state', () => {
     await expect(page.locator('#view-title')).toContainText('1,699')
     await lookup(page, 'retrieval augmented generation')
     await expect(page.locator('#view-title')).toContainText('100')
-    await rows(page).last().click()
-    const prior = await rows(page).last().getAttribute('data-open')
+    // Scrolling straight to the final title must not move it out from under
+    // the pointer as the visible abstracts replace their placeholders.
+    await page.evaluate(() => document.fonts.ready)
+    const last = rows(page).last()
+    const top = await last.evaluate((link) => {
+      const list = link.closest('.results-scroll')!
+      list.scrollTop = list.scrollHeight
+      return link.getBoundingClientRect().top
+    })
+    await expect(page.locator('.paper-row').last().locator('.snippet')).toBeVisible()
+    const loaded = await last.evaluate((link) => link.getBoundingClientRect().top)
+    expect(Math.abs(loaded - top)).toBeLessThan(2)
+    await last.click()
+    const prior = await last.getAttribute('data-open')
     await expect(page.locator('#reader-title')).toBeVisible()
     await page.locator('.stepper').getByRole('button', { name: '下一篇' }).click()
     await expect(page).toHaveURL(/page=2/)

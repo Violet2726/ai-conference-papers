@@ -11,16 +11,8 @@ import {
   Check,
   Download,
   Languages,
-  FolderOpen,
-  History,
-  CircleHelp,
-  Sun,
-  Moon,
-  Settings2,
   FileText,
   Quote,
-  Library,
-  Info,
 } from '@lucide/vue'
 import {
   sheet,
@@ -39,7 +31,7 @@ import {
   reading,
 } from '../workspace.ts'
 import { rememberQuery, items, markRead } from '../library/library.ts'
-import { count, copy, t, theme, night, language, density } from '../ui/preferences.ts'
+import { count, copy, t, density } from '../ui/preferences.ts'
 import { searchPath } from '../data/exchange.ts'
 import { emptyQuery } from '../data/query.ts'
 import Modal from '../ui/Modal.vue'
@@ -53,13 +45,11 @@ const title = computed(() =>
     ? t('检索结果', 'Search results')
     : sheet.value === 'sources'
       ? t('目录与来源', 'Catalog and sources')
-      : sheet.value === 'tools'
-        ? t('更多', 'More')
-        : sheet.value === 'actions'
-          ? t('论文操作', 'Paper actions')
-          : sheet.value === 'saved'
-            ? t('检索记录', 'Search history')
-            : t('检索帮助', 'Search tips'),
+      : sheet.value === 'actions'
+        ? t('论文操作', 'Paper actions')
+        : sheet.value === 'saved'
+          ? t('检索记录', 'Search history')
+          : t('检索帮助', 'Search tips'),
 )
 const examples = computed(() => [
   ['"retrieval augmented generation"', t('连续短语', 'Exact token phrase')],
@@ -93,10 +83,6 @@ function example(q: string, explore = false) {
   sheet.value = ''
   void search({ q, explore }, { remember: true })
 }
-function translate() {
-  selected.value = undefined
-  sheet.value = 'translate'
-}
 const catalog = info.value!
 function toggleDensity() {
   density.value = density.value === 'regular' ? 'compact' : 'regular'
@@ -122,46 +108,7 @@ function toggleExpansion() {
 </script>
 <template>
   <Modal :title="title" @close="sheet = ''">
-    <div v-if="sheet === 'tools'" class="menu-list">
-      <button @click="go('venues')">
-        <Library />
-        {{ t('会议浏览', 'Conferences') }}
-      </button>
-      <button @click="sheet = 'saved'">
-        <History />
-        {{ t('检索记录', 'Search history') }}
-      </button>
-      <button @click="sheet = 'review'">
-        <FolderOpen />
-        {{ t('打开复核文件', 'Open a review') }}
-      </button>
-      <button @click="translate">
-        <Languages />
-        {{ t('翻译与任务', 'Translation and jobs') }}
-      </button>
-      <button @click="sheet = 'help'">
-        <CircleHelp />
-        {{ t('检索帮助', 'Search tips') }}
-      </button>
-      <button @click="sheet = 'sources'">
-        <Info />
-        {{ t('目录与来源', 'Catalog and sources') }}
-      </button>
-      <button @click="theme = night ? 'light' : 'dark'">
-        <Sun v-if="night" />
-        <Moon v-else />
-        {{ night ? t('浅色外观', 'Light mode') : t('深色外观', 'Dark mode') }}
-      </button>
-      <button @click="language = language === 'zh-CN' ? 'en' : 'zh-CN'">
-        <Languages />
-        {{ t('English', '简体中文') }}
-      </button>
-      <button @click="sheet = 'settings'">
-        <Settings2 />
-        {{ t('设置与备份', 'Settings and backup') }}
-      </button>
-    </div>
-    <div v-else-if="sheet === 'result'" class="menu-list">
+    <div v-if="sheet === 'result'" class="menu-list">
       <button @click="save">
         <BookmarkPlus />
         {{ saved ? t('取消保存检索', 'Unpin search') : t('保存检索', 'Save search') }}

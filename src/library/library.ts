@@ -155,13 +155,7 @@ function edit(card: Card, snapshot: string, mutate: (row: Entry) => Entry) {
 export async function toggleSave(card: Card, snapshot: string) {
   try {
     const result = await edit(card, snapshot, (row) => ({ ...row, saved: row.saved ? 0 : Date.now() }))
-    notify(
-      result?.saved
-        ? durable.value
-          ? t('已加入阅读清单', 'Added to reading list')
-          : t('仅保存在当前标签页', 'Saved in this tab only')
-        : t('已移出阅读清单', 'Removed from reading list'),
-    )
+    if (result?.saved && !durable.value) notify(t('仅保存在当前标签页', 'Saved in this tab only'))
   } catch {
     error()
   }
@@ -214,8 +208,7 @@ export async function rememberQuery(q: Query, snapshot: string, pin?: boolean) {
       at: Date.now(),
       pinned: pin ?? x?.pinned ?? false,
     }))
-    if (pin !== undefined)
-      notify(pin ? t('已保存检索条件', 'Search saved') : t('已取消保存', 'Search unpinned'))
+    if (pin && !durable.value) notify(t('仅保存在当前标签页', 'Saved in this tab only'))
     const old = searches.value.filter((x) => !x.pinned).slice(20)
     await Promise.all(
       old.map((s) => change<SavedQuery>('queries', s.id, (x) => (x?.pinned ? x : undefined))),

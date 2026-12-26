@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue'
 import {
   SlidersHorizontal,
+  Undo2,
   Ellipsis,
   Rows3,
   List,
@@ -35,12 +36,16 @@ import {
   turn,
   pageSizes,
   queryDraft,
+  submit,
+  resetInput,
   stopSearch,
 } from '../workspace.ts'
 import { density, issue, t, papers, count, wide, small } from '../ui/preferences.ts'
 import { rememberQuery } from '../library/library.ts'
 import { filterLabel, sortLabels } from '../ui/criteria.ts'
 import { searchInput } from '../ui/search.ts'
+import SearchField from '../ui/SearchField.vue'
+import HeaderActions from '../ui/HeaderActions.vue'
 import PaperRow from './PaperRow.vue'
 import Filters from './Filters.vue'
 const folded = ref(false)
@@ -168,6 +173,10 @@ function editQuery() {
   input?.focus()
   input?.select()
 }
+function restoreQuery() {
+  resetInput(q.value.q, q.value.explore)
+  document.querySelector<HTMLInputElement>('#query')?.focus()
+}
 function changeSort(e: Event) {
   apply({ sort: (e.target as HTMLSelectElement).value as Sort })
 }
@@ -194,46 +203,136 @@ function save() {
     <aside class="rail scroll" v-if="showRail" :aria-label="t('筛选结果', 'Refine results')">
       <Filters @collapse="folded = true" />
     </aside>
-    <div class="results-scroll scroll" :aria-busy="busy">
-      <span class="sr" role="status">
-        {{ busy ? t('正在检索', 'Searching') : result ? papers(result.total) : '' }}
-      </span>
-      <section class="result-area">
-        <header class="results-head">
-          <div class="leader">
-            <h1 tabindex="-1" id="view-title">
-              <template v-if="result && !inputError">
-                {{ papers(result.total) + (split ? '' : t('论文', '')) }}
-              </template>
-              <template v-else>{{ t('论文检索', 'Search papers') }}</template>
-            </h1>
-            <div v-if="result && !inputError && result.total" class="result-tools" :inert="busy">
-              <button
-                v-if="!showRail"
-                data-action="filters"
-                class="text"
-                :aria-expanded="!!showRail || sheet === 'filters'"
-                @click="filter"
-              >
-                <SlidersHorizontal />
-                {{ t('筛选', 'Filter') }}
-              </button>
-              <label v-if="result.total > 1" class="select-wrap">
-                <select :value="q.sort" @change="changeSort" :aria-label="t('结果排序', 'Sort results')">
-                  <option v-for="s in sorts" :key="s" :value="s">{{ sortLabels[s] }}</option>
-                </select>
-                <ChevronDown />
-              </label>
-              <button
-                v-if="small || split"
-                class="icon"
-                :aria-label="t('结果操作', 'Result actions')"
-                @click="sheet = 'result'"
-              >
-                <Ellipsis />
-              </button>
-              <template v-else>
+    <div class="results-pane">
+      <div class="query-bar" :class="{ 'app-top': small }">
+        <SearchField
+          :class="{ submitted: result && !editing && !!q.q && !problem }"
+          :busy="busy"
+          @submit="submit"
+          @cancel="stopSearch"
+        />
+        <div
+          v-if="result && !inputError && ((!small && !split && result.total) || editing)"
+          class="query-actions"
+          :inert="busy"
+        >
+          <button v-if="editing" class="showing-query text" :title="q.q" @click="restoreQuery">
+            <Undo2 />
+            {{ t('还原检索', 'Restore search') }}
+            <bdi>{{ q.q }}</bdi>
+          </button>
+          <template v-if="!small && !split && result.total">
+            <button
+              class="text"
+              :class="{ on: saved }"
+              :title="saved ? t('取消保存检索', 'Unpin search') : t('保存检索', 'Save search')"
+              :aria-label="t('保存检索', 'Save search')"
+              :aria-pressed="!!saved"
+              @click="save"
+            >
+              <SearchCheck v-if="saved" />
+              <BookmarkPlus v-else />
+              <span>{{ saved ? t('已保存', 'Saved') : t('保存检索', 'Save search') }}</span>
+            </button>
+            <button
+              class="text"
+              :disabled="busy || !!problem"
+              :title="t('分享检索', 'Share search')"
+              :aria-label="t('分享检索', 'Share search')"
+              @click="sheet = 'share'"
+            >
+              <Link2 />
+              <span>{{ t('分享', 'Share') }}</span>
+            </button>
+            <button
+              class="text"
+              :disabled="busy || !!problem"
+              :aria-label="t('导出结果', 'Export results')"
+              :title="t('导出结果', 'Export results')"
+              @click="sheet = 'export'"
+            >
+              <Download />
+              <span>{{ t('导出', 'Export') }}</span>
+            </button>
+          </template>
+        </div>
+        <HeaderActions v-if="small" />
+      </div>
+      <div class="results-scroll scroll" :aria-busy="busy">
+        <span class="sr" role="status">
+          {{ busy ? t('正在检索', 'Searching') : result ? papers(result.total) : '' }}
+        </span>
+        <section class="result-area">
+          <header class="results-head">
+            <div class="leader">
+              <h1 tabindex="-1" id="view-title">
+                <template v-if="result && !inputError">
+                  {{ papers(result.total) + (split ? '' : t('论文', '')) }}
+                </template>
+                <template v-else>{{ t('论文检索', 'Search papers') }}</template>
+              </h1>
+              <div class="result-summary">
+                <div v-if="active.length && !inputError" class="criteria">
+                  <button
+                    v-for="(tag, k) in active"
+                    :key="tag.label + k"
+                    :aria-label="t('移除 ', 'Remove ') + tag.label"
+                    @click="tag.clear"
+                  >
+                    {{ tag.label }}
+                    <X />
+                  </button>
+                  <button v-if="active.length > 1" class="clear" @click="clear">
+                    {{ t('清除筛选', 'Clear filters') }}
+                  </button>
+                </div>
+
+                <button class="scope-info" v-if="result && !inputError" @click="sheet = 'sources'">
+                  <span>
+                    {{
+                      q.editions.length || q.venues.length || q.years.length
+                        ? t('范围内', 'In scope')
+                        : t('全库', 'Catalog') + ' ' + catalogPeriod + ' ·'
+                    }}
+                    {{ papers(result.scope.records) }}
+                    <template v-if="result.scope.abstracts !== result.scope.records">
+                      · {{ count(result.scope.abstracts) }} {{ t('篇含摘要', 'with abstracts') }}
+                    </template>
+                  </span>
+                  <Info />
+                </button>
+              </div>
+              <div v-if="result && !inputError && result.total" class="result-tools" :inert="busy">
                 <button
+                  v-if="!showRail"
+                  data-action="filters"
+                  class="text"
+                  :aria-expanded="!!showRail || sheet === 'filters'"
+                  @click="filter"
+                >
+                  <SlidersHorizontal />
+                  {{ t('筛选', 'Filter') }}
+                </button>
+                <label v-if="result.total > 1" class="select-wrap">
+                  <select
+                    :value="q.sort"
+                    @change="changeSort"
+                    :aria-label="t('结果排序', 'Sort results')"
+                  >
+                    <option v-for="s in sorts" :key="s" :value="s">{{ sortLabels[s] }}</option>
+                  </select>
+                  <ChevronDown />
+                </label>
+                <button
+                  v-if="small || split"
+                  class="icon"
+                  :aria-label="t('结果操作', 'Result actions')"
+                  @click="sheet = 'result'"
+                >
+                  <Ellipsis />
+                </button>
+                <button
+                  v-else
                   class="icon"
                   data-action="density"
                   :title="
@@ -248,248 +347,187 @@ function save() {
                   <List v-if="density === 'regular'" />
                   <Rows3 v-else />
                 </button>
-                <span class="vline"></span>
-                <button
-                  class="icon"
-                  :class="{ on: saved }"
-                  :title="saved ? t('取消保存检索', 'Unpin search') : t('保存检索', 'Save search')"
-                  :aria-label="t('保存检索', 'Save search')"
-                  :aria-pressed="!!saved"
-                  @click="save"
-                >
-                  <SearchCheck v-if="saved" />
-                  <BookmarkPlus v-else />
-                </button>
-                <button
-                  class="icon"
-                  :disabled="busy || !!problem"
-                  :title="t('分享检索', 'Share search')"
-                  :aria-label="t('分享检索', 'Share search')"
-                  @click="sheet = 'share'"
-                >
-                  <Link2 />
-                </button>
-                <button
-                  class="icon"
-                  :disabled="busy || !!problem"
-                  :aria-label="t('导出结果', 'Export results')"
-                  :title="t('导出结果', 'Export results')"
-                  @click="sheet = 'export'"
-                >
-                  <Download />
-                </button>
-              </template>
+              </div>
             </div>
-          </div>
-          <p v-if="editing && result && !busy && !inputError" class="showing-query" :title="q.q">
-            {{ t('当前结果对应', 'Showing results for') }}
-            <bdi>{{ q.q }}</bdi>
-          </p>
-          <div v-if="active.length && !inputError" class="criteria">
-            <button
-              v-for="(tag, k) in active"
-              :key="tag.label + k"
-              :aria-label="t('移除 ', 'Remove ') + tag.label"
-              @click="tag.clear"
-            >
-              {{ tag.label }}
-              <X />
-            </button>
-            <button v-if="active.length > 1" class="clear" @click="clear">
-              {{ t('清除筛选', 'Clear filters') }}
-            </button>
-          </div>
-          <button class="scope-info" v-if="result && !inputError" @click="sheet = 'sources'">
-            <span>
+
+            <div v-if="result?.expansions && !inputError" class="expanded-terms">
+              <span v-for="(phrase, short) in result.expansions" :key="short" dir="ltr">
+                <bdi>{{ short.toUpperCase() }}</bdi>
+                → {{ phrase }}
+              </span>
+            </div>
+            <details v-if="result?.terms?.length && !inputError" class="topic-info">
+              <summary>
+                {{ t('主题探索 · 允许部分匹配', 'Explore · partial matches') }} ·
+                {{
+                  t(
+                    result.terms.length + ' 个检索词',
+                    result.terms.length === 1 ? '1 search term' : result.terms.length + ' search terms',
+                  )
+                }}
+                <template v-if="result.unmatched?.length">
+                  · {{ t(result.unmatched.length + ' 个未收录', result.unmatched.length + ' absent') }}
+                </template>
+              </summary>
+              <p v-if="small" class="topic-query" dir="auto">{{ result.query.q }}</p>
+              <p dir="auto">{{ result.terms.join(' · ') }}</p>
+              <p v-if="result.unmatched?.length">
+                {{ t('目录中未找到', 'Absent from the catalog') }} ·
+                <bdi>{{ result.unmatched.join(' · ') }}</bdi>
+              </p>
+            </details>
+            <p v-if="onlyUnread && result && !inputError" class="hint">
               {{
-                q.editions.length || q.venues.length || q.years.length
-                  ? t('范围内', 'In scope')
-                  : t('全库', 'Catalog') + ' ' + catalogPeriod + ' ·'
+                t('本机未读筛选 · 公开检索 ', 'Unread on this device · Public result ') +
+                papers(result.publicTotal)
               }}
-              {{ papers(result.scope.records) }}
-              <template v-if="result.scope.abstracts !== result.scope.records">
-                · {{ count(result.scope.abstracts) }} {{ t('篇含摘要', 'with abstracts') }}
-              </template>
-            </span>
-            <Info />
-          </button>
-          <div v-if="result?.expansions && !inputError" class="expanded-terms">
-            <span v-for="(phrase, short) in result.expansions" :key="short" dir="ltr">
-              <bdi>{{ short.toUpperCase() }}</bdi>
-              → {{ phrase }}
-            </span>
-          </div>
-          <details v-if="result?.terms?.length && !inputError" class="topic-info">
-            <summary>
-              {{ t('主题探索 · 允许部分匹配', 'Explore · partial matches') }} ·
-              {{
-                t(
-                  result.terms.length + ' 个检索词',
-                  result.terms.length === 1 ? '1 search term' : result.terms.length + ' search terms',
-                )
-              }}
-              <template v-if="result.unmatched?.length">
-                · {{ t(result.unmatched.length + ' 个未收录', result.unmatched.length + ' absent') }}
-              </template>
-            </summary>
-            <p v-if="small" class="topic-query" dir="auto">{{ result.query.q }}</p>
-            <p dir="auto">{{ result.terms.join(' · ') }}</p>
-            <p v-if="result.unmatched?.length">
-              {{ t('目录中未找到', 'Absent from the catalog') }} ·
-              <bdi>{{ result.unmatched.join(' · ') }}</bdi>
             </p>
-          </details>
-          <p v-if="onlyUnread && result && !inputError" class="hint">
-            {{
-              t('本机未读筛选 · 公开检索 ', 'Unread on this device · Public result ') +
-              papers(result.publicTotal)
-            }}
-          </p>
-        </header>
-        <div v-if="busy && !result" class="blank" aria-hidden="true">
-          <p>{{ t('正在检索…', 'Searching…') }}</p>
-        </div>
-        <div v-if="busy && result" class="loading-line" role="status">
-          {{ t('正在检索，仍显示上次结果', 'Searching. Previous results shown.') }}
-          <button @click="stopSearch">{{ t('取消', 'Cancel') }}</button>
-        </div>
-        <div v-if="inputError" class="blank" role="alert">
-          <SearchX />
-          <h2>
-            {{
-              inputError.code === 'NOT_FOUND'
-                ? t('未找到对应论文', 'Paper not found')
-                : inputError.code === 'AMBIGUOUS_ID'
-                  ? t('请指定具体论文', 'Choose a specific paper')
-                  : t('请修改检索条件', 'Check your query')
-            }}
-          </h2>
-          <p>{{ issue(inputError) }}</p>
-          <div class="row">
-            <button
-              v-if="canExplore && inputError.code === 'INVALID_QUERY'"
-              class="button primary"
-              @click="explore"
-            >
-              {{ t('按主题探索', 'Explore this topic') }}
-            </button>
-            <button class="button" @click="editQuery">{{ t('修改检索词', 'Edit query') }}</button>
-            <button class="text" @click="sheet = 'help'">{{ t('检索帮助', 'Search help') }}</button>
+          </header>
+          <div v-if="busy && !result" class="blank" aria-hidden="true">
+            <p>{{ t('正在检索…', 'Searching…') }}</p>
           </div>
-        </div>
-        <div v-else-if="problem" class="blank" role="alert">
-          <h2>
-            {{
-              result
-                ? t('检索未完成，仍显示上次结果', 'Previous results shown')
-                : t('暂时无法显示结果', 'Results unavailable')
-            }}
-          </h2>
-          <p>{{ issue(problem) }}</p>
-          <div class="row">
-            <button v-if="mismatch" class="button primary" @click="search(q)">
-              {{ t('在当前目录重新检索', 'Run in this catalog') }}
-            </button>
-            <button v-else class="button" @click="retry">{{ t('重试', 'Retry') }}</button>
-            <button v-if="!mismatch" class="text" @click="sheet = 'help'">
-              {{ t('检索帮助', 'Search help') }}
-            </button>
+          <div v-if="busy && result" class="loading-line" role="status">
+            {{ t('正在检索，仍显示上次结果', 'Searching. Previous results shown.') }}
+            <button @click="stopSearch">{{ t('取消', 'Cancel') }}</button>
           </div>
-        </div>
-        <template v-if="result && !inputError">
-          <div v-if="!result.total && !busy && !problem" class="blank">
+          <div v-if="inputError" class="blank" role="alert">
             <SearchX />
             <h2>
               {{
-                result.warnings.includes('OUTSIDE_SCOPE')
-                  ? t('这篇论文在当前范围之外', 'Paper outside this scope')
-                  : titleAlternative
-                    ? t('当前范围没有可检索的摘要', 'No searchable abstracts in this scope')
-                    : t('没有匹配的论文', 'No matching papers')
+                inputError.code === 'NOT_FOUND'
+                  ? t('未找到对应论文', 'Paper not found')
+                  : inputError.code === 'AMBIGUOUS_ID'
+                    ? t('请指定具体论文', 'Choose a specific paper')
+                    : t('请修改检索条件', 'Check your query')
               }}
             </h2>
-            <p v-if="phrase.text" class="empty-term" dir="auto">{{ phrase.text }}</p>
-            <p>{{ noMatch }}</p>
+            <p>{{ issue(inputError) }}</p>
             <div class="row">
               <button
-                v-if="titleAlternative"
+                v-if="canExplore && inputError.code === 'INVALID_QUERY'"
                 class="button primary"
-                @click="apply({ q: titleAlternative })"
+                @click="explore"
               >
-                {{ t('改查题名', 'Search titles') }}
-              </button>
-              <button
-                v-if="active.length"
-                class="button"
-                :class="{ primary: !titleAlternative }"
-                @click="clear"
-              >
-                {{
-                  titleAlternative
-                    ? t('全库查摘要', 'Search all abstracts')
-                    : t('移除筛选后重搜', 'Search without filters')
-                }}
-              </button>
-              <button v-else-if="phrase.field && !q.explore" class="button" @click="searchAllFields">
-                {{ t('改用综合检索', 'Search all fields') }}
-              </button>
-              <button v-else-if="!canExplore" class="button" @click="editQuery">
-                {{ t('修改检索词', 'Edit query') }}
-              </button>
-              <button v-if="canExplore" class="button primary" @click="explore">
                 {{ t('按主题探索', 'Explore this topic') }}
               </button>
-              <button
-                v-if="active.length || (phrase.field && !q.explore) || canExplore"
-                class="text"
-                @click="editQuery"
-              >
-                {{ t('修改检索词', 'Edit query') }}
+              <button class="button" @click="editQuery">{{ t('修改检索词', 'Edit query') }}</button>
+              <button class="text" @click="sheet = 'help'">{{ t('检索帮助', 'Search help') }}</button>
+            </div>
+          </div>
+          <div v-else-if="problem" class="blank" role="alert">
+            <h2>
+              {{
+                result
+                  ? t('检索未完成，仍显示上次结果', 'Previous results shown')
+                  : t('暂时无法显示结果', 'Results unavailable')
+              }}
+            </h2>
+            <p>{{ issue(problem) }}</p>
+            <div class="row">
+              <button v-if="mismatch" class="button primary" @click="search(q)">
+                {{ t('在当前目录重新检索', 'Run in this catalog') }}
               </button>
-              <button v-else class="text" @click="sheet = 'help'">
-                {{ t('查看检索语法', 'Search syntax') }}
+              <button v-else class="button" @click="retry">{{ t('重试', 'Retry') }}</button>
+              <button v-if="!mismatch" class="text" @click="sheet = 'help'">
+                {{ t('检索帮助', 'Search help') }}
               </button>
             </div>
           </div>
-          <div class="papers" :inert="busy">
-            <PaperRow v-for="hit in result.hits" :key="hit.card.id" :q="result.query" :hit="hit" />
-          </div>
-          <nav
-            v-if="result.total > 10"
-            class="pager"
-            :inert="busy"
-            :aria-label="t('结果翻页', 'Pagination')"
-          >
-            <label class="select-wrap">
-              <select :value="result.limit" :aria-label="t('每页数量', 'Page size')" @change="perPage">
-                <option v-for="n in pageSizes" :key="n" :value="n">
-                  {{ n }}{{ t(' 篇 / 页', ' per page') }}
-                </option>
-              </select>
-              <ChevronDown />
-            </label>
-            <div v-if="pages > 1" class="row">
-              <button
-                class="icon"
-                :disabled="pageNumber <= 1 || busy"
-                :aria-label="t('上一页', 'Previous page')"
-                @click="turn(pageNumber - 1)"
-              >
-                <ChevronLeft />
-              </button>
-              <span aria-current="page">{{ pageNumber }} / {{ pages }}</span>
-              <button
-                class="icon"
-                :disabled="pageNumber >= pages || busy"
-                :aria-label="t('下一页', 'Next page')"
-                @click="turn(pageNumber + 1)"
-              >
-                <ChevronRight />
-              </button>
+          <template v-if="result && !inputError">
+            <div v-if="!result.total && !busy && !problem" class="blank">
+              <SearchX />
+              <h2>
+                {{
+                  result.warnings.includes('OUTSIDE_SCOPE')
+                    ? t('这篇论文在当前范围之外', 'Paper outside this scope')
+                    : titleAlternative
+                      ? t('当前范围没有可检索的摘要', 'No searchable abstracts in this scope')
+                      : t('没有匹配的论文', 'No matching papers')
+                }}
+              </h2>
+              <p v-if="phrase.text" class="empty-term" dir="auto">{{ phrase.text }}</p>
+              <p>{{ noMatch }}</p>
+              <div class="row">
+                <button
+                  v-if="titleAlternative"
+                  class="button primary"
+                  @click="apply({ q: titleAlternative })"
+                >
+                  {{ t('改查题名', 'Search titles') }}
+                </button>
+                <button
+                  v-if="active.length"
+                  class="button"
+                  :class="{ primary: !titleAlternative }"
+                  @click="clear"
+                >
+                  {{
+                    titleAlternative
+                      ? t('全库查摘要', 'Search all abstracts')
+                      : t('移除筛选后重搜', 'Search without filters')
+                  }}
+                </button>
+                <button v-else-if="phrase.field && !q.explore" class="button" @click="searchAllFields">
+                  {{ t('改用综合检索', 'Search all fields') }}
+                </button>
+                <button v-else-if="!canExplore" class="button" @click="editQuery">
+                  {{ t('修改检索词', 'Edit query') }}
+                </button>
+                <button v-if="canExplore" class="button primary" @click="explore">
+                  {{ t('按主题探索', 'Explore this topic') }}
+                </button>
+                <button
+                  v-if="active.length || (phrase.field && !q.explore) || canExplore"
+                  class="text"
+                  @click="editQuery"
+                >
+                  {{ t('修改检索词', 'Edit query') }}
+                </button>
+                <button v-else class="text" @click="sheet = 'help'">
+                  {{ t('查看检索语法', 'Search syntax') }}
+                </button>
+              </div>
             </div>
-          </nav>
-        </template>
-      </section>
+            <div class="papers" :inert="busy">
+              <PaperRow v-for="hit in result.hits" :key="hit.card.id" :q="result.query" :hit="hit" />
+            </div>
+            <nav
+              v-if="result.total > 10"
+              class="pager"
+              :inert="busy"
+              :aria-label="t('结果翻页', 'Pagination')"
+            >
+              <label class="select-wrap">
+                <select :value="result.limit" :aria-label="t('每页数量', 'Page size')" @change="perPage">
+                  <option v-for="n in pageSizes" :key="n" :value="n">
+                    {{ n }}{{ t(' 篇 / 页', ' per page') }}
+                  </option>
+                </select>
+                <ChevronDown />
+              </label>
+              <div v-if="pages > 1" class="row">
+                <button
+                  class="icon"
+                  :disabled="pageNumber <= 1 || busy"
+                  :aria-label="t('上一页', 'Previous page')"
+                  @click="turn(pageNumber - 1)"
+                >
+                  <ChevronLeft />
+                </button>
+                <span aria-current="page">{{ pageNumber }} / {{ pages }}</span>
+                <button
+                  class="icon"
+                  :disabled="pageNumber >= pages || busy"
+                  :aria-label="t('下一页', 'Next page')"
+                  @click="turn(pageNumber + 1)"
+                >
+                  <ChevronRight />
+                </button>
+              </div>
+            </nav>
+          </template>
+        </section>
+      </div>
     </div>
   </div>
 </template>

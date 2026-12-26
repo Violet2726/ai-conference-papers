@@ -9,18 +9,75 @@
   margin-inline: auto;
   max-width: 130rem;
 }
-.search-page .bar-width {
-  --bar-gap: clamp(22px, 2.25vw, 50px);
-  gap: var(--bar-gap);
+.results-pane {
+  container: results / inline-size;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  background: var(--paper);
+  --pane-start: var(--gutter);
+  --pane-end: var(--gutter);
 }
-@container topbar (width > 69rem) {
-  .search-page .brand {
-    min-width: calc(var(--filter-lane) - var(--bar-gap));
-  }
+.query-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  padding: 1.32rem var(--pane-end) 0.65rem var(--pane-start);
+  gap: 1.15rem;
 }
-.search-page .searchbox {
-  max-width: 68rem;
-  margin-right: auto;
+.query-actions {
+  position: relative;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+.query-actions .text {
+  white-space: nowrap;
+  font-size: var(--label);
+}
+.query-actions .text[aria-pressed='true'] {
+  color: var(--key);
+  background: var(--tint);
+}
+.query-bar .searchbox {
+  height: 2.9rem;
+  background: var(--paper);
+  border-color: var(--stroke);
+}
+.withrail .results-pane {
+  --pane-start: clamp(1.5rem, 2.6vw, 3.6rem);
+}
+.split .results-pane {
+  --pane-start: clamp(14px, 1.5vw, 28px);
+  --pane-end: var(--pane-start);
+}
+.split .query-bar {
+  padding-block: 0.55rem 0.35rem;
+}
+.split .results-pane,
+.split .results-scroll {
+  background: var(--bg);
+}
+.split .papers .paper-row:not(.active):hover {
+  background: var(--paper);
+}
+.split .paper-row.active {
+  box-shadow: inset 3px 0 0 var(--key);
+}
+.split .query-bar .searchbox {
+  --button: 1.92rem;
+  gap: 4px;
+  height: 2.55rem;
+  padding-left: 0.65rem;
+  font-size: var(--label);
+}
+.split .query-bar kbd {
+  display: none;
+}
+.split .query-bar .searchbox .button {
+  padding-inline: 0.6rem;
 }
 .search-work {
   display: flex;
@@ -33,8 +90,9 @@
   scroll-padding-block: 16px;
   width: calc(var(--gutter) + var(--filter-lane) - 1rem);
   flex: none;
-  padding: 33px clamp(1.55rem, 2.65vw, 3.1rem) 54px var(--gutter);
-  background: var(--paper);
+  padding: 1.55rem 1.4rem 54px var(--gutter);
+  background: var(--bg);
+  border-right: 1px solid var(--line);
 }
 .filters .filter-heading,
 .facet summary,
@@ -201,23 +259,91 @@
 }
 .result-area {
   width: 100%;
-  padding: 28px var(--gutter) 60px;
+  padding: 0 var(--pane-end) 60px var(--pane-start);
   margin: auto;
-}
-.withrail .result-area {
-  padding-inline-start: 1rem;
 }
 .results-head {
   margin: 0;
-  padding-bottom: 17px;
+  padding-bottom: 0.65rem;
   border-bottom: 1px solid var(--line);
   --button: 2.15rem;
 }
-.leader {
+.leader > h1 {
+  flex: none;
+}
+.result-summary {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem 0.9rem;
   flex-wrap: wrap;
 }
+.leader .result-tools {
+  flex: none;
+}
+.leader .scope-info {
+  margin-top: 0;
+  min-width: 0;
+  text-align: left;
+}
+.leader .criteria {
+  margin: 0;
+}
+
+@container results (max-width:50rem) {
+  .leader {
+    flex-wrap: wrap;
+    gap: 0.4rem;
+  }
+  .leader .result-summary {
+    order: 3;
+    flex-basis: 100%;
+    gap: 0.35rem 0.68rem;
+  }
+  .leader .result-tools {
+    margin-left: auto;
+  }
+  .leader .result-summary:empty {
+    display: none;
+  }
+}
+.split .query-bar {
+  flex-wrap: wrap;
+  gap: 0.25rem;
+}
+.split .query-bar .searchbox {
+  flex-basis: 100%;
+}
+@media (max-width: 49rem) {
+  .query-actions .showing-query {
+    padding-left: 0;
+  }
+  .search-page .searchbox.submitted .button[type='submit'] {
+    display: none;
+  }
+}
+@container results (max-width: 56rem) {
+  .query-actions .text span {
+    display: none;
+  }
+  .query-actions .showing-query:not(:only-child) {
+    padding: 0;
+    justify-content: center;
+    font-size: var(--small);
+  }
+  .query-actions .showing-query:not(:only-child) .lucide {
+    display: none;
+  }
+  .query-actions .showing-query:not(:only-child) bdi {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+  }
+}
 .leader h1 {
-  font-size: 1.34rem;
+  font-size: 1.16rem;
   font-weight: 660;
   letter-spacing: -0.03em;
   line-height: 1.35;
@@ -234,10 +360,6 @@
 .result-tools .icon svg {
   height: 1.08rem;
   width: 1.08rem;
-}
-.result-tools .vline {
-  margin-inline: 3px;
-  background: var(--line);
 }
 .result-tools .text,
 .result-tools select {
@@ -305,7 +427,7 @@
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
-  margin: 12px 0 6px;
+  margin: 0;
 }
 .criteria button {
   font-size: var(--small);
@@ -346,7 +468,7 @@
 }
 .paper-row {
   position: relative;
-  padding: 21px 0 14px;
+  padding: 19px 0 12px;
   border-bottom: 1px solid var(--line);
   scroll-margin-block: 12px;
 }
@@ -644,16 +766,24 @@ button.row-note:hover {
   color: var(--attention);
 }
 .showing-query {
-  margin-top: 6px;
-  color: var(--dim);
   font-size: var(--small);
-  overflow: hidden;
+  min-width: 0;
   white-space: nowrap;
-  text-overflow: ellipsis;
+  color: var(--key);
 }
 .showing-query bdi {
+  overflow: hidden;
+  text-overflow: ellipsis;
   color: var(--body);
-  font-weight: 560;
+  font-weight: 510;
+}
+.query-actions .showing-query ~ button {
+  visibility: hidden;
+}
+.query-actions .showing-query:not(:only-child) {
+  position: absolute;
+  inset: 0;
+  justify-content: flex-start;
 }
 .pager {
   padding-top: 20px;
@@ -684,7 +814,7 @@ button.row-note:hover {
 }
 .split .result-area {
   width: 100%;
-  padding: 16px clamp(14px, 1.5vw, 28px) 40px;
+  padding: 0 var(--pane-end) 40px var(--pane-start);
 }
 .split .leader h1 {
   font-size: 1.08rem;
@@ -750,9 +880,6 @@ button.row-note:hover {
   color: var(--body);
 }
 @media (max-width: 49rem) {
-  .search-page .bar-width {
-    gap: 4px;
-  }
   .search-page .searchbox {
     gap: 5px;
   }
@@ -770,8 +897,8 @@ button.row-note:hover {
     padding-bottom: 13px;
   }
   .leader {
-    gap: 1px;
-    justify-content: space-between;
+    gap: 6px 8px;
+    justify-content: flex-start;
   }
   .leader h1 {
     font-size: 1.08rem;
@@ -784,9 +911,6 @@ button.row-note:hover {
   }
   .result-tools .icon {
     --button: 2.35rem;
-  }
-  .result-tools .vline {
-    margin: 0 2px;
   }
   .result-tools select {
     background: transparent;
@@ -864,9 +988,6 @@ button.row-note:hover {
   .row-actions a,
   .row-actions button {
     font-size: 0.8rem;
-  }
-  .result-tools .vline {
-    display: none;
   }
 }
 

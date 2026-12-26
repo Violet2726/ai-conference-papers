@@ -87,8 +87,9 @@ async function openSummary(page: Page) {
   await page.locator('.paper-actions').getByRole('button', { name: '翻译', exact: true }).click()
 }
 async function tools(page: Page) {
-  await page.getByRole('button', { name: '更多', exact: true }).click()
-  await button(page, '翻译与任务').click()
+  const trigger = page.getByRole('button', { name: '翻译与任务', exact: true })
+  if (!(await trigger.isVisible())) await page.getByRole('button', { name: '更多', exact: true }).click()
+  await trigger.click()
 }
 test('real local session, explicit consent, disconnected acknowledgement and private translation', async ({
   page,

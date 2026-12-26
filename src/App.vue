@@ -1,20 +1,10 @@
 <script setup lang="ts">
-import { onMounted, onBeforeUnmount, defineAsyncComponent, nextTick } from 'vue'
-import {
-  Search,
-  Library as VenueIcon,
-  Bookmark,
-  Settings2,
-  History,
-  Scale,
-  Ellipsis,
-  Sun,
-  Moon,
-  Menu,
-} from '@lucide/vue'
+import { onMounted, onBeforeUnmount, nextTick } from 'vue'
+import { Search, Library as VenueIcon, Bookmark, Scale } from '@lucide/vue'
 import {
   info,
-  repositoryUrl,
+  searchTab,
+  showSearch,
   inSearch,
   reading,
   route,
@@ -24,27 +14,31 @@ import {
   retry,
   busy,
   stopSearch,
-  submit,
   problem,
   split,
   closeReader,
 } from './workspace.ts'
-import { announcement, issue, night, theme, t } from './ui/preferences.ts'
+import { announcement, issue, small, t } from './ui/preferences.ts'
 import { comparing, durable, saved } from './library/library.ts'
+import HeaderActions from './ui/HeaderActions.vue'
 import Reader from './views/Reader.vue'
 import Results from './views/Results.vue'
 import Filters from './views/Filters.vue'
 import Discover from './views/Discover.vue'
-import SearchField from './ui/SearchField.vue'
 import Modal from './ui/Modal.vue'
 import Information from './views/Information.vue'
 import Library from './views/Library.vue'
 import mark from './mark.svg'
-const Translator = defineAsyncComponent(() => import('./translation/Translator.vue'))
-const Settings = defineAsyncComponent(() => import('./views/Settings.vue'))
-const Compare = defineAsyncComponent(() => import('./views/Compare.vue'))
-const Exchange = defineAsyncComponent(() => import('./views/Exchange.vue'))
+import Translator from './translation/Translator.vue'
+import Settings from './views/Settings.vue'
+import Compare from './views/Compare.vue'
+import Exchange from './views/Exchange.vue'
 function keyboard(e: KeyboardEvent) {
+  const tools = document.querySelector<HTMLElement>('#work-tools:popover-open')
+  if (tools) {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') tools.hidePopover()
+    else return
+  }
   if (e.isComposing || e.defaultPrevented || sheet.value) return
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
     e.preventDefault()
@@ -75,17 +69,22 @@ onBeforeUnmount(() => window.removeEventListener('keydown', keyboard))
 <template>
   <a class="skip" href="#content" @click.prevent="skip">{{ t('跳到主要内容', 'Skip to content') }}</a>
   <div class="app-shell" :class="{ 'single-reader': reading && !split, 'search-page': inSearch }">
-    <header class="app-top">
+    <header v-if="!small || !inSearch || !info" class="app-top">
       <div class="bar-width">
-        <a class="brand" href="#/" @click.exact.prevent="go('home')">
+        <a
+          class="brand"
+          :aria-label="t('AI Conference Papers 首页', 'AI Conference Papers home')"
+          href="#/"
+          @click.exact.prevent="go('home')"
+        >
           <img alt="" width="34" height="34" :src="mark" />
           <span>AI Conference Papers</span>
         </a>
-        <nav v-if="!inSearch" class="topnav" :aria-label="t('主导航', 'Main navigation')">
+        <nav class="topnav" :aria-label="t('主导航', 'Main navigation')">
           <a
-            href="#/"
-            :aria-current="route.view === 'home' ? 'page' : undefined"
-            @click.exact.prevent="go('home')"
+            :href="searchTab"
+            :aria-current="route.view === 'home' || inSearch ? 'page' : undefined"
+            @click.exact.prevent="showSearch"
           >
             {{ t('论文检索', 'Search') }}
           </a>
@@ -98,77 +97,14 @@ onBeforeUnmount(() => window.removeEventListener('keydown', keyboard))
           </a>
           <a
             href="#/library"
-            :aria-current="route.view === 'library' ? 'page' : undefined"
+            :aria-current="route.view === 'library' || route.view === 'review' ? 'page' : undefined"
             @click.exact.prevent="go('library')"
           >
             {{ t('阅读清单', 'Reading list') }}
             <span v-if="saved.length" class="pill">{{ saved.length }}</span>
           </a>
         </nav>
-        <SearchField v-else :busy="busy" @submit="submit" @cancel="stopSearch" />
-        <div class="header-actions">
-          <div class="utilities" v-if="info">
-            <button v-if="comparing.length" class="text comparison-link on" @click="sheet = 'compare'">
-              <Scale />
-              {{ t('比较', 'Compare') }} {{ comparing.length }}
-            </button>
-            <button v-if="inSearch" class="text" @click="go('library')">
-              <Bookmark />
-              {{ t('阅读清单', 'Reading list') }}
-              <span v-if="saved.length" class="pill">{{ saved.length }}</span>
-            </button>
-            <span v-if="inSearch || comparing.length" class="vline"></span>
-            <button
-              class="icon extra"
-              :title="t('检索记录', 'Search history')"
-              :aria-label="t('检索记录', 'Search history')"
-              @click="sheet = 'saved'"
-            >
-              <History />
-            </button>
-            <button
-              class="icon extra"
-              :title="t('切换主题', 'Switch theme')"
-              :aria-label="t('切换主题', 'Switch theme')"
-              @click="theme = night ? 'light' : 'dark'"
-            >
-              <Sun v-if="night" />
-              <Moon v-else />
-            </button>
-            <button
-              class="icon"
-              :title="t('设置', 'Settings')"
-              :aria-label="t('设置', 'Settings')"
-              @click="sheet = 'settings'"
-            >
-              <Settings2 />
-            </button>
-          </div>
-          <a
-            class="icon repo-link"
-            :href="repositoryUrl"
-            target="_blank"
-            rel="noopener noreferrer"
-            :title="t('GitHub 仓库', 'GitHub repository')"
-            :aria-label="t('GitHub 仓库', 'GitHub repository')"
-          >
-            <svg fill="currentColor" viewBox="0 0 24 24" aria-hidden="true" width="20" height="20">
-              <path
-                d="M10.226 17.284c-2.965-.36-5.054-2.493-5.054-5.256 0-1.123.404-2.336 1.078-3.144-.292-.741-.247-2.314.09-2.965.898-.112 2.111.36 2.83 1.01.853-.269 1.752-.404 2.853-.404 1.1 0 1.999.135 2.807.382.696-.629 1.932-1.1 2.83-.988.315.606.36 2.179.067 2.942.72.854 1.101 2 1.101 3.167 0 2.763-2.089 4.852-5.098 5.234.763.494 1.28 1.572 1.28 2.807v2.336c0 .674.561 1.056 1.235.786 4.066-1.55 7.255-5.615 7.255-10.646C23.5 6.188 18.334 1 11.978 1 5.62 1 .5 6.188.5 12.545c0 4.986 3.167 9.12 7.435 10.669.606.225 1.19-.18 1.19-.786V20.63a2.9 2.9 0 0 1-1.078.224c-1.483 0-2.359-.808-2.987-2.313-.247-.607-.517-.966-1.034-1.033-.27-.023-.359-.135-.359-.27 0-.27.45-.471.898-.471.652 0 1.213.404 1.797 1.235.45.651.921.943 1.483.943.561 0 .92-.202 1.437-.719.382-.381.674-.718.944-.943"
-              />
-            </svg>
-          </a>
-          <button
-            v-if="info"
-            class="icon main-more"
-            :aria-label="t('更多', 'More')"
-            :title="t('更多', 'More')"
-            @click="sheet = 'tools'"
-          >
-            <Menu class="phone-icon" />
-            <Ellipsis class="desktop-icon" />
-          </button>
-        </div>
+        <HeaderActions />
       </div>
     </header>
     <p v-if="!durable" class="notice">
@@ -199,7 +135,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', keyboard))
       </template>
     </main>
     <nav class="below" :aria-label="t('移动导航', 'Mobile navigation')">
-      <button :aria-current="route.view === 'home' || inSearch ? 'page' : undefined" @click="go('home')">
+      <button :aria-current="route.view === 'home' || inSearch ? 'page' : undefined" @click="showSearch">
         <Search />
         {{ t('检索', 'Search') }}
       </button>
