@@ -136,7 +136,8 @@ FUNCTION_WORDS = frozenset(
 # Cross-reference labels are prose styled separately from their
 # number ("Figure 3", "Theorem 4.1"); the label translates, the
 # number is the protected value.
-REFERENCE_LABEL_WORDS = frozenset(
+REFERENCE_ABBREVIATIONS = frozenset({"eq", "fig", "figs", "sec", "tab"})
+REFERENCE_LABEL_WORDS = REFERENCE_ABBREVIATIONS | frozenset(
     {
         "algorithm",
         "algorithms",

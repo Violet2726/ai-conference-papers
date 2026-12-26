@@ -124,6 +124,8 @@ def quality_review_from_metrics(metrics: dict) -> QualityReview:
     # only the geometry check sees it.
     if metrics.get("pdf_rule_collision_pages"):
         reasons.append(reason("pdf_rule_collision", metrics["pdf_rule_collision_pages"]))
+    if metrics.get("pdf_variable_accent_pages"):
+        reasons.append(reason("pdf_variable_accents", metrics["pdf_variable_accent_pages"]))
     # Report only measured disagreements with the document glossary.
     adherence = metrics.get("glossary_adherence")
     if isinstance(adherence, dict):

@@ -1,58 +1,75 @@
-"""Separate units, hardware names and adjoining prose from the paper's own spelling."""
+"""Recover spaces from an unambiguous sequence of printed words."""
 
 from __future__ import annotations
 
 import re
-from collections import defaultdict
+from array import array
 
-_CAPACITY = re.compile(r"(?<=\d)(?:[KMGT](?:i?B)?|[kMGT]?Hz)\s+[A-Z]{1,8}\d{2,6}[A-Za-z]?\b")
-_AMOUNT = r"\d+(?:[.,]\d+)?(?:[KMGTB](?:i?B)?)?"
-_NAME = r"(?=[A-Za-z0-9-]*\d)[A-Z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)*"
-_WORD = r"[a-z]{2,}"
+from scisvc.literals import _visible_stream
+from scisvc.text_shape import RICH_TAG_PATTERN
+
 # Keep punctuation that can belong to a path outside the token boundary.
 # A comma inside a quantity belongs to the token. A prose comma can
 # still separate words when extraction drops the space after it.
-_ATOM = r"[A-Za-z0-9]+(?:(?:[-.]|(?<=\d),(?=\d))[A-Za-z0-9]+)*"
+_ATOM = r"[A-Za-z0-9]+(?:(?:[-./]|(?<=\d),(?=\d))[A-Za-z0-9]+)*"
 _CODE = re.compile(rf"(?<![\w./-]){_ATOM}(?![\w/-])")
-_TRANSITION = re.compile(
-    rf"(?<![\w./-])({_ATOM})(</style><style\s+id=['\"]\d+['\"]>)({_ATOM})(?![\w/-])"
-)
-_SPELLED = (
-    _CAPACITY,
-    re.compile(rf"(?<![\w./-]){_WORD}\s+(?:{_AMOUNT}|{_NAME})(?![\w/-])"),
-    re.compile(rf"(?<![\w./-])(?:[A-Z]+\s+\d+|{_NAME})\s+{_WORD}(?![\w/-])"),
-)
 
 
-def attested_spacing(text: str) -> dict[str, str]:
-    """Accept one unambiguous spaced spelling. A real joined code vetoes a split."""
-    candidates: dict[str, set[str]] = defaultdict(set)
-    for pattern in _SPELLED:
-        for match in pattern.finditer(text):
-            spaced = " ".join(match[0].split())
-            candidates[spaced.replace(" ", "")].add(spaced)
-    if not candidates:
-        return {}
-    for token in _CODE.finditer(text):
-        candidates.pop(token[0], None)
-    return {key: next(iter(values)) for key, values in candidates.items() if len(values) == 1}
+def word_offsets(text: str) -> array:
+    """Map a position in a compact spelling back to the source with spaces."""
+    return array("I", (i for i, letter in enumerate(text) if letter != " "))
 
 
-def restore_spacing(text: str, terms: dict[str, str]) -> str:
-    if not terms:
+def attested_spacing(token: str, source: str, compact: str, offsets: array) -> str:
+    """Only insert spaces. A different spelling or a real joined code vetoes the split."""
+    key = token.lower()
+    pos = compact.find(key)
+    proven = None
+    while pos != -1:
+        start, stop = offsets[pos], offsets[pos + len(key) - 1] + 1
+        pos = compact.find(key, pos + 1)
+        if stop < len(source) and source[stop].isalnum():
+            continue
+        if (
+            start
+            and source[start - 1].isalnum()
+            and not (source[start - 1].isdigit() and token[0].isupper())
+        ):
+            continue
+        spelling = source[start:stop]
+        if spelling == key or "- " in spelling or (proven and spelling != proven):
+            return token
+        proven = spelling
+    if not proven:
+        return token
+    letters = iter(token)
+    return "".join(" " if c == " " else next(letters) for c in proven)
+
+
+def restore_spacing(text: str, resolve) -> str:
+    """Match tokens through styles without disturbing the original tag order."""
+    if "<" not in text:
+        return _CODE.sub(lambda m: resolve(m[0]), text)
+    plain = RICH_TAG_PATTERN.sub("", text)
+    positions = set()
+    for match in _CODE.finditer(plain):
+        token = match[0]
+        repaired = resolve(token)
+        if token == repaired:
+            continue
+        pos = match.start()
+        for c in repaired:
+            if c == " ":
+                positions.add(pos)
+            else:
+                pos += 1
+    if not positions:
         return text
-    return _CODE.sub(lambda m: terms.get(m[0], m[0]), text)
-
-
-def restore_styled_spacing(text: str, terms: dict[str, str]) -> str:
-    """Keep attached prose out of protected names across a change of font."""
-    if not terms or "</style><style" not in text:
-        return text
-
-    def split(match: re.Match[str]) -> str:
-        left, tags, right = match.groups()
-        if terms.get(left + right) == f"{left} {right}":
-            return f"{left}{tags} {right}"
-        return match[0]
-
-    return _TRANSITION.sub(split, text)
+    _, offsets, _ = _visible_stream(text)
+    parts = []
+    start = 0
+    for i in sorted(positions):
+        parts.append(text[start : offsets[i]])
+        start = offsets[i]
+    parts.append(text[start:])
+    return " ".join(parts)

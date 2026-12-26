@@ -2,6 +2,7 @@
 
 import re
 from collections.abc import Sequence
+from statistics import median_low
 
 from scisvc.classification.decision import classify_row
 from scisvc.classification.surface import TITLE_LABELS, plain_text
@@ -214,6 +215,26 @@ def bibliography_line_regions(
                 continue
         regions.append(opened_size is not None)
         index += 1
+    # A supplement may start with a paragraph *before* the next heading.
+    # Reclaim a continuous return to the body face only when the preceding
+    # reference entries were set smaller. Equal-size evidence is ambiguous.
+    if any(regions) and not all(regions):
+        body = median_low(
+            size for (_, _, size), inside in zip(lines, regions, strict=True) if not inside
+        )
+        start = 0
+        for end, inside in enumerate(regions):
+            if inside:
+                continue
+            if end > start and median_low(h for _, _, h in lines[start:end]) < body - 0.5:
+                first = end
+                while first > start and abs(lines[first - 1][2] - body) < 0.5:
+                    first -= 1
+                if end - first >= 2:
+                    text = " ".join(s for _, s, _ in lines[first:end])
+                    if not re.match(r"\s*\[\d+\]", text) and classify_row(text).should_translate:
+                        regions[first:end] = [False] * (end - first)
+            start = end + 1
     return regions
 
 

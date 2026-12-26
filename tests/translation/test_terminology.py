@@ -1,6 +1,10 @@
 import json
 
+import pytest
+
 from scisvc.classification.provenance import BibliographyProvenance, bibliography_row_key
+from scisvc.errors import ServiceError
+from scisvc.paragraph_validation import validate_paragraph
 from tests.translation.support import _term_chunk_prompt, _translator_with_completion
 
 
@@ -222,5 +226,34 @@ def test_glossary_build_retries_until_term_chunks_arrive(monkeypatch):
         instruction = translator.terminology.instruction("Bayesian neural networks.")
         assert "贝叶斯神经网络" in instruction
         assert translator.terminology.status == "complete"
+    finally:
+        translator.gateway.close()
+
+
+def test_retained_name_uses_document_spelling_without_hiding_untranslated_prose(monkeypatch):
+    def completion(messages, **kwargs):
+        return json.dumps(
+            [
+                {"src": "river stone", "tgt": "River Stone"},
+                {"src": "Better Accuracy", "tgt": "Better Accuracy"},
+                {"src": "Two Views", "tgt": "两种视图"},
+            ]
+        )
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    try:
+        text = (
+            "We compare to River Stone and Two Views. "
+            "The river stone model achieves better accuracy across two views."
+        )
+        translator.do_llm_translate(_term_chunk_prompt(text), {"request_json_mode": True})
+        translator.terminology.build()
+        source = "The river stone model achieves better accuracy across two views."
+        restored = translator._restore_input_spaces(source)
+        assert restored == "The River Stone model achieves better accuracy across two views."
+        validate_paragraph(restored, "River Stone 模型在两种视图中都达到了更高的准确率。")
+        with pytest.raises(ServiceError):
+            validate_paragraph(restored, "River Stone 模型在两种视图中都达到了 better accuracy。")
+        assert translator._restore_input_spaces("river stoneware") == "river stoneware"
     finally:
         translator.gateway.close()

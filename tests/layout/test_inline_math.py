@@ -1,8 +1,12 @@
 import os
+from types import SimpleNamespace
 
 import pymupdf
 import pytest
 
+from scisvc.inspection.pages import OutputPages
+from scisvc.translation.document import DocumentContext
+from scisvc.translation.formula_boxes import protect_variable_groups
 from scisvc.translation.layout import TextBoxLayoutModel
 
 
@@ -375,3 +379,46 @@ def test_inline_math_inside_source_prose_stays_in_text_regions():
 
     assert len(result.boxes) == 14
     assert all(result.names[int(box.cls)] == "plain text" for box in result.boxes)
+
+
+def mark_page(document, *, dual=False, loose=False):
+    page = document.new_page(width=400 if dual else 200, height=230)
+    for x in (0, 200) if dual else (0,):
+        page.insert_text((20 + x, 25), "Quality measurements and feature vectors", fontsize=7)
+        for y in (60, 90):
+            dx = 47 if loose and y == 90 and (not dual or x) else 0
+            page.insert_text((34 + x + dx, y - 3), "^", fontsize=11)
+            page.insert_text((34 + x, y), "f", fontname="tiit", fontsize=11)
+        page.insert_text((33 + x, 117), "´", fontsize=11)
+        page.insert_text((33 + x, 120), "Avila", fontsize=11)
+        page.insert_text((33 + x, 150), "x^k", fontsize=11)
+        page.insert_text((33 + x, 177), "^", fontsize=11, render_mode=3)
+        page.insert_text((33 + x, 180), "k", fontsize=11)
+    return page
+
+
+def test_keep_only_overprinted_variables_together():
+    result = SimpleNamespace(
+        names={1: "plain text"}, boxes=[SimpleNamespace(xyxy=[0, 0, 200, 200], cls=1)]
+    )
+    with pymupdf.open() as doc:
+        protect_variable_groups(result, mark_page(doc))
+    assert [result.names[b.cls] for b in result.boxes] == ["plain text", "formula", "formula"]
+    for box, y in zip(result.boxes[1:], (60, 90), strict=True):
+        assert pymupdf.Point(35, y - 3) in pymupdf.Rect(box.xyxy)
+        assert pymupdf.Point(35, y) in pymupdf.Rect(box.xyxy)
+
+
+@pytest.mark.parametrize("kind", ["monolingual", "bilingual"])
+def test_count_repeated_attached_marks_in_the_translated_half_only(tmp_path, kind):
+    with pymupdf.open() as doc:
+        mark_page(doc)
+        source = DocumentContext.read(doc).source
+    assert source.accents == {1: {("^", "f"): 2}}
+    for loose in (False, True):
+        path = tmp_path / f"{loose}.pdf"
+        with pymupdf.open() as doc:
+            mark_page(doc, dual=kind == "bilingual", loose=loose)
+            doc.save(path)
+        rendered = OutputPages.read(path, source, kind, False)
+        assert rendered.unverified_accents == ([1] if loose else [])

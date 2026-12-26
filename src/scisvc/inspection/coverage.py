@@ -31,8 +31,14 @@ def _scan_alignment(
     source: SourcePages,
     outputs: dict[str, OutputPages],
     tracking_retained_texts: dict[int, list[tuple[str, ...]]],
+    vocabulary=None,
 ) -> tuple[list[int], list[dict]]:
     source_geometry_blocks_by_page = source.geometry
+    if vocabulary:
+        source_geometry_blocks_by_page = [
+            [(vocabulary.restore_names(text), *rect) for text, *rect in blocks]
+            for blocks in source.geometry
+        ]
     reference_blocks_by_page = source.references
     final_text_blocks = {k: v.blocks for k, v in outputs.items()}
     final_geometry_blocks = {k: v.geometry for k, v in outputs.items()}
@@ -173,11 +179,14 @@ def evaluate_coverage(
                         (line,) for line in lines if not is_sentence_shaped_row(line)
                     )
         progress["stage"] = "final_validation"
-        visible, alignments = _scan_alignment(source, outputs, retained)
+        visible, alignments = _scan_alignment(
+            source, outputs, retained, translator.document_vocabulary
+        )
         residual = sorted(set(visible).union(tracking["uncertain_pages"]))
         ids = identifier_fidelity_records(source.texts, final_text)
     unsearchable = sorted({i for doc in outputs.values() for i in doc.unsearchable})
     collisions = sorted({i for doc in outputs.values() for i in doc.collisions})
+    accents = sorted({i for doc in outputs.values() for i in doc.unverified_accents})
     identifier_pages = set(tracking.get("identifier_fidelity_pages", ()))
     identifier_pages.update(row["output_page"] for row in ids)
     for present, flag in (
@@ -190,6 +199,7 @@ def evaluate_coverage(
         ),
         (unsearchable, "pdf_text_not_fully_searchable"),
         (collisions, "pdf_rule_collision"),
+        (accents, "pdf_variable_accents"),
     ):
         if present:
             flags.add(flag)
@@ -210,6 +220,7 @@ def evaluate_coverage(
         "searchable_text_pages": {k: d.searchable for k, d in outputs.items()},
         "pdf_unsearchable_pages": unsearchable,
         "pdf_rule_collision_pages": collisions,
+        "pdf_variable_accent_pages": accents,
         "incomplete_link_pages": incomplete_link_pages,
         "quality_flags": sorted(flags),
         "output_pages": page_count,

@@ -3,33 +3,64 @@
 from __future__ import annotations
 
 import re
-from collections import Counter
 from copy import copy
+from statistics import median
 
-_VALUE = re.compile(r"^[+−-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?:%|[KMGTB])?[*†‡]?$")
+from scisvc.translation.geometry import layout_class
+
+# In the engine a figure still accepts fallback lines. A form/table region
+# outranks those lines but yields to detected captions, footnotes and prose.
+GRID_LAYOUT = "form_or_table_hybrid"
+
+_NUMBER = r"(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?"
+_VALUE = re.compile(rf"[+−-]?{_NUMBER}(?:[+−±-]{_NUMBER})?[%‰KMGTBx×]?[*†‡]?")
 _CAPTION = re.compile(r"^(?:table|figure|fig\.)\s+(?:[A-Z]?\d+[A-Za-z]?|[IVX]+)\s*[:.]", re.I)
 
 
 def numeric_grid(bounds, words) -> bool:
-    """Use aligned numeric rows as evidence. Prose and key-value tables remain translatable."""
+    """A grid repeats numeric columns across rows, even when labelled prose."""
     left, top, right, bottom = bounds
-    locations = []
+    numbers = []
     labels = 0
     for x0, y0, x1, y1, text, *_ in words:
         x, y = (x0 + x1) / 2, (y0 + y1) / 2
         if not (left < x < right and top < y < bottom):
             continue
         if _VALUE.fullmatch(text):
-            locations.append((x, y))
+            numbers.append((y, x0, x1, y1 - y0))
         elif any(c.isalpha() for c in text):
             labels += 1
-    if len(locations) < 8 or len(locations) * 2 < labels:
+    if len(numbers) < 6 or len(numbers) * 2 < labels:
         return False
-    # A small offset can place the cells of one row in adjacent bins.
-    for shift in (0, 2):
-        rows = Counter(int((y + shift) // 4) for _, y in locations)
-        if sum(n >= 3 for n in rows.values()) >= 2:
-            return True
+
+    # Use the cell height, independent of the paper's font and page size.
+    tolerance = median(h for *_, h in numbers) / 3
+    rows: list[list[tuple[float, float]]] = []
+    baseline = 0.0
+    for y, x0, x1, _ in sorted(numbers):
+        if not rows or y - baseline > tolerance:
+            baseline = y
+            rows.append([])
+        rows[-1].append((x0, x1))
+
+    previous: list[tuple[float, float]] = []
+    for row in rows:
+        if len(row) < 3:
+            continue
+        row.sort()
+        i = aligned = 0
+        for x0, x1 in row:
+            while i < len(previous) and previous[i][1] <= x0:
+                i += 1
+            if i == len(previous):
+                break
+            a, b = previous[i]
+            if min(abs(a - x0), abs(b - x1), abs(a + b - x0 - x1) / 2) <= tolerance:
+                i += 1
+                aligned += 1
+                if aligned == 3:
+                    return True
+        previous = row
     return False
 
 
@@ -107,7 +138,11 @@ def _unassigned_captions(result, blocks) -> None:
             if gap < 0:
                 parent = None
                 break
-            if gap <= 1.5 * line_height and result.names.get(int(box.cls)) in {"figure", "table"}:
+            if gap <= 1.5 * line_height and result.names.get(int(box.cls)) in {
+                "figure",
+                "table",
+                GRID_LAYOUT,
+            }:
                 parent = box
         if parent is not None:
             caption = copy(parent)
@@ -117,17 +152,17 @@ def _unassigned_captions(result, blocks) -> None:
 
 
 def align_tables(result, words, blocks) -> None:
-    # In the layout engine a figure is a graphic region. A single paragraph
-    # spanning several numeric columns would typeset the labels across rules.
+    # A single paragraph spanning several measurement columns would
+    # typeset its labels through the rules separating the rows.
     graphic = next((i for i, name in result.names.items() if name == "figure"), None)
     for box in list(result.boxes):
         label = result.names.get(int(box.cls), "")
         if label in {"figure_caption", "table_caption", "table_footnote"}:
             box.xyxy = caption_bounds(box.xyxy, blocks)
-        if label != "table" or graphic is None:
+        if label in {"table", "plain text"} and numeric_grid(box.xyxy, words):
+            box.cls = layout_class(result, GRID_LAYOUT)
             continue
-        if numeric_grid(box.xyxy, words):
-            box.cls = graphic
+        if label != "table" or graphic is None:
             continue
         edge = _assignment_column(box.xyxy, words)
         if edge is not None:

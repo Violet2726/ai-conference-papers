@@ -113,7 +113,7 @@ _UNIT = re.compile(
 # A labelled cross-reference styled separately from its number is prose.
 # Preserve the number without freezing the label or the next word as an ID.
 _REFERENCE_LABEL = re.compile(
-    r"\b(?:" + "|".join(sorted(REFERENCE_LABEL_WORDS, key=len, reverse=True)) + r")$",
+    r"\b(?:" + "|".join(sorted(REFERENCE_LABEL_WORDS, key=len, reverse=True)) + r")\.?$",
     re.IGNORECASE,
 )
 
@@ -308,13 +308,9 @@ def _notation_glue_merges(text: str, left: tuple[int, int], right: tuple[int, in
     gap = text[left[1] : right[0]]
     if not _is_notation_glue(gap):
         return False
-    # A punctuation run that only closes a style is a prose boundary.
-    # Including it in the preceding expression would pin that expression
-    # to the end of the clause, even when its referent moves in translation.
-    if (
-        gap.strip() in (")", "]", "}", ",", ";", ":")
-        and not RICH_TAG_PATTERN.sub("", text[right[0] : right[1]]).strip()
-    ):
+    # Notation must have content on both sides of the punctuation.
+    # Merging a style boundary by itself hides sentence punctuation.
+    if any(not RICH_TAG_PATTERN.sub("", text[a:b]).strip() for a, b in (left, right)):
         return False
     if not re.search(r",\s", gap):
         return True

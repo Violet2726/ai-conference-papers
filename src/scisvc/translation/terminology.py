@@ -354,6 +354,7 @@ class DocumentGlossary:
                 additions = _supported_glossary_terms(parsed, full_text, limit=build_limit)
                 additions, reviewed = self._review_terms(additions, full_text, existing)
                 self._terms = _merge_glossary_terms(existing, additions)
+                self.session.document_vocabulary.register_names(self._terms, full_text)
                 self._builds += 1
                 if reviewed:
                     if self.status != "incomplete":

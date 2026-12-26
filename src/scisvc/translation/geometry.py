@@ -8,6 +8,16 @@ from scisvc.translation.line_edges import margin_counters, same_line_detection
 _WIDEN_POINTS = 24.0
 
 
+def layout_class(result, label: str) -> int:
+    """Use a layout class supported by the engine without changing the detector."""
+    for class_id, name in result.names.items():
+        if name == label:
+            return class_id
+    class_id = max(result.names, default=-1) + 1
+    result.names = {**result.names, class_id: label}
+    return class_id
+
+
 def overlap_area(left, right) -> float:
     x0 = max(float(left[0]), float(right[0]))
     y0 = max(float(left[1]), float(right[1]))

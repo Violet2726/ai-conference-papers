@@ -169,6 +169,23 @@ def test_selection_carries_only_leading_reference_lines():
     assert bibliography_prefix(peer, 13, 13) == 0
 
 
+def test_body_type_resumes_before_the_first_appendix_heading():
+    lines = [
+        (1, "We conclude.", 10.0),
+        (1, "References", 12.0),
+        (1, "[1] R. Ng, J. Li. Multiple methods.", 9.0),
+        (2, "[2] G. Stone. Further comparisons.", 9.0),
+        (2, "Learning, 2025.", 9.0),
+        (2, "Here we provide the complete", 10.0),
+        (2, "evaluation protocol for both models.", 10.0),
+        (2, "A. Evaluation", 12.0),
+        (2, "Our experimental details follow.", 10.0),
+    ]
+    assert bibliography_prefix(lines, 2, 2) == 2
+    same = [(p, s, max(10.0, h)) for p, s, h in lines]
+    assert bibliography_prefix(same, 2, 2) == 4
+
+
 def test_bibliography_provenance_proves_row_across_protected_spans():
     # Protection hides venue and year behind markers before
     # routing, so a merged reference row's key has gaps where

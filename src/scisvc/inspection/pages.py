@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass, field
 from itertools import groupby
 from pathlib import Path
@@ -16,6 +17,7 @@ from scisvc.inspection.rendered import (
     rule_collision_pages,
 )
 from scisvc.inspection.words import _token_coverage
+from scisvc.translation.formula_boxes import variable_accents
 
 type TextBlock = tuple[str, float, float, float, float]
 
@@ -55,6 +57,7 @@ class PageText:
 @dataclass(slots=True)
 class SourcePages(PageText):
     references: list[set[int]] = field(default_factory=list)
+    accents: dict[int, Counter[tuple[str, str]]] = field(default_factory=dict)
 
 
 @dataclass(slots=True)
@@ -65,6 +68,7 @@ class OutputPages(PageText):
     searchable: int = 0
     unsearchable: list[int] = field(default_factory=list)
     collisions: list[int] = field(default_factory=list)
+    unverified_accents: list[int] = field(default_factory=list)
 
     def _bilingual(self, source: SourcePages, page, index: int) -> None:
         width = _unrotated_page_width(page)
@@ -108,6 +112,13 @@ class OutputPages(PageText):
                         pages._bilingual(source, page, index)
                     else:
                         pages.add(page, page.get_text("text"), page.get_text("blocks"))
+                    # Count attached pairs, not isolated characters. The original
+                    # half of a bilingual PDF cannot prove the translation intact.
+                    if not parse_only and (expected := source.accents.get(index + 1)):
+                        left = clip.x0 if clip is not None else 0.0
+                        rendered = Counter(pair for pair, _ in variable_accents(page, left=left))
+                        if expected - rendered:
+                            pages.unverified_accents.append(index + 1)
                     # A bilingual source may itself contain Han characters. Test the
                     # translated region, not a match in the original half alone.
                     translated = pages.texts[index]

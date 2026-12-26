@@ -6,7 +6,7 @@ import unicodedata
 from scisvc.classification.technical_terms import (
     attested_spacing,
     restore_spacing,
-    restore_styled_spacing,
+    word_offsets,
 )
 from scisvc.text_shape import MARKER_PATTERN, URL_PATTERN
 
@@ -163,9 +163,6 @@ def join_continuation_slices(first: str, second: str, separator: str, vocabulary
     return first[: left.start()] + left_word + hyphen + tags + right_word + second[right.end() :]
 
 
-_GLUED_TOKEN = re.compile(r"[A-Za-z]{5,}")
-
-
 _GLUED_SUFFIXES = (
     "ingly",
     "ing",
@@ -185,7 +182,7 @@ _GLUED_SUFFIXES = (
 
 # Never repair word breaks inside addresses, markup or placeholders.
 _ROW_APPARATUS = re.compile(
-    rf"<[^>]*>|{_ENGINE_PLACEHOLDER.pattern}|{MARKER_PATTERN.pattern}|(?i:{URL_PATTERN.pattern})"
+    rf"{_ENGINE_PLACEHOLDER.pattern}|{MARKER_PATTERN.pattern}|(?i:{URL_PATTERN.pattern})"
 )
 _EXPRESSION_GAP = re.compile(
     r"(?P<left>(?:[A-Za-z]{1,24} ){2,3})"
@@ -227,7 +224,10 @@ class DocumentVocabulary:
         self._spaced_text = spaced_text
         self._words = words
         self._cache: dict[str, str] = {}
-        self._technical_terms: dict[str, str] = {}
+        self._compact = spaced_text.replace(" ", "")
+        self._offsets = word_offsets(spaced_text)
+        self._names: set[str] = set()
+        self._name_pattern: re.Pattern[str] | None = None
 
     @classmethod
     def from_document_text(cls, raw_text: str) -> "DocumentVocabulary":
@@ -243,9 +243,30 @@ class DocumentVocabulary:
         # part had to be two letters, so it reached the model
         # whole. The spaced-phrase proof still guards the split.
         words = frozenset(re.findall(r"[a-z]{2,}|\b[a-z]\b", spaced))
-        vocabulary = cls(spaced, words)
-        vocabulary._technical_terms = attested_spacing(text)
-        return vocabulary
+        return cls(spaced, words)
+
+    def register_names(self, entries: list[dict[str, str]], prose: str) -> None:
+        """Recognize retained names only in a spelling attested in this paper."""
+        text = " ".join(prose.split())
+        names = {
+            entry["tgt"]
+            for entry in entries
+            if entry["src"].casefold() == entry["tgt"].casefold()
+            and re.fullmatch(r"[A-Z][a-z]+(?: [A-Z][a-z]+)+", entry["tgt"])
+            and re.search(rf"\b{re.escape(entry['tgt'])}\b", text)
+        }
+        if not names - self._names:
+            return
+        self._names.update(names)
+        variants = "|".join(
+            re.escape(name.lower()) for name in sorted(self._names, key=len, reverse=True)
+        )
+        self._name_pattern = re.compile(rf"(?<![\w/-])(?:{variants})(?![\w/-])")
+
+    def restore_names(self, text: str) -> str:
+        if self._name_pattern is None:
+            return text
+        return self._name_pattern.sub(lambda m: m[0].title(), text)
 
     def attests_hyphenated(self, compound: str) -> bool:
         """Whether the document writes this compound hyphenated intact.
@@ -273,7 +294,11 @@ class DocumentVocabulary:
         """
         if not self._spaced_text:
             return False
-        return re.search(rf"\b{re.escape(word.lower())}\b", self._spaced_text) is not None
+        return (
+            self._is_document_word(word.lower())
+            or " " in self._restore_token(word)
+            or re.search(rf"\b{re.escape(word.lower())}\b", self._spaced_text) is not None
+        )
 
     def restore_glued_spaces(self, text: str) -> str:
         pieces: list[str] = []
@@ -283,7 +308,7 @@ class DocumentVocabulary:
             pieces.append(apparatus.group(0))
             cursor = apparatus.end()
         pieces.append(self._restore_segment(text[cursor:]))
-        restored = restore_styled_spacing("".join(pieces), self._technical_terms)
+        restored = "".join(pieces)
         # A letter welded to an engine placeholder is the same
         # dropped word boundary (see the class docstring); the
         # placeholder's value stood between words in the source.
@@ -317,8 +342,7 @@ class DocumentVocabulary:
         return pair[0]
 
     def _restore_segment(self, segment: str) -> str:
-        words = _GLUED_TOKEN.sub(lambda match: self._restore_token(match.group(0)), segment)
-        return restore_spacing(words, self._technical_terms)
+        return self.restore_names(restore_spacing(segment, self._restore_token))
 
     def _is_document_word(self, lowered: str) -> bool:
         if lowered in self._words:
@@ -338,40 +362,15 @@ class DocumentVocabulary:
         cached = self._cache.get(token)
         if cached is not None:
             return cached
-        restored = self._split_token(token)
+        restored = token
+        if (
+            4 <= len(token) <= 64
+            and any(c.isalpha() for c in token)
+            and not self._is_document_word(token.lower())
+        ):
+            restored = attested_spacing(token, self._spaced_text, self._compact, self._offsets)
         self._cache[token] = restored
         return restored
-
-    def _split_token(self, token: str) -> str:
-        if len(token) > 40 or self._is_document_word(token.lower()):
-            return token
-        proven: list[tuple[str, ...]] = []
-
-        def walk(start: int, parts: tuple[str, ...]) -> None:
-            if len(proven) > 1:
-                return
-            if start == len(token):
-                if len(parts) >= 2:
-                    phrase = " ".join(part.lower() for part in parts)
-                    if re.search(rf"\b{re.escape(phrase)}\b", self._spaced_text):
-                        proven.append(parts)
-                return
-            for end in range(start + 1, len(token) + 1):
-                part = token[start:end]
-                if part.lower() not in self._words:
-                    continue
-                # A proven phrase contains every prefix phrase, so
-                # a partial segmentation whose spaced form never
-                # occurs cannot complete; pruning on it keeps
-                # single-letter parts from exploding the search.
-                if parts and (" ".join(p.lower() for p in (*parts, part)) not in self._spaced_text):
-                    continue
-                walk(end, (*parts, part))
-
-        walk(0, ())
-        if len(proven) != 1:
-            return token
-        return " ".join(proven[0])
 
 
 def plain_text(text: str) -> str:

@@ -93,6 +93,16 @@ def test_continuation_split_keeps_values_and_words_atomic():
     )
 
 
+def test_protected_reference_survives_spacing_between_styled_runs():
+    first = "<style id='1'>推导见 Sec</style><style id='3'>4.2</style>"
+    second = " <style id='5'>。下文讨论该方法的局限性。</style>"
+    marker = "Sec</style><style id='3'>4.2</style><style id='5'>"
+    text = first + second
+    parts = _split_continuation_translation(text, [1, 2], _atomic_value_spans(text, {"m": marker}))
+    assert parts[0].rstrip() == first
+    assert "".join(parts) == text
+
+
 def test_continuation_split_keeps_placeholders_with_their_slice():
     # Adam gen-0100 Theorem 4.1: both slices carry engine
     # placeholders under colliding paragraph-local names ({v1},

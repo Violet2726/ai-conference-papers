@@ -312,6 +312,19 @@ def test_prose_attached_to_numbered_names_requires_one_unambiguous_spelling():
     assert doc.restore_glued_spaces(address) == address
 
 
+def test_a_sequence_can_cross_identifiers_and_several_styled_runs():
+    doc = DocumentVocabulary.from_document_text(
+        "Scores for U2 and K4 datasets in Table A.3 support this. "
+        "After replacing all convolutional layers in the Trans-\nformer. Jean-\nLuc."
+    )
+    assert doc.restore_glued_spaces("U2andK4datasets") == "U2 and K4 datasets"
+    text = "Table<style id='3'>A.3</style><style id='5'>support</style>"
+    assert doc.restore_glued_spaces(text) == (
+        "Table<style id='3'> A.3</style><style id='5'> support</style>"
+    )
+    assert doc.restore_glued_spaces("Jean-Luc") == "Jean-Luc"
+
+
 def test_missing_space_between_expressions_must_be_attested_by_the_source():
     from scisvc.classification.surface import DocumentVocabulary
     from scisvc.protection import protect

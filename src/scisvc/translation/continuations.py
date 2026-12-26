@@ -9,7 +9,9 @@ from scisvc.classification.surface import (
     plain_text,
 )
 from scisvc.errors import ServiceError
-from scisvc.text_shape import MARKER_PATTERN
+from scisvc.literals import _visible_stream
+from scisvc.quality.rich_text import flatten_rich_text
+from scisvc.text_shape import MARKER_PATTERN, RICH_TAG_PATTERN
 from scisvc.translation.pieces import _SENTENCE_ABBREVIATIONS
 from scisvc.vocabulary import FUNCTION_WORDS
 
@@ -70,7 +72,7 @@ def _visible_widths(text: str) -> list[int]:
     """Rendered prefix lengths, omitting the nonprinting font instructions."""
     widths = [0]
     start = 0
-    for tag in re.finditer(r"<[^>]+>", text):
+    for tag in RICH_TAG_PATTERN.finditer(text):
         width = widths[-1]
         widths.extend(range(width + 1, width + 1 + tag.start() - start))
         widths.extend([widths[-1]] * len(tag[0]))
@@ -256,32 +258,29 @@ def _continuation_separator(
 
 
 def _atomic_value_spans(translated: str, markers: dict[str, str]) -> list[tuple[int, int]]:
-    """Spans of restored protected values and rich tags in a translation.
+    """Keep styled runs balanced and match protected values in visible text.
 
-    The merged-unit split works on restored text, so a marker's
-    atomicity becomes its value's: every occurrence of each value
-    (verbatim, and with rich tags stripped, since surface processing
-    may respace around tags) is a span the cut must not enter.
+    A value can cross several styles and contain a trailing opening tag
+    for the *next* sentence. Map only its visible characters back to the
+    layout so spacing between tags cannot split it or bind that sentence.
     """
-    spans = [match.span() for match in re.finditer(r"<[^>]+>", translated)]
-    # A styled run is atomic as a whole: cutting between its tags
-    # would hand each layout slice an unbalanced pair.
-    spans.extend(
-        match.span()
-        for match in re.finditer(
-            r"<(b|i|u|em|strong|span|a|sup|sub|style)\d*\b[^>]*>.*?</\1\d*\s*>",
-            translated,
-            re.IGNORECASE | re.DOTALL,
-        )
-    )
-    for original in markers.values():
-        for form in {original, re.sub(r"<[^>]*>", "", original)}:
+    visible, offsets, _ = _visible_stream(translated)
+    spans = []
+    opened = []
+    for tag in RICH_TAG_PATTERN.finditer(translated):
+        if tag[0].startswith("</") and opened:
+            spans.append((opened.pop(), tag.end()))
+        else:
+            opened.append(tag.start())
+            spans.append(tag.span())
+    for original in set(markers.values()):
+        for form in {flatten_rich_text(original), RICH_TAG_PATTERN.sub("", original)}:
             if not form:
                 continue
-            start = translated.find(form)
-            while start >= 0:
-                spans.append((start, start + len(form)))
-                start = translated.find(form, start + 1)
+            pos = visible.find(form)
+            while pos >= 0:
+                spans.append((offsets[pos], offsets[pos + len(form) - 1] + 1))
+                pos = visible.find(form, pos + 1)
     return spans
 
 

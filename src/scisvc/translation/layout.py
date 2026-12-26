@@ -9,9 +9,9 @@ from scisvc.classification.figures import (
 from scisvc.classification.provenance import bibliography_row_key
 from scisvc.translation.continuations import display_boundaries
 from scisvc.translation.diagram import add_panel, prose_panels
-from scisvc.translation.formula_boxes import separate_formulas
+from scisvc.translation.formula_boxes import protect_variable_groups, separate_formulas
 from scisvc.translation.geometry import dedupe_plain_text_boxes, merge_caption_boxes, snap_edges
-from scisvc.translation.grids import align_tables
+from scisvc.translation.grids import GRID_LAYOUT, align_tables
 from scisvc.translation.line_edges import expand_prose, prose_lines
 from scisvc.translation.structure import split_structured_rows
 
@@ -40,7 +40,7 @@ def register_figures(
     figure_bounds = {
         tuple(float(value) for value in box.xyxy[:4]): box
         for box in result.boxes
-        if result.names.get(int(box.cls), "") == "figure"
+        if result.names.get(int(box.cls), "") in {"figure", GRID_LAYOUT}
     }
     if figure_bounds:
         text_bounds = [
@@ -220,6 +220,8 @@ class TextBoxLayoutModel:
             result.boxes = merge_caption_boxes(result.boxes, result.names, source_blocks)
 
             split_structured_rows(result, source_page, source_blocks, source_words)
+            if hasattr(source_page, "get_textpage"):
+                protect_variable_groups(result, source_page)
             if self._figure_rows is not None and source_page is not None:
                 register_figures(self._figure_rows, source_page, page_number, result)
             if self._display_breaks is not None:

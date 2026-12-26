@@ -2,10 +2,19 @@
 
 from __future__ import annotations
 
+import unicodedata
 from copy import copy
+from itertools import pairwise
+
+import pymupdf
 
 from scisvc.classification.decision import classify_row
-from scisvc.translation.geometry import merge_source_regions, overlap_area, subtract_box
+from scisvc.translation.geometry import (
+    layout_class,
+    merge_source_regions,
+    overlap_area,
+    subtract_box,
+)
 
 
 def separate_formulas(result, source_blocks, source_words, text_label_ids) -> None:
@@ -225,3 +234,103 @@ def separate_formulas(result, source_blocks, source_words, text_label_ids) -> No
             for box in result.boxes
             for replacement in box_replacements.get(id(box), [box])
         ]
+
+
+# Without a Unicode map a TeX hat can share a code with a Latin letter.
+def _glyph_lines(page):
+    flags = (
+        pymupdf.TEXTFLAGS_TEXT | pymupdf.TEXT_IGNORE_ACTUALTEXT
+    ) & ~pymupdf.TEXT_USE_CID_FOR_UNKNOWN_UNICODE
+    painted = (1 << 3) | (1 << 4)
+    for block in page.get_textpage(flags=flags).extractRAWDICT()["blocks"]:
+        for line in block["lines"]:
+            if line["dir"] == (1.0, 0.0):
+                yield [
+                    (char, span)
+                    for span in line["spans"]
+                    if span["alpha"] and span["char_flags"] & painted
+                    for char in span["chars"]
+                ]
+
+
+def _accents(chars, left=0.0):
+    for i, ((mark, style), (base, font)) in enumerate(pairwise(chars)):
+        c = mark["c"]
+        if len(c) != 1 or (c != "\ufffd" and unicodedata.category(c) not in {"Lm", "Sk", "Mn"}):
+            continue
+        if mark["origin"][0] < left or not base["c"].isalpha():
+            continue
+        # A following letter in the same run indicates an accented
+        # word or name. Don't turn part of that word into math.
+        if i + 2 < len(chars) and chars[i + 2][1] is font and chars[i + 2][0]["c"].isalpha():
+            continue
+        size = font["size"]
+        if size <= 0 or not 0.75 * size <= style["size"] <= 1.25 * size:
+            continue
+        rise = base["origin"][1] - mark["origin"][1]
+        if not 0 <= rise <= 0.7 * size or (style["font"] == font["font"] and rise <= 0.1 * size):
+            continue
+        a, b = pymupdf.Rect(mark["bbox"]), pymupdf.Rect(base["bbox"])
+        # Superscripts, primes and adjacent punctuation sit to one side.
+        if (a & b).width > min(a.width, b.width) / 2:
+            yield (c, base["c"]), a | b
+
+
+def variable_accents(page, *, left=0.0):
+    """Yield attached overprints in the selected portion of the page."""
+    for line in _glyph_lines(page):
+        yield from _accents(line, left)
+
+
+def _scripts(chars):
+    """Use a real baseline change to keep a variable and its script in one box."""
+    for i, ((base, font), (script, style)) in enumerate(pairwise(chars)):
+        if (
+            font is style
+            or not base["c"].isalpha()
+            or not (script["c"].isalnum() or script["c"] in "′″‴")
+        ):
+            continue
+        size = font["size"]
+        if size <= 0 or not 0.48 * size <= style["size"] <= 0.9 * size:
+            continue
+        rise = (base["origin"][1] - script["origin"][1]) / size
+        if not 0.10 <= abs(rise) <= 0.7:
+            continue
+        if not -0.25 * size <= script["bbox"][0] - base["bbox"][2] <= 0.3 * size:
+            continue
+        if i and chars[i - 1][1] is font and chars[i - 1][0]["c"].isalnum():
+            continue
+        # A smaller digit beside a name may be a footnote. Require a
+        # mathematical base, italic variable or an explicit prime.
+        if not (
+            font["flags"] & pymupdf.TEXT_FONT_ITALIC
+            or unicodedata.name(base["c"], "").startswith(("MATHEMATICAL", "GREEK"))
+            or script["c"] in "′″‴"
+        ):
+            continue
+        b = pymupdf.Rect(base["bbox"])
+        for j in range(i + 1, len(chars)):
+            char, span = chars[j]
+            if span is not style or not (char["c"].isalnum() or char["c"] in "′″‴"):
+                break
+            b |= pymupdf.Rect(char["bbox"])
+        yield b
+
+
+def protect_variable_groups(result, page) -> None:
+    """Keep relative glyph positions intact as prose moves around the formula."""
+    if not result.boxes:
+        return
+    boxes = []
+    for chars in _glyph_lines(page):
+        boxes.extend(rect for _, rect in _accents(chars))
+        boxes.extend(_scripts(chars))
+    if not boxes:
+        return
+    label = layout_class(result, "formula")
+    for rect in boxes:
+        region = copy(result.boxes[0])
+        region.xyxy = list(rect)
+        region.cls = label
+        result.boxes.append(region)

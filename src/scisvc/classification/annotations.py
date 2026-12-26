@@ -2,6 +2,8 @@
 
 import re
 
+from scisvc.classification.math import _is_math_only_fragment
+from scisvc.classification.people import has_readable_prose
 from scisvc.classification.surface import _ENGINE_PLACEHOLDER, plain_text
 from scisvc.text_shape import CODE_PATTERN, MARKER_PATTERN, strip_urls
 from scisvc.vocabulary import FUNCTION_WORDS, RESIDUAL_ENGLISH_WORDS
@@ -98,18 +100,12 @@ def inline_annotation_parts(text: str) -> tuple[str, str, str, str] | None:
     ):
         return None
     prefix_plain = plain_text(prefix)
-    # Each evidence reads the surface that carries it. Operators are
-    # content, so they are judged on the plain surface: scanning the
-    # raw prefix let the ``id=`` of a style tag pose as an assignment
-    # and misclassify any styled prose row ending in a parenthetical
-    # (a table caption) as formula plus annotation, demanding the
-    # translation keep the English prefix byte-identical. Formula
-    # placeholders are apparatus plain_text erases, so they are judged
-    # on the tag-stripped surface, where no tag attribute can pose as
-    # one either.
+    # Protect a complete expression. A citation, inline variable or
+    # operator embedded in prose cannot make the whole prefix code.
     if not (
-        re.search(r"[←=<>≤≥∈∑∏∫±×÷+*/^_]", prefix_plain)
-        or _ENGINE_PLACEHOLDER.search(re.sub(r"<[^>]*>", " ", prefix))
+        _is_math_only_fragment(prefix)
+        or is_code_fragment(prefix)
+        or (_ENGINE_PLACEHOLDER.search(prefix) and not has_readable_prose(prefix))
     ):
         return None
     annotation_plain = plain_text(annotation)

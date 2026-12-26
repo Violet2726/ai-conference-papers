@@ -1,5 +1,6 @@
 import pytest
 
+from scisvc.classification.annotations import inline_annotation_parts
 from scisvc.classification.decision import classify_row
 from scisvc.errors import ServiceError
 from scisvc.paragraph_validation import validate_paragraph
@@ -75,6 +76,19 @@ def test_parenthetical_annotation_is_translated_without_changing_expression():
             layout_label="plain text",
             required=True,
         )
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "<style id='1'>We evaluate </style>{v1}<style id='3'> again (using two runs)</style>",
+        "We found no reduction at n = 5 (see our protocol)",
+        "All reported bits/dim are test averages (excluding the baseline)",
+    ],
+)
+def test_a_value_inside_prose_does_not_turn_the_final_parenthesis_into_a_comment(text):
+    assert inline_annotation_parts(text) is None
+    assert classify_row(text, "plain text").should_translate
 
 
 def test_styled_caption_parenthetical_is_prose_not_inline_annotation():

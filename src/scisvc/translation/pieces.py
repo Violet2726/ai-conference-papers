@@ -6,12 +6,13 @@ from scisvc.errors import ServiceError
 from scisvc.protection import restore
 from scisvc.quality.rich_text import _rich_tags_balanced
 from scisvc.text_shape import MARKER_PATTERN
+from scisvc.vocabulary import REFERENCE_ABBREVIATIONS
 
 _SENTENCE_BOUNDARY = re.compile(r"(?<=[.!?])\s+(?=[A-Z\[\"“'(])")
 
 
-_SENTENCE_ABBREVIATIONS = frozenset(
-    {"al", "approx", "cf", "dr", "eq", "fig", "figs", "i.e", "e.g", "no", "sec", "tab", "vs"}
+_SENTENCE_ABBREVIATIONS = REFERENCE_ABBREVIATIONS | frozenset(
+    {"al", "approx", "cf", "dr", "i.e", "e.g", "no", "vs"}
 )
 
 

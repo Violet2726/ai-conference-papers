@@ -510,6 +510,7 @@
               "pdf_links_not_fully_preserved",
               "pdf_text_not_fully_searchable",
               "pdf_rule_collision",
+              "pdf_variable_accents",
               "terminology_inconsistent"
             ],
             "title": "Code",

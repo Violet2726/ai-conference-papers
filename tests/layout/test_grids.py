@@ -23,6 +23,10 @@ def test_grid_requires_numeric_density_and_aligned_rows_inside_the_detector_box(
     assert not numeric_grid(BOUNDS, cells() + [(4, 5, 35, 11, "word")] * 16)
     column = [(10, y, 30, y + 2, "17") for y in range(0, 60, 5)]
     assert not numeric_grid(BOUNDS, column)
+    staggered = [
+        (x + 9 if y > 10 else x, y, X + 9 if y > 10 else X, Y, t) for x, y, X, Y, t in cells()
+    ]
+    assert not numeric_grid(BOUNDS, staggered)
 
 
 def test_caption_expands_only_with_unambiguous_source_evidence():
@@ -34,7 +38,7 @@ def test_caption_expands_only_with_unambiguous_source_evidence():
     assert caption_bounds(caption, [(30, 78, 207, 98, "Table 7: Far below")]) == caption
 
 
-def test_grid_is_graphic_and_the_caption_remains_separate():
+def test_measurement_grid_excludes_fallback_lines_and_keeps_caption_separate():
     table = SimpleNamespace(xyxy=BOUNDS.copy(), cls=1)
     text = SimpleNamespace(xyxy=BOUNDS.copy(), cls=2)
     caption = SimpleNamespace(xyxy=[44, 70, 180, 90], cls=3)
@@ -43,8 +47,8 @@ def test_grid_is_graphic_and_the_caption_remains_separate():
         boxes=[table, text, caption],
     )
     align_tables(layout, cells(), [(10, 70, 202, 90, "Table II. Comparison")])
-    assert table.cls == 0 and table.xyxy == BOUNDS
-    assert text.cls == 2 and text.xyxy == BOUNDS
+    assert layout.names[table.cls] == "form_or_table_hybrid" and table.xyxy == BOUNDS
+    assert text.cls == table.cls and text.xyxy == BOUNDS
     assert caption.cls == 3 and caption.xyxy == [10, 70, 202, 90]
 
 
@@ -52,7 +56,7 @@ def test_compact_numeric_units_belong_to_the_grid():
     words = [
         (x, y, x + 25, y + 8, item)
         for y in (4, 21, 40)
-        for x, item in zip((0, 40, 80, 120), ("Model", "80K", "9.1", "88.4"), strict=True)
+        for x, item in zip((0, 40, 80, 120), ("Model", "80K", "9.1+0.3", "1.21x"), strict=True)
     ]
     assert numeric_grid(BOUNDS, words)
 
