@@ -100,11 +100,11 @@ test('cite, compare and export public results without personal data', async ({ p
   await page.setViewportSize({ width: 360, height: 800 })
   const phone = modal(page).locator('.comparison-mobile')
   await expect(phone.locator('article')).toHaveCount(2)
-  await phone.getByRole('combobox').selectOption({ label: '作者' })
+  await modal(page).getByRole('combobox', { name: '比较内容' }).selectOption({ label: '作者' })
   await expect(phone.locator('.comparison-value')).toHaveCount(2)
   await phone.locator('article').nth(1).getByRole('button', { name: /^上移/ }).click()
   await expect(phone.locator('.compare-title').nth(1)).toHaveText(first!)
-  await phone.getByRole('combobox').selectOption({ label: '摘要' })
+  await modal(page).getByRole('combobox', { name: '比较内容' }).selectOption({ label: '摘要' })
   expect(await phone.evaluate((e) => e.scrollWidth <= e.clientWidth + 2)).toBe(true)
   await page.setViewportSize({ width: 1440, height: 900 })
   await expect(modal(page).getByRole('table')).toBeVisible()
@@ -533,9 +533,45 @@ test('the fifth comparison returns to the same field and scroll position', async
   await btn(page.locator('.stepper'), '返回比较').click()
   await expect(link).toBeFocused()
   await expect.poll(() => table.evaluate((el) => el.scrollLeft)).toBeGreaterThan(x - 4)
-  await page.setViewportSize({ width: 390, height: 844 })
-  const field = d.getByRole('combobox')
+  const field = d.getByRole('combobox', { name: '比较内容' })
   await field.selectOption('abstract')
+  await expect(d.locator('tbody tr')).toHaveCount(1)
+  const bar = (await field.boundingBox())!.y
+  await field.selectOption('doi')
+  await expect(d.locator('tbody th')).toHaveText('DOI')
+  expect(Math.abs((await field.boundingBox())!.y - bar)).toBeLessThan(2)
+  await field.selectOption('abstract')
+  await page.setViewportSize({ width: 1190, height: 740 })
+  await expect
+    .poll(() =>
+      table.evaluate((el) => {
+        const [label, ...papers] = Array.from(el.querySelectorAll('thead th'), (th) =>
+          th.getBoundingClientRect(),
+        )
+        const edge = el.getBoundingClientRect().left + el.clientWidth
+        return papers.every(
+          (r) =>
+            r.right <= label!.right + 2 ||
+            r.left >= edge - 2 ||
+            (r.left >= label!.right - 2 && r.right <= edge + 2),
+        )
+      }),
+    )
+    .toBe(true)
+  const [left, top] = await table.evaluate((el) => {
+    el.scrollLeft = el.scrollWidth
+    el.scrollTop = el.scrollHeight / 3
+    return [el.scrollLeft, el.scrollTop] as const
+  })
+  expect(top).toBeGreaterThan(0)
+  await btn(d, '导出').click()
+  await btn(d, '取消').click()
+  await expect(btn(d, '导出')).toBeFocused()
+  await expect(field).toHaveValue('abstract')
+  await expect.poll(() => table.evaluate((el) => el.scrollLeft)).toBeGreaterThan(left - 4)
+  await expect.poll(() => table.evaluate((el, y) => Math.abs(el.scrollTop - y), top)).toBeLessThan(4)
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(field).toHaveValue('abstract')
   await link.scrollIntoViewIfNeeded()
   const body = d.locator('.dialog-inner')
   const y = await body.evaluate((el) => el.scrollTop)

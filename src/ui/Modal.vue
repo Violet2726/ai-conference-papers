@@ -36,6 +36,7 @@ onBeforeUnmount(() => {
     >
       <header class="dialog-top">
         <h2>{{ title }}</h2>
+        <slot name="tools" />
         <button class="icon" :disabled="locked" :aria-label="t('关闭', 'Close')" @click="close">
           <X />
         </button>

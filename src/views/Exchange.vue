@@ -148,7 +148,7 @@ async function exportData() {
     )
     if (!controller.signal.aborted) {
       download(out.file, 'papers-' + out.count + '.' + formats[which])
-      sheet.value = ''
+      dismiss()
     }
   } catch (e) {
     if (!controller.signal.aborted) error.value = issue(e)

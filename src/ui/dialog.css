@@ -170,13 +170,6 @@
 .dialog-inner:has(.menu-list) {
   padding: 12px;
 }
-.dialog:has(.comparison) .dialog-inner {
-  padding-top: 9px;
-}
-.dialog-inner:has(.comparison) {
-  min-height: 0;
-  overflow: auto;
-}
 progress {
   width: 100%;
   accent-color: var(--key);
@@ -192,9 +185,6 @@ progress {
   }
   .form-flow .choice {
     min-height: 41px;
-  }
-  .dialog-inner:has(.comparison) {
-    padding: 10px;
   }
   .dialog-foot {
     gap: 8px;
