@@ -1,6 +1,6 @@
 import katex from 'katex'
 import 'katex/dist/katex.min.css'
-import { latex } from './snippet.ts'
+import { mathSpans } from './snippet.ts'
 export function typeset(el: HTMLElement) {
   for (const child of [...el.childNodes]) {
     if (child instanceof HTMLElement && child.tagName === 'MARK') typeset(child)
@@ -10,12 +10,12 @@ export function typeset(el: HTMLElement) {
     const out = document.createDocumentFragment()
     let head = 0,
       remaining = 48
-    for (const m of value.matchAll(latex)) {
+    for (const m of mathSpans(value)) {
       if (!remaining--) break
       try {
         const math = document.createElement('span')
-        katex.render((m[1] ?? m[2] ?? m[3] ?? m[4])!, math, {
-          displayMode: Boolean(m[1] || m[2]),
+        katex.render(m.body, math, {
+          displayMode: m.display,
           trust: false,
           maxExpand: 200,
           maxSize: 12,
@@ -23,9 +23,9 @@ export function typeset(el: HTMLElement) {
           strict: 'error',
         })
         math.className = 'tex'
-        math.title = m[0]
+        math.title = value.slice(m.index, m.end)
         out.append(value.slice(head, m.index), math)
-        head = m.index + m[0].length
+        head = m.end
       } catch {
         /* preserve source */
       }

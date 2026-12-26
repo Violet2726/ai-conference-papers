@@ -2,44 +2,61 @@ import { isWebURL } from '../data/types.ts'
 import type { Match } from '../data/types.ts'
 
 // Contract offsets count Unicode code points. Prefer a cluster of distinct
-// matching terms over an earlier, isolated occurrence of a common word.
+// matches to an isolated word, then prefer direct hits to expanded variants.
 export function excerpt(text: string, matches: Match[], compact: boolean, full = false) {
-  if (full || !matches.length) return { text, marks: matches }
+  if (full) return { text, marks: matches }
   const sorted = [...matches].sort((a, b) => a.start - b.start)
   const span = compact ? 47 : 124
-  let anchor = sorted[0]!.start,
-    best = 0
+  let anchor = sorted[0]?.start ?? 0,
+    best = 0,
+    exact = 0
   const distinct = new Set(sorted.map((m) => m.term)).size
   for (const [i, hit] of sorted.entries()) {
-    const terms = new Set<string>()
+    const terms = new Set<string>(),
+      direct = new Set<string>()
     for (let j = i; j < sorted.length; j++) {
       const later = sorted[j]!
       if (later.start >= hit.start + span) break
-      if (later.end <= hit.start + span) terms.add(later.term)
+      if (later.end > hit.start + span) continue
+      terms.add(later.term)
+      if (!later.expanded) direct.add(later.term)
     }
-    if (terms.size > best) {
+    if (terms.size > best || (terms.size === best && direct.size > exact)) {
       best = terms.size
+      exact = direct.size
       anchor = hit.start
-      if (best === distinct) break
+      if (exact === distinct) break
     }
   }
   const limit = compact ? 20 : 49
   const units = Array.from(text)
-  if (anchor <= limit) return { text, marks: sorted }
-  let begin = anchor - limit
-  for (let i = anchor - 1; i >= begin; i--) {
-    if (/[.!?。]\s/u.test(units.slice(i, i + 2).join('')) && i < anchor - 3) {
-      begin = i + 2
-      break
+  let begin = Math.max(0, anchor - limit)
+  if (begin) {
+    for (let i = anchor - 1; i >= begin; i--) {
+      if (/[.!?。]\s/u.test(units.slice(i, i + 2).join('')) && i < anchor - 3) {
+        begin = i + 2
+        break
+      }
     }
+    while (begin < anchor && !/\s/u.test(units[begin - 1]!)) begin++
   }
-  while (begin < anchor && !/\s/u.test(units[begin - 1]!)) begin++
+  // Only mount a few lines for the two-line preview. Keep the anchor and
+  // complete formulas, even when a cut would land inside a TeX command.
+  let end = Math.min(units.length, begin + (compact ? 192 : 320))
+  while (end < units.length && !/\s/u.test(units[end]!)) end++
+  for (const formula of formulaRanges(text)) {
+    if (formula.start < begin && begin < formula.end)
+      begin = formula.end <= anchor ? formula.end : formula.start
+    if (formula.start < end && end < formula.end) end = formula.end
+  }
   while (begin < anchor && /\s/u.test(units[begin]!)) begin++
+  const prefix = begin ? '… ' : ''
+  const shift = prefix.length - begin
   return {
-    text: '… ' + units.slice(begin).join(''),
+    text: prefix + units.slice(begin, end).join('') + (end < units.length ? '…' : ''),
     marks: sorted
-      .filter((m) => m.start >= begin)
-      .map((m) => ({ ...m, start: m.start - begin + 2, end: m.end - begin + 2 })),
+      .filter((m) => m.start >= begin && m.end <= end)
+      .map((m) => ({ ...m, start: m.start + shift, end: m.end + shift })),
   }
 }
 
@@ -62,28 +79,76 @@ export function texSelection(s: Selection) {
   return fragment.textContent
 }
 
-export const latex =
-  /\$\$([^\n]{1,1800}?)\$\$|\\\[([^\n]{1,1800}?)\\\]|\\\(([^\n]{1,900}?)\\\)|(?<!\\)\$([^$\n]{1,900}?)\$/g
+// Dollar signs can delimit formulas or denote money. Parse each balanced
+// span before marking, linking, clipping or typesetting any part of it.
+export function* mathSpans(text: string) {
+  if (text.length > 100000) return
+  const start = /(?<!\\)(?:\$\$?|\\[[(])/g
+  let match: RegExpExecArray | null
+  while ((match = start.exec(text))) {
+    const left = match[0]
+    const right = left === '\\(' ? '\\)' : left === '\\[' ? '\\]' : left
+    const display = left === '$$' || left === '\\['
+    const from = start.lastIndex
+    const end = Math.min(text.length, from + (display ? 1800 : 900) + 1)
+    let depth = 0
+    let plain = ''
+    for (let i = from; i < end; i++) {
+      const ch = text[i]!
+      if (ch === '\n' || (ch === '\\' && text[i + 1] === '\n')) break
+      if (!depth && text.startsWith(right, i)) {
+        const body = text.slice(from, i)
+        if (!body.trim() || /^\\+$/.test(body)) break
+        // For an ambiguous dollar pair, prefer literal prices and running
+        // prose to losing the spaces. Only inspect text outside TeX groups.
+        if (left === '$') {
+          const surface = plain.replace(/\\(?:[a-zA-Z]+|.)/g, '#')
+          if (/\b[a-zA-Z]{2,}(\s+[a-z]{2,}){2}\b/.test(surface)) break
+          if (
+            /^\s*\d/.test(surface) &&
+            (/\s+[a-zA-Z]{2,}\b/.test(surface) ||
+              (!/[\\^_{}]/.test(plain) && /\d/.test(text[i + 1] ?? '')))
+          )
+            break
+          if (/\s$/.test(body) && /^\\[a-zA-Z]/.test(text.slice(i + 1, i + 3))) break
+        }
+        start.lastIndex = i + right.length
+        yield { index: match.index, end: start.lastIndex, body, display }
+        break
+      }
+      if (ch === '\\') {
+        if (!depth) plain += text.slice(i, i + 2)
+        i++
+      } else if (ch === '{') {
+        depth++
+      } else if (ch === '}') {
+        if (!depth) break
+        if (!--depth) plain += '{}'
+      } else if (!depth) plain += ch
+    }
+  }
+}
 
-// Search offsets are code points. Group adjacent title hits without changing
-// the original text, matching evidence, or the number of abstract jump stops.
+function formulaRanges(text: string) {
+  let previous = 0,
+    point = 0
+  return Array.from(mathSpans(text), (m) => {
+    const start = point + Array.from(text.slice(previous, m.index)).length
+    point = start + Array.from(text.slice(m.index, m.end)).length
+    previous = m.end
+    return { start, end: point }
+  })
+}
+
+// A name remains one unit even if only one part needed accent folding.
+// In titles keep expansions distinct. Each abstract hit remains a jump stop.
 export function fragments(text: string, matches: Match[] = []) {
   const parts: { text: string; mark: boolean; expanded?: boolean }[] = []
   if (!matches.length) return [{ text, mark: false, expanded: false }]
   const chars = Array.from(text)
   const ranges = [...matches].sort((a, b) => a.start - b.start || b.end - a.end)
   // A mark boundary inside a TeX expression would split it before typesetting.
-  let previous = 0,
-    point = 0
-  const formulas =
-    text.length <= 100000 && ['title', 'abstract'].includes(ranges[0]!.field)
-      ? Array.from(text.matchAll(latex), (m) => {
-          const start = point + Array.from(text.slice(previous, m.index)).length
-          previous = m.index + m[0].length
-          point = start + Array.from(m[0]).length
-          return { start, end: point }
-        })
-      : []
+  const formulas = ['title', 'abstract'].includes(ranges[0]!.field) ? formulaRanges(text) : []
   let head = 0
   for (const hit of ranges) {
     let { start, end } = hit
@@ -98,9 +163,10 @@ export function fragments(text: string, matches: Match[] = []) {
     if (
       last?.mark &&
       (start < head ||
-        (hit.field === 'title' && /^[\s\u2010\u2011-]*$/u.test(gap)) ||
+        (last.expanded === hit.expanded && hit.field === 'title' && /^[\s\u2010\u2011-]*$/u.test(gap)) ||
         (hit.field === 'author' && /^\s*$/u.test(gap)))
     ) {
+      if (!hit.expanded) last.expanded = false
       if (end > head) last.text += chars.slice(head, end).join('')
     } else {
       if (gap) parts.push({ text: gap, mark: false })
@@ -118,7 +184,7 @@ export function linkedText(text: string, matches: Match[] = []) {
   type Parts = ReturnType<typeof fragments>
   const out: (Parts[number] | { href: string; parts: Parts })[] = []
   const urls = /(?<![\p{L}\p{N}/@])https:\/\/[^\s<>"'{}\\[\]‘’“”]+/giu
-  const formulas = [...text.matchAll(latex)]
+  const formulas = [...mathSpans(text)]
   let offset = 0,
     point = 0
   function take(end: number) {
@@ -143,7 +209,7 @@ export function linkedText(text: string, matches: Match[] = []) {
     if (extra < 0 || (extra && !href.endsWith(')'.repeat(extra)))) continue
     if (extra) href = href.slice(0, -extra)
     if (!isWebURL(href) || !/^https:\/\/[a-z0-9.-]+\.[a-z]{2,}(?:[/?#]|$)/iu.test(href)) continue
-    if (formulas.some((f) => f.index <= m.index && m.index < f.index + f[0].length)) continue
+    if (formulas.some((f) => f.index <= m.index && m.index < f.end)) continue
     const start = point + Array.from(text.slice(offset, m.index)).length
     const end = start + Array.from(href).length
     if (matches.some((h) => (h.start < start && h.end > start) || (h.start < end && h.end > end)))

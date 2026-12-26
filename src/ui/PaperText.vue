@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch, nextTick } from 'vue'
 import type { Match } from '../data/types.ts'
-import { fragments, linkedText, texSelection } from './snippet.ts'
-import { topicLabel } from './preferences.ts'
+import { fragments, linkedText, mathSpans, texSelection } from './snippet.ts'
+import { topicLabel, t } from './preferences.ts'
 const props = defineProps<{
   text: string
   hits?: Match[]
@@ -20,7 +20,7 @@ const chunks = computed(() => {
   return props.topic ? parts.map((p) => ({ ...p, text: topicLabel(p.text) })) : parts
 })
 async function formula() {
-  if (!props.math || !/\$[^\n$]+\$|\\\(|\\\[/.test(props.text)) return
+  if (!props.math || mathSpans(props.text).next().done) return
   await nextTick()
   const el = host.value
   if (!el) return
@@ -50,15 +50,34 @@ onMounted(formula)
 watch(renderKey, formula, { flush: 'post' })
 </script>
 <template>
-  <span ref="host" :key="renderKey" class="rich" dir="auto" @copy="copyMath">
+  <span
+    ref="host"
+    :key="renderKey"
+    class="rich"
+    :class="{ 'full-match': hits?.length && chunks.length === 1 }"
+    dir="auto"
+    @copy="copyMath"
+  >
     <template v-for="(chunk, i) in chunks" :key="i">
       <a v-if="'href' in chunk" :href="chunk.href" target="_blank" rel="noopener noreferrer">
         <template v-for="(part, k) in chunk.parts" :key="k">
-          <mark v-if="part.mark" :class="{ expanded: part.expanded }">{{ part.text }}</mark>
+          <mark
+            v-if="part.mark"
+            :class="{ expanded: part.expanded }"
+            :title="part.expanded ? t('扩展匹配', 'Expanded match') : undefined"
+          >
+            {{ part.text }}
+          </mark>
           <template v-else>{{ part.text }}</template>
         </template>
       </a>
-      <mark v-else-if="chunk.mark" :class="{ expanded: chunk.expanded }">{{ chunk.text }}</mark>
+      <mark
+        v-else-if="chunk.mark"
+        :class="{ expanded: chunk.expanded }"
+        :title="chunk.expanded ? t('扩展匹配', 'Expanded match') : undefined"
+      >
+        {{ chunk.text }}
+      </mark>
       <template v-else>{{ chunk.text }}</template>
     </template>
   </span>

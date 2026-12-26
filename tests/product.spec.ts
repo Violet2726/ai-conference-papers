@@ -632,6 +632,33 @@ test('matched title text remains visible on the list, in the split view and on p
   if (full) await expect(page.locator('.snippet mark').first()).toBeVisible()
 })
 
+test('previews and readers distinguish real formulas from amounts without losing prose', async ({
+  page,
+}) => {
+  test.skip(!full, 'published abstracts with prices and inline math')
+  await lookup(page, 'icml-2025-h3EEUJaMLu')
+  await title(page).first().click()
+  const text = page.locator('.reader-paper p.abstract')
+  await expect(text.locator('.tex')).toHaveCount(1)
+  await expect(text.locator('.tex')).toHaveAttribute('title', '$<$')
+  await expect(text).toContainText('$8 trillion annually to the global economy')
+  await page.goto('/#/search?q=kdd-2024-3637528.3671628')
+  await expect(title(page)).toHaveAttribute('data-open', 'kdd-2024-3637528.3671628')
+  await title(page).click()
+  await expect(text).toContainText(
+    '$15 billion in unnecessary overdraft fees a year, often in $35 increments',
+  )
+  await expect(text.locator('.tex')).toHaveCount(0)
+  await page.goto('/#/search?q=iclr-2026-RPQKJxrEPs')
+  const preview = page.locator('.snippet')
+  await expect(preview.locator('.tex').first()).toHaveAttribute('title', '$(X,d)$')
+  const count = await preview.locator('.tex').count()
+  await btn(page.locator('.row-actions'), '摘要').click()
+  await expect.poll(() => preview.locator('.tex').count()).toBeGreaterThan(count)
+  await btn(page.locator('.row-actions'), '收起摘要').click()
+  await expect(preview.locator('.tex')).toHaveCount(count)
+})
+
 test('conference, PDF and OpenReview addresses identify the same ICLR paper', async ({ page }) => {
   test.skip(!full, 'requires the published ICLR catalog')
   const urls = [
@@ -689,7 +716,15 @@ test('results show why a paper matched and a reader can traverse every occurrenc
     'https://github.com/AvatarMemory/UnifiedMem',
   )
   await expect(r.locator('.locate [role=status]')).toContainText('9 处')
+  const all = btn(r, '高亮全部命中')
+  await expect(all).toHaveAttribute('aria-pressed', 'true')
+  const text = await r.locator('p.abstract').textContent()
+  await all.press('Space')
+  await expect(all).toHaveAttribute('aria-pressed', 'false')
+  await expect(hits.first()).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+  await expect(r.locator('p.abstract')).toHaveText(text!)
   await btn(r, '上一处命中').click()
+  await expect(hits.last()).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
   await expect(hits.last()).toHaveAttribute('data-current', '')
   await expect(hits.last()).toBeInViewport()
   await expect(r.locator('.locate [role=status]')).toHaveText('9 / 9')
@@ -698,6 +733,9 @@ test('results show why a paper matched and a reader can traverse every occurrenc
   await expect(hits.first()).toHaveAttribute('data-current', '')
   await expect(hits.first()).toBeInViewport()
   await expect(r.locator('.locate [role=status]')).toHaveText('1 / 9')
+  await expect(hits.last()).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+  await all.click()
+  await expect(hits.last()).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
   await btn(r.locator('.stepper'), '下一篇').click()
   await expect(r.locator('#reader-title')).toHaveText(await title(page).nth(1).innerText())
   await btn(r.locator('.stepper'), '返回列表').click()

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import PaperText from '../ui/PaperText.vue'
 import { computed, onBeforeUnmount, ref, shallowRef } from 'vue'
 import { ClipboardCheck, Copy, Download, FileCheck2, ArrowUpRight } from '@lucide/vue'
 import type { Review, Report } from '../data/types.ts'
@@ -221,7 +222,7 @@ function resetFeedback() {
   <Modal :title="subject" @close="dismiss">
     <div class="form-flow">
       <template v-if="sheet === 'cite' && p">
-        <h3 lang="en">{{ p.title }}</h3>
+        <h3 lang="en"><PaperText :text="p.title" math /></h3>
         <label class="stack">
           {{ t('引用格式', 'Citation format') }}
           <select v-model="citationFormat" @change="resetFeedback">

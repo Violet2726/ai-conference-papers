@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import PaperText from '../ui/PaperText.vue'
 import { onBeforeUnmount, ref, shallowRef, computed, watch } from 'vue'
 import { Download, RefreshCw, Trash2, BookOpen } from '@lucide/vue'
 import { t, count, download, language } from '../ui/preferences.ts'
@@ -157,8 +158,8 @@ function downloadText() {
       {{ serviceMessage(task.error.code) || task.error.message }} ({{ task.error.code }})
     </p>
     <div v-if="text" class="translated">
-      <h3 lang="zh-CN">{{ text.title }}</h3>
-      <p lang="zh-CN" v-if="text.abstract">{{ text.abstract }}</p>
+      <h3 lang="zh-CN"><PaperText :text="text.title" math /></h3>
+      <p lang="zh-CN" v-if="text.abstract"><PaperText :text="text.abstract" math /></p>
       <small v-if="attached">
         {{ durable ? t('已保存至本机', 'Saved locally') : t('仅当前页可用', 'Available in this tab') }}
       </small>

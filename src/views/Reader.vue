@@ -141,6 +141,7 @@ const marks = computed(() => {
   return listMarks(paper, localFilter.value)
 })
 const matched = computed(() => (localFilter.value ? [] : (current.value?.abstractHits ?? [])))
+const highlightAll = ref(true)
 const matchPos = ref(-1),
   matchCount = ref(0)
 const selection = ref('')
@@ -290,7 +291,7 @@ onBeforeUnmount(() => document.removeEventListener('selectionchange', getSelecti
         :aria-label="t('返回题名 ', 'Back to title ') + p.title"
         @click="toTitle"
       >
-        <span lang="en">{{ p.title }}</span>
+        <span lang="en"><PaperText :text="p.title" math /></span>
         <ArrowUp />
       </button>
       <div v-if="p" class="reader-tools">
@@ -398,34 +399,36 @@ onBeforeUnmount(() => document.removeEventListener('selectionchange', getSelecti
               }}
               <ArrowUpRight />
             </a>
-            <button class="text" @click="usePaper('cite')">
-              <Quote />
-              {{ t('引用', 'Cite') }}
-            </button>
-            <button
-              class="text"
-              :class="{ on: compare }"
-              :aria-pressed="!!compare"
-              @click="toggleCompare(p.id)"
-            >
-              <Check v-if="compare" />
-              <Columns2 v-else />
-              {{ compare ? t('已选', 'Selected') : t('比较', 'Compare') }}
-            </button>
-            <button
-              v-if="translation"
-              class="text"
-              :class="{ on: show }"
-              :aria-pressed="show"
-              @click="show = !show"
-            >
-              <Languages />
-              {{ show ? t('收起译文', 'Hide translation') : t('查看译文', 'Show translation') }}
-            </button>
-            <button v-else class="text" @click="usePaper('translate')">
-              <Languages />
-              {{ t('翻译', 'Translate') }}
-            </button>
+            <div class="paper-tools">
+              <button class="text" @click="usePaper('cite')">
+                <Quote />
+                {{ t('引用', 'Cite') }}
+              </button>
+              <button
+                class="text"
+                :class="{ on: compare }"
+                :aria-pressed="!!compare"
+                @click="toggleCompare(p.id)"
+              >
+                <Check v-if="compare" />
+                <Columns2 v-else />
+                {{ compare ? t('已选', 'Selected') : t('比较', 'Compare') }}
+              </button>
+              <button
+                v-if="translation"
+                class="text"
+                :class="{ on: show }"
+                :aria-pressed="show"
+                @click="show = !show"
+              >
+                <Languages />
+                {{ show ? t('收起译文', 'Hide translation') : t('查看译文', 'Show translation') }}
+              </button>
+              <button v-else class="text" @click="usePaper('translate')">
+                <Languages />
+                {{ t('翻译', 'Translate') }}
+              </button>
+            </div>
           </div>
           <section v-if="translation && show" class="translation-block">
             <div class="section-heading">
@@ -438,8 +441,10 @@ onBeforeUnmount(() => document.removeEventListener('selectionchange', getSelecti
               {{ t('本次只保留了原文。', 'Only original content was retained.') }}
             </p>
             <p v-for="(item, i) in translation.signals" :key="i" class="hint">{{ reasonText(item) }}</p>
-            <h3 lang="zh-CN">{{ translation.title }}</h3>
-            <p v-if="translation.abstract" lang="zh-CN" class="abstract">{{ translation.abstract }}</p>
+            <h3 lang="zh-CN"><PaperText :text="translation.title" math /></h3>
+            <p v-if="translation.abstract" lang="zh-CN" class="abstract">
+              <PaperText :text="translation.abstract" math />
+            </p>
             <p class="hint">
               {{ translation.model }} ·
               {{
@@ -467,6 +472,19 @@ onBeforeUnmount(() => document.removeEventListener('selectionchange', getSelecti
                 role="group"
                 :aria-label="t('定位摘要命中', 'Find matches in abstract')"
               >
+                <button
+                  class="icon highlight"
+                  :aria-pressed="highlightAll"
+                  :aria-label="t('高亮全部命中', 'Highlight all matches')"
+                  :title="
+                    highlightAll
+                      ? t('只标记当前命中', 'Highlight only the current match')
+                      : t('高亮全部命中', 'Highlight all matches')
+                  "
+                  @click="highlightAll = !highlightAll"
+                >
+                  <Highlighter />
+                </button>
                 <span role="status" aria-atomic="true">
                   {{
                     matchPos < 0
@@ -509,7 +527,13 @@ onBeforeUnmount(() => document.removeEventListener('selectionchange', getSelecti
                 </button>
               </div>
             </div>
-            <p v-if="p.abstract" ref="abstract" class="abstract" lang="en">
+            <p
+              v-if="p.abstract"
+              ref="abstract"
+              class="abstract"
+              :class="{ 'current-only': !highlightAll }"
+              lang="en"
+            >
               <PaperText :text="p.abstract" :hits="matched" math links />
             </p>
             <p v-else class="missing">{{ scopeText }}</p>
@@ -593,7 +617,7 @@ onBeforeUnmount(() => document.removeEventListener('selectionchange', getSelecti
         </footer>
       </article>
       <button class="button primary excerpt" v-if="selection" @pointerdown.prevent @click="excerpt">
-        <Highlighter />
+        <NotebookPen />
         {{ t('摘录到笔记', 'Add to notes') }}
       </button>
     </div>

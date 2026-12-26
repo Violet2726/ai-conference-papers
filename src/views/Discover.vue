@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import PaperText from '../ui/PaperText.vue'
 import { computed, ref, watch } from 'vue'
 import {
   ChevronRight,
@@ -198,7 +199,7 @@ const chartYear = computed(() => Number(selected.value) || years.value[0]!)
             {{ lastPaper.card.venue }}
             <small>{{ lastPaper.card.year }}</small>
           </span>
-          <strong lang="en">{{ lastPaper.card.title }}</strong>
+          <strong lang="en"><PaperText :text="lastPaper.card.title" math /></strong>
           <ArrowRight />
         </button>
         <div v-if="lastQueries.length" class="recent-query">

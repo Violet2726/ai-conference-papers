@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import { parse, queryFrom } from '../src/data/query.ts'
 import type { Card, Paper, Match } from '../src/data/types.ts'
 import { cardMarks, score, explain } from '../src/data/matching.ts'
-import { fragments, linkedText } from '../src/ui/snippet.ts'
+import { excerpt, fragments, linkedText, mathSpans } from '../src/ui/snippet.ts'
 import { searchText, searchInput, listFilter, listMarks, inList } from '../src/ui/search.ts'
 import { notebook } from '../src/library/notebook.ts'
 
@@ -156,6 +156,72 @@ test('typesetting stays intact and separate abstract hits keep their jump target
   assert.deepEqual(
     abstract.filter((x) => x.mark).map((x) => x.text),
     ['one', 'two'],
+  )
+})
+
+test('money stays literal alongside real formulas, nested text and escaped delimiters', () => {
+  const s = String.raw`$15 billion in fees, often in $35 increments. $18/hour vs $60. $8 trillion. ($<$100m) and $\texttt{$A^2$Bench}$, \$1.60. \(x^2\) \[ x + y \] $$a+b$$`
+  const spans = [...mathSpans(s)]
+  assert.deepEqual(
+    spans.map((m) => s.slice(m.index, m.end)),
+    ['$<$', '$\\texttt{$A^2$Bench}$', '\\(x^2\\)', '\\[ x + y \\]', '$$a+b$$'],
+  )
+  assert.deepEqual(
+    spans.map((m) => m.display),
+    [false, false, false, true, true],
+  )
+  assert.deepEqual(
+    [...mathSpans('$20 – $30, then $\\geq$720p and $ 1.7\\times$')].map((m) => m.body),
+    ['\\geq', ' 1.7\\times'],
+  )
+  assert.deepEqual([...mathSpans('$' + 'a'.repeat(901) + '$\n$bad{z$')], [])
+})
+
+test('a short preview keeps complete TeX, Unicode offsets and the strongest passage', () => {
+  const match = (start: number, text: string, expanded = false): Match => ({
+    field: 'abstract',
+    term: text,
+    expanded,
+    start,
+    end: start + Array.from(text).length,
+    text,
+  })
+  const line = 'Early phrase. ' + '🧪 text '.repeat(32)
+  const equation = '$\\text{several parts of a long equation with evidence inside}$'
+  const text = line + equation + ' followed by more. ' + 'extra '.repeat(80)
+  const at = Array.from(line).length + equation.indexOf('evidence')
+  const marks = [match(0, 'Early', true), match(at, 'evidence')]
+  for (const compact of [true, false]) {
+    const segment = excerpt(text, marks, compact)
+    assert.equal(segment.marks.length, 1)
+    assert.ok(segment.text.endsWith('…'))
+    assert.deepEqual(
+      fragments(segment.text, segment.marks)
+        .filter((p) => p.mark)
+        .map((p) => p.text),
+      [equation],
+    )
+    assert.deepEqual(excerpt(text, marks, compact, true), { text, marks })
+    const edge = excerpt('x '.repeat(compact ? 89 : 150) + equation + ' then extra words.', [], compact)
+    assert.ok(edge.text.includes(equation))
+  }
+  const byline = fragments('Zoë Smith', [
+    { ...match(0, 'Zoë', true), field: 'author' },
+    { ...match(4, 'Smith'), field: 'author' },
+  ])
+  assert.deepEqual(
+    byline.map((p) => p.text),
+    ['Zoë Smith'],
+  )
+  const direct = { ...match(0, 'DPO'), field: 'title' as const }
+  const expanded = { ...match(4, 'Direct', true), field: 'title' as const }
+  const chunks = fragments('DPO Direct', [{ ...direct, expanded: true }, direct, expanded])
+  assert.deepEqual(
+    chunks.filter((x) => x.mark).map((x) => [x.text, x.expanded]),
+    [
+      ['DPO', false],
+      ['Direct', true],
+    ],
   )
 })
 

@@ -323,7 +323,7 @@ function toggleAbstract() {
       </button>
       <div v-if="rich && context" class="snippet" :class="{ long: expanded }">
         <p lang="en">
-          <PaperText :text="context.text" :hits="context.marks" :math="expanded" :links="expanded" />
+          <PaperText :text="context.text" :hits="context.marks" math :links="expanded" />
         </p>
         <AbstractSource v-if="expanded && data" :paper="data.paper" />
       </div>

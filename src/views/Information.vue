@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import PaperText from '../ui/PaperText.vue'
 import { computed, ref } from 'vue'
 import {
   BookmarkPlus,
@@ -179,7 +180,7 @@ function toggleExpansion() {
       </button>
     </div>
     <div v-else-if="sheet === 'actions' && selected" class="menu-list">
-      <h3>{{ selected.title }}</h3>
+      <h3 lang="en"><PaperText :text="selected.title" math /></h3>
       <button v-if="route.paper !== selected.id" @click="readSelection">
         <FileText />
         {{ t('打开论文', 'Read paper') }}

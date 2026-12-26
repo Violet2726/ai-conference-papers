@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import PaperText from '../ui/PaperText.vue'
 import { computed, ref, shallowRef, watch } from 'vue'
 import { FileText, Trash2, Upload as UploadIcon, ArrowUpRight } from '@lucide/vue'
 import { digest } from '../data/snapshot.ts'
@@ -296,7 +297,7 @@ async function submit() {
       </button>
       <button :aria-pressed="kind === 'pdf'" :disabled="locked" @click="kind = 'pdf'">PDF</button>
     </div>
-    <p v-if="paper" class="service-title" lang="en">{{ paper.title }}</p>
+    <p v-if="paper" class="service-title" lang="en"><PaperText :text="paper.title" math /></p>
     <p v-if="history" class="hint">
       {{
         t(

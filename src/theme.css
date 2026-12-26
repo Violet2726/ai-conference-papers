@@ -22,7 +22,7 @@
   --attention: #a53132;
   --warn-bg: #ffefef;
   --hit: #fff1ba;
-  --hit-text: #352815;
+  --stroke-hit: #f4c45e;
   --face:
     Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei',
     'Noto Sans CJK SC', sans-serif;
@@ -68,7 +68,7 @@
   --attention: #ffb6b5;
   --warn-bg: #3d252d;
   --hit: #584526;
-  --hit-text: #fff4d2;
+  --stroke-hit: #b7853d;
   --shadow: 0 2px 4px #0002, 0 10px 32px #0001;
   --focus: #97c2ff;
 }
@@ -263,12 +263,17 @@ small {
   color: var(--dim);
 }
 mark {
-  background: var(--hit);
-  color: var(--hit-text);
+  background: color-mix(in srgb, var(--hit) 70%, transparent);
+  color: inherit;
   font-weight: inherit;
   border-radius: 3px;
   box-decoration-break: clone;
   -webkit-box-decoration-break: clone;
+}
+mark.expanded {
+  background: color-mix(in srgb, var(--hit) 35%, transparent);
+  text-decoration: underline dotted 1px;
+  text-underline-offset: 0.16em;
 }
 .skip:not(:focus),
 .sr {
@@ -1186,6 +1191,7 @@ mark {
   padding-right: 1rem;
 }
 .resume strong {
+  min-width: 0;
   display: block;
   font-size: var(--base);
   line-height: 1.45;
