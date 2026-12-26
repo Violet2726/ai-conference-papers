@@ -62,28 +62,34 @@ class Engine:
 
     @cached_property
     def columns(self) -> dict:
-        data = self.store.read(self.store.files["facets"])
+        # Retain the encoded columns. A query rarely needs all five facets,
+        # and the labels are shared by many thousands of records.
+        data = self.store.read(self.store.files["facets"], cache=False)
         values, cols = data["values"], data["columns"]
         if any(len(col) != self.store.size for col in cols.values()) or values["edition"] != [
             e["key"] for e in self.editions
         ]:
             raise IntegrityError("facets")
+        inactive_codes = {i for i, status in enumerate(values["status"]) if status in INACTIVE}
+        inactive = (
+            {n for n, code in enumerate(cols["status"]) if code in inactive_codes}
+            if inactive_codes
+            else set()
+        )
         return {
-            "years": [self.years[e] for e in cols["edition"]],
-            "venues": [self.venues[e] for e in cols["edition"]],
             "edition": cols["edition"],
             "abstract": cols["abstract"],
             "title_words": cols["title_words"],
-            "status": [values["status"][i] for i in cols["status"]],
-            **{
-                name + "s": [values[name][i] or UNKNOWN for i in cols[name]]
-                for name in ("track", "topic", "presentation")
+            "inactive": inactive,
+            "facets": {
+                "years": (cols["edition"], self.years),
+                "venues": (cols["edition"], self.venues),
+                **{
+                    name + "s": (cols[name], [value or UNKNOWN for value in values[name]])
+                    for name in ("track", "topic", "presentation")
+                },
             },
         }
-
-    @cached_property
-    def options(self) -> dict[str, frozenset]:
-        return {name: frozenset(self.columns[name]) for name in FACETS}
 
     def execute(self, query: Query, facets: tuple[str, ...] = ()) -> Results:
         if self._last and self._last[:2] == (query, facets):
@@ -114,10 +120,15 @@ class Engine:
         ]
         if not allowed:
             raise InvalidQuery("empty_scope")
-        filters = {name: set(getattr(query, name)) for name in FACETS if getattr(query, name)}
-        for name, values in filters.items():
-            if values - self.options[name]:
-                raise InvalidQuery("unknown_filter", field=name)
+        dimensions = cols["facets"]
+        filters = {}
+        for name in FACETS:
+            if selected_values := getattr(query, name):
+                codes, labels = dimensions[name]
+                chosen = set(selected_values)
+                if chosen.difference(labels):
+                    raise InvalidQuery("unknown_filter", field=name)
+                filters[name] = (codes, {i for i, v in enumerate(labels) if v in chosen})
         scope = {
             "editions": len(allowed),
             "records": sum(self.editions[i]["records"] for i in allowed),
@@ -139,6 +150,7 @@ class Engine:
             candidates = range(self.store.size)
         counters: dict[str, Counter] = {name: Counter() for name in facets}
         order = []
+        inactive = cols["inactive"]
         for n in candidates:
             if (
                 n in excluded
@@ -147,14 +159,14 @@ class Engine:
                 or cols["edition"][n] not in frozen
             ):
                 continue
-            if ids is None and not query.include_inactive and cols["status"][n] in INACTIVE:
+            if ids is None and not query.include_inactive and n in inactive:
                 continue
             if not filters and not counters:
                 order.append(n)
                 continue
             failed = None
-            for name, values in filters.items():
-                if cols[name][n] not in values:
+            for name, (codes, values) in filters.items():
+                if codes[n] not in values:
                     if failed is not None:
                         failed = "multiple"
                         break
@@ -162,13 +174,15 @@ class Engine:
             if failed is None:
                 order.append(n)
                 for name, counter in counters.items():
-                    counter[cols[name][n]] += 1
+                    codes, labels = dimensions[name]
+                    counter[labels[codes[n]]] += 1
             elif failed in counters:
-                counters[failed][cols[failed][n]] += 1
+                codes, labels = dimensions[failed]
+                counters[failed][labels[codes[n]]] += 1
         warnings = []
         if ids and not order:
             warnings.append("OUTSIDE_SCOPE")
-        if ids and cols["status"][ids[0]] in INACTIVE:
+        if ids and ids[0] in inactive:
             warnings.append("INACTIVE")
         if scope["abstracts"] < scope["records"]:
             warnings.append("LIMITED_ABSTRACT_COVERAGE")
@@ -189,8 +203,9 @@ class Engine:
             if query.sort == "relevance"
             else set(),
         )
-        years = cols["years"]
-        order.sort(key=lambda n: result.key(n, years[n]))
+        editions = cols["edition"]
+        years = self.years
+        order.sort(key=lambda n: result.key(n, years[editions[n]]))
         self._last = (query, facets, result)
         return result
 

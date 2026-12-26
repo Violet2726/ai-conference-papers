@@ -13,6 +13,7 @@ import subprocess
 import sys
 import time
 import unicodedata
+from collections import Counter
 from importlib.metadata import version
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -48,6 +49,7 @@ def check_install():
         # change between releases. A search count alone would miss swapped hits.
         cpp = re.compile(r"(?<![^\W_])c\+\+(?![^\W_])")
         expected = set()
+        dimensions = {}
         count = 0
         for path in (data / "search/details").glob("*.json.gz"):
             for row in json.loads(gzip.decompress(path.read_bytes())):
@@ -57,6 +59,7 @@ def check_install():
                 fields = [row["title"], row["abstract"], row["topic"], *row["authors"]]
                 if any(cpp.search(unicodedata.normalize("NFKC", s).casefold()) for s in fields if s):
                     expected.add(row["id"])
+                    dimensions[row["id"]] = (row["evidence"]["source"].split("/")[0], row["year"])
         assert count == status["records"] and "iclr-2026-oO6D0whLDo" in expected
         hits = []
         cursor = None
@@ -70,6 +73,16 @@ def check_install():
             if not cursor:
                 break
         assert set(hits) == expected and len(hits) == len(expected)
+        # Both labels occur in multiple editions. Each facet is counted with
+        # its own filter removed and the other filter still applied.
+        selected = db.search(
+            Query("C++", venues=["iclr"], years=[2026]), limit=50, facets=["years", "venues"]
+        )
+        assert selected.facets["years"] == Counter(y for v, y in dimensions.values() if v == "iclr")
+        assert selected.facets["venues"] == Counter(v for v, y in dimensions.values() if y == 2026)
+        assert {hit.id for hit in selected.items} == {
+            pid for pid, group in dimensions.items() if group == ("iclr", 2026)
+        }
         assert db.resolve("arXiv:2302.02091").id == "aaai-2023-25071"
         assert (
             db.resolve("https://dblp.org/rec/conf/www/ZhaoLPYX26").id

@@ -195,7 +195,7 @@ class Catalog:
 
         def key(i: int) -> tuple:
             n = result.order[i]
-            return result.key(n, self._engine.columns["years"][n])
+            return result.key(n, self._engine.years[self._engine.columns["edition"][n]])
 
         start = page_start(cursor, binding, total, key)
         meta = dict(

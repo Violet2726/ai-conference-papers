@@ -161,11 +161,8 @@ def export(
             raise CatalogError(field="selected_ids", reason="duplicate_or_outside_query")
         order = chosen
     warnings = list(results.warnings)
-    inactive = [
-        db._store.record(n)["id"]
-        for n in order
-        if db._engine.columns["status"][n] in ("withdrawn", "retracted")
-    ]
+    inactive_rows = db._engine.columns["inactive"]
+    inactive = [db._store.record(n)["id"] for n in order if n in inactive_rows]
     if inactive and "INACTIVE" not in warnings:
         warnings.append("INACTIVE")
     meta = dict(
