@@ -1,6 +1,6 @@
 [project]
 name = "ai-conference-services"
-version = "1.0.0"
+version = "1.0.1"
 description = "Self-hosted academic translation with per-job usage limits and optional isolated PDF rendering."
 readme = "README.md"
 requires-python = ">=3.12,<3.15"

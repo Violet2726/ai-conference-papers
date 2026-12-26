@@ -148,9 +148,9 @@ def plan_batch(session: BoundedOpenAITranslator, source_rows: list[dict]) -> Bat
     marker_maps: dict[int, dict[str, str]] = {}
     next_slot = 1
 
-    def protect_row(text: str) -> tuple[str, dict[str, str]]:
+    def protect_row(text: str, label: str = "") -> tuple[str, dict[str, str]]:
         nonlocal next_slot
-        protected, tokens = session._protect_engine_input(text, start=next_slot)
+        protected, tokens = session._protect_engine_input(text, start=next_slot, label=label)
         next_slot += len(tokens)
         return protected, tokens
 
@@ -206,7 +206,7 @@ def plan_batch(session: BoundedOpenAITranslator, source_rows: list[dict]) -> Bat
             exact_preserved_rows.add(row_id)
             continue
         if row_id in title_row_ids:
-            protected_inputs[row_id], marker_maps[row_id] = protect_row(source)
+            protected_inputs[row_id], marker_maps[row_id] = protect_row(source, label)
             continue
         if classify_row(source, label).preserve:
             exact_preserved_rows.add(row_id)
@@ -228,7 +228,7 @@ def plan_batch(session: BoundedOpenAITranslator, source_rows: list[dict]) -> Bat
             model_rows.append(row)
             continue
         row = dict(source_row)
-        row["input"], marker_maps[row_id] = protect_row(source)
+        row["input"], marker_maps[row_id] = protect_row(source, label)
         protected_inputs[row_id] = row["input"]
         model_rows.append(row)
 

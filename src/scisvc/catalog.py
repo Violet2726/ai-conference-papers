@@ -8,6 +8,7 @@ import re
 import zlib
 from collections import OrderedDict
 from pathlib import Path
+from threading import Lock
 from urllib.parse import urljoin
 
 import httpx
@@ -27,6 +28,7 @@ class PaperCatalog:
         self.settings = settings
         self._transport = transport
         self._entries: dict[str, dict] = {}
+        self._cache_lock = Lock()
         self._cache: OrderedDict[str, dict] = OrderedDict()
 
     @property
@@ -35,7 +37,8 @@ class PaperCatalog:
 
     def load(self) -> None:
         self._entries.clear()
-        self._cache.clear()
+        with self._cache_lock:
+            self._cache.clear()
         root = self.settings.catalog_dir
         if not root or not self.settings.snapshot:
             return
@@ -96,9 +99,10 @@ class PaperCatalog:
             raise invalid() from None
 
     def _shard(self, edition: str) -> dict:
-        if edition in self._cache:
-            self._cache.move_to_end(edition)
-            return self._cache[edition]
+        with self._cache_lock:
+            if edition in self._cache:
+                self._cache.move_to_end(edition)
+                return self._cache[edition]
         if edition not in self._entries:
             raise ServiceError("PAPER_NOT_FOUND", "Unknown paper in the selected snapshot.", 404)
         info = self._entries[edition]
@@ -123,7 +127,7 @@ class PaperCatalog:
                 or len(items) != info["records"]
                 or any(not pid.startswith(edition.replace("/", "-") + "-") for pid in mapping)
                 or any(
-                    item.get("status") not in ("accepted", "published")
+                    item.get("status") not in ("accepted", "published", "withdrawn", "retracted")
                     or not isinstance(item.get("title"), str)
                     or not isinstance(item.get("url"), str)
                     or item.get("pdf_url") is not None
@@ -142,9 +146,10 @@ class PaperCatalog:
             RecursionError,
         ):
             raise invalid() from None
-        self._cache[edition] = mapping
-        while len(self._cache) > 3:
-            self._cache.popitem(last=False)
+        with self._cache_lock:
+            self._cache[edition] = mapping
+            while len(self._cache) > 3:
+                self._cache.popitem(last=False)
         return mapping
 
     def resolve(self, source: PaperSource) -> dict:

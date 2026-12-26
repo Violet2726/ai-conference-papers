@@ -2,7 +2,7 @@ name: Personal research services
 
 on:
   push:
-    branches: [services, dev/refactor-services]
+    branches: [services]
   pull_request:
     branches: [services]
   workflow_dispatch:
@@ -44,8 +44,14 @@ jobs:
       - run: .venv/bin/python -m scripts.corpus.claims
       - run: .venv/bin/python -m build
         env:
-          SOURCE_DATE_EPOCH: "1797897600"
-      - run: .venv/bin/scisvc openapi | cmp - docs/openapi.json
+          SOURCE_DATE_EPOCH: "1798243200"
+      - name: Verify the installed wheel outside the source tree
+        run: |
+          set -euo pipefail
+          uv pip install --no-index --no-deps --reinstall dist/*.whl
+          cd "$RUNNER_TEMP"
+          "$GITHUB_WORKSPACE/.venv/bin/scisvc" doctor
+          "$GITHUB_WORKSPACE/.venv/bin/scisvc" openapi | cmp - "$GITHUB_WORKSPACE/docs/openapi.json"
   container:
     runs-on: ubuntu-latest
     timeout-minutes: 10

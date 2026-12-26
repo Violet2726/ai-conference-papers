@@ -59,6 +59,8 @@ with httpx.Client(base_url="http://127.0.0.1:8000", trust_env=False, timeout=30)
 PY
 ~~~
 
+Use the four request budget fields shown above and an optional `max_cost_usd`. The capabilities object also includes service limits that are invalid in a translation request. The service rejects malformed budgets with `INVALID_LIMITS` and invalid preview selections with `INVALID_PAGE_RANGE`, both HTTP 422. These errors create no job. A page outside an actual PDF has a separate `PAGE_RANGE_OUT_OF_BOUNDS` error.
+
 An empty abstract is valid. The service does not invent text for it. An optional `reader_paper_id` on a text or upload source links history to a reading context. It says nothing about the provenance of the submitted bytes.
 
 ### Using an explicit hosted provider
@@ -103,7 +105,7 @@ An upload authorizes local storage and preflight. Translation requires a separat
 }
 ~~~
 
-For an approved publisher source, replace only `source` with `{"type":"paper","paper_id":"acl-2023-short.133","snapshot":"861e7018698c4c5803e1d8ec6e29a3fe34ba6b85dd91ef93470f6e77eff5c9f5"}` on the matching release. A locator cannot guarantee publisher access or grant translation rights.
+For an approved publisher source, replace only `source` with `{"type":"paper","paper_id":"acl-2023-short.133","snapshot":"<trusted-manifest-sha256>"}` using the exact 64-character lowercase fingerprint shared by the service and reader. A locator cannot guarantee publisher access or grant translation rights.
 
 ## Recover and cancel
 

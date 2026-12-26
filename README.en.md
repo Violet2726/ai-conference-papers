@@ -1,6 +1,6 @@
 # AI Conference Papers · Self-hosted translation
 
-[Search papers](https://ai-conference-papers-web.vercel.app/) · [Service release](https://github.com/Violet2726/ai-conference-papers/releases/tag/services-1.0.0) · [SDK and catalog](https://github.com/Violet2726/ai-conference-papers/tree/sdk) · [Web source](https://github.com/Violet2726/ai-conference-papers/tree/frontend)
+[Search papers](https://ai-conference-papers-web.vercel.app/) · [Service release](https://github.com/Violet2726/ai-conference-papers/releases/tag/services-1.0.1) · [SDK and catalog](https://github.com/Violet2726/ai-conference-papers/tree/sdk) · [Web source](https://github.com/Violet2726/ai-conference-papers/tree/frontend)
 
 [中文](README.md) · [HTTP contract](docs/frontend-integration.md) · [Operations](docs/operations.md) · [Privacy](docs/security.md) · [Verification](docs/verification.md)
 

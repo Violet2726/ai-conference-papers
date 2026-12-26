@@ -26,9 +26,6 @@ def check(root: Path, pin: str) -> dict:
         raise ValueError("Catalog fingerprint does not match")
     manifest = json.loads(raw)
     expected = manifest["records"]
-    files = [f for f in manifest["files"] if f["role"] == "catalog"]
-    if len(files) != len(manifest["editions"]):
-        raise ValueError("Missing independent records")
 
     def never_fetch(_request):
         raise AssertionError("The check must stay offline")
@@ -37,7 +34,7 @@ def check(root: Path, pin: str) -> dict:
     # operator configuration and never perform a network lookup.
     hosts = Counter()
 
-    def records(item):
+    def read(item):
         base = root.resolve()
         path = (base / item["path"]).resolve()
         if not path.is_relative_to(base) or path.stat().st_size != item["bytes"]:
@@ -45,13 +42,21 @@ def check(root: Path, pin: str) -> dict:
         data = path.read_bytes()
         if hashlib.sha256(data).hexdigest() != item["sha256"]:
             raise ValueError("Corrupt catalog block")
-        with gzip.open(path, "rb") as stream:
-            for line in stream:
-                yield json.loads(line)
+        block = gzip.decompress(data)
+        if len(block) != item["max_decoded_bytes"]:
+            raise ValueError("Incorrect block length")
+        rows = json.loads(block)
+        if not isinstance(rows, list) or len(rows) != item["records"]:
+            raise ValueError("Incorrect block count")
+        return rows
+
+    (directory,) = (f for f in manifest["files"] if f["role"] == "details")
+    files = read(directory)
+    eligible = {"accepted", "published"}
 
     for item in files:
-        for row in records(item):
-            if row["pdf_url"]:
+        for row in read(item):
+            if row["pdf_url"] and row["status"] in eligible:
                 hosts[urlsplit(row["pdf_url"]).hostname] += 1
     settings = Settings(
         _env_file=None,
@@ -64,11 +69,11 @@ def check(root: Path, pin: str) -> dict:
     reader.load()
     loaded = time.perf_counter()
     counts = Counter()
-    no_link = 0
+    no_link = inactive = 0
     peak_cache = 0
     seen = set()
     for item in files:
-        for row in records(item):
+        for row in read(item):
             pid = row["id"]
             if pid in seen:
                 raise ValueError("Duplicate paper")
@@ -78,17 +83,23 @@ def check(root: Path, pin: str) -> dict:
             try:
                 locator = reader.resolve(source)
             except ServiceError as error:
-                if row["pdf_url"] is None and error.code == "PAPER_SOURCE_UNAVAILABLE":
+                if error.code != "PAPER_SOURCE_UNAVAILABLE":
+                    raise
+                if row["status"] not in eligible:
+                    inactive += 1
+                elif row["pdf_url"] is None:
                     no_link += 1
-                    continue
-                raise
+                else:
+                    raise
+                continue
             assert locator == {k: row[k] for k in ("id", "title", "url", "pdf_url", "status")}
             peak_cache = max(peak_cache, len(reader._cache))
-    assert len(seen) == expected and len(seen) == sum(hosts.values()) + no_link
+    assert len(seen) == expected and len(seen) == sum(hosts.values()) + no_link + inactive
     assert peak_cache <= 3
     return {
         "snapshot": pin,
-        "editions": len(files),
+        "editions": len(manifest["editions"]),
+        "inactive": inactive,
         "checked": len(seen),
         "missing_pdf": no_link,
         "resolved": sum(hosts.values()),

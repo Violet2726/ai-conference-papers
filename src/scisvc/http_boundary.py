@@ -203,6 +203,25 @@ def install_boundaries(app: FastAPI, settings: Settings) -> None:
 
     @app.exception_handler(RequestValidationError)
     async def invalid_request(request: Request, error: RequestValidationError):
+        # Validation errors include private input and arbitrary extra field names.
+        # Match only the public schema paths and return fixed recovery instructions.
+        fields = {
+            tuple(issue["loc"][:3]) for issue in error.errors() if len(issue.get("loc", ())) >= 3
+        }
+        if ("body", "pdf", "pages") in fields:
+            return _problem(
+                request,
+                "INVALID_PAGE_RANGE",
+                "Select one or two consecutive pages starting at 1 or later, or use 'all'.",
+                422,
+            )
+        if fields.intersection({("body", "pdf", "limits"), ("body", "summary", "limits")}):
+            return _problem(
+                request,
+                "INVALID_LIMITS",
+                "Set requests, input_tokens, output_tokens, seconds and optional max_cost_usd.",
+                422,
+            )
         return _problem(
             request, "INVALID_REQUEST", "Check the request fields, permissions and limits.", 422
         )

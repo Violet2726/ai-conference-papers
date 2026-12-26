@@ -76,11 +76,11 @@ BWRAP_PATH=/usr/bin/bwrap
 
 ### Paper retrieval by ID
 
-Use the immutable `confpapers/data/` directory from the matching main source checkout or installed wheel. For a minimal copy, keep `manifest.json` byte-for-byte and all files with role `locator`, using their unchanged relative paths. The service reads no Python code from this directory. Compare the manifest's SHA-256 with a separately trusted pin.
+Use the immutable `confpapers/data/` directory from the matching SDK checkout or installed wheel. For a minimal copy, keep `manifest.json` byte-for-byte and all files with role `locator`, using their unchanged relative paths. The service reads no Python code from this directory. Use the snapshot from the approved SDK release’s `confpapers/pin.json`. Compare that value with the SHA-256 of the local manifest before enabling retrieval. Recheck both settings when replacing the catalog.
 
 ~~~dotenv
 CATALOG_DIR=/absolute/path/to/confpapers/data
-SNAPSHOT=861e7018698c4c5803e1d8ec6e29a3fe34ba6b85dd91ef93470f6e77eff5c9f5
+SNAPSHOT=<trusted-manifest-sha256>
 PAPER_PDF_HOST_ALLOWLIST=aclanthology.org,proceedings.mlr.press
 ~~~
 

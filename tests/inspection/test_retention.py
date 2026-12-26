@@ -1,7 +1,6 @@
 import json
 
 from scisvc.classification.decision import classify_row
-from scisvc.inspection.annotations import _split_reference_blocks
 from scisvc.inspection.english import _unchanged_english_run
 from scisvc.inspection.tracking import inspect_translation_tracking
 
@@ -223,56 +222,33 @@ def test_final_pdf_check_classifies_untracked_rows_in_dense_table_blocks():
     assert run[2] == 1
 
 
-def test_final_english_check_exempts_only_blocks_inside_reference_span():
+def test_final_checks_follow_the_same_reference_lines_across_pages():
+    import pymupdf
+
+    from scisvc.translation.document import DocumentContext
+
     prose = "This method does not establish causality under realistic data distributions."
     author = "He, H., Liu, Y., Shen, Z., and Wang, Z."
-    reference = (
-        "Fundamental limits of statistical watermarking for LLMs with fixed and optimizable "
-        "common randomness, 2026. arXiv:2611.19305."
-    )
-    opening_page = [
-        (30, 0, 210, 18, prose),
-        (30, 20, 210, 32, "References"),
-        (30, 40, 210, 52, author),
-        (40, 54, 210, 80, reference),
-    ]
-    reference_blocks = _split_reference_blocks(opening_page, 9, [(9, 11)])
-    assert reference_blocks == {2, 3}
-    assert _split_reference_blocks(opening_page[1:], 10, [(9, 11)]) == {0, 1, 2}
-    assert _split_reference_blocks(opening_page, 12, [(9, 11)]) == set()
-
-    unchanged = _unchanged_english_run(
-        [block[4] for block in opening_page],
-        [prose, reference],
-        reference_blocks=reference_blocks,
-    )
-    assert unchanged[0] == 10
-    assert unchanged[2] == 0
-
-
-def test_final_english_check_exempts_references_before_appendix_on_closing_page():
-    author = "Changtong Zan and Keqin Peng."
-    reference = "Vega-mt: The jd explore academy machine translation system for wmt22. In WMT."
-    appendix_heading = "A\nAppendix"
-    appendix_prose = (
-        "This parameter analysis describes how the model behaves under several settings."
-    )
-    closing_page = [
-        (30, 0, 210, 18, author),
-        (30, 20, 210, 32, reference),
-        (30, 40, 210, 52, appendix_heading),
-        (30, 60, 210, 72, appendix_prose),
-    ]
-
-    reference_blocks = _split_reference_blocks(closing_page, 11, [(9, 11)])
-    unchanged = _unchanged_english_run(
-        [block[4] for block in closing_page],
-        [author, reference],
-        reference_blocks=reference_blocks,
-    )
-
-    assert reference_blocks == {0, 1}
-    assert unchanged[0] == 0
+    reference = "Fundamental limits of statistical watermarking for language models."
+    with pymupdf.open() as document:
+        for entries in (
+            [(prose, 10), ("References", 12), (author, 9), (reference, 9)],
+            [(author, 9), (reference, 9)],
+            [(author, 9), (reference, 9), ("A", 12), ("Further Experiments", 12), (prose, 10)],
+            [(prose, 10)],
+        ):
+            page = document.new_page()
+            for i, (text, size) in enumerate(entries):
+                page.insert_text((32, 44 + i * 32), text, fontsize=size)
+        source = DocumentContext.read(document).source
+    assert source.references == [{2, 3}, {0, 1}, {0, 1}, set()]
+    for page, index in ((0, 0), (2, 4)):
+        count, _, block, _ = _unchanged_english_run(
+            source.blocks[page],
+            [author, reference, prose],
+            reference_blocks=source.references[page],
+        )
+        assert (count, block) == (10, index)
 
 
 def test_tracking_retained_texts_feed_final_pdf_exemption(tmp_path):

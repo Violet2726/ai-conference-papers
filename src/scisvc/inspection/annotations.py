@@ -3,10 +3,6 @@
 import re
 
 from scisvc.classification.annotations import _is_pseudocode_block
-from scisvc.classification.bibliography import (
-    is_bibliography_heading,
-    is_section_heading_row,
-)
 from scisvc.classification.decision import classify_row
 from scisvc.inspection.words import _english_words
 
@@ -121,32 +117,3 @@ def _has_retained_english_annotation(source_blocks: list[str], output_blocks: li
         ):
             return True
     return False
-
-
-def _split_reference_blocks(
-    blocks: list[tuple], page: int, spans: list[tuple[int, int | None]]
-) -> set[int]:
-    """Mark source blocks inside the bibliography for final-PDF checking."""
-    starts_or_closes_here = any(start == page or end == page for start, end in spans)
-    closes_here = any(end == page for _start, end in spans)
-    continuous = any(start < page and (end is None or page < end) for start, end in spans)
-    if continuous and not starts_or_closes_here:
-        # A page strictly inside a full-document span has no section boundary;
-        # its English reference entries are retained by policy.
-        return set(range(len(blocks)))
-    if not starts_or_closes_here:
-        return set()
-
-    result = set()
-    inside = any(start < page and end == page for start, end in spans)
-    for i, block in enumerate(blocks):
-        lines = block[4].splitlines()
-        if any(is_bibliography_heading(line) for line in lines):
-            inside = True
-            continue
-        if closes_here and inside and any(is_section_heading_row(line) for line in lines):
-            inside = False
-            continue
-        if inside:
-            result.add(i)
-    return result

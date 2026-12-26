@@ -1,6 +1,6 @@
 # AI Conference Papers · 自托管翻译
 
-[在线检索](https://ai-conference-papers-web.vercel.app/) · [服务发行包](https://github.com/Violet2726/ai-conference-papers/releases/tag/services-1.0.0) · [SDK 和目录](https://github.com/Violet2726/ai-conference-papers/tree/sdk) · [网页源码](https://github.com/Violet2726/ai-conference-papers/tree/frontend)
+[在线检索](https://ai-conference-papers-web.vercel.app/) · [服务发行包](https://github.com/Violet2726/ai-conference-papers/releases/tag/services-1.0.1) · [SDK 和目录](https://github.com/Violet2726/ai-conference-papers/tree/sdk) · [网页源码](https://github.com/Violet2726/ai-conference-papers/tree/frontend)
 
 [English](README.en.md) · [接口](docs/frontend-integration.md) · [部署](docs/operations.md) · [数据与安全](docs/security.md) · [验收](docs/verification.md)
 

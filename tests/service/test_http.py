@@ -3,7 +3,7 @@
 import json
 from uuid import uuid4
 
-from tests.service.support import headers, summary
+from tests.service.support import headers, pdf, summary
 
 PATH = "/v1/translations"
 ALLOWED = "http://127.0.0.1:8765"
@@ -89,4 +89,25 @@ def test_public_routes_and_invalid_requests_expose_no_credentials(local):
     unauthorized = client.get(PATH)
     assert unauthorized.headers["www-authenticate"] == "Bearer"
     assert unauthorized.headers["cache-control"] == "no-store"
+    assert not model.requests
+
+
+def test_page_range_and_budget_guidance_is_safe_and_precedes_dispatch(local):
+    client, user, _, model = local
+    poison = "PRIVATE USER INPUT"
+    for body, reason in (
+        (pdf(uuid4(), pages={"first": 2, "last": 4}), "INVALID_PAGE_RANGE"),
+        (pdf(uuid4(), pages={"first": poison, "last": 1}), "INVALID_PAGE_RANGE"),
+        (pdf(uuid4(), pages={"first": 3, "last": 2}), "INVALID_PAGE_RANGE"),
+        (summary(limits={poison: 1}), "INVALID_LIMITS"),
+        (pdf(uuid4(), limits=client.get("/v1/capabilities").json()["limits"]), "INVALID_LIMITS"),
+    ):
+        key = uuid4()
+        response = client.post(PATH, headers=headers(user, key), json=body)
+        assert response.status_code == 422
+        problem = response.json()
+        assert problem["code"] == reason
+        assert problem["action"] == "correct_request" and not problem["retryable"]
+        assert poison not in response.text and user not in response.text
+        assert client.get(f"/v1/operations/{key}", headers=headers(user)).status_code == 404
     assert not model.requests

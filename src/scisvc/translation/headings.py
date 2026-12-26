@@ -30,6 +30,35 @@ _CONTEXT = (
 )
 
 
+def section_designators(pages: SourcePages) -> set[str]:
+    """Identify standalone letters belonging to a sequence of typeset headings.
+
+    A leading English article alone is not evidence. Require separate runs in
+    the same block and consecutive letters of comparable height in reading order.
+    """
+    previous: tuple[str, float, str] | None = None
+    confirmed: set[str] = set()
+    for blocks, refs in zip(pages.geometry, pages.references, strict=True):
+        for i, (text, _left, top, _right, bottom) in enumerate(blocks):
+            if i in refs:
+                continue
+            parts = text.strip().splitlines()
+            if len(parts) != 2 or not re.fullmatch(r"[A-Z]\.?", parts[0].strip()):
+                continue
+            title = parts[1].strip()
+            if not title or not title[0].isupper() or title.endswith("."):
+                continue
+            letter = parts[0].strip()[0]
+            height = bottom - top
+            key = normalize_text(text)
+            if previous:
+                prior, size, other = previous
+                if ord(letter) == ord(prior) + 1 and abs(height - size) <= 1.5:
+                    confirmed.update((other, key))
+            previous = letter, height, key
+    return confirmed
+
+
 def heading_contexts(pages: SourcePages) -> dict[str, str]:
     """Index only unique single-line titles with prose just below them in the same column."""
     evidence: dict[str, str | None] = {}

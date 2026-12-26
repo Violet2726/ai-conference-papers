@@ -49,6 +49,8 @@ def write_catalog(root: Path) -> str:
                 status="published",
             ),
         ]
+        for state in ("withdrawn", "retracted"):
+            data.append(dict(data[0], id=f"iclr-{year}-{state}", status=state))
         rows = json.dumps(data, separators=(",", ":")).encode()
         compressed = gzip.compress(rows, mtime=0)
         member = f"lookup/{edition}.json.gz"
@@ -67,7 +69,9 @@ def write_catalog(root: Path) -> str:
                 max_decoded_bytes=len(rows),
             )
         )
-    manifest = json.dumps(dict(contract=1, records=8, editions=entries, files=files)).encode()
+    manifest = json.dumps(
+        dict(contract=1, records=sum(e["records"] for e in entries), editions=entries, files=files)
+    ).encode()
     (root / "manifest.json").write_bytes(manifest)
     return hashlib.sha256(manifest).hexdigest()
 
@@ -92,6 +96,8 @@ def test_pinned_projection_rechecks_files_and_bounds_memory(tmp_path):
         assert len(catalog._cache) <= 3
     for item, code in [
         (source(pin, "iclr-2026-_missing"), "PAPER_SOURCE_UNAVAILABLE"),
+        (source(pin, "iclr-2026-withdrawn"), "PAPER_SOURCE_UNAVAILABLE"),
+        (source(pin, "iclr-2026-retracted"), "PAPER_SOURCE_UNAVAILABLE"),
         (source(pin, "iclr-2026-unknown"), "PAPER_NOT_FOUND"),
         (source("a" * 64), "SNAPSHOT_MISMATCH"),
     ]:
@@ -145,6 +151,11 @@ def test_operator_policy_applies_to_every_fetch_and_all_files_are_accounted_for(
             yield data
             raise httpx.ReadError("interrupted")
 
+    class FragmentedStream(httpx.SyncByteStream):
+        def __iter__(self):
+            yield data[:2]
+            yield data[2:]
+
     def receive(request):
         calls.append(str(request.url))
         assert "authorization" not in request.headers and "cookie" not in request.headers
@@ -166,7 +177,7 @@ def test_operator_policy_applies_to_every_fetch_and_all_files_are_accounted_for(
                     "set-cookie": "public_preference=none",
                 },
             )
-        return httpx.Response(200, content=data)
+        return httpx.Response(200, stream=FragmentedStream())
 
     settings = Settings(_env_file=None, max_pdf_bytes=1024, paper_pdf_host_allowlist=HOST)
     reader = PaperCatalog(settings, httpx.MockTransport(receive))

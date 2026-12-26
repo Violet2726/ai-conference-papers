@@ -27,7 +27,6 @@ from scisvc.classification.surface import (
     DocumentVocabulary,
     plain_text,
 )
-from scisvc.inspection.annotations import _split_reference_blocks
 from scisvc.inspection.pages import SourcePages
 from scisvc.translation.source import punctuation_text
 
@@ -77,15 +76,13 @@ def _text_lines(number: int, layer: pymupdf.TextPage):
             spans = line.get("spans", [])
             text = " ".join(span["text"] for span in spans).strip()
             if text and spans:
-                yield number, text, max(float(span["size"]) for span in spans)
+                yield block["number"], (number, text, max(float(span["size"]) for span in spans))
 
 
-def _document_bibliography_rows(lines: list[Line]) -> BibliographyProvenance:
+def _document_bibliography_rows(lines: list[Line], regions: list[bool]) -> BibliographyProvenance:
     reference_lines: list[str] = []
     non_reference_lines: dict[int, list[str]] = {}
-    for (page_number, text, _size), inside in zip(
-        lines, bibliography_line_regions(lines), strict=True
-    ):
+    for (page_number, text, _size), inside in zip(lines, regions, strict=True):
         key = bibliography_row_key(text)
         if key:
             if inside:
@@ -157,7 +154,7 @@ def _bibliography_spans(document) -> list[tuple[int, int | None]]:
     lines = []
     for number, page in enumerate(document, 1):
         layer = page.get_textpage(flags=pymupdf.TEXTFLAGS_TEXT)
-        lines.extend(_text_lines(number, layer))
+        lines.extend(line for _, line in _text_lines(number, layer))
     return bibliography_spans(lines)
 
 
@@ -172,12 +169,12 @@ class DocumentContext:
     vocabulary: DocumentVocabulary
     bibliography: BibliographyProvenance
     figures: FigureTextProvenance
-    spans: list[tuple[int, int | None]]
 
     @classmethod
     def read(cls, document: pymupdf.Document) -> DocumentContext:
         pages = SourcePages()
         lines: list[Line] = []
+        block_ids: list[tuple[int, int]] = []
         layouts = []
         for number, page in enumerate(document, 1):
             # Extract one text layer without image buffers. PyMuPDF block
@@ -186,11 +183,17 @@ class DocumentContext:
             blocks = layer.extractBLOCKS()
             pages.add(page, layer.extractText(), blocks)
             layouts.append((float(page.cropbox.height), blocks))
-            lines.extend(_text_lines(number, layer))
+            for block_number, line in _text_lines(number, layer):
+                lines.append(line)
+                block_ids.append((number, block_number))
 
-        spans = bibliography_spans(lines)
+        # Routing and final inspection must agree on the exact same lines.
+        # A block straddling a section boundary is never exempt as a whole.
+        regions = bibliography_line_regions(lines)
+        outside = {block for block, inside in zip(block_ids, regions, strict=True) if not inside}
+        references = set(block_ids) - outside
         pages.references = [
-            _split_reference_blocks(blocks, number, spans)
+            {i for i, block in enumerate(blocks) if (number, block[5]) in references}
             for number, (_, blocks) in enumerate(layouts, 1)
         ]
         full_text = "\n".join(pages.texts)
@@ -200,7 +203,6 @@ class DocumentContext:
             keywords=_document_keyword_rows(layouts),
             punctuation=punctuation_text(full_text),
             vocabulary=DocumentVocabulary.from_document_text(full_text),
-            bibliography=_document_bibliography_rows(lines),
+            bibliography=_document_bibliography_rows(lines, regions),
             figures=_document_figure_rows(lines, len(layouts)),
-            spans=spans,
         )

@@ -51,7 +51,7 @@ Run these from the source checkout with the base environment. The CLI exercise u
 .venv/bin/python -m scripts.corpus.claims
 ~~~
 
-The catalog check needs a read-only copy of the SDK data and an independently trusted manifest SHA-256. It streams the record blocks, checks every locator field against its record, distinguishes missing links and refuses any network request. It cannot establish that a publisher will serve a PDF.
+The catalog check needs a read-only copy of the SDK data and an independently trusted manifest SHA-256. It reads the verified details directory one block at a time, checks every locator field against its record, distinguishes missing links and inactive publications and refuses any network request. It cannot establish that a publisher will serve a PDF.
 
 ~~~bash
 .venv/bin/python -m scripts.catalog_acceptance --catalog "$CATALOG" --snapshot "$SNAPSHOT"

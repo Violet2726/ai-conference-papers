@@ -83,3 +83,54 @@ def test_batch_attaches_recovered_sentence_to_the_given_heading_only(monkeypatch
     system, user = observed[0]
     assert LEAD not in system["content"] and LEAD in user["content"]
     assert paragraph_input(user["content"])[1] == ROWS
+
+
+def test_standalone_section_letters_are_protected_in_batches_and_retries(monkeypatch):
+    from scisvc.classification.rows import paragraph_input
+    from scisvc.translation.headings import section_designators
+    from tests.translation.support import _batch_prompt, _translator_with_completion
+
+    pages = SourcePages(
+        geometry=[
+            [
+                ("A\nStudy of Images", 48, 10, 230, 42),
+                ("A\nAdditional Analysis", 48, 150, 240, 163),
+                ("B\nLearning Rates", 48, 305, 250, 318),
+                ("C\nReference Entry", 48, 380, 210, 393),
+            ]
+        ],
+        references=[{3}],
+    )
+    labels = section_designators(pages)
+    assert labels == {"a additional analysis", "b learning rates"}
+    rows = [
+        dict(id=3, input="A Additional Analysis", layout_label="title"),
+        dict(id=4, input="B Learning Rates", layout_label="title"),
+    ]
+
+    def completion(messages, **kwargs):
+        payload = paragraph_input(messages[1]["content"])[1]
+        assert [r["input"] for r in payload] == [
+            "[[V1]] Additional Analysis",
+            "[[V2]] Learning Rates",
+        ]
+        return json.dumps(
+            [dict(id=3, output="[[V1]] 补充分析"), dict(id=4, output="[[V2]] 学习率")]
+        )
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    translator.section_designators = labels
+    translator.terminology._terms = []
+    try:
+        result = translator.do_llm_translate(_batch_prompt(rows), {"request_json_mode": True})
+        assert (
+            translator._protect_engine_input("A Additional Analysis", label="title")[0]
+            == "[[V1]] Additional Analysis"
+        )
+        assert (
+            translator._protect_engine_input("A Study of Images", label="title")[0]
+            == "A Study of Images"
+        )
+    finally:
+        translator.gateway.close()
+    assert [r["output"] for r in json.loads(result)] == ["A 补充分析", "B 学习率"]
