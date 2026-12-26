@@ -25,17 +25,6 @@ STOP = frozenset(
 )
 MULTI = ("editions", "venues", "years", "tracks", "topics", "presentations")
 SORTS = ("relevance", "year", "oldest", "title")
-ALIASES = {
-    "rag": ["retrieval", "augmented", "generation"],
-    "llm": ["large", "language", "model"],
-    "vlm": ["vision", "language", "model"],
-    "gnn": ["graph", "neural", "network"],
-    "rlhf": ["reinforcement", "learning", "from", "human", "feedback"],
-    "asr": ["automatic", "speech", "recognition"],
-    "nlp": ["natural", "language", "processing"],
-    "ood": ["out", "of", "distribution"],
-    "moe": ["mixture", "of", "experts"],
-}
 FORMS = {
     s + "s": s
     for s in "model network agent transformer dataset encoder decoder embedding token graph video image sample".split()
@@ -178,6 +167,51 @@ def words(value: str) -> tuple[str, ...]:
     return tuple(_term(x) for x in TOKEN.findall(normalize(value)))
 
 
+def title_candidate(query: Query) -> str | None:
+    """Only a complete title may disambiguate punctuation in a plain query.
+
+    Keep ordinary keyword conjunctions broad. Explicit fields always use
+    the grammar, including partial title phrases.
+    """
+    value = query.q
+    if not value or query.explore:
+        return None
+    if quoted := re.fullmatch(r'title:"([^"]+)"', value):
+        return quoted[1]
+    if not re.search(r"\s", value) or re.search(r"(?:^|\s)-?(?:title|abstract|topic|author):", value):
+        return None
+    if len(value.split()) > 24 or re.search(r'[:()"*]|(?:^|\s)(?:-|(?:OR|[^\w\s]+)(?:\s|$))', value):
+        return value
+    return None
+
+
+def title_lookup_key(value: str) -> str:
+    return "title:" + " ".join(normalize(value).split())
+
+
+def title_postings(titles: list[str]) -> dict[str, list[int]]:
+    """Map each full spelling to all titles containing its token sequence.
+
+    A single ordinal proves that a phrase is unique. Count longer titles as
+    well, even if they differ in punctuation, plurals or capitalization.
+    """
+    spellings: dict[tuple[str, ...], set[str]] = {}
+    for title in titles:
+        if tokens := words(title):
+            spellings.setdefault(tokens, set()).add(title_lookup_key(title))
+    result: dict[str, list[int]] = {}
+    for n, title in enumerate(titles):
+        tokens = words(title)
+        for start in range(len(tokens)):
+            for end in range(start + 1, len(tokens) + 1):
+                if keys := spellings.get(tokens[start:end]):
+                    for key in sorted(keys):
+                        hits = result.setdefault(key, [])
+                        if not hits or hits[-1] != n:
+                            hits.append(n)
+    return result
+
+
 def spans(value: str) -> Iterator[tuple[str, int, int]]:
     """Map the normalized words back to Unicode scalar offsets in the original."""
     normalized = normalize(value)
@@ -226,32 +260,49 @@ class Expression:
     author: tuple[str, ...]
     exploration: tuple[str, ...] = ()
 
-    def pairs(self, group: list[Atom]) -> Iterator[tuple[Atom, Atom]]:
-        """Only neighboring query words can earn a positional boost."""
+    def phrases(self, group: list[Atom]) -> Iterator[tuple[Atom, int]]:
+        """Ordered evidence within one field, in quarters of a phrase score."""
+        sequence: list[Atom | None]
         if self.exploration:
-            atoms = {a.terms[0]: a for a in group}
-            for x, y in dict.fromkeys(pairwise(self.exploration)):
-                if x in atoms and y in atoms:
-                    yield atoms[x], atoms[y]
+            lookup = {a.terms[0]: a for a in group}
+            # Retain the gaps left by grammatical words.
+            sequence = [lookup.get(word) for word in self.exploration]
         else:
-            for a, b in dict.fromkeys(pairwise(group)):
-                if (
-                    not a.prefix
-                    and not b.prefix
-                    and len(a.terms) == len(b.terms) == 1
-                    and a.fields & b.fields & 3
-                ):
-                    yield a, b
+            sequence = list(group)
+        for left, right in dict.fromkeys(pairwise(sequence)):
+            if left and right and not left.prefix and not right.prefix:
+                fields = left.fields & right.fields & 3
+                if fields and len(left.terms) == len(right.terms) == 1:
+                    yield Atom(left.terms + right.terms, fields), 1
+        if len(sequence) < 2:
+            return
+        fields = 3
+        terms: list[str] = []
+        for atom in sequence:
+            if not atom or atom.prefix:
+                return
+            fields &= atom.fields
+            terms.extend(atom.terms)
+        if fields:
+            yield Atom(tuple(terms), fields), 2
 
 
 def parse_expression(
-    query: Query, *, identifier: bool = False, inflections: dict[str, str] | None = None
+    query: Query,
+    *,
+    identifier: bool = False,
+    lexicon: dict | None = None,
+    literal: str | None = None,
 ) -> Expression:
     q = "" if identifier else query.q
     author = tuple(dict.fromkeys(words(query.author)))
     if query.author and (not author or len(author) > 24):
         raise InvalidQuery("invalid_author", field="author")
+    if literal:
+        return Expression([[Atom(words(literal), 1)]], [], author)
+    aliases = lexicon["aliases"] if lexicon and query.expand else {}
     if query.explore and q:
+        inflections = lexicon["inflections"] if lexicon else {}
         sequence = words(q)
         terms = tuple(w for w in dict.fromkeys(sequence) if w not in STOP)
         if not terms:
@@ -260,8 +311,8 @@ def parse_expression(
             raise InvalidQuery("too_many_atoms", limit=48)
         atoms = []
         for w in terms:
-            other = (inflections or {}).get(w, "")
-            expansion = (ALIASES.get(w) or ALIASES.get(other)) if query.expand else None
+            other = inflections.get(w, "")
+            expansion = aliases.get(w) or aliases.get(other)
             atoms.append(Atom((w,), CONTENT_FIELDS, alias=tuple(expansion or ()), inflection=other))
         return Expression([atoms], [], author, sequence)
     groups: list[list[Atom]] = [[]]
@@ -300,10 +351,8 @@ def parse_expression(
         if count > 24:
             raise InvalidQuery("too_many_atoms", limit=24)
         alias = (
-            ALIASES.get(terms[0], [])
-            if query.expand
-            and len(terms) == 1
-            and not (neg or prefix or phrase is not None or field == 3)
+            aliases.get(terms[0], [])
+            if len(terms) == 1 and not (neg or prefix or phrase is not None or field == 3)
             else []
         )
         atom = Atom(terms, ALL_FIELDS if field is None else 1 << field, prefix, tuple(alias))

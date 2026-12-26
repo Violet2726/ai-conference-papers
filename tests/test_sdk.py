@@ -16,7 +16,7 @@ from confpapers.export import cite_key
 from confpapers.query import spans, words
 from confpapers.schema import MANIFEST, PAPER, REVIEW, command
 from confpapers.verify import positions, verify
-from tools.compile import build_release, fixture
+from tools.compile import build_release, fixture, vocabulary
 from tools.oracle import generate
 from tools.package import pack
 from tools.records import admit
@@ -158,12 +158,31 @@ def test_batch_projection_and_partial_failure(db):
     assert seen == [C, A, C, B]
 
 
+def test_definitions_require_document_support_and_an_unambiguous_reading():
+    docs = [dict(title="Study", abstract="Graph Neural Networks (GNNs). " * 50)]
+    assert not vocabulary(docs)[1]
+    docs = [dict(title=f"Study {i}", abstract="Graph Neural Networks (GNNs).") for i in range(12)]
+    assert vocabulary(docs)[1] == {"gnn": ["graph", "neural", "network"]}
+    docs += [dict(title=f"Other {i}", abstract="General Novel Names (GNN).") for i in range(9)]
+    assert not vocabulary(docs)[1]
+
+
+def test_expansion_uses_attested_catalog_definitions_and_respects_literals():
+    with Catalog.open() as corpus:
+        expanded = corpus.search(Query("RAG", expand=True), fields=["match"], limit=5)
+        assert expanded.expansions == {"rag": "retrieval augmented generation"}
+        assert any(m["expanded"] for item in expanded.items for m in item.match)
+        assert expanded.total > corpus.search(Query("RAG")).total
+        for text in ('"RAG"', "author:RAG", "rlhf*", "retrieval -RAG"):
+            assert "expansions" not in corpus.search(Query(text, expand=True)).as_dict()
+
+
 def test_evidence_and_mutation_isolation(db):
     p = db.search(
         Query("RAG", expand=True), fields=["match", "abstract", "authors", "title", "evidence"]
     )
-    assert p.expansions == {"rag": "retrieval augmented generation"}
-    assert any(m["expanded"] for item in p.items for m in item.match)
+    assert "expansions" not in p.as_dict()
+    assert all(not m["expanded"] for item in p.items for m in item.match)
     for item in p.items:
         for m in item.match:
             assert item[m["field"]][m["start"] : m["end"]] == m["text"]

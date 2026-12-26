@@ -63,6 +63,8 @@ def cases(name: str):
         common.extend(
             [
                 dict(q="iclr-2025-a"),
+                dict(q='title:"C++ retrieval augmented generation"', author="Wei Li"),
+                dict(q='title:"C++ retrieval augmented generation"', author="UnknownName"),
                 dict(q="author:Li"),
                 dict(q="β-VAE"),
                 dict(q='"Ming Wei"'),
@@ -100,6 +102,23 @@ def cases(name: str):
                 dict(q="RAG", years=[2026], sort="oldest"),
                 dict(q="Retrieval-Augmented Generation"),
                 dict(q="Large Language Diffusion Models"),
+                dict(q="Learning Noisy OR Bayesian Networks with Max-Product Belief Propagation"),
+                dict(q="Exact k -Center Clustering on Graphs for Small k"),
+                dict(q="Back to the Future: Toward a Hybrid Architecture for Ad Hoc Teamwork"),
+                dict(
+                    q="Back to the Future: Toward a Hybrid Architecture for Ad Hoc Teamwork",
+                    years=[2024],
+                ),
+                dict(q="ACE-2005-PT: Corpus for Event Extraction in Portuguese"),
+                dict(q="A Missing Title: Unknown Results"),
+                dict(
+                    q="RAGTruth: A Hallucination Corpus for Developing Trustworthy Retrieval-Augmented Language Models",
+                    author="Cheng Niu",
+                ),
+                dict(q='title:"Large Language Diffusion Models"'),
+                dict(
+                    q="Swarical: An Integrated Hierarchical Approach to Localizing Flying Light Specks"
+                ),
                 dict(q="title:hallucination RAG"),
                 dict(q="long-term dialog memory"),
                 dict(q="long-term dialog memory", years=[2026]),
@@ -129,6 +148,17 @@ def cases(name: str):
                 dict(q="A* search"),
                 dict(q="QuIP#"),
                 dict(q="LLMs for code generation", explore=True),
+                dict(q="RLHF", expand=True),
+                dict(q="DPO OR ICL", expand=True),
+                dict(q="LLMs for code generation", explore=True, expand=True),
+                dict(q="NLP for scientific documents", expand=True, explore=True),
+                dict(q="ASR", expand=True),
+                dict(q="topic:RL", expand=True),
+                dict(q='"DPO"', expand=True),
+                dict(q="large language diffusion", expand=True),
+                dict(q="neural machine translation", explore=True),
+                dict(q="open vocabulary segmentation"),
+                dict(q="graph neural network", explore=True),
                 dict(q="RAG for question answering", explore=True, expand=True, venues=["acl"]),
                 dict(
                     q="How can a vision transformer detect open-vocabulary objects?",
@@ -198,6 +228,8 @@ def generate(name: str, folder: Path | None = None) -> dict:
                     matches=[r.match for r in page.items[:3]],
                     cite_keys=[cite_key(i) for i in ids[:3]],
                 )
+                if "expansions" in page.as_dict():
+                    item["expansions"] = page.expansions
                 if "terms" in page.as_dict():
                     item["terms"] = page.terms
                     item["unmatched"] = page.as_dict().get("unmatched", [])

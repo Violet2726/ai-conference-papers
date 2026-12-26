@@ -94,3 +94,38 @@ def test_whole_title_precedes_extensions_only_for_relevance():
         assert db.search(Query("Segment Anything"), limit=1).items[0].id == pid
         latest = db.search(Query.for_title("Segment Anything", sort="year"))
         assert latest.total == first.total and latest.items[0].year > 2023
+
+
+def test_complete_title_lookup_preserves_longer_matches_and_token_equivalence():
+    from confpapers.query import title_postings
+
+    assert title_postings(
+        ["β–Models", "beta model", "A Survey of β Models", "Model β", "Beta model, beta model"]
+    ) == {
+        "title:β–models": [0, 1, 2, 4],
+        "title:beta model": [0, 1, 2, 4],
+        "title:a survey of β models": [2],
+        "title:model β": [3, 4],
+        "title:beta model, beta model": [4],
+    }
+
+
+def test_ambiguous_title_must_be_attested_and_pass_author_and_scope_filters():
+    from confpapers.snapshot import PIN
+
+    with Catalog.open(snapshot=PIN["snapshot"]) as db:
+        for pid in ("acl-2024-long.585", "icml-2023-25126", "aaai-2023-25070"):
+            paper = db.get(pid)
+            raw = Query(paper.title)
+            phrase = Query.for_title(paper.title)
+            hits = db.search(raw, fields=["match"])
+            assert hits.items[0].id == pid
+            assert hits.query["q"] == paper.title
+            assert hits.items == db.search(phrase, fields=["match"]).items
+            assert hits.items[0].match[0]["field"] == "title"
+            assert db.search(Query(paper.title, author=paper.authors[0])).items[0].id == pid
+            assert db.search(Query(paper.title, author="UnknownCandidateXYZ")).total == 0
+            assert db.search(Query(paper.title, years=[2026])).total == 0
+        with pytest.raises(InvalidQuery):
+            db.search(Query("Not a Known Title: This Must Remain Invalid"))
+        assert db.search(Query("RAG OR diffusion")).total > db.search(Query("RAG")).total

@@ -7,6 +7,7 @@ from array import array
 from bisect import bisect_left
 from collections import OrderedDict
 from collections.abc import Iterable, Iterator
+from dataclasses import replace
 from functools import cached_property
 
 from .codec import AUTHOR_STRIDE
@@ -23,7 +24,7 @@ _SCORE_BYTES = 12 * 1024**2
 
 
 class Hits:
-    """A zero score means no hit. Single atoms fit in 16 bits.
+    """A zero score means no hit. A single spelling family fits in 16 bits.
 
     For at most two million records the largest IDF is below 15. BM25
     saturates below 3, so thousandths fit. Use 32 bits for the sum.
@@ -191,10 +192,37 @@ class PositionalIndex:
             matches = aligned
         return (p - anchor for p in matches)
 
+    def _idf(self, count: int) -> int:
+        return max(1, int(1000 * math.log((self.store.size + 1) / (count + 0.5)) + 0.5))
+
     def atom(self, atom: Atom) -> Hits:
         if atom in self._scored:
             self._scored.move_to_end(atom)
             return self._scored[atom]
+        if atom.alias:
+            # A paper that explicitly names both the acronym and its long
+            # form provides two signals, but covers only one query clause.
+            scored = Hits(self.store.size, combined=True)
+            for form in (replace(atom, alias=()), Atom(atom.alias, atom.fields)):
+                part = self.atom(form)
+                for n in part.ids:
+                    if not scored.scores[n]:
+                        scored.ids.append(n)
+                    scored.scores[n] += part.scores[n]
+            if scored.ids:
+                scored.idf = self._idf(len(scored))
+        else:
+            scored = self._score(atom)
+        if scored.bytes <= _SCORE_BYTES:
+            while self._scored and (
+                self._scored_size + scored.bytes > _SCORE_BYTES or len(self._scored) >= 256
+            ):
+                self._scored_size -= self._scored.popitem(last=False)[1].bytes
+            self._scored[atom] = scored
+            self._scored_size += scored.bytes
+        return scored
+
+    def _score(self, atom: Atom) -> Hits:
         scored = Hits(self.store.size)
         scores = scored.scores
         title_norm, abstract_norm = self.norms
@@ -218,16 +246,9 @@ class PositionalIndex:
         if scored.ids:
             # All variants share one document frequency. A rare prefix
             # completion cannot outrank a useful literal just by being rare.
-            scored.idf = max(1, int(1000 * math.log((self.store.size + 1) / (len(scored) + 0.5)) + 0.5))
+            scored.idf = self._idf(len(scored))
             for n in scored.ids:
                 scores[n] = max(1, (scores[n] * scored.idf + 500) // 1000)
-        if scored.bytes <= _SCORE_BYTES:
-            while self._scored and (
-                self._scored_size + scored.bytes > _SCORE_BYTES or len(self._scored) >= 256
-            ):
-                self._scored_size -= self._scored.popitem(last=False)[1].bytes
-            self._scored[atom] = scored
-            self._scored_size += scored.bytes
         return scored
 
     def spellings(self, word: str) -> tuple[str, ...]:
@@ -311,16 +332,11 @@ class PositionalIndex:
                 self._require_all(branch, parts.values())
             if not branch.ids:
                 continue
-            for left, right in expr.pairs(group):
-                if not parts[left].ids or not parts[right].ids:
-                    continue
-                # Score each literal bigram as a phrase in its own right.
-                # Its IDF, length normalization and saturation come from the
-                # same corpus as the unigrams, independent of active filters.
-                pair = self.atom(Atom((left.terms[0], right.terms[0]), left.fields & right.fields & 3))
-                for n in pair.ids:
+            for phrase, quarters in expr.phrases(group):
+                evidence = self.atom(phrase)
+                for n in evidence.ids:
                     if branch.scores[n]:
-                        branch.scores[n] += (pair.scores[n] + 2) // 4
+                        branch.scores[n] += (quarters * evidence.scores[n] + 2) // 4
             if branch is not result:
                 for n in branch.ids:
                     if not scores[n]:
@@ -358,6 +374,8 @@ class PositionalIndex:
             return
         for n, weight in enumerate(mass):
             if weight * 5 >= total:
+                if weight == total:
+                    scores[n] += total
                 branch.ids.append(n)
             else:
                 scores[n] = 0

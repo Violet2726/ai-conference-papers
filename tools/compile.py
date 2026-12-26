@@ -26,12 +26,12 @@ from confpapers.codec import (
     encode,
 )
 from confpapers.query import (
-    ALIASES,
     FORMS,
     GREEK,
     STOP,
     normalize,
     record_keys,
+    title_postings,
     words,
 )
 
@@ -62,19 +62,66 @@ def fixture() -> tuple[list[dict], list[dict]]:
     return [admit(r, meta["key"], meta, synthetic=True) for r in raw], [meta]
 
 
-def inflections(rows: list[dict]) -> dict[str, str]:
+_SHORT_FORM = re.compile(r"\(\s*([A-Z][A-Za-z]{1,8}?)(?:s)?\s*\)")
+
+
+def definitions(value: str) -> Iterator[tuple[str, tuple[str, ...], tuple[str, ...]]]:
+    """Read explicit long form (ABC) definitions, aligning initials from right to left."""
+    for m in _SHORT_FORM.finditer(value):
+        label = m[1]
+        if sum(c.isupper() for c in label) < 2:
+            continue
+        # Keep at most two uninitialled connecting words. Different
+        # connectors may spell the same definition with the same initials.
+        short = label.lower()
+        before = words(value[max(0, m.start() - 160) : m.start()])
+        initials = []
+        for i, word in enumerate(reversed(before), 1):
+            if i > len(short) + 2:
+                break
+            if word[0] == short[-len(initials) - 1]:
+                initials.append(word)
+            elif not initials or word not in STOP:
+                break
+            if len(initials) == len(short):
+                yield short, tuple(reversed(initials)), before[-i:]
+                break
+
+
+def vocabulary(rows: list[dict]) -> tuple[Counter[str], dict[str, list[str]]]:
+    tokens = re.compile(r"\b[a-zA-Z]{2,}\b(?!://)")
+    counts: Counter[str] = Counter()
+    evidence: dict[str, Counter] = defaultdict(Counter)
+    for row in rows:
+        text = unicodedata.normalize("NFKC", row["title"] + "\n" + (row["abstract"] or ""))
+        counts.update({t.lower() if t.istitle() else t for t in tokens.findall(text)})
+        for label, meaning, phrase in set(definitions(text)):
+            evidence[label][(meaning, phrase)] += 1
+    # Avoid treating ordinary lowercase words as method names.
+    upper: Counter[str] = Counter()
+    all_forms: Counter[str] = Counter()
+    for word, count in counts.items():
+        singular = word[:-1] if word.endswith("s") and word[0].isupper() else word
+        all_forms[singular.lower()] += count
+        if not word.islower():
+            upper[singular.lower()] += count
+    aliases = {}
+    for label, phrases in sorted(evidence.items()):
+        if upper[label] * 5 < all_forms[label] * 4:
+            continue
+        # Require one dominant reading across papers and an attested
+        # contiguous spelling. Never synthesize a phrase from fragments.
+        (meaning, phrase), n = min(phrases.items(), key=lambda item: (-item[1], item[0]))
+        agree = sum(count for (key, _), count in phrases.items() if key == meaning)
+        if n >= 10 and agree * 10 >= phrases.total() * 9:
+            aliases[label] = list(phrase)
+    return counts, aliases
+
+
+def inflections(counts: Counter[str]) -> dict[str, str]:
     """Pair only attested forms, without folding names or altering exact postings."""
     # Short lower-case words are ambiguous. For initials, require the
     # capitalized base and a literal lower-case plural s in the source.
-    tokens = re.compile(r"\b[a-zA-Z]{2,}\b(?!://)")
-    counts: Counter[str] = Counter()
-    for row in rows:
-        counts.update(
-            {
-                t.lower() if t.istitle() else t
-                for t in tokens.findall(row["title"] + " " + (row["abstract"] or ""))
-            }
-        )
     total: Counter[str] = Counter()
     for term, frequency in counts.items():
         total[term.lower()] += frequency
@@ -129,6 +176,7 @@ def author_spellings(rows: list[dict]) -> dict[str, list[str]]:
 
 
 def forms(rows: list[dict]) -> dict:
+    counts, aliases = vocabulary(rows)
     # The same lexical exceptions ship to the browser. Lowercase and casefold differ.
     exceptions = {
         c: c.casefold() for c in map(chr, range(sys.maxunicode + 1)) if c.lower() != c.casefold()
@@ -138,9 +186,9 @@ def forms(rows: list[dict]) -> dict:
         "exceptions": exceptions,
         "greek": GREEK,
         "forms": FORMS,
-        "aliases": ALIASES,
+        "aliases": aliases,
         "stop": sorted(STOP),
-        "inflections": inflections(rows),
+        "inflections": inflections(counts),
         "author_spellings": author_spellings(rows),
     }
 
@@ -220,6 +268,8 @@ def lookup(rows: list[dict]) -> list[dict]:
                 bucket[key] = [*prev, n] if isinstance(prev, list) else [prev, n]
             else:
                 bucket[key] = n
+    for key, ids in title_postings([row["title"] for row in rows]).items():
+        buckets[int(digest(key.encode())[:2], 16)][key] = ids[0] if len(ids) == 1 else ids
     return buckets
 
 

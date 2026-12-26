@@ -18,6 +18,8 @@ from .query import (
     identifier,
     parse_expression,
     spans,
+    title_candidate,
+    title_lookup_key,
 )
 from .snapshot import Store
 
@@ -96,8 +98,10 @@ class Engine:
             return self._last[2]
         if any(name not in FACETS for name in facets):
             raise CatalogError(field="facets")
+        literal = title_candidate(query)
+        titles = self.store.find(title_lookup_key(literal)) if literal else []
         ids = None
-        if routed := identifier(query.q):
+        if not titles and (routed := identifier(query.q)):
             key, maybe = routed
             ids = self.store.find(key)
             if not ids:
@@ -109,7 +113,8 @@ class Engine:
         expr = parse_expression(
             query,
             identifier=ids is not None,
-            inflections=self.index.lexicon["inflections"] if query.explore and not ids else None,
+            literal=literal if titles else None,
+            lexicon=self.index.lexicon if (query.explore or query.expand) and not ids else None,
         )
         cols = self.columns
         selected = set(query.editions)
@@ -138,7 +143,10 @@ class Engine:
             "records": sum(self.editions[i]["records"] for i in allowed),
             "abstracts": sum(self.editions[i]["coverage"]["abstract"] for i in allowed),
         }
-        scores = self.index.lexical(expr)
+        # Only bypass positional scoring when there is exactly one title
+        # phrase hit in the entire catalog. It still passes every filter.
+        unique_title = len(titles) == 1
+        scores = None if unique_title else self.index.lexical(expr)
         excluded: set[int] = set()
         for atom in expr.excluded:
             excluded.update(self.index.atom(atom).ids)
@@ -146,6 +154,8 @@ class Engine:
         candidates: Iterable[int]
         if ids is not None:
             candidates = ids
+        elif unique_title:
+            candidates = titles
         elif scores is not None:
             candidates = scores.ids
         elif authors is not None:
@@ -193,6 +203,13 @@ class Engine:
         if any(atom.alias for group in expr.groups for atom in group):
             warnings.append("EXPANDED")
         title_ranks = self.store.read(self.store.files["titles"]) if query.sort == "title" else None
+        whole_titles: set[int] = set()
+        if query.sort == "relevance":
+            whole_titles = (
+                set(order)
+                if unique_title
+                else self.index.whole_titles(expr, order, cols["title_words"])
+            )
         result = Results(
             query,
             order,
@@ -203,9 +220,7 @@ class Engine:
             expr,
             ids is not None,
             title_ranks,
-            self.index.whole_titles(expr, order, cols["title_words"])
-            if query.sort == "relevance"
-            else set(),
+            whole_titles,
             scores.unmatched if scores is not None else (),
         )
         editions = cols["edition"]

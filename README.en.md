@@ -43,6 +43,7 @@ For a title copied from a bibliography, use `--title` in search, link or export.
 
 ~~~sh
 confpapers search --title "Back to the Future: Toward a Hybrid Architecture for Ad Hoc Teamwork"
+confpapers search DPO --expand --fields title,match --limit 5
 ~~~
 
 ## Use from an agent

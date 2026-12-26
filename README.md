@@ -26,6 +26,7 @@ python -m confpapers get acl-2023-short.133 --fields title,authors,abstract,url,
 
 ~~~sh
 confpapers search --title "Back to the Future: Toward a Hybrid Architecture for Ad Hoc Teamwork"
+confpapers search DPO --expand --fields title,match --limit 5
 ~~~
 
 如果只有研究问题，用 `--explore` 在题名、摘要和主题中寻找部分匹配。作者、会议和年份筛选仍然有效。需要所有条件都满足时，用默认的严格检索。

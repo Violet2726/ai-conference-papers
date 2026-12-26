@@ -25,7 +25,7 @@ def test_individual_and_combined_scores_do_not_overflow(monkeypatch):
     monkeypatch.setattr(index, "atom", hit)
     result = index.lexical(expr)
     assert result is not None and list(result.ids) == [0]
-    assert result.scores[0] == 45000 * 48 + 47 * 11250
+    assert result.scores[0] == (45000 + 15000) * 48 + 47 * 11250 + 22500
     assert result.scores.itemsize == 4
     assert Hits(1).scores.itemsize == 2
 

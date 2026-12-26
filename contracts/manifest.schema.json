@@ -3,7 +3,7 @@
   "additionalProperties": false,
   "properties": {
     "contract": {
-      "const": 3
+      "const": 4
     },
     "editions": {
       "items": {

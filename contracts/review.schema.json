@@ -17,7 +17,7 @@
   },
   "properties": {
     "contract": {
-      "const": 3
+      "const": 4
     },
     "created_at": {
       "format": "date-time",

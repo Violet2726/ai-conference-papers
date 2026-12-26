@@ -9,7 +9,7 @@ from pathlib import Path
 
 from .codec import CARD_FIELDS, CONTRACT, PAGE, PAPER_FIELDS, digest
 from .errors import IntegrityError
-from .query import record_keys, words
+from .query import record_keys, title_postings, words
 from .snapshot import Store
 
 
@@ -188,6 +188,7 @@ def _verify(store: Store) -> dict:
                 if entries and key.startswith(("id:", "or:", "doi:")):
                     raise IntegrityError("identifiers")
                 entries.append(n)
+    keys.update(title_postings([row["title"] for row in locators.values()]))
     for key, ed in editions.items():
         if (
             by_track[key].total() != ed["records"]

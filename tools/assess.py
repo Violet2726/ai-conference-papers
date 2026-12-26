@@ -46,6 +46,11 @@ def independent(db: Catalog) -> dict:
         dict(q="diffusion guidance for image editing", explore=True),
         dict(q="graph representation learning with missing features", explore=True),
         dict(q="RAG for question answering", explore=True, expand=True),
+        dict(q="open vocabulary segmentation"),
+        dict(q="DPO", expand=True),
+        dict(q="RLHF", expand=True),
+        dict(q="LLMs for code generation", explore=True, expand=True),
+        dict(q="neural machine translation", explore=True),
     ]
     outputs = scan_many(db._store.records(), tests, db._store.read(db._store.files["lexicon"]))
     report = []

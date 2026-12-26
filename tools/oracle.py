@@ -86,11 +86,16 @@ def prepare(row: dict) -> list[list[list[str]]]:
 def expression(query: dict, lexicon: dict) -> tuple:
     """Interpret the deliberately small grammar used by the independent cases."""
     q = query.get("q", "")
-    expand = query.get("expand", False)
+    aliases = lexicon["aliases"] if query.get("expand") else {}
     if query.get("explore"):
         sequence = tokenize(q)
         keep = {
-            word: ("content", (word,), False, expand and word == "rag")
+            word: (
+                "content",
+                (word,),
+                False,
+                tuple(aliases.get(word) or aliases.get(lexicon["inflections"].get(word), ())),
+            )
             for word in sequence
             if word not in lexicon["stop"]
         }
@@ -116,7 +121,7 @@ def expression(query: dict, lexicon: dict) -> tuple:
                     field,
                     tuple(tokenize(raw)),
                     raw.endswith("*") and not tokenize(raw)[-1].endswith("*"),
-                    expand and not neg and field != "author" and raw.casefold() == "rag",
+                    tuple(aliases.get(raw.casefold(), ())) if not neg and field != "author" else (),
                 )
             )
         groups.append(atoms)
@@ -136,15 +141,35 @@ def adjacent(group: list, pairs: list, exploring: bool):
             yield ("text" if len(fields) == 2 else fields[0], left[1] + right[1], False, False)
 
 
+def complete(group: list, spec: dict):
+    if len(group) < 2 or any(part[2] for part in group):
+        return None
+    text = tuple(word for part in group for word in part[1])
+    if spec.get("explore"):
+        text = tuple(tokenize(spec["q"]))
+        if set(text) != {part[1][0] for part in group}:
+            return None
+    fields = [
+        name
+        for name in ("title", "abstract")
+        if all(part[0] in ("", "content", name) for part in group)
+    ]
+    return ("text" if len(fields) == 2 else fields[0], text, False, False) if fields else None
+
+
+def readings(atom: tuple) -> tuple:
+    return (atom[0], atom[1], False, False), (atom[0], atom[3], False, False)
+
+
 def observations(paper: list, atom: tuple, vocab: set[str], lexicon: dict):
     label, terms, prefix, expand = atom
     variants = [terms]
     if prefix:
         variants = [(w,) for w in vocab if w.startswith(terms[0])]
-    if label == "content" and terms[0] in lexicon["inflections"]:
+    if label == "content" and len(terms) == 1 and terms[0] in lexicon["inflections"]:
         variants.append((lexicon["inflections"][terms[0]],))
     if expand:
-        variants.append(("retrieval", "augmented", "generation"))
+        variants.append(expand)
     for option, needle in enumerate(variants):
         if needle[0] not in vocab:
             continue
@@ -184,6 +209,11 @@ def scan_many(rows: Iterable[dict], queries: list[dict], lexicon: dict) -> list[
         atoms.update(exclude)
         for group in groups:
             atoms.update(group)
+            for atom in group:
+                if atom[3]:
+                    atoms.update(readings(atom))
+            if literal := complete(group, spec):
+                atoms.add(literal)
             atoms.update(adjacent(group, pairs, spec.get("explore", False)))
     names = {tuple(tokenize(q["author"])): {} for q in queries if q.get("author")}
     stats: dict[tuple, dict[int, list]] = {atom: {} for atom in atoms}
@@ -232,6 +262,8 @@ def scan_many(rows: Iterable[dict], queries: list[dict], lexicon: dict) -> list[
     }
 
     def score(atom: tuple, n: int) -> int:
+        if atom[3]:
+            return sum(score(v, n) for v in readings(atom) if n in stats[v])
         best = 0
         for t, a, other, expanded in stats[atom][n]:
             total = (
@@ -254,6 +286,7 @@ def scan_many(rows: Iterable[dict], queries: list[dict], lexicon: dict) -> list[
         best: dict[int, int] = {}
         for group in groups:
             extras = list(adjacent(group, pairs, explore))
+            whole = complete(group, spec)
             required = set(group)
             total = sum(idf[a] for a in required)
             candidates = allowed.copy()
@@ -262,9 +295,14 @@ def scan_many(rows: Iterable[dict], queries: list[dict], lexicon: dict) -> list[
                     candidates.intersection_update(stats[a])
             for n in candidates:
                 matches = [a for a in required if n in stats[a]]
-                if explore and (not total or 5 * sum(idf[a] for a in matches) < total):
+                covered = sum(idf[a] for a in matches)
+                if explore and (not total or 5 * covered < total):
                     continue
                 strength = sum(score(a, n) for a in matches)
+                if explore and covered == total:
+                    strength += total
+                if whole and n in stats[whole]:
+                    strength += (score(whole, n) + 1) // 2
                 strength += sum((score(pair, n) + 2) // 4 for pair in extras if n in stats[pair])
                 if not required and spec.get("author"):
                     strength = names[tuple(tokenize(spec["author"]))][n]
