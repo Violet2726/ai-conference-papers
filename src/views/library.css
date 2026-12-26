@@ -18,7 +18,6 @@
 }
 .tabs,
 .within-list,
-.within-list label,
 .query-line,
 .setting-line {
   display: flex;
@@ -66,39 +65,12 @@
   font-size: var(--small);
   padding-inline: 2px;
 }
-.within-list label {
-  min-width: 0;
-  gap: 9px;
+.within-list .local-search {
   flex: 1 0 min(100%, 11rem);
   max-width: 23rem;
-  border: 1px solid var(--line);
-  border-radius: 9px;
-  color: var(--dim);
-  min-height: 39px;
-  padding: 0 9px;
-}
-.within-list label:focus-within {
-  border-color: var(--focus);
-  box-shadow: 0 0 0 3px var(--tint);
-}
-.within-list label input {
-  flex: 1;
-  padding: 0;
-  border: 0;
-  font-size: var(--label);
-  outline: 0;
-  color: var(--ink);
-  font-weight: 420;
 }
 .within-list small {
   white-space: nowrap;
-}
-.within-list .icon {
-  --button: 1.8rem;
-}
-.within-list svg {
-  width: 1.025rem;
-  height: 1.025rem;
 }
 .library-content .blank {
   padding-block: clamp(44px, 13vh, 180px);
@@ -570,7 +542,7 @@
   .library-content:has(> .tabs) .within-list {
     margin: 0;
   }
-  .within-list label {
+  .within-list .local-search {
     max-width: 33rem;
   }
 }

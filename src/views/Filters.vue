@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch, shallowRef, onUnmounted } from 'vue'
+import { computed, ref, watch, shallowRef, onUnmounted, nextTick } from 'vue'
 import { PanelLeftClose, ChevronDown, RotateCcw } from '@lucide/vue'
 import type { Query, Facet, Page } from '../data/types.ts'
 import { facets } from '../data/types.ts'
@@ -9,8 +9,10 @@ import { items } from '../library/library.ts'
 import { count, t, papers, issue } from '../ui/preferences.ts'
 import { facetLabels, filterLabel } from '../ui/criteria.ts'
 import { catalog } from '../data/client.ts'
+import LocalSearch from '../ui/LocalSearch.vue'
 const emit = defineEmits<{ collapse: [] }>()
 const props = defineProps<{ draft?: boolean }>()
+const filters = ref<HTMLElement>()
 const state = ref<Query>(queryFrom(route.value.q))
 const unread = ref(onlyUnread.value)
 const changed = computed(() => state.value.author !== route.value.q.author)
@@ -18,9 +20,11 @@ const detail = shallowRef<Page>()
 const waiting = ref(false),
   warning = ref('')
 const more = ref<Facet[]>([])
+const within = ref<Partial<Record<Facet, string>>>({})
+const previewSize = 6
 let timer: ReturnType<typeof setTimeout>,
   serial = 0
-const list = computed(() => {
+const groups = computed(() => {
   const total = detail.value ?? result.value
   return facets
     .map((key) => {
@@ -45,8 +49,64 @@ const list = computed(() => {
     })
     .filter((g) => g.options.length && (g.options.length > 1 || g.picked.length))
 })
-watch(route, () => {
+// Finding an option is local. It never edits the query or its facet counts.
+const list = computed(() =>
+  groups.value.map((group) => {
+    const text = within.value[group.key]?.trim().toLowerCase()
+    const terms = text?.split(/\s+/)
+    const found = terms
+      ? group.options.filter((o) => {
+          const label = o.label.toLowerCase()
+          return terms.every((word) => label.includes(word))
+        })
+      : group.options
+    const showAll = more.value.includes(group.key)
+    const searchable = group.options.length > 2 * previewSize || within.value[group.key]
+    return {
+      ...group,
+      findLabel: searchable
+        ? t('查找' + group.title, 'Find ' + group.title.toLowerCase() + ' options')
+        : '',
+      count: found.length,
+      showAll,
+      visible: showAll ? found : found.filter((o, i) => i < previewSize || o.active),
+    }
+  }),
+)
+function reveal(event: MouseEvent) {
+  const section = (event.currentTarget as HTMLElement).closest('details')
+  if (!section || section.open) return
+  requestAnimationFrame(() => {
+    if (section.open && section.isConnected) section.scrollIntoView({ block: 'nearest' })
+  })
+}
+// Counts can shrink or remove groups above the checkbox being used. Keep
+// the active control still while the new options replace the previous set.
+watch(groups, async () => {
+  const active = document.activeElement
+  const pane = filters.value?.parentElement
+  if (!pane || !(active instanceof HTMLInputElement) || !filters.value?.contains(active)) return
+  const top = active.getBoundingClientRect().top
+  await nextTick()
+  if (document.activeElement === active) pane.scrollTop += active.getBoundingClientRect().top - top
+})
+async function toggleOptions(key: Facet, event: MouseEvent) {
+  const group = (event.currentTarget as HTMLElement).closest('details')
+  const open = more.value.includes(key)
+  more.value = open ? more.value.filter((k) => k !== key) : [...more.value, key]
+  // Keyboard activation would otherwise leave focus after hundreds of new choices.
+  if (!open && !event.detail) {
+    await nextTick()
+    group?.querySelectorAll<HTMLInputElement>('input[type=checkbox]')[previewSize]?.focus()
+  }
+}
+function resetOptions() {
+  within.value = {}
+  more.value = []
+}
+watch(route, (next, before) => {
   if (!props.draft) {
+    if (next.q.q !== before.q.q || next.q.explore !== before.q.explore) resetOptions()
     state.value = queryFrom(route.value.q)
     unread.value = onlyUnread.value
   }
@@ -73,7 +133,9 @@ function schedule() {
   }, 125)
 }
 function commit() {
-  if (waiting.value || warning.value) return
+  // Enter submits the current values even if the optional count preview
+  // is still pending. Closing the sheet cancels that preview.
+  if (warning.value) return
   if (props.draft) sheet.value = ''
   apply({ ...state.value }, unread.value)
 }
@@ -97,7 +159,7 @@ function reset() {
     sort: route.value.q.sort,
   }
   unread.value = false
-  more.value = []
+  resetOptions()
   update()
 }
 const hasActive = computed(
@@ -120,7 +182,7 @@ function clearEdition() {
 }
 </script>
 <template>
-  <div class="filters" :class="{ draft }">
+  <div ref="filters" class="filters" :class="{ draft }">
     <div v-if="!draft" class="filter-heading">
       <h2>{{ t('筛选', 'Filters') }}</h2>
       <div class="row">
@@ -153,29 +215,37 @@ function clearEdition() {
       :open="group.picked.length > 0 || ['venues', 'years'].includes(group.key)"
       class="facet"
     >
-      <summary>
+      <summary @click="reveal">
         {{ group.title }}
         <span v-if="group.picked.length" class="pill">{{ group.picked.length }}</span>
         <ChevronDown />
       </summary>
-      <template v-for="(o, k) in group.options" :key="o.raw">
-        <label v-if="k < 6 || o.active || more.includes(group.key)" class="choice">
-          <input :checked="o.active" type="checkbox" @change="pick(group.key, o.raw)" />
-          <span>{{ o.label }}</span>
-          <small>{{ count(o.n) }}</small>
-        </label>
-      </template>
+      <LocalSearch v-if="group.findLabel" v-model="within[group.key]" :label="group.findLabel" />
+      <p v-if="within[group.key]?.trim()" role="status" :class="group.count ? 'sr' : 'hint'">
+        {{
+          group.count
+            ? t(
+                group.count + ' 个匹配选项',
+                group.count === 1 ? '1 matching option' : group.count + ' matching options',
+              )
+            : t('没有匹配的选项', 'No matching options')
+        }}
+      </p>
+      <label v-for="o in group.visible" :key="o.raw" class="choice facet-option">
+        <input :checked="o.active" type="checkbox" @change="pick(group.key, o.raw)" />
+        <span>{{ o.label }}</span>
+        <small>{{ count(o.n) }}</small>
+      </label>
       <button
-        v-if="group.options.length > 6"
+        v-if="group.count > previewSize"
+        :aria-expanded="group.showAll"
         class="link more"
-        @click="
-          more = more.includes(group.key) ? more.filter((k) => k !== group.key) : [...more, group.key]
-        "
+        @click="toggleOptions(group.key, $event)"
       >
         {{
-          more.includes(group.key)
+          group.showAll
             ? t('收起', 'Show less')
-            : t('全部 ' + group.options.length + ' 项', 'Show all ' + group.options.length)
+            : t('全部 ' + group.count + ' 项', 'Show all ' + group.count)
         }}
       </button>
     </details>

@@ -4,12 +4,10 @@ import {
   Bookmark,
   ChevronRight,
   Download,
-  Search,
   NotebookPen,
   History,
   FileCheck2,
   SearchCheck,
-  X,
 } from '@lucide/vue'
 import { catalog } from '../data/client.ts'
 import { describeQuery } from '../ui/criteria.ts'
@@ -34,6 +32,7 @@ import {
 } from '../workspace.ts'
 import { saved, annotated, recent, items } from '../library/library.ts'
 import { t, papers, recordVisits, fmtDate, count, download, notify } from '../ui/preferences.ts'
+import LocalSearch from '../ui/LocalSearch.vue'
 import PaperRow from './PaperRow.vue'
 import SavedSearches from './SavedSearches.vue'
 type Group = 'saved' | 'notes' | 'recent' | 'queries'
@@ -245,23 +244,15 @@ const issues = computed(() =>
         <SavedSearches v-if="!reviewing && active.key === 'queries'" pinned />
         <template v-else>
           <div v-if="term || records.length || unread" class="within-list">
-            <label>
-              <Search />
-              <input
-                v-model="term"
-                type="search"
-                :aria-label="t('清单内查找', 'Find in list')"
-                :placeholder="
-                  reviewing
-                    ? t('查找题名、作者或会议', 'Find a title, author or conference')
-                    : t('查找题名、作者或笔记', 'Find a title, author or note')
-                "
-                maxlength="512"
-              />
-              <button v-if="term" class="icon mini" :aria-label="t('清空', 'Clear')" @click="term = ''">
-                <X />
-              </button>
-            </label>
+            <LocalSearch
+              v-model="term"
+              :label="t('清单内查找', 'Find in list')"
+              :placeholder="
+                reviewing
+                  ? t('查找题名、作者或会议', 'Find a title, author or conference')
+                  : t('查找题名、作者或笔记', 'Find a title, author or note')
+              "
+            />
             <button
               v-if="!reviewing && group === 'notes' && records.length"
               class="text download-notes"

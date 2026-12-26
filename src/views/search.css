@@ -30,6 +30,7 @@
   margin-inline: auto;
 }
 .rail {
+  scroll-padding-block: 16px;
   width: calc(var(--gutter) + var(--filter-lane) - 1rem);
   flex: none;
   padding: 33px clamp(1.55rem, 2.65vw, 3.1rem) 54px var(--gutter);
@@ -105,6 +106,21 @@
   font-size: var(--label);
   cursor: pointer;
 }
+.facet .local-search {
+  margin: 8px 0 6px;
+}
+.facet .facet-option {
+  display: grid;
+  grid-template-columns: 1rem minmax(0, 1fr) max-content;
+  align-items: baseline;
+  align-content: center;
+  column-gap: 9px;
+  padding-block: 5px;
+}
+.facet .facet-option input {
+  align-self: start;
+  margin-top: calc(0.775em - 0.5rem);
+}
 .choice:hover,
 .choice:has(input:checked) {
   color: var(--key);
@@ -153,15 +169,27 @@
   border: none;
   padding-top: 0;
 }
+.dialog-inner:has(.filters.draft) {
+  padding-bottom: 0;
+  scroll-padding-block: 12px 5rem;
+}
 .apply-filter {
   position: sticky;
-  bottom: -22px;
+  bottom: 0;
   flex-wrap: wrap;
-  padding: 14px 0 0;
+  padding: 12px 0;
+  gap: 8px;
   background: var(--paper);
   border-top: 1px solid var(--line);
   margin-top: 20px;
   box-shadow: 0 -6px 15px var(--paper);
+}
+.apply-filter .text {
+  padding-inline: 3px;
+}
+.apply-filter .primary {
+  flex: 0 1 auto;
+  min-width: 0;
 }
 .apply-filter .error {
   width: 100%;
@@ -764,9 +792,6 @@ button.row-note:hover {
   .skeleton {
     font-size: var(--label);
     margin-top: 7px;
-  }
-  .apply-filter {
-    bottom: -16px;
   }
   .draft .choice {
     min-height: 44px;

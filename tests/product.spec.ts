@@ -255,6 +255,84 @@ test('narrow screen filters, reader and focus restoration', async ({ page }) => 
     .toBeLessThanOrEqual(1)
 })
 
+test('finding a topic is local, selected topics survive preview and only the choices are shared', async ({
+  page,
+}) => {
+  test.skip(!full, 'long topic lists in the pinned catalog')
+  await page.setViewportSize({ width: 390, height: 844 })
+  const q = 'large language models'
+  await lookup(page, q)
+  const start = page.url()
+  const all = expectedPage({ q })
+  await expect(page.locator('#view-title')).toHaveText(all.total.toLocaleString('en-US') + ' 篇论文')
+  await btn(page, '筛选').click()
+  const d = modal(page)
+  const section = d.locator('details').filter({ hasText: '研究方向' })
+  await section.locator('summary').click()
+  const find = d.getByRole('searchbox', { name: '查找研究方向' })
+  const apply = d.locator('.apply-filter .primary')
+  await expect
+    .poll(
+      async () =>
+        (await find.boundingBox())!.y + (await find.boundingBox())!.height <
+        (await apply.boundingBox())!.y,
+    )
+    .toBe(true)
+  await find.fill('NaTuraL language')
+  const choices = section.getByRole('checkbox')
+  await expect(choices).toHaveCount(3)
+  await choices.first().check()
+  await expect(apply).toHaveText('查看 768 篇')
+  await expect(choices.first()).toBeInViewport()
+  await choices.nth(1).check()
+  await expect(apply).toHaveText('查看 809 篇')
+  await find.fill('unknown-local-key')
+  await expect(section.getByRole('status')).toHaveText('没有匹配的选项')
+  await find.press('Escape')
+  await expect(find).toBeFocused()
+  await expect(find).toHaveValue('')
+  await expect(section.locator('input:checked')).toHaveCount(2)
+  await find.fill('local-only')
+  expect(page.url()).toBe(start)
+  await apply.click()
+  const heading = page.locator('#view-title')
+  await expect(heading).toHaveText('809 篇论文')
+  const params = new URLSearchParams(page.url().split('?')[1])
+  expect(params.getAll('topic').sort()).toEqual([
+    'Natural Language Processing',
+    'Speech & Natural Language Processing',
+  ])
+  expect(page.url()).not.toContain('local-only')
+  await page.goBack()
+  await expect(title(page).first()).toHaveAttribute('data-open', all.ids[0]!)
+  await page.setViewportSize({ width: 1366, height: 768 })
+  const rail = page.locator('.rail')
+  await rail.locator('summary').filter({ hasText: '研究方向' }).click()
+  const search = rail.getByLabel('查找研究方向')
+  await search.fill('natural language')
+  await btn(rail, '清空').click()
+  await expect(search).toBeFocused()
+  await expect(search).toHaveValue('')
+  const expanded = rail.locator('details').filter({ hasText: '研究方向' })
+  await expanded.locator('.more').press('Enter')
+  await expect(expanded.getByRole('checkbox').nth(6)).toBeFocused()
+})
+
+test('an immediate Enter in the author field submits the name while the preview is pending', async ({
+  page,
+}) => {
+  test.skip(!full, 'known author in the pinned catalog')
+  await page.setViewportSize({ width: 390, height: 844 })
+  await lookup(page, 'optimal transport')
+  await btn(page, '筛选').click()
+  const author = modal(page).getByRole('searchbox', { name: '作者' })
+  await author.fill('Pankaj Agarwal')
+  await author.press('Enter')
+  await expect(modal(page)).toHaveCount(0)
+  await expect(page.locator('#view-title')).toHaveText('3 篇论文')
+  await expect(title(page).first()).toHaveAttribute('data-open', 'neurips-2025-iehVIoSDzu')
+})
+
 async function pasteTitle(input: Locator, value: string) {
   await input.evaluate((el, text) => {
     const event = new Event('paste', { cancelable: true, bubbles: true })
