@@ -26,71 +26,73 @@ def positions(deltas: list[int], size: int):
         yield p
 
 
-def check_abstract(row: dict, policies: dict, *, synthetic: bool) -> None:
-    """Reject text whose provenance cannot be explained by the packaged policy."""
+_PREPRINT = re.compile(r"https://arxiv\.org/abs/\d{4}\.\d{4,5}v[1-9]\d*")
+
+
+def check_abstract(row: dict, *, synthetic: bool) -> None:
+    """Bind the displayed text to one source and keep other versions distinct."""
     evidence = row["evidence"]
     claim = evidence["abstract"]
     missing = evidence["missing"].get("abstract")
     text = row["abstract"]
     if text is None:
         if (
-            missing not in {"not_provided", "withheld_rights", "ambiguous", "unverified"}
-            or claim["transform"] is not None
-            or "provider" in claim
-            or claim["decision"] not in {"link_only", "publish"}
-            or (claim["decision"] == "link_only" and claim["license"] is not None)
-            or (missing == "withheld_rights" and claim["decision"] != "link_only")
+            claim is not None
+            or missing not in {"not_provided", "ambiguous", "unverified"}
+            or "preprint" in evidence
         ):
-            raise IntegrityError("rights")
+            raise IntegrityError("abstract")
         return
     if (
         not isinstance(text, str)
         or not text.strip()
+        or re.search(r"[\x00-\x1f\x7f-\x9f\ufffd]", text)
         or missing is not None
-        or claim["decision"] != "publish"
+        or not isinstance(claim, dict)
+        or set(claim) != {"provider", "locator", "observed_on", "transform"}
         or claim["transform"] != "normalized_plain_text"
-        or not claim["license"]
     ):
-        raise IntegrityError("rights")
+        raise IntegrityError("abstract")
+    provider, locator = claim["provider"], claim["locator"]
+    date.fromisoformat(claim["observed_on"])
+    if not locator.startswith("https://"):
+        raise IntegrityError("abstract")
     if synthetic:
         if (
-            evidence["metadata"] != "synthetic"
-            or claim["license"] != "CC0-1.0"
-            or not row["url"].startswith("https://papers.example.invalid/")
+            provider != "synthetic"
+            or evidence["metadata"] != "synthetic"
+            or not locator.startswith("https://papers.example.invalid/")
+            or "preprint" in evidence
         ):
-            raise IntegrityError("rights")
+            raise IntegrityError("abstract")
         return
     if row["status"] in {"withdrawn", "retracted"}:
-        raise IntegrityError("rights")
-    provider = claim.get("provider")
-    if provider is None:
-        slug = evidence["source"].split("/")[0]
-        rule = policies["abstract"][slug]
-        if (
-            rule.get("decision") != "publish"
-            or "locator" in claim
-            or not evidence["publication"]
-            or not row["url"].startswith("https://" + rule["host"] + "/")
-        ):
-            raise IntegrityError("rights")
-    else:
-        rule = policies["supplements"][provider]
-        locator = claim["locator"]
-        date.fromisoformat(claim["observed_on"])
-        if not (
-            provider == "openreview"
-            and row["openreview_id"]
-            and locator == "https://openreview.net/forum?id=" + row["openreview_id"]
-            or provider == "arxiv"
-            and re.fullmatch(r"https://arxiv\.org/abs/\d{4}\.\d{4,5}v[1-9]\d*", locator)
-            or provider == "crossref"
-            and row["doi"]
-            and row["doi"].startswith("10.1145/")
-            and locator == "https://doi.org/" + row["doi"].lower()
-        ):
-            raise IntegrityError("rights")
-    if any(claim[k] != rule[k] for k in ("decision", "terms", "license")):
-        raise IntegrityError("rights")
+        raise IntegrityError("abstract")
+    if "preprint" in evidence and (
+        provider == "arxiv" or not _PREPRINT.fullmatch(evidence["preprint"])
+    ):
+        raise IntegrityError("preprint")
+    if not (
+        provider in {"archive", "proceedings"}
+        and locator == row["url"]
+        or provider == "publisher_pdf"
+        and locator == row["pdf_url"]
+        or provider == "openreview"
+        and row["openreview_id"]
+        and locator == "https://openreview.net/forum?id=" + row["openreview_id"]
+        or provider == "arxiv"
+        and _PREPRINT.fullmatch(locator)
+        or provider == "openalex"
+        and row["doi"]
+        and re.fullmatch(r"https://openalex\.org/W[0-9]+", locator)
+        or provider == "semanticscholar"
+        and row["doi"]
+        and re.fullmatch(r"https://www\.semanticscholar\.org/paper/[0-9a-f]{40}", locator)
+        or provider == "program"
+        and row["venue"] == "ACM MM"
+        and locator == f"https://{row['year']}.acmmm.org/site/technical-programme.html"
+    ):
+        raise IntegrityError("abstract")
 
 
 def verify(path: Path, snapshot: str) -> dict:
@@ -118,7 +120,6 @@ def _verify(store: Store) -> dict:
     previous_id = ""
     locators = {}
     keys: dict[str, list[int]] = {}
-    policies = store.read(store.files["sources"], cache=False)
     fac = store.read(store.files["facets"], cache=False)
     cols = fac["columns"]
     values = fac["values"]
@@ -147,10 +148,10 @@ def _verify(store: Store) -> dict:
                 ):
                     raise IntegrityError("facets")
             if cols["abstract"][n] != int(bool(r["abstract"])):
-                raise IntegrityError("rights")
+                raise IntegrityError("abstract")
             if cols["title_words"][n] != len(words(r["title"])):
                 raise IntegrityError("title_words")
-            check_abstract(r, policies, synthetic=store.manifest["synthetic"])
+            check_abstract(r, synthetic=store.manifest["synthetic"])
             previous_id = pid
             key = r["evidence"]["source"]
             ed = editions[key]
@@ -218,7 +219,7 @@ def _verify(store: Store) -> dict:
         for term, deltas in block.items():
             for p in positions(deltas, store.size):
                 if (p >> 14) & 3 == 1 and not cols["abstract"][p >> 16]:
-                    raise IntegrityError("rights")
+                    raise IntegrityError("abstract")
                 if term == previous and p <= last:
                     raise IntegrityError("postings")
                 previous, last = term, p

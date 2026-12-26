@@ -3,7 +3,7 @@
   "additionalProperties": false,
   "properties": {
     "contract": {
-      "const": 1
+      "const": 2
     },
     "editions": {
       "items": {
@@ -107,7 +107,6 @@
           "role": {
             "enum": [
               "locator",
-              "sources",
               "contracts",
               "lexicon",
               "facets",

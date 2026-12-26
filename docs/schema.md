@@ -1,14 +1,14 @@
-# Contract 1 · 目录和查询
+# Contract 2 · 目录和查询
 
 可执行定义见 [contracts](../contracts)。采集器的 13 字段私有输入只用于维护。公开的逻辑记录固定为 16 字段。使用者只需要一个 SDK 和一个有可信根指纹的发行目录。
 
 ## 数据与证据
 
 - 必需的书目信息为 `id, title, venue, year, track, authors, url`。会议年和展示名按登记表给出。署名原序保留，同名不合并。同一研究的不同版本可有独立条目。
-- `abstract, topic, presentation, doi, openreview_id, pdf_url` 可空。省略表示没有请求，null 表示本次不可用。`evidence.missing` 说明缺失、未核验或权利限制。仅请求摘要也会附带缺失原因。
+- `abstract, topic, presentation, doi, openreview_id, pdf_url` 可空。省略表示没有请求，null 表示本次不可用。`evidence.missing` 区分未提供、存在歧义和未能核实。仅请求摘要也会附带缺失原因。
 - `status` 为 accepted、published、withdrawn 或 retracted。录用日程不等于正式卷册。被确认撤回或撤稿的记录默认隐藏，精确解析仍保留状态。`relations` 只记录有来源的方向关系。
 - `evidence` 记录书目来源、出版物、观察日期、订正与缺失原因。`doi_unresolved_on` 表示当次未能通过 DOI 解析，使用 `url` 所指的核对书目。`notice` 和 `effective_on` 给出订正或撤回依据。
-- `evidence.abstract` 的 `decision` 为 `publish` 或 `link_only`。有文字时记录许可、条款和规范化方式。补充来源还带 `provider`、`locator` 和 `observed_on`。预印本使用带版本号的链接。
+- `evidence.abstract` 有文字时给出 `provider`、`locator`、`observed_on` 和 `transform`，没有文字时为 null。`provider=arxiv` 表示实际展示带版本号的预印本摘要。另有核实的预印本但使用会议摘要时，用 `evidence.preprint` 保存版本链接。
 
 ## 查询与排序
 
@@ -23,7 +23,7 @@
 
 ## 静态块
 
-原始 manifest.json 的 SHA-256 是快照身份。根 files 数组记录角色、路径、压缩字节数、精确解压长度、记录数与 SHA-256。details 是唯一的完整公开记录，locator 是服务端按届的最小来源记录，sources 为权利表。cards、details、identifiers、postings 先读受校验的目录，再按描述符读取子块。网页需要 search/、lookup/keys/、sources/ 和根清单。不要自动给二进制 gzip 块添加 HTTP 内容编码。
+原始 manifest.json 的 SHA-256 是快照身份。根 files 数组记录角色、路径、压缩字节数、精确解压长度、记录数与 SHA-256。details 是唯一的完整公开记录，locator 是服务端按届的最小来源记录。cards、details、identifiers、postings 先读受校验的目录，再按描述符读取子块。网页需要 search/、lookup/keys/ 和根清单。不要自动给二进制 gzip 块添加 HTTP 内容编码。
 
 按 ID 的 ASCII 字节升序分配 n。资料卡和详情每 32 条一块。标识键区分论文 ID、OpenReview、DOI、arXiv 和来源 URL，首个 SHA-256 字节决定 bucket。位置按 n × 65536 + 字段号 × 16384 + 位置编码。作者的每条署名占 32 个位置。超长构建失败，不截断。词项块按 Unicode 码点排序，包含区间端点。每段独立从零做差分，须取得目标词全部分段。首项允许 0，后续增量严格为正。
 

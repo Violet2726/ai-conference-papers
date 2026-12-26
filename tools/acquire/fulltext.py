@@ -10,7 +10,7 @@ from pathlib import Path
 from .text import clean, title_key
 
 _START = re.compile(r"(?mi)^\s*abstract[ \t]*\n")
-_END = re.compile(r"(?mi)^\s*1[. ]+\s*introduction\s*$")
+_END = re.compile(r"(?mi)^\s*(?:1[. ]+)?\s*introduction\s*$")
 _BREAK = re.compile(r"(\w+)-\n(\w+)")
 _HYPHEN_PREFIX = frozenset("one two three four five few zero cross multi self non pre post".split())
 
@@ -26,6 +26,12 @@ def read_abstract(first_page: str, title: str) -> str:
     if not title_key(title) or title_key(title) not in title_key(prefix):
         raise ValueError("Title does not match the volume")
     content = text[starts[0].end() : ends[0].start()].strip()
+
+    # Proceedings sometimes group material links between the abstract and
+    # the first section. A separate resource line is not part of the summary.
+    content = re.split(
+        r"(?mi)^(?:Code|Datasets?|Extended version) +[—–-] +https?://", content, maxsplit=1
+    )[0].rstrip()
 
     def rejoin(m: re.Match[str]) -> str:
         left, right = m.groups()
@@ -47,7 +53,13 @@ def from_pdf(file: Path, record: dict, source: dict) -> str:
 
     if (
         source["url"] != record["pdf_url"]
-        or not source["url"].startswith("https://aclanthology.org/")
+        or not source["url"].startswith(
+            (
+                "https://aclanthology.org/",
+                "https://proceedings.iclr.cc/paper_files/paper/",
+                "https://ojs.aaai.org/index.php/AAAI/article/download/",
+            )
+        )
         or hashlib.sha256(file.read_bytes()).hexdigest() != source["sha256"]
     ):
         raise ValueError("Published PDF does not match its registration")

@@ -1,21 +1,24 @@
 # AI Conference Papers
 
-[Search papers](https://ai-conference-papers-web.vercel.app/) · [SDK and offline catalog](https://github.com/Violet2726/ai-conference-papers/releases/tag/data-2026.12.26) · [Web source](https://github.com/Violet2726/ai-conference-papers/tree/frontend) · [Optional translation service](https://github.com/Violet2726/ai-conference-papers/tree/services)
+[Search papers](https://ai-conference-papers-web.vercel.app/) · [Catalog](confpapers/data/manifest.json) · [Web source](https://github.com/Violet2726/ai-conference-papers/tree/frontend) · [Optional translation service](https://github.com/Violet2726/ai-conference-papers/tree/services)
 
-[中文](README.md) · [Agent guide](confpapers/AGENT.md) · [Contract](docs/schema.md) · [Rebuild a release](docs/maintenance.md)
+[中文](README.md) · [Agent guide](confpapers/AGENT.md) · [Contract](docs/schema.md) · [Rebuild the catalog](docs/maintenance.md)
 
 The default `sdk` branch provides the Python library, CLI and offline catalog for agents. Find conference papers offline, verify the source, and hand the same ordered candidates to a researcher. The Python library and CLI use only the standard library at runtime. No account, remote search process, model, payment or telemetry is required.
 
 ## Start with a verified collection
 
-**The source checkout and wheel both contain the complete catalog.** Use Python 3.12 or later. Run `python -m confpapers` from the source root or install the [current wheel](https://github.com/Violet2726/ai-conference-papers/releases/download/data-2026.12.26/confpapers-2026.12.26-py3-none-any.whl) into a new virtual environment.
+Use Python 3.12 or later. **Git contains the complete catalog and index.** Clone the `sdk` branch once. You can disconnect after cloning.
 
 ~~~sh
-python -m pip install --no-index ./confpapers-2026.12.26-py3-none-any.whl
-confpapers status
-confpapers search '"retrieval augmented generation"' --edition acl/2023 --limit 5
-confpapers get acl-2023-short.133 --fields title,authors,abstract,url,evidence
+git clone --depth 1 --branch sdk https://github.com/Violet2726/ai-conference-papers.git
+cd ai-conference-papers
+python -m confpapers status
+python -m confpapers search '"retrieval augmented generation"' --edition acl/2023 --limit 5
+python -m confpapers get acl-2023-short.133 --fields title,authors,abstract,url,evidence
 ~~~
+
+Run `git pull --ff-only` in this checkout to update the code and data together. Verify the snapshot before resuming a research session. The examples below use `confpapers` as shorthand for `python -m confpapers`. For the standalone command, run `python -m pip install -e .` in a virtual environment.
 
 The example restricts the search to 1,075 ACL 2023 long and short papers. The phrase matches 2 papers. Without quotes, the three terms can be in different fields and there are 5 hits. Omit `--edition` to search every conference.
 
@@ -26,7 +29,7 @@ confpapers verify
 confpapers search '"high dimensional spheres"' --edition iclr/2023
 ~~~
 
-The catalog spans **97,150 records from 42 editions of 11 conferences** in 2023–2026. Of these, **83,028 include an abstract**. Search the rest by title, author or identifier. Use `--with-abstract` for candidates with text. Check `status --detail` for coverage and publication status. PDF text is outside the search scope.
+The catalog spans **97,150 records from 42 editions of 11 conferences** in 2023–2026. Of these, **97,033 include an abstract**. Search the rest by title, author or identifier. Use `--with-abstract` for candidates with text. Check `status --detail` for coverage and publication status. PDF text is outside the search scope.
 
 For a title copied from a bibliography, use `--title` in search, link or export. It treats punctuation and words such as OR as part of the title text. See the [Python and CLI examples](docs/quickstart.en.md).
 
@@ -59,6 +62,6 @@ Share a review file or append the public fragment returned by `link` to a matchi
 
 ## Boundaries and licensing
 
-The [MIT license](LICENSE) covers the code. Each available abstract carries its own source and terms in `evidence.abstract`. The catalog uses licensed publication text or metadata supplied through OpenReview and arXiv. A preprint may differ from the published paper. Attribute the authors in order, include the title and source, and indicate formatting changes when reusing excerpts. See [coverage and limits](docs/sources.md) and [data use](docs/data-disclaimer.md).
+The [MIT license](LICENSE) covers the code. Follow `evidence.abstract.locator` to the text source. A separate `evidence.preprint` link identifies a related revision. Check the publication before citing a claim. See [coverage and limits](docs/sources.md) and [attribution](docs/data-disclaimer.md).
 
 The static reader and optional self-hosted translation service are developed separately. A model host may have its own cost and terms. The SDK neither installs nor calls either product. Report corrections with the public ID, snapshot and source through the [project issue tracker](https://github.com/Violet2726/ai-conference-papers/issues).

@@ -41,9 +41,10 @@ def parser() -> Parser:
         if name == "status":
             p.add_argument("--detail", action="store_true")
         if name == "sync":
-            p.add_argument("--from", dest="source", help="Release folder or ZIP. Requires --snapshot")
-            p.add_argument("--release", help="Published release tag. Requires --snapshot")
-            p.add_argument("--max-download-bytes", type=int)
+            p.add_argument(
+                "--from", dest="source", help="Local catalog directory or ZIP. Requires --snapshot"
+            )
+            p.add_argument("--max-bytes", type=int)
         elif name in ("search", "export", "link"):
             search = p.add_mutually_exclusive_group()
             search.add_argument("--title", help="A copied paper title, treated as a title phrase.")

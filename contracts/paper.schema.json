@@ -24,55 +24,47 @@
       "additionalProperties": false,
       "properties": {
         "abstract": {
-          "additionalProperties": false,
-          "properties": {
-            "decision": {
-              "enum": [
-                "publish",
-                "link_only"
-              ]
+          "anyOf": [
+            {
+              "type": "null"
             },
-            "license": {
-              "type": [
-                "string",
-                "null"
-              ]
-            },
-            "locator": {
-              "pattern": "^https://[^\\s]+$",
-              "type": "string"
-            },
-            "observed_on": {
-              "format": "date",
-              "type": "string"
-            },
-            "provider": {
-              "enum": [
-                "openreview",
-                "arxiv",
-                "crossref"
-              ]
-            },
-            "terms": {
-              "type": [
-                "string",
-                "null"
-              ]
-            },
-            "transform": {
-              "type": [
-                "string",
-                "null"
-              ]
+            {
+              "additionalProperties": false,
+              "properties": {
+                "locator": {
+                  "pattern": "^https://[^\\s]+$",
+                  "type": "string"
+                },
+                "observed_on": {
+                  "format": "date",
+                  "type": "string"
+                },
+                "provider": {
+                  "enum": [
+                    "proceedings",
+                    "archive",
+                    "openreview",
+                    "arxiv",
+                    "program",
+                    "publisher_pdf",
+                    "openalex",
+                    "semanticscholar",
+                    "synthetic"
+                  ]
+                },
+                "transform": {
+                  "const": "normalized_plain_text"
+                }
+              },
+              "required": [
+                "provider",
+                "locator",
+                "observed_on",
+                "transform"
+              ],
+              "type": "object"
             }
-          },
-          "required": [
-            "decision",
-            "license",
-            "terms",
-            "transform"
-          ],
-          "type": "object"
+          ]
         },
         "doi_unresolved_on": {
           "format": "date",
@@ -95,7 +87,6 @@
           "additionalProperties": {
             "enum": [
               "not_provided",
-              "withheld_rights",
               "ambiguous",
               "unverified"
             ]
@@ -110,6 +101,10 @@
         },
         "observed_on": {
           "format": "date",
+          "type": "string"
+        },
+        "preprint": {
+          "pattern": "^https://[^\\s]+$",
           "type": "string"
         },
         "publication": {

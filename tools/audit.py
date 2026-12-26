@@ -14,7 +14,7 @@ from confpapers.snapshot import Store
 
 from .abstracts import supplement
 from .dataset import EDITIONS
-from .rights import DECISIONS, POLICIES, UNRESOLVED, check_edition, edition_digest, read_inputs
+from .records import DECISIONS, UNRESOLVED, check_edition, edition_digest, read_inputs
 from .volumes import PINS
 
 
@@ -33,9 +33,7 @@ def review_inputs(source: Path, metadata: Path) -> dict:
             "release_sha256": sha,
             "records": len(group),
             "abstracts": sum(bool(r["abstract"]) for r in group),
-            "providers": Counter(
-                r["evidence"]["abstract"].get("provider", "proceedings") for r in group if r["abstract"]
-            ),
+            "providers": Counter(r["evidence"]["abstract"]["provider"] for r in group if r["abstract"]),
             "decisions": sorted(r["id"] for r in group if r["id"] in DECISIONS),
         }
     return result
@@ -47,7 +45,6 @@ def audit(source: Path, release: Path, snapshot: str) -> dict:
     groups = {e["key"]: e for e in store.manifest["editions"]}
     report = []
     for key, records in groupby(store.records(), key=lambda r: r["evidence"]["source"]):
-        venue = key.split("/")[0]
         path = f"papers/{key}.jsonl"
         original = (source / path).read_bytes()
         if digest(original) != EDITIONS[key]["sha256"]:
@@ -59,7 +56,6 @@ def audit(source: Path, release: Path, snapshot: str) -> dict:
             k: sum(before[pid][k] != after[pid][k] for pid in same)
             for k in ("title", "authors", "doi", "url", "track", "openreview_id")
         }
-        abstract_decisions = Counter(r["evidence"]["abstract"]["decision"] for r in after.values())
         reasons = Counter(
             r["evidence"]["missing"]["abstract"] for r in after.values() if not r["abstract"]
         )
@@ -92,12 +88,9 @@ def audit(source: Path, release: Path, snapshot: str) -> dict:
                 removed=sorted(before.keys() - after.keys()),
                 changed=changed,
                 corrections=sorted(pid for pid in same if pid in DECISIONS),
-                abstract_decisions=dict(abstract_decisions),
                 abstract_providers=dict(
                     Counter(
-                        r["evidence"]["abstract"].get("provider", "proceedings")
-                        for r in after.values()
-                        if r["abstract"]
+                        r["evidence"]["abstract"]["provider"] for r in after.values() if r["abstract"]
                     )
                 ),
                 missing_abstracts=dict(reasons),
@@ -105,7 +98,6 @@ def audit(source: Path, release: Path, snapshot: str) -> dict:
                     bool(after[pid]["abstract"]) and before[pid]["abstract"] != after[pid]["abstract"]
                     for pid in same
                 ),
-                abstract_terms=POLICIES["abstract"][venue]["terms"],
                 decision="review_required" if unsafe else "reviewed_inputs",
             )
         )
@@ -117,7 +109,7 @@ def audit(source: Path, release: Path, snapshot: str) -> dict:
         "records": store.size,
         "published_abstracts": sum(e["coverage"]["abstract"] for e in report),
         "review_required": [e["key"] for e in report if e["decision"] == "review_required"],
-        "scope": "Differences from reviewed inputs. No automatic rights or publication approval.",
+        "scope": "Differences in identity, bibliographic fields and provenance from the reviewed inputs.",
         "editions": report,
     }
 

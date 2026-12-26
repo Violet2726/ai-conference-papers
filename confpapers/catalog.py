@@ -76,11 +76,9 @@ class Catalog:
                 }
                 for e in m["editions"]
             },
-            rights="sources/rights.json.gz",
         )
         if detail:
             summary["editions"] = deepcopy(m["editions"])
-            summary["rights"] = deepcopy(self._store.read(self._store.files["sources"]))
         return summary
 
     def verify(self) -> dict:

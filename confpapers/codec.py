@@ -11,11 +11,11 @@ from typing import Any
 
 from .errors import IntegrityError
 
-CONTRACT = 1
+CONTRACT = 2
 PAGE = 32
 AUTHOR_STRIDE = 32
 SHARDS = ("cards", "details", "identifiers", "postings")
-ROOT_ROLES = ("locator", "sources", "contracts", "lexicon", "facets", "titles", *SHARDS)
+ROOT_ROLES = ("locator", "contracts", "lexicon", "facets", "titles", *SHARDS)
 CARD_FIELDS = ("id", "title", "venue", "year", "authors", "track", "topic", "presentation", "status")
 PAPER_FIELDS = (
     *CARD_FIELDS,

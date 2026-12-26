@@ -175,9 +175,9 @@ def test_mm_matches_only_registered_papers():
 def _unpublished_text():
     from conftest import make_record
 
-    from tools.rights import admit
+    from tools.records import admit
 
-    row = make_record(title="Ranking C++ Methods in Real Applications", abstract="ineligible source")
+    row = make_record(title="Ranking C++ Methods in Real Applications", abstract=None)
     return admit(row, "iclr/2025", {"observed_on": "2026-01-01", "status": "published"})
 
 
@@ -195,7 +195,6 @@ def _preprint(**overrides):
 def test_preprint_identity_and_evidence_are_version_bound():
     from confpapers.verify import check_abstract
     from tools.abstracts import arxiv
-    from tools.rights import POLICIES
 
     item = _unpublished_text()
     arxiv([item], [_preprint()])
@@ -203,7 +202,7 @@ def test_preprint_identity_and_evidence_are_version_bound():
     assert item["abstract"] == _preprint()["abstract"]
     assert credit["provider"] == "arxiv" and credit["locator"] == "https://arxiv.org/abs/2501.23456v2"
     assert "abstract" not in item["evidence"]["missing"]
-    check_abstract(item, POLICIES, synthetic=False)
+    check_abstract(item, synthetic=False)
 
 
 @pytest.mark.parametrize(
@@ -226,7 +225,7 @@ def test_preprint_must_match_the_paper_and_have_no_recall_notice(changes):
     item = _unpublished_text()
     arxiv([item], [_preprint(**changes)])
     assert item["abstract"] is None
-    assert item["evidence"]["abstract"]["decision"] == "link_only"
+    assert item["evidence"]["abstract"] is None
 
 
 def test_multiple_preprints_and_doi_conflicts_are_not_guessed():
@@ -240,27 +239,44 @@ def test_multiple_preprints_and_doi_conflicts_are_not_guessed():
     assert item["abstract"] is None
 
 
-def test_license_must_apply_to_the_version_of_record_and_be_in_force():
-    from tools.abstracts import licensed
+def test_archived_abstract_needs_matching_identity_and_keeps_the_published_text():
+    from confpapers.verify import check_abstract
+    from tools.abstracts import archived, arxiv
 
-    date = "2026-12-26"
-    term = {
-        "content-version": "vor",
-        "start": {"date-time": date + "T00:00:00Z"},
-        "URL": "https://creativecommons.org/licenses/by/4.0/",
+    row = _unpublished_text()
+    old = {**row, "abstract": _preprint()["abstract"] + " The camera-ready text adds this result."}
+    for field, bad in [
+        ("title", "Ranking C Methods in Real Applications"),
+        ("authors", ["Someone Else"]),
+        ("openreview_id", "notTheForum"),
+        ("id", "iclr-2025-other"),
+    ]:
+        with pytest.raises(ValueError, match="conflicting"):
+            archived(row, {**old, field: bad}, "2026-12-01")
+    archived(row, old, "2026-12-01")
+    arxiv([row], [_preprint()])
+    assert row["abstract"] == old["abstract"]
+    assert row["evidence"]["preprint"].endswith("2501.23456v2")
+    assert row["evidence"]["abstract"] == {
+        "provider": "archive",
+        "locator": old["url"],
+        "observed_on": "2026-12-01",
+        "transform": "normalized_plain_text",
     }
-    assert licensed({"license": [term]}, date)
-    assert not licensed({"license": [term]}, "2026-12-25")
-    assert not licensed({"license": [{**term, "content-version": "am"}]}, date)
-    assert not licensed(
-        {"license": [term, {**term, "URL": "https://creativecommons.org/licenses/by-nc/4.0/"}]}, date
-    )
-    assert not licensed({}, date)
+    check_abstract(row, synthetic=False)
 
 
-def test_individual_decision_precedes_supplement(monkeypatch):
+def test_retracted_preprint_does_not_erase_a_separate_conference_abstract():
+    from tools.abstracts import archived, arxiv
+
+    row = _unpublished_text()
+    archived(row, {**row, "abstract": _preprint()["abstract"]}, "2026-12-01")
+    arxiv([row], [_preprint(comments="Withdrawn after publication.")])
+    assert row["abstract"] and "preprint" not in row["evidence"]
+
+
+def test_inactive_papers_and_withdrawn_notes_cannot_restore_text():
     from tools.abstracts import openreview
-    from tools.rights import DECISIONS
 
     row = _unpublished_text()
     note = {
@@ -270,11 +286,35 @@ def test_individual_decision_precedes_supplement(monkeypatch):
         "author": "Ada Lovelace; Alan Turing",
         "abstract": _preprint()["abstract"],
     }
-    monkeypatch.setitem(DECISIONS, row["id"], {"withhold_abstract": True})
+    row["status"] = "retracted"
     openreview([row], [note])
     assert row["abstract"] is None
-    monkeypatch.delitem(DECISIONS, row["id"])
+    row["status"] = "published"
     openreview([row], [{**note, "status": "Withdrawn"}])
     assert row["abstract"] is None
     openreview([row], [note])
     assert row["evidence"]["abstract"]["provider"] == "openreview"
+
+
+def test_abstract_boundaries_preserve_mathematical_comparisons_and_real_words():
+    from tools.abstracts import cleaned
+
+    body = "Abstract visual reasoning is evaluated at thresholds < 0.05 and > 0.8. " * 2
+    assert cleaned(r"\begin{abstract}" + body + r"\end{abstract}") == body.strip()
+    assert cleaned("<em>Abstract</em>" + body[8:]) == body.strip()
+    assert (
+        cleaned(
+            "WWW '26: The ACM Web Conference 2026, Dubai, United Arab Emirates, April 13 - 17, 2026"
+        )
+        is None
+    )
+    assert cleaned(body + "\x89") is None
+    assert (
+        read_abstract(
+            "Inductive Patterns\nAbstract\n"
+            + body * 3
+            + "\nCode — https://example.org/a\nIntroduction\nReferences",
+            "Inductive Patterns",
+        )
+        == (body * 3).strip()
+    )

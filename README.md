@@ -1,6 +1,6 @@
 # AI Conference Papers
 
-[在线检索](https://ai-conference-papers-web.vercel.app/) · [SDK 与离线目录](https://github.com/Violet2726/ai-conference-papers/releases/tag/data-2026.12.26) · [网页源码](https://github.com/Violet2726/ai-conference-papers/tree/frontend) · [可选翻译服务](https://github.com/Violet2726/ai-conference-papers/tree/services)
+[在线检索](https://ai-conference-papers-web.vercel.app/) · [目录清单](confpapers/data/manifest.json) · [网页源码](https://github.com/Violet2726/ai-conference-papers/tree/frontend) · [可选翻译服务](https://github.com/Violet2726/ai-conference-papers/tree/services)
 
 [English](README.en.md) · [Agent 使用规约](confpapers/AGENT.md) · [查询与证据](docs/schema.md) · [来源范围](docs/sources.md) · [维护与复现](docs/maintenance.md)
 
@@ -8,14 +8,17 @@
 
 ## 离线查找第一篇论文
 
-**源码树和 wheel 都自带全量目录**。用 Python 3.12 或更高版本，无需下载数据、初始化数据库或创建索引。从源码树运行 `python -m confpapers`，也可以在单独的虚拟环境里安装[当前 wheel](https://github.com/Violet2726/ai-conference-papers/releases/download/data-2026.12.26/confpapers-2026.12.26-py3-none-any.whl)。
+使用 Python 3.12 或更新版本。**Git 已包含完整目录和索引**。首次克隆 `sdk` 分支后即可断网查询。
 
 ~~~sh
-python -m pip install --no-index ./confpapers-2026.12.26-py3-none-any.whl
-confpapers status
-confpapers search '"retrieval augmented generation"' --edition acl/2023 --limit 5
-confpapers get acl-2023-short.133 --fields title,authors,abstract,url,evidence
+git clone --depth 1 --branch sdk https://github.com/Violet2726/ai-conference-papers.git
+cd ai-conference-papers
+python -m confpapers status
+python -m confpapers search '"retrieval augmented generation"' --edition acl/2023 --limit 5
+python -m confpapers get acl-2023-short.133 --fields title,authors,abstract,url,evidence
 ~~~
+
+更新时在该目录运行 `git pull --ff-only`，再执行 `python -m confpapers verify`。无需重抓会议网页。下文的 `confpapers` 可直接换成 `python -m confpapers`。要使用短命令，可在虚拟环境里运行 `python -m pip install -e .`。
 
 上面的检索限定了 ACL 2023 主会长、短文 1,075 条。短语命中 2 条。去掉短语引号后，三个词可分别出现在不同字段，共 5 条。省略 `--edition` 即可搜索全部会议。
 
@@ -27,7 +30,7 @@ confpapers search --title "Back to the Future: Toward a Hybrid Architecture for 
 
 ## 确认数据范围
 
-内置目录覆盖 2023–2026 年的 11 个会议、42 个届次。**97,150 条书目中有 83,028 条带摘要**。其余 14,122 条仍可按题名、署名和标识查找。`--with-abstract` 只看有摘要的候选。检索范围不包含 PDF 正文。
+内置目录覆盖 2023–2026 年的 11 个会议、42 个届次。**97,150 条书目中有 97,033 条带摘要**。其余 117 条仍可按题名、署名和标识查找。`--with-abstract` 只看有摘要的候选。检索范围不包含 PDF 正文。
 
 数据位于 `confpapers/data/`，清单指纹在 `confpapers/pin.json`。普通查询只校验读取的分块。要检查全部文件、查阅各届覆盖范围，可运行下列命令。
 
@@ -64,6 +67,6 @@ with Catalog.open() as db:
 
 ## 开源与内容边界
 
-代码使用 [MIT](LICENSE)。摘要取自明确许可的出版物或 OpenReview、arXiv 的公开元数据。`evidence.abstract` 记录依据。引用时请保留论文题名、作者顺序和原始来源。复用摘要时遵守对应条款并标明整理。见[来源与范围](docs/sources.md)和[数据使用](docs/data-disclaimer.md)。
+代码使用 [MIT](LICENSE)。用 `evidence.abstract.locator` 核对实际采用的文本，`evidence.preprint` 单独标明相关预印本。引用时按原顺序保留作者、题名和出处。见[来源与范围](docs/sources.md)和[署名说明](docs/data-disclaimer.md)。
 
 如发现错配或需要订正，请在[项目问题区](https://github.com/Violet2726/ai-conference-papers/issues)提供公开 ID、指纹和原站依据，无需上传 PDF、密钥、私人笔记或完整日志。

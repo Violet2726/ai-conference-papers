@@ -9,15 +9,16 @@ import unicodedata
 import zipfile
 from collections import defaultdict
 from collections.abc import Iterable, Iterator
-from datetime import date
 from pathlib import Path
 
+from confpapers.codec import digest
+
 from .acquire.text import clean
-from .rights import DECISIONS, INACTIVE, POLICIES, SOURCES
+from .records import DECISIONS, INACTIVE, SOURCES, abstract_source
 
 PINS = json.loads((SOURCES / "abstracts.json").read_bytes())
 INVALID = re.compile(
-    r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\ufffd\ufeff]|<(?:/?(?:jats:|mml:|span|script|font|sub>|sup>))"
+    r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\ufffd\ufeff]|<(?:/?(?:jats:|mml:|span|script|font|sub>|sup>))"
     r"|&(?:#\d+|nbsp|quot|apos|lt|gt|amp);|^\s*(?:this (?:paper|article|submission) (?:has been|is) )?withdrawn\b",
     re.I,
 )
@@ -45,37 +46,27 @@ def title_key(value: str) -> str:
 
 
 def cleaned(value: str | None) -> str | None:
-    if not value or INVALID.search(value):
+    if not value:
         return None
-    text = " ".join(unicodedata.normalize("NFC", value).split())
+    text = clean(unicodedata.normalize("NFC", value))
+    text = re.sub(r"^\\begin\{abstract\}\s*|\s*\\end\{abstract\}$", "", text, flags=re.I)
     text = re.sub(r"^abstract\s*[:.]\s*", "", text, flags=re.I)
+    if INVALID.search(text):
+        return None
     return text if 100 <= len(text) <= 8000 else None
 
 
-def _attach(row: dict, provider: str, locator: str, abstract: str | None) -> None:
-    rule = POLICIES["supplements"][provider]
-    if (
-        rule["decision"] != "publish"
-        or not rule["license"]
-        or row["abstract"] is not None
-        or row["status"] in INACTIVE
-        or DECISIONS.get(row["id"], {}).get("withhold_abstract")
-    ):
+def _attach(row: dict, provider: str, locator: str, abstract: str | None, date: str) -> None:
+    if row["abstract"] is not None or row["status"] in INACTIVE:
         return
-    text = cleaned(abstract)
-    if text is None:
-        return
-    row["abstract"] = text
-    row["evidence"]["abstract"] = {
-        "decision": "publish",
-        "license": rule["license"],
-        "terms": rule["terms"],
-        "transform": "normalized_plain_text",
-        "provider": provider,
-        "locator": locator,
-        "observed_on": PINS[provider]["observed_on"],
-    }
-    row["evidence"]["missing"].pop("abstract", None)
+    if text := cleaned(abstract):
+        incomplete = DECISIONS.get(row["id"], {}).get("incomplete_sha256")
+        if incomplete and digest(text.encode()) == incomplete:
+            row["evidence"]["missing"]["abstract"] = "unverified"
+            return
+        row["abstract"] = text
+        row["evidence"]["abstract"] = abstract_source(provider, locator, date)
+        row["evidence"]["missing"].pop("abstract", None)
 
 
 def _source(root: Path, kind: str) -> Iterator[dict]:
@@ -109,42 +100,89 @@ def openreview(rows: list[dict], notes: Iterable[dict]) -> None:
                 row["authors"], [[n[-1], n[0], ""] for n in byline], same_forum=True
             ):
                 continue
-        _attach(row, "openreview", "https://openreview.net/forum?id=" + forum, note.get("abstract"))
+        _attach(
+            row,
+            "openreview",
+            "https://openreview.net/forum?id=" + forum,
+            note.get("abstract"),
+            PINS["openreview"]["observed_on"],
+        )
 
 
-def licensed(deposit: dict, as_of: str) -> bool:
-    licenses = {
-        item["URL"].removesuffix("legalcode").rstrip("/")
-        for item in deposit.get("license") or []
-        if item.get("content-version") == "vor"
-        and item.get("start", {}).get("date-time")
-        and date.fromisoformat(item["start"]["date-time"][:10]) <= date.fromisoformat(as_of)
-    }
-    return licenses == {POLICIES["supplements"]["crossref"]["license"].rstrip("/")}
+def archived(row: dict, item: dict, observed_on: str) -> None:
+    """An archive ID alone does not establish identity across editions."""
+    if not item["abstract"] or row["abstract"]:
+        return
+    decision = DECISIONS.get(row["id"], {})
+    title = decision.get("archived_title", row["title"])
+    shared = item["url"] == row["url"]
+    for field in ("doi", "openreview_id"):
+        if item[field] and row[field]:
+            if item[field] != row[field]:
+                raise ValueError(f"{row['id']}: conflicting {field}")
+            shared = True
+    match = {key(clean(name)) for name in item["authors"]}.intersection(map(key, row["authors"]))
+    if (
+        row["id"] != item["id"]
+        or row["year"] != item["year"]
+        or row["venue"] != item["venue"]
+        or not shared
+        or title_key(title) != title_key(item["title"])
+        or not match
+    ):
+        raise ValueError(f"{row['id']}: conflicting archived identity")
+    # A control byte represents a hyphen in the reviewed ICCV 2023 extraction.
+    text = item["abstract"].replace("\x02", "-")
+    # C1 characters in the archive are misdecoded Windows-1252 punctuation.
+    text = re.sub(r"[\x80-\x9f]", lambda m: bytes([ord(m[0])]).decode("cp1252"), text)
+    _attach(row, "archive", row["url"], text, observed_on)
 
 
-def acm(rows: list[dict], archive: Iterable[dict], deposits: Iterable[dict]) -> None:
-    by_id = {r["id"]: r for r in rows if (r["doi"] or "").startswith("10.1145/")}
-    verified = {}
-    for deposit in deposits:
-        doi = deposit["doi"]
-        if doi in verified:
-            raise ValueError("Duplicate deposit")
-        verified[doi] = deposit
-    for item in archive:
-        row = by_id.get(item["id"])
-        if not row or any(item[k] != row[k] for k in ("doi", "authors", "title", "url")):
-            continue
-        doi = row["doi"].lower()
-        deposit = verified.get(doi)
-        if not deposit or not licensed(deposit, PINS["crossref"]["observed_on"]):
-            continue
-        if title_key(row["title"]) not in {title_key(clean(t)) for t in deposit["title"]}:
-            continue
-        authors = [key(" ".join(a)) for a in deposit["authors"]]
-        if authors != list(map(key, row["authors"])):
-            continue
-        _attach(row, "crossref", "https://doi.org/" + doi, item["abstract"])
+def archive(rows: list[dict], root: Path) -> None:
+    manifest = json.loads(checked(root / "manifest.json", PINS["archive"]["sha256"]).read_bytes())
+    by_id = {r["id"]: r for r in rows}
+    seen = set()
+    for source in manifest["files"]:
+        with checked(root / source["path"], source["sha256"]).open("rb") as f:
+            for item in map(json.loads, f):
+                pid = item["id"]
+                if pid in seen:
+                    raise ValueError("Duplicate archive paper")
+                seen.add(pid)
+                if row := by_id.get(pid):
+                    archived(row, item, source["retrieved"])
+
+
+def additional(rows: list[dict], root: Path) -> None:
+    """Use registered page transcriptions and exact metadata matches before secondary versions."""
+    source = PINS["observations"]
+    by_id = {r["id"]: r for r in rows}
+    seen = set()
+    with checked(root / source["path"], source["sha256"]).open("rb") as f:
+        for item in map(json.loads, f):
+            pid = item["id"]
+            if pid in seen:
+                raise ValueError("Duplicate observation")
+            seen.add(pid)
+            if (row := by_id.get(pid)) is None:
+                continue
+            if row["doi"] != item["doi"] or title_key(row["title"]) != title_key(item["title"]):
+                raise ValueError(f"{pid}: mismatched observation")
+            if item["provider"] == "publisher_pdf":
+                proof = DECISIONS[pid]
+                if (
+                    item["locator"] != row["pdf_url"]
+                    or proof["notice"] != row["pdf_url"]
+                    or digest(item["abstract"].encode()) != proof["abstract_sha256"]
+                    or item["abstract"] != cleaned(item["abstract"])
+                ):
+                    raise ValueError(f"{pid}: inconsistent first-page transcription")
+                checked(root / (pid + ".pdf"), proof["sha256"])
+                row["evidence"]["publication"] = item["locator"]
+                row["abstract"] = None
+            elif not row["doi"]:
+                raise ValueError(f"{pid}: unanchored observation")
+            _attach(row, item["provider"], item["locator"], item["abstract"], source["observed_on"])
 
 
 def arxiv_records(path: Path) -> Iterator[dict]:
@@ -193,9 +231,12 @@ def arxiv(rows: list[dict], records: Iterable[dict]) -> None:
     for doc in records:
         title = title_key(doc["title"])
         group = titles.get(title)
-        if not group or len(group) != 1 or group[0]["abstract"] is not None:
+        if not group or len(group) != 1:
             continue
         row = group[0]
+        decision = DECISIONS.get(row["id"], {})
+        if row["status"] in INACTIVE or decision.get("exclude_preprint"):
+            continue
         if not re.fullmatch(r"\d{4}\.\d{4,5}", doc["id"]):
             continue
         if doc.get("doi") and row.get("doi") and doc["doi"].lower() != row["doi"].lower():
@@ -213,18 +254,17 @@ def arxiv(rows: list[dict], records: Iterable[dict]) -> None:
     for title, doc in candidates.items():
         if doc:
             version = doc["versions"][-1]["version"]
-            _attach(
-                titles[title][0],
-                "arxiv",
-                f"https://arxiv.org/abs/{doc['id']}{version}",
-                doc["abstract"],
-            )
+            link = f"https://arxiv.org/abs/{doc['id']}{version}"
+            row = titles[title][0]
+            if row["abstract"] is not None:
+                row["evidence"]["preprint"] = link
+            else:
+                _attach(row, "arxiv", link, doc["abstract"], PINS["arxiv"]["observed_on"])
 
 
 def supplement(rows: list[dict], root: Path) -> None:
+    additional(rows, root)
     openreview(rows, _source(root, "openreview"))
-    deposit = PINS["crossref"]
-    with checked(root / deposit["path"], deposit["sha256"]).open("rb") as f:
-        acm(rows, _source(root, "acm"), map(json.loads, f))
+    archive(rows, root / "archive")
     metadata = PINS["arxiv"]
     arxiv(rows, arxiv_records(checked(root / metadata["path"], metadata["sha256"])))

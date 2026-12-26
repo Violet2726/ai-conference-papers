@@ -35,20 +35,23 @@
 - AAAI 的 OJS 页面在重建时返回人工验证页面。本快照沿用先前的 OJS 作者和链接，用 AAAI Press 目录及 Crossref 复核卷册与 DOI，并根据出版方撤稿声明移除两条记录。[AAAI 2023 撤稿声明](https://ojs.aaai.org/index.php/AAAI/article/download/27728/32777)、[AAAI 2025 撤稿声明](https://ojs.aaai.org/index.php/AAAI/article/download/32924/35079)
 - ICLR 2023 收录公开日程。2024、2025 和 2026 按[正式论文集](https://proceedings.iclr.cc/)分别收录 2,260、3,703、5,351 篇。日程与出版数量的差异不能直接解释为撤稿。
 - ACM MM 2026 [官网统计](https://www.acmmm.org/)录用 1,703 篇常规研究论文。[出版卷册](https://doi.org/10.1145/3767308)可核实 1,648 篇常规论文和 76 篇专题论文。相差的 55 篇缺乏完整出版证据。[会议手册](https://2026.acmmm.org/site/ACMMM2026_Full_Programme.pdf)可核对其中 1,723 篇已收录论文的报告形式。
-- ACM Digital Library 的部分卷册页面在采集时限制自动访问，公开书目索引的摘要和 PDF 链接覆盖不一。开放索引的可还原词位不足以证明表达性文本的再分发依据。
+- ACM Digital Library 的部分卷册页面在采集时限制自动访问，公开书目索引的摘要和 PDF 链接覆盖不一。
 - 不同来源公开的元数据字段有差异。可以按 `manifest.json` 中的 `coverage` 查看每届的摘要、报告形式、DOI 等覆盖数。
 
 ## 摘要与证据
 
-本次收录 83,028 条摘要。每条采用一个可核验来源。原文分发取决于来源条款、匹配证据和个别限制。[字段策略](../sources/policies.json)与[输入登记](../sources/abstracts.json)随源码维护。
+本次收录 97,033 条摘要。WWW 2026 有 116 篇尚缺可核实的摘要。NeurIPS 2026 一条记录在词中截断，仅保留书目和来源。按论文 ID 可从 `evidence.abstract` 核实所用文本的来源、链接和观察日期。
 
-| 来源 | 条数 | 准入依据 |
+| 来源 | 条数 | 核对方式 |
 |---|---:|---|
-| ACL 与 PMLR | 20,330 | [出版卷](../sources/volumes.json)及两份经核验的首页，CC BY 4.0 |
-| OpenReview | 35,167 | [公开论文元数据](https://openreview.net/legal/terms)，同一 forum、标题和署名证据。限已录用记录 |
-| ACM | 3,964 | 同一 DOI、出版题名和作者顺序，且正式版登记的 CC BY 4.0 已生效。仅凭 [Crossref 收录](https://www.crossref.org/documentation/retrieve-metadata/rest-api/rest-api-metadata-license-information)不授予摘要许可 |
-| arXiv | 23,567 | [元数据许可](https://info.arxiv.org/help/license/index.html#metadata-license)下的[摘要字段](https://info.arxiv.org/help/prep.html)。按唯一题名、作者顺序及可用 DOI 核对。排除冲突、多个匹配版本来源和撤回信号，注明所用预印本版本 |
+| [ACL 与 PMLR 卷册](../sources/volumes.json) | 20,329 | 卷册、规范页面与题名，含两条单篇核对的 ACL 摘要 |
+| [项目存档](https://github.com/Violet2726/ai-conference-papers/tree/f5fbfbe3daa08740befdc80bea181b82a9ece580/data) | 41,178 | 清单和逐届文件散列，论文 ID、题名、作者与稳定标识 |
+| [OpenReview](https://openreview.net/) | 35,170 | 同一论坛编号、录用状态、题名和署名 |
+| 出版稿首页 | 26 | PDF 和校阅文本分别校验。修复截断、错贴摘要和丢失的脚注链接 |
+| [ACM MM 会议日程](https://2026.acmmm.org/site/technical-programme.html) | 31 | 会议、题名与作者，绑定到具体出版记录 |
+| [Semantic Scholar](https://www.semanticscholar.org/) 与 [OpenAlex](https://openalex.org/) | 135 | 本届 DOI 与题名一致，保留单条来源 |
+| [arXiv 元数据](https://arxiv.org/) | 164 | 保留版本号，要求题名唯一、署名次序相符且无冲突 DOI |
 
-OpenReview 和 arXiv 的 CC0 依据仅用于元数据。以正式版为准查证论文结论。保留数学标记，规范化空白和字符编码。无权或未能确认的文字不进入详情、倒排词位、摘要命中片段或导出。详见[署名与使用](data-disclaimer.md)。
+来源清单见 [abstracts.json](../sources/abstracts.json)。原题名的技术符号参与匹配。规范化空白、可辨识的编码和排版标签，数学表达以原文为准。同一篇有会议摘要和预印本时，单独记录预印本链接，检索不混用两份文本。不同版本的科学结论可能不同。
 
-[个别决定](../sources/decisions.json)记录署名订正和被暂停的摘要。相同姓名可能属于不同作者，不能按名字去重。预印本撤回不会自动改变会议记录。对 240 个复查时返回 404 的 ACM DOI，按同卷、同 DOI 和规范化题名核对了 [DBLP 书目](https://dblp.org/faq/Under%2Bwhat%2Blicense%2Bis%2Bthe%2Bdata%2Bfrom%2Bdblp%2Breleased.html)，保留出版标识，提供[逐条书目入口](../sources/unresolved-dois.json)与核验日期。解析状态可能随后变化。
+[订正记录](../sources/decisions.json)保留日期和证据。预印本撤回只影响该预印本的关联。会议出版状态须依据独立证据判断。同名作者不会仅因书写一致而自动合并。

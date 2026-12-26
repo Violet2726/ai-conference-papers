@@ -16,11 +16,9 @@
         "INVALID_ARGUMENT",
         "INVALID_QUERY",
         "IO_ERROR",
-        "NETWORK_TIMEOUT",
         "NOT_FOUND",
         "OUTPUT_TOO_SMALL",
         "PARTIAL_LOOKUP",
-        "RATE_LIMITED",
         "SNAPSHOT_MISSING",
         "SNAPSHOT_WITHDRAWN",
         "UNEXPECTED"
@@ -31,16 +29,12 @@
     },
     "message": {
       "type": "string"
-    },
-    "retryable": {
-      "type": "boolean"
     }
   },
   "required": [
     "code",
     "message",
-    "action",
-    "retryable"
+    "action"
   ],
   "type": "object"
 }

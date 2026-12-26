@@ -1,4 +1,4 @@
-"""Contract 1 discovery. CLI requests, responses and release definitions share these schemas."""
+"""Contract 2 discovery. CLI requests, responses and release definitions share these schemas."""
 
 from __future__ import annotations
 
@@ -63,23 +63,35 @@ EVIDENCE = obj(
         "observed_on": {**TEXT, "format": "date"},
         "metadata": TEXT,
         "doi_unresolved_on": {**TEXT, "format": "date"},
-        "abstract": obj(
-            {
-                "decision": {"enum": ["publish", "link_only"]},
-                "license": NULLABLE,
-                "terms": NULLABLE,
-                "transform": NULLABLE,
-                "provider": {"enum": ["openreview", "arxiv", "crossref"]},
-                "locator": URL,
-                "observed_on": {**TEXT, "format": "date"},
-            },
-            ("decision", "license", "terms", "transform"),
-        ),
+        "preprint": URL,
+        "abstract": {
+            "anyOf": [
+                {"type": "null"},
+                obj(
+                    {
+                        "provider": {
+                            "enum": [
+                                "proceedings",
+                                "archive",
+                                "openreview",
+                                "arxiv",
+                                "program",
+                                "publisher_pdf",
+                                "openalex",
+                                "semanticscholar",
+                                "synthetic",
+                            ]
+                        },
+                        "locator": URL,
+                        "observed_on": {**TEXT, "format": "date"},
+                        "transform": {"const": "normalized_plain_text"},
+                    }
+                ),
+            ]
+        },
         "missing": {
             "type": "object",
-            "additionalProperties": {
-                "enum": ["not_provided", "withheld_rights", "ambiguous", "unverified"]
-            },
+            "additionalProperties": {"enum": ["not_provided", "ambiguous", "unverified"]},
         },
         "notice": NULLABLE,
         "effective_on": NULLABLE,
@@ -137,10 +149,9 @@ ERROR = obj(
         "code": {"enum": sorted(RULES)},
         "message": TEXT,
         "action": TEXT,
-        "retryable": YES,
         "details": {"type": "object"},
     },
-    ("code", "message", "action", "retryable"),
+    ("code", "message", "action"),
 )
 DESCRIPTOR = obj(
     {
@@ -229,14 +240,12 @@ REQUESTS = {
         {
             **PARAMS,
             "source": TEXT,
-            "release": TEXT,
-            "max_download_bytes": {**ONE, "maximum": 2147483648},
+            "max_bytes": {**ONE, "maximum": 2147483648},
         },
         (),
     ),
 }
-REQUESTS["sync"]["dependentRequired"] = {"source": ["snapshot"], "release": ["snapshot"]}
-REQUESTS["sync"]["not"] = {"required": ["source", "release"]}
+REQUESTS["sync"]["dependentRequired"] = {"source": ["snapshot"]}
 HEAD = {"ok": YES, "contract": {"const": CONTRACT}, "snapshot": PIN}
 PROJECTED = obj(
     {**PAPER["properties"], "match": arr({"type": "object"}), "abstract_missing": TEXT}, ("id",)

@@ -34,7 +34,7 @@ from confpapers.query import (
 )
 
 from .dataset import REPO_DIR
-from .rights import INACTIVE, POLICIES, admit, check_edition, read_inputs
+from .records import INACTIVE, admit, check_edition, read_inputs
 
 KIB = 1024
 TARGET = 96 * KIB
@@ -211,6 +211,11 @@ def compile_into(
         if len(items) != ed["records"]:
             raise ValueError(f"{key}: incomplete edition")
         check_edition(key, items, synthetic=example)
+        ed["observed_on"] = max(
+            [ed["observed_on"]]
+            + [r["evidence"]["abstract"]["observed_on"] for r in items if r["abstract"]]
+            + [r["evidence"]["effective_on"] for r in items if r["evidence"].get("effective_on")]
+        )
         ed["coverage"] = {
             k: sum(r[k] is not None for r in items)
             for k in ("abstract", "topic", "presentation", "doi", "openreview_id", "pdf_url")
@@ -221,15 +226,6 @@ def compile_into(
         files.append(write("locator", f"lookup/{key}.json.gz", subset, edition=key))
     if sum(e["records"] for e in editions) != len(rows):
         raise ValueError("unregistered record")
-    policies = (
-        POLICIES
-        if not example
-        else {
-            "metadata": {"distribution": "synthetic"},
-            "abstract": {"iclr": {"decision": "publish", "license": "CC0-1.0"}},
-        }
-    )
-    files.append(write("sources", "sources/rights.json.gz", policies))
     definitions = {
         p.name: json.loads(p.read_bytes()) for p in sorted((REPO_DIR / "contracts").glob("*.json"))
     }
@@ -271,7 +267,7 @@ def compile_into(
         records=len(rows),
         page_size=PAGE,
         synthetic=example,
-        observed_on=max([e["observed_on"] for e in editions] + [policies.get("reviewed_on", "")]),
+        observed_on=max(e["observed_on"] for e in editions),
         editions=editions,
         files=files,
     )

@@ -1,4 +1,172 @@
 {
+  "aaai-2023-25585": {
+    "abstract_sha256": "e2d1ca24d03523a695d98356336f746df1c4fb5c7b735eb6fe5b09fb1c38a092",
+    "basis": "The metadata ends mid-sentence. The abstract and mathematical notation were checked against page one.",
+    "effective_on": "2026-12-26",
+    "notice": "https://ojs.aaai.org/index.php/AAAI/article/download/25585/25357",
+    "sha256": "5d9cfe202657bfcead8dfb4df6af0fd1df636e9c68dd5e131aa81ca942903c05"
+  },
+  "aaai-2023-25727": {
+    "abstract_sha256": "43098edd3f51403846bdc6bfbf56b4b9f4566d1dbd770e5f38da64dd917fc61e",
+    "basis": "The metadata ends mid-sentence. The abstract and mathematical notation were checked against page one.",
+    "effective_on": "2026-12-26",
+    "notice": "https://ojs.aaai.org/index.php/AAAI/article/download/25727/25499",
+    "sha256": "31b4a370f9a81c280af736e5aed240db9f08057ab8881d13c76b4f5ca110c459"
+  },
+  "aaai-2023-25814": {
+    "abstract_sha256": "b544c344c34a55583ea6fd55d5f20b45b59ee029f5a2d38932b7455eaf5da4ec",
+    "basis": "The metadata ends mid-sentence. The abstract and mathematical notation were checked against page one.",
+    "effective_on": "2026-12-26",
+    "notice": "https://ojs.aaai.org/index.php/AAAI/article/download/25814/25586",
+    "sha256": "ef134f5f27db8e19c45724efc15a02fdb70858a0ff3847520a569f242954ced9"
+  },
+  "aaai-2023-25827": {
+    "abstract_sha256": "d4049b9d7d34b29b79902da878ab032b99a788293b409f7e9f0f4adf8cfce0f5",
+    "basis": "The metadata ends mid-sentence. The abstract and mathematical notation were checked against page one.",
+    "effective_on": "2026-12-26",
+    "notice": "https://ojs.aaai.org/index.php/AAAI/article/download/25827/25599",
+    "sha256": "f83084275078c1eb119b4845b35b002c0252ac95d7ca13cd459e37cf9dec71e7"
+  },
+  "aaai-2024-28709": {
+    "abstract_sha256": "5fcbdf30222bd22af535a59626b5ed397568aeae6964f3e4209f8f6beec32ea9",
+    "basis": "The metadata ends mid-sentence. The abstract and mathematical notation were checked against page one.",
+    "effective_on": "2026-12-26",
+    "notice": "https://ojs.aaai.org/index.php/AAAI/article/download/28709/29371",
+    "sha256": "f4d2a1dd2d137208b0e4aacf9ff10c5200d9f12c7f6123196ae0489fc09b12af"
+  },
+  "aaai-2024-28841": {
+    "abstract_sha256": "e5899317682a739516edea62fb26f457db1bf4df64a1b8cbf14eee2203cdd600",
+    "basis": "The metadata ends mid-sentence. The abstract and mathematical notation were checked against page one.",
+    "effective_on": "2026-12-26",
+    "notice": "https://ojs.aaai.org/index.php/AAAI/article/download/28841/29600",
+    "sha256": "bbbb66baa281c963fe0a5e936fc9a7d34b562f416554578e708491cff7621707"
+  },
+  "aaai-2024-30038": {
+    "abstract_sha256": "6deb8ded1788810b191fe790fc7b3360e205912604e696e9cef4e31a284bd0a6",
+    "basis": "The metadata ends mid-sentence. The abstract and mathematical notation were checked against page one.",
+    "effective_on": "2026-12-26",
+    "notice": "https://ojs.aaai.org/index.php/AAAI/article/download/30038/31827",
+    "sha256": "7961a77a3a49875aef9490e2376c8a304c86e300ccb4a8927d02bff164477718"
+  },
+  "aaai-2025-33776": {
+    "abstract_sha256": "69edbf06d3945c9519f21faef1a2d996a39017bd68ecedd8330ec2f60ba60e46",
+    "basis": "The metadata ends mid-sentence. The abstract and mathematical notation were checked against page one.",
+    "effective_on": "2026-12-26",
+    "notice": "https://ojs.aaai.org/index.php/AAAI/article/download/33776/35931",
+    "sha256": "9d9363cab3f478b2ebc06d3d4602f15aec22b91b27f6f6bd561b9c13b91b1494"
+  },
+  "aaai-2025-33818": {
+    "abstract_sha256": "243e2b31f99ed86bf46c12b3763dbb7b62ccdc418d6e087fec6925f9e95725f7",
+    "basis": "The metadata ends mid-sentence. The abstract and mathematical notation were checked against page one.",
+    "effective_on": "2026-12-26",
+    "notice": "https://ojs.aaai.org/index.php/AAAI/article/download/33818/35973",
+    "sha256": "0434529eb9b031f003ac8302d6174ebc3621937cf23e8fc320bed88e02cff177"
+  },
+  "aaai-2025-33976": {
+    "abstract_sha256": "498db5d043952a2d207a63eec33ebbfbae144c7fd17675233cc1b44ad50fb1d9",
+    "basis": "The metadata ends mid-sentence. The abstract and mathematical notation were checked against page one.",
+    "effective_on": "2026-12-26",
+    "notice": "https://ojs.aaai.org/index.php/AAAI/article/download/33976/36131",
+    "sha256": "5f14eebb9303c1f70e01cab64fe648cfe0e7aa3dde4c4c862528de9ee45804b8"
+  },
+  "aaai-2025-33983": {
+    "abstract_sha256": "e5f5c5ea43fe291a5e34dbc146cd57beef340c17678498618a501a7d7fde32d6",
+    "basis": "The metadata ends mid-sentence. The abstract and mathematical notation were checked against page one.",
+    "effective_on": "2026-12-26",
+    "notice": "https://ojs.aaai.org/index.php/AAAI/article/download/33983/36138",
+    "sha256": "9b748d3d812f8e54456ea1d85fe444f541c3679109d50de604ebc699920eca4b"
+  },
+  "aaai-2025-34877": {
+    "abstract_sha256": "0e6363f2ff353735a87eecb41d177d51c8cb01a391bcc8f4e76b2e10d7371c73",
+    "basis": "The metadata ends mid-sentence. The abstract and mathematical notation were checked against page one.",
+    "effective_on": "2026-12-26",
+    "notice": "https://ojs.aaai.org/index.php/AAAI/article/download/34877/37032",
+    "sha256": "3eb220387cf00fc5a002005e310bbd1acab75cf91ab77e5b46276fa6cd2d2fee"
+  },
+  "aaai-2025-35432": {
+    "abstract_sha256": "29eb94870c81e50131da8de43d2747ffed9453f58833cd58233e5bf9b3514afa",
+    "basis": "The metadata ends mid-sentence. The abstract and mathematical notation were checked against page one.",
+    "effective_on": "2026-12-26",
+    "notice": "https://ojs.aaai.org/index.php/AAAI/article/download/35432/37587",
+    "sha256": "74859a96d904a8a8fce21d7cd2391712c2b77e631beb14bc5875114eb55a83c1"
+  },
+  "aaai-2025-35507": {
+    "abstract_sha256": "6e0b0db847335f7c984856579d3669d027a46f345b11820588dac9a06c18ed5b",
+    "basis": "The metadata ends mid-sentence. The abstract and mathematical notation were checked against page one.",
+    "effective_on": "2026-12-26",
+    "notice": "https://ojs.aaai.org/index.php/AAAI/article/download/35507/37662",
+    "sha256": "430ecfc6215441c91d3a48c032db47747e02b4ead061e5bd615658c488292c95"
+  },
+  "aaai-2026-36990": {
+    "abstract_sha256": "9c146d0dd50e455e607c7857e6688debd10abbe15c64dd0d717524bec74482b2",
+    "basis": "The metadata ends mid-sentence. The abstract and mathematical notation were checked against page one.",
+    "effective_on": "2026-12-26",
+    "notice": "https://ojs.aaai.org/index.php/AAAI/article/download/36990/40952",
+    "sha256": "fa83eaaa25c2bf4f48176f7ac75dfcfb6160d52ee39f10a1eae8ecc056dba1be"
+  },
+  "aaai-2026-37989": {
+    "abstract_sha256": "ea5fd7486cd89c3d1f5384a77f21b6300b3cf85565c96e28e6cdd572d6bf08fd",
+    "basis": "The metadata ends mid-sentence. The abstract and mathematical notation were checked against page one.",
+    "effective_on": "2026-12-26",
+    "notice": "https://ojs.aaai.org/index.php/AAAI/article/download/37989/41951",
+    "sha256": "1ef485d8147675c729cfaaf6a5d3e39c3fe7ff9825b70f19b3cb923af575eaf6"
+  },
+  "aaai-2026-38103": {
+    "abstract_sha256": "54bb7989f0fa0cc50e91e7b1f514b77551adf5c79a11be19f6d5c182a35d4636",
+    "basis": "The metadata ends mid-sentence. The abstract and mathematical notation were checked against page one.",
+    "effective_on": "2026-12-26",
+    "notice": "https://ojs.aaai.org/index.php/AAAI/article/download/38103/42065",
+    "sha256": "c54030ec2ea79ae2f372e156f52fe603dff5bf174534d9efa80f937af26e252f"
+  },
+  "aaai-2026-38204": {
+    "abstract_sha256": "cd8fd13e44237d8bbb2d824dbc3cf415555e075ec7f0f3c3fdff3f27bdd99c96",
+    "basis": "The metadata ends mid-sentence. The abstract and mathematical notation were checked against page one.",
+    "effective_on": "2026-12-26",
+    "notice": "https://ojs.aaai.org/index.php/AAAI/article/download/38204/42166",
+    "sha256": "03a49991bbf2b4a62456dfa5fee3da7cac534f258b398d88f154f6f8d67ce1c0"
+  },
+  "aaai-2026-40978": {
+    "abstract_sha256": "bffdfd3d5770c4a095caddbcdcd0713df1fb8ef11adf0aa997915c0367510729",
+    "basis": "The metadata ends mid-sentence. The abstract and mathematical notation were checked against page one.",
+    "effective_on": "2026-12-26",
+    "notice": "https://ojs.aaai.org/index.php/AAAI/article/download/40978/44939",
+    "sha256": "484cf20b91b4015f3bb1f941c15385cf1ea8147158f67c7ab5b8fb9e784a10fa"
+  },
+  "aaai-2026-41042": {
+    "abstract_sha256": "6956753495612e240912c9e082f20f185759c495a49780046114d7dfaedc2f81",
+    "basis": "The metadata ends mid-sentence. The abstract and mathematical notation were checked against page one.",
+    "effective_on": "2026-12-26",
+    "notice": "https://ojs.aaai.org/index.php/AAAI/article/download/41042/45003",
+    "sha256": "cd1bcfdf3dc7bc994a5477088bb398b05ee5f4d15e249e9e547930b2faf88d31"
+  },
+  "aaai-2026-41122": {
+    "abstract_sha256": "325d25e23744fa0065ac4e8be82819228c5d7c01e7e82dbdde25ecde2bdcc18b",
+    "basis": "The metadata ends mid-sentence. The abstract and mathematical notation were checked against page one.",
+    "effective_on": "2026-12-26",
+    "notice": "https://ojs.aaai.org/index.php/AAAI/article/download/41122/45083",
+    "sha256": "c61236b04f12b08696bd34ccba4ddb5b0734d3c9126f69b80e0f1d48f1e70298"
+  },
+  "aaai-2026-41260": {
+    "abstract_sha256": "f3194f5435209cbadbbb52dd805536d179a0cc50205f2b360e2052e687f173b3",
+    "basis": "The metadata ends mid-sentence. The abstract and mathematical notation were checked against page one.",
+    "effective_on": "2026-12-26",
+    "notice": "https://ojs.aaai.org/index.php/AAAI/article/download/41260/45221",
+    "sha256": "afc55cc76fcb9fd7943ab7e3f14af8f0399afa525c53f9cba2511b7ae715b948"
+  },
+  "aaai-2026-41278": {
+    "abstract_sha256": "d610e4eb434d81d385ef22e874a2363ae36b3e0286dba3c80d5365a4436558e0",
+    "basis": "The metadata ends mid-sentence. The abstract and mathematical notation were checked against page one.",
+    "effective_on": "2026-12-26",
+    "notice": "https://ojs.aaai.org/index.php/AAAI/article/download/41278/45239",
+    "sha256": "e96e946eb230219b0c6ce108f658088bb22ed54e49f9e60998821c98f28f4af8"
+  },
+  "aaai-2026-42496": {
+    "abstract_sha256": "dd4eb11b294c3800a04b508c69bbcce78c4a99ff6e8208a4c90761ea8cfc9b55",
+    "basis": "The metadata ends mid-sentence. The abstract and mathematical notation were checked against page one.",
+    "effective_on": "2026-12-26",
+    "notice": "https://ojs.aaai.org/index.php/AAAI/article/download/42496/46457",
+    "sha256": "926e01e5b55233eb8fcb6e603abc858a5b54ae1b46d250af9316b51e20337b8a"
+  },
   "acl-2026-long.1252": {
     "authors": [
       "Lei Wei",
@@ -21,9 +189,8 @@
   "acmmm-2023-3581783.3613802": {
     "basis": "The preprint has been withdrawn. No change to the separately published conference record.",
     "effective_on": "2026-12-26",
-    "notice": "https://arxiv.org/abs/2309.17104",
-    "reason": "unverified",
-    "withhold_abstract": true
+    "exclude_preprint": true,
+    "notice": "https://arxiv.org/abs/2309.17104"
   },
   "acmmm-2024-3664647.3680606": {
     "authors": [
@@ -81,9 +248,8 @@
   "cvpr-2024-Ding_ADA-Track_End-to-End_Multi-Camera_3D_Multi-Object_Tracking_with_Alternating_Detection_and_CVPR_2024_paper": {
     "basis": "The latest preprint describes ADA-Track++, not the published ADA-Track model.",
     "effective_on": "2026-12-26",
-    "notice": "https://arxiv.org/abs/2405.08909v2",
-    "reason": "ambiguous",
-    "withhold_abstract": true
+    "exclude_preprint": true,
+    "notice": "https://arxiv.org/abs/2405.08909v2"
   },
   "cvpr-2024-Goswami_Resurrecting_Old_Classes_with_New_Data_for_Exemplar-Free_Continual_Learning_CVPR_2024_paper": {
     "authors": [
@@ -219,19 +385,47 @@
     "effective_on": "2026-12-26",
     "notice": "https://api.crossref.org/works/10.1109/cvpr52733.2024.02036"
   },
+  "cvpr-2025-Kim_Random_Conditioning_for_Diffusion_Model_Compression_with_Distillation_CVPR_2025_paper": {
+    "archived_title": "Random Conditioning for Diffusion Model Compression with Distillation",
+    "basis": "The archive uses an earlier title. The paper URL and DOI identify the same conference article.",
+    "effective_on": "2026-12-26",
+    "notice": "https://openaccess.thecvf.com/content/CVPR2025/html/Kim_Random_Conditioning_for_Diffusion_Model_Compression_with_Distillation_CVPR_2025_paper.html"
+  },
+  "cvpr-2026-Li_MapRoutePrecise-Concept_Erasing_Mappers_via_Semantic_Routing_CVPR_2026_paper": {
+    "archived_title": "MapRoute:Precise-Concept Erasing Mappers via Semantic Routing",
+    "basis": "The archive uses an earlier title. The paper URL and DOI identify the same conference article.",
+    "effective_on": "2026-12-26",
+    "notice": "https://openaccess.thecvf.com/content/CVPR2026/html/Li_MapRoutePrecise-Concept_Erasing_Mappers_via_Semantic_Routing_CVPR_2026_paper.html"
+  },
   "cvpr-2026-Xia_AVFakeBench_A_Comprehensive_Audio-Video_Forgery_Detection_Benchmark_for_AV-LMMs_CVPR_2026_paper": {
     "basis": "The preprint comments report conflicting results and request retraction. No change to the separately published conference record.",
     "effective_on": "2026-12-26",
-    "notice": "https://arxiv.org/abs/2511.21251",
-    "reason": "unverified",
-    "withhold_abstract": true
+    "exclude_preprint": true,
+    "notice": "https://arxiv.org/abs/2511.21251"
+  },
+  "cvpr-2026-Xia_DreamOmni2_Multimodal_Instruction-based_Generation_and_Editing_CVPR_2026_paper": {
+    "archived_title": "DreamOmni2: Multimodal Instruction-based Generation and Editing",
+    "basis": "The archive uses an earlier title. The paper URL and DOI identify the same conference article.",
+    "effective_on": "2026-12-26",
+    "notice": "https://openaccess.thecvf.com/content/CVPR2026/html/Xia_DreamOmni2_Multimodal_Instruction-based_Generation_and_Editing_CVPR_2026_paper.html"
+  },
+  "iccv-2023-Ashesh_uSplit_Image_Decomposition_for_Fluorescence_Microscopy_ICCV_2023_paper": {
+    "archived_title": "uSplit: Image Decomposition for Fluorescence Microscopy",
+    "basis": "The archive uses an earlier title. The paper URL and DOI identify the same conference article.",
+    "effective_on": "2026-12-26",
+    "notice": "https://openaccess.thecvf.com/content/ICCV2023/html/Ashesh_uSplit_Image_Decomposition_for_Fluorescence_Microscopy_ICCV_2023_paper.html"
+  },
+  "iccv-2023-Song_Emotional_Listener_Portrait_Neural_Listener_Head_Generation_with_Emotion_ICCV_2023_paper": {
+    "archived_title": "Emotional Listener Portrait: Neural Listener Head Generation with Emotion",
+    "basis": "The archive uses an earlier title. The paper URL and DOI identify the same conference article.",
+    "effective_on": "2026-12-26",
+    "notice": "https://openaccess.thecvf.com/content/ICCV2023/html/Song_Emotional_Listener_Portrait_Neural_Listener_Head_Generation_with_Emotion_ICCV_2023_paper.html"
   },
   "iccv-2025-Cao_TPG-INR_Target_Prior-Guided_Implicit_3D_CT_Reconstruction_for_Enhanced_Sparse-view_ICCV_2025_paper": {
     "basis": "The preprint has been withdrawn. No change to the separately published conference record.",
     "effective_on": "2026-12-26",
-    "notice": "https://arxiv.org/abs/2511.18806",
-    "reason": "unverified",
-    "withhold_abstract": true
+    "exclude_preprint": true,
+    "notice": "https://arxiv.org/abs/2511.18806"
   },
   "iclr-2024-FlvtjAB0gl": {
     "authors": [
@@ -569,12 +763,11 @@
     "sha256": "80c030ba9ec0cc051a4cff4a06df83dd4dd9850a4908472eb54a1a5963ece1e1"
   },
   "iclr-2026-Bp3I456do5": {
-    "basis": "The source abstract describes LLM-DAMVC (neurips-2025-xgiMK8FtSI), not the printed article.",
+    "abstract_sha256": "37da067c44728539904a3bab3c6c16c30ba9a7e4039cedb1cbdc2baa2b6de368",
+    "basis": "The metadata abstract belongs to another paper (NeurIPS 2025, xgiMK8FtSI). Use the DDR-IMVC abstract from page one of the proceedings PDF.",
     "effective_on": "2026-12-26",
     "notice": "https://proceedings.iclr.cc/paper_files/paper/2026/file/7749f9c0d5ff109231be21e910a3ced2-Paper-Conference.pdf",
-    "reason": "ambiguous",
-    "sha256": "88a5a44a3a9e2ee0a2d5769218ff0e038cc7ede833bdd940333943396f84c873",
-    "withhold_abstract": true
+    "sha256": "88a5a44a3a9e2ee0a2d5769218ff0e038cc7ede833bdd940333943396f84c873"
   },
   "iclr-2026-EB2Qgp5Vb0": {
     "authors": [
@@ -829,12 +1022,18 @@
     "notice": "https://proceedings.iclr.cc/paper_files/paper/2026/file/21315abf210cef71317e887e9cda78b3-Paper-Conference.pdf",
     "sha256": "8c7ee1b3cfa6deb975975b44d25f48f5facf9e82e03cb35b8b3545a8bb62f2bb"
   },
+  "icml-2024-33667": {
+    "abstract_sha256": "60b113611b8f7add753424ec20cab30ccd8724d8a8d8aa32c0fbc9631b461bdf",
+    "basis": "The code reference is footnote 1 on the first page. The BibTeX abstract omits the footnote.",
+    "effective_on": "2026-12-26",
+    "notice": "https://raw.githubusercontent.com/mlresearch/v235/main/assets/zheng24m/zheng24m.pdf",
+    "sha256": "fcbffaf572b7d6dbdd4841874c2431c4cf84e4e5b8388eb318b8074da75506c2"
+  },
   "kdd-2024-3637528.3671703": {
     "basis": "The preprint has been withdrawn. No change to the separately published conference record.",
     "effective_on": "2026-12-26",
-    "notice": "https://arxiv.org/abs/2406.12501",
-    "reason": "unverified",
-    "withhold_abstract": true
+    "exclude_preprint": true,
+    "notice": "https://arxiv.org/abs/2406.12501"
   },
   "neurips-2023-2ePf1sBgLU": {
     "authors": [
@@ -1270,6 +1469,24 @@
     "notice": "https://proceedings.neurips.cc/paper_files/paper/2025/file/db7c4a8a0c1bf8b405f21c783bbf9eae-Paper-Conference.pdf",
     "sha256": "347027c7345982c94a304d847f15c11225ac95c8dce9fab33a4a1d82fcfd1416"
   },
+  "neurips-2026-AiYvJPM2Oy": {
+    "basis": "The public abstract stops mid-word at character 2048.",
+    "effective_on": "2026-12-26",
+    "incomplete_sha256": "fe0a441a7295f60ac987bc00f407516b6ca8a6a2f8f830bae8fb20cecfd759ee",
+    "notice": "https://openreview.net/forum?id=AiYvJPM2Oy"
+  },
+  "neurips-2026-Cx5Oy2il67": {
+    "basis": "The source ends mid-sentence. The title and byline match a complete, versioned preprint abstract.",
+    "effective_on": "2026-12-26",
+    "incomplete_sha256": "84a99bf070eb9f37676525955c81a218e96e8fdeca26dc4b40ab1b7aa4990d6e",
+    "notice": "https://openreview.net/forum?id=Cx5Oy2il67"
+  },
+  "neurips-2026-yxwL9oTlWU": {
+    "basis": "The source ends mid-sentence. The title and byline match a complete, versioned preprint abstract.",
+    "effective_on": "2026-12-26",
+    "incomplete_sha256": "1bfff59bab115868a1b8140b00c2b5f64adb419e66fbe6c2081588a1e82959a1",
+    "notice": "https://openreview.net/forum?id=yxwL9oTlWU"
+  },
   "sigir-2023-3539618.3591944": {
     "authors": [
       "Jinyun Li",
@@ -1282,6 +1499,11 @@
     "basis": "Conference program or bibliographic record confirms the byline.",
     "effective_on": "2026-12-26",
     "notice": "https://sigir.org/sigir2023/program/accepted-papers/short-papers/"
+  },
+  "sigir-2026-3805712.3808412": {
+    "basis": "The program cuts off the last sentence. The DOI and title match the complete record.",
+    "effective_on": "2026-12-26",
+    "notice": "https://www.semanticscholar.org/paper/0fee2d3528465f851784e63c3d529f36fb99796b"
   },
   "www-2025-3696410.3714498": {
     "authors": [

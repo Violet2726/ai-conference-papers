@@ -1,4 +1,4 @@
-"""Contract 1. Parsing, normalization and identifier routing are deliberately separate."""
+"""Contract 2. Parsing, normalization and identifier routing are deliberately separate."""
 
 from __future__ import annotations
 
@@ -345,8 +345,11 @@ def record_keys(row: dict) -> set[str]:
     if row["openreview_id"]:
         keys.add("or:" + row["openreview_id"])
     credit = row["evidence"]["abstract"]
-    if credit.get("provider") == "arxiv":
-        route = identifier(credit["locator"])
+    preprint = row["evidence"].get("preprint")
+    if credit and credit["provider"] == "arxiv":
+        preprint = credit["locator"]
+    if preprint:
+        route = identifier(preprint)
         if not route or not route[0].startswith("arxiv:"):
             raise ValueError("invalid preprint locator")
         keys.add(route[0])

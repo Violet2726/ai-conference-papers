@@ -19,7 +19,7 @@ from confpapers.verify import positions, verify
 from tools.compile import build_release, fixture
 from tools.oracle import generate
 from tools.package import pack
-from tools.rights import admit
+from tools.records import admit
 
 BASE = Path(__file__).resolve().parents[1]
 A, B, C = ("iclr-2025-" + c for c in "abc")
@@ -293,21 +293,25 @@ def test_citations(db, tmp_path):
     assert [row["id"] for row in map(json.loads, (tmp_path / "jsonl").open())] == [A, B, C]
 
 
-def test_withheld_sentinel(tmp_path):
+def test_retracted_text_never_enters_the_index(tmp_path, monkeypatch):
+    from tools.records import DECISIONS
+
     rows, eds = fixture()
     raw = json.loads((BASE / "sources/example.json").read_bytes())[0]
-    raw.update(abstract="unshareablexyz", url="https://openreview.net/forum?id=AbCdEfGhIj")
-    # Apply the real ICLR rule before compiling this three-record test fixture.
+    raw.update(abstract="withdrawnphrase")
+    monkeypatch.setitem(
+        DECISIONS, A, {"status": "retracted", "notice": "https://papers.example.invalid/notice"}
+    )
     rows[0] = admit(raw, "iclr/2025", eds[0])
     assert rows[0]["abstract"] is None
-    assert rows[0]["evidence"]["abstract"]["decision"] == "link_only"
+    assert rows[0]["evidence"]["abstract"] is None
     d = tmp_path / "corpus"
-    pin = build_release(d, rows, eds, "withheld", example=True)
+    pin = build_release(d, rows, eds, "retraction", example=True)
     for path in d.rglob("*.gz"):
-        assert b"unshareablexyz" not in gzip.decompress(path.read_bytes())
+        assert b"withdrawnphrase" not in gzip.decompress(path.read_bytes())
     with Catalog.open(pin["snapshot"], d) as db:
-        assert db.search(Query("unshareablexyz")).total == 0
-        assert db.get(A).abstract_missing == "withheld_rights"
+        assert db.search(Query("withdrawnphrase")).total == 0
+        assert db.get(A).abstract_missing == "unverified"
         assert db.search(Query("C++")).scope["abstracts"] == 2
         q = Query(with_abstract=True)
         page = db.search(q, facets=["years"])
@@ -321,7 +325,7 @@ def test_withheld_sentinel(tmp_path):
             Query.parse({"with_abstract": 1})
         out = tmp_path / "export"
         db.export(Query(), out, "jsonl")
-        assert "unshareablexyz" not in out.read_text()
+        assert "withdrawnphrase" not in out.read_text()
 
 
 def test_release_compiler_rejects_unpinned_unicode(tmp_path, monkeypatch):
@@ -388,7 +392,7 @@ def test_bounds_and_missing(tmp_path, tiny):
             list(positions(deltas, 3))
     assert list(positions([0, 1, 1], 3)) == [0, 1, 2]
     with pytest.raises(CatalogError):
-        sync(source=d, snapshot=pin, root=tmp_path / "small", max_download_bytes=1)
+        sync(source=d, snapshot=pin, root=tmp_path / "small", max_bytes=1)
     with pytest.raises(IntegrityError):
         Catalog.open("1" * 64, d)
     bad = tmp_path / "bad.zip"
@@ -446,7 +450,13 @@ def test_versioned_references_and_unresolved_dois_are_searchable_offline():
         assert item.url.startswith("https://dblp.org/rec/")
         assert item.evidence["doi_unresolved_on"] == "2026-12-26"
         assert db.resolve(item.url + ".html").id == item.id
-        assert db.get("iclr-2026-Bp3I456do5").abstract_missing == "ambiguous"
+        printed = db.get("iclr-2026-Bp3I456do5")
+        assert "DDR-IMVC" in printed.abstract and "LLM-DAMVC" not in printed.abstract
+        assert printed.evidence["abstract"]["locator"] == printed.pdf_url
+        assert printed.evidence["abstract"]["provider"] == "publisher_pdf"
+        assert db.get("kdd-2024-3637528.3671703").abstract
+        with pytest.raises(NotFound):
+            db.resolve("arXiv:2406.12501")
 
 
 def test_conference_names_canonicalize_before_deduplication():

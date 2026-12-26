@@ -16,8 +16,6 @@ RULES = {
     "INTEGRITY_FAILED": (5, "verify_snapshot", "The catalog failed integrity validation."),
     "DATA_INCOMPLETE": (5, "verify_snapshot", "A required catalog block is missing."),
     "IO_ERROR": (5, "check_storage", "Check storage, file permissions and destination."),
-    "NETWORK_TIMEOUT": (6, "retry_sync", "The download failed. Try again or install offline."),
-    "RATE_LIMITED": (6, "retry_later", "The server requested a pause."),
     "UNEXPECTED": (7, "report_issue", "Unexpected error. Report the diagnostic ID."),
     "INTERRUPTED": (130, "retry", "Interrupted."),
 }
@@ -27,14 +25,11 @@ class CatalogError(Exception):
     def __init__(self, code: str = "INVALID_ARGUMENT", **details: Any) -> None:
         self.code = code
         self.exit_code, self.action, message = RULES[code]
-        self.retryable = self.exit_code == 6
         self.details = details
         super().__init__(message)
 
     def as_dict(self) -> dict[str, Any]:
-        err: dict[str, Any] = dict(
-            code=self.code, message=str(self), retryable=self.retryable, action=self.action
-        )
+        err: dict[str, Any] = dict(code=self.code, message=str(self), action=self.action)
         if self.details:
             err["details"] = self.details
         return err

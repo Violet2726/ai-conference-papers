@@ -121,9 +121,9 @@ def tasks(db: Catalog) -> dict:
             first.evidence["source"] == key
             and first.evidence["locator"] == first.url
             and (
-                bool(claim["license"] and claim["decision"] == "publish")
+                bool(claim and claim["provider"] and claim["locator"].startswith("https://"))
                 if first.abstract
-                else first.abstract_missing in {"withheld_rights", "not_provided"}
+                else first.abstract_missing in {"not_provided", "ambiguous", "unverified"}
             ),
         )
     for limit in range(1, 11):

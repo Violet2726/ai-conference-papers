@@ -8,7 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from confpapers import Catalog, CatalogError, Query
-from confpapers.codec import compress, encode
+from confpapers.codec import CONTRACT, compress, encode
 from confpapers.export import FORMATS, cite_key
 from confpapers.snapshot import PIN
 
@@ -202,7 +202,7 @@ def generate(name: str, folder: Path | None = None) -> dict:
                 results.append(item)
             except CatalogError as err:
                 results.append(dict(input=spec, error=err.code, details=err.details))
-    return dict(snapshot=pin, contract=1, cases=results)
+    return dict(snapshot=pin, contract=CONTRACT, cases=results)
 
 
 if __name__ == "__main__":
