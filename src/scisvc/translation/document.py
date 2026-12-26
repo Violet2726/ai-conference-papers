@@ -28,6 +28,7 @@ from scisvc.classification.surface import (
     plain_text,
 )
 from scisvc.inspection.pages import SourcePages
+from scisvc.text_shape import URL_PATTERN
 from scisvc.translation.source import punctuation_text
 
 
@@ -154,6 +155,25 @@ def _document_keyword_rows(layouts) -> set[str]:
     return {row for row in rows if row}
 
 
+def _wrapped_urls(layer, blocks) -> dict[str, str]:
+    """Use a printed line break only when the address exceeds its whole column."""
+    breaks = {}
+    for x, _, right, _, text, *_ in blocks:
+        if "://" not in text:
+            continue
+        for match in URL_PATTERN.finditer(text):
+            observed = match[0]
+            if "\n" not in observed or not observed.lower().startswith(("http://", "https://")):
+                continue
+            # Searching the original spelling includes line breaks. Repeated
+            # addresses and ambiguous font runs do not prove one long label.
+            parts = observed.splitlines()
+            runs = layer.search(observed, quads=False)
+            if len(runs) == len(parts) and sum(run.width for run in runs) > right - x:
+                breaks["".join(parts)] = " ".join(parts)
+    return breaks
+
+
 def _bibliography_spans(document) -> list[tuple[int, int | None]]:
     """Preflight only. Return section boundaries without retaining the unselected text."""
     lines = []
@@ -171,6 +191,7 @@ class DocumentContext:
     labels: set[str]
     keywords: set[str]
     punctuation: str
+    wrapped_urls: dict[str, str]
     vocabulary: DocumentVocabulary
     bibliography: BibliographyProvenance
     figures: FigureTextProvenance
@@ -181,11 +202,13 @@ class DocumentContext:
         lines: list[Line] = []
         block_ids: list[tuple[int, int]] = []
         layouts = []
+        wrapped_urls = {}
         for number, page in enumerate(document, 1):
             # Extract one text layer without image buffers. PyMuPDF block
             # coordinates refer to the unrotated crop box.
             layer = page.get_textpage(flags=pymupdf.TEXTFLAGS_TEXT)
             blocks = layer.extractBLOCKS()
+            wrapped_urls.update(_wrapped_urls(layer, blocks))
             pages.add(page, layer.extractText(), blocks)
             layouts.append((float(page.cropbox.height), blocks))
             for block_number, line in _text_lines(number, layer):
@@ -207,6 +230,7 @@ class DocumentContext:
             labels=_document_labels(layouts),
             keywords=_document_keyword_rows(layouts),
             punctuation=punctuation_text(full_text),
+            wrapped_urls=wrapped_urls,
             vocabulary=DocumentVocabulary.from_document_text(full_text),
             bibliography=_document_bibliography_rows(lines, regions),
             figures=_document_figure_rows(lines, len(layouts)),

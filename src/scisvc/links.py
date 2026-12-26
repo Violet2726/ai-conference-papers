@@ -99,28 +99,60 @@ def _destination(link: dict, offset: int, count: int, metrics: dict) -> dict | N
     return None
 
 
-def _put(page, target: dict, rect, existing: list[dict], metrics: dict, *, mirror=False) -> bool:
-    overlapping = [
-        link
-        for link in existing
-        if link.get("from") is not None
-        and _rect_overlap_fraction(tuple(rect), tuple(link["from"])) >= 0.5
-    ]
-    if overlapping and not any(same_link(link, target) for link in overlapping):
-        if "uri" not in target:
-            metrics["internal_links_not_restored"] += 1
-        metrics["conflicting_links"] += 1
-        metrics["skipped_links"] += 1
-        return False
-    if not overlapping:
-        new = {**target, "from": rect}
-        page.insert_link(new)
-        existing.append(new)
+def _put(
+    page, target: dict, boxes: tuple, existing: list[dict], metrics: dict, *, mirror=False
+) -> bool:
+    # Validate the entire address before writing the first clickable line.
+    pending = []
+    for box in boxes:
+        overlaps = [
+            link
+            for link in existing
+            if link.get("from") is not None and _rect_overlap_fraction(box, link["from"]) >= 0.5
+        ]
+        if any(not same_link(link, target) for link in overlaps):
+            if "uri" not in target:
+                metrics["internal_links_not_restored"] += 1
+            metrics["conflicting_links"] += 1
+            metrics["skipped_links"] += 1
+            return False
+        if not overlaps:
+            pending.append({**target, "from": pymupdf.Rect(box)})
+    for link in pending:
+        page.insert_link(link)
+        existing.append(link)
     if mirror:
-        metrics["translated_url_links" if "uri" in target else "translated_internal_links"] += 1
+        metrics["translated_url_links" if "uri" in target else "translated_internal_links"] += len(
+            boxes
+        )
     else:
-        metrics["restored_links" if "uri" in target else "internal_links_restored"] += 1
-    return not overlapping
+        metrics["restored_links" if "uri" in target else "internal_links_restored"] += len(boxes)
+    return bool(pending)
+
+
+def _wrapped_links(printed: PageSearch, anchors: list[tuple]) -> dict[int, int]:
+    """Group annotated line fragments only when all point to the printed URL."""
+    by_uri: dict[str, list[int]] = {}
+    for i, (_, target) in enumerate(anchors):
+        if "uri" in target:
+            by_uri.setdefault(target["uri"], []).append(i)
+    groups = {}
+    for uri, indices in by_uri.items():
+        if len(indices) < 2:
+            continue
+        for boxes in printed.url_boxes(uri):
+            if len(boxes) < 2:
+                continue
+            parts = [
+                [i for i in indices if _rect_overlap_fraction(box, anchors[i][0]) >= 0.8]
+                for box in boxes
+            ]
+            if not all(len(part) == 1 for part in parts):
+                continue
+            selected = [part[0] for part in parts]
+            if len(set(selected)) == len(selected):
+                groups.update((i, selected[0]) for i in selected)
+    return groups
 
 
 def _restore_page(source, output, offset: int, count: int, bilingual: bool, metrics: dict) -> bool:
@@ -140,27 +172,31 @@ def _restore_page(source, output, offset: int, count: int, bilingual: bool, metr
     search = PageSearch(output, translated)
     printed = PageSearch(source, source.rect)
     existing = output.get_links()
-    for link in links:
-        destination = _destination(link, offset, count, metrics)
-        if destination is None:
-            continue
-        rect = pymupdf.Rect(link["from"])
-        visible, colors, context = printed.source_anchor(rect)
-        literal = "uri" in destination and (
-            re.sub(r"^[0-9]{1,3}(?=https?://)", "", visible) == destination["uri"]
-        )
+
+    anchors = [
+        (pymupdf.Rect(link["from"]), dest)
+        for link in links
+        if (dest := _destination(link, offset, count, metrics)) is not None
+    ]
+    wrapped = _wrapped_links(printed, anchors)
+    for i, (rect, destination) in enumerate(anchors):
         if intact:
-            # The source half retains its coordinates, including image
-            # anchors that have no searchable text in either language.
-            changed |= _put(output, destination, rect, existing, metrics)
-            # Never mirror a URL hidden behind a label. Internal jumps
-            # and printed addresses must earn their own translated anchor.
-            if not literal and "uri" in destination:
+            # The source half retains its coordinates, including image anchors.
+            changed |= _put(output, destination, (tuple(rect),), existing, metrics)
+        if wrapped.get(i, i) != i:
+            continue
+        if i in wrapped:
+            entries.append(search.literal_url(destination, rect))
+            continue
+        visible, colors, context = printed.source_anchor(rect)
+        if "uri" in destination:
+            if re.sub(r"^[0-9]{1,3}(?=https?://)", "", visible) == destination["uri"]:
+                entries.append(search.literal_url(destination, rect))
                 continue
-        if literal:
-            entries.append(search.literal_url(destination, rect, translated))
-        else:
-            entries.append(search.anchor(destination, rect, visible, colors, context))
+            if intact:
+                # Never mirror a URL hidden behind a label.
+                continue
+        entries.append(search.anchor(destination, rect, visible, colors, context))
     assigned = assign(entries, source.rect, translated)
     for i, entry in enumerate(entries):
         if i not in assigned:
@@ -171,9 +207,7 @@ def _restore_page(source, output, offset: int, count: int, bilingual: bool, metr
                 "unmatched_links" if "uri" in entry.target else "internal_links_not_restored"
             ] += 1
             continue
-        changed |= _put(
-            output, entry.target, pymupdf.Rect(assigned[i]), existing, metrics, mirror=intact
-        )
+        changed |= _put(output, entry.target, assigned[i], existing, metrics, mirror=intact)
     return changed
 
 

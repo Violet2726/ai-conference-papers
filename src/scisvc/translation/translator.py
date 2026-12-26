@@ -37,6 +37,7 @@ from scisvc.glossary import _term_extraction_source
 from scisvc.paragraph_validation import validate_paragraph
 from scisvc.protection import protect
 from scisvc.quality.rich_text import space_rich_boundaries
+from scisvc.text_shape import URL_PATTERN
 from scisvc.translation.batch import translate_batch
 from scisvc.translation.contents import _translated_fixed_label
 from scisvc.translation.continuations import (
@@ -84,6 +85,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
         self.document_labels: set[str] = set()
         self.keyword_rows: set[str] = set()
         self.document_text = ""
+        self.wrapped_urls: dict[str, str] = {}
         self.document_vocabulary = DocumentVocabulary()
         self.bibliography_only_selection = False
         self.document_bibliography_rows = BibliographyProvenance(frozenset(), "", ())
@@ -248,10 +250,16 @@ class BoundedOpenAITranslator(OpenAITranslator):
             pages = getattr(self, "_batch_row_pages", {}).get(source)
         return figure_retention_applies(source, label, getattr(self, "figure_rows", None), pages)
 
+    def layout_text(self, source: str, translated: str) -> str:
+        """Restore printed URL breaks only at the handoff to the PDF typesetter."""
+        if source == translated or not self.wrapped_urls or "://" not in translated:
+            return translated
+        return URL_PATTERN.sub(lambda m: self.wrapped_urls.get(m[0], m[0]), translated)
+
     def do_translate(self, text, rate_limit_params=None):
         if text is None:
             return None
-        return self._single_row(text)
+        return self.layout_text(text, self._single_row(text))
 
     def _single_row(self, text: str, *, engine_prompt: tuple[str, str] | None = None) -> str:
         """Apply the same ownership, reuse and validation policy to both callback forms."""
@@ -394,4 +402,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
         while newline_end < len(user_content) and user_content[newline_end] in "\r\n":
             newline_end += 1
         source = user_content[newline_end:].strip()
-        return self._single_row(source, engine_prompt=(system_prompt, user_content[:newline_end]))
+        translated = self._single_row(
+            source, engine_prompt=(system_prompt, user_content[:newline_end])
+        )
+        return self.layout_text(source, translated)

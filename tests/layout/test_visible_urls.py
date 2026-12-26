@@ -124,3 +124,103 @@ def test_footnote_marker_does_not_become_part_of_the_address(tmp_path):
     with pymupdf.open(output) as doc:
         (mirror,) = [x for x in doc[0].get_links() if x["from"].x0 > WIDTH]
         assert doc[0].get_text(clip=mirror["from"]).strip() == mirror["uri"] == URI
+
+
+def wrapped_pair(tmp_path, kind, lines, *, second_uri=URI, conflict=False, step=14):
+    src, dst = tmp_path / "input.pdf", tmp_path / "result.pdf"
+    fragments = ["https://example.org/", "studies/29/1"]
+    original = "See 2" + "\n".join(fragments) + "."
+    with pymupdf.open() as doc:
+        page = doc.new_page(width=WIDTH, height=500)
+        page.insert_text((40, 80), original)
+        for label, uri in zip(fragments, (URI, second_uri), strict=True):
+            page.insert_link(
+                dict(kind=pymupdf.LINK_URI, uri=uri, **{"from": page.search_for(label)[0]})
+            )
+        doc.save(src)
+    with pymupdf.open() as doc:
+        offset = WIDTH if kind == "bilingual" else 0
+        page = doc.new_page(width=WIDTH + offset, height=500)
+        if offset:
+            page.insert_text((40, 80), original)
+        for i, line in enumerate(lines):
+            page.insert_text((offset + 40, 115 + step * i), line)
+        if conflict:
+            box = next(r for r in page.search_for(lines[-1]) if r.x0 > offset)
+            page.insert_link(
+                {"kind": pymupdf.LINK_URI, "uri": "https://other.example", "from": box}
+            )
+        doc.save(dst)
+    return src, dst, offset
+
+
+@pytest.mark.parametrize("kind", ["monolingual", "bilingual"])
+@pytest.mark.parametrize(
+    "lines",
+    [
+        [URI],
+        ["https://example.org/studies/", "29/1"],
+        ["https:", "//example.org/", "studies/29/1."],
+    ],
+)
+def test_reassign_complete_wrapped_url_to_new_line_breaks(tmp_path, kind, lines):
+    src, dst, offset = wrapped_pair(tmp_path, kind, lines)
+    for _ in range(2):
+        metrics = restore_source_links(src, {kind: dst}, first_source_page=0)[kind]
+        assert metrics["source_links"] == 2 and metrics["unmatched_links"] == 0
+        with pymupdf.open(dst) as doc:
+            page = doc[0]
+            links = page.get_links()
+            targets = sorted(
+                [item["from"] for item in links if item["from"].x0 > offset], key=lambda r: r.y0
+            )
+            assert len(links) == len(lines) + (2 if offset else 0)
+            assert len(targets) == len(lines)
+            assert all(item["uri"] == URI for item in links)
+            assert "".join(page.get_text(clip=r).strip() for r in targets) == URI
+
+
+@pytest.mark.parametrize(
+    ("tail", "options"),
+    [
+        ("studies/29/12", {}),
+        ("studies/29/1/data", {}),
+        ("Studies/29/1", {}),
+        ("studies/29/1", {"step": 41}),
+        ("studies/29/1", {"second_uri": "https://other.example"}),
+        ("studies/29/1", {"conflict": True}),
+    ],
+)
+def test_never_publish_partial_translated_address(tmp_path, tail, options):
+    src, dst, offset = wrapped_pair(
+        tmp_path, "bilingual", ["https://example.org/", tail], **options
+    )
+    restore_source_links(src, {"bilingual": dst}, first_source_page=0)
+    with pymupdf.open(dst) as doc:
+        assert [item["uri"] for item in doc[0].get_links() if item["from"].x0 > offset] == (
+            ["https://other.example"] if options.get("conflict") else []
+        )
+
+
+def test_only_restore_breaks_proven_too_wide_for_the_original_column(tmp_path, monkeypatch):
+    from scisvc.translation.document import DocumentContext
+    from tests.translation.support import _translator_with_completion
+
+    src, _, _ = wrapped_pair(tmp_path, "monolingual", [URI])
+    with pymupdf.open(src) as doc:
+        context = DocumentContext.read(doc)
+    split = "https://example.org/ studies/29/1"
+    assert context.wrapped_urls == {URI: split}
+    with pymupdf.open() as doc:
+        page = doc.new_page(width=WIDTH, height=500)
+        page.insert_text(
+            (40, 80),
+            "Download our reproducibility materials from https://example.org/\nstudies/29/1.",
+        )
+        assert not DocumentContext.read(doc).wrapped_urls
+    t = _translator_with_completion(monkeypatch, lambda *_: pytest.fail())
+    t.wrapped_urls = context.wrapped_urls
+    raw = "Our code is at " + URI
+    assert t.layout_text(raw, raw) == raw
+    assert t.layout_text(raw, "代码见" + URI + "。") == "代码见" + split + "。"
+    assert t.layout_text(raw, URI + "/more") == URI + "/more"

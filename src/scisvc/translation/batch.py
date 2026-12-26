@@ -239,5 +239,7 @@ def translate_batch(
             if row_id in plan.exact_preserved_rows
             else model_translations[row_id]
         )
-        output_rows.append({"id": row_id, "output": translated})
+        output_rows.append(
+            {"id": row_id, "output": session.layout_text(source_row["input"], translated)}
+        )
     return json.dumps(output_rows, ensure_ascii=False, separators=(",", ":"))

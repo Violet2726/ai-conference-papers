@@ -4,7 +4,6 @@ import re
 import unicodedata
 from dataclasses import dataclass
 from functools import cached_property
-from itertools import groupby
 from os.path import commonprefix
 
 import pymupdf
@@ -121,46 +120,65 @@ class PageSearch:
         self.page = page
         self.clip = clip
         self.cache: dict[tuple[str, bool], dict[tuple, tuple]] = {}
-        self.urls: dict[str, set[tuple]] | None = None
+        self.urls: dict[str, set[tuple]] = {}
 
-    def literal_url(self, target: dict, rect, clip) -> Anchor:
-        """Match complete, case-sensitive addresses after inline font changes."""
-        if self.urls is None:
-            self.urls = {}
-            words = self.page.get_text("words", clip=clip)
-            for _, line in groupby(words, key=lambda w: w[5:7]):
-                parts = list(line)
-                for i, word in enumerate(parts):
-                    token = re.sub(r"^[0-9]{1,3}(?=https?://)", "", word[4])
-                    if not token.lower().startswith(("https://", "http://")):
-                        continue
-                    if token != word[4]:
-                        # A superscript footnote marker can share a PDF word
-                        # with the URL. Keep the marker outside the link.
-                        self.urls.setdefault(token, set()).update(
-                            hit
-                            for hit in self._matches(token, literal=True)
-                            if _rect_overlap_fraction(hit, word[:4]) > 0.95
-                        )
-                        continue
-                    self.urls.setdefault(token, set()).add(word[:4])
-                    # Subscripts and symbols can split a visible address into
-                    # multiple runs. Only index the entire contiguous suffix.
-                    box = pymupdf.Rect(word[:4])
-                    end = i + 1
-                    while end < len(parts):
-                        nxt = parts[end]
-                        if nxt[4].lower().startswith(("https://", "http://")) or not (
-                            -1 <= nxt[0] - box.x1 <= box.height
-                        ):
-                            break
-                        box.include_rect(nxt[:4])
-                        end += 1
-                    if end > i + 1:
-                        token = "".join(part[4] for part in parts[i:end])
-                        self.urls.setdefault(token, set()).add(tuple(box))
+    def _address(self, uri: str, line: int, start: int) -> tuple:
+        """Follow one exact spelling across adjacent lines without linking the gap."""
+        boxes = []
+        rest = uri
+        while rest and line < len(self.lines):
+            text, raw, positions, bounds = self.lines[line]
+            if boxes and not (
+                0 < bounds.y0 - boxes[-1].y0 <= bounds.height * 2
+                and bounds.x0 <= boxes[-1].x0 + bounds.height
+            ):
+                return ()
+            end = min(len(text), start + len(rest))
+            part = text[start:end]
+            printed = raw[positions[start][0] : positions[end - 1][0] + 1]
+            if not rest.startswith(part) or "".join(printed.split()) != part:
+                return ()
+            # Accept a typeset line break at a URL delimiter, never a
+            # continuation through intervening words or another column.
+            rest = rest[len(part) :]
+            if rest and not part.endswith(tuple(":/-_.?#=&")):
+                return ()
+            if not rest:
+                tail = raw[positions[end - 1][0] + 1 :]
+                if not re.match(r"[.,;:!?。，；：！？)\]]*(?:\s|$)", tail):
+                    return ()
+            box = pymupdf.Rect()
+            for _, glyph, _ in positions[start:end]:
+                if not box.is_empty and glyph[0] - box.x1 > box.height:
+                    return ()
+                box.include_rect(glyph)
+            if boxes and boxes[-1].y1 > box.y0:
+                # Adjacent font boxes can overlap even with distinct baselines.
+                boxes[-1].y1 = box.y0 = (boxes[-1].y1 + box.y0) / 2
+            boxes.append(box)
+            line += 1
+            start = 0
+        return () if rest else tuple(tuple(box) for box in boxes)
+
+    def url_boxes(self, uri: str) -> set[tuple]:
+        """Match complete, case-sensitive addresses after changes in line or font runs."""
+        if uri not in self.urls:
+            hits = self.urls[uri] = set()
+            for index, (text, raw, positions, _) in enumerate(self.lines):
+                start = text.find(uri[:4])
+                while start >= 0:
+                    # A superscript can share a PDF word with the address.
+                    prefix = raw[: positions[start][0]]
+                    if re.search(r"(?:^|\s)\d{0,3}$", prefix) and (
+                        boxes := self._address(uri, index, start)
+                    ):
+                        hits.add(boxes)
+                    start = text.find(uri[:4], start + 1)
+        return self.urls[uri]
+
+    def literal_url(self, target: dict, rect) -> Anchor:
         uri = target["uri"]
-        return Anchor(target, rect, self.urls.get(uri, set()), False, len(uri))
+        return Anchor(target, rect, self.url_boxes(uri), False, len(uri))
 
     @cached_property
     def lines(self):
@@ -177,11 +195,12 @@ class PageSearch:
                 positions = []
                 for span in line["spans"]:
                     for char in span["chars"]:
-                        for c in unicodedata.normalize("NFKC", char["c"]):
+                        normalized = unicodedata.normalize("NFKC", char["c"])
+                        for c in normalized:
                             if not c.isspace():
                                 letters.append("." if c == "。" else c)
                                 positions.append((len(raw), char["bbox"], span["color"]))
-                            raw.append(c)
+                            raw.append(char["c"] if len(normalized) == 1 else c)
                 if positions:
                     output.append(
                         ("".join(letters), "".join(raw), positions, pymupdf.Rect(line["bbox"]))
@@ -260,7 +279,7 @@ class PageSearch:
                 best = max(ranked.values())
                 matches = {box for box, evidence in ranked.items() if evidence == best}
                 break
-        return Anchor(target, rect, matches, weak, len(label))
+        return Anchor(target, rect, {(box,) for box in matches}, weak, len(label))
 
 
 def _edges(text: str, start: int, end: int) -> tuple[str, str]:
@@ -280,23 +299,26 @@ def assign(entries: list[Anchor], source_rect, target_rect) -> dict[int, tuple]:
     for i, entry in enumerate(entries):
         sx = target_rect.x0 + (entry.source.x0 + entry.source.x1) * scale_x / 2
         sy = (entry.source.y0 + entry.source.y1) * scale_y / 2
-        for box in entry.matches:
+        for boxes in entry.matches:
+            box = boxes[0]
             x = (box[0] + box[2]) / 2
             y = (box[1] + box[3]) / 2
             distance = (sx - x) ** 2 + (sy - y) ** 2
             if entry.weak and distance > limit_sq:
                 continue
-            candidates.append((entry.weak, -entry.length, distance, i, box))
+            candidates.append((entry.weak, -entry.length, distance, i, boxes))
     result = {}
-    for _, _, _, index, box in sorted(candidates):
+    for _, _, _, index, boxes in sorted(candidates):
         if index in result:
             continue
         # A short anchor inside an assigned marker, such as 4 in 3.4,
         # must take another occurrence or remain unlinked.
         if any(
             _rect_overlap_fraction(box, other) >= 0.5 or _rect_overlap_fraction(other, box) >= 0.5
-            for other in result.values()
+            for box in boxes
+            for previous in result.values()
+            for other in previous
         ):
             continue
-        result[index] = box
+        result[index] = boxes
     return result
