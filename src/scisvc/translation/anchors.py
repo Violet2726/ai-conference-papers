@@ -119,7 +119,7 @@ class PageSearch:
     def __init__(self, page, clip):
         self.page = page
         self.clip = clip
-        self.cache: dict[tuple[str, bool], dict[tuple, tuple]] = {}
+        self.cache: dict[tuple[str, str], dict[tuple, tuple]] = {}
         self.urls: dict[str, set[tuple]] = {}
 
     def _address(self, uri: str, line: int, start: int) -> tuple:
@@ -207,10 +207,49 @@ class PageSearch:
                     )
         return output
 
+    @cached_property
+    def citations(self):
+        """Map whole numeric operands to their complete printed citation."""
+        groups = {}
+        for i, (text, _, _, box) in enumerate(self.lines):
+            if "[" not in text:
+                continue
+            run = text
+            if text.endswith(",") and i + 1 < len(self.lines):
+                following, _, _, other = self.lines[i + 1]
+                if (
+                    0 < other.y0 - box.y0 <= 2 * box.height
+                    and box.x0 - box.height <= other.x0 <= box.x1
+                ):
+                    run += following
+            for match in re.finditer(r"\[\d+(?:,\d+)*\]", run):
+                if match.start() >= len(text):
+                    break
+                for value in re.finditer(r"\d+", match[0]):
+                    start, end = match.start() + value.start(), match.start() + value.end()
+                    if start >= len(text):
+                        groups[i + 1, start - len(text), end - len(text)] = match[0]
+                    else:
+                        groups[i, start, end] = match[0]
+        return groups
+
+    def _edges(self, index: int, start: int, end: int) -> tuple[str, str, str]:
+        text = self.lines[index][0]
+        first, last = start, end
+        while first < last and text[first] in "[,":
+            first += 1
+        while last > first and text[last - 1] in ",]":
+            last -= 1
+        return (
+            re.sub("[^a-zA-Z0-9]", "", text[max(0, start - 24) : start])[::-1],
+            re.sub("[^a-zA-Z0-9]", "", text[end : end + 24]),
+            self.citations.get((index, first, last), ""),
+        )
+
     def source_anchor(self, rect):
         """Use one actual line. A link box may brush a footnote or a neighbouring line."""
-        best = ("", set(), ("", ""))
-        for text, raw, positions, line in self.lines:
+        best = ("", set(), ("", "", ""))
+        for index, (_, raw, positions, line) in enumerate(self.lines):
             if not line.intersects(rect):
                 continue
             selected = [
@@ -224,23 +263,24 @@ class PageSearch:
                 # Keep the printed spelling for literal URL checks. Only
                 # citation labels tolerate changes to spacing and punctuation.
                 label = raw[positions[first][0] : positions[end - 1][0] + 1]
-                best = (label, colors, _edges(text, first, end))
+                best = (label, colors, self._edges(index, first, end))
         return best
 
-    def _matches(self, label: str, *, literal: bool = False):
+    def _matches(self, label: str, *, group: str = ""):
         needle = _compact(label)
         if not needle or not any(c.isalnum() for c in needle):
             return {}
-        cache_key = (needle, literal)
+        cache_key = (needle, group)
         if cache_key in self.cache:
             return self.cache[cache_key]
         hits = {}
-        for text, raw, positions, _ in self.lines:
+        for index, (text, raw, positions, _) in enumerate(self.lines):
             start = 0
             while (at := text.find(needle, start)) >= 0:
                 start = at + len(needle)
                 first, last = positions[at][0], positions[start - 1][0] + 1
-                if not literal and _embedded(raw, first, last):
+                edges = self._edges(index, at, start)
+                if (not group or edges[2] != group) and _embedded(raw, first, last):
                     continue
                 box = pymupdf.Rect()
                 colors = set()
@@ -248,12 +288,12 @@ class PageSearch:
                     box.include_rect(bounds)
                     if ink:
                         colors.add(ink)
-                hits[tuple(box)] = colors, _edges(text, at, start)
+                hits[tuple(box)] = colors, edges
         self.cache[cache_key] = hits
         return hits
 
     def anchor(
-        self, target: dict, rect, label: str, colors: set[int], context: tuple[str, str]
+        self, target: dict, rect, label: str, colors: set[int], context: tuple[str, str, str]
     ) -> Anchor:
         # Repeated years are common. Nearby unchanged names identify
         # their citations even if reflow lost the link's font color.
@@ -264,8 +304,11 @@ class PageSearch:
         for spelling in dict.fromkeys((label, reduced)):
             weak = "uri" not in target and _anchor_is_weak(label, reduced=label != spelling)
             ranked = {}
-            for box, (ink, edges) in self._matches(spelling).items():
-                shared = max(len(commonprefix(pair)) for pair in zip(context, edges, strict=True))
+            group = context[2] if "uri" not in target else ""
+            for box, (ink, edges) in self._matches(spelling, group=group).items():
+                shared = max(
+                    len(commonprefix(pair)) for pair in zip(context[:2], edges[:2], strict=True)
+                )
                 colored = bool(colors & ink)
                 if (
                     colors
@@ -274,20 +317,13 @@ class PageSearch:
                     and len(re.sub("[^a-zA-Z]", "", spelling)) < 5
                 ):
                     continue
-                ranked[box] = (shared if shared >= 4 else 0, colored)
+                matched = bool(group and group == edges[2])
+                ranked[box] = (matched, shared if shared >= 4 and not matched else 0, colored)
             if ranked:
                 best = max(ranked.values())
                 matches = {box for box, evidence in ranked.items() if evidence == best}
                 break
         return Anchor(target, rect, {(box,) for box in matches}, weak, len(label))
-
-
-def _edges(text: str, start: int, end: int) -> tuple[str, str]:
-    """A short run immediately to each side, read outwards from the link."""
-    return (
-        re.sub("[^a-zA-Z0-9]", "", text[max(0, start - 24) : start])[::-1],
-        re.sub("[^a-zA-Z0-9]", "", text[end : end + 24]),
-    )
 
 
 def assign(entries: list[Anchor], source_rect, target_rect) -> dict[int, tuple]:

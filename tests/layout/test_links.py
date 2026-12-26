@@ -457,3 +457,52 @@ def test_figure_suffix_can_touch_a_label_but_never_a_decimal():
         search = PageSearch(page, page.rect)
         assert len(search._matches(".3")) == 1
         assert len(search._matches("3")) == 1
+
+
+def test_reflowed_citation_members_follow_the_complete_group(tmp_path):
+    # One rectangle includes a comma, one list wraps. Both contain 12.
+    source = tmp_path / "source.pdf"
+    output = tmp_path / "output.pdf"
+    with pymupdf.open() as doc:
+        for _ in range(4):
+            doc.new_page(width=380, height=360)
+        page = doc[0]
+        for y, text in ((60, "[9, 12, 39]"), (100, "[12, 21,"), (114, "82]")):
+            page.insert_text((30, y), text)
+        for label, index, target in [("12,", 0, 1), ("12", 1, 2), ("82", 0, 3)]:
+            page.insert_link(
+                {
+                    "kind": pymupdf.LINK_GOTO,
+                    "page": target,
+                    "to": pymupdf.Point(30, 30),
+                    "from": page.search_for(label)[index],
+                }
+            )
+        doc.save(source)
+    with pymupdf.open() as doc:
+        for _ in range(4):
+            doc.new_page(width=380, height=360)
+        page = doc[0]
+        page.insert_text((30, 60), "12,000    [12,21,82]")
+        page.insert_text((30, 100), "[9,12,39]   82.5")
+        doc.save(output)
+
+    restore_source_links(source, {"monolingual": output}, first_source_page=0)
+    with pymupdf.open(output) as doc:
+        page = doc[0]
+        links = page.get_links()
+        assert len(links) == 3
+        for target, label, index in [(1, "12", 2), (2, "12", 1), (3, "82", 0)]:
+            anchor = page.search_for(label)[index]
+            point = (anchor.top_left + anchor.bottom_right) / 2
+            assert [link["page"] for link in links if point in link["from"]] == [target]
+
+
+def test_commas_in_measurements_and_different_groups_do_not_create_citation_links():
+    from scisvc.translation.anchors import PageSearch
+
+    with pymupdf.open() as doc:
+        page = doc.new_page()
+        page.insert_text((30, 88), "12,000   [4,12,18]    [5,112,8]    12.4")
+        search = PageSearch(page, page.rect)
+        assert not search._matches("12", group="[5,12,8]")
