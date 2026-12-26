@@ -946,6 +946,32 @@ test('private list matches stay findable and cannot change an imported review', 
   await expect(title(page).locator('mark')).toHaveCount(2)
 })
 
+test('all papers opens a clean, shareable catalog from either discovery page', async ({ page }) => {
+  const all = page.getByRole('link', { name: /^全部 [\d,]+ 篇论文/ })
+  const hash = '#/search?s=' + pin.snapshot
+  await page.goto('/')
+  await page.getByRole('searchbox', { name: '论文检索', exact: true }).fill('draft')
+  await expect(all).toHaveAttribute('href', hash)
+  await all.focus()
+  await page.keyboard.press('Enter')
+  await expect(title(page).first()).toBeVisible()
+  await expect(page.getByRole('searchbox', { name: '论文检索', exact: true })).toHaveValue('')
+  expect(new URL(page.url()).hash).toBe(hash)
+  const first = await title(page).first().getAttribute('data-open')
+  const total = await page.locator('#view-title').textContent()
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/#/venues')
+  const metric = page.getByLabel('统计内容')
+  await metric.selectOption('abstract')
+  await expect(all).toBeInViewport()
+  await all.click()
+  await expect(title(page).first()).toHaveAttribute('data-open', first!)
+  expect(new URL(page.url()).hash).toBe(hash)
+  await expect(page.locator('#view-title')).toHaveText(total!)
+  await page.goBack()
+  await expect(metric).toHaveValue('abstract')
+})
+
 test('combine specific editions without adding the other years and pass the scope to a review', async ({
   page,
 }) => {

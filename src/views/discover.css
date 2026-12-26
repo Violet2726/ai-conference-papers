@@ -33,10 +33,29 @@
   font-variant-numeric: tabular-nums;
   overflow: hidden;
 }
+.scope-line .all-papers {
+  color: var(--key);
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3em;
+  min-height: 1.85rem;
+  font-weight: 535;
+  white-space: nowrap;
+  text-underline-offset: 0.25em;
+}
+.scope-line .all-papers svg {
+  height: 1.05em;
+  width: 1.05em;
+}
+.scope-line .all-papers:focus-visible {
+  outline-offset: -2px;
+}
 .scope-line span {
   position: relative;
 }
 .scope-line span + span::before {
+  top: 50%;
+  transform: translateY(-50%);
   content: '·';
   position: absolute;
   left: -0.86em;
@@ -806,11 +825,11 @@
   .scope-line {
     font-size: 0.81rem;
     column-gap: 1.18em;
-    margin-top: 9px;
+    margin-top: 5px;
   }
   .intro-copy {
     display: block;
-    margin-bottom: 20px;
+    margin-bottom: 14px;
   }
   .directory {
     margin-top: 32px;

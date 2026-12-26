@@ -29,9 +29,12 @@ import {
 import { count, papers, t, recordVisits, small, statusLabel } from '../ui/preferences.ts'
 import { describeQuery, conferences as rows, editionCount } from '../ui/criteria.ts'
 import { searchText } from '../ui/search.ts'
+import { searchPath } from '../data/exchange.ts'
+import { emptyQuery } from '../data/query.ts'
 import EditionMatrix from '../ui/EditionMatrix.vue'
 import SearchField from '../ui/SearchField.vue'
 const props = defineProps<{ browse: boolean }>()
+const catalogLink = computed(() => searchPath(info.value!.snapshot, emptyQuery()).slice(1))
 const all = computed(() => info.value!.editions)
 const directoryState = history.state?.directory
 const mode = ref<'records' | 'abstract'>(directoryState?.metric === 'abstract' ? 'abstract' : 'records')
@@ -158,50 +161,56 @@ function removeEdition(key: string) {
 <template>
   <div class="discover scroll" :class="{ browse }">
     <div class="discovery-content">
-      <section v-if="!browse" class="intro">
-        <div class="intro-copy">
-          <h1 id="view-title" tabindex="-1">{{ t('查找 AI 会议论文', 'Find AI conference papers') }}</h1>
+      <header :class="browse ? 'page-heading' : 'intro'">
+        <div :class="{ 'intro-copy': !browse }">
+          <h1 id="view-title" tabindex="-1">
+            {{
+              browse ? t('会议浏览', 'Conferences') : t('查找 AI 会议论文', 'Find AI conference papers')
+            }}
+          </h1>
           <p class="scope-line">
             <span>{{ catalogPeriod }}</span>
-            <span>
+            <span v-if="browse">{{ editionCount(all.length) }}</span>
+            <span v-else>
               {{ count(rows.length) }}
               {{ t('个会议', rows.length === 1 ? 'conference' : 'conferences') }}
             </span>
-            <span>{{ papers(info!.records) }}{{ t('论文', '') }}</span>
+            <span>
+              <a class="all-papers" :href="catalogLink" @click.exact.prevent="search({})">
+                {{ t('全部 ' + papers(info!.records) + '论文', 'All ' + papers(info!.records)) }}
+                <ArrowRight />
+              </a>
+            </span>
+            <span v-if="browse">{{ count(summaries) }} {{ t('篇含摘要', 'with abstracts') }}</span>
           </p>
         </div>
-        <SearchField hero :busy="busy" @submit="submit" @cancel="stopSearch" />
-        <div class="suggestions" :class="{ scoped: queryDraft.field }">
-          <div>
-            <span>{{ t('示例', 'Try') }}</span>
-            <button v-for="item in suggestions" :key="item" @click="runExample(item)">{{ item }}</button>
-          </div>
-          <button
-            class="mode-link"
-            :aria-pressed="queryDraft.field === 'explore'"
-            @click="toggleExplore"
-          >
-            <Compass />
-            {{ t('主题探索', 'Explore topics') }}
-          </button>
-          <button class="text" :aria-label="t('检索帮助', 'Search tips')" @click="sheet = 'help'">
-            <CircleHelp />
-            <span>{{ t('检索帮助', 'Search tips') }}</span>
-          </button>
-        </div>
-      </section>
-      <header v-else class="page-heading">
-        <div>
-          <h1 id="view-title" tabindex="-1">{{ t('会议浏览', 'Conferences') }}</h1>
-          <p>
-            {{ catalogPeriod }} · {{ editionCount(all.length) }} · {{ papers(info!.records)
-            }}{{ t('论文', '') }} · {{ count(summaries) }} {{ t(' 篇含摘要', 'with abstracts') }}
-          </p>
-        </div>
-        <button class="button" @click="sheet = 'sources'">
+        <button v-if="browse" class="button" @click="sheet = 'sources'">
           <Info />
           {{ t('数据来源', 'Sources') }}
         </button>
+        <template v-else>
+          <SearchField hero :busy="busy" @submit="submit" @cancel="stopSearch" />
+          <div class="suggestions" :class="{ scoped: queryDraft.field }">
+            <div>
+              <span>{{ t('示例', 'Try') }}</span>
+              <button v-for="item in suggestions" :key="item" @click="runExample(item)">
+                {{ item }}
+              </button>
+            </div>
+            <button
+              class="mode-link"
+              :aria-pressed="queryDraft.field === 'explore'"
+              @click="toggleExplore"
+            >
+              <Compass />
+              {{ t('主题探索', 'Explore topics') }}
+            </button>
+            <button class="text" :aria-label="t('检索帮助', 'Search tips')" @click="sheet = 'help'">
+              <CircleHelp />
+              <span>{{ t('检索帮助', 'Search tips') }}</span>
+            </button>
+          </div>
+        </template>
       </header>
       <section v-if="!browse && (lastPaper || lastQueries.length)" class="continue">
         <section v-if="lastPaper">
