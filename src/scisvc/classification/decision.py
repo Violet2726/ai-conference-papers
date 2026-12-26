@@ -1,6 +1,5 @@
 """Decide once whether a row needs translation, may be retained or must be preserved."""
 
-import json
 import re
 from dataclasses import dataclass
 
@@ -40,6 +39,7 @@ from scisvc.classification.surface import (
     TITLE_LABELS,
     plain_text,
 )
+from scisvc.json_input import strict_json
 from scisvc.text_shape import is_uppercase_heading
 from scisvc.vocabulary import COMMON_HEADINGS, HEADING_WORDS, RESIDUAL_ENGLISH_WORDS
 
@@ -58,25 +58,20 @@ _HYPHENATED_ACRONYM_LABEL = re.compile(r"[A-Z][A-Z0-9]*(?:-[A-Z][A-Z0-9]*){1,3}"
 
 
 def _is_prompt_schema_example(text: str) -> bool:
+    """Retain an object of placeholders only. A filled example can contain translatable prose."""
     if not text.startswith("{"):
         return False
     try:
-        value = json.loads(text)
-    except (ValueError, TypeError, RecursionError):
+        value = strict_json(text)
+    except ValueError:
         return False
-    if not isinstance(value, dict) or set(value) != {
-        "Search Query",
-        "Intent Inference",
-        "User Tag",
-    }:
+    if not isinstance(value, dict) or not value:
         return False
-    return (
-        isinstance(value["Search Query"], list)
-        and all(isinstance(item, str) and item == "xxx" for item in value["Search Query"])
-        and value["Intent Inference"] == "xxx"
-        and isinstance(value["User Tag"], str)
-        and re.fullmatch(r"x{3,}", value["User Tag"]) is not None
-    )
+    for item in value.values():
+        fields = item if isinstance(item, list) else [item]
+        if not fields or not all(isinstance(v, str) and re.fullmatch("x{3,}", v) for v in fields):
+            return False
+    return True
 
 
 def _retention_evidence(text: str, layout_label: str = "") -> str | None:
@@ -122,9 +117,9 @@ def _retention_evidence(text: str, layout_label: str = "") -> str | None:
         return "annotation"
     if layout_label == "fallback_line" and _HYPHENATED_ACRONYM_LABEL.fullmatch(plain):
         return "no_prose"
-    # Plot legends contain labels, not sentence fragments.
     if _is_prompt_schema_example(plain):
         return "no_prose"
+    # Plot legends contain labels, not sentence fragments.
     if layout_label == "fallback_line" and re.fullmatch(
         r"\[[A-Z][A-Z0-9]+(?:,\s*[A-Z][A-Z0-9]+)+\]"
         r"|\([a-z]\)\s+[A-Z][A-Za-z0-9]+(?:-[a-z0-9]+)+\s*&\s*[A-Z][A-Z0-9]+"

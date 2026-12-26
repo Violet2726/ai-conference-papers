@@ -21,11 +21,9 @@ from scisvc.glossary import (
     _term_contexts,
     _term_occurs,
 )
+from scisvc.json_input import model_json
 from scisvc.quality.adherence import _glossary_adherence
 from scisvc.text_shape import MARKER_PATTERN
-from scisvc.translation.prompts import (
-    _json_value,
-)
 from scisvc.translation.term_candidates import _mine_term_candidates
 
 if TYPE_CHECKING:
@@ -203,7 +201,7 @@ class DocumentGlossary:
                 json_mode=False,
                 request_kind="glossary_review",
             )
-            parsed = _json_value(response)
+            parsed = model_json(response)
             if not isinstance(parsed, list) or any(
                 not isinstance(item, dict)
                 or not set(item) <= {"src", "verdict", "tgt", "evidence"}
@@ -342,7 +340,7 @@ class DocumentGlossary:
                     json_mode=False,
                     request_kind="glossary",
                 )
-                parsed = _json_value(response)
+                parsed = model_json(response)
                 if not isinstance(parsed, list) or any(
                     not isinstance(item, dict)
                     or set(item) != {"src", "tgt"}

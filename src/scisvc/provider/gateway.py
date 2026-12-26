@@ -3,9 +3,10 @@
 import time
 
 import httpx
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field
 
 from scisvc.errors import ServiceError, classify_provider_error
+from scisvc.json_input import strict_json
 from scisvc.provider.budget import CompletionUsage, RequestBudget
 from scisvc.provider.profile import ProviderInput
 from scisvc.provider.rate import _ModelRequestGate
@@ -68,8 +69,8 @@ def _request(client: httpx.Client, provider: ProviderInput, options: dict) -> _C
                 )
             data.extend(chunk)
         try:
-            return _Completion.model_validate_json(data)
-        except ValidationError:
+            return _Completion.model_validate(strict_json(data.decode("utf-8")))
+        except ValueError:
             raise ServiceError("MODEL_OUTPUT_INVALID", "Invalid response envelope.", 502) from None
 
 

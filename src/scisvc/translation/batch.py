@@ -13,11 +13,11 @@ from scisvc.classification.surface import (
     KEYWORD_LIST_LABEL,
 )
 from scisvc.errors import ServiceError
+from scisvc.json_input import model_json
 from scisvc.paragraph_validation import validate_paragraph
 from scisvc.translation.prompts import (
     _INPUT_ROWS_DELIMITER,
     _KEYWORD_LIST_GUIDANCE,
-    _json_value,
     _split_babeldoc_prompt,
     _system_with_paper_boundary,
 )
@@ -65,7 +65,7 @@ def _complete_rows(
         {"role": "user", "content": user_prompt},
     ]
     response = session._completion(messages, json_mode=False, request_kind="paragraph_batch")
-    parsed = _json_value(response)
+    parsed = model_json(response)
     if not isinstance(parsed, list) or len(parsed) != len(model_rows):
         raise ServiceError(
             "MODEL_OUTPUT_INVALID",

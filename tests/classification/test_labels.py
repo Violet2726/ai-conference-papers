@@ -374,6 +374,10 @@ def test_prompt_json_schema_example_is_retained_but_json_prose_translates():
         '"user seeks animals", "User Tag": "pet"}'
     )
     assert classify_row(prose, "fallback_line").should_translate
+    other = '{"topics":["xxx","xxxx"],"summary":"xxx"}'
+    assert classify_row(other, "fallback_line").preserve
+    mixed = '{"topics":["xxx"],"summary":"this is real explanatory text"}'
+    assert classify_row(mixed, "fallback_line").should_translate
 
 
 def test_split_dataset_model_legend_tail_is_retained():

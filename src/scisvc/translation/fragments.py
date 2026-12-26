@@ -15,6 +15,7 @@ from scisvc.classification.surface import (
     plain_text,
 )
 from scisvc.errors import ServiceError
+from scisvc.json_input import model_json
 from scisvc.protection import restore
 from scisvc.quality.fields import (
     DISTRIBUTIONAL_TERM_GUIDANCE,
@@ -35,7 +36,6 @@ from scisvc.translation.continuations import (
     _strip_foreign_style_tags,
 )
 from scisvc.translation.prompts import (
-    _json_value,
     _system_with_paper_boundary,
 )
 from scisvc.translation.roles import marker_guidance
@@ -87,7 +87,7 @@ def translate_title(
         json_mode=False,
         request_kind="title_fragment",
     )
-    parsed = _json_value(response)
+    parsed = model_json(response)
     if (
         not isinstance(parsed, dict)
         or set(parsed) != {"title", "abstract"}

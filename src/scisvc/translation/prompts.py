@@ -1,9 +1,7 @@
 """Separate engine instructions, untrusted paper content and translation output."""
 
-import json
 import re
 
-from scisvc.errors import ServiceError
 from scisvc.protection import MARKER_CONTRACT
 from scisvc.quality.fields import (
     DISTRIBUTIONAL_TERM_GUIDANCE,
@@ -81,21 +79,6 @@ _KEYWORD_LIST_GUIDANCE = (
 
 
 _MARKER_CONTRACT = MARKER_CONTRACT
-
-
-def _json_value(text: str) -> object:
-    candidate = text.strip()
-    if candidate.startswith("```"):
-        match = re.fullmatch(r"```(?:json)?\s*([\s\S]*?)\s*```", candidate, re.IGNORECASE)
-        if not match:
-            raise ServiceError("MODEL_OUTPUT_INVALID", "The model returned malformed JSON.", 422)
-        candidate = match.group(1)
-    try:
-        return json.loads(candidate)
-    except json.JSONDecodeError:
-        raise ServiceError(
-            "MODEL_OUTPUT_INVALID", "The model returned invalid JSON.", 422
-        ) from None
 
 
 def _split_babeldoc_prompt(prompt: str) -> tuple[str, str] | None:

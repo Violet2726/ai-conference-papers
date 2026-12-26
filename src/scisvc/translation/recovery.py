@@ -8,6 +8,7 @@ from collections import Counter
 from typing import TYPE_CHECKING
 
 from scisvc.errors import ServiceError
+from scisvc.json_input import model_json
 from scisvc.protection import restore
 from scisvc.text_shape import MARKER_PATTERN
 from scisvc.translation.markers import (
@@ -18,7 +19,6 @@ from scisvc.translation.markers import (
 from scisvc.translation.prompts import (
     _MARKER_CONTRACT,
     ACADEMIC_TRANSLATION_PROMPT,
-    _json_value,
 )
 from scisvc.translation.roles import marker_guidance
 
@@ -60,7 +60,7 @@ def restore_model_text(
             json_mode=True,
             request_kind="marker_repair",
         )
-        parsed = _json_value(repaired)
+        parsed = model_json(repaired)
         if (
             not isinstance(parsed, dict)
             or set(parsed) != {"output"}
@@ -267,7 +267,7 @@ def repair_translation(
 
     def complete_repair() -> str:
         response = session._completion(messages, json_mode=True, request_kind="paragraph_repair")
-        parsed = _json_value(response)
+        parsed = model_json(response)
         if (
             not isinstance(parsed, dict)
             or set(parsed) != {"translation"}

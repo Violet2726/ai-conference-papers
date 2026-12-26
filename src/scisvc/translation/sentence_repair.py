@@ -6,6 +6,7 @@ import json
 from typing import TYPE_CHECKING
 
 from scisvc.errors import ServiceError
+from scisvc.json_input import model_json
 from scisvc.paragraph_validation import validate_paragraph
 from scisvc.protection import restore
 from scisvc.translation.pieces import (
@@ -19,7 +20,6 @@ from scisvc.translation.prompts import (
     _MARKER_CONTRACT,
     ACADEMIC_TRANSLATION_PROMPT,
     _complete_terminal_math_quantifier,
-    _json_value,
     _system_with_paper_boundary,
 )
 
@@ -72,7 +72,7 @@ def repair_short_line(
         json_mode=True,
         request_kind="paragraph_short_line_repair",
     )
-    parsed = _json_value(response)
+    parsed = model_json(response)
     if (
         not isinstance(parsed, dict)
         or set(parsed) != {"translation"}
@@ -161,7 +161,7 @@ def translate_piece(
             json_mode=True,
             request_kind="paragraph_sentence_repair",
         )
-        parsed = _json_value(response)
+        parsed = model_json(response)
         if (
             not isinstance(parsed, dict)
             or set(parsed) != {"translation"}

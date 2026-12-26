@@ -364,3 +364,32 @@ def test_title_abstract_retries_a_new_english_word_in_chinese_prose():
     assert title == "评估新语言模型"
     assert abstract == "物理学中对引力定律的表述影响了后续科学思想。"
     assert calls == ["title_abstract", "title_abstract_repair"]
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        '{"title":"first","title":"second","abstract":"text"}',
+        '{"title":"x","abstract":"y","extra":"note"}',
+        r'{"title":"\ud800","abstract":"text"}',
+        '{"title":"x","abstract":"y","ignored":1e999}',
+        '```json\n{"title":"x","abstract":"y"}\n``` trailing notes',
+    ],
+)
+def test_ambiguous_or_extra_summary_fields_are_not_delivered(content):
+    with pytest.raises(ServiceError) as error:
+        _json_object(content)
+    assert error.value.code == "MODEL_OUTPUT_INVALID"
+
+
+def test_structured_model_output_rejects_conflicting_rows_and_accepts_unicode_fences():
+    from scisvc.json_input import model_json, strict_json
+
+    for bad in ('[{"id":1,"id":2,"output":"value"}]', "[1e999]", "[NaN]", r'{"\udc00":1}'):
+        with pytest.raises(ServiceError) as error:
+            model_json(bad)
+        assert error.value.code == "MODEL_OUTPUT_INVALID"
+    fenced = '```json\n{"title":"方法","abstract":"\\ud83d\\udcd6"}\n```'
+    assert _json_object(fenced) == {"title": "方法", "abstract": "📖"}
+    with pytest.raises(ValueError):
+        strict_json(fenced)

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import json
 from uuid import uuid4
 
 from fastapi import FastAPI, Request
@@ -15,6 +14,7 @@ from starlette.requests import ClientDisconnect
 
 from scisvc.config import Settings
 from scisvc.errors import ServiceError
+from scisvc.json_input import strict_json
 from scisvc.models import (
     Problem,
 )
@@ -56,17 +56,6 @@ class TranslationAPI(FastAPI):
                             "schema": {"type": "string", "pattern": "^[a-f0-9]{64}$"}
                         }
         return schema
-
-
-def _unique_fields(items):
-    result = dict(items)
-    if len(result) != len(items):
-        raise ValueError("Duplicate JSON member")
-    return result
-
-
-def _invalid_constant(_value):
-    raise ValueError("Nonfinite number")
 
 
 def _problem(request: Request, code: str, title: str, status: int) -> JSONResponse:
@@ -149,12 +138,8 @@ def install_boundaries(app: FastAPI, settings: Settings) -> None:
                 if len(body) != int(raw_length):
                     return _problem(request, "INVALID_LENGTH", "Check request length.", 400)
                 try:
-                    json.loads(
-                        body.decode("utf-8"),
-                        object_pairs_hook=_unique_fields,
-                        parse_constant=_invalid_constant,
-                    )
-                except (ValueError, RecursionError):
+                    strict_json(body.decode("utf-8"))
+                except ValueError:
                     return _problem(request, "INVALID_REQUEST", "Send unambiguous UTF-8 JSON.", 422)
             response = await call_next(request)
         except ClientDisconnect:
