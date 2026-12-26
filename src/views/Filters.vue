@@ -1,14 +1,16 @@
 <script setup lang="ts">
 import { computed, ref, watch, shallowRef, onUnmounted, nextTick } from 'vue'
-import { PanelLeftClose, ChevronDown, RotateCcw } from '@lucide/vue'
+import { PanelLeftClose, ChevronDown, RotateCcw, Table2, X } from '@lucide/vue'
 import type { Query, Facet, Page } from '../data/types.ts'
 import { facets } from '../data/types.ts'
 import { emptyQuery, queryFrom } from '../data/query.ts'
-import { route, result, apply, sheet, onlyUnread } from '../workspace.ts'
+import { route, result, apply, sheet, onlyUnread, info } from '../workspace.ts'
 import { items } from '../library/library.ts'
 import { count, t, papers, issue } from '../ui/preferences.ts'
-import { facetLabels, filterLabel } from '../ui/criteria.ts'
+import { facetLabels, filterLabel, editionCount } from '../ui/criteria.ts'
 import { catalog } from '../data/client.ts'
+import EditionMatrix from '../ui/EditionMatrix.vue'
+import Modal from '../ui/Modal.vue'
 import LocalSearch from '../ui/LocalSearch.vue'
 const emit = defineEmits<{ collapse: [] }>()
 const props = defineProps<{ draft?: boolean }>()
@@ -176,6 +178,35 @@ onUnmounted(() => {
   clearTimeout(timer)
   if (props.draft) catalog.cancel('preview-filters')
 })
+const picks = ref<string[]>()
+const resolvedScope = computed(() => {
+  const { venues, years, editions } = state.value
+  return venues.length || years.length
+    ? info
+        .value!.editions.filter(
+          (e) =>
+            (!editions.length || editions.includes(e.key)) &&
+            (!venues.length || venues.includes(e.key.split('/')[0]!)) &&
+            (!years.length || years.includes(e.year)),
+        )
+        .map((e) => e.key)
+        .sort()
+    : editions.slice().sort()
+})
+function setScope() {
+  const next = picks.value
+  if (!next?.length) return
+  picks.value = undefined
+  if (
+    next.length === resolvedScope.value.length &&
+    next.every((key, i) => key === resolvedScope.value[i])
+  )
+    return
+  state.value.editions = next
+  state.value.years = []
+  state.value.venues = []
+  update()
+}
 function clearEdition() {
   state.value.editions = []
   update()
@@ -200,15 +231,48 @@ function clearEdition() {
         </button>
       </div>
     </div>
-    <section v-if="state.editions.length" class="facet">
-      <h3>{{ t('已限定届次', 'Editions') }}</h3>
+    <section class="scope-pick">
       <div class="row">
-        {{ state.editions.map((s) => filterLabel('editions', s)).join(', ') }}
+        <button class="link" @click="picks = resolvedScope">
+          <Table2 />
+          {{ state.editions.length ? t('调整届次', 'Edit editions') : t('选择届次', 'Select editions') }}
+          <span v-if="state.editions.length">{{ count(state.editions.length) }}</span>
+        </button>
+        <button
+          v-if="state.editions.length"
+          class="icon mini scope-reset"
+          :aria-label="t('移除届次限制', 'Remove edition scope')"
+          @click="clearEdition"
+        >
+          <X />
+        </button>
       </div>
-      <button class="link" @click="clearEdition">
-        {{ t('移除届次限制', 'Remove edition scope') }}
-      </button>
+      <p v-if="draft && state.editions.length">
+        {{ state.editions.map((key) => filterLabel('editions', key)).join(' · ') }}
+      </p>
     </section>
+    <Modal v-if="picks" :title="t('选择届次', 'Select editions')" @close="picks = undefined">
+      <p class="explain">
+        {{
+          t(
+            '按收录总数选择。替换会议和年份，保留其他条件。',
+            'Catalog totals. Replaces venue and year filters only.',
+          )
+        }}
+      </p>
+      <EditionMatrix v-model="picks" :abstracts="false" />
+      <template #actions>
+        <span class="edition-count" role="status">
+          {{ t('已选 ', '') + editionCount(picks.length) }}
+        </span>
+        <button class="text" :disabled="!picks.length" @click="picks = []">
+          {{ t('清空', 'Clear') }}
+        </button>
+        <button class="button primary" :disabled="!picks.length" @click="setScope">
+          {{ t('确定', 'Apply') }}
+        </button>
+      </template>
+    </Modal>
     <details
       v-for="group in list"
       :key="group.key"

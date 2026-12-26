@@ -42,7 +42,7 @@ import {
 } from '../workspace.ts'
 import { density, issue, t, papers, count, wide, small } from '../ui/preferences.ts'
 import { rememberQuery } from '../library/library.ts'
-import { filterLabel, sortLabels } from '../ui/criteria.ts'
+import { filterLabel, sortLabels, editionCount } from '../ui/criteria.ts'
 import { searchInput } from '../ui/search.ts'
 import SearchField from '../ui/SearchField.vue'
 import HeaderActions from '../ui/HeaderActions.vue'
@@ -57,6 +57,10 @@ const q = computed(() => route.value.q)
 const active = computed(() => {
   const tags: { label: string; clear: () => void }[] = []
   for (const key of ['editions', ...facets] as const) {
+    if (key === 'editions' && q.value.editions.length > 2) {
+      tags.push({ label: editionCount(q.value.editions.length), clear: () => apply({ editions: [] }) })
+      continue
+    }
     for (const v of q.value[key]) {
       const label = filterLabel(key, v)
       tags.push({ label, clear: () => apply({ [key]: q.value[key].filter((i) => i !== v) }) })

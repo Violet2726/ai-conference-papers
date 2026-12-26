@@ -1,7 +1,7 @@
 import { computed } from 'vue'
 import { facets } from '../data/types.ts'
-import type { Facet, Query } from '../data/types.ts'
-import { info } from '../workspace.ts'
+import type { Edition, Facet, Query } from '../data/types.ts'
+import { info, catalogYears } from '../workspace.ts'
 import { t, topicLabel } from './preferences.ts'
 import { searchInput } from './search.ts'
 
@@ -21,7 +21,43 @@ export const sortLabels = computed(() => ({
 
 // Keep venue spelling (NeurIPS, ICML, …) and the edition key distinct.
 // Localized descriptions never become part of a stored or shared query.
-const venues = computed(() => new Map(info.value?.editions.map((e) => [e.key.split('/')[0]!, e.venue])))
+const names: Record<string, string> = {
+  aaai: 'AAAI Conference on Artificial Intelligence',
+  acl: 'Annual Meeting of the Association for Computational Linguistics',
+  acmmm: 'ACM International Conference on Multimedia',
+  cvpr: 'IEEE/CVF Conference on Computer Vision and Pattern Recognition',
+  iccv: 'IEEE/CVF International Conference on Computer Vision',
+  iclr: 'International Conference on Learning Representations',
+  icml: 'International Conference on Machine Learning',
+  kdd: 'ACM SIGKDD Conference on Knowledge Discovery and Data Mining',
+  neurips: 'Conference on Neural Information Processing Systems',
+  sigir: 'ACM SIGIR Conference on Research and Development in Information Retrieval',
+  www: 'The Web Conference',
+}
+
+export const conferences = computed(() => {
+  const groups = new Map<string, Edition[]>()
+  for (const e of info.value?.editions ?? []) {
+    const slug = e.key.split('/')[0]!
+    if (!groups.has(slug)) groups.set(slug, [])
+    groups.get(slug)!.push(e)
+  }
+  return [...groups]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([slug, editions]) => ({
+      slug,
+      venue: editions[0]!.venue,
+      name: names[slug],
+      editions,
+      years: catalogYears.value.map((y) => editions.find((e) => e.year === y)),
+      total: editions.reduce((n, e) => n + e.records, 0),
+    }))
+})
+
+export function editionCount(n: number) {
+  return t(n + ' 届', n + (n === 1 ? ' edition' : ' editions'))
+}
+
 export function filterLabel(key: Facet | 'editions', raw: string | number, inGroup = false) {
   const value = String(raw)
   if (key === 'editions') {
@@ -32,7 +68,7 @@ export function filterLabel(key: Facet | 'editions', raw: string | number, inGro
     const word = t('未标注', 'Not specified')
     return inGroup ? word : facetLabels.value[key] + ' · ' + word
   }
-  if (key === 'venues') return venues.value.get(value) ?? value
+  if (key === 'venues') return conferences.value.find((c) => c.slug === value)?.venue ?? value
   return key === 'topics' ? topicLabel(value) : value
 }
 

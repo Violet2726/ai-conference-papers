@@ -166,5 +166,13 @@ onBeforeUnmount(() => window.removeEventListener('keydown', keyboard))
     />
     <Information v-else-if="sheet" :key="sheet" />
   </template>
-  <div class="toast" role="status">{{ announcement }}</div>
+  <div class="toast" role="status" :class="{ waiting: busy && !inSearch }">
+    <template v-if="busy && !inSearch">
+      {{ t('正在检索…', 'Searching…') }}
+      <button v-if="route.view !== 'home'" @click="stopSearch">
+        {{ t('取消检索', 'Cancel search') }}
+      </button>
+    </template>
+    <template v-else>{{ announcement }}</template>
+  </div>
 </template>

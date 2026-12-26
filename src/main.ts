@@ -1,5 +1,6 @@
 import { createApp } from 'vue'
 import './theme.css'
+import './views/discover.css'
 import './views/search.css'
 import './views/reader.css'
 import './views/library.css'

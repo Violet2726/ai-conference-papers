@@ -1,6 +1,15 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { Search, Compass, X, ArrowRight, ChevronDown } from '@lucide/vue'
+import {
+  Search,
+  Compass,
+  X,
+  ArrowRight,
+  ChevronDown,
+  UserRound,
+  Type,
+  TextAlignStart,
+} from '@lucide/vue'
 import { t, small } from './preferences.ts'
 import { searchText } from './search.ts'
 import { queryDraft as draft, resetInput } from '../workspace.ts'
@@ -10,6 +19,7 @@ const emit = defineEmits<{ submit: [value: string, pasted: boolean]; cancel: [] 
 const input = ref<HTMLInputElement>()
 const composing = ref(false)
 const shortcut = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘ K' : 'Ctrl K'
+const fieldIcons = { title: Type, author: UserRound, abstract: TextAlignStart, explore: Compass }
 const labels = computed(() => ({
   '': t('综合检索', 'All fields'),
   explore: t('主题探索', 'Explore'),
@@ -27,14 +37,20 @@ const placeholder = computed(() => {
             'Enter a research question or keywords for partial matches',
           )
     case 'title':
-      return t('粘贴完整题名或连续片段', 'Full title or a phrase from it')
+      return small.value
+        ? t('题名片段', 'Title phrase')
+        : t('粘贴完整题名或连续片段', 'Full title or a phrase from it')
     case 'author':
-      return t('同一作者的姓名，顺序不限', 'Author name in either order')
+      return small.value
+        ? t('作者姓名', 'Author name')
+        : t('同一作者的姓名，顺序不限', 'Author name in either order')
     case 'abstract':
-      return t('输入摘要中的连续片段', 'Phrase in the abstract')
+      return small.value
+        ? t('摘要片段', 'Abstract text')
+        : t('输入摘要中的连续片段', 'Phrase in the abstract')
     default:
       return small.value
-        ? t('题名或 DOI', 'Title or DOI')
+        ? t('题名、作者或 DOI', 'Title or DOI')
         : t(
             '搜索英文题名、作者、摘要、DOI 或论文链接',
             'Search titles, authors, abstracts, DOI or paper URL',
@@ -96,8 +112,8 @@ function paste(e: ClipboardEvent) {
   <form class="searchbox" :class="{ hero }" role="search" @submit.prevent="submit">
     <label class="search-field" :class="{ restricted: draft.field }">
       <Search v-if="!draft.field" />
-      <Compass v-if="small && draft.field === 'explore'" />
-      <span v-else-if="draft.field || (hero && !small)">{{ labels[draft.field] }}</span>
+      <component v-else :is="fieldIcons[draft.field]" class="field-icon" />
+      <span v-if="draft.field || (hero && !small)">{{ labels[draft.field] }}</span>
       <ChevronDown aria-hidden="true" />
       <select
         v-model="draft.field"

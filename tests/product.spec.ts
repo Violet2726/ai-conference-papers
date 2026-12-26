@@ -940,6 +940,130 @@ test('private list matches stay findable and cannot change an imported review', 
   await expect(title(page).locator('mark')).toHaveCount(2)
 })
 
+test('combine specific editions without adding the other years and pass the scope to a review', async ({
+  page,
+}) => {
+  test.skip(!full, 'Full catalog with ACL and ICML')
+  await page.goto('/#/venues')
+  await btn(page, '多选届次').click()
+  const grid = page.getByRole('grid')
+  const acl = grid.getByRole('button', { name: /^ACL 2024 / })
+  const icml = grid.getByRole('button', { name: /^ICML 2025 / })
+  await acl.focus()
+  await page.keyboard.press('Space')
+  await expect(acl).toHaveAttribute('aria-pressed', 'true')
+  await expect(
+    grid
+      .locator('tbody tr')
+      .filter({ hasText: 'ACL' })
+      .getByRole('button', { name: 'ACL', exact: true }),
+  ).toHaveAttribute('aria-pressed', 'mixed')
+  for (const key of ['ArrowDown', 'ArrowDown', 'ArrowDown', 'ArrowDown', 'ArrowDown', 'ArrowLeft'])
+    await page.keyboard.press(key)
+  await expect(icml).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(icml).toHaveAttribute('aria-pressed', 'true')
+  await page.keyboard.press('Tab')
+  const run = btn(page, '查看论文')
+  await expect(run).toBeFocused()
+  await run.click()
+  const catalog = JSON.parse(readFileSync('dist/snapshots/' + pin.snapshot + '/manifest.json', 'utf8'))
+  const keys = ['acl/2024', 'icml/2025']
+  const total = catalog.editions
+    .filter((e: { key: string }) => keys.includes(e.key))
+    .reduce((n: number, e: { records: number; inactive: number }) => n + e.records - e.inactive, 0)
+  await expect(page.locator('#view-title')).toHaveText(total.toLocaleString('en-US') + ' 篇论文')
+  await page.goBack()
+  await expect(acl).toHaveAttribute('aria-pressed', 'true')
+  await expect(icml).toHaveAttribute('aria-pressed', 'true')
+  await run.click()
+  await expect(title(page).first()).toBeVisible()
+  await page.locator('#query').fill(q)
+  await page.locator('#query').press('Enter')
+  await expect(page).toHaveURL(/q=retrieval/)
+  const publicQuery = new URLSearchParams(page.url().split('?')[1])
+  expect(publicQuery.getAll('edition')).toEqual(keys)
+  expect(publicQuery.has('year') || publicQuery.has('venue')).toBe(false)
+  const ids = await title(page).evaluateAll((nodes) =>
+    nodes.map((node) => node.getAttribute('data-open')),
+  )
+  expect(ids.length).toBeGreaterThan(0)
+  for (const id of ids) expect(id).toMatch(/^(acl-2024-|icml-2025-)/)
+  await btn(page, '分享检索').click()
+  const doc = JSON.parse(await downloadText(page, modal(page).getByRole('button', { name: /当前页/ })))
+  expect(doc.query.editions).toEqual(keys)
+  expect(doc.ids).toEqual(ids)
+})
+
+test('editing an edition set in phone filters is reversible and stays within the dialog', async ({
+  page,
+}) => {
+  test.skip(!full, 'Several years of conferences')
+  await page.addInitScript(() => localStorage.setItem('papers.scale', 'larger'))
+  await page.setViewportSize({ width: 320, height: 710 })
+  await page.goto('/#/search?venue=acl&year=2024&q=retrieval')
+  await page.locator('[data-action=filters]').click()
+  const filters = page.getByRole('dialog', { name: '筛选', exact: true })
+  const choose = btn(filters, '选择届次')
+  await choose.click()
+  const editor = page.getByRole('dialog', { name: '选择届次' })
+  const table = editor.getByRole('grid')
+  await expect(table.getByRole('button', { name: /^ACL 2024 / })).toHaveAttribute('aria-pressed', 'true')
+  const next = table.getByRole('button', { name: /^ICML 2025 / })
+  await next.click()
+  await page.keyboard.press('Escape')
+  await expect(editor).toHaveCount(0)
+  await expect(filters).toBeVisible()
+  await choose.click()
+  await expect(next).toHaveAttribute('aria-pressed', 'false')
+  await next.click()
+  await expect(editor.locator('.matrix-box')).toBeVisible()
+  expect(
+    await editor.locator('.matrix-box').evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
+  ).toBe(true)
+  await btn(editor, '确定').click()
+  await expect(page).not.toHaveURL(/edition=/)
+  await filters.locator('.apply-filter .primary').click()
+  await expect(page).toHaveURL(/edition=icml/)
+  const query = new URLSearchParams(page.url().split('?')[1])
+  expect(query.getAll('edition')).toEqual(['acl/2024', 'icml/2025'])
+  expect(query.get('q')).toBe('retrieval')
+  expect(query.has('venue') || query.has('year')).toBe(false)
+})
+
+test('a pending conference lookup can be cancelled without leaving the catalog', async ({
+  page,
+  context,
+}) => {
+  await page.goto('/#/venues')
+  const matrix = page.getByRole('grid')
+  await expect(matrix).toBeVisible()
+  let release!: () => void
+  const held = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  await context.route(
+    '**/search/lexicon.json.gz',
+    async (route) => {
+      await held
+      await route.continue()
+    },
+    { times: 1 },
+  )
+  try {
+    await matrix.locator('.year-item').first().click()
+    const cancel = btn(page, '取消检索')
+    await expect(cancel).toBeVisible()
+    await cancel.click()
+    await expect(cancel).toBeHidden()
+    await expect(page).toHaveURL(/#\/venues$/)
+  } finally {
+    release()
+  }
+  await matrix.locator('.year-item').first().click()
+  await expect(title(page).first()).toBeVisible()
+})
+
 test('conference coverage and scoped abstract search agree with the SDK', async ({ page }) => {
   test.skip(!full, 'published edition required')
   const catalog = JSON.parse(readFileSync('dist/snapshots/' + pin.snapshot + '/manifest.json', 'utf8'))
@@ -1377,9 +1501,20 @@ test('reader uses available width and keeps a note through live layout changes',
   expect(await columns()).toBe(1)
   await expect(input).toHaveValue(q)
   await expect(input).toBeFocused()
-  await page.setViewportSize({ width: 2560, height: 1280 })
-  expect(await columns()).toBe(3)
-  expect(await frame.evaluate((e) => e.scrollWidth <= e.clientWidth + 1)).toBe(true)
+  for (const [width, height] of [
+    [2560, 1280],
+    [3840, 2160],
+  ] as const) {
+    await page.setViewportSize({ width, height })
+    expect(await columns()).toBe(2)
+    await expect(input).toBeFocused()
+    await expect(input).toHaveValue(q)
+    expect(await frame.evaluate((e) => e.scrollWidth <= e.clientWidth + 1)).toBe(true)
+    const tops = await directory
+      .locator('.venue-content strong')
+      .evaluateAll((items) => items.map((el) => el.getBoundingClientRect().top))
+    for (let i = 1; i < tops.length; i += 2) expect(Math.abs(tops[i]! - tops[i - 1]!)).toBeLessThan(1)
+  }
   await page.setViewportSize({ width: 2048, height: 960 })
   await input.press('Enter')
   await expect(title(page).first()).toBeVisible()

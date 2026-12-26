@@ -127,6 +127,38 @@
   width: 1.02rem;
   height: 1.02rem;
 }
+.scope-pick {
+  display: flex;
+  align-items: flex-start;
+  flex-direction: column;
+  gap: 0.42rem;
+  padding-block: 0.3rem 0.62rem;
+
+  font-size: var(--label);
+}
+.scope-pick > p {
+  color: var(--body);
+  line-height: 1.5;
+}
+.scope-pick .scope-reset {
+  color: var(--dim);
+  margin-left: auto;
+}
+.scope-pick .row {
+  width: 100%;
+  justify-content: space-between;
+}
+.scope-pick .row button.link {
+  font-size: var(--label);
+  min-height: 2rem;
+}
+.scope-pick .row .link span {
+  font-variant-numeric: tabular-nums;
+}
+.scope-pick .row button .lucide {
+  width: 1rem;
+  height: 1rem;
+}
 .facet {
   padding: 14px 0;
   border-top: 1px solid var(--line);
