@@ -8,7 +8,7 @@ from scisvc.classification.technical_terms import (
     restore_spacing,
     restore_styled_spacing,
 )
-from scisvc.text_shape import MARKER_PATTERN
+from scisvc.text_shape import MARKER_PATTERN, URL_PATTERN
 
 TITLE_LABELS = {"title"}
 
@@ -183,9 +183,15 @@ _GLUED_SUFFIXES = (
 )
 
 
-# Layout apparatus inside a row: style tags, engine placeholders, and
-# protection markers are never split or spaced by glue repair.
-_ROW_APPARATUS = re.compile(r"<[^>]*>|\{[vf]\d+\}|" + MARKER_PATTERN.pattern)
+# Never repair word breaks inside addresses, markup or placeholders.
+_ROW_APPARATUS = re.compile(
+    rf"<[^>]*>|{_ENGINE_PLACEHOLDER.pattern}|{MARKER_PATTERN.pattern}|(?i:{URL_PATTERN.pattern})"
+)
+_EXPRESSION_GAP = re.compile(
+    r"(?P<left>(?:[A-Za-z]{1,24} ){2,3})"
+    rf"{_ENGINE_PLACEHOLDER.pattern},{_ENGINE_PLACEHOLDER.pattern}"
+    r"(?P<right>(?: [A-Za-z]{1,24}){2,3})"
+)
 
 
 class DocumentVocabulary:
@@ -283,6 +289,8 @@ class DocumentVocabulary:
         # placeholder's value stood between words in the source.
         restored = re.sub(r"(?<=[A-Za-z])(\{[vf]\d+\})", r" \1", restored)
         restored = re.sub(r"(\{[vf]\d+\})(?=[A-Za-z])", r"\1 ", restored)
+        if "},{" in restored and self._spaced_text:
+            restored = _EXPRESSION_GAP.sub(self._expression_gap, restored)
         # A style run welded to a following capital is the same
         # boundary one layer down: the section number or footnote
         # marker's run ends where the next word begins
@@ -295,6 +303,18 @@ class DocumentVocabulary:
             r"\1 ",
             restored,
         )
+
+    def _expression_gap(self, pair: re.Match[str]) -> str:
+        """Expose a clause comma only when the PDF separates both expressions.
+
+        A comma inside a subscript or a coordinate is notation. Splitting
+        every pair of placeholders would let the model move its operands.
+        """
+        left, right = pair["left"].lower(), pair["right"].lower()
+        spans = re.findall(re.escape(left) + r"(.{1,40}?)" + re.escape(right), self._spaced_text)
+        if spans and all(re.fullmatch(r"[^,\s]+, [^,\s]+", span) for span in spans):
+            return pair[0].replace(",", ", ")
+        return pair[0]
 
     def _restore_segment(self, segment: str) -> str:
         words = _GLUED_TOKEN.sub(lambda match: self._restore_token(match.group(0)), segment)

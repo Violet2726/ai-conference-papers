@@ -10,7 +10,9 @@ _AMOUNT = r"\d+(?:[.,]\d+)?(?:[KMGTB](?:i?B)?)?"
 _NAME = r"(?=[A-Za-z0-9-]*\d)[A-Z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)*"
 _WORD = r"[a-z]{2,}"
 # Keep punctuation that can belong to a path outside the token boundary.
-_ATOM = r"[A-Za-z0-9]+(?:[-.,][A-Za-z0-9]+)*"
+# A comma inside a quantity belongs to the token. A prose comma can
+# still separate words when extraction drops the space after it.
+_ATOM = r"[A-Za-z0-9]+(?:(?:[-.]|(?<=\d),(?=\d))[A-Za-z0-9]+)*"
 _CODE = re.compile(rf"(?<![\w./-]){_ATOM}(?![\w/-])")
 _TRANSITION = re.compile(
     rf"(?<![\w./-])({_ATOM})(</style><style\s+id=['\"]\d+['\"]>)({_ATOM})(?![\w/-])"

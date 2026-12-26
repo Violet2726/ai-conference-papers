@@ -285,6 +285,9 @@ def test_verified_spaces_keep_prose_out_of_numeric_placeholders():
     )
     repaired = words.restore_glued_spaces("minibatch size10. Length around10K, step2.5, version20.")
     assert repaired == "minibatch size 10. Length around 10K, step 2.5, version20."
+    assert words.restore_glued_spaces("size10,step2.5,without version20") == (
+        "size 10,step 2.5,without version20"
+    )
     prompt, _ = protect(repaired)
     assert "size " in prompt and "around " in prompt
     assert words.restore_glued_spaces("https://example.org/size10 file-size10 size11") == (
@@ -307,3 +310,32 @@ def test_prose_attached_to_numbered_names_requires_one_unambiguous_spelling():
     assert doc.restore_glued_spaces("withA12 andZ3-NEW") == "withA12 andZ3-NEW"
     address = "https://example.org/forA2B-DEV"
     assert doc.restore_glued_spaces(address) == address
+
+
+def test_missing_space_between_expressions_must_be_attested_by_the_source():
+    from scisvc.classification.surface import DocumentVocabulary
+    from scisvc.protection import protect
+
+    plain = "A node differs from x, y represents its label."
+    row = "A node differs from {v1},{v2}represents its label."
+    words = DocumentVocabulary.from_document_text(plain)
+    restored = words.restore_glued_spaces(row)
+    assert restored == "A node differs from {v1}, {v2} represents its label."
+    assert list(protect(restored)[1].values()) == ["{v1}", "{v2}"]
+    for doc in ("", plain.replace("x, y", "x,y"), plain + " " + plain.replace("x, y", "x,y")):
+        restored = DocumentVocabulary.from_document_text(doc).restore_glued_spaces(row)
+        assert "{v1},{v2}" in restored
+    assert "({v1},{v2})" in words.restore_glued_spaces(
+        "A node differs from ({v1},{v2}) represents its label."
+    )
+
+
+def test_commas_do_not_break_numbers_or_hide_a_real_unspaced_identifier():
+    from scisvc.classification.surface import DocumentVocabulary
+
+    words = DocumentVocabulary.from_document_text(
+        "We use about 10,000 examples. We compare set 42 and set42,too."
+    )
+    address = "https://example.org/item,about10,000,notes"
+    assert words.restore_glued_spaces(address) == address
+    assert words.restore_glued_spaces("about10,000,or set42,too") == "about 10,000,or set42,too"
