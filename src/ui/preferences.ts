@@ -68,6 +68,12 @@ export function statusLabel(raw: string) {
   }
 }
 export const count = (v: number) => v.toLocaleString('en-US')
+export function fileSize(bytes: number) {
+  if (bytes < 1024) return count(bytes) + ' B'
+  const mib = bytes >= 1024 * 1024
+  const amount = bytes / (mib ? 1024 * 1024 : 1024)
+  return amount.toLocaleString(language.value, { maximumFractionDigits: 2 }) + (mib ? ' MiB' : ' KiB')
+}
 export const papers = (v: number) => t(count(v) + ' 篇', count(v) + (v === 1 ? ' paper' : ' papers'))
 export const fmtDate = (v: number) =>
   new Date(v).toLocaleDateString(language.value, { month: 'short', day: 'numeric' })

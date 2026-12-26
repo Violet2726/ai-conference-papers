@@ -1,12 +1,21 @@
 <script setup lang="ts">
 import PaperText from '../ui/PaperText.vue'
 import { onBeforeUnmount, ref, shallowRef, computed, watch } from 'vue'
-import { Download, RefreshCw, Trash2, BookOpen } from '@lucide/vue'
+import { Download, RefreshCw, Trash2, BookOpen, TriangleAlert, ArrowLeft } from '@lucide/vue'
 import { t, count, download, language } from '../ui/preferences.ts'
-import { serviceMessage, serviceIssue, getPDF, getText, fetchTask, cancelJob, remove } from './client.ts'
+import {
+  uploadInfo,
+  serviceMessage,
+  serviceIssue,
+  getPDF,
+  getText,
+  fetchTask,
+  cancelJob,
+  remove,
+} from './client.ts'
 import { ongoing } from './contract.ts'
 import type { Task, TextArtifact } from './contract.ts'
-import { statusOf, reasonText, rangeOf, dollars } from './status.ts'
+import { statusOf, reasonText, rangeOf, dollars, documentName, outputName } from './status.ts'
 import { sourceHash, showTranslation, storeTranslation } from '../library/translations.ts'
 import { durable } from '../library/library.ts'
 import { sheet, search, readerId } from '../workspace.ts'
@@ -79,6 +88,7 @@ watch(
   task,
   (item) => {
     clearTimeout(timer)
+    if (ask.value === 'cancel' && !ongoing(item)) ask.value = ''
     if (ongoing(item)) timer = setTimeout(refresh, 1600)
     else if (
       item.artifact_state === 'available' &&
@@ -106,9 +116,7 @@ function pdf(kind: 'bilingual' | 'monolingual') {
   void command(async () => {
     const file = await getPDF(id, kind)
     if (life.signal.aborted) return
-    const pages = task.value.pages
-    const label = pages && pages !== 'all' ? pages.first + '-' + pages.last : 'all'
-    download(file, (paperId.value || id).replace(/[^\w.-]/g, '_') + '-' + label + '-' + kind + '.pdf')
+    download(file, outputName(task.value, uploadInfo.value, kind))
   })
 }
 function read() {
@@ -121,61 +129,116 @@ function downloadText() {
   if (text.value)
     download(
       new Blob([text.value.title + '\n\n' + text.value.abstract], { type: 'text/plain;charset=utf-8' }),
-      id + '.txt',
+      outputName(task.value, uploadInfo.value, 'text'),
     )
 }
 </script>
 <template>
-  <div class="form-flow">
-    <div class="row">
-      <h3>{{ statusOf(task) }} · {{ rangeOf(task) }}</h3>
-      <button
-        class="icon grow"
-        :disabled="working"
-        :aria-label="t('刷新任务', 'Refresh job')"
-        @click="refresh"
-      >
-        <RefreshCw />
-      </button>
-    </div>
-    <template v-if="ongoing(task)">
-      <progress
-        :max="100"
-        :value="task.progress.percent"
-        :aria-label="t('翻译进度', 'Translation progress')"
-      ></progress>
-      <p class="hint">
-        {{ Math.floor(task.progress.percent) }}% ·
-        {{
-          t(
-            '关闭后服务会继续处理，可从任务记录找回。',
-            'The service keeps working after you close this window. Reopen from history.',
-          )
-        }}
+  <div class="form-flow job-page">
+    <section class="job-identity">
+      <div class="row job-back">
+        <button class="link" :disabled="working" @click="emit('history')">
+          <ArrowLeft />
+          {{ t('任务记录', 'Job history') }}
+        </button>
+        <button
+          class="icon grow"
+          :disabled="working"
+          :aria-label="t('刷新任务', 'Refresh job')"
+          @click="refresh"
+        >
+          <RefreshCw />
+        </button>
+      </div>
+      <h3 class="job-heading" tabindex="-1">
+        <bdi>
+          <PaperText
+            :text="documentName(task, uploadInfo, paper)"
+            :math="task.source.type !== 'upload'"
+          />
+        </bdi>
+      </h3>
+      <div class="row">
+        <span role="status">{{ statusOf(task) }}</span>
+        <span class="hint">· {{ rangeOf(task) }}</span>
+        <strong v-if="ongoing(task)" class="grow">{{ Math.floor(task.progress.percent) }}%</strong>
+      </div>
+      <template v-if="ongoing(task)">
+        <progress
+          :max="100"
+          :value="task.progress.percent"
+          :aria-label="t('翻译进度', 'Translation progress')"
+        ></progress>
+        <p class="hint">
+          {{
+            t(
+              '可以关闭此窗口。服务会继续处理，进度可在任务记录中查看。',
+              'You can close this window. The service keeps working. Check progress in job history.',
+            )
+          }}
+        </p>
+      </template>
+      <p v-else-if="task.artifact_state === 'available'" class="hint">
+        {{ t('文件保留至', 'Available until') }} {{ new Date(task.expires_at).toLocaleString(language) }}
       </p>
-    </template>
+    </section>
+    <p v-if="error" class="error" role="alert">{{ error }}</p>
     <p v-if="task.error" class="error" role="alert">
       {{ serviceMessage(task.error.code) || task.error.message }} ({{ task.error.code }})
     </p>
-    <div v-if="text" class="translated">
-      <h3 lang="zh-CN"><PaperText :text="text.title" math /></h3>
-      <p lang="zh-CN" v-if="text.abstract"><PaperText :text="text.abstract" math /></p>
-      <small v-if="attached">
-        {{ durable ? t('已保存至本机', 'Saved locally') : t('仅当前页可用', 'Available in this tab') }}
-      </small>
-    </div>
-    <div v-if="task.status === 'succeeded'" class="hint">
-      <p>
+    <div
+      v-if="task.status === 'succeeded' && task.artifact_state === 'available'"
+      class="quality-report"
+    >
+      <p v-if="task.quality?.level === 'retained_only'" class="error">
         {{
           t(
-            '机器翻译，未经人工语义核对。请对照原文。',
-            'Machine translation. Meaning has not been checked by a person. Verify the original.',
+            '文件仅包含原始内容，未生成译文。',
+            'The file contains only original content. No translation was produced.',
           )
         }}
       </p>
-      <p v-if="task.quality?.level === 'review'" class="notice">
-        {{ t('以下位置需要对照原文核验。', 'Check the following passages against the original.') }}
+      <p v-else-if="task.quality?.level === 'review'" class="review-flag">
+        <TriangleAlert />
+        {{ t('机器译文有待核对的内容，请参照原文。', 'Check flagged passages against the original.') }}
       </p>
+      <p v-else class="hint">
+        {{
+          t(
+            '机器译文未经人工核对，请参照原文。',
+            'Machine translation, not reviewed by a person. Check the original.',
+          )
+        }}
+      </p>
+    </div>
+    <div v-if="task.artifact_state === 'available'" class="row job-files">
+      <button v-if="canRead" class="button primary" @click="read">
+        <BookOpen />
+        {{ t('对照阅读', 'Read side by side') }}
+      </button>
+      <template v-for="kind in task.available_outputs" :key="kind">
+        <button
+          v-if="kind === 'text'"
+          class="button"
+          :disabled="working"
+          @click="text ? downloadText() : getSummary()"
+        >
+          <Download />
+          {{ text ? t('下载译文', 'Download text') : t('获取译文', 'Retrieve text') }}
+        </button>
+        <button
+          v-else
+          class="button"
+          :class="{ primary: kind === 'bilingual' || !task.available_outputs.includes('bilingual') }"
+          :disabled="working"
+          @click="pdf(kind)"
+        >
+          <Download />
+          {{ kind === 'bilingual' ? t('双语 PDF', 'Bilingual PDF') : t('译文 PDF', 'Translated PDF') }}
+        </button>
+      </template>
+    </div>
+    <section v-if="task.quality?.reasons.length || task.quality?.page_mapping.length" class="job-review">
       <div v-for="(item, i) in task.quality?.reasons" :key="i" class="quality-signal">
         <p>{{ reasonText(item) }}</p>
         <p v-for="(term, index) in item.terminology_terms" :key="index">
@@ -188,7 +251,7 @@ function downloadText() {
       <details v-if="task.quality?.page_mapping.length" class="page-map">
         <summary>
           {{ t('页码对照', 'Page mapping') }} · {{ task.quality.page_mapping.length }}
-          {{ t('页', 'pages') }}
+          {{ t('页', task.quality.page_mapping.length === 1 ? 'page' : 'pages') }}
         </summary>
         <table>
           <thead>
@@ -205,73 +268,60 @@ function downloadText() {
           </tbody>
         </table>
       </details>
-      <p v-if="task.quality?.level === 'retained_only'" class="error">
-        {{ t('仅保留了原始内容。', 'Only original content retained.') }}
-      </p>
+    </section>
+    <div v-if="text" class="translated">
+      <h3 lang="zh-CN"><PaperText :text="text.title" math /></h3>
+      <p lang="zh-CN" v-if="text.abstract"><PaperText :text="text.abstract" math /></p>
+      <small v-if="attached">
+        {{ durable ? t('已保存至本机', 'Saved locally') : t('仅当前页可用', 'Available in this tab') }}
+      </small>
     </div>
-    <div v-if="task.artifact_state === 'available'" class="row">
-      <button v-if="canRead" class="button primary" @click="read">
-        <BookOpen />
-        {{ t('对照阅读', 'Read side by side') }}
-      </button>
-      <template v-for="kind in task.available_outputs" :key="kind">
-        <button
-          v-if="kind === 'text'"
-          class="button"
-          :disabled="working"
-          @click="text ? downloadText() : getSummary()"
-        >
-          <Download />
-          {{ text ? t('下载译文', 'Download text') : t('获取译文', 'Retrieve text') }}
-        </button>
-        <button v-else class="button" :disabled="working" @click="pdf(kind)">
-          <Download />
-          {{ kind === 'bilingual' ? t('双语 PDF', 'Bilingual PDF') : t('译文 PDF', 'Translated PDF') }}
-        </button>
-      </template>
-    </div>
-    <dl class="facts">
-      <dt>{{ t('模型', 'Model') }}</dt>
-      <dd>{{ task.provider_id }} / {{ task.model }}</dd>
-      <dt>{{ t('模型请求', 'Requests') }}</dt>
-      <dd>{{ task.usage.model_requests ?? '—' }} / {{ task.limits.requests }}</dd>
-      <dt>{{ t('输入 Token', 'Input tokens') }}</dt>
-      <dd>
-        {{
-          task.usage.prompt_tokens == null
-            ? t('未报告', 'Not reported')
-            : count(task.usage.prompt_tokens)
-        }}
-        / {{ count(task.limits.input_tokens) }}
-      </dd>
-      <dt>{{ t('输出 Token', 'Output tokens') }}</dt>
-      <dd>
-        {{
-          task.usage.completion_tokens == null
-            ? t('未报告', 'Not reported')
-            : count(task.usage.completion_tokens)
-        }}
-        / {{ count(task.limits.output_tokens) }}
-      </dd>
-      <template v-if="task.usage_state === 'partial'">
-        <dt>{{ t('用量', 'Usage') }}</dt>
-        <dd>{{ t('仅含已报告的用量', 'Reported usage only') }}</dd>
-      </template>
-      <dt>{{ t('估算费用', 'Est. cost') }}</dt>
-      <dd>
-        {{ dollars(task.usage.estimated_cost_usd) }}
-        <span v-if="task.usage.unreported_requests">
-          · {{ task.usage.unreported_requests }} {{ t('次未报告用量', 'requests without usage') }}
-        </span>
-      </dd>
-      <dt>{{ t('到期时间', 'Expires') }}</dt>
-      <dd>{{ new Date(task.expires_at).toLocaleString(language) }}</dd>
-      <dt>{{ t('任务 ID', 'Job ID') }}</dt>
-      <dd>{{ task.id }}</dd>
-    </dl>
-    <p v-if="error" class="error" role="alert">{{ error }}</p>
-    <div v-if="!ask" class="row">
-      <button class="link" @click="emit('history')">{{ t('返回任务记录', 'Job history') }}</button>
+    <details class="job-details">
+      <summary>
+        {{ t('用量与任务详情', 'Usage and job details') }}
+        <small>· {{ task.model }}</small>
+      </summary>
+      <dl class="facts">
+        <dt>{{ t('模型', 'Model') }}</dt>
+        <dd>{{ task.provider_id }} / {{ task.model }}</dd>
+        <dt>{{ t('模型请求', 'Requests') }}</dt>
+        <dd>{{ count(task.usage.model_requests) }} / {{ count(task.limits.requests) }}</dd>
+        <dt>{{ t('输入 Token', 'Input tokens') }}</dt>
+        <dd>
+          {{
+            task.usage.prompt_tokens == null
+              ? t('未报告', 'Not reported')
+              : count(task.usage.prompt_tokens)
+          }}
+          / {{ count(task.limits.input_tokens) }}
+        </dd>
+        <dt>{{ t('输出 Token', 'Output tokens') }}</dt>
+        <dd>
+          {{
+            task.usage.completion_tokens == null
+              ? t('未报告', 'Not reported')
+              : count(task.usage.completion_tokens)
+          }}
+          / {{ count(task.limits.output_tokens) }}
+        </dd>
+        <template v-if="task.usage_state === 'partial'">
+          <dt>{{ t('用量', 'Usage') }}</dt>
+          <dd>{{ t('仅含已报告的用量', 'Reported usage only') }}</dd>
+        </template>
+        <dt>{{ t('估算费用', 'Est. cost') }}</dt>
+        <dd>
+          {{ dollars(task.usage.estimated_cost_usd) }}
+          <span v-if="task.usage.unreported_requests">
+            · {{ task.usage.unreported_requests }} {{ t('次未报告用量', 'requests without usage') }}
+          </span>
+        </dd>
+        <dt>{{ t('原文指纹', 'Source SHA-256') }}</dt>
+        <dd>{{ task.source_sha256 }}</dd>
+        <dt>{{ t('任务 ID', 'Job ID') }}</dt>
+        <dd>{{ task.id }}</dd>
+      </dl>
+    </details>
+    <div v-if="!ask" class="row job-options">
       <button
         v-if="ongoing(task)"
         class="text grow danger"

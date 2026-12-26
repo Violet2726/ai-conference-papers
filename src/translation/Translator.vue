@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, shallowRef } from 'vue'
-import { ChevronRight, RefreshCw, Unplug, ArrowLeft, ArrowUpRight, Check, Languages } from '@lucide/vue'
+import { computed, onBeforeUnmount, ref, shallowRef, nextTick, watch } from 'vue'
+import { ChevronRight, RefreshCw, Unplug, ArrowUpRight, Check, Languages } from '@lucide/vue'
 import { selected, sheet, info, repositoryUrl } from '../workspace.ts'
 import { t, language } from '../ui/preferences.ts'
 import Modal from '../ui/Modal.vue'
+import PaperText from '../ui/PaperText.vue'
 import {
   connection,
   inspect,
@@ -19,7 +20,7 @@ import {
 } from './client.ts'
 import type { Receipt } from './client.ts'
 import type { Task } from './contract.ts'
-import { rangeOf, statusOf } from './status.ts'
+import { rangeOf, statusOf, documentName } from './status.ts'
 import Prepare from './Prepare.vue'
 import TaskInfo from './TaskInfo.vue'
 import './translation.css'
@@ -38,6 +39,15 @@ const cursor = ref<string | null>(null)
 const clearId = ref('')
 const controller = new AbortController()
 const body = ref<HTMLElement>()
+const recovery = ref<HTMLElement>()
+watch(
+  () => pending.value.length,
+  (n, previous) => {
+    // The submission button can be several screens below the receipt.
+    if (n > previous) recovery.value?.focus()
+  },
+  { flush: 'post' },
+)
 onBeforeUnmount(() => {
   controller.abort()
   token.value = ''
@@ -85,7 +95,13 @@ function reset() {
   mode.value = 'new'
 }
 function top() {
-  body.value?.parentElement?.scrollTo(0, 0)
+  void nextTick(() => {
+    const root = body.value
+    if (!root) return
+    root.parentElement?.scrollTo(0, 0)
+    const target = root.querySelector<HTMLElement>('.job-heading, .tabs button[aria-pressed="true"]')
+    target?.focus({ preventScroll: true })
+  })
 }
 function show(item: Task) {
   current.value = item
@@ -101,11 +117,12 @@ function create(again?: Task) {
   top()
 }
 async function loadHistory(more = false) {
+  if (locked.value) return
   if (!more) {
     mode.value = 'history'
     history.value = []
     cursor.value = null
-    top()
+    body.value?.parentElement?.scrollTo(0, 0)
   }
   await action(async () => {
     const data = await listJobs(
@@ -116,6 +133,11 @@ async function loadHistory(more = false) {
     history.value = [...history.value, ...data.items]
     cursor.value = data.next_cursor
   })
+  if (more || body.value?.contains(document.activeElement)) return
+  await nextTick()
+  const previous = body.value?.querySelector<HTMLButtonElement>('.job[aria-current="true"]')
+  if (previous) previous.focus()
+  else top()
 }
 async function lookup(r: Receipt) {
   await action(async () => {
@@ -227,7 +249,7 @@ function changeAddress() {
           <Languages />
           <span>
             {{ connection.origin }}
-            <small>· {{ connection.identity.label }}</small>
+            <small class="service-label">{{ connection.identity.label }}</small>
           </span>
           <button
             class="icon mini grow"
@@ -240,18 +262,33 @@ function changeAddress() {
           </button>
         </div>
         <div v-if="mode !== 'task'" class="tabs">
-          <button :aria-pressed="mode === 'new'" :disabled="locked" @click="create()">
-            {{ t('新建翻译', 'New translation') }}
+          <button
+            :aria-label="t('新建翻译', 'New translation')"
+            :aria-pressed="mode === 'new'"
+            :disabled="locked"
+            @click="create()"
+          >
+            {{ t('新建翻译', 'New') }}
           </button>
-          <button :aria-pressed="mode === 'history'" :disabled="locked" @click="loadHistory()">
-            {{ t('任务记录', 'Job history') }}
+          <button
+            :aria-label="t('任务记录', 'Job history')"
+            :aria-pressed="mode === 'history'"
+            :disabled="locked"
+            @click="loadHistory()"
+          >
+            {{ t('任务记录', 'History') }}
+          </button>
+          <button
+            v-if="mode === 'history'"
+            class="icon grow"
+            :disabled="busy"
+            :aria-label="t('刷新记录', 'Refresh jobs')"
+            @click="loadHistory()"
+          >
+            <RefreshCw />
           </button>
         </div>
-        <button v-else class="link" :disabled="locked" @click="loadHistory()">
-          <ArrowLeft />
-          {{ t('任务记录', 'Job history') }}
-        </button>
-        <div v-if="pending.length" class="form-flow recovery">
+        <div v-if="pending.length" ref="recovery" tabindex="-1" class="form-flow recovery">
           <strong>{{ t('提交结果待确认', 'Submission not confirmed') }}</strong>
           <p>
             {{
@@ -300,19 +337,11 @@ function changeAddress() {
           @again="retry"
         />
         <div v-else-if="mode === 'history'">
-          <div class="row">
-            <label v-if="paper" class="choice">
+          <div class="row" v-if="paper">
+            <label class="choice">
               <input type="checkbox" v-model="filter" :disabled="busy" @change="loadHistory()" />
               {{ t('仅看当前论文', 'Current paper only') }}
             </label>
-            <button
-              class="icon grow"
-              :disabled="busy"
-              :aria-label="t('刷新记录', 'Refresh jobs')"
-              @click="loadHistory()"
-            >
-              <RefreshCw />
-            </button>
           </div>
           <p v-if="!history.length && !busy && !error" class="blank">
             {{ t('暂无翻译任务', 'No translations yet') }}
@@ -320,16 +349,21 @@ function changeAddress() {
           <button
             v-for="item in history"
             class="job"
+            :aria-current="current?.id === item.id ? 'true' : undefined"
             :key="item.id"
             :disabled="busy"
             @click="show(item)"
           >
             <span>
-              <strong>{{ rangeOf(item) }} · {{ statusOf(item) }}</strong>
-              <small>
-                {{ item.source.reader_paper_id ?? item.source.paper_id ?? item.id.slice(0, 8) }} ·
-                {{ item.model }}
-              </small>
+              <strong>
+                <bdi>
+                  <PaperText
+                    :text="documentName(item, uploadInfo, paper)"
+                    :math="item.source.type !== 'upload'"
+                  />
+                </bdi>
+              </strong>
+              <small>{{ statusOf(item) }} · {{ rangeOf(item) }} · {{ item.model }}</small>
               <small>{{ new Date(item.created_at).toLocaleString(language) }}</small>
             </span>
             <ChevronRight />

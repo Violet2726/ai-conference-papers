@@ -1,5 +1,47 @@
 import { t } from '../ui/preferences.ts'
-import type { Task, Reason } from './contract.ts'
+import type { Task, Reason, Upload, Output } from './contract.ts'
+import type { Paper } from '../data/types.ts'
+type ReceiptFile = (Upload & { name?: string }) | undefined
+function sourceName(task: Task, file: ReceiptFile) {
+  if (task.source.type === 'upload') {
+    // An upload may have been started from an unrelated reader. Only
+    // this tab's verified receipt identifies the user's local filename.
+    if (file?.upload_id === task.source.upload_id && file?.sha256 === task.source_sha256)
+      return file.name
+    return
+  }
+  return task.source.paper_id ?? task.source.reader_paper_id
+}
+export function documentName(task: Task, file: ReceiptFile, paper?: Paper) {
+  const name = sourceName(task, file)
+  if (name && task.source.type !== 'upload' && name === paper?.id) return paper.title
+  if (name) return name
+  const pages = task.pages === 'all' ? null : task.source_pages
+  const type = task.kind === 'summary' ? t('摘要', 'Summary') : 'PDF'
+  return [
+    type,
+    pages && pages + t(' 页', pages === 1 ? ' page' : ' pages'),
+    task.source_sha256.slice(0, 12),
+  ]
+    .filter(Boolean)
+    .join(' · ')
+}
+export function outputName(task: Task, file: ReceiptFile, kind: Output) {
+  const base = sourceName(task, file)
+    ?.replace(/\.pdf$/i, '')
+    .trim()
+  const stem =
+    Array.from(base || '')
+      .slice(0, 54)
+      .join('')
+      .replace(/[^\p{L}\p{M}\p{N}._()-]+/gu, '_')
+      .replace(/^\.+|\.+$/g, '') || 'paper-' + task.source_sha256.slice(0, 12)
+  if (kind === 'text') return stem + '-zh-CN.txt'
+  const pages = task.pages
+  const range = pages && pages !== 'all' ? pages.first + '-' + pages.last : 'all'
+  return stem + '-' + range + '-' + kind + '.pdf'
+}
+
 export function statusOf(v: Task) {
   const names = {
     queued: t('等待处理', 'Queued'),
@@ -12,12 +54,32 @@ export function statusOf(v: Task) {
   if (v.artifact_state === 'expired') return t('文件已到期', 'File expired')
   if (v.artifact_state === 'deleted') return t('已删除', 'Deleted')
   if (v.artifact_state === 'unavailable') return t('产物不可用', 'File unavailable')
+  if (v.status === 'succeeded' && v.quality?.level === 'retained_only')
+    return t('仅保留原文', 'Original only')
+  if (v.status === 'running') {
+    switch (v.progress.stage) {
+      case 'preflight':
+        return t('正在检查 PDF', 'Checking PDF')
+      case 'render':
+        return t('翻译与排版中', 'Translating and typesetting')
+      case 'verify':
+        return t('正在校验文件', 'Verifying files')
+    }
+  }
   return names[v.status]
 }
 export function rangeOf(task: Task) {
   if (task.kind === 'summary') return t('题名与摘要', 'Title and abstract')
-  if (task.pages === 'all' || !task.pages) return t('全文', 'All pages')
-  const { first, last } = task.pages
+  if (task.pages === 'all' || !task.pages)
+    return task.source_pages
+      ? t(
+          '全部 ' + task.source_pages + ' 页',
+          task.source_pages === 1 ? '1 page' : 'All ' + task.source_pages + ' pages',
+        )
+      : t('全文', 'All pages')
+  return pageLabel(task.pages.first, task.pages.last)
+}
+export function pageLabel(first: number, last: number) {
   return first === last
     ? t('第 ' + first + ' 页', 'Page ' + first)
     : t('第 ' + first + '–' + last + ' 页', 'Pages ' + first + '–' + last)
@@ -38,6 +100,8 @@ export function reasonText(x: Reason) {
     pdf_rule_collision: t('检查图表和文字是否重叠', 'Check text and rule overlaps'),
     terminology_inconsistent: t('术语译法可能不一致', 'Check terminology consistency'),
   }
+  const source = x.source_pages?.join(', ')
+  const output = x.output_pages?.join(', ')
   return [
     Object.hasOwn(reasons, x.code) ? reasons[x.code] : x.code,
     x.fields
@@ -54,8 +118,10 @@ export function reasonText(x: Reason) {
     x.terminology_term_count != null
       ? t('待核验术语 ', 'Terms to verify ') + x.terminology_term_count
       : '',
-    x.source_pages?.length ? t('原文页 ', 'Source pages ') + x.source_pages.join(', ') : '',
-    x.output_pages?.length ? t('输出页 ', 'Output pages ') + x.output_pages.join(', ') : '',
+    source ? t('原文页 ', x.source_pages?.length === 1 ? 'Source page ' : 'Source pages ') + source : '',
+    output && output !== source
+      ? t('输出页 ', x.output_pages?.length === 1 ? 'Output page ' : 'Output pages ') + output
+      : '',
   ]
     .filter(Boolean)
     .join(' · ')

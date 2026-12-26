@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import PaperText from '../ui/PaperText.vue'
-import { computed, ref, shallowRef, watch } from 'vue'
+import { computed, ref, shallowRef, watch, onBeforeUnmount } from 'vue'
+import FilePicker from '../ui/FilePicker.vue'
 import { FileText, Trash2, Upload as UploadIcon, ArrowUpRight } from '@lucide/vue'
 import { digest } from '../data/snapshot.ts'
 import type { Paper } from '../data/types.ts'
-import { t, count, language } from '../ui/preferences.ts'
+import { t, count, language, fileSize } from '../ui/preferences.ts'
 import {
   connection,
   pending,
@@ -16,7 +17,7 @@ import {
   sendUpload,
 } from './client.ts'
 import type { Order, Task, Output, ModelLimits, Source } from './contract.ts'
-import { dollars } from './status.ts'
+import { dollars, pageLabel } from './status.ts'
 const props = defineProps<{ paper?: Paper | undefined; snapshot: string; repeat?: Task | undefined }>()
 const emit = defineEmits<{ created: [task: Task] }>()
 const conn = connection.value!
@@ -36,11 +37,21 @@ const enabled = ref(false),
 const busy = ref(false),
   error = ref('')
 const password = ref('')
+let active = true
+onBeforeUnmount(() => {
+  active = false
+  password.value = ''
+})
 const removeAsk = ref(false),
   replaceAsk = ref(false)
 const acceptedUpload = ref('')
 const useUpload = computed(() =>
-  Boolean(uploadInfo.value && acceptedUpload.value === uploadInfo.value.upload_id),
+  Boolean(
+    uploadInfo.value &&
+    acceptedUpload.value === uploadInfo.value.upload_id &&
+    !removeAsk.value &&
+    !replaceAsk.value,
+  ),
 )
 function forgetRecent() {
   acceptedUpload.value = ''
@@ -81,18 +92,29 @@ const canSubmit = computed(() =>
     ? !!props.paper && features.summary
     : features.pdf && (fromCatalog.value ? canFetch : useUpload.value),
 )
-const invalid = computed(
-  () =>
-    kind.value === 'pdf' &&
-    ((!bilingual.value && !mono.value) ||
-      (preview.value &&
-        (!Number.isSafeInteger(first.value) ||
-          !Number.isSafeInteger(last.value) ||
-          first.value < 1 ||
-          last.value < first.value ||
-          last.value > maxPages.value ||
-          last.value - first.value + 1 > caps.preview_pages))),
-)
+const pageError = computed(() => {
+  if (kind.value !== 'pdf' || !preview.value) return ''
+  const a = first.value,
+    z = last.value
+  if (
+    !Number.isSafeInteger(a) ||
+    !Number.isSafeInteger(z) ||
+    a < 1 ||
+    a > maxPages.value ||
+    z < 1 ||
+    z > maxPages.value
+  ) {
+    return t('页码须在 1–', 'Enter page numbers in the range 1–') + maxPages.value
+  }
+  if (z < a) return t('结束页不能早于起始页。', 'The last page must follow or match the first.')
+  if (z - a + 1 > caps.preview_pages)
+    return t(
+      '一次最多预览 ' + caps.preview_pages + ' 页。',
+      'Preview up to ' + caps.preview_pages + ' pages at a time.',
+    )
+  return ''
+})
+const needsOutput = computed(() => kind.value === 'pdf' && !bilingual.value && !mono.value)
 const fields = computed(
   () =>
     [
@@ -161,6 +183,7 @@ watch(
     password,
     uploadInfo,
     acceptedUpload,
+    useUpload,
   ],
   () => {
     consent.value = false
@@ -172,15 +195,22 @@ watch(
   (x) => {
     removeAsk.value = false
     replaceAsk.value = false
-    if (x) last.value = Math.min(x.pages, caps.preview_pages, Math.max(1, last.value))
+    if (x) {
+      first.value = Math.max(1, Math.min(first.value, x.pages))
+      last.value = Math.min(
+        x.pages,
+        first.value + caps.preview_pages - 1,
+        Math.max(first.value, last.value),
+      )
+    }
   },
   { immediate: true },
 )
-function selectFile(e: Event) {
-  file.value = (e.target as HTMLInputElement).files?.[0]
+function selectFile(chosen: File) {
+  file.value = chosen
   enabled.value = false
   error.value = ''
-  if (file.value && (!file.value.size || file.value.size > caps.max_pdf_bytes)) {
+  if (!chosen.size || chosen.size > caps.max_pdf_bytes) {
     file.value = undefined
     error.value = t('文件为空或超过服务大小上限。', 'Empty file or larger than the service limit.')
   }
@@ -196,7 +226,10 @@ async function uploadFile() {
       error.value = t('请选择 PDF 文件。', 'Select a PDF file.')
       return
     }
-    const receipt = await sendUpload(chosen, await digest(bytes))
+    const hash = await digest(bytes)
+    // Local reading and hashing can outlive this dialog or its connection.
+    if (!active || connection.value !== conn) return
+    const receipt = await sendUpload(chosen, hash)
     if (connection.value !== conn) return
     uploadInfo.value = { ...receipt, name: chosen.name }
     acceptedUpload.value = receipt.upload_id
@@ -223,7 +256,15 @@ async function deleteFile() {
   }
 }
 async function submit() {
-  if (!canSubmit.value || invalid.value || locked.value || !consent.value || pending.value.length) return
+  if (
+    !canSubmit.value ||
+    pageError.value ||
+    needsOutput.value ||
+    locked.value ||
+    !consent.value ||
+    pending.value.length
+  )
+    return
   const limits: ModelLimits = { ...budget.value }
   if (
     fields.value.some(
@@ -337,9 +378,12 @@ async function submit() {
       <template v-else-if="uploadInfo">
         <div class="row">
           <FileText />
-          <span>
-            {{ uploadInfo.name || t('已找回的上传文件', 'Recovered upload') }} · {{ uploadInfo.pages }}
-            {{ t('页', 'pages') }} · {{ count(uploadInfo.bytes) }} B
+          <span class="flex" role="status">
+            <bdi>{{ uploadInfo.name || t('已找回的上传文件', 'Recovered upload') }}</bdi>
+            <small>
+              · {{ uploadInfo.pages }} {{ t('页', uploadInfo.pages === 1 ? 'page' : 'pages') }} ·
+              <span class="receipt-value">{{ fileSize(uploadInfo.bytes) }}</span>
+            </small>
           </span>
           <button
             class="icon danger grow"
@@ -351,9 +395,9 @@ async function submit() {
           </button>
         </div>
         <p class="hint">
-          {{ t('已上传至此服务，过期时间', 'Uploaded. Expires') }}
-          {{ new Date(uploadInfo.expires_at).toLocaleString(language) }} · SHA-256
-          {{ uploadInfo.sha256.slice(0, 12) }}…
+          {{ t('原件保留至', 'Upload expires') }}
+          {{ new Date(uploadInfo.expires_at).toLocaleString(language) }} ·
+          <span class="receipt-value">SHA-256 {{ uploadInfo.sha256.slice(0, 12) }}…</span>
         </p>
         <div v-if="!useUpload && !replaceAsk && !removeAsk" class="form-flow">
           <p>
@@ -404,17 +448,16 @@ async function submit() {
         </div>
       </template>
       <template v-else>
-        <input
-          :aria-label="t('选择 PDF', 'Choose PDF')"
-          type="file"
+        <FilePicker
+          :label="t('选择 PDF', 'Choose PDF')"
           accept="application/pdf,.pdf"
           :disabled="locked"
-          @change="selectFile"
+          @pick="selectFile"
         />
         <p class="hint">
-          {{ t('上限', 'Limit') }} {{ Math.floor(caps.max_pdf_bytes / 1048576) }} MB ·
-          {{ caps.max_pdf_pages }} {{ t('页', 'pages') }} · {{ t('服务保留', 'Retained for') }}
-          {{ identity.retention_hours }} {{ t('小时', 'hours') }}
+          {{ t('上限', 'Limit') }} {{ fileSize(caps.max_pdf_bytes) }} · {{ caps.max_pdf_pages }}
+          {{ t('页', 'pages') }} · {{ t('服务保留', 'Retained for') }} {{ identity.retention_hours }}
+          {{ t('小时', 'hours') }}
         </p>
         <label class="choice">
           <input type="checkbox" v-model="enabled" :disabled="!file || locked" />
@@ -427,6 +470,7 @@ async function submit() {
         </label>
         <button
           class="button align-left"
+          :class="{ primary: enabled && file && !pending.length }"
           :disabled="!enabled || !file || locked || !!pending.length"
           @click="uploadFile"
         >
@@ -439,12 +483,17 @@ async function submit() {
       <fieldset :disabled="locked" class="form-flow">
         <section class="setting-group" v-if="kind === 'pdf'">
           <h3>{{ t('送译范围', 'Translation scope') }}</h3>
-          <label class="choice">
-            <input v-model="preview" name="scope" type="radio" :value="true" />
-            {{ t('指定页码', 'Page range') }} ·
-            {{ t('最多 ', 'Up to ') + caps.preview_pages + t(' 页', ' pages') }}
-          </label>
-          <div v-if="preview" class="input-pair">
+          <div class="row output-options">
+            <label class="choice">
+              <input v-model="preview" name="scope" type="radio" :value="true" />
+              {{ t('指定页码', 'Page range') }}
+            </label>
+            <label class="choice">
+              <input v-model="preview" name="scope" type="radio" :value="false" />
+              {{ t('全部页面', 'All pages') }}
+            </label>
+          </div>
+          <div v-if="preview" class="input-pair page-range">
             <label class="stack">
               {{ t('起始页', 'First page') }}
               <input required type="number" min="1" :max="maxPages" v-model.number="first" />
@@ -454,14 +503,13 @@ async function submit() {
               <input required type="number" :min="first" :max="maxPages" v-model.number="last" />
             </label>
           </div>
-          <small v-if="preview">
+          <p v-if="pageError" class="error" role="alert">{{ pageError }}</p>
+          <small v-else-if="preview">
+            {{ t('最多预览 ', 'Preview up to ') + caps.preview_pages + t(' 页。', ' pages. ') }}
             {{ t('仅保留所选页之间的文内跳转。', 'Internal links only work between selected pages.') }}
           </small>
-          <label class="choice">
-            <input v-model="preview" name="scope" type="radio" :value="false" />
-            {{ t('全部页面', 'All pages') }}
-          </label>
-          <div class="row">
+          <h3>{{ t('输出文件', 'Output files') }}</h3>
+          <div class="row output-options">
             <label class="choice">
               <input type="checkbox" v-model="bilingual" />
               {{ t('双语 PDF', 'Bilingual PDF') }}
@@ -471,13 +519,8 @@ async function submit() {
               {{ t('译文 PDF', 'Translated PDF') }}
             </label>
           </div>
-          <p v-if="invalid" class="error">
-            {{
-              t(
-                '检查页码范围，并至少选择一种文件。',
-                'Check the page range and choose at least one output.',
-              )
-            }}
+          <p v-if="needsOutput" class="error" role="alert">
+            {{ t('至少选择一种输出文件。', 'Choose at least one output file.') }}
           </p>
         </section>
         <section class="setting-group">
@@ -520,11 +563,13 @@ async function submit() {
           </label>
           <details class="budget" :open="previousLimit">
             <summary>
-              {{ t('调用上限', 'Limits') }} · {{ budget.requests }} {{ t('次', 'requests') }} ·
-              {{ budget.seconds }} s
-              <br />
-              {{ t('输入', 'Input') }} {{ count(budget.input_tokens || 0) }} · {{ t('输出', 'Output') }}
-              {{ count(budget.output_tokens || 0) }} Token
+              {{ t('调用上限', 'Limits') }} · {{ count(budget.requests || 0) }}
+              {{ t('次', 'requests') }} · {{ count(budget.seconds || 0) }}&nbsp;s
+              <small>
+                {{ t('输入', 'Input') }} {{ count(budget.input_tokens || 0) }} ·
+                {{ t('输出', 'Output') }} {{ count(budget.output_tokens || 0) }}
+                {{ t('Token', 'tokens') }}
+              </small>
             </summary>
             <p class="hint" v-if="previousLimit">
               {{
@@ -576,24 +621,29 @@ async function submit() {
           </label>
         </section>
         <section class="setting-group">
+          <strong v-if="!pageError">
+            {{
+              kind === 'summary'
+                ? summaryText
+                : preview
+                  ? pageLabel(first, last)
+                  : t('全部页面', 'All pages')
+            }}
+            → {{ t('简体中文', 'Simplified Chinese') }} · {{ model }}
+          </strong>
           <p class="hint">
             {{
               kind === 'pdf'
                 ? t(
-                    '服务处理完整 PDF，模型按所选范围处理内容。',
-                    'The service processes the complete PDF. The model processes the selected range.',
+                    '服务会处理完整 PDF。模型仅接收所选范围的内容。',
+                    'The service processes the complete PDF. Only the selected content goes to the model.',
                   )
                 : t(
                     '将发送' + summaryText + '及论文 ID。',
                     'Sends ' + summaryText.toLowerCase() + ' and paper ID.',
                   )
             }}
-            {{
-              t(
-                '目标语言为简体中文。不发送笔记、检索历史。',
-                'Target is Simplified Chinese. No notes or history are shared.',
-              )
-            }}
+            {{ t('不发送笔记或检索历史。', 'Notes and history stay on this device.') }}
           </p>
           <label class="choice">
             <input type="checkbox" v-model="consent" />
@@ -610,7 +660,8 @@ async function submit() {
             :disabled="
               locked ||
               !consent ||
-              invalid ||
+              !!pageError ||
+              needsOutput ||
               !!pending.length ||
               (provider.requires_key && !password.trim())
             "

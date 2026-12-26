@@ -374,7 +374,7 @@
     font-size: var(--small);
     min-height: 42px;
   }
-  .tabs button svg {
+  .library-content .tabs button svg {
     display: none;
   }
   .comparison-mobile article {
@@ -491,8 +491,8 @@
   }
 }
 @media (max-width: 24rem) {
-  :root[lang='en']:not([data-scale='normal']) .tabs,
-  :root[data-scale='larger'] .tabs {
+  :root[lang='en']:not([data-scale='normal']) .library-content .tabs,
+  :root[data-scale='larger'] .library-content .tabs {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     column-gap: 10px;

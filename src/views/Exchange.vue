@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import FilePicker from '../ui/FilePicker.vue'
 import PaperText from '../ui/PaperText.vue'
 import { computed, onBeforeUnmount, ref, shallowRef } from 'vue'
 import { ClipboardCheck, Copy, Download, FileCheck2, ArrowUpRight } from '@lucide/vue'
@@ -160,11 +161,7 @@ const doc = shallowRef<Review>(),
   report = shallowRef<Report>()
 const different = computed(() => doc.value && doc.value.snapshot !== pin)
 const requestText = computed(() => (doc.value ? JSON.stringify(doc.value.query, null, 2) : ''))
-async function check(event: Event) {
-  const input = event.target as HTMLInputElement
-  const file = input.files?.[0]
-  input.value = ''
-  if (!file) return
+async function check(file: File) {
   working.value = true
   error.value = ''
   doc.value = undefined
@@ -386,12 +383,11 @@ function resetFeedback() {
             )
           }}
         </p>
-        <input
-          type="file"
-          :aria-label="t('选择复核文件', 'Choose review file')"
+        <FilePicker
+          :label="t('选择复核文件', 'Choose review file')"
           accept=".json,application/json"
           :disabled="working"
-          @change="check"
+          @pick="check"
         />
         <p v-if="working" role="status">
           {{ t('正在核对目录和论文…', 'Checking the snapshot and papers…') }}

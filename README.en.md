@@ -37,7 +37,7 @@ Notes, reading positions, saved papers, searches and cached translations belong 
 
 The complete site can be served from a local machine without internet access. In a production build, Settings also offers a verified offline installation for use when the server is unavailable. Keep the tab open during installation. Use Check site version to compare the installed app and catalog with the serving site without replacing them. To switch versions, keep the server available, remove the pinned installation and reload. Removing the offline copy preserves personal data. Browsers may reclaim storage.
 
-Translation is optional. Check the service, operator, provider, model, price, retention and content before submitting. The browser keeps the service token in tab memory. Inspecting an uploaded PDF and starting a model job require separate confirmation. Reconcile missing replies by checking the receipt before submitting again. Providers may charge fees. Always verify claims and figures against the original.
+Translation is optional. Check the service, operator, provider, model, price, retention and content before submitting. The browser keeps the service token in tab memory. PDF upload and model submission require separate confirmation. The browser keeps the local filename out of requests. It identifies the most recent upload in this tab by its receipt. After reconnecting, check the page count and fingerprint. Reconcile missing replies by checking the receipt before submitting again. Providers may charge fees. Always verify claims and figures against the original.
 
 ## Connect a translation service
 

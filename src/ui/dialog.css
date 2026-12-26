@@ -38,21 +38,43 @@
   min-height: 32px;
   padding-block: 6px;
 }
-.form-flow input[type='file'] {
-  width: 100%;
-  font-size: var(--small);
+.file-picker {
+  position: relative;
+  overflow: hidden;
 }
-.form-flow input[type='file']::file-selector-button {
-  padding: 7px 10px;
-  border-radius: 6px;
-  background: var(--wash);
-  color: var(--body);
-  margin-right: 8px;
-  border: 1px solid var(--line);
+.file-picker input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
   cursor: pointer;
+}
+.file-picker:has(:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: 3px;
+}
+.file-picker:has(:disabled) {
+  opacity: 0.5;
+  pointer-events: none;
+}
+.file-picked {
+  flex: 1 1 max-content;
+  min-width: 0;
+  font-size: var(--label);
+  overflow-wrap: anywhere;
+}
+.file-picked:empty {
+  display: none;
+}
+.file-picked small {
+  margin-inline-start: 0.25em;
+  white-space: nowrap;
 }
 .form-flow .align-left {
   align-self: flex-start;
+}
+.form-flow .link.align-left {
   padding-left: 0;
 }
 .setting-group {
@@ -268,8 +290,5 @@ progress {
   }
   .form-flow .facts dd {
     margin-bottom: 8px;
-  }
-  .form-flow input[type='file'] {
-    font-size: 0.78rem;
   }
 }

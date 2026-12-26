@@ -243,10 +243,12 @@ export function task(x: unknown) {
       (x.kind === 'summary' || x.kind === 'pdf') &&
       isObject(x.source) &&
       isPin(x.source_sha256) &&
+      (x.source_pages == null || page(x.source_pages)) &&
       limits(x.limits) &&
       outputs(x.outputs) &&
       outputs(x.available_outputs) &&
       isObject(x.progress) &&
+      (x.progress.stage == null || string(x.progress.stage)) &&
       number(x.progress.percent) &&
       x.progress.percent <= 100 &&
       isObject(x.usage) &&

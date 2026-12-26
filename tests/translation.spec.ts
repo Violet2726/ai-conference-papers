@@ -136,7 +136,8 @@ test('real local session, explicit consent, disconnected acknowledgement and pri
       return route.continue()
     })
     await send.click()
-    await expect(button(page, '核对回执')).toBeVisible({ timeout: 30000 })
+    await expect(button(page, '核对回执')).toBeInViewport({ timeout: 30000 })
+    await expect(d(page).locator('.recovery')).toBeFocused()
     await button(page, '核对回执').click()
     await expect(d(page).getByRole('alert')).toHaveCount(1)
     await expect(d(page).getByRole('alert')).toContainText('连接中断')
@@ -167,6 +168,56 @@ test('real local session, explicit consent, disconnected acknowledgement and pri
     expect(external).toEqual([])
   })
 })
+test('closing during local PDF validation stops the pending upload', async ({ page, baseURL }) => {
+  test.skip(!assets || !bwrap, 'Local PDF engine required')
+  await integration(
+    page,
+    baseURL!,
+    async (origin, login) => {
+      await page.goto('/')
+      await tools(page)
+      await login()
+      const sent: string[] = []
+      page.on('request', (r) => {
+        if (r.method() === 'POST' && r.url().startsWith(origin + '/v1/'))
+          sent.push(new URL(r.url()).pathname)
+      })
+      await page.evaluate(() => {
+        const read = File.prototype.arrayBuffer
+        File.prototype.arrayBuffer = async function () {
+          document.body.dataset.checking = 'true'
+          await new Promise<void>((done) =>
+            window.addEventListener('continue-file-check', () => done(), { once: true }),
+          )
+          const buffer = await read.call(this)
+          document.body.dataset.checked = 'true'
+          return buffer
+        }
+      })
+      await d(page)
+        .getByLabel('选择 PDF')
+        .setInputFiles({
+          name: 'file.pdf',
+          mimeType: 'application/pdf',
+          buffer: Buffer.from('%PDF-1.7\n'),
+        })
+      await d(page)
+        .getByLabel(/我有权将整个文件/)
+        .check()
+      await button(page, '确认上传').click()
+      await expect(page.locator('body')).toHaveAttribute('data-checking', 'true')
+      await page.keyboard.press('Escape')
+      await expect(d(page)).toHaveCount(0)
+      await page.evaluate(() => window.dispatchEvent(new Event('continue-file-check')))
+      await expect(page.locator('body')).toHaveAttribute('data-checked', 'true')
+      await tools(page)
+      await button(page, '任务记录').click()
+      await expect(d(page).getByText('暂无翻译任务')).toBeVisible()
+      expect(sent).toEqual([])
+    },
+    true,
+  )
+})
 test('real local PDF preview, separate upload, two output types and deletion', async ({
   page,
   baseURL,
@@ -185,7 +236,11 @@ test('real local PDF preview, separate upload, two output types and deletion', a
       await page.goto('/')
       await tools(page)
       await login()
-      await d(page).getByLabel('选择 PDF').setInputFiles(pdf!)
+      const filename = 'Conférence 研究-案例.pdf'
+      await d(page)
+        .getByLabel('选择 PDF')
+        .setInputFiles({ name: filename, mimeType: 'application/pdf', buffer: readFileSync(pdf!) })
+      await expect(d(page).locator('.file-picked')).toContainText(filename)
       await expect(button(page, '确认上传')).toBeDisabled()
       await d(page)
         .getByLabel(/我有权将整个文件/)
@@ -201,6 +256,10 @@ test('real local PDF preview, separate upload, two output types and deletion', a
       await expect(requests).toHaveValue(serviceMax!)
       await requests.fill('12')
       await d(page).getByLabel('全部页面', { exact: true }).check()
+      await d(page).getByLabel('双语 PDF', { exact: true }).uncheck()
+      await expect(d(page).getByRole('alert')).toHaveText('至少选择一种输出文件。')
+      await d(page).getByLabel('双语 PDF', { exact: true }).check()
+      await expect(d(page).getByRole('alert')).toHaveCount(0)
       await expect(requests).toHaveValue('12')
       await button(page, '恢复服务的请求、Token 和时间上限').click()
       await expect(requests).toHaveValue(serviceMax!)
@@ -211,17 +270,29 @@ test('real local PDF preview, separate upload, two output types and deletion', a
         .check()
       await button(page, '确认并开始翻译').click()
       await expect(button(page, '双语 PDF')).toBeVisible({ timeout: 180000 })
+      await expect(d(page).locator('.job-heading')).toHaveText(filename)
+      await button(page, '任务记录').click()
+      await expect(d(page).locator('.job')).toContainText(filename)
+      await page.setViewportSize({ width: 350, height: 740 })
+      await expect(button(page, '刷新记录').locator('svg')).toBeVisible()
+      await d(page).locator('.job').click()
+      await expect(d(page).locator('.job-heading')).toBeFocused()
       await d(page).locator('.page-map summary').click()
       await expect(d(page).locator('.page-map tbody td')).toHaveText(['1', '1'])
       expect(got).toEqual(['/v1/uploads', '/v1/translations'])
       for (const title of ['双语 PDF', '译文 PDF']) {
         const [file] = await Promise.all([page.waitForEvent('download'), button(page, title).click()])
+        expect(file.suggestedFilename()).toBe(
+          'Conférence_研究-案例-1-1-' + (title === '双语 PDF' ? 'bilingual' : 'monolingual') + '.pdf',
+        )
         expect(
           readFileSync(await file.path())
             .subarray(0, 5)
             .toString(),
         ).toBe('%PDF-')
       }
+      const storage = await page.context().storageState({ indexedDB: true })
+      expect(JSON.stringify(storage)).not.toContain(filename)
       await button(page, '删除服务任务').click()
       await button(page, '确认删除').click()
       await button(page, '新建翻译').click()

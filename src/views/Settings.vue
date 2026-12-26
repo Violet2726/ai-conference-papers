@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import FilePicker from '../ui/FilePicker.vue'
 import { ref, shallowRef } from 'vue'
 import { Download, Languages, ArrowRight } from '@lucide/vue'
 import Modal from '../ui/Modal.vue'
@@ -11,6 +12,7 @@ import {
   readingType,
   recordVisits,
   download,
+  fileSize,
   jsonFile,
   issue,
 } from '../ui/preferences.ts'
@@ -69,15 +71,11 @@ function backup() {
     )
   })
 }
-function prepare(event: Event) {
-  const el = event.target as HTMLInputElement
-  const file = el.files?.[0]
-  el.value = ''
+function prepare(file: File) {
   rows.value = undefined
-  if (!file) return
   void execute(async () => {
     if (file.size > byteLimit) {
-      error.value = t('备份超过 48 MB。', 'File exceeds 48 MB.')
+      error.value = t('备份不能超过 ', 'Maximum backup size is ') + fileSize(byteLimit)
       return
     }
     try {
@@ -240,13 +238,16 @@ function manageTranslations() {
           >
             <Download />
             {{ t('下载', 'Download') }} {{ i + 1 }} / {{ parts.length }} ·
-            {{ (part.size / 1048576).toFixed(2) }} MB
+            {{ fileSize(part.size) }}
           </button>
         </div>
-        <label class="stack" v-if="durable">
-          {{ t('从备份恢复', 'Restore backup') }}
-          <input type="file" accept="application/json,.json" :disabled="working" @change="prepare" />
-        </label>
+        <FilePicker
+          v-if="durable"
+          :label="t('从备份恢复', 'Restore backup')"
+          accept="application/json,.json"
+          :disabled="working"
+          @pick="prepare"
+        />
         <div v-if="rows" class="form-flow">
           <p>
             {{
