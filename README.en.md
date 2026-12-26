@@ -22,7 +22,7 @@ Run `git pull --ff-only` in this checkout to update the code and data together. 
 
 The example restricts the search to 1,075 ACL 2023 long and short papers. The phrase matches 2 papers. Without quotes, the three terms can be in different fields and there are 5 hits. Omit `--edition` to search every conference.
 
-For a research question, use `--explore` to rank partial matches in titles, abstracts and topics. Structured filters still apply. Leave the flag off for a strict search with phrases, exclusions or Boolean operators.
+For a research question, use `--explore` to rank partial matches in titles, abstracts and topics. For multiword questions, related forms that often occur together in papers can improve a match’s rank. Structured filters still apply. Leave the flag off for a strict search with phrases, exclusions or Boolean operators.
 
 ~~~sh
 confpapers search --explore "How can retrieval help question answering?" --venue ACL --fields title,match

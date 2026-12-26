@@ -201,6 +201,16 @@ def observations(paper: list, atom: tuple, vocab: set[str], lexicon: dict):
             )
 
 
+def alternatives(group: list, lexicon: dict) -> dict[tuple, list[tuple]]:
+    if len(group) < 2:
+        return {}
+    return {
+        atom: [("content", (w,), False, False) for w in related]
+        for atom in group
+        if atom[0] == "content" and (related := lexicon["related"].get(atom[1][0]))
+    }
+
+
 def scan_many(rows: Iterable[dict], queries: list[dict], lexicon: dict) -> list[list[str]]:
     """Compute corpus statistics from strings. Never read a production index or score."""
     plans = [expression(q, lexicon) for q in queries]
@@ -209,6 +219,8 @@ def scan_many(rows: Iterable[dict], queries: list[dict], lexicon: dict) -> list[
         atoms.update(exclude)
         for group in groups:
             atoms.update(group)
+            for variants in alternatives(group, lexicon).values():
+                atoms.update(variants)
             for atom in group:
                 if atom[3]:
                     atoms.update(readings(atom))
@@ -287,6 +299,7 @@ def scan_many(rows: Iterable[dict], queries: list[dict], lexicon: dict) -> list[
         for group in groups:
             extras = list(adjacent(group, pairs, explore))
             whole = complete(group, spec)
+            related = alternatives(group, lexicon)
             required = set(group)
             total = sum(idf[a] for a in required)
             candidates = allowed.copy()
@@ -298,7 +311,14 @@ def scan_many(rows: Iterable[dict], queries: list[dict], lexicon: dict) -> list[
                 covered = sum(idf[a] for a in matches)
                 if explore and (not total or 5 * covered < total):
                     continue
-                strength = sum(score(a, n) for a in matches)
+                contributions = {a: score(a, n) for a in matches}
+                for a, variants in related.items():
+                    for form in variants:
+                        if n in stats[form]:
+                            weighted = score(form, n) * idf[a] * 13
+                            extra = (weighted + 10 * idf[form]) // (20 * idf[form])
+                            contributions[a] = max(extra, contributions.get(a, 0))
+                strength = sum(contributions.values())
                 if explore and covered == total:
                     strength += total
                 if whole and n in stats[whole]:

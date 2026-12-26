@@ -245,7 +245,8 @@ class Engine:
             current = []
             for atom in dict.fromkeys(group):
                 matches = []
-                for terms, original in self.index.variants(atom):
+                support = result.expression.support.get(atom, ())
+                for terms, original in self.index.variants(atom, support):
                     for i, sources in enumerate(fields):
                         if not atom.fields & (1 << i):
                             continue

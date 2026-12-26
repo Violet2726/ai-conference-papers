@@ -51,6 +51,9 @@ def independent(db: Catalog) -> dict:
         dict(q="RLHF", expand=True),
         dict(q="LLMs for code generation", explore=True, expand=True),
         dict(q="neural machine translation", explore=True),
+        dict(q="How do retrievers select evidence for factual claims?", explore=True),
+        dict(q="calibrating confidence under distribution shift", explore=True),
+        dict(q="retrieval retrieve", explore=True),
     ]
     outputs = scan_many(db._store.records(), tests, db._store.read(db._store.files["lexicon"]))
     report = []

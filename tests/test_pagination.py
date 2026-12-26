@@ -5,7 +5,7 @@ from collections.abc import Iterator
 import pytest
 
 from confpapers import Catalog, CatalogError, Query
-from confpapers.codec import encode
+from confpapers.codec import CONTRACT, encode
 from confpapers.pagination import Record, _cursor, fit_page
 
 
@@ -38,7 +38,7 @@ def test_all_utf8_boundaries_match_the_actual_longest_response(partial_at, limit
         for i in range(1, 13)
     ]
     total = len(records) + 7
-    meta = dict(ok=True, total=total, snapshot="a" * 64, contract=4, warnings=["β"])
+    meta = dict(ok=True, total=total, snapshot="a" * 64, contract=CONTRACT, warnings=["β"])
     binding = "z" * 64
 
     def key(i: int):

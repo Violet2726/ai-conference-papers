@@ -14,6 +14,8 @@ from collections import Counter, defaultdict
 from collections.abc import Iterator, Sequence
 from pathlib import Path
 
+import snowballstemmer
+
 from confpapers.codec import (
     AUTHOR_STRIDE,
     CARD_FIELDS,
@@ -88,13 +90,19 @@ def definitions(value: str) -> Iterator[tuple[str, tuple[str, ...], tuple[str, .
                 break
 
 
+PROSE_WORD = re.compile(r"\b[a-zA-Z]{2,}\b(?!://)")
+
+
+def prose(row: dict) -> str:
+    return unicodedata.normalize("NFKC", row["title"] + "\n" + (row["abstract"] or ""))
+
+
 def vocabulary(rows: list[dict]) -> tuple[Counter[str], dict[str, list[str]]]:
-    tokens = re.compile(r"\b[a-zA-Z]{2,}\b(?!://)")
     counts: Counter[str] = Counter()
     evidence: dict[str, Counter] = defaultdict(Counter)
     for row in rows:
-        text = unicodedata.normalize("NFKC", row["title"] + "\n" + (row["abstract"] or ""))
-        counts.update({t.lower() if t.istitle() else t for t in tokens.findall(text)})
+        text = prose(row)
+        counts.update({t.lower() if t.istitle() else t for t in PROSE_WORD.findall(text)})
         for label, meaning, phrase in set(definitions(text)):
             evidence[label][(meaning, phrase)] += 1
     # Avoid treating ordinary lowercase words as method names.
@@ -118,13 +126,10 @@ def vocabulary(rows: list[dict]) -> tuple[Counter[str], dict[str, list[str]]]:
     return counts, aliases
 
 
-def inflections(counts: Counter[str]) -> dict[str, str]:
+def inflections(counts: Counter[str], total: Counter[str]) -> dict[str, str]:
     """Pair only attested forms, without folding names or altering exact postings."""
     # Short lower-case words are ambiguous. For initials, require the
     # capitalized base and a literal lower-case plural s in the source.
-    total: Counter[str] = Counter()
-    for term, frequency in counts.items():
-        total[term.lower()] += frequency
     pairs: dict[str, set[str]] = defaultdict(set)
     for word, frequency in counts.items():
         if (
@@ -157,6 +162,69 @@ def inflections(counts: Counter[str]) -> dict[str, str]:
     return {w: v for w in sorted(pairs) if len(pairs[w]) == 1 for v in pairs[w] if len(pairs[v]) == 1}
 
 
+def related_forms(
+    rows: list[dict], counts: Counter[str], total: Counter[str], pairs: dict[str, str]
+) -> dict[str, list[str]]:
+    """Propose English relatives at build time, then require corpus evidence.
+
+    A shared stem alone says little about meaning. Keep only pairs that
+    occur together in eight papers and at twice the independent rate.
+    """
+    stemmer = snowballstemmer.stemmer("english")
+    families: dict[str, list[str]] = defaultdict(list)
+    for word, count in counts.items():
+        if (
+            4 <= len(word) <= 40
+            and word.islower()
+            and count >= 3
+            and 2 * count > total[word]
+            and word not in STOP
+            and words(word) == (word,)
+        ):
+            stem = stemmer.stemWord(word)
+            if len(stem) >= 3:
+                families[stem].append(word)
+
+    candidates = {}
+    for family in families.values():
+        if len(family) < 2:
+            continue
+        # A reversible plural pair is already scored as one unit. Prefer
+        # the more frequent spelling as its representative.
+        family.sort(key=lambda w: (-counts[w] - counts[pairs.get(w, "")], -counts[w], w))
+        for word in family:
+            seen = {word, pairs.get(word)}
+            choices = []
+            for other in family:
+                if other not in seen:
+                    choices.append(other)
+                    seen.update((other, pairs.get(other)))
+            if choices:
+                candidates[word] = choices
+
+    docs: Counter[str] = Counter()
+    together: Counter[tuple[str, str]] = Counter()
+    for row in rows:
+        terms = {FORMS.get(t, t) for t in PROSE_WORD.findall(prose(row).lower())}
+        terms.update({pairs[t] for t in terms if t in pairs})
+        for word in terms:
+            if word in candidates:
+                docs[word] += 1
+                for other in candidates[word]:
+                    if other in terms:
+                        together[word, other] += 1
+    related = {}
+    for word, choices in sorted(candidates.items()):
+        strong = [
+            other
+            for other in choices
+            if (n := together[word, other]) >= 8 and n * len(rows) >= 2 * docs[word] * docs[other]
+        ]
+        if strong:
+            related[word] = strong
+    return related
+
+
 def author_spellings(rows: list[dict]) -> dict[str, list[str]]:
     """Index only variants actually used in bylines. Preserve the printed names."""
     variants: dict[str, set[str]] = defaultdict(set)
@@ -177,6 +245,10 @@ def author_spellings(rows: list[dict]) -> dict[str, list[str]]:
 
 def forms(rows: list[dict]) -> dict:
     counts, aliases = vocabulary(rows)
+    total: Counter[str] = Counter()
+    for term, frequency in counts.items():
+        total[term.lower()] += frequency
+    pairs = inflections(counts, total)
     # The same lexical exceptions ship to the browser. Lowercase and casefold differ.
     exceptions = {
         c: c.casefold() for c in map(chr, range(sys.maxunicode + 1)) if c.lower() != c.casefold()
@@ -188,7 +260,8 @@ def forms(rows: list[dict]) -> dict:
         "forms": FORMS,
         "aliases": aliases,
         "stop": sorted(STOP),
-        "inflections": inflections(counts),
+        "inflections": pairs,
+        "related": related_forms(rows, counts, total, pairs),
         "author_spellings": author_spellings(rows),
     }
 

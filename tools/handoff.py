@@ -152,6 +152,12 @@ def cases(name: str):
                 dict(q="DPO OR ICL", expand=True),
                 dict(q="LLMs for code generation", explore=True, expand=True),
                 dict(q="NLP for scientific documents", expand=True, explore=True),
+                dict(q="How do retrievers select evidence for factual claims?", explore=True),
+                dict(
+                    q="calibrating confidence under distribution shift", explore=True, venues=["iclr"]
+                ),
+                dict(q="acceleration of inference", explore=True, sort="year"),
+                dict(q="retrieval retrieve", explore=True),
                 dict(q="ASR", expand=True),
                 dict(q="topic:RL", expand=True),
                 dict(q='"DPO"', expand=True),

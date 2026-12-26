@@ -6,6 +6,7 @@ import re
 import unicodedata
 from collections.abc import Iterable, Iterator
 from dataclasses import asdict, dataclass, fields
+from dataclasses import field as data_field
 from itertools import pairwise
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlsplit
@@ -259,6 +260,7 @@ class Expression:
     excluded: list[Atom]
     author: tuple[str, ...]
     exploration: tuple[str, ...] = ()
+    support: dict[Atom, tuple[Atom, ...]] = data_field(default_factory=dict)
 
     def phrases(self, group: list[Atom]) -> Iterator[tuple[Atom, int]]:
         """Ordered evidence within one field, in quarters of a phrase score."""
@@ -314,7 +316,16 @@ def parse_expression(
             other = inflections.get(w, "")
             expansion = aliases.get(w) or aliases.get(other)
             atoms.append(Atom((w,), CONTENT_FIELDS, alias=tuple(expansion or ()), inflection=other))
-        return Expression([atoms], [], author, sequence)
+        # Related forms support ranking only. Keep them out of the
+        # original clauses, their document frequencies and phrase positions.
+        support = {}
+        if lexicon and len(atoms) > 1:
+            for atom in atoms:
+                if related := lexicon["related"].get(atom.terms[0]):
+                    support[atom] = tuple(
+                        Atom((w,), CONTENT_FIELDS, inflection=inflections.get(w, "")) for w in related
+                    )
+        return Expression([atoms], [], author, sequence, support)
     groups: list[list[Atom]] = [[]]
     excluded: list[Atom] = []
     i = count = 0

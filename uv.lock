@@ -124,6 +124,7 @@ test = [
     { name = "bibtexparser" },
     { name = "jsonschema" },
     { name = "pytest" },
+    { name = "snowballstemmer" },
 ]
 
 [package.dev-dependencies]
@@ -136,6 +137,7 @@ dev = [
     { name = "pytest" },
     { name = "ruff" },
     { name = "setuptools" },
+    { name = "snowballstemmer" },
     { name = "wheel" },
 ]
 
@@ -144,6 +146,7 @@ requires-dist = [
     { name = "bibtexparser", marker = "extra == 'test'", specifier = "==2.1.0" },
     { name = "jsonschema", marker = "extra == 'test'", specifier = "==4.26.0" },
     { name = "pytest", marker = "extra == 'test'", specifier = "==9.2.0" },
+    { name = "snowballstemmer", marker = "extra == 'test'", specifier = "==3.2.1" },
 ]
 provides-extras = ["test"]
 
@@ -157,6 +160,7 @@ dev = [
     { name = "pytest", specifier = "==9.2.0" },
     { name = "ruff", specifier = "==0.17.8" },
     { name = "setuptools", specifier = "==84.2.1" },
+    { name = "snowballstemmer", specifier = "==3.2.1" },
     { name = "wheel", specifier = "==0.48.0" },
 ]
 
@@ -596,6 +600,15 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/70/b3/c19426f783614d625699a4b247faf628ea9ab1db228674491767b417f9e1/setuptools-84.2.1.tar.gz", hash = "sha256:3ff8b3b5492a0aa66960f4419365a86b84e013070d4313e4d4a6894f5d64d6bc", size = 1230289, upload-time = "2026-10-20T19:01:37.742Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/ef/55/6dc6d6bb953bdfc52519a0059592c52b6e3b8ad51cf8256dffceb55b0610/setuptools-84.2.1-py3-none-any.whl", hash = "sha256:ca140b45d5325a9478f880e351484f62fef15f336462e449ca0c03c873d589c2", size = 876263, upload-time = "2026-10-20T19:01:35.678Z" },
+]
+
+[[package]]
+name = "snowballstemmer"
+version = "3.2.1"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/d3/f5/04e7d0d3e5a8c4cb340e79379b84660ef9e68d080d786e56bbfe8a4a9eac/snowballstemmer-3.2.1.tar.gz", hash = "sha256:9fb598dd17dafe7b3679605b40aa54452dc5fad2fb67c860fffef05f67867fe7", size = 138165, upload-time = "2026-12-02T04:32:16.283Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/c6/1b/9a7e232c5b4b9bfb260c9967c6439417cc7ce34e1b2fd5220ae54d4f63c1/snowballstemmer-3.2.1-py3-none-any.whl", hash = "sha256:694eb9753e14fb8ad77297fe440605711166191bdffe332027a36c58b5085d78", size = 115895, upload-time = "2026-12-02T04:32:14.627Z" },
 ]
 
 [[package]]

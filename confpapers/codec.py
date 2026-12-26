@@ -11,7 +11,7 @@ from typing import Any
 
 from .errors import IntegrityError
 
-CONTRACT = 4
+CONTRACT = 5
 PAGE = 32
 AUTHOR_STRIDE = 32
 SHARDS = ("cards", "details", "identifiers", "postings")

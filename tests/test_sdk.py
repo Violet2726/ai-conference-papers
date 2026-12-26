@@ -16,7 +16,7 @@ from confpapers.export import cite_key
 from confpapers.query import spans, words
 from confpapers.schema import MANIFEST, PAPER, REVIEW, command
 from confpapers.verify import positions, verify
-from tools.compile import build_release, fixture, vocabulary
+from tools.compile import build_release, fixture, forms, vocabulary
 from tools.oracle import generate
 from tools.package import pack
 from tools.records import admit
@@ -165,6 +165,17 @@ def test_definitions_require_document_support_and_an_unambiguous_reading():
     assert vocabulary(docs)[1] == {"gnn": ["graph", "neural", "network"]}
     docs += [dict(title=f"Other {i}", abstract="General Novel Names (GNN).") for i in range(9)]
     assert not vocabulary(docs)[1]
+
+
+def test_ranking_relatives_require_distinct_papers_and_positive_association():
+    def related(together, unrelated):
+        docs = [dict(title="Search", abstract="retrieval retrieve " * 20, authors=[])] * together
+        docs += [dict(title="Vision", abstract=None, authors=[])] * unrelated
+        return forms(docs)["related"]
+
+    assert not related(7, 40)
+    assert not related(8, 7)
+    assert related(8, 8) == {"retrieval": ["retrieve"], "retrieve": ["retrieval"]}
 
 
 def test_expansion_uses_attested_catalog_definitions_and_respects_literals():

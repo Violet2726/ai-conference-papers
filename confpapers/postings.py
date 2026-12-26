@@ -109,7 +109,9 @@ class PositionalIndex:
             self._term_bytes += amount
         return postings
 
-    def variants(self, atom: Atom) -> Iterator[tuple[tuple[str, ...], bool]]:
+    def variants(
+        self, atom: Atom, support: tuple[Atom, ...] = ()
+    ) -> Iterator[tuple[tuple[str, ...], bool]]:
         if atom.prefix:
             prefix = atom.terms[0]
             seen = set()
@@ -126,6 +128,9 @@ class PositionalIndex:
                 yield (atom.inflection,), False
             if atom.alias:
                 yield atom.alias, False
+            for source in support:
+                for terms, _ in self.variants(source):
+                    yield terms, False
 
     def phrase(self, terms: tuple[str, ...], fields: int) -> Iterator[tuple[int, int, int, int]]:
         """Group sorted starts into title TF, abstract TF and metadata flags."""
@@ -332,6 +337,8 @@ class PositionalIndex:
                 self._require_all(branch, parts.values())
             if not branch.ids:
                 continue
+            for atom, relatives in expr.support.items():
+                self._support(branch, parts[atom], relatives)
             for phrase, quarters in expr.phrases(group):
                 evidence = self.atom(phrase)
                 for n in evidence.ids:
@@ -344,6 +351,32 @@ class PositionalIndex:
                     if branch.scores[n] > scores[n]:
                         scores[n] = branch.scores[n]
         return result
+
+    def _support(self, branch: Hits, direct: Hits, relatives: tuple[Atom, ...]) -> None:
+        """Use the best attested form per clause, only for papers already admitted.
+
+        Transfer 65% of its normalized term frequency at the original
+        clause's IDF. Unusual spellings must not earn a rarity bonus.
+        """
+        if not direct.idf:
+            return
+        scores = branch.scores
+        best = direct.scores[:]
+        factor = 13 * direct.idf
+        for relative in relatives:
+            alt = self.atom(relative)
+            if not alt.ids:
+                continue
+            div = 20 * alt.idf
+            half = div // 2
+            raw = alt.scores
+            candidates = alt.ids if len(alt) < len(branch) else branch.ids
+            for n in candidates:
+                if scores[n] and raw[n]:
+                    value = (raw[n] * factor + half) // div
+                    if value > best[n]:
+                        scores[n] += value - best[n]
+                        best[n] = value
 
     @staticmethod
     def _require_all(branch: Hits, parts: Iterable[Hits]) -> None:

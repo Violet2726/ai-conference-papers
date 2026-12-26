@@ -30,6 +30,34 @@ def test_individual_and_combined_scores_do_not_overflow(monkeypatch):
     assert Hits(1).scores.itemsize == 2
 
 
+def test_evidence_support_is_discounted_once_without_adding_any_candidates(monkeypatch):
+    index = PositionalIndex(SimpleNamespace(size=5))
+    lex = {"inflections": {}, "related": {"retrieve": ["retrieval", "retrieving"]}}
+
+    def part(idf, *scores):
+        h = Hits(5)
+        h.idf = idf
+        for i, score in enumerate(scores):
+            if score:
+                h.scores[i] = score
+                h.ids.append(i)
+        return h
+
+    table = {
+        ("retrieve",): part(1000, 0, 0, 720, 0, 1000),
+        ("evidence",): part(1000, 0, 900, 0, 900, 0),
+        ("retrieval",): part(2000, 2500, 2000, 2000, 0, 0),
+        ("retrieving",): part(4000, 0, 5000, 0, 0, 0),
+    }
+    monkeypatch.setattr(index, "atom", lambda a: table.get(a.terms, part(0)))
+    expr = parse_expression(Query("retrieve evidence", explore=True), lexicon=lex)
+    assert list(index.lexical(expr).scores) == [0, 1713, 720, 900, 1000]
+    assert list(index.lexical(expr).scores) == [0, 1713, 720, 900, 1000]
+    assert not parse_expression(Query("retrieve", explore=True), lexicon=lex).support
+    assert not parse_expression(Query('"retrieve evidence"'), lexicon=lex).support
+    assert list(table["retrieve",].scores) == [0, 0, 720, 0, 1000]
+
+
 def test_phrase_counts_match_a_field_and_author_scanner(monkeypatch):
     rng = Random(7919)
     index = PositionalIndex(SimpleNamespace(size=75))
