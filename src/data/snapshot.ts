@@ -27,7 +27,7 @@ export function checkEntry(v: unknown): asserts v is Entry {
 }
 export function checkManifest(x: unknown, pin: Pin): asserts x is Manifest {
   ensure(isObject(x) && x.release === pin.release && isPin(pin.snapshot), 'manifest')
-  if (x.contract !== 3) fail('CONTRACT_UNSUPPORTED')
+  if (x.contract !== 4) fail('CONTRACT_UNSUPPORTED')
   ensure(
     x.page_size === 32 &&
       safeInt(x.records) &&

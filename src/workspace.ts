@@ -1,5 +1,5 @@
 import { computed, nextTick, ref, shallowRef, watch } from 'vue'
-import { listFilter, searchFromBox, searchInput } from './ui/search.ts'
+import { listFilter, searchInput } from './ui/search.ts'
 import { catalog } from './data/client.ts'
 import { parseSearch, searchPath } from './data/exchange.ts'
 import { queryFrom, emptyQuery } from './data/query.ts'
@@ -355,29 +355,22 @@ export async function search(input: Partial<Query>, options: SearchOptions = {})
   try {
     const q = queryFrom(input)
     const target = anchor || restore
-    const lookup = (value: string) => {
-      if (ticket !== version) throw new DOMException('Cancelled', 'AbortError')
-      const query = { ...q, q: value }
-      return catalog.call(
-        'page',
-        {
-          q: query,
-          offset: (pageNo - 1) * limit,
-          limit,
-          firstVisible:
-            target || mode === 'pop'
-              ? 0
-              : Math.min(6, Math.max(1, Math.ceil((window.innerHeight - 160) / 160))),
-          ...(target ? { anchor: target } : {}),
-          ...(unread ? { omit } : {}),
-        },
-        { channel: 'query' },
-      )
-    }
-    const response =
-      options.fromInput && !q.explore
-        ? await searchFromBox(q.q, options.fromInput === 'paste', lookup)
-        : await lookup(q.q)
+    const response = await catalog.call(
+      'page',
+      {
+        q,
+        ...(options.fromInput ? { fromInput: options.fromInput } : {}),
+        offset: (pageNo - 1) * limit,
+        limit,
+        firstVisible:
+          target || mode === 'pop'
+            ? 0
+            : Math.min(6, Math.max(1, Math.ceil((window.innerHeight - 160) / 160))),
+        ...(target ? { anchor: target } : {}),
+        ...(unread ? { omit } : {}),
+      },
+      { channel: 'query' },
+    )
     if (ticket !== version) return
     // A slow lookup may finish after the user has started composing the next one.
     const active = document.activeElement

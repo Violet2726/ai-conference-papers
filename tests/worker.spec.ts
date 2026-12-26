@@ -56,6 +56,7 @@ test('production worker matches SDK in the browser', async ({ page }) => {
     }
     expect(got.ok, tag + ' ' + got.error).toBe(true)
     const data: Page = got.data
+    expect(data.expansions, tag).toEqual(c.expansions)
     expect(data.terms, tag).toEqual(c.terms)
     expect(data.unmatched, tag).toEqual(c.unmatched)
     const ids = data.hits.map((h) => h.card.id)

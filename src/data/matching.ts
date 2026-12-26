@@ -158,25 +158,30 @@ function factors(lengths: number[], weight: number, b: number) {
   return Float64Array.from({ length: max + 1 }, (_, i) => weight / (1 - b + (b * i) / mean))
 }
 
-function adjacent(expr: Expression, group: Atom[]) {
-  const pairs = new Map<string, { words: string[]; fields: number }>()
-  function add(a: Atom, b: Atom) {
+function* phrases(expr: Expression, group: Atom[]) {
+  const byWord = new Map(group.map((atom) => [atom.terms[0]!, atom]))
+  const sequence = expr.exploration.length ? expr.exploration.map((word) => byWord.get(word)) : group
+  const seen = new Set<string>()
+  for (let i = 1; i < sequence.length; i++) {
+    const a = sequence[i - 1],
+      b = sequence[i]
+    if (!a || !b || a.prefix || b.prefix || a.terms.length !== 1 || b.terms.length !== 1) continue
     const fields = a.fields & b.fields & 3
-    if (!fields || a.prefix || b.prefix || a.terms.length !== 1 || b.terms.length !== 1) return
     const key = JSON.stringify([a, b])
-    if (!pairs.has(key)) pairs.set(key, { words: [a.terms[0]!, b.terms[0]!], fields })
-  }
-  if (expr.exploration.length) {
-    const byWord = new Map(group.map((atom) => [atom.terms[0]!, atom]))
-    for (let i = 1; i < expr.exploration.length; i++) {
-      const a = byWord.get(expr.exploration[i - 1]!),
-        b = byWord.get(expr.exploration[i]!)
-      if (a && b) add(a, b)
+    if (fields && !seen.has(key)) {
+      seen.add(key)
+      yield { words: [a.terms[0]!, b.terms[0]!], fields, quarters: 1 }
     }
-  } else {
-    for (let i = 1; i < group.length; i++) add(group[i - 1]!, group[i]!)
   }
-  return pairs.values()
+  if (sequence.length < 2) return
+  const words: string[] = []
+  let fields = 3
+  for (const atom of sequence) {
+    if (!atom || atom.prefix) return
+    words.push(...atom.terms)
+    fields &= atom.fields
+  }
+  if (fields) yield { words, fields, quarters: 2 }
 }
 
 export function promoteTitles(
@@ -231,8 +236,9 @@ export function score(expr: Expression, b: Prepared, lengths: Lengths, groups?: 
   if (text) {
     const titleNorm = factors(lengths.title_words, 4, 0.3),
       abstractNorm = factors(lengths.abstract_words, 1, 0.7)
-    // Reuse the same scratch buffer for every atom and adjacent phrase.
-    const points = new Uint16Array(n)
+    const points = new Uint32Array(n)
+    const information = (count: number) =>
+      count ? Math.max(1, Math.round(1000 * Math.log((n + 1) / (count + 0.5)))) : 0
     function evaluate(variants: Variant[], fields: number) {
       points.fill(0)
       let count = 0
@@ -249,10 +255,28 @@ export function score(expr: Expression, b: Prepared, lengths: Lengths, groups?: 
         })
       }
       if (!count) return 0
-      const idf = Math.max(1, Math.round(1000 * Math.log((n + 1) / (count + 0.5))))
+      const idf = information(count)
       for (let i = 0; i < n; i++)
         if (points[i]) points[i] = Math.max(1, Math.round((points[i]! * idf) / 1000))
       return idf
+    }
+    function clause(atom: Atom) {
+      const variants = b.variants.get(atom)!
+      if (!atom.alias.length) return evaluate(variants, atom.fields)
+      // The acronym and its definition each have their own document
+      // frequency. Their union contributes one unit of query coverage.
+      evaluate(
+        variants.filter((v) => v.words !== atom.alias),
+        atom.fields,
+      )
+      const short = points.slice()
+      evaluate([{ words: atom.alias, expanded: false }], atom.fields)
+      let count = 0
+      for (let i = 0; i < n; i++) {
+        points[i] = points[i]! + short[i]!
+        if (points[i]) count++
+      }
+      return information(count)
     }
     result.fill(-1)
     for (const [index, group] of expr.groups.entries()) {
@@ -260,7 +284,7 @@ export function score(expr: Expression, b: Prepared, lengths: Lengths, groups?: 
         coverage = expr.exploration.length ? new Int32Array(n) : null
       let mass = 0
       for (const atom of new Set(group)) {
-        const idf = evaluate(b.variants.get(atom)!, atom.fields)
+        const idf = clause(atom)
         if (coverage) {
           ;(idf ? terms : unmatched).push(atom.terms[0]!)
           mass += idf
@@ -274,11 +298,16 @@ export function score(expr: Expression, b: Prepared, lengths: Lengths, groups?: 
             partial[i] = points[i] && partial[i]! >= 0 ? partial[i]! + points[i]! : -1
         }
       }
-      if (coverage) for (let i = 0; i < n; i++) if (!mass || 5 * coverage[i]! < mass) partial[i] = -1
-      for (const pair of adjacent(expr, group)) {
+      if (coverage)
+        for (let i = 0; i < n; i++) {
+          if (!mass || 5 * coverage[i]! < mass) partial[i] = -1
+          else if (coverage[i] === mass) partial[i] = partial[i]! + mass
+        }
+      for (const pair of phrases(expr, group)) {
         if (!evaluate([{ words: pair.words, expanded: false }], pair.fields)) continue
         for (let i = 0; i < n; i++)
-          if (partial[i]! >= 0 && points[i]) partial[i] = partial[i]! + Math.round(points[i]! / 4)
+          if (partial[i]! >= 0 && points[i])
+            partial[i] = partial[i]! + Math.round((pair.quarters * points[i]!) / 4)
       }
       for (let i = 0; i < n; i++) {
         result[i] = Math.max(result[i]!, partial[i]!)

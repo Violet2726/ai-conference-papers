@@ -13,7 +13,7 @@ import type {
   Hit,
   Card,
 } from './types.ts'
-import { identifier, parse, queryFrom } from './query.ts'
+import { fieldPhrase, identifier, normalize, parse, queryFrom, titleCandidate } from './query.ts'
 import { cardMarks, explain, prepare, promoteTitles, score } from './matching.ts'
 import type { Pattern } from './matching.ts'
 import { pooled } from './snapshot.ts'
@@ -43,6 +43,7 @@ type Results = {
   warnings: string[]
   terms?: string[]
   unmatched?: string[]
+  expansions?: Record<string, string>
   pattern: Pattern
   groups: Uint8Array | undefined
 }
@@ -115,9 +116,18 @@ export class Engine {
   private async idSet(ids: string[], signal?: AbortSignal) {
     return new Set(await pooled(ids, 8, (id) => this.resolve(id, signal)))
   }
-  private async evaluate(q: Query, signal?: AbortSignal): Promise<Results> {
-    const key = JSON.stringify(q)
-    if (this.last?.key === key) return this.last.result
+  private async titleMatches(value: string, signal?: AbortSignal) {
+    const lexicon = await this.store.root<Lexicon>('lexicon', signal)
+    const key = normalize(value, lexicon).trim().replace(/\s+/gu, ' ')
+    return this.store.find('title:' + key, signal)
+  }
+  private async evaluate(
+    q: Query,
+    signal?: AbortSignal,
+    fromInput?: Poll['fromInput'],
+  ): Promise<Results> {
+    let key = JSON.stringify(q)
+    if (!fromInput && this.last?.key === key) return this.last.result
     const { records, editions } = this.store.manifest
     const locked = new Set(q.editions)
     if (q.editions.some((k) => !editions.some((e) => e.key === k)))
@@ -129,7 +139,15 @@ export class Engine {
         (!q.venues.length || q.venues.includes(e.key.split('/')[0]!)) &&
         (!q.years.length || q.years.includes(e.year)),
     )
-    const route = identifier(q.q)
+    const inBox = fromInput && Array.from(q.q).length <= 504
+    const candidate = titleCandidate(q, inBox && fromInput === 'paste')
+    const phrase = candidate ? await this.titleMatches(candidate, signal) : []
+    if (inBox && phrase.length && candidate === q.q) {
+      q = { ...q, q: fieldPhrase('title', candidate) }
+      key = JSON.stringify(q)
+    }
+    const uniqueTitle = phrase.length === 1 ? phrase[0] : undefined
+    const route = phrase.length ? null : identifier(q.q)
     let exact: number | undefined
     if (route) {
       const ids = await this.store.find(route.key, signal)
@@ -137,13 +155,14 @@ export class Engine {
       if (ids.length > 1) fail('AMBIGUOUS_ID')
       exact = ids[0]
     }
+    const single = exact ?? uniqueTitle
     if (!allowed.length) fail('INVALID_QUERY', 'empty_scope')
     const [lexicon, cols] = await Promise.all([
       this.store.root<Lexicon>('lexicon', signal),
       this.columns(signal),
       // Phrase and author searches need the same small term directory. Fetch
       // it with the lexicon, after identifier and edition checks have passed.
-      (q.q && exact === undefined) || q.author ? this.store.directory('postings', signal) : null,
+      (q.q && single === undefined) || q.author ? this.store.directory('postings', signal) : null,
     ])
     ensure(
       isObject(lexicon?.aliases) &&
@@ -155,7 +174,10 @@ export class Engine {
         Array.isArray(lexicon?.stop),
       'lexicon',
     )
-    const expression = parse(q, lexicon, exact !== undefined)
+    const expression = parse(q, lexicon, exact !== undefined, phrase.length ? candidate : undefined)
+    // A title phrase can occur in longer titles. Only skip the postings
+    // if the complete corpus has one hit. Author and scope still apply.
+    const ranking = uniqueTitle === undefined ? expression : { ...expression, groups: [[]] }
     const selected = new Map<Facet, Set<string | number>>()
     for (const f of facets)
       if (q[f].length) {
@@ -169,7 +191,7 @@ export class Engine {
       abstracts: allowed.reduce((a, e) => a + e.coverage.abstract, 0),
     }
     const [prepared, titles] = await Promise.all([
-      prepare(this.store, expression, signal),
+      prepare(this.store, ranking, signal),
       q.sort === 'title' ? this.store.root<number[]>('titles', signal) : null,
     ])
     if (titles)
@@ -179,7 +201,11 @@ export class Engine {
       )
     signal?.throwIfAborted()
     const groups = expression.groups.length > 1 ? new Uint8Array(records) : undefined
-    const { scores, terms, unmatched } = score(expression, prepared, cols, groups)
+    const { scores, terms, unmatched } = score(ranking, prepared, cols, groups)
+    if (uniqueTitle !== undefined) {
+      const atom = expression.groups[0]![0]!
+      prepared.variants.set(atom, [{ words: atom.terms, expanded: false }])
+    }
     const counts: Filters = {
         years: blank(),
         venues: blank(),
@@ -189,7 +215,7 @@ export class Engine {
       },
       order: number[] = []
     const checks = [...selected.entries()]
-    loop: for (let n = exact ?? 0; n < (exact === undefined ? records : exact + 1); n++) {
+    loop: for (let n = single ?? 0; n < (single === undefined ? records : single + 1); n++) {
       if (
         scores[n]! < 0 ||
         !frozen[cols.edition[n]!] ||
@@ -214,10 +240,16 @@ export class Engine {
     if (exact !== undefined && !order.length) warnings.push('OUTSIDE_SCOPE')
     if (exact !== undefined && inactive.has(cols.status[exact]!)) warnings.push('INACTIVE')
     if (scope.abstracts < scope.records) warnings.push('LIMITED_ABSTRACT_COVERAGE')
-    if (expression.groups.some((g) => g.some((a) => a.alias.length))) warnings.push('EXPANDED')
+    const expansions = Object.fromEntries(
+      expression.groups
+        .flat()
+        .filter((a) => a.alias.length)
+        .map((a) => [a.terms.join(' '), a.alias.join(' ')]),
+    )
+    if (Object.keys(expansions).length) warnings.push('EXPANDED')
     const dir = q.sort === 'oldest' ? 1 : -1,
       rank = q.sort === 'relevance'
-    if (rank) promoteTitles(expression, prepared, order, cols.title_words, scores)
+    if (rank) promoteTitles(ranking, prepared, order, cols.title_words, scores)
     order.sort((a, b) =>
       titles
         ? titles[a]! - titles[b]! || a - b
@@ -231,6 +263,7 @@ export class Engine {
       scope,
       groups,
       ...(expression.exploration.length ? { terms, unmatched } : {}),
+      ...(Object.keys(expansions).length ? { expansions } : {}),
       pattern: { expression, variants: prepared.variants, exact: exact !== undefined, lexicon },
     }
     this.last = { key, result }
@@ -287,7 +320,7 @@ export class Engine {
     const { anchor, omit, only, limit, offset } = input
     if (!Number.isInteger(offset) || offset < 0 || !Number.isInteger(limit) || limit < 1 || limit > 100)
       fail('INVALID_ARGUMENT', 'page')
-    const result = await this.evaluate(queryFrom(input.q), signal)
+    const result = await this.evaluate(queryFrom(input.q), signal, input.fromInput)
     let order = result.order
     if (omit?.length) {
       const ignored = await this.idSet(omit, signal)
@@ -316,6 +349,7 @@ export class Engine {
       scope: result.scope,
       facets: result.counts,
       warnings: result.warnings,
+      ...(result.expansions ? { expansions: result.expansions } : {}),
       ...(result.terms ? { terms: result.terms, unmatched: result.unmatched ?? [] } : {}),
       hits,
       offset: start,

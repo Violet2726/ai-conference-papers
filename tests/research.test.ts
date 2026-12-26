@@ -1,18 +1,10 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { CatalogFailure } from '../src/data/types.ts'
 import { parse, queryFrom } from '../src/data/query.ts'
 import type { Card, Paper, Match } from '../src/data/types.ts'
 import { cardMarks, score, explain } from '../src/data/matching.ts'
 import { fragments, linkedText } from '../src/ui/snippet.ts'
-import {
-  searchFromBox,
-  searchText,
-  searchInput,
-  listFilter,
-  listMarks,
-  inList,
-} from '../src/ui/search.ts'
+import { searchText, searchInput, listFilter, listMarks, inList } from '../src/ui/search.ts'
 import { notebook } from '../src/library/notebook.ts'
 
 test('the field selector is a reversible projection of a single phrase', () => {
@@ -54,59 +46,6 @@ test('the field selector is a reversible projection of a single phrase', () => {
     'author:"Wei Li" abstract:review',
   ]) {
     assert.deepEqual(searchInput(q), { field: '', text: q })
-  }
-})
-
-test('only a confirmed full title supersedes valid pasted operators', async () => {
-  const paper = 'Learning Noisy OR Bayesian Networks with Max-Product Belief Propagation'
-  const title = searchText('title', paper)
-  const lookup = async (q: string) => ({ q, hits: q === title ? [{ card: { title: paper } }] : [] })
-  assert.equal((await searchFromBox(paper, true, lookup)).q, title)
-  assert.equal((await searchFromBox(paper, false, lookup)).q, paper)
-  for (const q of [
-    'RAG OR hallucination',
-    'retrieval -survey',
-    'title:hello OR author:Li',
-    'total -cost',
-  ])
-    assert.equal((await searchFromBox(q, true, lookup)).q, q)
-})
-
-test('unrelated failures and explicitly malformed field searches are not retried as titles', async () => {
-  const title =
-    'RAGTruth: A Hallucination Corpus for Developing Trustworthy Retrieval-Augmented Language Models'
-  const invalid = new CatalogFailure('INVALID_QUERY', 'unsupported_syntax')
-  const lookup = async (q: string) => {
-    if (q === title) throw invalid
-    return { q, hits: [{ card: { title } }] }
-  }
-  assert.equal((await searchFromBox(title, false, lookup)).q, searchText('title', title))
-  for (const query of [
-    'title:bad:value OR token',
-    'https://example.org/a wrong url',
-    'doi: 10.1 check',
-  ]) {
-    let calls = 0
-    await assert.rejects(
-      searchFromBox(query, true, async () => {
-        calls++
-        throw invalid
-      }),
-      invalid,
-    )
-    assert.equal(calls, 1)
-  }
-  for (const code of ['INTEGRITY_FAILED', 'NOT_FOUND', 'DATA_INCOMPLETE', 'WORKER_STOPPED']) {
-    let calls = 0
-    const e = new CatalogFailure(code)
-    await assert.rejects(
-      searchFromBox(title, true, async () => {
-        calls++
-        throw e
-      }),
-      e,
-    )
-    assert.equal(calls, 1)
   }
 })
 
@@ -161,34 +100,6 @@ test('Markdown notes retain attribution even when sources are missing, without a
   assert.ok(text.includes(snapshot) && text.includes('b'.repeat(64)))
   assert.ok(text.includes('acl-2024-y') && text.includes('独立笔记'))
   assert.doesNotMatch(text, /<script>|!\[image]|<tag>/)
-})
-
-test('natural title punctuation does not invoke a lowercase field', async () => {
-  const titles = [
-    'Seeing the Abstract: Translating the Abstract Language for Vision Language Models',
-    'Divide and Abstract: Autoformalization via Decomposition and Abstraction Learning',
-  ]
-  for (const title of titles) {
-    const item = await searchFromBox(title, true, async (q) => {
-      if (q === title) throw new CatalogFailure('INVALID_QUERY', 'unsupported_syntax')
-      return { q, hits: [{ card: { title } }] }
-    })
-    assert.equal(item.q, searchText('title', title))
-  }
-})
-
-test('a pasted full title takes priority over newer papers with similar words, never a mere fragment', async () => {
-  const title = 'Networks With Many Layers'
-  const exact = searchText('title', title)
-  const lookup = async (q: string) => ({
-    q,
-    hits: [
-      { card: { title: q.startsWith('title:') ? title : 'An Analysis of Networks With Many Layers' } },
-    ],
-  })
-  assert.equal((await searchFromBox(title, true, lookup)).q, exact)
-  assert.equal((await searchFromBox(title, false, lookup)).q, title)
-  assert.equal((await searchFromBox('Many Layers', true, lookup)).q, 'Many Layers')
 })
 
 test('title marks cover repeated terms, respect scope and preserve the original Unicode title', () => {

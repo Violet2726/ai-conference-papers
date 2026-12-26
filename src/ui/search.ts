@@ -1,4 +1,4 @@
-import { CatalogFailure } from '../data/types.ts'
+import { fieldPhrase } from '../data/query.ts'
 import type { Card, CardMarks, Match } from '../data/types.ts'
 
 // Local lists use literal substring search. Preserve the original offsets
@@ -48,55 +48,5 @@ export function searchInput(q: string, explore = false): { field: SearchField; t
 export function searchText(field: SearchField, value: string) {
   const raw = value.trim()
   if (!field || !raw || field === 'explore' || field === 'author') return raw
-  // Quotes delimit literal phrases. Preserve scientific suffixes inside the text.
-  const literal = raw.replace(/[\s"]+/gu, ' ').trim()
-  return `${field}:"${literal}"`
-}
-
-const punctuation = new Set([
-  'syntax',
-  'no_tokens',
-  'field',
-  'prefix',
-  'unsupported_syntax',
-  'too_many_atoms',
-  'invalid_identifier',
-])
-
-type Lookup<T> = (value: string) => Promise<T>
-type Matches = { hits: { card: { title: string } }[] }
-const flat = (s: string) => s.normalize('NFKC').toLowerCase().replace(/\s+/gu, ' ').trim()
-
-// Only search-box submissions take this path. URLs, SDK reviews, previous
-// searches and filters always use the submitted grammar.
-export async function searchFromBox<T extends Matches>(
-  value: string,
-  pasted: boolean,
-  lookup: Lookup<T>,
-): Promise<T> {
-  if (!/\s/u.test(value) || Array.from(value).length > 504 || !/[\p{L}\p{N}]/u.test(value))
-    return lookup(value)
-  if (/^(?:doi\s*:|10\.\d{4,}|openreview:|arxiv:)|:\/\//iu.test(value)) return lookup(value)
-  // Field names are case-sensitive. "Seeing the Abstract: ..." is a title.
-  if (/(?:^|\s)-?(?:title|abstract|author|topic):/u.test(value)) return lookup(value)
-
-  const phrase = searchText('title', value)
-  const fullTitle = (page: T) => page.hits.some(({ card }) => flat(card.title) === flat(value))
-  // A full title may contain query operators. Only prefer the title
-  // interpretation after checking it against an actual record.
-  const candidate = pasted ? await lookup(phrase) : undefined
-  if (candidate && fullTitle(candidate)) return candidate
-  try {
-    return await lookup(value)
-  } catch (error) {
-    if (!(
-      error instanceof CatalogFailure &&
-      error.code === 'INVALID_QUERY' &&
-      punctuation.has(error.message)
-    ))
-      throw error
-    const page = candidate ?? (await lookup(phrase))
-    if (fullTitle(page)) return page
-    throw error
-  }
+  return fieldPhrase(field, raw)
 }

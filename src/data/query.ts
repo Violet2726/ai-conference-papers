@@ -215,13 +215,41 @@ export function spans(value: string, lex: Lexicon): Token[] {
     end: end[m.index + m[0].length - 1]!,
   }))
 }
-export function parse(q: Query, lex: Lexicon, exact = false): Expression {
+export function titleCandidate(q: Query, pasted = false): string | undefined {
+  const value = q.q
+  if (!value || q.explore) return
+  const quoted = /^title:"([^"]+)"$/u.exec(value)
+  if (quoted) return quoted[1]
+  if (!/\s/u.test(value) || /(?:^|\s)-?(?:title|abstract|topic|author):/u.test(value)) return
+  // Ordinary keyword queries stay broad. A known literal can disambiguate
+  // punctuation, a query operator or a long title.
+  if (
+    pasted ||
+    value.split(/\s+/u).length > 24 ||
+    /[:()"*]|(?:^|\s)(?:-|(?:OR|[^\p{L}\p{N}_\s]+)(?:\s|$))/u.test(value)
+  )
+    return value
+}
+
+export function fieldPhrase(field: 'title' | 'abstract', value: string) {
+  const literal = value.replace(/[\s"]+/gu, ' ').trim()
+  return `${field}:"${literal}"`
+}
+
+export function parse(q: Query, lex: Lexicon, exact = false, literal?: string): Expression {
   const value = exact ? '' : q.q
   const author = [...new Set(words(q.author, lex))].map((word) => [
     word,
     ...(known(lex.author_spellings, word) ?? []),
   ])
   if (q.author && (author.length < 1 || author.length > 24)) return invalid('invalid_author')
+  if (literal)
+    return {
+      groups: [[{ terms: words(literal, lex), fields: 1, prefix: false, alias: [], inflection: '' }]],
+      negative: [],
+      author,
+      exploration: [],
+    }
   if (q.explore && value) {
     const exploration = words(value, lex)
     const content = [...new Set(exploration)].filter((word) => !lex.stop.includes(word))

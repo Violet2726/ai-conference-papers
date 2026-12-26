@@ -25,6 +25,7 @@ type Sample = {
   warnings: string[]
   terms?: string[]
   unmatched?: string[]
+  expansions?: Record<string, string>
   scope: unknown
 }
 const path = process.env.ACP_CONTRACTS
@@ -76,6 +77,7 @@ for (const key of path ? ['example', 'acl', 'full'] : ['example']) {
       )
       assert.deepEqual(page.scope, c.scope)
       assert.deepEqual(page.warnings, c.warnings)
+      assert.deepEqual(page.expansions, c.expansions)
       assert.deepEqual(page.terms, c.terms)
       assert.deepEqual(page.unmatched, c.unmatched)
       assert.deepEqual(JSON.parse(JSON.stringify(page.facets)), c.facets)
@@ -96,3 +98,48 @@ for (const key of path ? ['example', 'acl', 'full'] : ['example']) {
     })
   })
 }
+
+test('a pasted title uses a verified catalog hit and keeps filters, authors and replay semantics', async () => {
+  const paths: string[] = []
+  const engine = new Engine(
+    await Store.open(
+      async (p) => {
+        paths.push(p)
+        return new Uint8Array(await readFile(join(base, p)))
+      },
+      await parse(join(base, 'pin.json')),
+    ),
+  )
+  const raw = 'C++ retrieval augmented generation'
+  const find = (q: string, pasted = true, author = '') =>
+    engine.search({
+      q: queryFrom({ q, author }),
+      offset: 0,
+      limit: 20,
+      fromInput: pasted ? 'paste' : 'text',
+    })
+  const known = await find(raw)
+  assert.equal(known.hits[0]?.titleHits[0]?.text, raw)
+  assert.ok(!paths.some((p) => p.startsWith('search/terms/')))
+  const page = await find(raw, true, 'Li Wei')
+  assert.equal(page.query.q, 'title:"' + raw + '"')
+  assert.equal(page.query.author, 'Li Wei')
+  assert.deepEqual(
+    page.hits.map((h) => h.card.id),
+    ['iclr-2025-a'],
+  )
+  assert.deepEqual((await engine.search({ q: page.query, offset: 0, limit: 20 })).hits, page.hits)
+  assert.equal((await find(raw, true, 'UnknownName')).total, 0)
+  assert.equal((await find(raw, false)).query.q, raw)
+  assert.equal((await find('retrieval augmented')).query.q, 'retrieval augmented')
+  assert.equal((await find('RAG OR retrieval')).query.q, 'RAG OR retrieval')
+  for (const bad of [
+    'title:"unclosed field',
+    'Missing: Unsupported Text',
+    'https://example.org/a wrong url',
+    'doi: 10.1 check',
+  ]) {
+    await assert.rejects(find(bad), { code: 'INVALID_QUERY' })
+  }
+  assert.ok(paths.some((p) => p.startsWith('lookup/keys/')))
+})

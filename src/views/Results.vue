@@ -317,12 +317,15 @@ function save() {
               <template v-if="result.scope.abstracts !== result.scope.records">
                 · {{ count(result.scope.abstracts) }} {{ t('篇含摘要', 'with abstracts') }}
               </template>
-              <template v-if="result.warnings.includes('EXPANDED')">
-                · {{ t('已扩展英文缩写', 'Expanded acronyms') }}
-              </template>
             </span>
             <Info />
           </button>
+          <div v-if="result?.expansions && !inputError" class="expanded-terms">
+            <span v-for="(phrase, short) in result.expansions" :key="short" dir="ltr">
+              <bdi>{{ short.toUpperCase() }}</bdi>
+              → {{ phrase }}
+            </span>
+          </div>
           <details v-if="result?.terms?.length && !inputError" class="topic-info">
             <summary>
               {{ t('主题探索 · 允许部分匹配', 'Explore · partial matches') }} ·

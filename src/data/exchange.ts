@@ -68,7 +68,7 @@ export function parseReview(data: unknown): Review {
     !isObject(data) ||
     Object.keys(data).some((k) => !allowed.has(k)) ||
     data.kind !== 'review' ||
-    data.contract !== 3 ||
+    data.contract !== 4 ||
     !isPin(data.snapshot) ||
     typeof data.created_at !== 'string' ||
     !Number.isFinite(Date.parse(data.created_at)) ||
@@ -78,7 +78,7 @@ export function parseReview(data: unknown): Review {
     return fail('INVALID_REVIEW')
   const doc: Review = {
     kind: 'review',
-    contract: 3,
+    contract: 4,
     snapshot: data.snapshot,
     selection: data.selection,
     query: wireQuery(queryFrom(data.query)),
@@ -105,7 +105,7 @@ export function parseReview(data: unknown): Review {
 export function review(snapshot: string, query: Query, ids?: string[]): Review {
   return parseReview({
     kind: 'review',
-    contract: 3,
+    contract: 4,
     snapshot,
     query: wireQuery(query),
     selection: ids ? 'selected' : 'all',

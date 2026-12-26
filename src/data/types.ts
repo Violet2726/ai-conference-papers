@@ -55,7 +55,7 @@ export type Entry = {
   edition?: string
 }
 export type Manifest = {
-  contract: 3
+  contract: 4
   observed_on: string
   release: string
   synthetic: boolean
@@ -147,6 +147,7 @@ export type Page = {
   warnings: string[]
   terms?: string[]
   unmatched?: string[]
+  expansions?: Record<string, string>
   hits: Hit[]
   offset: number
   limit: number
@@ -154,7 +155,7 @@ export type Page = {
 }
 export type Review = {
   kind: 'review'
-  contract: 3
+  contract: 4
   snapshot: string
   query: WireQuery
   selection: 'all' | 'selected'
@@ -164,6 +165,7 @@ export type Review = {
 }
 export type Poll = {
   q: Query
+  fromInput?: 'text' | 'paste'
   offset: number
   limit: number
   firstVisible?: number

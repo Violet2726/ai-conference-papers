@@ -555,7 +555,7 @@ test('a pasted title beats a popular topic and still allows broadening to every 
   test.skip(!full, 'Pinned conference edition and article rank')
   await page.goto('/')
   const input = page.locator('#query')
-  await context.route('**/search/terms/*.json.gz', (r) => r.fulfill({ status: 404 }), { times: 1 })
+  await context.route('**/lookup/keys/*.json.gz', (r) => r.fulfill({ status: 404 }), { times: 1 })
   await pasteTitle(input, 'Large Language\nDiffusion Models')
   await input.press('Enter')
   await expect(page.getByRole('alert')).toContainText('文件读取失败')
@@ -1255,4 +1255,28 @@ test('a narrow search gives editing the full row and preserves the original ques
   await input.focus()
   await btn(page, '清空输入').click()
   await expect(input).toHaveValue('')
+})
+
+test('show the expanded meanings and restore the original query when navigating back', async ({
+  page,
+}) => {
+  test.skip(!full, 'Acronym definitions require recurring evidence in the full catalog')
+  await page.setViewportSize({ width: 360, height: 780 })
+  await page.goto('/#/search?s=' + pin.snapshot + '&q=DPO+OR+ICL&expand=1')
+  const expansions = page.locator('.expanded-terms')
+  await expect(expansions).toContainText('DPO → direct preference optimization')
+  await expect(expansions).toContainText('ICL → in context learning')
+  await expect(title(page).first()).toHaveAttribute(
+    'data-open',
+    expectedPage({ q: 'DPO OR ICL', expand: true }).ids[0]!,
+  )
+  const search = page.locator('#query')
+  await search.fill('"DPO"')
+  await search.press('Enter')
+  await expect(page).toHaveURL(/q=%22DPO%22/)
+  await expect(expansions).toHaveCount(0)
+  await page.goBack()
+  await expect(expansions).toContainText('DPO → direct preference optimization')
+  await expect(search).toHaveValue('DPO OR ICL')
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360)
 })

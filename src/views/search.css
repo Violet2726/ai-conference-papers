@@ -216,11 +216,23 @@
   min-height: 34px;
   font-weight: 510;
 }
+.expanded-terms,
 .topic-info {
   margin-top: 4px;
   color: var(--dim);
   font-size: var(--small);
   overflow-wrap: anywhere;
+}
+.expanded-terms {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 16px;
+  max-height: 5.5em;
+  overflow-y: auto;
+}
+.expanded-terms bdi {
+  color: var(--ink);
+  font-weight: 500;
 }
 .topic-info summary {
   cursor: pointer;
