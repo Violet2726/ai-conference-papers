@@ -7,7 +7,11 @@ import { readerId, split, info, preview } from '../workspace.ts'
 
 // Restore a point within a section instead of a pixel offset tied to a specific
 // font and window. The source snapshot must still match, and previews leave no trail.
-export function rememberPosition(pane: Ref<HTMLElement | undefined>, paper: () => string | undefined) {
+export function rememberPosition(
+  pane: Ref<HTMLElement | undefined>,
+  paper: () => string | undefined,
+  original: Ref<boolean>,
+) {
   let generation = 0
   let restoring = false
   let waiting: ReturnType<typeof setTimeout> | undefined
@@ -86,7 +90,7 @@ export function rememberPosition(pane: Ref<HTMLElement | undefined>, paper: () =
     },
     { immediate: true },
   )
-  watch([readerSize, readingType, textSize, split], async () => {
+  watch([readerSize, readingType, textSize, split, original], async () => {
     const pos = capture()
     const ticket = generation
     await nextTick()

@@ -40,7 +40,7 @@ function bring(text?: string) {
   const field = editor.value
   if (!field) return false
   if (text) {
-    const value = (draft.value.text ? draft.value.text + '\n\n' : '') + '“' + text + '”\n'
+    const value = (draft.value.text ? draft.value.text + '\n\n' : '') + text + '\n'
     if (value.length > field.maxLength) {
       notify(
         t(

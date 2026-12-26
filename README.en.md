@@ -39,6 +39,8 @@ The complete site can be served from a local machine without internet access. In
 
 Translation is optional. Check the service, operator, provider, model, price, retention and content before submitting. The browser keeps the service token in tab memory. PDF upload and model submission require separate confirmation. The browser keeps the local filename out of requests. It identifies the most recent upload in this tab by its receipt. After reconnecting, check the page count and fingerprint. Reconcile missing replies by checking the receipt before submitting again. Providers may charge fees. Always verify claims and figures against the original.
 
+Choose **Read side by side** for the source and machine-translated abstracts. In a narrower column, switch between the two at approximately the same reading position. Sentences are not individually aligned. Translated excerpts are labeled in your notes. Printing keeps the original only.
+
 ## Connect a translation service
 
 PDF jobs start with the operator’s request, token and time limits. Preview one or two pages first. Expand **Limits** to reduce them. If the provider has registered rates, you can also set a cost ceiling. Each model request reserves capacity in advance, so a job can stop before reported usage reaches the limit. Completed calls can still incur charges.
