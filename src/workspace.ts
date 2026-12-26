@@ -579,6 +579,34 @@ export function turn(page: number, limit?: number) {
 export function apply(patch: Partial<Query>, unread = onlyUnread.value) {
   void search({ ...route.value.q, ...patch }, { keep: true, unread })
 }
+async function openInList(id: string) {
+  void openPaper(id)
+  await nextTick()
+  document
+    .querySelector<HTMLElement>('[data-open="' + CSS.escape(id) + '"]')
+    ?.closest('.paper-row')
+    ?.scrollIntoView({ block: 'nearest' })
+}
+
+export function returnToPaper(id: string) {
+  if (readerId.value === id) return
+  if (inSearch.value && result.value) {
+    const page = result.value
+    if (page.hits.some((h) => h.card.id === id)) return openInList(id)
+    return search(page.query, {
+      page: route.value.page,
+      anchor: id,
+      fromReader: reading.value,
+      keepUnread: true,
+      retainOmissions: true,
+    })
+  }
+  if (libraryOrder.value.some((c) => c.id === id)) return openInList(id)
+  if (inComparison.value && comparing.value.includes(id)) return go('compare', 'replace', id)
+  if (suspended.value?.route.paper === id) return showSearch()
+  return search({ q: id }, { anchor: id })
+}
+
 export async function step(by: number) {
   const next = paperPosition.value + by
   if (next < 0 || next >= shownTotal.value || busy.value) return
@@ -589,23 +617,13 @@ export async function step(by: number) {
   }
   if (!inSearch.value) {
     const c = libraryOrder.value[next]
-    if (c) {
-      openPaper(c.id)
-      await nextTick()
-      document
-        .querySelector<HTMLElement>('[data-open="' + CSS.escape(c.id) + '"]')
-        ?.scrollIntoView({ block: 'nearest' })
-    }
+    if (c) await openInList(c.id)
     return
   }
   const page = result.value!
   const row = page.hits[next - page.offset]
   if (row) {
-    openPaper(row.card.id)
-    await nextTick()
-    document
-      .querySelector<HTMLElement>('[data-open="' + CSS.escape(row.card.id) + '"]')
-      ?.scrollIntoView({ block: 'nearest' })
+    await openInList(row.card.id)
   } else {
     const ticket = ++version
     busy.value = true

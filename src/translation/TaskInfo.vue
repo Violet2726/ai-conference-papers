@@ -41,10 +41,10 @@ import {
 } from './status.ts'
 import { sourceHash, showTranslation, storeTranslation } from '../library/translations.ts'
 import { durable } from '../library/library.ts'
-import { sheet, search, readerId } from '../workspace.ts'
+import { sheet, returnToPaper } from '../workspace.ts'
 import type { Paper } from '../data/types.ts'
 const props = defineProps<{ initial: Task; paper?: Paper | undefined }>()
-const emit = defineEmits<{ history: []; create: []; again: [task: Task] }>()
+const emit = defineEmits<{ history: []; create: []; again: [task: Task, paper: Paper | undefined] }>()
 const task = shallowRef(props.initial),
   text = shallowRef<TextArtifact>()
 const error = ref(''),
@@ -93,33 +93,50 @@ async function refresh() {
     if (!life.signal.aborted) task.value = item
   })
 }
+async function originalPaper() {
+  lookupProblem.value = ''
+  const { source, source_sha256 } = task.value
+  // An upload identifies a file. Reusing its settings must not associate
+  // a new file with whichever paper happened to open the job history.
+  if (source.type === 'upload')
+    return source.reader_paper_id === props.paper?.id ? props.paper : undefined
+  const id = source.type === 'paper' ? source.paper_id : source.reader_paper_id
+  if (!isId(id)) {
+    lookupProblem.value = t('任务没有可核对的论文标识。', 'This job has no verifiable paper ID.')
+    return
+  }
+  try {
+    const paper =
+      props.paper?.id === id
+        ? props.paper
+        : (await catalog.call('detail', { id }, { signal: life.signal })).paper
+    if (paper.id === id && (source.type !== 'text' || source_sha256 === (await sourceHash(paper))))
+      return paper
+    lookupProblem.value = t(
+      '原文版本与当前目录不同，译文未关联到论文。',
+      'The source differs from this catalog. Translation kept separate.',
+    )
+  } catch {
+    lookupProblem.value = t(
+      '暂时无法从目录核对原文。',
+      'Unable to check the source against this catalog.',
+    )
+  }
+}
+function again() {
+  void command(async () => {
+    const paper = attached.value ?? (await originalPaper())
+    if (!life.signal.aborted && !lookupProblem.value) emit('again', task.value, paper)
+  })
+}
 async function getSummary() {
   await command(async () => {
     const result = text.value ?? (await getText(id, life.signal))
     if (life.signal.aborted) return
     text.value = result
-    lookupProblem.value = ''
-    const paperId = task.value.source.reader_paper_id
-    if (!isId(paperId)) return
-    let source = props.paper
-    try {
-      if (source?.id !== paperId)
-        source = (await catalog.call('detail', { id: paperId }, { signal: life.signal })).paper
-      if (source.id !== paperId || task.value.source_sha256 !== (await sourceHash(source))) {
-        lookupProblem.value = t(
-          '原文版本与当前目录不同，译文未关联到论文。',
-          'The source differs from this catalog. Translation kept separate.',
-        )
-        return
-      }
-    } catch {
-      lookupProblem.value = t(
-        '暂时无法从目录核对原文。',
-        'Unable to check the source against this catalog.',
-      )
-      return
-    }
-    if (life.signal.aborted) return
+    if (task.value.source.type !== 'text') return
+    const source = await originalPaper()
+    if (!source || life.signal.aborted) return
     try {
       await storeTranslation(source, task.value, result)
       attached.value = source
@@ -196,7 +213,7 @@ function read() {
   if (!paper) return
   showTranslation.value = paper.id
   sheet.value = ''
-  if (readerId.value !== paper.id) void search({ q: paper.id }, { anchor: paper.id })
+  void returnToPaper(paper.id)
 }
 function downloadText() {
   if (text.value)
@@ -407,80 +424,82 @@ function downloadText() {
     <div v-if="text" class="translated">
       <h3 lang="zh-CN"><PaperText :text="text.title" math /></h3>
       <p lang="zh-CN" v-if="text.abstract"><PaperText :text="text.abstract" math /></p>
-      <p v-if="lookupProblem" class="hint">{{ lookupProblem }}</p>
       <small v-if="attached">
         {{ durable ? t('已保存至本机', 'Saved locally') : t('仅当前页可用', 'Available in this tab') }}
       </small>
     </div>
-    <details class="job-details">
-      <summary>
-        {{ t('用量与任务详情', 'Usage and job details') }}
-        <small>· {{ task.model }}</small>
-      </summary>
-      <dl class="facts">
-        <dt>{{ t('模型', 'Model') }}</dt>
-        <dd>{{ task.provider_id }} / {{ task.model }}</dd>
-        <dt>{{ t('模型请求', 'Requests') }}</dt>
-        <dd>{{ count(task.usage.model_requests) }} / {{ count(task.limits.requests) }}</dd>
-        <dt>{{ t('输入 Token', 'Input tokens') }}</dt>
-        <dd>
-          {{
-            task.usage.prompt_tokens == null
-              ? t('未报告', 'Not reported')
-              : count(task.usage.prompt_tokens)
-          }}
-          / {{ count(task.limits.input_tokens) }}
-        </dd>
-        <dt>{{ t('输出 Token', 'Output tokens') }}</dt>
-        <dd>
-          {{
-            task.usage.completion_tokens == null
-              ? t('未报告', 'Not reported')
-              : count(task.usage.completion_tokens)
-          }}
-          / {{ count(task.limits.output_tokens) }}
-        </dd>
-        <template v-if="task.usage_state === 'partial'">
-          <dt>{{ t('用量', 'Usage') }}</dt>
-          <dd>{{ t('仅含已报告的用量', 'Reported usage only') }}</dd>
-        </template>
-        <dt>{{ t('估算费用', 'Est. cost') }}</dt>
-        <dd>
-          {{ dollars(task.usage.estimated_cost_usd) }}
-          <span v-if="task.usage.unreported_requests">
-            · {{ task.usage.unreported_requests }} {{ t('次未报告用量', 'requests without usage') }}
-          </span>
-        </dd>
-        <dt>{{ t('原文指纹', 'Source SHA-256') }}</dt>
-        <dd>{{ task.source_sha256 }}</dd>
-        <dt>{{ t('任务 ID', 'Job ID') }}</dt>
-        <dd>{{ task.id }}</dd>
-      </dl>
-    </details>
-    <div v-if="!ask" class="row job-options">
-      <button
-        v-if="ongoing(task)"
-        class="text grow danger"
-        :disabled="working || task.status === 'cancelling'"
-        @click="ask = 'cancel'"
-      >
-        {{ t('取消任务', 'Cancel job') }}
-      </button>
-      <template v-else>
-        <button class="text grow" @click="emit('again', task)">
-          {{ t('按原设置重译', 'Translate again') }}
-        </button>
+    <p v-if="lookupProblem" role="alert" class="error">{{ lookupProblem }}</p>
+    <div class="row job-controls">
+      <details class="job-details">
+        <summary>
+          {{ t('用量与任务详情', 'Usage and job details') }}
+          <small>{{ task.model }}</small>
+        </summary>
+        <dl class="facts">
+          <dt>{{ t('模型', 'Model') }}</dt>
+          <dd>{{ task.provider_id }} / {{ task.model }}</dd>
+          <dt>{{ t('模型请求', 'Requests') }}</dt>
+          <dd>{{ count(task.usage.model_requests) }} / {{ count(task.limits.requests) }}</dd>
+          <dt>{{ t('输入 Token', 'Input tokens') }}</dt>
+          <dd>
+            {{
+              task.usage.prompt_tokens == null
+                ? t('未报告', 'Not reported')
+                : count(task.usage.prompt_tokens)
+            }}
+            / {{ count(task.limits.input_tokens) }}
+          </dd>
+          <dt>{{ t('输出 Token', 'Output tokens') }}</dt>
+          <dd>
+            {{
+              task.usage.completion_tokens == null
+                ? t('未报告', 'Not reported')
+                : count(task.usage.completion_tokens)
+            }}
+            / {{ count(task.limits.output_tokens) }}
+          </dd>
+          <template v-if="task.usage_state === 'partial'">
+            <dt>{{ t('用量', 'Usage') }}</dt>
+            <dd>{{ t('仅含已报告的用量', 'Reported usage only') }}</dd>
+          </template>
+          <dt>{{ t('估算费用', 'Est. cost') }}</dt>
+          <dd>
+            {{ dollars(task.usage.estimated_cost_usd) }}
+            <span v-if="task.usage.unreported_requests">
+              · {{ task.usage.unreported_requests }} {{ t('次未报告用量', 'requests without usage') }}
+            </span>
+          </dd>
+          <dt>{{ t('原文指纹', 'Source SHA-256') }}</dt>
+          <dd>{{ task.source_sha256 }}</dd>
+          <dt>{{ t('任务 ID', 'Job ID') }}</dt>
+          <dd>{{ task.id }}</dd>
+        </dl>
+      </details>
+      <div v-if="!ask" class="row grow job-options">
         <button
-          class="icon danger"
-          :disabled="working"
-          :aria-label="t('删除服务任务', 'Delete job on service')"
-          @click="ask = 'delete'"
+          v-if="ongoing(task)"
+          class="text grow danger"
+          :disabled="working || task.status === 'cancelling'"
+          @click="ask = 'cancel'"
         >
-          <Trash2 />
+          {{ t('取消任务', 'Cancel job') }}
         </button>
-      </template>
+        <template v-else>
+          <button class="text grow" :disabled="working" @click="again">
+            {{ t('按原设置重译', 'Translate again') }}
+          </button>
+          <button
+            class="icon danger"
+            :disabled="working"
+            :aria-label="t('删除服务任务', 'Delete job on service')"
+            @click="ask = 'delete'"
+          >
+            <Trash2 />
+          </button>
+        </template>
+      </div>
     </div>
-    <section class="setting-group" v-else>
+    <section class="setting-group" v-if="ask">
       <p class="hint">
         {{
           ask === 'delete'

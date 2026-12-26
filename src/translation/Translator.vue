@@ -19,6 +19,7 @@ import {
   uploadInfo,
 } from './client.ts'
 import type { Receipt } from './client.ts'
+import type { Paper } from '../data/types.ts'
 import type { Task } from './contract.ts'
 import { rangeOf, statusOf, documentName } from './status.ts'
 import Prepare from './Prepare.vue'
@@ -34,7 +35,7 @@ const token = ref(''),
   error = ref(''),
   busy = ref(false)
 const current = shallowRef<Task | undefined>(resume),
-  repeat = shallowRef<Task>()
+  repeat = shallowRef<{ task: Task; paper: Paper | undefined }>()
 const history = shallowRef<Task[]>([])
 const filter = ref(!!paper)
 const cursor = ref<string | null>(null)
@@ -111,8 +112,8 @@ function show(item: Task) {
   error.value = ''
   top()
 }
-function create(again?: Task) {
-  repeat.value = again
+function create(again?: Task, original?: Paper) {
+  repeat.value = again ? { task: again, paper: original } : undefined
   mode.value = 'new'
   current.value = undefined
   error.value = ''
@@ -149,17 +150,6 @@ async function lookup(r: Receipt) {
       create()
     } else show(record)
   })
-}
-function retry(record: Task) {
-  const id = record.source.paper_id ?? record.source.reader_paper_id
-  if (id !== paper?.id && id) {
-    error.value = t(
-      '请从对应论文打开任务，核对来源后再重译。',
-      'Open the task from its original paper to translate again.',
-    )
-    return
-  }
-  create(record)
 }
 function changeAddress() {
   target.value = undefined
@@ -254,6 +244,15 @@ function changeAddress() {
         <p v-if="error" class="error" role="alert">{{ error }}</p>
       </form>
       <template v-else>
+        <TaskInfo
+          v-if="mode === 'task' && current"
+          :initial="current"
+          :key="current.id"
+          :paper="paper"
+          @history="loadHistory()"
+          @create="create()"
+          @again="create"
+        />
         <div class="service-address service-active">
           <Languages />
           <span>
@@ -337,16 +336,7 @@ function changeAddress() {
           </div>
         </div>
         <p v-if="error" class="error" role="alert">{{ error }}</p>
-        <TaskInfo
-          v-if="mode === 'task' && current"
-          :initial="current"
-          :key="current.id"
-          :paper="paper"
-          @history="loadHistory()"
-          @create="create()"
-          @again="retry"
-        />
-        <div v-else-if="mode === 'history'">
+        <div v-if="mode === 'history'">
           <div class="row" v-if="paper">
             <label class="choice">
               <input type="checkbox" v-model="filter" :disabled="busy" @change="loadHistory()" />
@@ -384,11 +374,11 @@ function changeAddress() {
           </button>
         </div>
         <Prepare
-          v-else
-          :key="repeat?.id ?? 'new'"
-          :paper="paper"
+          v-else-if="mode === 'new'"
+          :key="repeat?.task.id ?? 'new'"
+          :paper="repeat ? repeat.paper : paper"
           :snapshot="info!.snapshot"
-          :repeat="repeat"
+          :repeat="repeat?.task"
           @created="show"
         />
       </template>

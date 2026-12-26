@@ -82,7 +82,7 @@ async function integration(
   }
 }
 async function openSummary(page: Page) {
-  await page.goto('/#/search?s=' + pin.snapshot + '&q=' + paperId + '&paper=' + paperId)
+  await page.goto('/#/search?s=' + pin.snapshot + '&venue=icml&paper=' + paperId)
   await expect(page.locator('#reader-title')).toContainText('Bayesian')
   await page.locator('.paper-actions').getByRole('button', { name: '翻译', exact: true }).click()
 }
@@ -210,6 +210,12 @@ test('a background job returns to its source after an interrupted progress check
   await integration(page, baseURL!, async (origin, login) => {
     await openSummary(page)
     await login()
+    const order = () =>
+      page.locator('[data-open]').evaluateAll((nodes) => nodes.map((n) => n.getAttribute('data-open')))
+    const original = await order()
+    const url = page.url()
+    expect(original).toContain(paperId)
+    expect(original.length).toBeGreaterThan(1)
     const submissions: string[] = []
     let lost = false
     page.on('request', (request) => {
@@ -242,6 +248,30 @@ test('a background job returns to its source after an interrupted progress check
     await button(page, '对照阅读').click()
     await expect(page.locator('#reader-title')).toContainText('Bayesian')
     await expect(page.locator('.translation-block')).toContainText('reference')
+    await expect(page).toHaveURL(url)
+    expect(await order()).toEqual(original)
+
+    // Open the completed job from its neighbour. The original source must
+    // be checked before a repeat, and viewing it must preserve this list.
+    const neighbour = original.find((id) => id !== paperId)!
+    await page.locator('[data-open="' + neighbour + '"]').click()
+    await expect(page.locator('.reader[aria-busy="false"] #reader-title')).toHaveText(
+      await page.locator('[data-open="' + neighbour + '"]').innerText(),
+    )
+    await tools(page)
+    await button(page, '任务记录').click()
+    await d(page).locator('.job').click()
+    await button(page, '按原设置重译').click()
+    await expect(d(page).locator('.service-title')).toContainText('Bayesian')
+    await expect(d(page).getByLabel(/我有权处理/)).not.toBeChecked()
+    await expect(button(page, '确认并开始翻译')).toBeDisabled()
+    await button(page, '任务记录').click()
+    await d(page).locator('.job').click()
+    await button(page, '对照阅读').click()
+    await expect(page.locator('.translation-block')).toContainText('reference')
+    await expect(page).toHaveURL(url)
+    expect(await order()).toEqual(original)
+    await expect(page.locator('[data-open="' + paperId + '"]')).toBeInViewport()
     expect(submissions).toEqual([origin + '/v1/translations'])
   })
 })

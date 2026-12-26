@@ -295,9 +295,36 @@
   color: var(--dim);
   font-size: var(--small);
 }
-.job-details {
+.job-controls {
   border-top: 1px solid var(--line);
   padding-top: 10px;
+  row-gap: 0.25rem;
+}
+.job-details {
+  min-width: 0;
+  max-width: 100%;
+}
+.job-details[open] {
+  flex-basis: 100%;
+}
+.job-details summary small {
+  overflow-wrap: anywhere;
+}
+.job-details summary small::before {
+  content: ' · ';
+}
+@container panel (max-width: 26rem) {
+  .job-details:not([open]) summary small::before {
+    content: none;
+  }
+  .job-details:not([open]) summary small {
+    display: block;
+    padding-inline-start: 1rem;
+    max-width: 13em;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
 }
 .job-details .facts {
   padding-top: 12px;
@@ -339,10 +366,13 @@
   width: 1.15em;
   height: 1.15em;
 }
+.translation-sheet .job-page + .service-active {
+  margin-top: 0.6rem;
+  padding-top: 0.65rem;
+  border-top: 1px solid var(--line);
+}
 .translation-sheet .job-back {
-  margin-block: 0.45rem 0.84rem;
-  padding-block-start: 0.45rem;
-  border-block-start: 1px solid var(--line);
+  margin-bottom: 0.84rem;
 }
 .job-back .new-job {
   font-size: var(--label);
