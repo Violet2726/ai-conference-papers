@@ -6,7 +6,7 @@ ACL_XML = b"""<?xml version='1.0' encoding='UTF-8'?>
 <collection id="2024.acl">
   <volume id="long" ingest-date="2024-08-01">
     <meta><booktitle>Proceedings of ACL (Volume 1: Long Papers)</booktitle></meta>
-    <frontmatter><url>2024.acl-long.0</url></frontmatter>
+    <paper id="0" type="frontmatter"><title>Front Matter</title></paper>
     <paper id="1">
       <title>Quantized <fixed-case>LLM</fixed-case> Tuning</title>
       <author><first>Ada</first><last>Lovelace</last><affiliation>Somewhere</affiliation></author>

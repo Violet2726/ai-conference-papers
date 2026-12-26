@@ -5,10 +5,12 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from confpapers import Catalog, CatalogError, Query
-from confpapers.codec import encode
-from confpapers.export import cite_key
+from confpapers.codec import compress, encode
+from confpapers.export import FORMATS, cite_key
+from confpapers.snapshot import PIN
 
 
 def cases(name: str):
@@ -92,15 +94,66 @@ def cases(name: str):
                 dict(q="title:transformers", expand=True),
                 dict(q="Vision", topics=["__unknown__"]),
                 dict(q="RAG", years=[2026], sort="oldest"),
+                dict(q="Retrieval-Augmented Generation"),
+                dict(q="Large Language Diffusion Models"),
+                dict(q="title:hallucination RAG"),
+                dict(q="long-term dialog memory"),
+                dict(q="long-term dialog memory", years=[2026]),
+                dict(q="abstract:graph", editions=["iclr/2026"]),
+                dict(q='abstract:"graph network"', editions=["iclr/2026"]),
+                dict(
+                    q='title:"RAGTruth: A Hallucination Corpus for Developing Trustworthy Retrieval-Augmented Language Models"'
+                ),
+                dict(q="title:diffusion -abstract:denoising", sort="title", years=[2023, 2024]),
+                dict(q="https://openreview.net/pdf?id=02f3mUtqnM"),
+                dict(q='author:"Cheng Niu"', sort="oldest"),
+                dict(q="C++ OR C#"),
+                dict(q='title:"Segment Anything"'),
+                dict(q='title:"Visual Instruction Tuning"'),
+                dict(q='title:"Segment Anything"', sort="year"),
+                dict(q="Segment Anything"),
+                dict(q="vision language", venues=["CVPR", "cvpr"], with_abstract=True),
+                dict(q="retrieval", venues=["ACM MM"], editions=["ACM MM/2025"]),
+                dict(q="10.1145/3774904.3792600"),
+                dict(q="https://dblp.org/rec/conf/www/ZhaoLPYX26.html"),
+                dict(q="arXiv:2302.02091"),
+                dict(q="https://arxiv.org/pdf/2302.02091v1.pdf"),
+                dict(q="https://arxiv.org/abs/2302.02091v99"),
+                dict(q="arxiv:2302.02091", venues=["kdd"]),
+                dict(q="Large Language Model Unlearning"),
+                dict(q="", editions=["iclr/2026"], with_abstract=True),
+                dict(q="vision", with_abstract=True, years=[2024], venues=["cvpr"], sort="title"),
+                dict(q="iclr-2026-Bp3I456do5", with_abstract=True),
+                dict(q="C++", with_abstract=True),
+                dict(q="diffusion", editions=["icml/2023"], years=[2024]),
+                dict(q="RAG", expand=True, tracks=["Long", "Short"], venues=["acl"]),
             ]
         )
     return common
 
 
-def generate(name: str, folder: Path) -> dict:
-    pin = json.loads((folder / (name + ".json")).read_bytes())["snapshot"]
+def exports(db: Catalog, query: Query, ids: list[str]) -> dict:
+    """Hash exact public bytes. Replay the selection in a non-ranking order."""
+    with TemporaryDirectory() as tmp:
+        order = list(reversed(ids[:3]))
+        hashes = {}
+        for fmt in FORMATS:
+            output = Path(tmp) / fmt
+            receipt = db.export(query, output, fmt, selected_ids=order)
+            if fmt == "review":
+                review = json.loads(output.read_bytes())
+                del review["created_at"]
+            else:
+                hashes[fmt] = receipt["sha256"]
+        return {"review": review, "sha256": hashes}
+
+
+def generate(name: str, folder: Path | None = None) -> dict:
+    pin = (
+        json.loads((folder / (name + ".json")).read_bytes())["snapshot"] if folder else PIN["snapshot"]
+    )
     results = []
-    with Catalog.open(pin, folder / name) as db:
+    with Catalog.open(pin, folder / name if folder else None) as db:
         for spec in cases(name):
             try:
                 query = Query(**spec)
@@ -135,6 +188,17 @@ def generate(name: str, folder: Path) -> dict:
                     item["next_ids"] = [r.id for r in second.items]
                 if ids:
                     item["url"] = db.review_link(query, paper=ids[0])
+                    if name == "full" and query.q in {
+                        "C++",
+                        "C#",
+                        "β-VAE",
+                        "retrieval augmented generation",
+                        "acl-2023-short.133",
+                        "long-term dialog memory",
+                        "RAG",
+                        "diffusion",
+                    }:
+                        item["exports"] = exports(db, query, ids)
                 results.append(item)
             except CatalogError as err:
                 results.append(dict(input=spec, error=err.code, details=err.details))
@@ -143,8 +207,21 @@ def generate(name: str, folder: Path) -> dict:
 
 if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("folder", type=Path)
+    cli.add_argument("folder", type=Path, nargs="?")
+    cli.add_argument(
+        "--installed",
+        type=Path,
+        metavar="FILE.json.gz",
+        help="Generate the real browser fixture from the installed SDK",
+    )
     args = cli.parse_args()
+    if bool(args.folder) == bool(args.installed):
+        cli.error("Supply a prepared directory or --installed FILE.json.gz")
+    if args.installed:
+        vector = generate("full")
+        args.installed.write_bytes(compress(encode(vector)))
+        print(vector["snapshot"], len(vector["cases"]), "cases")
+        raise SystemExit
     for name in ("example", "acl", "full"):
         vector = generate(name, args.folder)
         file = args.folder / (name + "-expected.json")

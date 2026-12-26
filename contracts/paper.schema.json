@@ -38,6 +38,21 @@
                 "null"
               ]
             },
+            "locator": {
+              "pattern": "^https://[^\\s]+$",
+              "type": "string"
+            },
+            "observed_on": {
+              "format": "date",
+              "type": "string"
+            },
+            "provider": {
+              "enum": [
+                "openreview",
+                "arxiv",
+                "crossref"
+              ]
+            },
             "terms": {
               "type": [
                 "string",
@@ -58,6 +73,10 @@
             "transform"
           ],
           "type": "object"
+        },
+        "doi_unresolved_on": {
+          "format": "date",
+          "type": "string"
         },
         "effective_on": {
           "type": [

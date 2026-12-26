@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import re
 from collections import Counter
+from datetime import date
 from pathlib import Path
 
-from .codec import CARD_FIELDS, CONTRACT, PAGE, PAPER_FIELDS, digest, encode
+from .codec import CARD_FIELDS, CONTRACT, PAGE, PAPER_FIELDS, digest
 from .errors import IntegrityError
-from .query import identifier
+from .query import record_keys, words
 from .snapshot import Store
 
 
@@ -22,6 +24,73 @@ def positions(deltas: list[int], size: int):
         if p >= size * 65536:
             raise IntegrityError("postings")
         yield p
+
+
+def check_abstract(row: dict, policies: dict, *, synthetic: bool) -> None:
+    """Reject text whose provenance cannot be explained by the packaged policy."""
+    evidence = row["evidence"]
+    claim = evidence["abstract"]
+    missing = evidence["missing"].get("abstract")
+    text = row["abstract"]
+    if text is None:
+        if (
+            missing not in {"not_provided", "withheld_rights", "ambiguous", "unverified"}
+            or claim["transform"] is not None
+            or "provider" in claim
+            or claim["decision"] not in {"link_only", "publish"}
+            or (claim["decision"] == "link_only" and claim["license"] is not None)
+            or (missing == "withheld_rights" and claim["decision"] != "link_only")
+        ):
+            raise IntegrityError("rights")
+        return
+    if (
+        not isinstance(text, str)
+        or not text.strip()
+        or missing is not None
+        or claim["decision"] != "publish"
+        or claim["transform"] != "normalized_plain_text"
+        or not claim["license"]
+    ):
+        raise IntegrityError("rights")
+    if synthetic:
+        if (
+            evidence["metadata"] != "synthetic"
+            or claim["license"] != "CC0-1.0"
+            or not row["url"].startswith("https://papers.example.invalid/")
+        ):
+            raise IntegrityError("rights")
+        return
+    if row["status"] in {"withdrawn", "retracted"}:
+        raise IntegrityError("rights")
+    provider = claim.get("provider")
+    if provider is None:
+        slug = evidence["source"].split("/")[0]
+        rule = policies["abstract"][slug]
+        if (
+            rule.get("decision") != "publish"
+            or "locator" in claim
+            or not evidence["publication"]
+            or not row["url"].startswith("https://" + rule["host"] + "/")
+        ):
+            raise IntegrityError("rights")
+    else:
+        rule = policies["supplements"][provider]
+        locator = claim["locator"]
+        date.fromisoformat(claim["observed_on"])
+        if not (
+            provider == "openreview"
+            and row["openreview_id"]
+            and locator == "https://openreview.net/forum?id=" + row["openreview_id"]
+            or provider == "arxiv"
+            and re.fullmatch(r"https://arxiv\.org/abs/\d{4}\.\d{4,5}v[1-9]\d*", locator)
+            or provider == "crossref"
+            and row["doi"]
+            and row["doi"].startswith("10.1145/")
+            and locator == "https://doi.org/" + row["doi"].lower()
+        ):
+            raise IntegrityError("rights")
+    if any(claim[k] != rule[k] for k in ("decision", "terms", "license")):
+        raise IntegrityError("rights")
 
 
 def verify(path: Path, snapshot: str) -> dict:
@@ -42,16 +111,20 @@ def _verify(store: Store) -> dict:
             actual.add(file.relative_to(store.root).as_posix())
     if actual != set(inventory) | {"manifest.json"}:
         raise IntegrityError("paths")
-    ids: list[str] = []
-    signatures = []
+    editions = {e["key"]: e for e in store.manifest["editions"]}
+    by_track: dict[str, Counter] = {k: Counter() for k in editions}
+    coverage: dict[str, Counter] = {k: Counter() for k in editions}
+    inactive: Counter = Counter()
+    previous_id = ""
     locators = {}
     keys: dict[str, list[int]] = {}
+    policies = store.read(store.files["sources"], cache=False)
     fac = store.read(store.files["facets"], cache=False)
     cols = fac["columns"]
     values = fac["values"]
     if values["edition"] != [e["key"] for e in store.manifest["editions"]] or any(
         len(cols[name]) != store.size
-        for name in ("edition", "track", "topic", "presentation", "abstract", "status")
+        for name in ("edition", "track", "topic", "presentation", "abstract", "status", "title_words")
     ):
         raise IntegrityError("facets")
     for i, info in enumerate(store.directory("details")):
@@ -60,7 +133,7 @@ def _verify(store: Store) -> dict:
         for j, (r, card) in enumerate(zip(docs, cards, strict=True)):
             n = i * PAGE + j
             pid = r["id"]
-            if not pid.isascii() or (ids and pid <= ids[-1]) or set(r) != set(PAPER_FIELDS):
+            if not pid.isascii() or pid <= previous_id or set(r) != set(PAPER_FIELDS):
                 raise IntegrityError("details")
             if card != {k: r[k] for k in CARD_FIELDS}:
                 raise IntegrityError("cards")
@@ -73,53 +146,54 @@ def _verify(store: Store) -> dict:
                     != (r["evidence"]["source"] if name == "edition" else r[name])
                 ):
                     raise IntegrityError("facets")
-            if cols["abstract"][n] != int(bool(r["abstract"])) or (
-                r["abstract"] and r["evidence"]["abstract"]["decision"] not in ("publish", "educational")
-            ):
+            if cols["abstract"][n] != int(bool(r["abstract"])):
                 raise IntegrityError("rights")
-            ids.append(pid)
-            signatures.append(digest(encode(r, sort=True)))
+            if cols["title_words"][n] != len(words(r["title"])):
+                raise IntegrityError("title_words")
+            check_abstract(r, policies, synthetic=store.manifest["synthetic"])
+            previous_id = pid
+            key = r["evidence"]["source"]
+            ed = editions[key]
+            if (
+                not pid.startswith(key.replace("/", "-") + "-")
+                or r["venue"] != ed["venue"]
+                or r["year"] != ed["year"]
+                or r["evidence"]["locator"] != r["url"]
+            ):
+                raise IntegrityError("edition")
+            if "doi_unresolved_on" in r["evidence"]:
+                date.fromisoformat(r["evidence"]["doi_unresolved_on"])
+                if not r["doi"] or not r["url"].startswith("https://dblp.org/rec/conf/"):
+                    raise IntegrityError("doi")
+            by_track[key][r["track"]] += 1
+            inactive[key] += int(r["status"] in {"withdrawn", "retracted"})
+            for field in ("abstract", "topic", "presentation", "doi", "openreview_id", "pdf_url"):
+                coverage[key][field] += int(r[field] is not None)
             locators[pid] = {k: r[k] for k in ("id", "title", "url", "pdf_url", "status")}
-            for field in ("id", "url", "pdf_url", "doi"):
-                if r[field]:
-                    route = identifier(r[field])
-                    if not route:
-                        raise IntegrityError("identifiers")
-                    target = keys.setdefault(route[0], [])
-                    if not target or target[-1] != n:
-                        target.append(n)
-            if r["openreview_id"]:
-                key = "or:" + r["openreview_id"]
-                if key in keys and keys[key] != [n]:
+            for key in record_keys(r):
+                entries = keys.setdefault(key, [])
+                if entries and key.startswith(("id:", "or:", "doi:")):
                     raise IntegrityError("identifiers")
-                keys[key] = [n]
-    signatures_by_id = dict(zip(ids, signatures, strict=True))
-    counts = {e["key"]: e for e in store.manifest["editions"]}
+                entries.append(n)
+    for key, ed in editions.items():
+        if (
+            by_track[key].total() != ed["records"]
+            or dict(by_track[key]) != ed["tracks"]
+            or dict(coverage[key]) != ed["coverage"]
+            or inactive[key] != ed["inactive"]
+        ):
+            raise IntegrityError("coverage")
     for info in store.manifest["files"]:
         role = info["role"]
-        if role in ("sources", "contracts", "lexicon"):
+        if role in ("contracts", "lexicon"):
             store.read(info, cache=False)
-        elif role == "catalog":
-            rows = store.read(info, cache=False)
-            ed = counts[info["edition"]]
-            if (
-                len(rows) != ed["records"]
-                or Counter(r["track"] for r in rows) != ed["tracks"]
-                or any(sum(r[f] is not None for r in rows) != v for f, v in ed["coverage"].items())
-            ):
-                raise IntegrityError(role)
-            for row in rows:
-                if row["evidence"]["source"] != ed["key"] or digest(
-                    encode(row, sort=True)
-                ) != signatures_by_id.pop(row["id"]):
-                    raise IntegrityError(role)
         elif role == "locator":
             for record in store.read(info, cache=False):
                 if record != locators.pop(record["id"]) or not record["id"].startswith(
                     info["edition"].replace("/", "-") + "-"
                 ):
                     raise IntegrityError(role)
-    if locators or signatures_by_id:
+    if locators:
         raise IntegrityError("coverage")
     for info in store.directory("identifiers"):
         for key, value in store.read(info, cache=False).items():
@@ -143,6 +217,8 @@ def _verify(store: Store) -> dict:
             raise IntegrityError("postings")
         for term, deltas in block.items():
             for p in positions(deltas, store.size):
+                if (p >> 14) & 3 == 1 and not cols["abstract"][p >> 16]:
+                    raise IntegrityError("rights")
                 if term == previous and p <= last:
                     raise IntegrityError("postings")
                 previous, last = term, p

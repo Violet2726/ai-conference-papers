@@ -22,7 +22,7 @@ confpapers resolve 'https://aclanthology.org/2023.acl-short.133/'
 confpapers get acl-2023-short.133 acl-2023-long.467 --fields title,authors,abstract,url,evidence
 ~~~
 
-在全量目录的 ACL 2023 主会范围内，第一条的总数为 5，第二条为 2。前者允许跨字段，后者要求同一字段且连续。摘要没有进入本次发行时，读取 `abstract_missing`，从原始条目核对。看到 `evidence.abstract.decision=educational` 时，必须按学习用途和来源条款处理，不把它当作许可证。不向用户声称已读全文。
+在全量目录的 ACL 2023 主会范围内，第一条的总数为 5，第二条为 2。前者允许跨字段，后者要求同一字段且连续。摘要没有进入本次发行时，读取 `abstract_missing`，从原始条目核对。复用摘要时核对 `evidence.abstract` 中的出处、版本和条件。不向用户声称已读全文。
 
 ~~~python
 from confpapers import Catalog, Query
@@ -64,6 +64,15 @@ with Catalog.open() as db:
 
 原始题名最多 504 个 Unicode 码点。双引号和星号作为分词边界处理，连续空白会合并。SDK 生成的标准查询可用 `q.json()` 传递给 JSON 调用方。原题名与自定义的 `q` 不能同时提供。题名太长时，可选择有辨识度的连续片段，或直接解析 DOI。
 
+### 只读有摘要的论文
+
+~~~sh
+confpapers search "vision language" --venue CVPR --with-abstract --limit 5
+confpapers resolve arXiv:2302.02091
+~~~
+
+`Query("vision language", venues=["cvpr"], with_abstract=True)` 与第一条使用相同条件。`scope` 给出所选届次的总覆盖，`total` 才是筛选后的命中数。预印本标识仅解析到实际采用的元数据版本或其无版本编号。
+
 ## 3　交接
 
 ~~~sh
@@ -76,6 +85,8 @@ confpapers export 'retrieval' --edition acl/2023 --format bibtex --output refs.b
 
 ## 4　更换和恢复
 
-`sync --from <目录或 ZIP> --snapshot <可信 SHA-256>` 在临时目录完成校验，再切换指针。旧版本保留。运行 `confpapers sync` 可切回随包数据。用 `Catalog.open(snapshot=旧指纹)` 读取某一已安装版本。重新执行旧包的安装命令可切回。要修复已安装文件，用已核对的原包再次安装相同指纹，损坏副本将保留在 `quarantine`。输入损坏时，先重新获得匹配文件，不编辑清单或手动改名绕过。
+`sync --from <目录或 ZIP> --snapshot <可信 SHA-256>` 在临时目录完成校验，再切换指针。保留已安装的文件。恢复时请选择仍获准使用且兼容的指纹。运行 `confpapers sync` 可切回随包数据。用 `Catalog.open(snapshot=旧指纹)` 读取某一已安装版本。重新执行旧包的安装命令可切回。要修复已安装文件，用已核对的原包再次安装相同指纹，损坏副本将保留在 `quarantine`。输入损坏时，先重新获得匹配文件，不编辑清单或手动改名绕过。
 
 显式的 `sync --release <发行标签> --snapshot <可信指纹>` 才会访问仓库 Release 附件。日常使用直接读取内置数据。其他查询命令不联网。范围外和未收录均不能推断某一方向没有研究成果。
+
+若收到 `SNAPSHOT_WITHDRAWN`，该指纹已停止使用。核对替代版本的来源，明确切换目录后重新检索。旧游标和复核文件保留其原指纹。

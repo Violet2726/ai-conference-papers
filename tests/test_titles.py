@@ -78,3 +78,18 @@ def test_real_titles_round_trip_links_and_use_normal_scope():
             args = parse_qs(urlsplit(url).fragment.partition("?")[2])
             assert args["q"] == [phrase.q] and args["paper"] == [pid]
         assert db.search(Query.for_title("Ad Hoc Teamwork", years=[2023])).total >= 1
+
+
+def test_whole_title_precedes_extensions_only_for_relevance():
+    from confpapers.snapshot import PIN
+
+    with Catalog.open(snapshot=PIN["snapshot"]) as db:
+        pid = "iccv-2023-Kirillov_Segment_Anything_ICCV_2023_paper"
+        literal = Query.for_title("Segment Anything")
+        first = db.search(literal, limit=1)
+        assert first.items[0].id == pid and first.next_cursor
+        second = db.search(literal, limit=1, cursor=first.next_cursor)
+        assert second.items[0].id != pid
+        assert db.search(Query("Segment Anything"), limit=1).items[0].id == pid
+        latest = db.search(Query.for_title("Segment Anything", sort="year"))
+        assert latest.total == first.total and latest.items[0].year > 2023

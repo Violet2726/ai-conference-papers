@@ -15,7 +15,7 @@ CONTRACT = 1
 PAGE = 32
 AUTHOR_STRIDE = 32
 SHARDS = ("cards", "details", "identifiers", "postings")
-ROOT_ROLES = ("catalog", "locator", "sources", "contracts", "lexicon", "facets", "titles", *SHARDS)
+ROOT_ROLES = ("locator", "sources", "contracts", "lexicon", "facets", "titles", *SHARDS)
 CARD_FIELDS = ("id", "title", "venue", "year", "authors", "track", "topic", "presentation", "status")
 PAPER_FIELDS = (
     *CARD_FIELDS,
@@ -29,7 +29,7 @@ PAPER_FIELDS = (
 )
 DIGEST = re.compile("[0-9a-f]{64}")
 RELEASE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}")
-SAFE_PATH = re.compile(r"(?:[a-z0-9][a-z0-9_-]*/)*[a-z0-9][a-z0-9_-]*\.jsonl?\.gz")
+SAFE_PATH = re.compile(r"(?:[a-z0-9][a-z0-9_-]*/)*[a-z0-9][a-z0-9_-]*\.json\.gz")
 MAX_FILE = 64 * 1024**2
 MAX_MANIFEST = 2 * 1024**2
 

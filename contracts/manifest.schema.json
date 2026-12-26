@@ -97,7 +97,7 @@
             "type": "integer"
           },
           "path": {
-            "pattern": "^(?:[a-z0-9][a-z0-9_-]*/)*[a-z0-9][a-z0-9_-]*\\.jsonl?\\.gz$",
+            "pattern": "^(?:[a-z0-9][a-z0-9_-]*/)*[a-z0-9][a-z0-9_-]*\\.json\\.gz$",
             "type": "string"
           },
           "records": {
@@ -106,7 +106,6 @@
           },
           "role": {
             "enum": [
-              "catalog",
               "locator",
               "sources",
               "contracts",

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 from collections import Counter, OrderedDict
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -24,6 +25,7 @@ from .errors import CatalogError, IntegrityError
 
 BUNDLED = Path(__file__).resolve().parent / "data"
 PIN = json.loads(BUNDLED.with_name("pin.json").read_bytes())
+WITHDRAWN = frozenset(json.loads(BUNDLED.with_name("withdrawn.json").read_bytes())["snapshots"])
 
 
 def home(root: str | Path | None) -> Path:
@@ -35,6 +37,8 @@ def home(root: str | Path | None) -> Path:
 def check_snapshot(snapshot: str) -> None:
     if not isinstance(snapshot, str) or not DIGEST.fullmatch(snapshot):
         raise CatalogError(field="snapshot")
+    if snapshot in WITHDRAWN:
+        raise CatalogError("SNAPSHOT_WITHDRAWN")
 
 
 def locate(root: str | Path | None, snapshot: str | None) -> tuple[Path, str]:
@@ -99,7 +103,7 @@ def _validate_manifest(value: dict) -> None:
             paths.add(entry["path"])
         counts = Counter(f["role"] for f in files)
         for role in ROOT_ROLES:
-            if role in ("catalog", "locator"):
+            if role == "locator":
                 if (
                     counts[role] != len(names)
                     or {f["edition"] for f in files if f["role"] == role} != names
@@ -156,9 +160,7 @@ class Store:
         self.snapshot = snapshot
         raw = read_file(path, "manifest.json", MAX_MANIFEST, "manifest")
         self.manifest = parse_manifest(raw, snapshot)
-        self.files = {
-            f["role"]: f for f in self.manifest["files"] if f["role"] not in ("catalog", "locator")
-        }
+        self.files = {f["role"]: f for f in self.manifest["files"] if f["role"] != "locator"}
         self.size = self.manifest["records"]
         self._directories: dict[str, list[dict]] = {}
         self._cache: OrderedDict[str, tuple[int, Any]] = OrderedDict()
@@ -178,11 +180,7 @@ class Store:
         raw = read_file(self.root, path, info["bytes"], role)
         data = decode(info, raw)
         try:
-            value = (
-                [json.loads(line) for line in data.splitlines()]
-                if role == "catalog"
-                else json.loads(data)
-            )
+            value = json.loads(data)
             if not isinstance(value, (list, dict)) or len(value) != info["records"]:
                 raise IntegrityError(role)
         except (ValueError, RecursionError):
@@ -225,6 +223,11 @@ class Store:
                 raise IntegrityError(role)
             self._directories[role] = items
         return self._directories[role]
+
+    def records(self) -> Iterator[dict]:
+        """Read each canonical record once without retaining decoded pages."""
+        for info in self.directory("details"):
+            yield from self.read(info, cache=False)
 
     def record(self, n: int, full: bool = False) -> dict:
         role = "details" if full else "cards"

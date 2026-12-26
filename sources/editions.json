@@ -3,6 +3,7 @@
     "gap": null,
     "observed_on": "2026-10-29",
     "records": 1719,
+    "release_sha256": "2dbf9993360f5d5582bfcde24cbd0ac645b0ca1b2eab9ed2501883a0af6002c8",
     "sha256": "c558870f2f8c5b3071645c3f166da58e5203b22a24796d045e27f0f08f40fbe0",
     "status": "published",
     "tracks": {
@@ -15,6 +16,7 @@
     "gap": null,
     "observed_on": "2026-10-29",
     "records": 2517,
+    "release_sha256": "0f50f019c2bbae7186cc6d0cdccd655e35cb032da755e71f9a7c0fd5c10cdc99",
     "sha256": "5058af86ad9b7a4d3047caa3ca4553c4e2ae7efbe1da9ec6419555aaebfe2b5a",
     "status": "published",
     "tracks": {
@@ -27,6 +29,7 @@
     "gap": null,
     "observed_on": "2026-10-29",
     "records": 3181,
+    "release_sha256": "2b467cd46a10a78e9390ea18a5b870cbcbc0bb7399f5409083218d52b3a09356",
     "sha256": "4e904bcbdbf13f2315a13e27b0e1f09c4d138c2c0471c3cb536a04660939394b",
     "status": "published",
     "tracks": {
@@ -39,6 +42,7 @@
     "gap": null,
     "observed_on": "2026-10-29",
     "records": 4417,
+    "release_sha256": "7649d8e4b63bf0cf3b679dfb052031de8b8b6db730736d1acbf9e275ca3fa086",
     "sha256": "d100667eba505422e73fe19486d95b5f2a179656ce83a1d0859bd1bf0061114e",
     "status": "published",
     "tracks": {
@@ -51,6 +55,7 @@
     "gap": null,
     "observed_on": "2026-12-22",
     "records": 1075,
+    "release_sha256": "601790505a41144c4b595d98f23b0ce5f736b26b605b93719ba1c2586e835675",
     "sha256": "a5cb5dcabd9c27de95dc3bbac68aa7f08c9ade80c18a22b34612741f83127f5e",
     "status": "published",
     "tracks": {
@@ -62,6 +67,7 @@
     "gap": null,
     "observed_on": "2026-12-22",
     "records": 940,
+    "release_sha256": "a85610bf60d78ca0672ce4d05db9b8edcd061136c1e9158739c8872e2ee37e21",
     "sha256": "a13a1d62a915c3d5c66846b4454efbb92e2544801d5d2080d98cb6789f134abb",
     "status": "published",
     "tracks": {
@@ -73,6 +79,7 @@
     "gap": null,
     "observed_on": "2026-12-22",
     "records": 1699,
+    "release_sha256": "b53804a4f9af5d533ce0e6fe36e007f089f17e96229745ab51f503b258d34716",
     "sha256": "0bca740ebcaec6b1a128238327f4f3675fb97a59e04a71ce37cef3062793eacb",
     "status": "published",
     "tracks": {
@@ -84,6 +91,7 @@
     "gap": null,
     "observed_on": "2026-12-22",
     "records": 2296,
+    "release_sha256": "2dc69fc75ee7238cc33d02fb874db8c2c2211e2ec366ce02c0417981decb5615",
     "sha256": "b2b10310b1155d938731ba42feca6c3bb2863e349cc032a073605b71999f606d",
     "status": "published",
     "tracks": {
@@ -95,6 +103,7 @@
     "gap": null,
     "observed_on": "2026-12-22",
     "records": 909,
+    "release_sha256": "72d283ca9ee10adbf866288b7429a5396fd4f82733a94345a87527844b3bbdda",
     "sha256": "0ed94020686d08f91fbd81f77d24fdb06a78825255b1bcfbc24048a81b1e585d",
     "status": "published",
     "tracks": {
@@ -106,6 +115,7 @@
     "gap": null,
     "observed_on": "2026-12-04",
     "records": 1157,
+    "release_sha256": "d6fa5d6064c5fc96a14ccf73ac5d7adc6cbe2e4ec8f982563d2d078cd11e1479",
     "sha256": "bf6b681a3c220838a4d456ef83d3302d521bb9eb5bdc68f09ae8537de87de48b",
     "status": "published",
     "tracks": {
@@ -118,6 +128,7 @@
     "gap": null,
     "observed_on": "2026-12-04",
     "records": 1420,
+    "release_sha256": "b3bb691efd1d84dc8dc33212b40c04d5ed6cbe5fcf8d62011bc1a98b2a2f7af8",
     "sha256": "e4e266973863d20fd2347c98ce2c132250f439a6e7979abcf4d7a98431aad409",
     "status": "published",
     "tracks": {
@@ -131,6 +142,7 @@
     "gap": "unresolved_regular_dois_55",
     "observed_on": "2026-12-22",
     "records": 1724,
+    "release_sha256": "773d7c48a060cfabdff3f552530fd2b6fbad220204b19a70a2d695072d5ec867",
     "sha256": "7b2f5b616d422cc3bef356c82123673c16867bccb2deb0a6ed6be908d865db6f",
     "status": "published",
     "tracks": {
@@ -144,6 +156,7 @@
     "gap": null,
     "observed_on": "2026-12-22",
     "records": 2353,
+    "release_sha256": "d838416929dd8675b0726194600fd0755fe9fbd47d5ec064b81f61a57c91f22f",
     "sha256": "e78f7bc9530f00432688664d202f584674476c07308e8218bab9957e79057aea",
     "status": "published",
     "tracks": {
@@ -154,6 +167,7 @@
     "gap": null,
     "observed_on": "2026-12-22",
     "records": 2716,
+    "release_sha256": "61461b94951e90187bc2ecd7b6f66958591c5550052578c04416206c701465c9",
     "sha256": "c55a36f44be1098e4d6e602081ab63548e2734e944668b0378f6d41ef5a2074d",
     "status": "published",
     "tracks": {
@@ -164,6 +178,7 @@
     "gap": null,
     "observed_on": "2026-12-22",
     "records": 2871,
+    "release_sha256": "b69ce3900b3ad7f6be5bb2d4a007fedd1a97bfa6522901e22e57d0bd9288dd89",
     "sha256": "a65f1d2d757290bbecdd9974511281b51c202a94ec667f0c7727a305b53107e1",
     "status": "published",
     "tracks": {
@@ -174,6 +189,7 @@
     "gap": null,
     "observed_on": "2026-12-22",
     "records": 4042,
+    "release_sha256": "57d5b0827a7359ea2bd60a09b83071b8364a67750c93f627fe45f9c73ff29cbe",
     "sha256": "751870b4b1527fad8a80575c8b0812a990ad6095fe35cb38f99194e6a49a4e3a",
     "status": "published",
     "tracks": {
@@ -184,6 +200,7 @@
     "gap": null,
     "observed_on": "2026-12-22",
     "records": 2156,
+    "release_sha256": "882e814378fa275ffe10be0474337aa26e7413c9fd2924dec91172b73243e3a3",
     "sha256": "27283bd3be0eea2271ee931b6621332c827c9b5a71e13bbbed57a39a34e9ffcf",
     "status": "published",
     "tracks": {
@@ -194,6 +211,7 @@
     "gap": null,
     "observed_on": "2026-12-22",
     "records": 2701,
+    "release_sha256": "96af3929cf31c5754fcb6f395aa8dddde036acb23f80f6a22ee379c18f6b7640",
     "sha256": "2973df3975de375657d61057ef54402fc9c8301516050bae3a29217e08b908e6",
     "status": "published",
     "tracks": {
@@ -204,6 +222,7 @@
     "gap": null,
     "observed_on": "2026-12-22",
     "records": 1574,
+    "release_sha256": "a029cdaf6d0c2edd3020e89beb61340fccd20ff4aacbc00b9f0a0d78dfeba012",
     "sha256": "c4a3a164c46486a92477a1b61c226e326fa0ea1451fb3b58887cc85f5eac4577",
     "status": "accepted",
     "tracks": {
@@ -214,6 +233,7 @@
     "gap": null,
     "observed_on": "2026-12-22",
     "records": 2260,
+    "release_sha256": "fd061afb076beda2b23d894ba30c9d81b6ab75137a805c9abc31e38353fbf58e",
     "sha256": "080724cb682856668eb6cf2070ee810296acc08369468dcf3c828f1a03effc29",
     "status": "published",
     "tracks": {
@@ -224,6 +244,7 @@
     "gap": null,
     "observed_on": "2026-12-22",
     "records": 3703,
+    "release_sha256": "3ebde8030394995af2796e8d5cf818235aaa5ee0ddb814064327a571a9973b8a",
     "sha256": "e2f7ce17b6527a2280f768af929a2a2ca9f5b4019fab4dcd4eb10540b3885ae2",
     "status": "published",
     "tracks": {
@@ -234,6 +255,7 @@
     "gap": null,
     "observed_on": "2026-12-22",
     "records": 5351,
+    "release_sha256": "fa2c46b031f4ae442884536aa6c6dce11eb90b06356952370c7d5e07a8ef227b",
     "sha256": "19daa304c321417764de14e9431a3d90b62db6570a2a9357ce3488eb6dd60406",
     "status": "published",
     "tracks": {
@@ -244,6 +266,7 @@
     "gap": null,
     "observed_on": "2026-12-22",
     "records": 1828,
+    "release_sha256": "da01ea2d7fe558033911fb1e0796b5fd2821558638848adb2b3551c30137b9ac",
     "sha256": "e57802c5072298ac20bd3a962bc009e5b876774f900f2d414ae4d7a7787feb66",
     "status": "published",
     "tracks": {
@@ -254,6 +277,7 @@
     "gap": null,
     "observed_on": "2026-12-22",
     "records": 2610,
+    "release_sha256": "c2a4d975514738d1e7b34584b4393a3704ff61a6b79d584a9a32d901dcf0b66f",
     "sha256": "89247a4cb564062f54d7206486d4d19cc590fd806398c99d35288243f9eee043",
     "status": "published",
     "tracks": {
@@ -265,6 +289,7 @@
     "gap": null,
     "observed_on": "2026-12-22",
     "records": 3330,
+    "release_sha256": "d37339eb1cdcb4eff2003def4fd9396af2b21bc38b28a9c2e4e73ae777039789",
     "sha256": "a263d3274b24e8ca4bd61e0ea2e8914cdb05cc1b2009924ace87bc4b02588d42",
     "status": "published",
     "tracks": {
@@ -276,6 +301,7 @@
     "gap": null,
     "observed_on": "2026-12-22",
     "records": 6552,
+    "release_sha256": "d86f18dc8c1fc939427f337bb7c7262d0961febb258cdd5fd3607e9098590626",
     "sha256": "af0363da18865101e11572fe97d4c55795d5c00ba99f05baa081f4ed1884bff4",
     "status": "published",
     "tracks": {
@@ -287,6 +313,7 @@
     "gap": null,
     "observed_on": "2026-12-04",
     "records": 496,
+    "release_sha256": "9f87b384baec4485a5ccaf024255b9d600966f8e893de63971d5d0e8dc7069c5",
     "sha256": "a1ecaf3054e49cf7960dfe22944948a3497186e5f38201a2b707e3a863d99aa6",
     "status": "published",
     "tracks": {
@@ -298,6 +325,7 @@
     "gap": null,
     "observed_on": "2026-12-04",
     "records": 562,
+    "release_sha256": "87840b980135fe7ebf0c95b88dd19de69879a28ea179600936053b8700a43652",
     "sha256": "6522feb5ae581d3817c4dc00714a34c27cd88185017d0052b3ba149679bdcf55",
     "status": "published",
     "tracks": {
@@ -309,6 +337,7 @@
     "gap": null,
     "observed_on": "2026-12-04",
     "records": 771,
+    "release_sha256": "5a2a9feff29f0704b617013e2d6696365ee720061c781f7af555bbd2315f26c8",
     "sha256": "d3518a4f327a5bb60be15c85728555ac9af054239ce0925f149d2571407390d9",
     "status": "published",
     "tracks": {
@@ -321,6 +350,7 @@
     "gap": null,
     "observed_on": "2026-12-22",
     "records": 1407,
+    "release_sha256": "f62f71a9028aa01379795825ba18ccfca31f1900862acd318b1c20b8cdf15185",
     "sha256": "c5ae82d6fcfe41b7f2c66ae8d5a006d69d17cefacd270bf4eeebf99f5be49f83",
     "status": "published",
     "tracks": {
@@ -335,6 +365,7 @@
     "gap": null,
     "observed_on": "2026-12-04",
     "records": 3540,
+    "release_sha256": "f3d6200fc76673ec314eee58cf363f2c405a79ce30cd99e7280460a8328c66a0",
     "sha256": "95b4ec49c04b92067bef277cce21f247f45ba6ffb1f6a01df06afa7fd8bd07c7",
     "status": "published",
     "tracks": {
@@ -346,6 +377,7 @@
     "gap": null,
     "observed_on": "2026-12-04",
     "records": 4493,
+    "release_sha256": "6d0cbad0ada69a6ab00e2e0643ceed2d99fcb15760c5250246d378fdab3da26d",
     "sha256": "0195e66747758174044aeca8a199dcad716b78d2fa209fff2d810b8ab8c5c763",
     "status": "published",
     "tracks": {
@@ -357,6 +389,7 @@
     "gap": null,
     "observed_on": "2026-12-22",
     "records": 5823,
+    "release_sha256": "de19dd41826fec6b7d9020c96e854761f499ac87c8e997f3c728bba98686770b",
     "sha256": "0e62f25a4a66287089128f119d33bca2916ffdf6e2d1cda4ad5c9d26c3745e25",
     "status": "published",
     "tracks": {
@@ -369,6 +402,7 @@
     "gap": "schedule_only",
     "observed_on": "2026-12-22",
     "records": 9001,
+    "release_sha256": "765fab58ec729d9b200d115dd1b13b0010de85b68e8e8a48329388656d9e6820",
     "sha256": "acba0b1457c9bbb01b21f2d7dd50ee4cb384ad52ff91a7a5d26abb65a3a48715",
     "status": "accepted",
     "tracks": {
@@ -381,6 +415,7 @@
     "gap": null,
     "observed_on": "2026-12-04",
     "records": 372,
+    "release_sha256": "4c046df933937f24969aa4abee4398bc433baae6edd0ea9c2771a4639e7c03b4",
     "sha256": "b8c054a55b865aa714c2a8f0a9b738b841da89d321a87843debbf684a28c9f1c",
     "status": "published",
     "tracks": {
@@ -395,6 +430,7 @@
     "gap": null,
     "observed_on": "2026-12-04",
     "records": 301,
+    "release_sha256": "877b2f085b4394fbad5c96c9f07dcbf5e51641800a5fdf40418d203a2d8712dc",
     "sha256": "6f9b7de672a80aba55c6823c945fdcd5453a1fbeae673a045d61c21aad6a5724",
     "status": "published",
     "tracks": {
@@ -408,6 +444,7 @@
     "gap": null,
     "observed_on": "2026-12-04",
     "records": 435,
+    "release_sha256": "14132de84066fbdc97ebd495d4bec9365862f3ce515cbc5f21f2599653d3b6e8",
     "sha256": "cb1a60ccb3e97371423e417b28d3e79c7dc0b8e8486967846d4425c5f473bd7c",
     "status": "published",
     "tracks": {
@@ -423,6 +460,7 @@
     "gap": null,
     "observed_on": "2026-12-22",
     "records": 626,
+    "release_sha256": "5ae1feb94d264bb95df2b4c6b30a62fa38ca8e4a14a544c1808d02fe32f251f5",
     "sha256": "36b4d529b31d3f36614b8bc0b5f02c1ba4898c7a14c49c1d3aa7e2fe6aa52b95",
     "status": "published",
     "tracks": {
@@ -439,6 +477,7 @@
     "gap": null,
     "observed_on": "2026-12-04",
     "records": 402,
+    "release_sha256": "1fd139060372762a1d78bcf55c3697afe1ad96943b6c288f5f892215fb16b950",
     "sha256": "c7e8de8c41758bf746890240f4ab792fc1ad9098d42fdcc18b4d98c821662a83",
     "status": "published",
     "tracks": {
@@ -450,6 +489,7 @@
     "gap": null,
     "observed_on": "2026-12-04",
     "records": 428,
+    "release_sha256": "454f7a40aab5a3edbe4a0eaf9e1a85ebd9fefb6885dcf0812daeba31890a7410",
     "sha256": "bfa123c08a0445dd29e332579c01b2d187c918478a3adf972fc00b0c880562ec",
     "status": "published",
     "tracks": {
@@ -461,6 +501,7 @@
     "gap": null,
     "observed_on": "2026-12-04",
     "records": 442,
+    "release_sha256": "7d682b4306c8198d39d58bb8c32e9691ef8e3b014a2d044ea1075e7634f0b9d5",
     "sha256": "ba9e91d8cae1ee6504f0742f1d1cbe8403dfe1ca9f04bc77889abc91d6b24149",
     "status": "published",
     "tracks": {
@@ -472,6 +513,7 @@
     "gap": null,
     "observed_on": "2026-12-22",
     "records": 950,
+    "release_sha256": "b0ab1dbc9bb61102f0144319c6e1a27b5897192e9f0df7df55bfb8ba422eb79b",
     "sha256": "0ed06cceba1ab8751a9356df9fda7fd94e690caf0f4ae3c9bbcf4db7d336fbd2",
     "status": "published",
     "tracks": {

@@ -113,6 +113,16 @@ def check_atom(paper: list, atom: tuple) -> int:
     return best
 
 
+def whole_title(groups: list, excluded: list, title: list[str]) -> bool:
+    return (
+        len(groups) == 1
+        and not excluded
+        and len(title) >= 2
+        and all(not prefix and field in ("", "title") for field, _, prefix, _ in groups[0])
+        and [word for _, tokens, _, _ in groups[0] for word in tokens] == title
+    )
+
+
 def scan(rows: list[dict], query: dict) -> list[str]:
     groups, exclude = expression(query.get("q", ""), query.get("expand", False))
     author = set(tokenize(query.get("author", "")))
@@ -142,7 +152,12 @@ def scan(rows: list[dict], query: dict) -> list[str]:
                 case "oldest":
                     key = (row["year"], row["id"])
                 case _:
-                    key = (-best, -row["year"], row["id"])
+                    key = (
+                        not whole_title(groups, exclude, paper[0][0]),
+                        -best,
+                        -row["year"],
+                        row["id"],
+                    )
             scored.append((key, row["id"]))
     return [pid for key, pid in sorted(scored)]
 

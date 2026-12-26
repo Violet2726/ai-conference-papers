@@ -138,8 +138,11 @@ def test_first_read_requires_no_setup_network_or_writable_store(tmp_path, monkey
     monkeypatch.setattr("socket.socket.connect", unexpected)
     monkeypatch.setattr("socket.getaddrinfo", unexpected)
     with Catalog.open() as db:
-        assert db.search({"q": "C++"}).total == 51
-        assert db.search({"q": "C#"}).total == 5
+        for term in ("C++", "C#"):
+            page = db.search({"q": term}, fields=["match"])
+            assert page.total and all(
+                hit.match[0]["text"].casefold() == term.casefold() for hit in page.items
+            )
         assert db.get("iclr-2023-r90KYcuB7JS").year == 2023
         assert db.get("acl-2023-short.133").abstract
     assert not list(tmp_path.iterdir())

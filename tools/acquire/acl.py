@@ -27,6 +27,7 @@ def parse(xml: bytes, year: int) -> list[dict]:
             number = paper.get("id", "")
             if (
                 not number.isdigit()
+                or paper.get("type") == "frontmatter"
                 or paper.find("removed") is not None
                 or paper.find("retracted") is not None
             ):

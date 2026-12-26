@@ -40,6 +40,7 @@ GREEK = dict(
 TOKEN = re.compile(r"c(?:\+\+|#)(?![^\W_])|[^\W_]+")
 LEXEME = re.compile(r'(-?)(?:([A-Za-z]+):)?(?:"([^"]*)"|([^\s"]+))(?=$|\s)')
 PAPER_ID = re.compile(r"([a-zA-Z][a-zA-Z0-9]{1,15})-([0-9]{4})-([A-Za-z0-9_-][\w.-]*)", re.ASCII)
+ARXIV = re.compile(r"[0-9]{2}(?:0[1-9]|1[0-2])\.[0-9]{4,5}(?:v[1-9][0-9]*)?")
 OPENREVIEW = re.compile(r"[-_A-Za-z0-9]{8,14}")
 DOI = re.compile(r"10\.[0-9]{4,9}/[^\s<>]+")
 HOSTS = frozenset(
@@ -53,6 +54,7 @@ HOSTS = frozenset(
         "proceedings.mlr.press",
         "ojs.aaai.org",
         "dl.acm.org",
+        "dblp.org",
         "arxiv.org",
         "raw.githubusercontent.com",
     )
@@ -82,6 +84,7 @@ class Query:
     sort: str = "relevance"
     expand: bool = False
     include_inactive: bool = False
+    with_abstract: bool = False
 
     def __post_init__(self) -> None:
         for name, limit in (("q", 512), ("author", 160)):
@@ -103,11 +106,18 @@ class Query:
                 for val in v
             ):
                 raise InvalidQuery("invalid_filter", field=name)
+            if name in {"venues", "editions"}:
+                # Both the printed acronym (ACM MM) and the catalog slug
+                # (acmmm) serialize to the same search and cursor identity.
+                v = [val.lower().replace(" ", "") for val in v]
+                if "" in v:
+                    raise InvalidQuery("invalid_filter", field=name)
             object.__setattr__(self, name, tuple(sorted(set(v))))
         if (
             self.sort not in SORTS
             or type(self.expand) is not bool
             or type(self.include_inactive) is not bool
+            or type(self.with_abstract) is not bool
         ):
             raise InvalidQuery("invalid_option")
 
@@ -276,12 +286,17 @@ def identifier(text: str) -> tuple[str, bool] | None:
         if DOI.fullmatch(doi):
             return ("doi:" + doi.lower(), False)
         raise InvalidQuery("invalid_doi")
+    if re.match(r"^arxiv:", text, re.I):
+        value = text.split(":", 1)[1].strip()
+        if not ARXIV.fullmatch(value):
+            raise InvalidQuery("invalid_identifier")
+        return ("arxiv:" + value, False)
     if re.match(r"^openreview:", text, re.I):
         value = text.split(":", 1)[1].strip()
         if not OPENREVIEW.fullmatch(value):
             raise InvalidQuery("invalid_identifier")
         return ("or:" + value, False)
-    if re.match(r"^(?:[a-z]+://|(?:dx\.)?doi\.org/|openreview\.net/)", text, re.I):
+    if re.match(r"^(?:[a-z]+://|(?:dx\.)?doi\.org/|openreview\.net/|arxiv\.org/)", text, re.I):
         try:
             url = urlsplit(text if "://" in text else "https://" + text)
             host = url.hostname
@@ -296,10 +311,18 @@ def identifier(text: str) -> tuple[str, bool] | None:
                 raise ValueError()
             if host in ("doi.org", "dx.doi.org") and not url.query and DOI.fullmatch(path[1:]):
                 return ("doi:" + path[1:].lower(), False)
+            if host == "arxiv.org" and not url.query:
+                if match := re.fullmatch(r"/(abs|pdf)/([^/]+)/?", path):
+                    value = match[2].removesuffix(".pdf") if match[1] == "pdf" else match[2]
+                    if ARXIV.fullmatch(value):
+                        return ("arxiv:" + value, False)
+                raise ValueError()
             if host == "openreview.net" and path in ("/forum", "/pdf"):
                 args = parse_qs(url.query, keep_blank_values=True, strict_parsing=True)
                 if set(args) == {"id"} and len(args["id"]) == 1 and OPENREVIEW.fullmatch(args["id"][0]):
                     return ("or:" + args["id"][0], False)
+            if host == "dblp.org" and path.startswith("/rec/"):
+                path = path.removesuffix(".html")
             if host in HOSTS and path.strip("/") and not url.query:
                 return ("url:" + host + path.rstrip("/"), False)
         except (ValueError, UnicodeError):
@@ -308,3 +331,24 @@ def identifier(text: str) -> tuple[str, bool] | None:
     if OPENREVIEW.fullmatch(text):
         return ("or:" + text, True)
     return None
+
+
+def record_keys(row: dict) -> set[str]:
+    """Only an attested preprint version and its unversioned record are aliases."""
+    keys = set()
+    for field in ("id", "url", "pdf_url", "doi"):
+        if value := row[field]:
+            route = identifier(value)
+            if route is None:
+                raise ValueError(f"unsupported {field}")
+            keys.add(route[0])
+    if row["openreview_id"]:
+        keys.add("or:" + row["openreview_id"])
+    credit = row["evidence"]["abstract"]
+    if credit.get("provider") == "arxiv":
+        route = identifier(credit["locator"])
+        if not route or not route[0].startswith("arxiv:"):
+            raise ValueError("invalid preprint locator")
+        keys.add(route[0])
+        keys.add(re.sub(r"v[0-9]+$", "", route[0]))
+    return keys

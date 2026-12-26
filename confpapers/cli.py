@@ -61,6 +61,11 @@ def parser() -> Parser:
             p.add_argument("--author")
             p.add_argument("--expand", action="store_true")
             p.add_argument("--include-inactive", action="store_true")
+            p.add_argument(
+                "--with-abstract",
+                action="store_true",
+                help="Require an abstract in this offline snapshot",
+            )
             if name == "search":
                 p.add_argument("--limit", type=int)
                 p.add_argument("--facets")

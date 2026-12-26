@@ -1,68 +1,68 @@
 {
   "acl/2023": {
     "file": "2023.acl.xml",
-    "observed_on": "2026-12-22",
-    "sha256": "6913f90c6c8aba6d11937b024c4a797b272141475ac97b0c6f0925fddea6a02a",
-    "url": "https://raw.githubusercontent.com/acl-org/acl-anthology/master/data/xml/2023.acl.xml"
+    "observed_on": "2026-12-26",
+    "sha256": "1d62871855c28d84b828670292d72ab721245bc219a85667d20009ba00fc5359",
+    "url": "https://raw.githubusercontent.com/acl-org/acl-anthology/addbef65172d11e1e7eb9eacacb9489a58ee6c59/data/xml/2023.acl.xml"
   },
   "acl/2024": {
     "file": "2024.acl.xml",
-    "observed_on": "2026-12-22",
-    "sha256": "4600988881c40dbd150e20f81c5f4c9244a719bf20931ece9d8d6a0394a2a356",
-    "url": "https://raw.githubusercontent.com/acl-org/acl-anthology/master/data/xml/2024.acl.xml",
+    "observed_on": "2026-12-26",
+    "sha256": "dce356d882dfcd4c708060abd8780c6996120dcb1fcfb6e61e24f7d2ea54356f",
+    "url": "https://raw.githubusercontent.com/acl-org/acl-anthology/addbef65172d11e1e7eb9eacacb9489a58ee6c59/data/xml/2024.acl.xml",
     "articles": [
       {
         "url": "https://aclanthology.org/2024.acl-long.475.pdf",
         "file": "acl-2024-long.475.pdf",
         "sha256": "0f7e4d084c6c920d4f6deb9f4f23d985fbeeff928693a26baee336c7f8b8f881",
         "abstract_sha256": "2ef8942584491beab662497f5bdbaa6e4040fdd45883f4cd6fa6f9cd972b8454",
-        "observed_on": "2026-12-22"
+        "observed_on": "2026-12-26"
       }
     ]
   },
   "acl/2025": {
     "file": "2025.acl.xml",
-    "observed_on": "2026-12-22",
-    "sha256": "2471f9b19050e72d4d2291a2d7409f6c0b87cbc261a07be525101ef55882056d",
-    "url": "https://raw.githubusercontent.com/acl-org/acl-anthology/master/data/xml/2025.acl.xml"
+    "observed_on": "2026-12-26",
+    "sha256": "777750f7d453be1dfff4c0a55dfb9357ab00cae16d7f6a9d1192d3483e70c3eb",
+    "url": "https://raw.githubusercontent.com/acl-org/acl-anthology/addbef65172d11e1e7eb9eacacb9489a58ee6c59/data/xml/2025.acl.xml"
   },
   "acl/2026": {
     "file": "2026.acl.xml",
-    "observed_on": "2026-12-22",
-    "sha256": "7ab86dc0dcef79f475cdd0908bfa3c98c04de32de3e3ef2ee1cee78ffb4c3b1d",
-    "url": "https://raw.githubusercontent.com/acl-org/acl-anthology/master/data/xml/2026.acl.xml",
+    "observed_on": "2026-12-26",
+    "sha256": "882bb16481d56cf5fa4800598e9cd911c03024c55bd6c6e8c42b6984ba7be2bb",
+    "url": "https://raw.githubusercontent.com/acl-org/acl-anthology/addbef65172d11e1e7eb9eacacb9489a58ee6c59/data/xml/2026.acl.xml",
     "articles": [
       {
         "url": "https://aclanthology.org/2026.acl-long.1232.pdf",
         "file": "acl-2026-long.1232.pdf",
         "sha256": "a1c4e22bcdb1f5583eb33dd1abfe3f6a05ad4e156e62f83959ede2a95857ace5",
         "abstract_sha256": "147d04edfd095d18b43efd7ec304e70f0bae236514352b2e763b78a894a50c94",
-        "observed_on": "2026-12-22"
+        "observed_on": "2026-12-26"
       }
     ]
   },
   "icml/2023": {
     "file": "v202.bib",
-    "observed_on": "2026-12-22",
+    "observed_on": "2026-12-26",
     "sha256": "c51ade876ab985f59f1bcb3d812dee2f700758827eb90d2d6e8f3b47baa60c8b",
     "url": "https://proceedings.mlr.press/v202/assets/bib/bibliography.bib"
   },
   "icml/2024": {
     "file": "v235.bib",
-    "observed_on": "2026-12-22",
-    "sha256": "1763a8ce9a1246a46306ab9150fea59ab26696e09df568d08843163019b6de00",
+    "observed_on": "2026-12-26",
+    "sha256": "8aeebef5f334a3ce167aa9dc9d2026408f35e71bdfebabbeb9c1844550a9bcaf",
     "url": "https://proceedings.mlr.press/v235/assets/bib/bibliography.bib"
   },
   "icml/2025": {
     "file": "v267.bib",
-    "observed_on": "2026-12-22",
-    "sha256": "b34479b82aaf9da879063fcd97df5e24e5bbde77e7e24a9e099b07265d05b218",
+    "observed_on": "2026-12-26",
+    "sha256": "fbdc84e6c86d6d543c5fd4f31d38656916b751ca39dc5134fec018a06c48d6af",
     "url": "https://proceedings.mlr.press/v267/assets/bib/bibliography.bib"
   },
   "icml/2026": {
     "file": "v306.bib",
-    "observed_on": "2026-12-22",
-    "sha256": "fa1253107243ca91d1d8f0e78fab04f7c79dc1a663be84b5ddc86944fc1e2542",
+    "observed_on": "2026-12-26",
+    "sha256": "bda75d213b80dd096f73144a7d8c7a464fd762ed45002d3a68bb2738086a661e",
     "url": "https://proceedings.mlr.press/v306/assets/bib/bibliography.bib"
   }
 }

@@ -1,6 +1,6 @@
 # AI Conference Papers
 
-[在线检索](https://ai-conference-papers-web.vercel.app/) · [SDK 与离线目录](https://github.com/Violet2726/ai-conference-papers/releases/tag/data-2026.12.23) · [网页源码](https://github.com/Violet2726/ai-conference-papers/tree/frontend) · [可选翻译服务](https://github.com/Violet2726/ai-conference-papers/tree/services)
+[在线检索](https://ai-conference-papers-web.vercel.app/) · [SDK 与离线目录](https://github.com/Violet2726/ai-conference-papers/releases/tag/data-2026.12.26) · [网页源码](https://github.com/Violet2726/ai-conference-papers/tree/frontend) · [可选翻译服务](https://github.com/Violet2726/ai-conference-papers/tree/services)
 
 [English](README.en.md) · [Agent 使用规约](confpapers/AGENT.md) · [查询与证据](docs/schema.md) · [来源范围](docs/sources.md) · [维护与复现](docs/maintenance.md)
 
@@ -8,10 +8,10 @@
 
 ## 离线查找第一篇论文
 
-**源码树和 wheel 都自带全量目录**。用 Python 3.12 或更高版本，无需下载数据、初始化数据库或创建索引。从源码树运行 `python -m confpapers`，也可以在单独的虚拟环境里安装[当前 wheel](https://github.com/Violet2726/ai-conference-papers/releases/download/data-2026.12.23/confpapers-2026.12.23-py3-none-any.whl)。
+**源码树和 wheel 都自带全量目录**。用 Python 3.12 或更高版本，无需下载数据、初始化数据库或创建索引。从源码树运行 `python -m confpapers`，也可以在单独的虚拟环境里安装[当前 wheel](https://github.com/Violet2726/ai-conference-papers/releases/download/data-2026.12.26/confpapers-2026.12.26-py3-none-any.whl)。
 
 ~~~sh
-python -m pip install --no-index ./confpapers-2026.12.23-py3-none-any.whl
+python -m pip install --no-index ./confpapers-2026.12.26-py3-none-any.whl
 confpapers status
 confpapers search '"retrieval augmented generation"' --edition acl/2023 --limit 5
 confpapers get acl-2023-short.133 --fields title,authors,abstract,url,evidence
@@ -27,7 +27,7 @@ confpapers search --title "Back to the Future: Toward a Hybrid Architecture for 
 
 ## 确认数据范围
 
-内置目录覆盖 2023–2026 年 11 个会议的 42 个届次，共 **97,150 条书目**。其中 **96,706 条带可查摘要**。其中 20,330 条来自开放出版卷，76,376 条是标记为 educational 的来源摘要，仅供学习使用。其余 444 条保留原始来源链接。会议录用日程与已出版卷册分开标记。
+内置目录覆盖 2023–2026 年的 11 个会议、42 个届次。**97,150 条书目中有 83,028 条带摘要**。其余 14,122 条仍可按题名、署名和标识查找。`--with-abstract` 只看有摘要的候选。检索范围不包含 PDF 正文。
 
 数据位于 `confpapers/data/`，清单指纹在 `confpapers/pin.json`。普通查询只校验读取的分块。要检查全部文件、查阅各届覆盖范围，可运行下列命令。
 
@@ -37,7 +37,7 @@ confpapers status --detail
 confpapers search '"high dimensional spheres"' --edition iclr/2023
 ~~~
 
-最后一条精确定位到 [ICLR 2023 的原始条目](https://openreview.net/forum?id=r90KYcuB7JS)。这份资料只支持从题名、署名和来源核对它。要了解具体结论，请打开原文。
+最后一条定位到 [ICLR 2023 录用记录](https://openreview.net/forum?id=r90KYcuB7JS)。用 `--fields title,abstract,evidence` 复核摘要出处。来自预印本的摘要可能与会议出版稿有差异。
 
 ## 在 Agent 中调用
 
@@ -64,6 +64,6 @@ with Catalog.open() as db:
 
 ## 开源与内容边界
 
-代码使用 [MIT](LICENSE)，目录资料保留各自适用的条件。摘要分为开放出版摘要和 educational 来源摘要。后者只为学习、研究和教学使用，不构成独立许可证。引用时应标注原论文、作者、来源和原始链接。各来源数据库的使用条件独立适用，详见[范围与限制](docs/sources.md)和[数据免责声明](docs/data-disclaimer.md)。链接不授予下载或改编原文的权限。
+代码使用 [MIT](LICENSE)。摘要取自明确许可的出版物或 OpenReview、arXiv 的公开元数据。`evidence.abstract` 记录依据。引用时请保留论文题名、作者顺序和原始来源。复用摘要时遵守对应条款并标明整理。见[来源与范围](docs/sources.md)和[数据使用](docs/data-disclaimer.md)。
 
 如发现错配或需要订正，请在[项目问题区](https://github.com/Violet2726/ai-conference-papers/issues)提供公开 ID、指纹和原站依据，无需上传 PDF、密钥、私人笔记或完整日志。

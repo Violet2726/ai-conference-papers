@@ -1,0 +1,50 @@
+{
+  "arxiv": {
+    "path": "arxiv.zip",
+    "url": "https://www.kaggle.com/datasets/Cornell-University/arxiv",
+    "sha256": "ed5ef123cd71880c0151f94e59d35706d5ca1079fa3ef999237b92e02202e0a0",
+    "observed_on": "2026-12-22"
+  },
+  "openreview": {
+    "url": "https://huggingface.co/datasets/papercopilot/openreview/tree/7dbc42efe90a89d3c413bfcb06440808f3bca6c8/venues",
+    "observed_on": "2026-12-26",
+    "files": {
+      "iclr2023.jsonl": "44f4f8342613a7a671b6fcc48da7f5c07f651325107ac848e3e16d9e6d658f50",
+      "iclr2024.jsonl": "cf69cd99a5f3b97537af2259931c3d61c1e97c693941a5e5de0c66e4397a4c1e",
+      "iclr2025.jsonl": "e1a1a5d8a792d3c410e2c4a382178e39a70a2d4ebff15095cc74c8197e4703bf",
+      "iclr2026.jsonl": "d5a5609a7297b5bc83101fbb112d7166685665851cf0e872afe0cd0d2805d4e6",
+      "nips2023.jsonl": "fa2d8525700e98d90b6d537a32ed3824ae57ef0e8a3e9664583cf7456a7f9e99",
+      "nips2024.jsonl": "428ebd69aea59ef4292faded411edf1a7ae878ae53ab53c1f283291088b04b5a",
+      "nips2025.jsonl": "c7c9c481fe1dab5c30e7edea244104857039d1e02959c9ced0a2147bfa20806f",
+      "nips2026.jsonl": "604a8db32f5e94c01c8442c6bda275a8d7fc499311f803d64e2e034a1fba632c"
+    }
+  },
+  "acm": {
+    "url": "https://github.com/Violet2726/ai-conference-papers/tree/f5fbfbe3daa08740befdc80bea181b82a9ece580/data/papers",
+    "observed_on": "2026-12-26",
+    "files": {
+      "acmmm2023.jsonl": "68555f184477591c70798a03bccdca5d50d4ac3219992947c5167dd4b84293f7",
+      "acmmm2024.jsonl": "536557488bc4b2d0e64857ae57cf3b45f20c5b565a51ad40594bc6c1e117712f",
+      "acmmm2025.jsonl": "a6c950ee9bb47ab113bcff054ab5fb1ca1e933168a54d8fcf4b2e81eb87b6a22",
+      "acmmm2026.jsonl": "6e765c413d84e35b8820213a015cb4b9d5d6759e41a1902faa089b56ecabd822",
+      "kdd2023.jsonl": "ffa90c8fcf43f2f841ab536a3a288deb5bc17339d5cec5b0979705e5916a4be7",
+      "kdd2024.jsonl": "a0ebe5d70409db734cc1ed8068c92ad5a30a5eb5058283f93320a507808591b6",
+      "kdd2025.jsonl": "0a4f9fd9bf05785de8d5b96a30e604a0b1e7279b19d29b77746e8624cc83bf55",
+      "kdd2026.jsonl": "b89fc8cd4e632417a78c37ee808c3fe44fb4e3a56999b9096e599d30eb5a8551",
+      "sigir2023.jsonl": "58ae7fd7023df40b4a2d83560b7be016b5b2193663b1c1fb8fcbad31c0476921",
+      "sigir2024.jsonl": "5bc5c50237d588323794e9ebee2a08e6f8912cd071e5984a3cb27058f1b3f563",
+      "sigir2025.jsonl": "3cba89da5623c567c2e3f15057a8c53e754a949bb0298dabefc3da577f1af212",
+      "sigir2026.jsonl": "5db80fd64a9da9e39f35f8e366ec932a235db8876ca191a8ffdb792f82946a7e",
+      "www2023.jsonl": "fa73c43b20fd7326183db7ebab5178a818fdb2333b9e0dc138af99e27d5a2877",
+      "www2024.jsonl": "a5de9b71ca7b575a809be839056045a755e29681022bcb92736050790424eba1",
+      "www2025.jsonl": "7bacad7bcf1a210d8dc53bbb6d48529aabe51b13a2493864c5ad402b2693071d",
+      "www2026.jsonl": "dddc62b5701ee3eaae4a4fec8bb63e55ddfc915aaf49633a276892eee749a97c"
+    }
+  },
+  "crossref": {
+    "url": "https://api.crossref.org/works",
+    "observed_on": "2026-12-26",
+    "path": "crossref.jsonl",
+    "sha256": "ee721b0a7bef864ee93beffb115b5786573dea897549e44248c4729e36442cb5"
+  }
+}

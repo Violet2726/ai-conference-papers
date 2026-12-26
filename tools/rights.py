@@ -9,6 +9,9 @@ from collections import Counter
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from confpapers.codec import encode
+from confpapers.verify import check_abstract
+
 from .dataset import EDITIONS, REPO_DIR, VENUES
 from .schema import check_record
 from .volumes import PINS, publication, published
@@ -16,6 +19,7 @@ from .volumes import PINS, publication, published
 SOURCES = REPO_DIR / "sources"
 POLICIES = json.loads((SOURCES / "policies.json").read_bytes())
 DECISIONS = json.loads((SOURCES / "decisions.json").read_bytes())
+UNRESOLVED = json.loads((SOURCES / "unresolved-dois.json").read_bytes())
 INACTIVE = {"withdrawn", "retracted"}
 
 
@@ -48,10 +52,24 @@ def admit(row: dict, edition: str, meta: dict, *, synthetic: bool = False) -> di
         raise ValueError("unsupported publication status")
     if status in INACTIVE and not decision.get("notice"):
         raise ValueError("inactive record requires an authoritative notice")
+    allowed = allowed and status not in INACTIVE
     record = dict(row)
+    if "authors" in decision:
+        authors = decision["authors"]
+        if not decision.get("notice") or not decision.get("effective_on") or not authors:
+            raise ValueError(f"{row['id']}: unsubstantiated byline correction")
+        record["authors"] = authors.copy()
+        if check_record(record, slug, int(edition.split("/")[1])):
+            raise ValueError(f"{row['id']}: invalid corrected byline")
+    if any("?" in name for name in record["authors"]):
+        raise ValueError(f"{row['id']}: verify the author spelling against the publication")
     if not allowed:
         record["abstract"] = None
-    reason = "withheld_rights" if not allowed else ("not_provided" if row["abstract"] is None else None)
+    reason = None
+    if not allowed:
+        reason = decision.get("reason", "withheld_rights")
+    elif row["abstract"] is None:
+        reason = "not_provided"
     missing = {k: "not_provided" for k, v in record.items() if v is None and k != "abstract"}
     if reason:
         missing["abstract"] = reason
@@ -75,6 +93,13 @@ def admit(row: dict, edition: str, meta: dict, *, synthetic: bool = False) -> di
             "effective_on": decision.get("effective_on"),
         },
     )
+    if target := UNRESOLVED["records"].get(row["doi"]):
+        if row["url"] != UNRESOLVED["resolver"] + row["doi"] or not target.startswith(
+            "https://dblp.org/rec/conf/"
+        ):
+            raise ValueError(f"{row['id']}: invalid DOI resolution evidence")
+        record["url"] = record["evidence"]["locator"] = target
+        record["evidence"]["doi_unresolved_on"] = UNRESOLVED["observed_on"]
     return record
 
 
@@ -124,3 +149,23 @@ def read_inputs(root: Path, requested: list[str] | None = None) -> tuple[list[di
         )
         papers.extend(group)
     return papers, editions
+
+
+def edition_digest(rows: list[dict]) -> str:
+    """Bind every public field, its evidence and the byline to the reviewed edition."""
+    result = hashlib.sha256()
+    for row in sorted(rows, key=lambda item: item["id"]):
+        result.update(encode(row, sort=True) + b"\n")
+    return result.hexdigest()
+
+
+def check_edition(key: str, rows: list[dict], *, synthetic: bool) -> None:
+    for row in rows:
+        decision = DECISIONS.get(row["id"], {})
+        if row["abstract"] is not None and decision.get("withhold_abstract"):
+            raise ValueError(f"{row['id']}: withheld abstract")
+        if "authors" in decision and row["authors"] != decision["authors"]:
+            raise ValueError(f"{row['id']}: unresolved author correction")
+        check_abstract(row, POLICIES, synthetic=synthetic)
+    if not synthetic and edition_digest(rows) != EDITIONS[key]["release_sha256"]:
+        raise ValueError(f"{key}: public records differ from the reviewed edition")

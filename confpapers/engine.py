@@ -37,12 +37,17 @@ class Results:
     expression: Expression
     exact: bool
     titles: list[int] | None
+    whole_titles: set[int]
 
     def key(self, n: int, year: int) -> tuple[int, int, int]:
         sort = self.query.sort
         if sort == "title" and self.titles is not None:
             return (self.titles[n], 0, n)
         score = self.scores[n] if self.scores is not None and sort == "relevance" else 0
+        # The highest ordinary score is 24 × 1115. Keep cursor ordering
+        # identical to the first page, without changing cached word scores.
+        if n in self.whole_titles:
+            score = 32768
         return (-score, year if sort == "oldest" else -year, n)
 
 
@@ -68,6 +73,7 @@ class Engine:
             "venues": [self.venues[e] for e in cols["edition"]],
             "edition": cols["edition"],
             "abstract": cols["abstract"],
+            "title_words": cols["title_words"],
             "status": [values["status"][i] for i in cols["status"]],
             **{
                 name + "s": [values[name][i] or UNKNOWN for i in cols[name]]
@@ -136,6 +142,7 @@ class Engine:
         for n in candidates:
             if (
                 n in excluded
+                or (query.with_abstract and not cols["abstract"][n])
                 or (authors is not None and n not in authors)
                 or cols["edition"][n] not in frozen
             ):
@@ -178,6 +185,9 @@ class Engine:
             expr,
             ids is not None,
             title_ranks,
+            self.index.whole_titles(expr, order, cols["title_words"])
+            if query.sort == "relevance"
+            else set(),
         )
         years = cols["years"]
         order.sort(key=lambda n: result.key(n, years[n]))

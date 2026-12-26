@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import re
 from collections.abc import Iterable, Iterator, Sequence
 from copy import deepcopy
@@ -44,8 +43,6 @@ class Catalog:
     @classmethod
     def open(cls, snapshot: str | None = None, root: str | Path | None = None) -> Self:
         path, pin = locate(root, snapshot)
-        if pin in json.loads(Path(__file__).with_name("withdrawn.json").read_bytes())["snapshots"]:
-            raise CatalogError("SNAPSHOT_WITHDRAWN")
         return cls(Store(path, pin))
 
     def __enter__(self) -> Self:

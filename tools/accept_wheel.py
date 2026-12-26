@@ -3,19 +3,79 @@
 from __future__ import annotations
 
 import argparse
+import gzip
 import json
 import os
 import platform
+import re
 import statistics
 import subprocess
 import sys
 import time
+import unicodedata
+from importlib.metadata import version
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import confpapers
 from confpapers import Catalog, CatalogError, Query
 from confpapers.codec import encode
+from confpapers.schema import PAPER, REQUESTS, SCHEMA, command
+
+
+def offline(event, _args):
+    if event in {"socket.connect", "socket.getaddrinfo"}:
+        raise AssertionError("Offline wheel attempted network access")
+
+
+def check_install():
+    data = Path(confpapers.__file__).parent / "data"
+    if data.resolve().is_relative_to(Path(__file__).resolve().parents[1] / "confpapers"):
+        raise SystemExit("Run from outside the checkout with a wheel-only interpreter.")
+    with Catalog.open() as db:
+        status = db.describe()
+        assert status["release"] == "data-" + version("confpapers") == "data-" + confpapers.__version__
+        assert status["records"] == 97150 and not status["synthetic"]
+        definitions = json.loads(gzip.decompress((data / "contracts/definitions.json.gz").read_bytes()))
+        assert definitions["paper.schema.json"] == {"$schema": SCHEMA, **PAPER}
+        assert definitions["commands.json"] == {name: command(name) for name in REQUESTS}
+        query = Query("retrieval augmented generation", editions=["acl/2023"])
+        acl = db.search(query)
+        assert acl.total == 5 and acl.items[0].id == "acl-2023-short.133"
+        assert db.resolve("10.18653/v1/2023.acl-short.133").id == acl.items[0].id
+
+        # Independent scan of the shipped records. Abstract coverage can legitimately
+        # change between releases. A search count alone would miss swapped hits.
+        cpp = re.compile(r"(?<![^\W_])c\+\+(?![^\W_])")
+        expected = set()
+        count = 0
+        for path in (data / "search/details").glob("*.json.gz"):
+            for row in json.loads(gzip.decompress(path.read_bytes())):
+                count += 1
+                if row["status"] in ("retracted", "withdrawn"):
+                    continue
+                fields = [row["title"], row["abstract"], row["topic"], *row["authors"]]
+                if any(cpp.search(unicodedata.normalize("NFKC", s).casefold()) for s in fields if s):
+                    expected.add(row["id"])
+        assert count == status["records"] and "iclr-2026-oO6D0whLDo" in expected
+        hits = []
+        cursor = None
+        while True:
+            page = db.search(Query("C++"), limit=7, fields=["match"], cursor=cursor)
+            assert page.total == len(expected) and page.scope["abstracts"] == status["abstracts"]
+            for item in page.items:
+                assert item.match and all(m["term"] == "c++" for m in item.match)
+                hits.append(item.id)
+            cursor = page.next_cursor
+            if not cursor:
+                break
+        assert set(hits) == expected and len(hits) == len(expected)
+        assert db.resolve("arXiv:2302.02091").id == "aaai-2023-25071"
+        assert (
+            db.resolve("https://dblp.org/rec/conf/www/ZhaoLPYX26").id
+            == db.resolve("10.1145/3774904.3792600").id
+        )
+        return dict(snapshot=db.snapshot, records=count, cpp_hits=len(hits))
 
 
 def call(
@@ -148,12 +208,12 @@ def benchmark(folder: Path, samples: int) -> dict:
     )
 
 
-def smoke(folder: Path, home: Path) -> dict:
+def smoke(folder: Path, home: Path, full_cpp_count: int) -> dict:
     os.environ.pop("CONFPAPERS_HOME", None)
     full_pin = json.loads((folder / "full.json").read_bytes())["snapshot"]
     assert call("status")[0]["records"] == 97150
     assert Catalog.open().snapshot == full_pin
-    assert call("search", "C++")[0]["total"] == 51
+    assert call("search", "C++")[0]["total"] == full_cpp_count
     os.environ["CONFPAPERS_HOME"] = str(home)
     missing = call("status", code=3)[0]
     assert missing["error"]["code"] == "SNAPSHOT_MISSING"
@@ -177,11 +237,9 @@ def smoke(folder: Path, home: Path) -> dict:
             .items[0]
             .record
         )
-        assert record.id == "iclr-2023-r90KYcuB7JS" and record.abstract is None
-        assert (
-            record.abstract_missing == "withheld_rights"
-            and record.url == "https://openreview.net/forum?id=r90KYcuB7JS"
-        )
+        assert record.id == "iclr-2023-r90KYcuB7JS" and record.abstract
+        assert record.evidence["abstract"]["provider"] == "openreview"
+        assert record.evidence["abstract"]["locator"] == "https://openreview.net/forum?id=r90KYcuB7JS"
         assert db.resolve(record.url).id == record.id
         link = db.review_link(query, paper=record.id)
         out = home / "review.json"
@@ -194,18 +252,25 @@ def smoke(folder: Path, home: Path) -> dict:
 
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("folder", type=Path)
+    cli.add_argument(
+        "folder", nargs="?", type=Path, help="Also replay the prepared example, ACL and full fixtures"
+    )
     cli.add_argument("--samples", type=int, default=50)
-    cli.add_argument("--output", required=True, type=Path)
+    cli.add_argument("--output", type=Path)
     args = cli.parse_args()
+    if bool(args.folder) != bool(args.output) or args.samples < 1:
+        cli.error("provide both folder and --output for a full replay, with positive --samples")
+    sys.addaudithook(offline)
+    installed = check_install()
+    if not args.folder:
+        print(json.dumps(installed))
+        return
     source = Path(__file__).resolve().parents[1]
-    if Path(confpapers.__file__).resolve().is_relative_to(source / "confpapers"):
-        raise SystemExit("Run from outside the checkout with a wheel-only interpreter.")
     report = dict(
         python=platform.python_version(), system=platform.system(), sdk=confpapers.__version__
     )
     with TemporaryDirectory() as d:
-        report["offline"] = smoke(args.folder, Path(d) / "library")
+        report["offline"] = smoke(args.folder, Path(d) / "library", installed["cpp_hits"])
         print("PASS package install, lookup, review and rollback", flush=True)
         report["conformance"] = conformance(args.folder, source)
         print("PASS conformance", report["conformance"], flush=True)

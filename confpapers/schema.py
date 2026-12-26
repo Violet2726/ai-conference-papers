@@ -51,6 +51,7 @@ QUERY = obj(
         "sort": {"enum": list(SORTS), "default": "relevance"},
         "expand": {**YES, "default": False},
         "include_inactive": {**YES, "default": False},
+        "with_abstract": {**YES, "default": False},
     },
     (),
 )
@@ -61,13 +62,18 @@ EVIDENCE = obj(
         "locator": URL,
         "observed_on": {**TEXT, "format": "date"},
         "metadata": TEXT,
+        "doi_unresolved_on": {**TEXT, "format": "date"},
         "abstract": obj(
             {
-                "decision": {"enum": ["publish", "educational", "link_only"]},
+                "decision": {"enum": ["publish", "link_only"]},
                 "license": NULLABLE,
                 "terms": NULLABLE,
                 "transform": NULLABLE,
-            }
+                "provider": {"enum": ["openreview", "arxiv", "crossref"]},
+                "locator": URL,
+                "observed_on": {**TEXT, "format": "date"},
+            },
+            ("decision", "license", "terms", "transform"),
         ),
         "missing": {
             "type": "object",
@@ -77,7 +83,18 @@ EVIDENCE = obj(
         },
         "notice": NULLABLE,
         "effective_on": NULLABLE,
-    }
+    },
+    (
+        "source",
+        "publication",
+        "locator",
+        "observed_on",
+        "metadata",
+        "abstract",
+        "missing",
+        "notice",
+        "effective_on",
+    ),
 )
 PAPER = obj(
     {
@@ -128,7 +145,7 @@ ERROR = obj(
 DESCRIPTOR = obj(
     {
         "role": {"enum": list(ROOT_ROLES)},
-        "path": {**TEXT, "pattern": r"^(?:[a-z0-9][a-z0-9_-]*/)*[a-z0-9][a-z0-9_-]*\.jsonl?\.gz$"},
+        "path": {**TEXT, "pattern": r"^(?:[a-z0-9][a-z0-9_-]*/)*[a-z0-9][a-z0-9_-]*\.json\.gz$"},
         "bytes": ONE,
         "max_decoded_bytes": ONE,
         "records": ONE,

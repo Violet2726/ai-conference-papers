@@ -1,25 +1,88 @@
 {
-  "reviewed_on": "2026-12-22",
-  "applies_to": "Only the editions and exact input hashes listed in editions.json",
+  "reviewed_on": "2026-12-26",
+  "applies_to": "Reviewed edition, volume and supplementary metadata inputs. An individual restriction always wins.",
   "metadata": {
     "decision": "bibliographic_facts",
     "terms": "https://www.crossref.org/documentation/retrieve-metadata/",
     "attribution": "Title, authors in source order, venue, year and canonical paper link. Source database terms remain separate.",
-    "distribution": "local_candidate"
+    "distribution": "bibliographic_facts"
   },
   "abstract": {
-    "acl": {"decision":"publish","host":"aclanthology.org","terms":"https://aclanthology.org/faq/#copyright","license":"https://creativecommons.org/licenses/by/4.0/","scope":"ACL main conference long and short volumes, 2023–2026. ACL materials only."},
-    "icml": {"decision":"publish","host":"proceedings.mlr.press","terms":"https://proceedings.mlr.press/pmlr-license-agreement.html","license":"https://creativecommons.org/licenses/by/4.0/","scope":"Proceedings of Machine Learning Research, volumes 202, 235, 267, 306."},
-    "iclr": {"decision":"link_only","terms":"https://iclr.cc/FAQ/Copyright"},
-    "neurips": {"decision":"link_only","terms":"https://proceedings.neurips.cc/"},
-    "cvpr": {"decision":"link_only","terms":"https://openaccess.thecvf.com/"},
-    "iccv": {"decision":"link_only","terms":"https://openaccess.thecvf.com/"},
-    "aaai": {"decision":"link_only","terms":"https://aaai.org/aaai-publications/"},
-    "kdd": {"decision":"link_only","terms":"https://www.acm.org/publications/policies/open-access"},
-    "acmmm": {"decision":"link_only","terms":"https://www.acm.org/publications/policies/open-access"},
-    "www": {"decision":"link_only","terms":"https://www.acm.org/publications/policies/open-access"},
-    "sigir": {"decision":"link_only","terms":"https://www.acm.org/publications/policies/open-access"}
+    "acl": {
+      "decision": "publish",
+      "host": "aclanthology.org",
+      "terms": "https://aclanthology.org/faq/#copyright",
+      "license": "https://creativecommons.org/licenses/by/4.0/",
+      "scope": "ACL main conference long and short volumes, 2023–2026. ACL materials only."
+    },
+    "icml": {
+      "decision": "publish",
+      "host": "proceedings.mlr.press",
+      "terms": "https://proceedings.mlr.press/pmlr-license-agreement.html",
+      "license": "https://creativecommons.org/licenses/by/4.0/",
+      "scope": "Proceedings of Machine Learning Research, volumes 202, 235, 267, 306."
+    },
+    "iclr": {
+      "decision": "link_only",
+      "terms": "https://iclr.cc/FAQ/Copyright"
+    },
+    "neurips": {
+      "decision": "link_only",
+      "terms": "https://proceedings.neurips.cc/"
+    },
+    "cvpr": {
+      "decision": "link_only",
+      "terms": "https://openaccess.thecvf.com/"
+    },
+    "iccv": {
+      "decision": "link_only",
+      "terms": "https://openaccess.thecvf.com/"
+    },
+    "aaai": {
+      "decision": "link_only",
+      "terms": "https://aaai.org/aaai-publications/"
+    },
+    "kdd": {
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access"
+    },
+    "acmmm": {
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access"
+    },
+    "www": {
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access"
+    },
+    "sigir": {
+      "decision": "link_only",
+      "terms": "https://www.acm.org/publications/policies/open-access"
+    }
   },
-  "pdf": {"decision":"link_only"},
-  "translations": {"decision":"exclude"}
+  "pdf": {
+    "decision": "link_only"
+  },
+  "translations": {
+    "decision": "exclude"
+  },
+  "supplements": {
+    "openreview": {
+      "decision": "publish",
+      "license": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "terms": "https://openreview.net/legal/terms",
+      "scope": "Public article metadata only. ICLR and NeurIPS accepted notes matched by forum, title and byline. No reviews or profiles."
+    },
+    "arxiv": {
+      "decision": "publish",
+      "license": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "terms": "https://info.arxiv.org/help/license/index.html#metadata-license",
+      "scope": "The abstract field of arXiv metadata, with a versioned preprint link. Not the full text or a claim about the published version."
+    },
+    "crossref": {
+      "decision": "publish",
+      "license": "https://creativecommons.org/licenses/by/4.0/",
+      "terms": "https://www.crossref.org/documentation/retrieve-metadata/rest-api/rest-api-metadata-license-information",
+      "scope": "ACM published abstract with a matching DOI, title, byline and an effective CC BY 4.0 license on the version of record. The license comes from the DOI deposit, not from access to the index."
+    }
+  }
 }

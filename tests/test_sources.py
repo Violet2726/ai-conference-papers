@@ -170,3 +170,111 @@ def test_mm_matches_only_registered_papers():
         "• Poster-Mo-A3 Testing Methods Cora Wu (Institute)\n• Oral-TmII-1 · 11:20–11:35 Testing Methods Cora Wu (Institute)\n• Poster-9 Another Problem"
     ]
     assert acm_guide.presentations(rows, slots) == {"a": "Oral"}
+
+
+def _unpublished_text():
+    from conftest import make_record
+
+    from tools.rights import admit
+
+    row = make_record(title="Ranking C++ Methods in Real Applications", abstract="ineligible source")
+    return admit(row, "iclr/2025", {"observed_on": "2026-01-01", "status": "published"})
+
+
+def _preprint(**overrides):
+    return {
+        "id": "2501.23456",
+        "versions": [{"version": "v1"}, {"version": "v2"}],
+        "title": "Ranking C++ Methods in Real Applications",
+        "authors_parsed": [["Lovelace", "Ada", ""], ["Turing", "Alan", ""]],
+        "abstract": "We examine how changes to the ranking affect the first page of results across multiple collections of papers.",
+        **overrides,
+    }
+
+
+def test_preprint_identity_and_evidence_are_version_bound():
+    from confpapers.verify import check_abstract
+    from tools.abstracts import arxiv
+    from tools.rights import POLICIES
+
+    item = _unpublished_text()
+    arxiv([item], [_preprint()])
+    credit = item["evidence"]["abstract"]
+    assert item["abstract"] == _preprint()["abstract"]
+    assert credit["provider"] == "arxiv" and credit["locator"] == "https://arxiv.org/abs/2501.23456v2"
+    assert "abstract" not in item["evidence"]["missing"]
+    check_abstract(item, POLICIES, synthetic=False)
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"comments": "We are withdrawing to revise the research plan."},
+        {"comments": "Please withdraw this preprint."},
+        {"comments": "The paper needs to be retracted."},
+        {"comments": "Withdrawn by authors."},
+        {"title": "Ranking C Methods in Real Applications"},
+        {"title": "Ranking C# Methods in Real Applications"},
+        {"authors_parsed": [["Turing", "Alan", ""], ["Lovelace", "Ada", ""]]},
+        {"authors_parsed": [["Lovelace", "Andrew", ""], ["Turing", "Alex", ""]]},
+        {"versions": []},
+    ],
+)
+def test_preprint_must_match_the_paper_and_have_no_recall_notice(changes):
+    from tools.abstracts import arxiv
+
+    item = _unpublished_text()
+    arxiv([item], [_preprint(**changes)])
+    assert item["abstract"] is None
+    assert item["evidence"]["abstract"]["decision"] == "link_only"
+
+
+def test_multiple_preprints_and_doi_conflicts_are_not_guessed():
+    from tools.abstracts import arxiv
+
+    item = _unpublished_text()
+    arxiv([item], [_preprint(), _preprint(id="2501.23457")])
+    assert item["abstract"] is None
+    item["doi"] = "10.1234/5678"
+    arxiv([item], [_preprint(doi="10.1234/other")])
+    assert item["abstract"] is None
+
+
+def test_license_must_apply_to_the_version_of_record_and_be_in_force():
+    from tools.abstracts import licensed
+
+    date = "2026-12-26"
+    term = {
+        "content-version": "vor",
+        "start": {"date-time": date + "T00:00:00Z"},
+        "URL": "https://creativecommons.org/licenses/by/4.0/",
+    }
+    assert licensed({"license": [term]}, date)
+    assert not licensed({"license": [term]}, "2026-12-25")
+    assert not licensed({"license": [{**term, "content-version": "am"}]}, date)
+    assert not licensed(
+        {"license": [term, {**term, "URL": "https://creativecommons.org/licenses/by-nc/4.0/"}]}, date
+    )
+    assert not licensed({}, date)
+
+
+def test_individual_decision_precedes_supplement(monkeypatch):
+    from tools.abstracts import openreview
+    from tools.rights import DECISIONS
+
+    row = _unpublished_text()
+    note = {
+        "id": row["openreview_id"],
+        "title": row["title"],
+        "status": "Poster",
+        "author": "Ada Lovelace; Alan Turing",
+        "abstract": _preprint()["abstract"],
+    }
+    monkeypatch.setitem(DECISIONS, row["id"], {"withhold_abstract": True})
+    openreview([row], [note])
+    assert row["abstract"] is None
+    monkeypatch.delitem(DECISIONS, row["id"])
+    openreview([row], [{**note, "status": "Withdrawn"}])
+    assert row["abstract"] is None
+    openreview([row], [note])
+    assert row["evidence"]["abstract"]["provider"] == "openreview"

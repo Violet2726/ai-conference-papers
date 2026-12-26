@@ -309,6 +309,16 @@ def test_withheld_sentinel(tmp_path):
         assert db.search(Query("unshareablexyz")).total == 0
         assert db.get(A).abstract_missing == "withheld_rights"
         assert db.search(Query("C++")).scope["abstracts"] == 2
+        q = Query(with_abstract=True)
+        page = db.search(q, facets=["years"])
+        assert page.scope == {"records": 3, "editions": 1, "abstracts": 2}
+        assert {hit.id for hit in page.items} == {B, C}
+        assert page.facets["years"] == {2025: 2}
+        assert db.search(Query(q=A, with_abstract=True)).warnings[0] == "OUTSIDE_SCOPE"
+        assert "with_abstract=1" in db.review_link(q, paper=B)
+        assert "with_abstract" not in Query().json()
+        with pytest.raises(InvalidQuery):
+            Query.parse({"with_abstract": 1})
         out = tmp_path / "export"
         db.export(Query(), out, "jsonl")
         assert "unshareablexyz" not in out.read_text()
@@ -404,3 +414,45 @@ def test_repair_only_replaces_after_validation(tiny, tmp_path):
     assert sync(source=d, snapshot=pin, root=dest)["snapshot"] == pin
     assert Catalog.open(root=dest).search(Query()).total == 3
     assert next((dest / "quarantine").rglob("facets.json.gz")).read_bytes() == b"damaged"
+
+
+def test_withdrawn_snapshot_never_loads_or_changes_an_active_selection(tmp_path):
+    from confpapers.snapshot import WITHDRAWN
+
+    old = next(iter(WITHDRAWN))
+    pointer = tmp_path / "active"
+    pointer.write_text(old, encoding="ascii")
+    for load in (
+        lambda: Catalog.open(root=tmp_path),
+        lambda: Catalog.open(snapshot=old),
+        lambda: sync(snapshot=old, root=tmp_path),
+        lambda: sync(snapshot=old, source=tmp_path / "not-read.zip", root=tmp_path),
+    ):
+        with pytest.raises(CatalogError) as error:
+            load()
+        assert error.value.code == "SNAPSHOT_WITHDRAWN"
+        assert pointer.read_text(encoding="ascii") == old
+
+
+def test_versioned_references_and_unresolved_dois_are_searchable_offline():
+    from confpapers.snapshot import PIN
+
+    with Catalog.open(snapshot=PIN["snapshot"]) as db:
+        for value in ("arXiv:2302.02091", "https://arxiv.org/pdf/2302.02091v1.pdf"):
+            assert db.resolve(value).id == "aaai-2023-25071"
+        with pytest.raises(NotFound):
+            db.resolve("https://arxiv.org/abs/2302.02091v999")
+        item = db.get(db.resolve("10.1145/3774904.3792600").id)
+        assert item.url.startswith("https://dblp.org/rec/")
+        assert item.evidence["doi_unresolved_on"] == "2026-12-26"
+        assert db.resolve(item.url + ".html").id == item.id
+        assert db.get("iclr-2026-Bp3I456do5").abstract_missing == "ambiguous"
+
+
+def test_conference_names_canonicalize_before_deduplication():
+    assert Query(venues=["ACM MM", "acmmm", " CVPR "], editions=["NeurIPS/2025"]) == Query(
+        venues=["cvpr", "acmmm"], editions=["neurips/2025"]
+    )
+    with pytest.raises(InvalidQuery):
+        Query(venues=["   "])
+    assert Query(tracks=["Main"]).tracks == ("Main",)

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import os
 import stat
 import sys
@@ -18,7 +17,6 @@ from .verify import verify
 
 MAX_PACKAGE = 2 * 1024**3
 MAX_ENTRIES = 60_000
-DIST = Path(__file__).parent
 REPOSITORY = "https://github.com/Violet2726/ai-conference-papers/releases/download"
 
 
@@ -151,17 +149,15 @@ def sync(
     if source is not None and release is not None:
         raise CatalogError(field="release", reason="exclusive_source")
     builtin = source is None and release is None
-    if builtin:
-        if snapshot is not None and snapshot != PIN["snapshot"]:
-            raise CatalogError("SNAPSHOT_MISSING")
-        snapshot = PIN["snapshot"]
     if snapshot is None:
-        raise CatalogError(field="snapshot")
+        if not builtin:
+            raise CatalogError(field="snapshot")
+        snapshot = PIN["snapshot"]
     check_snapshot(snapshot)
+    if builtin and snapshot != PIN["snapshot"]:
+        raise CatalogError("SNAPSHOT_MISSING")
     if release is not None and (not isinstance(release, str) or not RELEASE.fullmatch(release)):
         raise CatalogError(field="release")
-    if snapshot in json.loads((DIST / "withdrawn.json").read_bytes())["snapshots"]:
-        raise CatalogError("SNAPSHOT_WITHDRAWN")
     base = home(root)
     try:
         if builtin:

@@ -15,10 +15,7 @@ from .compile import build_release
 def rebuild(root: Path, pin: str, destination: Path) -> dict:
     verify(root, pin)
     store = Store(root, pin)
-    rows = []
-    for entry in store.manifest["files"]:
-        if entry["role"] == "catalog":
-            rows.extend(store.read(entry, cache=False))
+    rows = list(store.records())
     result = build_release(
         destination,
         rows,

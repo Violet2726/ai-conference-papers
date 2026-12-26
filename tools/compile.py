@@ -28,13 +28,13 @@ from confpapers.query import (
     ALIASES,
     FORMS,
     GREEK,
-    identifier,
     normalize,
+    record_keys,
     words,
 )
 
 from .dataset import REPO_DIR
-from .rights import INACTIVE, POLICIES, admit, read_inputs
+from .rights import INACTIVE, POLICIES, admit, check_edition, read_inputs
 
 KIB = 1024
 TARGET = 96 * KIB
@@ -140,16 +140,7 @@ def term_chunks(inverted: dict[str, array]) -> Iterator[dict]:
 def lookup(rows: list[dict]) -> list[dict]:
     buckets: list[dict] = [{} for _ in range(256)]
     for n, row in enumerate(rows):
-        keys = set()
-        for name in ("id", "doi", "url", "pdf_url"):
-            if value := row[name]:
-                routed = identifier(value)
-                if routed is None:
-                    raise ValueError(f"{row['id']}: unsupported {name}")
-                keys.add(routed[0])
-        if row["openreview_id"]:
-            keys.add("or:" + row["openreview_id"])
-        for key in sorted(keys):
+        for key in sorted(record_keys(row)):
             bucket = buckets[int(digest(key.encode())[:2], 16)]
             if key in bucket:
                 if key.startswith(("doi:", "id:", "or:")):
@@ -173,6 +164,7 @@ def facets(rows: list[dict], editions: list[dict]) -> dict:
         for name, d in indices.items()
     }
     columns["abstract"] = [int(bool(row["abstract"])) for row in rows]
+    columns["title_words"] = [len(words(row["title"])) for row in rows]
     return {"values": tables, "columns": columns}
 
 
@@ -184,10 +176,18 @@ def compile_into(
     if not example and unicodedata.unidata_version != "15.0.0":
         raise ValueError("use the pinned CPython 3.12 compiler")
     rows.sort(key=lambda r: r["id"].encode("ascii"))
+    if not example:
+        seen: dict[str, str] = {}
+        for row in rows:
+            if text := row["abstract"]:
+                signature = digest(text.encode())
+                if signature in seen:
+                    raise ValueError(f"Check duplicate abstracts: {seen[signature]}, {row['id']}")
+                seen[signature] = row["id"]
     files = []
 
-    def write(role: str, path: str, value, *, lines=False, **extra) -> dict:
-        data = b"".join(encode(r) + b"\n" for r in value) if lines else encode(value)
+    def write(role: str, path: str, value, **extra) -> dict:
+        data = encode(value)
         raw = compress(data)
         info = dict(
             role=role,
@@ -210,13 +210,13 @@ def compile_into(
         items = [r for r in rows if r["evidence"]["source"] == key]
         if len(items) != ed["records"]:
             raise ValueError(f"{key}: incomplete edition")
+        check_edition(key, items, synthetic=example)
         ed["coverage"] = {
             k: sum(r[k] is not None for r in items)
             for k in ("abstract", "topic", "presentation", "doi", "openreview_id", "pdf_url")
         }
         ed["tracks"] = dict(sorted(Counter(r["track"] for r in items).items()))
         ed["inactive"] = sum(r["status"] in INACTIVE for r in items)
-        files.append(write("catalog", f"catalog/{key}.jsonl.gz", items, lines=True, edition=key))
         subset = [{k: r[k] for k in ("id", "title", "url", "pdf_url", "status")} for r in items]
         files.append(write("locator", f"lookup/{key}.json.gz", subset, edition=key))
     if sum(e["records"] for e in editions) != len(rows):
@@ -271,7 +271,7 @@ def compile_into(
         records=len(rows),
         page_size=PAGE,
         synthetic=example,
-        observed_on=max(e["observed_on"] for e in editions),
+        observed_on=max([e["observed_on"] for e in editions] + [policies.get("reviewed_on", "")]),
         editions=editions,
         files=files,
     )
@@ -299,13 +299,18 @@ def main() -> None:
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--example", action="store_true")
     source.add_argument("--input", type=Path)
+    parser.add_argument("--metadata", type=Path, help="Reviewed supplementary metadata directory")
     parser.add_argument("--edition", action="append")
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--release", required=True)
     args = parser.parse_args()
-    if args.example and args.edition:
-        parser.error("--edition requires --input")
+    if args.example and (args.edition or args.metadata):
+        parser.error("--edition and --metadata require --input")
     rows, editions = fixture() if args.example else read_inputs(args.input, args.edition)
+    if args.metadata:
+        from .abstracts import supplement
+
+        supplement(rows, args.metadata)
     print(
         encode(build_release(args.output, rows, editions, args.release, example=args.example)).decode()
     )

@@ -186,6 +186,33 @@ class PositionalIndex:
             authors = matches if authors is None else authors & matches
         return {k // (65536 // AUTHOR_STRIDE) for k in authors or ()}
 
+    def whole_titles(self, expr: Expression, order: list[int], lengths: list[int]) -> set[int]:
+        """Prioritize complete literal titles without fetching any display cards."""
+        if len(expr.groups) != 1 or expr.excluded:
+            return set()
+        group = expr.groups[0]
+        if any(a.prefix or a.field not in (None, 0) for a in group):
+            return set()
+        terms = [word for a in group for word in a.terms]
+        if len(terms) < 2:
+            return set()
+        candidates = [n for n in order if lengths[n] == len(terms)]
+        if not candidates:
+            return set()
+        # Reuse the exact positions read for the query. Each term has a
+        # unique position in the desired title, including repeated terms.
+        for offset, word in enumerate(terms):
+            positions = self.term(word)
+            candidates = [
+                n
+                for n in candidates
+                if (at := bisect_left(positions, n * 65536 + offset)) < len(positions)
+                and positions[at] == n * 65536 + offset
+            ]
+            if not candidates:
+                break
+        return set(candidates)
+
     def lexical(self, expr: Expression) -> Hits | None:
         if not expr.groups[0]:
             return None

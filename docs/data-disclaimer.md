@@ -1,11 +1,9 @@
-# 数据免责声明
+# Data use and attribution · 数据使用与署名
 
-本项目仅供学习、研究、教学和软件开发测试使用，不构成出版方、会议组织者或论文作者的背书，也不构成法律、医疗、金融或其他专业建议。
+The MIT license covers the code. Titles, author order, venue, year, identifiers and source links identify the original work. Cite that work and record the catalog fingerprint. Publication status is assessed at the recorded date.
 
-目录中的书目信息、摘要、链接、论文状态和分类来自不同公开来源，来源条件分别适用。项目只保证记录在指定快照中的来源和转换过程，不保证来源长期可用、内容持续更新或没有原始发布方的更正。摘要是来源文本的规范化副本或来源提供的字段，不是项目作者撰写的总结。
+- For text under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), retain the authors, title, source and license and indicate changes, including formatting normalization. See the [ACL terms](https://aclanthology.org/faq/#copyright) and [PMLR terms](https://proceedings.mlr.press/pmlr-license-agreement.html). ACM abstracts require an effective license for the published version in the matching DOI deposit.
+- The metadata dedications of [OpenReview](https://openreview.net/legal/terms) and [arXiv](https://info.arxiv.org/help/license/index.html#metadata-license) cover the supplied metadata to the extent the contributors can grant those rights. An arXiv abstract refers to the linked revision. Check the published version for scientific claims.
+- A publisher link grants no permission to download in bulk or translate a paper. The catalog contains no PDFs, reader notes, credentials or model output.
 
-带有 educational 证据标记的摘要是为本项目的学习用途从既有公开来源恢复的来源文本。该标记不是许可证，也不扩大作者、出版方或来源平台授予的权利。除明确标注的开放许可证内容外，不得将摘要、论文文件或来源数据库打包再分发、出售、用于训练模型或声称拥有版权。使用者必须自行核对论文原页、作者署名、出版状态和适用条款，并在需要时取得权利人许可。
-
-项目不提供论文全文，不为外部链接、摘要准确性、论文结论或任何基于目录作出的决定承担责任。发现错误、撤稿、重复或权利问题时，请提供论文 ID、原始来源和快照指纹，项目会在审核后修订或移除对应内容。
-
-代码与数据内容的条件不同。代码按仓库许可证提供，第三方内容仍受其来源条款约束。使用本项目即表示你理解并接受这些边界。
+复用摘要时请核对对应来源、许可和版本，保留署名及规范化说明。预印本与会议论文分别核验。未确认依据、存在错配或收到撤回通知的文字不进入分发数据。需要订正时，请向[维护者](https://github.com/Violet2726/ai-conference-papers/issues)提供公开记录 ID、快照指纹与公开证据，请勿附带受限文本或私人资料。

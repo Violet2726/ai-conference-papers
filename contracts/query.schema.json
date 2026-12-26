@@ -79,6 +79,10 @@
       "maxItems": 128,
       "type": "array"
     },
+    "with_abstract": {
+      "default": false,
+      "type": "boolean"
+    },
     "years": {
       "default": [],
       "items": {

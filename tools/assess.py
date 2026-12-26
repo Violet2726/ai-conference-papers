@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import csv
-import gzip
 import hashlib
 import json
 from pathlib import Path
@@ -12,7 +11,7 @@ from tempfile import TemporaryDirectory
 
 from confpapers import Catalog, CatalogError, Query
 
-from .oracle import check_atom, expression, prepare, tokenize
+from .oracle import check_atom, expression, prepare, tokenize, whole_title
 
 SEARCHES = [
     "C++",
@@ -39,32 +38,30 @@ def independent(db: Catalog) -> dict:
         groups, excluded = expression(query["q"], query.get("expand", False))
         compiled.append((groups, excluded, set(tokenize(query.get("author", "")))))
         outputs.append([])
-    for path in sorted((db._store.root / "catalog").rglob("*.jsonl.gz")):
-        with gzip.open(path) as f:
-            for r in map(json.loads, f):
-                if r["status"] in {"withdrawn", "retracted"}:
-                    continue
-                doc = prepare(r)
-                for (groups, neg, names), target in zip(compiled, outputs, strict=True):
-                    if names and not any(names <= set(x) for x in doc[3]):
-                        continue
-                    if any(check_atom(doc, token) for token in neg):
-                        continue
-                    highest = -1
-                    for group in groups:
-                        score = 0
-                        for atom in group:
-                            part = check_atom(doc, atom)
-                            if part == 0:
-                                break
-                            score += part
-                        else:
-                            highest = max(score, highest)
-                    if highest >= 0:
-                        target.append((-highest, -r["year"], r["id"]))
+    for r in db._store.records():
+        if r["status"] in {"withdrawn", "retracted"}:
+            continue
+        doc = prepare(r)
+        for (groups, neg, names), target in zip(compiled, outputs, strict=True):
+            if names and not any(names <= set(x) for x in doc[3]):
+                continue
+            if any(check_atom(doc, token) for token in neg):
+                continue
+            highest = -1
+            for group in groups:
+                score = 0
+                for atom in group:
+                    part = check_atom(doc, atom)
+                    if part == 0:
+                        break
+                    score += part
+                else:
+                    highest = max(score, highest)
+            if highest >= 0:
+                target.append((not whole_title(groups, neg, doc[0][0]), -highest, -r["year"], r["id"]))
     report = []
     for query, expected in zip(tests, outputs, strict=True):
-        ordered = [x[2] for x in sorted(expected)]
+        ordered = [x[-1] for x in sorted(expected)]
         page = db.search(Query(**query), limit=20)
         idx = db._engine.execute(Query(**query)).order
         actual = [db._store.record(i)["id"] for i in idx]
@@ -117,19 +114,16 @@ def tasks(db: Catalog) -> dict:
         "sigir/2026",
     ]:
         first = db.get(db.search(Query(editions=[key]), limit=1).items[0].id)
-        venue = key.split("/")[0]
+        claim = first.evidence["abstract"]
         record(
             "source",
             key,
             first.evidence["source"] == key
             and first.evidence["locator"] == first.url
             and (
-                bool(first.abstract and first.evidence["abstract"]["license"])
-                if venue in ("acl", "icml")
-                else (
-                    bool(first.abstract and first.evidence["abstract"]["decision"] == "educational")
-                    or first.abstract is None and first.abstract_missing == "withheld_rights"
-                )
+                bool(claim["license"] and claim["decision"] == "publish")
+                if first.abstract
+                else first.abstract_missing in {"withheld_rights", "not_provided"}
             ),
         )
     for limit in range(1, 11):

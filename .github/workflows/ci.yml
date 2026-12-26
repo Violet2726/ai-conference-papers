@@ -2,7 +2,7 @@ name: Offline catalog
 
 on:
   push:
-    branches: [sdk, dev/refactor-main]
+    branches: [sdk]
   pull_request:
     branches: [sdk]
   workflow_dispatch:
@@ -33,7 +33,7 @@ jobs:
       - run: uv run --no-sync python -m pytest -q
       - run: uv run --no-sync python -m build --wheel --no-isolation
         env:
-          SOURCE_DATE_EPOCH: "1797897600"
+          SOURCE_DATE_EPOCH: "1798243200"
       - name: Install outside the checkout and replay a real task without downloading data
         shell: bash
         run: |
@@ -42,5 +42,5 @@ jobs:
           cd "$RUNNER_TEMP"
           python -I -m confpapers status
           python -I -m confpapers verify
-          python -I -c "from confpapers import Catalog, Query; db = Catalog.open(); assert db.search(Query('retrieval augmented generation', editions=['acl/2023'])).total == 5; assert db.search(Query('C++')).total == 11"
+          python -I "$GITHUB_WORKSPACE/tools/accept_wheel.py"
           python -I -m confpapers export retrieval --edition acl/2023 --format review --output review.json

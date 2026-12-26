@@ -1,1 +1,1300 @@
-{}
+{
+  "acl-2026-long.1252": {
+    "authors": [
+      "Lei Wei",
+      "Xiao Peng",
+      "TT",
+      "Guannan Zhang",
+      "Chenhao Jiang",
+      "Hongyu Li",
+      "Lanbo Lin",
+      "Yuanwu Xu",
+      "Jiayao Liu",
+      "Kesu Wang",
+      "Bin Wang"
+    ],
+    "basis": "Published byline",
+    "effective_on": "2026-12-26",
+    "notice": "https://aclanthology.org/2026.acl-long.1252.pdf",
+    "sha256": "d7005184929872678720a075699209a7218bb908702568a35fd30113c91a4982"
+  },
+  "acmmm-2023-3581783.3613802": {
+    "basis": "The preprint has been withdrawn. No change to the separately published conference record.",
+    "effective_on": "2026-12-26",
+    "notice": "https://arxiv.org/abs/2309.17104",
+    "reason": "unverified",
+    "withhold_abstract": true
+  },
+  "acmmm-2024-3664647.3680606": {
+    "authors": [
+      "Jie Huang",
+      "Zhao-Min Chen",
+      "Xiaoqin Zhang",
+      "Yisu Ge",
+      "Lusi Ye",
+      "Guodao Zhang",
+      "Huiling Chen"
+    ],
+    "basis": "Conference program or bibliographic record confirms the byline.",
+    "effective_on": "2026-12-26",
+    "notice": "https://openreview.net/notes/edits/attachment?id=nW0i1BV2SO&name=pdf"
+  },
+  "acmmm-2024-3664647.3681341": {
+    "authors": [
+      "Ziming Wang",
+      "Boxiang Zhang",
+      "Ming Ma",
+      "Yue Wang",
+      "Taoli Du",
+      "Wenhui Li"
+    ],
+    "basis": "Conference program or bibliographic record confirms the byline.",
+    "effective_on": "2026-12-26",
+    "notice": "https://dblp.org/pid/264/1687.html"
+  },
+  "acmmm-2024-3664647.3681530": {
+    "authors": [
+      "Guangyao Li",
+      "Yajun Jian",
+      "Yan Yan",
+      "Hanzi Wang"
+    ],
+    "basis": "Conference program or bibliographic record confirms the byline.",
+    "effective_on": "2026-12-26",
+    "notice": "https://openreview.net/pdf/b25b3c69e2aef049ecc04c24e2b095fbe14c1b42.pdf"
+  },
+  "cvpr-2024-Chhatre_Emotional_Speech-driven_3D_Body_Animation_via_Disentangled_Latent_Diffusion_CVPR_2024_paper": {
+    "authors": [
+      "Kiran Chhatre",
+      "Radek Daněček",
+      "Nikos Athanasiou",
+      "Giorgio Becherini",
+      "Christopher Peters",
+      "Michael J. Black",
+      "Timo Bolkart"
+    ],
+    "basis": "Author spelling and position in the publisher DOI deposit, corroborated by the proceedings bibliography.",
+    "corroboration": "https://dblp.org/rec/conf/cvpr/ChhatreDABPBB24",
+    "effective_on": "2026-12-26",
+    "notice": "https://api.crossref.org/works/10.1109/cvpr52733.2024.00190"
+  },
+  "cvpr-2024-Ding_ADA-Track_End-to-End_Multi-Camera_3D_Multi-Object_Tracking_with_Alternating_Detection_and_CVPR_2024_paper": {
+    "basis": "The latest preprint describes ADA-Track++, not the published ADA-Track model.",
+    "effective_on": "2026-12-26",
+    "notice": "https://arxiv.org/abs/2405.08909v2",
+    "reason": "ambiguous",
+    "withhold_abstract": true
+  },
+  "cvpr-2024-Goswami_Resurrecting_Old_Classes_with_New_Data_for_Exemplar-Free_Continual_Learning_CVPR_2024_paper": {
+    "authors": [
+      "Dipam Goswami",
+      "Albin Soutif-Cormerais",
+      "Yuyang Liu",
+      "Sandesh Kamath",
+      "Bartłomiej Twardowski",
+      "Joost van de Weijer"
+    ],
+    "basis": "Author spelling and position in the publisher DOI deposit, corroborated by the proceedings bibliography.",
+    "corroboration": "https://dblp.org/rec/conf/cvpr/GoswamiSLKT024",
+    "effective_on": "2026-12-26",
+    "notice": "https://api.crossref.org/works/10.1109/cvpr52733.2024.02695"
+  },
+  "cvpr-2024-Hollein_ViewDiff_3D-Consistent_Image_Generation_with_Text-to-Image_Models_CVPR_2024_paper": {
+    "authors": [
+      "Lukas Höllein",
+      "Aljaž Božič",
+      "Norman Müller",
+      "David Novotny",
+      "Hung-Yu Tseng",
+      "Christian Richardt",
+      "Michael Zollhöfer",
+      "Matthias Nießner"
+    ],
+    "basis": "Author spelling and position in the publisher DOI deposit, corroborated by the proceedings bibliography.",
+    "corroboration": "https://dblp.org/rec/conf/cvpr/HolleinBMNTRZN24",
+    "effective_on": "2026-12-26",
+    "notice": "https://api.crossref.org/works/10.1109/cvpr52733.2024.00482"
+  },
+  "cvpr-2024-Jain_Video_Interpolation_with_Diffusion_Models_CVPR_2024_paper": {
+    "authors": [
+      "Siddhant Jain",
+      "Daniel Watson",
+      "Eric Tabellion",
+      "Aleksander Hołyński",
+      "Ben Poole",
+      "Janne Kontkanen"
+    ],
+    "basis": "Author spelling and position in the publisher DOI deposit, corroborated by the proceedings bibliography.",
+    "corroboration": "https://dblp.org/rec/conf/cvpr/JainWTHPK24",
+    "effective_on": "2026-12-26",
+    "notice": "https://api.crossref.org/works/10.1109/cvpr52733.2024.00701"
+  },
+  "cvpr-2024-Maliszewski_Selective_Nonlinearities_Removal_from_Digital_Signals_CVPR_2024_paper": {
+    "authors": [
+      "Krzysztof A. Maliszewski",
+      "Magdalena A. Urbańska",
+      "Varvara Vetrova",
+      "Sylwia M. Kolenderska"
+    ],
+    "basis": "Author spelling and position in the publisher DOI deposit, corroborated by the proceedings bibliography.",
+    "corroboration": "https://dblp.org/rec/conf/cvpr/MaliszewskiUVK24",
+    "effective_on": "2026-12-26",
+    "notice": "https://api.crossref.org/works/10.1109/cvpr52733.2024.02364"
+  },
+  "cvpr-2024-Paplham_A_Call_to_Reflect_on_Evaluation_Practices_for_Age_Estimation_CVPR_2024_paper": {
+    "authors": [
+      "Jakub Paplhám",
+      "Vojtěch Franc"
+    ],
+    "basis": "Author order and spelling on the published first page. The DOI deposit has a conflicting diacritic or given name.",
+    "corroboration": "https://dblp.org/rec/conf/cvpr/PaplhamF24",
+    "effective_on": "2026-12-26",
+    "notice": "https://openaccess.thecvf.com/content/CVPR2024/papers/Paplham_A_Call_to_Reflect_on_Evaluation_Practices_for_Age_Estimation_CVPR_2024_paper.pdf"
+  },
+  "cvpr-2024-Pelhan_DAVE_-_A_Detect-and-Verify_Paradigm_for_Low-Shot_Counting_CVPR_2024_paper": {
+    "authors": [
+      "Jer Pelhan",
+      "Alan Lukežič",
+      "Vitjan Zavrtanik",
+      "Matej Kristan"
+    ],
+    "basis": "Author spelling and position in the publisher DOI deposit, corroborated by the proceedings bibliography.",
+    "corroboration": "https://dblp.org/rec/conf/cvpr/PelhanLZK24",
+    "effective_on": "2026-12-26",
+    "notice": "https://api.crossref.org/works/10.1109/cvpr52733.2024.02198"
+  },
+  "cvpr-2024-Ristea_Self-Distilled_Masked_Auto-Encoders_are_Efficient_Video_Anomaly_Detectors_CVPR_2024_paper": {
+    "authors": [
+      "Nicolae-Cătălin Ristea",
+      "Florinel-Alin Croitoru",
+      "Radu Tudor Ionescu",
+      "Marius Popescu",
+      "Fahad Shahbaz Khan",
+      "Mubarak Shah"
+    ],
+    "basis": "Author spelling and position in the publisher DOI deposit, corroborated by the proceedings bibliography.",
+    "corroboration": "https://dblp.org/rec/conf/cvpr/RisteaCIPKS24",
+    "effective_on": "2026-12-26",
+    "notice": "https://api.crossref.org/works/10.1109/cvpr52733.2024.01513"
+  },
+  "cvpr-2024-Stojni_Label_Propagation_for_Zero-shot_Classification_with_Vision-Language_Models_CVPR_2024_paper": {
+    "authors": [
+      "Vladan Stojnić",
+      "Yannis Kalantidis",
+      "Giorgos Tolias"
+    ],
+    "basis": "Author spelling and position in the publisher DOI deposit, corroborated by the proceedings bibliography.",
+    "corroboration": "https://dblp.org/rec/conf/cvpr/StojnicKT24",
+    "effective_on": "2026-12-26",
+    "notice": "https://api.crossref.org/works/10.1109/cvpr52733.2024.02190"
+  },
+  "cvpr-2024-Weber_Flattening_the_Parent_Bias_Hierarchical_Semantic_Segmentation_in_the_Poincare_CVPR_2024_paper": {
+    "authors": [
+      "Simon Weber",
+      "Barış Zöngür",
+      "Nikita Araslanov",
+      "Daniel Cremers"
+    ],
+    "basis": "Author order and spelling on the published first page. The DOI deposit has a conflicting diacritic or given name.",
+    "corroboration": "https://dblp.org/rec/conf/cvpr/0002ZAC24",
+    "effective_on": "2026-12-26",
+    "notice": "https://openaccess.thecvf.com/content/CVPR2024/papers/Weber_Flattening_the_Parent_Bias_Hierarchical_Semantic_Segmentation_in_the_Poincare_CVPR_2024_paper.pdf"
+  },
+  "cvpr-2024-Wu_ReconFusion_3D_Reconstruction_with_Diffusion_Priors_CVPR_2024_paper": {
+    "authors": [
+      "Rundi Wu",
+      "Ben Mildenhall",
+      "Philipp Henzler",
+      "Keunhong Park",
+      "Ruiqi Gao",
+      "Daniel Watson",
+      "Pratul P. Srinivasan",
+      "Dor Verbin",
+      "Jonathan T. Barron",
+      "Ben Poole",
+      "Aleksander Hołyński"
+    ],
+    "basis": "Author spelling and position in the publisher DOI deposit, corroborated by the proceedings bibliography.",
+    "corroboration": "https://dblp.org/rec/conf/cvpr/WuMHPGWSVBPH24",
+    "effective_on": "2026-12-26",
+    "notice": "https://api.crossref.org/works/10.1109/cvpr52733.2024.02036"
+  },
+  "cvpr-2026-Xia_AVFakeBench_A_Comprehensive_Audio-Video_Forgery_Detection_Benchmark_for_AV-LMMs_CVPR_2026_paper": {
+    "basis": "The preprint comments report conflicting results and request retraction. No change to the separately published conference record.",
+    "effective_on": "2026-12-26",
+    "notice": "https://arxiv.org/abs/2511.21251",
+    "reason": "unverified",
+    "withhold_abstract": true
+  },
+  "iccv-2025-Cao_TPG-INR_Target_Prior-Guided_Implicit_3D_CT_Reconstruction_for_Enhanced_Sparse-view_ICCV_2025_paper": {
+    "basis": "The preprint has been withdrawn. No change to the separately published conference record.",
+    "effective_on": "2026-12-26",
+    "notice": "https://arxiv.org/abs/2511.18806",
+    "reason": "unverified",
+    "withhold_abstract": true
+  },
+  "iclr-2024-FlvtjAB0gl": {
+    "authors": [
+      "Yang Jin",
+      "Kun Xu",
+      "Kun Xu",
+      "Liwei Chen",
+      "Chao Liao",
+      "Jianchao Tan",
+      "Quzhe Huang",
+      "Bin Chen",
+      "Chenyi Lei",
+      "An Liu",
+      "Chengru Song",
+      "Xiaoqiang Lei",
+      "Di Zhang",
+      "Wenwu Ou",
+      "Kun Gai",
+      "Yadong Mu"
+    ],
+    "basis": "Published byline",
+    "effective_on": "2026-12-26",
+    "notice": "https://proceedings.iclr.cc/paper_files/paper/2024/file/e1762b64958760f7bfabe3a7062d007f-Paper-Conference.pdf",
+    "sha256": "dc713fa0c1a2dec8eb2706f47b91fb047c695eac863f898c9749fed723bcc56a"
+  },
+  "iclr-2024-MloaGA6WwX": {
+    "authors": [
+      "Stefano B. Blumberg",
+      "Paddy J. Slator",
+      "Daniel C. Alexander"
+    ],
+    "basis": "Published byline",
+    "effective_on": "2026-12-26",
+    "notice": "https://proceedings.iclr.cc/paper_files/paper/2024/file/aec2dfc4f5e19acf05c15587c889dbc4-Paper-Conference.pdf",
+    "sha256": "247b72b369a5d4aa623b43703c06a1155686181107adb500ed2df6f5ca8b4c4c"
+  },
+  "iclr-2024-NtQqIcSbqv": {
+    "authors": [
+      "Yichen Li",
+      "Yilun Du",
+      "Chao Liu",
+      "Chao Liu",
+      "Francis Williams",
+      "Michael Foshey",
+      "Ben Eckart",
+      "Jan Kautz",
+      "Joshua B. Tenenbaum",
+      "Antonio Torralba",
+      "Wojciech Matusik"
+    ],
+    "basis": "Published byline",
+    "effective_on": "2026-12-26",
+    "notice": "https://proceedings.iclr.cc/paper_files/paper/2024/file/3848bc3112429079af85dedb7d369ef4-Paper-Conference.pdf",
+    "sha256": "1c486198d9bc2533fbaf0ba1ad1c609b13ba6ccc4d60c489e67c4c00b63af5f0"
+  },
+  "iclr-2024-ZFMiHfZwIf": {
+    "authors": [
+      "Hsiao-Ru Pan",
+      "Bernhard Schölkopf"
+    ],
+    "basis": "Published byline",
+    "effective_on": "2026-12-26",
+    "notice": "https://proceedings.iclr.cc/paper_files/paper/2024/file/277628cff838927d869cd1f671328ce0-Paper-Conference.pdf",
+    "sha256": "f0d0d3cedb6b232e0c5af44d3cbb00aafedc32a91bfd43a38675674e4d907159"
+  },
+  "iclr-2024-aN4Jf6Cx69": {
+    "authors": [
+      "Gautam Reddy"
+    ],
+    "basis": "Published byline",
+    "effective_on": "2026-12-26",
+    "notice": "https://proceedings.iclr.cc/paper_files/paper/2024/file/540a3bf4863672cdaebfed69fa2ce335-Paper-Conference.pdf",
+    "sha256": "07507bf352741cd852140de624be626714e2eae09cf4b288d24d2df1f4917eac"
+  },
+  "iclr-2024-kvByNnMERu": {
+    "authors": [
+      "Dean A. Pospisil",
+      "Brett W. Larsen",
+      "Sarah E. Harvey",
+      "Alex H Williams"
+    ],
+    "basis": "Published byline",
+    "effective_on": "2026-12-26",
+    "notice": "https://proceedings.iclr.cc/paper_files/paper/2024/file/15f80ec0fed53885d2ca6272edb96ede-Paper-Conference.pdf",
+    "sha256": "cd3ea66c4c6386e7367ed804af874c11f6fed5a6f94a7cdd388e59760d78b047"
+  },
+  "iclr-2025-2R7498e2Tx": {
+    "authors": [
+      "Thomas P. Zollo",
+      "Andrew Wei Tung Siah",
+      "Naimeng Ye",
+      "Ang Li",
+      "Hongseok Namkoong"
+    ],
+    "basis": "Published byline",
+    "effective_on": "2026-12-26",
+    "notice": "https://proceedings.iclr.cc/paper_files/paper/2025/file/a730abbcd6cf4a371ca9545db5922442-Paper-Conference.pdf",
+    "sha256": "0c582c631910b1e6c3ca8460ff78612c358e8676771411349abecd28886aef44"
+  },
+  "iclr-2025-7pDI74iOyu": {
+    "authors": [
+      "Yunlu Yan",
+      "Chun-Mei Feng",
+      "Wangmeng Zuo",
+      "Salman Khan",
+      "Yong Liu",
+      "Lei Zhu"
+    ],
+    "basis": "Published byline",
+    "effective_on": "2026-12-26",
+    "notice": "https://proceedings.iclr.cc/paper_files/paper/2025/file/a063ec362f0f0e9cfebd82236e7d6ee5-Paper-Conference.pdf",
+    "sha256": "52975f5cc24de43a31c73be3772761db66f2d40fea98e136d0146acbcc81d88f"
+  },
+  "iclr-2025-9OJflnNu6C": {
+    "authors": [
+      "Xiaohua Feng",
+      "Yuyuan Li",
+      "Chaochao Chen",
+      "Li Zhang",
+      "Longfei Li",
+      "Jun Zhou",
+      "Xiaolin Zheng"
+    ],
+    "basis": "Published byline",
+    "effective_on": "2026-12-26",
+    "notice": "https://proceedings.iclr.cc/paper_files/paper/2025/file/ddfe6bae7b869e819f842753009b94ad-Paper-Conference.pdf",
+    "sha256": "9c848f5e5d34b362021af6bed2772eadcea6c954a513e21c0d3985ea71240bea"
+  },
+  "iclr-2025-EbWf36quzd": {
+    "authors": [
+      "Peng Gao",
+      "Le Zhuo",
+      "Dongyang Liu",
+      "Ruoyi Du",
+      "Xu Luo",
+      "Longtian Qiu",
+      "Yuhang Zhang",
+      "Rongjie Huang",
+      "Shijie Geng",
+      "Renrui Zhang",
+      "Junlin Xie",
+      "Wenqi Shao",
+      "Zhengkai Jiang",
+      "Tianshuo Yang",
+      "Weicai Ye",
+      "Tong He",
+      "Jingwen He",
+      "Junjun He",
+      "Yu Qiao",
+      "Hongsheng Li"
+    ],
+    "basis": "Published byline",
+    "effective_on": "2026-12-26",
+    "notice": "https://proceedings.iclr.cc/paper_files/paper/2025/file/5c46ae130105fa012da0446126c01d1d-Paper-Conference.pdf",
+    "sha256": "dc9a6d9e3fc6bafc9e31a0081de06a164c3cecd1d255219cd3776222bb4adc01"
+  },
+  "iclr-2025-KI45uDnmzv": {
+    "authors": [
+      "Zukang Xu",
+      "Yuxuan Yue",
+      "Xing Hu",
+      "Zhihang Yuan",
+      "Zixu Jiang",
+      "Zhixuan Chen",
+      "Jiangyong Yu",
+      "Chen Xu",
+      "Sifan Zhou",
+      "Dawei Yang"
+    ],
+    "basis": "Published byline",
+    "effective_on": "2026-12-26",
+    "notice": "https://proceedings.iclr.cc/paper_files/paper/2025/file/51ba8a68f471d952af625d1faf55e6c6-Paper-Conference.pdf",
+    "sha256": "743940830df6cd239eba50a6836860f644ac409341425747e316f9f677a33de2"
+  },
+  "iclr-2025-KZWaxtzIRx": {
+    "authors": [
+      "Yanzhao Qin",
+      "Tao Zhang",
+      "Tao Zhang",
+      "Yanjun Shen",
+      "Wenjing Luo",
+      "Haoze Sun",
+      "Yan Zhang",
+      "Yujing Qiao",
+      "Weipeng Chen",
+      "Zenan Zhou",
+      "Wentao Zhang",
+      "Bin Cui"
+    ],
+    "basis": "Published byline",
+    "effective_on": "2026-12-26",
+    "notice": "https://proceedings.iclr.cc/paper_files/paper/2025/file/b917f916e7eed84ffe8f5e63492b2be8-Paper-Conference.pdf",
+    "sha256": "2bfb343ecf089112f9075ee7f5a183c81ffd561494447ab4a56b56b07899afe1"
+  },
+  "iclr-2025-KnoS9XxIlK": {
+    "authors": [
+      "Kairong Luo",
+      "Haodong Wen",
+      "Shengding Hu",
+      "Zhenbo Sun",
+      "Zhiyuan Liu",
+      "Maosong Sun",
+      "Kaifeng Lyu",
+      "Wenguang Chen"
+    ],
+    "basis": "Published byline",
+    "effective_on": "2026-12-26",
+    "notice": "https://proceedings.iclr.cc/paper_files/paper/2025/file/63e88a6ebfb1f68808a058a32b947e71-Paper-Conference.pdf",
+    "sha256": "c4b93a8edc08b087718dd08cac8519e6d30ecdfd116fc382b2639decf176c15b"
+  },
+  "iclr-2025-ZJo6Radbqq": {
+    "authors": [
+      "Zijia Zhao",
+      "Haoyu Lu",
+      "Yuqi Huo",
+      "Yifan Du",
+      "Tongtian Yue",
+      "Longteng Guo",
+      "Bingning Wang",
+      "weipeng chen",
+      "Jing Liu"
+    ],
+    "basis": "Published byline",
+    "effective_on": "2026-12-26",
+    "notice": "https://proceedings.iclr.cc/paper_files/paper/2025/file/f7b77476d89d5fb58aeb77691d2f40f5-Paper-Conference.pdf",
+    "sha256": "ecbf861ddfdc629d80909ef85209cc0deb80fe8a617c58c59c010cacb3e9c881"
+  },
+  "iclr-2025-rAcgDBdKnP": {
+    "authors": [
+      "Xing Hu",
+      "Yuan Cheng",
+      "Dawei Yang",
+      "Zukang Xu",
+      "Sifan Zhou",
+      "Jiangyong Yu",
+      "Chen Xu",
+      "Zhixuan Chen",
+      "Zhe Jiang",
+      "Zhihang Yuan"
+    ],
+    "basis": "Published byline",
+    "effective_on": "2026-12-26",
+    "notice": "https://proceedings.iclr.cc/paper_files/paper/2025/file/5cebc89b113920dbff7c79854ba765a3-Paper-Conference.pdf",
+    "sha256": "8b413102f9ba1117fe882d0c7872b8773d90b9f1c447680e8e58d37651a41e9f"
+  },
+  "iclr-2025-t2TUw5nJsW": {
+    "authors": [
+      "Ruiyi Fang",
+      "Bingheng Li",
+      "Zhao Kang",
+      "Qiuhao Zeng",
+      "Nima Hosseini Dashtbayaz",
+      "Ruizhi Pu",
+      "Boyu Wang",
+      "Charles Ling"
+    ],
+    "basis": "Published byline",
+    "effective_on": "2026-12-26",
+    "notice": "https://proceedings.iclr.cc/paper_files/paper/2025/file/4c802fa246c3bbcbd18e78b30bae86ca-Paper-Conference.pdf",
+    "sha256": "a6f35a8ecd95be228f16c7ded5e6cef39db461fbf05e66a051ff8afb8c4d6051"
+  },
+  "iclr-2026-259xBeNyDV": {
+    "authors": [
+      "Shawn Li",
+      "Ryan Rossi",
+      "Sungchul Kim",
+      "Sunav Choudhary",
+      "Franck Dernoncourt",
+      "Puneet Mathur",
+      "Zhengzhong Tu",
+      "Yue Zhao"
+    ],
+    "basis": "Published byline",
+    "effective_on": "2026-12-26",
+    "notice": "https://proceedings.iclr.cc/paper_files/paper/2026/file/141ad4ee52ba0b1db87483cb8f173c4e-Paper-Conference.pdf",
+    "sha256": "dfdd275157799af97a6d2420fb57e754246ac864546d644bfaef58a9b1581d61"
+  },
+  "iclr-2026-3di7ct0iOJ": {
+    "authors": [
+      "David Ma",
+      "Yuanxing Zhang",
+      "Jincheng Ren",
+      "Jiawei Guo",
+      "Yifan Yao",
+      "Zhenlin Wei",
+      "Zhenzhu Yang",
+      "Zhongyuan Peng",
+      "Boyu Feng",
+      "Jun Ma",
+      "Xiao Gu",
+      "Zhoufutu Wen",
+      "King Zhu",
+      "Yancheng He",
+      "Meng Cao",
+      "Shiwen Ni",
+      "Jiaheng Liu",
+      "Wenhao Huang",
+      "Ge Zhang",
+      "Xiaojie Jin"
+    ],
+    "basis": "Published byline",
+    "effective_on": "2026-12-26",
+    "notice": "https://proceedings.iclr.cc/paper_files/paper/2026/file/80b3224c35ad857b951b8bfccfd32fa5-Paper-Conference.pdf",
+    "sha256": "40f46926b480a09c823ff678841edf112b194cba0367c80966365b1480ee8222"
+  },
+  "iclr-2026-57YfUhcYXd": {
+    "authors": [
+      "Zhuo Li",
+      "Pengyu Cheng",
+      "Zhechao Yu",
+      "Feifei Tong",
+      "Anningzhe Gao",
+      "Tsung-Hui Chang",
+      "Xiang Wan",
+      "Erchao Zhao",
+      "Xiaoxi Jiang",
+      "Guanjun Jiang"
+    ],
+    "basis": "Published byline",
+    "effective_on": "2026-12-26",
+    "notice": "https://proceedings.iclr.cc/paper_files/paper/2026/file/d2f6f1dfbf9cd89a78c5a58ef0dec245-Paper-Conference.pdf",
+    "sha256": "38802d639028198a5302651727236e6579ca8db6971fb0f42cfa85bbdcecf46d"
+  },
+  "iclr-2026-AMCFpquOtZ": {
+    "authors": [
+      "Zongxin Liu",
+      "Zhiming Chi",
+      "Lijia Yu",
+      "Tao Lin",
+      "Lijun Zhang"
+    ],
+    "basis": "Published byline",
+    "effective_on": "2026-12-26",
+    "notice": "https://proceedings.iclr.cc/paper_files/paper/2026/file/20189b1aaa8edbb6d8bd6c1067ab5f3f-Paper-Conference.pdf",
+    "sha256": "80c030ba9ec0cc051a4cff4a06df83dd4dd9850a4908472eb54a1a5963ece1e1"
+  },
+  "iclr-2026-Bp3I456do5": {
+    "basis": "The source abstract describes LLM-DAMVC (neurips-2025-xgiMK8FtSI), not the printed article.",
+    "effective_on": "2026-12-26",
+    "notice": "https://proceedings.iclr.cc/paper_files/paper/2026/file/7749f9c0d5ff109231be21e910a3ced2-Paper-Conference.pdf",
+    "reason": "ambiguous",
+    "sha256": "88a5a44a3a9e2ee0a2d5769218ff0e038cc7ede833bdd940333943396f84c873",
+    "withhold_abstract": true
+  },
+  "iclr-2026-EB2Qgp5Vb0": {
+    "authors": [
+      "Saanjali Maharaj",
+      "Prasanth B. Nair"
+    ],
+    "basis": "Published byline",
+    "effective_on": "2026-12-26",
+    "notice": "https://proceedings.iclr.cc/paper_files/paper/2026/file/d4b38793ac00fad26f08c0f160805bf6-Paper-Conference.pdf",
+    "sha256": "187e97a8d5d2c26f4d05ffff76ee48ecf413f5c442128898f07bdd1264711737"
+  },
+  "iclr-2026-IjqKXnzUXx": {
+    "authors": [
+      "Zhuowei Chen",
+      "Bingchuan Li",
+      "Tianxiang Ma",
+      "Lijie Liu",
+      "Mingcong Liu",
+      "Yunsheng Jiang",
+      "Gen Li",
+      "Xinghui Li",
+      "Liyang Chen",
+      "Siyu Zhou",
+      "Qian He",
+      "Xinglong Wu"
+    ],
+    "basis": "Published byline",
+    "effective_on": "2026-12-26",
+    "notice": "https://proceedings.iclr.cc/paper_files/paper/2026/file/76c6f9f2475b275b92d03a83ea270af4-Paper-Conference.pdf",
+    "sha256": "4158af7c2adbbfb4d8ea02a22da648119d5ec40a5c7361a7b855add99d482e77"
+  },
+  "iclr-2026-K0Zh6mzTzc": {
+    "authors": [
+      "Ruoxi Cheng",
+      "Haoxuan Ma",
+      "Weixin Wang",
+      "Ranjie Duan",
+      "Jiexin Liu",
+      "Yolanda S. Jia",
+      "Simeng Qin",
+      "Yang Liu",
+      "Xiaochun Cao",
+      "Xiaojun Jia"
+    ],
+    "basis": "Published byline",
+    "effective_on": "2026-12-26",
+    "notice": "https://proceedings.iclr.cc/paper_files/paper/2026/file/61162d94822d468ee6e92803340f2040-Paper-Conference.pdf",
+    "sha256": "8bdb6e9cd205be048f5ca3bcb3e0f2cf926e7dfa0524bb4ccf3570004eb9a5bd"
+  },
+  "iclr-2026-Kx0G6v2c2S": {
+    "authors": [
+      "Fang Wu",
+      "Weihao Xuan",
+      "Heli Qi",
+      "Aaron Tu",
+      "Ximing Lu",
+      "Li Erran Li",
+      "Yejin Choi"
+    ],
+    "basis": "Published byline",
+    "effective_on": "2026-12-26",
+    "notice": "https://proceedings.iclr.cc/paper_files/paper/2026/file/9a583178bd18b2e55095c3a53f8fe88a-Paper-Conference.pdf",
+    "sha256": "7e3c35eaabb275079e3307db32d89fdc37fbe8b9833f76a70f7c19cba31a1727"
+  },
+  "iclr-2026-L1FUfBCL0c": {
+    "authors": [
+      "Li Li",
+      "Ziyi Wang",
+      "Yongliang Wu",
+      "Jianfei Cai",
+      "Xu Yang"
+    ],
+    "basis": "Published byline",
+    "effective_on": "2026-12-26",
+    "notice": "https://proceedings.iclr.cc/paper_files/paper/2026/file/b0d4b9d3dc41b36cad1d36ddd27858ab-Paper-Conference.pdf",
+    "sha256": "d6bd148642760aa9665e642fe102aab39886287af27dc2b05bc71ffdfb2f3c3e"
+  },
+  "iclr-2026-LasUPe2UxG": {
+    "authors": [
+      "Chengxuan Qian",
+      "Shuo Xing",
+      "Shawn Li",
+      "Yue Zhao",
+      "Zhengzhong Tu"
+    ],
+    "basis": "Published byline",
+    "effective_on": "2026-12-26",
+    "notice": "https://proceedings.iclr.cc/paper_files/paper/2026/file/f7f5f501282771c96bb3fedcc96bedfe-Paper-Conference.pdf",
+    "sha256": "feda8b0f60dc7cbbdd7d92a9276f2a6974146cbfba5dec0e054de682e77f0953"
+  },
+  "iclr-2026-NCecQKw1Ni": {
+    "authors": [
+      "Jingyu Li",
+      "Zhaocheng Du",
+      "Qianhui Zhu",
+      "Kaiyuan Li",
+      "Zhicheng Zhang",
+      "Song-Li Wu",
+      "Chaolang Li",
+      "Pengwen Dai"
+    ],
+    "basis": "Published byline",
+    "effective_on": "2026-12-26",
+    "notice": "https://proceedings.iclr.cc/paper_files/paper/2026/file/4078c8b648dc107aedbdf561dd4edc2a-Paper-Conference.pdf",
+    "sha256": "906f2062fec4687d2ba6373db01ff86254e5e330c293f1a50a070e389a1eb09f"
+  },
+  "iclr-2026-WdP1NVSzsz": {
+    "authors": [
+      "Weicheng Meng",
+      "Jingyang Qiao",
+      "Shaohui Liu",
+      "Zhizhong Zhang",
+      "Yuan Xie"
+    ],
+    "basis": "Published byline",
+    "effective_on": "2026-12-26",
+    "notice": "https://proceedings.iclr.cc/paper_files/paper/2026/file/5a5acfd0876c940d81619c1dc60e7748-Paper-Conference.pdf",
+    "sha256": "fac4bede457c5b8ff73a6a3cf5ef738e9898297bcaa608aafa47a53f82fc0e53"
+  },
+  "iclr-2026-ctmyCjo18u": {
+    "authors": [
+      "Ruixiao Dong",
+      "Zhendong Wang",
+      "Keli Liu",
+      "Li Li",
+      "Ying Chen",
+      "Kai Li",
+      "Daowen Li",
+      "Houqiang Li"
+    ],
+    "basis": "Published byline",
+    "effective_on": "2026-12-26",
+    "notice": "https://proceedings.iclr.cc/paper_files/paper/2026/file/3b1f32693e9fe15c949a0742bf226803-Paper-Conference.pdf",
+    "sha256": "8433543b9feab224f7a77cd0c458135bd1072f5c178084d97bf7eeb6a71b7a4c"
+  },
+  "iclr-2026-eBMOr6a84z": {
+    "authors": [
+      "Yutao Xie",
+      "Nathaniel Thomas",
+      "Nicklas Hansen",
+      "Yang Fu",
+      "Li Erran Li",
+      "Xiaolong Wang"
+    ],
+    "basis": "Published byline",
+    "effective_on": "2026-12-26",
+    "notice": "https://proceedings.iclr.cc/paper_files/paper/2026/file/fd881d3b625437354d4421818f81058f-Paper-Conference.pdf",
+    "sha256": "3547aeaea280841c0338accd49ceaeb70ae42f52ea10fba3ed52d1154ec10cc8"
+  },
+  "iclr-2026-hKxYESOzen": {
+    "authors": [
+      "Jianfeng Cai",
+      "Jinhua Zhu",
+      "Ruopei Sun",
+      "Yue Wang",
+      "Li Li",
+      "Wengang Zhou",
+      "Houqiang Li"
+    ],
+    "basis": "Published byline",
+    "effective_on": "2026-12-26",
+    "notice": "https://proceedings.iclr.cc/paper_files/paper/2026/file/9713d53ee4f31781304b1ca43266f8d1-Paper-Conference.pdf",
+    "sha256": "3867b1f75fb319393151f07e94965b7fd879d0fcce9e3af98325201b2d09f73e"
+  },
+  "iclr-2026-htbzmulSaG": {
+    "authors": [
+      "Yebo Wu",
+      "Jingguang Li",
+      "Zhijiang Guo",
+      "Li Li"
+    ],
+    "basis": "Published byline",
+    "effective_on": "2026-12-26",
+    "notice": "https://proceedings.iclr.cc/paper_files/paper/2026/file/51ae7d9db3423ae96cd6afeb01529819-Paper-Conference.pdf",
+    "sha256": "5b8f5c37141962dfaa332ab186454a2022f95c47651df06e6c16a80018fa336a"
+  },
+  "iclr-2026-jBztvOiCKE": {
+    "authors": [
+      "Dongyang Liu",
+      "Peng Gao",
+      "David Liu",
+      "Ruoyi Du",
+      "Zhen Li",
+      "Qilong Wu",
+      "Xin Jin",
+      "Sihan Cao",
+      "Shifeng Zhang",
+      "Steven Hoi",
+      "Hongsheng Li"
+    ],
+    "basis": "Published byline",
+    "effective_on": "2026-12-26",
+    "notice": "https://proceedings.iclr.cc/paper_files/paper/2026/file/e425b75bac5742a008d643826428787c-Paper-Conference.pdf",
+    "sha256": "913dad8403870f93872518df81db549633a93a6c64008418a005e617979fe75a"
+  },
+  "iclr-2026-l1MQVgIKEU": {
+    "authors": [
+      "Linxin Song",
+      "Yutong Dai",
+      "Viraj Prabhu",
+      "Jieyu Zhang",
+      "Taiwei Shi",
+      "Li Li",
+      "Junnan Li",
+      "Silvio Savarese",
+      "Zeyuan Chen",
+      "Jieyu Zhao",
+      "Ran Xu",
+      "Caiming Xiong"
+    ],
+    "basis": "Published byline",
+    "effective_on": "2026-12-26",
+    "notice": "https://proceedings.iclr.cc/paper_files/paper/2026/file/ce65173b994cf7c925c71b482ee14a8d-Paper-Conference.pdf",
+    "sha256": "3d20368933ddfca549e78cb98252cd906fb74f3e1dce1fc0dc057b1a9c5f68bf"
+  },
+  "iclr-2026-z28PLIEj6l": {
+    "authors": [
+      "Zhiyuan Zeng",
+      "Jiashuo Liu",
+      "Siyuan Chen",
+      "Tianci He",
+      "Yali Liao",
+      "Yixiao Tian",
+      "Jinpeng Wang",
+      "Zaiyuan Wang",
+      "Yang Yang",
+      "Lingyue Yin",
+      "Mingren Yin",
+      "Zhenwei Zhu",
+      "Tianle Cai",
+      "Zehui Chen",
+      "Jiecao Chen",
+      "Yantao Du",
+      "Xiang Gao",
+      "Jiacheng Guo",
+      "Liang Hu",
+      "Jianpeng Jiao",
+      "Xiangsheng Li",
+      "Jingkai Liu",
+      "Shuang Ni",
+      "Zhoufutu Wen",
+      "Ge Zhang",
+      "Kaiyuan Zhang",
+      "Xin Zhou",
+      "Wenhao Huang",
+      "Jose Blanchet",
+      "Xipeng Qiu",
+      "Mengdi Wang"
+    ],
+    "basis": "Published byline",
+    "effective_on": "2026-12-26",
+    "notice": "https://proceedings.iclr.cc/paper_files/paper/2026/file/21315abf210cef71317e887e9cda78b3-Paper-Conference.pdf",
+    "sha256": "8c7ee1b3cfa6deb975975b44d25f48f5facf9e82e03cb35b8b3545a8bb62f2bb"
+  },
+  "kdd-2024-3637528.3671703": {
+    "basis": "The preprint has been withdrawn. No change to the separately published conference record.",
+    "effective_on": "2026-12-26",
+    "notice": "https://arxiv.org/abs/2406.12501",
+    "reason": "unverified",
+    "withhold_abstract": true
+  },
+  "neurips-2023-2ePf1sBgLU": {
+    "authors": [
+      "Alan Q. Wang",
+      "Minh Nguyen",
+      "Mert R. Sabuncu"
+    ],
+    "basis": "Published byline",
+    "effective_on": "2026-12-26",
+    "notice": "https://proceedings.neurips.cc/paper_files/paper/2023/file/0f6931a9e339a012a9909306d7c758b4-Paper-Conference.pdf",
+    "sha256": "f2b0c80e4c83c2a05dcc92b8537675ce2c013e6cf6c27a87983a32500bb8cb40"
+  },
+  "neurips-2023-5Exz7eaBXH": {
+    "authors": [
+      "Hsiao-Yu Tung",
+      "Mingyu Ding",
+      "Zhenfang Chen",
+      "Daniel M. Bear",
+      "Chuang Gan",
+      "Joshua B. Tenenbaum",
+      "Daniel L. K. Yamins",
+      "Judith Fan",
+      "Kevin A. Smith"
+    ],
+    "basis": "Published byline",
+    "effective_on": "2026-12-26",
+    "notice": "https://proceedings.neurips.cc/paper_files/paper/2023/file/d3e8011c912e651ab2a76e7935a1e464-Paper-Datasets_and_Benchmarks.pdf",
+    "sha256": "cbe72fcf94fa6cddfc7a398b94e241b918b287ac1c5df88f7de77204861627ed"
+  },
+  "neurips-2023-7bghy0Gq75": {
+    "authors": [
+      "Noah Wiederhold",
+      "Ava Megyeri",
+      "DiMaggio Paris",
+      "Sean Banerjee",
+      "Natasha Kholgade Banerjee"
+    ],
+    "basis": "Published byline",
+    "effective_on": "2026-12-26",
+    "notice": "https://proceedings.neurips.cc/paper_files/paper/2023/file/d8c6a37c4c94e9a63e53d296f1f668ae-Paper-Datasets_and_Benchmarks.pdf",
+    "sha256": "4dd2f53bc9b95362b05e5c53e073acc6a62502bd16180766a04a9e6fca24af2f"
+  },
+  "neurips-2023-CG0L2PFrb1": {
+    "authors": [
+      "Kushal Tirumala",
+      "Daniel Simig",
+      "Armen Aghajanyan",
+      "Ari S. Morcos"
+    ],
+    "basis": "Published byline",
+    "effective_on": "2026-12-26",
+    "notice": "https://proceedings.neurips.cc/paper_files/paper/2023/file/a8f8cbd7f7a5fb2c837e578c75e5b615-Paper-Datasets_and_Benchmarks.pdf",
+    "sha256": "d8a485090915f1ca11838c9585a26774d92c3f6c2467032c0a0f7a173ede3769"
+  },
+  "neurips-2023-GfITbjrIOd": {
+    "authors": [
+      "Nina L. Corvelo Benz",
+      "Manuel Gomez Rodriguez"
+    ],
+    "basis": "Published byline",
+    "effective_on": "2026-12-26",
+    "notice": "https://proceedings.neurips.cc/paper_files/paper/2023/file/2f1d1196426ba84f47d115cac3dcb9d8-Paper-Conference.pdf",
+    "sha256": "7713409aca1a3734b98a39bd1386d808fb6314dd1aad94363080d42c7f77b782"
+  },
+  "neurips-2023-JVlWseddak": {
+    "authors": [
+      "Karttikeya Mangalam",
+      "Raiymbek Akshkulakov",
+      "Jitendra Malik"
+    ],
+    "basis": "Published byline",
+    "effective_on": "2026-12-26",
+    "notice": "https://proceedings.neurips.cc/paper_files/paper/2023/file/90ce332aff156b910b002ce4e6880dec-Paper-Datasets_and_Benchmarks.pdf",
+    "sha256": "acf10f1c9478ab424baa493f2d4cfd5155d3a829b42463d7a308446ff60440c0"
+  },
+  "neurips-2023-d7a5TpePV7": {
+    "authors": [
+      "Hai Zhang",
+      "Hang Yu",
+      "Junqiao Zhao",
+      "Di Zhang",
+      "Chang Huang",
+      "Hongtu Zhou",
+      "Xiao Zhang",
+      "Chen Ye"
+    ],
+    "basis": "Published byline",
+    "effective_on": "2026-12-26",
+    "notice": "https://proceedings.neurips.cc/paper_files/paper/2023/file/b9b4f084b2e6709a2bfad0f601271aec-Paper-Conference.pdf",
+    "sha256": "f5d61fab8fa1fedba3fcaf19e008df19caf0ad0def8639202c8ab8ff6cc56dc5"
+  },
+  "neurips-2023-epUQ40eCzk": {
+    "authors": [
+      "Yiqun T. Chen",
+      "James Zou"
+    ],
+    "basis": "Published byline",
+    "effective_on": "2026-12-26",
+    "notice": "https://proceedings.neurips.cc/paper_files/paper/2023/file/769b70d1a9a6b21af53c00d0b322c763-Paper-Datasets_and_Benchmarks.pdf",
+    "sha256": "788730a4ed270caf8233074d00502abd22275bfec911065723e94b33decb3c99"
+  },
+  "neurips-2023-h3MShWMxNt": {
+    "authors": [
+      "Badri Narayana Patro",
+      "Vijay Srinivas Agneeswaran"
+    ],
+    "basis": "Published byline",
+    "effective_on": "2026-12-26",
+    "notice": "https://proceedings.neurips.cc/paper_files/paper/2023/file/a97f8072e51a785434b2da3e9cbf5aae-Paper-Conference.pdf",
+    "sha256": "c42ad8b272a76753fdd70db2aa53541cec33e79f0d9fe9f8b1f0da91a088e06d"
+  },
+  "neurips-2023-hiO0735tmc": {
+    "authors": [
+      "Matthew B. A. McDermott",
+      "Bret Nestor",
+      "Peniel Argaw",
+      "Ye Jin",
+      "Isaac Kohane"
+    ],
+    "basis": "Published byline",
+    "effective_on": "2026-12-26",
+    "notice": "https://proceedings.neurips.cc/paper_files/paper/2023/file/4c8f197b24e9b05d22028c2de16a45d2-Paper-Datasets_and_Benchmarks.pdf",
+    "sha256": "42ec01165bf92c6aba93b1900fec7205c96c1a6eb5079b3b1564a637fec29135"
+  },
+  "neurips-2023-nvX3MiQM0G": {
+    "authors": [
+      "Brahma S. Pavse",
+      "Josiah P. Hanna"
+    ],
+    "basis": "Published byline",
+    "effective_on": "2026-12-26",
+    "notice": "https://proceedings.neurips.cc/paper_files/paper/2023/file/83dc5747870ea454cab25e30bef4eb8a-Paper-Conference.pdf",
+    "sha256": "6ddda92c3d87a100ec2e1f962da98122880f2b83fbbffa455c7cf588da711987"
+  },
+  "neurips-2023-qs4swxtIAQ": {
+    "authors": [
+      "Manbir S. Gulati",
+      "Paul F. Roysdon"
+    ],
+    "basis": "Published byline",
+    "effective_on": "2026-12-26",
+    "notice": "https://proceedings.neurips.cc/paper_files/paper/2023/file/90debc7cedb5cac83145fc8d18378dc5-Paper-Conference.pdf",
+    "sha256": "bb964003ad21425d9555186dc3c10b6eed0e484bd1d7cf973dc51f3e2762c321"
+  },
+  "neurips-2024-2INcTKPBy4": {
+    "authors": [
+      "Roi Livni"
+    ],
+    "basis": "Published byline",
+    "effective_on": "2026-12-26",
+    "notice": "https://proceedings.neurips.cc/paper_files/paper/2024/file/7571c9d44179c7988178593c5b62a9b6-Paper-Conference.pdf",
+    "sha256": "3dd35f0789833b4c8317d0365ad001ee1ce077bf6e57ad31c87e65551c8ac128"
+  },
+  "neurips-2024-NQCkNM6TES": {
+    "authors": [
+      "Zhenyu Lou",
+      "Qiongjie Cui",
+      "Tuo Wang",
+      "Zhenbo Song",
+      "Luoming Zhang",
+      "Cheng Cheng",
+      "Haofan Wang",
+      "Xu Tang",
+      "Huaxia Li",
+      "Hong Zhou"
+    ],
+    "basis": "Published byline",
+    "effective_on": "2026-12-26",
+    "notice": "https://proceedings.neurips.cc/paper_files/paper/2024/file/4620a66570e554a3ff0e39dc59bcb07a-Paper-Conference.pdf",
+    "sha256": "2f8bc35545054aa85299e946a5a036e39ca021baca1fc634cd10b3aac34ebd55"
+  },
+  "neurips-2024-oCGkSH7ys2": {
+    "authors": [
+      "Pengyu Cheng",
+      "Tianhao Hu",
+      "Han Xu",
+      "Zhisong Zhang",
+      "Yong Dai",
+      "Lei Han",
+      "Nan Du",
+      "Xiaolong Li"
+    ],
+    "basis": "Published byline",
+    "effective_on": "2026-12-26",
+    "notice": "https://proceedings.neurips.cc/paper_files/paper/2024/file/e4be7e9867ef163563f4a5e90cec478f-Paper-Conference.pdf",
+    "sha256": "ea8f5d10481cd3dd2e4489e1586d026a5331ae316926597a90cc92c2855330ec"
+  },
+  "neurips-2025-7x5X6gTCUH": {
+    "authors": [
+      "Ruida Xi"
+    ],
+    "basis": "Published byline",
+    "effective_on": "2026-12-26",
+    "notice": "https://proceedings.neurips.cc/paper_files/paper/2025/file/ef3a55fa15aa5fe39b7a2617b3a5d06e-Paper-Conference.pdf",
+    "sha256": "79750c097bb47a16e9a320c3e48a32c8219da025634627dd5bab03bdbcd643c0"
+  },
+  "neurips-2025-Hqoywh28zV": {
+    "authors": [
+      "Wen Lai",
+      "Yingli Shen",
+      "Shuo Wang",
+      "Xueren Zhang",
+      "Kangyang Luo",
+      "Alexander Fraser",
+      "Maosong Sun"
+    ],
+    "basis": "Published byline",
+    "effective_on": "2026-12-26",
+    "notice": "https://proceedings.neurips.cc/paper_files/paper/2025/file/856c772bb61761dbb9bc1f4c0542ccca-Paper-Datasets_and_Benchmarks_Track.pdf",
+    "sha256": "575efca42567f448c9954a74da942f2eb4187588d7c1f4251aa27f69806833f4"
+  },
+  "neurips-2025-IHZngJNasX": {
+    "authors": [
+      "Haoyuan Liang",
+      "Shilei Cao",
+      "Guowen Li",
+      "Zhiyu Ye",
+      "Haohuan Fu",
+      "Juepeng Zheng"
+    ],
+    "basis": "Published byline",
+    "effective_on": "2026-12-26",
+    "notice": "https://proceedings.neurips.cc/paper_files/paper/2025/file/d18d944ad8c7e8f9c80dc1a8754f00d6-Paper-Conference.pdf",
+    "sha256": "3836ad4534bdaeeea85c7932299abc6eb5b8ebf478164494475b2158f5ab6439"
+  },
+  "neurips-2025-IzCaw5sQgj": {
+    "authors": [
+      "Mengxuan Chen",
+      "Guowen Li",
+      "Ziheng Zou",
+      "Fang Wang",
+      "Jinxiao Zhang",
+      "Runmin Dong",
+      "Juepeng Zheng",
+      "Haohuan Fu"
+    ],
+    "basis": "Published byline",
+    "effective_on": "2026-12-26",
+    "notice": "https://proceedings.neurips.cc/paper_files/paper/2025/file/dabdd0930e28cbda8da623129f6971b8-Paper-Datasets_and_Benchmarks_Track.pdf",
+    "sha256": "80a5961cfbfde3250a4387e63b59a135263626304cee312af7f013ea611d4236"
+  },
+  "neurips-2025-MgN8Px0NA5": {
+    "authors": [
+      "Jie Ren",
+      "Zhenwei Dai",
+      "Xianfeng Tang",
+      "Yue Xing",
+      "Shenglai Zeng",
+      "Hui Liu",
+      "Jingying Zeng",
+      "Qiankun Peng",
+      "Samarth Varshney",
+      "Suhang Wang",
+      "Qi He",
+      "Charu C. Aggarwal",
+      "Hui Liu"
+    ],
+    "basis": "Published byline",
+    "effective_on": "2026-12-26",
+    "notice": "https://proceedings.neurips.cc/paper_files/paper/2025/file/b31c332c4cebcec31b788400b47c94b3-Paper-Conference.pdf",
+    "sha256": "ea5e883a0177d86f58975ddcf96f954def929d0393c1b82e345e6ae7c68fec98"
+  },
+  "neurips-2025-N1KPOlcN6P": {
+    "authors": [
+      "T. Anderson Keller"
+    ],
+    "basis": "Published byline",
+    "effective_on": "2026-12-26",
+    "notice": "https://proceedings.neurips.cc/paper_files/paper/2025/file/e637029c42aa593850eeebf46616444d-Paper-Conference.pdf",
+    "sha256": "0e870793044e31a0cb065c45655cf4cafffa200d69276eed709cbf0e90587903"
+  },
+  "neurips-2025-P37GIj4wB7": {
+    "authors": [
+      "Xiaohui Gao",
+      "Haoran Yang",
+      "Yue Cheng",
+      "Mengfei Zuo",
+      "Yiheng Liu",
+      "Peiyang Li",
+      "Xintao Hu"
+    ],
+    "basis": "Published byline",
+    "effective_on": "2026-12-26",
+    "notice": "https://proceedings.neurips.cc/paper_files/paper/2025/file/065e259a1d2d955e63b99aac6a3a3081-Paper-Conference.pdf",
+    "sha256": "a0202889207ecc05b682d14d616a11778745c44df856d72df32e2848a31f5554"
+  },
+  "neurips-2025-VkuNZHv1fe": {
+    "authors": [
+      "Yolo Yunlong Tang",
+      "Pinxin Liu",
+      "Zhangyun Tan",
+      "Mingqian Feng",
+      "Rui Mao",
+      "Chao Huang",
+      "Jing Bi",
+      "Yunzhong Xiao",
+      "Susan Liang",
+      "Hang Hua",
+      "Ali Vosoughi",
+      "Luchuan Song",
+      "Zeliang Zhang",
+      "Chenliang Xu"
+    ],
+    "basis": "Published byline",
+    "effective_on": "2026-12-26",
+    "notice": "https://proceedings.neurips.cc/paper_files/paper/2025/file/6f17e48da556b38db2906acd7594a0ff-Paper-Datasets_and_Benchmarks_Track.pdf",
+    "sha256": "427373c5d36e61e1bef7f0237c30df201e53c498c501c4c2387844f43a890267"
+  },
+  "neurips-2025-aTBM5j3oyA": {
+    "authors": [
+      "John Duchi"
+    ],
+    "basis": "Published byline",
+    "effective_on": "2026-12-26",
+    "notice": "https://proceedings.neurips.cc/paper_files/paper/2025/file/7d83f9e9462c417e208d55e83a5058a8-Paper-Conference.pdf",
+    "sha256": "727b1f7c39877aebd4ea4f65adbd5bc9b8a0720fbb126206e0cc202430f2fa8b"
+  },
+  "neurips-2025-eV2Y8Gt6JY": {
+    "authors": [
+      "Konstantinos M. Dafnis",
+      "Dimitris N. Metaxas"
+    ],
+    "basis": "Published byline",
+    "effective_on": "2026-12-26",
+    "notice": "https://proceedings.neurips.cc/paper_files/paper/2025/file/ddf43af256e11499149cf06040c62caa-Paper-Conference.pdf",
+    "sha256": "357c25a2c9d2feff8f43f61340820ef791844b9c3fd719be3d9470676d412139"
+  },
+  "neurips-2025-elfvik1mkg": {
+    "authors": [
+      "Josiah P. Hanna",
+      "Nicholas E. Corrado"
+    ],
+    "basis": "Published byline",
+    "effective_on": "2026-12-26",
+    "notice": "https://proceedings.neurips.cc/paper_files/paper/2025/file/2a4179ef39846557e99f6bfac580ea2e-Paper-Conference.pdf",
+    "sha256": "e14c2c305e324ae0d89ab1f9677658d3c922141b786c6e2fad928eabcb70d5ae"
+  },
+  "neurips-2025-neZSGqhxDa": {
+    "authors": [
+      "Andrew Zhao",
+      "Yiran Wu",
+      "Yang Yue",
+      "Tong Wu",
+      "Quentin Xu",
+      "Matthieu Lin",
+      "Shenzhi Wang",
+      "Qingyun Wu",
+      "Zilong Zheng",
+      "Gao Huang"
+    ],
+    "basis": "Published byline",
+    "effective_on": "2026-12-26",
+    "notice": "https://proceedings.neurips.cc/paper_files/paper/2025/file/9837dc00ff67d176373268ed48042d49-Paper-Conference.pdf",
+    "sha256": "847f652e0f23d242fb02c070467a964fb290c00d2233d50791abccf1db5501da"
+  },
+  "neurips-2025-nn51ewu5k2": {
+    "authors": [
+      "Yichao Fu",
+      "Junda Chen",
+      "Siqi Zhu",
+      "Zheyu Fu",
+      "Zhongdongming Dai",
+      "Yonghao Zhuang",
+      "Yian Ma",
+      "Aurick Qiao",
+      "Tajana Rosing",
+      "Ion Stoica",
+      "Hao Zhang"
+    ],
+    "basis": "Published byline",
+    "effective_on": "2026-12-26",
+    "notice": "https://proceedings.neurips.cc/paper_files/paper/2025/file/d037fd021c9aace128b8ce25001cdb6c-Paper-Conference.pdf",
+    "sha256": "37c6bce69a4691d92a27006e1cbd4242e1458c01e938e89e93e7f62034dc86de"
+  },
+  "neurips-2025-oum1txoy1D": {
+    "authors": [
+      "Hoang T. Nguyen",
+      "Priya L. Donti"
+    ],
+    "basis": "Published byline",
+    "effective_on": "2026-12-26",
+    "notice": "https://proceedings.neurips.cc/paper_files/paper/2025/file/3874e2be479a9d4e94d4514046c1f934-Paper-Conference.pdf",
+    "sha256": "07abeb0871135642e6ccc598b6bba4b9e95c7f09458b54299756d892273ad611"
+  },
+  "neurips-2025-qkdVjCAPOE": {
+    "authors": [
+      "Zhenyu Li",
+      "Xuefeng Bai",
+      "Yunfei Long",
+      "Kehai Chen",
+      "Yaoyin Zhang",
+      "Xuchen Wei",
+      "Juntao Li",
+      "Min Zhang"
+    ],
+    "basis": "Published byline",
+    "effective_on": "2026-12-26",
+    "notice": "https://proceedings.neurips.cc/paper_files/paper/2025/file/1904926f7ed00e06033ae5f4cc67eabf-Paper-Datasets_and_Benchmarks_Track.pdf",
+    "sha256": "44e0d485e2557789737c49144d8477dc368d81524ca132bb696caf8027cab517"
+  },
+  "neurips-2025-rOuRpOA6pm": {
+    "authors": [
+      "Leslie K. Hwang"
+    ],
+    "basis": "Published byline",
+    "effective_on": "2026-12-26",
+    "notice": "https://proceedings.neurips.cc/paper_files/paper/2025/file/794a72b1a9d5fc4c040eb3110d94c8a1-Paper-Conference.pdf",
+    "sha256": "a42787483ad95a9931a195187ffc4b2b9afe46a33b883b4fd69de2ae6f9946d1"
+  },
+  "neurips-2025-xgiMK8FtSI": {
+    "authors": [
+      "Haiming Xu",
+      "Qianqian Wang"
+    ],
+    "basis": "Published byline",
+    "effective_on": "2026-12-26",
+    "notice": "https://proceedings.neurips.cc/paper_files/paper/2025/file/ad48f017e6c3d474caf511208e600459-Paper-Conference.pdf",
+    "sha256": "dc4e3d3ed89eaba00245f36e947eaceb483c5c3ad0b7f7108e319b79c4874c58"
+  },
+  "neurips-2025-yGWLWjM4nq": {
+    "authors": [
+      "Yuxiang Li",
+      "Yang Zhang",
+      "Guowen Li",
+      "Mengxuan Chen",
+      "Meng Jin",
+      "Fang Wang",
+      "Haohuan Fu",
+      "Juepeng Zheng"
+    ],
+    "basis": "Published byline",
+    "effective_on": "2026-12-26",
+    "notice": "https://proceedings.neurips.cc/paper_files/paper/2025/file/db7c4a8a0c1bf8b405f21c783bbf9eae-Paper-Conference.pdf",
+    "sha256": "347027c7345982c94a304d847f15c11225ac95c8dce9fab33a4a1d82fcfd1416"
+  },
+  "sigir-2023-3539618.3591944": {
+    "authors": [
+      "Jinyun Li",
+      "Huiwen Zheng",
+      "Yuanlin Liu",
+      "Minfang Lu",
+      "Lixia Wu",
+      "Haoyuan Hu"
+    ],
+    "basis": "Conference program or bibliographic record confirms the byline.",
+    "effective_on": "2026-12-26",
+    "notice": "https://sigir.org/sigir2023/program/accepted-papers/short-papers/"
+  },
+  "www-2025-3696410.3714498": {
+    "authors": [
+      "Qingzheng Xu",
+      "Heming Du",
+      "Szymon Łukasik",
+      "Tianqing Zhu",
+      "Sen Wang",
+      "Xin Yu"
+    ],
+    "basis": "Author spelling and position in the publisher DOI deposit, corroborated by the proceedings bibliography.",
+    "corroboration": "https://dblp.org/rec/conf/www/XuDLZ0025",
+    "effective_on": "2026-12-26",
+    "notice": "https://api.crossref.org/works/10.1145/3696410.3714498"
+  }
+}
