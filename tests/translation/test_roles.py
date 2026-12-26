@@ -38,3 +38,19 @@ def test_style_transitions_bind_only_the_connected_markers_in_a_row():
     for value in ("[[V2]]", "[[V7]]", "plain", "italic", "<style", "v28", "v31"):
         assert value not in guide
     assert marker_guidance([{"[[V1]]": "<b>confidential</b>"}]) == ""
+
+
+def test_measurement_hint_keeps_style_order_without_revealing_the_numbers():
+    guide = marker_guidance(
+        [
+            {
+                "[[V1]]": "<style id='7'>",
+                "[[V2]]": "0.981 (</style>{v17}<style id='18'>.3%)",
+                "[[V3]]": "</style>",
+            }
+        ]
+    )
+    assert "measured results" in guide
+    assert "[[V1]] [[V2]] [[V3]]" in guide
+    for value in ("0.981", "v17", ".3%", "style"):
+        assert value not in guide

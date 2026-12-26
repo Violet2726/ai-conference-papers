@@ -24,6 +24,30 @@ def test_engine_protects_signed_decimals_across_rich_style_runs():
     assert restore(protected, markers) == source
 
 
+def test_reported_values_keep_their_parenthetical_changes_and_uncertainty():
+    for value in (
+        "0.827 (+2%)",
+        "90.1% (+{v1}%)",
+        "71.8% (−0.2%)",
+        "81.2 ± 0.1",
+        "0.54 (± 0.03)",
+        "0.97 (</style>{v11}<style id='12'>.6%)",
+        "10.2<style id='3'> (</style>+1.9%)",
+    ):
+        source = f"Scores were {value} on validation and 1.5 on test."
+        protected, markers = protect(source)
+        assert list(markers.values()) == [value, "1.5"]
+        assert restore(protected, markers) == source
+
+
+def test_parenthesized_prose_and_style_boundaries_keep_both_brackets_visible():
+    source = "<style id='1'>Scores (using CNN)</style><style id='2'> rose to 5 (out of 6).</style>"
+    protected, markers = protect(source)
+    assert "(using [[V" in protected and "]])" in protected
+    assert "(out of " in protected
+    assert restore(protected, markers) == source
+
+
 def test_notation_fragmented_across_placeholders_is_one_marker():
     # ResNet gen-1655: "mAP@[.5, .95]" reaches the callback as
     # "mAP@{v1}.5, .{v2}"; the exposed ", ." read as a clause comma
@@ -67,6 +91,9 @@ def test_clause_comma_does_not_weld_prose_values_into_one_marker():
             "50%",
         ],
         "In 2013, 50% of users": ["2013", "50%"],
+        "on DEV, 0.84 ({v2}.0%) on TEST": ["DEV", "0.84 ({v2}.0%)", "TEST"],
+        "apply {v1}({v2}) here": ["{v1}", "{v2}"],
+        "using {v1}, 9 subjects": ["{v1}", "9"],
         "accuracy [12], 0.5 points": ["[12]", "0.5"],
         "BERT, 2019, 110M parameters": ["BERT", "2019", "110M"],
         "values 0.5, 0.6 and 0.7 here": ["0.5", "0.6", "0.7"],

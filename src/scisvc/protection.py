@@ -124,6 +124,15 @@ def precedes_quantity(text: str) -> bool:
     return bool(_REFERENCE_LABEL.search(text)) or text.rsplit(maxsplit=1)[-1] in FUNCTION_WORDS
 
 
+# A reported result and the change or uncertainty attached to it are one
+# measurement. The PDF engine may hide a sign and leading digits inside a
+# formula token. Match visible text so style boundaries stay inside the value.
+_OPERAND = (
+    rf"(?:{NUMBER_PATTERN.pattern}|[+−-]?{ENGINE_PLACEHOLDER_PATTERN.pattern}(?:\.\d+[%‰]?|[%‰]))"
+)
+MEASUREMENT = re.compile(rf"{_OPERAND}\s*(?:±\s*{_OPERAND}|\(\s*(?:±\s*)?{_OPERAND}\s*\))")
+
+
 def _protected_spans(text: str) -> list[tuple[int, int]]:
     # Single-letter units can also be prose or variables in a markerized formula.
     formula_spans = [match.span() for match in FORMULA_PATTERN.finditer(text)]
@@ -195,6 +204,7 @@ def _protected_spans(text: str) -> list[tuple[int, int]]:
                 spans.append((visible_offsets[start], visible_offsets[end - 1] + 1))
         visible_formula_spans = [match.span() for match in FORMULA_PATTERN.finditer(visible_text)]
         for pattern in (
+            MEASUREMENT,
             ENGINE_PLACEHOLDER_PATTERN,
             TEMPLATE_FIELD_PATTERN,
             OPTIMIZER_PATTERN,
@@ -291,11 +301,18 @@ def _notation_glue_merges(text: str, left: tuple[int, int], right: tuple[int, in
     gap = text[left[1] : right[0]]
     if not _is_notation_glue(gap):
         return False
+    # Closing punctuation next to a bare style transition belongs to the
+    # sentence. Hiding it leaves an unmatched opening bracket in the prompt.
+    if (
+        gap.strip() in _BRACKET_PAIRS.values()
+        and not RICH_TAG_PATTERN.sub("", text[right[0] : right[1]]).strip()
+    ):
+        return False
     if not re.search(r",\s", gap):
         return True
-    if ENGINE_PLACEHOLDER_PATTERN.search(
-        text[left[0] : left[1]]
-    ) or ENGINE_PLACEHOLDER_PATTERN.search(text[right[0] : right[1]]):
+    # An engine token can stand for part of a decimal interval. Its
+    # presence elsewhere in the value says nothing about this comma.
+    if gap.rstrip().endswith(".") and ENGINE_PLACEHOLDER_PATTERN.match(text, right[0]):
         return True
     # Bracket enclosure is judged by the characters immediately
     # outside the merged unit, allowing the whitespace extraction

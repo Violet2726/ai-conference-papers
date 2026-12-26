@@ -6,6 +6,7 @@ import re
 from collections import defaultdict
 from collections.abc import Iterable
 
+from scisvc.protection import MEASUREMENT
 from scisvc.text_shape import ENGINE_PLACEHOLDER_PATTERN, MARKER_PATTERN, RICH_TAG_PATTERN
 
 _YEAR = re.compile(r"(?:19|20)\d{2}[a-z]?")
@@ -52,8 +53,13 @@ def marker_guidance(groups: Iterable[dict[str, str]]) -> str:
                 kinds[
                     "inline expressions (move each with its referent when reordering clauses)"
                 ].append(token)
-            elif _format_boundary(value):
-                ordered.append(token)
+            else:
+                if MEASUREMENT.fullmatch(RICH_TAG_PATTERN.sub("", value)):
+                    kinds["measured results with a parenthetical value or uncertainty"].append(
+                        token
+                    )
+                if _format_boundary(value):
+                    ordered.append(token)
         if len(ordered) > 1:
             boundaries.append(" ".join(ordered))
     hints: list[str] = []
