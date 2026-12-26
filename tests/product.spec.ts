@@ -1994,6 +1994,10 @@ test('interrupted history cleanup keeps both visits and queries until retry', as
   await page.locator('#paper-notes').fill('Keep this finding')
   await page.locator('#paper-notes').blur()
   await expect(page.locator('.notes-area small')).toHaveText('已保存在本机')
+  await page.locator('.reader-body').evaluate((el) => {
+    el.scrollTop = el.scrollHeight
+    el.dispatchEvent(new Event('scroll'))
+  })
   await btn(page, '设置').click()
   const panel = modal(page)
   await panel.getByRole('tab', { name: '资料与备份' }).click()
@@ -2004,6 +2008,7 @@ test('interrupted history cleanup keeps both visits and queries until retry', as
   const before = await records()
   expect(before.queries[0].query.q).toBe(q)
   expect(before.papers[0].opened).toBeGreaterThan(0)
+  expect(before.papers[0].position.ratio).toBeGreaterThan(0)
   await btn(panel, '清除历史记录').click()
   await page.evaluate(() => {
     const real = IDBDatabase.prototype.transaction

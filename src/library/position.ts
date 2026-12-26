@@ -3,7 +3,7 @@ import type { Ref } from 'vue'
 import { recordVisits, readerSize, readingType, textSize } from '../ui/preferences.ts'
 import { change, get } from './database.ts'
 import type { Entry, Position } from './library.ts'
-import { readerId, split, info, preview } from '../workspace.ts'
+import { readerId, split, info, preview, sheet } from '../workspace.ts'
 
 // Restore a point within a section instead of a pixel offset tied to a specific
 // font and window. The source snapshot must still match, and previews leave no trail.
@@ -90,6 +90,11 @@ export function rememberPosition(
     },
     { immediate: true },
   )
+  // A backup can start before the last scroll's delayed write. Queue its
+  // transaction before any export or history edit on this panel.
+  watch(sheet, (view) => {
+    if (view === 'backup') flush()
+  })
   watch([readerSize, readingType, textSize, split, original], async () => {
     const pos = capture()
     const ticket = generation
