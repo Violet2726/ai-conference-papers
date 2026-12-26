@@ -13,16 +13,16 @@
 }
 :root {
   color-scheme: light;
-  --bg: #f7f8fa;
+  --bg: #f6f8fb;
   --paper: #fefefe;
-  --wash: #f0f1f3;
+  --wash: #edf0f5;
   --tint: #eaf1ff;
-  --ink: #171b24;
-  --body: #373f4c;
-  --dim: #606875;
-  --line: #e5e7eb;
+  --ink: #161e2c;
+  --body: #333f53;
+  --dim: #5c687a;
+  --line: #e2e7ee;
   --stroke: #c8cfd7;
-  --key: #255abb;
+  --key: #1c58ba;
   --strong: #164290;
   --solid: #275dcc;
   --on: #fff;

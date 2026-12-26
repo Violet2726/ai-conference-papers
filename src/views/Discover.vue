@@ -55,17 +55,15 @@ const lastQueries = computed(() =>
         .map((s) => ({ ...s, ...describeQuery(s.query) }))
     : [],
 )
-const lastPaper = computed(() =>
+const lastPapers = computed(() =>
   recordVisits.value === 'enabled'
-    ? recent.value.find((r) => r.snapshot === info.value?.snapshot)
-    : undefined,
+    ? recent.value.filter((r) => r.snapshot === info.value?.snapshot).slice(0, 3)
+    : [],
 )
-const resumeQuery = computed(() => {
-  const paper = lastPaper.value
-  if (!paper) return
+function resume(paper: (typeof recent.value)[number]) {
   const from = searches.value.find((s) => s.id === paper.searchId && s.snapshot === paper.snapshot)
-  return from?.query ?? { q: paper.card.id }
-})
+  void search(from?.query ?? { q: paper.card.id }, { anchor: paper.card.id })
+}
 const filterYear = ref<number>(years.value.includes(directoryState?.year) ? directoryState.year : 0)
 const directory = computed(() =>
   rows.value.flatMap((row) => {
@@ -212,93 +210,101 @@ function removeEdition(key: string) {
           </div>
         </template>
       </header>
-      <section v-if="!browse && (lastPaper || lastQueries.length)" class="continue">
-        <section v-if="lastPaper">
-          <header class="section-heading">
-            <h2>{{ t('继续阅读', 'Continue reading') }}</h2>
-          </header>
-          <button class="resume" @click="search(resumeQuery!, { anchor: lastPaper.card.id })">
-            <span class="resume-venue">
-              {{ lastPaper.card.venue }}
-              <small>{{ lastPaper.card.year }}</small>
-            </span>
-            <strong lang="en"><PaperText :text="lastPaper.card.title" math /></strong>
-            <ArrowRight />
-          </button>
-        </section>
-        <section v-if="lastQueries.length">
-          <header class="section-heading">
-            <h2>{{ t('最近检索', 'Recent searches') }}</h2>
-            <button class="text" @click="sheet = 'saved'">
-              {{ t('全部记录', 'History') }}
-              <ChevronRight />
+      <div v-if="!browse" class="catalog-body">
+        <section v-if="lastPapers.length || lastQueries.length" class="continue">
+          <section v-if="lastPapers.length">
+            <header class="section-heading">
+              <h2>{{ t('继续阅读', 'Continue reading') }}</h2>
+            </header>
+            <button
+              v-for="(paper, index) in lastPapers"
+              :key="paper.card.id"
+              class="reading-link"
+              :class="{ resume: !index }"
+              @click="resume(paper)"
+            >
+              <span class="resume-venue">
+                {{ paper.card.venue }}
+                <small>{{ paper.card.year }}</small>
+              </span>
+              <strong lang="en"><PaperText :text="paper.card.title" math /></strong>
+              <ArrowRight />
             </button>
-          </header>
-          <div class="recent-query">
-            <div v-for="q in lastQueries" :key="q.id">
-              <button
-                :title="[q.main, q.detail].filter(Boolean).join(' · ')"
-                @click="search(q.query, { remember: true })"
-              >
-                <Bookmark v-if="q.pinned" />
-                <Clock3 v-else />
-                <span v-if="q.pinned" class="sr">{{ t('已保存', 'Saved') }}</span>
-                <span>
-                  <bdi>{{ q.main }}</bdi>
-                </span>
-                <small v-if="q.detail">{{ q.detail }}</small>
+          </section>
+          <section v-if="lastQueries.length">
+            <header class="section-heading">
+              <h2>{{ t('最近检索', 'Recent searches') }}</h2>
+              <button class="text" @click="sheet = 'saved'">
+                {{ t('全部记录', 'History') }}
+                <ChevronRight />
               </button>
+            </header>
+            <div class="recent-query">
+              <div v-for="q in lastQueries" :key="q.id">
+                <button
+                  :title="[q.main, q.detail].filter(Boolean).join(' · ')"
+                  @click="search(q.query, { remember: true })"
+                >
+                  <Bookmark v-if="q.pinned" />
+                  <Clock3 v-else />
+                  <span v-if="q.pinned" class="sr">{{ t('已保存', 'Saved') }}</span>
+                  <span>
+                    <bdi>{{ q.main }}</bdi>
+                  </span>
+                  <small v-if="q.detail">{{ q.detail }}</small>
+                </button>
+                <button
+                  v-if="!q.pinned"
+                  :aria-label="
+                    t('删除记录 ', 'Remove search ') + [q.main, q.detail].filter(Boolean).join(' · ')
+                  "
+                  @click="removeQuery(q.id)"
+                >
+                  <X />
+                </button>
+              </div>
+            </div>
+          </section>
+        </section>
+        <section class="directory">
+          <header class="section-heading">
+            <h2>{{ t('浏览会议', 'Browse conferences') }}</h2>
+            <div class="years" role="group" :aria-label="t('浏览年份', 'Browse year')">
               <button
-                v-if="!q.pinned"
-                :aria-label="
-                  t('删除记录 ', 'Remove search ') + [q.main, q.detail].filter(Boolean).join(' · ')
-                "
-                @click="removeQuery(q.id)"
+                v-for="y in [0, ...years]"
+                :key="y"
+                :aria-pressed="filterYear === y"
+                @click="filterYear = y"
               >
-                <X />
+                {{ y || t('全部', 'All') }}
               </button>
             </div>
-          </div>
-        </section>
-      </section>
-      <section v-if="!browse" class="directory">
-        <header class="section-heading">
-          <h2>{{ t('浏览会议', 'Browse conferences') }}</h2>
-          <div class="years" role="group" :aria-label="t('浏览年份', 'Browse year')">
+          </header>
+          <div class="venue-index">
             <button
-              v-for="y in [0, ...years]"
-              :key="y"
-              :aria-pressed="filterYear === y"
-              @click="filterYear = y"
+              class="venue-line"
+              v-for="row in directory"
+              :key="row.slug"
+              :data-conference="row.slug"
+              @click="row.year ? openEditions([row.year.key]) : search({ venues: [row.slug] })"
             >
-              {{ y || t('全部', 'All') }}
+              <span class="venue-content">
+                <strong>
+                  {{ row.venue }}
+                  <span v-if="filterYear" class="sr">{{ filterYear }}</span>
+                </strong>
+                <span class="venue-long" lang="en">{{ row.name }}</span>
+              </span>
+              <span class="paper-count">{{ count(row.n) }}{{ t(' 篇', '') }}</span>
+              <ChevronRight />
+            </button>
+            <button class="venue-line all-venues" @click="go('venues')">
+              {{ t('查看完整收录情况', 'Explore catalog coverage') }}
+              <ChevronRight />
             </button>
           </div>
-        </header>
-        <div class="venue-index">
-          <button
-            class="venue-line"
-            v-for="row in directory"
-            :key="row.slug"
-            :data-conference="row.slug"
-            @click="row.year ? openEditions([row.year.key]) : search({ venues: [row.slug] })"
-          >
-            <span class="venue-content">
-              <strong>
-                {{ row.venue }}
-                <span v-if="filterYear" class="sr">{{ filterYear }}</span>
-              </strong>
-              <span class="venue-long" lang="en">{{ row.name }}</span>
-            </span>
-            <span class="paper-count">{{ count(row.n) }}{{ t(' 篇', '') }}</span>
-            <ChevronRight />
-          </button>
-          <button class="venue-line all-venues" @click="go('venues')">
-            {{ t('查看完整收录情况', 'Explore catalog coverage') }}
-            <ChevronRight />
-          </button>
-        </div>
-      </section>
+        </section>
+      </div>
       <section v-else class="catalog-matrix" :inert="busy">
         <div class="matrix-summary" ref="matrix" @keydown.esc="picks && selectEditions(false)">
           <header class="section-heading scope-header">

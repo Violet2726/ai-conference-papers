@@ -266,14 +266,16 @@ onBeforeUnmount(() => document.removeEventListener('selectionchange', getSelecti
     <header class="reader-top">
       <div class="stepper">
         <button class="text return" :title="returnLabel" :aria-label="returnLabel" @click="closeReader">
-          <X v-if="split" />
-          <ArrowLeft v-else />
-          <span v-if="!split" :class="{ 'comparison-return': inComparison }">
-            {{ inComparison && wide ? returnLabel : t('返回', 'Back') }}
-          </span>
+          <X v-if="split && shownTotal !== 1" />
+          <template v-else>
+            <ArrowLeft />
+            <span :class="{ 'comparison-return': inComparison }">
+              {{ (inComparison || split) && wide ? returnLabel : t('返回', 'Back') }}
+            </span>
+          </template>
         </button>
-        <span class="vline"></span>
-        <template v-if="paperPosition >= 0">
+        <template v-if="paperPosition >= 0 && shownTotal > 1">
+          <span class="vline"></span>
           <button
             class="icon"
             :aria-label="t('上一篇', 'Previous paper')"
@@ -283,7 +285,7 @@ onBeforeUnmount(() => document.removeEventListener('selectionchange', getSelecti
           >
             <ChevronLeft />
           </button>
-          <span class="ordinal" v-if="shownTotal > 1">
+          <span class="ordinal">
             {{ count(paperPosition + 1) }}
             <span aria-hidden="true">/</span>
             <span class="sr">{{ t('，共', ' of ') }}</span>
@@ -299,7 +301,7 @@ onBeforeUnmount(() => document.removeEventListener('selectionchange', getSelecti
             <ChevronRight />
           </button>
         </template>
-        <span v-else-if="p && (inSearch || split)" class="outside">
+        <span v-else-if="paperPosition < 0 && p && (inSearch || split)" class="outside">
           {{
             inSearch ? t('不在当前结果中', 'Outside results') : t('不在当前清单中', 'Outside this list')
           }}
@@ -447,7 +449,7 @@ onBeforeUnmount(() => document.removeEventListener('selectionchange', getSelecti
                 >
                   <Check v-if="compare" />
                   <Columns2 v-else />
-                  {{ compare ? t('已选', 'Selected') : t('比较', 'Compare') }}
+                  {{ t('比较', 'Compare') }}
                 </button>
                 <button
                   v-if="translation"

@@ -28,6 +28,7 @@ import {
   restoringSearch,
   busy,
   split,
+  paperPosition,
   apply,
   sheet,
   onlyUnread,
@@ -119,11 +120,19 @@ const inputError = computed(() =>
     ? problem.value
     : null,
 )
+const sole = computed(
+  () =>
+    result.value?.total === 1 &&
+    !active.value.length &&
+    !problem.value &&
+    (!split.value || paperPosition.value === 0),
+)
 const showRail = computed(
   () =>
     !split.value &&
     wide.value &&
     !folded.value &&
+    !sole.value &&
     result.value &&
     (result.value.total || active.value.length) &&
     !inputError.value,
@@ -219,15 +228,15 @@ function clear() {
   search({ q: q.value.q, explore: q.value.explore, sort: q.value.sort })
 }
 function filter() {
-  if (!wide.value || split.value) sheet.value = 'filters'
-  else folded.value = !folded.value
+  if (!wide.value || split.value || sole.value) sheet.value = 'filters'
+  else folded.value = false
 }
 function save() {
   void rememberQuery(q.value, info.value!.snapshot, !saved.value)
 }
 </script>
 <template>
-  <div class="search-work" :class="{ withrail: showRail }">
+  <div class="search-work" :class="{ withrail: showRail, sole }">
     <aside
       class="rail scroll"
       v-if="showRail"
@@ -318,7 +327,13 @@ function save() {
                   </button>
                 </div>
 
-                <button class="scope-info" v-if="result && !inputError" @click="sheet = 'sources'">
+                <button
+                  class="scope-info"
+                  v-if="result && !inputError"
+                  :title="t('目录与来源', 'Catalog and sources')"
+                  :aria-label="scopeSummary"
+                  @click="sheet = 'sources'"
+                >
                   <span>{{ scopeSummary }}</span>
                   <Info />
                 </button>
@@ -355,7 +370,7 @@ function save() {
                   <Ellipsis />
                 </button>
                 <button
-                  v-else
+                  v-else-if="!sole"
                   class="icon"
                   data-action="density"
                   :title="
@@ -508,7 +523,13 @@ function save() {
               </div>
             </div>
             <div class="papers" :inert="busy">
-              <PaperRow v-for="hit in result.hits" :key="hit.card.id" :q="result.query" :hit="hit" />
+              <PaperRow
+                v-for="hit in result.hits"
+                :key="hit.card.id"
+                :sole="sole"
+                :q="result.query"
+                :hit="hit"
+              />
             </div>
             <nav
               v-if="result.total > 10"

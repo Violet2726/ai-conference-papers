@@ -472,8 +472,8 @@
   border: 1px solid color-mix(in srgb, var(--key) 13%, transparent);
 }
 .criteria button svg {
-  width: 0.88rem;
-  height: 0.88rem;
+  width: 0.98rem;
+  height: 0.98rem;
 }
 .criteria button.clear {
   border: none;
@@ -489,6 +489,7 @@
   transition: opacity var(--duration) 0.16s;
 }
 .papers {
+  container: records / inline-size;
   display: grid;
   gap: 0;
   grid-template-columns: minmax(0, 1fr);
@@ -615,8 +616,8 @@
   margin-right: 3px;
 }
 .byline .venue {
-  font-weight: 575;
-  color: var(--body);
+  font-weight: 590;
+  color: var(--key);
 }
 .byline button,
 .author-list button {
@@ -747,7 +748,7 @@ button.row-note:hover {
 .row-actions {
   display: flex;
   align-items: center;
-  gap: 1.26rem;
+  gap: 0.98rem;
   flex-wrap: wrap;
   margin-top: 0.3rem;
   min-height: 32px;
@@ -759,7 +760,7 @@ button.row-note:hover {
   color: var(--dim);
   font-size: var(--small);
   font-weight: 480;
-  gap: 0.19rem;
+  gap: 0.3rem;
   min-height: 32px;
   white-space: nowrap;
 }
@@ -774,6 +775,13 @@ button.row-note:hover {
   width: 0.88rem;
   height: 0.88rem;
   stroke-width: 1.9;
+}
+.row-actions .on {
+  font-weight: 550;
+}
+.row-actions a:focus-visible,
+.row-actions button:focus-visible {
+  outline-offset: 1px;
 }
 .row-actions .lucide-ellipsis {
   width: 1.1rem;
@@ -981,13 +989,13 @@ button.row-note:hover {
     margin-top: 6px;
   }
   .row-actions {
-    gap: 1.06rem;
-    min-height: 38px;
+    min-height: 42px;
+    gap: 0 1.05rem;
   }
   .row-actions a,
   .row-actions button {
-    min-height: 38px;
-    min-width: 28px;
+    min-height: 42px;
+    min-width: 36px;
   }
   .snippet,
   .row-note,
@@ -1009,24 +1017,223 @@ button.row-note:hover {
   .leader h1 {
     font-size: 1rem;
   }
-  .row-actions {
-    gap: 0 clamp(10px, 3.8vw, 0.8rem);
-  }
-  .row-actions a,
-  .row-actions button {
-    font-size: 0.8rem;
-  }
 }
-
-@media (max-width: 23rem) {
-  :root:not([data-scale='normal']) .row-actions button:has(.lucide-ellipsis) {
-    margin-inline-start: auto;
+@container records (min-width: 46rem) {
+  .paper-row:not(.individual):has(.byline .venue) {
+    padding-left: 5.75rem;
   }
-  :root:not([data-scale='normal']) .row-actions button .lucide:not(.lucide-ellipsis),
-  :root:not([data-scale='normal']) .row-actions a .lucide {
+  .paper-row:not(.individual) .byline .venue {
+    position: absolute;
+    left: 0;
+    top: 1.38rem;
+    width: 5.4rem;
+    font-size: var(--label);
+    letter-spacing: -0.01em;
+    line-height: 1.52;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .paper-row:not(.individual) .venue-year {
+    display: block;
+    font-weight: 450;
+    color: var(--dim);
+    font-variant-numeric: tabular-nums;
+  }
+  .paper-row:not(.individual) .byline .venue::after {
     display: none;
   }
-  :root:not([data-scale='normal']) .row-actions {
-    column-gap: 7px;
+  [data-density='compact'] .paper-row:not(.individual) .byline .venue {
+    top: 0.84rem;
+  }
+}
+@container records (max-width:32rem) {
+  .row-actions button,
+  .row-actions a {
+    min-width: 2.15rem;
+    justify-content: center;
+  }
+  .row-actions .action-icon {
+    display: none;
+  }
+  .row-actions {
+    gap: 0 clamp(0.52rem, 3.7cqi, 1rem);
+  }
+  .row-actions button:last-child {
+    margin-inline-start: 0;
+  }
+}
+@container records (max-width:22.5rem) {
+  .row-actions {
+    justify-content: space-between;
+    gap: 0 3px;
+  }
+  .row-actions button:not(:last-child) .lucide,
+  .row-actions a .lucide {
+    display: none;
+  }
+}
+@container records (max-width:17rem) {
+  .row-actions a,
+  .row-actions button {
+    min-width: 1.72rem;
+  }
+}
+/* When the only hit is open, keep the live search field in the reading
+   toolbar. The paper and notes share the full row beneath it. */
+@media screen {
+  #content.split:has(> .sole) {
+    display: grid;
+    max-width: 106rem;
+    grid-template-columns: max-content minmax(0, 45%) minmax(0, 1fr) max-content;
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  #content.split > .search-work.sole {
+    grid-area: 1 / 2;
+    z-index: 1;
+    width: 100%;
+    height: auto;
+    max-width: none;
+    border: 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .split .sole .results-pane {
+    background: var(--paper);
+    justify-content: center;
+  }
+  .split .sole .results-scroll {
+    display: none;
+  }
+  #content.split > .sole + .reader {
+    min-height: 0;
+    grid-area: 1 / 1 / -1 / -1;
+    display: grid;
+    grid-template: subgrid / subgrid;
+  }
+  .split > .sole + .reader > .reader-top {
+    display: grid;
+    grid-area: 1/1/2/-1;
+    grid-template-columns: subgrid;
+  }
+  .split > .sole + .reader .reader-tools {
+    grid-column: 4;
+  }
+  .split > .sole + .reader .reader-jump {
+    grid-column: 3;
+  }
+  .split > .sole + .reader > .reader-body {
+    grid-area: 2/1/3/-1;
+  }
+}
+.search-work.sole {
+  max-width: calc(53rem + 2 * var(--gutter));
+}
+.sole .paper-row {
+  --paper-top: clamp(1.15rem, 3.45vh, 3rem);
+  padding-top: var(--paper-top);
+}
+.sole .paper-row .bookmark {
+  top: calc(var(--paper-top) - 0.25rem);
+}
+.sole .paper-row h2 {
+  font-size: clamp(1.3rem, 2.05vw, 1.97rem);
+  line-height: 1.31;
+  letter-spacing: -0.025em;
+  font-weight: 640;
+}
+.sole .paper-row h2 .full-match mark {
+  background: transparent;
+}
+.sole .byline {
+  font-size: var(--base);
+  margin-block: 0.65rem 1.1rem;
+}
+.sole .row-actions {
+  gap: 0.4rem 1.25rem;
+  font-size: var(--label);
+  margin: 0;
+}
+.sole .row-actions :is(button, a) {
+  font-size: inherit;
+}
+.sole .row-actions .read-action {
+  background: var(--solid);
+  color: var(--on);
+  font-weight: 550;
+  padding-inline: 0.9rem;
+  min-height: 2.35rem;
+  border-radius: 9px;
+}
+.sole .row-actions .read-action:hover {
+  text-decoration: none;
+  background: var(--strong);
+  color: var(--on);
+}
+@container results (max-width:50rem) {
+  .sole .leader .result-summary {
+    order: 0;
+    flex: 1 1 0;
+  }
+  .sole .leader .scope-info {
+    width: 2rem;
+    min-height: 2.2rem;
+    justify-content: center;
+  }
+  .sole .leader .scope-info span {
+    display: none;
+  }
+}
+.overview {
+  border-top: 1px solid var(--line);
+  padding-top: 1.25rem;
+  margin-top: 1.35rem;
+}
+.overview h3 {
+  font-size: 1.08rem;
+  margin-bottom: 0.85rem;
+}
+@container records (max-width:32rem) {
+  .sole .paper-row {
+    --paper-top: 1.2rem;
+  }
+  .sole .byline {
+    font-size: var(--label);
+    margin-bottom: 0.72rem;
+  }
+  .overview {
+    padding-top: 0.91rem;
+    margin-top: 0.85rem;
+  }
+  .overview h3 {
+    margin-bottom: 0.6rem;
+  }
+  .sole .row-actions {
+    gap: 0 0.55rem;
+    justify-content: space-between;
+  }
+  .sole .row-actions :is(button, a) {
+    min-height: max(40px, 2.4rem);
+  }
+  .sole .row-actions .read-action {
+    min-width: 3.75rem;
+  }
+}
+@container records (max-width:20rem) {
+  .sole .row-actions {
+    display: grid;
+    grid-template-columns: 1fr 1.58fr 1.62fr 2rem;
+    gap: 0.32rem 0.45rem;
+  }
+  .sole .row-actions :is(.read-action, .source-action, .source-wait, .error) {
+    grid-column: span 2;
+  }
+  .sole .row-actions .read-action {
+    padding-inline: 0;
+  }
+  .sole .row-actions .source-action {
+    box-shadow: inset 0 0 0 1px var(--stroke);
+    border-radius: 9px;
+  }
+  .sole .row-actions .error {
+    white-space: normal;
   }
 }

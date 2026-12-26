@@ -784,13 +784,23 @@ test('previews and readers distinguish real formulas from amounts without losing
   )
   await expect(text.locator('.tex')).toHaveCount(0)
   await page.goto('/#/search?q=iclr-2026-RPQKJxrEPs')
-  const preview = page.locator('.snippet')
-  await expect(preview.locator('.tex').first()).toHaveAttribute('title', '$(X,d)$')
-  const count = await preview.locator('.tex').count()
-  await btn(page.locator('.row-actions'), '摘要').click()
-  await expect.poll(() => preview.locator('.tex').count()).toBeGreaterThan(count)
-  await btn(page.locator('.row-actions'), '收起摘要').click()
-  await expect(preview.locator('.tex')).toHaveCount(count)
+  const abstract = page.locator('.overview .overview-text')
+  await expect(abstract.locator('.tex').first()).toHaveAttribute('title', '$(X,d)$')
+  const formulas = await abstract
+    .locator('.tex')
+    .evaluateAll((xs) => xs.map((el) => el.getAttribute('title')))
+  expect(formulas.length).toBeGreaterThan(1)
+  await btn(page.locator('.row-actions'), '阅读与笔记').click()
+  const reader = page.locator('.reader')
+  await expect(reader.locator('.abstract .tex')).toHaveCount(formulas.length)
+  expect(
+    await reader.locator('.abstract .tex').evaluateAll((xs) => xs.map((el) => el.getAttribute('title'))),
+  ).toEqual(formulas)
+  await expect(page.locator('.results-scroll')).toBeHidden()
+  await expect(page.locator('#query')).toBeVisible()
+  await expect(btn(reader, '下一篇')).toHaveCount(0)
+  await btn(reader.locator('.stepper'), '返回列表').click()
+  await expect(abstract).toBeVisible()
 })
 
 test('conference, PDF and OpenReview addresses identify the same ICLR paper', async ({ page }) => {
@@ -833,6 +843,7 @@ test('results show why a paper matched and a reader can traverse every occurrenc
   await btn(rows.first(), '摘要命中').click()
   await expect(rows.first().locator('.snippet mark')).toHaveCount(9)
   await btn(rows.first(), '收起摘要').click()
+  await expect(rows.first().locator('[data-open]')).toBeInViewport()
   await btn(page, '紧凑列表').click()
   for (const i of [0, 1]) await btn(rows.nth(i), '比较').click()
   await page.locator('.comparison-link').click()

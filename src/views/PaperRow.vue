@@ -1,11 +1,15 @@
 <script setup lang="ts">
-import { computed, onMounted, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
+import { computed, nextTick, onMounted, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import {
   Bookmark,
   BookmarkCheck,
   ArrowUpRight,
   ChevronDown,
   Check,
+  Languages,
+  BookOpen,
+  Quote,
+  Columns2,
   NotebookPen,
   Ellipsis,
 } from '@lucide/vue'
@@ -34,6 +38,7 @@ const props = defineProps<{
   hit: Hit
   q?: Query | undefined
   annotation?: string
+  sole?: boolean
   unavailable?: boolean
 }>()
 const card = computed(() => props.hit.card)
@@ -118,7 +123,7 @@ const showTrack = computed(
 )
 const context = computed(() => {
   const text = data.value?.paper.abstract
-  if (!text) return
+  if (!text || props.sole) return
   return excerpt(text, localFilter.value ? [] : data.value!.abstractHits, small.value, expanded.value)
 })
 const topicMatch = computed(() =>
@@ -176,7 +181,7 @@ watch(
     if (visible.value && !split.value) void load()
   },
 )
-async function action(which: 'cite' | 'actions') {
+async function action(which: 'cite' | 'actions' | 'translate') {
   await load()
   if (!el.value?.isConnected) return
   if (data.value) {
@@ -230,13 +235,21 @@ function save() {
     props.unavailable && entry.value ? entry.value.snapshot : info.value!.snapshot,
   )
 }
-function toggleAbstract() {
+async function toggleAbstract() {
   expanded.value = !expanded.value
   void load()
+  await nextTick()
+  // After a long abstract collapses the scroll offset may point several papers ahead.
+  if (!expanded.value) el.value?.scrollIntoView({ block: 'nearest', behavior: 'instant' })
 }
 </script>
 <template>
-  <article ref="el" class="paper-row" :class="{ active, checked, read: entry?.read }" @keydown="key">
+  <article
+    ref="el"
+    class="paper-row"
+    :class="{ active, checked, read: entry?.read, individual: sole }"
+    @keydown="key"
+  >
     <div class="row-text">
       <h2>
         <a
@@ -269,7 +282,10 @@ function toggleAbstract() {
         </span>
         <span v-if="showVenue" class="venue" lang="en">
           <mark v-if="localFilter?.test(venue)">{{ venue }}</mark>
-          <template v-else>{{ venue }}</template>
+          <template v-else>
+            {{ card.venue }}
+            <span class="venue-year">{{ card.year }}</span>
+          </template>
         </span>
         <span v-if="showTrack" lang="en">{{ card.track }}</span>
         <span
@@ -287,7 +303,11 @@ function toggleAbstract() {
           {{ card.status }}
         </span>
         <span v-if="card.authors.length" class="author-names">
-          <AuthorNames :names="card.authors" :hits="hit.authorHits" :limit="small || split ? 2 : 4" />
+          <AuthorNames
+            :names="card.authors"
+            :hits="hit.authorHits"
+            :limit="small || split ? 2 : sole ? 10 : 4"
+          />
         </span>
       </div>
     </div>
@@ -323,7 +343,7 @@ function toggleAbstract() {
       </button>
       <!-- Keep one box while text loads so scroll anchoring never sees a removed row preview. -->
       <div
-        v-if="rich && (context || (hit.hasAbstract && !error))"
+        v-if="!sole && rich && (context || (hit.hasAbstract && !error))"
         :class="context ? { snippet: true, long: expanded } : 'skeleton'"
         :aria-hidden="context ? undefined : true"
       >
@@ -337,6 +357,10 @@ function toggleAbstract() {
           {{ t('出处读取失败，重试', 'Could not load source. Retry') }}
         </button>
         <template v-else>
+          <button v-if="sole" class="read-action" @click="openPaper(card.id)">
+            <BookOpen />
+            {{ small ? t('阅读', 'Read') : t('阅读与笔记', 'Read and take notes') }}
+          </button>
           <a
             v-if="data"
             class="source-action"
@@ -355,7 +379,7 @@ function toggleAbstract() {
           </a>
           <span v-else class="source-wait"></span>
           <button
-            v-if="hit.hasAbstract || data?.paper.abstract"
+            v-if="!sole && (hit.hasAbstract || data?.paper.abstract)"
             :aria-expanded="expanded"
             @click="toggleAbstract"
           >
@@ -370,10 +394,18 @@ function toggleAbstract() {
             }}
             <ChevronDown :class="{ up: expanded }" />
           </button>
-          <button @click="action('cite')">{{ t('引用', 'Cite') }}</button>
+          <button @click="action('cite')">
+            <Quote class="action-icon" />
+            {{ t('引用', 'Cite') }}
+          </button>
           <button :aria-pressed="checked" :class="{ on: checked }" @click="toggleCompare(card.id)">
-            <Check v-if="checked" />
-            {{ checked ? t('已选比较', 'Selected') : t('比较', 'Compare') }}
+            <Check v-if="checked" class="action-icon" />
+            <Columns2 v-else class="action-icon" />
+            {{ t('比较', 'Compare') }}
+          </button>
+          <button v-if="sole" @click="action('translate')">
+            <Languages />
+            {{ t('翻译', 'Translate') }}
           </button>
           <button
             :aria-label="t('更多操作 ', 'More actions for ') + card.title"
@@ -391,6 +423,22 @@ function toggleAbstract() {
           )
         }}
       </p>
+      <template v-if="sole">
+        <section v-if="data?.paper.abstract" class="overview">
+          <h3>
+            {{
+              data.paper.evidence.abstract?.provider === 'arxiv'
+                ? t('预印本摘要', 'Preprint abstract')
+                : t('摘要', 'Abstract')
+            }}
+          </h3>
+          <p class="overview-text" lang="en">
+            <PaperText :text="data.paper.abstract" :hits="data.abstractHits" math links />
+          </p>
+          <AbstractSource :paper="data.paper" />
+        </section>
+        <div v-else-if="!data && hit.hasAbstract && !error" class="skeleton" aria-hidden="true"></div>
+      </template>
     </template>
   </article>
 </template>
