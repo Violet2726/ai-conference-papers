@@ -29,8 +29,8 @@ import {
 } from './client.ts'
 import type { Receipt } from './client.ts'
 import type { Paper } from '../data/types.ts'
-import type { Task } from './contract.ts'
-import { rangeOf, statusOf, documentName } from './status.ts'
+import { ongoing, type Task } from './contract.ts'
+import { rangeOf, briefStatus, pdfName, documentName } from './status.ts'
 import Prepare from './Prepare.vue'
 import TaskInfo from './TaskInfo.vue'
 import { activityFor } from './activity.ts'
@@ -46,20 +46,52 @@ const token = ref(''),
 const current = shallowRef<Task | undefined>(resume),
   repeat = shallowRef<{ task: Task; paper: Paper | undefined }>()
 const history = shallowRef<Task[]>([])
-// Use titles already in the workspace. Looking at private history must
-// not generate a catalog request for every paper on the service.
+const filter = ref(!!paper)
+const year = new Date().getFullYear()
+function jobDate(value: string) {
+  const date = new Date(value)
+  return date.toLocaleString(language.value, {
+    ...(date.getFullYear() !== year ? ({ year: 'numeric' } as const) : {}),
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  })
+}
+// Use only titles already in this workspace. Reading private history must
+// never issue catalog requests for each job on the service.
 const jobs = computed(() =>
   history.value.map((item) => {
     const { source } = item
     const entry = visiblePaper(source.type === 'paper' ? source.paper_id : source.reader_paper_id)
+    const scoped = filter.value && paper && entry?.id === paper.id
+    const upload = source.type === 'upload'
+    let name = documentName(item, uploadInfo.value, entry)
+    let range = rangeOf(item)
+    if (scoped && !upload) {
+      if (item.kind === 'summary') {
+        name = range
+        range = ''
+      } else {
+        name =
+          item.outputs.length > 1
+            ? t('双语 PDF 和译文 PDF', 'Bilingual and translated PDFs')
+            : pdfName(item.outputs.includes('bilingual') ? 'bilingual' : 'monolingual')
+      }
+    }
     return {
       item,
-      name: documentName(item, uploadInfo.value, entry),
-      related: source.type === 'upload' ? entry?.title : undefined,
+      name,
+      detail: [scoped && upload && t('上传文件', 'Upload'), range, item.model]
+        .filter(Boolean)
+        .join(' · '),
+      related: upload && !scoped ? entry?.title : undefined,
+      date: jobDate(item.created_at),
     }
   }),
 )
-const filter = ref(!!paper)
+const appending = ref(false)
 const cursor = ref<string | null>(null)
 const clearId = ref('')
 const controller = new AbortController()
@@ -137,7 +169,9 @@ function top() {
     target?.focus({ preventScroll: true })
   })
 }
+let historyScroll = 0
 function show(item: Task) {
+  if (mode.value === 'history') historyScroll = body.value?.parentElement?.scrollTop ?? 0
   current.value = item
   mode.value = 'task'
   error.value = ''
@@ -150,26 +184,72 @@ function create(again?: Task, original?: Paper) {
   error.value = ''
   top()
 }
-async function loadHistory(more = false) {
+// Returning from a detail updates only that row. A successful deletion
+// removes it without losing the later pages fetched in this dialog.
+async function backToJobs(item?: Task) {
+  const index = history.value.findIndex((job) => job.id === current.value?.id)
+  if (index < 0) return loadHistory()
+  const rows = history.value.slice()
+  if (item) rows[index] = item
+  else rows.splice(index, 1)
+  history.value = rows
+  current.value = item
+  mode.value = 'history'
+  error.value = ''
+  await nextTick()
+  const scroller = body.value?.parentElement
+  if (!scroller) return
+  scroller.scrollTop = historyScroll
+  const target = scroller.querySelectorAll<HTMLButtonElement>('.job')[Math.min(index, rows.length - 1)]
+  if (!target) return top()
+  target.focus({ preventScroll: true })
+  target.scrollIntoView({ block: 'nearest' })
+}
+async function loadHistory(more = false, scope = filter.value) {
   if (locked.value) return
-  if (!more) {
+  const switching = mode.value === 'history' && scope !== filter.value
+  if (mode.value !== 'history' || switching) {
     mode.value = 'history'
+    filter.value = scope
     history.value = []
     cursor.value = null
-    body.value?.parentElement?.scrollTo(0, 0)
   }
+  appending.value = more
+  const first = more ? history.value.length : 0
   await action(async () => {
     const data = await listJobs(
       controller.signal,
-      filter.value ? paper?.id : undefined,
+      scope ? paper?.id : undefined,
       more ? (cursor.value ?? undefined) : undefined,
     )
-    history.value = [...history.value, ...data.items]
+    history.value = more ? [...history.value, ...data.items] : data.items
     cursor.value = data.next_cursor
   })
-  if (more || body.value?.contains(document.activeElement)) return
   await nextTick()
-  const previous = body.value?.querySelector<HTMLButtonElement>('.job[aria-current="true"]')
+  const root = body.value
+  if (!root) return
+  if (error.value) {
+    const message = root.querySelector<HTMLElement>('.job-error')
+    message?.focus({ preventScroll: true })
+    message?.scrollIntoView({ block: 'center' })
+    return
+  }
+  appending.value = false
+  if (more) {
+    const added = root.querySelectorAll<HTMLButtonElement>('.job')[first]
+    added?.focus({ preventScroll: true })
+    added?.scrollIntoView({ block: 'start' })
+    return
+  }
+  root.parentElement?.scrollTo(0, 0)
+  if (switching) {
+    root
+      .closest('dialog')
+      ?.querySelector<HTMLButtonElement>('.job-scope [aria-pressed="true"]')
+      ?.focus({ preventScroll: true })
+    return
+  }
+  const previous = root.querySelector<HTMLButtonElement>('.job[aria-current="true"]')
   if (previous) previous.focus()
   else top()
 }
@@ -223,6 +303,19 @@ function changeAddress() {
           <RefreshCw />
         </button>
       </template>
+    </template>
+    <template v-if="connection && mode === 'history' && paper" #navigation>
+      <div class="tabs job-scope" role="group" :aria-label="t('任务范围', 'Job scope')">
+        <button
+          v-for="scope in [true, false]"
+          :key="String(scope)"
+          :aria-pressed="scope === filter"
+          :disabled="locked"
+          @click="scope !== filter && loadHistory(false, scope)"
+        >
+          {{ scope ? t('当前论文', 'Current paper') : t('全部任务', 'All jobs') }}
+        </button>
+      </div>
     </template>
     <div class="translation-sheet" ref="body" :class="{ connected: connection }">
       <form v-if="!connection" class="form-flow" @submit.prevent="login">
@@ -321,26 +414,11 @@ function changeAddress() {
           :initial="current"
           :key="current.id"
           :paper="paper"
-          @history="loadHistory()"
+          @history="backToJobs"
           @create="create()"
           @again="create"
         />
-        <div class="service-address service-active">
-          <Languages />
-          <span>
-            {{ connection.origin }}
-            <small class="service-label">{{ connection.identity.label }}</small>
-          </span>
-          <button
-            class="icon mini grow"
-            :title="t('断开连接', 'Disconnect')"
-            :aria-label="t('断开连接', 'Disconnect')"
-            :disabled="locked"
-            @click="reset"
-          >
-            <Unplug />
-          </button>
-        </div>
+
         <div v-if="pending.length" ref="recovery" tabindex="-1" class="form-flow recovery">
           <strong>{{ t('提交结果待确认', 'Submission not confirmed') }}</strong>
           <p>
@@ -380,26 +458,34 @@ function changeAddress() {
             </div>
           </div>
         </div>
-        <p v-if="error" class="error" role="alert">{{ error }}</p>
-        <div v-if="mode === 'history'">
-          <div class="row" v-if="paper">
-            <label class="choice">
-              <input type="checkbox" v-model="filter" :disabled="busy" @change="loadHistory()" />
-              {{ t('仅看当前论文', 'Current paper only') }}
-            </label>
-          </div>
+        <p
+          v-if="error && !(mode === 'history' && appending)"
+          class="error job-error"
+          role="alert"
+          tabindex="-1"
+        >
+          {{ error }}
+        </p>
+        <div v-if="mode === 'history'" class="job-list">
+          <h3 v-if="paper && filter" class="job-paper">
+            <bdi lang="en"><PaperText :text="paper.title" math /></bdi>
+          </h3>
           <p v-if="!history.length && !busy && !error" class="blank">
-            {{ t('暂无翻译任务', 'No translations yet') }}
+            {{
+              paper && filter
+                ? t('当前论文暂无翻译任务', 'No translations for this paper yet')
+                : t('暂无翻译任务', 'No translations yet')
+            }}
           </p>
           <button
-            v-for="{ item, name, related } in jobs"
+            v-for="{ item, name, related, detail, date } in jobs"
             class="job"
             :aria-current="current?.id === item.id ? 'true' : undefined"
             :key="item.id"
             :disabled="busy"
             @click="show(item)"
           >
-            <span>
+            <span class="job-main">
               <strong>
                 <bdi>
                   <PaperText :text="name" :math="item.source.type !== 'upload'" />
@@ -409,18 +495,48 @@ function changeAddress() {
                 {{ t('关联论文', 'Related paper') }} ·
                 <bdi lang="en"><PaperText :text="related" math /></bdi>
               </small>
-              <small>{{ statusOf(item) }} · {{ rangeOf(item) }} · {{ item.model }}</small>
-              <small>{{ new Date(item.created_at).toLocaleString(language) }}</small>
+              <small>
+                <bdi>{{ detail }}</bdi>
+              </small>
             </span>
-            <ChevronRight />
+            <span class="job-meta">
+              <span
+                class="job-status"
+                :class="{
+                  active: ongoing(item),
+                  failed: item.status === 'failed' || item.artifact_state === 'unavailable',
+                }"
+              >
+                {{ briefStatus(item) }}
+              </span>
+              <time :datetime="item.created_at">{{ date }}</time>
+            </span>
+            <ChevronRight aria-hidden="true" />
           </button>
+          <p v-if="error && appending" class="error job-error" role="alert" tabindex="-1">{{ error }}</p>
           <p v-if="busy" role="status">{{ t('正在读取…', 'Loading…') }}</p>
           <button v-if="cursor" class="link" :disabled="busy" @click="loadHistory(true)">
-            {{ t('更多记录', 'More jobs') }}
+            {{ appending && error ? t('重试', 'Retry') : t('更多记录', 'More jobs') }}
+          </button>
+        </div>
+        <div class="service-address service-active">
+          <Languages />
+          <span>
+            {{ connection.origin }}
+            <small class="service-label">{{ connection.identity.label }}</small>
+          </span>
+          <button
+            class="icon mini grow"
+            :title="t('断开连接', 'Disconnect')"
+            :aria-label="t('断开连接', 'Disconnect')"
+            :disabled="locked"
+            @click="reset"
+          >
+            <Unplug />
           </button>
         </div>
         <Prepare
-          v-else-if="mode === 'new'"
+          v-if="mode === 'new'"
           :key="repeat?.task.id ?? 'new'"
           :paper="repeat ? repeat.paper : paper"
           :snapshot="info!.snapshot"

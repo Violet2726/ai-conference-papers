@@ -1,7 +1,7 @@
 import { computed, shallowRef, watch } from 'vue'
 import { connection, fetchTask, canResumeProgress } from './client.ts'
 import { ongoing, type Task } from './contract.ts'
-import { statusOf } from './status.ts'
+import { briefStatus } from './status.ts'
 import { t } from '../ui/preferences.ts'
 
 // Follow the last running job opened in this tab. Keep a completion reached
@@ -12,10 +12,7 @@ export const activityLabel = computed(() => {
   const item = activity.value
   if (!item) return ''
   if (interrupted.value) return t('核对进度', 'Check status')
-  if (item.status === 'queued') return t('等待翻译', 'Queued')
-  if (item.status === 'running')
-    return t('翻译 ', 'Translating ') + Math.floor(item.progress.percent) + '%'
-  return statusOf(item)
+  return briefStatus(item)
 })
 
 // Announce a background outcome once. Polling percentages stay on the control.

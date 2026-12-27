@@ -43,13 +43,18 @@ import {
   dollars,
   documentName,
   outputName,
+  pdfName,
 } from './status.ts'
 import { sourceHash, showTranslation, storeTranslation } from '../library/translations.ts'
 import { durable } from '../library/library.ts'
 import { sheet, returnToPaper, visiblePaper, readerId } from '../workspace.ts'
 import type { Paper } from '../data/types.ts'
 const props = defineProps<{ initial: Task; paper?: Paper | undefined }>()
-const emit = defineEmits<{ history: []; create: []; again: [task: Task, paper: Paper | undefined] }>()
+const emit = defineEmits<{
+  history: [item?: Task]
+  create: []
+  again: [task: Task, paper: Paper | undefined]
+}>()
 const task = shallowRef(props.initial),
   text = shallowRef<TextArtifact>()
 const error = ref(''),
@@ -72,7 +77,7 @@ const related = computed(() => {
   if (kind !== 'pdf') return
   const id = source.type === 'paper' ? source.paper_id : source.reader_paper_id
   if (!isId(id)) return
-  return { id, title: visiblePaper(id)?.title }
+  return { id, card: visiblePaper(id) }
 })
 function toReader() {
   if (!related.value) return
@@ -201,9 +206,6 @@ function act() {
     ask.value = ''
   })
 }
-function pdfName(kind: PdfKind) {
-  return kind === 'bilingual' ? t('双语 PDF', 'Bilingual PDF') : t('译文 PDF', 'Translated PDF')
-}
 function reviewTitle(kind: PdfKind, page: number) {
   const source = task.value.quality?.page_mapping[page - 1]?.source_page
   const target = pdfName(kind) + ' · ' + pageLabel(page, page)
@@ -290,7 +292,7 @@ function downloadText() {
   <div class="form-flow job-page">
     <section class="job-identity">
       <div class="row job-back">
-        <button class="link" :disabled="working" @click="emit('history')">
+        <button class="link" :disabled="working" @click="emit('history', task)">
           <ArrowLeft />
           {{ t('任务记录', 'Job history') }}
         </button>
@@ -315,20 +317,26 @@ function downloadText() {
       <h3 data-first class="job-heading" tabindex="-1">
         <bdi>
           <PaperText
-            :text="documentName(task, uploadInfo, attached ?? paper)"
+            :text="documentName(task, uploadInfo, attached ?? related?.card ?? paper)"
             :math="task.source.type !== 'upload'"
           />
         </bdi>
       </h3>
       <button
-        v-if="related && (related.id !== readerId || !related.title || task.source.type === 'upload')"
+        v-if="related && (related.id !== readerId || !related.card || task.source.type === 'upload')"
         class="job-context"
         :disabled="working"
         @click="toReader"
       >
         <BookOpen />
-        <span>{{ t('关联论文', 'Related paper') }}</span>
-        <bdi v-if="related.title" lang="en"><PaperText :text="related.title" math /></bdi>
+        <span>
+          {{
+            task.source.type === 'paper' ? t('打开论文', 'Open paper') : t('关联论文', 'Related paper')
+          }}
+        </span>
+        <bdi v-if="related.card && task.source.type === 'upload'" lang="en">
+          <PaperText :text="related.card.title" math />
+        </bdi>
         <ChevronRight />
       </button>
       <div class="row job-state">

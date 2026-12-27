@@ -42,6 +42,16 @@ export function outputName(task: Task, file: ReceiptFile, kind: Output) {
   return stem + '-' + range + '-' + kind + '.pdf'
 }
 
+export function pdfName(kind: Exclude<Output, 'text'>) {
+  return kind === 'bilingual' ? t('双语 PDF', 'Bilingual PDF') : t('译文 PDF', 'Translated PDF')
+}
+export function briefStatus(item: Task) {
+  if (item.status === 'queued') return t('等待翻译', 'Queued')
+  if (item.status === 'running')
+    return t('翻译 ', 'Translating ') + Math.floor(item.progress.percent) + '%'
+  return statusOf(item)
+}
+
 export function statusOf(v: Task) {
   const names = {
     queued: t('等待处理', 'Queued'),

@@ -100,9 +100,11 @@ test('real local session, explicit consent, disconnected acknowledgement and pri
   test.setTimeout(180000)
   await integration(page, baseURL!, async (origin, login) => {
     let posts = 0
+    let lists = 0
     const external: string[] = []
     page.on('request', (req) => {
       if (req.url().startsWith(origin + '/') && req.method() === 'POST') posts++
+      if (req.method() === 'GET' && req.url().startsWith(origin + '/v1/translations?')) lists++
       if (
         /^https?:/.test(req.url()) &&
         ![origin, new URL(baseURL!).origin].includes(new URL(req.url()).origin)
@@ -200,11 +202,21 @@ test('real local session, explicit consent, disconnected acknowledgement and pri
     await page.locator('.translation-block').getByRole('button').click()
     await login()
     await button(page, '任务记录').click()
-    await expect(d(page).locator('.job')).toHaveCount(1)
-    await d(page).locator('.job').click()
+    const job = d(page).locator('.job')
+    await expect(button(page, '当前论文')).toHaveAttribute('aria-pressed', 'true')
+    await expect(job.locator('strong')).toHaveText('题名与摘要')
+    await button(page, '全部任务').click()
+    await expect(job.locator('strong')).toContainText('Bayesian')
+    await job.click()
+    await button(page, '任务记录').click()
+    await expect(job).toBeFocused()
+    await expect(button(page, '全部任务')).toHaveAttribute('aria-pressed', 'true')
+    expect(lists).toBe(2)
+    await job.press('Enter')
     await button(page, '删除服务任务').click()
     await button(page, '确认删除').click()
     await expect(button(page, '刷新记录')).toBeVisible()
+    await expect(job).toHaveCount(0)
     expect(external).toEqual([])
   })
 })
