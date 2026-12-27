@@ -110,6 +110,14 @@ export const reading = computed(() => Boolean(readerId.value))
 export const inComparison = computed(() => route.value.view === 'compare')
 export const split = computed(() => reading.value && !inComparison.value && wide.value && !focused.value)
 export const inSearch = computed(() => route.value.view === 'search')
+export function visiblePaper(id: string | undefined) {
+  if (!isId(id)) return
+  return (
+    [selected.value, current.value?.paper].find((p) => p?.id === id) ??
+    result.value?.hits.find((h) => h.card.id === id)?.card ??
+    libraryOrder.value.find((c) => c.id === id)
+  )
+}
 export const paperPosition = computed(() => {
   const id = readerId.value
   if (!id) return -1

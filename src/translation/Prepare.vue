@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import PaperText from '../ui/PaperText.vue'
-import { computed, ref, shallowRef, watch, onBeforeUnmount } from 'vue'
+import { computed, ref, shallowRef, watch, onBeforeUnmount, nextTick } from 'vue'
 import FilePicker from '../ui/FilePicker.vue'
-import { FileText, Trash2, Upload as UploadIcon, ArrowUpRight } from '@lucide/vue'
+import { FileText, Trash2, Upload as UploadIcon } from '@lucide/vue'
 import { digest } from '../data/snapshot.ts'
 import type { Paper } from '../data/types.ts'
 import { t, count, language, fileSize } from '../ui/preferences.ts'
@@ -17,7 +17,7 @@ import {
   sendUpload,
 } from './client.ts'
 import type { Order, Task, Output, ModelLimits, Source } from './contract.ts'
-import { dollars, pageLabel } from './status.ts'
+import { dollars, pageLabel, wholeDocument } from './status.ts'
 const props = defineProps<{ paper?: Paper | undefined; snapshot: string; repeat?: Task | undefined }>()
 const emit = defineEmits<{ created: [task: Task] }>()
 const conn = connection.value!
@@ -32,6 +32,7 @@ const kind = ref<'summary' | 'pdf'>(
 )
 const fromCatalog = ref(canFetch && history?.source.type === 'paper')
 const file = shallowRef<File>()
+const receiptLabel = ref<HTMLElement>()
 const enabled = ref(false),
   consent = ref(false)
 const busy = ref(false),
@@ -234,6 +235,8 @@ async function uploadFile() {
     uploadInfo.value = { ...receipt, name: chosen.name }
     acceptedUpload.value = receipt.upload_id
     file.value = undefined
+    await nextTick()
+    if (document.activeElement === document.body) receiptLabel.value?.focus()
   } catch (e) {
     error.value = serviceIssue(e)
   } finally {
@@ -326,162 +329,182 @@ async function submit() {
 }
 </script>
 <template>
-  <div class="form-flow preparation">
-    <div
-      v-if="features.pdf && paper && features.summary"
-      class="tabs control-pair"
-      role="group"
-      :aria-label="t('翻译内容', 'Translate')"
-    >
-      <button :aria-pressed="kind === 'summary'" :disabled="locked" @click="kind = 'summary'">
-        {{ summaryText }}
-      </button>
-      <button :aria-pressed="kind === 'pdf'" :disabled="locked" @click="kind = 'pdf'">PDF</button>
-    </div>
-    <p v-if="paper" class="service-title" lang="en"><PaperText :text="paper.title" math /></p>
-    <p v-if="history" class="hint">
-      {{
-        t(
-          '重译会产生新任务。已按当前服务上限调整设置，请重新核对文件、模型和费用。',
-          'A new job will be created. Limits are capped by this service. Recheck the document, model and cost.',
-        )
-      }}
-    </p>
-    <p v-if="!features.pdf && !paper">
-      {{
-        t(
-          '此服务没有启用 PDF 翻译。请从一篇论文打开文本翻译，或查看任务记录。',
-          'PDF translation is disabled. Open a paper to translate text or check the job history.',
-        )
-      }}
-    </p>
-    <section v-if="kind === 'pdf' && features.pdf" class="setting-group">
-      <h3>{{ t('原文 PDF', 'Source PDF') }}</h3>
-      <label class="choice" v-if="canFetch">
-        <input type="checkbox" v-model="fromCatalog" :disabled="locked" />
-        {{ t('由服务从出版方获取原文', 'Allow service to retrieve the paper from its publisher') }}
-      </label>
-      <p class="hint" v-else-if="paper && features.paper_source && features.snapshot !== snapshot">
-        {{
-          t(
-            '目录版本不一致，请自行选择有权处理的文件。',
-            'Snapshot mismatch. Select a file you may process.',
-          )
-        }}
-      </p>
-      <p v-if="fromCatalog" class="hint">
-        {{ paper?.id }} ·
-        {{
-          t('提交后服务会取得完整 PDF。', 'The service will retrieve the complete PDF upon submission.')
-        }}
-      </p>
-      <template v-else-if="uploadInfo">
-        <div class="row">
-          <FileText />
-          <span class="flex" role="status">
-            <bdi>{{ uploadInfo.name || t('已找回的上传文件', 'Recovered upload') }}</bdi>
-            <small>
-              · {{ uploadInfo.pages }} {{ t('页', uploadInfo.pages === 1 ? 'page' : 'pages') }} ·
-              <span class="receipt-value">{{ fileSize(uploadInfo.bytes) }}</span>
-            </small>
-          </span>
-          <button
-            class="icon danger grow"
-            :aria-label="t('移除上传文件', 'Remove upload')"
-            :disabled="locked"
-            @click="removeAsk = true"
-          >
-            <Trash2 />
-          </button>
-        </div>
-        <p class="hint">
-          {{ t('原件保留至', 'Upload expires') }}
-          {{ new Date(uploadInfo.expires_at).toLocaleString(language) }} ·
-          <span class="receipt-value">SHA-256 {{ uploadInfo.sha256.slice(0, 12) }}…</span>
-        </p>
-        <div v-if="!useUpload && !replaceAsk && !removeAsk" class="form-flow">
-          <p>
-            {{
-              t(
-                '原件来自之前的上传。请先核对文件名、页数和指纹，再决定是否用于这次翻译。',
-                'This file was uploaded earlier. Verify its name, pages and fingerprint before reuse.',
-              )
-            }}
-          </p>
-          <button
-            class="button align-left"
-            :disabled="locked"
-            @click="acceptedUpload = uploadInfo.upload_id"
-          >
-            {{ t('已核对，使用此文件', 'Verified, use this PDF') }}
-          </button>
-        </div>
-        <button
-          v-if="!removeAsk && !replaceAsk"
-          class="link align-left"
-          :disabled="locked"
-          @click="replaceAsk = true"
+  <form class="form-flow preparation" @submit.prevent="submit">
+    <fieldset :disabled="locked" class="order-grid">
+      <section class="order-source" :class="{ 'select-file': !canSubmit && paper }">
+        <div
+          v-if="features.pdf && paper && features.summary"
+          class="tabs control-pair"
+          role="group"
+          :aria-label="t('翻译内容', 'Translate')"
         >
-          {{ t('选择其他文件', 'Choose another file') }}
-        </button>
-        <template v-if="replaceAsk && !removeAsk">
-          <p class="hint">
-            {{
-              t(
-                '更换后这里将不再显示原件。服务会保留到过期，也可先点上方删除。',
-                'Replacing hides this receipt. The upload remains on the service until expiry unless you delete it first.',
-              )
-            }}
-          </p>
-          <div class="row">
-            <button class="text" @click="replaceAsk = false">{{ t('取消', 'Cancel') }}</button>
-            <button class="button" :disabled="locked" @click="forgetRecent">
-              {{ t('继续更换', 'Replace file') }}
-            </button>
-          </div>
-        </template>
-        <div v-if="removeAsk" class="row">
-          <button class="text" @click="removeAsk = false">{{ t('取消', 'Cancel') }}</button>
-          <button class="button danger" :disabled="locked" @click="deleteFile">
-            {{ t('从服务删除原件', 'Delete original on service') }}
+          <button type="button" :aria-pressed="kind === 'summary'" @click="kind = 'summary'">
+            {{ summaryText }}
           </button>
+          <button type="button" :aria-pressed="kind === 'pdf'" @click="kind = 'pdf'">PDF</button>
         </div>
-      </template>
-      <template v-else>
-        <FilePicker
-          :label="t('选择 PDF', 'Choose PDF')"
-          accept="application/pdf,.pdf"
-          :disabled="locked"
-          @pick="selectFile"
-        />
-        <p class="hint">
-          {{ t('上限', 'Limit') }} {{ fileSize(caps.max_pdf_bytes) }} · {{ caps.max_pdf_pages }}
-          {{ t('页', 'pages') }} · {{ t('服务保留', 'Retained for') }} {{ identity.retention_hours }}
-          {{ t('小时', 'hours') }}
-        </p>
-        <label class="choice">
-          <input type="checkbox" v-model="enabled" :disabled="!file || locked" />
+        <div v-if="paper" class="order-paper">
+          <small>
+            <template v-if="kind === 'pdf' && !fromCatalog">
+              {{ t('关联论文', 'Linked paper') }} ·
+            </template>
+            <bdi lang="en">{{ paper.venue }} {{ paper.year }}</bdi>
+          </small>
+          <p class="service-title" lang="en"><PaperText :text="paper.title" math /></p>
+          <details v-if="kind === 'summary' && paper.abstract">
+            <summary>{{ t('核对原文摘要', 'Review original abstract') }}</summary>
+            <p lang="en"><PaperText :text="paper.abstract" math /></p>
+          </details>
+        </div>
+        <p v-if="history" class="hint">
           {{
             t(
-              '我有权将整个文件发送至此服务以校验页数。此步不调用模型。',
-              'I may send the whole file to this service for inspection. This step does not use a model.',
+              '重译会产生新任务。已按当前服务上限调整设置，请重新核对文件、模型和费用。',
+              'A new job will be created. Limits are capped by this service. Recheck the document, model and cost.',
             )
           }}
-        </label>
-        <button
-          class="button align-left"
-          :class="{ primary: enabled && file && !pending.length }"
-          :disabled="!enabled || !file || locked || !!pending.length"
-          @click="uploadFile"
-        >
-          <UploadIcon />
-          {{ locked ? t('上传中…', 'Uploading…') : t('确认上传', 'Upload PDF') }}
-        </button>
-      </template>
-    </section>
-    <form v-if="canSubmit" class="form-flow" @submit.prevent="submit">
-      <fieldset :disabled="locked" class="form-flow">
-        <section class="setting-group scope-output" v-if="kind === 'pdf'">
+        </p>
+        <p v-if="!features.pdf && !paper">
+          {{
+            t(
+              '此服务没有启用 PDF 翻译。请从一篇论文打开文本翻译，或查看任务记录。',
+              'PDF translation is disabled. Open a paper to translate text or check the job history.',
+            )
+          }}
+        </p>
+        <section v-if="kind === 'pdf' && features.pdf" class="setting-group order-file">
+          <h3 v-if="!uploadInfo || fromCatalog">{{ t('原文 PDF', 'Source PDF') }}</h3>
+          <label class="choice" v-if="canFetch">
+            <input type="checkbox" v-model="fromCatalog" />
+            {{ t('由服务从出版方获取原文', 'Allow service to retrieve the paper from its publisher') }}
+          </label>
+          <p class="hint" v-else-if="paper && features.paper_source && features.snapshot !== snapshot">
+            {{
+              t(
+                '目录版本不一致，请自行选择有权处理的文件。',
+                'Snapshot mismatch. Select a file you may process.',
+              )
+            }}
+          </p>
+          <p v-if="fromCatalog" class="hint">
+            {{ paper?.id }} ·
+            {{
+              t(
+                '提交后服务会取得完整 PDF。',
+                'The service will retrieve the complete PDF upon submission.',
+              )
+            }}
+          </p>
+          <template v-else-if="uploadInfo">
+            <div class="row upload-info">
+              <FileText />
+              <span class="flex" role="status" ref="receiptLabel" tabindex="-1">
+                <bdi>{{ uploadInfo.name || t('已找回的上传文件', 'Recovered upload') }}</bdi>
+                <small>
+                  · {{ uploadInfo.pages }} {{ t('页', uploadInfo.pages === 1 ? 'page' : 'pages') }} ·
+                  <span class="receipt-value">{{ fileSize(uploadInfo.bytes) }}</span>
+                </small>
+              </span>
+              <button
+                type="button"
+                v-if="!removeAsk && !replaceAsk"
+                class="link change-upload"
+                @click="replaceAsk = true"
+              >
+                {{ t('更换', 'Change') }}
+              </button>
+              <button
+                type="button"
+                class="icon mini danger"
+                :aria-label="t('移除上传文件', 'Remove upload')"
+                @click="removeAsk = true"
+              >
+                <Trash2 />
+              </button>
+            </div>
+            <p class="hint">
+              {{ t('原件保留至', 'Upload expires') }}
+              {{ new Date(uploadInfo.expires_at).toLocaleString(language) }} ·
+              <span class="receipt-value">SHA-256 {{ uploadInfo.sha256.slice(0, 12) }}…</span>
+            </p>
+            <div v-if="!useUpload && !replaceAsk && !removeAsk" class="form-flow">
+              <p>
+                {{
+                  t(
+                    '原件来自之前的上传。请先核对文件名、页数和指纹，再决定是否用于这次翻译。',
+                    'This file was uploaded earlier. Verify its name, pages and fingerprint before reuse.',
+                  )
+                }}
+              </p>
+              <button
+                type="button"
+                class="button align-left"
+                @click="acceptedUpload = uploadInfo.upload_id"
+              >
+                {{ t('已核对，使用此文件', 'Verified, use this PDF') }}
+              </button>
+            </div>
+            <template v-if="replaceAsk && !removeAsk">
+              <p class="hint">
+                {{
+                  t(
+                    '更换后这里将不再显示原件。服务会保留到过期，也可先点上方删除。',
+                    'Replacing hides this receipt. The upload remains on the service until expiry unless you delete it first.',
+                  )
+                }}
+              </p>
+              <div class="row">
+                <button type="button" class="text" @click="replaceAsk = false">
+                  {{ t('取消', 'Cancel') }}
+                </button>
+                <button type="button" class="button" @click="forgetRecent">
+                  {{ t('继续更换', 'Replace file') }}
+                </button>
+              </div>
+            </template>
+            <div v-if="removeAsk" class="row">
+              <button type="button" class="text" @click="removeAsk = false">
+                {{ t('取消', 'Cancel') }}
+              </button>
+              <button type="button" class="button danger" @click="deleteFile">
+                {{ t('从服务删除原件', 'Delete original on service') }}
+              </button>
+            </div>
+          </template>
+          <template v-else>
+            <FilePicker
+              :label="t('选择 PDF', 'Choose PDF')"
+              accept="application/pdf,.pdf"
+              :disabled="locked"
+              @pick="selectFile"
+            />
+            <p class="hint">
+              {{ t('上限', 'Limit') }} {{ fileSize(caps.max_pdf_bytes) }} · {{ caps.max_pdf_pages }}
+              {{ t('页', 'pages') }} · {{ t('服务保留', 'Retained for') }} {{ identity.retention_hours }}
+              {{ t('小时', 'hours') }}
+            </p>
+            <label class="choice">
+              <input type="checkbox" v-model="enabled" :disabled="!file || locked" />
+              {{
+                t(
+                  '我有权将整个文件发送至此服务以校验页数。此步不调用模型。',
+                  'I may send the whole file to this service for inspection. This step does not use a model.',
+                )
+              }}
+            </label>
+            <button
+              type="button"
+              class="button align-left"
+              :class="{ primary: enabled && file && !pending.length }"
+              :disabled="!enabled || !file || locked || !!pending.length"
+              @click="uploadFile"
+            >
+              <UploadIcon />
+              {{ locked ? t('上传中…', 'Uploading…') : t('确认上传', 'Upload PDF') }}
+            </button>
+          </template>
+        </section>
+        <section class="setting-group scope-output" v-if="kind === 'pdf' && canSubmit">
           <div class="setting-group">
             <h3>{{ t('送译范围', 'Translation scope') }}</h3>
             <div class="row output-options">
@@ -527,162 +550,166 @@ async function submit() {
             </p>
           </div>
         </section>
-        <section class="setting-group model-choice">
-          <h3>{{ t('模型与费用', 'Model and cost') }}</h3>
-          <p
-            class="provider-name"
-            v-if="identity.providers.length === 1 && provider.models.length === 1"
-          >
-            {{ provider.label }} ·
-            <bdi>{{ model }}</bdi>
+      </section>
+      <section v-if="canSubmit" class="setting-group model-choice">
+        <h3>{{ t('模型与费用', 'Model and cost') }}</h3>
+        <p class="provider-name" v-if="identity.providers.length === 1 && provider.models.length === 1">
+          {{ provider.label }} ·
+          <bdi>{{ model }}</bdi>
+        </p>
+        <div v-else class="input-pair">
+          <label class="stack">
+            {{ t('提供方', 'Provider') }}
+            <select v-model="providerId">
+              <option v-for="v in identity.providers" :key="v.id" :value="v.id">{{ v.label }}</option>
+            </select>
+          </label>
+          <label class="stack">
+            {{ t('模型', 'Model') }}
+            <select v-model="model">
+              <option v-for="m in provider.models" :key="m">{{ m }}</option>
+            </select>
+          </label>
+        </div>
+        <p class="hint">
+          {{ provider.origin }} ·
+          {{
+            priced
+              ? t('按配置单价和 Token 上限估算为 ', 'Estimate at token limits ') + estimate
+              : t('未登记价格，费用未知。', 'Pricing unavailable. Cost unknown.')
+          }}
+        </p>
+        <p v-if="priced" class="hint">
+          {{ t('每百万 Token 估价', 'Rates per million tokens') }} · {{ t('输入', 'In') }}
+          {{ dollars(provider.input_usd_per_million_tokens) }} · {{ t('输出', 'Out') }}
+          {{ dollars(provider.output_usd_per_million_tokens) }}
+        </p>
+        <p class="hint">
+          {{ t('任务保留', 'Job retention') }} {{ identity.retention_hours }} {{ t('小时', 'hours') }} ·
+          {{ t('回执保留', 'Receipt retention') }} {{ identity.receipt_hours }} {{ t('小时', 'hours') }}
+        </p>
+        <label v-if="provider.requires_key" class="stack">
+          {{ t('此模型的密钥，仅用于本次提交', 'Provider key for this submission') }}
+          <input type="password" autocomplete="off" required v-model="password" />
+        </label>
+        <details class="budget" :open="previousLimit">
+          <summary>
+            {{ t('调用上限', 'Limits') }} · {{ count(budget.requests || 0) }} {{ t('次', 'requests') }} ·
+            {{ count(budget.seconds || 0) }}&nbsp;s
+            <small>
+              {{ t('输入', 'Input') }} {{ count(budget.input_tokens || 0) }} · {{ t('输出', 'Output') }}
+              {{ count(budget.output_tokens || 0) }}
+              {{ t('Token', 'tokens') }}
+            </small>
+          </summary>
+          <p class="hint" v-if="previousLimit">
+            {{
+              t(
+                '上次任务因额度不足而停止。重译将重新计费，请先核对上限。',
+                'The previous job stopped at a limit. Check the limits before starting a new, potentially billable job.',
+              )
+            }}
           </p>
-          <div v-else class="input-pair">
-            <label class="stack">
-              {{ t('提供方', 'Provider') }}
-              <select v-model="providerId">
-                <option v-for="v in identity.providers" :key="v.id" :value="v.id">{{ v.label }}</option>
-              </select>
-            </label>
-            <label class="stack">
-              {{ t('模型', 'Model') }}
-              <select v-model="model">
-                <option v-for="m in provider.models" :key="m">{{ m }}</option>
-              </select>
+          <div class="input-pair">
+            <label class="stack" v-for="f in fields" :key="f.key">
+              {{ f.label }}
+              <input
+                type="number"
+                required
+                step="1"
+                :min="f.min"
+                :max="ceiling[f.key]"
+                v-model.number="budget[f.key]"
+              />
             </label>
           </div>
           <p class="hint">
-            {{ provider.origin }} ·
-            {{
-              priced
-                ? t('按配置单价和 Token 上限估算为 ', 'Estimate at token limits ') + estimate
-                : t('未登记价格，费用未知。', 'Pricing unavailable. Cost unknown.')
-            }}
-          </p>
-          <p v-if="priced" class="hint">
-            {{ t('每百万 Token 估价', 'Rates per million tokens') }} · {{ t('输入', 'In') }}
-            {{ dollars(provider.input_usd_per_million_tokens) }} · {{ t('输出', 'Out') }}
-            {{ dollars(provider.output_usd_per_million_tokens) }}
-          </p>
-          <p class="hint">
-            {{ t('任务保留', 'Job retention') }} {{ identity.retention_hours }}
-            {{ t('小时', 'hours') }} · {{ t('回执保留', 'Receipt retention') }}
-            {{ identity.receipt_hours }} {{ t('小时', 'hours') }}
-          </p>
-          <label v-if="provider.requires_key" class="stack">
-            {{ t('此模型的密钥，仅用于本次提交', 'Provider key for this submission') }}
-            <input type="password" autocomplete="off" required v-model="password" />
-          </label>
-          <details class="budget" :open="previousLimit">
-            <summary>
-              {{ t('调用上限', 'Limits') }} · {{ count(budget.requests || 0) }}
-              {{ t('次', 'requests') }} · {{ count(budget.seconds || 0) }}&nbsp;s
-              <small>
-                {{ t('输入', 'Input') }} {{ count(budget.input_tokens || 0) }} ·
-                {{ t('输出', 'Output') }} {{ count(budget.output_tokens || 0) }}
-                {{ t('Token', 'tokens') }}
-              </small>
-            </summary>
-            <p class="hint" v-if="previousLimit">
-              {{
-                t(
-                  '上次任务因额度不足而停止。重译将重新计费，请先核对上限。',
-                  'The previous job stopped at a limit. Check the limits before starting a new, potentially billable job.',
-                )
-              }}
-            </p>
-            <div class="input-pair">
-              <label class="stack" v-for="f in fields" :key="f.key">
-                {{ f.label }}
-                <input
-                  type="number"
-                  required
-                  step="1"
-                  :min="f.min"
-                  :max="ceiling[f.key]"
-                  v-model.number="budget[f.key]"
-                />
-              </label>
-            </div>
-            <p class="hint">
-              {{
-                t(
-                  '每次调用前会预留输入和输出额度。剩余额度不足时任务会停止。',
-                  'The service reserves input and output capacity before each call. A job stops if the next call cannot fit.',
-                )
-              }}
-            </p>
-            <button v-if="changed" type="button" class="link" @click="budgets[kind] = limitsFor(kind)">
-              {{
-                t(
-                  '恢复服务的请求、Token 和时间上限',
-                  'Restore service limits for calls, tokens and time',
-                )
-              }}
-            </button>
-          </details>
-          <label v-if="priced" class="stack">
-            {{ t('最高估算费用（美元，可选）', 'Maximum estimated cost (USD, optional)') }}
-            <input
-              type="number"
-              min="0.000001"
-              :max="caps.max_cost_usd ?? 10000"
-              step="any"
-              v-model.number="money"
-            />
-          </label>
-        </section>
-        <section class="setting-group job-confirm">
-          <strong v-if="!pageError">
-            {{
-              kind === 'summary'
-                ? summaryText
-                : preview
-                  ? pageLabel(first, last)
-                  : t('全部页面', 'All pages')
-            }}
-            → {{ t('简体中文', 'Simplified Chinese') }} · {{ model }}
-          </strong>
-          <p class="hint">
-            {{
-              kind === 'pdf'
-                ? t(
-                    '服务会处理完整 PDF。模型仅接收所选范围的内容。',
-                    'The service processes the complete PDF. Only the selected content goes to the model.',
-                  )
-                : t(
-                    '将发送' + summaryText + '及论文 ID。',
-                    'Sends ' + summaryText.toLowerCase() + ' and paper ID.',
-                  )
-            }}
-            {{ t('不发送笔记或检索历史。', 'Notes and history stay on this device.') }}
-          </p>
-          <label class="choice">
-            <input type="checkbox" v-model="consent" />
             {{
               t(
-                '我有权处理所选内容，并同意发送至上述服务和模型，承担可能产生的费用。',
-                'I have the right to process this material and authorize the service, model and any charges.',
+                '每次调用前会预留输入和输出额度。剩余额度不足时任务会停止。',
+                'The service reserves input and output capacity before each call. A job stops if the next call cannot fit.',
               )
             }}
-          </label>
-          <button
-            class="button primary"
-            type="submit"
-            :disabled="
-              locked ||
-              !consent ||
-              !!pageError ||
-              needsOutput ||
-              !!pending.length ||
-              (provider.requires_key && !password.trim())
-            "
-          >
-            {{ locked ? t('正在提交…', 'Submitting…') : t('确认并开始翻译', 'Confirm and translate') }}
-            <ArrowUpRight />
+          </p>
+          <button v-if="changed" type="button" class="link" @click="budgets[kind] = limitsFor(kind)">
+            {{
+              t('恢复服务的请求、Token 和时间上限', 'Restore service limits for calls, tokens and time')
+            }}
           </button>
-        </section>
-      </fieldset>
-    </form>
+        </details>
+        <label v-if="priced" class="stack">
+          {{ t('最高估算费用（美元，可选）', 'Maximum estimated cost (USD, optional)') }}
+          <input
+            type="number"
+            min="0.000001"
+            :max="caps.max_cost_usd ?? 10000"
+            step="any"
+            v-model.number="money"
+          />
+        </label>
+      </section>
+      <section v-if="canSubmit" class="setting-group job-confirm">
+        <strong v-if="!pageError && !needsOutput">
+          {{
+            kind === 'summary'
+              ? summaryText
+              : preview
+                ? pageLabel(first, last)
+                : wholeDocument(fromCatalog ? undefined : uploadInfo?.pages)
+          }}
+          → {{ t('简体中文', 'Simplified Chinese') }}
+          <template v-if="kind === 'pdf'">
+            ·
+            {{
+              bilingual && mono
+                ? t('双语与译文 PDF', 'Bilingual and translated PDFs')
+                : bilingual
+                  ? t('双语 PDF', 'Bilingual PDF')
+                  : t('译文 PDF', 'Translated PDF')
+            }}
+          </template>
+          ·
+          <bdi>{{ model }}</bdi>
+        </strong>
+        <p class="hint">
+          {{
+            kind === 'pdf'
+              ? t(
+                  '服务会处理完整 PDF。模型仅接收所选范围的内容。',
+                  'The service processes the complete PDF. Only the selected content goes to the model.',
+                )
+              : t(
+                  '将发送' + summaryText + '及论文 ID。',
+                  'Sends ' + summaryText.toLowerCase() + ' and paper ID.',
+                )
+          }}
+          {{ t('不发送笔记或检索历史。', 'Notes and history stay on this device.') }}
+        </p>
+        <label class="choice">
+          <input type="checkbox" v-model="consent" />
+          {{
+            t(
+              '我有权处理所选内容，并同意发送至上述服务和模型，承担可能产生的费用。',
+              'I have the right to process this material and authorize the service, model and any charges.',
+            )
+          }}
+        </label>
+        <button
+          class="button primary"
+          type="submit"
+          :disabled="
+            locked ||
+            !consent ||
+            !!pageError ||
+            needsOutput ||
+            !!pending.length ||
+            (provider.requires_key && !password.trim())
+          "
+        >
+          {{ locked ? t('正在提交…', 'Submitting…') : t('确认并开始翻译', 'Confirm and translate') }}
+        </button>
+      </section>
+    </fieldset>
     <p v-if="error && !pending.length" class="error" role="alert">{{ error }}</p>
-  </div>
+  </form>
 </template>

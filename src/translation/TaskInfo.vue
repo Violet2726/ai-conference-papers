@@ -46,7 +46,7 @@ import {
 } from './status.ts'
 import { sourceHash, showTranslation, storeTranslation } from '../library/translations.ts'
 import { durable } from '../library/library.ts'
-import { sheet, returnToPaper, current, result, libraryOrder, readerId } from '../workspace.ts'
+import { sheet, returnToPaper, visiblePaper, readerId } from '../workspace.ts'
 import type { Paper } from '../data/types.ts'
 const props = defineProps<{ initial: Task; paper?: Paper | undefined }>()
 const emit = defineEmits<{ history: []; create: []; again: [task: Task, paper: Paper | undefined] }>()
@@ -72,11 +72,7 @@ const related = computed(() => {
   if (kind !== 'pdf') return
   const id = source.type === 'paper' ? source.paper_id : source.reader_paper_id
   if (!isId(id)) return
-  const card =
-    [props.paper, current.value?.paper].find((p) => p?.id === id) ??
-    result.value?.hits.find((h) => h.card.id === id)?.card ??
-    libraryOrder.value.find((c) => c.id === id)
-  return { id, title: card?.title }
+  return { id, title: visiblePaper(id)?.title }
 })
 function toReader() {
   if (!related.value) return

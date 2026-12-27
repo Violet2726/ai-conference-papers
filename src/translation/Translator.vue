@@ -1,8 +1,17 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, shallowRef, nextTick, watch } from 'vue'
-import { ChevronRight, RefreshCw, Unplug, ArrowUpRight, Check, Languages } from '@lucide/vue'
-import { selected, sheet, info, repositoryUrl } from '../workspace.ts'
-import { t, language } from '../ui/preferences.ts'
+import {
+  ChevronRight,
+  RefreshCw,
+  Unplug,
+  ArrowUpRight,
+  Check,
+  Languages,
+  History,
+  Plus,
+} from '@lucide/vue'
+import { selected, sheet, info, repositoryUrl, visiblePaper } from '../workspace.ts'
+import { t, language, small } from '../ui/preferences.ts'
 import Modal from '../ui/Modal.vue'
 import PaperText from '../ui/PaperText.vue'
 import {
@@ -37,6 +46,19 @@ const token = ref(''),
 const current = shallowRef<Task | undefined>(resume),
   repeat = shallowRef<{ task: Task; paper: Paper | undefined }>()
 const history = shallowRef<Task[]>([])
+// Use titles already in the workspace. Looking at private history must
+// not generate a catalog request for every paper on the service.
+const jobs = computed(() =>
+  history.value.map((item) => {
+    const { source } = item
+    const entry = visiblePaper(source.type === 'paper' ? source.paper_id : source.reader_paper_id)
+    return {
+      item,
+      name: documentName(item, uploadInfo.value, entry),
+      related: source.type === 'upload' ? entry?.title : undefined,
+    }
+  }),
+)
 const filter = ref(!!paper)
 const cursor = ref<string | null>(null)
 const clearId = ref('')
@@ -60,7 +82,9 @@ const title = computed(() =>
     ? t('连接翻译服务', 'Connect translation service')
     : mode.value === 'task'
       ? t('翻译任务', 'Translation job')
-      : t('翻译', 'Translate'),
+      : mode.value === 'history'
+        ? t('任务记录', small.value ? 'History' : 'Job history')
+        : t('新建翻译', small.value ? 'Translate' : 'New translation'),
 )
 const locked = computed(() => busy.value || sending.value)
 async function action(fn: () => Promise<void>) {
@@ -87,6 +111,7 @@ async function login() {
       token.value = ''
     }
   })
+  top()
 }
 function reset() {
   disconnect()
@@ -96,13 +121,19 @@ function reset() {
   current.value = undefined
   repeat.value = undefined
   mode.value = 'new'
+  top()
 }
 function top() {
   void nextTick(() => {
     const root = body.value
     if (!root) return
     root.parentElement?.scrollTo(0, 0)
-    const target = root.querySelector<HTMLElement>('.job-heading, .tabs button[aria-pressed="true"]')
+    const target =
+      recovery.value ??
+      root.querySelector<HTMLElement>(
+        '.job-heading, .job, .preparation button[aria-pressed="true"], input:not(:disabled)',
+      ) ??
+      root.closest('dialog')?.querySelector<HTMLButtonElement>('button:not(:disabled)')
     target?.focus({ preventScroll: true })
   })
 }
@@ -155,10 +186,44 @@ function changeAddress() {
   target.value = undefined
   token.value = ''
   error.value = ''
+  top()
 }
 </script>
 <template>
   <Modal :title="title" :locked="sending" @close="sheet = ''">
+    <template #tools v-if="connection && mode !== 'task'">
+      <button
+        v-if="mode === 'new'"
+        class="text grow job-switch"
+        :aria-label="t('任务记录', 'Job history')"
+        :title="t('任务记录', 'Job history')"
+        :disabled="locked"
+        @click="loadHistory()"
+      >
+        <History />
+        <span>{{ t('任务记录', 'Job history') }}</span>
+      </button>
+      <template v-else>
+        <button
+          class="text grow job-switch"
+          :title="t('新建翻译', 'New translation')"
+          :disabled="locked"
+          @click="create()"
+          :aria-label="t('新建翻译', 'New translation')"
+        >
+          <Plus />
+          <span>{{ t('新建翻译', 'New') }}</span>
+        </button>
+        <button
+          class="icon mini"
+          :disabled="busy"
+          :aria-label="t('刷新记录', 'Refresh jobs')"
+          @click="loadHistory()"
+        >
+          <RefreshCw />
+        </button>
+      </template>
+    </template>
     <div class="translation-sheet" ref="body" :class="{ connected: connection }">
       <form v-if="!connection" class="form-flow" @submit.prevent="login">
         <p>
@@ -192,7 +257,14 @@ function changeAddress() {
         <template v-if="!target">
           <label class="stack">
             {{ t('服务地址', 'Service address') }}
-            <input type="url" autocomplete="off" spellcheck="false" v-model="origin" required />
+            <input
+              type="url"
+              data-first
+              autocomplete="off"
+              spellcheck="false"
+              v-model="origin"
+              required
+            />
           </label>
           <p class="hint">
             {{
@@ -269,33 +341,6 @@ function changeAddress() {
             <Unplug />
           </button>
         </div>
-        <div v-if="mode !== 'task'" class="tabs">
-          <button
-            :aria-label="t('新建翻译', 'New translation')"
-            :aria-pressed="mode === 'new'"
-            :disabled="locked"
-            @click="create()"
-          >
-            {{ t('新建翻译', 'New') }}
-          </button>
-          <button
-            :aria-label="t('任务记录', 'Job history')"
-            :aria-pressed="mode === 'history'"
-            :disabled="locked"
-            @click="loadHistory()"
-          >
-            {{ t('任务记录', 'History') }}
-          </button>
-          <button
-            v-if="mode === 'history'"
-            class="icon grow"
-            :disabled="busy"
-            :aria-label="t('刷新记录', 'Refresh jobs')"
-            @click="loadHistory()"
-          >
-            <RefreshCw />
-          </button>
-        </div>
         <div v-if="pending.length" ref="recovery" tabindex="-1" class="form-flow recovery">
           <strong>{{ t('提交结果待确认', 'Submission not confirmed') }}</strong>
           <p>
@@ -347,7 +392,7 @@ function changeAddress() {
             {{ t('暂无翻译任务', 'No translations yet') }}
           </p>
           <button
-            v-for="item in history"
+            v-for="{ item, name, related } in jobs"
             class="job"
             :aria-current="current?.id === item.id ? 'true' : undefined"
             :key="item.id"
@@ -357,12 +402,13 @@ function changeAddress() {
             <span>
               <strong>
                 <bdi>
-                  <PaperText
-                    :text="documentName(item, uploadInfo, paper)"
-                    :math="item.source.type !== 'upload'"
-                  />
+                  <PaperText :text="name" :math="item.source.type !== 'upload'" />
                 </bdi>
               </strong>
+              <small v-if="related" class="job-related">
+                {{ t('关联论文', 'Related paper') }} ·
+                <bdi lang="en"><PaperText :text="related" math /></bdi>
+              </small>
               <small>{{ statusOf(item) }} · {{ rangeOf(item) }} · {{ item.model }}</small>
               <small>{{ new Date(item.created_at).toLocaleString(language) }}</small>
             </span>

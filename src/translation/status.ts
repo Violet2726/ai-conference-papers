@@ -1,6 +1,6 @@
 import { t } from '../ui/preferences.ts'
 import type { Task, Reason, Upload, Output } from './contract.ts'
-import type { Paper } from '../data/types.ts'
+import type { Card } from '../data/types.ts'
 type ReceiptFile = (Upload & { name?: string }) | undefined
 function sourceName(task: Task, file: ReceiptFile) {
   if (task.source.type === 'upload') {
@@ -12,7 +12,7 @@ function sourceName(task: Task, file: ReceiptFile) {
   }
   return task.source.paper_id ?? task.source.reader_paper_id
 }
-export function documentName(task: Task, file: ReceiptFile, paper?: Paper) {
+export function documentName(task: Task, file: ReceiptFile, paper?: Card) {
   const name = sourceName(task, file)
   if (name && task.source.type !== 'upload' && name === paper?.id) return paper.title
   if (name) return name
@@ -69,15 +69,14 @@ export function statusOf(v: Task) {
   }
   return names[v.status]
 }
+export function wholeDocument(pages?: number | null) {
+  return pages
+    ? t('全部 ' + pages + ' 页', pages === 1 ? '1 page' : 'All ' + pages + ' pages')
+    : t('全文', 'All pages')
+}
 export function rangeOf(task: Task) {
   if (task.kind === 'summary') return t('题名与摘要', 'Title and abstract')
-  if (task.pages === 'all' || !task.pages)
-    return task.source_pages
-      ? t(
-          '全部 ' + task.source_pages + ' 页',
-          task.source_pages === 1 ? '1 page' : 'All ' + task.source_pages + ' pages',
-        )
-      : t('全文', 'All pages')
+  if (task.pages === 'all' || !task.pages) return wholeDocument(task.source_pages)
   const { first, last } = task.pages
   const map = task.quality?.page_mapping
   if (first > 1 && map?.length) {
