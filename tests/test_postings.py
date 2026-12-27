@@ -12,19 +12,20 @@ from confpapers.query import Atom, Expression, parse_expression
 
 
 def test_individual_and_combined_scores_do_not_overflow(monkeypatch):
-    index = PositionalIndex(SimpleNamespace(size=1))
+    index = PositionalIndex(SimpleNamespace(size=2))
     expr = parse_expression(Query(" ".join(f"word{i}" for i in range(48)), explore=True))
 
     def hit(atom):
-        match = Hits(1)
+        match = Hits(2)
         match.scores[0] = 45000
+        match.scores[1] = 1
         match.idf = 15000
-        match.ids.append(0)
+        match.ids.extend([0, 1])
         return match
 
     monkeypatch.setattr(index, "atom", hit)
     result = index.lexical(expr)
-    assert result is not None and list(result.ids) == [0]
+    assert result is not None and list(result.ids) == [0, 1]
     assert result.scores[0] == (45000 + 15000) * 48 + 47 * 11250 + 22500
     assert result.scores.itemsize == 4
     assert Hits(1).scores.itemsize == 2
@@ -96,6 +97,24 @@ def test_adjacent_slots_from_distinct_records_or_fields_do_not_match(monkeypatch
     }
     monkeypatch.setattr(index, "term", lambda term: positions[term])
     assert not list(index.phrase(("a", "b"), 15))
+
+
+def test_refinements_reuse_candidates_and_restore_filtered_out_records():
+    with Catalog.open() as db, Catalog.open() as fresh:
+        for query in [
+            Query("graph neural networks", years=[2025]),
+            Query("graph neural networks", venues=["ICML"], sort="year"),
+            Query("graph neural networks"),
+            Query("graph neural networks", explore=True),
+            Query("graph neural networks", explore=True, years=[2024]),
+            Query("graph neural networks", author="Jure Leskovec"),
+        ]:
+            result = db.search(query, fields=["id", "match"], facets=["years"])
+            assert (
+                result.as_dict()
+                == fresh.search(query, fields=["id", "match"], facets=["years"]).as_dict()
+            )
+            fresh.close()
 
 
 def test_evict_or_skip_oversized_entries_without_changing_the_query(monkeypatch):

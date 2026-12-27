@@ -5,10 +5,11 @@ from __future__ import annotations
 import math
 from array import array
 from bisect import bisect_left
-from collections import OrderedDict
+from collections import OrderedDict, deque
 from collections.abc import Iterable, Iterator
 from dataclasses import replace
 from functools import cached_property
+from itertools import islice
 
 from .codec import AUTHOR_STRIDE
 from .errors import IntegrityError, InvalidQuery
@@ -55,6 +56,10 @@ class PositionalIndex:
         self._term_bytes = 0
         self._scored: OrderedDict[Atom, Hits] = OrderedDict()
         self._scored_size = 0
+        # Retain the two most recent combinations, including candidates
+        # outside the current scope. Switching modes then refining a filter
+        # need not rediscover a result that was just on screen.
+        self._recent: deque[tuple[Expression, Hits]] = deque(maxlen=2)
 
     @cached_property
     def lexicon(self) -> dict:
@@ -222,7 +227,11 @@ class PositionalIndex:
             while self._scored and (
                 self._scored_size + scored.bytes > _SCORE_BYTES or len(self._scored) >= 256
             ):
-                self._scored_size -= self._scored.popitem(last=False)[1].bytes
+                # Reclaim the cheapest to rebuild among older scores. Sparse
+                # phrases use a full score vector, just like common terms.
+                older = islice(self._scored, max(1, len(self._scored) // 2))
+                victim = min(older, key=lambda key: len(self._scored[key]))
+                self._scored_size -= self._scored.pop(victim).bytes
             self._scored[atom] = scored
             self._scored_size += scored.bytes
         return scored
@@ -323,6 +332,9 @@ class PositionalIndex:
             return None
         if not expr.exploration and len(expr.groups) == 1 and len(expr.groups[0]) == 1:
             return self.atom(expr.groups[0][0])
+        for previous, hits in self._recent:
+            if expr == previous:
+                return hits
         result = Hits(self.store.size, combined=True)
         scores = result.scores
         for group in expr.groups:
@@ -335,7 +347,9 @@ class PositionalIndex:
                 self._explore(branch, parts.values())
             else:
                 self._require_all(branch, parts.values())
-            if not branch.ids:
+            # Support and phrase evidence can rank hits but never admit
+            # new ones. A sole match outside an OR needs no tie-breaking.
+            if not branch.ids or (branch is result and len(branch) == 1):
                 continue
             for atom, relatives in expr.support.items():
                 self._support(branch, parts[atom], relatives)
@@ -350,6 +364,8 @@ class PositionalIndex:
                         result.ids.append(n)
                     if branch.scores[n] > scores[n]:
                         scores[n] = branch.scores[n]
+        if result.bytes <= _SCORE_BYTES // 2:
+            self._recent.append((expr, result))
         return result
 
     def _support(self, branch: Hits, direct: Hits, relatives: tuple[Atom, ...]) -> None:

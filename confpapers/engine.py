@@ -204,7 +204,7 @@ class Engine:
             warnings.append("EXPANDED")
         title_ranks = self.store.read(self.store.files["titles"]) if query.sort == "title" else None
         whole_titles: set[int] = set()
-        if query.sort == "relevance":
+        if query.sort == "relevance" and len(order) > 1:
             whole_titles = (
                 set(order)
                 if unique_title
