@@ -9,6 +9,7 @@ import {
   ChevronUp,
   ChevronDown,
   Download,
+  Pin,
   X,
 } from '@lucide/vue'
 import Modal from '../ui/Modal.vue'
@@ -24,10 +25,19 @@ import { go, sheet, inComparison, info } from '../workspace.ts'
 import { t, issue, small, topicLabel, statusLabel, papers as paperCount } from '../ui/preferences.ts'
 // Use the parent history entry as a single-use return point. No private note
 // or list of selected papers becomes part of the paper URL.
-type ReturnPoint = { id: string | null; column: number; y: number; aspect: string; mobile: boolean }
+type ReturnPoint = {
+  id: string | null
+  column: number
+  y: number
+  aspect: string
+  mobile: boolean
+  pin: boolean
+}
 let resume: ReturnPoint | undefined = history.state?.comparePosition
 if (resume) history.replaceState({ ...history.state, comparePosition: undefined }, '')
 const layout = ref<HTMLElement>()
+const compactTools = ref(false)
+const menuOnly = computed(() => small.value || compactTools.value)
 const exportControl = ref<HTMLButtonElement>()
 const firstColumn = ref(0),
   lastColumn = ref(0)
@@ -46,8 +56,10 @@ function columns() {
   if (!width) return
   // A scroll event can precede ResizeObserver. Always reconcile the new
   // width before deriving the visible paper numbers from a pixel offset.
-  if (columnWidth && width !== columnWidth) pane.scrollLeft = firstColumn.value * width
-  columnWidth = width
+  if (columnWidth !== width) {
+    if (columnWidth) pane.scrollLeft = firstColumn.value * width
+    columnWidth = width
+  }
   firstColumn.value = Math.round(pane.scrollLeft / width)
   lastColumn.value =
     papers.value.length -
@@ -58,10 +70,15 @@ watch(
   (pane, _, cleanup) => {
     const table = pane?.querySelector('table')
     if (!pane || !table) return
-    const size = new ResizeObserver(() => {
+    const measure = () => {
       pane.style.setProperty('--head-height', table.tHead!.offsetHeight + 'px')
+      compactTools.value =
+        pane.clientWidth < 48 * parseFloat(getComputedStyle(document.documentElement).fontSize)
       columns()
-    })
+    }
+    // Establish sticky offsets before restoring a saved column.
+    measure()
+    const size = new ResizeObserver(measure)
     size.observe(pane)
     size.observe(table)
     size.observe(table.tHead!)
@@ -74,6 +91,18 @@ watch(
 )
 function pan(by: number) {
   layout.value?.scrollTo({ left: (firstColumn.value + by) * columnWidth })
+}
+function revealCell(event: FocusEvent) {
+  const pane = layout.value
+  if (!(event.target instanceof Element)) return
+  const cell = event.target.closest<HTMLTableCellElement>('th,td')
+  if (!pane || !cell || !columnWidth || !cell.cellIndex || (pinned.value && cell.cellIndex === 1)) return
+  // Native tab navigation sees a cell under a frozen heading as visible.
+  // Reveal the whole column without moving the reader vertically.
+  columns()
+  const first = firstColumn.value + (pinned.value ? 2 : 1)
+  if (cell.cellIndex < first) pan(cell.cellIndex - first)
+  else if (cell.cellIndex > lastColumn.value) pan(cell.cellIndex - lastColumn.value)
 }
 function scroller() {
   return small.value ? layout.value?.closest<HTMLElement>('.dialog-inner') : layout.value
@@ -104,19 +133,34 @@ async function restoreColumn() {
   )
     target.scrollIntoView({ block: 'nearest', inline: 'nearest' })
 }
-const showNotes = ref(false)
+const pin = ref(resume?.pin ?? false)
+const overflowing = computed(
+  () => !small.value && !!lastColumn.value && lastColumn.value - firstColumn.value < papers.value.length,
+)
+const pinned = computed(() => pin.value && overflowing.value)
 const hasNotes = computed(() => comparing.value.some((id) => items.get(id)?.note))
+const visibleColumns = computed(() => {
+  const apart = pinned.value && firstColumn.value > 0
+  const start = firstColumn.value + (apart ? 2 : 1)
+  const range = start === lastColumn.value ? String(start) : start + '–' + lastColumn.value
+  return apart ? '1' + t('、', ', ') + range : range
+})
 const aspect = ref(resume?.aspect || 'overview')
+const views = computed(() => [
+  { id: 'overview', name: t('概览', 'Overview') },
+  { id: 'abstract', name: t('摘要', 'Abstracts') },
+  ...(hasNotes.value ? [{ id: 'notes', name: t('本机笔记', 'Local notes') }] : []),
+])
 const papers = shallowRef<Paper[]>([])
 const pending = ref(false),
   error = ref(''),
   ask = ref(false)
 const fields = computed(() =>
   [
+    { id: 'authors', name: t('作者', 'Authors'), value: (p: Paper) => p.authors.join(', ') },
     { id: 'track', name: t('论文类别', 'Track'), value: (p: Paper) => p.track },
     { id: 'presentation', name: t('报告形式', 'Presentation'), value: (p: Paper) => p.presentation },
     { id: 'topic', name: t('研究方向', 'Topic'), value: (p: Paper) => p.topic && topicLabel(p.topic) },
-    { id: 'authors', name: t('作者', 'Authors'), value: (p: Paper) => p.authors.join(', ') },
     { id: 'doi', name: 'DOI', value: (p: Paper) => p.doi },
     ...(papers.value.some((p) => p.status !== 'published')
       ? [{ id: 'status', name: t('状态', 'Status'), value: (p: Paper) => statusLabel(p.status) }]
@@ -126,16 +170,40 @@ const fields = computed(() =>
 const selection = computed(() => fields.value.find((f) => f.id === aspect.value))
 const overview = computed(() => aspect.value === 'overview')
 const bodyFields = computed(() =>
-  overview.value ? fields.value : selection.value ? [selection.value] : [],
+  overview.value
+    ? fields.value.filter((f) => f.id !== 'authors' && f.id !== 'status')
+    : selection.value && aspect.value !== 'authors'
+      ? [selection.value]
+      : [],
 )
 watch([fields, hasNotes], () => {
   if (!selection.value && aspect.value !== 'abstract' && !(aspect.value === 'notes' && hasNotes.value))
     aspect.value = 'overview'
 })
-watch(aspect, () => {
+// A change of field should keep the same paper in view on a phone.
+let jump: HTMLElement | undefined
+watch(aspect, async () => {
   const pane = scroller()
-  if (pane) pane.scrollTop = 0
+  if (!pane) return
+  const top = pane.getBoundingClientRect().top
+  const article = small.value
+    ? (jump ??
+      Array.from(layout.value!.querySelectorAll('article')).find(
+        (a) => a.getBoundingClientRect().bottom > top + 32,
+      ))
+    : undefined
+  const focus = !!jump
+  jump = undefined
+  await nextTick()
+  if (article) {
+    article.scrollIntoView({ block: 'start' })
+    if (focus) article.querySelector<HTMLElement>('.compare-title')?.focus({ preventScroll: true })
+  } else pane.scrollTop = 0
 })
+function compareAbstract(event: MouseEvent) {
+  jump = (event.currentTarget as HTMLElement).closest('article') ?? undefined
+  aspect.value = 'abstract'
+}
 watch(
   comparing,
   async (ids, _, cleanup) => {
@@ -187,6 +255,15 @@ async function rearrange(i: number, by: -1 | 0 | 1) {
   target.focus({ preventScroll: true })
   target.scrollIntoView({ block: 'nearest', inline: 'nearest' })
 }
+function sources(p: Paper) {
+  return [
+    {
+      label: p.evidence.doi_unresolved_on ? t('DBLP 书目', 'DBLP record') : t('论文主页', 'Paper page'),
+      url: p.url,
+    },
+    ...(p.pdf_url ? [{ label: 'PDF', url: p.pdf_url }] : []),
+  ]
+}
 function href(id: string) {
   return searchPath(info.value!.snapshot, { ...emptyQuery(), q: id }, id).slice(1)
 }
@@ -200,6 +277,7 @@ function remember(id: string | null) {
       y: el.scrollTop,
       aspect: aspect.value === 'notes' ? 'overview' : aspect.value,
       mobile: small.value,
+      pin: pinned.value,
     }
     history.replaceState({ ...history.state, comparePosition }, '')
   }
@@ -215,19 +293,43 @@ function read(id: string) {
 </script>
 <template>
   <Modal wide :title="t('比较论文', small ? 'Compare' : 'Compare papers')" @close="sheet = ''">
-    <template #tools>
-      <select
-        class="compare-aspect"
-        v-if="!pending && !error && papers.length"
-        v-model="aspect"
+    <template #tools v-if="!pending && !error && papers.length">
+      <div
+        class="compare-chooser"
+        :class="{ 'compare-views': !menuOnly }"
+        role="group"
         :aria-label="t('比较内容', 'Compare by')"
-        :title="t('比较内容', 'Compare by')"
       >
-        <option value="overview">{{ t('概览', 'Overview') }}</option>
-        <option value="abstract">{{ t('摘要', 'Abstract') }}</option>
-        <option v-if="hasNotes" value="notes">{{ t('我的笔记', 'My notes') }}</option>
-        <option v-for="f in fields" :key="f.id" :value="f.id">{{ f.name }}</option>
-      </select>
+        <template v-if="!menuOnly">
+          <button
+            v-for="v in views"
+            :key="v.id"
+            :aria-pressed="aspect === v.id"
+            :aria-label="v.id === 'notes' ? t('显示本机笔记', 'Show local notes') : undefined"
+            @click="aspect = v.id"
+          >
+            {{ v.name }}
+          </button>
+        </template>
+        <select
+          v-if="menuOnly || fields.length"
+          class="compare-aspect"
+          :class="{ selected: selection }"
+          :value="menuOnly ? aspect : (selection?.id ?? '')"
+          :aria-label="menuOnly ? t('比较内容', 'Compare by') : t('单项比较', 'Compare one field')"
+          @change="aspect = ($event.target as HTMLSelectElement).value"
+        >
+          <template v-if="menuOnly">
+            <option v-for="v in views" :value="v.id" :key="v.id">{{ v.name }}</option>
+          </template>
+          <option v-else disabled value="">{{ t('单项比较', 'By field') }}</option>
+          <option v-for="f in fields" :key="f.id" :value="f.id">{{ f.name }}</option>
+        </select>
+      </div>
+      <button v-if="overflowing" class="text keep-first" :aria-pressed="pinned" @click="pin = !pin">
+        <Pin />
+        {{ t('固定首篇', 'Pin first paper') }}
+      </button>
     </template>
     <p v-if="pending" role="status">{{ t('正在读取论文…', 'Loading papers…') }}</p>
     <div v-else-if="error" class="form-flow">
@@ -257,7 +359,10 @@ function read(id: string) {
       >
         <article v-for="(p, i) in papers" :key="p.id">
           <header class="row">
-            <span lang="en">{{ p.venue }} {{ p.year }}</span>
+            <span>
+              <bdi lang="en">{{ p.venue }} {{ p.year }}</bdi>
+              <em v-if="p.status !== 'published' && aspect !== 'status'">{{ statusLabel(p.status) }}</em>
+            </span>
             <button
               class="icon grow"
               :disabled="i === 0"
@@ -310,7 +415,10 @@ function read(id: string) {
             <AbstractSource :paper="p" />
           </template>
           <dl v-else class="facts">
-            <template v-for="f in fields" :key="f.id">
+            <template
+              v-for="f in fields.filter((field) => field.id !== 'status' && field.value(p))"
+              :key="f.id"
+            >
               <dt>{{ f.name }}</dt>
               <dd dir="auto">
                 <AuthorNames
@@ -322,17 +430,18 @@ function read(id: string) {
               </dd>
             </template>
           </dl>
-          <div class="row">
-            <a target="_blank" rel="noreferrer" :href="p.url">
-              {{
-                p.evidence.doi_unresolved_on
-                  ? t('DBLP 书目', 'DBLP record')
-                  : t('论文主页', 'Paper page')
-              }}
-              <ArrowUpRight />
-            </a>
-            <a v-if="p.pdf_url" target="_blank" rel="noreferrer" :href="p.pdf_url">
-              PDF
+          <div class="row comparison-sources">
+            <button v-if="aspect !== 'abstract' && p.abstract" class="link" @click="compareAbstract">
+              {{ t('摘要', 'Abstract') }}
+            </button>
+            <a
+              v-for="source in sources(p)"
+              :key="source.label"
+              target="_blank"
+              rel="noreferrer"
+              :href="source.url"
+            >
+              {{ source.label }}
               <ArrowUpRight />
             </a>
           </div>
@@ -342,7 +451,9 @@ function read(id: string) {
         v-else
         ref="layout"
         class="compare-scroll"
+        :class="{ pinned }"
         @scroll.passive="columns"
+        @focusin="revealCell"
         tabindex="0"
         role="region"
         :aria-label="t('论文对照表', 'Paper comparison')"
@@ -352,26 +463,28 @@ function read(id: string) {
           <thead>
             <tr>
               <th scope="col">
-                <template v-if="lastColumn && (firstColumn || lastColumn < papers.length)">
+                <template v-if="overflowing">
                   <span class="column-range" role="status">
-                    {{ firstColumn + 1 }}–{{ lastColumn }} / {{ papers.length }}
+                    {{ visibleColumns }} / {{ papers.length }}
                   </span>
                   <div class="row pan-columns">
                     <button
                       class="icon mini"
-                      :disabled="!firstColumn"
+                      :aria-disabled="!firstColumn"
+                      :tabindex="firstColumn ? 0 : -1"
                       :aria-label="t('查看前一列', 'Scroll to previous column')"
                       :title="t('查看前一列', 'Scroll to previous column')"
-                      @click="pan(-1)"
+                      @click="firstColumn && pan(-1)"
                     >
                       <ChevronLeft />
                     </button>
                     <button
                       class="icon mini"
-                      :disabled="lastColumn >= papers.length"
+                      :aria-disabled="lastColumn >= papers.length"
+                      :tabindex="lastColumn < papers.length ? 0 : -1"
                       :aria-label="t('查看后一列', 'Scroll to next column')"
                       :title="t('查看后一列', 'Scroll to next column')"
-                      @click="pan(1)"
+                      @click="lastColumn < papers.length && pan(1)"
                     >
                       <ChevronRight />
                     </button>
@@ -381,7 +494,12 @@ function read(id: string) {
               </th>
               <th v-for="(p, i) in papers" :key="p.id" scope="col">
                 <div class="row compare-metadata">
-                  <span lang="en">{{ p.venue }} {{ p.year }}</span>
+                  <span>
+                    <bdi lang="en">{{ p.venue }} {{ p.year }}</bdi>
+                    <em v-if="p.status !== 'published' && aspect !== 'status'">
+                      {{ statusLabel(p.status) }}
+                    </em>
+                  </span>
                   <button
                     class="icon mini"
                     :disabled="i === 0"
@@ -421,54 +539,38 @@ function read(id: string) {
             </tr>
           </thead>
           <tbody>
-            <tr v-if="hasNotes && (overview || aspect === 'notes')">
+            <tr v-if="overview || aspect === 'authors'">
               <th scope="row">
-                <div>
-                  {{ t('我的笔记', 'My notes') }}
-                  <button class="link" v-if="overview && showNotes" @click="showNotes = false">
-                    {{ t('隐藏', 'Hide') }}
-                  </button>
-                </div>
-              </th>
-              <td v-if="overview && !showNotes" :colspan="papers.length">
-                <button class="link" @click="showNotes = true">
-                  {{ t('显示本机笔记', 'Show local notes') }}
-                </button>
-              </td>
-              <td v-else v-for="p in papers" :key="p.id" class="private-note" dir="auto">
-                {{ items.get(p.id)?.note || '—' }}
-              </td>
-            </tr>
-            <tr v-for="f in bodyFields" :key="f.id">
-              <th scope="row">
-                <div>{{ f.name }}</div>
+                <div>{{ t('作者', 'Authors') }}</div>
               </th>
               <td v-for="p in papers" :key="p.id">
-                <AuthorNames
-                  v-if="f.id === 'authors' && p.authors.length"
-                  :names="p.authors"
-                  :limit="6"
-                />
-                <template v-else>{{ f.value(p) || '—' }}</template>
+                <AuthorNames v-if="p.authors.length" :names="p.authors" :limit="overview ? 3 : 6" />
+                <template v-else>—</template>
               </td>
             </tr>
             <tr v-if="overview">
               <th scope="row">{{ t('原文', 'Source') }}</th>
               <td v-for="p in papers" :key="p.id">
                 <div class="row">
-                  <a target="_blank" rel="noreferrer" :href="p.url">
-                    {{
-                      p.evidence.doi_unresolved_on
-                        ? t('DBLP 书目', 'DBLP record')
-                        : t('论文主页', 'Paper page')
-                    }}
-                    <ArrowUpRight />
-                  </a>
-                  <a v-if="p.pdf_url" target="_blank" rel="noreferrer" :href="p.pdf_url">
-                    PDF
+                  <a
+                    v-for="source in sources(p)"
+                    :key="source.label"
+                    target="_blank"
+                    rel="noreferrer"
+                    :href="source.url"
+                  >
+                    {{ source.label }}
                     <ArrowUpRight />
                   </a>
                 </div>
+              </td>
+            </tr>
+            <tr v-if="aspect === 'notes'">
+              <th scope="row">
+                <div>{{ t('我的笔记', 'My notes') }}</div>
+              </th>
+              <td v-for="p in papers" :key="p.id" class="private-note" dir="auto">
+                {{ items.get(p.id)?.note || '—' }}
               </td>
             </tr>
             <tr v-if="overview || aspect === 'abstract'" class="compare-abstracts">
@@ -477,12 +579,20 @@ function read(id: string) {
               </th>
               <td v-for="p in papers" :key="p.id">
                 <template v-if="p.abstract">
-                  <PaperText :text="p.abstract" math links />
+                  <span lang="en"><PaperText :text="p.abstract" math links /></span>
                   <AbstractSource :paper="p" />
                 </template>
                 <a v-else :href="p.url" target="_blank" rel="noreferrer">
                   {{ t('在来源页核对', 'Check source') }}
                 </a>
+              </td>
+            </tr>
+            <tr v-for="f in bodyFields" :key="f.id">
+              <th scope="row">
+                <div>{{ f.name }}</div>
+              </th>
+              <td v-for="p in papers" :key="p.id">
+                {{ f.value(p) || '—' }}
               </td>
             </tr>
           </tbody>

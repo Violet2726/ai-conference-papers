@@ -431,6 +431,7 @@ test('reading a comparison keeps order, returns to the source list and exports o
   expect(JSON.parse(doc).ids).toEqual(ids)
   expect(doc).not.toContain('private comparison')
   await btn(modal(page), '取消').click()
+  await expect(modal(page)).not.toContainText('private comparison')
   await choices.last().click()
   await expect(page.locator('#reader-title')).toHaveText(second)
   await page.goBack()
@@ -611,13 +612,17 @@ test('the recent list keeps reading order but updates live when filtered in spli
   await expect(title(page).last()).toHaveAttribute('aria-current', 'true')
 })
 
-test('the fifth comparison returns to the same field and scroll position', async ({ page }) => {
+async function compareFive(page: Page) {
   test.skip(!full, 'Five comparable abstracts in the pinned catalog')
   await page.setViewportSize({ width: 1120, height: 740 })
   await lookup(page, 'title:hallucination RAG')
   for (let i = 0; i < 5; i++) await btn(page.locator('.paper-row').nth(i), '比较').click()
   await btn(page, '比较 5').click()
-  const d = modal(page)
+  return modal(page)
+}
+
+test('the fifth comparison returns to the same field and scroll position', async ({ page }) => {
+  const d = await compareFive(page)
   const link = d.locator('.compare-title').last()
   await expect(link).toHaveAttribute('href', /paper=acl-/)
   const table = d.locator('.compare-scroll')
@@ -631,14 +636,15 @@ test('the fifth comparison returns to the same field and scroll position', async
   await btn(page.locator('.stepper'), '返回比较').click()
   await expect(link).toBeFocused()
   await expect.poll(() => table.evaluate((el) => el.scrollLeft)).toBeGreaterThan(x - 4)
-  const field = d.getByRole('combobox', { name: '比较内容' })
-  await field.selectOption('abstract')
+  const field = d.getByRole('combobox', { name: '单项比较' })
+  const abstracts = btn(d, '摘要')
+  await abstracts.click()
   await expect(d.locator('tbody tr')).toHaveCount(1)
   const bar = (await field.boundingBox())!.y
   await field.selectOption('doi')
   await expect(d.locator('tbody th')).toHaveText('DOI')
   expect(Math.abs((await field.boundingBox())!.y - bar)).toBeLessThan(2)
-  await field.selectOption('abstract')
+  await abstracts.click()
   await page.setViewportSize({ width: 1190, height: 740 })
   await expect
     .poll(() =>
@@ -665,11 +671,12 @@ test('the fifth comparison returns to the same field and scroll position', async
   await btn(d, '导出').click()
   await btn(d, '取消').click()
   await expect(btn(d, '导出')).toBeFocused()
-  await expect(field).toHaveValue('abstract')
+  await expect(abstracts).toHaveAttribute('aria-pressed', 'true')
   await expect.poll(() => table.evaluate((el) => el.scrollLeft)).toBeGreaterThan(left - 4)
   await expect.poll(() => table.evaluate((el, y) => Math.abs(el.scrollTop - y), top)).toBeLessThan(4)
   await page.setViewportSize({ width: 390, height: 844 })
-  await expect(field).toHaveValue('abstract')
+  const compact = d.getByRole('combobox', { name: '比较内容' })
+  await expect(compact).toHaveValue('abstract')
   await link.scrollIntoViewIfNeeded()
   const body = d.locator('.dialog-inner')
   const y = await body.evaluate((el) => el.scrollTop)
@@ -677,9 +684,46 @@ test('the fifth comparison returns to the same field and scroll position', async
   await link.click()
   await expect(page.locator('#reader-title')).toBeVisible()
   await page.goBack()
-  await expect(field).toHaveValue('abstract')
+  await expect(compact).toHaveValue('abstract')
   await expect(link).toBeInViewport()
   await expect.poll(() => body.evaluate((el) => el.scrollTop)).toBeGreaterThan(y - 4)
+})
+
+test('a reference paper stays beside the chosen candidate through reading and keyboard navigation', async ({
+  page,
+}) => {
+  const d = await compareFive(page)
+  const titles = d.locator('.compare-title')
+  const next = btn(d, '查看后一列')
+  await btn(d, '固定首篇').click()
+  await btn(d, '摘要').click()
+  for (const i of [3, 4, 5]) {
+    await next.press('Enter')
+    await expect(d.locator('.column-range')).toHaveText('1、' + i + ' / 5')
+  }
+  await expect(next).toBeDisabled()
+  await verifyAccessibility(page)
+  await expect(next).toBeFocused()
+  await titles.first().click()
+  await btn(page.locator('.stepper'), '返回比较').click()
+  await expect(titles.first()).toBeFocused()
+  await expect(titles.last()).toBeInViewport({ ratio: 0.98 })
+  // The second column must move out from underneath the frozen first one.
+  await page.keyboard.press('Tab')
+  await expect(d.locator('thead th').nth(2).locator(':focus')).toHaveCount(1)
+  await expect
+    .poll(() =>
+      d.locator('thead :focus').evaluate((el) => {
+        const r = el.getBoundingClientRect()
+        return el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2))
+      }),
+    )
+    .toBe(true)
+  await page.setViewportSize({ width: 390, height: 844 })
+  await d.getByRole('combobox').selectOption('overview')
+  await btn(d.locator('article').nth(2), '摘要').press('Enter')
+  await expect(titles.nth(2)).toBeFocused()
+  await expect(titles.nth(2)).toBeInViewport({ ratio: 0.98 })
 })
 
 test('a pasted title beats a popular topic and still allows broadening to every keyword result', async ({

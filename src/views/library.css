@@ -231,6 +231,12 @@
   max-height: min(calc(100dvh - 2 * var(--inset)), 75rem);
   margin-block: max(var(--inset), 50dvh - 37.5rem) auto;
 }
+.dialog.broad:has(.comparison thead th:nth-child(3):last-child) {
+  width: 88rem;
+}
+.dialog.broad:has(.comparison thead th:nth-child(2):last-child) {
+  width: 54rem;
+}
 .broad .dialog-top {
   justify-content: flex-start;
 }
@@ -261,10 +267,84 @@
   --axis: 8rem;
   overflow: auto;
   overscroll-behavior: contain;
-  scroll-padding-inline-start: var(--axis);
   scroll-snap-type: x mandatory;
   font-variant-numeric: tabular-nums;
 }
+.compare-views button,
+.keep-first,
+.broad .dialog-top h2 {
+  white-space: nowrap;
+}
+.compare-views {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: 8px;
+  padding: 3px;
+  background: var(--wash);
+  border-radius: 9px;
+  font-size: var(--label);
+}
+.compare-views :is(button, select) {
+  font: inherit;
+  font-weight: 540;
+  padding: 0 0.85rem;
+  border: none;
+  background: transparent;
+  color: var(--body);
+  border-radius: 6px;
+  min-height: 2rem;
+}
+.compare-views button:hover,
+.compare-views select:hover {
+  color: var(--key);
+}
+.compare-views .compare-aspect {
+  margin: 0;
+  padding-inline-end: 0.35rem;
+}
+.compare-views :is([aria-pressed='true'], .selected) {
+  background: var(--paper);
+  color: var(--strong);
+  font-weight: 610;
+  box-shadow: 0 1px 3px #15264d1c;
+}
+.keep-first {
+  margin-inline-start: auto;
+  color: var(--dim);
+}
+.broad .dialog-top .keep-first + .icon {
+  margin-left: 0;
+}
+.keep-first[aria-pressed='true'] {
+  color: var(--strong);
+  background: var(--tint);
+}
+.pinned .comparison thead th:nth-child(n + 3) {
+  scroll-margin-inline-start: calc(var(--axis) + var(--cell));
+}
+.pinned .comparison tr > :nth-child(2) {
+  position: sticky;
+  left: var(--axis);
+  background: var(--paper);
+  box-shadow: 1px 0 var(--stroke);
+  z-index: 1;
+}
+.pinned .comparison thead th:nth-child(2) {
+  z-index: 4;
+  scroll-snap-align: none;
+}
+.pinned .comparison thead th:nth-child(2) .compare-metadata bdi::before {
+  content: '';
+  display: inline-block;
+  vertical-align: 0.05em;
+  background: currentColor;
+  border-radius: 50%;
+  width: 0.44em;
+  height: 0.44em;
+  margin-right: 6px;
+}
+
 .compare-scroll:focus-visible {
   outline-offset: -2px;
 }
@@ -273,7 +353,8 @@
   --across: 2;
   border-spacing: 0;
   width: 100%;
-  min-width: calc(var(--axis) + (100cqi - var(--axis)) / var(--across) * var(--papers));
+  --cell: calc((100cqi - var(--axis)) / var(--across));
+  min-width: calc(var(--axis) + var(--cell) * var(--papers));
   table-layout: fixed;
 }
 @container comparison (min-width: 64rem) {
@@ -292,7 +373,7 @@
   }
 }
 .comparison :is(th, td) {
-  padding: 11px 16px;
+  padding: 8px 16px;
   text-align: left;
   vertical-align: top;
   border-bottom: 1px solid var(--line);
@@ -316,13 +397,13 @@
   font-weight: 560;
   z-index: 2;
 }
+.comparison tbody th:first-child {
+  background: var(--bg);
+  padding-inline: 0.75rem;
+}
 .comparison tbody th > div {
   position: sticky;
   top: calc(var(--head-height, 10rem) + 11px);
-}
-.comparison td[colspan] button {
-  position: sticky;
-  left: calc(var(--axis) + 16px);
 }
 .comparison .compare-metadata {
   flex-wrap: nowrap;
@@ -332,10 +413,20 @@
 }
 .compare-metadata span,
 .comparison-mobile article > header span {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 0.6em;
   margin-inline-end: auto;
   font-size: var(--small);
   color: var(--key);
   font-weight: 605;
+}
+.compare-metadata em,
+.comparison-mobile article > header em {
+  color: var(--dim);
+  font-style: normal;
+  font-weight: 500;
 }
 .comparison .by-more,
 .comparison-mobile .by-more {
@@ -345,19 +436,15 @@
   color: var(--key);
   white-space: nowrap;
 }
-.comparison th .link {
-  display: block;
-  margin-top: 5px;
-  font-size: var(--small);
-}
 .comparison thead th {
-  padding-top: 8px;
+  padding-block: 0.625rem 1rem;
   background: var(--paper);
   position: sticky;
   top: 0;
   z-index: 3;
 }
 .comparison thead th:not(:first-child) {
+  scroll-margin-inline-start: var(--axis);
   scroll-snap-align: none start;
 }
 .comparison thead th:first-child {
@@ -367,6 +454,13 @@
 .comparison td {
   color: var(--body);
   font-size: var(--label);
+}
+.comparison .compare-abstracts td {
+  color: var(--ink);
+  padding-top: 0.875rem;
+}
+.comparison .compare-abstracts .attribution {
+  margin-block: 1rem 0.375rem;
 }
 .comparison .compare-abstracts td,
 .comparison-mobile.reading .comparison-value:not(.private-note) {
@@ -394,6 +488,8 @@
   margin-top: 6px;
 }
 .comparison .compare-title {
+  font-size: 1.04rem;
+  line-height: 1.42;
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 4;
@@ -411,6 +507,12 @@
 }
 .pan-columns .icon {
   border: 1px solid var(--line);
+}
+.pan-columns .icon[aria-disabled='true'] {
+  background: none;
+  color: var(--dim);
+  cursor: default;
+  opacity: 0.5;
 }
 @media (max-width: 49rem) {
   .library-content {
@@ -455,6 +557,19 @@
   .library-content .tabs button svg {
     display: none;
   }
+  .compare-chooser {
+    margin-left: auto;
+    min-width: 0;
+  }
+  .compare-chooser select {
+    max-width: 100%;
+  }
+  .comparison-sources {
+    column-gap: 1.2rem;
+  }
+  .comparison-sources .link {
+    min-height: 36px;
+  }
   .comparison-mobile article {
     padding-block: 12px;
     border-bottom: 1px solid var(--line);
@@ -484,7 +599,6 @@
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    margin-right: 1rem;
     min-height: 36px;
   }
   .comparison-mobile article .row a svg {
