@@ -6,7 +6,12 @@ import { acceptExisting, draftOf, editDraft, flush } from '../library/notes.ts'
 import { notebook } from '../library/notebook.ts'
 import { items, durable } from '../library/library.ts'
 import { t, download, notify } from '../ui/preferences.ts'
-const props = defineProps<{ card: Card; source: Paper | undefined; snapshot: string }>()
+const props = defineProps<{
+  card: Card
+  source: Paper | undefined
+  snapshot: string
+  inline?: boolean
+}>()
 const id = props.card.id
 const draft = ref(draftOf(id))
 const saved = computed(() => items.get(id))
@@ -78,11 +83,16 @@ function downloadNote() {
       ),
     )
 }
+function useSaved() {
+  draft.value = acceptExisting(id)
+  editor.value?.focus()
+}
 function keep() {
   draft.value.version = saved.value?.version || 0
   draft.value.original = saved.value?.note || ''
   draft.value.state = 'draft'
   save()
+  editor.value?.focus()
 }
 defineExpose({ bring })
 // When the notes move below the paper, keep an active edit in view.
@@ -106,19 +116,27 @@ function deleteNote() {
 }
 </script>
 <template>
-  <section class="notes-area">
+  <section class="notes-area" :class="{ 'inline-note': inline }">
     <div class="section-heading">
-      <h2>
+      <h2 v-if="!inline">
         <label for="paper-notes">{{ t('我的笔记', 'My notes') }}</label>
       </h2>
-      <small aria-live="polite">{{ state }}</small>
+      <small aria-live="polite">
+        {{ inline && durable && draft.state === 'clean' && !draft.text ? '' : state }}
+      </small>
     </div>
     <textarea
       ref="editor"
-      id="paper-notes"
-      rows="4"
+      :id="inline ? undefined : 'paper-notes'"
+      :aria-label="inline ? t('笔记 · ', 'Notes · ') + card.title : undefined"
+      dir="auto"
+      :rows="inline ? 3 : 4"
       :value="draft.text"
-      :placeholder="t('记录判断、疑问或值得回看的原句…', 'Record a finding, question or passage…')"
+      :placeholder="
+        inline
+          ? t('添加笔记…', 'Add a note…')
+          : t('记录判断、疑问或值得回看的原句…', 'Record a finding, question or passage…')
+      "
       maxlength="64000"
       @input="update(($event.target as HTMLTextAreaElement).value)"
       @blur="save"
@@ -127,13 +145,15 @@ function deleteNote() {
       <strong>
         {{ t('本机已有另一份笔记，请核对后选择。', 'Review the other version before choosing.') }}
       </strong>
-      <blockquote>{{ saved?.note || t('已清空', 'Cleared') }}</blockquote>
-      <button class="button" @click="draft = acceptExisting(id)">
-        {{ t('采用本机版本', 'Use saved version') }}
-      </button>
-      <button class="button" @click="keep">{{ t('用此草稿替换', 'Replace with draft') }}</button>
+      <blockquote dir="auto">{{ saved?.note || t('已清空', 'Cleared') }}</blockquote>
+      <div class="row">
+        <button class="button" @click="useSaved">
+          {{ t('采用本机版本', 'Use saved version') }}
+        </button>
+        <button class="button" @click="keep">{{ t('用此草稿替换', 'Replace with draft') }}</button>
+      </div>
     </div>
-    <div class="row">
+    <div class="row" v-if="!inline || draft.state === 'error' || draft.state === 'conflict'">
       <button v-if="draft.state === 'error'" class="button" @click="keep">
         {{ t('重新保存', 'Retry') }}
       </button>
@@ -146,7 +166,7 @@ function deleteNote() {
         <Download />
         {{ t('下载笔记', 'Download note') }}
       </button>
-      <button v-if="draft.text && !ask" class="text grow" @click="ask = true">
+      <button v-if="!inline && draft.text && !ask" class="text grow" @click="ask = true">
         {{ t('清空笔记', 'Clear note') }}
       </button>
       <template v-if="ask">

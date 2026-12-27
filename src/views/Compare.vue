@@ -16,9 +16,10 @@ import Modal from '../ui/Modal.vue'
 import AuthorNames from './AuthorNames.vue'
 import PaperText from '../ui/PaperText.vue'
 import AbstractSource from './AbstractSource.vue'
+import NotePad from './NotePad.vue'
 import { catalog } from '../data/client.ts'
 import type { Paper } from '../data/types.ts'
-import { comparing, items, setCompare, toggleCompare } from '../library/library.ts'
+import { comparing, setCompare, toggleCompare } from '../library/library.ts'
 import { searchPath } from '../data/exchange.ts'
 import { emptyQuery } from '../data/query.ts'
 import { go, sheet, inComparison, info } from '../workspace.ts'
@@ -65,17 +66,30 @@ function columns() {
     papers.value.length -
     Math.round((pane.scrollWidth - pane.clientWidth - pane.scrollLeft) / columnWidth)
 }
+function measureTable(pane: HTMLElement, table: HTMLTableElement) {
+  const rem = parseFloat(getComputedStyle(document.documentElement).fontSize)
+  const head = table.tHead!.offsetHeight
+  const notes = table.querySelector<HTMLTableRowElement>('.compare-notes')
+  // Leave room for the passage being read, including when a conflict opens.
+  const anchor = notes && pane.clientHeight - head - notes.offsetHeight >= 10 * rem
+  if (notes) {
+    const detached = notes.style.position === 'sticky' && !anchor
+    notes.style.position = anchor ? 'sticky' : 'static'
+    if (detached && (notes.matches(':focus-within') || notes.querySelector('[role="alert"]')))
+      pane.scrollTop = 0
+  }
+  pane.style.setProperty('--head-height', head + 'px')
+  pane.style.setProperty('--reading-top', (anchor ? head + notes.offsetHeight : head) + 'px')
+  compactTools.value = pane.clientWidth < 48 * rem
+  columns()
+  return anchor
+}
 watch(
   layout,
   (pane, _, cleanup) => {
     const table = pane?.querySelector('table')
     if (!pane || !table) return
-    const measure = () => {
-      pane.style.setProperty('--head-height', table.tHead!.offsetHeight + 'px')
-      compactTools.value =
-        pane.clientWidth < 48 * parseFloat(getComputedStyle(document.documentElement).fontSize)
-      columns()
-    }
+    const measure = () => measureTable(pane, table)
     // Establish sticky offsets before restoring a saved column.
     measure()
     const size = new ResizeObserver(measure)
@@ -138,7 +152,6 @@ const overflowing = computed(
   () => !small.value && !!lastColumn.value && lastColumn.value - firstColumn.value < papers.value.length,
 )
 const pinned = computed(() => pin.value && overflowing.value)
-const hasNotes = computed(() => comparing.value.some((id) => items.get(id)?.note))
 const visibleColumns = computed(() => {
   const apart = pinned.value && firstColumn.value > 0
   const start = firstColumn.value + (apart ? 2 : 1)
@@ -149,7 +162,7 @@ const aspect = ref(resume?.aspect || 'overview')
 const views = computed(() => [
   { id: 'overview', name: t('概览', 'Overview') },
   { id: 'abstract', name: t('摘要', 'Abstracts') },
-  ...(hasNotes.value ? [{ id: 'notes', name: t('本机笔记', 'Local notes') }] : []),
+  { id: 'notes', name: t('本机笔记', 'Local notes') },
 ])
 const papers = shallowRef<Paper[]>([])
 const pending = ref(false),
@@ -176,15 +189,18 @@ const bodyFields = computed(() =>
       ? [selection.value]
       : [],
 )
-watch([fields, hasNotes], () => {
-  if (!selection.value && aspect.value !== 'abstract' && !(aspect.value === 'notes' && hasNotes.value))
-    aspect.value = 'overview'
+watch(fields, () => {
+  if (!selection.value && !views.value.some((v) => v.id === aspect.value)) aspect.value = 'overview'
 })
 // A change of field should keep the same paper in view on a phone.
 let jump: HTMLElement | undefined
-watch(aspect, async () => {
+watch(aspect, async (next, previous) => {
   const pane = scroller()
   if (!pane) return
+  const reading = !small.value && [next, previous].every((v) => v === 'abstract' || v === 'notes')
+  // The two reading views expose different amounts of the same abstract.
+  // Keep its beginning, middle or end visible even at the scroll limit.
+  const progress = pane.scrollTop / Math.max(1, pane.scrollHeight - pane.clientHeight)
   const top = pane.getBoundingClientRect().top
   const article = small.value
     ? (jump ??
@@ -198,7 +214,14 @@ watch(aspect, async () => {
   if (article) {
     article.scrollIntoView({ block: 'start' })
     if (focus) article.querySelector<HTMLElement>('.compare-title')?.focus({ preventScroll: true })
-  } else pane.scrollTop = 0
+  } else {
+    const table = pane.querySelector('table')
+    const pinnedNotes = table && measureTable(pane, table)
+    pane.scrollTop =
+      reading && (next === 'abstract' || pinnedNotes)
+        ? progress * (pane.scrollHeight - pane.clientHeight)
+        : 0
+  }
 })
 function compareAbstract(event: MouseEvent) {
   jump = (event.currentTarget as HTMLElement).closest('article') ?? undefined
@@ -402,9 +425,13 @@ function read(id: string) {
             />
             <template v-else>{{ selection.value(p) || '—' }}</template>
           </p>
-          <p v-else-if="aspect === 'notes'" class="comparison-value private-note" dir="auto">
-            {{ items.get(p.id)?.note || t('尚无笔记', 'No notes yet') }}
-          </p>
+          <NotePad
+            v-else-if="aspect === 'notes'"
+            inline
+            :card="p"
+            :source="p"
+            :snapshot="info!.snapshot"
+          />
           <template v-else-if="aspect === 'abstract'">
             <p v-if="p.abstract" class="comparison-value" lang="en">
               <PaperText :text="p.abstract" math links />
@@ -565,15 +592,15 @@ function read(id: string) {
                 </div>
               </td>
             </tr>
-            <tr v-if="aspect === 'notes'">
+            <tr v-if="aspect === 'notes'" class="compare-notes">
               <th scope="row">
-                <div>{{ t('我的笔记', 'My notes') }}</div>
+                {{ t('我的笔记', 'My notes') }}
               </th>
-              <td v-for="p in papers" :key="p.id" class="private-note" dir="auto">
-                {{ items.get(p.id)?.note || '—' }}
+              <td v-for="p in papers" :key="p.id">
+                <NotePad inline :card="p" :source="p" :snapshot="info!.snapshot" />
               </td>
             </tr>
-            <tr v-if="overview || aspect === 'abstract'" class="compare-abstracts">
+            <tr v-if="!selection" class="compare-abstracts">
               <th scope="row">
                 <div>{{ t('摘要', 'Abstract') }}</div>
               </th>

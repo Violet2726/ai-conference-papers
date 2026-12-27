@@ -332,10 +332,6 @@
     top: 0.82rem;
   }
 }
-.private-note {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
 .dialog.broad {
   /* Keep the chooser in place when switching to a shorter field. */
   --inset: 1.5rem;
@@ -514,7 +510,7 @@
 }
 .comparison tbody th > div {
   position: sticky;
-  top: calc(var(--head-height, 10rem) + 11px);
+  top: calc(var(--reading-top, 10rem) + 11px);
 }
 .comparison .compare-metadata {
   flex-wrap: nowrap;
@@ -566,6 +562,43 @@
   color: var(--body);
   font-size: var(--label);
 }
+.compare-notes {
+  top: var(--head-height);
+  z-index: 3;
+  background: var(--paper);
+}
+.comparison .compare-notes td {
+  padding: 0.5rem 0.55rem 0.25rem;
+}
+.inline-note {
+  border: none;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+}
+.inline-note textarea {
+  order: -1;
+  min-height: 5.5rem;
+  max-height: 28dvh;
+  padding: 0.5rem 0.6rem;
+  border-radius: 6px;
+}
+.compare-notes textarea {
+  field-sizing: fixed;
+  height: clamp(5.5rem, 13dvh, 12rem);
+}
+.inline-note .conflict {
+  margin-bottom: 0;
+}
+.inline-note textarea:hover {
+  border-color: var(--stroke);
+}
+.inline-note .section-heading {
+  margin: 0;
+  min-height: 1.65rem;
+  padding-inline: 0.5rem;
+}
 .comparison .compare-abstracts td {
   color: var(--ink);
   padding-top: 0.875rem;
@@ -574,7 +607,7 @@
   margin-block: 1rem 0.375rem;
 }
 .comparison .compare-abstracts td,
-.comparison-mobile.reading .comparison-value:not(.private-note) {
+.comparison-mobile.reading .comparison-value {
   font-size: var(--base);
   line-height: 1.72;
   font-family: var(--reading);
@@ -606,8 +639,11 @@
   -webkit-line-clamp: 4;
   overflow: hidden;
 }
-.comparison tbody :is(a, button) {
+.comparison tbody :is(a, button, textarea) {
   scroll-margin-top: calc(var(--head-height, 10rem) + 10px);
+}
+.comparison .compare-abstracts :is(a, button) {
+  scroll-margin-top: calc(var(--reading-top) + 10px);
 }
 .compare-title:hover {
   color: var(--key);
@@ -699,6 +735,12 @@
     font-size: var(--label);
     gap: 4px;
   }
+  .comparison-mobile .inline-note {
+    margin-top: 0.75rem;
+  }
+  .comparison-mobile .inline-note textarea {
+    scroll-margin-top: 6rem;
+  }
   .comparison-mobile .facts,
   .comparison-value {
     margin: 12px 0 10px;
@@ -784,7 +826,7 @@
     margin-bottom: 6px;
   }
 }
-@media (max-height: 32rem) {
+@media (max-height: 40rem) {
   .dialog.broad {
     --inset: 6px;
   }
