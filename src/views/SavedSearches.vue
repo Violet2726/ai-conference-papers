@@ -4,7 +4,7 @@ import { Bookmark, BookmarkCheck, Search, Trash2 } from '@lucide/vue'
 import { describeQuery } from '../ui/criteria.ts'
 import { searches, rememberQuery, removeQuery } from '../library/library.ts'
 import type { SavedQuery } from '../library/library.ts'
-import { info, search, sheet } from '../workspace.ts'
+import { info, search, sheet, showSearch } from '../workspace.ts'
 import { t, fmtDate, recordVisits } from '../ui/preferences.ts'
 const props = defineProps<{ pinned?: boolean }>()
 const list = computed(() =>
@@ -31,6 +31,16 @@ function run(s: SavedQuery) {
         )
       }}
     </p>
+    <template v-if="pinned">
+      <button
+        v-if="recordVisits === 'enabled' && searches.length"
+        class="button"
+        @click="sheet = 'saved'"
+      >
+        {{ t('查看检索记录', 'View search history') }}
+      </button>
+      <button v-else class="button" @click="showSearch">{{ t('查找论文', 'Find papers') }}</button>
+    </template>
   </div>
   <div v-for="s in list" :key="s.id" class="query-line">
     <button class="open-query" @click="run(s)">

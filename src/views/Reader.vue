@@ -152,6 +152,15 @@ const hit = computed(() => {
 const card = computed(
   () => p.value ?? hit.value?.card ?? libraryOrder.value.find((c) => c.id === readerId.value),
 )
+// A saved card and its notes live together on this device. Opening them
+// does not require downloading an abstract or resolving an external URL.
+const noteCard = computed(() => {
+  if (p.value) return p.value
+  const row = card.value
+  return route.value.view === 'library' && row && items.get(row.id)?.snapshot === info.value?.snapshot
+    ? row
+    : undefined
+})
 const marks = computed(() =>
   card.value && localFilter.value ? listMarks(card.value, localFilter.value) : hit.value,
 )
@@ -665,7 +674,7 @@ onBeforeUnmount(() => document.removeEventListener('selectionchange', getSelecti
             </details>
           </template>
         </div>
-        <NotePad v-if="p" ref="notes" :paper="p" :snapshot="info!.snapshot" />
+        <NotePad v-if="noteCard" ref="notes" :card="noteCard" :source="p" :snapshot="info!.snapshot" />
         <footer v-if="p" class="reader-end">
           <button class="text" @click="markRead(p, info!.snapshot)">
             {{ entry?.read ? t('标为未读', 'Mark unread') : t('标为已读', 'Mark read') }}

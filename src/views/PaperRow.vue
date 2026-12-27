@@ -20,6 +20,7 @@ import { emptyQuery } from '../data/query.ts'
 import {
   openPaper,
   readerId,
+  preview,
   split,
   info,
   sheet,
@@ -29,7 +30,7 @@ import {
   search,
 } from '../workspace.ts'
 import { toggleSave, items, comparing, toggleCompare } from '../library/library.ts'
-import { density, issue, notify, t, small, shortcuts } from '../ui/preferences.ts'
+import { density, issue, notify, t, small, shortcuts, language } from '../ui/preferences.ts'
 import { excerpt } from '../ui/snippet.ts'
 import AuthorNames from './AuthorNames.vue'
 import PaperText from '../ui/PaperText.vue'
@@ -38,6 +39,7 @@ const props = defineProps<{
   hit: Hit
   q?: Query | undefined
   annotation?: string
+  opened?: number | undefined
   sole?: boolean
   unavailable?: boolean
 }>()
@@ -46,6 +48,29 @@ const active = computed(() => readerId.value === card.value.id)
 const entry = computed(() => items.get(card.value.id))
 const checked = computed(() => comparing.value.includes(card.value.id))
 const expanded = ref(false)
+const personal = computed(() => route.value.view === 'library')
+const lastRead = computed(() => {
+  if (!props.opened) return
+  const when = new Date(props.opened)
+  if (!Number.isFinite(when.getTime())) return
+  const now = new Date()
+  const today = when.toDateString() === now.toDateString()
+  const stamp = when.toLocaleString(language.value, {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  })
+  const value = today
+    ? when.toLocaleTimeString(language.value, { hour: '2-digit', minute: '2-digit' })
+    : when.toLocaleDateString(language.value, {
+        month: 'short',
+        day: 'numeric',
+        ...(when.getFullYear() === now.getFullYear() ? {} : { year: 'numeric' }),
+      })
+  return { value, stamp, time: when.toISOString() }
+})
 const venue = computed(() => card.value.venue + ' ' + card.value.year)
 const noteMatch = computed(
   () => route.value.view === 'library' && localFilter.value?.test(entry.value?.note || ''),
@@ -55,9 +80,7 @@ const data = shallowRef<Detail>()
 const error = ref(''),
   visible = ref(false)
 const rich = computed(
-  () =>
-    !split.value &&
-    ((!props.annotation && !noteMatch.value && density.value !== 'compact') || expanded.value),
+  () => !split.value && ((!personal.value && density.value !== 'compact') || expanded.value),
 )
 const passage = computed(() => {
   const text = props.annotation || ''
@@ -82,7 +105,12 @@ const passage = computed(() => {
 })
 async function editNote() {
   const id = card.value.id
-  await openPaper(id)
+  if (!active.value || preview.value) {
+    const opened = openPaper(id)
+    // A matching local card has an editor before its full record arrives.
+    if (personal.value) await nextTick()
+    else await opened
+  }
   if (readerId.value !== id) return
   const note = document.querySelector<HTMLTextAreaElement>('#paper-notes')
   if (!note) return
@@ -263,6 +291,11 @@ async function toggleAbstract() {
         </a>
       </h2>
       <div class="byline">
+        <span v-if="lastRead" class="when">
+          <time :datetime="lastRead.time" :title="t('阅读于 ', 'Read on ') + lastRead.stamp">
+            {{ lastRead.value }}
+          </time>
+        </span>
         <span v-if="entry?.read && !split" class="read-tag">{{ t('已读', 'Read') }}</span>
         <span
           v-if="entry?.note && !annotation && !unavailable && route.view !== 'review'"
@@ -306,7 +339,7 @@ async function toggleAbstract() {
           <AuthorNames
             :names="card.authors"
             :hits="hit.authorHits"
-            :limit="small || split ? 2 : sole ? 10 : 4"
+            :limit="small || split ? 2 : sole ? 10 : personal ? 3 : 4"
           />
         </span>
       </div>
@@ -328,19 +361,19 @@ async function toggleAbstract() {
       <BookmarkCheck v-if="entry?.saved" />
       <Bookmark v-else />
     </button>
+    <p v-if="annotation && unavailable" class="row-note">{{ annotation }}</p>
+    <button
+      v-else-if="annotation"
+      class="row-note"
+      dir="auto"
+      :title="t('编辑笔记 ', 'Edit note for ') + card.title"
+      @click="editNote"
+    >
+      <span>{{ passage.before }}</span>
+      <mark v-if="passage.hit">{{ passage.hit }}</mark>
+      <span>{{ passage.after }}</span>
+    </button>
     <template v-if="!split">
-      <p v-if="annotation && unavailable" class="row-note">{{ annotation }}</p>
-      <button
-        v-else-if="annotation"
-        class="row-note"
-        dir="auto"
-        :title="t('编辑笔记 ', 'Edit note for ') + card.title"
-        @click="editNote"
-      >
-        <span>{{ passage.before }}</span>
-        <mark v-if="passage.hit">{{ passage.hit }}</mark>
-        <span>{{ passage.after }}</span>
-      </button>
       <!-- Keep one box while text loads so scroll anchoring never sees a removed row preview. -->
       <div
         v-if="!sole && rich && (context || (hit.hasAbstract && !error))"

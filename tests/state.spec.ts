@@ -239,6 +239,36 @@ test.describe('recovery and local state', () => {
     await lookup(page, 'C++')
     await expect(rows(page).first()).toBeVisible()
   })
+  test('editing a local note stays in focus when the paper arrives', async ({ page, context }) => {
+    await page.setViewportSize({ width: 390, height: 740 })
+    await article(page)
+    const note = page.locator('#paper-notes')
+    const saved = '在消融实验中核查误报率。'
+    await note.fill(saved)
+    await note.blur()
+    await expect(page.locator('.notes-area small')).toHaveText('已保存在本机')
+
+    const pending = await hold(context, '**/search/details/*.json.gz', false)
+    try {
+      await page.goto('/?resume#/library')
+      await page.locator('.row-note').first().click()
+      await expect(note).toBeFocused()
+      await expect(note).toHaveValue(saved)
+      await expect(page.locator('.reader .paper-actions')).toHaveCount(0)
+      await note.press('End')
+      await page.keyboard.insertText('补记')
+    } finally {
+      pending.unblock()
+    }
+    await expect(page.locator('.reader .paper-actions')).toBeVisible()
+    await expect(note).toBeFocused()
+    await expect(note).toBeInViewport()
+    await expect(note).toHaveValue(saved + '补记')
+    await note.blur()
+    await expect(page.locator('.notes-area small')).toHaveText('已保存在本机')
+    await page.locator('.stepper .return').click()
+    await expect(page.locator('.row-note')).toHaveText(saved + '补记')
+  })
   test('a note drafted in another tab cannot overwrite the committed version', async ({
     page,
     context,

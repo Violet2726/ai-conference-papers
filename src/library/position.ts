@@ -77,6 +77,12 @@ export function rememberPosition(
       restoring = true
       await nextTick()
       if (ticket !== generation || !pane.value) return
+      const editing = pane.value.querySelector<HTMLElement>('.notes-area :focus')
+      if (editing) {
+        restoring = false
+        editing.scrollIntoView({ block: 'center' })
+        return
+      }
       pane.value.scrollTop = 0
       if (!isPreview && id && history.value === 'enabled') {
         try {

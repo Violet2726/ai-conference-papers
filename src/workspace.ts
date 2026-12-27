@@ -319,6 +319,7 @@ async function read(id: string, q: Query | undefined, peek: boolean) {
     const el = document.querySelector<HTMLElement>('#reader-title')
     if (
       !peek &&
+      !document.activeElement?.closest('.notes-area') &&
       (!wide.value ||
         document.activeElement === document.body ||
         (source === document.activeElement &&

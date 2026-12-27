@@ -63,7 +63,7 @@ function translationJobs() {
         @click="translationJobs"
       >
         <Languages />
-        {{ activityLabel || t('翻译', 'Translate') }}
+        {{ activityLabel || t('翻译', 'Translation') }}
       </button>
       <span class="vline"></span>
       <button

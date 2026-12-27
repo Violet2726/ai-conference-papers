@@ -42,6 +42,7 @@ type Group = 'saved' | 'notes' | 'recent' | 'queries'
 const reviewMode = route.value.view === 'review'
 const group = reviewMode ? ref<Group>('saved') : librarySection
 const limit = ref(30)
+const pane = ref<HTMLElement>()
 const reviewing = computed(() => route.value.view === 'review' && reviewState.value)
 const origin = computed(() => describeQuery(route.value.q))
 const groups = computed(
@@ -140,7 +141,10 @@ watch(
   [records, readerId, group, term, unread],
   ([list, id, section, text, filter], previous) => {
     const reset = section !== previous[2] || text !== previous[3] || filter !== previous[4]
-    if (reset) limit.value = 30
+    if (reset) {
+      limit.value = 30
+      if (pane.value) pane.value.scrollTop = 0
+    }
     // Reading and note edits can reorder items. Freeze only until the user
     // changes the list or filter, or returns from the reader.
     if (reset || !keepOrder.value || !libraryOrder.value.length)
@@ -181,7 +185,7 @@ const issues = computed(() =>
 )
 </script>
 <template>
-  <div class="library-scroll scroll">
+  <div ref="pane" class="library-scroll scroll">
     <section class="library-content" :class="{ personal: !reviewing }">
       <header v-if="reviewing" class="page-heading">
         <h1 id="view-title" tabindex="-1">{{ t('论文复核', 'Review papers') }}</h1>
@@ -248,7 +252,7 @@ const issues = computed(() =>
             >
               <DatabaseBackup />
               <span>{{ t('备份与恢复', 'Backup and restore') }}</span>
-              <span>{{ t('本机资料', 'Your data') }}</span>
+              <span>{{ t('备份', 'Backup') }}</span>
             </button>
             <small>
               <HardDrive />
@@ -259,7 +263,7 @@ const issues = computed(() =>
       </aside>
       <div class="library-entries">
         <template v-if="!reviewing && active.key === 'queries'">
-          <div class="library-summary" v-if="!split">
+          <div class="library-summary" v-if="!split && pinned">
             <h2>{{ active.name }}</h2>
             <span>{{ count(pinned) }}</span>
             <button v-if="recordVisits === 'enabled'" class="text grow" @click="sheet = 'saved'">
@@ -271,6 +275,10 @@ const issues = computed(() =>
         </template>
         <template v-else>
           <div v-if="term || records.length || unread" class="within-list">
+            <div v-if="!reviewing && !split" class="library-summary">
+              <h2>{{ active.name }}</h2>
+              <span>{{ papers(records.length) }}</span>
+            </div>
             <LocalSearch
               v-model="term"
               :label="t('清单内查找', 'Find in list')"
@@ -296,11 +304,8 @@ const issues = computed(() =>
               >
                 <FileDown />
                 <span>
-                  {{
-                    exporting
-                      ? t('整理中…', 'Preparing…')
-                      : t('下载笔记', 'Download notes') + ' · ' + count(records.length)
-                  }}
+                  {{ exporting ? t('整理中…', 'Preparing…') : t('下载笔记', 'Download notes') }}
+                  <template v-if="term">· {{ count(records.length) }}</template>
                 </span>
               </button>
               <button
@@ -324,10 +329,6 @@ const issues = computed(() =>
               </button>
             </div>
             <small v-else>{{ papers(records.length) }}</small>
-          </div>
-          <div class="library-summary" v-if="!reviewing && heads.length && !split">
-            <h2>{{ active.name }}</h2>
-            <span>{{ papers(records.length) }}</span>
           </div>
           <div v-if="!heads.length" class="blank">
             <component :is="reviewing ? FileCheck2 : active.icon" />
@@ -379,6 +380,7 @@ const issues = computed(() =>
               :q="reviewing ? route.q : undefined"
               :unavailable="old(h.card.id)"
               :annotation="group === 'notes' ? items.get(h.card.id)?.note || '' : ''"
+              :opened="group === 'recent' ? items.get(h.card.id)?.opened : undefined"
             />
           </div>
           <button v-if="limit < shown.length" class="button show-more" @click="limit += 30">

@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import { computed, ref, nextTick, onBeforeUnmount, onMounted, watch } from 'vue'
 import { Download, Check } from '@lucide/vue'
-import type { Paper } from '../data/types.ts'
+import type { Card, Paper } from '../data/types.ts'
 import { acceptExisting, draftOf, editDraft, flush } from '../library/notes.ts'
 import { notebook } from '../library/notebook.ts'
 import { items, durable } from '../library/library.ts'
 import { t, download, notify } from '../ui/preferences.ts'
-const props = defineProps<{ paper: Paper; snapshot: string }>()
-const id = props.paper.id
+const props = defineProps<{ card: Card; source: Paper | undefined; snapshot: string }>()
+const id = props.card.id
 const draft = ref(draftOf(id))
 const saved = computed(() => items.get(id))
 const editor = ref<HTMLTextAreaElement>()
@@ -30,10 +30,10 @@ watch(saved, () => {
   if (draft.value.state === 'clean') draft.value = draftOf(id)
 })
 function save() {
-  void flush(props.paper, props.snapshot)
+  void flush(props.card, props.snapshot)
 }
 function update(value: string) {
-  editDraft(props.paper, props.snapshot, value)
+  editDraft(props.card, props.snapshot, value)
   ask.value = false
 }
 function bring(text?: string) {
@@ -65,11 +65,18 @@ function bring(text?: string) {
 function downloadNote() {
   download(
     notebook(
-      [{ card: props.paper, source: props.paper, snapshot: props.snapshot, note: draft.value.text }],
+      [{ card: props.card, source: props.source, snapshot: props.snapshot, note: draft.value.text }],
       t('我的论文笔记', 'My paper notes'),
     ),
     id + '.md',
   )
+  if (!props.source)
+    notify(
+      t(
+        '原文链接暂不可用，笔记中已保留题名、作者与论文 ID。',
+        'Source unavailable. The note includes the title, authors and paper ID.',
+      ),
+    )
 }
 function keep() {
   draft.value.version = saved.value?.version || 0

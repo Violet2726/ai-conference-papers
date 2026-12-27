@@ -317,6 +317,9 @@
 }
 .notes-area textarea {
   width: 100%;
+  field-sizing: content;
+  max-height: clamp(13rem, 43dvh, 45rem);
+  line-height: 1.65;
   background: var(--bg);
   border-color: var(--line);
   font-size: var(--base);
