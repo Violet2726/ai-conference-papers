@@ -139,6 +139,37 @@ _SLOT = ENGINE_PLACEHOLDER_PATTERN.pattern
 _APPLICATION = re.compile(rf"{_SLOT}\(\s*{_SLOT}(?:\s*,\s*{_SLOT})+\s*\)", re.I)
 
 
+def _split_delimiters(text: str):
+    """Keep the exposed half of a bracket pair attached to its engine token.
+
+    A formula may end one glyph before its closing bracket. Moving the
+    formula in Chinese must move that bracket with it. A visible pair
+    enclosing prose is ordinary punctuation and stays editable.
+    """
+    if not ENGINE_PLACEHOLDER_PATTERN.search(text):
+        return
+    pending = []
+    unmatched = set()
+    for i, char in enumerate(text):
+        if char in "([":
+            pending.append(i)
+        elif char in ")]":
+            if pending and _BRACKET_PAIRS[text[pending[-1]]] == char:
+                pending.pop()
+            else:
+                unmatched.add(i)
+    unmatched.update(pending)
+    if unmatched:
+        for match in ENGINE_PLACEHOLDER_PATTERN.finditer(text):
+            start, end = match.span()
+            while start - 1 in unmatched and text[start - 1] in "([":
+                start -= 1
+            while end in unmatched and text[end] in ")]":
+                end += 1
+            if (start, end) != match.span():
+                yield start, end
+
+
 def _protected_spans(text: str) -> list[tuple[int, int]]:
     # Single-letter units can also be prose or variables in a markerized formula.
     formula_spans = [match.span() for match in FORMULA_PATTERN.finditer(text)]
@@ -153,6 +184,7 @@ def _protected_spans(text: str) -> list[tuple[int, int]]:
     # merge in below), while the quote marks stay prose punctuation
     # the model may render as Chinese quotes around the marker.
     spans = _literal_quoted_spans(visible_text, visible_offsets, visible_runs)
+    spans.extend(_split_delimiters(text))
     spans += [
         match.span()
         for pattern in (

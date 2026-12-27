@@ -235,3 +235,9 @@ def test_numbered_pseudocode_continuation_split_by_pdf_blocks_is_retained():
         "Update parameters by backward propagation", "通过反向传播更新参数"
     )
     assert not _has_retained_english_annotation([continuation], [translated])
+
+
+def test_several_variables_do_not_turn_a_prose_step_into_an_assignment():
+    source = "Serve {v1} using {v2}, {v3}"
+    assert not is_code_fragment(source)
+    assert not classify_row(source, "list_item").preserve

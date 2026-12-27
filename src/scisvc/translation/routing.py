@@ -189,7 +189,7 @@ def plan_batch(session: BoundedOpenAITranslator, source_rows: list[dict]) -> Bat
         context = session._preceding_fragment_context(source_rows, row_index)
         if context and len(session._batch_row_preceding_context) < 20000:
             session._batch_row_preceding_context.setdefault((source, label), context)
-        fixed_label = _translated_fixed_label(source)
+        fixed_label = _translated_fixed_label(source, label)
         if fixed_label is not None:
             cached_translations[row_id] = fixed_label
             continue

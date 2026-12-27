@@ -30,7 +30,7 @@ def _source_region_model(blocks, words):
     class DocumentPage:
         cropbox = type("Rect", (), {"width": 612.0})()
 
-        def get_text(self, kind):
+        def get_text(self, kind, *, flags=None):
             if kind == "blocks":
                 return blocks
             if kind == "dict":
@@ -131,7 +131,7 @@ def test_layout_registers_figure_interior_lines_only():
     class DocumentPage:
         cropbox = type("Rect", (), {"width": 612.0})()
 
-        def get_text(self, kind):
+        def get_text(self, kind, *, flags=None):
             if kind == "blocks":
                 return [
                     (

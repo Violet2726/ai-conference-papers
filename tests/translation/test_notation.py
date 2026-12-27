@@ -193,3 +193,15 @@ def test_sentence_punctuation_leaves_the_last_inline_expression_movable():
             "返回标签</style>{v3}<style id='4'>：</style>"
         )
         assert restore(masked, markers) == source
+
+
+def test_reordering_a_partial_expression_keeps_its_unpaired_bracket():
+    source = "Sample {v1} by feeding {v2} into {v3});"
+    masked, tokens = protect(source)
+    assert masked == "Sample [[V1]] by feeding [[V2]] into [[V3]];"
+    assert (
+        restore("将 [[V2]] 输入 [[V3]] 来采样 [[V1]]。", tokens)
+        == "将 {v2} 输入 {v3}) 来采样 {v1}。"
+    )
+    assert protect("over ({v1} and [{v2}")[0] == "over [[V1]] and [[V2]]"
+    assert protect("a condition (see {v1}) and {v2}")[0] == "a condition (see [[V1]]) and [[V2]]"

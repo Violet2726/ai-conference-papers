@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import unicodedata
+from bisect import bisect_left, bisect_right
 from copy import copy
 from itertools import pairwise
+from math import ceil, floor
 
 import pymupdf
 
 from scisvc.classification.decision import classify_row
+from scisvc.classification.figures import is_sentence_shaped_row
+from scisvc.translation.continuations import _is_continuation_slice
 from scisvc.translation.geometry import (
     layout_class,
     merge_source_regions,
@@ -17,230 +21,133 @@ from scisvc.translation.geometry import (
 )
 
 
+def _covers(region, part):
+    left, top, right, bottom = part
+    area = (right - left) * (bottom - top)
+    return area > 0 and overlap_area(region, part) >= 0.8 * area
+
+
+def _contains(rect, x, y):
+    return rect[0] <= x <= rect[2] and rect[1] <= y <= rect[3]
+
+
 def separate_formulas(result, source_blocks, source_words, text_label_ids) -> None:
-    # BabelDOC may return overlapping formula and prose detections.
-    # Source-word geometry bounds text to its translatable block and
-    # removes only that block from a larger formula detection. Without
-    # extracted words, classifications stay fail-closed.
-    formula_label_ids = {
-        int(class_id) for class_id, label in result.names.items() if label == "isolate_formula"
+    """Assign every source block once, using its words to resolve conflicts.
+
+    A word and its translatable block must both belong to the text box.
+    Cut a formula only when that *same word* is also inside the formula.
+    """
+    if "isolate_formula" not in result.names.values() or not source_words:
+        return
+    words = {}
+    for x0, y0, x1, y1, text, number, *_ in source_words:
+        if isinstance(text, str) and text.strip():
+            words.setdefault(int(number), []).append((x0, y0, x1, y1))
+    formulas = {
+        i: tuple(map(float, b.xyxy[:4]))
+        for i, b in enumerate(result.boxes)
+        if result.names[int(b.cls)] == "isolate_formula"
     }
-    formula_box_replacements: dict[int, list] = {}
-    source_blocks_by_number = {int(block[5]): block for block in source_blocks if len(block) >= 6}
-    decisions: dict[tuple[int, str], bool] = {}
-
-    def translates(block, label):
-        # All words in a block use the same classification. Keep the
-        # decision local to this page so a later paper cannot reuse it.
-        key = (int(block[5]), label)
-        if key not in decisions:
-            decisions[key] = classify_row(block[4], label).should_translate
-        return decisions[key]
-
-    text_box_source_regions: dict[int, set[tuple[str, tuple[float, ...]]]] = {}
-    if formula_label_ids and text_label_ids:
-        for text_box in result.boxes:
-            if int(text_box.cls) not in text_label_ids:
+    cuts: dict[int, set[tuple[float, ...]]] = {}
+    decisions = {}
+    clipped = {}
+    for i, box in enumerate(result.boxes):
+        if int(box.cls) not in text_label_ids:
+            continue
+        label = result.names[int(box.cls)]
+        bounds = tuple(map(float, box.xyxy[:4]))
+        neighbours = {j: f for j, f in formulas.items() if overlap_area(bounds, f)}
+        regions = set()
+        for block in source_blocks:
+            if len(block) < 6 or not _covers(bounds, block[:4]):
                 continue
-            text_bounds = tuple(float(value) for value in text_box.xyxy[:4])
-            text_area = max(
-                0.0,
-                (text_bounds[2] - text_bounds[0]) * (text_bounds[3] - text_bounds[1]),
+            n = int(block[5])
+            shared = [p for p in words.get(n, ()) if _covers(bounds, p)]
+            if not shared:
+                continue
+            key = (n, label)
+            if key not in decisions:
+                decisions[key] = classify_row(block[4], label).should_translate
+            if not decisions[key]:
+                continue
+            left, top, right, bottom = map(float, block[:4])
+            region = (left - 0.5, top - 0.5, right + 0.5, bottom + 0.5)
+            regions.add(region)
+            for j, f in neighbours.items():
+                if any(_covers(f, p) for p in shared):
+                    cuts.setdefault(j, set()).add(region)
+        if regions:
+            clipped[i] = merge_source_regions(bounds, regions)
+
+    # A partly covered source block can leave a line or word outside
+    # all the clipped boxes. Keep that detector's coverage intact.
+    owned = list(formulas.values()) + [r for group in clipped.values() for r in group]
+    unclaimed = [
+        (x, y)
+        for runs in words.values()
+        for x, y in (((a + c) / 2, (b + d) / 2) for a, b, c, d in runs)
+        if not any(_contains(r, x, y) for r in owned)
+    ]
+    layers = []
+    for i, box in enumerate(result.boxes):
+        if i in cuts:
+            parts = [formulas[i]]
+            for block in sorted(cuts[i]):
+                parts = [fragment for r in parts for fragment in subtract_box(r, block)]
+        elif clipped.get(i) and not any(_contains(box.xyxy, x, y) for x, y in unclaimed):
+            parts = clipped[i]
+            if len(parts) > 1:
+                parts = coherent_slices(parts, result.names[int(box.cls)], source_blocks)
+        else:
+            layers.append(box)
+            continue
+        for part in parts:
+            region = copy(box)
+            region.xyxy = list(part)
+            layers.append(region)
+    result.boxes = layers
+
+
+def coherent_slices(parts, label, source_blocks):
+    """Keep a wrapped title or an unfinished paragraph in one detector region."""
+
+    def text(rect):
+        return " ".join(
+            str(t).strip()
+            for a, b, c, d, t, *_ in source_blocks
+            if _contains(rect, (a + c) / 2, (b + d) / 2)
+        )
+
+    if label not in {"title", "plain text"}:
+        return parts
+    ordered = sorted(parts, key=lambda rect: rect[1])
+    merged = [ordered[0]]
+    for rect in ordered[1:]:
+        left, top, right, bottom = merged[-1]
+        a, b, c, d = rect
+        gap = b - bottom
+        if (
+            0 <= gap <= 0.4 * min(bottom - top, d - b)
+            and min(right, c) - max(left, a) >= 0.7 * min(right - left, c - a)
+            and (
+                label == "title"
+                or is_sentence_shaped_row(text(merged[-1]))
+                and _is_continuation_slice(text(merged[-1]), label, text(rect))
             )
-            if not text_area:
-                continue
-            label = result.names[int(text_box.cls)]
-            for word in source_words:
-                if not isinstance(word[4], str) or not word[4].strip():
-                    continue
-                word_bounds = tuple(float(value) for value in word[:4])
-                word_area = max(
-                    0.0,
-                    (word_bounds[2] - word_bounds[0]) * (word_bounds[3] - word_bounds[1]),
-                )
-                if not word_area or overlap_area(text_bounds, word_bounds) / word_area < 0.8:
-                    continue
-                block = source_blocks_by_number.get(int(word[5]))
-                if not block or not translates(block, label):
-                    continue
-                block_bounds = tuple(float(value) for value in block[:4])
-                block_area = max(
-                    0.0,
-                    (block_bounds[2] - block_bounds[0]) * (block_bounds[3] - block_bounds[1]),
-                )
-                if not block_area or overlap_area(text_bounds, block_bounds) / block_area < 0.8:
-                    continue
-                text_box_source_regions.setdefault(id(text_box), set()).add(
-                    (
-                        label,
-                        (
-                            block_bounds[0] - 0.5,
-                            block_bounds[1] - 0.5,
-                            block_bounds[2] + 0.5,
-                            block_bounds[3] + 0.5,
-                        ),
-                    )
-                )
-        for formula_box in result.boxes:
-            if int(formula_box.cls) not in formula_label_ids:
-                continue
-            prose_regions = set()
-            for text_box in result.boxes:
-                if int(text_box.cls) not in text_label_ids:
-                    continue
-                formula_area = max(
-                    0.0,
-                    (float(formula_box.xyxy[2]) - float(formula_box.xyxy[0]))
-                    * (float(formula_box.xyxy[3]) - float(formula_box.xyxy[1])),
-                )
-                text_area = max(
-                    0.0,
-                    (float(text_box.xyxy[2]) - float(text_box.xyxy[0]))
-                    * (float(text_box.xyxy[3]) - float(text_box.xyxy[1])),
-                )
-                formula_bounds = tuple(float(value) for value in formula_box.xyxy[:4])
-                text_bounds = tuple(float(value) for value in text_box.xyxy[:4])
-                if (
-                    not formula_area
-                    or not text_area
-                    or not overlap_area(formula_bounds, text_bounds)
-                ):
-                    continue
-                label = result.names[int(text_box.cls)]
-                for word in source_words:
-                    if not isinstance(word[4], str) or not word[4].strip():
-                        continue
-                    word_box = tuple(float(value) for value in word[:4])
-                    word_area = max(
-                        0.0,
-                        (word_box[2] - word_box[0]) * (word_box[3] - word_box[1]),
-                    )
-                    if (
-                        not word_area
-                        or overlap_area(formula_bounds, word_box) / word_area < 0.8
-                        or overlap_area(text_bounds, word_box) / word_area < 0.8
-                    ):
-                        continue
-                    block = source_blocks_by_number.get(int(word[5]))
-                    if not block:
-                        continue
-                    if not translates(block, label):
-                        continue
-                    block_bounds = tuple(float(value) for value in block[:4])
-                    block_area = max(
-                        0.0,
-                        (block_bounds[2] - block_bounds[0]) * (block_bounds[3] - block_bounds[1]),
-                    )
-                    if not block_area or overlap_area(text_bounds, block_bounds) / block_area < 0.8:
-                        continue
-                    # The detector rectangle may span a neighboring
-                    # equation as well as prose. Assign only the
-                    # source-backed prose block to text; subtracting
-                    # the broad detector box would erase that equation's
-                    # formula ownership.
-                    prose_regions.add(
-                        (
-                            block_bounds[0] - 0.5,
-                            block_bounds[1] - 0.5,
-                            block_bounds[2] + 0.5,
-                            block_bounds[3] + 0.5,
-                        )
-                    )
-            if prose_regions:
-                formula_fragments = [formula_bounds]
-                for prose_region in sorted(prose_regions):
-                    formula_fragments = [
-                        fragment
-                        for current in formula_fragments
-                        for fragment in subtract_box(current, prose_region)
-                    ]
-                replacements = []
-                for fragment in formula_fragments:
-                    replacement = copy(formula_box)
-                    replacement.xyxy = list(fragment)
-                    replacements.append(replacement)
-                formula_box_replacements[id(formula_box)] = replacements
-    if formula_box_replacements or text_box_source_regions:
-        box_replacements = dict(formula_box_replacements)
-        formula_bounds = [
-            tuple(float(value) for value in other.xyxy[:4])
-            for other in result.boxes
-            if int(other.cls) in formula_label_ids
-        ]
-        # A broad paragraph can extend into the first line of the
-        # following paragraph. That line is safe to exclude only when
-        # a neighbouring detection also covers its actual source block.
-        clipped = {}
-        for box in result.boxes:
-            source_regions = text_box_source_regions.get(id(box))
-            if source_regions:
-                clipped[id(box)] = merge_source_regions(
-                    tuple(float(value) for value in box.xyxy[:4]),
-                    [bounds for _label, bounds in source_regions],
-                )
-        owned_regions = [r for regions in clipped.values() for r in regions]
-        for box in result.boxes:
-            merged_regions = clipped.get(id(box))
-            if not merged_regions:
-                continue
-            detector_bounds = tuple(float(value) for value in box.xyxy[:4])
-            # Shrinking a detector box to its source regions is
-            # only sound when no word the detector covered is
-            # cut away: a region set built from the blocks that
-            # mostly overlap the box can miss a continuation
-            # block whose lines the detector did include, and
-            # the shrunken edge then slices those lines
-            # mid-glyph into fragment paragraphs. Ownership is
-            # per word, not per extraction block -- a
-            # formula-dense block classification must not
-            # license clipping its prose words. Words under a
-            # formula detection belong to that formula, so
-            # excluding them from the text region is the point
-            # of shrinking. When coverage is incomplete the
-            # detector box itself is the one text region.
-            clips_prose = False
-            for word in source_words:
-                if not isinstance(word[4], str) or not word[4].strip():
-                    continue
-                center_x = (float(word[0]) + float(word[2])) / 2
-                center_y = (float(word[1]) + float(word[3])) / 2
-                if not (
-                    detector_bounds[0] <= center_x <= detector_bounds[2]
-                    and detector_bounds[1] <= center_y <= detector_bounds[3]
-                ):
-                    continue
-                if any(
-                    region[0] <= center_x <= region[2] and region[1] <= center_y <= region[3]
-                    for region in owned_regions
-                ):
-                    continue
-                if any(
-                    bounds[0] <= center_x <= bounds[2] and bounds[1] <= center_y <= bounds[3]
-                    for bounds in formula_bounds
-                ):
-                    continue
-                clips_prose = True
-                break
-            if clips_prose:
-                continue
-            replacements = []
-            for bounds in merged_regions:
-                replacement = copy(box)
-                replacement.xyxy = list(bounds)
-                replacements.append(replacement)
-            box_replacements[id(box)] = replacements
-        result.boxes = [
-            replacement
-            for box in result.boxes
-            for replacement in box_replacements.get(id(box), [box])
-        ]
+        ):
+            merged[-1] = (min(left, a), top, max(right, c), d)
+        else:
+            merged.append(rect)
+    return merged
 
 
 # Without a Unicode map a TeX hat can share a code with a Latin letter.
-def _glyph_lines(page):
+def glyph_lines(page, *, ink=False):
     flags = (
         pymupdf.TEXTFLAGS_TEXT | pymupdf.TEXT_IGNORE_ACTUALTEXT
     ) & ~pymupdf.TEXT_USE_CID_FOR_UNKNOWN_UNICODE
+    if ink:
+        flags |= pymupdf.TEXT_ACCURATE_BBOXES
     painted = (1 << 3) | (1 << 4)
     for block in page.get_textpage(flags=flags).extractRAWDICT()["blocks"]:
         for line in block["lines"]:
@@ -278,58 +185,185 @@ def _accents(chars, left=0.0):
 
 def variable_accents(page, *, left=0.0):
     """Yield attached overprints in the selected portion of the page."""
-    for line in _glyph_lines(page):
+    for line in glyph_lines(page):
         yield from _accents(line, left)
 
 
+def _split_math_wraps(result, lines):
+    """End a layout run where math crosses the right edge of the column.
+
+    A formula continuing at the left margin would otherwise be assigned
+    a single rectangle covering the text between those two positions.
+    """
+    from babeldoc.format.pdf.document_il.utils.formular_helper import is_formulas_font
+
+    for upper, lower in pairwise(lines):
+        if not upper or not lower:
+            continue
+        (a, fa), (b, fb) = upper[-1], lower[0]
+        x, y = a["origin"]
+        u, v = b["origin"]
+        size = max(fa["size"], fb["size"])
+        if u >= x or not 0.6 * size < v - y < 2 * size:
+            continue
+        if not (is_formulas_font(fa["font"], None) and is_formulas_font(fb["font"], None)):
+            continue
+        for i, box in enumerate(result.boxes):
+            if result.names[int(box.cls)] != "plain text":
+                continue
+            left, top, right, bottom = box.xyxy
+            if (
+                not _contains(box.xyxy, x, y)
+                or not _contains(box.xyxy, u, v)
+                or x - u < 0.75 * (right - left)
+            ):
+                continue
+            cut = (a["bbox"][3] + b["bbox"][1]) / 2
+            part = copy(box)
+            box.xyxy = [left, top, right, cut]
+            part.xyxy = [left, cut, right, bottom]
+            result.boxes.insert(i + 1, part)
+            break
+
+
 def _scripts(chars):
-    """Use a real baseline change to keep a variable and its script in one box."""
-    for i, ((base, font), (script, style)) in enumerate(pairwise(chars)):
-        if (
-            font is style
-            or not base["c"].isalpha()
-            or not (script["c"].isalnum() or script["c"] in "′″‴")
-        ):
-            continue
-        size = font["size"]
-        if size <= 0 or not 0.48 * size <= style["size"] <= 0.9 * size:
-            continue
-        rise = (base["origin"][1] - script["origin"][1]) / size
-        if not 0.10 <= abs(rise) <= 0.7:
-            continue
-        if not -0.25 * size <= script["bbox"][0] - base["bbox"][2] <= 0.3 * size:
+    """Group a base with both scripts, even if they occupy separate PDF lines."""
+    for i, ((base, font), (_, style)) in enumerate(pairwise(chars)):
+        if font is style or not base["c"].isalpha() or font["size"] <= 0:
             continue
         if i and chars[i - 1][1] is font and chars[i - 1][0]["c"].isalnum():
             continue
-        # A smaller digit beside a name may be a footnote. Require a
-        # mathematical base, italic variable or an explicit prime.
-        if not (
-            font["flags"] & pymupdf.TEXT_FONT_ITALIC
-            or unicodedata.name(base["c"], "").startswith(("MATHEMATICAL", "GREEK"))
-            or script["c"] in "′″‴"
-        ):
-            continue
-        b = pymupdf.Rect(base["bbox"])
+        size = font["size"]
+        rect = pymupdf.Rect(base["bbox"])
+        variable = bool(font["flags"] & pymupdf.TEXT_FONT_ITALIC) or unicodedata.name(
+            base["c"], ""
+        ).startswith(("MATHEMATICAL", "GREEK"))
+        edge = {True: rect.x1, False: rect.x1}
+        found = False
         for j in range(i + 1, len(chars)):
             char, span = chars[j]
-            if span is not style or not (char["c"].isalnum() or char["c"] in "′″‴"):
+            value = char["c"]
+            if not (value.isalnum() or value in "′″‴,." or unicodedata.category(value) == "Sm"):
                 break
-            b |= pymupdf.Rect(char["bbox"])
-        yield b
+            rise = (base["origin"][1] - char["origin"][1]) / size
+            if not (0.48 * size <= span["size"] <= 0.9 * size and 0.10 <= abs(rise) <= 0.7):
+                break
+            if not -0.28 * size <= char["bbox"][0] - edge[rise > 0] <= 0.37 * size:
+                break
+            variable |= rise < 0 or value in "′″‴"
+            found = True
+            edge[rise > 0] = char["bbox"][2]
+            rect |= pymupdf.Rect(char["bbox"])
+        if found and variable:
+            yield rect
 
 
-def protect_variable_groups(result, page) -> None:
+def _word_bounds(line):
+    """A piece of a word above an overline is not a numerator."""
+    i = 0
+    while i < len(line):
+        char, style = line[i]
+        i += 1
+        if not char["c"].strip() or style["size"] <= 0:
+            continue
+        rect = pymupdf.Rect(char["bbox"])
+        if char["c"].isalpha():
+            while i < len(line) and line[i][1] is style and line[i][0]["c"].isalpha():
+                rect |= pymupdf.Rect(line[i][0]["bbox"])
+                i += 1
+        yield char["c"], style["size"], rect
+
+
+def _stacked(lines, rules):
+    """Use ink positions, including root signs with no Unicode mapping.
+
+    A radical meets the left endpoint of its overbar. A fraction has
+    centred glyphs above and below its bar. Index just the thin rules
+    by height so dense pages do not compare every glyph to every path.
+    """
+    if not rules:
+        return
+    rules.sort(key=lambda rule: rule[2])
+    levels = [rule[2] for rule in rules]
+    numerator = [pymupdf.Rect() for _ in rules]
+    denominator = [pymupdf.Rect() for _ in rules]
+    roots = {}
+    for line in lines:
+        for value, size, rect in _word_bounds(line):
+            x0, y0, x1, y1 = rect
+            for i in range(bisect_left(levels, y0 - size / 2), bisect_right(levels, y1 + size / 2)):
+                a, b, y = rules[i]
+                if (
+                    value in {"√", "\ufffd"}
+                    and abs(x1 - a) < 0.15 * size
+                    and abs(y0 - y) < 0.15 * size
+                ):
+                    roots[i] = pymupdf.Rect(x0, min(y0, y), b, y1)
+                    continue
+                if x0 < a - 0.5 or x1 > b + 0.5:
+                    continue
+                if -0.25 * size < y - y1 < 0.47 * size and y0 < y:
+                    numerator[i] |= rect
+                elif -0.25 * size < y0 - y < 0.47 * size and y1 > y:
+                    denominator[i] |= rect
+    for i, (left, right, y) in enumerate(rules):
+        if i in roots:
+            yield roots[i]
+            continue
+        top, bottom = numerator[i], denominator[i]
+        if top.is_empty or bottom.is_empty:
+            continue
+        union = top | bottom
+        # Both rows share a centre and the wider one spans the rule.
+        tolerance = union.height / 4
+        if all(
+            abs(x - y) <= tolerance
+            for x, y in (
+                (union.x0, left),
+                (union.x1, right),
+                ((top.x0 + top.x1) / 2, (bottom.x0 + bottom.x1) / 2),
+            )
+        ):
+            yield union
+
+
+def protect_variable_groups(result, lines, rules) -> None:
     """Keep relative glyph positions intact as prose moves around the formula."""
     if not result.boxes:
         return
-    boxes = []
-    for chars in _glyph_lines(page):
+    _split_math_wraps(result, lines)
+    boxes = list(_stacked(lines, rules))
+    boxes.extend(_scripts([g for line in lines for g in line]))
+    for chars in lines:
         boxes.extend(rect for _, rect in _accents(chars))
-        boxes.extend(_scripts(chars))
     if not boxes:
         return
     label = layout_class(result, "formula")
-    for rect in boxes:
+
+    # Outside prose the engine promotes formula regions to isolated
+    # displays. Their expanded edges can remove ink from the row above.
+    def engine_bounds(box):
+        a, b, c, d = box
+        return floor(a) - 1, ceil(b) - 1, floor(c) + 1, ceil(d) + 1
+
+    text = [
+        engine_bounds(b.xyxy)
+        for b in result.boxes
+        if result.names[int(b.cls)]
+        in {"title", "plain text", "list_item", "figure_caption", "table_caption"}
+    ]
+    owned = []
+    for rect in sorted(boxes, key=lambda r: -r.get_area()):
+        region = engine_bounds(rect)
+        if not any(
+            overlap_area(b, region) * 2 >= (region[2] - region[0]) * (region[3] - region[1])
+            for b in text
+        ):
+            continue
+        if any(_covers(group, rect) for group in owned):
+            continue
+        owned.append(rect)
+    for rect in sorted(owned, key=lambda box: (box.y0, box.x0)):
         region = copy(result.boxes[0])
         region.xyxy = list(rect)
         region.cls = label

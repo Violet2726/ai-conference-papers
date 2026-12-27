@@ -451,7 +451,7 @@ def figure_retention_applies(
 ) -> bool:
     """The one figure-retention verdict routing and the gate share.
 
-    Captions and titles are prose wherever they sit and always
+    Captions, titles and explicit steps are prose wherever they sit and always
     translate; only geometry-proven figure-interior rows retain.
     ``page_number`` is the row's zero-based source page when the
     caller knows it (the tracking record for the gate), or the
@@ -463,7 +463,7 @@ def figure_retention_applies(
         provenance
         and layout_label not in TITLE_LABELS
         and not layout_label.endswith("_caption")
-        and layout_label != KEYWORD_LIST_LABEL
+        and layout_label not in {KEYWORD_LIST_LABEL, "list_item"}
     ):
         return False
     if page_number is None or isinstance(page_number, int):

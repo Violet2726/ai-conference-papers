@@ -2,18 +2,49 @@
 
 from __future__ import annotations
 
+import pymupdf
+
 from scisvc.classification.figures import (
     FigureTextProvenance,
     is_panel_caption_row,
+    is_sentence_shaped_row,
 )
+from scisvc.classification.people import is_author_line
 from scisvc.classification.provenance import bibliography_row_key
 from scisvc.translation.continuations import display_boundaries
 from scisvc.translation.diagram import add_panel, prose_panels
-from scisvc.translation.formula_boxes import protect_variable_groups, separate_formulas
-from scisvc.translation.geometry import dedupe_plain_text_boxes, merge_caption_boxes, snap_edges
+from scisvc.translation.formula_boxes import glyph_lines, protect_variable_groups, separate_formulas
+from scisvc.translation.geometry import (
+    dedupe_plain_text_boxes,
+    horizontal_rules,
+    layout_class,
+    merge_caption_boxes,
+    snap_edges,
+)
 from scisvc.translation.grids import GRID_LAYOUT, align_tables
 from scisvc.translation.line_edges import expand_prose, prose_lines
-from scisvc.translation.structure import split_structured_rows
+from scisvc.translation.structure import assign_steps, split_structured_rows
+
+
+def keep_byline(result, blocks):
+    """A name-shaped line needs independent layout evidence to distinguish it from a heading."""
+    titles = [b for b in result.boxes if result.names[int(b.cls)] == "title"]
+    if not titles:
+        return
+    begin = min(float(b.xyxy[3]) for b in titles)
+    end = min(
+        (b[1] for b in blocks if b[1] > begin and b[4].strip().casefold() == "abstract"),
+        default=begin,
+    )
+    for box in result.boxes:
+        x, y, r, z = box.xyxy
+        if result.names[int(box.cls)] != "plain text" or not begin <= y < z <= end:
+            continue
+        text = " ".join(
+            b[4].strip() for b in blocks if x < (b[0] + b[2]) / 2 < r and y < (b[1] + b[3]) / 2 < z
+        )
+        if is_author_line(text):
+            box.cls = layout_class(result, "author_info_hybrid")
 
 
 def register_figures(
@@ -46,7 +77,7 @@ def register_figures(
         text_bounds = [
             tuple(float(value) for value in box.xyxy[:4])
             for box in result.boxes
-            if result.names.get(int(box.cls), "") in {"plain text", "title", "table"}
+            if result.names.get(int(box.cls), "") in {"plain text", "title", "table", "list_item"}
             or result.names.get(int(box.cls), "").endswith("_caption")
         ]
 
@@ -55,9 +86,11 @@ def register_figures(
             centre_y = (float(bbox[1]) + float(bbox[3])) / 2
             return bounds[0] <= centre_x <= bounds[2] and bounds[1] <= centre_y <= bounds[3]
 
+        charts = set()
+        prose = set()
         figure_lines = []
         page_line_keys = []
-        for block in source_page.get_text("dict")["blocks"]:
+        for block in source_page.get_text("dict", flags=pymupdf.TEXTFLAGS_TEXT)["blocks"]:
             if block.get("type") != 0:
                 continue
             interior = []
@@ -75,6 +108,13 @@ def register_figures(
                     centre_inside(bbox, bounds) for bounds in text_bounds
                 ):
                     interior.append((bbox, text))
+                    for rect in figure_bounds:
+                        if not centre_inside(bbox, rect):
+                            continue
+                        if line.get("dir", (1.0, 0.0))[0] == 0:
+                            charts.add(rect)
+                        if is_sentence_shaped_row(text):
+                            prose.add(rect)
             for label, bounds in prose_panels(interior):
                 parent = next(
                     (box for rect, box in figure_bounds.items() if centre_inside(bounds, rect)),
@@ -88,6 +128,11 @@ def register_figures(
                 if not is_panel_caption_row(text)
                 and not any(centre_inside(rect, bounds) for bounds in text_bounds)
             )
+        # When axes include rotated labels, preserve the whole chart
+        # in the source language. Explicit captions and recovered panels
+        # have their own higher priority regions.
+        for rect in charts - prose:
+            figure_bounds[rect].cls = layout_class(result, GRID_LAYOUT)
         if figure_lines:
             figure_rows.register_layout_page(
                 page_number if isinstance(page_number, int) else -1,
@@ -219,9 +264,16 @@ class TextBoxLayoutModel:
             # attribution read the boxes (see merge_caption_boxes).
             result.boxes = merge_caption_boxes(result.boxes, result.names, source_blocks)
 
-            split_structured_rows(result, source_page, source_blocks, source_words)
+            if page_number == 0:
+                keep_byline(result, source_blocks)
+            rules = (
+                list(horizontal_rules(source_page)) if hasattr(source_page, "get_bboxlog") else []
+            )
+            split_structured_rows(result, source_page, source_blocks, source_words, rules)
             if hasattr(source_page, "get_textpage"):
-                protect_variable_groups(result, source_page)
+                lines = list(glyph_lines(source_page, ink=True))
+                assign_steps(result, source_words, rules, lines)
+                protect_variable_groups(result, lines, rules)
             if self._figure_rows is not None and source_page is not None:
                 register_figures(self._figure_rows, source_page, page_number, result)
             if self._display_breaks is not None:

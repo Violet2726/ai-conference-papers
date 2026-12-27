@@ -259,6 +259,10 @@ def is_code_fragment(text: str) -> bool:
     if len(re.findall(r"\{[vf]\d+\}", plain)) < 3:
         return False
     glued = re.sub(r"(?<=\w)\{[vf]\d+\}(?=\w)", "_", plain)
+    # Values between words are also ordinary math. Reading every
+    # placeholder as '=' needs separate evidence of a styled identifier.
+    if glued == plain:
+        return False
     if _CODE_SHAPE.match(glued):
         return True
     # The parameter docstring inside a listing ("pi{v1}logps: policy

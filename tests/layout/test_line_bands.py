@@ -1,3 +1,5 @@
+from types import SimpleNamespace
+
 import pymupdf
 
 from scisvc.translation.layout import TextBoxLayoutModel
@@ -330,3 +332,45 @@ def test_wrapped_operator_is_separated_only_when_its_ink_overlaps_the_next_opera
     ):
         lines[1] = (10, 25, 220, 36, ending, 34)
         assert structured_row_bands(bounds, lines) is None
+
+
+def test_algorithm_steps_follow_source_rules_across_a_merged_detector_box():
+    from scisvc.translation.contents import _translated_fixed_label
+    from scisvc.translation.formula_boxes import glyph_lines
+    from scisvc.translation.geometry import horizontal_rules
+    from scisvc.translation.grids import GRID_LAYOUT
+    from scisvc.translation.structure import assign_steps
+
+    # Two algorithms in one column. The same detector also contains a
+    # prose reference below them. Preserve that text outside the rules.
+    result = SimpleNamespace(
+        names={0: "plain text"}, boxes=[SimpleNamespace(cls=0, xyxy=[36, 18, 300, 237])]
+    )
+    with pymupdf.open() as doc:
+        p = doc.new_page(width=340, height=260)
+        for idx, top in enumerate((20, 117), start=1):
+            for dy in (0, 17, 85):
+                p.draw_line((36, top + dy), (300, top + dy), width=0.4)
+            p.insert_text((36, top + 12), f"Algorithm {idx}: Estimate costs", fontsize=10)
+            p.insert_text((36, top + 30), "Input: A set of candidates", fontsize=10)
+            for n, text in enumerate(
+                ("for each candidate do", "loss := score(input)", "end for"), start=1
+            ):
+                y = top + 30 + 15 * n
+                p.insert_text((37, y), f"{n}:", fontsize=8)
+                p.insert_text((57, y), text, fontsize=10, fontname="cour" if n == 2 else "helv")
+        p.insert_text((36, 223), "Algorithm 2 has a smaller memory footprint.", fontsize=10)
+        assign_steps(
+            result, p.get_text("words"), list(horizontal_rules(p)), list(glyph_lines(p, ink=True))
+        )
+
+    def regions(label):
+        return [pymupdf.Rect(box.xyxy) for box in result.boxes if result.names[box.cls] == label]
+
+    assert len(regions(GRID_LAYOUT)) == 2
+    assert len(regions("list_item")) == 10
+    assert all(r.x0 > 45 for r in regions("list_item") if r.y0 > 55 and r.y1 < 105)
+    assert all(any((80, y) in rect for rect in regions("formula")) for y in (77, 174))
+    assert any((80, 220) in rect for rect in regions("plain text"))
+    assert _translated_fixed_label("end for", "list_item") == "结束循环"
+    assert _translated_fixed_label("else", "plain text") is None

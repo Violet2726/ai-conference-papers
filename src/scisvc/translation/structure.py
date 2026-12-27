@@ -5,17 +5,15 @@ from __future__ import annotations
 import re
 import unicodedata
 from copy import copy
+from itertools import groupby, pairwise
+from statistics import median
+
+import pymupdf
 
 from scisvc.classification.annotations import _is_pseudocode_instruction_line
+from scisvc.translation.geometry import layout_class, overlap_area, subtract_box
+from scisvc.translation.grids import GRID_LAYOUT
 from scisvc.translation.line_groups import _ENUMERATED_ROW, structured_row_bands
-
-
-def _fraction_rules(page):
-    # A fraction bar belongs to the vector layer, separate from its glyphs.
-    for drawing in page.get_cdrawings():
-        x0, y0, x1, y1 = drawing["rect"]
-        if y1 - y0 <= 1 and x1 - x0 >= 4:
-            yield x0, x1, (y0 + y1) / 2
 
 
 def formula_region(bounds, words, rules):
@@ -47,7 +45,7 @@ def formula_region(bounds, words, rules):
     return None
 
 
-def split_structured_rows(result, source_page, source_blocks, words) -> None:
+def split_structured_rows(result, source_page, source_blocks, words, rules) -> None:
     # Line-structured rows (enumerated steps, algorithm
     # bodies, italic statement blocks) merged into one
     # plain-text box lose their line structure: reflowed
@@ -134,7 +132,7 @@ def split_structured_rows(result, source_page, source_blocks, words) -> None:
                     italic_fraction(line),
                     label_edges.get((block.get("number"), line_number)),
                 )
-                for block in source_page.get_text("dict")["blocks"]
+                for block in source_page.get_text("dict", flags=pymupdf.TEXTFLAGS_TEXT)["blocks"]
                 if block.get("type") == 0
                 for line_number, line in enumerate(block["lines"])
                 if line["spans"]
@@ -143,7 +141,6 @@ def split_structured_rows(result, source_page, source_blocks, words) -> None:
             # Keep the complete assignment in the graphic layer with its rule.
             # Formula detection alone can absorb glyphs from neighbouring lines.
             graphic = next((k for k, v in result.names.items() if v == "figure"), None)
-            rules = None
             for box in result.boxes:
                 bands = None
                 if result.names.get(int(box.cls), "") == "plain text":
@@ -151,14 +148,12 @@ def split_structured_rows(result, source_page, source_blocks, words) -> None:
                 if not bands:
                     split_boxes.append(box)
                     continue
-                if rules is None:
-                    rules = (
-                        list(_fraction_rules(source_page))
-                        if graphic is not None and marker_lines >= 3
-                        else []
-                    )
                 for band in bands:
-                    end = formula_region(band, words, rules)
+                    end = (
+                        formula_region(band, words, rules)
+                        if graphic is not None and marker_lines >= 3
+                        else None
+                    )
                     if end is not None:
                         fixed = copy(box)
                         fixed.cls = graphic
@@ -171,3 +166,205 @@ def split_structured_rows(result, source_page, source_blocks, words) -> None:
                     replacement.xyxy = list(band)
                     split_boxes.append(replacement)
             result.boxes = split_boxes
+
+
+def _frames(words, rules):
+    """A typeset algorithm has a heading and three aligned horizontal rules."""
+    for word, number in pairwise(words):
+        x, y, _, z, title, *_ = word
+        if title.casefold() != "algorithm" or not re.fullmatch(r"\d+[.:]?", number[4]):
+            continue
+        size = z - y
+        if size <= 0 or abs(number[1] - y) > size / 2 or number[0] < word[2] - 1:
+            continue
+        for left, right, top in rules:
+            if abs(left - x) > size / 2 or not 0 < (y + z) / 2 - top < size:
+                continue
+            if right < number[2]:
+                continue
+            edges = sorted(
+                {h for a, b, h in rules if abs(a - left) < 1 and abs(b - right) < 1 and h > z}
+            )
+            if len(edges) >= 2 and edges[0] - top < 3 * size:
+                yield left, top, right, edges[0], edges[1]
+                break
+
+
+def _gutter(left, top, bottom, size, words):
+    numbers = [
+        ((y + z) / 2, x, r, int(t.rstrip(":.")))
+        for x, y, r, z, t, *_ in words
+        if left - 2 * size < x < left + 1.5 * size
+        and top < (y + z) / 2 < bottom
+        and re.fullmatch(r"\d{1,3}[:.]?", t)
+    ]
+    if not numbers:
+        return []
+    start = min(end for _, _, end, _ in numbers)
+    labels = sorted(row for row in numbers if row[2] - start < size / 4)
+    if len(labels) >= 2 and all(b[-1] == a[-1] + 1 for a, b in pairwise(labels)):
+        return labels
+    return []
+
+
+def _fixed_width(lines):
+    """Some embedded typewriter subsets omit the fixed-pitch flag."""
+    widths = {}
+    for line in lines:
+        for ch, span in line:
+            if ch["c"].isalpha() and span["size"] > 0:
+                a, _, b, _ = ch["bbox"]
+                widths.setdefault(span["font"], {})[ch["c"]] = round((b - a) / span["size"], 2)
+    return {
+        font for font, table in widths.items() if len(table) >= 6 and len(set(table.values())) == 1
+    }
+
+
+def _instruction_runs(lines, size, fixed, comments):
+    # Only prose baselines form editable rows. Math and assignment
+    # lines remain in the grid. Preserve fixed-width identifiers within
+    # instructions with the same mechanism used for inline formulae.
+    prose = []
+    code = []
+    for line in lines:
+        for (font, em), run in groupby(line, key=lambda item: (item[1]["font"], item[1]["size"])):
+            if em < size * 0.8:
+                continue
+            run = list(run)
+            glyphs = [c for c, _ in run if c["c"].strip()]
+            if not glyphs:
+                continue
+            a, y = glyphs[0]["origin"]
+            t = "".join(ch["c"] for ch, _ in run)
+            if (
+                font in fixed
+                and not re.search(r"[a-z]\s+[A-Za-z]", t)
+                and not any(u <= a + 1 and abs(b - y) < 0.6 * size for u, b in comments)
+            ):
+                code.append([a, y - size * 0.6, glyphs[-1]["bbox"][2], y])
+            elif re.search("[A-Za-z][a-z]", t):
+                prose.append((y, a))
+    return prose, code
+
+
+def _step_regions(frame, lines, words, fixed):
+    left, top, right, divider, bottom = frame
+    rows = [
+        [
+            (ch, s)
+            for ch, s in line
+            if left - 1 < ch["origin"][0] < right and divider < ch["origin"][1] < bottom
+        ]
+        for line in lines
+    ]
+    # PDF word heights include font ascenders and descenders. Obtain
+    # the body em from its letters, independent of the heading font.
+    sizes = [
+        s["size"]
+        for row in rows
+        for ch, s in row
+        if ch["c"].isascii() and ch["c"].isalpha() and s["size"] > 0
+    ]
+    if not sizes:
+        return
+    size = median(sizes)
+    labels = _gutter(left, divider, bottom, size, words)
+    body = [
+        (x, (y + z) / 2, t)
+        for x, y, r, z, t, *_ in words
+        if left <= (x + r) / 2 <= right and divider < (y + z) / 2 < bottom
+    ]
+    if not labels and not any(_is_pseudocode_instruction_line(t) for _, _, t in body):
+        return
+    gutter = min([left] + [a for _, a, _, _ in labels])
+    comments = [(x, y) for x, y, t in body if t.startswith(("⊲", "▷", "//"))]
+    prose, code = _instruction_runs(rows, size, fixed, comments)
+    if not prose:
+        return
+    yield GRID_LAYOUT, [gutter, top, right, bottom]
+    yield "list_item", [left, top, right, divider - 1]
+
+    # Marker positions delimit whole steps, including wrapped inputs. For
+    # an unnumbered block every prose baseline is a separate instruction.
+    marks = []
+    edge = max((r for _, _, r, _ in labels), default=left)
+    if labels:
+        marks = [
+            (h, left)
+            for x, h, t in body
+            if h < labels[0][0] and _is_pseudocode_instruction_line(t) and abs(x - left) < size / 2
+        ]
+        marks.extend((h, max(left, edge + size * 0.22)) for h, _, _, _ in labels)
+        marks.sort()
+    else:
+        for y, _ in sorted(prose):
+            if not marks or y - marks[-1][0] > 0.7 * size:
+                marks.append((y - 0.3 * size, left))
+
+    for i, (h, x) in enumerate(marks):
+        limit = marks[i + 1][0] if i + 1 < len(marks) else bottom + size
+        hits = [(y, u) for y, u in prose if h - 0.15 * size < y < limit - 0.15 * size]
+        # The engine expands detector boxes and accepts any intersecting
+        # glyph. Use a strip across the baseline, with room for deep
+        # scripts where the source itself leaves vertical space.
+        y0 = min((y for y, _ in hits), default=h + 0.35 * size) - 0.72 * size
+        y1 = max((y for y, _ in hits), default=h + 0.35 * size) + 0.05 * size
+        if labels or i + 1 == len(marks):
+            y1 = max(y1, limit - 0.90 * size if i + 1 < len(marks) else bottom - 1)
+        stop = min((u for u, b in comments if y0 < b < y1), default=right)
+        if stop < right:
+            start = (
+                min((u for u, b, t in body if u > stop and y0 < b < y1), default=stop)
+                if any(u == stop and t == "//" for u, b, t in body)
+                else stop - 0.2
+            )
+            yield "list_item", [start, y0, right, y1]
+        # An English identifier inside an assignment is not an instruction.
+        start = min((u for u, b, _ in body if x - 1 <= u < stop and y0 < b < y1), default=stop)
+        instruction = any(u < stop and u <= start + 1 for _, u in hits)
+        if start >= stop or not instruction and not labels:
+            continue
+        rect = [x, y0, stop - 1, y1]
+        yield "list_item", rect
+        if not instruction:
+            # Give a tall assignment a line of its own so superscripts
+            # cannot join the preceding sentence. Keep it as one formula.
+            yield "formula", rect
+        else:
+            for token in code:
+                if x <= token[0] < stop and y0 < token[3] - 0.3 * size < y1:
+                    yield "formula", token
+
+
+def assign_steps(result, words, rules, lines):
+    """Recover independent algorithm regions even when the detector joins or omits them."""
+    if not result.boxes:
+        return
+    frames = list(_frames(words, rules))
+    if not frames:
+        return
+    fixed = _fixed_width(lines)
+    template = result.boxes[0]
+    for frame in frames:
+        layers = list(_step_regions(frame, lines, words, fixed))
+        if not layers:
+            continue
+        x, y, r, b = layers[0][1]
+        # Other regions may extend into adjacent columns. Replace
+        # only the area delimited by the source rules.
+        pieces = []
+        for region in result.boxes:
+            if not overlap_area(region.xyxy, layers[0][1]):
+                pieces.append(region)
+                continue
+            for rect in subtract_box(region.xyxy, [x - 1, y - 1, r + 1, b + 1]):
+                if min(rect[2] - rect[0], rect[3] - rect[1]) > 1:
+                    part = copy(region)
+                    part.xyxy = list(rect)
+                    pieces.append(part)
+        for label, rect in layers:
+            part = copy(template)
+            part.cls = layout_class(result, label)
+            part.xyxy = rect
+            pieces.append(part)
+        result.boxes = pieces

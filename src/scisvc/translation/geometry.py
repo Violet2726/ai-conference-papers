@@ -18,6 +18,13 @@ def layout_class(result, label: str) -> int:
     return class_id
 
 
+def horizontal_rules(page):
+    """Thin strokes can be painted as paths or single-bit masks."""
+    for op, (x0, y0, x1, y1) in page.get_bboxlog():
+        if op in {"fill-imgmask", "stroke-path", "fill-path"} and y1 - y0 <= 1 and x1 - x0 >= 4:
+            yield x0, x1, (y0 + y1) / 2
+
+
 def overlap_area(left, right) -> float:
     x0 = max(float(left[0]), float(right[0]))
     y0 = max(float(left[1]), float(right[1]))

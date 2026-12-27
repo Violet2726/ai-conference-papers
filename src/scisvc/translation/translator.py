@@ -269,7 +269,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
         label = self._batch_row_labels.get(text, "")
         if self._is_keyword_row(text):
             label = KEYWORD_LIST_LABEL
-        fixed_label = _translated_fixed_label(text)
+        fixed_label = _translated_fixed_label(text, label)
         if fixed_label is not None:
             return fixed_label
         if preserve_document_label(text, label, self.document_labels):

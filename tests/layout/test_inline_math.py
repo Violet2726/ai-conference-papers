@@ -6,7 +6,7 @@ import pytest
 
 from scisvc.inspection.pages import OutputPages
 from scisvc.translation.document import DocumentContext
-from scisvc.translation.formula_boxes import protect_variable_groups
+from scisvc.translation.formula_boxes import glyph_lines, protect_variable_groups
 from scisvc.translation.layout import TextBoxLayoutModel
 
 
@@ -402,7 +402,7 @@ def test_keep_only_overprinted_variables_together():
         names={1: "plain text"}, boxes=[SimpleNamespace(xyxy=[0, 0, 200, 200], cls=1)]
     )
     with pymupdf.open() as doc:
-        protect_variable_groups(result, mark_page(doc))
+        protect_variable_groups(result, list(glyph_lines(mark_page(doc), ink=True)), [])
     assert [result.names[b.cls] for b in result.boxes] == ["plain text", "formula", "formula"]
     for box, y in zip(result.boxes[1:], (60, 90), strict=True):
         assert pymupdf.Point(35, y - 3) in pymupdf.Rect(box.xyxy)

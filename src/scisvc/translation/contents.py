@@ -186,18 +186,8 @@ _PROOF_HEADING = re.compile(
 )
 
 
-def _translated_fixed_label(text: str) -> str | None:
-    """Deterministic translation for headings with no prose to translate.
-
-    A numbered structural heading ("B.3. Theorem 1", SAC appendix)
-    carries one fixed label word and numbering; sending it to the
-    model made the whole paper depend on a 14-character row the
-    model returned mostly unchanged, and the coverage gate failed
-    the paper at Save PDF. The label translations are fixed
-    terminology, like Abstract/Keywords; anything with actual title
-    prose ("Definition 1 (Markov Decision Process)") does not match
-    the whole-row pattern and still goes to the model.
-    """
+def _translated_fixed_label(text: str, label: str = "") -> str | None:
+    """Use stable, short labels for document structure without rewriting prose."""
     plain = plain_text(text)
     translations = {
         "abstract": "摘要",
@@ -208,6 +198,18 @@ def _translated_fixed_label(text: str) -> str | None:
         "acknowledgements": "致谢",
         "acknowledgments": "致谢",
     }
+    if label == "list_item" and not _ENGINE_LAYOUT_PLACEHOLDER.search(text):
+        # Standalone flow-control labels occupy a single line of pseudocode.
+        # Code outside a typeset instruction row keeps its original syntax.
+        translations.update(
+            {
+                "end while": "结束循环",
+                "end for": "结束循环",
+                "end if": "结束分支",
+                "else": "否则",
+                "end": "结束",
+            }
+        )
     fixed = translations.get(normalize_text(plain))
     if fixed is None:
         proof = _PROOF_HEADING.match(plain)
