@@ -371,7 +371,9 @@ class DocumentGlossary:
             return self._terms
 
     def instruction(self, source_text: str) -> str:
-        glossary = self.build()
+        # Identity entries help recognize names. They carry no rendering
+        # decision and can freeze an ordinary heading in the source language.
+        glossary = _reviewable_glossary_terms(self.build())
         if not glossary or not source_text:
             return ""
         plain = MARKER_PATTERN.sub(" ", re.sub(r"<[^>]*>", " ", source_text))

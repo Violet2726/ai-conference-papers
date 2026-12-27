@@ -27,6 +27,7 @@ if TYPE_CHECKING:
     from scisvc.translation.translator import BoundedOpenAITranslator
 
 from scisvc.translation.recovery import restore_model_text
+from scisvc.translation.roles import marker_guidance
 
 
 def repair_short_line(
@@ -53,6 +54,7 @@ def repair_short_line(
                     "contain Han characters; never return the English source "
                     "unchanged. "
                     + _MARKER_CONTRACT
+                    + marker_guidance([markers])
                     + session.terminology.instruction(protected_source)
                     + " Return a JSON "
                     'object with one string field named "translation".'
@@ -140,6 +142,7 @@ def translate_piece(
                         "paragraph given in paragraph_context for terminology and "
                         "reference only; do not translate the context. "
                         + _MARKER_CONTRACT
+                        + marker_guidance([piece_markers])
                         + feedback
                         + session.terminology.instruction(protected_source)
                         + " Return a JSON "

@@ -7,7 +7,7 @@ import re
 from collections import defaultdict
 from collections.abc import Iterable
 
-from scisvc.protection import MEASUREMENT
+from scisvc.protection import ACRONYM, MEASUREMENT
 from scisvc.text_shape import ENGINE_PLACEHOLDER_PATTERN, MARKER_PATTERN, RICH_TAG_PATTERN
 from scisvc.vocabulary import FUNCTION_WORDS
 
@@ -107,31 +107,33 @@ def marker_guidance(groups: Iterable[dict[str, str]]) -> str:
                 named = True
                 continue
             value = value.strip()
-            if _YEAR.fullmatch(value):
+            # The same marker may end a style and hold the following
+            # scientific value. Preserve both roles independently.
+            plain = RICH_TAG_PATTERN.sub("", value).strip()
+            if _YEAR.fullmatch(plain):
                 kinds["year-shaped value (an event year after its name, not a count)"].append(token)
-            elif value.isdecimal():
+            elif plain.isdecimal():
                 kinds[
                     "integers (keep quantities with the nouns they count and use idiomatic "
                     "Chinese classifiers instead of literal translations of count words)"
                 ].append(token)
-            elif _PERCENT.fullmatch(value):
+            elif _PERCENT.fullmatch(plain):
                 kinds["percentage or rate, including its unit"].append(token)
-            elif _RATIO.fullmatch(value):
+            elif _RATIO.fullmatch(plain):
                 kinds["fraction or split ratio"].append(token)
-            elif _movable(value):
+            elif ACRONYM.fullmatch(plain):
+                kinds["abbreviations or names, not counts"].append(token)
+            elif MEASUREMENT.fullmatch(plain):
+                kinds["measured results with a parenthetical value or uncertainty"].append(token)
+            if _movable(value):
                 # A complete expression between two styles is movable.
                 # Ordering it like a tag can exchange the variables when
                 # Chinese reverses the order of two noun phrases.
                 kinds[
                     "inline expressions (move each with its referent when reordering clauses)"
                 ].append(token)
-            else:
-                if MEASUREMENT.fullmatch(RICH_TAG_PATTERN.sub("", value)):
-                    kinds["measured results with a parenthetical value or uncertainty"].append(
-                        token
-                    )
-                if _format_boundary(value):
-                    ordered.append(token)
+            elif _format_boundary(value):
+                ordered.append(token)
         if len(ordered) > 1:
             boundaries.append(" ".join(ordered))
     hints: list[str] = []

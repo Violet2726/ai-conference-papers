@@ -87,7 +87,7 @@ _DIMENSION = re.compile(
 )
 
 
-_ACRONYM = re.compile(r"(?<![A-Za-z])[A-Z]{2,}(?:-[A-Z0-9]+)*(?:-)?(?![A-Za-z])")
+ACRONYM = re.compile(r"(?<![A-Za-z])[A-Z]{2,}(?:-[A-Z0-9]+)*(?:-)?(?![A-Za-z])")
 
 
 # Fractions and their named approximation guarantees (for example,
@@ -248,7 +248,7 @@ def _protected_spans(text: str, formulas: dict[str, str] | None) -> list[tuple[i
             AUTHOR_YEAR_CITATION,
             _NARRATIVE_AUTHOR_YEAR_CITATION,
             _NUMERIC_CITATION,
-            _ACRONYM,
+            ACRONYM,
             CODE_PATTERN,
             URL_PATTERN,
             EMAIL_PATTERN,
@@ -272,7 +272,7 @@ def _protected_spans(text: str, formulas: dict[str, str] | None) -> list[tuple[i
             )
         )
         if not (
-            pattern is _ACRONYM
+            pattern is ACRONYM
             and (
                 uppercase_prose
                 or any(
@@ -301,7 +301,7 @@ def _protected_spans(text: str, formulas: dict[str, str] | None) -> list[tuple[i
             AUTHOR_YEAR_CITATION,
             _NARRATIVE_AUTHOR_YEAR_CITATION,
             _NUMERIC_CITATION,
-            _ACRONYM,
+            ACRONYM,
             URL_PATTERN,
             EMAIL_PATTERN,
             SPLIT_IDENTIFIER,
@@ -329,7 +329,7 @@ def _protected_spans(text: str, formulas: dict[str, str] | None) -> list[tuple[i
                         for i in range(match.start() + 1, match.start() + number.start() + 1)
                     ):
                         continue
-                if pattern is _ACRONYM and (
+                if pattern is ACRONYM and (
                     uppercase_prose
                     or any(
                         match.start() < styled_end and match.end() > styled_start
@@ -354,8 +354,12 @@ def _protected_spans(text: str, formulas: dict[str, str] | None) -> list[tuple[i
                 spans.append((start, end))
     # When a single protected value fills a run, include any padding
     # inside its tags. Otherwise the model can place prose inside a link.
+    boundaries = set()
     if "<" in text:
-        protected = set(spans)
+        # Find the furthest extent of each value touching a style boundary.
+        values = sorted(spans)
+        starts = dict(values)
+        ends = {b: a for a, b in reversed(values)}
         opened = None
         for tag in RICH_TAG_PATTERN.finditer(text):
             spans.append(tag.span())
@@ -364,8 +368,16 @@ def _protected_spans(text: str, formulas: dict[str, str] | None) -> list[tuple[i
                     value = text[opened : tag.start()]
                     left = tag.start() - len(value.lstrip())
                     right = opened + len(value.rstrip())
-                    if (left, right) in protected:
+                    if starts.get(left) == right:
                         spans.append((opened, tag.start()))
+                    elif (
+                        opened in starts
+                        and tag.start() in ends
+                        and re.search(r"[A-Za-z]{2}", text[starts[opened] : ends[tag.start()]])
+                    ):
+                        # Independent values at opposite ends of styled prose
+                        # may trade places. Keep the brackets in reading order.
+                        boundaries.update((opened, tag.start()))
                 opened = None
             else:
                 opened = tag.end()
@@ -375,7 +387,7 @@ def _protected_spans(text: str, formulas: dict[str, str] | None) -> list[tuple[i
     # before inspecting gaps, so both operands have their full extent.
     units: list[tuple[int, int]] = []
     for start, end in sorted(spans):
-        if units and start <= units[-1][1]:
+        if units and (start < units[-1][1] or start == units[-1][1] and start not in boundaries):
             units[-1] = (units[-1][0], max(end, units[-1][1]))
         else:
             units.append((start, end))

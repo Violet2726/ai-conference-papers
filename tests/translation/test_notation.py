@@ -310,3 +310,31 @@ def test_assignment_target_stays_fixed_while_operands_move_with_the_prose(monkey
         assert translator.do_translate(source) == target
     finally:
         translator.gateway.close()
+
+
+def test_marker_roles_include_payloads_at_format_boundaries():
+    from scisvc.translation.roles import marker_guidance
+
+    prompt = marker_guidance(
+        [
+            {
+                "[[V1]]": "<style id='1'>",
+                "[[V2]]": "</style>FFN",
+                "[[V3]]": "<style id='2'>42%",
+                "[[V4]]": "</style>",
+            }
+        ]
+    )
+    assert "abbreviations or names, not counts: [[V2]]" in prompt
+    assert "percentage or rate, including its unit: [[V3]]" in prompt
+    assert "[[V1]] [[V2]] [[V3]] [[V4]]" in prompt
+    assert "FFN" not in prompt
+
+
+def test_values_can_trade_places_inside_styled_prose():
+    source = "Report <style id='1'>32% gain over CNN</style>."
+    masked, markers = protect(source)
+    assert masked == "Report [[V1]][[V2]] gain over [[V3]][[V4]]."
+    assert restore(masked, markers) == source
+    candidate = "报告[[V1]]相较[[V3]]提升[[V2]][[V4]]。"
+    assert restore(candidate, markers) == "报告<style id='1'>相较CNN提升32%</style>。"

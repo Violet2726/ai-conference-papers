@@ -60,10 +60,10 @@ def test_term_chunks_cost_no_model_request_and_build_one_glossary(monkeypatch):
             {"src": "AdamW", "tgt": "AdamW"},
         ]
         assert "Bayesian neural networks \u2192 贝叶斯神经网络" in instruction
-        assert "AdamW \u2192 AdamW" in instruction
+        assert "AdamW" not in instruction
         assert "图像分类" not in instruction
         # A second request reuses the built glossary.
-        translator.terminology.instruction("AdamW again.")
+        assert translator.terminology.instruction("AdamW again.") == ""
         assert len(calls) == 2
     finally:
         translator.gateway.close()
