@@ -1,6 +1,13 @@
 import { defineConfig } from '@playwright/test'
 const python = process.platform === 'win32' ? 'python' : 'python3'
 const baseURL = process.env.ACP_WEB_ORIGIN || 'http://127.0.0.1:4173'
+// Keep the local catalog and service fixtures off HTTP proxies. Firefox on
+// Linux otherwise sends even loopback requests through the environment proxy.
+const bypass = new Set(['127.0.0.1', 'localhost'])
+for (const name of ['no_proxy', 'NO_PROXY']) {
+  for (const host of process.env[name]?.split(',') ?? []) if (host.trim()) bypass.add(host.trim())
+}
+process.env.no_proxy = process.env.NO_PROXY = [...bypass].join(',')
 export default defineConfig({
   testDir: './tests',
   testMatch: '**/*.spec.ts',

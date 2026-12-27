@@ -541,6 +541,7 @@ function changeAddress() {
           :paper="repeat ? repeat.paper : paper"
           :snapshot="info!.snapshot"
           :repeat="repeat?.task"
+          :prefer-pdf="sheet === 'translate-pdf'"
           @created="show"
         />
       </template>

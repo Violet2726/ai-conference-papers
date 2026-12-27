@@ -64,6 +64,7 @@ export const sheet = ref<
   | 'review'
   | 'sources'
   | 'translate'
+  | 'translate-pdf'
   | 'saved'
   | 'share'
   | 'result'

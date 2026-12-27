@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { connection } from '../translation/client.ts'
 import { activityFor, activityLabel } from '../translation/activity.ts'
 import { reasonText } from '../translation/status.ts'
 import { computed, ref, nextTick, watch, onBeforeUnmount, onMounted } from 'vue'
@@ -75,11 +76,17 @@ import AuthorNames from './AuthorNames.vue'
 const p = computed(() => current.value?.paper)
 const translation = ref<Translation>()
 const show = ref(false)
-const original = ref(false)
-const bilingual = computed(() => show.value && !!translation.value?.abstract && !!p.value?.abstract)
-watch(show, () => {
-  original.value = false
-})
+const canPair = computed(
+  () => !!translation.value?.abstract && !translation.value.retainedOnly && !!p.value?.abstract,
+)
+const task = computed(() => activityFor(p.value?.id))
+const pdfFirst = computed(
+  () =>
+    !task.value &&
+    translation.value &&
+    !translation.value.retainedOnly &&
+    connection.value?.features.pdf !== false,
+)
 watch(
   [() => p.value?.id, translationRevision, showTranslation],
   async ([id], _, cleanup) => {
@@ -101,7 +108,6 @@ watch(
       if (stale) return
       translation.value = value
       if (value && showTranslation.value === id) {
-        original.value = false
         show.value = true
         showTranslation.value = ''
       }
@@ -119,7 +125,7 @@ const compare = computed(() => p.value && comparing.value.includes(p.value.id))
 const notes = ref<InstanceType<typeof NotePad>>()
 const pane = ref<HTMLElement>(),
   abstract = ref<HTMLElement>()
-rememberPosition(pane, () => p.value?.id, original)
+rememberPosition(pane, () => p.value?.id, show)
 const heading = ref<HTMLElement>()
 const pastTitle = ref(false)
 watch(
@@ -237,7 +243,7 @@ async function toggleFocus() {
 function usePaper(action: 'cite' | 'translate' | 'actions') {
   if (!p.value) return
   selected.value = p.value
-  sheet.value = action
+  sheet.value = action === 'translate' && pdfFirst.value ? 'translate-pdf' : action
 }
 async function copyID(id: string) {
   if (!(await copy(id)))
@@ -368,7 +374,7 @@ onBeforeUnmount(() => document.removeEventListener('selectionchange', getSelecti
       </div>
     </header>
     <div ref="pane" class="reader-body scroll" tabindex="0" :aria-label="t('阅读区', 'Paper content')">
-      <article :key="card?.id" class="reader-page" :class="{ bilingual }">
+      <article :key="card?.id" class="reader-page" :class="{ bilingual: canPair && show }">
         <div class="reader-paper">
           <template v-if="card">
             <button v-if="preview" class="link" @click="openPaper(card.id)">
@@ -390,8 +396,12 @@ onBeforeUnmount(() => document.removeEventListener('selectionchange', getSelecti
             <h1 id="reader-title" ref="heading" lang="en" tabindex="-1">
               <PaperText :text="card.title" :hits="marks?.titleHits || []" math />
             </h1>
-            <p v-if="show && translation" class="translation-title" lang="zh-CN">
-              <PaperText :text="translation.title" math />
+            <p
+              v-if="translation && !translation.retainedOnly && translation.title !== card.title"
+              class="translation-title"
+            >
+              <span class="translation-label">{{ t('机译', 'Machine translation') }}</span>
+              <span lang="zh-CN"><PaperText :text="translation.title" math /></span>
             </p>
             <p class="for-print" lang="en">{{ card.authors.join(', ') }}</p>
             <p class="author-list">
@@ -460,117 +470,107 @@ onBeforeUnmount(() => document.removeEventListener('selectionchange', getSelecti
                   <Columns2 v-else />
                   {{ t('比较', 'Compare') }}
                 </button>
-                <button
-                  v-if="translation"
-                  class="text"
-                  :class="{ on: show }"
-                  :aria-pressed="show"
-                  @click="show = !show"
-                >
+                <button class="text" :class="{ on: !!task }" @click="usePaper('translate')">
                   <Languages />
-                  {{ show ? t('收起译文', 'Hide translation') : t('查看译文', 'Show translation') }}
-                </button>
-                <button
-                  v-if="!translation || activityFor(p.id)"
-                  class="text"
-                  :class="{ on: !!activityFor(p.id) }"
-                  @click="usePaper('translate')"
-                >
-                  <Languages />
-                  {{ activityFor(p.id) ? activityLabel : t('翻译', 'Translate') }}
+                  {{
+                    task
+                      ? activityLabel
+                      : pdfFirst && connection
+                        ? t('翻译 PDF', 'Translate PDF')
+                        : t('翻译', 'Translate')
+                  }}
                 </button>
               </div>
             </div>
-            <section class="abstract-block" :class="{ 'read-original': original }">
-              <div class="abstract-pair">
-                <div v-if="p.abstract" class="abstract-head" :class="{ searchable: matchCount }">
-                  <h2>
+            <section class="abstract-block" :class="{ 'has-translation': canPair }">
+              <div v-if="p.abstract" class="abstract-head" :class="{ searchable: matchCount }">
+                <h2>
+                  {{
+                    p.evidence.abstract?.provider === 'arxiv'
+                      ? t('预印本摘要', 'Preprint abstract')
+                      : t('摘要', 'Abstract')
+                  }}
+                </h2>
+                <div
+                  class="reading-language"
+                  v-if="canPair"
+                  role="group"
+                  :aria-label="t('阅读内容', 'Abstract view')"
+                >
+                  <button :aria-pressed="!show" @click="show = false">
                     {{
                       p.evidence.abstract?.provider === 'arxiv'
-                        ? t('预印本摘要', 'Preprint abstract')
-                        : show && translation
-                          ? t('原文摘要', 'Original')
-                          : t('摘要', 'Abstract')
+                        ? t('预印本', 'Preprint')
+                        : t('原文', 'Original')
                     }}
-                  </h2>
-                  <div
-                    class="reading-language"
-                    v-if="bilingual"
-                    role="group"
-                    :aria-label="t('阅读内容', 'Abstract view')"
-                  >
-                    <button :aria-pressed="original" @click="original = true">
-                      {{
-                        p.evidence.abstract?.provider === 'arxiv'
-                          ? t('预印本', 'Preprint')
-                          : t('原文', 'Original')
-                      }}
-                    </button>
-                    <button :aria-pressed="!original" @click="original = false">
-                      {{ t('机器译文', 'Translation') }}
-                    </button>
-                  </div>
-                  <div
-                    v-if="matchCount"
-                    class="locate"
-                    role="group"
-                    :aria-label="t('定位摘要命中', 'Find matches in abstract')"
-                  >
-                    <button
-                      class="icon highlight"
-                      :aria-pressed="highlightAll"
-                      :aria-label="t('高亮全部命中', 'Highlight all matches')"
-                      :title="
-                        highlightAll
-                          ? t('只标记当前命中', 'Highlight only the current match')
-                          : t('高亮全部命中', 'Highlight all matches')
-                      "
-                      @click="highlightAll = !highlightAll"
-                    >
-                      <Highlighter />
-                    </button>
-                    <span role="status" aria-atomic="true">
-                      {{
-                        matchPos < 0
-                          ? t(matchCount + ' 处', matchCount === 1 ? '1 match' : matchCount + ' matches')
-                          : matchPos + 1 + ' / ' + matchCount
-                      }}
-                    </span>
-                    <button
-                      v-if="matchCount > 1"
-                      class="icon"
-                      :aria-label="t('上一处命中', 'Previous match')"
-                      :title="t('上一处命中', 'Previous match')"
-                      @click="moveMatch(-1)"
-                    >
-                      <ChevronUp />
-                    </button>
-                    <button
-                      class="icon"
-                      :aria-label="t('下一处命中', 'Next match')"
-                      :title="t('下一处命中', 'Next match')"
-                      @click="moveMatch(1)"
-                    >
-                      <ChevronDown />
-                    </button>
-                  </div>
-                  <div class="font-pair">
-                    <button
-                      :disabled="readerSize <= 15"
-                      :aria-label="t('A− 缩小正文', 'A− Smaller text')"
-                      @click="readerSize--"
-                    >
-                      A−
-                    </button>
-                    <button
-                      :disabled="readerSize >= 24"
-                      :aria-label="t('A+ 放大正文', 'A+ Larger text')"
-                      @click="readerSize++"
-                    >
-                      A+
-                    </button>
-                  </div>
+                  </button>
+                  <button :aria-pressed="show" @click="show = true">
+                    <span class="dual-label">{{ t('中英对照', 'Side by side') }}</span>
+                    <span class="single-label">{{ t('机器译文', 'Translation') }}</span>
+                  </button>
                 </div>
+                <div
+                  v-if="matchCount"
+                  class="locate"
+                  role="group"
+                  :aria-label="t('定位摘要命中', 'Find matches in abstract')"
+                >
+                  <button
+                    class="icon highlight"
+                    :aria-pressed="highlightAll"
+                    :aria-label="t('高亮全部命中', 'Highlight all matches')"
+                    :title="
+                      highlightAll
+                        ? t('只标记当前命中', 'Highlight only the current match')
+                        : t('高亮全部命中', 'Highlight all matches')
+                    "
+                    @click="highlightAll = !highlightAll"
+                  >
+                    <Highlighter />
+                  </button>
+                  <span role="status" aria-atomic="true">
+                    {{
+                      matchPos < 0
+                        ? t(matchCount + ' 处', matchCount === 1 ? '1 match' : matchCount + ' matches')
+                        : matchPos + 1 + ' / ' + matchCount
+                    }}
+                  </span>
+                  <button
+                    v-if="matchCount > 1"
+                    class="icon"
+                    :aria-label="t('上一处命中', 'Previous match')"
+                    :title="t('上一处命中', 'Previous match')"
+                    @click="moveMatch(-1)"
+                  >
+                    <ChevronUp />
+                  </button>
+                  <button
+                    class="icon"
+                    :aria-label="t('下一处命中', 'Next match')"
+                    :title="t('下一处命中', 'Next match')"
+                    @click="moveMatch(1)"
+                  >
+                    <ChevronDown />
+                  </button>
+                </div>
+                <div class="font-pair">
+                  <button
+                    :disabled="readerSize <= 15"
+                    :aria-label="t('A− 缩小正文', 'A− Smaller text')"
+                    @click="readerSize--"
+                  >
+                    A−
+                  </button>
+                  <button
+                    :disabled="readerSize >= 24"
+                    :aria-label="t('A+ 放大正文', 'A+ Larger text')"
+                    @click="readerSize++"
+                  >
+                    A+
+                  </button>
+                </div>
+              </div>
+              <div class="abstract-pair">
                 <div class="original-block">
                   <p
                     v-if="p.abstract"
@@ -584,33 +584,34 @@ onBeforeUnmount(() => document.removeEventListener('selectionchange', getSelecti
                   <p v-else class="missing">{{ scopeText }}</p>
                   <AbstractSource :paper="p" />
                 </div>
-                <section v-if="translation && show" class="translation-block">
-                  <div class="section-heading">
-                    <h2>{{ t('机器译文', 'Machine translation') }}</h2>
-                    <button class="text" @click="usePaper('translate')">
-                      {{ t('翻译与任务', 'Translation and jobs') }}
-                    </button>
-                  </div>
-                  <div>
-                    <p v-if="translation.retainedOnly" class="notice">
-                      {{ t('本次只保留了原文。', 'Only original content was retained.') }}
-                    </p>
-                    <p v-for="(item, i) in translation.signals" :key="i" class="hint">
-                      {{ reasonText(item) }}
-                    </p>
-                    <p v-if="translation.abstract" ref="translated" lang="zh-CN" class="abstract">
-                      <PaperText :text="translation.abstract" math />
-                    </p>
-                    <p class="hint">
-                      {{ translation.model }} ·
-                      {{
-                        t(
-                          '仅供参考，未经人工语义核对。请对照原文。',
-                          'For reference only. Not reviewed by a human.',
-                        )
-                      }}
-                    </p>
-                  </div>
+                <section
+                  v-if="translation && (!canPair || show)"
+                  class="translation-block"
+                  :aria-label="t('翻译结果', 'Translation result')"
+                >
+                  <p v-if="translation.retainedOnly" class="notice">
+                    {{ t('本次只保留了原文。', 'Only original content was retained.') }}
+                  </p>
+                  <p v-for="(item, i) in translation.signals" :key="i" class="hint">
+                    {{ reasonText(item) }}
+                  </p>
+                  <p
+                    v-if="canPair && translation.abstract"
+                    ref="translated"
+                    lang="zh-CN"
+                    class="abstract"
+                  >
+                    <PaperText :text="translation.abstract" math />
+                  </p>
+                  <p v-if="!translation.retainedOnly" class="hint">
+                    {{ translation.model }} ·
+                    {{
+                      t(
+                        '仅供参考，未经人工语义核对。请对照原文。',
+                        'For reference only. Not reviewed by a human.',
+                      )
+                    }}
+                  </p>
                 </section>
               </div>
             </section>

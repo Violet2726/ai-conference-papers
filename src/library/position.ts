@@ -10,7 +10,7 @@ import { readerId, split, info, preview, sheet } from '../workspace.ts'
 export function rememberPosition(
   pane: Ref<HTMLElement | undefined>,
   paper: () => string | undefined,
-  original: Ref<boolean>,
+  showTranslation: Ref<boolean>,
 ) {
   let generation = 0
   let restoring = false
@@ -101,7 +101,7 @@ export function rememberPosition(
   watch(sheet, (view) => {
     if (view === 'backup') flush()
   })
-  watch([readerSize, readingType, textSize, split, original], async () => {
+  watch([readerSize, readingType, textSize, split, showTranslation], async () => {
     const pos = capture()
     const ticket = generation
     await nextTick()

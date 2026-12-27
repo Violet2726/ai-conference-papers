@@ -18,7 +18,12 @@ import {
 } from './client.ts'
 import type { Order, Task, Output, ModelLimits, Source } from './contract.ts'
 import { dollars, pageLabel, wholeDocument } from './status.ts'
-const props = defineProps<{ paper?: Paper | undefined; snapshot: string; repeat?: Task | undefined }>()
+const props = defineProps<{
+  paper?: Paper | undefined
+  snapshot: string
+  preferPdf?: boolean
+  repeat?: Task | undefined
+}>()
 const emit = defineEmits<{ created: [task: Task] }>()
 const conn = connection.value!
 const { features, identity } = conn
@@ -28,7 +33,11 @@ const canFetch = Boolean(
   features.paper_source && props.paper?.pdf_url && features.snapshot === props.snapshot,
 )
 const kind = ref<'summary' | 'pdf'>(
-  history?.kind === 'pdf' || !features.summary || !props.paper ? 'pdf' : 'summary',
+  !features.summary ||
+    !props.paper ||
+    (history ? history.kind === 'pdf' : props.preferPdf && features.pdf)
+    ? 'pdf'
+    : 'summary',
 )
 const fromCatalog = ref(canFetch && history?.source.type === 'paper')
 const file = shallowRef<File>()

@@ -169,7 +169,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', keyboard))
     <Modal v-if="sheet === 'filters'" :title="t('筛选', 'Filter results')" @close="sheet = ''">
       <Filters draft />
     </Modal>
-    <Translator v-else-if="sheet === 'translate'" />
+    <Translator v-else-if="sheet === 'translate' || sheet === 'translate-pdf'" />
     <Settings v-else-if="sheet === 'settings' || sheet === 'backup' || sheet === 'offline'" />
     <Compare v-else-if="sheet === 'compare'" />
     <Exchange
