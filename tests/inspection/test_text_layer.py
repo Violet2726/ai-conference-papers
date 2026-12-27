@@ -529,3 +529,58 @@ def test_a_displaced_underline_cannot_also_become_a_movable_separator(tmp_path):
     assert repair_reflow(source, {"monolingual": target}) == 1
     with pdf.open(target) as doc:
         assert not doc[0].get_drawings()
+
+
+def _write_type3(path, rows):
+    # Like a TeX Type 3 bitmap, this asymmetric glyph is drawn downwards.
+    import pymupdf as pdf
+
+    with pdf.open() as doc:
+        shape = doc.get_new_xref()
+        doc.update_object(shape, "<<>>")
+        doc.update_stream(shape, b"6 0 0 -7 5 0 d1 0 0 1 -7 re 1 -7 4 1 re 1 -4 3 1 re f")
+        font = doc.get_new_xref()
+        doc.update_object(
+            font,
+            f"""<< /Type /Font /Subtype /Type3
+            /FontMatrix [1 0 0 -1 0 0] /FontBBox [0 -7 5 0]
+            /Encoding << /Type /Encoding /Differences [70 /F] >>
+            /CharProcs << /F {shape} 0 R >> /FirstChar 70 /LastChar 70 /Widths [6] >>""",
+        )
+        for signs in rows:
+            page = doc.new_page(width=96 * len(signs), height=64)
+            doc.xref_set_key(page.xref, "Resources", f"<< /Font << /Script {font} 0 R >> >>")
+            text = " ".join(
+                f"BT /Script 3 Tf 1 0 0 {d} {22 + 96 * i} 35 Tm (F) Tj ET"
+                for i, d in enumerate(signs)
+            )
+            stream = doc.get_new_xref()
+            doc.update_object(stream, "<<>>")
+            doc.update_stream(stream, text.encode())
+            page.set_contents(stream)
+        doc.save(path)
+
+
+def test_reflow_recovers_reflected_type3_only_with_consistent_source_evidence(tmp_path):
+    import pymupdf as pdf
+
+    from scisvc.translation.rules import repair_reflow
+
+    source = tmp_path / "source.pdf"
+    target = tmp_path / "target.pdf"
+    _write_type3(source, [[-1], [-1]])
+    _write_type3(target, [[1], [1]])
+    paths = {"monolingual": target}
+    assert repair_reflow(source, paths) == 1
+    assert repair_reflow(source, paths) == 0
+    with pdf.open(source) as original, pdf.open(target) as output:
+        for ref, page in zip(original, output, strict=True):
+            assert ref.get_pixmap().digest == page.get_pixmap().digest
+            assert ref.get_text() == page.get_text()
+
+    # Reused by a correct page or the original half of a bilingual sheet.
+    for kind, rows in (("monolingual", [[1], [-1]]), ("bilingual", [[-1, 1], [-1, 1]])):
+        _write_type3(target, rows)
+        unchanged = target.read_bytes()
+        assert repair_reflow(source, {kind: target}) == 0
+        assert unchanged == target.read_bytes()

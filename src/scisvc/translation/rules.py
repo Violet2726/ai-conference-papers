@@ -1,4 +1,4 @@
-"""Resolve source decorations that collide with reflowed text."""
+"""Restore glyph orientation and resolve decorations that collide with reflowed text."""
 
 from __future__ import annotations
 
@@ -341,17 +341,109 @@ def _unpaint(page, paths, boxes, uses):
     return True
 
 
+def _aligned_pages(page, source, dx):
+    return (
+        not page.rotation
+        and not source.rotation
+        and not page.first_annot
+        and abs(page.rect.width - dx - source.rect.width) <= 0.5
+        and abs(page.rect.height - source.rect.height) <= 0.5
+    )
+
+
+def _reflected_fonts(page):
+    """Index Type 3 resources whose glyph coordinates grow downwards."""
+    candidates = {}
+    for xr, _, kind, _, name, *_ in page.get_fonts():
+        if not xr or kind != "Type3":
+            continue
+        typ, raw = page.parent.xref_get_key(xr, "FontMatrix")
+        if typ != "array":
+            continue
+        try:
+            a, b, c, d, e, f = map(float, raw[1:-1].split())
+        except ValueError:
+            continue
+        if a > 0 > d and not (b or c or e or f):
+            candidates[f"Type3 ({xr} 0 R)"] = xr, name, raw
+    return candidates
+
+
+def _glyph_ink(page, fonts):
+    """Read actual ink relative to the baseline, independent of text scaling."""
+    flags = pdf.TEXTFLAGS_TEXT | pdf.TEXT_ACCURATE_BBOXES | pdf.TEXT_IGNORE_ACTUALTEXT
+    for block in page.get_text("rawdict", flags=flags)["blocks"]:
+        for line in block["lines"]:
+            for span in line["spans"]:
+                font = fonts.get(span["font"])
+                if not font:
+                    continue
+                size = span["size"]
+                for ch in span["chars"]:
+                    if ch.get("synthetic"):
+                        continue
+                    x0, y0, _, y1 = ch["bbox"]
+                    if y1 <= y0 or size <= 0:
+                        continue
+                    y = ch["origin"][1]
+                    yield (
+                        font,
+                        x0,
+                        line["dir"],
+                        ch["c"],
+                        round((y - y0) / size, 1),
+                        round((y1 - y) / size, 1),
+                    )
+
+
+def _orient_fonts(doc, source, offset):
+    # Some TeX fonts use a reflected FontMatrix and a compensating text
+    # matrix. Reflow resets the latter. Change the shared font only if
+    # every use is on the translated side and its ink mirrors the source.
+    mirrored = {}
+    keep = set()
+    for page in doc:
+        fonts = _reflected_fonts(page)
+        if not fonts:
+            continue
+        ref = source[page.number]
+        dx = ref.rect.width * offset
+        if not _aligned_pages(page, ref, dx):
+            keep.update(xr for xr, _, _ in fonts.values())
+            continue
+        originals = {
+            (name, raw, text, above, below)
+            for (_, name, raw), _, direction, text, above, below in _glyph_ink(
+                ref, _reflected_fonts(ref)
+            )
+            if direction == (1, 0)
+        }
+        for (xr, name, raw), x, direction, text, above, below in _glyph_ink(page, fonts):
+            if (
+                x < dx
+                or direction != (1, 0)
+                or (name, raw, text, below, above) not in originals
+                or (name, raw, text, above, below) in originals
+            ):
+                keep.add(xr)
+            else:
+                mirrored[xr] = raw
+
+    restore = mirrored.keys() - keep
+    for xr in restore:
+        matrix = mirrored[xr][1:-1].split()
+        matrix[3] = matrix[3].removeprefix("-")
+        doc.xref_set_key(xr, "FontMatrix", "[" + " ".join(matrix) + "]")
+    return len(restore)
+
+
 def _adjust(document, original, offset):
     uses = None
     changes = 0
     for page in document:
-        if page.rotation or page.first_annot:
-            continue
         source = original[page.number]
-        if source.rotation or abs(page.rect.height - source.rect.height) > 0.5:
-            continue
         dx = offset * source.rect.width
-        if abs(page.rect.width - dx - source.rect.width) > 0.5:
+        if not _aligned_pages(page, source, dx):
             continue
         paths = page.get_drawings()
         detached = _detached(source, page, dx, paths)
@@ -387,11 +479,11 @@ def _adjust(document, original, offset):
         if detached and any(path["rect"] in detached for path in page.get_drawings()):
             return 0
         changes += len(moves) + len(detached)
-    return changes
+    return changes + _orient_fonts(document, original, offset)
 
 
 def repair_reflow(source_path: Path, artifacts: dict[str, Path]) -> int:
-    """Write only changes that preserve text, links and every pixel outside the repair."""
+    """Keep text and links intact and edit only source-confirmed glyphs and paths."""
     total = 0
     with pdf.open(source_path) as original:
         for kind, path in artifacts.items():
