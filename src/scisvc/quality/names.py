@@ -3,6 +3,8 @@
 import re
 from collections import Counter
 
+from scisvc.text_shape import AUTHOR_YEAR_CITATION
+
 # Require title-case components linked by lowercase function words. Names
 # survive even in references to the same benchmark outside its definition.
 _COMPOUND = re.compile(
@@ -35,6 +37,8 @@ def without_retained_labels(source: str, translated: str) -> str:
     """Match each literal occurrence once. Unseen or extra words stay visible."""
     if not _HAN.search(translated):
         return translated
+    if "(" in source and "(" in translated:
+        translated = _consume(AUTHOR_YEAR_CITATION, source, translated)
     if "-" in source and "-" in translated:
         translated = _consume(_COMPOUND, source, translated)
     if "<style" in source and "<style" in translated:

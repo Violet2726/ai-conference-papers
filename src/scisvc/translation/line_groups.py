@@ -10,8 +10,7 @@ from scisvc.classification.annotations import (
     _is_pseudocode_block,
     _is_pseudocode_instruction_line,
 )
-
-_ENUMERATED_ROW = re.compile(r"^\(?(\d{1,3})\s*[.):](?:\s|$)")
+from scisvc.text_shape import ENUMERATED_ROW
 
 
 def _math_letter(c: str) -> bool:
@@ -103,7 +102,7 @@ def structured_row_bands(bounds, lines):
     for index, row in enumerate(rows):
         ordered = sorted(row["lines"], key=lambda item: item[0])
         row["text"] = " ".join(item[4].strip() for item in ordered)
-        match = _ENUMERATED_ROW.match(row["text"])
+        match = ENUMERATED_ROW.match(row["text"])
         row["left"] = min(item[0] for item in ordered)
         row["right"] = max(item[2] for item in ordered)
         row["marker"] = int(match.group(1)) if match else None
@@ -185,21 +184,7 @@ def structured_row_bands(bounds, lines):
         and max(row["left"] for row in main_rows) - min(row["left"] for row in main_rows) <= 3.0
     ):
         return bands_for([[row] for row in main_rows])
-    # Rows above the first marker can still belong to that item:
-    # a tall formula in the first numbered row (fraction
-    # numerators, oversized brackets) extracts as fragment rows
-    # at baselines above the marker's, and formula-box
-    # subtraction can hand us a box starting at that row, so the
-    # fragments precede the marker in baseline order. They join
-    # the first item when they carry no prose word and their ink
-    # overlaps the marker row vertically; a prose lead-in line
-    # ("The steps are as follows.") has words and sits clear of
-    # the marker row, and still vetoes the split.
-    leading_fragments = markers and all(
-        not re.search(r"[A-Za-z]{3,}", row["text"]) and row["bottom"] > rows[markers[0]]["top"]
-        for row in rows[: markers[0]]
-    )
-    if len(markers) >= 3 and leading_fragments:
+    if len(markers) >= 3:
         numbers = [rows[index]["marker"] for index in markers]
         lefts = [rows[index]["left"] for index in markers]
         # Multi-digit labels add columns on the left of a right-aligned gutter.
@@ -210,7 +195,17 @@ def structured_row_bands(bounds, lines):
             # A numerator or superscript can precede the baseline of its
             # numbered instruction. Assign overlapping lines to the closest
             # marker before choosing the physical cut between adjacent steps.
-            starts = [0]
+            # Leading prose gets its own paragraph. A raised numerator above
+            # the first label belongs to the formula, even after an introduction.
+            first = markers[0]
+            while first > 0:
+                lead = rows[first - 1]
+                if lead["bottom"] <= rows[markers[0]]["top"] or re.search(
+                    r"[A-Za-z]{3,}", lead["text"]
+                ):
+                    break
+                first -= 1
+            starts = [0, first] if first else [0]
             for prev, current in pairwise(markers):
                 row = rows[current]
                 mid = (rows[prev]["baseline"] + row["baseline"]) / 2

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import re
 from collections import defaultdict
 from collections.abc import Iterable
@@ -65,6 +66,33 @@ def label_expressions(text: str, markers: dict[str, str]) -> tuple[str, dict[str
     )
 
 
+def formula_values(row: dict) -> dict[str, str]:
+    """BabelDOC encodes glyph readings as a flat Python string dictionary."""
+    raw = row.get("formula_placeholders_hint")
+    if not raw:
+        return {}
+    values = ast.literal_eval(raw)
+    if not isinstance(values, dict) or not all(
+        isinstance(k, str) and ENGINE_PLACEHOLDER_PATTERN.fullmatch(k) and isinstance(v, str)
+        for k, v in values.items()
+    ):
+        raise ValueError("Invalid formula readings")
+    return values
+
+
+def readings(markers: dict[str, str], formulas: dict[str, str]) -> dict[str, str]:
+    """Read-only glyph cues belong to the paper data, never to system instructions."""
+    context = {}
+    for token, raw in markers.items():
+        value = RICH_TAG_PATTERN.sub("", raw).strip()
+        if not ENGINE_PLACEHOLDER_PATTERN.search(value):
+            continue
+        display = ENGINE_PLACEHOLDER_PATTERN.sub(lambda m: formulas.get(m[0], m[0]), value)
+        if display and display != value:
+            context[token] = display
+    return context
+
+
 def marker_guidance(groups: Iterable[dict[str, str]]) -> str:
     """Only generated marker names and a closed set of categories enter the role prompt."""
     kinds: dict[str, list[str]] = defaultdict(list)
@@ -81,6 +109,11 @@ def marker_guidance(groups: Iterable[dict[str, str]]) -> str:
             value = value.strip()
             if _YEAR.fullmatch(value):
                 kinds["year-shaped value (an event year after its name, not a count)"].append(token)
+            elif value.isdecimal():
+                kinds[
+                    "integers (keep quantities with the nouns they count and use idiomatic "
+                    "Chinese classifiers instead of literal translations of count words)"
+                ].append(token)
             elif _PERCENT.fullmatch(value):
                 kinds["percentage or rate, including its unit"].append(token)
             elif _RATIO.fullmatch(value):

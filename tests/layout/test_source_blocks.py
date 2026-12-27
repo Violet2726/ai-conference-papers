@@ -1,6 +1,9 @@
+from types import SimpleNamespace
+
 from scisvc.classification.figures import FigureTextProvenance
 from scisvc.classification.provenance import bibliography_row_key
-from scisvc.translation.layout import TextBoxLayoutModel
+from scisvc.translation.grids import GRID_LAYOUT
+from scisvc.translation.layout import TextBoxLayoutModel, keep_byline
 
 
 def _source_region_model(blocks, words):
@@ -179,3 +182,25 @@ def test_layout_registers_figure_interior_lines_only():
     list(part_model.handle_document([], [DocumentPage()], None, False))
 
     assert seeded.retained_lines_by_page() == {5: ["Adam+dropout", "training cost"]}
+
+
+def test_byline_needs_a_title_and_abstract_and_excludes_explanations():
+    header = SimpleNamespace(cls=0, xyxy=[50, 20, 350, 42])
+    names = SimpleNamespace(cls=1, xyxy=[50, 50, 350, 95])
+    intro = SimpleNamespace(cls=1, xyxy=[50, 100, 350, 132])
+    result = SimpleNamespace(boxes=[header, names, intro], names={0: "title", 1: "plain text"})
+    blocks = [
+        (62, 51, 300, 92, "Bo Wen, Ming Yan\nUniversity of Edinburgh\nhttps://example.org/study"),
+        (
+            62,
+            101,
+            310,
+            130,
+            "University of Edinburgh\nWe ran the study on three different machines.",
+        ),
+    ]
+    keep_byline(result, blocks)
+    assert names.cls == 1
+    keep_byline(result, [*blocks, (60, 141, 150, 152, "Abstract")])
+    assert result.names[names.cls] == GRID_LAYOUT
+    assert intro.cls == 1

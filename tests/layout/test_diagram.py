@@ -63,3 +63,21 @@ def test_a_short_sentence_is_not_an_axis_title():
         "Upper and lower estimates",
     ):
         assert not is_sentence_shaped_row(label)
+
+
+def test_emphasized_rows_split_only_inside_an_explanatory_panel():
+    lines = [
+        ((11, 12, 94, 21), "Query"),
+        ((11, 23, 158, 32), "How many examples are in the dataset?"),
+        ((11, 34, 165, 43), "Reasoning and"),
+        ((11, 45, 139, 54), "answer"),
+        ((11, 56, 132, 65), "We add both groups."),
+    ]
+    headings = {lines[i][0] for i in (0, 2, 3)}
+    assert [(label, box[1], box[3]) for label, box in prose_panels(lines, headings)] == [
+        ("title", 11.6, 21.4),
+        ("plain text", 22.6, 32.4),
+        ("title", 33.6, 54.4),
+        ("plain text", 55.6, 65.4),
+    ]
+    assert not list(prose_panels(lines[2:4], headings))

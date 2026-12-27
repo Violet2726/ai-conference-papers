@@ -2,7 +2,32 @@
 
 import re
 
-from scisvc.vocabulary import COMMON_HEADINGS, FUNCTION_WORDS, HEADING_WORDS, REFERENCE_LABEL_WORDS
+from scisvc.vocabulary import (
+    COMMON_HEADINGS,
+    FUNCTION_WORDS,
+    HEADING_WORDS,
+    NAME_PARTICLES,
+    REFERENCE_LABEL_WORDS,
+)
+
+# Parenthetical author lists have two common styles, with and without
+# a comma before the year. A PDF font may encode an accent as a separate
+# inline formula between two letters in a surname.
+_PARTICLE = "(?:" + "|".join(sorted(NAME_PARTICLES)) + ")"
+_NAME = r"[A-ZÀ-ÖØ-Þ](?:[\w'’.-]|\{[vf]\d+\}(?=[^\W\d_]))+"
+_PERSON = rf"(?:{_PARTICLE}\s+){{0,2}}{_NAME}(?:\s+{_NAME})?"
+_AUTHORS = rf"{_PERSON}(?:(?:,\s*(?:and\s+)?|\s+(?:&|and)\s+){_PERSON})*(?:\s+et al\.)?"
+_YEAR = r"(?:19|20)\d{2}[a-z]?"
+_AUTHOR_YEAR = rf"{_AUTHORS}(?:\s*,\s*|\s+){_YEAR}"
+# Without a comma, an isolated capitalized word and a year may
+# be a date. A list, conjunction or "et al." supplies the evidence.
+AUTHOR_YEAR_CITATION = re.compile(
+    rf"\((?=[^()]*?(?:[,;&]|\band\b|\bet al\.)){_AUTHOR_YEAR}(?:\s*;\s*{_AUTHOR_YEAR})*\)"
+)
+
+
+ENUMERATED_ROW = re.compile(r"^\(?(\d{1,3})\s*[.):](?=\s|$)")
+
 
 MARKER_PATTERN = re.compile(r"\[\[(?:[A-Za-z][A-Za-z-]{1,24}_)?V[1-9][0-9]*\]\]")
 
@@ -156,7 +181,11 @@ FORMULA_PATTERN = re.compile(
     r"\$\$[\s\S]*?\$\$|\\\[[\s\S]*?\\\]|\\\([\s\S]*?\\\)|"
     r"\\begin\{(?:equation|align|gather|multline|split|cases|array)\*?\}[\s\S]*?"
     r"\\end\{(?:equation|align|gather|multline|split|cases|array)\*?\}|"
-    r"(?<!\\)\$(?!\s)[^$\n]+?\$"
+    # A price and the next price are not delimiters. Keep mathematical
+    # notation such as $2 / \text{step size}$ and $\le$5 intact.
+    r"(?<!\\)\$(?!\s)"
+    r"(?![+\-−]?(?:\d|\.\d)[^$\n\\^_{}]*(?:\$\d|\s[A-Za-z]{2,}\b))"
+    r"[^$\n]+?\$"
 )
 
 

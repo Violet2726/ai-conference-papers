@@ -230,3 +230,28 @@ def test_optimization_operator_is_one_value_even_in_a_numbered_instruction():
     masked, values = protect(sentence)
     assert "arg min" not in masked
     assert restore(masked, values) == sentence
+
+
+def test_citation_lists_keep_names_without_excusing_untranslated_prose():
+    citation = "(Tan, Lee, and Jones 2024; van der Meer and Gómez 2025)"
+    source = (
+        f"We follow the protocol {citation} and measure classification accuracy on unseen data."
+    )
+    masked, markers = protect(source)
+    assert list(markers.values()) == [citation]
+    assert restore(masked, markers) == source
+    target = f"我们遵循流程 {citation}，并在未见过的数据上测量分类准确率。"
+    validate_paragraph(source, target, layout_label="plain text")
+    with pytest.raises(ServiceError, match="untranslated English prose"):
+        validate_paragraph(
+            source,
+            f"我们遵循流程 {citation}，并 measure classification accuracy on unseen data。",
+            layout_label="plain text",
+        )
+
+
+def test_prices_leave_the_question_visible_next_to_mathematical_expressions():
+    text = r"Pay $15.50 for one and $18.50 for another. $x < y$ and $\sim$3 trials."
+    source, markers = protect(text)
+    assert source == "Pay [[V1]] for one and [[V2]] for another. [[V3]] and [[V4]] trials."
+    assert restore(source, markers) == text

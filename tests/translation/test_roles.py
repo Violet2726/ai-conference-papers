@@ -4,7 +4,7 @@ import pytest
 
 from scisvc.errors import ServiceError
 from scisvc.protection import protect, restore
-from scisvc.translation.roles import label_expressions, marker_guidance
+from scisvc.translation.roles import formula_values, label_expressions, marker_guidance, readings
 
 
 def test_role_hints_come_only_from_closed_categories():
@@ -79,3 +79,16 @@ def test_one_expression_and_literal_marker_names_are_not_role_annotations():
     masked, markers = protect(source)
     assert label_expressions(masked, markers) == (masked, markers)
     assert restore(masked, markers) == source
+
+
+def test_formula_readings_distinguish_a_version_from_a_sentence_boundary():
+    row = {"formula_placeholders_hint": "{'{v1}': '9 [4]', '{v2}': '[5]'}"}
+    values = formula_values(row)
+    text = "<style id='1'>1.</style> Use v0.{v1} to report 8.{v2} Read more."
+    source, markers = protect(text, formulas=values)
+    assert source == "[[V1]] Use [[V2]] to report [[V3]].[[V4]] Read more."
+    assert readings(markers, values) == {"[[V2]]": "v0.9 [4]", "[[V4]]": "[5]"}
+    assert "v0.9" not in marker_guidance([markers])
+    assert restore(source, markers) == text
+    with pytest.raises(ValueError):
+        formula_values({"formula_placeholders_hint": "{'version':'9'}"})

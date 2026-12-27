@@ -7,10 +7,12 @@ from decimal import Decimal
 from scisvc.errors import ServiceError
 from scisvc.literals import _literal_quoted_spans, _visible_stream
 from scisvc.text_shape import (
+    AUTHOR_YEAR_CITATION,
     CODE_PATTERN,
     DOTTED_LEADERS_PATTERN,
     EMAIL_PATTERN,
     ENGINE_PLACEHOLDER_PATTERN,
+    ENUMERATED_ROW,
     FORMULA_PATTERN,
     IDENTIFIER_WITH_DIGIT_PATTERN,
     MARKER_PATTERN,
@@ -61,12 +63,6 @@ _AUTHOR = r"[A-Z][\w'’.-]+(?:\s+(?:et al\.|(?:&|and)\s+[A-Z][\w'’.-]+))*(?:\
 
 
 _YEAR = r"(?:19|20)\d{2}[a-z]?"
-
-
-_AUTHOR_YEAR_ENTRY = rf"{_AUTHOR}\s*,\s*{_YEAR}"
-
-
-_AUTHOR_YEAR_CITATION = re.compile(rf"\({_AUTHOR_YEAR_ENTRY}(?:\s*;\s*{_AUTHOR_YEAR_ENTRY})*\)")
 
 
 _NARRATIVE_AUTHOR_YEAR_CITATION = re.compile(
@@ -136,6 +132,7 @@ MEASUREMENT = re.compile(rf"{_OPERAND}\s*(?:±\s*{_OPERAND}|\(\s*(?:±\s*)?{_OPE
 # Keep a formula token and its argument list together even
 # when commas have their own PDF style runs. A prose argument is visible.
 _SLOT = ENGINE_PLACEHOLDER_PATTERN.pattern
+_CURRENCY = re.compile(rf"\\?\$(?=[+−-]?(?:\d|\.\d|{_SLOT}))", re.I)
 _APPLICATION = re.compile(rf"{_SLOT}\(\s*{_SLOT}(?:\s*,\s*{_SLOT})+\s*\)", re.I)
 
 
@@ -170,10 +167,14 @@ def _split_delimiters(text: str):
                 yield start, end
 
 
-def _protected_spans(text: str) -> list[tuple[int, int]]:
+def _protected_spans(text: str, formulas: dict[str, str] | None) -> list[tuple[int, int]]:
     # Single-letter units can also be prose or variables in a markerized formula.
-    formula_spans = [match.span() for match in FORMULA_PATTERN.finditer(text)]
     visible_text, visible_offsets, visible_runs = _visible_stream(text)
+    # Read delimiters once without PDF styles between an amount and its sign.
+    visible_formula_spans = [match.span() for match in FORMULA_PATTERN.finditer(visible_text)]
+    formula_spans = [
+        (visible_offsets[a], visible_offsets[b - 1] + 1) for a, b in visible_formula_spans
+    ]
     styled_visible = uppercase_styled_ranges(visible_text)
     uppercase_prose = is_uppercase_heading(text)
     styled_raw = [
@@ -184,6 +185,21 @@ def _protected_spans(text: str) -> list[tuple[int, int]]:
     # merge in below), while the quote marks stay prose punctuation
     # the model may render as Chinese quotes around the marker.
     spans = _literal_quoted_spans(visible_text, visible_offsets, visible_runs)
+    spans.extend(formula_spans)
+    # One run may hold the last digit of a decimal together with its
+    # citation. Only join the point when the renderer attests the digit.
+    if formulas:
+        for slot in ENGINE_PLACEHOLDER_PATTERN.finditer(visible_text):
+            i = slot.start()
+            if (
+                i >= 2
+                and visible_text[i - 2].isdigit()
+                and visible_text[i - 1] == "."
+                and formulas.get(slot[0], "")[:1].isdigit()
+            ):
+                spans.append((visible_offsets[i - 1], visible_offsets[slot.end() - 1] + 1))
+    if marker := ENUMERATED_ROW.match(visible_text):
+        spans.append((visible_offsets[0], visible_offsets[marker.end() - 1] + 1))
     spans.extend(_split_delimiters(text))
     spans += [
         match.span()
@@ -193,9 +209,8 @@ def _protected_spans(text: str) -> list[tuple[int, int]]:
             TEMPLATE_FIELD_PATTERN,
             OPTIMIZER_PATTERN,
             _DIMENSION,
-            FORMULA_PATTERN,
             _LATEX_REF,
-            _AUTHOR_YEAR_CITATION,
+            AUTHOR_YEAR_CITATION,
             _NARRATIVE_AUTHOR_YEAR_CITATION,
             _NUMERIC_CITATION,
             _ACRONYM,
@@ -240,17 +255,16 @@ def _protected_spans(text: str) -> list[tuple[int, int]]:
             start, end = decimal.span()
             if visible_offsets[end - 1] - visible_offsets[start] > end - start - 1:
                 spans.append((visible_offsets[start], visible_offsets[end - 1] + 1))
-        visible_formula_spans = [match.span() for match in FORMULA_PATTERN.finditer(visible_text)]
         for pattern in (
+            _CURRENCY,
             MEASUREMENT,
             _APPLICATION,
             ENGINE_PLACEHOLDER_PATTERN,
             TEMPLATE_FIELD_PATTERN,
             OPTIMIZER_PATTERN,
             _DIMENSION,
-            FORMULA_PATTERN,
             _LATEX_REF,
-            _AUTHOR_YEAR_CITATION,
+            AUTHOR_YEAR_CITATION,
             _NARRATIVE_AUTHOR_YEAR_CITATION,
             _NUMERIC_CITATION,
             _ACRONYM,
@@ -437,7 +451,11 @@ def localized_counts(text: str) -> str:
 
 
 def protect(
-    text: str, *, start: int = 1, translate_counts: bool = False
+    text: str,
+    *,
+    start: int = 1,
+    translate_counts: bool = False,
+    formulas: dict[str, str] | None = None,
 ) -> tuple[str, dict[str, str]]:
     """Assign a compact slot to each span, including any literal slot in the original.
 
@@ -445,7 +463,7 @@ def protect(
     No global counter, cross-job table or opaque model-facing nonce is needed.
     """
     text = separate_model_name(text)
-    spans = _protected_spans(text)
+    spans = _protected_spans(text, formulas)
     tokens: dict[str, str] = {}
     parts = []
     cursor = 0

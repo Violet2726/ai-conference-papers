@@ -91,6 +91,11 @@ def rejoin_line_break_hyphens(text: str, vocabulary=None) -> str:
     while the hyphen (when it is layout) and the break whitespace go.
     """
 
+    # A URL slug is a literal identifier. A dictionary formed by
+    # dehyphenating the document must never change the link target.
+    if "://" in text or "doi:" in text.lower():
+        text = URL_PATTERN.sub(lambda m: re.sub(r"(?<=-)\s+", "", m[0]), text)
+
     def rejoin(match: re.Match) -> str:
         left, first_tags, second_tags, right = match.groups()
         hyphen = _break_hyphen(vocabulary, left, right)

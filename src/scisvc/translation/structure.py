@@ -11,9 +11,10 @@ from statistics import median
 import pymupdf
 
 from scisvc.classification.annotations import _is_pseudocode_instruction_line
+from scisvc.text_shape import ENUMERATED_ROW
 from scisvc.translation.geometry import layout_class, overlap_area, subtract_box
 from scisvc.translation.grids import GRID_LAYOUT
-from scisvc.translation.line_groups import _ENUMERATED_ROW, structured_row_bands
+from scisvc.translation.line_groups import structured_row_bands
 
 
 def formula_region(bounds, words, rules):
@@ -27,7 +28,7 @@ def formula_region(bounds, words, rules):
         for x0, y0, x1, y1, text, *_ in words
         if left <= (x0 + x1) / 2 <= right and top <= (y0 + y1) / 2 <= bottom
     ]
-    if not any(_ENUMERATED_ROW.fullmatch(w[3]) for w in row):
+    if not any(ENUMERATED_ROW.fullmatch(w[3]) for w in row):
         return None
     end = min((x0 - 0.2 for x0, _, _, t in row if t.startswith("▷")), default=right)
     expression = " ".join(t for _, x, _, t in row if x < end)
@@ -60,7 +61,7 @@ def split_structured_rows(result, source_page, source_blocks, words, rules) -> N
             1
             for block in source_blocks
             for line in str(block[4]).splitlines()
-            if _ENUMERATED_ROW.match(line.strip()) or _is_pseudocode_instruction_line(line.strip())
+            if ENUMERATED_ROW.match(line.strip()) or _is_pseudocode_instruction_line(line.strip())
         )
         # Statement blocks need the same line geometry; only
         # pages carrying inline mathematics can contain one,
@@ -124,7 +125,7 @@ def split_structured_rows(result, source_page, source_blocks, words, rules) -> N
                 for _, _, x1, _, text, *position in words
                 if len(position) == 3
                 for block_id, line_id, index in [position]
-                if index == 0 and _ENUMERATED_ROW.fullmatch(text)
+                if index == 0 and ENUMERATED_ROW.fullmatch(text)
             }
             source_lines = [
                 (

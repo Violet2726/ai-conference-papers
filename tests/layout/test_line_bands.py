@@ -50,14 +50,16 @@ def test_line_structured_row_bands_reject_weak_evidence():
     # Ragged left edges (nested or accidental numbering) stay merged.
     ragged = [row(100, "1: first"), row(112, "2: second", left=130.0), row(124, "3: third")]
     assert structured_row_bands(bounds, ragged) is None
-    # Prose before the first marker means the box is not purely the list.
+    # Prose before an aligned list stays separate from its first step.
     led = [
         row(100, "The steps are as follows."),
         row(112, "1: first"),
         row(124, "2: second"),
         row(136, "3: third"),
     ]
-    assert structured_row_bands(bounds, led) is None
+    split = structured_row_bands(bounds, led)
+    assert split is not None and len(split) == 4
+    assert split[0][3] == split[1][1] < 112
 
 
 def test_enumerated_bands_absorb_leading_formula_fragments():

@@ -335,13 +335,17 @@ class BoundedOpenAITranslator(OpenAITranslator):
             value = vocabulary.restore_glued_spaces(value)
         return value
 
-    def _protect_engine_input(self, value: str, *, start: int = 1) -> tuple[str, dict[str, str]]:
+    def _protect_engine_input(
+        self, value: str, *, start: int = 1, formulas: dict[str, str] | None = None
+    ) -> tuple[str, dict[str, str]]:
         value = self._restore_input_spaces(value)
         # protect() owns engine placeholders as atomic spans and merges
         # notation units fragmented across them into one marker, so a
         # decimal split across font runs -- or an interval split
         # across placeholders -- stays one immutable value.
-        return label_expressions(*protect(value, start=start, translate_counts=True))
+        return label_expressions(
+            *protect(value, start=start, translate_counts=True, formulas=formulas)
+        )
 
     def do_llm_translate(self, text, rate_limit_params=None):
         if text is None:

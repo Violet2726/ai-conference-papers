@@ -2,10 +2,7 @@
 
 import re
 
-_NAME_PARTICLES = frozenset(
-    {"van", "von", "de", "der", "den", "ter", "le", "di", "du", "la", "bin", "ibn"}
-)
-
+from scisvc.vocabulary import NAME_PARTICLES
 
 # Volume(issue):pages apparatus, shared by every bibliography
 # shape that reads it instead of three drifting copies. The issue
@@ -143,7 +140,7 @@ def _author_segment_ok(segment: str, *, leading_fragment: bool = False) -> bool:
             )
         ):
             continue
-        if base.casefold() in _NAME_PARTICLES or base.casefold() in {"et", "al"}:
+        if base.casefold() in NAME_PARTICLES or base.casefold() in {"et", "al"}:
             continue
         if re.fullmatch(r"[A-Z](?:\.-[A-Z])?", base):
             continue

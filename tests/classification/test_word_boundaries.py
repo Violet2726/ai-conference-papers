@@ -352,3 +352,11 @@ def test_commas_do_not_break_numbers_or_hide_a_real_unspaced_identifier():
     address = "https://example.org/item,about10,000,notes"
     assert words.restore_glued_spaces(address) == address
     assert words.restore_glued_spaces("about10,000,or set42,too") == "about 10,000,or set42,too"
+
+
+def test_literal_url_breaks_are_independent_of_the_prose_vocabulary():
+    vocab = DocumentVocabulary.from_document_text("PublicResults evaluation")
+    text = "Read the evalua- tion at https://example.org/Public- Results-Data."
+    assert rejoin_line_break_hyphens(text, vocab) == (
+        "Read the evaluation at https://example.org/Public-Results-Data."
+    )

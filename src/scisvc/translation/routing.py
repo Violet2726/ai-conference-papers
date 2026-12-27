@@ -26,6 +26,7 @@ from scisvc.translation.continuations import (
     _continuation_shape,
 )
 from scisvc.translation.references import is_reference_row, reference_ids
+from scisvc.translation.roles import formula_values, readings
 
 if TYPE_CHECKING:
     from scisvc.translation.translator import BoundedOpenAITranslator
@@ -148,9 +149,9 @@ def plan_batch(session: BoundedOpenAITranslator, source_rows: list[dict]) -> Bat
     marker_maps: dict[int, dict[str, str]] = {}
     next_slot = 1
 
-    def protect_row(text: str) -> tuple[str, dict[str, str]]:
+    def protect_row(text: str, formulas: dict[str, str]) -> tuple[str, dict[str, str]]:
         nonlocal next_slot
-        protected, tokens = session._protect_engine_input(text, start=next_slot)
+        protected, tokens = session._protect_engine_input(text, start=next_slot, formulas=formulas)
         next_slot += len(tokens)
         return protected, tokens
 
@@ -206,7 +207,9 @@ def plan_batch(session: BoundedOpenAITranslator, source_rows: list[dict]) -> Bat
             exact_preserved_rows.add(row_id)
             continue
         if row_id in title_row_ids:
-            protected_inputs[row_id], marker_maps[row_id] = protect_row(source)
+            protected_inputs[row_id], marker_maps[row_id] = protect_row(
+                source, formula_values(source_row)
+            )
             continue
         if classify_row(source, label).preserve:
             exact_preserved_rows.add(row_id)
@@ -221,15 +224,16 @@ def plan_batch(session: BoundedOpenAITranslator, source_rows: list[dict]) -> Bat
         representative_by_source[source] = row_id
         if _has_inline_annotation(source):
             inline_annotation_row_ids.add(row_id)
-            annotation = inline_annotation_parts(source)[2]
-            row = dict(source_row)
-            row["input"], marker_maps[row_id] = protect_row(annotation)
-            protected_inputs[row_id] = row["input"]
-            model_rows.append(row)
-            continue
+            source = inline_annotation_parts(source)[2]
+        formulas = formula_values(source_row)
+        protected, markers = protect_row(source, formulas)
+        protected_inputs[row_id] = protected
+        marker_maps[row_id] = markers
         row = dict(source_row)
-        row["input"], marker_maps[row_id] = protect_row(source)
-        protected_inputs[row_id] = row["input"]
+        row["input"] = protected
+        row.pop("formula_placeholders_hint", None)
+        if formulas and (context := readings(markers, formulas)):
+            row["notation"] = context
         model_rows.append(row)
 
     continuation_groups = group_continuations(

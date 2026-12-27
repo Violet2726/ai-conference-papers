@@ -54,6 +54,13 @@ def _complete_rows(
             "role": "system",
             "content": _system_with_paper_boundary(system_prompt, markers=True)
             + marker_guidance(markers[row["id"]] for row in model_rows)
+            + (
+                "\nThe notation field shows approximate source glyphs for context only. "
+                "Use it to distinguish variables, expressions and citations. Return "
+                "the original markers, never copy the readings."
+                if any("notation" in row for row in model_rows)
+                else ""
+            )
             + guidance
             + (
                 _KEYWORD_LIST_GUIDANCE

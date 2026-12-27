@@ -12,15 +12,12 @@ from scisvc.classification.people import (
     is_affiliation_line,
     is_author_line,
 )
-from scisvc.classification.signatures import (
-    _NAME_PARTICLES,
-)
 from scisvc.classification.surface import (
     TITLE_LABELS,
     rejoin_line_break_hyphens,
 )
 from scisvc.text_shape import MARKER_PATTERN, strip_urls
-from scisvc.vocabulary import FUNCTION_WORDS, HEADING_WORDS
+from scisvc.vocabulary import FUNCTION_WORDS, HEADING_WORDS, NAME_PARTICLES
 
 
 def byline_evidence(text: str, layout_label: str) -> str | None:
@@ -101,7 +98,7 @@ def byline_evidence(text: str, layout_label: str) -> str | None:
         return "affiliation"
     if (
         affiliation_markers
-        and all(word[:1].isupper() or word.casefold() in _NAME_PARTICLES for word in words)
+        and all(word[:1].isupper() or word.casefold() in NAME_PARTICLES for word in words)
         and not any(
             word.casefold() in HEADING_WORDS or word.casefold() in FUNCTION_WORDS for word in words
         )

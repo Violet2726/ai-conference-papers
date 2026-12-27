@@ -1,5 +1,9 @@
 """Shared heading and closed-class vocabulary for classifying English source text."""
 
+NAME_PARTICLES = frozenset(
+    {"van", "von", "de", "der", "den", "ter", "le", "di", "du", "la", "bin", "ibn"}
+)
+
 # Confirmed short prose residues from real PDF and summary translations.
 RESIDUAL_ENGLISH_WORDS = frozenset(
     {

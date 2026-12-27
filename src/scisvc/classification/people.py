@@ -3,10 +3,10 @@
 import re
 import unicodedata
 
-from scisvc.classification.signatures import _NAME_PARTICLES, _author_segment_ok
+from scisvc.classification.signatures import _author_segment_ok
 from scisvc.protection import protect
 from scisvc.text_shape import CODE_PATTERN, MARKER_PATTERN, strip_urls
-from scisvc.vocabulary import FUNCTION_WORDS, HEADING_WORDS
+from scisvc.vocabulary import FUNCTION_WORDS, HEADING_WORDS, NAME_PARTICLES
 
 _ORGANIZATION_WORDS = frozenset(
     {
@@ -241,7 +241,7 @@ def is_contact_block(plain: str, labels: set[str]) -> bool:
         return False
     words = re.findall(r"[^\W\d_]+", names)
     return sum(w[:1].isupper() for w in words) >= 3 and all(
-        not w.islower() or w in _NAME_PARTICLES or w in {"of", "the", "and", "for", "at", "in"}
+        not w.islower() or w in NAME_PARTICLES or w in {"of", "the", "and", "for", "at", "in"}
         for w in words
     )
 

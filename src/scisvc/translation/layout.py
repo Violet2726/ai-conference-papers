@@ -11,7 +11,7 @@ from scisvc.classification.figures import (
     is_panel_caption_row,
     is_sentence_shaped_row,
 )
-from scisvc.classification.people import is_author_line
+from scisvc.classification.people import address_line, is_affiliation_line, is_author_line
 from scisvc.classification.provenance import bibliography_row_key
 from scisvc.translation.continuations import display_boundaries
 from scisvc.translation.diagram import add_panel, prose_panels
@@ -44,11 +44,22 @@ def keep_byline(result, blocks):
         x, y, r, z = box.xyxy
         if result.names[int(box.cls)] != "plain text" or not begin <= y < z <= end:
             continue
-        text = " ".join(
-            b[4].strip() for b in blocks if x < (b[0] + b[2]) / 2 < r and y < (b[1] + b[3]) / 2 < z
-        )
-        if is_author_line(text):
-            box.cls = layout_class(result, "author_info_hybrid")
+        lines = [
+            line.strip()
+            for b in blocks
+            if x < (b[0] + b[2]) / 2 < r and y < (b[1] + b[3]) / 2 < z
+            for line in b[4].splitlines()
+            if line.strip()
+        ]
+        # A multi-line byline often shares one detector box with addresses
+        # and a project link. Match the printed lines before joining them.
+        if is_author_line(" ".join(lines)) or (
+            any(address_line(line) or is_affiliation_line(line) for line in lines)
+            and not any(
+                is_sentence_shaped_row(line) and not is_affiliation_line(line) for line in lines
+            )
+        ):
+            box.cls = layout_class(result, GRID_LAYOUT)
 
 
 def register_figures(
@@ -98,6 +109,7 @@ def register_figures(
             if block.get("type") != 0:
                 continue
             interior = []
+            headings = set()
             for line in block["lines"]:
                 text = "".join(span["text"] for span in line["spans"]).strip()
                 if not text:
@@ -112,6 +124,9 @@ def register_figures(
                     centre_inside(bbox, bounds) for bounds in text_bounds
                 ):
                     interior.append((bbox, text))
+                    words = [s for s in line["spans"] if any(c.isalpha() for c in s["text"])]
+                    if words and all(s.get("flags", 0) & pymupdf.TEXT_FONT_BOLD for s in words):
+                        headings.add(tuple(bbox))
                     for rect in figure_bounds:
                         if not centre_inside(bbox, rect):
                             continue
@@ -119,7 +134,7 @@ def register_figures(
                             charts.add(rect)
                         if is_sentence_shaped_row(text):
                             prose.add(rect)
-            for label, bounds in prose_panels(interior):
+            for label, bounds in prose_panels(interior, headings):
                 parent = next(
                     (box for rect, box in figure_bounds.items() if centre_inside(bounds, rect)),
                     None,
@@ -273,6 +288,10 @@ class TextBoxLayoutModel:
                 if hasattr(source_page, "get_textpage")
                 else []
             )
+            # Text recovered inside figures follows the same paragraph and
+            # list boundaries as text recognized directly by the detector.
+            if self._figure_rows is not None and source_page is not None:
+                register_figures(self._figure_rows, source_page, page_number, result)
             prose = [box.xyxy for box in result.boxes if result.names[int(box.cls)] == "plain text"]
             for box in list(result.boxes):
                 kind = result.names[int(box.cls)]
@@ -292,8 +311,6 @@ class TextBoxLayoutModel:
             if lines:
                 assign_steps(result, source_words, rules, lines)
                 protect_variable_groups(result, lines, rules)
-            if self._figure_rows is not None and source_page is not None:
-                register_figures(self._figure_rows, source_page, page_number, result)
             if self._display_breaks is not None:
                 self._display_breaks.update(display_boundaries(result, source_blocks))
             yield page, result

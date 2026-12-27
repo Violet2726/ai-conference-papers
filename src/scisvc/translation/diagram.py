@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from copy import copy
+from itertools import groupby
 
 from scisvc.classification.figures import (
     PANEL_DESIGNATOR,
@@ -46,7 +47,7 @@ def _groups(lines):
         yield group
 
 
-def prose_panels(lines):
+def prose_panels(lines, headings=()):
     """Give each numbered heading and each explanation its own text region."""
     for group in _groups(lines):
         if is_panel_caption_row(group[0][1]):
@@ -61,15 +62,16 @@ def prose_panels(lines):
                 continue
             label = "plain text"
         rects = [rect for rect, _ in group]
-        yield (
-            label,
-            [
-                min(r[0] for r in rects) - 0.4,
-                min(r[1] for r in rects) - 0.4,
-                max(r[2] for r in rects) + 0.4,
-                max(r[3] for r in rects) + 0.4,
-            ],
-        )
+        left = min(r[0] for r in rects) - 0.4
+        right = max(r[2] for r in rects) + 0.4
+        # A diagram can contain several bold prompts and their explanations
+        # within one text block. Keep each run of emphasis on its source rows.
+        for bold, run in groupby(rects, key=lambda r: tuple(r) in headings):
+            block = list(run)
+            yield (
+                "title" if bold and len(block) < len(group) else label,
+                [left, min(r[1] for r in block) - 0.4, right, max(r[3] for r in block) + 0.4],
+            )
 
 
 def add_panel(result, bounds, parent, text_bounds, kind):

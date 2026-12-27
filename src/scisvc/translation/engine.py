@@ -133,6 +133,7 @@ def _engine_config(root: Path, outputs: list[str], translator, figures, metrics:
         pool_max_workers=1,
         term_pool_max_workers=1,
         auto_extract_glossary=translator is not None,
+        add_formula_placehold_hint=True,
         report_interval=0.5,
         ocr_mode="auto",
         # Admit short prose labels; the row classifier and completeness
