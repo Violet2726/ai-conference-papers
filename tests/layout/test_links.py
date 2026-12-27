@@ -128,21 +128,18 @@ def test_bilingual_pdf_restores_page_mapped_internal_links(tmp_path):
     assert len(links) == 2
     assert all(link["kind"] == pymupdf.LINK_GOTO for link in links)
     assert {link["page"] for link in links} == {1}
-    # The monolingual text reflowed, so its internal links are located
-    # by anchor text: the citation marker survives translation and is
-    # restored with the selected-page destination mapping, while the
-    # translated-away "Appendix A" anchor is reported, not pasted onto
-    # unrelated text.
-    assert len(monolingual_links) == 1
-    assert monolingual_links[0]["kind"] == pymupdf.LINK_GOTO
-    assert monolingual_links[0]["page"] == 1
-    assert tuple(monolingual_links[0]["to"]) == (72.0, 100.0)
+    # Both the localized appendix label and the citation survive reflow.
+    jumps = sorted(monolingual_links, key=lambda item: item["from"].x0)
+    assert [(entry["kind"], entry["page"], tuple(entry["to"])) for entry in jumps] == [
+        (pymupdf.LINK_GOTO, 1, (72, 72)),
+        (pymupdf.LINK_GOTO, 1, (72, 100)),
+    ]
     assert metrics["bilingual"]["internal_links_restored"] == 2
     assert metrics["bilingual"]["internal_links_not_restored"] == 0
-    assert metrics["monolingual"]["internal_links_restored"] == 1
-    assert metrics["monolingual"]["internal_links_not_restored"] == 1
+    assert metrics["monolingual"]["internal_links_restored"] == 2
+    assert metrics["monolingual"]["internal_links_not_restored"] == 0
     assert metrics["monolingual"]["skipped_links"] == 0
-    assert metrics["monolingual"]["incomplete_pages"] == [1]
+    assert metrics["monolingual"]["incomplete_pages"] == []
     assert metrics["bilingual"]["incomplete_pages"] == []
 
 
@@ -624,3 +621,42 @@ def test_named_jumps_and_outline_follow_the_selected_destination_page(tmp_path):
             assert [tuple(link["to"]) for link in links] == expected
             assert all(link["page"] == 1 for link in links)
             assert tuple(doc.get_toc(False)[0][3]["to"]) == (40, 70)
+
+
+def test_links_on_bare_numbers_follow_their_nouns_across_reordering():
+    from scisvc.translation.anchors import PageSearch, assign
+
+    with pymupdf.open() as doc:
+        doc.new_page()
+        doc.new_page()
+        source, translated = doc[0], doc[1]
+        for i, line in enumerate(
+            [
+                "See Section 3.",
+                "From Theorem 3.",
+                "Table 3 shows",
+                "Lee et al. [2022]",
+                "Chen et al. [2022]",
+            ]
+        ):
+            source.insert_text((40, 50 + i * 24), line, color=(0, 0, 1))
+        for i, line in enumerate(
+            [
+                "表3：结果",
+                "定理3.2",
+                "第3组",
+                "参见定理3。",
+                "见第3节。",
+                "Chen 等人 [2022]",
+                "Lee 等 [2022]",
+            ]
+        ):
+            translated.insert_text((40, 450 + i * 24), line, fontname="china-s")
+        a, b = PageSearch(source, source.rect), PageSearch(translated, translated.rect)
+        boxes = source.search_for("3") + source.search_for("2022")
+        entries = [b.anchor({"page": i}, r, *a.source_anchor(r)) for i, r in enumerate(boxes)]
+        jumps = assign(entries, source.rect, translated.rect)
+        assert set(jumps) == {0, 1, 3, 4}
+        for i, expected in [(0, 4), (1, 3), (3, 6), (4, 5)]:
+            rect = pymupdf.Rect(jumps[i][0])
+            assert rect.y0 < 450 + expected * 24 < rect.y1

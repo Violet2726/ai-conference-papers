@@ -30,21 +30,70 @@ _REFERENCE_NAMES = {
     "figure": ("图",),
     "fig": ("图",),
     "table": ("表",),
-    "equation": ("方程", "公式"),
-    "eq": ("方程", "公式"),
+    "equation": ("方程", "公式", "式"),
+    "eq": ("方程", "公式", "式"),
     "theorem": ("定理",),
     "lemma": ("引理",),
     "algorithm": ("算法",),
+    "protocol": ("协议",),
+    "alg": ("算法",),
+    "section": ("节",),
+    "sec": ("节",),
+    "appendix": ("附录",),
+    "corollary": ("推论",),
+    "proposition": ("命题",),
+    "assumption": ("假设",),
+    "definition": ("定义",),
+    "observation": ("观察", "观察结果"),
 }
+_NOUNS = {noun for aliases in _REFERENCE_NAMES.values() for noun in aliases}
+_IDENTIFIER = r"(?:[A-Z]|\d+)(?:\.\d+)*[a-z]?"
 
 
-def _translated_refs(label: str) -> tuple[str, ...]:
-    """A numbered reference changes language, but not kind or identifier."""
-    match = re.fullmatch(r"([A-Za-z]+)\.?(\d+(?:\.\d+)*[a-z]?)", label)
+def _referrer(label: str, before: str, after: str) -> str:
+    """Identity printed outside an internal link, such as Section 3 vs Theorem 3."""
+    if not re.fullmatch(_IDENTIFIER, label):
+        return ""
+    if re.fullmatch(r"(?:19|20)\d\d[a-z]?", label):
+        author = re.search(
+            r"([A-Z][^\W\d_]+(?:-[^\W\d_]+)*)(?:\s+et\s+al\.?|\s*等人?)?[\s,(、\[]*$", before
+        )
+        return author[1] if author else ""
+    prefix = before.rstrip(" .(")
+    if after.lstrip().startswith("节") or prefix.endswith("§"):
+        return "节"
+    if match := re.search(r"[A-Za-z]+$", prefix):
+        if not match.start() and after.startswith(":"):
+            return ""
+        names = _REFERENCE_NAMES.get(match[0].casefold().removesuffix("s"))
+        return names[0] if names else ""
+    prefix = _compact(prefix)
+    for names in _REFERENCE_NAMES.values():
+        if prefix.endswith(names):
+            if prefix in names and after.startswith((":", "。", ".")):
+                return ""
+            return names[0]
+    return ""
+
+
+def _evidence(before: str, after: str) -> tuple[str, str]:
+    return re.sub("[^a-zA-Z0-9]", "", before)[::-1], re.sub("[^a-zA-Z0-9]", "", after)
+
+
+def _translated_refs(original: str, label: str) -> tuple[str, ...]:
+    """Only fixed reference words change language. Names and identifiers survive."""
+    if author := re.fullmatch(r"(.+)\s+et\s+al\.?", original):
+        return tuple(_compact(author[1]) + s for s in ("等人", "等"))
+    if pair := re.fullmatch(r"([A-Z][^\W\d_]+)\s+and\s+([A-Z][^\W\d_]+)", original):
+        return tuple(pair[1] + c + pair[2] for c in ("和", "与"))
+    match = re.fullmatch(rf"([A-Za-z]+)\.?({_IDENTIFIER})", label)
     if not match:
         return ()
     name, number = match.groups()
-    return tuple(noun + number for noun in _REFERENCE_NAMES.get(name.casefold(), ()))
+    nouns = _REFERENCE_NAMES.get(name.casefold(), ())
+    if "节" in nouns:
+        return (f"第{number}节", f"{number}节", f"§{number}")
+    return tuple(noun + number for noun in nouns)
 
 
 def _embedded(text: str, start: int, end: int) -> bool:
@@ -236,14 +285,14 @@ class PageSearch:
             if "[" not in text:
                 continue
             run = text
-            if text.endswith(",") and i + 1 < len(self.lines):
+            if text.endswith((",", "–", "-")) and i + 1 < len(self.lines):
                 following, _, _, other = self.lines[i + 1]
                 if (
                     0 < other.y0 - box.y0 <= 2 * box.height
                     and box.x0 - box.height <= other.x0 <= box.x1
                 ):
                     run += following
-            for match in re.finditer(r"\[\d+(?:,\d+)*\]", run):
+            for match in re.finditer(r"\[\d+(?:[,–-]\d+)*\]", run):
                 if match.start() >= len(text):
                     break
                 for value in re.finditer(r"\d+", match[0]):
@@ -255,15 +304,39 @@ class PageSearch:
         return groups
 
     def _edges(self, index: int, start: int, end: int) -> tuple[str, str, str]:
-        text = self.lines[index][0]
+        text, raw, pos, bounds = self.lines[index]
+        before = raw[: pos[start][0]]
+        after = raw[pos[end - 1][0] + 1 :]
+
+        # PDF lines also break at run boundaries. Borrow context only
+        # from the same visual line or the adjacent line of this column.
+        def adjacent(a, b):
+            height = max(a.height, b.height)
+            if abs(a.y0 - b.y0) < height * 0.45:
+                return -height * 0.5 <= b.x0 - a.x1 < height
+            return 0 < b.y0 - a.y0 < 2 * height and a.x0 < b.x1 and b.x0 < a.x1
+
+        if (
+            index
+            and len(before) < 24
+            and adjacent(self.lines[index - 1][3], bounds)
+            and before.strip() not in _NOUNS
+        ):
+            before = self.lines[index - 1][1] + " " + before
+        if (
+            index + 1 < len(self.lines)
+            and not after.strip()
+            and adjacent(bounds, self.lines[index + 1][3])
+        ):
+            after = self.lines[index + 1][1]
         first, last = start, end
         while first < last and text[first] in "[,":
             first += 1
         while last > first and text[last - 1] in ",]":
             last -= 1
         return (
-            re.sub("[^a-zA-Z0-9]", "", text[max(0, start - 24) : start])[::-1],
-            re.sub("[^a-zA-Z0-9]", "", text[end : end + 24]),
+            unicodedata.normalize("NFKC", before[-36:]),
+            unicodedata.normalize("NFKC", after[:28]),
             self.citations.get((index, first, last), ""),
         )
 
@@ -300,12 +373,24 @@ class PageSearch:
             while (at := text.find(needle, start)) >= 0:
                 start = at + len(needle)
                 # A matching caption at the top of a column is not a body reference.
-                if reference and at == 0 and text[start : start + 1] in {"", ":", "."}:
+                if (
+                    reference
+                    and at == 0
+                    and text[start : start + 1] in {"", ":", "."}
+                    and not re.fullmatch(_IDENTIFIER, needle)
+                ):
                     continue
                 first, last = positions[at][0], positions[start - 1][0] + 1
                 edges = self._edges(index, at, start)
                 if (not group or edges[2] != group) and _embedded(raw, first, last):
-                    continue
+                    # Tight text runs can join a noun directly to its number.
+                    # Only the left edge may touch a confirmed reference noun.
+                    if not (
+                        reference
+                        and _referrer(needle, *edges[:2])
+                        and not _embedded(raw[first:], 0, last - first)
+                    ):
+                        continue
                 box = pymupdf.Rect()
                 colors = set()
                 for _, bounds, ink in positions[at:start]:
@@ -319,22 +404,30 @@ class PageSearch:
     def anchor(
         self, target: dict, rect, label: str, colors: set[int], context: tuple[str, str, str]
     ) -> Anchor:
-        # Repeated years are common. Nearby unchanged names identify
-        # their citations even if reflow lost the link's font color.
-        label = _compact(label)
+        original = label.strip()
+        label = _compact(original)
         reduced = label.strip(".,;:)]}([{")
         weak = False
         matches = set()
-        localized = _translated_refs(reduced) if "uri" not in target else ()
+        internal = "uri" not in target
+        localized = _translated_refs(original, reduced) if internal else ()
+        evidence = _evidence(*context[:2])
+        kind = _referrer(reduced, *context[:2]) if internal else ""
+        group = context[2] if internal else ""
         for spelling in dict.fromkeys((label, reduced, *localized)):
-            weak = "uri" not in target and _anchor_is_weak(label, reduced=label != spelling)
             ranked = {}
-            group = context[2] if "uri" not in target else ""
             for box, (ink, edges) in self._matches(
-                spelling, group=group, reference=spelling in localized
+                spelling, group=group, reference=bool(kind) or spelling in localized
             ).items():
+                # Compare the noun or author before using color or distance.
+                # Reflow can swap the order of two different references to "3".
+                if kind or localized:
+                    if not kind or _referrer(reduced, *edges[:2]) == kind:
+                        matches.add(box)
+                    continue
                 shared = max(
-                    len(commonprefix(pair)) for pair in zip(context[:2], edges[:2], strict=True)
+                    len(commonprefix(pair))
+                    for pair in zip(evidence, _evidence(*edges[:2]), strict=True)
                 )
                 colored = bool(colors & ink)
                 if (
@@ -347,8 +440,9 @@ class PageSearch:
                 matched = bool(group and group == edges[2])
                 ranked[box] = (matched, shared if shared >= 4 and not matched else 0, colored)
             if ranked:
+                weak = internal and _anchor_is_weak(label, reduced=label != spelling)
                 best = max(ranked.values())
-                matches = {box for box, evidence in ranked.items() if evidence == best}
+                matches = {box for box, score in ranked.items() if score == best}
                 break
         return Anchor(target, rect, {(box,) for box in matches}, weak, len(label))
 
