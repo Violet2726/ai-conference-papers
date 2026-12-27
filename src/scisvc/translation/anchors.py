@@ -8,6 +8,8 @@ from os.path import commonprefix
 
 import pymupdf
 
+from scisvc.translation.line_edges import raised_number
+
 
 def _rect_overlap_fraction(
     rect: tuple[float, float, float, float],
@@ -184,13 +186,15 @@ class Anchor:
 
 
 class PageSearch:
-    """Share one lazy search text page and the result for each spelling."""
+    """Index the printed glyphs once and reuse matches for repeated references."""
 
     def __init__(self, page, clip):
         self.page = page
         self.clip = clip
         self.cache: dict[tuple[str, str, bool], dict[tuple, tuple]] = {}
         self.urls: dict[str, set[tuple]] = {}
+        self.superscripts: dict[str, set[tuple]] = {}
+        self.lines = self._read_lines()
 
     def _address(self, uri: str, line: int, start: int) -> tuple:
         """Follow one exact spelling across adjacent lines without linking the gap."""
@@ -250,8 +254,7 @@ class PageSearch:
         uri = target["uri"]
         return Anchor(target, rect, self.url_boxes(uri), False, len(uri))
 
-    @cached_property
-    def lines(self):
+    def _read_lines(self):
         # PDF search returns a rectangle per font run. A bare closing
         # bracket can share a hit with a year, but is never its anchor.
         # Record glyph positions on the translated side once per page.
@@ -263,7 +266,11 @@ class PageSearch:
                 raw = []
                 letters = []
                 positions = []
+                previous = None
                 for span in line["spans"]:
+                    if number := raised_number(span, previous):
+                        self.superscripts.setdefault(number, set()).add(tuple(span["bbox"]))
+                    previous = span
                     for char in span["chars"]:
                         normalized = unicodedata.normalize("NFKC", char["c"])
                         for c in normalized:
@@ -400,6 +407,14 @@ class PageSearch:
                 hits[tuple(box)] = colors, edges
         self.cache[cache_key] = hits
         return hits
+
+    def note(self, target, rect, original: "PageSearch") -> Anchor | None:
+        """A footnote marker cannot be reassigned to an ordinary number."""
+        for label, boxes in original.superscripts.items():
+            if any(_rect_overlap_fraction(box, rect) >= 0.5 for box in boxes):
+                matches = {(box,) for box in self.superscripts.get(label, ())}
+                return Anchor(target, rect, matches, False, len(label))
+        return None
 
     def anchor(
         self, target: dict, rect, label: str, colors: set[int], context: tuple[str, str, str]

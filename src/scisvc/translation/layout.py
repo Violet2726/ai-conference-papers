@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from copy import copy
+
 import pymupdf
 
 from scisvc.classification.figures import (
@@ -16,6 +18,8 @@ from scisvc.translation.diagram import add_panel, prose_panels
 from scisvc.translation.formula_boxes import glyph_lines, protect_variable_groups, separate_formulas
 from scisvc.translation.geometry import (
     dedupe_plain_text_boxes,
+    fit_headings,
+    heading_number,
     horizontal_rules,
     layout_class,
     merge_caption_boxes,
@@ -264,14 +268,28 @@ class TextBoxLayoutModel:
             # attribution read the boxes (see merge_caption_boxes).
             result.boxes = merge_caption_boxes(result.boxes, result.names, source_blocks)
 
+            lines = (
+                list(glyph_lines(source_page, ink=True))
+                if hasattr(source_page, "get_textpage")
+                else []
+            )
+            prose = [box.xyxy for box in result.boxes if result.names[int(box.cls)] == "plain text"]
+            for box in list(result.boxes):
+                kind = result.names[int(box.cls)]
+                if kind in {"title", "figure_caption", "table_caption"}:
+                    box.xyxy = fit_headings(box.xyxy, prose, lines)
+                if kind == "title" and (marker := heading_number(box.xyxy, source_words)):
+                    number = copy(box)
+                    number.xyxy = marker
+                    number.cls = layout_class(result, "number")
+                    result.boxes.append(number)
             if page_number == 0:
                 keep_byline(result, source_blocks)
             rules = (
                 list(horizontal_rules(source_page)) if hasattr(source_page, "get_bboxlog") else []
             )
             split_structured_rows(result, source_page, source_blocks, source_words, rules)
-            if hasattr(source_page, "get_textpage"):
-                lines = list(glyph_lines(source_page, ink=True))
+            if lines:
                 assign_steps(result, source_words, rules, lines)
                 protect_variable_groups(result, lines, rules)
             if self._figure_rows is not None and source_page is not None:

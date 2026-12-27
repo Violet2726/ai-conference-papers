@@ -79,7 +79,12 @@ def split_structured_rows(result, source_page, source_blocks, words, rules) -> N
             and float(box.xyxy[3]) - float(box.xyxy[1]) >= 100.0
             for box in result.boxes
         )
-        if marker_lines >= 3 or math_lines >= 2 or tall_plain_box:
+        if (
+            marker_lines >= 3
+            or math_lines >= 2
+            or tall_plain_box
+            or any(word[4] == "•" for word in words)
+        ):
             # Baseline = origin of the largest spans; line
             # bounding boxes overlap adjacent rows (formula
             # glyphs, ascenders), baselines do not.
@@ -354,7 +359,10 @@ def assign_steps(result, words, rules, lines):
         # only the area delimited by the source rules.
         pieces = []
         for region in result.boxes:
-            if not overlap_area(region.xyxy, layers[0][1]):
+            if not overlap_area(region.xyxy, layers[0][1]) or (
+                result.names[int(region.cls)] == "isolate_formula"
+                and pymupdf.Rect(list(region.xyxy)) in pymupdf.Rect(layers[0][1])
+            ):
                 pieces.append(region)
                 continue
             for rect in subtract_box(region.xyxy, [x - 1, y - 1, r + 1, b + 1]):

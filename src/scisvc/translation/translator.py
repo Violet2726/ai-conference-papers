@@ -21,13 +21,11 @@ from scisvc.classification.figures import (
 from scisvc.classification.provenance import BibliographyProvenance
 from scisvc.classification.rows import (
     layout_label,
-    normalize_text,
     paragraph_input,
     preserve_document_label,
 )
 from scisvc.classification.surface import (
     KEYWORD_LIST_LABEL,
-    TITLE_LABELS,
     DocumentVocabulary,
     plain_text,
     rejoin_line_break_hyphens,
@@ -81,7 +79,6 @@ class BoundedOpenAITranslator(OpenAITranslator):
         self._batch_row_preceding_context: dict[tuple[str, str], str] = {}
         self.fatal_provider_error: ServiceError | None = None
         self.heading_contexts: dict[str, str] = {}
-        self.section_designators: set[str] = set()
         self.document_labels: set[str] = set()
         self.keyword_rows: set[str] = set()
         self.display_breaks: set[str] = set()
@@ -299,7 +296,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
             translated = self._translate_inline_annotation(text, label)
             self.translations.remember(text, label, translated)
             return translated
-        protected, markers = self._protect_engine_input(text, label=label)
+        protected, markers = self._protect_engine_input(text)
         context_key = (text, label)
         preceding_context = self._batch_row_preceding_context.get(context_key)
         if engine_prompt:
@@ -338,16 +335,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
             value = vocabulary.restore_glued_spaces(value)
         return value
 
-    def _protect_engine_input(
-        self, value: str, *, start: int = 1, label: str = ""
-    ) -> tuple[str, dict[str, str]]:
-        if label in TITLE_LABELS and normalize_text(value) in self.section_designators:
-            prefix, body = value.split(maxsplit=1)
-            slot = f"[[V{start}]]"
-            rest, tokens = protect(
-                self._restore_input_spaces(body), start=start + 1, translate_counts=True
-            )
-            return f"{slot} {rest}", {slot: prefix, **tokens}
+    def _protect_engine_input(self, value: str, *, start: int = 1) -> tuple[str, dict[str, str]]:
         value = self._restore_input_spaces(value)
         # protect() owns engine placeholders as atomic spans and merges
         # notation units fragmented across them into one marker, so a

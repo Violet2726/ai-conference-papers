@@ -7,7 +7,7 @@ import sys
 
 import pymupdf
 
-from scisvc.links import _restore_source_toc, web_link
+from scisvc.links import _page_point, _restore_source_toc, web_link
 
 
 def _opening_view(doc, xref: int) -> bool:
@@ -45,7 +45,7 @@ def _copy_selection_links(doc, selected, offset: int) -> list[int]:
                 item = dict(
                     kind=pymupdf.LINK_GOTO,
                     page=link["page"] - offset,
-                    to=link.get("to") or pymupdf.Point(0, 0),
+                    to=_page_point(doc, link["page"], link),
                 )
             else:
                 missing.add(index + 1)

@@ -35,6 +35,8 @@ def web_link(uri: str | None) -> bool:
 
 def _page_point(source, page: int, destination: dict) -> pymupdf.Point:
     """Normalize named PDF coordinates before writing a direct page jump."""
+    if destination.get("to") is None:
+        return pymupdf.Point(0, 0)
     point = pymupdf.Point(destination["to"])
     if destination.get("kind") == pymupdf.LINK_NAMED:
         return point * source[page].transformation_matrix
@@ -55,11 +57,7 @@ def _restore_source_toc(source, translated, *, first_source_page: int) -> int:
             continue
         level = max(1, min(int(level), previous_level + 1))
         previous_level = level
-        point = (
-            _page_point(source, destination_page, destination)
-            if destination.get("to") is not None
-            else pymupdf.Point(0, 0)
-        )
+        point = _page_point(source, destination_page, destination)
         entries.append(
             [
                 level,
@@ -198,6 +196,9 @@ def _restore_page(source, output, offset: int, count: int, bilingual: bool, metr
             continue
         if i in wrapped:
             entries.append(search.literal_url(destination, rect))
+            continue
+        if "uri" not in destination and (note := search.note(destination, rect, printed)):
+            entries.append(note)
             continue
         visible, colors, context = printed.source_anchor(rect)
         if "uri" in destination:

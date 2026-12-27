@@ -6,7 +6,6 @@ import unicodedata
 from bisect import bisect_left, bisect_right
 from copy import copy
 from itertools import pairwise
-from math import ceil, floor
 
 import pymupdf
 
@@ -14,11 +13,13 @@ from scisvc.classification.decision import classify_row
 from scisvc.classification.figures import is_sentence_shaped_row
 from scisvc.translation.continuations import _is_continuation_slice
 from scisvc.translation.geometry import (
+    engine_bounds,
     layout_class,
     merge_source_regions,
     overlap_area,
     subtract_box,
 )
+from scisvc.translation.line_edges import raised_number
 
 
 def _covers(region, part):
@@ -59,11 +60,23 @@ def separate_formulas(result, source_blocks, source_words, text_label_ids) -> No
         neighbours = {j: f for j, f in formulas.items() if overlap_area(bounds, f)}
         regions = set()
         for block in source_blocks:
-            if len(block) < 6 or not _covers(bounds, block[:4]):
+            if len(block) < 6 or not overlap_area(bounds, block[:4]):
                 continue
             n = int(block[5])
-            shared = [p for p in words.get(n, ()) if _covers(bounds, p)]
+            runs = words.get(n, ())
+            inside = _covers(bounds, block[:4])
+            if not inside and not neighbours:
+                continue
+            shared = [p for p in runs if _covers(bounds, p)]
             if not shared:
+                continue
+            # A math font's taller line box can extend past a prose detector.
+            # Resolve overlap for that line without shrinking the prose box.
+            if not inside and not (
+                len(shared) > len(runs) / 2
+                and all(_contains(bounds, (a + c) / 2, (b + d) / 2) for a, b, c, d in runs)
+                and is_sentence_shaped_row(block[4])
+            ):
                 continue
             key = (n, label)
             if key not in decisions:
@@ -72,10 +85,16 @@ def separate_formulas(result, source_blocks, source_words, text_label_ids) -> No
                 continue
             left, top, right, bottom = map(float, block[:4])
             region = (left - 0.5, top - 0.5, right + 0.5, bottom + 0.5)
-            regions.add(region)
+            if inside:
+                regions.add(region)
             for j, f in neighbours.items():
-                if any(_covers(f, p) for p in shared):
-                    cuts.setdefault(j, set()).add(region)
+                if inside:
+                    if any(_covers(f, p) for p in shared):
+                        cuts.setdefault(j, set()).add(region)
+                elif _covers(region, f) and all(_covers(f, p) for p in shared):
+                    # Duplicate detections of the same sentence. A residual
+                    # strip here would claim the ascenders after padding.
+                    cuts.setdefault(j, set()).add(f)
         if regions:
             clipped[i] = merge_source_regions(bounds, regions)
 
@@ -206,7 +225,13 @@ def _split_math_wraps(result, lines):
         size = max(fa["size"], fb["size"])
         if u >= x or not 0.6 * size < v - y < 2 * size:
             continue
-        if not (is_formulas_font(fa["font"], None) and is_formulas_font(fb["font"], None)):
+        math_a = is_formulas_font(fa["font"], None)
+        math_b = is_formulas_font(fb["font"], None)
+        if not (
+            (math_a and math_b)
+            or (math_b and unicodedata.category(a["c"]) == "Sm")
+            or (math_a and unicodedata.category(b["c"]) == "Sm")
+        ):
             continue
         for i, box in enumerate(result.boxes):
             if result.names[int(box.cls)] != "plain text":
@@ -256,6 +281,27 @@ def _scripts(chars):
             rect |= pymupdf.Rect(char["bbox"])
         if found and variable:
             yield rect
+
+
+def _annotated_identifiers(line):
+    """Keep a name and its numeric superscript together at their printed heights."""
+    for i, ((prev, font), (char, span)) in enumerate(pairwise(line), 1):
+        if not (char["c"].isdecimal() and prev["c"].isalnum() and raised_number(span, font)):
+            continue
+        start = i - 1
+        while (
+            start
+            and line[start - 1][1] is font
+            and (line[start - 1][0]["c"].isalnum() or line[start - 1][0]["c"] in "-_")
+        ):
+            start -= 1
+        word = "".join(ch["c"] for ch, _ in line[start:i])
+        if len(word) < 2 or not any(c.isalpha() for c in word) or word.islower() and word.isalpha():
+            continue
+        rect = pymupdf.Rect(span["bbox"])
+        rect |= pymupdf.Rect(line[start][0]["bbox"])
+        if rect.width > 2 and rect.height > 2:
+            yield pymupdf.Rect(rect.x0 + 1, rect.y0 + 1, rect.x1 - 1, rect.y1 - 1)
 
 
 def _word_bounds(line):
@@ -336,16 +382,13 @@ def protect_variable_groups(result, lines, rules) -> None:
     boxes.extend(_scripts([g for line in lines for g in line]))
     for chars in lines:
         boxes.extend(rect for _, rect in _accents(chars))
+        boxes.extend(_annotated_identifiers(chars))
     if not boxes:
         return
     label = layout_class(result, "formula")
 
     # Outside prose the engine promotes formula regions to isolated
     # displays. Their expanded edges can remove ink from the row above.
-    def engine_bounds(box):
-        a, b, c, d = box
-        return floor(a) - 1, ceil(b) - 1, floor(c) + 1, ceil(d) + 1
-
     text = [
         engine_bounds(b.xyxy)
         for b in result.boxes

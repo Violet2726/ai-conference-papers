@@ -111,3 +111,41 @@ def test_boundary_crossing_requires_proven_neighbour_ownership(has_next):
         assert all(result.boxes[i].xyxy[3] < result.boxes[i + 1].xyxy[1] for i in (0, 1))
     else:
         assert [b.xyxy for b in result.boxes] == [[40, 101, 390, 168]]
+
+
+def test_padded_heading_cannot_claim_adjacent_prose():
+    from scisvc.translation.geometry import engine_bounds, fit_headings
+
+    prose = [[38, 60, 255, 100], [38, 114, 255, 156]]
+
+    def line(box, c, baseline, size):
+        return [({"bbox": box, "c": c, "origin": (box[0], baseline)}, {"size": size})]
+
+    lines = [
+        line((164, 91, 166, 100.8), ".", 100, 10),
+        line((40, 102, 122, 112), "E", 112, 10),
+        # The visible ink leaves a gap, the engine's em box overlaps.
+        line((40, 117, 46, 126), "t", 124.4, 10),
+    ]
+    title = [39, 100.5, 168, 114.1]
+    _, top, _, bottom = engine_bounds(fit_headings(title, prose, lines))
+    assert 100.8 <= top <= 102
+    assert 112 <= bottom <= 114.4
+    assert fit_headings(title, [], lines) == title
+
+
+def test_formula_detection_covering_a_full_sentence_with_tall_math_glyphs():
+    from scisvc.translation.formula_boxes import separate_formulas
+
+    sentence = "X is independent of all observations."
+    words = [
+        (40 + 35 * i, 80, 70 + 35 * i, 98 if not i else 90, t, 0, 0, i)
+        for i, t in enumerate(sentence.split())
+    ]
+    block = (40, 80, 245, 98, sentence, 0, 0)
+    text = SimpleNamespace(cls=1, xyxy=[38, 77, 248, 92])
+    formula = SimpleNamespace(cls=2, xyxy=[39, 78, 246, 92])
+    result = SimpleNamespace(boxes=[text, formula], names={1: "plain text", 2: "isolate_formula"})
+    separate_formulas(result, [block], words, {1})
+    assert result.boxes == [text]
+    assert text.xyxy == [38, 77, 248, 92]

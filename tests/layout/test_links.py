@@ -1,6 +1,7 @@
 import pymupdf
 
 from scisvc.links import restore_source_links
+from scisvc.preflight import _copy_selection_links
 
 
 def test_pdf_link_restore_maps_duplicate_anchor_text_to_source_positions(tmp_path):
@@ -605,6 +606,12 @@ def test_named_jumps_and_outline_follow_the_selected_destination_page(tmp_path):
             doc.xref_set_key(ref, "A", "<</S/GoTo /D(proof)>>")
         doc.save(source)
 
+    with pymupdf.open(source) as original, pymupdf.open() as preview:
+        preview.insert_pdf(original, from_page=1, to_page=2, links=False)
+        assert _copy_selection_links(original, preview, 1) == []
+        jump = preview[0].get_links()[0]
+        assert jump["page"] == 1 and tuple(jump["to"]) == (40, 70)
+
     for path, columns in ((mono, 1), (bilingual, 2)):
         with pymupdf.open() as doc:
             doc.new_page(width=columns * 500, height=800)
@@ -660,3 +667,32 @@ def test_links_on_bare_numbers_follow_their_nouns_across_reordering():
         for i, expected in [(0, 4), (1, 3), (3, 6), (4, 5)]:
             rect = pymupdf.Rect(jumps[i][0])
             assert rect.y0 < 450 + expected * 24 < rect.y1
+
+
+def test_footnote_attached_to_a_year_never_links_an_ordinary_number(tmp_path):
+    source = tmp_path / "source.pdf"
+    output = tmp_path / "translated.pdf"
+    for path in (source, output):
+        with pymupdf.open() as pdf:
+            p = pdf.new_page()
+            y = 90 if path == source else 620
+            text = "Dataset2024"
+            x = 40 + pymupdf.get_text_length(text, fontsize=12)
+            p.insert_text((40, y), text, fontsize=12)
+            p.insert_text((x, y - 5), "3", fontsize=9)
+            if path == source:
+                p.insert_link(
+                    {
+                        "kind": pymupdf.LINK_GOTO,
+                        "from": pymupdf.Rect(x, y - 13, x + 6, y),
+                        "to": pymupdf.Point(40, 730),
+                        "page": 0,
+                    }
+                )
+            else:
+                p.insert_text((40, 90), "See 3 and 13.")
+            pdf.save(path)
+    restore_source_links(source, {"monolingual": output}, first_source_page=0)
+    with pymupdf.open(output) as doc:
+        (link,) = doc[0].get_links()
+        assert 600 < link["from"].y0 < link["from"].y1 < 620

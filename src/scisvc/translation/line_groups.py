@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from itertools import pairwise
 
 from scisvc.classification.annotations import (
     _is_pseudocode_block,
@@ -144,6 +145,15 @@ def structured_row_bands(bounds, lines):
             bands.append((x0, top, x1, bottom))
         return bands
 
+    # A separate paragraph per leading bullet keeps wrapped lines
+    # with their own item. A bullet inside an equation is not a margin.
+    bullets = [
+        i for i, row in enumerate(rows) if row["text"].startswith("•") and row["left"] <= x0 + 3
+    ]
+    if len(bullets) >= 2:
+        edges = sorted({0, *bullets, len(rows)})
+        return bands_for([rows[a:b] for a, b in pairwise(edges)])
+
     # Statement block (see docstring): italic-dominant justified
     # prose carrying inline mathematics. The italic fraction is
     # measured over prose-font characters only (math fonts are
@@ -196,12 +206,12 @@ def structured_row_bands(bounds, lines):
         # Compare actual punctuation positions, independent of the instruction length.
         ends = [rows[i]["label_end"] for i in markers]
         aligned = max(lefts) - min(lefts) <= 3 or (None not in ends and max(ends) - min(ends) <= 3)
-        if aligned and all(b == a + 1 for a, b in zip(numbers, numbers[1:], strict=False)):
+        if aligned and all(b == a + 1 for a, b in pairwise(numbers)):
             # A numerator or superscript can precede the baseline of its
             # numbered instruction. Assign overlapping lines to the closest
             # marker before choosing the physical cut between adjacent steps.
             starts = [0]
-            for prev, current in zip(markers, markers[1:], strict=False):
+            for prev, current in pairwise(markers):
                 row = rows[current]
                 mid = (rows[prev]["baseline"] + row["baseline"]) / 2
                 first = current
@@ -266,7 +276,7 @@ def structured_row_bands(bounds, lines):
     # placeholder. Separate only the operator from its next operand;
     # leave the prose on either side free to reflow as paragraphs.
     groups = [[rows[0]]]
-    for above, below in zip(rows, rows[1:], strict=False):
+    for above, below in pairwise(rows):
         expression = above["text"]
         first = below["text"][0]
         if (

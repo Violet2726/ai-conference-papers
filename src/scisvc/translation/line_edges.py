@@ -4,6 +4,21 @@ from __future__ import annotations
 
 from itertools import groupby
 
+import pymupdf
+
+
+def raised_number(span, previous):
+    """MuPDF may flag a whole line of small type. Require a local rise in the baseline."""
+    if (
+        previous
+        and span["flags"] & pymupdf.TEXT_FONT_SUPERSCRIPT
+        and span["size"] < previous["size"]
+        and previous["origin"][1] - span["origin"][1] > previous["size"] * 0.2
+    ):
+        number = "".join(c["c"] for c in span["chars"]).strip()
+        if number.isdecimal():
+            return number
+
 
 def prose_lines(words):
     """Yield contiguous runs. A column gutter or a table gap terminates the evidence."""

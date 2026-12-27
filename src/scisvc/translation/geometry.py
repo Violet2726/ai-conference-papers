@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import re
+from itertools import islice
+from math import ceil, floor
+
 from scisvc.translation.continuations import _is_continuation_slice
 from scisvc.translation.line_edges import margin_counters, same_line_detection
 
@@ -16,6 +20,75 @@ def layout_class(result, label: str) -> int:
     class_id = max(result.names, default=-1) + 1
     result.names = {**result.names, class_id: label}
     return class_id
+
+
+def engine_bounds(box):
+    """The engine pads one point then truncates in the bottom-left PDF frame."""
+    left, top, right, bottom = box
+    return floor(left) - 1, ceil(top) - 1, floor(right) + 1, ceil(bottom) + 1
+
+
+def heading_number(bounds, words):
+    """A separate number in the heading margin occupies its own PDF run.
+
+    A word gap and separate runs on the same baseline distinguish a section marker from
+    the article in 'A Study of...' or a title wrapped after its first word.
+    """
+    left, top, right, bottom = bounds
+    first = list(
+        islice(
+            (
+                w
+                for w in words
+                if left <= (w[0] + w[2]) / 2 <= right and top <= (w[1] + w[3]) / 2 <= bottom
+            ),
+            2,
+        )
+    )
+    if len(first) != 2:
+        return
+    marker, body = first
+    x, y, r, z, t, *_ = marker
+    em = z - y
+    if (
+        re.fullmatch(r"(?:[A-Z]|\d{1,3})(?:\.\d+)*\.?", t)
+        and em > 0
+        and r - x > 2
+        and marker[5:7] != body[5:7]
+        and body[0] - r >= 0.6 * em
+        and abs(y + z - body[1] - body[3]) < 0.5 * em
+        and any(c.isalpha() for c in body[4])
+    ):
+        return [x + 1, y + 1, r - 1, z - 1]
+
+
+def fit_headings(bounds, prose, lines):
+    """Keep high-priority labels clear of words on adjacent prose lines.
+
+    A single clipped period can split one paragraph into two independent
+    columns that are both typeset at the same position.
+    """
+    left, top, right, bottom = bounds
+    x0, y0, x1, y1 = engine_bounds(bounds)
+    above, below = top, bottom
+    for line in lines:
+        for char, font in line:
+            a, b, c, d = char["bbox"]
+            # Without glyph metrics the engine reserves one em above the
+            # baseline. Include that area even if the PDF ink is shorter.
+            ink_top = min(b, char["origin"][1] - font["size"])
+            if c <= x0 or a >= x1 or ink_top >= y1 or d <= y0 or char["c"].isspace():
+                continue
+            x, y = (a + c) / 2, (b + d) / 2
+            if top <= y <= bottom or not any(u <= x <= r and v <= y <= s for u, v, r, s in prose):
+                continue
+            if y < top:
+                above = max(above, ceil(d) + 1)
+            else:
+                below = min(below, floor(ink_top) - 1)
+    if below - above >= (bottom - top) * 0.5:
+        return [left, above, right, below]
+    return bounds
 
 
 def horizontal_rules(page):

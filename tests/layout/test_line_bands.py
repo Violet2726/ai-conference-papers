@@ -374,3 +374,19 @@ def test_algorithm_steps_follow_source_rules_across_a_merged_detector_box():
     assert any((80, 220) in rect for rect in regions("plain text"))
     assert _translated_fixed_label("end for", "list_item") == "结束循环"
     assert _translated_fixed_label("else", "plain text") is None
+
+
+def test_margin_bullets_keep_wrapped_prose_attached():
+    bounds = [100, 100, 300, 156]
+    lines = [
+        (100, 100, 106, 110, "•"),
+        (115, 100, 290, 110, "Keep the first conclusion"),
+        (115, 113, 268, 123, "and its supporting evidence."),
+        (100, 126, 106, 136, "•"),
+        (115, 126, 237, 136, "Report limitations."),
+    ]
+    first, second = structured_row_bands(bounds, lines)
+    assert first[1] == 100 and second[3] == 156
+    assert 118 < first[3] == second[1] < 131
+    lines[3] = (154, 126, 160, 136, "•")
+    assert structured_row_bands(bounds, lines) is None
