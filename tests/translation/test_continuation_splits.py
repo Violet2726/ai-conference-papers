@@ -345,3 +345,18 @@ def test_layout_cut_prefers_complete_glossary_terms_without_blocking_a_required_
     inside = _term_interiors(text, [{"src": "multimodal", "tgt": "多模态"}])
     assert _weighted_cut(text, 3, 1, 6, [], term_interiors=inside) == 2
     assert _weighted_cut(text, 3, 3, 3, [], term_interiors=inside) == 3
+
+
+def test_page_break_prefers_a_clause_and_keeps_the_formula_with_its_punctuation():
+    prefix = "对于样本（{v1}），"
+    suffix = "计算误差。"
+    text = prefix + suffix
+    spans = _atomic_value_spans(text, {"x": "{v1}"})
+    assert _split_continuation_translation(
+        text, [9, 7], spans, [Counter({"{v1}": 1}), Counter()]
+    ) == [prefix, suffix]
+    sentence = "共进行五次测试，所得均值如下。"
+    assert _split_continuation_translation(sentence, [2, 3], []) == [
+        "共进行五次测试，",
+        "所得均值如下。",
+    ]

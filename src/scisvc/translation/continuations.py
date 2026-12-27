@@ -114,6 +114,12 @@ def _weighted_cut(
         penalty = 4 if space and left != ">" and right != "<" else 0
         # Moving a few glyphs is preferable to breaking a term across
         # rows. A mandatory formula boundary still takes precedence.
+        # Prefer a nearby clause boundary. Binding a closing mark to its
+        # content is more important than keeping the exact page proportion.
+        if left in "（【《「『“‘([" or right in "，。！？：；、）】》」』”’.,:;!?)]":
+            penalty += 6
+        elif left in "，。！？：；、":
+            penalty -= 3
         distance = abs(offset - target) + penalty + (4 if boundary in term_interiors else 0)
         if distance < best_distance:
             best, best_distance = boundary, distance

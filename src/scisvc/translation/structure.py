@@ -12,6 +12,7 @@ import pymupdf
 
 from scisvc.classification.annotations import _is_pseudocode_instruction_line
 from scisvc.text_shape import ENUMERATED_ROW
+from scisvc.translation.formula_boxes import accent_groups
 from scisvc.translation.geometry import layout_class, overlap_area, subtract_box
 from scisvc.translation.grids import GRID_LAYOUT
 from scisvc.translation.line_groups import structured_row_bands
@@ -253,7 +254,40 @@ def _instruction_runs(lines, size, fixed, comments):
     return prose, code
 
 
-def _step_regions(frame, lines, words, fixed):
+def _instruction_starts(prose, body, comments, left, right, size):
+    """Join justified wraps at the same indent until a new instruction starts."""
+    previous = None
+    baseline = None
+    for y, first_word in sorted(prose):
+        h = y - 0.3 * size
+        if baseline is not None and h - baseline < 0.4 * size:
+            continue
+        baseline = h
+        line = sorted((x, r, t) for x, b, r, t in body if abs(b - h) < size / 2)
+        if not line:
+            continue
+        indent = line[0][0]
+        text = " ".join(t for _, _, t in line)
+        wrapped = (
+            previous is not None
+            and h - previous[0] < 1.6 * size
+            and abs(indent - previous[1]) < size / 2
+            and not _is_pseudocode_instruction_line(text)
+            and (not text[0].isupper() or indent + 1 < first_word)
+        )
+        if not wrapped:
+            yield h, left
+        # Only a justified, open line can carry over to the next row.
+        previous = None
+        if (
+            abs(right - line[-1][1]) < size / 2
+            and not text.endswith((".", "!", "?", ";"))
+            and not any(abs(b - h) < size / 2 for _, b in comments)
+        ):
+            previous = (h, indent)
+
+
+def _step_regions(frame, lines, words, fixed, rules):
     left, top, right, divider, bottom = frame
     rows = [
         [
@@ -276,61 +310,70 @@ def _step_regions(frame, lines, words, fixed):
     size = median(sizes)
     labels = _gutter(left, divider, bottom, size, words)
     body = [
-        (x, (y + z) / 2, t)
+        (x, (y + z) / 2, r, t)
         for x, y, r, z, t, *_ in words
         if left <= (x + r) / 2 <= right and divider < (y + z) / 2 < bottom
     ]
-    if not labels and not any(_is_pseudocode_instruction_line(t) for _, _, t in body):
+    if not labels and not any(_is_pseudocode_instruction_line(t) for _, _, _, t in body):
         return
     gutter = min([left] + [a for _, a, _, _ in labels])
-    comments = [(x, y) for x, y, t in body if t.startswith(("⊲", "▷", "//"))]
+    comments = [(x, y) for x, y, _, t in body if t.startswith(("⊲", "▷", "//"))]
     prose, code = _instruction_runs(rows, size, fixed, comments)
     if not prose:
         return
     yield GRID_LAYOUT, [gutter, top, right, bottom]
     yield "list_item", [left, top, right, divider - 1]
 
-    # Marker positions delimit whole steps, including wrapped inputs. For
-    # an unnumbered block every prose baseline is a separate instruction.
-    marks = []
+    # A numbered marker delimits a whole step, including wrapped inputs.
     edge = max((r for _, _, r, _ in labels), default=left)
     if labels:
         marks = [
             (h, left)
-            for x, h, t in body
+            for x, h, _, t in body
             if h < labels[0][0] and _is_pseudocode_instruction_line(t) and abs(x - left) < size / 2
         ]
         marks.extend((h, max(left, edge + size * 0.22)) for h, _, _, _ in labels)
         marks.sort()
     else:
-        for y, _ in sorted(prose):
-            if not marks or y - marks[-1][0] > 0.7 * size:
-                marks.append((y - 0.3 * size, left))
+        marks = list(_instruction_starts(prose, body, comments, left, right, size))
 
+    accents = [box for line in rows for _, box in accent_groups(line)]
     for i, (h, x) in enumerate(marks):
         limit = marks[i + 1][0] if i + 1 < len(marks) else bottom + size
         hits = [(y, u) for y, u in prose if h - 0.15 * size < y < limit - 0.15 * size]
         # The engine expands detector boxes and accepts any intersecting
         # glyph. Use a strip across the baseline, with room for deep
         # scripts where the source itself leaves vertical space.
-        y0 = min((y for y, _ in hits), default=h + 0.35 * size) - 0.72 * size
+        first = min((y for y, _ in hits), default=h + 0.35 * size)
+        y0 = first - 0.72 * size
         y1 = max((y for y, _ in hits), default=h + 0.35 * size) + 0.05 * size
         if labels or i + 1 == len(marks):
             y1 = max(y1, limit - 0.90 * size if i + 1 < len(marks) else bottom - 1)
         stop = min((u for u, b in comments if y0 < b < y1), default=right)
         if stop < right:
             start = (
-                min((u for u, b, t in body if u > stop and y0 < b < y1), default=stop)
-                if any(u == stop and t == "//" for u, b, t in body)
+                min((u for u, b, _, t in body if u > stop and y0 < b < y1), default=stop)
+                if any(u == stop and t == "//" for u, b, _, t in body)
                 else stop - 0.2
             )
             yield "list_item", [start, y0, right, y1]
         # An English identifier inside an assignment is not an instruction.
-        start = min((u for u, b, _ in body if x - 1 <= u < stop and y0 < b < y1), default=stop)
+        start = min((u for u, b, _, _ in body if x - 1 <= u < stop and y0 < b < y1), default=stop)
         instruction = any(u < stop and u <= start + 1 for _, u in hits)
         if start >= stop or not instruction and not labels:
             continue
-        rect = [x, y0, stop - 1, y1]
+        # Include numerator scripts when a fraction crosses the instruction.
+        # On an ordinary line this extra height would steal subscripts from
+        # an assignment immediately above.
+        if not labels and any(
+            start <= a < b <= stop and first - size / 2 <= rule < first for a, b, rule in rules
+        ):
+            y0 = first - size
+        # Keep an overprint inside the same band as its base letter.
+        for accent in accents:
+            if start <= accent.x0 < stop and y0 < accent.y1 < y1 + size / 4:
+                y0 = min(y0, accent.y0)
+        rect = [x if labels else start, y0, stop - 1, y1]
         yield "list_item", rect
         if not instruction:
             # Give a tall assignment a line of its own so superscripts
@@ -352,7 +395,7 @@ def assign_steps(result, words, rules, lines):
     fixed = _fixed_width(lines)
     template = result.boxes[0]
     for frame in frames:
-        layers = list(_step_regions(frame, lines, words, fixed))
+        layers = list(_step_regions(frame, lines, words, fixed, rules))
         if not layers:
             continue
         x, y, r, b = layers[0][1]

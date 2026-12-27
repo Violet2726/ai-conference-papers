@@ -244,3 +244,17 @@ def test_unsupported_links_report_their_page_inside_the_selected_range():
             selected.insert_pdf(src, from_page=1, to_page=3, links=False)
             assert _copy_selection_links(src, selected, 1) == [2]
             assert not selected[1].get_links()
+
+
+def test_url_can_end_before_a_chinese_sentence_but_not_inside_a_longer_path():
+    from scisvc.translation.anchors import PageSearch
+
+    with pymupdf.open() as doc:
+        page = doc.new_page()
+        for y, tail in [(50, "。数据来源"), (74, ".csv"), (98, "/examples")]:
+            page.insert_text((40, y), URI, fontsize=10)
+            x = 40 + pymupdf.get_text_length(URI, fontsize=10)
+            page.insert_text((x, y), tail, fontname="china-s" if y == 50 else "helv", fontsize=10)
+        ((box,),) = PageSearch(page, page.rect).url_boxes(URI)
+        assert box[1] < 50 < box[3]
+        assert page.get_text(clip=box).strip() == URI

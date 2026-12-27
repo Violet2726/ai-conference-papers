@@ -219,7 +219,8 @@ class PageSearch:
                 return ()
             if not rest:
                 tail = raw[positions[end - 1][0] + 1 :]
-                if not re.match(r"[.,;:!?。，；：！？)\]]*(?:\s|$)", tail):
+                # Chinese sentence punctuation often touches the next word.
+                if not re.match(r"(?:[。！？、，；：]|[.,;:!?)\]]*(?:\s|$))", tail):
                     return ()
             box = pymupdf.Rect()
             for _, glyph, _ in positions[start:end]:

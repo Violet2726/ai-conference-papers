@@ -205,3 +205,33 @@ def test_reordering_a_partial_expression_keeps_its_unpaired_bracket():
     )
     assert protect("over ({v1} and [{v2}")[0] == "over [[V1]] and [[V2]]"
     assert protect("a condition (see {v1}) and {v2}")[0] == "a condition (see [[V1]]) and [[V2]]"
+
+
+def test_url_with_path_glyphs_remains_literal_on_individual_retry(monkeypatch):
+    def unexpected(*args, **kwargs):
+        raise AssertionError("literal URL sent for translation")
+
+    source = "{v1}https://example.org/src/ custom{v2}steps/read{v3}file.py"
+    symbols = {"{v1}": "6", "{v2}": "_", "{v3}": "_"}
+    row = {
+        "id": 0,
+        "input": source,
+        "layout_label": "abandon",
+        "formula_placeholders_hint": str(symbols),
+    }
+    prompt = "Role block.\n\n## Structure Rules\nKeep IDs.\n## Here is the input:\n\n" + json.dumps(
+        [row]
+    )
+    translator = _translator_with_completion(monkeypatch, unexpected)
+    try:
+        answer = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
+        assert answer == [{"id": 0, "output": source}]
+        assert translator.do_translate(source) == source
+    finally:
+        translator.gateway.close()
+
+    prose = "We use " + source + " for training."
+    protected, values = protect(prose, formulas=symbols)
+    assert protected.startswith("We use ") and protected.endswith(" for training.")
+    assert "steps" not in protected
+    assert restore(protected, values) == prose

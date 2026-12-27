@@ -291,6 +291,16 @@ def test_evaluation_folds_and_improvement_factors_are_different_roles():
         "我们报告外层 10 折上的 10 折嵌套交叉验证结果。",
     )
     _validate_preserved_numbers("A 5-fold improvement.", "提高了 5 倍。")
+    _validate_preserved_numbers(
+        "For stratified 10-fold evaluation, a 5-fold speedup.",
+        "在分层 10 折评估中，速度提高了 5 倍。",
+    )
+    _validate_preserved_numbers("Results of a 6-fold validation.", "6 折验证的结果。")
+    with pytest.raises(ServiceError):
+        _validate_preserved_numbers(
+            "For stratified 10-fold evaluation, a 5-fold speedup.",
+            "在分层 5 折评估中，速度提高了 10 倍。",
+        )
     with pytest.raises(ServiceError):
         _validate_preserved_numbers("Use 5-fold cross validation.", "使用 5 倍交叉验证。")
     with pytest.raises(ServiceError):

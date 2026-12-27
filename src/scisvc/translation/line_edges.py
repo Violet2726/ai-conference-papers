@@ -7,11 +7,11 @@ from itertools import groupby
 import pymupdf
 
 
-def raised_number(span, previous):
+def raised_number(span, previous, *, leading=False):
     """MuPDF may flag a whole line of small type. Require a local rise in the baseline."""
     if (
         previous
-        and span["flags"] & pymupdf.TEXT_FONT_SUPERSCRIPT
+        and (leading or span["flags"] & pymupdf.TEXT_FONT_SUPERSCRIPT)
         and span["size"] < previous["size"]
         and previous["origin"][1] - span["origin"][1] > previous["size"] * 0.2
     ):

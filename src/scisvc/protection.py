@@ -167,6 +167,29 @@ def _split_delimiters(text: str):
                 yield start, end
 
 
+def _url_spans(text: str, formulas: dict[str, str] | None):
+    """Read path punctuation in the text layer, returning the original slot positions."""
+    if not formulas or "://" not in text:
+        return
+    pieces, offsets = [], []
+    last = 0
+    for slot in ENGINE_PLACEHOLDER_PATTERN.finditer(text):
+        glyph = formulas.get(slot[0], "")
+        if len(glyph) == 1 and glyph in "_-./%~?#&=":
+            # Text normalization spaces placeholders next to words. Read
+            # the URL without those spaces but keep the original runs.
+            before = text[last : slot.start()].rstrip(" ")
+            pieces.append(before + glyph)
+            offsets.extend(range(last, last + len(before)))
+            offsets.append(slot.start())
+            last = slot.end() + text.startswith(" ", slot.end())
+    if last:
+        pieces.append(text[last:])
+        offsets.extend(range(last, len(text) + 1))
+        for url in URL_PATTERN.finditer("".join(pieces)):
+            yield offsets[url.start()], offsets[url.end()]
+
+
 def _protected_spans(text: str, formulas: dict[str, str] | None) -> list[tuple[int, int]]:
     # Single-letter units can also be prose or variables in a markerized formula.
     visible_text, visible_offsets, visible_runs = _visible_stream(text)
@@ -186,6 +209,8 @@ def _protected_spans(text: str, formulas: dict[str, str] | None) -> list[tuple[i
     # the model may render as Chinese quotes around the marker.
     spans = _literal_quoted_spans(visible_text, visible_offsets, visible_runs)
     spans.extend(formula_spans)
+    for start, end in _url_spans(visible_text, formulas):
+        spans.append((visible_offsets[start], visible_offsets[end - 1] + 1))
     # One run may hold the last digit of a decimal together with its
     # citation. Only join the point when the renderer attests the digit.
     if formulas:

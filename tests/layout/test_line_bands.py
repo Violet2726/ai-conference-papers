@@ -392,3 +392,63 @@ def test_margin_bullets_keep_wrapped_prose_attached():
     assert 118 < first[3] == second[1] < 131
     lines[3] = (154, 126, 160, 136, "•")
     assert structured_row_bands(bounds, lines) is None
+
+
+def test_separate_consecutive_raised_notes_only_in_a_footnote_box():
+    from scisvc.translation.formula_boxes import glyph_lines
+    from scisvc.translation.layout import split_footnotes
+
+    with pymupdf.open() as doc:
+        p = doc.new_page()
+        for i, y in [(1, 50), (2, 78), (5, 110)]:
+            p.insert_text((20, y - 3), str(i), fontsize=6)
+            p.insert_text((24, y), "See https://example.org/data", fontsize=9)
+        p.insert_text((24, 62), "for the training set.", fontsize=9)
+        p.insert_text((20, 89), "https://example.org/read_me.txt", fontsize=9)
+        lines = list(glyph_lines(p, ink=True))
+    for label, bottom, count in [
+        ("abandon", 94, 3),
+        ("table_footnote", 94, 3),
+        ("abandon", 120, 1),
+        ("plain text", 90, 1),
+    ]:
+        result = SimpleNamespace(
+            names={0: label}, boxes=[SimpleNamespace(cls=0, xyxy=[16, 30, 230, bottom])]
+        )
+        split_footnotes(result, lines)
+        assert len(result.boxes) == count
+        if count == 3:
+            first, second, address = [pymupdf.Rect(b.xyxy) for b in result.boxes]
+            assert (30, 62) in first and (20, 75) in second and (30, 87) in address
+            assert not second.intersects(address) and not first.intersects(second)
+            assert all(b.cls == 0 for b in result.boxes)
+
+
+def test_unnumbered_algorithm_wraps_an_instruction_but_not_the_next_step():
+    from scisvc.translation.formula_boxes import glyph_lines
+    from scisvc.translation.geometry import horizontal_rules
+    from scisvc.translation.structure import assign_steps
+
+    result = SimpleNamespace(
+        names={0: "plain text"}, boxes=[SimpleNamespace(cls=0, xyxy=[18, 18, 254, 132])]
+    )
+    with pymupdf.open() as doc:
+        p = doc.new_page()
+        first = "Perform the update using the original objective"
+        right = 20 + pymupdf.get_text_length(first, fontsize=10)
+        for y in (20, 37, 120):
+            p.draw_line((20, y), (right, y), width=0.4)
+        for y, source in [
+            (32, "Algorithm 1: Estimate weights"),
+            (50, "Input: Training set"),
+            (65, first),
+            (78, "given by Equation (4) to obtain new weights."),
+            (91, "return the final weights"),
+        ]:
+            p.insert_text((20, y), source, fontsize=10)
+        assign_steps(
+            result, p.get_text("words"), list(horizontal_rules(p)), list(glyph_lines(p, ink=True))
+        )
+    items = [pymupdf.Rect(b.xyxy) for b in result.boxes if result.names[b.cls] == "list_item"]
+    assert any((31, 63) in b and (31, 76) in b and (31, 88) not in b for b in items)
+    assert any((31, 88) in b and (31, 76) not in b for b in items)

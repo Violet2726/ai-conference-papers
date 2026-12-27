@@ -179,7 +179,7 @@ def glyph_lines(page, *, ink=False):
                 ]
 
 
-def _accents(chars, left=0.0):
+def accent_groups(chars, left=0.0):
     for i, ((mark, style), (base, font)) in enumerate(pairwise(chars)):
         c = mark["c"]
         if len(c) != 1 or (c != "\ufffd" and unicodedata.category(c) not in {"Lm", "Sk", "Mn"}):
@@ -205,7 +205,7 @@ def _accents(chars, left=0.0):
 def variable_accents(page, *, left=0.0):
     """Yield attached overprints in the selected portion of the page."""
     for line in glyph_lines(page):
-        yield from _accents(line, left)
+        yield from accent_groups(line, left)
 
 
 def _split_math_wraps(result, lines):
@@ -381,7 +381,7 @@ def protect_variable_groups(result, lines, rules) -> None:
     boxes = list(_stacked(lines, rules))
     boxes.extend(_scripts([g for line in lines for g in line]))
     for chars in lines:
-        boxes.extend(rect for _, rect in _accents(chars))
+        boxes.extend(rect for _, rect in accent_groups(chars))
         boxes.extend(_annotated_identifiers(chars))
     if not boxes:
         return

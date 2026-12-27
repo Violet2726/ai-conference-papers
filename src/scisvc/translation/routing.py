@@ -20,6 +20,7 @@ from scisvc.classification.surface import (
     join_continuation_slices,
     plain_text,
 )
+from scisvc.text_shape import MARKER_PATTERN
 from scisvc.translation.contents import _translated_fixed_label
 from scisvc.translation.continuations import (
     _continuation_separator,
@@ -221,12 +222,22 @@ def plan_batch(session: BoundedOpenAITranslator, source_rows: list[dict]) -> Bat
         if source in representative_by_source:
             duplicate_of[row_id] = representative_by_source[source]
             continue
-        representative_by_source[source] = row_id
         if _has_inline_annotation(source):
             inline_annotation_row_ids.add(row_id)
             source = inline_annotation_parts(source)[2]
         formulas = formula_values(source_row)
         protected, markers = protect_row(source, formulas)
+        if (
+            row_id not in inline_annotation_row_ids
+            and "://" in source
+            and not MARKER_PATTERN.sub("", protected).strip()
+        ):
+            # An unchanged row can be requested again without its glyph
+            # readings. Keep the exact address under the same layout label.
+            session.translations.remember(source, label, source)
+            exact_preserved_rows.add(row_id)
+            continue
+        representative_by_source[source_row["input"]] = row_id
         protected_inputs[row_id] = protected
         marker_maps[row_id] = markers
         row = dict(source_row)

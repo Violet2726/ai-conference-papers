@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from copy import copy
+from itertools import pairwise
 
 import pymupdf
 
@@ -13,6 +14,7 @@ from scisvc.classification.figures import (
 )
 from scisvc.classification.people import address_line, is_affiliation_line, is_author_line
 from scisvc.classification.provenance import bibliography_row_key
+from scisvc.text_shape import URL_PATTERN
 from scisvc.translation.continuations import display_boundaries
 from scisvc.translation.diagram import add_panel, prose_panels
 from scisvc.translation.formula_boxes import glyph_lines, protect_variable_groups, separate_formulas
@@ -26,7 +28,7 @@ from scisvc.translation.geometry import (
     snap_edges,
 )
 from scisvc.translation.grids import GRID_LAYOUT, align_tables
-from scisvc.translation.line_edges import expand_prose, prose_lines
+from scisvc.translation.line_edges import expand_prose, prose_lines, raised_number
 from scisvc.translation.structure import assign_steps, split_structured_rows
 
 
@@ -60,6 +62,49 @@ def keep_byline(result, blocks):
             )
         ):
             box.cls = layout_class(result, GRID_LAYOUT)
+
+
+def split_footnotes(result, lines):
+    """Give each raised label and each stand-alone URL its own text band."""
+    markers = []
+    addresses = []
+    for line in lines:
+        if not line:
+            continue
+        c, lead = line[0]
+        x, y = c["origin"]
+        if c["c"].isdecimal():
+            body = next((f for ch, f in line if f is not lead and ch["c"].strip()), None)
+            number = raised_number(lead, body, leading=True)
+            if number and len(number) <= 3:
+                markers.append((y, x, lead["bbox"][1], int(number)))
+        elif c["c"] in "hH" and URL_PATTERN.fullmatch("".join(ch["c"] for ch, _ in line).strip()):
+            addresses.append((x, lead["bbox"][1]))
+    if len(markers) < 2 and not addresses:
+        return
+    regions = []
+    for box in result.boxes:
+        if result.names[int(box.cls)] in {"abandon", "table_footnote"}:
+            x, y, r, z = box.xyxy
+            marks = sorted(m for m in markers if x <= m[1] < r and y <= m[0] < z)
+            if marks and all(
+                b == a + 1 and abs(u - v) <= 2 and cut > previous + 1
+                for (previous, u, _, a), (_, v, cut, b) in pairwise(marks)
+            ):
+                cuts = [cut for _, _, cut, _ in marks[1:]]
+                cuts.extend(cut for u, cut in addresses if x <= u < r and marks[0][0] < cut < z)
+                # Keep the detector label: adjacent bands then resolve by
+                # glyph overlap, even when ink from two lines touches.
+                for cut in sorted(cuts):
+                    if cut <= y + 1:
+                        continue
+                    note = copy(box)
+                    note.xyxy = [x, y, r, cut - 1]
+                    regions.append(note)
+                    y = cut
+                box.xyxy = [x, y, r, z]
+        regions.append(box)
+    result.boxes = regions
 
 
 def register_figures(
@@ -309,6 +354,7 @@ class TextBoxLayoutModel:
             )
             split_structured_rows(result, source_page, source_blocks, source_words, rules)
             if lines:
+                split_footnotes(result, lines)
                 assign_steps(result, source_words, rules, lines)
                 protect_variable_groups(result, lines, rules)
             if self._display_breaks is not None:

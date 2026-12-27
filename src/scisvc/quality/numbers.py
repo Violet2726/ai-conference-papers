@@ -104,14 +104,18 @@ _MAGNITUDE_WORD = re.compile(r"\s*(thousand|million|billion|trillion)", re.IGNOR
 _HAN_MAGNITUDE = re.compile(r"\s*(万亿|十亿|百万|千万|千(?![米克瓦])|万|亿)")
 
 
-# Evaluation folds partition data. They do not multiply a measured value.
-_CV_FOLDS = re.compile(
-    r"\s*(?:[-‐‑]\s*)?(?:folds\b|fold(?=[-\s]+(?:(?:nested|stratified|repeated)\s+)*"
-    r"cross[-\s]?validat)|(?:个\s*)?折(?!扣))",
-    re.IGNORECASE,
+# In evaluation protocols the modifier may precede the count
+# ("stratified 5-fold") or follow it ("5-fold nested validation").
+_CV_MODIFIER = r"(?:nested|stratified|repeated)"
+_CV_PREFIX = re.compile(rf"\b{_CV_MODIFIER}\s+$", re.I)
+_CV_SUFFIX = re.compile(
+    rf"[-\s]+(?:{_CV_MODIFIER}\s+)*(?:(?:cross[-\s]?)?validat|CV\b|(?:\w+\s+)?splits?\b)",
+    re.I,
 )
+_FOLD = re.compile(r"\s*[-‐‑]?\s*fold(s?)\b", re.I)
+_HAN_FOLD = re.compile(r"\s*(?:个\s*)?折(?!扣)")
 _MULTIPLIER = re.compile(
-    r"(?:[xX](?![A-Za-z])|\s[xX](?![A-Za-z0-9=+\-*/^_])|\s*[×✕]|\s*倍|\s*-?fold\b)",
+    r"(?:[xX](?![A-Za-z])|\s[xX](?![A-Za-z0-9=+\-*/^_])|\s*[×✕]|\s*倍)",
     re.IGNORECASE,
 )
 
@@ -160,8 +164,15 @@ def _numeric_attachments(text: str) -> Counter:
         if attachment is None and _FREQUENCY.match(rest):
             attachment = "frequency"
         if attachment is None:
-            if _CV_FOLDS.match(rest):
+            if _HAN_FOLD.match(rest):
                 attachment = "folds"
+            elif fold := _FOLD.match(rest):
+                partition = (
+                    fold[1]
+                    or _CV_PREFIX.search(text[: match.start()])
+                    or _CV_SUFFIX.match(rest, fold.end())
+                )
+                attachment = "folds" if partition else "multiplier"
             elif _MULTIPLIER.match(rest) or _FACTOR_OF.search(text[: match.start()]):
                 attachment = "multiplier"
             elif _TIMES.match(rest):
