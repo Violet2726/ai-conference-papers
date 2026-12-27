@@ -312,6 +312,11 @@ def _unexpected_english_tokens(source: str, translated: str) -> list[str]:
     """
 
     def singular(word: str) -> str:
+        # Recognize the lowercase plural suffix before case folding.
+        # LMs can appear as LM in Chinese, while LMS is a different acronym.
+        if word.endswith("s") and word[:-1].isupper():
+            return word[:-1].casefold()
+        word = word.casefold()
         if len(word) > 4 and word.endswith("ies"):
             return word[:-3] + "y"
         if len(word) > 4 and word.endswith(("sses", "xes", "zes", "ches", "shes")):
@@ -332,7 +337,9 @@ def _unexpected_english_tokens(source: str, translated: str) -> list[str]:
         text = FORMULA_PATTERN.sub(" ", text)
         text = re.sub(r"<[^>]*>", " ", text)
         text = MARKER_PATTERN.sub(" ", text)
-        return {word.casefold() for word in re.findall(r"[A-Za-z]{2,}", text)}
+        return set(re.findall(r"[A-Za-z]{2,}", text))
 
     source_forms = {singular(word) for word in prose_tokens(source)}
-    return sorted(word for word in prose_tokens(translated) if singular(word) not in source_forms)
+    return sorted(
+        {word.casefold() for word in prose_tokens(translated) if singular(word) not in source_forms}
+    )

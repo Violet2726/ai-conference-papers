@@ -10,7 +10,8 @@ from scisvc.errors import ServiceError
 from scisvc.provider.budget import CompletionUsage, RequestBudget
 from scisvc.provider.gateway import ModelGateway
 from scisvc.provider.profile import ProviderInput
-from scisvc.provider.summary import _json_object, translate_summary
+from scisvc.provider.summary import _json_object, _summary_text, translate_summary
+from scisvc.quality.residual import _unexpected_english_tokens
 
 
 def test_token_level_title_qualifier_uses_one_targeted_repair():
@@ -400,3 +401,27 @@ def test_structured_model_output_rejects_conflicting_rows_and_accepts_unicode_fe
     assert _json_object(fenced) == {"title": "方法", "abstract": "📖"}
     with pytest.raises(ValueError):
         strict_json(fenced)
+
+
+def test_summary_reads_text_markup_without_changing_math_code_or_template_fields():
+    source = (
+        r"\text{\underline{\textbf{C}}ross-domain \textsc{E}valuation} "
+        r"on {\bf News} with 81.2\% accuracy and 3\times throughput."
+    )
+    assert (
+        _summary_text(source)
+        == "Cross-domain Evaluation on News with 81.2% accuracy and 3× throughput."
+    )
+    for raw in (
+        r"$\text{error} \times x$ and \(\textbf{R}\)",
+        r"^{\textrm{A}} and \model{\textbf{arg}}",
+        r"Use {label} and <mask>.",
+        r"`\textbf{demo}` at https://example.com/test\_set",
+        r"\emph{unfinished",
+    ):
+        assert _summary_text(raw) == raw
+
+
+def test_plural_acronyms_keep_their_case_evidence():
+    assert _unexpected_english_tokens("LMs and QA", "LM 和 QAs") == []
+    assert _unexpected_english_tokens("LMS and gas", "LM 和 GA") == ["ga", "lm"]

@@ -1,6 +1,7 @@
 """Translate short paper titles and abstracts with explicit validation and bounded repair."""
 
 import json
+import re
 
 from scisvc.errors import ServiceError
 from scisvc.json_input import model_json
@@ -12,6 +13,41 @@ from scisvc.quality.fields import (
     TITLE_COMPLETENESS_GUIDANCE,
     _validate_translation_field,
 )
+from scisvc.text_shape import CODE_PATTERN, FORMULA_PATTERN, URL_PATTERN
+
+# Inline emphasis can cover just the initials of an acronym. Read it
+# before protecting identifiers and template fields, leaving math intact.
+_TEX = re.compile(
+    rf"{FORMULA_PATTERN.pattern}|(?i:{CODE_PATTERN.pattern}|{URL_PATTERN.pattern})"
+    r"|(?<!\\)\\{1,2}(?:(?P<style>emph|text(?:it|bf|tt|sf|rm|sc)?|underline)"
+    r"[ \t]*\{|(?P<symbol>[%&#_]|times(?![A-Za-z]))|[{}])"
+    r"|(?P<group>\{\\(?:em|bf|it|tt|sf|rm|sc)\s+)|[{}]"
+)
+
+
+def _summary_text(text: str) -> str:
+    """Read presentational TeX in prose, preserving code, addresses and unknown groups."""
+    if "\\" not in text:
+        return text
+    pieces = []
+    groups = []
+    pos = 0
+    for token in _TEX.finditer(text):
+        pieces.append(text[pos : token.start()])
+        value = token[0]
+        prose = not groups or groups[-1] is not None
+        if token["style"] or token["group"] or value == "{":
+            groups.append(len(pieces) if prose and value != "{" else None)
+        elif value == "}" and groups:
+            opening = groups.pop()
+            if opening is not None:
+                pieces[opening] = value = ""
+        elif prose and (code := token["symbol"]):
+            value = "×" if code == "times" else code
+        pieces.append(value)
+        pos = token.end()
+    pieces.append(text[pos:])
+    return "".join(pieces)
 
 
 def _json_object(text: str) -> dict:
@@ -33,6 +69,7 @@ def _json_object(text: str) -> dict:
 def translate_summary(
     gateway: ModelGateway, title: str, abstract: str
 ) -> tuple[str, str, CompletionUsage]:
+    title, abstract = _summary_text(title), _summary_text(abstract)
     protected_title, title_tokens = protect(title, translate_counts=True)
     protected_abstract, abstract_tokens = protect(
         abstract, start=len(title_tokens) + 1, translate_counts=True
