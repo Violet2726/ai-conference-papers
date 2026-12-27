@@ -17,6 +17,31 @@
         "sha256": "0f7e4d084c6c920d4f6deb9f4f23d985fbeeff928693a26baee336c7f8b8f881",
         "abstract_sha256": "2ef8942584491beab662497f5bdbaa6e4040fdd45883f4cd6fa6f9cd972b8454",
         "observed_on": "2026-12-26"
+      },
+      {
+        "url": "https://aclanthology.org/2024.acl-long.814.pdf",
+        "file": "acl-2024-long.814.pdf",
+        "sha256": "df8f387c62d9748c9075a8e7065ddf6c486cd42bfd8a398c4705751fc61f975e",
+        "abstract_sha256": "b190dec5b1e6819265d1b6384ee084c5a6617e500e0f7f2b19aa0132b24175d4",
+        "observed_on": "2026-12-27",
+        "corrections": [
+          [
+            "we propose ,",
+            "we propose ∞BENCH,"
+          ],
+          [
+            "tokens. comprises",
+            "tokens. ∞BENCH comprises"
+          ],
+          [
+            "tasks in are designed",
+            "tasks in ∞BENCH are designed"
+          ],
+          [
+            "Based on ,",
+            "Based on ∞BENCH,"
+          ]
+        ]
       }
     ]
   },
