@@ -201,6 +201,23 @@ test('real local session, explicit consent, disconnected acknowledgement and pri
     await views.getByRole('button', { name: '中英对照' }).press('Enter')
     await expect(page.locator('.translation-block')).toContainText('reference')
     expect(posts).toBe(1)
+    // Compare a saved translation while disconnected, without a service
+    // lookup. Reading it must preserve the comparison on return.
+    await page.locator('.paper-actions').getByRole('button', { name: '比较', exact: true }).click()
+    await page.locator('.comparison-link').click()
+    // One column uses the compact inspector, even on a large display.
+    await d(page).getByRole('combobox', { name: '比较内容' }).selectOption({ label: '机器译文' })
+    const compared = d(page).locator('.comparison-value[lang="zh-CN"]')
+    await expect(compared).toHaveText(quote)
+    await page.setViewportSize({ width: 390, height: 844 })
+    await expect(compared).toHaveText(quote)
+    await d(page).locator('.compare-title').click()
+    await expect(machine).toHaveText(quote)
+    await page.locator('.stepper .return').click()
+    await expect(compared).toHaveText(quote)
+    await page.keyboard.press('Escape')
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await expect(source).toBeVisible()
     await views.getByRole('button', { name: '原文' }).click()
     await page.locator('.paper-actions').getByRole('button', { name: '翻译', exact: true }).click()
     await login()

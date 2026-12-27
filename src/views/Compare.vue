@@ -15,7 +15,9 @@ import {
 import Modal from '../ui/Modal.vue'
 import AuthorNames from './AuthorNames.vue'
 import PaperText from '../ui/PaperText.vue'
-import AbstractSource from './AbstractSource.vue'
+import CompareAbstract from './CompareAbstract.vue'
+import { latestFor, translationRevision, showTranslation } from '../library/translations.ts'
+import type { Translation } from '../library/library.ts'
 import NotePad from './NotePad.vue'
 import { catalog } from '../data/client.ts'
 import type { Paper } from '../data/types.ts'
@@ -80,7 +82,7 @@ function measureTable(pane: HTMLElement, table: HTMLTableElement) {
   }
   pane.style.setProperty('--head-height', head + 'px')
   pane.style.setProperty('--reading-top', (anchor ? head + notes.offsetHeight : head) + 'px')
-  compactTools.value = pane.clientWidth < 48 * rem
+  compactTools.value = pane.clientWidth < (hasTranslations.value ? 58 : 48) * rem
   columns()
   return anchor
 }
@@ -159,12 +161,19 @@ const visibleColumns = computed(() => {
   return apart ? '1' + t('、', ', ') + range : range
 })
 const aspect = ref(resume?.aspect || 'overview')
+const papers = shallowRef<Paper[]>([])
+const translations = shallowRef(new Map<string, Translation>())
+const hasTranslations = computed(() => papers.value.some((p) => translations.value.has(p.id)))
+const translated = computed(() => aspect.value === 'translation')
+const readingAbstracts = computed(() => aspect.value === 'abstract' || translated.value)
 const views = computed(() => [
   { id: 'overview', name: t('概览', 'Overview') },
   { id: 'abstract', name: t('摘要', 'Abstracts') },
+  ...(hasTranslations.value
+    ? [{ id: 'translation', name: t('机器译文', small.value ? 'Translated' : 'Machine translation') }]
+    : []),
   { id: 'notes', name: t('本机笔记', 'Local notes') },
 ])
-const papers = shallowRef<Paper[]>([])
 const pending = ref(false),
   error = ref(''),
   ask = ref(false)
@@ -189,16 +198,20 @@ const bodyFields = computed(() =>
       ? [selection.value]
       : [],
 )
-watch(fields, () => {
-  if (!selection.value && !views.value.some((v) => v.id === aspect.value)) aspect.value = 'overview'
+watch([fields, hasTranslations], () => {
+  if (!selection.value && !views.value.some((v) => v.id === aspect.value))
+    aspect.value = translated.value ? 'abstract' : 'overview'
 })
 // A change of field should keep the same paper in view on a phone.
 let jump: HTMLElement | undefined
 watch(aspect, async (next, previous) => {
   const pane = scroller()
   if (!pane) return
-  const reading = !small.value && [next, previous].every((v) => v === 'abstract' || v === 'notes')
-  // The two reading views expose different amounts of the same abstract.
+  const both = [next, previous]
+  const abstract = (id: string) => id === 'abstract' || id === 'translation'
+  const parallel = both.every(abstract)
+  const reading = both.every((id) => abstract(id) || id === 'notes')
+  // The reading views expose different amounts of the same abstract.
   // Keep its beginning, middle or end visible even at the scroll limit.
   const progress = pane.scrollTop / Math.max(1, pane.scrollHeight - pane.clientHeight)
   const top = pane.getBoundingClientRect().top
@@ -208,17 +221,21 @@ watch(aspect, async (next, previous) => {
         (a) => a.getBoundingClientRect().bottom > top + 32,
       ))
     : undefined
+  const bounds = parallel && article?.getBoundingClientRect()
+  const fraction = bounds ? (top - bounds.top) / Math.max(1, bounds.height) : 0
   const focus = !!jump
   jump = undefined
   await nextTick()
   if (article) {
-    article.scrollIntoView({ block: 'start' })
+    // The abstracts can differ greatly in length between languages.
+    const current = article.getBoundingClientRect()
+    pane.scrollTop += current.top - top + current.height * fraction
     if (focus) article.querySelector<HTMLElement>('.compare-title')?.focus({ preventScroll: true })
   } else {
     const table = pane.querySelector('table')
     const pinnedNotes = table && measureTable(pane, table)
     pane.scrollTop =
-      reading && (next === 'abstract' || pinnedNotes)
+      reading && (next !== 'notes' || pinnedNotes)
         ? progress * (pane.scrollHeight - pane.clientHeight)
         : 0
   }
@@ -227,9 +244,10 @@ function compareAbstract(event: MouseEvent) {
   jump = (event.currentTarget as HTMLElement).closest('article') ?? undefined
   aspect.value = 'abstract'
 }
+let verifiedRevision: number | undefined
 watch(
-  comparing,
-  async (ids, _, cleanup) => {
+  [comparing, translationRevision],
+  async ([ids, revision], _, cleanup) => {
     if (!ids.length) {
       sheet.value = ''
       return
@@ -239,17 +257,29 @@ watch(
     ask.value = false
     error.value = ''
     const ordered = ids.flatMap((id) => papers.value.filter((p) => p.id === id))
-    if (ordered.length === ids.length) {
-      pending.value = false
+    const local = ordered.length === ids.length
+    pending.value = !local
+    if (local) {
       papers.value = ordered
-      return
+      if (revision === verifiedRevision) return
     }
     const job = new AbortController()
     cleanup(() => job.abort())
-    pending.value = true
     try {
-      const list = await catalog.call('papers', { ids }, { signal: job.signal })
-      if (!job.signal.aborted) papers.value = list
+      const list = local ? ordered : await catalog.call('papers', { ids }, { signal: job.signal })
+      if (job.signal.aborted) return
+      const verified = new Map<string, Translation>()
+      await Promise.all(
+        list.map(async (paper) => {
+          if (!paper.abstract) return
+          const entry = await latestFor(paper).catch(() => undefined)
+          if (entry?.abstract && !entry.retainedOnly) verified.set(paper.id, entry)
+        }),
+      )
+      if (job.signal.aborted) return
+      verifiedRevision = revision
+      translations.value = verified
+      if (!local) papers.value = list
     } catch (e) {
       if (!job.signal.aborted) error.value = issue(e)
     } finally {
@@ -311,6 +341,7 @@ function exportSelection() {
 }
 function read(id: string) {
   remember(id)
+  if (translated.value && translations.value.has(id)) showTranslation.value = id
   go('compare', inComparison.value ? 'replace' : 'push', id)
 }
 </script>
@@ -378,7 +409,7 @@ function read(id: string) {
         v-if="small"
         ref="layout"
         class="comparison-mobile"
-        :class="{ reading: aspect === 'abstract' || aspect === 'notes' }"
+        :class="{ reading: readingAbstracts || aspect === 'notes' }"
       >
         <article v-for="(p, i) in papers" :key="p.id">
           <header class="row">
@@ -432,15 +463,12 @@ function read(id: string) {
             :source="p"
             :snapshot="info!.snapshot"
           />
-          <template v-else-if="aspect === 'abstract'">
-            <p v-if="p.abstract" class="comparison-value" lang="en">
-              <PaperText :text="p.abstract" math links />
-            </p>
-            <p v-else class="hint">
-              {{ t('此目录未收录摘要，请核对原文。', 'Abstract unavailable. Check the source.') }}
-            </p>
-            <AbstractSource :paper="p" />
-          </template>
+          <CompareAbstract
+            v-else-if="readingAbstracts"
+            :paper="p"
+            :translated="translated"
+            :entry="translations.get(p.id)"
+          />
           <dl v-else class="facts">
             <template
               v-for="f in fields.filter((field) => field.id !== 'status' && field.value(p))"
@@ -458,7 +486,7 @@ function read(id: string) {
             </template>
           </dl>
           <div class="row comparison-sources">
-            <button v-if="aspect !== 'abstract' && p.abstract" class="link" @click="compareAbstract">
+            <button v-if="!readingAbstracts && p.abstract" class="link" @click="compareAbstract">
               {{ t('摘要', 'Abstract') }}
             </button>
             <a
@@ -602,16 +630,10 @@ function read(id: string) {
             </tr>
             <tr v-if="!selection" class="compare-abstracts">
               <th scope="row">
-                <div>{{ t('摘要', 'Abstract') }}</div>
+                <div>{{ translated ? t('机器译文', 'Translation') : t('摘要', 'Abstract') }}</div>
               </th>
               <td v-for="p in papers" :key="p.id">
-                <template v-if="p.abstract">
-                  <span lang="en"><PaperText :text="p.abstract" math links /></span>
-                  <AbstractSource :paper="p" />
-                </template>
-                <a v-else :href="p.url" target="_blank" rel="noreferrer">
-                  {{ t('在来源页核对', 'Check source') }}
-                </a>
+                <CompareAbstract :paper="p" :translated="translated" :entry="translations.get(p.id)" />
               </td>
             </tr>
             <tr v-for="f in bodyFields" :key="f.id">

@@ -612,6 +612,23 @@
   line-height: 1.72;
   font-family: var(--reading);
 }
+.compare-abstracts .hint {
+  margin-bottom: 0.45rem;
+}
+.comparison .comparison-value {
+  margin: 0;
+}
+.compare-translation-title {
+  margin: 0 0 0.6rem;
+  font-weight: 580;
+  line-height: 1.6;
+}
+.comparison-mobile .compare-translation-title {
+  margin-top: 0.75rem;
+}
+.comparison .attribution + .attribution {
+  margin-top: 0.25rem;
+}
 .comparison .row a {
   display: inline-flex;
   align-items: center;
