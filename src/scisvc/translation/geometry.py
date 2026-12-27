@@ -328,63 +328,45 @@ def dedupe_plain_text_boxes(entries, words):
                 kept.remove(child)
 
 
-def merge_caption_boxes(boxes, names, source_blocks):
-    """Join caption boxes sliced at a line boundary.
+def merge_text_fragments(boxes, names, source_blocks, words):
+    """Rejoin contiguous detections before a batch can divide a sentence.
 
-    A caption is one semantic block, but it reaches the
-    paragraph builder in slices: the detector bounds the whole
-    caption, then source-region shrinking replaces that box
-    with one box per PyMuPDF block, and the bold lead-in line
-    is its own block -- so every multi-line CLIP caption was
-    batched as a first-line fragment in one request and its
-    remainder in another, the first sentence cut in half
-    ("Figure 2. CLIP is much more efficient at zero-shot
-    transfer" / "than our image caption baseline...", Table 1
-    cut mid-word at "classi-" / "fication"). No downstream
-    merge can rejoin slices from different batches, and the
-    continuation-pair merge only takes plain/fallback rows.
-
-    Same-label caption boxes stacked contiguously over one
-    column merge when the source text itself shows one open
-    sentence across the boundary -- the same continuation
-    shape the batch router reads. Text evidence is required
-    because a detector caption box can also over-extend over
-    the body paragraph below a one-line caption (CLIP Figure
-    6): there the upper slice ends a sentence and the lower
-    opens a new one, and shrinking had separated them
-    correctly. Captions separated by figure or table content
-    sit far apart vertically, and side-by-side captions fail
-    the horizontal-overlap test.
+    Prose fragments must share a source text block. A caption often has
+    a separate bold lead-in, so match its printed blocks by caption type.
+    Both require an open sentence and overlapping columns.
     """
-
-    def box_text(box):
-        x0, y0, x1, y1 = (float(value) for value in box.xyxy[:4])
-        parts = [
-            str(block[4]).strip()
-            for block in source_blocks
-            if x0 <= (float(block[0]) + float(block[2])) / 2 <= x1
-            and y0 <= (float(block[1]) + float(block[3])) / 2 <= y1
-            and str(block[4]).strip()
-        ]
-        return " ".join(parts)
-
-    caption_labels = {"figure_caption", "table_caption"}
-    groups: dict[str, list[int]] = {}
+    groups = {}
+    texts = {}
     for position, box in enumerate(boxes):
         label = names.get(int(box.cls), "")
-        if label in caption_labels:
-            groups.setdefault(label, []).append(position)
+        if label not in {"plain text", "figure_caption", "table_caption"}:
+            continue
+        x, y, r, z = map(float, box.xyxy[:4])
+        runs = [
+            w
+            for w in (words if label == "plain text" else source_blocks)
+            if x <= (w[0] + w[2]) / 2 <= r and y <= (w[1] + w[3]) / 2 <= z and w[4].strip()
+        ]
+        if not runs:
+            continue
+        block = None
+        if label == "plain text":
+            if any(len(w) < 8 or w[5] != runs[0][5] for w in runs):
+                continue
+            block = runs[0][5]
+        texts[position] = " ".join(w[4].strip() for w in runs)
+        groups.setdefault((label, block), []).append(position)
     absorbed: set[int] = set()
-    for label, positions in groups.items():
+    for (label, _), positions in groups.items():
         if len(positions) < 2:
             continue
         ordered = sorted(positions, key=lambda p: float(boxes[p].xyxy[1]))
         anchor = ordered[0]
-        anchor_text = box_text(boxes[anchor])
+        anchor_text = texts[anchor]
         for position in ordered[1:]:
             current = boxes[anchor]
             candidate = boxes[position]
-            candidate_text = box_text(candidate)
+            candidate_text = texts[position]
             gap = float(candidate.xyxy[1]) - float(current.xyxy[3])
             line_height = min(
                 float(current.xyxy[3]) - float(current.xyxy[1]),

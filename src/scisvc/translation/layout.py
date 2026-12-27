@@ -24,7 +24,7 @@ from scisvc.translation.geometry import (
     heading_number,
     horizontal_rules,
     layout_class,
-    merge_caption_boxes,
+    merge_text_fragments,
     snap_edges,
 )
 from scisvc.translation.grids import GRID_LAYOUT, align_tables
@@ -322,11 +322,9 @@ class TextBoxLayoutModel:
             align_tables(result, source_words, source_blocks)
             if source_page is not None:
                 separate_formulas(result, source_blocks, source_words, text_label_ids)
-            # Caption slices left by source-region shrinking (or a
-            # detector that emits them) rejoin into one caption
-            # block before paragraph building and figure
-            # attribution read the boxes (see merge_caption_boxes).
-            result.boxes = merge_caption_boxes(result.boxes, result.names, source_blocks)
+            result.boxes = merge_text_fragments(
+                result.boxes, result.names, source_blocks, source_words
+            )
 
             lines = (
                 list(glyph_lines(source_page, ink=True))

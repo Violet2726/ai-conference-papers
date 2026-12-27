@@ -360,3 +360,16 @@ def test_page_break_prefers_a_clause_and_keeps_the_formula_with_its_punctuation(
         "共进行五次测试，",
         "所得均值如下。",
     ]
+
+
+def test_rendered_citation_keeps_its_brackets_across_columns():
+    citation = "(<style id='2'>Smith\xa0et\xa0al.</style>, <style id='3'>2021</style>)"
+    text = f"此前的多项工作已研究这一问题{citation}。后续研究的主要结论是{{v2}}。"
+    values = {"m1": "(Smith et al., 2021)", "m2": "{v2}"}
+    spans = _atomic_value_spans(text, values)
+    start = text.index("(")
+    assert (start, start + len(citation)) in spans
+    parts = _split_continuation_translation(text, [2, 1], spans, [Counter(), Counter({"{v2}": 1})])
+    assert "".join(parts) == text
+    assert citation in parts[0]
+    assert "{v2}" in parts[1]

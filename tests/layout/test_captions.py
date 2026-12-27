@@ -1,6 +1,6 @@
-from scisvc.translation.geometry import (
-    merge_caption_boxes,
-)
+from types import SimpleNamespace
+
+from scisvc.translation.geometry import merge_text_fragments
 from scisvc.translation.layout import TextBoxLayoutModel
 
 
@@ -91,7 +91,7 @@ def test_caption_slices_merge_only_across_an_open_sentence():
         (54.0, 452.0, 290.0, 478.0, "Figure 7. Left panel shows the", 7, 0),
         (306.0, 452.0, 542.0, 478.0, "accuracy of the right panel.", 8, 0),
     ]
-    merged = merge_caption_boxes(boxes, names, blocks)
+    merged = merge_text_fragments(boxes, names, blocks, [])
     figure = [box.xyxy for box in merged if box.cls == 0]
     table = [box.xyxy for box in merged if box.cls == 1]
     assert [54.4, 232.7, 291.1, 319.4] in figure
@@ -185,3 +185,23 @@ def test_shrunk_caption_slices_rejoin_before_paragraph_building():
     captions = [box.xyxy for box in result.boxes if box.cls == 0]
     assert len(captions) == 1
     assert captions[0][1] <= 232.0 and captions[0][3] >= 318.0
+
+
+def test_rejoin_only_an_unfinished_sentence_inside_the_same_printed_block():
+    def join(end, block):
+        boxes = [
+            SimpleNamespace(cls=0, xyxy=rect) for rect in ([20, 34, 223, 46], [20, 48, 220, 60])
+        ]
+        words = [
+            (21, 35, 55, 45, "We", 0, 0, 0),
+            (58, 35, 127, 45, "need", 0, 0, 1),
+            (129, 35, 160, 45, "to", 0, 0, 2),
+            (164, 35, 222, 45, end, 0, 0, 3),
+            (21, 49, 53, 59, "late", block, 1, 0),
+            (55, 49, 153, 59, "consistently.", block, 1, 1),
+        ]
+        return [box.xyxy for box in merge_text_fragments(boxes, {0: "plain text"}, [], words)]
+
+    assert join("trans-", 0) == [[20, 34, 223, 60]]
+    assert len(join("trans-", 1)) == 2
+    assert len(join("stop.", 0)) == 2

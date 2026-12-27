@@ -167,27 +167,37 @@ def _split_delimiters(text: str):
                 yield start, end
 
 
-def _url_spans(text: str, formulas: dict[str, str] | None):
-    """Read path punctuation in the text layer, returning the original slot positions."""
-    if not formulas or "://" not in text:
+def _typeset_literals(text: str, formulas: dict[str, str] | None):
+    """Match literal fields and addresses across typeset punctuation."""
+    if not formulas:
         return
     pieces, offsets = [], []
     last = 0
+    address = "://" in text
     for slot in ENGINE_PLACEHOLDER_PATTERN.finditer(text):
-        glyph = formulas.get(slot[0], "")
-        if len(glyph) == 1 and glyph in "_-./%~?#&=":
-            # Text normalization spaces placeholders next to words. Read
-            # the URL without those spaces but keep the original runs.
-            before = text[last : slot.start()].rstrip(" ")
-            pieces.append(before + glyph)
-            offsets.extend(range(last, last + len(before)))
-            offsets.append(slot.start())
-            last = slot.end() + text.startswith(" ", slot.end())
+        glyph = formulas.get(slot[0], "").strip()
+        # One cluster can also include a delimiter or number on the
+        # outside of a field. Only the edge facing the name matters.
+        if glyph.endswith("<"):
+            glyph = "<"
+        elif glyph.startswith(">"):
+            glyph = ">"
+        elif not (address and len(glyph) == 1 and glyph in "_-./%~?#&="):
+            continue
+        # Ignore spaces inserted around placeholders by text normalization.
+        before = text[last : slot.start()].rstrip(" ")
+        pieces.append(before + glyph)
+        offsets.extend(range(last, last + len(before)))
+        offsets.append(slot.start())
+        last = slot.end() + text.startswith(" ", slot.end())
     if last:
         pieces.append(text[last:])
         offsets.extend(range(last, len(text) + 1))
-        for url in URL_PATTERN.finditer("".join(pieces)):
-            yield offsets[url.start()], offsets[url.end()]
+        surface = "".join(pieces)
+        for pattern in (TEMPLATE_FIELD_PATTERN, URL_PATTERN):
+            for token in pattern.finditer(surface):
+                start, end = offsets[token.start()], offsets[token.end()]
+                yield start, end - text[end - 1].isspace()
 
 
 def _protected_spans(text: str, formulas: dict[str, str] | None) -> list[tuple[int, int]]:
@@ -209,7 +219,7 @@ def _protected_spans(text: str, formulas: dict[str, str] | None) -> list[tuple[i
     # the model may render as Chinese quotes around the marker.
     spans = _literal_quoted_spans(visible_text, visible_offsets, visible_runs)
     spans.extend(formula_spans)
-    for start, end in _url_spans(visible_text, formulas):
+    for start, end in _typeset_literals(visible_text, formulas):
         spans.append((visible_offsets[start], visible_offsets[end - 1] + 1))
     # One run may hold the last digit of a decimal together with its
     # citation. Only join the point when the renderer attests the digit.
@@ -446,7 +456,7 @@ def separate_residual_prose_prefixes(text: str) -> str:
 
 
 _COUNT = re.compile(
-    r"(?<![\w.,/+−–-])([0-9]{1,9}(?:\.[0-9]{1,9})?)\s+(million|billion)\b(?![-/])",
+    r"(?<![\w.,/+−–-])([0-9]{1,9}(?:\.[0-9]{1,9})?)\s+(thousand|million|billion)\b(?![-/])",
     re.IGNORECASE,
 )
 _SHARED_SCALE = re.compile(r"\d\s*(?:[,–−-]|to|or|and)\s*$", re.IGNORECASE)
@@ -458,7 +468,7 @@ def _render_count(match: re.Match[str]) -> str:
     if _SHARED_SCALE.search(match.string[: match.start()]):
         return match[0]
     number = Decimal(match[1])
-    power = 6 if match[2].casefold() == "million" else 9
+    power = {"thousand": 3, "million": 6, "billion": 9}[match[2].casefold()]
     if number.scaleb(power) < 10_000:
         return match[0]
     scale = 8 if number.scaleb(power) >= 100_000_000 else 4

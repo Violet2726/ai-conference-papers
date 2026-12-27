@@ -1,7 +1,9 @@
 """Rejoin and redistribute title and continuation translations across layout fragments."""
 
 import re
+import unicodedata
 from collections import Counter
+from itertools import accumulate
 from math import ceil
 
 from scisvc.classification.decision import classify_row
@@ -68,18 +70,12 @@ def _split_title_translation(
     ]
 
 
-def _visible_widths(text: str) -> list[int]:
-    """Rendered prefix lengths, omitting the nonprinting font instructions."""
-    widths = [0]
-    start = 0
+def _visible_widths(text: str) -> list[float]:
+    """Approximate line use in ems; a Latin citation takes less space than Chinese prose."""
+    advances = [1.0 if unicodedata.east_asian_width(c) in {"W", "F"} else 0.5 for c in text]
     for tag in RICH_TAG_PATTERN.finditer(text):
-        width = widths[-1]
-        widths.extend(range(width + 1, width + 1 + tag.start() - start))
-        widths.extend([widths[-1]] * len(tag[0]))
-        start = tag.end()
-    width = widths[-1]
-    widths.extend(range(width + 1, width + 1 + len(text) - start))
-    return widths
+        advances[tag.start() : tag.end()] = [0.0] * len(tag[0])
+    return list(accumulate(advances, initial=0.0))
 
 
 def _weighted_cut(
@@ -88,7 +84,7 @@ def _weighted_cut(
     lower: int,
     upper: int,
     atomic_spans: list[tuple[int, int]],
-    widths: list[int] | None = None,
+    widths: list[float] | None = None,
     term_interiors: frozenset[int] = frozenset(),
 ) -> int | None:
     """Choose a cut near the rendered target outside words, values and paired tags."""
@@ -270,7 +266,9 @@ def _atomic_value_spans(translated: str, markers: dict[str, str]) -> list[tuple[
     for the *next* sentence. Map only its visible characters back to the
     layout so spacing between tags cannot split it or bind that sentence.
     """
-    visible, offsets, _ = _visible_stream(translated)
+    # The renderer binds the words of a citation with non-breaking spaces.
+    # Match by glyph position without changing the typeset text.
+    visible, offsets, _ = _visible_stream(translated.replace("\xa0", " "))
     spans = []
     opened = []
     for tag in RICH_TAG_PATTERN.finditer(translated):
@@ -280,6 +278,7 @@ def _atomic_value_spans(translated: str, markers: dict[str, str]) -> list[tuple[
             opened.append(tag.start())
             spans.append(tag.span())
     for original in set(markers.values()):
+        original = original.replace("\xa0", " ")
         for form in {flatten_rich_text(original), RICH_TAG_PATTERN.sub("", original)}:
             if not form:
                 continue

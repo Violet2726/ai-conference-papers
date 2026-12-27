@@ -47,9 +47,9 @@ PAIRED_TAG_PATTERN = re.compile(
 # Engine placeholders hide a formula -- or, routinely, a single
 # accented glyph the layout engine could not typeset as text.
 ENGINE_PLACEHOLDER_PATTERN = re.compile(r"\{[vf]\d+\}", re.IGNORECASE)
-# Named fields are literal parts of prompts and data templates. Braced layout
-# operators have their own grammar and never represent user-supplied fields.
-TEMPLATE_FIELD_PATTERN = re.compile(r"\{(?![vf]\d+\})[A-Za-z_][A-Za-z0-9_-]{0,127}\}", re.I)
+# Named fields and special tokens are literal parts of prompts and datasets.
+_FIELD_NAME = r"[A-Za-z_][A-Za-z0-9_-]{0,127}"
+TEMPLATE_FIELD_PATTERN = re.compile(rf"\{{(?![vf]\d+\}}){_FIELD_NAME}\}}|</?{_FIELD_NAME}>", re.I)
 OPTIMIZER_PATTERN = re.compile(r"(?<![A-Za-z])arg\s*(?:min|max)(?![A-Za-z])", re.I)
 
 

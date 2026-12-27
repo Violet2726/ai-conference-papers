@@ -338,3 +338,25 @@ def test_prose_counts_are_bound_and_rendered_exactly_in_chinese():
 def test_counts_never_rewrite_shared_scales_identifiers_or_literals(source):
     protected, tokens = protect(source, translate_counts=True)
     assert restore(protected, tokens) == source
+
+
+def test_written_quantities_may_use_digits_without_loosening_attachment_checks():
+    source = r"With ten languages from five families we report a 6~300\times speedup."
+    _validate_preserved_numbers(source, "我们在 5 个语系的 10 种语言上获得 6~300× 的加速。")
+    _validate_preserved_numbers(source, "我们在五个语系的十种语言上获得 6~300 倍的加速。")
+    _validate_preserved_numbers(
+        "thirty-five thousand texts from seven domains", "来自七个领域的 3.5 万篇文本"
+    )
+    _validate_preserved_numbers("two sets of 5 samples and two tasks", "2 组各 5 个样本和两项任务")
+    for original, wrong in [
+        (source, "5 个语系的 11 种语言，6~300 倍加速。"),
+        (source, "5 个语系的 10 种语言，6~300 加速。"),
+        ("five datasets", "5 倍数据集"),
+        ("five datasets", "5 个数据集和 5 个模型"),
+        ("twenty-five classes", "5 个类别"),
+        ("thirty-five thousand examples", "3.5 亿个样本"),
+        ("in one of the tests", "1% 的测试"),
+        ("We used 8 GPUs on eight tasks.", "我们在 8 项任务中使用 9 块显卡。"),
+    ]:
+        with pytest.raises(ServiceError):
+            _validate_preserved_numbers(original, wrong)

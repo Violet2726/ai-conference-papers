@@ -115,7 +115,7 @@ _CV_SUFFIX = re.compile(
 _FOLD = re.compile(r"\s*[-‐‑]?\s*fold(s?)\b", re.I)
 _HAN_FOLD = re.compile(r"\s*(?:个\s*)?折(?!扣)")
 _MULTIPLIER = re.compile(
-    r"(?:[xX](?![A-Za-z])|\s[xX](?![A-Za-z0-9=+\-*/^_])|\s*[×✕]|\s*倍)",
+    r"(?:[xX](?![A-Za-z])|\s[xX](?![A-Za-z0-9=+\-*/^_])|\s*(?:[×✕]|\\times\b)|\s*倍)",
     re.IGNORECASE,
 )
 
@@ -270,6 +270,36 @@ def _validate_part_whole_relations(source_text: str, translated_text: str) -> No
             )
 
 
+_SMALL = (
+    "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen "
+    "fifteen sixteen seventeen eighteen nineteen"
+).split()
+_TENS = "twenty thirty forty fifty sixty seventy eighty ninety".split()
+_CARDINALS = {word: i for i, word in enumerate(_SMALL)}
+_CARDINALS.update({word: 10 * i for i, word in enumerate(_TENS, 2)})
+_WRITTEN_COUNT = re.compile(
+    rf"(?<![\w/-])(?:(?:{'|'.join(_TENS)})(?:[-\s](?:{'|'.join(_SMALL[1:10])}))?"
+    rf"|{'|'.join(_SMALL)})(?=\s+(?!hundred\b|point\b|of\b)[a-z])",
+    re.I,
+)
+
+
+def _written_counts(source: str, additional: Counter, localize: bool) -> str:
+    """Account for digits used in place of English words, without changing the translation."""
+
+    def project(match):
+        value = str(sum(_CARDINALS[word] for word in match[0].lower().replace("-", " ").split()))
+        expected = value
+        if localize and (scale := _MAGNITUDE_WORD.match(source, match.end())):
+            expected = localized_counts(value + scale[0]).split()[0]
+        if additional[expected] > 0:
+            additional[expected] -= 1
+            return value
+        return match[0]
+
+    return _WRITTEN_COUNT.sub(project, source)
+
+
 def _validate_preserved_numbers(source: str, translated: str) -> None:
     def fields(text):
         return Counter(TEMPLATE_FIELD_PATTERN.findall(RICH_TAG_PATTERN.sub("", text)))
@@ -336,10 +366,17 @@ def _validate_preserved_numbers(source: str, translated: str) -> None:
 
     # The expected coefficient changes only for a Chinese 万 or 亿 count.
     # The numeric and magnitude checks below still require an exact match.
-    if re.search(r"\d\s*(?:万(?!亿)|亿)", translated_text):
+    localize = bool(re.search(r"\d\s*(?:万(?!亿)|亿)", translated_text))
+    if localize:
         source_text = localized_counts(source_text)
     source_numbers = Counter(NUMBER_PATTERN.findall(source_text))
     translated_numbers = Counter(NUMBER_PATTERN.findall(translated_text))
+    # A digit already present in the source cannot also pay for a written count.
+    if extra := translated_numbers - source_numbers:
+        source_text = _written_counts(source_text, extra, localize)
+        if localize:
+            source_text = localized_counts(source_text)
+        source_numbers = Counter(NUMBER_PATTERN.findall(source_text))
     # A month name localized as a number ("Dec 10th" -> "12月10日") is
     # faithful translation, not an invented value. Only the explicit
     # "<number>月" form is excused, and only beyond the source count.

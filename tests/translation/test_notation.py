@@ -235,3 +235,15 @@ def test_url_with_path_glyphs_remains_literal_on_individual_retry(monkeypatch):
     assert protected.startswith("We use ") and protected.endswith(" for training.")
     assert "steps" not in protected
     assert restore(protected, values) == prose
+
+
+def test_named_fields_use_the_printed_delimiters_and_leave_prose_visible():
+    source = "Use {v1} boundary {v2} and <mask> between sentences."
+    for closing in (">", "> 2"):
+        protected, markers = protect(source, formulas={"{v1}": "<", "{v2}": closing})
+        assert list(markers.values()) == ["{v1} boundary {v2}", "<mask>"]
+        assert restore(protected, markers) == source
+    for readings in (None, {"{v1}": "<", "{v2}": "<="}, {"{v1}": "x", "{v2}": "y"}):
+        protected, markers = protect(source, formulas=readings)
+        assert "boundary" in protected
+        assert restore(protected, markers) == source
