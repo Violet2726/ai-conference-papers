@@ -38,6 +38,83 @@
         "sha256": "a1c4e22bcdb1f5583eb33dd1abfe3f6a05ad4e156e62f83959ede2a95857ace5",
         "abstract_sha256": "147d04edfd095d18b43efd7ec304e70f0bae236514352b2e763b78a894a50c94",
         "observed_on": "2026-12-26"
+      },
+      {
+        "url": "https://aclanthology.org/2026.acl-long.16.pdf",
+        "file": "acl-2026-long.16.pdf",
+        "sha256": "879760be80f98f66c31809875a442cd38c5ade31364d6de35c20bd920a84376e",
+        "abstract_sha256": "d2b930daf059015f5cc30b560f702a1e206dde5b63858aa69ff411ad9429a5c4",
+        "observed_on": "2026-12-27",
+        "corrections": [
+          [
+            "exceeding 300 for",
+            "exceeding $300 for"
+          ]
+        ]
+      },
+      {
+        "url": "https://aclanthology.org/2026.acl-long.1236.pdf",
+        "file": "acl-2026-long.1236.pdf",
+        "sha256": "ffb965d77b8e88455aad23e5e4f03784fca9590d95093686da8a60ea6c73bb2f",
+        "abstract_sha256": "10fc48cca812bdd6151550e0afdc9b1a84462a836eb632c168d93394f186f720",
+        "observed_on": "2026-12-27",
+        "corrections": [
+          [
+            "only 0.41 per",
+            "only $0.41 per"
+          ]
+        ]
+      },
+      {
+        "url": "https://aclanthology.org/2026.acl-long.1661.pdf",
+        "file": "acl-2026-long.1661.pdf",
+        "sha256": "ac83cd529212b462f664cdd6433d19935990569db950443c8c124e0e39f11266",
+        "abstract_sha256": "e83150be1ba13a9449e46043cd13c5cff15c32ce1bf92f3434a5eab3db1f1581",
+        "observed_on": "2026-12-27",
+        "corrections": [
+          [
+            "0.005 and 0.38",
+            "$0.005 and 0.38"
+          ]
+        ]
+      },
+      {
+        "url": "https://aclanthology.org/2026.acl-long.1922.pdf",
+        "file": "acl-2026-long.1922.pdf",
+        "sha256": "63e4fc481587740c52d82ce1098dd91f00872661519a48e124ba3ea30bd9999c",
+        "abstract_sha256": "8e124fd27e98d1f0ab7e4795e445a911f13184170c65a661f8df9d1326e038d9",
+        "observed_on": "2026-12-27",
+        "corrections": [
+          [
+            "budget under 1,000",
+            "budget under $1,000"
+          ]
+        ]
+      },
+      {
+        "url": "https://aclanthology.org/2026.acl-long.2122.pdf",
+        "file": "acl-2026-long.2122.pdf",
+        "sha256": "0a176edcf9be7cb89e978f13bfa4c8af259afa21d91374febde42d9af090fdaf",
+        "abstract_sha256": "e4684897b1abfc311744f6971a45bae0bdf8713f394ccdc36a9cad7401352671",
+        "observed_on": "2026-12-27",
+        "corrections": [
+          [
+            "rewards.To",
+            "rewards. To"
+          ],
+          [
+            "problem.In",
+            "problem. In"
+          ],
+          [
+            "around 50\\\\%$ compared",
+            "around 50% compared"
+          ],
+          [
+            "below $10\\\\%$ across",
+            "below 10% across"
+          ]
+        ]
       }
     ]
   },

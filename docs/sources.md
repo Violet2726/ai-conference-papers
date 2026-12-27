@@ -19,7 +19,7 @@
 
 ## 字段映射和去重
 
-- **ACL** 读取 `long` 和 `short` 卷并跳过移除或撤稿的条目，取用 Anthology 编号、按署名顺序列出的作者、摘要和 DOI。卷册缺少摘要时，按论文链接、标题、论文文件及提取文本的 SHA-256 核实首页。两份摘要分别来自 [ACL 2024](https://aclanthology.org/2024.acl-long.475/) 和 [ACL 2026](https://aclanthology.org/2026.acl-long.1232/)。记录的 publication 字段给出实际采用的来源。
+- **ACL** 读取 `long` 和 `short` 卷并跳过移除或撤稿的条目，取用 Anthology 编号、按署名顺序列出的作者、摘要和 DOI。卷册缺少摘要时，按论文链接、标题、论文文件及提取文本的 SHA-256 核实首页。两份摘要分别来自 [ACL 2024](https://aclanthology.org/2024.acl-long.475/) 和 [ACL 2026](https://aclanthology.org/2026.acl-long.1232/)。保留 XML 中数学表达式的边界和段间空格。[卷册登记](../sources/volumes.json)记录了另五篇对照出版稿核实的金额和百分数订正。`evidence.publication` 指向采用的卷册或论文。
 - **AAAI** 根据 AAAI Press 年度目录选择技术和专题卷册，用 OJS 文章列表定位轨道并排除明确标注撤稿的记录。按 OJS 文章编号匹配 OAI-PMH 的作者、DOI 和采集所需字段。OAI-PMH 按月抓取，接口遇到坏记录时会切分故障窗口并尝试单篇补取。
 - **ICLR、ICML 和已出版的 NeurIPS** 以正式卷册为名单。按论文链接、OpenReview forum ID 或双方唯一的规范化标题关联日程补充字段。NeurIPS DOI 通过该卷的 Crossref 记录匹配。遇到作者占位或题名前的数学符号缺失，按会议正式 PDF 首页核实，姓名无法唯一确认时停止构建。
 - **ICLR、ICML、NeurIPS 官方日程** 的论文按 OpenReview forum ID、活动关联和标题归并。仅保留目标轨道的论文活动，同一论文的多场展示取最高报告形式。占位链接不作为 OpenReview ID。
@@ -44,10 +44,10 @@
 
 | 来源 | 条数 | 核对方式 |
 |---|---:|---|
-| [ACL 与 PMLR 卷册](../sources/volumes.json) | 20,329 | 卷册、规范页面与题名，含两条单篇核对的 ACL 摘要 |
+| [ACL 与 PMLR 卷册](../sources/volumes.json) | 20,327 | 论文链接与题名核对，逐处校正卷册中的转义错误 |
 | [项目存档](https://github.com/Violet2726/ai-conference-papers/tree/f5fbfbe3daa08740befdc80bea181b82a9ece580/data) | 41,178 | 清单和逐届文件散列，论文 ID、题名、作者与稳定标识 |
 | [OpenReview](https://openreview.net/) | 35,170 | 同一论坛编号、录用状态、题名和署名 |
-| 出版稿首页 | 26 | PDF 和校阅文本分别校验。修复截断、错贴摘要和丢失的脚注链接 |
+| 出版稿首页 | 28 | PDF 和校阅文本分别校验。修复截断、错贴摘要和丢失的脚注链接 |
 | [ACM MM 会议日程](https://2026.acmmm.org/site/technical-programme.html) | 31 | 会议、题名与作者，绑定到具体出版记录 |
 | [Semantic Scholar](https://www.semanticscholar.org/) 与 [OpenAlex](https://openalex.org/) | 135 | 本届 DOI 与题名一致，保留单条来源 |
 | [arXiv 元数据](https://arxiv.org/) | 164 | 保留版本号，要求题名唯一、署名次序相符且无冲突 DOI |

@@ -10,10 +10,30 @@ import re
 from xml.etree import ElementTree as ET
 
 from .http import Fetcher
-from .text import clean, clean_or_none, paper_record, xml_text
+from .text import clean, clean_or_none, paper_record
 
 ANTHOLOGY_XML = "https://raw.githubusercontent.com/acl-org/acl-anthology/master/data/xml/{year}.acl.xml"
 VOLUMES = {"long": "Long", "short": "Short"}
+
+
+_TEXT_STYLE = re.compile(r"\\(?:emph|text[a-z]*|underline|mbox|bf|it|em|tt|sf|rm|sc)(?![A-Za-z])")
+
+
+def _content(element: ET.Element) -> str:
+    if element.tag == "par":
+        return " "
+    text = element.text or ""
+    if element.tag == "tex-math":
+        # Anthology also uses this tag for emphasis, plain names and
+        # unclosed prices. Only delimit genuine TeX notation. In particular,
+        # wrapping a prose style in math would hide words from translation.
+        if "$" not in text and re.search(r"\\[a-zA-Z]+|(?<!\\)[_^]", _TEXT_STYLE.sub("", text)):
+            return r"\(" + text.strip() + r"\)"
+    return text + "".join(_content(child) + (child.tail or "") for child in element)
+
+
+def xml_text(element: ET.Element | None) -> str:
+    return clean(_content(element)) if element is not None else ""
 
 
 def parse(xml: bytes, year: int) -> list[dict]:

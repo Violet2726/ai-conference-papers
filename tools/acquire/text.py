@@ -5,7 +5,6 @@ from __future__ import annotations
 import html
 import re
 import unicodedata
-from xml.etree.ElementTree import Element
 
 _WHITESPACE = re.compile(r"\s+")
 # ACM abstracts may contain HTML links. Keep the visible label while dropping
@@ -56,11 +55,6 @@ def clean_or_none(value: object) -> str | None:
 def strip_tags(value: object) -> str:
     """For short labels (issue titles, headings) where any tag can go."""
     return clean(_ANY_TAG.sub(" ", str(value or "")))
-
-
-def xml_text(element: Element | None) -> str:
-    """All text inside an XML element (markup such as <fixed-case> is flattened)."""
-    return clean("".join(element.itertext())) if element is not None else ""
 
 
 def title_key(title: str) -> str:

@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026.12.27
+
+- Preserve mathematical notation in ACL titles and abstracts. Five ACL abstracts have corrections checked against their published first pages. The snapshot still contains 97,150 records and 97,033 abstracts.
+- Reuse lexical matches across repeated searches and filter changes within one catalog session.
+
 ## 2026.12.26
 
 - Catalog contract 5 records the origin of each abstract and any separate preprint. Search and local snapshot installation work offline. Update the checked-out code and data with Git.

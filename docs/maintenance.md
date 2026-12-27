@@ -27,13 +27,13 @@ python3.12 -m tools.assess work/rebuilt --snapshot "$PIN" --reports work/reports
 
 ## 采集更新
 
-1. 用 `tools.collect` 采集变化的届次，对照 [届次登记](../sources/editions.json) 检查来源、输入散列、轨道、条数、DOI 和作者顺序。用 `python -m tools.volumes --input work/input` 核对 ACL 和 PMLR 原始卷册。保留上游文件与原始声明，核验材料不进入网页。
+1. 用 `tools.collect` 采集变化的届次，对照 [届次登记](../sources/editions.json) 检查来源、输入散列、轨道、条数、DOI 和作者顺序。用 `python -m tools.volumes --input work/input` 核对 ACL 和 PMLR 原始卷册。卷册有误时，在对应论文的 `articles` 条目中登记 PDF、订正后的摘要散列和逐处 `corrections`。原片段必须唯一，替换文字须能在同一篇出版稿的首页摘要中核实。保留上游文件与原始声明，核验材料不进入网页。
 2. 按 [来源清单](../sources/abstracts.json) 准备独立的 `work/metadata`。`archive/` 是指定历史提交的 `data/` 目录，`openreview/` 存放按年固定的记录，`arxiv.zip` 为元数据快照。`observations.jsonl` 保存按 ID 排序的逐条核对结果，每行含 `id`、`title`、`doi`、`provider`、`locator` 和 `abstract`。使用首页订正时另存 `<id>.pdf`，在 [订正记录](../sources/decisions.json) 登记文件与核对文本的散列。核对公式、断行、摘要末尾和作者顺序，勿把正文、页脚或单独的材料链接并入摘要。
 3. 运行 `python -m tools.audit --input work/input --metadata work/metadata`，逐届核对观察日期、来源数量及变动项。新输入无法自动改写登记。确认后才更新 `release_sha256`。确切的订正要注明公开证据，预印本变更与会议出版状态分开处理。
 4. 在独立目录编译。新快照完成审阅后将 `confpapers/data/` 和 `confpapers/pin.json` 一起提交到 Git。工具的 `--release` 是本地目录版本名。
 
 ~~~sh
-python -m tools.compile --input work/input --metadata work/metadata --release data-2026.12.26 --output work/full > work/full.json
+python -m tools.compile --input work/input --metadata work/metadata --release data-2026.12.27 --output work/full > work/full.json
 PIN=$(python -c 'import json; print(json.load(open("work/full.json"))["snapshot"])')
 python -m tools.audit --input work/input --release work/full --snapshot "$PIN" > work/audit.json
 python -m tools.assess work/full --snapshot "$PIN" --reports work/reports

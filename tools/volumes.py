@@ -60,7 +60,10 @@ def published(root: Path, edition: str, rows: list[dict]) -> None:
     for r in rows:
         final = primary[r["url"]]
         title = final.get("original", final["title"])
-        if title_key(r["title"]) not in (
+        # Compare the literal characters first. An undelimited command next
+        # to a name would otherwise swallow the name during title folding.
+        flat = title.replace(r"\(", "").replace(r"\)", "")
+        if r["title"] != flat and title_key(r["title"]) not in (
             title_key(title),
             title_key(title.replace("{", "").replace("}", "")),
         ):
@@ -70,20 +73,20 @@ def published(root: Path, edition: str, rows: list[dict]) -> None:
         r["title"] = final["title"]
         r["abstract"] = final["abstract"]
         if article := articles.pop(r["pdf_url"], None):
-            if r["abstract"] or final.get("pdf_url") != r["pdf_url"]:
+            if final.get("pdf_url") != r["pdf_url"]:
                 raise ValueError(f"{r['id']}: article conflicts with volume")
             r["abstract"] = from_pdf(root / "evidence" / article["file"], r, article)
     if articles:
         raise ValueError(f"{edition}: unresolved article registrations")
 
 
-def publication(edition: str, row: dict) -> str | None:
+def publication(edition: str, row: dict) -> dict:
     """Cite the evidence actually used for the released abstract."""
     pin = PINS.get(edition, {})
     for article in pin.get("articles", []):
         if row.get("pdf_url") == article["url"]:
-            return article["url"]
-    return pin.get("url")
+            return article
+    return pin
 
 
 def _inputs(editions: list[str] | None):

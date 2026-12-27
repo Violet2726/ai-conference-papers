@@ -70,6 +70,40 @@ def test_unregistered_abstract_evidence_cannot_enter_another_volume(tmp_path, mo
         published(tmp_path, "acl/2025", parse(data, 2025))
 
 
+def test_published_correction_changes_only_the_attested_span(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    import pypdf
+
+    from tools.acquire.fulltext import from_pdf
+
+    path = tmp_path / "evidence.pdf"
+    path.write_bytes(b"fixture")
+    url = "https://aclanthology.org/2026.acl-long.5.pdf"
+    sentence = "We evaluate an English corpus in four different domains. "
+    printed = (
+        "Learning about Data\nAbstract\nThe price for Model-38B is $14. "
+        + sentence * 5
+        + "\n1 Introduction\n"
+    )
+    page = SimpleNamespace(extract_text=lambda: printed)
+    monkeypatch.setattr(pypdf, "PdfReader", lambda _: SimpleNamespace(pages=[page]))
+    record = dict(title="Learning about Data", pdf_url=url, abstract="The price for Model-3-8B is 14.")
+    expected = "The price for Model-3-8B is $14."
+    source = dict(
+        url=url,
+        sha256=sha256(path.read_bytes()).hexdigest(),
+        abstract_sha256=sha256(expected.encode()).hexdigest(),
+        corrections=[["is 14.", "is $14."]],
+    )
+    assert from_pdf(path, record, source) == expected
+    for pair in [["is 14.", "is $15."], ["is 17.", "is $14."]]:
+        with pytest.raises(ValueError, match="Unconfirmed"):
+            from_pdf(path, record, dict(source, corrections=[pair]))
+    with pytest.raises(ValueError, match="Conflicting"):
+        from_pdf(path, record, dict(source, corrections=[]))
+
+
 class Cursor:
     def __init__(self, second):
         self.pages = iter(

@@ -35,6 +35,18 @@ def test_acl_keeps_only_main_conference_volumes():
     assert all(check_record(r, "acl", 2024) == [] for r in records)
 
 
+def test_acl_keeps_formula_boundaries_and_distinguishes_styled_prose():
+    text = (
+        rb"Use <b><tex-math>N_i \sum_{j} f_j</tex-math></b>."
+        rb"<par/>Compare <tex-math>\textit{the full sentence}</tex-math> "
+        rb"with <tex-math>\alpha</tex-math>-decay."
+    )
+    xml = ACL_XML.replace(b"Line one.\n        Line <b>two</b>.", text)
+    assert acl.parse(xml, 2024)[0]["abstract"] == (
+        r"Use \(N_i \sum_{j} f_j\). Compare \textit{the full sentence} with \(\alpha\)-decay."
+    )
+
+
 def test_aaai_section_classification():
     assert aaai.classify_section("AAAI Technical Track on Computer Vision VIII") == (
         "Main",

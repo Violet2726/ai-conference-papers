@@ -58,11 +58,14 @@ def admit(row: dict, edition: str, meta: dict, *, synthetic: bool = False) -> di
     missing = {k: "not_provided" for k, v in record.items() if v is None}
     if status in INACTIVE:
         missing["abstract"] = "unverified"
+    source = {} if synthetic else publication(edition, record)
     credit = None
     if record["abstract"]:
-        credit = abstract_source(
-            "synthetic" if synthetic else "proceedings", record["url"], meta["observed_on"]
-        )
+        provider, locator = "synthetic" if synthetic else "proceedings", record["url"]
+        if "abstract_sha256" in source and not source.get("corrections"):
+            provider, locator = "publisher_pdf", source["url"]
+        credit = abstract_source(provider, locator, source.get("observed_on", meta["observed_on"]))
+    correction = source if source.get("corrections") else {}
     record.update(
         status=status,
         relations=decision.get("relations", []),
@@ -70,12 +73,12 @@ def admit(row: dict, edition: str, meta: dict, *, synthetic: bool = False) -> di
             "source": edition,
             "locator": record["url"],
             "observed_on": meta["observed_on"],
-            "publication": None if synthetic else publication(edition, record),
+            "publication": source.get("url"),
             "metadata": "synthetic" if synthetic else "bibliographic_facts",
             "abstract": credit,
             "missing": missing,
-            "notice": decision.get("notice"),
-            "effective_on": decision.get("effective_on"),
+            "notice": decision.get("notice", correction.get("url")),
+            "effective_on": decision.get("effective_on", correction.get("observed_on")),
         },
     )
     if target := UNRESOLVED["records"].get(row["doi"]):

@@ -1,4 +1,4 @@
-"""Resolve missing publisher XML abstracts against the corresponding proceedings PDFs."""
+"""Verify abstract corrections and missing metadata against the proceedings PDF."""
 
 from __future__ import annotations
 
@@ -64,7 +64,17 @@ def from_pdf(file: Path, record: dict, source: dict) -> str:
     ):
         raise ValueError("Published PDF does not match its registration")
     first_page = PdfReader(file).pages[0].extract_text()
-    result = read_abstract(first_page, record["title"])
+    printed = read_abstract(first_page, record["title"])
+    # Keep a complete volume abstract. Extracted PDF text can itself lose
+    # hyphens at line breaks, particularly within model names.
+    edits = source.get("corrections")
+    if bool(record["abstract"]) != bool(edits):
+        raise ValueError("Conflicting volume and article registration")
+    result = record["abstract"] or printed
+    for old, new in edits or ():
+        if not old or result.count(old) != 1 or not new or new not in printed:
+            raise ValueError("Unconfirmed abstract correction")
+        result = result.replace(old, new)
     if hashlib.sha256(result.encode()).hexdigest() != source["abstract_sha256"]:
         raise ValueError("PDF extraction differs from the reviewed abstract")
     return result
