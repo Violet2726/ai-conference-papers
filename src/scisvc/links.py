@@ -33,19 +33,16 @@ def web_link(uri: str | None) -> bool:
         return False
 
 
+def _page_point(source, page: int, destination: dict) -> pymupdf.Point:
+    """Normalize named PDF coordinates before writing a direct page jump."""
+    point = pymupdf.Point(destination["to"])
+    if destination.get("kind") == pymupdf.LINK_NAMED:
+        return point * source[page].transformation_matrix
+    return point
+
+
 def _restore_source_toc(source, translated, *, first_source_page: int) -> int:
-    """Write the source outline into an output that has none.
-
-    The engine migrates the table of contents only to the bilingual
-    PDF, so the monolingual PDF loses it entirely (and a merged
-    recovery output loses it for either kind). Entries are page-mapped
-    like internal links; destinations become plain page jumps because
-    the source named destinations do not exist in the output. An
-    output that already carries an outline is left untouched.
-    """
-
-    if translated.get_toc():
-        return 0
+    """Restore the source outline, including locations lost during page assembly."""
     entries = []
     previous_level = 0
     for level, title, page, *rest in source.get_toc(simple=False):
@@ -54,11 +51,15 @@ def _restore_source_toc(source, translated, *, first_source_page: int) -> int:
         if not isinstance(destination_page, int) or destination_page < 0:
             destination_page = page - 1
         target_page = destination_page - first_source_page
-        if target_page < 0 or target_page >= translated.page_count:
+        if destination_page >= source.page_count or not 0 <= target_page < translated.page_count:
             continue
         level = max(1, min(int(level), previous_level + 1))
         previous_level = level
-        point = destination.get("to")
+        point = (
+            _page_point(source, destination_page, destination)
+            if destination.get("to") is not None
+            else pymupdf.Point(0, 0)
+        )
         entries.append(
             [
                 level,
@@ -67,17 +68,22 @@ def _restore_source_toc(source, translated, *, first_source_page: int) -> int:
                 {
                     "kind": pymupdf.LINK_GOTO,
                     "page": target_page,
-                    "to": pymupdf.Point(point) if point is not None else pymupdf.Point(0, 0),
+                    "to": point,
                 },
             ]
         )
     if not entries:
         return 0
+    # The engine copies the source outline but replaces its destinations
+    # with page tops. Preserve independent outlines.
+    existing = translated.get_toc()
+    if existing and existing != [row[:3] for row in entries]:
+        return 0
     translated.set_toc(entries)
     return len(entries)
 
 
-def _destination(link: dict, offset: int, count: int, metrics: dict) -> dict | None:
+def _destination(source, link: dict, offset: int, count: int, metrics: dict) -> dict | None:
     """Restore public URLs and page jumps confined to the selected source range."""
     metrics["source_links"] += 1
     kind = link.get("kind")
@@ -86,11 +92,15 @@ def _destination(link: dict, offset: int, count: int, metrics: dict) -> dict | N
         point = link.get("to")
         if (
             type(page) is int
-            and offset <= page < offset + count
+            and offset <= page < min(offset + count, source.page_count)
             and point is not None
             and link.get("from") is not None
         ):
-            return {"kind": pymupdf.LINK_GOTO, "page": page - offset, "to": pymupdf.Point(point)}
+            return {
+                "kind": pymupdf.LINK_GOTO,
+                "page": page - offset,
+                "to": _page_point(source, page, link),
+            }
         metrics["internal_links_not_restored"] += 1
     elif kind == pymupdf.LINK_URI and web_link(link.get("uri")) and link.get("from") is not None:
         return {"kind": kind, "uri": link["uri"]}
@@ -177,7 +187,7 @@ def _restore_page(source, output, offset: int, count: int, bilingual: bool, metr
     anchors = [
         (pymupdf.Rect(link["from"]), dest)
         for link in links
-        if (dest := _destination(link, offset, count, metrics)) is not None
+        if (dest := _destination(source.parent, link, offset, count, metrics)) is not None
     ]
     wrapped = _wrapped_links(printed, anchors)
     for i, (rect, destination) in enumerate(anchors):
@@ -208,7 +218,14 @@ def _restore_page(source, output, offset: int, count: int, bilingual: bool, metr
                 "unmatched_links" if "uri" in entry.target else "internal_links_not_restored"
             ] += 1
             continue
-        changed |= _put(output, entry.target, assigned[i], existing, metrics, mirror=intact)
+        target = entry.target
+        if intact and target["kind"] == pymupdf.LINK_GOTO:
+            # A jump from the translation stays in the translated half,
+            # even when the destination page has a different width.
+            width = source.parent[target["page"] + offset].rect.width
+            if abs(output.parent[target["page"]].rect.width / 2 - width) < 0.5:
+                target = {**target, "to": target["to"] + pymupdf.Point(width, 0)}
+        changed |= _put(output, target, assigned[i], existing, metrics, mirror=intact)
     return changed
 
 

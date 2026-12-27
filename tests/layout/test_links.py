@@ -577,3 +577,50 @@ def test_a_translated_caption_alone_never_acquires_an_internal_or_external_link(
             ({"uri": "https://example.org"}, "Figure 2"),
         ):
             assert not search.anchor(target, page.rect, label, set(), ("", "", "")).matches
+
+
+def test_named_jumps_and_outline_follow_the_selected_destination_page(tmp_path):
+    source = tmp_path / "source.pdf"
+    bilingual = tmp_path / "dual.pdf"
+    mono = tmp_path / "mono.pdf"
+    with pymupdf.open() as doc:
+        doc.new_page()
+        doc.new_page(width=500, height=800)
+        doc.new_page(width=400, height=600)
+        page = doc[1]
+        page.insert_text((40, 80), "See [15]")
+        page.insert_link(
+            {
+                "kind": pymupdf.LINK_GOTO,
+                "page": 2,
+                "to": pymupdf.Point(40, 70),
+                "from": page.search_for("[15]")[0],
+            }
+        )
+        doc.set_toc([[1, "Proof", 3]])
+        # PDF destinations measure y upward from the bottom of the target.
+        doc.xref_set_key(
+            doc.pdf_catalog(),
+            "Names",
+            f"<</Dests<</Names[(proof) [{doc.page_xref(2)} 0 R /XYZ 40 530 0]]>>>>",
+        )
+        for ref in (doc.reload_page(page).get_links()[0]["xref"], doc.get_outline_xrefs()[0]):
+            doc.xref_set_key(ref, "A", "<</S/GoTo /D(proof)>>")
+        doc.save(source)
+
+    for path, columns in ((mono, 1), (bilingual, 2)):
+        with pymupdf.open() as doc:
+            doc.new_page(width=columns * 500, height=800)
+            doc.new_page(width=columns * 400, height=600)
+            for i in range(columns):
+                doc[0].insert_text((40 + i * 500, 80), "See [15]")
+            if columns == 2:
+                doc.set_toc([[1, "Proof", 2]])
+            doc.save(path)
+    restore_source_links(source, {"monolingual": mono, "bilingual": bilingual}, first_source_page=1)
+    for path, expected in ((mono, [(40, 70)]), (bilingual, [(40, 70), (440, 70)])):
+        with pymupdf.open(path) as doc:
+            links = sorted(doc[0].get_links(), key=lambda link: link["from"].x0)
+            assert [tuple(link["to"]) for link in links] == expected
+            assert all(link["page"] == 1 for link in links)
+            assert tuple(doc.get_toc(False)[0][3]["to"]) == (40, 70)
