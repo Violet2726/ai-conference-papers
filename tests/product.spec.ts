@@ -1339,7 +1339,7 @@ async function copyRange(area: Locator) {
 test('inline operator escapes display the notation while copying the catalog source', async ({
   page,
 }) => {
-  test.skip(!full, 'ICLR and ACL abstracts with escaped commands')
+  test.skip(!full, 'ICLR and ACL abstracts with inline notation')
   await lookup(page, 'iclr-2025-oCdIo9757e')
   await title(page).first().click()
   const area = page.locator('.reader p.abstract .rich')
@@ -1352,10 +1352,17 @@ test('inline operator escapes display the notation while copying the catalog sou
   const copied = await copyRange(area)
   expect(Array.from(copied)).toHaveLength(1315)
   expect(copied).toContain(raw)
+  await lookup(page, 'acl-2025-long.1167')
+  await title(page).first().click()
+  await expect(area).toContainText('an efficient tree search framework')
+  await expect(math.locator('.katex-html')).toHaveText('λ')
+  const source = await copyRange(area)
+  expect(source).toContain(String.raw`e{\bf f}fici{\bf e}nt`)
+  expect(source).toContain(String.raw`\(\lambda\)-returns`)
   await lookup(page, 'acl-2026-long.2122')
   await title(page).first().click()
-  await expect(math.locator('.katex-html')).toHaveText('10%')
-  await expect(math).toHaveAttribute('title', String.raw`$10\\%$`)
+  await expect(area).toContainText('below 10% across all tested datasets')
+  await expect(math).toHaveCount(0)
 })
 
 test('styled sentences reflow and a partial excerpt does not acquire unselected words', async ({

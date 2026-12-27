@@ -148,7 +148,7 @@ export function* mathSpans(text: string): Generator<Formula> {
 // an embedded address or an unknown command needs its original context.
 function readProse(text: string, index: number) {
   const token =
-    /\\(emph|textit|textbf|texttt|textsf|textrm|textsc|underline)[ \t]*\{|\\([%&#_{}])|\}|[^{}$\\^_~%&#\n]+/gy
+    /\\(emph|text(?:it|bf|tt|sf|rm|sc)?|underline|mbox)[ \t]*\{|\\([%&#_{}])|\{\\(em|bf|it|tt|sf|rm|sc)[ \t]+|\}|[^{}$\\^_~%&#\n]+/gy
   token.lastIndex = index
   const nested: string[] = []
   const pieces: { index: number; end: number; style: string }[] = []
@@ -156,6 +156,8 @@ function readProse(text: string, index: number) {
   while ((m = token.exec(text)) && token.lastIndex - index <= 900) {
     if (m[1]) {
       nested.push(m[1])
+    } else if (m[3]) {
+      nested.push(m[3] === 'em' ? 'emph' : 'text' + m[3])
     } else if (m[0] === '}') {
       nested.pop()
       if (!nested.length) return { end: token.lastIndex, pieces }
@@ -203,7 +205,8 @@ function texLink(text: string, start: number) {
 
 function* textRuns(text: string, formulas: Formula[]): Generator<TextRun> {
   if (!text.includes('\\') || text.length > 100000) return
-  const commands = /(?<!\\)\\(?:[a-zA-Z]+[ \t]*\{|times(?![a-zA-Z])|[%&#_])/g
+  const commands =
+    /(?<!\\)(?:\{\\(?:em|bf|it|tt|sf|rm|sc)[ \t]+|\\(?:[a-zA-Z]+[ \t]*\{|(?:times|textasciitilde)(?![a-zA-Z])|[%&#_]))/g
   const literal = /(?:https?:\/\/[^\s{}]+|`[^`\n]+`)/gi
   let reserved = literal.exec(text)
   let m: RegExpExecArray | null
@@ -212,7 +215,7 @@ function* textRuns(text: string, formulas: Formula[]): Generator<TextRun> {
     while (reserved && literal.lastIndex <= start) reserved = literal.exec(text)
     if (reserved && reserved.index <= start) continue
     const math = formulas.find((f) => f.index <= start && start < f.end)
-    if (!m[0].endsWith('{')) {
+    if (!m[0].startsWith('{') && !m[0].endsWith('{')) {
       if (math) continue
       const end = commands.lastIndex
       if (
@@ -221,7 +224,12 @@ function* textRuns(text: string, formulas: Formula[]): Generator<TextRun> {
         !/^\s*\d/.test(text.slice(end, end + 8))
       )
         continue
-      yield { index: start, end, symbol: m[0] === '\\times' ? '×' : m[0][1]!, pieces: [] }
+      yield {
+        index: start,
+        end,
+        symbol: m[0] === '\\times' ? '×' : m[0] === '\\textasciitilde' ? '~' : m[0][1]!,
+        pieces: [],
+      }
       continue
     }
     if (!math && (m[0] === '\\url{' || m[0] === '\\href{')) {

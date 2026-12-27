@@ -418,6 +418,31 @@ test('source links preserve text, literal destinations, nearby marks and punctua
   }
 })
 
+test('publication markup keeps source positions across styled initials and math', () => {
+  const text = String.raw`Use {\em an e{\bf f}ficient} \text{method} at \textasciitilde50\% with \(\alpha_i\).`
+  const start = text.indexOf('f}')
+  const runs = richText(text, [
+    { field: 'abstract', text: 'f', term: 'f', start, end: start + 1, expanded: false },
+  ])
+  const parts = runs.flatMap((run) => ('parts' in run ? run.parts : [run]))
+  assert.equal(
+    parts.map((p) => p.text).join(''),
+    String.raw`Use an efficient method at ~50% with \(\alpha_i\).`,
+  )
+  assert.equal(runs.map((r) => ('parts' in r ? r.source : r.text)).join(''), text)
+  assert.deepEqual(
+    parts.filter((p) => p.mark).map((p) => p.text),
+    ['f'],
+  )
+  for (const literal of [
+    String.raw`{\bf missing`,
+    String.raw`{\bf x_i}`,
+    String.raw`\text{https://example.org}`,
+  ]) {
+    assert.deepEqual(richText(literal), fragments(literal))
+  }
+})
+
 test('styled prose keeps exact Unicode hit offsets, adjacent links and copyable markup', () => {
   const text = String.raw`🧭 $\textbf{\textit{(i)} reliable and \textit{(ii)} robust}$ on \emph{Vision} at https://example.org/ACM, \textbf{89.2\% precision}.`
   const hits: Match[] = ['reliable', 'robust', 'Vision', 'ACM', 'precision'].map((word) => {

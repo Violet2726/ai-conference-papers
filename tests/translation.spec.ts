@@ -1,13 +1,12 @@
 import { test, expect } from '@playwright/test'
 import type { Page } from '@playwright/test'
-import { spawn } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { createInterface } from 'node:readline'
 import { once } from 'node:events'
 import { join, resolve } from 'node:path'
 import { readFileSync } from 'node:fs'
 const service = process.env.ACP_TEST_SERVICE
-const pdf = process.env.ACP_TEST_PDF
 const assets = process.env.ACP_TEST_ASSETS
 const bwrap = process.env.ACP_TEST_BWRAP
 const pin = JSON.parse(readFileSync('dist/catalog.json', 'utf8'))
@@ -384,8 +383,15 @@ test('real local PDF preview, separate upload, two output types and deletion', a
   page,
   baseURL,
 }) => {
-  test.skip(!pdf || !assets || !bwrap, 'Local PDF engine and sample required')
+  test.skip(!assets || !bwrap, 'Local PDF engine required')
   test.setTimeout(300000)
+  // The local provider has fixed responses for its own specimen.
+  const pdf = test.info().outputPath('sample.pdf')
+  execFileSync(
+    join(service!, '.venv', 'bin', 'python'),
+    ['-m', 'scripts.local_session', '--sample-pdf', pdf],
+    { cwd: service! },
+  )
   await integration(
     page,
     baseURL!,
@@ -408,7 +414,7 @@ test('real local PDF preview, separate upload, two output types and deletion', a
       const filename = 'Conférence 研究-案例.pdf'
       await d(page)
         .getByLabel('选择 PDF')
-        .setInputFiles({ name: filename, mimeType: 'application/pdf', buffer: readFileSync(pdf!) })
+        .setInputFiles({ name: filename, mimeType: 'application/pdf', buffer: readFileSync(pdf) })
       await expect(d(page).locator('.file-picked')).toContainText(filename)
       await expect(button(page, '确认上传')).toBeDisabled()
       await d(page)
@@ -439,7 +445,7 @@ test('real local PDF preview, separate upload, two output types and deletion', a
       await expect(requests).toHaveValue('12')
       await button(page, '恢复服务的请求、Token 和时间上限').click()
       await expect(requests).toHaveValue(serviceMax!)
-      await d(page).locator('input[name=scope]').first().check()
+      await d(page).getByLabel('指定页码', { exact: true }).check()
       await d(page).getByLabel('译文 PDF', { exact: true }).check()
       await expect(d(page).locator('.job-confirm strong')).toContainText('第 1 页')
       await expect(d(page).locator('.job-confirm strong')).toContainText('双语与译文 PDF')
