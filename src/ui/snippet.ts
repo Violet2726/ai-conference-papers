@@ -144,7 +144,7 @@ export function* mathSpans(text: string): Generator<Formula> {
 // an embedded address or an unknown command needs its original context.
 function readProse(text: string, index: number) {
   const token =
-    /\\(emph|textit|textbf|texttt|textsf|textrm|underline)[ \t]*\{|\\([%&#_{}])|\}|[^{}$\\^_~%&#\n]+/gy
+    /\\(emph|textit|textbf|texttt|textsf|textrm|textsc|underline)[ \t]*\{|\\([%&#_{}])|\}|[^{}$\\^_~%&#\n]+/gy
   token.lastIndex = index
   const nested: string[] = []
   const pieces: { index: number; end: number; style: string }[] = []
@@ -162,15 +162,74 @@ function readProse(text: string, index: number) {
   }
 }
 
-function* textRuns(text: string, formulas: Formula[]) {
+interface TextRun {
+  index: number
+  end: number
+  math?: Formula | undefined
+  pieces: { index: number; end: number; style: string }[]
+  symbol?: string
+  url?: string
+  caption?: string | undefined
+}
+
+// Only abbreviate a link when the complete printed destination is
+// already valid on its own. Never substitute the author's label for it.
+function texLink(text: string, start: number) {
+  const match = /\\(url|href)\{[ \t]*(https:\/\/[^\s{}\\]{1,2048})[ \t]*\}/y
+  match.lastIndex = start
+  const m = match.exec(text)
+  if (!m) return
+  const url = m[2]!
+  if (sourceLinks(url, []).next().value?.href !== url) return
+  let end = match.lastIndex
+  let caption
+  if (m[1] === 'href') {
+    const label = /^\{([^{}\\$\n]{1,2048})\}/.exec(text.slice(end, end + 2050))
+    if (!label) return
+    end += label[0].length
+    const name = label[1]!.trim()
+    if (name !== url) {
+      if (name.includes('://')) return
+      caption = name
+    }
+  }
+  const index = start + m[0].indexOf(url)
+  return { end, url, caption, pieces: [{ index, end: index + url.length, style: '' }] }
+}
+
+function* textRuns(text: string, formulas: Formula[]): Generator<TextRun> {
   if (!text.includes('\\') || text.length > 100000) return
-  const commands = /(?<!\\)\\[a-zA-Z]+[ \t]*\{/g
+  const commands = /(?<!\\)\\(?:[a-zA-Z]+[ \t]*\{|times(?![a-zA-Z])|[%&#_])/g
+  const literal = /(?:https?:\/\/[^\s{}]+|`[^`\n]+`)/gi
+  let reserved = literal.exec(text)
   let m: RegExpExecArray | null
   while ((m = commands.exec(text))) {
     const start = m.index
+    while (reserved && literal.lastIndex <= start) reserved = literal.exec(text)
+    if (reserved && reserved.index <= start) continue
+    const math = formulas.find((f) => f.index <= start && start < f.end)
+    if (!m[0].endsWith('{')) {
+      if (math) continue
+      const end = commands.lastIndex
+      if (
+        m[0] === '\\times' &&
+        !/\d\s*$/.test(text.slice(Math.max(0, start - 8), start)) &&
+        !/^\s*\d/.test(text.slice(end, end + 8))
+      )
+        continue
+      yield { index: start, end, symbol: m[0] === '\\times' ? '×' : m[0][1]!, pieces: [] }
+      continue
+    }
+    if (!math && (m[0] === '\\url{' || m[0] === '\\href{')) {
+      const link = texLink(text, start)
+      if (link) {
+        commands.lastIndex = link.end
+        yield { index: start, ...link }
+      }
+      continue
+    }
     const prose = readProse(text, start)
     if (!prose?.pieces.length) continue
-    const math = formulas.find((f) => f.index <= start && start < f.end)
     if (math && (math.display || math.body.trim() !== text.slice(start, prose.end))) continue
     const index = math?.index ?? start
     const end = math?.end ?? prose.end
@@ -259,8 +318,13 @@ export function richText(text: string, matches: Match[] = [], links = false) {
   type Parts = ReturnType<typeof fragments>
   const out: (
     | Parts[number]
-    | { href: string; parts: Parts }
-    | { source: string; length: number; parts: (Parts[number] & { style: string })[] }
+    | {
+        parts: (Parts[number] & { style?: string })[]
+        href?: string
+        caption?: string
+        source?: string
+        length?: number
+      }
   )[] = []
   const formulas = [...mathSpans(text)]
   const runs = [...textRuns(text, formulas), ...(links ? sourceLinks(text, formulas) : [])].sort(
@@ -294,6 +358,7 @@ export function richText(text: string, matches: Match[] = [], links = false) {
       const parts = run.pieces.flatMap((piece) =>
         take(piece.end, piece.index).map((p) => ({ ...p, style: piece.style })),
       )
+      if (run.symbol) parts.push({ text: run.symbol, style: '', mark: false, expanded: false })
       const source = text.slice(run.index, run.end)
       // Hits on the markup itself must remain searchable.
       if (matches.filter((m) => m.start >= start && m.end <= end).length > consumed - before) {
@@ -302,7 +367,14 @@ export function richText(text: string, matches: Match[] = [], links = false) {
         consumed = before
         out.push(...take(run.end))
       } else {
-        out.push({ source, parts, length: parts.reduce((a, b) => a + b.text.length, 0) })
+        const caption = run.caption ? ' (' + run.caption + ')' : ''
+        out.push({
+          source,
+          parts,
+          ...(links && run.url ? { href: run.url } : {}),
+          ...(caption ? { caption } : {}),
+          length: parts.reduce((a, b) => a + b.text.length, caption.length),
+        })
         offset = run.end
         point = end
       }

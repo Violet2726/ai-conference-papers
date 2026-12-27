@@ -61,12 +61,11 @@ function copyMath(event: ClipboardEvent) {
     <template v-for="(chunk, i) in chunks" :key="i">
       <component
         v-if="'parts' in chunk"
-        :is="'href' in chunk ? 'a' : 'span'"
-        v-bind="
-          'href' in chunk
-            ? { href: chunk.href, target: '_blank', rel: 'noopener noreferrer' }
-            : { class: 'tex-prose', title: chunk.source, 'data-length': chunk.length }
-        "
+        :is="chunk.href ? 'a' : 'span'"
+        v-bind="chunk.href ? { href: chunk.href, target: '_blank', rel: 'noopener noreferrer' } : {}"
+        :class="{ 'tex-prose': chunk.source }"
+        :title="chunk.source"
+        :data-length="chunk.length"
       >
         <template v-for="(part, k) in chunk.parts" :key="k">
           <mark
@@ -80,6 +79,7 @@ function copyMath(event: ClipboardEvent) {
           <span v-else-if="'style' in part" :data-style="part.style">{{ part.text }}</span>
           <template v-else>{{ part.text }}</template>
         </template>
+        <template v-if="chunk.caption">{{ chunk.caption }}</template>
       </component>
       <mark
         v-else-if="chunk.mark"

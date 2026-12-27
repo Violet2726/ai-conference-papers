@@ -432,10 +432,7 @@ test('styled prose keeps exact Unicode hit offsets, adjacent links and copyable 
     }
   })
   const runs = richText(text, hits, true)
-  assert.equal(
-    runs.map((run) => ('href' in run ? run.href : 'source' in run ? run.source : run.text)).join(''),
-    text,
-  )
+  assert.equal(runs.map((run) => ('parts' in run ? (run.source ?? run.href) : run.text)).join(''), text)
   const parts = runs.flatMap((run) => ('parts' in run ? run.parts : [run]))
   assert.equal(
     parts.map((p) => p.text).join(''),
@@ -446,7 +443,7 @@ test('styled prose keeps exact Unicode hit offsets, adjacent links and copyable 
     hits.map((h) => h.text),
   )
   assert.deepEqual(
-    runs.filter((p) => 'href' in p).map((p) => p.href),
+    runs.flatMap((p) => ('parts' in p && p.href ? [p.href] : [])),
     ['https://example.org/ACM'],
   )
   const preview = excerpt(text, hits.slice(1), true)
@@ -461,4 +458,54 @@ test('styled prose keeps exact Unicode hit offsets, adjacent links and copyable 
     String.raw`\textbf{https://example.org}`,
   ])
     assert.ok(!richText(value).some((x) => 'source' in x), value)
+})
+
+test('prose symbols and link commands preserve source data without hiding destinations', () => {
+  const url = 'https://example.org/alpha'
+  const text =
+    '🧪 ' +
+    String.raw`10.3\% at 18\times speed on \textsc{Real-Med}. \url{${url}} \href{${url}}{Demo} after`
+  const hits = ['Real-Med', 'alpha', 'after'].map((word) => {
+    const start = Array.from(text.slice(0, text.indexOf(word))).length
+    return {
+      field: 'abstract',
+      text: word,
+      start,
+      end: start + word.length,
+      term: word,
+      expanded: false,
+    } satisfies Match
+  })
+  const runs = richText(text, hits, true)
+  const groups = runs.filter((r) => 'parts' in r)
+  assert.equal(runs.map((r) => ('parts' in r ? (r.source ?? r.href) : r.text)).join(''), text)
+  const visible = runs.flatMap((run) => ('parts' in run ? run.parts : [run]))
+  assert.deepEqual(
+    visible.filter((p) => p.mark).map((p) => p.text),
+    hits.map((m) => m.text),
+  )
+  assert.equal(
+    visible.map((p) => p.text).join(''),
+    '🧪 10.3% at 18× speed on Real-Med. ' + url + ' ' + url + ' after',
+  )
+  assert.deepEqual(groups.map((g) => g.href).filter(Boolean), [url, url])
+  assert.equal(groups.at(-1)?.caption, ' (Demo)')
+  assert.equal(
+    richText(text).some((r) => 'href' in r),
+    false,
+  )
+  const formula = '$50\\%$ + $2\\times 3$'
+  for (const original of [
+    formula,
+    'https://example.org/data\\_v1',
+    '\\timeseries',
+    '\\\\%',
+    '`10\\%`',
+    '\\href{javascript:alert}{go}',
+  ]) {
+    assert.deepEqual(richText(original, [], true), fragments(original), original)
+  }
+  const raw = '\\url{' + url + '}'
+  const [first] = richText(raw, [{ ...hits[0]!, start: 1, end: 4, text: 'url', term: 'url' }], true)
+  assert.ok(first && 'text' in first)
 })

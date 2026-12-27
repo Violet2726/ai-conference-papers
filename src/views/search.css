@@ -718,6 +718,9 @@ button.row-note:hover {
     monospace;
   letter-spacing: normal;
 }
+.tex-prose [data-style~='textsc'] {
+  font-variant-caps: small-caps;
+}
 .tex-prose [data-style~='textsf'] {
   font-family: var(--face);
 }
