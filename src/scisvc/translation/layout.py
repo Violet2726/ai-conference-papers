@@ -25,6 +25,7 @@ from scisvc.translation.geometry import (
     horizontal_rules,
     layout_class,
     merge_text_fragments,
+    overlap_area,
     snap_edges,
 )
 from scisvc.translation.grids import GRID_LAYOUT, align_tables
@@ -107,33 +108,64 @@ def split_footnotes(result, lines):
     result.boxes = regions
 
 
+def _artwork_fonts(page):
+    """Fonts used only by embedded forms containing image resources."""
+    forms = {owner for *_, owner in page.get_images(full=True) if owner}
+    if not forms:
+        return set()
+    linked = set()
+    other = set()
+    for ref, _, kind, name, _, _, owner in page.get_fonts(full=True):
+        # MuPDF exposes Type 3 fonts by object number in text spans.
+        key = f"Type3 ({ref} 0 R)" if kind == "Type3" else name.split("+")[-1]
+        (linked if owner in forms else other).add(key)
+    return linked - other
+
+
 def register_figures(
     figure_rows: FigureTextProvenance, source_page, page_number: int, result
 ) -> None:
-    # Attribute figure-interior text: source lines whose
-    # centre falls inside a detected figure box and
-    # inside no text box. The engine extracts the
-    # horizontal ones as ownerless fallback rows and
-    # never extracts the rotated ones; registering both
-    # gives routing, the coverage gate, and the final-PDF
-    # check one geometry evidence base. A line a text
-    # box claims (caption, title, body, table) is not
-    # figure text even when a figure box overlaps it,
-    # and neither is an enumerated panel heading: it is
-    # caption prose whether or not the detector drew a
-    # caption box over this particular panel.
-    # Registration carries the page's full line
-    # inventory so the registry can resolve the
-    # absolute source page by content: page_number is
-    # relative to the engine's part PDF, and trusting
-    # it let later parts overwrite earlier parts'
-    # registrations under the same small numbers.
+    """Keep chart labels in the figure, while allowing captions and text panels to translate.
+
+    Engine page numbers restart in each part. Register the page's full
+    line inventory so figure evidence resolves to its source page.
+    """
     figure_bounds = {
         tuple(float(value) for value in box.xyxy[:4]): box
         for box in result.boxes
         if result.names.get(int(box.cls), "") in {"figure", GRID_LAYOUT}
     }
     if figure_bounds:
+
+        def centre_inside(bbox, bounds) -> bool:
+            centre_x = (float(bbox[0]) + float(bbox[2])) / 2
+            centre_y = (float(bbox[1]) + float(bbox[3])) / 2
+            return bounds[0] <= centre_x <= bounds[2] and bounds[1] <= centre_y <= bounds[3]
+
+        blocks = source_page.get_text("dict", flags=pymupdf.TEXTFLAGS_TEXT)["blocks"]
+        # Plot labels may have their own title detection, sometimes
+        # straddling the figure's top edge. Reflowing even a single
+        # extra line would put text over the data. Keep these with
+        # their artwork, independently of the translated caption.
+        titles = [
+            b
+            for b in result.boxes
+            if result.names[int(b.cls)] == "title"
+            and any(overlap_area(b.xyxy, rect) for rect in figure_bounds)
+        ]
+        if titles and (fonts := _artwork_fonts(source_page)):
+            for box in titles:
+                bounds = tuple(map(float, box.xyxy[:4]))
+                used = {
+                    span["font"]
+                    for block in blocks
+                    for line in block.get("lines", [])
+                    for span in line["spans"]
+                    if span["text"].strip() and centre_inside(span["bbox"], bounds)
+                }
+                if used and used <= fonts:
+                    box.cls = layout_class(result, GRID_LAYOUT)
+                    figure_bounds[bounds] = box
         text_bounds = [
             tuple(float(value) for value in box.xyxy[:4])
             for box in result.boxes
@@ -141,16 +173,11 @@ def register_figures(
             or result.names.get(int(box.cls), "").endswith("_caption")
         ]
 
-        def centre_inside(bbox, bounds) -> bool:
-            centre_x = (float(bbox[0]) + float(bbox[2])) / 2
-            centre_y = (float(bbox[1]) + float(bbox[3])) / 2
-            return bounds[0] <= centre_x <= bounds[2] and bounds[1] <= centre_y <= bounds[3]
-
         charts = set()
         prose = set()
         figure_lines = []
         page_line_keys = []
-        for block in source_page.get_text("dict", flags=pymupdf.TEXTFLAGS_TEXT)["blocks"]:
+        for block in blocks:
             if block.get("type") != 0:
                 continue
             interior = []

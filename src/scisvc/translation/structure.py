@@ -10,7 +10,7 @@ from statistics import median
 
 import pymupdf
 
-from scisvc.classification.annotations import _is_pseudocode_instruction_line
+from scisvc.classification.annotations import _is_pseudocode_instruction_line, is_code_fragment
 from scisvc.classification.figures import is_sentence_shaped_row
 from scisvc.text_shape import ENUMERATED_ROW
 from scisvc.translation.formula_boxes import accent_groups
@@ -405,38 +405,91 @@ def _step_regions(frame, lines, words, fixed, rules):
                     yield "formula", token
 
 
+def _listings(lines, fixed):
+    """A run of fixed-pitch source lines with multiple executable statements.
+
+    A layout detector may break a listing into several ordinary paragraphs.
+    Use the printed run including indentation and comments as a single unit.
+    """
+
+    def typewriter(line):
+        return all(
+            s["flags"] & pymupdf.TEXT_FONT_MONOSPACED or s["font"] in fixed
+            for c, s in line
+            if c["c"].strip()
+        )
+
+    for mono, group in groupby(lines, typewriter):
+        if not mono:
+            continue
+        rows = list(group)
+        if (
+            len(rows) < 2
+            or sum(is_code_fragment("".join(c["c"] for c, _ in row)) for row in rows) < 2
+        ):
+            continue
+        ink = pymupdf.Rect()
+        for row in rows:
+            for ch, _ in row:
+                if ch["c"].strip():
+                    ink |= pymupdf.Rect(ch["bbox"])
+        # A page can emit the columns out of order. Never absorb
+        # intervening paragraphs into the listing's bounding box.
+        if not ink.is_empty and not any(
+            not typewriter(line) and any(ch["origin"] in ink for ch, _ in line if ch["c"].strip())
+            for line in lines
+        ):
+            yield list(ink)
+
+
 def assign_steps(result, words, rules, lines):
-    """Recover independent algorithm regions even when the detector joins or omits them."""
+    """Recover programs and pseudocode even across detector boundaries."""
     if not result.boxes:
         return
-    frames = list(_frames(words, rules))
-    if not frames:
-        return
     fixed = _fixed_width(lines)
-    template = result.boxes[0]
+    frames = list(_frames(words, rules))
+    for rect in _listings(lines, fixed):
+        if any(
+            overlap_area(rect, (left, top, right, bottom)) for left, top, right, _, bottom in frames
+        ):
+            continue
+        if any(
+            result.names[int(region.cls)] in {"figure", GRID_LAYOUT}
+            and pymupdf.Rect(rect) in pymupdf.Rect(list(region.xyxy))
+            for region in result.boxes
+        ):
+            continue
+        _replace_region(result, [(GRID_LAYOUT, rect)], words)
     for frame in frames:
         layers = list(_step_regions(frame, lines, words, fixed, rules))
-        if not layers:
+        if layers:
+            _replace_region(result, layers, words)
+
+
+def _replace_region(result, layers, words):
+    template = result.boxes[0]
+    x, y, r, b = layers[0][1]
+    # Preserve material outside this source region. A residual strip
+    # without any words can still steal the tops of its neighbours.
+    pieces = []
+    for region in result.boxes:
+        if not overlap_area(region.xyxy, layers[0][1]) or (
+            result.names[int(region.cls)] == "isolate_formula"
+            and pymupdf.Rect(list(region.xyxy)) in pymupdf.Rect(layers[0][1])
+        ):
+            pieces.append(region)
             continue
-        x, y, r, b = layers[0][1]
-        # Other regions may extend into adjacent columns. Replace
-        # only the area delimited by the source rules.
-        pieces = []
-        for region in result.boxes:
-            if not overlap_area(region.xyxy, layers[0][1]) or (
-                result.names[int(region.cls)] == "isolate_formula"
-                and pymupdf.Rect(list(region.xyxy)) in pymupdf.Rect(layers[0][1])
+        for rect in subtract_box(region.xyxy, [x - 1, y - 1, r + 1, b + 1]):
+            if min(rect[2] - rect[0], rect[3] - rect[1]) > 1 and any(
+                rect[0] < (x0 + x1) / 2 < rect[2] and rect[1] < (y0 + y1) / 2 < rect[3]
+                for x0, y0, x1, y1, *_ in words
             ):
-                pieces.append(region)
-                continue
-            for rect in subtract_box(region.xyxy, [x - 1, y - 1, r + 1, b + 1]):
-                if min(rect[2] - rect[0], rect[3] - rect[1]) > 1:
-                    part = copy(region)
-                    part.xyxy = list(rect)
-                    pieces.append(part)
-        for label, rect in layers:
-            part = copy(template)
-            part.cls = layout_class(result, label)
-            part.xyxy = rect
-            pieces.append(part)
-        result.boxes = pieces
+                part = copy(region)
+                part.xyxy = list(rect)
+                pieces.append(part)
+    for label, rect in layers:
+        part = copy(template)
+        part.cls = layout_class(result, label)
+        part.xyxy = rect
+        pieces.append(part)
+    result.boxes = pieces

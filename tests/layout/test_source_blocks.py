@@ -184,6 +184,39 @@ def test_layout_registers_figure_interior_lines_only():
     assert seeded.retained_lines_by_page() == {5: ["Adam+dropout", "training cost"]}
 
 
+def test_embedded_image_titles_keep_their_coordinates_but_prose_and_captions_translate():
+    import pymupdf
+
+    from scisvc.translation.layout import register_figures
+
+    with pymupdf.open() as doc, pymupdf.open() as drawing:
+        panel = drawing.new_page(width=200, height=100)
+        panel.insert_text((16, 16), "Group averages", fontname="helv")
+        image = pymupdf.Pixmap(pymupdf.csRGB, (0, 0, 8, 8))
+        image.clear_with(90)
+        panel.insert_image((16, 20, 96, 92), pixmap=image)
+        page = doc.new_page(width=340, height=260)
+        page.show_pdf_page(pymupdf.Rect(30, 42, 230, 142), drawing)
+        page.insert_text((47, 37), "Results", fontname="tiro")
+        page.insert_text((47, 156), "Figure 1. Means for each group.", fontname="tiro")
+        result = SimpleNamespace(
+            names={0: "figure", 1: "title", 2: "figure_caption"},
+            boxes=[
+                SimpleNamespace(cls=0, xyxy=[30, 33, 230, 151]),
+                SimpleNamespace(cls=1, xyxy=[44, 25, 102, 40]),
+                SimpleNamespace(cls=1, xyxy=[44, 44, 142, 60]),
+                SimpleNamespace(cls=2, xyxy=[44, 144, 224, 162]),
+            ],
+        )
+        register_figures(FigureTextProvenance(), page, 0, result)
+        assert [result.names[b.cls] for b in result.boxes] == [
+            "figure",
+            "title",
+            GRID_LAYOUT,
+            "figure_caption",
+        ]
+
+
 def test_byline_needs_a_title_and_abstract_and_excludes_explanations():
     header = SimpleNamespace(cls=0, xyxy=[50, 20, 350, 42])
     names = SimpleNamespace(cls=1, xyxy=[50, 50, 350, 95])

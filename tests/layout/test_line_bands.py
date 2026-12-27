@@ -336,6 +336,37 @@ def test_wrapped_operator_is_separated_only_when_its_ink_overlaps_the_next_opera
         assert structured_row_bands(bounds, lines) is None
 
 
+def test_printed_listing_preserves_code_and_comments_inside_a_paragraph_detection():
+    from scisvc.translation.formula_boxes import glyph_lines
+    from scisvc.translation.grids import GRID_LAYOUT
+    from scisvc.translation.structure import assign_steps
+
+    with pymupdf.open() as doc:
+        page = doc.new_page(width=340, height=230)
+        page.insert_text((35, 32), "Compute the weights as follows:", fontsize=10)
+        page.insert_text(
+            (35, 56),
+            "weights = normalize(scores)\n# round after accumulation\nreturn_weights(weights)",
+            fontname="cour",
+            fontsize=10,
+        )
+        page.insert_text((35, 116), "Use a separate validation set.", fontsize=10)
+        page.insert_text(
+            (35, 143), "English source text\nTranslation target", fontname="cour", fontsize=10
+        )
+        result = SimpleNamespace(
+            names={0: "plain text"}, boxes=[SimpleNamespace(cls=0, xyxy=[31, 19, 285, 170])]
+        )
+        assign_steps(result, page.get_text("words"), [], list(glyph_lines(page, ink=True)))
+
+        def owners(x, y):
+            return [result.names[b.cls] for b in result.boxes if (x, y) in pymupdf.Rect(b.xyxy)]
+
+        assert owners(52, 29) == owners(52, 112) == owners(52, 139) == ["plain text"]
+        for y in [53, 66, 80]:
+            assert owners(52, y) == [GRID_LAYOUT]
+
+
 def test_algorithm_steps_follow_source_rules_across_a_merged_detector_box():
     from scisvc.translation.contents import _translated_fixed_label
     from scisvc.translation.formula_boxes import glyph_lines
