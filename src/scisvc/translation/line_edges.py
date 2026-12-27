@@ -6,6 +6,8 @@ from itertools import groupby
 
 import pymupdf
 
+_HYPHENS = str.maketrans("", "", "-‐‑–")
+
 
 def raised_number(span, previous, *, leading=False):
     """MuPDF may flag a whole line of small type. Require a local rise in the baseline."""
@@ -63,7 +65,7 @@ def expand_prose(bounds, lines, obstacles):
             )
             if not clipped or len(clipped) > 4:
                 continue
-            if not all(w[4].strip('",.:;!?“”()').replace("-", "").isalpha() for w in clipped):
+            if not all(w[4].strip('",.:;!?“”()').translate(_HYPHENS).isalpha() for w in clipped):
                 continue
             if any(
                 a <= (w[0] + w[2]) / 2 <= c and b <= (w[1] + w[3]) / 2 <= d

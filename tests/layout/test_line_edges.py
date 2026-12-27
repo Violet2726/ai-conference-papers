@@ -20,6 +20,14 @@ def test_continuous_prose_owns_clipped_or_entirely_omitted_first_words(start):
     assert expand_prose((start, 89, 430, 104), list(prose_lines(words)), []) == (64.5, 430)
 
 
+def test_a_clipped_title_uses_the_whole_printed_line():
+    words = _words("Scaling: Cost–Benefit Analysis of Deep Neural Networks at Large Scale")
+    heading = SimpleNamespace(cls=0, xyxy=[122, 89, 430, 104])
+    result = SimpleNamespace(names={0: "title"}, boxes=[heading])
+    align_text_boxes(result, words, {0}, 612)
+    assert heading.xyxy == [64.5, 89, 430, 104]
+
+
 def test_trailing_word_with_terminal_punctuation():
     assert expand_prose((60, 89, 389, 104), list(prose_lines(_words())), []) == (60, 422.5)
 

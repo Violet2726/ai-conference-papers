@@ -340,6 +340,14 @@ def test_counts_never_rewrite_shared_scales_identifiers_or_literals(source):
     assert restore(protected, tokens) == source
 
 
+def test_compound_magnitudes_stay_attached_to_their_value():
+    source = "Compare 3–7-billion-parameter models on a 2.5‑million-word corpus."
+    _validate_preserved_numbers(source, "在 2.5 百万词的语料库上比较 3–7 十亿参数模型。")
+    for scale in ("", "亿", "百万"):
+        with pytest.raises(ServiceError):
+            _validate_preserved_numbers(source, f"比较 3–7 {scale}参数模型，语料库含 2.5 百万词。")
+
+
 def test_written_quantities_may_use_digits_without_loosening_attachment_checks():
     source = r"With ten languages from five families we report a 6~300\times speedup."
     _validate_preserved_numbers(source, "我们在 5 个语系的 10 种语言上获得 6~300× 的加速。")

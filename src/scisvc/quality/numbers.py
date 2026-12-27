@@ -95,9 +95,9 @@ _GLUED_MAGNITUDE = re.compile(r"([kKMB])(?![A-Za-z])")
 _SPACED_MAGNITUDE = re.compile(r"\s([kKMB])(?![A-Za-z0-9=+\-*/^_])")
 
 
-# Extraction glues the word to its noun ("100 millioninstructional
-# videos"), so the magnitude word matches as a prefix.
-_MAGNITUDE_WORD = re.compile(r"\s*(thousand|million|billion|trillion)", re.IGNORECASE)
+# A scale can form a compound adjective ("9-million-parameter").
+# Extraction also glues nouns to it ("100 millioninstructional videos").
+_MAGNITUDE_WORD = re.compile(r"\s*(?:[-‐‑]\s*)?(thousand|million|billion|trillion)", re.IGNORECASE)
 
 
 # 千米/千克/千瓦 are units, not a magnitude on the value.
