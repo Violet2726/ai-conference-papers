@@ -1,6 +1,7 @@
 import pymupdf
 
 from scisvc.translation.geometry import (
+    engine_bounds,
     overlap_area,
 )
 from scisvc.translation.layout import TextBoxLayoutModel
@@ -108,7 +109,10 @@ def test_formula_carving_keeps_other_translatable_blocks_in_a_broad_text_detecti
 
     assert {tuple(box.xyxy) for box in text_boxes} == expected_prose_regions
     assert formula_boxes
-    assert all(overlap_area(box.xyxy, (79.5, 79.5, 150.5, 150.5)) == 0 for box in formula_boxes)
+    assert all(
+        overlap_area(engine_bounds(box.xyxy), (79.5, 79.5, 150.5, 150.5)) == 0
+        for box in formula_boxes
+    )
 
 
 def test_formula_suppression_requires_source_words_under_both_detector_boxes():

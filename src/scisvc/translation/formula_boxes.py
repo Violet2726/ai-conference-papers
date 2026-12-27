@@ -112,7 +112,10 @@ def separate_formulas(result, source_blocks, source_words, text_label_ids) -> No
         if i in cuts:
             parts = [formulas[i]]
             for block in sorted(cuts[i]):
-                parts = [fragment for r in parts for fragment in subtract_box(r, block)]
+                # The engine expands every retained strip before assigning
+                # glyphs. Reserve the same margin around the prose first.
+                protected = engine_bounds(pymupdf.Rect(block).irect)
+                parts = [fragment for r in parts for fragment in subtract_box(r, protected)]
         elif clipped.get(i) and not any(_contains(box.xyxy, x, y) for x, y in unclaimed):
             parts = clipped[i]
             if len(parts) > 1:

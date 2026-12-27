@@ -100,8 +100,8 @@ _FRACTION = re.compile(
 
 
 _UNIT = re.compile(
-    r"(?<![A-Za-z_])(?:°[CF]|μs|ns|ms|s|min|h|Hz|kHz|MHz|GHz|Pa|kPa|MPa|eV|keV|MeV|GeV|"
-    r"mW|kW|W|mJ|kJ|J|mm|cm|km|m|kg|mg|μg|g|mL|L|MB|GB|KB|dB)(?![A-Za-z_])",
+    r"(?<![^\W\d])(?:°[CF]|μs|ns|ms|s|min|h|Hz|kHz|MHz|GHz|Pa|kPa|MPa|eV|keV|MeV|GeV|"
+    r"mW|kW|W|mJ|kJ|J|mm|cm|km|m|kg|mg|μg|g|mL|L|MB|GB|KB|dB)(?![^\W\d]|[\u0300-\u036f])",
     re.IGNORECASE,
 )
 
@@ -249,7 +249,6 @@ def _protected_spans(text: str, formulas: dict[str, str] | None) -> list[tuple[i
             _NARRATIVE_AUTHOR_YEAR_CITATION,
             _NUMERIC_CITATION,
             _ACRONYM,
-            RICH_TAG_PATTERN,
             CODE_PATTERN,
             URL_PATTERN,
             EMAIL_PATTERN,
@@ -322,9 +321,13 @@ def _protected_spans(text: str, formulas: dict[str, str] | None) -> list[tuple[i
                     if glued_prose_spans(match.group()):
                         continue
                     number = re.search(r"\d", match.group())
-                    boundary = match.start() + number.start()
-                    split_run = visible_offsets[boundary] > visible_offsets[boundary - 1] + 1
-                    if split_run and precedes_quantity(visible_text[:boundary]):
+                    # A linked number can include a letter prefix. Look at
+                    # the actual run break, not just the first digit.
+                    if any(
+                        visible_offsets[i] > visible_offsets[i - 1] + 1
+                        and precedes_quantity(visible_text[:i])
+                        for i in range(match.start() + 1, match.start() + number.start() + 1)
+                    ):
                         continue
                 if pattern is _ACRONYM and (
                     uppercase_prose
@@ -349,6 +352,24 @@ def _protected_spans(text: str, formulas: dict[str, str] | None) -> list[tuple[i
                 start = visible_offsets[match.start()]
                 end = visible_offsets[match.end() - 1] + 1
                 spans.append((start, end))
+    # When a single protected value fills a run, include any padding
+    # inside its tags. Otherwise the model can place prose inside a link.
+    if "<" in text:
+        protected = set(spans)
+        opened = None
+        for tag in RICH_TAG_PATTERN.finditer(text):
+            spans.append(tag.span())
+            if tag[0].startswith("</"):
+                if opened is not None:
+                    value = text[opened : tag.start()]
+                    left = tag.start() - len(value.lstrip())
+                    right = opened + len(value.rstrip())
+                    if (left, right) in protected:
+                        spans.append((opened, tag.start()))
+                opened = None
+            else:
+                opened = tag.end()
+
     # Keep an enclosing formula, quotation or URL intact even when its
     # contents look like a slot. Coalesce overlaps and touching style runs
     # before inspecting gaps, so both operands have their full extent.

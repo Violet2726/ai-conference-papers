@@ -247,3 +247,24 @@ def test_named_fields_use_the_printed_delimiters_and_leave_prose_visible():
         protected, markers = protect(source, formulas=readings)
         assert "boundary" in protected
         assert restore(protected, markers) == source
+
+
+def test_a_styled_value_cannot_be_separated_from_its_link_by_a_space():
+    for value in (" 2", "B.3 ", " 2023 "):
+        linked = f"</style><style id='3'>{value}</style><style id='4'>"
+        source = f"<style id='1'>See Section{linked} for details.</style>"
+        protected, markers = protect(source)
+        assert linked in markers.values()
+        assert restore(protected, markers) == source
+    source = "<style id='1'>Bar 2 </style><style id='2'>4 times as high</style>"
+    protected, markers = protect(source)
+    assert not any("2 " in s and ">4" in s for s in markers.values())
+    assert restore(protected, markers) == source
+
+
+def test_an_accented_word_is_not_split_into_a_unit_and_a_suffix():
+    source = "Altitude 1 400 mètres, 450 m, 5 médias and 2 générations."
+    protected, markers = protect(source)
+    assert "mètres" in protected and "médias" in protected and "générations" in protected
+    assert list(markers.values()).count("m") == 1
+    assert restore(protected, markers) == source
