@@ -9,7 +9,6 @@ from babeldoc.utils.atomic_integer import AtomicInteger
 
 from scisvc.channel import Completions
 from scisvc.classification.annotations import (
-    _has_inline_annotation,
     inline_annotation_parts,
     keyword_row_key,
 )
@@ -54,6 +53,7 @@ from scisvc.translation.recovery import restore_model_text
 from scisvc.translation.references import is_reference_row, retained_by_selection
 from scisvc.translation.reuse import DocumentTranslations
 from scisvc.translation.roles import label_expressions, marker_guidance
+from scisvc.translation.routing import RowContext
 from scisvc.translation.source import _restore_source_surface, _retained_source_text
 from scisvc.translation.terminology import DocumentGlossary
 
@@ -74,9 +74,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
         self.translations = DocumentTranslations(self._restore_input_spaces)
         # The engine retries rejected batches through callbacks that have
         # no metadata. Retain the label and page context only for this job.
-        self._batch_row_labels: dict[str, str] = {}
-        self._batch_row_pages: dict[str, frozenset[int]] = {}
-        self._batch_row_preceding_context: dict[tuple[str, str], str] = {}
+        self._batch_rows: dict[str, RowContext] = {}
         self.fatal_provider_error: ServiceError | None = None
         self.heading_contexts: dict[str, str] = {}
         self.document_labels: set[str] = set()
@@ -202,13 +200,9 @@ class BoundedOpenAITranslator(OpenAITranslator):
         )
 
     def _assemble_inline_annotation(
-        self, source: str, translated_annotation: str, label: str
+        self, parts: tuple[str, str, str, str], translated_annotation: str, label: str
     ) -> str:
-        parts = inline_annotation_parts(source)
-        if parts is None:
-            raise ServiceError(
-                "MODEL_OUTPUT_INVALID", "The inline annotation could not be isolated.", 422
-            )
+        source = "".join(parts)
         prefix, opening, annotation, closing = parts
         translated_annotation = translated_annotation.strip()
         # The annotation reached the model in restored form; the
@@ -230,24 +224,16 @@ class BoundedOpenAITranslator(OpenAITranslator):
             source, space_rich_boundaries(translated), self.document_text
         )
 
-    def _translate_inline_annotation(self, source: str, label: str) -> str:
-        parts = inline_annotation_parts(source)
-        if parts is None:
-            raise ServiceError(
-                "MODEL_OUTPUT_INVALID", "The inline annotation could not be isolated.", 422
-            )
+    def _translate_inline_annotation(self, parts: tuple[str, str, str, str], label: str) -> str:
         annotation = parts[2]
-
         protected, markers = self._protect_engine_input(annotation)
         messages = self.prompt(protected)
         messages[0]["content"] += marker_guidance([markers])
         candidate = self._completion_with_empty_retry(messages)
         translated_annotation, _candidate = restore_model_text(self, candidate, protected, markers)
-        return self._assemble_inline_annotation(source, translated_annotation, label)
+        return self._assemble_inline_annotation(parts, translated_annotation, label)
 
     def _is_figure_row(self, source: str, label: str, pages: frozenset[int] | None = None) -> bool:
-        if pages is None:
-            pages = getattr(self, "_batch_row_pages", {}).get(source)
         return figure_retention_applies(source, label, getattr(self, "figure_rows", None), pages)
 
     def layout_text(self, source: str, translated: str) -> str:
@@ -263,7 +249,8 @@ class BoundedOpenAITranslator(OpenAITranslator):
 
     def _single_row(self, text: str, *, engine_prompt: tuple[str, str] | None = None) -> str:
         """Apply the same ownership, reuse and validation policy to both callback forms."""
-        label = self._batch_row_labels.get(text, "")
+        context = self._batch_rows.get(text) or RowContext("")
+        label = context.label
         if self._is_keyword_row(text):
             label = KEYWORD_LIST_LABEL
         fixed_label = _translated_fixed_label(text, label)
@@ -273,7 +260,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
             return _retained_source_text(text)
         if is_reference_row(self, text, label):
             return _retained_source_text(text)
-        if self._is_figure_row(text, label):
+        if self._is_figure_row(text, label, context.pages):
             return _retained_source_text(text)
         title_translation = self.translations.title(text)
         if title_translation is not None:
@@ -292,13 +279,11 @@ class BoundedOpenAITranslator(OpenAITranslator):
         cached = self.translations.lookup(text, label)
         if cached is not None:
             return cached
-        if _has_inline_annotation(text):
-            translated = self._translate_inline_annotation(text, label)
+        if parts := context.annotation or inline_annotation_parts(text):
+            translated = self._translate_inline_annotation(parts, label)
             self.translations.remember(text, label, translated)
             return translated
         protected, markers = self._protect_engine_input(text)
-        context_key = (text, label)
-        preceding_context = self._batch_row_preceding_context.get(context_key)
         if engine_prompt:
             system, prefix = engine_prompt
             messages = [
@@ -310,7 +295,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
                 {"role": "user", "content": prefix + protected},
             ]
         else:
-            messages = self.prompt(protected, preceding_context=preceding_context)
+            messages = self.prompt(protected, preceding_context=context.preceding)
         messages[0]["content"] += marker_guidance([markers])
         if label == KEYWORD_LIST_LABEL:
             messages[0]["content"] += _KEYWORD_LIST_GUIDANCE
@@ -319,7 +304,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
             self, text, protected, candidate, markers, layout_label=label
         )
         self.translations.remember(text, label, translated)
-        self._batch_row_preceding_context.pop(context_key, None)
+        context.preceding = None
         return translated
 
     def _restore_input_spaces(self, value: str) -> str:

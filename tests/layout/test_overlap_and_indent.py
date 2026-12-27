@@ -1,5 +1,5 @@
 from scisvc.translation.geometry import (
-    dedupe_plain_text_boxes,
+    dedupe_text_boxes,
     snap_edges,
 )
 from scisvc.translation.line_groups import structured_row_bands
@@ -68,7 +68,7 @@ def test_dedupe_deletes_container_when_entries_cover_its_words():
         (110.0, 500.0, 160.0, 510.0, "Hinton,", 1, 0, 0),
         (110.0, 700.0, 160.0, 710.0, "Pascanu,", 2, 0, 0),
     ]
-    assert dedupe_plain_text_boxes(entries, words) == [1, 2, 3]
+    assert dedupe_text_boxes(entries, words) == [1, 2, 3]
 
 
 def test_dedupe_deletes_contained_boxes_when_coverage_is_partial():
@@ -86,7 +86,7 @@ def test_dedupe_deletes_contained_boxes_when_coverage_is_partial():
         (110.0, 240.0, 160.0, 250.0, "Schaul,", 2, 0, 0),
         (110.0, 320.0, 160.0, 330.0, "Zeiler,", 3, 0, 0),
     ]
-    assert dedupe_plain_text_boxes(entries, words) == [0]
+    assert dedupe_text_boxes(entries, words) == [0]
 
 
 def test_dedupe_keeps_single_inset_and_disjoint_boxes():
@@ -95,7 +95,7 @@ def test_dedupe_keeps_single_inset_and_disjoint_boxes():
         ((120.0, 120.0, 200.0, 140.0), 0.40),
         ((100.0, 320.0, 490.0, 500.0), 0.96),
     )
-    assert dedupe_plain_text_boxes(entries, []) == [0, 1, 2]
+    assert dedupe_text_boxes(entries, []) == [0, 1, 2]
 
 
 def test_dedupe_near_duplicate_keeps_higher_confidence():
@@ -104,7 +104,7 @@ def test_dedupe_near_duplicate_keeps_higher_confidence():
         ((103.2, 728.2, 490.8, 748.3), 0.333),
         ((104.5, 624.9, 490.8, 665.5), 0.585),
     )
-    assert dedupe_plain_text_boxes(entries, []) == [0, 2]
+    assert dedupe_text_boxes(entries, []) == [0, 2]
 
 
 def _hanging_entry_lines():

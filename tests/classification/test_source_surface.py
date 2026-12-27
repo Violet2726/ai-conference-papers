@@ -1,5 +1,6 @@
 import json
 
+from scisvc.translation.routing import RowContext
 from scisvc.translation.translator import BoundedOpenAITranslator
 from tests.translation.support import _batch_prompt, _translator_with_completion
 
@@ -15,7 +16,7 @@ def test_retained_rows_output_rejoined_surface():
         "3Japan Society for the Promo- tion of Science, Tokyo, Japan. "
         "Correspondence to: Yuxuan Li <yuxuanll@andrew.cmu.edu>."
     )
-    translator._batch_row_labels = {footnote: "abandon"}
+    translator._batch_rows = {footnote: RowContext("abandon")}
     output = translator.do_translate(footnote)
     assert "Promotion of Science" in output
     assert "Promo- tion" not in output
@@ -43,7 +44,7 @@ def test_policy_retained_rows_return_byte_identical_source(monkeypatch):
         "accuracy disparities. In <style id='1'>Conference on fairness, "
         "accountability and transparency</style>, pp. 77-91, 2018."
     )
-    translator._batch_row_labels = {entry: "plain text"}
+    translator._batch_rows = {entry: RowContext("plain text")}
     assert translator.do_translate(entry) == entry
     result = json.loads(
         translator.do_llm_translate(

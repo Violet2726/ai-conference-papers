@@ -11,6 +11,7 @@ from statistics import median
 import pymupdf
 
 from scisvc.classification.annotations import _is_pseudocode_instruction_line
+from scisvc.classification.figures import is_sentence_shaped_row
 from scisvc.text_shape import ENUMERATED_ROW
 from scisvc.translation.formula_boxes import accent_groups
 from scisvc.translation.geometry import layout_class, overlap_area, subtract_box
@@ -327,10 +328,24 @@ def _step_regions(frame, lines, words, fixed, rules):
     # A numbered marker delimits a whole step, including wrapped inputs.
     edge = max((r for _, _, r, _ in labels), default=left)
     if labels:
+        # A full-width instruction may sit outside the numbering.
+        # Use its label typography so a wrapped argument stays attached.
+        leads = [
+            ch["origin"]
+            for row in rows
+            for ch, font in row
+            if ch["origin"][0] < edge
+            and ch["c"].isalpha()
+            and font["flags"] & pymupdf.TEXT_FONT_BOLD
+        ]
         marks = [
             (h, left)
             for x, h, _, t in body
-            if h < labels[0][0] and _is_pseudocode_instruction_line(t) and abs(x - left) < size / 2
+            if abs(x - left) < size / 2
+            and (
+                _is_pseudocode_instruction_line(t)
+                or any(abs(x - u) < 1 and abs(h - y) < size / 2 for u, y in leads)
+            )
         ]
         marks.extend((h, max(left, edge + size * 0.22)) for h, _, _, _ in labels)
         marks.sort()
@@ -360,6 +375,11 @@ def _step_regions(frame, lines, words, fixed, rules):
         # An English identifier inside an assignment is not an instruction.
         start = min((u for u, b, _, _ in body if x - 1 <= u < stop and y0 < b < y1), default=stop)
         instruction = any(u < stop and u <= start + 1 for _, u in hits)
+        if not instruction and hits and labels:
+            # An assignment can define its right hand side in prose.
+            instruction = is_sentence_shaped_row(
+                " ".join(t for u, y, _, t in body if x - 1 <= u < stop and y0 < y < y1)
+            )
         if start >= stop or not instruction and not labels:
             continue
         # Include numerator scripts when a fraction crosses the instruction.

@@ -19,7 +19,7 @@ from scisvc.translation.continuations import display_boundaries
 from scisvc.translation.diagram import add_panel, prose_panels
 from scisvc.translation.formula_boxes import glyph_lines, protect_variable_groups, separate_formulas
 from scisvc.translation.geometry import (
-    dedupe_plain_text_boxes,
+    dedupe_text_boxes,
     fit_headings,
     heading_number,
     horizontal_rules,
@@ -206,30 +206,26 @@ def register_figures(
 
 
 def align_text_boxes(result, source_words, text_label_ids, page_width) -> None:
-    # Overlapping plain-text boxes compete for glyphs in the
-    # paragraph builder; resolve container/entry duplication
-    # before any region logic reads the boxes.
-    plain_positions = [
-        position
-        for position, box in enumerate(result.boxes)
-        if result.names.get(int(box.cls), "") == "plain text"
-    ]
-    if len(plain_positions) >= 2:
+    groups = {}
+    for pos, box in enumerate(result.boxes):
+        label = result.names.get(int(box.cls), "")
+        if int(box.cls) in text_label_ids or label == "abandon":
+            groups.setdefault(label, []).append(pos)
+    removed = set()
+    for label, positions in groups.items():
+        if len(positions) < 2:
+            continue
         entries = [
             (
                 tuple(float(value) for value in result.boxes[position].xyxy[:4]),
                 float(getattr(result.boxes[position], "conf", 0.0) or 0.0),
             )
-            for position in plain_positions
+            for position in positions
         ]
-        kept = dedupe_plain_text_boxes(entries, source_words)
-        if len(kept) < len(entries):
-            keep_positions = {plain_positions[position] for position in kept}
-            result.boxes = [
-                box
-                for position, box in enumerate(result.boxes)
-                if position not in plain_positions or position in keep_positions
-            ]
+        kept = set(dedupe_text_boxes(entries, source_words, paragraphs=label == "plain text"))
+        removed.update(pos for i, pos in enumerate(positions) if i not in kept)
+    if removed:
+        result.boxes = [b for pos, b in enumerate(result.boxes) if pos not in removed]
     # An enclosing detection can cover a whole review page, including
     # its line numbers. Remove it before it can veto a word repair on
     # every individual paragraph below.

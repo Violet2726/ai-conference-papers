@@ -221,27 +221,11 @@ def snap_edges(bounds, words, neighbour_bounds, page_width):
     return left, right
 
 
-def dedupe_plain_text_boxes(entries, words):
-    """Resolve competing overlapping plain-text boxes.
+def dedupe_text_boxes(entries, words, *, paragraphs=True):
+    """Give each printed line a single owner within one detector class.
 
-    The detector sometimes emits both a whole-region box and the
-    entry boxes inside it (a bibliography page: one box over all
-    references plus one per entry, or a region box plus a few
-    entry boxes). BabelDOC then assigns each glyph to exactly
-    one competing box, so identifier dots and edge glyphs land
-    in a different paragraph than the rest of their word and the
-    retained text is deformed ("arXiv:1206.1106" -> "1206 1106").
-    Overlapping boxes must not compete for glyph ownership: when
-    the contained boxes between them cover the region's words,
-    the container goes and each entry keeps its own paragraph;
-    when they cover only part of the region, the contained boxes
-    go -- they can only steal glyphs from the container's
-    paragraph. Near-duplicate boxes (the same entry detected
-    twice) keep the higher-confidence detection. A single
-    contained box is left alone: one inset is not evidence of a
-    duplicated region reading.
-
-    entries: list of (bounds, confidence). Returns kept indices.
+    Keep separate child entries when they cover the container. For
+    competing predictions of one printed line, keep the fuller one.
     """
 
     def area(bounds):
@@ -255,7 +239,9 @@ def dedupe_plain_text_boxes(entries, words):
     def matches_one_line(left, right):
         # A narrow duplicate may miss the first word or two. Require
         # both predictions to be supported by the same PDF text line.
-        if not same_line_detection(left, right):
+        if not same_line_detection(left, right) and overlap_area(left, right) < min(
+            area(left), area(right)
+        ):
             return False
         covered = [
             w for w in words if len(w) >= 8 and (centre_inside(w, left) or centre_inside(w, right))
@@ -273,14 +259,19 @@ def dedupe_plain_text_boxes(entries, words):
                 continue
             overlap = overlap_area(entries[index][0], entries[other][0])
             union = area(entries[index][0]) + area(entries[other][0]) - overlap
-            if union and (
-                overlap / union >= 0.85
-                or (overlap and matches_one_line(entries[index][0], entries[other][0]))
-            ):
+            if not overlap or not union:
+                continue
+            if matches_one_line(entries[index][0], entries[other][0]):
+                drop = min((index, other), key=lambda i: (area(entries[i][0]), entries[i][1]))
+            elif overlap / union >= 0.85:
                 drop = other if entries[index][1] >= entries[other][1] else index
-                kept.remove(drop)
-                if drop == index:
-                    break
+            else:
+                continue
+            kept.remove(drop)
+            if drop == index:
+                break
+    if not paragraphs:
+        return kept
     while True:
         containers = []
         for index in kept:

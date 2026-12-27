@@ -354,7 +354,11 @@ def test_algorithm_steps_follow_source_rules_across_a_merged_detector_box():
             for dy in (0, 17, 85):
                 p.draw_line((36, top + dy), (300, top + dy), width=0.4)
             p.insert_text((36, top + 12), f"Algorithm {idx}: Estimate costs", fontsize=10)
-            p.insert_text((36, top + 30), "Input: A set of candidates", fontsize=10)
+            if idx == 1:
+                p.insert_text((36, top + 30), "Input: A set of candidates", fontsize=10)
+            else:
+                p.insert_text((36, top + 30), "Input", fontsize=10, fontname="hebo")
+                p.insert_text((65, top + 30), "A set of candidates", fontsize=10)
             for n, text in enumerate(
                 ("for each candidate do", "loss := score(input)", "end for"), start=1
             ):

@@ -183,7 +183,7 @@ def translate_batch(
             source = source_row["input"]
             label = layout_label(source_row)
             try:
-                if row_id in plan.inline_annotation_row_ids:
+                if annotation := plan.annotations.get(row_id):
                     translated_annotation, _candidate = restore_model_text(
                         session,
                         model_row["output"],
@@ -191,7 +191,7 @@ def translate_batch(
                         plan.marker_maps[row_id],
                     )
                     translated = session._assemble_inline_annotation(
-                        source, translated_annotation, label
+                        annotation, translated_annotation, label
                     )
                 else:
                     translated = validate_candidate(

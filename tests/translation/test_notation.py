@@ -268,3 +268,45 @@ def test_an_accented_word_is_not_split_into_a_unit_and_a_suffix():
     assert "mètres" in protected and "médias" in protected and "générations" in protected
     assert list(markers.values()).count("m") == 1
     assert restore(protected, markers) == source
+
+
+def test_assignment_target_stays_fixed_while_operands_move_with_the_prose(monkeypatch):
+    from scisvc.translation.routing import plan_batch
+
+    source = "{v1}a randomized solution involving {v2} and {v3}"
+    row = {
+        "id": 0,
+        "input": source,
+        "layout_label": "list_item",
+        "formula_placeholders_hint": str({"{v1}": "x ←", "{v2}": "P", "{v3}": "f"}),
+    }
+    prompt = "Role block.\n\n## Structure Rules\nKeep IDs.\n## Here is the input:\n\n" + json.dumps(
+        [row]
+    )
+    target = "{v1}涉及{v2}和{v3}的随机解"
+
+    def completion(messages, *, json_mode=False):
+        content = messages[-1]["content"]
+        translation = "涉及[[V1]]和[[V2]]的随机解"
+        if parsed := paragraph_input(content):
+            item = parsed[1][0]
+            assert item["notation"] == {"[[V1]]": "P", "[[V2]]": "f"}
+            return json.dumps([{"id": 0, "output": translation}])
+        assert "[[V3]]" not in content
+        return translation
+
+    translator = _translator_with_completion(monkeypatch, completion)
+    try:
+        result = json.loads(translator.do_llm_translate(prompt, {"request_json_mode": True}))
+        assert result == [{"id": 0, "output": target}]
+    finally:
+        translator.gateway.close()
+
+    # A batch may end before any row is delivered. The layout engine
+    # then requests the same text individually, without glyph readings.
+    translator = _translator_with_completion(monkeypatch, completion)
+    try:
+        plan_batch(translator, [row, dict(row, id=1)])
+        assert translator.do_translate(source) == target
+    finally:
+        translator.gateway.close()

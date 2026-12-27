@@ -3,12 +3,11 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Container
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from scisvc.classification.annotations import (
-    _has_inline_annotation,
-    inline_annotation_parts,
-)
+from scisvc.classification.annotations import inline_annotation_parts
 from scisvc.classification.decision import classify_row
 from scisvc.classification.rows import (
     layout_label,
@@ -31,7 +30,16 @@ from scisvc.translation.roles import formula_values, readings
 
 if TYPE_CHECKING:
     from scisvc.translation.translator import BoundedOpenAITranslator
-from dataclasses import dataclass
+
+
+@dataclass(slots=True)
+class RowContext:
+    """Metadata the layout engine omits on individual callbacks."""
+
+    label: str
+    pages: frozenset[int] | None = None
+    preceding: str | None = None
+    annotation: tuple[str, str, str, str] | None = None
 
 
 @dataclass(slots=True)
@@ -44,7 +52,7 @@ class BatchPlan:
     exact_preserved_rows: set[int]
     cached_translations: dict[int, str]
     duplicate_of: dict[int, int]
-    inline_annotation_row_ids: set[int]
+    annotations: dict[int, tuple[str, str, str, str]]
     continuation_groups: list[list[dict]]
     model_rows: list[dict]
 
@@ -54,7 +62,7 @@ def group_continuations(
     source_rows: list[dict],
     model_rows: list[dict],
     duplicate_of: dict[int, int],
-    inline_annotation_row_ids: set[int],
+    inline_annotation_row_ids: Container[int],
 ) -> list[list[dict]]:
     # Adjacent continuation slices merge into one semantic
     # paragraph unit (see _translate_continuation_group).
@@ -166,7 +174,7 @@ def plan_batch(session: BoundedOpenAITranslator, source_rows: list[dict]) -> Bat
     # the duplicate's own label when the labels differ.
     duplicate_of: dict[int, int] = {}
     representative_by_source: dict[str, int] = {}
-    inline_annotation_row_ids: set[int] = set()
+    annotations = {}
     title_row_ids = {
         row_id for context in title_contexts for row_id in context["ids_in_reading_order"]
     }
@@ -184,13 +192,11 @@ def plan_batch(session: BoundedOpenAITranslator, source_rows: list[dict]) -> Bat
         if session._is_keyword_row(source):
             label = KEYWORD_LIST_LABEL
             source_row["layout_label"] = label
-        if label and len(session._batch_row_labels) < 20000:
-            session._batch_row_labels[source] = label
-        if batch_pages and len(session._batch_row_pages) < 20000:
-            session._batch_row_pages[source] = batch_pages
-        context = session._preceding_fragment_context(source_rows, row_index)
-        if context and len(session._batch_row_preceding_context) < 20000:
-            session._batch_row_preceding_context.setdefault((source, label), context)
+        context = RowContext(
+            label, batch_pages or None, session._preceding_fragment_context(source_rows, row_index)
+        )
+        if len(session._batch_rows) < 20_000:
+            session._batch_rows[source] = context
         fixed_label = _translated_fixed_label(source, label)
         if fixed_label is not None:
             cached_translations[row_id] = fixed_label
@@ -221,14 +227,18 @@ def plan_batch(session: BoundedOpenAITranslator, source_rows: list[dict]) -> Bat
             continue
         if source in representative_by_source:
             duplicate_of[row_id] = representative_by_source[source]
+            context.annotation = annotations.get(duplicate_of[row_id])
             continue
-        if _has_inline_annotation(source):
-            inline_annotation_row_ids.add(row_id)
-            source = inline_annotation_parts(source)[2]
         formulas = formula_values(source_row)
+        parts = inline_annotation_parts(
+            source, step_formulas=formulas if label == "list_item" else None
+        )
+        if parts:
+            context.annotation = annotations[row_id] = parts
+            source = parts[2]
         protected, markers = protect_row(source, formulas)
         if (
-            row_id not in inline_annotation_row_ids
+            row_id not in annotations
             and "://" in source
             and not MARKER_PATTERN.sub("", protected).strip()
         ):
@@ -243,12 +253,12 @@ def plan_batch(session: BoundedOpenAITranslator, source_rows: list[dict]) -> Bat
         row = dict(source_row)
         row["input"] = protected
         row.pop("formula_placeholders_hint", None)
-        if formulas and (context := readings(markers, formulas)):
-            row["notation"] = context
+        if formulas and (notation := readings(markers, formulas)):
+            row["notation"] = notation
         model_rows.append(row)
 
     continuation_groups = group_continuations(
-        session, source_rows, model_rows, duplicate_of, inline_annotation_row_ids
+        session, source_rows, model_rows, duplicate_of, annotations.keys()
     )
     if continuation_groups:
         paired_ids = {row["id"] for group in continuation_groups for row in group}
@@ -261,7 +271,7 @@ def plan_batch(session: BoundedOpenAITranslator, source_rows: list[dict]) -> Bat
         exact_preserved_rows,
         cached_translations,
         duplicate_of,
-        inline_annotation_row_ids,
+        annotations,
         continuation_groups,
         model_rows,
     )

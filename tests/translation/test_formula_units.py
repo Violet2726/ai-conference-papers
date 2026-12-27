@@ -3,6 +3,7 @@ import re
 
 from scisvc.classification.rows import paragraph_input
 from scisvc.translation.prompts import _complete_terminal_math_quantifier
+from scisvc.translation.routing import RowContext
 from tests.translation.support import _translator_with_completion
 
 
@@ -16,7 +17,7 @@ def test_math_fragment_completes_a_split_terminal_universal_quantifier(monkeypat
         return f"{marker.group()} 对"
 
     translator = _translator_with_completion(monkeypatch, completion)
-    translator._batch_row_labels[source] = "fallback_line"
+    translator._batch_rows[source] = RowContext("fallback_line")
     try:
         translated = translator.do_translate(source)
     finally:
@@ -82,7 +83,7 @@ def test_non_formula_fragment_does_not_infer_a_terminal_quantifier(monkeypatch):
         return "我们有证据"
 
     translator = _translator_with_completion(monkeypatch, completion)
-    translator._batch_row_labels[source] = "fallback_line"
+    translator._batch_rows[source] = RowContext("fallback_line")
     try:
         translated = translator.do_translate(source)
     finally:

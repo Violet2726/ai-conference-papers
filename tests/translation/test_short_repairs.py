@@ -6,6 +6,7 @@ import pytest
 from scisvc.errors import ServiceError
 from scisvc.paragraph_validation import validate_paragraph
 from scisvc.translation.recovery import repair_translation
+from scisvc.translation.routing import RowContext
 from tests.translation.support import _translator_with_completion
 
 
@@ -270,7 +271,7 @@ def test_empty_paragraph_fallback_retries_the_same_row_once(monkeypatch):
         return f"{markers[0]} {markers[1]} 与 χ{markers[2]} 散度"
 
     translator = _translator_with_completion(monkeypatch, completion)
-    translator._batch_row_labels[source] = "fallback_line"
+    translator._batch_rows[source] = RowContext("fallback_line")
     try:
         translated = translator.do_translate(source)
     finally:

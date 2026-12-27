@@ -64,33 +64,39 @@ def _is_pseudocode_instruction_line(text: str) -> bool:
     return bool(_PSEUDOCODE_INSTRUCTION.match(plain_text(text)))
 
 
-def inline_annotation_parts(text: str) -> tuple[str, str, str, str] | None:
+def inline_annotation_parts(
+    text: str, *, step_formulas: dict[str, str] | None = None
+) -> tuple[str, str, str, str] | None:
     """Split a math/code line from its natural-language annotation.
 
-    Returns ``(prefix, opening, annotation, closing)`` reassembling
-    to the source, or ``None``. Two annotation shapes share one
-    ownership rule -- the expression is notation and stays verbatim,
-    the annotation is prose and translates: a ``//`` comment after
-    code, and a trailing parenthetical after an assignment or
-    formula ("m0 ← 0 (Initialize 1st moment vector)"). Sending the
-    whole line lets the model rewrite the expression; retaining the
-    whole line leaves the annotation in English. Instruction lines
-    ("return θt (Resulting parameters)") are prose throughout and
-    translate whole instead, as do citations in parentheses.
+    The four returned spans reassemble to the source. Only the third
+    goes to the model. A comment, a prose assignment value or a
+    parenthetical note may change word order without moving the code.
     """
     plain = CODE_PATTERN.sub(" ", plain_text(text))
     comments = re.findall(r"(?m)(?:^|\s)//\s*([^\n/]+)", plain)
-    if any(
+    if "//" in text and any(
         word.casefold() in RESIDUAL_ENGLISH_WORDS
         for comment in comments
         for word in re.findall(r"[A-Za-z]+", comment)
     ):
-        code, delimiter, suffix = text.rpartition("//")
-        if delimiter and suffix.strip():
-            leading = suffix[: len(suffix) - len(suffix.lstrip())]
-            trailing = suffix[len(suffix.rstrip()) :]
-            return code + delimiter, leading, suffix.strip(), trailing
-        return None
+        cut = text.rindex("//") + 2
+    elif (
+        step_formulas
+        and (slot := _ENGINE_PLACEHOLDER.match(text))
+        and step_formulas.get(slot[0], "").rstrip().endswith(("←", ":=", "≔"))
+    ):
+        # The first symbol contains the entire left side and operator.
+        cut = slot.end()
+    else:
+        cut = 0
+    if cut:
+        suffix = text[cut:]
+        if not suffix.strip():
+            return None
+        leading = suffix[: len(suffix) - len(suffix.lstrip())]
+        trailing = suffix[len(suffix.rstrip()) :]
+        return text[:cut], leading, suffix.strip(), trailing
     match = re.search(r"\(([^()]*)\)((?:\s|</?[a-z]+[^>]*>)*)$", text)
     if not match:
         return None
