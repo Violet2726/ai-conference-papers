@@ -177,6 +177,8 @@ def glued_prose_spans(text: str) -> list[tuple[int, int]]:
     return spans
 
 
+# In a PDF a glyph run can stand for some or all digits of a price.
+_PRICE_START = rf"[+\-−]?(?:\d|\.\d|{ENGINE_PLACEHOLDER_PATTERN.pattern})"
 FORMULA_PATTERN = re.compile(
     r"\$\$[\s\S]*?\$\$|\\\[[\s\S]*?\\\]|\\\([\s\S]*?\\\)|"
     r"\\begin\{(?:equation|align|gather|multline|split|cases|array)\*?\}[\s\S]*?"
@@ -184,7 +186,8 @@ FORMULA_PATTERN = re.compile(
     # A price and the next price are not delimiters. Keep mathematical
     # notation such as $2 / \text{step size}$ and $\le$5 intact.
     r"(?<!\\)\$(?!\s)"
-    r"(?![+\-−]?(?:\d|\.\d)[^$\n\\^_{}]*(?:\$\d|\s[A-Za-z]{2,}\b))"
+    rf"(?!{_PRICE_START}(?:[^$\n\\^_{{}}]|{ENGINE_PLACEHOLDER_PATTERN.pattern})*"
+    rf"(?:\${_PRICE_START}|\s[A-Za-z]{{2,}}\b|\\\s*n(?![a-z])))"
     r"[^$\n]+?\$"
 )
 

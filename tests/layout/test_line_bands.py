@@ -487,3 +487,73 @@ def test_unnumbered_algorithm_wraps_an_instruction_but_not_the_next_step():
     items = [pymupdf.Rect(b.xyxy) for b in result.boxes if result.names[b.cls] == "list_item"]
     assert any((31, 63) in b and (31, 76) in b and (31, 88) not in b for b in items)
     assert any((31, 88) in b and (31, 76) not in b for b in items)
+
+
+def test_numbered_table_below_algorithm_heading_and_embedded_identifiers():
+    from scisvc.translation.formula_boxes import glyph_lines
+    from scisvc.translation.structure import assign_steps
+
+    result = SimpleNamespace(
+        names={0: "title", 1: "table"},
+        boxes=[
+            SimpleNamespace(cls=0, xyxy=[20, 14, 240, 27]),
+            SimpleNamespace(cls=1, xyxy=[20, 30, 240, 94]),
+        ],
+    )
+    with pymupdf.open() as doc:
+        page = doc.new_page()
+        page.insert_text((20, 24), "Algorithm 2: Run simulation", fontsize=10)
+        for n, line in enumerate(
+            ("Set the starting point", "for step in max_steps do", "end for"), 8
+        ):
+            y = 42 + (n - 8) * 19
+            page.insert_text((20, y), str(n), fontsize=9)
+            page.insert_text((41, y), line, fontsize=10)
+        assign_steps(result, page.get_text("words"), [], list(glyph_lines(page, ink=True)))
+        (name,) = page.search_for("max_steps")
+    labels = [result.names[b.cls] for b in result.boxes]
+    assert labels.count("list_item") == 4
+    (token,) = [pymupdf.Rect(b.xyxy) for b in result.boxes if result.names[b.cls] == "formula"]
+    assert abs(token.x0 - name.x0) < 1 and abs(token.x1 - name.x1) < 1
+
+
+def test_command_run_keeps_arguments_together_but_not_its_prose():
+    from scisvc.translation.formula_boxes import glyph_lines
+    from scisvc.translation.structure import assign_steps
+
+    result = SimpleNamespace(
+        names={0: "plain text"}, boxes=[SimpleNamespace(cls=0, xyxy=[18, 12, 293, 102])]
+    )
+    with pymupdf.open() as doc:
+        page = doc.new_page()
+        page.insert_text((20, 25), "Run", fontsize=10)
+        page.insert_text((44, 25), "python train.py --epochs 8", fontname="cour", fontsize=10)
+        page.insert_text((20, 49), "A sample sentence", fontname="cour", fontsize=10)
+        assign_steps(result, page.get_text("words"), [], list(glyph_lines(page, ink=True)))
+    (command,) = [pymupdf.Rect(b.xyxy) for b in result.boxes if result.names[b.cls] == "formula"]
+    assert (46, 23) in command and (190, 23) in command
+    assert (24, 23) not in command and (44, 46) not in command
+
+
+def test_wrapped_decimal_cannot_join_math_across_a_whole_column():
+    from scisvc.translation.formula_boxes import _split_math_wraps, coherent_slices, glyph_lines
+
+    parts = [(10, 20, 230, 32), (10, 32, 230, 45)]
+    assert coherent_slices(
+        parts,
+        "plain text",
+        [
+            (10, 20, 224, 32, "We investigate these fea-"),
+            (10, 32, 224, 45, "tures for the final ranking."),
+        ],
+    ) == [(10, 20, 230, 45)]
+    result = SimpleNamespace(
+        names={0: "plain text"}, boxes=[SimpleNamespace(cls=0, xyxy=[10, 18, 230, 51])]
+    )
+    with pymupdf.open() as doc:
+        p = doc.new_page()
+        p.insert_text((219, 30), "± ", fontsize=10)
+        p.insert_text((12, 44), "0.2 in all cases.", fontsize=10)
+        _split_math_wraps(result, list(glyph_lines(p, ink=True)))
+    assert len(result.boxes) == 2
+    assert 30 < result.boxes[0].xyxy[3] == result.boxes[1].xyxy[1] < 44

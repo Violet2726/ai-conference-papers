@@ -1,9 +1,11 @@
-"""Keep numeric grids in source coordinates and translate captions as complete blocks."""
+"""Preserve numeric grids and translate the cells of aligned prose columns together."""
 
 from __future__ import annotations
 
 import re
+from bisect import bisect_left
 from copy import copy
+from itertools import groupby
 from statistics import median
 
 from scisvc.translation.geometry import layout_class
@@ -151,6 +153,54 @@ def _unassigned_captions(result, blocks) -> None:
             result.boxes.append(caption)
 
 
+def _text_cells(bounds, words):
+    """Split PDF text blocks on the gutters of a prose table.
+
+    A block can be one wrapped cell, a row of independent labels or several
+    rows in reading order. A gutter has to stay clear of every printed line.
+    """
+    left, top, right, bottom = bounds
+    body = [
+        w
+        for w in words
+        if len(w) == 8 and left < (w[0] + w[2]) / 2 < right and top < (w[1] + w[3]) / 2 < bottom
+    ]
+    if not body:
+        return
+    lines = []
+    for _, line in groupby(body, key=lambda w: w[5:7]):
+        spans = list(line)
+        lines.append((min(w[0] for w in spans), max(w[2] for w in spans)))
+    gap = median(w[3] - w[1] for w in body) / 3
+    end = min(lines)[0]
+    cuts = []
+    for x, r in sorted(lines):
+        if x - end > gap:
+            cuts.append((x + end) / 2)
+        end = max(end, r)
+    if not cuts:
+        return
+    cells = []
+    starts: dict[int, list[float]] = {}
+    for (_, column), run in groupby(body, key=lambda w: (w[5], bisect_left(cuts, w[0]))):
+        cell = list(run)
+        if len(cell) < 2 or not any(w[4].isalpha() for w in cell):
+            continue
+        x = min(w[0] for w in cell)
+        if sum(len(w[4]) > 1 and w[4].isalpha() for w in cell) >= 3:
+            starts.setdefault(column, []).append(x)
+        cells.append(
+            (column, [x, min(w[1] for w in cell), max(w[2] for w in cell), max(w[3] for w in cell)])
+        )
+    # Numeric results, centred headings and equations leave similar
+    # whitespace. Look for recurring left margins in neighbouring columns.
+    aligned = {col for col, xs in starts.items() if len(xs) > 1 and max(xs) - min(xs) < gap}
+    if len(aligned) > 1:
+        for column, bounds in cells:
+            if column in aligned:
+                yield bounds
+
+
 def align_tables(result, words, blocks) -> None:
     # A single paragraph spanning several measurement columns would
     # typeset its labels through the rules separating the rows.
@@ -162,10 +212,12 @@ def align_tables(result, words, blocks) -> None:
         if label in {"table", "plain text"} and numeric_grid(box.xyxy, words):
             box.cls = layout_class(result, GRID_LAYOUT)
             continue
-        if label != "table" or graphic is None:
+        if label != "table":
             continue
         edge = _assignment_column(box.xyxy, words)
         if edge is not None:
+            if graphic is None:
+                continue
             left, top, right, bottom = box.xyxy
             if edge < right:
                 comments = copy(box)
@@ -173,4 +225,10 @@ def align_tables(result, words, blocks) -> None:
                 result.boxes.append(comments)
             box.xyxy = [left, top, edge, bottom]
             box.cls = graphic
+        else:
+            for bounds in _text_cells(box.xyxy, words):
+                cell = copy(box)
+                cell.cls = layout_class(result, "table_cell")
+                cell.xyxy = bounds
+                result.boxes.append(cell)
     _unassigned_captions(result, blocks)

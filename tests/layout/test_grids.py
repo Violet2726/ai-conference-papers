@@ -104,3 +104,31 @@ def test_unclaimed_captions_need_an_adjacent_graphic_and_an_empty_text_region():
     align_tables(layout, [], blocks)
     assert [box.cls for box in layout.boxes] == [0, 3, 1]
     assert layout.boxes[-1].xyxy == [24, 109, 194, 119]
+
+
+def test_text_cells_follow_printed_gutters_and_block_boundaries():
+    def table(rows):
+        result = SimpleNamespace(
+            names={0: "figure", 1: "table"},
+            boxes=[SimpleNamespace(cls=1, xyxy=BOUNDS.copy())],
+        )
+        align_tables(result, rows, [])
+        return [box.xyxy for box in result.boxes if result.names[box.cls] == "table_cell"]
+
+    # Two wrapped columns in separate text blocks. The second pair of
+    # cells occupies a single block but has the same column boundaries.
+    rows = []
+    for block, line, x, y in [
+        (0, 0, 5, 4),
+        (0, 1, 5, 14),
+        (1, 0, 114, 4),
+        (1, 1, 114, 14),
+        (2, 0, 5, 37),
+        (2, 1, 114, 37),
+    ]:
+        for index, word in enumerate(["one", "two", "three"]):
+            a = x + index * 20
+            rows.append((a, y, a + 16, y + 8, word, block, line, index))
+    assert table(rows) == [[5, 4, 61, 22], [114, 4, 170, 22], [5, 37, 61, 45], [114, 37, 170, 45]]
+    assert not table(rows[:12])
+    assert not table(rows + [(45, 50, 118, 57, "spanning", 3, 0, 0)])

@@ -110,12 +110,17 @@ def marker_guidance(groups: Iterable[dict[str, str]]) -> str:
             # The same marker may end a style and hold the following
             # scientific value. Preserve both roles independently.
             plain = RICH_TAG_PATTERN.sub("", value).strip()
-            if _YEAR.fullmatch(plain):
+            if plain.startswith(("(", "[")) and _EXPRESSION.fullmatch(plain[1:].strip()):
+                kinds[
+                    "opening brackets with notation (when such a marker ends a fragment, "
+                    "end the translation with it so the expression can continue on the next line)"
+                ].append(token)
+            elif _YEAR.fullmatch(plain):
                 kinds["year-shaped value (an event year after its name, not a count)"].append(token)
             elif plain.isdecimal():
                 kinds[
-                    "integers (keep quantities with the nouns they count and use idiomatic "
-                    "Chinese classifiers instead of literal translations of count words)"
+                    "integers (preserve list numbering, its delimiters and reference numbers. "
+                    "Use Chinese classifiers only for actual quantities)"
                 ].append(token)
             elif _PERCENT.fullmatch(plain):
                 kinds["percentage or rate, including its unit"].append(token)

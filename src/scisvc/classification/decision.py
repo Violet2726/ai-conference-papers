@@ -40,7 +40,7 @@ from scisvc.classification.surface import (
     plain_text,
 )
 from scisvc.json_input import strict_json
-from scisvc.text_shape import is_uppercase_heading
+from scisvc.text_shape import ENGINE_PLACEHOLDER_PATTERN, RICH_TAG_PATTERN, is_uppercase_heading
 from scisvc.vocabulary import COMMON_HEADINGS, HEADING_WORDS, RESIDUAL_ENGLISH_WORDS
 
 _CITED_METHOD_TABLE_LABEL = re.compile(
@@ -54,7 +54,11 @@ _CITED_METHOD_TABLE_LABEL = re.compile(
 )
 
 
-_HYPHENATED_ACRONYM_LABEL = re.compile(r"[A-Z][A-Z0-9]*(?:-[A-Z][A-Z0-9]*){1,3}")
+# An isolated label may be an acronym or a namespace-qualified artifact name.
+_IDENTIFIER_LABEL = re.compile(
+    r"[A-Z][A-Z0-9]*(?:-[A-Z][A-Z0-9]*){1,3}"
+    r"|[A-Za-z0-9_.-]+/[A-Za-z0-9*]+[._-][A-Za-z0-9_.+*-]+"
+)
 
 
 def _is_prompt_schema_example(text: str) -> bool:
@@ -115,8 +119,11 @@ def _retention_evidence(text: str, layout_label: str = "") -> str | None:
         return "author_fragment"
     if _is_figure_annotation(text):
         return "annotation"
-    if layout_label == "fallback_line" and _HYPHENATED_ACRONYM_LABEL.fullmatch(plain):
-        return "no_prose"
+    if layout_label in {"fallback_line", "table_cell"}:
+        # The renderer can represent punctuation inside a name by a glyph slot.
+        label = ENGINE_PLACEHOLDER_PATTERN.sub("_", RICH_TAG_PATTERN.sub("", text)).strip()
+        if _IDENTIFIER_LABEL.fullmatch(label):
+            return "no_prose"
     if _is_prompt_schema_example(plain):
         return "no_prose"
     # Plot legends contain labels, not sentence fragments.

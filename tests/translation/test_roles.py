@@ -92,3 +92,9 @@ def test_formula_readings_distinguish_a_version_from_a_sentence_boundary():
     assert restore(source, markers) == text
     with pytest.raises(ValueError):
         formula_values({"formula_placeholders_hint": "{'version':'9'}"})
+
+
+def test_open_notation_at_a_layout_boundary_is_distinct_from_a_closed_value():
+    guide = marker_guidance([{"[[V1]]": "({v2}", "[[V2]]": "({v3})"}])
+    assert "opening brackets" in guide and "[[V1]]" in guide
+    assert "[[V2]]" not in guide and "{v2}" not in guide

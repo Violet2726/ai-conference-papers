@@ -255,3 +255,20 @@ def test_prices_leave_the_question_visible_next_to_mathematical_expressions():
     source, markers = protect(text)
     assert source == "Pay [[V1]] for one and [[V2]] for another. [[V3]] and [[V4]] trials."
     assert restore(source, markers) == text
+
+    printed = r"First $5.\nNext ${v1}.\nTotal: $10, so $a + b$ and $2 / \text{batch size}$."
+    masked, markers = protect(printed)
+    assert "Next" in masked and "Total:" in masked
+    assert r"$a + b$" in markers.values() and r"$2 / \text{batch size}$" in markers.values()
+    assert restore(masked, markers) == printed
+
+
+def test_a_lowercased_acronym_next_to_a_tool_name_is_not_a_prose_pair():
+    from scisvc.quality.residual import _untranslated_english_fragments
+
+    text = "Use the DPT module in the provided <style id='1'>dpt</style> tensor environment."
+    result = "在提供的 <style id='1'>dpt</style> tensor 环境中使用 DPT 模块。"
+    assert not _untranslated_english_fragments(text, result)
+    assert "tensor environment" in _untranslated_english_fragments(
+        text, "在提供的 <style id='1'>dpt</style> tensor environment 中使用 DPT 模块。"
+    )

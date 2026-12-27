@@ -74,6 +74,8 @@ def test_author_name_with_formula_style_marker_is_still_retainable_in_fallback(l
         "Memory (GB)",
         "Sample rate (kHz)",
         "mean accuracy (AUC)",
+        "Reasoning Error (17 / 50)",
+        "Syntax Failures (3/10)",
         "bits/dim",
         "precision/recall",
     ],
@@ -109,6 +111,8 @@ def test_parenthetical_unit_labels_are_required_prose(source):
         # slash joining English words lost that evidence.
         "x/y",
         "p(x)/q(x)",
+        "f (1 / 2)",
+        "log (1 / 2)",
     ],
 )
 def test_name_and_formula_rows_are_not_unit_labels(source):
@@ -438,4 +442,17 @@ def test_research_institute_author_row_is_preserved_as_affiliation():
     assert classify_row(
         "CSIRO’s Data61 has introduced a new security framework.",
         "plain text",
+    ).should_translate
+
+
+def test_qualified_artifact_names_are_not_translated_as_table_words():
+    for identifier in (
+        "research-lab/main-model-small",
+        "group/runner_2.7",
+        "org/Case-Sensitive",
+        "lab/model{v1}small-v2",
+    ):
+        assert classify_row(identifier, "fallback_line").evidence == "no_prose"
+    assert classify_row(
+        "Compare research-lab/main-model-small with the baseline.", "fallback_line"
     ).should_translate

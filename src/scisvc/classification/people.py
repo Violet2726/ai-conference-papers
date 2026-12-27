@@ -434,6 +434,8 @@ def _is_parenthetical_unit_label(text: str) -> bool:
         return True
     if re.fullmatch(r"[%‰°][A-Za-z]?", unit):
         return True
+    if re.fullmatch(r"\d+\s*/\s*\d+", unit):
+        return len(words) > 1 and any(re.search(r"[a-z]{2}", word) for word in words)
     if "/" in unit:
         return all(re.fullmatch(r"[a-z]+(?:\^\d)?|%", part.strip()) for part in unit.split("/"))
     if re.fullmatch(r"[a-z]+(?: [a-z]+)*", unit):

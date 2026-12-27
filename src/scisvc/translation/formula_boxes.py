@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import unicodedata
 from bisect import bisect_left, bisect_right
 from copy import copy
@@ -153,8 +154,11 @@ def coherent_slices(parts, label, source_blocks):
             and min(right, c) - max(left, a) >= 0.7 * min(right - left, c - a)
             and (
                 label == "title"
-                or is_sentence_shaped_row(text(merged[-1]))
-                and _is_continuation_slice(text(merged[-1]), label, text(rect))
+                or (
+                    is_sentence_shaped_row(first := text(merged[-1]))
+                    or re.search(r"[a-z][-\u00ad]$", first)
+                )
+                and _is_continuation_slice(first, label, text(rect))
             )
         ):
             merged[-1] = (min(left, a), top, max(right, c), d)
@@ -219,22 +223,31 @@ def _split_math_wraps(result, lines):
     """
     from babeldoc.format.pdf.document_il.utils.formular_helper import is_formulas_font
 
+    explicit = [b.xyxy for b in result.boxes if result.names[int(b.cls)] == "formula"]
+
+    def in_formula(char, style):
+        x, y = char["origin"]
+        return (
+            is_formulas_font(style["font"], None)
+            or unicodedata.category(char["c"]) == "Sm"
+            or any(_contains(rect, x, y - 0.3 * style["size"]) for rect in explicit)
+        )
+
     for upper, lower in pairwise(lines):
-        if not upper or not lower:
+        before = next((pair for pair in reversed(upper) if not pair[0]["c"].isspace()), None)
+        after = next((pair for pair in lower if not pair[0]["c"].isspace()), None)
+        if before is None or after is None:
             continue
-        (a, fa), (b, fb) = upper[-1], lower[0]
+        (a, fa), (b, fb) = before, after
         x, y = a["origin"]
         u, v = b["origin"]
         size = max(fa["size"], fb["size"])
         if u >= x or not 0.6 * size < v - y < 2 * size:
             continue
-        math_a = is_formulas_font(fa["font"], None)
-        math_b = is_formulas_font(fb["font"], None)
-        if not (
-            (math_a and math_b)
-            or (math_b and unicodedata.category(a["c"]) == "Sm")
-            or (math_a and unicodedata.category(b["c"]) == "Sm")
-        ):
+        # The engine also treats decimal digits adjacent to maths as formula
+        # glyphs. Purely numeric runs can still reflow as ordinary prose.
+        math_a, math_b = in_formula(a, fa), in_formula(b, fb)
+        if not (math_a and (math_b or b["c"].isdecimal()) or math_b and a["c"].isdecimal()):
             continue
         for i, box in enumerate(result.boxes):
             if result.names[int(box.cls)] != "plain text":

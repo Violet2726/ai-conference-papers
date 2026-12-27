@@ -176,8 +176,8 @@ def split_structured_rows(result, source_page, source_blocks, words, rules) -> N
             result.boxes = split_boxes
 
 
-def _frames(words, rules):
-    """A typeset algorithm has a heading and three aligned horizontal rules."""
+def _frames(result, words, rules):
+    """Find the heading and body of a numbered algorithm."""
     for word, number in pairwise(words):
         x, y, _, z, title, *_ = word
         if title.casefold() != "algorithm" or not re.fullmatch(r"\d+[.:]?", number[4]):
@@ -196,6 +196,21 @@ def _frames(words, rules):
             if len(edges) >= 2 and edges[0] - top < 3 * size:
                 yield left, top, right, edges[0], edges[1]
                 break
+        else:
+            # On scanned rules the caption and the numbered table below
+            # it are the remaining evidence for the algorithm boundaries.
+            for box in result.boxes:
+                if result.names[int(box.cls)] != "table":
+                    continue
+                a, divider, b, bottom = box.xyxy
+                if (
+                    abs(a - x) <= size / 2
+                    and b >= number[2]
+                    and z - size / 3 <= divider < z + 2 * size
+                    and _gutter(x, divider, bottom, size, words)
+                ):
+                    yield min(a, x), y, b, divider, bottom
+                    break
 
 
 def _gutter(left, top, bottom, size, words):
@@ -208,11 +223,14 @@ def _gutter(left, top, bottom, size, words):
     ]
     if not numbers:
         return []
-    start = min(end for _, _, end, _ in numbers)
-    labels = sorted(row for row in numbers if row[2] - start < size / 4)
-    if len(labels) >= 2 and all(b[-1] == a[-1] + 1 for a, b in pairwise(labels)):
-        return labels
-    return []
+    # A new digit can extend either edge of the printed number column.
+    best = []
+    for side in (1, 2):
+        edge = min(row[side] for row in numbers)
+        labels = sorted(row for row in numbers if row[side] - edge < size / 4)
+        if len(labels) > max(1, len(best)) and all(b[-1] == a[-1] + 1 for a, b in pairwise(labels)):
+            best = labels
+    return best
 
 
 def _fixed_width(lines):
@@ -235,6 +253,12 @@ def _instruction_runs(lines, size, fixed, comments):
     prose = []
     code = []
     for line in lines:
+        # A math font can split an identifier at the underscore. Recover
+        # the complete name while the original word boundaries are visible.
+        text = "".join(c["c"] for c, _ in line)
+        for name in re.finditer(r"\b[A-Za-z]\w*_[A-Za-z0-9]\w*\b", text):
+            a, y = line[name.start()][0]["origin"]
+            code.append([a, y - size * 0.6, line[name.end() - 1][0]["bbox"][2], y])
         for (font, em), run in groupby(line, key=lambda item: (item[1]["font"], item[1]["size"])):
             if em < size * 0.8:
                 continue
@@ -442,19 +466,39 @@ def _listings(lines, fixed):
             yield list(ink)
 
 
+def _commands(lines, fixed):
+    """Preserve the tokens of an inline command, even across a printed line break."""
+    for line in lines:
+        for font, group in groupby(line, key=lambda pair: pair[1]["font"]):
+            run = list(group)
+            if font not in fixed and not run[0][1]["flags"] & pymupdf.TEXT_FONT_MONOSPACED:
+                continue
+            s = "".join(ch["c"] for ch, _ in run)
+            if not (
+                " " in s.strip()
+                and "://" not in s
+                and (is_code_fragment(s) or re.search(r"\w\.\w|(?<!\S)[-–]{1,2}[a-zA-Z]", s))
+            ):
+                continue
+            first, span = run[len(s) - len(s.lstrip())]
+            end = run[-1][0]
+            a, y = first["origin"]
+            yield [a, y - span["size"] * 0.6, end["bbox"][2], y]
+
+
 def assign_steps(result, words, rules, lines):
     """Recover programs and pseudocode even across detector boundaries."""
     if not result.boxes:
         return
     fixed = _fixed_width(lines)
-    frames = list(_frames(words, rules))
+    frames = list(_frames(result, words, rules))
     for rect in _listings(lines, fixed):
         if any(
             overlap_area(rect, (left, top, right, bottom)) for left, top, right, _, bottom in frames
         ):
             continue
         if any(
-            result.names[int(region.cls)] in {"figure", GRID_LAYOUT}
+            result.names[int(region.cls)] == GRID_LAYOUT
             and pymupdf.Rect(rect) in pymupdf.Rect(list(region.xyxy))
             for region in result.boxes
         ):
@@ -464,6 +508,13 @@ def assign_steps(result, words, rules, lines):
         layers = list(_step_regions(frame, lines, words, fixed, rules))
         if layers:
             _replace_region(result, layers, words)
+    prose = [b.xyxy for b in result.boxes if result.names[int(b.cls)] == "plain text"]
+    for rect in _commands(lines, fixed):
+        if any(overlap_area(rect, b) for b in prose):
+            token = copy(result.boxes[0])
+            token.cls = layout_class(result, "formula")
+            token.xyxy = rect
+            result.boxes.append(token)
 
 
 def _replace_region(result, layers, words):

@@ -150,10 +150,16 @@ def _untranslated_english_fragments(
                     and sum(len(word) for word in content_words) >= 8
                 ):
                     fragments.add(" ".join(phrase))
+    # A name can be capitalized in prose and lowercased as a literal
+    # command or environment name. Its neighbour alone cannot prove that
+    # two words of ordinary prose were left untranslated.
+    acronyms = {word.lower() for word in re.findall(r"\b[A-Z]{2,}\b", source_title_text)}
     for source_run in source_pair_runs:
         for start in range(len(source_run) - 1):
             phrase = source_run[start : start + 2]
-            content_words = [word for word in phrase if word not in FUNCTION_WORDS]
+            content_words = [
+                word for word in phrase if word not in FUNCTION_WORDS and word not in acronyms
+            ]
             if (
                 len(content_words) == 2
                 and sum(len(word) for word in content_words) >= 8
