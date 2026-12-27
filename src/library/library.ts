@@ -175,8 +175,10 @@ export async function visit(card: Card, snapshot: string, query?: Query) {
   await edit(card, snapshot, (row) => {
     if (row.opened > opened) return row
     const next = { ...row, opened }
+    // A visit from notes, comparison or an identifier has no new result set.
+    // Keep the last one only while its history entry still exists in this catalog.
     if (searchId) next.searchId = searchId
-    else delete next.searchId
+    else if (row.searchId && requests.get(row.searchId)?.snapshot !== snapshot) delete next.searchId
     return next
   }).catch(error)
 }

@@ -7,6 +7,7 @@ import {
   ChevronDown,
   Clock3,
   ListChecks,
+  NotebookPen,
   Bookmark,
   Info,
   X,
@@ -16,6 +17,8 @@ import {
 import { removeQuery, searches, recent } from '../library/library.ts'
 import {
   info,
+  librarySection,
+  libraryTerm,
   queryDraft,
   sheet,
   search,
@@ -60,6 +63,11 @@ const lastPapers = computed(() =>
     ? recent.value.filter((r) => r.snapshot === info.value?.snapshot).slice(0, 3)
     : [],
 )
+function readingHistory() {
+  libraryTerm.value = ''
+  librarySection.value = 'recent'
+  go('library')
+}
 function resume(paper: (typeof recent.value)[number]) {
   const from = searches.value.find((s) => s.id === paper.searchId && s.snapshot === paper.snapshot)
   void search(from?.query ?? { q: paper.card.id }, { anchor: paper.card.id })
@@ -210,11 +218,19 @@ function removeEdition(key: string) {
           </div>
         </template>
       </header>
-      <div v-if="!browse" class="catalog-body">
+      <template v-if="!browse">
         <section v-if="lastPapers.length || lastQueries.length" class="continue">
           <section v-if="lastPapers.length">
             <header class="section-heading">
               <h2>{{ t('继续阅读', 'Continue reading') }}</h2>
+              <button
+                class="text"
+                :aria-label="t('查看全部阅读记录', 'View all recently read papers')"
+                @click="readingHistory"
+              >
+                {{ t('查看全部', 'View all') }}
+                <ChevronRight />
+              </button>
             </header>
             <button
               v-for="(paper, index) in lastPapers"
@@ -228,14 +244,24 @@ function removeEdition(key: string) {
                 <small>{{ paper.card.year }}</small>
               </span>
               <strong lang="en"><PaperText :text="paper.card.title" math /></strong>
-              <ArrowRight />
+              <span class="resume-end">
+                <template v-if="paper.note">
+                  <NotebookPen />
+                  <span class="sr">{{ t('有笔记', 'Has notes') }}</span>
+                </template>
+                <ArrowRight />
+              </span>
             </button>
           </section>
-          <section v-if="lastQueries.length">
+          <section v-if="lastQueries.length" class="search-history">
             <header class="section-heading">
               <h2>{{ t('最近检索', 'Recent searches') }}</h2>
-              <button class="text" @click="sheet = 'saved'">
-                {{ t('全部记录', 'History') }}
+              <button
+                class="text"
+                :aria-label="t('查看全部检索记录', 'View all searches')"
+                @click="sheet = 'saved'"
+              >
+                {{ t('查看全部', 'View all') }}
                 <ChevronRight />
               </button>
             </header>
@@ -304,7 +330,7 @@ function removeEdition(key: string) {
             </button>
           </div>
         </section>
-      </div>
+      </template>
       <section v-else class="catalog-matrix" :inert="busy">
         <div class="matrix-summary" ref="matrix" @keydown.esc="picks && selectEditions(false)">
           <header class="section-heading scope-header">
