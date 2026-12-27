@@ -1,7 +1,7 @@
 import { shallowRef } from 'vue'
 import { digest } from '../data/snapshot.ts'
 import { translationKey } from './backup.ts'
-import { change, byPaper, subscribe } from './database.ts'
+import { change, byPaper, get, subscribe } from './database.ts'
 import type { Translation } from './library.ts'
 import type { Task, TextArtifact } from '../translation/contract.ts'
 import type { Paper } from '../data/types.ts'
@@ -38,10 +38,16 @@ export async function storeTranslation(paper: Paper, task: Task, text: TextArtif
   }
   await change<Translation>('translations', key, () => item)
 }
-export async function latestFor(paper: Paper) {
+export async function latestFor(paper: Paper, key?: string) {
   const hash = await sourceHash(paper)
+  const matches = (entry: Translation) =>
+    entry.paperId === paper.id && entry.sourceHash === hash && entry.target === 'zh-CN'
+  if (key) {
+    const entry = await get<Translation>('translations', key)
+    return entry?.key === key && matches(entry) ? entry : undefined
+  }
   const list = await byPaper<Translation>(paper.id)
   return list
-    .filter((x) => x.paperId === paper.id && x.sourceHash === hash && x.target === 'zh-CN')
-    .sort((a, b) => b.created - a.created)[0]
+    .filter(matches)
+    .sort((a, b) => Number(a.retainedOnly) - Number(b.retainedOnly) || b.created - a.created)[0]
 }

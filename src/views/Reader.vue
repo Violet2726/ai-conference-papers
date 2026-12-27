@@ -37,7 +37,8 @@ import {
   readerProblem,
   opening,
   busy,
-  libraryOrder,
+  listedCard,
+  readingTranslation,
   split,
   selected,
   sheet,
@@ -71,10 +72,12 @@ import NotePad from './NotePad.vue'
 import { latestFor, translationRevision, showTranslation } from '../library/translations.ts'
 import type { Translation } from '../library/library.ts'
 import { texSelection } from '../ui/snippet.ts'
-import { listMarks } from '../ui/search.ts'
+import { listMarks, localMarks } from '../ui/search.ts'
 import AuthorNames from './AuthorNames.vue'
 const p = computed(() => current.value?.paper)
 const translation = ref<Translation>()
+const unmatchedTranslation = ref(false)
+const translationFilter = computed(() => (readingTranslation.value ? localFilter.value : undefined))
 const show = ref(false)
 const canPair = computed(
   () => !!translation.value?.abstract && !translation.value.retainedOnly && !!p.value?.abstract,
@@ -93,25 +96,29 @@ const translationAction = computed(() => {
   return pdfFirst.value && connection.value ? t('翻译 PDF', 'Translate PDF') : t('翻译', 'Translate')
 })
 watch(
-  [() => p.value?.id, translationRevision, showTranslation],
-  async ([id], _, cleanup) => {
+  [() => p.value?.id, translationRevision, showTranslation, readingTranslation],
+  async ([id, , , key], previous, cleanup) => {
     let stale = false
     cleanup(() => {
       stale = true
     })
+    unmatchedTranslation.value = false
     if (!p.value || !id) {
       translation.value = undefined
       show.value = false
       return
     }
-    if (translation.value?.paperId !== id) {
+    if (translation.value?.paperId !== id || (key && key !== translation.value.key)) {
       translation.value = undefined
       show.value = false
     }
     try {
-      const value = await latestFor(p.value)
+      const value = await latestFor(p.value, key)
       if (stale) return
       translation.value = value
+      unmatchedTranslation.value = !!key && !value
+      if (key && (id !== previous?.[0] || key !== previous?.[3]))
+        show.value = !!value && !value.retainedOnly
       if (value && showTranslation.value === id) {
         show.value = true
         showTranslation.value = ''
@@ -160,9 +167,7 @@ const hit = computed(() => {
   if (inSearch.value) return result.value?.hits.find((h) => h.card.id === id)
   if (route.value.view === 'review') return reviewState.value?.hits.get(id)
 })
-const card = computed(
-  () => p.value ?? hit.value?.card ?? libraryOrder.value.find((c) => c.id === readerId.value),
-)
+const card = computed(() => p.value ?? hit.value?.card ?? listedCard(readerId.value))
 // A saved card and its notes live together on this device. Opening them
 // does not require downloading an abstract or resolving an external URL.
 const noteCard = computed(() => {
@@ -406,7 +411,21 @@ onBeforeUnmount(() => document.removeEventListener('selectionchange', getSelecti
               class="translation-title"
             >
               <span class="translation-label">{{ t('机译', 'Machine translation') }}</span>
-              <span lang="zh-CN"><PaperText :text="translation.title" math /></span>
+              <span lang="zh-CN">
+                <PaperText
+                  :text="translation.title"
+                  :hits="localMarks(translation.title, translationFilter)"
+                  math
+                />
+              </span>
+            </p>
+            <p v-if="unmatchedTranslation" role="status" class="hint translation-mismatch">
+              {{
+                t(
+                  '这份本机译文与当前原文不匹配，仅显示原文。',
+                  'The saved translation does not match this version. Showing the original.',
+                )
+              }}
             </p>
             <p class="for-print" lang="en">{{ card.authors.join(', ') }}</p>
             <p class="author-list">
@@ -600,7 +619,11 @@ onBeforeUnmount(() => document.removeEventListener('selectionchange', getSelecti
                     lang="zh-CN"
                     class="abstract"
                   >
-                    <PaperText :text="translation.abstract" math />
+                    <PaperText
+                      :text="translation.abstract"
+                      :hits="localMarks(translation.abstract, translationFilter, 'abstract')"
+                      math
+                    />
                   </p>
                   <p v-if="!translation.retainedOnly" class="hint">
                     {{ translation.model }} ·

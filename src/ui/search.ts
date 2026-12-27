@@ -15,25 +15,29 @@ export function inList(card: Card, filter: RegExp, note?: string) {
     (!!note && filter.test(note))
   )
 }
-export function listMarks(card: Card, filter?: RegExp): CardMarks {
-  const result: CardMarks = { titleHits: [], authorHits: [], topicHits: [] }
-  if (!filter) return result
-  const pattern = new RegExp(filter, 'giu')
-  function mark(text: string, author?: number) {
-    let last = 0,
-      point = 0
-    for (const m of text.matchAll(pattern)) {
-      const start = point + Array.from(text.slice(last, m.index)).length
-      point = start + Array.from(m[0]).length
-      last = m.index + m[0].length
-      const hit: Match = { field: 'title', text: m[0], term: m[0], start, end: point, expanded: false }
-      if (author === undefined) result.titleHits.push(hit)
-      else result.authorHits.push({ ...hit, field: 'author', author_index: author })
-    }
+export function localMarks(text: string, filter?: RegExp, field: Match['field'] = 'title') {
+  const hits: Match[] = []
+  if (!filter) return hits
+  let last = 0,
+    point = 0
+  for (const m of text.matchAll(new RegExp(filter, 'giu'))) {
+    const start = point + Array.from(text.slice(last, m.index)).length
+    point = start + Array.from(m[0]).length
+    last = m.index + m[0].length
+    hits.push({ field, text: m[0], term: m[0], start, end: point, expanded: false })
   }
-  mark(card.title)
-  card.authors.forEach(mark)
-  return result
+  return hits
+}
+export function listMarks(card: Card, filter?: RegExp): CardMarks {
+  return {
+    titleHits: localMarks(card.title, filter),
+    authorHits: filter
+      ? card.authors.flatMap((a, author_index) =>
+          localMarks(a, filter, 'author').map((m) => ({ ...m, author_index })),
+        )
+      : [],
+    topicHits: [],
+  }
 }
 
 export type SearchField = '' | 'explore' | 'title' | 'author' | 'abstract'

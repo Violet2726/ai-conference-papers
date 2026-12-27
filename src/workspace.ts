@@ -72,11 +72,21 @@ export const sheet = ref<
 >('')
 export const selected = shallowRef<Paper>()
 export const reviewState = shallowRef<{ document: Review; report: Report; hits: Map<string, Hit> }>()
-export const libraryOrder = shallowRef<Card[]>([])
-type LibrarySection = 'saved' | 'notes' | 'recent' | 'queries'
+// A local translation may exist without a bookmark or reading history.
+export const libraryOrder = shallowRef<(Card | { id: string; translationKey: string })[]>([])
+export function listedCard(id: string | undefined | null) {
+  const row = libraryOrder.value.find((c) => c.id === id)
+  return row && 'title' in row ? row : undefined
+}
+export const readingTranslation = computed(() => {
+  if (route.value.view !== 'library' || librarySection.value !== 'translations') return
+  const row = libraryOrder.value.find((c) => c.id === readerId.value)
+  return row && 'translationKey' in row ? row.translationKey : undefined
+})
+export type LibrarySection = 'saved' | 'notes' | 'recent' | 'queries' | 'translations'
 function restoredSection(): LibrarySection | undefined {
   const section = history.state?.section
-  return ['saved', 'notes', 'recent', 'queries'].includes(section) ? section : undefined
+  return ['saved', 'notes', 'recent', 'queries', 'translations'].includes(section) ? section : undefined
 }
 export const librarySection = ref<LibrarySection>(restoredSection() ?? 'saved')
 function preferredSection(): LibrarySection {
@@ -116,7 +126,7 @@ export function visiblePaper(id: string | undefined) {
   return (
     [selected.value, current.value?.paper].find((p) => p?.id === id) ??
     result.value?.hits.find((h) => h.card.id === id)?.card ??
-    libraryOrder.value.find((c) => c.id === id)
+    listedCard(id)
   )
 }
 export const paperPosition = computed(() => {
@@ -594,7 +604,7 @@ async function openInList(id: string) {
   await nextTick()
   document
     .querySelector<HTMLElement>('[data-open="' + CSS.escape(id) + '"]')
-    ?.closest('.paper-row')
+    ?.closest('.paper-row, .saved-translation')
     ?.scrollIntoView({ block: 'nearest' })
 }
 

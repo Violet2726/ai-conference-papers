@@ -58,6 +58,15 @@ export function connect() {
     }
   }))
 }
+export async function sizeOf(table: Collection) {
+  await connect()
+  if (!database) return volatile.get(table)!.size
+  return new Promise<number>((resolve, reject) => {
+    const req = database!.transaction(table, 'readonly').objectStore(table).count()
+    req.onsuccess = () => resolve(req.result)
+    req.onerror = () => reject(req.error)
+  })
+}
 export async function getAll<T>(table: Collection): Promise<T[]> {
   await connect()
   if (!database) return Array.from(volatile.get(table)!.values(), (v) => clone(v) as T)

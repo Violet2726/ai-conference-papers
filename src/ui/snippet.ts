@@ -33,17 +33,21 @@ export function excerpt(text: string, matches: Match[], compact: boolean, full =
   let begin = Math.max(0, anchor - limit)
   if (begin) {
     for (let i = anchor - 1; i >= begin; i--) {
-      if (/[.!?。]\s/u.test(units.slice(i, i + 2).join('')) && i < anchor - 3) {
+      if (/[。！？]/u.test(units[i]!) && i < anchor - 2) {
+        begin = i + 1
+        break
+      }
+      if (/[.!?]\s/u.test(units.slice(i, i + 2).join('')) && i < anchor - 3) {
         begin = i + 2
         break
       }
     }
-    while (begin < anchor && !/\s/u.test(units[begin - 1]!)) begin++
+    while (begin < anchor && !/[\s\p{Script=Han}。！？]/u.test(units[begin - 1]!)) begin++
   }
   // Only mount a few lines for the two-line preview. Keep the anchor and
   // complete formulas, even when a cut would land inside a TeX command.
   let end = Math.min(units.length, begin + (compact ? 192 : 320))
-  while (end < units.length && !/\s/u.test(units[end]!)) end++
+  while (end < units.length && !/[\s\p{Script=Han}]/u.test(units[end]!)) end++
   for (const formula of formulaRanges(text, true)) {
     if (formula.start < begin && begin < formula.end)
       begin = formula.end <= anchor ? formula.end : formula.start

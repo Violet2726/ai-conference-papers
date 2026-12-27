@@ -6,6 +6,7 @@ import {
   Download,
   NotebookPen,
   History,
+  Languages,
   FileCheck2,
   DatabaseBackup,
   FileDown,
@@ -17,7 +18,7 @@ import { describeQuery } from '../ui/criteria.ts'
 import { inList, listMarks } from '../ui/search.ts'
 import { notebook } from '../library/notebook.ts'
 import { pending } from '../library/notes.ts'
-import type { Hit, Paper } from '../data/types.ts'
+import type { Hit, Paper, Card } from '../data/types.ts'
 import {
   info,
   showSearch,
@@ -33,23 +34,50 @@ import {
   libraryUnread,
   librarySection,
 } from '../workspace.ts'
+import { translationRevision } from '../library/translations.ts'
+import { sizeOf } from '../library/database.ts'
 import { saved, annotated, recent, items, searches } from '../library/library.ts'
 import { t, papers, recordVisits, fmtDate, count, download, notify } from '../ui/preferences.ts'
 import LocalSearch from '../ui/LocalSearch.vue'
 import PaperRow from './PaperRow.vue'
 import SavedSearches from './SavedSearches.vue'
-type Group = 'saved' | 'notes' | 'recent' | 'queries'
+import type { LibrarySection as Group } from '../workspace.ts'
+import SavedTranslations from './SavedTranslations.vue'
 const reviewMode = route.value.view === 'review'
 const group = reviewMode ? ref<Group>('saved') : librarySection
 const limit = ref(30)
 const pane = ref<HTMLElement>()
 const reviewing = computed(() => route.value.view === 'review' && reviewState.value)
 const origin = computed(() => describeQuery(route.value.q))
+const localCount = ref<number | undefined>(0)
+if (!reviewMode)
+  watch(
+    translationRevision,
+    async (_, __, cleanup) => {
+      let stale = false
+      cleanup(() => {
+        stale = true
+      })
+      const count = await sizeOf('translations').catch(() => undefined)
+      if (!stale) localCount.value = count
+    },
+    { immediate: true },
+  )
 const groups = computed(
   () =>
     [
       { key: 'saved', icon: Bookmark, name: t('已收藏', 'Saved'), entries: saved.value },
       { key: 'notes', icon: NotebookPen, name: t('有笔记', 'Notes'), entries: annotated.value },
+      ...(localCount.value !== 0 || group.value === 'translations'
+        ? [
+            {
+              key: 'translations' as const,
+              icon: Languages,
+              name: t('本机译文', 'Translations'),
+              entries: [] as const,
+            },
+          ]
+        : []),
       ...(recordVisits.value === 'enabled'
         ? [
             {
@@ -64,6 +92,11 @@ const groups = computed(
     ] as const,
 )
 const pinned = computed(() => searches.value.filter((s) => s.pinned).length)
+function amount(group: (typeof groups.value)[number]) {
+  if (group.key === 'translations') return localCount.value ?? 0
+  if (group.key === 'queries') return pinned.value
+  return group.entries.length
+}
 const active = computed(() => groups.value.find((g) => g.key === group.value) ?? groups.value[0]!)
 const queue = computed(() => !reviewing.value && group.value === 'saved')
 const unread = computed(() => queue.value && libraryUnread.value)
@@ -129,7 +162,9 @@ const keepOrder = computed(
     !reviewing.value &&
     (group.value === 'recent' || group.value === 'notes' || unread.value),
 )
-const shown = computed(() => (keepOrder.value ? libraryOrder.value : records.value))
+const shown = computed(() =>
+  keepOrder.value ? libraryOrder.value.filter((row): row is Card => 'title' in row) : records.value,
+)
 const heads = computed<Hit[]>(() =>
   shown.value.slice(0, limit.value).map((c) => {
     if (reviewing.value && !localFilter.value) return reviewing.value.hits.get(c.id)!
@@ -144,6 +179,10 @@ watch(
     if (reset) {
       limit.value = 30
       if (pane.value) pane.value.scrollTop = 0
+    }
+    if (section === 'translations') {
+      if (section !== previous[2]) libraryOrder.value = []
+      return
     }
     // Reading and note edits can reorder items. Freeze only until the user
     // changes the list or filter, or returns from the reader.
@@ -222,7 +261,12 @@ const issues = computed(() =>
       <aside v-else class="library-side">
         <div class="library-side-inner">
           <h1 id="view-title" tabindex="-1">{{ t('阅读清单', 'Reading list') }}</h1>
-          <div class="tabs" role="group" :aria-label="t('清单分类', 'Library sections')">
+          <div
+            class="tabs"
+            :class="{ extended: groups.length > 4 }"
+            role="group"
+            :aria-label="t('清单分类', 'Library sections')"
+          >
             <button
               v-for="g in groups"
               :key="g.key"
@@ -231,15 +275,21 @@ const issues = computed(() =>
             >
               <component :is="g.icon" />
               {{ g.name }}
-              <span
-                v-if="g.entries.length || g.key === 'saved' || (g.key === 'queries' && pinned)"
-                aria-hidden="true"
-              >
-                {{ count(g.key === 'queries' ? pinned : g.entries.length) }}
+              <span v-if="g.key === 'saved' || amount(g)" aria-hidden="true">
+                {{ count(amount(g)) }}{{ g.key === 'translations' ? t(' 份', '') : '' }}
               </span>
             </button>
           </div>
 
+          <select
+            v-if="groups.length > 4"
+            class="section-picker"
+            :aria-label="t('清单分类', 'Library sections')"
+            :value="active.key"
+            @change="change(($event.target as HTMLSelectElement).value as Group)"
+          >
+            <option v-for="g in groups" :key="g.key" :value="g.key">{{ g.name }}</option>
+          </select>
           <div class="library-admin" v-if="!split">
             <button class="text import-review" @click="sheet = 'review'">
               <FileCheck2 />
@@ -262,7 +312,8 @@ const issues = computed(() =>
         </div>
       </aside>
       <div class="library-entries">
-        <template v-if="!reviewing && active.key === 'queries'">
+        <SavedTranslations v-if="!reviewing && active.key === 'translations'" />
+        <template v-else-if="!reviewing && active.key === 'queries'">
           <div class="library-summary" v-if="!split && pinned">
             <h2>{{ active.name }}</h2>
             <span>{{ count(pinned) }}</span>
