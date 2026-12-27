@@ -29,7 +29,15 @@ import {
   remove,
 } from './client.ts'
 import { ongoing } from './contract.ts'
-import { activity, follow, checkProgress, interrupted } from './activity.ts'
+import {
+  activity,
+  follow,
+  checkProgress,
+  interrupted,
+  openedPdfs,
+  pdfPaperId,
+  forgetPdf,
+} from './activity.ts'
 import { catalog } from '../data/client.ts'
 import { isId } from '../data/types.ts'
 import type { Task, TextArtifact, Output } from './contract.ts'
@@ -73,10 +81,8 @@ type PdfKind = Exclude<Output, 'text'>
 const canOpen = navigator.pdfViewerEnabled
 // A file keeps its own identity. A reading association is only navigation.
 const related = computed(() => {
-  const { source, kind } = task.value
-  if (kind !== 'pdf') return
-  const id = source.type === 'paper' ? source.paper_id : source.reader_paper_id
-  if (!isId(id)) return
+  const id = pdfPaperId(task.value)
+  if (!id) return
   return { id, card: visiblePaper(id) }
 })
 function toReader() {
@@ -185,6 +191,9 @@ watch(
       return
     }
     if (tracking.value) follow()
+    const reader = pdfPaperId(item)
+    if (reader && item.artifact_state === 'available') openedPdfs.set(reader, item.id)
+    else forgetPdf(item)
     if (ask.value === 'cancel') ask.value = ''
     if (item.artifact_state === 'available' && item.available_outputs.includes('text') && !text.value)
       void getSummary()
@@ -201,6 +210,7 @@ function act() {
     }
     if (action === 'delete') {
       await remove('translations', id)
+      forgetPdf(task.value)
       if (!life.signal.aborted) emit('history')
     }
     ask.value = ''

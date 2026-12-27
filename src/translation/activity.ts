@@ -1,7 +1,8 @@
-import { computed, shallowRef, watch } from 'vue'
+import { computed, shallowReactive, shallowRef, watch } from 'vue'
 import { connection, fetchTask, canResumeProgress } from './client.ts'
 import { ongoing, type Task } from './contract.ts'
 import { briefStatus } from './status.ts'
+import { isId } from '../data/types.ts'
 import { t } from '../ui/preferences.ts'
 
 // Follow the last running job opened in this tab. Keep a completion reached
@@ -22,6 +23,18 @@ export const activityNotice = computed(() =>
 export function activityFor(id?: string) {
   const item = activity.value
   if (!id || id === (item?.source.reader_paper_id ?? item?.source.paper_id)) return item
+}
+// Remember navigation only. Browsing papers never contacts the service.
+export const openedPdfs = shallowReactive(new Map<string, string>())
+export function pdfPaperId(task: Task) {
+  if (task.kind !== 'pdf') return
+  const { source } = task
+  const id = source.type === 'paper' ? source.paper_id : source.reader_paper_id
+  if (isId(id)) return id
+}
+export function forgetPdf(item: Task) {
+  const paper = pdfPaperId(item)
+  if (paper && openedPdfs.get(paper) === item.id) openedPdfs.delete(paper)
 }
 const interval = 2500
 let delay = interval
@@ -67,4 +80,11 @@ export async function checkProgress() {
     }
   }
 }
-watch(connection, () => follow(), { flush: 'sync' })
+watch(
+  connection,
+  () => {
+    follow()
+    openedPdfs.clear()
+  },
+  { flush: 'sync' },
+)

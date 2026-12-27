@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { connection } from '../translation/client.ts'
-import { activityFor, activityLabel } from '../translation/activity.ts'
+import { activityFor, activityLabel, openedPdfs } from '../translation/activity.ts'
 import { reasonText } from '../translation/status.ts'
 import { computed, ref, nextTick, watch, onBeforeUnmount, onMounted } from 'vue'
 import {
@@ -80,13 +80,18 @@ const canPair = computed(
   () => !!translation.value?.abstract && !translation.value.retainedOnly && !!p.value?.abstract,
 )
 const task = computed(() => activityFor(p.value?.id))
+const previousPdf = computed(() => p.value && openedPdfs.has(p.value.id))
 const pdfFirst = computed(
   () =>
     !task.value &&
-    translation.value &&
-    !translation.value.retainedOnly &&
+    (previousPdf.value || (translation.value && !translation.value.retainedOnly)) &&
     connection.value?.features.pdf !== false,
 )
+const translationAction = computed(() => {
+  if (task.value) return activityLabel.value
+  if (previousPdf.value) return t('翻译任务', 'PDF job')
+  return pdfFirst.value && connection.value ? t('翻译 PDF', 'Translate PDF') : t('翻译', 'Translate')
+})
 watch(
   [() => p.value?.id, translationRevision, showTranslation],
   async ([id], _, cleanup) => {
@@ -472,13 +477,7 @@ onBeforeUnmount(() => document.removeEventListener('selectionchange', getSelecti
                 </button>
                 <button class="text" :class="{ on: !!task }" @click="usePaper('translate')">
                   <Languages />
-                  {{
-                    task
-                      ? activityLabel
-                      : pdfFirst && connection
-                        ? t('翻译 PDF', 'Translate PDF')
-                        : t('翻译', 'Translate')
-                  }}
+                  {{ translationAction }}
                 </button>
               </div>
             </div>

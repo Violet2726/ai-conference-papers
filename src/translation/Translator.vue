@@ -21,6 +21,7 @@ import {
   disconnect,
   serviceIssue,
   listJobs,
+  fetchTask,
   pending,
   recover,
   forget,
@@ -33,11 +34,14 @@ import { ongoing, type Task } from './contract.ts'
 import { rangeOf, briefStatus, pdfName, documentName } from './status.ts'
 import Prepare from './Prepare.vue'
 import TaskInfo from './TaskInfo.vue'
-import { activityFor } from './activity.ts'
+import { fail } from '../data/types.ts'
+import { activityFor, openedPdfs, pdfPaperId, forgetPdf } from './activity.ts'
 import './translation.css'
 const paper = selected.value
 const resume = activityFor(paper?.id)
-const mode = ref<'new' | 'history' | 'task'>(resume ? 'task' : 'new')
+const previous =
+  !resume && paper && sheet.value === 'translate-pdf' ? openedPdfs.get(paper.id) : undefined
+const mode = ref<'new' | 'history' | 'task'>(resume || previous ? 'task' : 'new')
 const target = shallowRef<Awaited<ReturnType<typeof inspect>>>()
 const origin = ref('http://127.0.0.1:8000')
 const token = ref(''),
@@ -131,6 +135,18 @@ async function action(fn: () => Promise<void>) {
     busy.value = false
   }
 }
+async function reopen() {
+  if (!previous || !paper) return
+  await action(async () => {
+    const item = await fetchTask(previous, controller.signal)
+    if (controller.signal.aborted) return
+    if (pdfPaperId(item) !== paper.id) fail('INVALID_SERVICE_RESPONSE')
+    show(item)
+  })
+  if (error.value) body.value?.querySelector<HTMLElement>('.job-error')?.focus()
+}
+if (previous) void reopen()
+
 async function login() {
   await action(async () => {
     if (!target.value) {
@@ -222,6 +238,7 @@ async function loadHistory(more = false, scope = filter.value) {
       scope ? paper?.id : undefined,
       more ? (cursor.value ?? undefined) : undefined,
     )
+    for (const job of data.items) if (job.artifact_state !== 'available') forgetPdf(job)
     history.value = more ? [...history.value, ...data.items] : data.items
     cursor.value = data.next_cursor
   })
@@ -466,6 +483,13 @@ function changeAddress() {
         >
           {{ error }}
         </p>
+        <div class="job-page" v-if="mode === 'task' && !current">
+          <p v-if="busy" role="status">{{ t('正在读取任务…', 'Loading job…') }}</p>
+          <div v-else class="row">
+            <button class="button" @click="reopen">{{ t('重试', 'Retry') }}</button>
+            <button class="text" @click="loadHistory()">{{ t('任务记录', 'Job history') }}</button>
+          </div>
+        </div>
         <div v-if="mode === 'history'" class="job-list">
           <h3 v-if="paper && filter" class="job-paper">
             <bdi lang="en"><PaperText :text="paper.title" math /></bdi>
