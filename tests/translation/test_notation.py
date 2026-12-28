@@ -13,7 +13,7 @@ def test_engine_protects_signed_decimals_across_rich_style_runs():
         "N(<style id='6'>−0</style><style id='7'>.5</style>, "
         "<style id='8'>0</style><style id='9'>.052</style>) with {v10}"
     )
-    translator = object.__new__(BoundedOpenAITranslator)
+    translator = BoundedOpenAITranslator("test", "en", "zh-CN", None)
     protected, markers = translator._protect_engine_input(source)
     visible_values = [re.sub(r"</?style\b[^>]*>", "", value) for value in markers.values()]
 

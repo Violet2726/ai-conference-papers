@@ -165,6 +165,26 @@ def display_boundaries(result, words) -> set[str]:
     return endings
 
 
+def reference_display(text: str, displays: set[str]) -> str:
+    """Give a dangling condition its object only when the next block supplies it.
+
+    The formula stays in its original box. A reference lets Chinese put
+    the condition before its conclusion without moving any scientific value.
+    A trailing inline slot already supplies the object, so retain slots here.
+    """
+    if (
+        displays
+        and re.search(
+            r"\b(?:if|when|whenever|unless|provided that|as long as)\s*$",
+            RICH_TAG_PATTERN.sub("", text),
+            re.IGNORECASE,
+        )
+        and _prose_end(text) in displays
+    ):
+        return text.rstrip() + " the expression below holds."
+    return text
+
+
 def _continuation_shape(
     previous_source: str, source: str, displays: set[str] | None = None
 ) -> bool:

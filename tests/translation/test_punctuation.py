@@ -1,115 +1,69 @@
-from scisvc.translation.source import (
-    _drop_absorbed_placeholder_punctuation,
-    punctuation_text,
-)
+import json
+
+import pytest
+
+from scisvc.errors import ServiceError
+from scisvc.translation.source import render_punctuation
+from tests.translation.support import _batch_prompt, _batch_texts, _translator_with_completion
 
 
-def test_absorbed_citation_comma_drops_stacked_chinese_comma():
-    # BabelDOC absorbs the comma after [1, 9] into {v3}; the model
-    # writes its own ， and typesetting would stack "[1, 9], ，".
-    source = "the notorious problem of vanishing gradients {v3}which hamper convergence"
-    evidence = punctuation_text(
-        "the notorious problem of vanishing gradients [1, 9], which hamper convergence"
-    )
-    translated = "臭名昭著的梯度消失问题 {v3}，它们会阻碍收敛"
+def test_glyph_readings_own_commas_across_style_boundaries():
+    translated = "参见 {v1}<style id='2'>，以及结果</style>{v3}、各组 {v4}。"
     assert (
-        _drop_absorbed_placeholder_punctuation(source, translated, evidence)
-        == "臭名昭著的梯度消失问题 {v3}它们会阻碍收敛"
-    )
-
-
-def test_absorbed_citation_comma_drops_stacked_sentence_period():
-    # Reordered to sentence end, the model writes 。 after a
-    # placeholder that already carries the source comma: "[14], 。".
-    source = "We do not use dropout {v11}following the practice in the paper"
-    evidence = punctuation_text("We do not use dropout [14], following the practice in the paper")
-    translated = "遵循文中的做法，我们不使用 dropout {v11}。"
-    assert (
-        _drop_absorbed_placeholder_punctuation(source, translated, evidence)
-        == "遵循文中的做法，我们不使用 dropout {v11}"
-    )
-
-
-def test_absorbed_footnote_and_formula_commas_drop_stacked_punctuation():
-    footnote_source = "the foundation of our submissions {v1}where we also won prizes"
-    footnote_evidence = punctuation_text(
-        "the foundation of our submissions 1, where we also won prizes"
+        render_punctuation(translated, {"{v1}": "[29, 31],", "{v3}": "β,", "{v4}": "[4],"})
+        == "参见 {v1}<style id='2'>以及结果</style>{v3}各组 {v4}"
     )
     assert (
-        _drop_absorbed_placeholder_punctuation(
-            footnote_source, "是我们提交方案的基础 {v1}，我们还赢得了奖项", footnote_evidence
+        render_punctuation(translated, {"{v1}": "[29, 31]", "{v3}": "β", "{v4}": "[4]"})
+        == translated
+    )
+    assert render_punctuation(translated, None) == translated
+
+
+def test_reused_text_renders_with_the_citation_in_each_row(monkeypatch):
+    requests = []
+
+    def completion(messages, **_kwargs):
+        texts = _batch_texts(messages[-1]["content"])
+        requests.append(texts)
+        return json.dumps({k: "我们使用先前的方法 [[V1]]，并报告结果。" for k in texts})
+
+    source = "We use the previous method {v1}and report the results."
+    rows = [
+        dict(
+            id=i,
+            input=source,
+            layout_label="plain text",
+            formula_placeholders_hint=str({"{v1}": glyphs}),
         )
-        == "是我们提交方案的基础 {v1}我们还赢得了奖项"
+        for i, glyphs in enumerate(("[1],", "[2]"))
+    ]
+    translator = _translator_with_completion(monkeypatch, completion)
+    outputs = json.loads(
+        translator.do_llm_translate(_batch_prompt(rows), {"request_json_mode": True})
     )
-    formula_source = "the shorter side is sampled in {v2}for scale augmentation purposes"
-    formula_evidence = punctuation_text(
-        "the shorter side is sampled in [256, 480], for scale augmentation purposes"
-    )
-    assert (
-        _drop_absorbed_placeholder_punctuation(
-            formula_source, "较短边采样为 {v2}，以进行尺度增强", formula_evidence
-        )
-        == "较短边采样为 {v2}以进行尺度增强"
-    )
+    assert outputs == [
+        {"id": 0, "output": "我们使用先前的方法 {v1}并报告结果。"},
+        {"id": 1, "output": "我们使用先前的方法 {v1}，并报告结果。"},
+    ]
+    # Without a row ID neither occurrence can supply the other's reading.
+    assert translator.do_translate(source) == outputs[1]["output"]
+    assert translator._batch_rows[source].formulas is None
+    assert len(requests) == 1
 
 
-def test_legitimate_placeholder_punctuation_is_kept():
-    # Visible source period converted by the model.
-    source = "shortcut connections with gating functions {v1}. These gates are data dependent"
-    evidence = punctuation_text(
-        "shortcut connections with gating functions [15]. These gates are data dependent"
-    )
-    translated = "带门控函数的捷径连接 {v1}。这些门是数据依赖的"
-    assert _drop_absorbed_placeholder_punctuation(source, translated, evidence) == translated
-    # Chinese comma the source never had, after a citation with no
-    # absorbed comma: the document proves there is nothing to stack on.
-    source = "It has been shown {v1}that these solvers converge much faster"
-    evidence = punctuation_text("It has been shown [3, 45, 46] that these solvers converge")
-    translated = "已有研究表明 {v1}，这些求解器收敛得更快"
-    assert _drop_absorbed_placeholder_punctuation(source, translated, evidence) == translated
-    # Visible source comma after a value (enumeration) is the model's
-    # to convert; decimals and abbreviations carry no placeholder and
-    # are never touched.
-    source = "the channels are {v1}, 64 and 128 respectively in each stage"
-    evidence = punctuation_text("the channels are 32, 64 and 128 respectively, e.g. 0.5")
-    translated = "各阶段通道数分别为 {v1}，64 和 128，例如 0.5"
-    assert _drop_absorbed_placeholder_punctuation(source, translated, evidence) == translated
+def test_one_row_callback_retains_the_source_expression(monkeypatch):
+    def completion(messages, **kwargs):
+        if kwargs["request_kind"] == "paragraph_batch":
+            raise ServiceError("MODEL_OUTPUT_INVALID", "Missing row", 422)
+        assert '"[12],"' in messages[-1]["content"]
+        return "我们比较了报告的结果 [[V1]]，并重复测量。"
 
-
-def test_unproven_or_ambiguous_absorption_keeps_punctuation():
-    source = "the notorious problem of vanishing gradients {v3}which hamper convergence"
-    translated = "臭名昭著的梯度消失问题 {v3}，它们会阻碍收敛"
-    # No document evidence at all.
-    assert _drop_absorbed_placeholder_punctuation(source, translated, "") == translated
-    # The same context occurs both with and without an absorbed comma.
-    evidence = punctuation_text(
-        "vanishing gradients [1, 9], which hamper convergence; "
-        "vanishing gradients [2] which hamper convergence"
+    source = "We compare the reported results {v3}and repeat the measurements."
+    row = dict(
+        id=0, input=source, layout_label="plain text", formula_placeholders_hint="{'{v3}': '[12],'}"
     )
-    assert _drop_absorbed_placeholder_punctuation(source, translated, evidence) == translated
-
-
-def test_absorbed_comma_proof_survives_repeated_context_word():
-    # The context word repeats earlier in the same sentence, so a
-    # non-overlapping evidence scan consumed the true occurrence
-    # inside the earlier false one and the period in that span vetoed
-    # the proof: "[71], ，" reached the reader (DDPM).
-    source = (
-        "See Fig. 1 for CIFAR10 samples, Fig. 3 and Fig. 4 for LSUN "
-        "{v2}samples {v3}and Appendix D for more"
-    )
-    evidence = punctuation_text(
-        "See Fig. 1 for CIFAR10 samples, Fig. 3 and Fig. 4 for LSUN "
-        "256 x 256 samples [71], and Appendix D for more"
-    )
-    translated = "图 3 和图 4 展示 LSUN {v2}样本 {v3}，更多内容见附录 D"
-    assert (
-        _drop_absorbed_placeholder_punctuation(source, translated, evidence)
-        == "图 3 和图 4 展示 LSUN {v2}样本 {v3}更多内容见附录 D"
-    )
-    # A genuinely ambiguous repetition -- the same contexts once with
-    # and once without an absorbed comma -- still keeps the mark.
-    ambiguous = punctuation_text(
-        "LSUN samples [71], and Appendix D for more; LSUN samples [72] and Appendix D for more"
-    )
-    assert _drop_absorbed_placeholder_punctuation(source, translated, ambiguous) == translated
+    translator = _translator_with_completion(monkeypatch, completion)
+    with pytest.raises(ServiceError, match="Missing row"):
+        translator.do_llm_translate(_batch_prompt([row]), {"request_json_mode": True})
+    assert translator.do_translate(source) == "我们比较了报告的结果 {v3}并重复测量。"

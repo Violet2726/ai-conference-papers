@@ -27,7 +27,7 @@ def test_line_break_hyphens_rejoin_before_the_model_sees_the_row():
         rejoin_line_break_hyphens("ev-</style> <style id='1'>idence")
         == "ev</style><style id='1'>idence"
     )
-    translator = object.__new__(BoundedOpenAITranslator)
+    translator = BoundedOpenAITranslator("test", "en", "zh-CN", None)
     protected, _markers = translator._protect_engine_input(
         "we provide shared ev- idence that pre- trained models work"
     )
@@ -205,9 +205,7 @@ def test_glued_line_joins_restore_spaces_from_document_evidence():
     assert attention.restore_glued_spaces("6.3 English ConstituencyParsing") == (
         "6.3 English Constituency Parsing"
     )
-    # The repair sits in the single model-input path; a translator
-    # without seeded vocabulary (unit construction) is a no-op.
-    translator = object.__new__(BoundedOpenAITranslator)
+    translator = BoundedOpenAITranslator("test", "en", "zh-CN", None)
     translator.document_vocabulary = vocabulary
     protected, _markers = translator._protect_engine_input("Inaddition tostudyingthe results")
     assert "In addition to studying the results" in protected

@@ -321,3 +321,32 @@ def test_display_cuts_both_the_batch_and_fallback_context_at_the_column(monkeypa
         ]
         assert bool(group_continuations(session, rows, rows, {}, set())) is joined
         assert bool(session._preceding_fragment_context(rows, 1)) is joined
+
+
+@pytest.mark.parametrize("connector", ["if", "only if", "if and only if", "unless", "as long as"])
+def test_conditional_lead_in_uses_the_display_without_guessing_a_logical_direction(
+    monkeypatch, connector
+):
+    from types import SimpleNamespace
+
+    from scisvc.translation.continuations import display_boundaries
+
+    session = _translator_with_completion(monkeypatch, lambda *_: pytest.fail())
+    source = "The bound holds " + connector
+    layout = SimpleNamespace(
+        names={1: "plain text", 2: "isolate_formula"},
+        boxes=[
+            SimpleNamespace(cls=1, xyxy=[20, 44, 210, 60]),
+            SimpleNamespace(cls=2, xyxy=[40, 66, 180, 90]),
+        ],
+    )
+    assert session._protect_engine_input(source) == (source, {})
+    session.display_breaks.update(display_boundaries(layout, [(24, 44, 206, 55, source)]))
+    request, markers = session._protect_engine_input(source)
+    assert request == source + " the expression below holds."
+    assert not markers
+    # Same visible words, but the condition is already an inline formula.
+    inline = source + " {v1}"
+    protected, slots = session._protect_engine_input(inline)
+    assert protected == source + " [[V1]]" and slots == {"[[V1]]": "{v1}"}
+    assert session._protect_engine_input("The loss decreases when")[0] == "The loss decreases when"

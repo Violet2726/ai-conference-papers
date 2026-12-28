@@ -26,7 +26,7 @@ def retained_by_selection(session: BoundedOpenAITranslator, label: str) -> bool:
 
 
 def is_reference_row(session: BoundedOpenAITranslator, source: str, label: str) -> bool:
-    if (source, label) in getattr(session, "_retained_reference_fragments", ()):
+    if (source, label) in session._retained_reference_fragments:
         # The registry is context-free: a slice retained inside a
         # proven reference batch must not retain the same text
         # elsewhere when classification requires it translated.

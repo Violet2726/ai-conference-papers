@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Container
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
 from scisvc.classification.annotations import inline_annotation_parts
@@ -39,6 +39,7 @@ class RowContext:
     pages: frozenset[int] | None = None
     preceding: str | None = None
     annotation: tuple[str, str, str, str] | None = None
+    formulas: dict[str, str] | None = None
 
 
 @dataclass(slots=True)
@@ -51,7 +52,7 @@ class BatchPlan:
     exact_preserved_rows: set[int]
     cached_translations: dict[int, str]
     duplicate_of: dict[int, int]
-    annotations: dict[int, tuple[str, str, str, str]]
+    contexts: dict[int, RowContext]
     continuation_groups: list[list[dict]]
     model_rows: list[dict]
 
@@ -161,7 +162,7 @@ def plan_batch(session: BoundedOpenAITranslator, source_rows: list[dict]) -> Bat
     # the duplicate's own label when the labels differ.
     duplicate_of: dict[int, int] = {}
     representative_by_source: dict[str, int] = {}
-    annotations = {}
+    contexts = {}
     title_row_ids = {
         row_id for context in title_contexts for row_id in context["ids_in_reading_order"]
     }
@@ -169,7 +170,7 @@ def plan_batch(session: BoundedOpenAITranslator, source_rows: list[dict]) -> Bat
     in_references = reference_ids(session, source_rows)
     batch_pages = (
         session.figure_rows.identify_pages([row["input"] for row in source_rows])
-        if getattr(session, "figure_rows", None)
+        if session.figure_rows
         else frozenset()
     )
     for row_index, source_row in enumerate(source_rows):
@@ -179,11 +180,14 @@ def plan_batch(session: BoundedOpenAITranslator, source_rows: list[dict]) -> Bat
         if session._is_keyword_row(source):
             label = KEYWORD_LIST_LABEL
             source_row["layout_label"] = label
+        formulas = formula_values(source_row)
         context = RowContext(
-            label, batch_pages or None, session._preceding_fragment_context(source_rows, row_index)
+            label,
+            batch_pages or None,
+            session._preceding_fragment_context(source_rows, row_index),
+            formulas=formulas or None,
         )
-        if len(session._batch_rows) < 20_000:
-            session._batch_rows[source] = context
+        contexts[row_id] = context
         fixed_label = _translated_fixed_label(source, label)
         if fixed_label is not None:
             cached_translations[row_id] = fixed_label
@@ -201,9 +205,7 @@ def plan_batch(session: BoundedOpenAITranslator, source_rows: list[dict]) -> Bat
             exact_preserved_rows.add(row_id)
             continue
         if row_id in title_row_ids:
-            protected_inputs[row_id], marker_maps[row_id] = protect_row(
-                source, formula_values(source_row)
-            )
+            protected_inputs[row_id], marker_maps[row_id] = protect_row(source, formulas)
             continue
         if classify_row(source, label).preserve:
             exact_preserved_rows.add(row_id)
@@ -214,17 +216,16 @@ def plan_batch(session: BoundedOpenAITranslator, source_rows: list[dict]) -> Bat
             continue
         if source in representative_by_source:
             duplicate_of[row_id] = representative_by_source[source]
-            context.annotation = annotations.get(duplicate_of[row_id])
+            context.annotation = contexts[duplicate_of[row_id]].annotation
             continue
-        formulas = formula_values(source_row)
         parts = inline_annotation_parts(
             source, step_formulas=formulas if label == "list_item" else None
         )
         if parts:
-            context.annotation = annotations[row_id] = parts
+            context.annotation = parts
             source = parts[2]
         protected, markers = protect_row(source, formulas)
-        if row_id not in annotations and markers and not MARKER_PATTERN.sub("", protected).strip():
+        if not parts and markers and not MARKER_PATTERN.sub("", protected).strip():
             # This row contains only protected values. An individual
             # callback may no longer carry the glyph readings proving it.
             session.translations.remember(source, label, source)
@@ -241,8 +242,23 @@ def plan_batch(session: BoundedOpenAITranslator, source_rows: list[dict]) -> Bat
         }
         model_rows.append(row)
 
+    # Single-row callbacks have no row ID. A slot number in repeated
+    # prose is evidence only if its reading agrees across occurrences.
+    for row in source_rows:
+        source = row["input"]
+        context = contexts[row["id"]]
+        prior = session._batch_rows.get(source)
+        if prior is not None and prior.formulas != context.formulas:
+            context = replace(context, formulas=None)
+        if prior is not None or len(session._batch_rows) < 20_000:
+            session._batch_rows[source] = context
+
     continuation_groups = group_continuations(
-        session, source_rows, model_rows, duplicate_of, annotations.keys()
+        session,
+        source_rows,
+        model_rows,
+        duplicate_of,
+        {key for key, row in contexts.items() if row.annotation},
     )
     if continuation_groups:
         paired_ids = {row["id"] for group in continuation_groups for row in group}
@@ -255,7 +271,7 @@ def plan_batch(session: BoundedOpenAITranslator, source_rows: list[dict]) -> Bat
         exact_preserved_rows,
         cached_translations,
         duplicate_of,
-        annotations,
+        contexts,
         continuation_groups,
         model_rows,
     )

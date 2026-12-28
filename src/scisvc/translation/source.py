@@ -8,92 +8,35 @@ from scisvc.classification.surface import (
     rejoin_line_break_hyphens,
 )
 from scisvc.literals import literal_source_values
-from scisvc.text_shape import RICH_TAG_PATTERN
+from scisvc.text_shape import ENGINE_PLACEHOLDER_PATTERN, RICH_TAG_PATTERN
 
 
 def punctuation_text(text: str) -> str:
-    """Normalized source text used as punctuation-ownership evidence.
-
-    Whitespace and hyphens are extraction layout, not content, so both
-    are removed; commas and brackets stay, because they are exactly
-    what the evidence must prove.
-    """
+    """Match symbols across line breaks and hyphenation in the original PDF."""
     return re.sub(r"[\s\-‐‑]+", "", unicodedata.normalize("NFKC", text))
 
 
-def _placeholder_absorbed_comma(source: str, placeholder: str, document_text: str) -> bool:
-    """Prove from the source PDF that a placeholder hides a trailing comma.
+_AFTER_EXPRESSION = re.compile(
+    rf"({ENGINE_PLACEHOLDER_PATTERN.pattern})((?:\s|{RICH_TAG_PATTERN.pattern})*)[,，。；：、]"
+)
 
-    BabelDOC treats a comma as a formula-middle character, so the
-    comma after a citation, footnote marker, or formula is absorbed
-    into the {vN} placeholder ("dropout [14], following" reaches the
-    model as "dropout {v11}following") and restored verbatim at
-    typesetting. The model, seeing no punctuation, writes its own
-    Chinese punctuation after the placeholder, and the reader gets
-    both: "[14], 。". The callback cannot see inside the placeholder,
-    so the source document is the evidence: the alphanumeric context
-    either side of the placeholder must occur in the document with a
-    short formula-like span ending in a comma between the contexts,
-    and every such occurrence must agree. Anything unproven -- no
-    match, ambiguous matches, visible source punctuation the model
-    legitimately converted -- leaves the translation untouched, so a
-    legitimate Chinese comma after a placeholder is never removed on
-    a guess. On the ResNet and DDPM full-paper runs this decided
-    15 of 18 stacked cases and 50 of 50 legitimate ones correctly.
+
+def render_punctuation(translated: str, formulas: dict[str, str] | None) -> str:
+    """The engine prints every glyph in a slot, including an absorbed comma.
+
+    Apply the current row's readings after reuse. Identical prose in two
+    rows may cite different references with different punctuation.
     """
-    if not document_text:
-        return False
-    plain = RICH_TAG_PATTERN.sub("", source)
-    match = re.search(re.escape(placeholder), plain)
-    if not match:
-        return False
-    before = re.split(r"\{v\d+\}", plain[: match.start()])[-1]
-    after = re.split(r"\{v\d+\}", plain[match.end() :])[0]
-    if after[:1] in ".,;:!?":
-        return False
-    context_before = re.sub(r"[^A-Za-z0-9]", "", unicodedata.normalize("NFKC", before))[-6:]
-    context_after = re.sub(r"[^A-Za-z0-9]", "", unicodedata.normalize("NFKC", after))[:6]
-    if len(context_before) < 6 or len(context_after) < 6:
-        return False
-    # Overlapping starts: the context word can repeat inside the same
-    # sentence ("... {v2}samples {v3}and Appendix ...", with an earlier
-    # "samples, Fig. 3 ..." before it), and a non-overlapping scan
-    # consumes the true occurrence inside the earlier false one, so
-    # the only span seen carries a sentence period and vetoes the
-    # proof -- "[71], ，" survived exactly that way. A span carrying a
-    # period cannot be placeholder content, so it is not a competing
-    # occurrence; every period-free span must still agree on the
-    # absorbed comma.
-    spans = [
-        match.group(1)
-        for match in re.finditer(
-            r"(?=" + re.escape(context_before) + r"(.{0,40}?)" + re.escape(context_after) + r")",
-            document_text,
-        )
-    ]
-    plausible = [span for span in spans if "." not in span]
-    if not plausible:
-        return False
-    return all(re.search(r"[\]\)}\d],$", span) for span in plausible)
-
-
-def _drop_absorbed_placeholder_punctuation(source: str, translated: str, document_text: str) -> str:
-    """Remove Chinese punctuation stacked on a placeholder's hidden comma.
-
-    Only the fullwidth mark the model added is removed; the source
-    comma inside the placeholder is restored by the engine and stays,
-    so the sentence keeps exactly one punctuation mark at that point.
-    """
-    if not document_text or "{v" not in translated:
+    if not formulas:
         return translated
 
-    def drop(match: re.Match[str]) -> str:
-        placeholder, punctuation = match.group(1), match.group(2)
-        if _placeholder_absorbed_comma(source, placeholder, document_text):
-            return placeholder
-        return placeholder + punctuation
+    def render(match: re.Match) -> str:
+        slot, layout = match.groups()
+        if formulas.get(slot, "").rstrip().endswith((",", "，")):
+            return slot + layout
+        return match[0]
 
-    return re.sub(r"(\{v\d+\})\s*([，。；：、])", drop, translated)
+    return _AFTER_EXPRESSION.sub(render, translated)
 
 
 def _restore_misdecoded_defined_as(source: str, translated: str, document_text: str) -> str:
@@ -104,8 +47,7 @@ def _restore_misdecoded_defined_as(source: str, translated: str, document_text: 
     engine is a comma, so "where gt ≜ ∇ft(θt)" reaches the model as
     "where {v6},{v7}({v8})" and renders "gt , ∇ft(θt)". The source
     document's own text layer carries the true glyph, so it is the
-    evidence, with the same fail-closed shape as the absorbed-comma
-    proof: the prose immediately before the placeholder pair and the
+    evidence. The prose immediately before the placeholder pair and the
     first prose word after it must occur in the document with the
     symbol between them, and every such occurrence must agree. A
     genuine comma between placeholders ("for any {v11},{v12}, and")
@@ -179,7 +121,6 @@ def _restore_source_surface(source: str, translated: str, document_text: str = "
     # still carries the extraction's line-break split; the finished
     # surface never should.
     translated = rejoin_line_break_hyphens(translated)
-    translated = _drop_absorbed_placeholder_punctuation(source, translated, document_text)
     translated = _restore_misdecoded_defined_as(source, translated, document_text)
     # Extraction sometimes glues the citation itself ("Ziebartetal.,
     # 2008" in the source row, so the protected value the model

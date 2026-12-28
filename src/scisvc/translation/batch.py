@@ -22,6 +22,7 @@ from scisvc.translation.prompts import (
     paper_context,
 )
 from scisvc.translation.roles import marker_guidance
+from scisvc.translation.source import render_punctuation
 
 if TYPE_CHECKING:
     from scisvc.translation.translator import BoundedOpenAITranslator
@@ -147,9 +148,10 @@ def translate_batch(session: BoundedOpenAITranslator, prefix: str, source_rows: 
         for row_id, candidate in parsed.items():
             source_row = source_rows_by_id[row_id]
             source = source_row["input"]
-            label = layout_label(source_row)
+            context = plan.contexts[row_id]
+            label = context.label
             try:
-                if annotation := plan.annotations.get(row_id):
+                if annotation := context.annotation:
                     translated_annotation, _candidate = restore_model_text(
                         session,
                         candidate,
@@ -178,8 +180,8 @@ def translate_batch(session: BoundedOpenAITranslator, prefix: str, source_rows: 
         if representative_id not in model_translations:
             continue
         duplicate_row = source_rows_by_id[row_id]
-        representative_row = source_rows_by_id[representative_id]
-        if layout_label(duplicate_row) != layout_label(representative_row):
+        label = plan.contexts[row_id].label
+        if label != plan.contexts[representative_id].label:
             # The representative was validated under its own
             # label; the duplicate must pass its label's gate
             # before inheriting the translation. A failure
@@ -191,7 +193,7 @@ def translate_batch(session: BoundedOpenAITranslator, prefix: str, source_rows: 
                 validate_paragraph(
                     restored_duplicate,
                     model_translations[representative_id],
-                    layout_label=layout_label(duplicate_row),
+                    layout_label=label,
                     minimum_han_source=terminal_formula_prose_source(restored_duplicate),
                 )
             except ServiceError as error:
@@ -212,5 +214,7 @@ def translate_batch(session: BoundedOpenAITranslator, prefix: str, source_rows: 
             if row_id in plan.exact_preserved_rows
             else model_translations[row_id]
         )
+        if translated != source_row["input"]:
+            translated = render_punctuation(translated, plan.contexts[row_id].formulas)
         output_rows.append({"id": row_id, "output": translated})
     return json.dumps(output_rows, ensure_ascii=False, separators=(",", ":"))

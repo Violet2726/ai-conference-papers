@@ -38,6 +38,7 @@ from scisvc.translation.batch import translate_batch
 from scisvc.translation.contents import _translated_fixed_label
 from scisvc.translation.continuations import (
     _is_continuation_slice,
+    reference_display,
 )
 from scisvc.translation.paragraphs import validate_candidate
 from scisvc.translation.prompts import (
@@ -52,7 +53,11 @@ from scisvc.translation.references import is_reference_row, retained_by_selectio
 from scisvc.translation.reuse import DocumentTranslations
 from scisvc.translation.roles import label_expressions, marker_guidance
 from scisvc.translation.routing import RowContext
-from scisvc.translation.source import _restore_source_surface, _retained_source_text
+from scisvc.translation.source import (
+    _restore_source_surface,
+    _retained_source_text,
+    render_punctuation,
+)
 from scisvc.translation.terminology import DocumentGlossary
 
 
@@ -230,7 +235,7 @@ class BoundedOpenAITranslator(OpenAITranslator):
         return self._assemble_inline_annotation(parts, translated_annotation, label)
 
     def _is_figure_row(self, source: str, label: str, pages: frozenset[int] | None = None) -> bool:
-        return figure_retention_applies(source, label, getattr(self, "figure_rows", None), pages)
+        return figure_retention_applies(source, label, self.figure_rows, pages)
 
     def do_translate(self, text, rate_limit_params=None):
         if text is None:
@@ -266,26 +271,28 @@ class BoundedOpenAITranslator(OpenAITranslator):
             # batch and retained on positive evidence must not cost a
             # redundant fallback request.
             return rejoin_line_break_hyphens(text)
-        cached = self.translations.lookup(text, label)
-        if cached is not None:
-            return cached
-        if parts := context.annotation or inline_annotation_parts(text):
-            translated = self._translate_inline_annotation(parts, label)
+        translated = self.translations.lookup(text, label)
+        if translated is None:
+            if parts := context.annotation or inline_annotation_parts(text):
+                translated = self._translate_inline_annotation(parts, label)
+            else:
+                protected, markers = self._protect_engine_input(text, formulas=context.formulas)
+                messages = self.prompt(
+                    protected,
+                    markers,
+                    preceding_context=context.preceding,
+                    titles=titles,
+                    formulas=context.formulas,
+                )
+                if label == KEYWORD_LIST_LABEL:
+                    messages[0]["content"] += _KEYWORD_LIST_GUIDANCE
+                candidate = self._completion_with_empty_retry(messages)
+                translated = validate_candidate(
+                    self, text, protected, candidate, markers, layout_label=label
+                )
             self.translations.remember(text, label, translated)
-            return translated
-        protected, markers = self._protect_engine_input(text)
-        messages = self.prompt(
-            protected, markers, preceding_context=context.preceding, titles=titles
-        )
-        if label == KEYWORD_LIST_LABEL:
-            messages[0]["content"] += _KEYWORD_LIST_GUIDANCE
-        candidate = self._completion_with_empty_retry(messages)
-        translated = validate_candidate(
-            self, text, protected, candidate, markers, layout_label=label
-        )
-        self.translations.remember(text, label, translated)
-        context.preceding = None
-        return translated
+            context.preceding = None
+        return render_punctuation(translated, context.formulas) if translated != text else text
 
     def _restore_input_spaces(self, value: str) -> str:
         # Undo line-break hyphenation and restore line-join spaces
@@ -294,16 +301,13 @@ class BoundedOpenAITranslator(OpenAITranslator):
         # a glued cluster like "Inaddition tostudyingthe". Retained
         # rows never pass through here, so their byte-identical
         # return is untouched.
-        vocabulary = getattr(self, "document_vocabulary", None)
-        value = rejoin_line_break_hyphens(value, vocabulary)
-        if vocabulary is not None:
-            value = vocabulary.restore_glued_spaces(value)
-        return value
+        value = rejoin_line_break_hyphens(value, self.document_vocabulary)
+        return self.document_vocabulary.restore_glued_spaces(value)
 
     def _protect_engine_input(
         self, value: str, *, start: int = 1, formulas: dict[str, str] | None = None
     ) -> tuple[str, dict[str, str]]:
-        value = self._restore_input_spaces(value)
+        value = reference_display(self._restore_input_spaces(value), self.display_breaks)
         # protect() owns engine placeholders as atomic spans and merges
         # notation units fragmented across them into one marker, so a
         # decimal split across font runs -- or an interval split
