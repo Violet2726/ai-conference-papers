@@ -10,7 +10,8 @@ from pathlib import Path
 
 import pymupdf as pdf
 
-from scisvc.translation.graphics import Label, restore_labels, unpaint
+from scisvc.inspection.pages import SourcePages
+from scisvc.translation.graphics import restore_accents, restore_labels, unpaint
 
 
 def _spans(page):
@@ -370,7 +371,7 @@ def _orient_fonts(doc, source, offset):
     return len(restore)
 
 
-def _adjust(document, original, offset, oblique):
+def _adjust(document, original, offset, context):
     uses = None
     changes = 0
     for page in document:
@@ -378,7 +379,7 @@ def _adjust(document, original, offset, oblique):
         dx = offset * source.rect.width
         if not _aligned_pages(page, source, dx):
             continue
-        if expected := oblique.get(page.number + 1):
+        if expected := context.oblique.get(page.number + 1):
             changes += restore_labels(source, page, dx, expected)
         paths = page.get_drawings()
         detached = _detached(source, page, dx, paths)
@@ -391,13 +392,13 @@ def _adjust(document, original, offset, oblique):
             y = _position(source, page, dx, drawing, crossed, spans, paths)
             if y is not None:
                 moves.append((drawing["rect"], y, drawing["width"]))
-        if not moves and not detached:
+        accents = context.accents.get(page.number + 1)
+        if not moves and not detached and not accents:
             continue
         masks = [
             pdf.Rect(r.x0 - 1, pos - 1, r.x1 + 1, pos + 1) for r, y, _ in moves for pos in (r.y0, y)
         ]
         masks.extend(r + (-1, -1, 1, 1) for r in detached)
-        before = _proof(page, masks)
         if uses is None:
             # Never edit a path painted by another page from the same stream.
             uses = Counter(
@@ -405,6 +406,11 @@ def _adjust(document, original, offset, oblique):
                 for pg in document
                 for xr in [*pg.get_contents(), *(r[0] for r in pg.get_xobjects())]
             )
+        if accents:
+            changes += restore_accents(source, page, dx, accents, uses)
+        if not moves and not detached:
+            continue
+        before = _proof(page, masks)
         if not unpaint(page, paths, detached + [mv[0] for mv in moves], uses):
             continue
         for r, y, width in moves:
@@ -418,7 +424,7 @@ def _adjust(document, original, offset, oblique):
 
 
 def repair_reflow(
-    source_path: Path, artifacts: dict[str, Path], oblique: dict[int, Counter[Label]] | None = None
+    source_path: Path, artifacts: dict[str, Path], context: SourcePages | None = None
 ) -> int:
     """Keep text and links intact and edit only source-confirmed glyphs and paths."""
     total = 0
@@ -427,7 +433,7 @@ def repair_reflow(
             with pdf.open(path) as doc:
                 if doc.page_count != original.page_count:
                     continue
-                count = _adjust(doc, original, int(kind == "bilingual"), oblique or {})
+                count = _adjust(doc, original, int(kind == "bilingual"), context or SourcePages())
                 if not count:
                     continue
                 temporary = path.with_name(f".{path.name}.rules.partial.pdf")

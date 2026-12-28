@@ -606,7 +606,7 @@ def test_oblique_labels_follow_nested_form_coordinates_without_copying_the_page(
         for dx in (0, 211):
             page.show_pdf_page(pdf.Rect(dx + 12, 22, dx + 192, 182), chart, 0)
         paper.save(source)
-        expected = DocumentContext.read(paper).source.oblique
+        expected = DocumentContext.read(paper).source
         output.new_page(width=420, height=220).insert_text((10, 15), "Existing output")
         output.save(dest)
         positions = [r.tl for r in page.search_for("axis-label")]
@@ -637,8 +637,8 @@ def test_hidden_oblique_text_is_never_revealed_by_reflow(tmp_path):
         page.insert_text(
             other, "Long visible text on the same chart", morph=(other, pdf.Matrix(20))
         )
-        expected = DocumentContext.read(doc).source.oblique
-        assert expected
+        expected = DocumentContext.read(doc).source
+        assert expected.oblique
         doc.save(source)
     with pdf.open() as doc:
         doc.new_page().insert_text((30, 30), "Translated body")

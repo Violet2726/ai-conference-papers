@@ -195,7 +195,7 @@ def glyph_lines(page, *, ink=False):
                 ]
 
 
-def accent_groups(chars, left=0.0):
+def accent_pairs(chars, left=0.0):
     for i, ((mark, style), (base, font)) in enumerate(pairwise(chars)):
         c = mark["c"]
         if len(c) != 1 or (c != "\ufffd" and unicodedata.category(c) not in {"Lm", "Sk", "Mn"}):
@@ -215,7 +215,12 @@ def accent_groups(chars, left=0.0):
         a, b = pymupdf.Rect(mark["bbox"]), pymupdf.Rect(base["bbox"])
         # Superscripts, primes and adjacent punctuation sit to one side.
         if (a & b).width > min(a.width, b.width) / 2:
-            yield (c, base["c"]), a | b
+            yield (mark, style), (base, font)
+
+
+def accent_groups(chars, left=0.0):
+    for (mark, _), (base, _) in accent_pairs(chars, left):
+        yield (mark["c"], base["c"]), pymupdf.Rect(mark["bbox"]) | pymupdf.Rect(base["bbox"])
 
 
 def variable_accents(page, *, left=0.0):

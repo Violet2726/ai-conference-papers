@@ -441,3 +441,52 @@ def test_display_padding_never_takes_parentheses_from_a_neighbouring_sentence():
     upper, lower = [engine_bounds(b.xyxy) for b in result.boxes if b.cls == 1]
     assert 17 <= upper[3] <= 18.5
     assert 29 <= lower[1] <= 30
+
+
+def test_reflow_binds_a_displaced_accent_in_reading_order_without_touching_other_letters(tmp_path):
+    from scisvc.translation.rules import repair_reflow
+
+    def write(path, *, detached=False, duplicate=False, shared=False):
+        with pymupdf.open() as doc:
+            p = doc.new_page(width=300, height=200)
+            p.insert_font(fontname="helv")
+            p.insert_font(fontname="tiit")
+            body = (
+                "BT /tiit 10 Tf 1 0 0 1 24 98 Tm <66> Tj "
+                + ("/helv 10 Tf 1 0 0 1 72 120 Tm <5E> Tj " if detached else "")
+                + "/helv 10 Tf 1 0 0 1 96 98 Tm <6266> Tj "
+                + ("" if detached else "/helv 10 Tf 1 0 0 1 157 101 Tm <5E> Tj ")
+                + "/tiit 10 Tf 1 0 0 1 157 98 Tm <66> Tj "
+                + ("1 0 0 1 210 98 Tm <66> Tj " if duplicate else "")
+                + "ET"
+            )
+            stream = doc.get_new_xref()
+            doc.update_object(stream, "<<>>")
+            doc.update_stream(stream, body.encode())
+            p.set_contents(stream)
+            if shared:
+                doc.copy_page(0)
+            context = DocumentContext.read(doc).source
+            doc.save(path)
+            return context
+
+    source = tmp_path / "paper.pdf"
+    output = tmp_path / "translated.pdf"
+    context = write(source)
+    assert context.accents == {1: {("^", "f"): 1}}
+    paths = {"monolingual": output}
+    write(output, detached=True)
+    assert repair_reflow(source, paths, context) == 1
+    assert repair_reflow(source, paths, context) == 0
+    with pymupdf.open(source) as ref, pymupdf.open(output) as doc:
+        assert doc[0].get_pixmap().digest == ref[0].get_pixmap().digest
+        assert doc[0].get_text() == ref[0].get_text()
+
+    # Neither an extra candidate nor a stream used on another page can
+    # support an unambiguous repair.
+    for shared in (False, True):
+        context = write(source, shared=shared)
+        write(output, detached=True, duplicate=not shared, shared=shared)
+        before = output.read_bytes()
+        assert repair_reflow(source, paths, context) == 0
+        assert output.read_bytes() == before

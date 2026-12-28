@@ -1,10 +1,14 @@
-"""Filter original PDF drawing operators without rewriting glyphs or unrelated content."""
+"""Recover original glyph placement and remove specific drawing operations after reflow."""
 
+import re
 from collections import Counter
-from math import hypot
+from math import dist, hypot
+from typing import NamedTuple
 
 import pymupdf as pdf
 from pymupdf import mupdf
+
+from scisvc.translation.formula_boxes import accent_pairs, glyph_lines, variable_accents
 
 
 def _tokens(data):
@@ -199,3 +203,150 @@ def unpaint(page, paths, boxes, uses):
     for xr, data in streams.items():
         page.parent.update_stream(xr, bytes(data))
     return True
+
+
+class _Glyph(NamedTuple):
+    key: tuple[str, str]
+    at: tuple[float, float]
+    size: float
+
+
+def _glyphs(page, left=0.0):
+    return [
+        _Glyph((span["font"], chr(code)), at, span["size"])
+        for span in page.get_texttrace()
+        for code, _, at, _ in span["chars"]
+        if at[0] >= left and 0 <= code <= 0x10FFFF
+    ]
+
+
+def _reattachments(source, page, dx):
+    """Prove displaced marks by the ordered glyphs in each original font.
+
+    An overlay can be extracted as a line above its formula. Reflow then
+    separates the base and mark, sometimes by an entire line. Never match
+    to the nearest letter, which can be an unrelated variable.
+    """
+    pairs = [
+        tuple(_Glyph((s["font"], c["c"]), c["origin"], s["size"]) for c, s in pair)
+        for line in glyph_lines(source)
+        for pair in accent_pairs(line)
+    ]
+    old, new = _glyphs(source), _glyphs(page, dx)
+    mapping = {}
+    for side in (0, 1):
+        keys = {pair[side].key for pair in pairs}
+        orig = [glyph for glyph in old if glyph.key in keys]
+        dest = [glyph for glyph in new if glyph.key in keys]
+        if (
+            [v.key for v in orig] != [v.key for v in dest]
+            or len(set(orig)) != len(orig)
+            or len(set(dest)) != len(dest)
+        ):
+            return {}
+        mapping.update(zip(orig, dest, strict=True))
+
+    moves = {}
+    for mark, base in pairs:
+        if mark not in mapping or base not in mapping or min(mark.size, base.size) <= 0:
+            return {}
+        a, b = mapping[mark], mapping[base]
+        scale = b.size / base.size
+        if abs(a.size - mark.size * scale) > 0.01:
+            return {}
+        pos = tuple(t + (x - y) * scale for t, x, y in zip(b.at, mark.at, base.at, strict=True))
+        if dist(pos, a.at) > 0.2:
+            moves[a] = (b, pos)
+    return moves
+
+
+# BabelDOC emits independent, absolute text matrices for single glyphs.
+# Only move such a draw. No partial strings, kerning arrays or relative moves.
+_SINGLE_GLYPH = re.compile(rb"\s*(1 0 0 1 ([-.0-9]+) ([-.0-9]+) Tm (<[0-9A-Fa-f]{2,4}> Tj))\b")
+
+
+def _bind_marks(data, moves, dx, height):
+    def key(point):
+        return round(point[0] - dx, 2), round(height - point[1], 2)
+
+    wanted = {key(g.at): g for a, (b, _) in moves.items() for g in (a, b)}
+    if len(wanted) != 2 * len(moves):
+        return None
+    sites = {}
+    last = 0
+    font = None
+    for token, end in _tokens(data):
+        if token.startswith(b"/"):
+            last = end - len(token)
+            continue
+        if token == b"Tf":
+            font = data[last:end]
+            if not re.fullmatch(rb"/[\w.+-]+ [0-9.]+ Tf", font):
+                font = None
+        elif token in (b"BT", b"ET", b"q", b"Q"):
+            font = None
+        elif token == b"Tm" and font and (m := _SINGLE_GLYPH.match(data, last)):
+            at = (round(float(m[2]), 2), round(float(m[3]), 2))
+            if g := wanted.get(at):
+                if g in sites:
+                    return None
+                sites[g] = (font, m)
+        last = end
+    if len(sites) != len(wanted):
+        return None
+
+    edits = []
+    for mark, (base, (x, y)) in moves.items():
+        mf, draw = sites[mark]
+        bf, anchor = sites[base]
+        # Move the mark *before* its base in text order, not only in the
+        # rendered image. Copying a formula must keep the two together.
+        matrix = b" 1 0 0 1 %.6f %.6f Tm " % (x - dx, height - y)
+        edits.append((*draw.span(1), b""))
+        edits.append((anchor.start(1), anchor.start(1), mf + matrix + draw[4] + b" " + bf + b" "))
+    for a, b, chunk in sorted(edits, reverse=True):
+        data = data[:a] + chunk + data[b:]
+    return data
+
+
+def restore_accents(source, page, dx, expected, uses):
+    def attached():
+        return Counter(pair for pair, _ in variable_accents(page, left=dx))
+
+    absent = expected - attached()
+    if not absent:
+        return 0
+    moves = _reattachments(source, page, dx)
+    if not moves or Counter((a.key[1], b.key[1]) for a, (b, _) in moves.items()) != absent:
+        return 0
+    # Neither the original half nor any unrelated glyph may change.
+    insert = {base: mark._replace(at=point) for mark, (base, point) in moves.items()}
+    predicted = []
+    for glyph in _glyphs(page):
+        if glyph in insert:
+            predicted.append(insert[glyph])
+        if glyph not in moves:
+            predicted.append(glyph)
+    for xr in [*page.get_contents(), *(item[0] for item in page.get_xobjects())]:
+        if uses[xr] != 1:
+            continue
+        data = page.parent.xref_stream(xr)
+        try:
+            edited = _bind_marks(data, moves, dx, page.rect.height)
+        except ValueError:
+            continue
+        if not edited:
+            continue
+        page.parent.update_stream(xr, edited)
+        rendered = _glyphs(page)
+        if (
+            len(rendered) == len(predicted)
+            and all(
+                a.key == b.key and a.size == b.size and dist(a.at, b.at) < 0.002
+                for a, b in zip(predicted, rendered, strict=True)
+            )
+            and attached() == expected
+        ):
+            return len(moves)
+        page.parent.update_stream(xr, data)
+    return 0

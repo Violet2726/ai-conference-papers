@@ -201,7 +201,7 @@ async def _run_task(payload: dict, progress_state: dict) -> int:
     }
     if not parse_only:
         phase_metrics["reflow_corrections"] = repair_reflow(
-            source_path, link_candidates, context.source.oblique
+            source_path, link_candidates, context.source
         )
     progress_state["stage"] = "link_restore"
     hyperlink_metrics = restore_source_links(
