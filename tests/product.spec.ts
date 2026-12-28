@@ -2177,3 +2177,97 @@ test('interrupted history cleanup keeps both visits and queries until retry', as
   expect(after.papers[0].position).toBeUndefined()
   expect(after.queries).toEqual([])
 })
+
+test('a blocked upgrade cannot move temporary notes, saves or history to a different database', async ({
+  page,
+  context,
+}) => {
+  const holder = await context.newPage()
+  await holder.goto('/catalog.json')
+  const db = await holder.evaluateHandle(
+    () =>
+      new Promise<IDBDatabase>((resolve, reject) => {
+        const req = indexedDB.open('conference-papers', 1)
+        req.onsuccess = () => resolve(req.result)
+        req.onerror = () => reject(req.error)
+      }),
+  )
+  // Run the app's open as an actual upgrade. Another tab holds the old version.
+  await page.addInitScript(() => {
+    const open = IDBFactory.prototype.open
+    IDBFactory.prototype.open = function (name, version) {
+      if (name !== 'conference-papers' || version !== 1) return open.call(this, name, version)
+      const req = open.call(this, name, 2)
+      const done = () => (document.documentElement.dataset.settled = 'yes')
+      req.addEventListener('success', done)
+      req.addEventListener('error', done)
+      return req
+    }
+  })
+  await lookup(page)
+  await expect(page.locator('.storage-notice')).toContainText('临时模式')
+  await title(page).first().click()
+  await btn(page.locator('.reader-tools'), '收藏').click()
+  await page.locator('#paper-notes').fill('Keep both the note and its source')
+  await page.locator('#paper-notes').blur()
+  await expect(page.locator('.notes-area small')).toContainText('仅保存在当前页')
+  await expect(btn(page.locator('.reader-tools'), '已收藏')).toBeVisible()
+  await db.evaluate((connection) => connection.close())
+  await expect(page.locator('html')).toHaveAttribute('data-settled', 'yes')
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await btn(page, '备份资料').click()
+  const data = JSON.parse(await downloadText(page, btn(modal(page), '导出私人备份')))
+  expect(data.papers[0].note).toBe('Keep both the note and its source')
+  expect(data.papers[0].saved).toBeGreaterThan(0)
+  expect(data.papers[0].opened).toBeGreaterThan(0)
+  expect(data.queries[0].query.q).toBe(q)
+  expect(await db.evaluate((connection) => connection.version)).toBe(1)
+  await expect(modal(page).getByText('从备份恢复')).toHaveCount(0)
+  const actual = await holder.evaluate(
+    () =>
+      new Promise((resolve, reject) => {
+        const req = indexedDB.open('conference-papers')
+        req.onsuccess = () => {
+          resolve([req.result.version, ...req.result.objectStoreNames])
+          req.result.close()
+        }
+        req.onerror = () => reject(req.error)
+      }),
+  )
+  expect(actual).toEqual([1])
+})
+
+test('aborted library writes never claim a bookmark or discard the draft on retry', async ({ page }) => {
+  await lookup(page)
+  await title(page).first().click()
+  await expect(page.locator('#reader-title')).toBeVisible()
+  await page.evaluate(() => {
+    const put = IDBObjectStore.prototype.put
+    let save = true,
+      note = true
+    IDBObjectStore.prototype.put = function (value, key) {
+      const req = put.call(this, value, key)
+      if (this.name === 'papers' && ((save && value.saved) || (note && value.note))) {
+        if (value.note) note = false
+        else save = false
+        this.transaction.abort()
+      }
+      return req
+    }
+  })
+  const tools = page.locator('.reader-tools')
+  await btn(tools, '收藏').click()
+  await expect(page.locator('.toast')).toContainText('本机读写失败')
+  await btn(tools, '收藏').click()
+  await expect(btn(tools, '已收藏')).toBeVisible()
+  const note = page.locator('#paper-notes')
+  await note.fill('Keep this draft')
+  await note.blur()
+  await expect(page.locator('.notes-area small')).toHaveText('保存失败')
+  await expect(note).toHaveValue('Keep this draft')
+  await btn(page, '重新保存').click()
+  await expect(page.locator('.notes-area small')).toHaveText('已保存在本机')
+  await page.reload()
+  await expect(note).toHaveValue('Keep this draft')
+  await expect(btn(tools, '已收藏')).toBeVisible()
+})

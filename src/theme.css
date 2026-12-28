@@ -699,6 +699,27 @@ mark.expanded {
   background: var(--warn-bg);
   font-size: var(--label);
 }
+.storage-notice:not(.notice) {
+  color: var(--strong);
+  background: var(--tint);
+}
+.storage-notice {
+  font-size: var(--label);
+  padding-inline: var(--gutter);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.25rem 0.85rem;
+  flex-wrap: wrap;
+  text-align: center;
+  padding-block: 0.25rem;
+}
+.storage-notice .link {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+  min-height: 1.875rem;
+}
 .select-wrap {
   position: relative;
   display: inline-flex;

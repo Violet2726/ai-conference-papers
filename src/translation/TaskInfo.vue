@@ -395,6 +395,14 @@ function downloadText() {
         <BookOpen />
         {{ t('对照阅读', 'Read side by side') }}
       </button>
+      <button
+        v-if="text && !attached && !lookupProblem && durable"
+        class="button"
+        :disabled="working"
+        @click="getSummary"
+      >
+        {{ t('重新保存译文', 'Retry saving') }}
+      </button>
       <template v-for="kind in task.available_outputs" :key="kind">
         <button
           v-if="kind === 'text'"

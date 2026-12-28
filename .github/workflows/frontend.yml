@@ -34,3 +34,8 @@ jobs:
       - run: npx --no-install playwright install --with-deps chromium firefox webkit
       - run: npm run test:e2e -- --workers 2
       - run: python3 -I -B tools/serve.py --check
+
+  translation:
+    uses: Violet2726/ai-conference-papers/.github/workflows/system.yml@services
+    with:
+      from_web: true

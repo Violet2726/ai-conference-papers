@@ -20,7 +20,8 @@ import {
 } from './workspace.ts'
 import { state as offlineState, failure as offlineFailure } from './offline/catalog.ts'
 import { notify, announcement, issue, small, t } from './ui/preferences.ts'
-import { comparing, durable, saved } from './library/library.ts'
+import { storageMode } from './library/database.ts'
+import { comparing, saved } from './library/library.ts'
 import HeaderActions from './ui/HeaderActions.vue'
 import Reader from './views/Reader.vue'
 import Results from './views/Results.vue'
@@ -119,9 +120,25 @@ onBeforeUnmount(() => window.removeEventListener('keydown', keyboard))
         <HeaderActions />
       </div>
     </header>
-    <p v-if="!durable" class="notice">
-      {{ t('临时模式。请在关闭前导出资料。', 'Temporary session. Back up before closing.') }}
-    </p>
+    <div
+      v-if="storageMode === 'temporary' || storageMode === 'closed'"
+      class="storage-notice"
+      :class="{ notice: storageMode === 'closed' }"
+      role="status"
+    >
+      <span v-if="storageMode === 'temporary'">
+        {{ t('临时模式 · 资料仅保留在此标签页', 'Temporary session · Data stays in this tab only') }}
+      </span>
+      <span v-else>
+        {{
+          t(
+            '本机存储连接已关闭，请先下载草稿再刷新。',
+            'Local storage disconnected. Download drafts before reloading.',
+          )
+        }}
+      </span>
+      <button class="link" @click="sheet = 'backup'">{{ t('备份资料', 'Back up') }}</button>
+    </div>
     <p v-if="info?.synthetic" class="sample-notice">
       {{ t('演示目录 · 合成样本', 'Demo catalog · Synthetic examples') }}
     </p>

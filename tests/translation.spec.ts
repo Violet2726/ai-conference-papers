@@ -14,12 +14,13 @@ const paperId = 'icml-2025-x5RQnF7Vw9'
 const d = (page: Page) => page.getByRole('dialog')
 const button = (page: Page, name: string) => d(page).getByRole('button', { name, exact: true })
 test.use({ trace: 'off', screenshot: 'off', video: 'off' })
-test.skip(
-  !service ||
-    !process.env.ACP_DATA ||
-    pin.snapshot !== JSON.parse(readFileSync('data-version.json', 'utf8')).snapshot,
-  'Optional local v1 service test needs the fixed full catalog and a local_session checkout',
+if (
+  service &&
+  (!process.env.ACP_DATA ||
+    pin.snapshot !== JSON.parse(readFileSync('data-version.json', 'utf8')).snapshot)
 )
+  throw Error('The service integration requires ACP_DATA and the pinned production build.')
+test.skip(!service, 'Requires a separate services checkout.')
 async function integration(
   page: Page,
   url: string,
@@ -568,4 +569,56 @@ test('real local PDF preview, separate upload, two output types and deletion', a
     },
     true,
   )
+})
+
+test('only dispatch with a receipt and keep the acknowledged result through local write failures', async ({
+  page,
+  baseURL,
+}) => {
+  await integration(page, baseURL!, async (origin, login) => {
+    let posts = 0,
+      downloads = 0
+    page.on('request', (request) => {
+      if (request.method() === 'POST' && request.url() === origin + '/v1/translations') posts++
+      if (request.url().endsWith('/artifacts/text')) downloads++
+    })
+    await openSummary(page)
+    await login()
+    await page.evaluate(() => {
+      const put = IDBObjectStore.prototype.put
+      const remove = IDBObjectStore.prototype.delete
+      const failures = new Set(['operations', 'translations'])
+      IDBObjectStore.prototype.put = function (value, key) {
+        const req = put.call(this, value, key)
+        if (failures.delete(this.name)) this.transaction.abort()
+        return req
+      }
+      IDBObjectStore.prototype.delete = function (key) {
+        const req = remove.call(this, key)
+        if (this.name === 'operations') {
+          IDBObjectStore.prototype.delete = remove
+          this.transaction.abort()
+        }
+        return req
+      }
+    })
+    const confirm = d(page).getByLabel(/我有权处理/)
+    await confirm.check()
+    await button(page, '确认并开始翻译').click()
+    await expect(d(page)).toContainText('未发送请求')
+    expect(posts).toBe(0)
+    await confirm.check()
+    await button(page, '确认并开始翻译').click()
+    await expect(d(page)).toContainText('本机回执未同步')
+    await expect(d(page)).toContainText('本机保存失败')
+    await expect(button(page, '下载译文')).toBeVisible()
+    await expect(button(page, '对照阅读')).toHaveCount(0)
+    await button(page, '重新保存译文').click()
+    await expect(button(page, '对照阅读')).toBeVisible()
+    await button(page, '重试同步').click()
+    await expect(d(page)).not.toContainText('本机回执未同步')
+    await expect(button(page, '核对回执')).toHaveCount(0)
+    expect(posts).toBe(1)
+    expect(downloads).toBe(1)
+  })
 })

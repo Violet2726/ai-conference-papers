@@ -1,11 +1,12 @@
+import { shallowRef } from 'vue'
 import { fail } from '../data/types.ts'
 export const collections = ['papers', 'queries', 'translations', 'operations'] as const
 type Collection = (typeof collections)[number]
 type Mutate<T> = (present: T | undefined) => T | undefined
 export type Change = { collection: Collection; key: string | null }
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v))
-let database: IDBDatabase | undefined
-let ready: Promise<boolean> | undefined
+export const storageMode = shallowRef<'opening' | 'persistent' | 'temporary' | 'closed'>('opening')
+let ready: Promise<IDBDatabase | undefined> | undefined
 const volatile = new Map(collections.map((name) => [name, new Map<string, unknown>()]))
 const observers = new Set<(x: Change) => void>()
 let channel: BroadcastChannel | undefined
@@ -24,10 +25,22 @@ function announce(x: Change) {
   }
   emit(x)
 }
-export function connect() {
-  return (ready ??= new Promise<boolean>((resolve) => {
+function openDatabase() {
+  return new Promise<IDBDatabase | undefined>((resolve) => {
+    function temporary() {
+      storageMode.value = 'temporary'
+      resolve(undefined)
+    }
     try {
       const req = indexedDB.open('conference-papers', 1)
+      req.onblocked = () => {
+        // A blocked open can still upgrade and succeed later. Once this tab
+        // accepts temporary writes it must never switch stores or join sync.
+        req.onupgradeneeded = () => req.transaction?.abort()
+        req.onsuccess = () => req.result.close()
+        temporary()
+      }
+      req.onerror = temporary
       req.onupgradeneeded = () => {
         for (const table of collections) {
           const store = req.result.createObjectStore(table)
@@ -35,8 +48,12 @@ export function connect() {
         }
       }
       req.onsuccess = () => {
-        database = req.result
-        database.onversionchange = () => database?.close()
+        const db = req.result
+        db.onversionchange = db.onclose = () => {
+          db.close()
+          channel?.close()
+          storageMode.value = 'closed'
+        }
         try {
           channel = new BroadcastChannel('conference-papers')
           channel.onmessage = ({ data }) => {
@@ -49,63 +66,50 @@ export function connect() {
         } catch {
           /* Focus refresh remains available. */
         }
-        resolve(true)
+        storageMode.value = 'persistent'
+        resolve(db)
       }
-      req.onerror = () => resolve(false)
-      req.onblocked = () => resolve(false)
     } catch {
-      resolve(false)
+      temporary()
     }
-  }))
+  })
+}
+function connect() {
+  return (ready ??= openDatabase())
+}
+function read<T>(db: IDBDatabase, table: Collection, query: (store: IDBObjectStore) => IDBRequest<T>) {
+  return new Promise<T>((resolve, reject) => {
+    const tx = db.transaction(table, 'readonly')
+    const req = query(tx.objectStore(table))
+    tx.oncomplete = () => resolve(req.result)
+    tx.onabort = () => reject(tx.error ?? new Error('storage aborted'))
+  })
 }
 export async function sizeOf(table: Collection) {
-  await connect()
-  if (!database) return volatile.get(table)!.size
-  return new Promise<number>((resolve, reject) => {
-    const req = database!.transaction(table, 'readonly').objectStore(table).count()
-    req.onsuccess = () => resolve(req.result)
-    req.onerror = () => reject(req.error)
-  })
+  const db = await connect()
+  return db ? read(db, table, (store) => store.count()) : volatile.get(table)!.size
 }
 export async function getAll<T>(table: Collection): Promise<T[]> {
-  await connect()
-  if (!database) return Array.from(volatile.get(table)!.values(), (v) => clone(v) as T)
-  return new Promise((resolve, reject) => {
-    const req = database!.transaction(table, 'readonly').objectStore(table).getAll()
-    req.onsuccess = () => resolve(req.result)
-    req.onerror = () => reject(req.error)
-  })
+  const db = await connect()
+  if (!db) return Array.from(volatile.get(table)!.values(), (v) => clone(v) as T)
+  return read(db, table, (store) => store.getAll())
 }
 export async function byPaper<T extends { paperId: string }>(id: string): Promise<T[]> {
-  await connect()
-  if (!database) return (await getAll<T>('translations')).filter((item) => item.paperId === id)
-  return new Promise((resolve, reject) => {
-    const req = database!
-      .transaction('translations', 'readonly')
-      .objectStore('translations')
-      .index('paper')
-      .getAll(id)
-    req.onsuccess = () => resolve(req.result)
-    req.onerror = () => reject(req.error)
-  })
+  const db = await connect()
+  if (!db) return (await getAll<T>('translations')).filter((item) => item.paperId === id)
+  return read(db, 'translations', (store) => store.index('paper').getAll(id))
 }
 export async function get<T>(table: Collection, key: string): Promise<T | undefined> {
-  await connect()
-  if (!database) {
-    const hit = volatile.get(table)!.get(key)
-    return hit === undefined ? undefined : (clone(hit) as T)
-  }
-  return new Promise((resolve, reject) => {
-    const req = database!.transaction(table, 'readonly').objectStore(table).get(key)
-    req.onsuccess = () => resolve(req.result)
-    req.onerror = () => reject(req.error)
-  })
+  const db = await connect()
+  if (db) return read(db, table, (store) => store.get(key))
+  const hit = volatile.get(table)!.get(key)
+  return hit === undefined ? undefined : (clone(hit) as T)
 }
 // Transactions never await other APIs. The revision check and the write share
 // the same IDB transaction, including when another tab has the item open.
 export async function change<T>(table: Collection, key: string, fn: Mutate<T>): Promise<T | undefined> {
-  await connect()
-  if (!database) {
+  const db = await connect()
+  if (!db) {
     const mem = volatile.get(table)!
     const next = fn(mem.get(key) as T | undefined)
     if (next === undefined) mem.delete(key)
@@ -114,7 +118,7 @@ export async function change<T>(table: Collection, key: string, fn: Mutate<T>): 
     return next
   }
   return new Promise((resolve, reject) => {
-    const tx = database!.transaction(table, 'readwrite')
+    const tx = db.transaction(table, 'readwrite')
     const store = tx.objectStore(table)
     const req = store.get(key)
     let result: T | undefined
@@ -140,8 +144,8 @@ export async function change<T>(table: Collection, key: string, fn: Mutate<T>): 
 // records themselves so a newer bookmark or note from another tab survives.
 export async function editHistory<T>(edit: (row: T) => T | undefined) {
   const tables = ['papers', 'queries'] as const
-  await connect()
-  if (!database) {
+  const db = await connect()
+  if (!db) {
     for (const table of tables) {
       const rows = volatile.get(table)!
       for (const [key, row] of rows) {
@@ -152,7 +156,7 @@ export async function editHistory<T>(edit: (row: T) => T | undefined) {
     }
   } else {
     await new Promise<void>((resolve, reject) => {
-      const tx = database!.transaction([...tables], 'readwrite')
+      const tx = db.transaction([...tables], 'readwrite')
       tx.onabort = () => reject(tx.error ?? new Error('storage aborted'))
       tx.oncomplete = () => resolve()
       for (const table of tables) {
@@ -173,11 +177,11 @@ export async function editHistory<T>(edit: (row: T) => T | undefined) {
 }
 
 export async function wipe(table: Collection) {
-  await connect()
-  if (!database) volatile.get(table)!.clear()
+  const db = await connect()
+  if (!db) volatile.get(table)!.clear()
   else
     await new Promise<void>((resolve, reject) => {
-      const tx = database!.transaction(table, 'readwrite')
+      const tx = db.transaction(table, 'readwrite')
       tx.objectStore(table).clear()
       tx.onabort = () => reject(tx.error)
       tx.oncomplete = () => resolve()
@@ -188,10 +192,11 @@ export type Restorable = Exclude<Collection, 'operations'>
 export type Batch = { table: Restorable; key: string; value: object }
 // Add-only restore: existing items are kept and reported, never replaced.
 export async function restore(rows: Batch[]) {
-  if (!(await connect()) || !database) return fail('STORAGE_UNAVAILABLE')
+  const db = await connect()
+  if (!db) return fail('STORAGE_UNAVAILABLE')
   const conflicts: string[] = []
   await new Promise<void>((resolve, reject) => {
-    const tx = database!.transaction(['papers', 'queries', 'translations'], 'readwrite')
+    const tx = db.transaction(['papers', 'queries', 'translations'], 'readwrite')
     for (const r of rows) {
       const store = tx.objectStore(r.table)
       const check = store.getKey(r.key)

@@ -1,7 +1,7 @@
 import { shallowRef, ref } from 'vue'
 import { isObject, fail, isPin, CatalogFailure } from '../data/types.ts'
 import { digest, readLimited } from '../data/snapshot.ts'
-import { change, connect as storageAvailable, getAll } from '../library/database.ts'
+import { change, storageMode, getAll } from '../library/database.ts'
 import { capabilities, session, history, uuidOf, upload, task, translated } from './contract.ts'
 import type { Capabilities, Session, Order, Output, Task, Upload } from './contract.ts'
 import { t, issue } from '../ui/preferences.ts'
@@ -15,6 +15,7 @@ export type Receipt = {
   when: number
 }
 export const connection = shallowRef<Connection>()
+export const receiptProblem = shallowRef<Receipt | 'read'>()
 export const pending = shallowRef<Receipt[]>([])
 // A recent receipt stays visible for deletion. Reusing it always requires
 // explicit confirmation when opening a new form, even for the same paper.
@@ -163,6 +164,7 @@ export function disconnect() {
   authorization = ''
   connection.value = undefined
   pending.value = []
+  receiptProblem.value = undefined
   uploadInfo.value = undefined
 }
 type Options = {
@@ -271,15 +273,35 @@ function call(path: string, options?: Options) {
   return request(connection.value.origin, path, authorization, options)
 }
 async function receipts() {
-  const owner = connection.value?.owner
-  if (!owner) return
-  const all = await getAll<Receipt>('operations')
-  if (connection.value?.owner === owner)
-    pending.value = all.filter((x) => x.owner === owner).sort((a, b) => b.when - a.when)
+  const session = connection.value
+  if (!session) return
+  try {
+    const all = await getAll<Receipt>('operations')
+    if (connection.value !== session) return
+    pending.value = all.filter((x) => x.owner === session.owner).sort((a, b) => b.when - a.when)
+    receiptProblem.value = undefined
+  } catch {
+    if (connection.value === session) receiptProblem.value = 'read'
+  }
 }
 export async function forget(r: Receipt) {
-  await change<Receipt>('operations', r.id, (x) => (x?.key === r.key ? undefined : x))
+  // A local failure after acknowledgement must not turn a known job back
+  // into a failed submission or cause the caller to issue another POST.
+  try {
+    await change<Receipt>('operations', r.id, (x) => (x?.key === r.key ? undefined : x))
+  } catch {
+    if (connection.value?.owner === r.owner) {
+      pending.value = pending.value.filter((x) => x.key !== r.key)
+      receiptProblem.value = r
+    }
+    return
+  }
   await receipts()
+}
+export async function retryReceipts() {
+  const issue = receiptProblem.value
+  if (issue === 'read') await receipts()
+  else if (issue) await forget(issue)
 }
 export async function recover(r: Receipt): Promise<Upload | Task> {
   if (connection.value?.owner !== r.owner) fail('SERVICE_NOT_READY')
@@ -303,7 +325,7 @@ async function submit<T>(kind: Receipt['kind'], fingerprint: string, run: (key: 
   if (!owner || sending.value) fail('PENDING_OPERATION')
   sending.value = true
   try {
-    if (!(await storageAvailable())) fail('STORAGE_UNAVAILABLE')
+    if (storageMode.value !== 'persistent' || receiptProblem.value) fail('STORAGE_UNAVAILABLE')
     const key = crypto.randomUUID()
     const id = await digest(JSON.stringify([owner, kind, fingerprint]))
     const r: Receipt = { owner, kind, id, key, when: Date.now() }
@@ -313,7 +335,10 @@ async function submit<T>(kind: Receipt['kind'], fingerprint: string, run: (key: 
         return r
       })
     } catch (e) {
-      if (e instanceof CatalogFailure) throw e
+      if (e instanceof CatalogFailure) {
+        await receipts()
+        throw e
+      }
       return fail('STORAGE_UNAVAILABLE')
     }
     try {
@@ -324,11 +349,11 @@ async function submit<T>(kind: Receipt['kind'], fingerprint: string, run: (key: 
     } catch (e) {
       if (e instanceof ServiceFailure && [400, 401, 403, 404, 413, 415, 422, 429].includes(e.status))
         await forget(r)
+      else await receipts()
       throw e
     }
   } finally {
     sending.value = false
-    await receipts()
   }
 }
 export async function sendUpload(file: File, hash: string) {

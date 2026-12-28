@@ -12,6 +12,7 @@ import {
 } from '@lucide/vue'
 import { selected, sheet, info, repositoryUrl, visiblePaper } from '../workspace.ts'
 import { t, language, small } from '../ui/preferences.ts'
+import { durable } from '../library/library.ts'
 import Modal from '../ui/Modal.vue'
 import PaperText from '../ui/PaperText.vue'
 import {
@@ -23,6 +24,8 @@ import {
   listJobs,
   fetchTask,
   pending,
+  receiptProblem,
+  retryReceipts,
   recover,
   forget,
   sending,
@@ -559,8 +562,26 @@ function changeAddress() {
             <Unplug />
           </button>
         </div>
+        <p v-if="!durable && mode === 'new'" class="notice" role="status">
+          {{
+            t(
+              '本机无法保存回执，已暂停新提交。仍可查看任务记录和下载译稿。',
+              'New submissions require local receipt storage. Job history and downloads remain available.',
+            )
+          }}
+        </p>
+        <p v-else-if="receiptProblem" class="notice" role="status">
+          {{
+            t(
+              '本机回执未同步。重试只更新本机记录。',
+              'Local receipts are out of sync. Retrying only updates local records.',
+            )
+          }}
+          <button class="link" @click="action(retryReceipts)">{{ t('重试同步', 'Retry sync') }}</button>
+        </p>
         <Prepare
           v-if="mode === 'new'"
+          v-show="durable && !receiptProblem"
           :key="repeat?.task.id ?? 'new'"
           :paper="repeat ? repeat.paper : paper"
           :snapshot="info!.snapshot"

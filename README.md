@@ -112,5 +112,6 @@ npm run preview
 - 仅部署 `dist/`。将其作为独立站点放在 HTTPS 静态主机上。保留相对路径。`.json.gz` 按 `application/gzip` 原样传输，勿添加 `Content-Encoding` 或二次转码。入口、`catalog.json`、`offline.json` 和 `offline.js` 需重新验证，带内容指纹的资源可以长期缓存。`vercel.json` 定义构建和响应头。Vercel 从 `frontend` 构建。`npm run build` 在本机没有目录时按 `data-version.json` 里的完整提交号浅抓取 SDK，仅检出数据、指纹及撤回登记。构建会核对提交号、快照状态、清单及全部网页分块。
 - `npm run check` 运行严格类型检查、独立查询向量、完整性、备份和格式检查。`npx playwright install --with-deps chromium firefox webkit` 后用 `npm run test:e2e -- --workers 1` 检查刚构建的站点。CI 使用 Python 3.12 启动本机服务器。全量离线测试默认只在 Chromium 执行，设置 `ACP_OFFLINE_ALL=1` 可覆盖其他两个引擎。
 - CI 分别构建演示目录和正式目录，三个浏览器引擎均运行离线安装。正式构建必须匹配 `tests/production.json.gz`。更新目录时，在安装了同一提交 SDK 的环境中执行 `python -I "$SDK/tools/handoff.py" --installed "$FRONTEND/tests/production.json.gz"`，再核对 `data-version.json` 的清单指纹与 SDK 提交号。可用 `ACP_CONTRACTS` 和 `ACP_SUITE` 校验独立候选目录。
+- 前端和服务分支还会运行[联合验收](https://github.com/Violet2726/ai-conference-papers/blob/services/.github/workflows/system.yml)，使用正式目录、Chromium、独立服务和隔离 PDF 引擎。固定应答只验证工作流，译文质量需另用真实论文和模型核对。
 - 接入本机测试服务时，`ACP_DATA` 指向本次构建的完整目录，`ACP_TEST_SERVICE` 指向含 `.venv` 和 `scripts.local_session` 的服务源码。PDF 流程还需 `ACP_TEST_ASSETS` 和 `ACP_TEST_BWRAP`。测试服务生成与固定应答匹配的样本，浏览器用一次性身份验证上传、翻译与下载流程。
 - 应用代码以 [MIT](LICENSE) 开源。作者、出版物、论文摘要与外部链接各有其来源和使用条件，见[第三方声明](docs/third-party-notices.md) · [署名与来源](docs/data-disclaimer.md)和记录中的证据。

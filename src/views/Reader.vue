@@ -76,7 +76,7 @@ import { listMarks, localMarks } from '../ui/search.ts'
 import AuthorNames from './AuthorNames.vue'
 const p = computed(() => current.value?.paper)
 const translation = ref<Translation>()
-const unmatchedTranslation = ref(false)
+const translationProblem = ref<'mismatch' | 'storage'>()
 const translationFilter = computed(() => (readingTranslation.value ? localFilter.value : undefined))
 const show = ref(false)
 const canPair = computed(
@@ -102,7 +102,7 @@ watch(
     cleanup(() => {
       stale = true
     })
-    unmatchedTranslation.value = false
+    translationProblem.value = undefined
     if (!p.value || !id) {
       translation.value = undefined
       show.value = false
@@ -116,7 +116,7 @@ watch(
       const value = await latestFor(p.value, key)
       if (stale) return
       translation.value = value
-      unmatchedTranslation.value = !!key && !value
+      if (key && !value) translationProblem.value = 'mismatch'
       if (key && (id !== previous?.[0] || key !== previous?.[3]))
         show.value = !!value && !value.retainedOnly
       if (value && showTranslation.value === id) {
@@ -124,7 +124,10 @@ watch(
         showTranslation.value = ''
       }
     } catch {
-      if (!stale) translation.value = undefined
+      if (!stale) {
+        translation.value = undefined
+        translationProblem.value = 'storage'
+      }
     }
   },
   { immediate: true },
@@ -419,7 +422,15 @@ onBeforeUnmount(() => document.removeEventListener('selectionchange', getSelecti
                 />
               </span>
             </p>
-            <p v-if="unmatchedTranslation" role="status" class="hint translation-mismatch">
+            <p v-if="translationProblem === 'storage'" role="status" class="hint translation-mismatch">
+              {{ t('本机译文暂时无法读取。', 'Saved translations unavailable.') }}
+              <button class="link" @click="translationRevision++">{{ t('重试', 'Retry') }}</button>
+            </p>
+            <p
+              v-else-if="translationProblem === 'mismatch'"
+              role="status"
+              class="hint translation-mismatch"
+            >
               {{
                 t(
                   '这份本机译文与当前原文不匹配，仅显示原文。',

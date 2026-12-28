@@ -163,6 +163,7 @@ const visibleColumns = computed(() => {
 const aspect = ref(resume?.aspect || 'overview')
 const papers = shallowRef<Paper[]>([])
 const translations = shallowRef(new Map<string, Translation>())
+const translationError = ref(false)
 const hasTranslations = computed(() => papers.value.some((p) => translations.value.has(p.id)))
 const translated = computed(() => aspect.value === 'translation')
 const readingAbstracts = computed(() => aspect.value === 'abstract' || translated.value)
@@ -261,7 +262,7 @@ watch(
     pending.value = !local
     if (local) {
       papers.value = ordered
-      if (revision === verifiedRevision) return
+      if (revision === verifiedRevision && !translationError.value) return
     }
     const job = new AbortController()
     cleanup(() => job.abort())
@@ -269,14 +270,19 @@ watch(
       const list = local ? ordered : await catalog.call('papers', { ids }, { signal: job.signal })
       if (job.signal.aborted) return
       const verified = new Map<string, Translation>()
+      let failed = false
       await Promise.all(
         list.map(async (paper) => {
           if (!paper.abstract) return
-          const entry = await latestFor(paper).catch(() => undefined)
+          const entry = await latestFor(paper).catch(() => {
+            failed = true
+            return undefined
+          })
           if (entry?.abstract && !entry.retainedOnly) verified.set(paper.id, entry)
         }),
       )
       if (job.signal.aborted) return
+      translationError.value = failed
       verifiedRevision = revision
       translations.value = verified
       if (!local) papers.value = list
@@ -397,6 +403,10 @@ function read(id: string) {
       </button>
     </div>
     <template v-else>
+      <p v-if="translationError" role="status" class="hint">
+        {{ t('部分本机译文暂时无法读取。', 'Some saved translations are unavailable.') }}
+        <button class="link" @click="translationRevision++">{{ t('重试', 'Retry') }}</button>
+      </p>
       <p v-if="papers.length === 1" class="hint">
         {{
           t(

@@ -29,7 +29,7 @@ import {
 } from '../library/library.ts'
 import { byteLimit, validateBackup } from '../library/backup.ts'
 import { pending, pendingDrafts } from '../library/notes.ts'
-import { wipe } from '../library/database.ts'
+import { wipe, storageMode } from '../library/database.ts'
 import type { Batch } from '../library/database.ts'
 import { sheet, selected } from '../workspace.ts'
 import Offline from './Offline.vue'
@@ -323,7 +323,23 @@ function manageTranslations() {
               )
             }}
           </p>
-          <p v-if="!durable || storageError" class="notice">
+          <p v-if="storageMode === 'closed'" class="notice">
+            {{
+              t(
+                '连接已关闭，无法读取完整备份。请下载草稿后刷新。',
+                'Storage disconnected. Download drafts and reload to access a full backup.',
+              )
+            }}
+          </p>
+          <p v-else-if="!durable" class="notice">
+            {{
+              t(
+                '仅导出此标签页的临时资料。其他标签页中的记录不受影响。',
+                'Only temporary data in this tab is included. Other tabs are unaffected.',
+              )
+            }}
+          </p>
+          <p v-else-if="storageError" class="notice">
             {{
               t(
                 '本机存储不可用或写入失败。请保留草稿并备份资料。',
@@ -353,7 +369,11 @@ function manageTranslations() {
           </p>
 
           <div class="backup-actions row">
-            <button class="button primary" :disabled="working" @click="backup">
+            <button
+              class="button primary"
+              :disabled="working || storageMode === 'closed'"
+              @click="backup"
+            >
               <Download />
               {{ t('导出私人备份', 'Export private backup') }}
             </button>

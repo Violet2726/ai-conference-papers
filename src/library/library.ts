@@ -5,7 +5,7 @@ import { queryFrom } from '../data/query.ts'
 import { backupFiles } from './backup.ts'
 import { digest } from '../data/snapshot.ts'
 import { notify, t, recordVisits } from '../ui/preferences.ts'
-import { change, connect, editHistory, get, getAll, subscribe, restore } from './database.ts'
+import { change, storageMode, editHistory, get, getAll, subscribe, restore } from './database.ts'
 import type { Batch } from './database.ts'
 
 export type Position = {
@@ -57,7 +57,7 @@ export const annotated = computed(() =>
   [...items.values()].filter((x) => x.note).sort((a, b) => b.modified - a.modified),
 )
 export const searches = computed(() => [...requests.values()].sort((a, b) => b.at - a.at))
-export const durable = ref(true),
+export const durable = computed(() => storageMode.value === 'persistent'),
   storageError = ref(false)
 const compareKey = 'papers.comparison'
 function comparison() {
@@ -88,11 +88,8 @@ export function toggleCompare(id: string) {
   else if (list.length >= 5) notify(t('最多同时比较五篇论文', 'Compare up to five papers'))
   else setCompare([...list, id])
 }
-let epoch = 0
 async function refresh() {
-  const ticket = ++epoch
   const [rows, queries] = await Promise.all([getAll<Entry>('papers'), getAll<SavedQuery>('queries')])
-  if (epoch !== ticket) return
   items.clear()
   for (const r of rows) items.set(r.card.id, r)
   requests.clear()
@@ -100,40 +97,33 @@ async function refresh() {
 }
 const error = () => {
   storageError.value = true
-  notify(t('本机写入失败，请保留草稿或导出备份。', 'Storage failed. Keep drafts or export a backup.'))
+  if (storageMode.value !== 'closed')
+    notify(t('本机读写失败，请保留草稿或导出备份。', 'Storage failed. Keep drafts or export a backup.'))
 }
 export async function initLibrary() {
-  durable.value = await connect()
+  // A row notification must not invalidate an in-flight full refresh.
+  // Apply reads in order so a concurrent edit cannot drop unrelated papers.
+  let updates = refresh().catch(error)
+  function enqueue(read: () => Promise<void>) {
+    updates = updates.then(read).catch(error)
+  }
   subscribe(({ collection, key }) => {
     if (collection !== 'queries' && collection !== 'papers') return
-    if (!key) {
-      void refresh().catch(error)
-      return
-    }
-    epoch++
-    if (collection === 'papers')
-      get<Entry>('papers', key)
-        .then((x) => {
-          if (x) items.set(key, x)
-          else items.delete(key)
-        })
-        .catch(error)
-    else
-      get<SavedQuery>('queries', key)
-        .then((x) => {
-          if (x) requests.set(key, x)
-          else requests.delete(key)
-        })
-        .catch(error)
+    if (!key) return enqueue(refresh)
+    enqueue(async () => {
+      if (collection === 'papers') {
+        const entry = await get<Entry>('papers', key)
+        if (entry) items.set(key, entry)
+        else items.delete(key)
+      } else {
+        const query = await get<SavedQuery>('queries', key)
+        if (query) requests.set(key, query)
+        else requests.delete(key)
+      }
+    })
   })
-  try {
-    await refresh()
-  } catch {
-    error()
-  }
-  window.addEventListener('focus', () => {
-    void refresh().catch(error)
-  })
+  window.addEventListener('focus', () => enqueue(refresh))
+  await updates
 }
 function edit(card: Card, snapshot: string, mutate: (row: Entry) => Entry) {
   return change<Entry>('papers', card.id, (x) => {
