@@ -26,6 +26,12 @@ from scisvc.renderer import quality
         ),
         ("The rate fell by 0.5%.", "比率降低了 0.5%。", "比率上升了 0.5%。"),
         ("We observed an increase in recall.", "我们观察到召回率提高。", "我们观察到召回率降低。"),
+        ("The rate rose by up to 9%.", "比率最多上升了 9%。", "比率至少上升了 9%。"),
+        (
+            "Higher-order features reduce memory use.",
+            "高阶特征降低内存用量。",
+            "高阶特征提高内存用量。",
+        ),
         ("We need at least 40 samples.", "我们至少需要 40 个样本。", "我们至多需要 40 个样本。"),
         ("The score was at most 4.5.", "得分不超过 4.5。", "得分至少有 4.5。"),
         (
@@ -46,6 +52,7 @@ def test_review_cues(source, good, suspect):
     [
         ("Lower loss and higher recall are desirable.", "较高的召回率和较低的损失都是可取的。"),
         ("The method did not increase the error.", "该方法没有提高误差。"),
+        ("A lower-cost input improves throughput.", "低成本输入提高吞吐量。"),
         ("The lower bound increases.", "下界上升。"),
         ("The value may increase.", "这一数值可能会上升。"),
         ("No evidence of causality was found.", "没有发现因果关系的证据。"),

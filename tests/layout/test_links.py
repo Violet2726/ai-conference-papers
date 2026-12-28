@@ -696,3 +696,50 @@ def test_footnote_attached_to_a_year_never_links_an_ordinary_number(tmp_path):
     with pymupdf.open(output) as doc:
         (link,) = doc[0].get_links()
         assert 600 < link["from"].y0 < link["from"].y1 < 620
+
+
+def test_wrapped_author_links_follow_year_suffixes_after_reordering(tmp_path):
+    src, dst = tmp_path / "original.pdf", tmp_path / "translated.pdf"
+    with pymupdf.open() as paper, pymupdf.open() as translated:
+        for _ in range(3):
+            paper.new_page(width=320, height=250)
+            translated.new_page(width=320, height=250)
+        p = paper[0]
+        for n, year in enumerate(["2025a", "2025b"]):
+            p.insert_text((40, 52 + 60 * n), f"Rao et al., {year}")
+            p.insert_link(
+                {
+                    "kind": pymupdf.LINK_GOTO,
+                    "from": p.search_for("Rao et al.")[n],
+                    "page": n + 1,
+                    "to": pymupdf.Point(30, 60),
+                }
+            )
+        paper.save(src)
+        p = translated[0]
+        p.insert_text((40, 52), "Rao et al., 2025b")
+        p.insert_text((40, 112), "Earlier work (Rao et")
+        p.insert_text((40, 126), "al., 2025a) concludes")
+        translated.save(dst)
+    for _ in range(2):
+        restore_source_links(src, {"monolingual": dst}, first_source_page=0)
+    with pymupdf.open(dst) as doc:
+        p = doc[0]
+        jumps = sorted(p.get_links(), key=lambda ref: ref["from"].y0)
+        assert [(j["page"], p.get_text(clip=j["from"]).strip()) for j in jumps] == [
+            (2, "Rao et al."),
+            (1, "Rao et"),
+            (1, "al."),
+        ]
+
+
+def test_line_wrap_is_not_inferred_across_columns_or_inside_a_name():
+    from scisvc.translation.anchors import PageSearch
+
+    with pymupdf.open() as doc:
+        p = doc.new_page()
+        p.insert_text((40, 70), "See Kim et")
+        p.insert_text((310, 84), "al., 2023")
+        p.insert_text((40, 140), "See Ki")
+        p.insert_text((40, 154), "m et al., 2023")
+        assert not PageSearch(p, p.rect)._matches("Kim et al.")

@@ -4,6 +4,7 @@ import re
 import unicodedata
 from dataclasses import dataclass
 from functools import cached_property
+from itertools import accumulate
 from os.path import commonprefix
 
 import pymupdf
@@ -52,11 +53,19 @@ _NOUNS = {noun for aliases in _REFERENCE_NAMES.values() for noun in aliases}
 _IDENTIFIER = r"(?:[A-Z]|\d+)(?:\.\d+)*[a-z]?"
 
 
+_YEAR = re.compile(r"(?:19|20)\d{2}[a-z]?(?![0-9A-Za-z])")
+
+
+def _following_year(text: str) -> str:
+    match = _YEAR.match(text.lstrip(" ,.(\t\n"))
+    return match[0] if match else ""
+
+
 def _referrer(label: str, before: str, after: str) -> str:
     """Identity printed outside an internal link, such as Section 3 vs Theorem 3."""
     if not re.fullmatch(_IDENTIFIER, label):
         return ""
-    if re.fullmatch(r"(?:19|20)\d\d[a-z]?", label):
+    if _YEAR.fullmatch(label):
         author = re.search(
             r"([A-Z][^\W\d_]+(?:-[^\W\d_]+)*)(?:\s+et\s+al\.?|\s*等人?)?[\s,(、\[]*$", before
         )
@@ -185,6 +194,10 @@ class Anchor:
     length: int
 
 
+def _continues(box, other):
+    return 0 < other.y0 - box.y0 <= 2 * box.height and box.x0 - box.height <= other.x0 <= box.x1
+
+
 class PageSearch:
     """Index the printed glyphs once and reuse matches for repeated references."""
 
@@ -244,7 +257,7 @@ class PageSearch:
                 while start >= 0:
                     # A superscript can share a PDF word with the address.
                     prefix = raw[: positions[start][0]]
-                    if re.search(r"(?:^|\s)\d{0,3}$", prefix) and (
+                    if re.search(r"(?:^|\s|[：（「【])\d{0,3}$", prefix) and (
                         boxes := self._address(uri, index, start)
                     ):
                         hits.add(boxes)
@@ -295,10 +308,7 @@ class PageSearch:
             run = text
             if text.endswith((",", "–", "-")) and i + 1 < len(self.lines):
                 following, _, _, other = self.lines[i + 1]
-                if (
-                    0 < other.y0 - box.y0 <= 2 * box.height
-                    and box.x0 - box.height <= other.x0 <= box.x1
-                ):
+                if _continues(box, other):
                     run += following
             for match in re.finditer(r"\[\d+(?:[,–-]\d+)*\]", run):
                 if match.start() >= len(text):
@@ -333,7 +343,7 @@ class PageSearch:
             before = self.lines[index - 1][1] + " " + before
         if (
             index + 1 < len(self.lines)
-            and not after.strip()
+            and not after.strip(" ,，(（")
             and adjacent(bounds, self.lines[index + 1][3])
         ):
             after = self.lines[index + 1][1]
@@ -368,44 +378,68 @@ class PageSearch:
                 best = (label, colors, self._edges(index, first, end))
         return best
 
+    def _occurrences(self, label: str):
+        """One clickable area per printed line, with the original word boundary at a wrap."""
+        words = [_compact(word) for word in label.split()]
+        needle = "".join(words)
+        breaks = tuple(accumulate(map(len, words[:-1])))
+        for index, (text, _, _, box) in enumerate(self.lines):
+            start = 0
+            while (at := text.find(needle, start)) >= 0:
+                start = at + len(needle)
+                yield ((index, at, start),)
+            if not breaks or index + 1 == len(self.lines):
+                continue
+            following, _, _, other = self.lines[index + 1]
+            if _continues(box, other):
+                for i in breaks:
+                    if text.endswith(needle[:i]) and following.startswith(needle[i:]):
+                        yield ((index, len(text) - i, len(text)), (index + 1, 0, len(needle) - i))
+
     def _matches(self, label: str, *, group: str = "", reference: bool = False):
         needle = _compact(label)
         if not needle or not any(c.isalnum() for c in needle):
             return {}
-        cache_key = (needle, group, reference)
+        cache_key = (label, group, reference)
         if cache_key in self.cache:
             return self.cache[cache_key]
         hits = {}
-        for index, (text, raw, positions, _) in enumerate(self.lines):
-            start = 0
-            while (at := text.find(needle, start)) >= 0:
-                start = at + len(needle)
-                # A matching caption at the top of a column is not a body reference.
-                if (
+        for spans in self._occurrences(label):
+            index, at, stop = spans[0]
+            final, begin, end = spans[-1]
+            _, raw, pos, _ = self.lines[index]
+            last_text, tail, last_pos, _ = self.lines[final]
+            if (
+                reference
+                and at == 0
+                and last_text[end : end + 1] in {"", ":", "."}
+                and not re.fullmatch(_IDENTIFIER, needle)
+            ):
+                continue
+            first, last = pos[at][0], last_pos[end - 1][0] + 1
+            edges = self._edges(index, at, stop)
+            if index != final:
+                last += len(raw) + 1
+                raw += " " + tail
+                edges = (edges[0], self._edges(final, begin, end)[1], "")
+            if (not group or edges[2] != group) and _embedded(raw, first, last):
+                # Only the left edge may touch a confirmed reference noun.
+                if not (
                     reference
-                    and at == 0
-                    and text[start : start + 1] in {"", ":", "."}
-                    and not re.fullmatch(_IDENTIFIER, needle)
+                    and _referrer(needle, *edges[:2])
+                    and not _embedded(raw[first:], 0, last - first)
                 ):
                     continue
-                first, last = positions[at][0], positions[start - 1][0] + 1
-                edges = self._edges(index, at, start)
-                if (not group or edges[2] != group) and _embedded(raw, first, last):
-                    # Tight text runs can join a noun directly to its number.
-                    # Only the left edge may touch a confirmed reference noun.
-                    if not (
-                        reference
-                        and _referrer(needle, *edges[:2])
-                        and not _embedded(raw[first:], 0, last - first)
-                    ):
-                        continue
+            boxes = []
+            colors = set()
+            for row, start, stop in spans:
                 box = pymupdf.Rect()
-                colors = set()
-                for _, bounds, ink in positions[at:start]:
+                for _, bounds, ink in self.lines[row][2][start:stop]:
                     box.include_rect(bounds)
                     if ink:
                         colors.add(ink)
-                hits[tuple(box)] = colors, edges
+                boxes.append(tuple(box))
+            hits[tuple(boxes)] = colors, edges
         self.cache[cache_key] = hits
         return hits
 
@@ -430,13 +464,16 @@ class PageSearch:
         evidence = _evidence(*context[:2])
         kind = _referrer(reduced, *context[:2]) if internal else ""
         group = context[2] if internal else ""
-        for spelling in dict.fromkeys((label, reduced, *localized)):
+        year = _following_year(context[1]) if internal and any(c.isalpha() for c in label) else ""
+        for spelling in dict.fromkeys((original if internal else label, reduced, *localized)):
             ranked = {}
             for box, (ink, edges) in self._matches(
                 spelling, group=group, reference=bool(kind) or spelling in localized
             ).items():
                 # Compare the noun or author before using color or distance.
                 # Reflow can swap the order of two different references to "3".
+                if year and _following_year(edges[1]) != year:
+                    continue
                 if kind or localized:
                     if not kind or _referrer(reduced, *edges[:2]) == kind:
                         matches.add(box)
@@ -456,11 +493,11 @@ class PageSearch:
                 matched = bool(group and group == edges[2])
                 ranked[box] = (matched, shared if shared >= 4 and not matched else 0, colored)
             if ranked:
-                weak = internal and _anchor_is_weak(label, reduced=label != spelling)
+                weak = internal and _anchor_is_weak(label, reduced=label != _compact(spelling))
                 best = max(ranked.values())
                 matches = {box for box, score in ranked.items() if score == best}
                 break
-        return Anchor(target, rect, {(box,) for box in matches}, weak, len(label))
+        return Anchor(target, rect, matches, weak, len(label))
 
 
 def assign(entries: list[Anchor], source_rect, target_rect) -> dict[int, tuple]:

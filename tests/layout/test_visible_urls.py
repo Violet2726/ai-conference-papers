@@ -251,6 +251,7 @@ def test_url_can_end_before_a_chinese_sentence_but_not_inside_a_longer_path():
 
     with pymupdf.open() as doc:
         page = doc.new_page()
+        page.insert_text((10, 50), "主页：", fontname="china-s", fontsize=10)
         for y, tail in [(50, "。数据来源"), (74, ".csv"), (98, "/examples")]:
             page.insert_text((40, y), URI, fontsize=10)
             x = 40 + pymupdf.get_text_length(URI, fontsize=10)

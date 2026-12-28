@@ -16,17 +16,21 @@ _CAUSAL_ASSERTION = re.compile(
     r"[^，。！？；]{0,22}因果"
 )
 _NEGATIVE_ZH = re.compile(r"不|未|无|难以|没有|缺乏|并非|无法|不足|否认|排除|避免")
-_UP = re.compile(r"\b(?:increas(?:e|es|ed|ing)|ris(?:e|es|ing)|rose|higher|grew|growth)\b")
+# A hyphenated attribute names a property. It cannot establish the
+# direction of a separate outcome in the same sentence.
+_UP = re.compile(
+    r"\b(?:increas(?:e|es|ed|ing)|ris(?:e|es|ing)|rose|higher|grew|growth)\b(?![-‐‑][a-z])"
+)
 _DOWN = re.compile(
     r"\b(?:decreas(?:e|es|ed|ing)|declin(?:e|es|ed|ing)|"
-    r"fell|fall(?:s|ing)?|reduc(?:e|es|ed|tion)|drop(?:s|ped)?|lower)\b"
+    r"fell|fall(?:s|ing)?|reduc(?:e|es|ed|tion)|drop(?:s|ped)?|lower)\b(?![-‐‑][a-z])"
 )
 _UP_ZH = re.compile(r"增大|增加|增长|上升|升高|提升|提高|高于|升至|涨至")
 _DOWN_ZH = re.compile(r"减少|降低|下降|下跌|降至|跌至|缩减|减小|低于")
 _UNCERTAIN = re.compile(r"\b(?:may|might|possibly|uncertain|potentially|inconclusive)\b")
 _CERTAIN_ZH = re.compile(r"必然|一定会|确凿|肯定会|必定")
 _QUALIFIED = re.compile(r"\b(?:never|not|no|neither|without|cannot|fail(?:s|ed)? to)\b|n['’]t\b")
-_UPPER = re.compile(r"\b(?:at most|no more than|at or below)\b")
+_UPPER = re.compile(r"\b(?:at most|no more than|at or below|up to(?=\s+\d))\b")
 _LOWER = re.compile(r"\b(?:at least|no less than|at or above)\b")
 _UPPER_ZH = re.compile(r"最多|至多|不超过|不大于|上限为|小于等于")
 _LOWER_ZH = re.compile(r"最少|至少|不少于|不低于|下限为|大于等于")
